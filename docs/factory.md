@@ -471,8 +471,9 @@ to merge** (changing their words there withdraws your acceptance and the merge a
 the pipeline moves between stages, or once it has finished or failed, and a pipeline in delivery review cannot have
 every criterion removed.
 
-Gaffer never accepts a delivery for you, and there is no MCP tool for it. A read-only account, an API token and an MCP
-connection cannot change a review. Outcomes saved before criteria existed have no review and behave as before.
+Gaffer never accepts a delivery for you. A read-only account and an API token cannot change a review. An MCP
+connection can read one and decide it only when you have switched on **May answer stage agents and decide deliveries**
+for it; see [From an AI client](#from-an-ai-client). It cannot add evidence or edit criteria. Outcomes saved before criteria existed have no review and behave as before.
 
 ## Merging
 
@@ -638,17 +639,19 @@ that is on, and a suggestion that does not match one is dropped.
 A connected AI client can read and steer the Factory through [MCP](mcp.md#read-and-steer-the-factory). The six
 reads need a writer account; the rest also need a management connection.
 
-- `reet_list_factory` lists the outcomes as short rows, with each pipeline's state and the stage in hand, a page at a time.
-- `reet_get_factory_outcome` reads one outcome in full, or one of its pipelines; a management connection also receives handovers and Gaffer's report.
+- `reet_list_factory` lists the outcomes as short rows, with each pipeline's state and the stage in hand, a page at a time; it can list one outcome, or those with a pipeline in a state.
+- `reet_get_factory_outcome` reads one outcome in full, or one of its pipelines; a management connection also receives handovers, Gaffer's report, the approval or question a stage agent is waiting on, and a delivery review's criteria.
 - `reet_list_factory_projects` lists the projects an outcome can run in.
 - `reet_list_pathways` lists your pathways that are on, by name, description and stage names, never their prompts.
 - `reet_check_work_order` reads a work order and says what it would start, starting nothing.
 - `reet_get_work_report` reads an outcome as a work report; a management connection also receives handovers.
-- `reet_start_outcome` starts an outcome in a project, with ordinary approvals; it can start every pipeline on a pathway you name, or from a work order.
+- `reet_start_outcome` starts an outcome in a project, with ordinary approvals; it can start every pipeline on a pathway you name, or from a work order. It needs a `request_id`, so a call sent twice starts one outcome.
 - `reet_add_pipelines` adds up to five pipelines to an outcome, on a pathway if you name one, or from a work order that continues the outcome.
-- `reet_move_pipeline_on` closes the stage in hand, which you name as the outcome lists it, and starts the next.
-- `reet_tell_pipeline_agent` queues your instruction for the working agent of the stage in hand.
-- `reet_send_pipeline_back` has the stage in hand, or an earlier one, named as the outcome lists it, done again with your reason.
+- `reet_move_pipeline_on` closes the stage in hand, which you name as the outcome lists it (with its part, at one part of a split stage), and starts the next.
+- `reet_tell_pipeline_agent` queues your instruction for the working agent of the stage in hand. A bearer-token or OAuth connection cannot tell an agent whose pipeline waits at Ready to merge or in delivery review.
+- `reet_send_pipeline_back` has the stage in hand, or an earlier one, named as the outcome lists it, done again with your reason. It is of the pipeline as it was read, so a call sent twice sends it back once.
+- `reet_answer_pipeline_agent` allows or denies the approval a stage agent is waiting on, or answers its question. The connection needs your permission; see below.
+- `reet_decide_delivery` accepts a delivery or sends it back, on the commit, criteria and statuses that were read. The connection needs the same permission.
 - `reet_retry_pipeline` tries a pipeline that did not start, or stopped, again.
 - `reet_set_pipeline_merge` makes a pipeline wait for your approval before merging. It cannot do the opposite.
 - `reet_approve_pipeline_merge` records your approval for a pipeline that is Ready to merge. The connection needs your permission to approve merges; see below.
@@ -656,7 +659,10 @@ reads need a writer account; the rest also need a management connection.
 - `reet_stop_outcome` stops an outcome. Sessions already running keep running.
 
 An outcome that runs on YOLO can only be read, made to wait before merging, asked for a report and stopped over MCP.
-No tool answers an approval, turns on YOLO, gives Gaffer an outcome's decisions or merges anything itself.
+No tool turns on YOLO, gives Gaffer an outcome's decisions or merges anything itself.
+
+To watch an outcome, a client reads `reet_list_events` with `source=gaffer` and the `after` cursor, and reads the
+outcome again only when an event names it.
 
 Approving a merge needs one more permission. A stage's agent can use the same connection as your own client on its
 machine, and reet cannot tell the two apart, so a connection that may approve merges lets an agent approve its own
@@ -665,6 +671,20 @@ until you turn it on, for existing connections too; turn it on only for a client
 `reet_approve_pipeline_merge` is refused and nothing is approved: approve on the Factory page instead. Making a
 connection read-only turns the switch off. Gaffer's own tools and Browser WebMCP act as you in your signed-in browser,
 so the switch does not apply to them.
+
+Answering a stage agent and deciding a delivery need a permission of their own, for the same reason: **May answer stage
+agents and decide deliveries**, beside the merge switch, off until you turn it on and turned off when the connection is
+made read-only. With it a client can allow or deny what a stage agent asks to run, answer its questions, and accept a
+delivery or send it back, so work with criteria that was started over MCP can be finished over MCP. Without it
+`reet_answer_pipeline_agent` and `reet_decide_delivery` are refused and nothing changes. An approval is shown to a
+client as the first 240 characters of its command; one that is longer can only be denied by a client, and is allowed in
+reet, where all of it is shown. A delivery decision names the commit, the criteria revision, the review revision and
+each criterion's status the client read, and is refused if any has changed, as a decision on the review card is.
+Browser WebMCP acts as you and needs no switch. Gaffer is not given these two tools: it decides for an outcome only when
+you gave it that outcome's decisions.
+
+A merge approval is for one start of the merge. If the merge stage fails to start on the machine, or you stop following
+the outcome, the approval is withdrawn: **Try again** brings the pipeline back to **Ready to merge**.
 
 ## Limits
 

@@ -182,6 +182,19 @@ func TestALockedMachineListsNoLiveFolder(t *testing.T) {
 	}
 }
 
+func TestALockedMachineRefusesWorktreeStatus(t *testing.T) {
+	m, _ := managerFixture(t)
+	m.locked = func() bool { return true }
+	m.git = func(context.Context, string, ...string) ([]byte, error) {
+		t.Error("git ran for a locked machine")
+		return nil, nil
+	}
+	_, err := m.WorktreeStatus(context.Background(), terminalproto.WorktreeStatus{Run: testRun, Project: "p", Repo: "site"})
+	if !errors.Is(err, ErrLocked) {
+		t.Fatalf("worktree status while locked: %v", err)
+	}
+}
+
 // Ending a desk shell still works on a locked machine, but its history file
 // is kept: a locked machine deletes nothing for its controller.
 func TestALockedMachineEndsADeskShellButKeepsItsHistory(t *testing.T) {

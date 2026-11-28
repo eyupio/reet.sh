@@ -43,7 +43,8 @@ What changed.
 Checked: `go test ./internal/clineusage`, the API tests (writer 200 with expected
 totals, viewer/account-less/cross-site refused), `go test ./internal/webroute`,
 the web unit test for the range, totals, model label, empty and skipped
-sentences, and the real history at `CLINE_DATA_DIR=$HOME/.cline/data`. The real
+sentences, the `navigation` and `supporting-nav` browser suites with the new
+More entry, and the real history at `CLINE_DATA_DIR=$HOME/.cline/data`. The real
 run counted 7 sessions with no skips; its CLI totals and the compaction cases
 (three sessions whose message sums exceed the manifest) matched a by-hand sum of
 the manifest `aggregateUsage` values.

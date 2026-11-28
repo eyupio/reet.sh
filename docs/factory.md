@@ -477,41 +477,35 @@ connection cannot change a review. Outcomes saved before criteria existed have n
 ## Merging
 
 A pipeline with a merge stage either waits for you or merges by itself. The **Merge** line in **Settings for this
-outcome** says which for that pipeline, and a per-pipeline choice there wins over the account default.
+outcome** says which.
 
-The account default is chosen once in **Factory settings**, not in general account preferences:
-
-- **Wait for approval**. A new pipeline stops at **Ready to merge** and waits for you. This is where existing accounts
-  start. **Approve the merge** asks you to confirm, and **Approve merge** then tells its agent to merge the pull
-  request once every check passes, no review thread is open and there are no conflicts. If any of those is not true
-  the agent fixes that first or brings it back to you.
-- **Merge by itself**. A new pipeline's agent merges once every check passes, no review thread is open and there are no
-  conflicts, without stopping.
-
-A new pipeline records the account default when it is created, so changing the default later does not alter pipelines
-already in flight. The Merge line shows each pipeline's effective mode, and the [factory read
-tools](mcp.md#read-and-steer-the-factory) report it. Existing pipelines keep the behaviour they already have. Applying
-the default to existing pipelines is a separate action that asks you to confirm and first says how many pipelines it
-would change. A change to the account default, and any pipeline changed by that action, is recorded in the audit log
-(Activity) with who made the change and the value before and after.
-
+- **Waits for you** is the default. The pipeline stops at **Ready to merge**. **Approve the merge** asks you to confirm,
+  and **Approve merge** then tells its agent to merge the pull request once every check passes, no review thread is open
+  and there are no conflicts. If any of those is not true the agent fixes that first or brings it back to you.
 - **Merge by itself**, ticked when you approve the plan, lets the agent merge under the same three conditions without
-  stopping. The tick starts from the account default, so a new pipeline starts with whatever **Factory settings** says
-  at the time.
+  stopping. The tick starts from **Let new pipelines merge by themselves** in Gaffer settings, which is off by default.
 - **Let it merge by itself** and **Make it wait for me** on the Merge line change one pipeline, until it is ready to
   merge.
 - On a YOLO outcome, merging by itself takes a separate confirmation for each pipeline. Until you give it the Merge
   line reads **Waits for you (YOLO)** and the pipeline stops at Ready to merge, whatever was ticked at approval.
   With approvals set to YOLO, merging by itself removes the last human gate before code lands.
-- Added pipelines and pipelines started over MCP always stop at Ready to merge. They do not take a more permissive
-  default.
+- Added pipelines and pipelines started over MCP always stop at Ready to merge.
 - A pipeline in [delivery review](#delivery-review) reaches Ready to merge only after you accept its delivery, and
   accepting it does not approve the merge.
 - A merge cannot be undone from reet.
 
-A [Factory read tool](mcp.md#read-and-steer-the-factory) can read the account default. An MCP or API connection cannot
-use it to make merging more permissive: writing the default would need a separate permission granted with your consent
-in the UI, in the same way [approving a merge](#from-an-ai-client) is gated.
+!!! note "Not yet available: the account default in Factory settings"
+    Today the starting tick comes from **Let new pipelines merge by themselves** in Gaffer settings. A planned change
+    moves the account default to **Factory settings**, not general account preferences, with two values: **Wait for
+    approval** and **Merge by itself**. Each new pipeline will record the default when it is created, so changing the
+    default later will not alter pipelines already in flight. A per-pipeline **Merge** choice will still win, and the
+    effective mode will be shown in the UI and reported by the factory read tools. Existing accounts will start on
+    **Wait for approval**, and existing pipelines will keep their behaviour; applying the default to existing pipelines
+    will be a separate, explicitly confirmed action that first says how many pipelines it would change. Changes to the
+    account default, and any pipeline changed by that action, will be recorded in the audit log with who made the change
+    and the value before and after. An MCP or API connection will be able to read the default but not make it more
+    permissive: writing it will need a separate permission granted with your consent in the UI, in the same way
+    approving a merge is gated.
 
 ## Stopping, retrying and sending back
 

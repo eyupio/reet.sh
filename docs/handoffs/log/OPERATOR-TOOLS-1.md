@@ -84,3 +84,14 @@ Not checked.
 Left for later.
 
 - A count of open sessions in SQL: `live_sessions` reads the 100 sessions the Sessions page lists.
+
+**A test that failed at random, found while this was being landed**
+
+`TestAWorktreeAFactoryPipelineWorksInIsNotRemoved` (`internal/api/terminal_worktree_test.go`) failed about one loaded
+run in eight with "That outcome changed. Reload it before trying again", and never alone in 60 runs. It puts an outcome
+straight into the store and later writes it on the revision it was created with. The outcome supervisor
+(`startOutcomeSupervisor`, `internal/gaffer/outcome_runs.go`) runs its first pass when the test's server starts and can
+write the same outcome in between, which moves the revision. That is the controller doing its job, so the test now
+reads the revision before it writes. This is the failure seen once, unnamed, while ACCESS-AUDIT-1 was being written.
+It passed 40 runs alone after the change; the loaded run that caught it was not repeated 30 times afterwards.
+

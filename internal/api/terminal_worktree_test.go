@@ -811,7 +811,14 @@ func TestAWorktreeAFactoryPipelineWorksInIsNotRemoved(t *testing.T) {
 	if item.Removed || item.Status != sweepBlocked || item.Reason != "in_pipeline" || len(f.worktreeSent()) != 0 {
 		t.Fatalf("sweep: %+v", item)
 	}
-	if _, err = f.st.UpdateGafferOutcomeFor(f.uid, created.ID, created.Revision, func(o *store.GafferOutcome) bool {
+	// The outcome supervisor runs its first pass when the server starts and may write this outcome between the create
+	// above and the write below, so the revision is read now. Writing on the one from creation failed about one loaded
+	// run in eight with "That outcome changed".
+	now, err := f.st.GafferOutcomeFor(f.uid, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.st.UpdateGafferOutcomeFor(f.uid, created.ID, now.Revision, func(o *store.GafferOutcome) bool {
 		o.Sessions[0].State = "done"
 		return true
 	}); err != nil {

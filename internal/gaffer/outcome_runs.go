@@ -1683,7 +1683,15 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			case unsure != "":
 				note = asked + " was not asked for again: " + clipBytes(err.Error(), 300) + " reet cannot tell whether an earlier launch started it. Try again once the machine can be reached: a session that did start is taken up."
 			}
-			after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = unsure }))
+			after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
+				row.UnsureRequest = unsure
+				// An approval was of the merge that was asked for. One known to
+				// have started nothing is asked again, so Try again waits at
+				// Ready to merge. A launch that may have started is taken up.
+				if staged && item.Stages[item.Stage].Kind == "merge" && unsure == "" {
+					row.MergeApproved = false
+				}
+			}))
 			if stepErr == nil && wrote {
 				s.auditPipeline(after, item.Key)
 			}

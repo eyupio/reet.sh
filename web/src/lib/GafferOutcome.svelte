@@ -573,7 +573,8 @@
       const into = read.continues ? await getGafferOutcome(read.continues, life.signal) : null
       // A project the person does not have: the select is cleared and they choose; read again, their choice is used.
       if (!into && read.project && !answer.projectId && (unmatched !== read.project || (!project && !github))) {
-        unmatched = read.project; projectId = ''
+        // The agent goes with the project, so its field says to choose a project rather than showing nothing.
+        unmatched = read.project; projectId = ''; tool = ''; model = ''; effort = ''
         await tick(); projectSelect?.focus()
         return
       }
@@ -1008,10 +1009,11 @@
             <label>Effort<select aria-label="Effort" bind:value={effort} disabled={planning || efforts(tool).length < 2}>
               {#each efforts(tool) as level (level)}<option value={level}>{level ? level[0].toUpperCase() + level.slice(1) : efforts(tool).length < 2 ? 'Not offered by this agent' : 'Agent’s default effort'}</option>{/each}
             </select></label>
-            <!-- A work order sets its own pipelines: the count is hidden then, keeping its place so nothing below moves. -->
-            {#if !template && (step === 'objective' || !order)}<label class:off={pastedOrder} aria-hidden={pastedOrder ? 'true' : undefined}>Sessions<select aria-label="Sessions" bind:value={wanted} disabled={planning || pastedOrder}>
+            <!-- A work order sets its own pipelines: the count says so in its place, so nothing below moves. -->
+            {#if !template && (step === 'objective' || !order)}<label>Sessions{#if pastedOrder}<select aria-label="Sessions" disabled><option>Set by the work order</option></select>
+            {:else}<select aria-label="Sessions" bind:value={wanted} disabled={planning}>
               {#each Array.from({ length: cap }, (_, n) => n + 1) as n (n)}<option value={n}>Up to {n}</option>{/each}
-            </select></label>{/if}
+            </select>{/if}</label>{/if}
             {#if sourceShown}<div class="source-field"><ClineSourceSelect label="Source" value={chosenSource} saved={savedSource} offered={sourceOffered} note={startSource.note} disabled={planning} onchange={pickSource} onsaved={next => savedSource = next} /></div>{/if}
           </div>
           {#if launchesInWorktree && machine && project}
@@ -1132,7 +1134,7 @@
   textarea,input,select{font:inherit;font-weight:400;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;width:100%;max-width:100%;min-height:44px;box-sizing:border-box}textarea{resize:vertical}
   .pathway-choice{display:contents}
   .repo-field{display:grid;gap:6px;min-width:0}
-  .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.pair.two{grid-template-columns:1fr 1fr;padding-top:8px}.source-field{min-width:0}.crew-source{grid-column:1/-1;min-width:0}
+  .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.pair.two{grid-template-columns:1fr 1fr;padding-top:8px}.source-field{min-width:0}.crew-source{grid-column:1/-1;min-width:0}
   .eyebrow{display:block;font-size:0.875rem;color:var(--muted);margin-bottom:2px}.objective{white-space:pre-wrap}
   .summary,.access{border-left:2px solid var(--line-strong);padding-left:12px}
   .talk{display:grid;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
@@ -1144,7 +1146,7 @@
   .add{justify-self:start}.adding-head{margin:0;font:600 16px/1.4 var(--sans);overflow-wrap:anywhere}
   .outside{display:grid;gap:2px}.copied{color:var(--ink)}
   .field{display:grid;gap:6px;min-width:0;align-content:start}
-  .swap{display:grid;min-width:0}.swap-one{grid-area:1/1;display:grid;gap:12px;align-content:start;min-width:0}.swap-one.off,.pair .off{visibility:hidden}.ghost::before{content:attr(data-ghost)}
+  .swap{display:grid;min-width:0}.swap-one{grid-area:1/1;display:grid;gap:12px;align-content:start;min-width:0}.swap-one.off{visibility:hidden}.ghost::before{content:attr(data-ghost)}
   .order-summary{padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--tint);color:var(--ink)}.order-summary .mark{color:var(--good);font-weight:700}.order-summary:focus-visible,.warning[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .order-line{color:var(--ink)}.order-problems{margin:0;padding-left:20px;display:grid;gap:4px;overflow-wrap:anywhere}.order-problems:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .order-notes{list-style:none;margin:0;padding:0;display:grid;gap:4px;color:var(--ink-soft)}.order-notes span{color:var(--warn);font-weight:700}

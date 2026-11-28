@@ -77,6 +77,15 @@ async function targets(page){
 }
 const stagesOf=body=>body.sessions[0].stages
 const summaryOf=(body,crew)=>`✓ Read from your work order: ${body}.${crew?` Crew suggested for ${crew}.`:''} Nothing starts until you approve. A work order cannot switch on YOLO, folder trust or a merge by itself; those stay as you set them here.`
+// The largest blank run, in px, inside the row of fields that holds Project and between it and what follows it.
+const holeAfterFields=dialog=>dialog.getByRole('combobox',{name:'Project',exact:true}).evaluate(select=>{
+  const pair=select.closest('.pair'),shown=el=>{const r=el.getBoundingClientRect();return r.height>0&&getComputedStyle(el).visibility!=='hidden'}
+  const rows=[...pair.children].filter(shown).map(el=>el.getBoundingClientRect()).sort((a,b)=>a.top-b.top)
+  let bottom=rows[0].bottom,hole=0
+  for(const r of rows){hole=Math.max(hole,r.top-bottom);bottom=Math.max(bottom,r.bottom)}
+  let next=pair.nextElementSibling;while(next&&!shown(next))next=next.nextElementSibling
+  return Math.max(hole,next?next.getBoundingClientRect().top-bottom:0)
+})
 const top=async page=>page.locator('dialog[open] [data-shell-body]').last().evaluate(el=>{el.scrollTop=0})
 
 try{
@@ -93,6 +102,10 @@ try{
       await expect(dialog.getByRole('button',{name:'Write the plan myself',exact:true})).toHaveCount(0)
       const after=(await dialog.getByRole('button',{name:'Read the work order',exact:true}).boundingBox()).y
       expect(Math.abs(after-before)).toBeLessThanOrEqual(8)
+      // The session count says the work order sets it, in its own place: nothing is left blank.
+      const count=dialog.getByRole('combobox',{name:'Sessions',exact:true})
+      await expect(count).toBeDisabled();await expect(count).toHaveText('Set by the work order')
+      expect(await holeAfterFields(dialog)).toBeLessThanOrEqual(48)
       await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
       await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toBeVisible()
       // The plan opens on one line saying what was read, and the focus is on it.
@@ -243,6 +256,13 @@ try{
       const why='The work order names “reports-api”, which is not one of your projects. Choose the project it should run in, then read the work order again.'
       await expect(dialog.getByText(why,{exact:true})).toBeVisible()
       await expect(select).toHaveAttribute('aria-describedby',/unmatched/)
+      // The note sits under Project without stretching the Agent field beside it.
+      const agent=dialog.getByRole('combobox',{name:'Agent',exact:true})
+      expect(await agent.evaluate(el=>el.selectedOptions[0]?.textContent)).toBe('Choose a project first')
+      const [p,a]=[await select.boundingBox(),await agent.boundingBox()]
+      expect(Math.abs(a.height-p.height)).toBeLessThanOrEqual(1)
+      if(width>500)expect(Math.abs(a.y-p.y)).toBeLessThanOrEqual(1)
+      expect(await holeAfterFields(dialog)).toBeLessThanOrEqual(48)
       await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toHaveCount(0)
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/unmatched-${width}-${theme}.png`})
       // Reading again without choosing still opens nothing.

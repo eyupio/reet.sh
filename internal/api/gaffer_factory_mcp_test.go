@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
@@ -212,11 +214,16 @@ func savePathway(t *testing.T, s *server, uid int64, name string, enabled bool, 
 	return p
 }
 
+var startRequests atomic.Int64
+
+// startRequest is a request_id of its own, which every start needs.
+func startRequest() string { return fmt.Sprintf("%032x", startRequests.Add(1)) }
+
 func pathwayStartArgs(project, pathway string, pipeline map[string]any) map[string]any {
 	if pipeline == nil {
 		pipeline = map[string]any{"title": "Logs", "prompt": "Tidy the logs. Do not merge."}
 	}
-	return map[string]any{"objective": "Tidy the logs.", "project_id": project, "agent": "opencode", "confirm": true, "pathway": pathway, "pipelines": []any{pipeline}}
+	return map[string]any{"objective": "Tidy the logs.", "project_id": project, "agent": "opencode", "confirm": true, "pathway": pathway, "pipelines": []any{pipeline}, "request_id": startRequest()}
 }
 
 func stageLabels(piece store.GafferOutcomeSession) string {
@@ -439,7 +446,7 @@ func TestMCPNamesACustomStage(t *testing.T) {
 	s, user, write, _, careful := factoryMCPPathways(t)
 	ctx := context.Background()
 	o := factoryRecord(t, s, user.ID, "f", "following", func(p *store.GafferOutcomeSession) {
-		p.Stage, p.PathwayID, p.PathwayName = 2, careful.ID, careful.Name
+		p.Stage, p.PathwayID, p.PathwayName, p.UpdatedAt = 2, careful.ID, careful.Name, 5000
 		p.Stages = []store.GafferOutcomeStage{{Kind: "code", Tool: "opencode", State: "done"}, {Kind: "custom", Name: "Audit", Prompt: "SECRET_AUDIT_PROMPT", Tool: "opencode", State: "done"}, {Kind: "pr", Tool: "opencode", State: "pending"}}
 	})
 	out, err := s.executeMCPFactory(ctx, write, "reet_get_factory_outcome", map[string]any{"outcome_id": o.ID})
@@ -456,7 +463,7 @@ func TestMCPNamesACustomStage(t *testing.T) {
 			t.Fatalf("%s to Zed: %v", tool, err)
 		}
 	}
-	if _, err := s.executeMCPFactory(ctx, write, "reet_send_pipeline_back", map[string]any{"outcome_id": o.ID, "pipeline": "a", "stage": "Audit", "reason": "Look again.", "confirm": true}); err != nil {
+	if _, err := s.executeMCPFactory(ctx, write, "reet_send_pipeline_back", map[string]any{"outcome_id": o.ID, "pipeline": "a", "stage": "Audit", "reason": "Look again.", "confirm": true, "seen_updated_at": float64(5000)}); err != nil {
 		t.Fatalf("send back to Audit: %v", err)
 	}
 	if now, err := s.st.GafferOutcomeFor(user.ID, o.ID); err != nil || now.Sessions[0].Stage != 1 || now.Sessions[0].Stages[1].State != "pending" {

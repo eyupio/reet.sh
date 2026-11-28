@@ -102,7 +102,7 @@ func TestFactoryMCPStartIsRefusedWhenTheMachineHasNotSaidWhatItRuns(t *testing.T
 		t.Fatal(err)
 	}
 	_, err = s.executeMCPFactory(context.Background(), write, "reet_start_outcome", map[string]any{
-		"objective": "Ship CSV export.", "project_id": project.ID, "agent": "opencode", "confirm": true,
+		"objective": "Ship CSV export.", "project_id": project.ID, "agent": "opencode", "confirm": true, "request_id": startRequest(),
 		"pipelines": []any{map[string]any{"title": "Export", "prompt": "Add CSV export. Do not merge."}},
 	})
 	if err == nil || !strings.Contains(err.Error(), "Nothing was started") {

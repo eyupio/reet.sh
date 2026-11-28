@@ -147,7 +147,8 @@
     if (!moving || busy) return
     const { record, piece } = moving
     busy = true; onnotice(''); moving = null
-    try { await moveGafferPipelineOn(record, piece.key, stageKey(piece.stages?.[piece.stage ?? 0] ?? { kind: '' })); signalAttentionChanged(); onnotice(`Moved “${piece.title}” on. The controller is starting its next stage.`) }
+    const inHand = piece.stages?.[piece.stage ?? 0]
+    try { await moveGafferPipelineOn(record, piece.key, stageKey(inHand ?? { kind: '' }), inHand?.part ?? ''); signalAttentionChanged(); onnotice(`Moved “${piece.title}” on. The controller is starting its next stage.`) }
     catch (e) { fail(e, 'That pipeline was not moved on.') }
     busy = false
     await onchanged()

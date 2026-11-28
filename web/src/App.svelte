@@ -448,7 +448,7 @@
     // A page that cannot sign anyone in itself (the Skills page) says its sign-in has ended; the sign-in screen follows.
     const signedOut = () => fail(new UnauthorizedError())
     window.addEventListener('reet-signed-out', signedOut)
-    const notifications = setInterval(() => { if (authenticated) void loadNotificationCount() }, 60000)
+    const notifications = setInterval(() => { if (authenticated && document.visibilityState === 'visible') void loadNotificationCount() }, 60000)
     const attentionPoll = setInterval(() => { if (authenticated && document.visibilityState === 'visible') void loadAttention(true) }, 15000)
     const offAttention = onAttentionChanged(() => { void loadAttention() })
     return () => { offAttention(); clearInterval(notifications); clearInterval(attentionPoll); window.removeEventListener('reet-shelf-changed', changed); window.removeEventListener('reet-signed-out', signedOut) }

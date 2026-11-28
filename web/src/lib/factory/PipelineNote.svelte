@@ -10,15 +10,24 @@
   } = $props()
   const formId = $props.id()
   // svelte-ignore state_referenced_locally
-  let text = $state(initial), stage = $state('')
+  // What is being typed is kept for this tab until it is sent or cancelled: a sign-in that lapses replaces the whole page,
+  // and the words should still be here after signing in again. Storage may be off; then nothing is kept.
+  const draftKey = `reet.factory.note:${title}`
+  const kept = () => { try { return sessionStorage.getItem(draftKey) ?? '' } catch { return '' } }
+  const keep = (value: string) => { try { if (value) sessionStorage.setItem(draftKey, value); else sessionStorage.removeItem(draftKey) } catch { /* nothing is kept */ } }
+  // svelte-ignore state_referenced_locally
+  let text = $state(kept() || initial), stage = $state('')
+  // Sending clears what is kept; a refusal leaves the dialog up, so it is kept again.
+  $effect(() => { void error; keep(text) })
   $effect(() => { if (stages.length && !stages.some(item => item.kind === stage)) stage = stages[stages.length - 1].kind })
   const bytes = $derived(new TextEncoder().encode(text).length)
   const limit = $derived(stages.length ? 2000 : 8000)
   const blocked = $derived(!text.trim() || bytes > limit)
+  function cancel() { keep(''); text = ''; oncancel() }
 </script>
 
-<WorkspaceDialog {title} onclose={oncancel}>
-  <form class="note" onsubmit={event => { event.preventDefault(); if (!blocked && !busy) onconfirm(text.trim(), stage) }}>
+<WorkspaceDialog {title} onclose={cancel}>
+  <form class="note" onsubmit={event => { event.preventDefault(); if (!blocked && !busy) { keep(''); onconfirm(text.trim(), stage) } }}>
     <p>{intro}</p>
     {#if stages.length}<label>Stage to do again<select aria-label="Stage to do again" bind:value={stage} disabled={busy}>
       {#each stages as item (item.kind)}<option value={item.kind}>{item.label}</option>{/each}
@@ -27,7 +36,7 @@
     <textarea id={`${formId}-text`} bind:value={text} rows="5" {placeholder} disabled={busy}></textarea>
     {#if bytes > limit}<p class="warning" role="status">That is too long. Keep it within about {limit.toLocaleString('en-GB')} characters.</p>{/if}
     {#if error}<p class="warning" role="alert">{error}</p>{/if}
-    <div class="actions"><button class="btn primary" type="submit" disabled={busy || blocked}>{confirmLabel}</button><button class="btn quiet" type="button" disabled={busy} onclick={oncancel}>Cancel</button></div>
+    <div class="actions"><button class="btn primary" type="submit" disabled={busy || blocked}>{confirmLabel}</button><button class="btn quiet" type="button" disabled={busy} onclick={cancel}>Cancel</button></div>
   </form>
 </WorkspaceDialog>
 

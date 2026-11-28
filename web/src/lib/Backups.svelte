@@ -1,6 +1,6 @@
 <script lang="ts">
   import Skeleton from './Skeleton.svelte'
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import {
     backupDownloadUrl, createBackupRemote, deleteBackup, deleteBackupRemote, deleteBackupRemoteCopy, getBackupStatus,
     listBackupRemoteCopies, pruneBackupCopies, runBackupNow, restoreUserBackup, saveBackupSettings, shipBackupCopies,
@@ -10,6 +10,7 @@
   } from './api'
   import CopyButton from './CopyButton.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
+  import PasswordInput from './PasswordInput.svelte'
   import CollectionPanel from './CollectionPanel.svelte'
   import {
     fenceSentence, fenceWatch, moveFeatures,
@@ -46,6 +47,14 @@
   let editing = $state<BackupRemote | null>(null)
   let deleteFor = $state<BackupItem | null>(null)
   let deleteRemoteFor = $state<BackupRemote | null>(null)
+  let pruneAsked = $state(false), removeCopyFor = $state<{ name: string; item: BackupItem } | null>(null)
+  // A copy sealed with a password that is no longer stored is asked for in the page's own dialog, where it is hidden
+  // as it is typed and a password manager can fill it. `done` gets '' when the person cancels.
+  let passwordAsk = $state<{ why: string; done: (password: string) => void } | null>(null), typedPassword = $state('')
+  const askPassword = (why: string) => new Promise<string>(done => { typedPassword = ''; passwordAsk = { why, done }; void tick().then(() => document.getElementById('backup-copy-password')?.focus()) })
+  const answerPassword = (password: string) => { const ask = passwordAsk; passwordAsk = null; typedPassword = ''; ask?.done(password) }
+  // shortcut: the server names no code for "this copy needs a password", so the sentence is read; branch on ApiError.code once it sends one.
+  const needsPassword = (text: string) => text.toLowerCase().includes('password')
   let restoreFor = $state<BackupItem | null>(null)
   let fence = $state<Fence>(fenceWatch.get())
   const isOwner = $derived(admin && role === 'owner')
@@ -203,8 +212,8 @@
     busy = `verify:${item.id}`
     try {
       let result = await verifyBackup(admin, item.id)
-      if (!result.ok && result.problems.join(' ').toLowerCase().includes('password')) {
-        const password = prompt('This copy is protected with a password. Enter it to verify the copy:')
+      if (!result.ok && needsPassword(result.problems.join(' '))) {
+        const password = await askPassword('Enter it to verify the copy.')
         if (password) result = await verifyBackup(admin, item.id, password)
       }
       verified = { ...verified, [item.id]: result }
@@ -369,7 +378,7 @@
   }
 
   async function applyRetention() {
-    if (!confirm('Apply retention now? This deletes copies older than the counts set here and at each destination.')) return
+    pruneAsked = false
     busy = 'prune'
     saved = ''
     try {
@@ -390,7 +399,7 @@
   }
 
   async function removeRemoteCopy(name: string, item: BackupItem) {
-    if (!confirm(`Remove ${item.id} from ${name}? What this machine holds is left alone.`)) return
+    removeCopyFor = null
     busy = `remote-copy:${item.id}`
     try {
       await deleteBackupRemoteCopy(admin, name, item.id)
@@ -637,8 +646,8 @@
                     r = await restoreUserBackup(restoreFor!.id)
                   } catch (e) {
                     const message = e instanceof Error ? e.message : String(e)
-                    if (!message.toLowerCase().includes('password')) throw e
-                    const password = prompt('This copy is protected with a password. Enter it to restore your library:')
+                    if (!needsPassword(message)) throw e
+                    const password = await askPassword('Enter it to restore your library.')
                     if (!password) throw e
                     r = await restoreUserBackup(restoreFor!.id, password)
                   }
@@ -732,7 +741,7 @@
             <button type="button" class="btn" onclick={copyOffsite} disabled={busy === 'offsite'}>
               {busy === 'offsite' ? 'Copying…' : 'Copy offsite now'}
             </button>
-            <button type="button" class="btn" onclick={applyRetention} disabled={busy === 'prune'}>
+            <button type="button" class="btn" onclick={() => (pruneAsked = true)} disabled={busy === 'prune'}>
               {busy === 'prune' ? 'Applying…' : 'Apply retention now'}
             </button>
           {/if}
@@ -799,7 +808,7 @@
                         <li>
                           <code>{c.id}</code><span>{when(c.takenAt)} · {bytes(c.bytes)}</span>
                           {#if canEdit}
-                            <button type="button" class="btn quiet danger" onclick={() => removeRemoteCopy(r.name, c)}
+                            <button type="button" class="btn quiet danger" onclick={() => (removeCopyFor = { name: r.name, item: c })}
                               disabled={busy === `remote-copy:${c.id}`}>Remove</button>
                           {/if}
                         </li>
@@ -987,6 +996,21 @@
 {#if deleteFor}
   <ConfirmDialog title="Delete this local backup?" body={`Delete ${deleteFor.id} from this machine? Copies at destinations are left alone.`} confirmLabel="Delete backup" danger oncancel={() => (deleteFor = null)} onconfirm={() => { if (deleteFor) void removeItem(deleteFor) }} />
 {/if}
+{#if pruneAsked}
+  <ConfirmDialog title="Apply retention now?" body="Every copy older than the count kept is deleted, on this machine and at each destination by its own count. Deleted copies cannot be brought back." confirmLabel="Delete older copies" danger oncancel={() => (pruneAsked = false)} onconfirm={() => void applyRetention()} />
+{/if}
+{#if removeCopyFor}
+  <ConfirmDialog title="Remove this copy from the destination?" body={`Remove ${removeCopyFor.item.id} from ${removeCopyFor.name}? What this machine holds is left alone.`} confirmLabel="Remove copy" danger oncancel={() => (removeCopyFor = null)} onconfirm={() => { if (removeCopyFor) void removeRemoteCopy(removeCopyFor.name, removeCopyFor.item) }} />
+{/if}
+{#if passwordAsk}
+  <ConfirmDialog title="This copy needs its password" body={`It was sealed with a copy password that is not stored here. ${passwordAsk.why}`} confirmLabel="Use this password" oncancel={() => answerPassword('')} onconfirm={() => answerPassword(typedPassword)}>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="ask-password" onkeydown={event => { if (event.key === 'Enter' && typedPassword) { event.preventDefault(); answerPassword(typedPassword) } }}>
+      <label for="backup-copy-password">Copy password</label>
+      <PasswordInput id="backup-copy-password" bind:value={typedPassword} autocomplete="off" />
+    </div>
+  </ConfirmDialog>
+{/if}
 {#if deleteRemoteFor}
   <ConfirmDialog title="Remove this destination?" body={`Remove ${deleteRemoteFor.name}? Existing copies in its bucket are left alone.`} confirmLabel="Remove destination" danger oncancel={() => (deleteRemoteFor = null)} onconfirm={() => { if (deleteRemoteFor) void removeRemote(deleteRemoteFor) }} />
 {/if}
@@ -1131,4 +1155,6 @@
   }
   @media (pointer: coarse) { .scope, .subtab, .search input, .copy-actions .btn { min-height: 44px; } }
   @media (prefers-reduced-motion: no-preference) { .scope { transition: background-color 0.15s, border-color 0.15s, color 0.15s; } }
+  .ask-password{display:grid;gap:6px;margin-top:12px}.ask-password label{font-weight:600}
+  @media(pointer:coarse){.recovery>summary{padding-block:11px}}
 </style>

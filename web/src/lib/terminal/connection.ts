@@ -109,6 +109,10 @@ export class TerminalConnection {
   canSend(): boolean { return this.state === 'live' && this.socket?.readyState === WebSocket.OPEN }
   resize(cols: number, rows: number): boolean { if (this.state === 'live' && this.socket?.readyState === WebSocket.OPEN) {try {this.socket.send(JSON.stringify({ type: 'resize', cols, rows }));return true}catch{this.interrupt(this.epoch,'Resize interrupted; restoring the existing shell.')}} return false }
   recover() { if (this.state === 'reconnecting' || this.state === 'connecting') { this.backoff = 1000; void this.connect() } }
+  /** The network dropped and came back. A socket that still reads as open may be dead with no close frame, and typing
+   *  into it is lost, so a live one is replaced; the shell itself is untouched.
+   *  shortcut: only a drop the browser reports is caught, a sleep that fires no offline event is not; add a server heartbeat if that is seen. */
+  reconnect() { if (this.state === 'live') { this.backoff = 1000; this.interrupt(this.epoch, 'The network changed. Restoring the existing shell…') } else this.recover() }
   detach() { this.manual = true; ++this.epoch; this.clear(); this.set('detached', 'Disconnected from this browser. The shell keeps running on the machine.') }
   dispose() { this.disposed = true; this.manual = true; ++this.epoch; this.clear() }
 }

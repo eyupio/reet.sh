@@ -4,7 +4,7 @@ reet.sh can hold your sign-in, session cookies and personal tokens, so we take s
 
 ## Supported versions
 
-Security fixes go into the latest release and the `latest` image. Please upgrade before reporting if you are behind.
+Security fixes go into the latest release, which is what the `latest` image is. The `dev` image follows `main` and gets a fix first. Please upgrade before reporting if you are behind.
 
 ## Reporting a vulnerability
 
@@ -74,6 +74,10 @@ This is what reet.sh trusts, what it can do to your machines, and what each swit
 
 - A machine can read any private skill bundle of its own account by id (it installs them); it cannot read another account's.
 - Failed machine-secret attempts are not rate-limited. Each secret is 192 random bits, so guessing one is not practical.
+- Failed password sign-ins are limited per address (60 a minute), per email from one address (5 a minute) and per email from anywhere (100 an hour). Anybody can fill the last one for any email, so once it is full it refuses wrong passwords only: the right password still signs in, and nobody can keep an account, the owner's included, locked out by guessing at it. It follows that the hourly cap does not stop a guess that happens to be right; what bounds guessing is the two per-address limits, so use a long password. Set `REET_TRUSTED_PROXIES` behind a reverse proxy, or every visitor shares the proxy's address.
+- A password reset can be asked for 5 times a minute per email and per address, and one email is sent at most 5 reset mails an hour, whoever asks. Past that the answer is the same and nothing is sent.
+- Activity (the audit trail) records each change with a source taken from how the request signed in, not from anything the caller sends: `ui` for a browser session, `mcp` with the connection's name for a call made through the `/mcp` endpoint, and `token` for a personal API token. A token's holder may say what it is (the stdio MCP bridge does); that is stored as `claimedClient` and is a claim only. With `REET_AUTH=token` or `none` there is one credential or none, so every change is `ui`. A scan report still chooses between `scan` and `import` with a header, and some changes that finish in the background (a software or setup batch, a terminal launch, an upload) are recorded as `ui` whoever asked.
+- Activity is kept for 365 days, then deleted. `REET_EVENTS_KEEP_DAYS` changes that; `0` keeps it for ever. A row that could not be written is logged by the server.
 - If you turn on single sign-on (`REET_OIDC_ISSUER`, see [docs/single-sign-on.md](docs/single-sign-on.md)), keep `REET_OIDC_LINK_BY_EMAIL` off unless your provider verifies every address it issues, keep `REET_OIDC_AUTO_CREATE` off unless anyone who can sign in there should get a reet.sh account, and put the client secret in `REET_OIDC_CLIENT_SECRET_FILE`. The owner always keeps password sign-in, so a provider outage never locks the instance.
 - Back up `reet.db` and the exported JSON somewhere you control.
 - The controller makes outbound requests to keep its own copy of each skill added by link: GitHub archives from `codeload.github.com` (up to 128 MiB each) and `https://<host>/.well-known/agent-skills/` for a skill from a site's index. If your network limits egress, allow those hosts or expect such skills to show "Couldn't fetch the files".

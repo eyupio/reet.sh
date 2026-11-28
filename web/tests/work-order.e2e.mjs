@@ -235,5 +235,124 @@ try {
    expect(w.errors).toEqual([])
   } finally { await w.context.close() }
  }
+ // The outcome's own menu offers "Copy for your agent": the work report text an outside agent reads and can answer
+ // with a work order naming continues, starting exactly as internal/gaffer/workreport.go writes it.
+ {
+  const continueId='c'.repeat(32)
+  const workReportText=`---
+reet: work-report/1
+outcome: ${continueId}
+objective: Add CSV export to the reports page
+state: running
+---
+
+## Pipeline: Export endpoint
+state: following
+stage in hand: test
+
+- plan: done
+- code: done
+- review: done
+- test: in hand
+`
+  const outcomeRecord={id:continueId,revision:3,objective:'Add CSV export to the reports page',state:'settled',note:'',agentId:'a1',projectId:'p-reports',projectName:'reports-api',dir:'/work/reports-api',tool:'claude',model:'opus',providerId:pid,maxReviews:12,hours:24,createdAt:now-3600000,updatedAt:now,sessions:[
+   {key:'a',title:'Export endpoint',prompt:'Add GET /reports/{id}/export.csv for billing.',state:'following',note:'The test stage is under way.',sessionId:'s1',conversationId:'1'.repeat(32),updatedAt:now,stage:3,stages:[
+    {kind:'plan',tool:'claude',model:'opus',state:'done',requestId:'r'},
+    {kind:'code',tool:'claude',model:'opus',state:'done',requestId:'r'},
+    {kind:'review',tool:'claude',model:'opus',state:'done',requestId:'r'},
+    {kind:'test',tool:'claude',model:'opus',state:'running',requestId:'r'},
+   ]},
+  ]}
+  const f=fixture()
+  f.routes['/api/v2/gaffer/outcomes']={outcomes:[outcomeRecord]}
+  f.routes[`/api/v2/gaffer/outcomes/${continueId}/work-report`]={text:workReportText}
+  const w=await openWorkspace(browser,{width:1280,height:1000,terminalMachines:machines,routes:f.routes})
+  await w.context.grantPermissions(['clipboard-read','clipboard-write'])
+  try {
+   const page=w.page
+   await page.goto(base+'/factory')
+   await expect(page.getByRole('heading',{name:'Export endpoint',level:2,exact:true})).toBeVisible()
+   await page.getByRole('button',{name:'More for this outcome',exact:true}).click()
+   await page.getByRole('button',{name:'Copy for your agent',exact:true}).click()
+   await expect(page.getByRole('status').filter({hasText:'Copied the work report'})).toBeVisible()
+   const copied=await page.evaluate(()=>navigator.clipboard.readText())
+   expect(copied.startsWith('---\nreet: work-report/1')).toBe(true)
+   expect(copied).toBe(workReportText)
+   expect(w.errors).toEqual([])
+  } finally { await w.context.close() }
+ }
+ // A work order carrying continues opens the plan step in an adding mode on that outcome: headed "Add to", the
+ // project, crew and settings controls gone, and Approve and add posts to the outcome's own add-pipelines route.
+ {
+  const continueId='c'.repeat(32)
+  const continueOutcome={id:continueId,revision:3,objective:'Add CSV export to the reports page',state:'settled',note:'',agentId:'a1',projectId:'p-reports',projectName:'reports-api',dir:'/work/reports-api',tool:'claude',model:'opus',providerId:pid,maxReviews:12,hours:24,createdAt:now-3600000,updatedAt:now,sessions:[
+   {key:'a',title:'Export endpoint',prompt:'Add GET /reports/{id}/export.csv for billing.',state:'following',note:'The test stage is under way.',sessionId:'s1',conversationId:'1'.repeat(32),updatedAt:now,stage:3,stages:[
+    {kind:'plan',tool:'claude',model:'opus',state:'done',requestId:'r'},
+    {kind:'code',tool:'claude',model:'opus',state:'done',requestId:'r'},
+    {kind:'review',tool:'claude',model:'opus',state:'done',requestId:'r'},
+    {kind:'test',tool:'claude',model:'opus',state:'running',requestId:'r'},
+   ]},
+  ]}
+  const continueText=`---
+reet: work-order/1
+continues: ${continueId}
+---
+
+## Pipeline: Export docs
+
+stages: code, pr
+
+Document the export endpoint.
+
+### Criteria
+
+- The README lists the new endpoint
+`
+  const continueOrder={objective:'',continues:continueId,sessions:[{title:'Export docs',prompt:'Document the export endpoint.',stages:[{kind:'code'},{kind:'pr'}],criteria:['The README lists the new endpoint']}]}
+  const continueCheck={order:continueOrder,problems:[],projectId:'',pathwayId:'',notes:[]}
+  const f=fixture(),added=[]
+  f.routes['/api/v2/gaffer/work-orders/check']=request=>{const {text}=request.postDataJSON();f.box.checks.push(text);return continueCheck}
+  f.routes[`/api/v2/gaffer/outcomes/${continueId}`]=continueOutcome
+  f.routes[`/api/v2/gaffer/outcomes/${continueId}/sessions`]=request=>{
+   const input=request.postDataJSON();added.push(input)
+   const piece=input.sessions[0]
+   return {...continueOutcome,revision:continueOutcome.revision+1,state:'starting',sessions:[...continueOutcome.sessions,{key:'z',title:piece.title,prompt:piece.prompt,criteria:(piece.criteria??[]).map((text,n)=>({id:String(n),text,revision:1})),state:'waiting',note:'Waiting its turn.',updatedAt:now,stage:0,stages:(piece.stages??[]).map(s=>({...s,state:'pending',requestId:'r'}))}]}
+  }
+  const w=await openWorkspace(browser,{width:1280,height:1000,terminalMachines:machines,routes:f.routes})
+  try {
+   const dialog=await openOutcome(w)
+   await dialog.getByRole('textbox',{name:'Outcome',exact:true}).fill(continueText)
+   await expect(dialog.getByText('This is a work order.',{exact:false})).toBeVisible()
+   await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+   expect(f.box.checks).toEqual([continueText])
+   const page=w.page,open=page.getByRole('dialog')
+   await expect(open).toHaveAccessibleName('Add to “Add CSV export to the reports page”')
+   const steps=open.getByRole('list',{name:'Steps',exact:true})
+   await expect(steps.locator('[aria-current="step"]')).toHaveText('2Plan')
+   // The outcome's own project, crew and settings are fixed: nothing here lets the person change them.
+   await expect(open.getByRole('combobox',{name:'Project',exact:true})).toHaveCount(0)
+   await expect(open.getByText('Choose who does what',{exact:true})).toHaveCount(0)
+   await expect(open.getByRole('group',{name:'Approvals',exact:true})).toHaveCount(0)
+   await expect(open.getByRole('button',{name:/^Approve and start/})).toHaveCount(0)
+   const plan=open.getByRole('list',{name:'Planned sessions',exact:true})
+   await expect(plan.locator(':scope > li')).toHaveCount(1)
+   await expect(open.getByRole('textbox',{name:'Pipeline 1 title',exact:true})).toHaveValue('Export docs')
+   await expect(open.getByRole('textbox',{name:'Criterion 1 for pipeline 1',exact:true})).toHaveValue('The README lists the new endpoint')
+   const approve=open.getByRole('button',{name:'Approve and add',exact:true})
+   await expect(approve).toBeEnabled()
+   await approve.click()
+   await expect(open.getByRole('status')).toHaveText(/^Starting session \d of \d\./)
+   expect(added).toHaveLength(1)
+   const sent=added[0]
+   expect(sent.revision).toBe(3)
+   expect(sent.sessions[0].title).toBe('Export docs')
+   expect(sent.sessions[0].criteria).toEqual(['The README lists the new endpoint'])
+   const codeStage=sent.sessions[0].stages.find(stage=>stage.kind==='code')
+   expect(codeStage.tool).toBe('claude')
+   const prStage=sent.sessions[0].stages.find(stage=>stage.kind==='pr')
+   expect(prStage.tool).toBe('claude')
+   expect(w.errors).toEqual([])
+  } finally { await w.context.close() }
+ }
  console.log('work-order.e2e.mjs: all assertions passed')
 } finally { await browser.close() }

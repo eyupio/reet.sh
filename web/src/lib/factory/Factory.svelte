@@ -3,7 +3,7 @@
   // and what is finished, beside the detail of the one chosen (on a narrow screen, the detail is a screen of its own).
   // Reading the page starts nothing; the only things that act are the buttons, and each says what it does.
   import { onMount, tick } from 'svelte'
-  import { addGafferPipelines, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, listGafferGoals, listGafferOutcomes, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession } from '../api'
+  import { addGafferPipelines, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, listGafferGoals, listGafferOutcomes, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession } from '../api'
   import { chatToolName, folderProjectList, listFolderProjects, listProjectGroups, machineHealth, terminalMachines, terminalSessions, TerminalError, type FolderProject, type ProjectGroup, type TerminalSession } from '../terminal/api'
   import { UnauthorizedError } from '../api'
   import { projectRunning, projectWorktrees } from '../home'
@@ -318,6 +318,13 @@
     } catch (e) { fail(e, 'Gaffer could not report on this outcome.') }
     reporting = ''
   }
+  // Copies the outcome's work report: text an outside agent can read and answer with a work order naming `continues`.
+  async function copyReport(record: Outcome) {
+    if (busy) return
+    notice = ''; bad = false
+    try { await navigator.clipboard.writeText(await getWorkReport(record.id)); notice = 'Copied the work report to your clipboard.' }
+    catch (e) { fail(e, 'The work report could not be copied.') }
+  }
   // Every proposal starts ticked, whoever asked for the report and whenever the page was opened; nothing is added until the person says so.
   const ticked = (record: Outcome) => picked[record.id] ?? (record.report?.proposals ?? []).map(item => item.title)
   const chosenProposals = (record: Outcome) => (record.report?.proposals ?? []).filter(item => ticked(record).includes(item.title))
@@ -520,7 +527,7 @@
   }
   const choose = (choice: NeedChoice, record: Outcome, piece: GafferOutcomeSession) => choice.id === 'review' ? reviewDelivery(record, piece) : choices?.choose(choice, record, piece)
   const actions: DetailActions = {
-    choose, setDecisions, setYolo, mergeMode, report, loadHistory, stop, putAway, pick,
+    choose, setDecisions, setYolo, mergeMode, report, loadHistory, stop, putAway, pick, copyReport: record => void copyReport(record),
     retry: (record, piece) => choose({ id: 'restart', label: 'Try again' }, record, piece),
     releasing: record => choices?.release(record), deleting: record => { deleting = record }, adding: record => { adding = record }, savingTemplate: record => { savingTemplate = record }, openTemplate: id => { templateWanted = id; templatesOpen = true },
     moving: ({ record, piece }) => choose({ id: 'move', label: 'Move on' }, record, piece),

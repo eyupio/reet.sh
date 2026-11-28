@@ -4,7 +4,7 @@
   // controller start each session through the ordinary launch and put it in Gaffer's care. This dialog only watches:
   // the work carries on if it is closed. Nothing starts on the model's say-so: a proposed session is text until Approve.
   import { onMount, tick, untrack } from 'svelte'
-  import { ApiError, checkWorkOrder, createGafferOutcome, diffGafferTemplate, getGafferCrew, getGafferTemplate, launchGafferTemplate, type Template, type TemplateDiff, type TemplateLaunchInput, type GafferOutcomeInput, saveGafferCrew, type GafferCrew, getGafferOutcome, getGafferSettings, getProfile, getYoloSetting, listGafferPathways, listModelFavourites, planGafferOutcome, type GafferOutcomePlan, type Pathway, type GafferPlanPhase, stopGafferOutcome, type GafferOutcome, type GafferProvider, type YoloSetting } from './api'
+  import { ApiError, addGafferPipelines, checkWorkOrder, createGafferOutcome, diffGafferTemplate, getGafferCrew, getGafferTemplate, launchGafferTemplate, type Template, type TemplateDiff, type TemplateLaunchInput, type GafferOutcomeInput, saveGafferCrew, type GafferCrew, getGafferOutcome, getGafferSettings, getProfile, getYoloSetting, listGafferPathways, listModelFavourites, planGafferOutcome, type GafferOutcomePlan, type Pathway, type GafferPlanPhase, stopGafferOutcome, type GafferOutcome, type GafferProvider, type YoloSetting } from './api'
   import CopyButton from './CopyButton.svelte'
   import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalMachines, type FolderProject, type TerminalMachine } from './terminal/api'
   import { imageFiles } from './terminal/upload'
@@ -24,7 +24,7 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
-  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type CrewTier, type PlanSession, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, type WorkOrderProblem } from './gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, short, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type CrewTier, type PlanSession, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, type WorkOrderProblem } from './gafferOutcome'
   import StageParts from './factory/StageParts.svelte'
   import LaunchReadiness from './factory/LaunchReadiness.svelte'
   import TemplateChanges from './factory/TemplateChanges.svelte'
@@ -103,6 +103,10 @@
   // the pipelines once the paste is read. workOrderEl is the problem list, focused so the person lands on it.
   const isWO = $derived(isWorkOrder(objective))
   let workOrderProblems = $state<WorkOrderProblem[]>([]), workOrderNotes = $state<string[]>([]), workOrderEl = $state<HTMLElement>()
+  // A work order carrying `continues: <id>`: the outcome its pipelines are added to, instead of a new one. Set once
+  // the order is checked clean and that outcome is read; it puts the plan step in an adding mode of its own, distinct
+  // from Factory.svelte's unrelated `adding` (the simpler AddPipelines.svelte dialog this one does not use).
+  let continuing = $state<GafferOutcome | null>(null)
   const replyProblem = $derived(replyBlocker(reply))
   let maxReviews = $state(12), hours = $state(24)
   // The pathway every pipeline follows, or '' for the stages chosen here. A failed read offers none, and the dialog is as it was.
@@ -263,7 +267,9 @@
   onMount(() => { void getGafferCrew(life.signal).then(answer => { if (life.signal.aborted) return; if (answer.saved) { savedCrew = answer.crew; crewRead = 'saved'; if (answer.crew.gafferDecides) automation = true } else crewRead = 'empty' }).catch(() => { if (!life.signal.aborted) crewRead = 'failed' }) })
   $effect(() => {
     const host = machine?.agentId, available = tools, saved = savedCrew
-    if (!host || !available.includes(tool) || crewRead === 'reading' || crewMachine === host) return
+    // Adding to an outcome from a work order keeps that outcome's own agent for every tier: there is no crew editor
+    // here to apply the saved crew into.
+    if (!host || !available.includes(tool) || crewRead === 'reading' || crewMachine === host || continuing) return
     crewMachine = host
     untrack(() => {
       for (const { tier } of CREW_TIERS) applySavedTier(tier)
@@ -413,7 +419,7 @@
     return split.length > 1 ? split.map(part => ({ stage, crew: tierLabel(part.tier), readiness: tierReady[part.tier] })) : [{ stage, crew: tierLabel(stageTier(kind, item).tier), readiness: tierReady[stageTier(kind, item).tier] }]
   }))))
   const unknownCrew = $derived(crewRead === 'failed' && pathwayRuns.some(run => run.origin === 'unknown-crew') ? 'Your saved Factory crew could not be read, so reet cannot tell which agent this pathway’s stages run on. Nothing can start until the crew can be read.' : '')
-  const approveBlocker = $derived(crewRead === 'reading' ? 'Reading your saved Factory crew…' : (template && blocker) || (pathway ? planBlocker(sessions.map(item => ({ ...item, stages: undefined })), room) : planBlocker(sessions, room) || partsBlocker(sessions)) || unknownCrew || launch.blocker || (template && gaps.length && !skipOk ? 'Tick “Start without these skills” to go on, or choose another version.' : '') || (runTools.includes('antigravity') && !trust ? `Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or ${pathway ? 'change the stage in the pathway' : 'choose another agent'}.` : ''))
+  const approveBlocker = $derived(crewRead === 'reading' ? 'Reading your saved Factory crew…' : (template && blocker) || (pathway ? planBlocker(sessions.map(item => ({ ...item, stages: undefined })), room) : planBlocker(sessions, room) || partsBlocker(sessions)) || unknownCrew || launch.blocker || (template && gaps.length && !skipOk ? 'Tick “Start without these skills” to go on, or choose another version.' : '') || (!continuing && runTools.includes('antigravity') && !trust ? `Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or ${pathway ? 'change the stage in the pathway' : 'choose another agent'}.` : ''))
   // A machine that is only locked is waiting, not failing: the hold is said quietly.
   const waitOnly = $derived(!!approveBlocker && approveBlocker === launch.blocker && launch.waiting === launch.blocked)
   // The status by Approve is one element for good, so that a blocker clearing is announced as well as one appearing.
@@ -487,7 +493,7 @@
   async function ask() {
     if (planning || cloning || blocker || !provider) return
     if (!(await ensureProject()) || !project) return
-    planning = true; planError = ''; reply = ''; planThread = []; declined = false
+    planning = true; planError = ''; reply = ''; planThread = []; declined = false; continuing = null
     const signal = planBegin()
     try {
       const plan = await planGafferOutcome(provider, { objective: objective.trim(), project: project.name, sessions: wanted }, signal, phase => { planPhase = phase })
@@ -502,14 +508,14 @@
   async function writeOwn() {
     if (cloning || blocker) return
     if (!(await ensureProject())) return
-    summary = ''; sessions = [{ key: key(), title: '', prompt: '', stages: [...DEFAULT_STAGES] }]; planError = ''; reply = ''; planThread = []; declined = false; followPlan(); step = 'plan'
+    summary = ''; sessions = [{ key: key(), title: '', prompt: '', stages: [...DEFAULT_STAGES] }]; planError = ''; reply = ''; planThread = []; declined = false; continuing = null; followPlan(); step = 'plan'
   }
   // A pasted work order asks nothing of a model: it is checked against this account's own projects, pathways and
   // outcomes, then opens the plan review already filled in. It needs no provider and no project chosen beforehand,
   // since the order can name its own.
   async function readWorkOrder() {
     if (planning) return
-    planning = true; planError = ''; workOrderProblems = []; workOrderNotes = []
+    planning = true; planError = ''; workOrderProblems = []; workOrderNotes = []; continuing = null
     try {
       const res = await checkWorkOrder(objective, life.signal)
       if (res.problems.length || !res.order) {
@@ -519,8 +525,14 @@
         return
       }
       const order = res.order
+      // continues: the pipelines go to that outcome, on its own project and agent, not a new one. The server refuses
+      // a work order that names both continues and crew, so order.crew is never set here.
+      if (order.continues) {
+        try { continuing = await getGafferOutcome(order.continues, life.signal) }
+        catch (e) { if (!life.signal.aborted) planError = e instanceof Error ? e.message : 'The outcome to add to could not be read.'; return }
+        projectId = continuing.projectId; tool = continuing.tool; model = continuing.model ?? ''; effort = ''
+      } else if (res.projectId) projectId = res.projectId
       objective = order.objective
-      if (res.projectId) projectId = res.projectId
       if (res.pathwayId) { pathwayId = res.pathwayId; pathwayTouched = true }
       workOrderNotes = res.notes
       summary = ''; reply = ''; planThread = []; declined = false
@@ -638,6 +650,24 @@
       startError = e instanceof Error ? e.message + (mayHaveArrived(e) ? ' It may not have arrived. Trying again is safe: it starts once.' : '') : 'The outcome was not saved. Nothing was started.'
     } finally { busy = false }
   }
+  // Adding pipelines to the outcome a work order's `continues` named, instead of starting a new one. The outcome's
+  // own project, agent and settings are not sent again: only the stages, tiers, parts and criteria the plan review
+  // built, exactly as a new outcome's own sessions carry them.
+  async function approveAdd() {
+    if (busy || approveBlocker || !continuing) return
+    busy = true; startError = ''
+    const target = continuing
+    const body = sessions.map((item, at) => ({ title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? {} : { stages: sentStages[at] }) }))
+    try {
+      record = await addGafferPipelines(target, body, life.signal, pathway ? pathway.id : undefined)
+      continuing = null; step = 'results'
+      watch(record.id)
+      await onstarted()
+    } catch (e) {
+      if (life.signal.aborted) return
+      startError = e instanceof Error ? e.message : 'The pipelines were not added. Nothing was started.'
+    } finally { busy = false }
+  }
   async function startFromTemplate() {
     const one = tpl
     if (busy || approveBlocker || !provider || !project || !tool || !one || (gaps.length && !skipOk)) return
@@ -672,7 +702,7 @@
   onMount(() => () => clearInterval(watching))
 </script>
 
-<WorkspaceDialog title="New Factory outcome" {onclose}>
+<WorkspaceDialog title={continuing ? `Add to “${short(continuing.objective)}”` : 'New Factory outcome'} {onclose}>
   <div class="outcome">
     <ol class="steps" aria-label="Steps">
       {#each [['objective', template ? 'Template' : 'Outcome'],['plan','Plan'],['results','Start']] as [id,name],index (id)}<li aria-current={step===id?'step':undefined} class:done={['objective','plan','results'].indexOf(step)>index}><span class="n">{index+1}</span>{name}</li>{/each}
@@ -737,7 +767,8 @@
         <div class="actions"><button class="btn primary" type="button" disabled={busy || tplReading || !!approveBlocker} aria-describedby={[merging ? `${formId}-merging` : '', approveBlocker ? `${formId}-blocker` : ''].filter(Boolean).join(' ') || undefined} onclick={() => void startFromTemplate()}>{busy ? 'Starting…' : `Start ${sessions.length} ${sessions.length === 1 ? 'pipeline' : 'pipelines'} from this template`}</button><button class="btn quiet" type="button" disabled={busy} onclick={leaveTemplate}>Back</button></div>
       {/if}
     {:else if step === 'plan'}
-      <p class="objective"><span class="eyebrow">Outcome</span>{objective.trim()}</p>
+      {#if continuing}<p class="hint">Adds to “{continuing.objective}” in {continuing.projectName || 'its project'}, on {chatToolName(continuing.tool)}{continuing.model ? ` · ${continuing.model}` : ''}. The outcome’s own project, crew and settings stay as they are.</p>
+      {:else}<p class="objective"><span class="eyebrow">Outcome</span>{objective.trim()}</p>{/if}
       <!-- A change of radio, or a click on one (the checked suggestion included), is the person's own choice; Tab past is not. -->
       {#if !declined}<div class="pathway-choice" onclick={touchPathway} onchange={touchPathway} role="presentation"><PathwayChoice bind:pathways bind:value={pathwayId} {suggested}/></div>{/if}
       {#if planThread.length}
@@ -751,9 +782,11 @@
         <p class="declined" role="status">Proposal declined. Nothing was started. Reply below to tell Gaffer what you want instead, or go back to the outcome.</p>
       {:else}
       <p class="hint">{project?.name}. Each row below is a pipeline: edit its brief{pathway ? '' : ', and tick the stages it runs through'}. The first stage starts with the prompt shown{project?.isRepo ? ', in its own worktree' : ''}; later stages take over in the same folder.</p>
+      {#if !continuing}
       <ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={busy} busy={imageUploading} error={imageError} />
       {#if images.length}<p class="hint" role="status">{images.length === 1 ? 'The attached image travels' : `All ${images.length} attached images travel`} with every pipeline this outcome starts.</p>{/if}
-      {#if !pathway}{@render crewDetails()}{/if}
+      {/if}
+      {#if !pathway && !continuing}{@render crewDetails()}{/if}
       {@render readinessPanel()}
       {#if workOrderNotes.length}<ul class="hint work-order-notes">{#each workOrderNotes as note (note)}<li>{note}</li>{/each}</ul>{/if}
       <ol class="plan" aria-label="Planned sessions">
@@ -798,7 +831,7 @@
         </li>{/each}
       </ol>
       {#if sessions.length < cap}<button class="btn quiet add" type="button" onclick={addSession}>Add a pipeline</button>{/if}
-      {@render launchChoices()}
+      {#if !continuing}{@render launchChoices()}{/if}
       <p class="status" class:warning={!!approveBlocker && !waitOnly} class:hint={!approveBlocker || waitOnly} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (blockerSeen ? 'Nothing is holding the plan now.' : '')} /></p>
       {#if !approveBlocker && !limitsOk}<p class="warning" role="status">Choose a whole number of reviews from 1 to 48 and hours from 1 to 168.</p>{/if}
       {#if startError}<p class="warning" role="alert">{startError}</p>{/if}
@@ -814,7 +847,7 @@
       </section>
       <div class="actions">
         {#if declined}<button class="btn" type="button" onclick={() => step = 'objective'}>Back to the outcome</button>
-        {:else}<button class="btn primary" type="button" disabled={busy || planning || !!approveBlocker || !limitsOk} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void approve()}>{busy ? 'Saving the plan…' : `Approve and start ${sessions.length} ${sessions.length === 1 ? 'pipeline' : 'pipelines'}`}</button><button class="btn quiet" type="button" disabled={busy || planning} onclick={() => declining = true}>Decline proposal</button><button class="btn quiet" type="button" disabled={busy || planning} onclick={() => step = 'objective'}>Back</button>{/if}
+        {:else}<button class="btn primary" type="button" disabled={busy || planning || !!approveBlocker || !limitsOk} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void (continuing ? approveAdd() : approve())}>{continuing ? (busy ? 'Adding…' : 'Approve and add') : busy ? 'Saving the plan…' : `Approve and start ${sessions.length} ${sessions.length === 1 ? 'pipeline' : 'pipelines'}`}</button><button class="btn quiet" type="button" disabled={busy || planning} onclick={() => declining = true}>Decline proposal</button><button class="btn quiet" type="button" disabled={busy || planning} onclick={() => step = 'objective'}>Back</button>{/if}
       </div>
     {:else if record}
       <p class="objective"><span class="eyebrow">Outcome</span>{record.objective}</p>
@@ -915,7 +948,7 @@
         {#if launch.causes.length}<ul>{#each launch.causes as cause (cause.text)}<li class={cause.waiting ? 'waiting' : cause.level}>
           <span class="mark" aria-hidden="true">{cause.waiting ? '!' : cause.level === 'blocked' ? '✕' : cause.level === 'look' ? '!' : '·'}</span>
           <span class="text"><strong>{cause.waiting ? 'Waiting to be unlocked' : cause.level === 'blocked' ? 'Cannot start' : cause.level === 'look' ? 'Look at' : 'Note'}</strong> · {cause.machine ? 'Every stage' : pathway ? `Used by ${inWords(cause.stages)}` : `${inWords(cause.crews)} ${cause.crews.length === 1 ? 'crew' : 'crews'}, used by ${inWords(cause.stages)}`}. <Sentence text={cause.text} /></span>
-          {#if cause.level !== 'note' && !cause.machine && !pathway}<button class="btn" type="button" onclick={() => void chooseWho(cause.crews)}>Choose who does what<span class="sr-only"> for the {inWords(cause.crews)} {cause.crews.length === 1 ? 'crew' : 'crews'}</span></button>{/if}
+          {#if cause.level !== 'note' && !cause.machine && !pathway && !continuing}<button class="btn" type="button" onclick={() => void chooseWho(cause.crews)}>Choose who does what<span class="sr-only"> for the {inWords(cause.crews)} {cause.crews.length === 1 ? 'crew' : 'crews'}</span></button>{/if}
         </li>{/each}</ul>{/if}
       </section>{/if}
 {/snippet}

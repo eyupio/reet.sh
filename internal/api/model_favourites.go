@@ -48,7 +48,7 @@ func (s *server) modelFavouriteAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if created {
-		s.event(s.uid(r), "ui", "model-favourite-added", "", map[string]any{"tool": in.Tool, "model": in.Model})
+		s.event(s.uid(r), eventSource(r), "model-favourite-added", "", map[string]any{"tool": in.Tool, "model": in.Model})
 	}
 	status := http.StatusOK
 	if created {
@@ -73,7 +73,7 @@ func (s *server) modelFavouriteRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if removed {
-		s.event(s.uid(r), "ui", "model-favourite-removed", "", map[string]any{"tool": tool, "model": model})
+		s.event(s.uid(r), eventSource(r), "model-favourite-removed", "", map[string]any{"tool": tool, "model": model})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -121,7 +121,7 @@ func (s *server) modelFavouriteDefault(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if changed {
-		s.event(s.uid(r), "ui", "model-favourite-default", "", map[string]any{"tool": in.Tool, "model": in.Model})
+		s.event(s.uid(r), eventSource(r), "model-favourite-default", "", map[string]any{"tool": in.Tool, "model": in.Model})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -150,7 +150,7 @@ func (s *server) modelFavouriteDefaultEffort(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if changed {
-		s.event(s.uid(r), "ui", "model-favourite-default-effort", "", map[string]any{"tool": in.Tool, "effort": in.Effort})
+		s.event(s.uid(r), eventSource(r), "model-favourite-default-effort", "", map[string]any{"tool": in.Tool, "effort": in.Effort})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

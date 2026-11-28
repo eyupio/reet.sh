@@ -358,7 +358,7 @@ func (s *server) importSkills(w http.ResponseWriter, r *http.Request) {
 		// A machine scans every minute. A scan that found nothing new is
 		// recorded once for the same counts, then again after six hours, so the
 		// log shows the machine is still reporting without a row a minute.
-		if err := s.st.AddEventUnlessRepeatedFor(s.uid(r), source, action, detail, 6*time.Hour); err != nil && s.debug {
+		if err := s.st.AddEventUnlessRepeatedFor(s.uid(r), source, action, detail, 6*time.Hour); err != nil {
 			log.Printf("event store action=%s error=%v", action, err)
 		}
 	} else {

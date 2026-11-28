@@ -151,7 +151,7 @@ func (s *server) projectRunStart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, viewRun(run))
 		return
 	}
-	s.event(uid, "ui", "project-run", "", map[string]any{"project": p.ID, "run": run.ID, "members": len(run.Members)})
+	s.event(uid, eventSource(r), "project-run", "", map[string]any{"project": p.ID, "run": run.ID, "members": len(run.Members)})
 	writeJSON(w, http.StatusCreated, viewRun(run))
 }
 
@@ -252,7 +252,7 @@ func (s *server) selectionRunStart(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, viewRun(run))
 			return
 		}
-		s.event(uid, "ui", "project-run", "", map[string]any{"origin": store.RunOriginSelection, "run": run.ID, "members": len(run.Members), "projects": in.ProjectIDs})
+		s.event(uid, eventSource(r), "project-run", "", map[string]any{"origin": store.RunOriginSelection, "run": run.ID, "members": len(run.Members), "projects": in.ProjectIDs})
 		writeJSON(w, http.StatusCreated, viewRun(run))
 	}
 }
@@ -298,6 +298,6 @@ func (s *server) projectRunRetry(w http.ResponseWriter, r *http.Request) {
 		storeRefusal(err).write(w)
 		return
 	}
-	s.event(uid, "ui", "project-run-retry", "", map[string]any{"project": run.ProjectID, "run": run.ID, "position": position, "attempt": m.Attempt})
+	s.event(uid, eventSource(r), "project-run-retry", "", map[string]any{"project": run.ProjectID, "run": run.ID, "position": position, "attempt": m.Attempt})
 	writeJSON(w, http.StatusOK, viewRun(run))
 }

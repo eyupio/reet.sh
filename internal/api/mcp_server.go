@@ -272,15 +272,12 @@ func (s *server) mcpDo(ctx context.Context, api http.Handler, access mcpAccess, 
 		}
 	}
 	raw, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(context.WithValue(ctx, userContextKey{}, access.User), method, origin+path+"?"+query.Encode(), bytes.NewReader(raw))
+	ctx = context.WithValue(context.WithValue(ctx, userContextKey{}, access.User), mcpClientKey{}, access.Connection.Name)
+	req, err := http.NewRequestWithContext(ctx, method, origin+path+"?"+query.Encode(), bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Reet-Source", "mcp")
-	if access.Connection.Name != "" {
-		req.Header.Set("X-Reet-Client", access.Connection.Name)
-	}
 	w := &mcpBuffer{header: make(http.Header)}
 	api.ServeHTTP(w, req)
 	if w.err != nil {

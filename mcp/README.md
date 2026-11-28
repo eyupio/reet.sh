@@ -87,7 +87,7 @@ defaults, mutation hints and return information. Successful calls return
 | `add_list_skill`, `add_list_skills`, `remove_list_skill` | Add one or many skills (including `local/...` on personal lists) and remove one. Pass `id` for a shelf skill or `input` for an `owner/repo/skill` reference; `add_list_skill` requires exactly one. |
 | `bulk_update_skills` | Apply a like, a status, tags and a list membership to up to 500 skills by ID or filter, with an optional dry run. Archiving takes the skills off every machine, each of which keeps a backup for 30 days. |
 | `forget_machine`, `merge_machines` | Remove a machine's scanned environments, or merge a renamed host into another. Dry run unless `confirm=true`; `forget_machine` refuses machines that still list skills unless `force=true`. Shelf skills, lists and tags are never touched. |
-| `list_events` | Read audit activity with `skill`, `action`, `source` and `before`/`after` cursors. MCP changes carry the client name. |
+| `list_events` | Read audit activity with `skill`, `action`, `source` and `before`/`after` cursors. A change is recorded by how it signed in: `mcp` with the connection name for the hosted endpoint, `token` for a personal API token (this bridge included, which is noted as a claimed client), `ui` for a browser. |
 
 `list_ignored`, `unignore_skill` and `list_sync_targets` were removed. Use
 `list_archived` and `restore_skill` in place of the ignore list: a skill you

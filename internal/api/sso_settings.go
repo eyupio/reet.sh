@@ -147,7 +147,7 @@ func (s *server) ssoSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 	now := s.sso.Behaviour()
 	if changed := before.Changed(now); len(changed) > 0 {
 		u := s.currentUser(r)
-		s.event(u.ID, "ui", "sso-settings", "", map[string]any{
+		s.event(u.ID, eventSource(r), "sso-settings", "", map[string]any{
 			"name": u.Name, "email": u.Email, "changed": changed, "values": ssoSettingsValues(now, changed),
 		})
 	}

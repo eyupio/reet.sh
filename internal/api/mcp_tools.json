@@ -6517,6 +6517,7 @@
           "enum": [
             "ui",
             "mcp",
+            "token",
             "scan",
             "import",
             "gaffer",
@@ -6525,13 +6526,14 @@
         },
         "exclude": {
           "description": "Leave out events from these sources, e.g. [\"scan\",\"machine\"] to read past routine scans and per-turn YOLO rows.",
-          "maxItems": 6,
+          "maxItems": 7,
           "type": "array",
           "items": {
             "type": "string",
             "enum": [
               "ui",
               "mcp",
+              "token",
               "scan",
               "import",
               "gaffer",

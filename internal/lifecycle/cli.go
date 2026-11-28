@@ -209,7 +209,7 @@ func (a *App) install(args []string) error {
 	}
 	fmt.Fprintf(a.Out, "Install %s deployment\nBinary: %s\nConfiguration: %s\n", d.Mode, target, state)
 	if d.Mode != "binary" {
-		fmt.Fprintf(a.Out, "Data: %s (preserved)\nListen: %s\nStart now: %t\nServer settings from REET_* / SKILLS_SH_TOKEN are saved privately; secret values are not printed.\n", data, *addr, !*noStart)
+		fmt.Fprintf(a.Out, "Data: %s (preserved)\nListen: %s\nStart now: %t\nServer settings from REET_* / SKILLS_SH_TOKEN / OLLAMA_API_KEY are saved privately; secret values are not printed.\n", data, *addr, !*noStart)
 	}
 	if d.Mode == "compose" {
 		fmt.Fprintf(a.Out, "Image channel: %s (resolved and pinned before starting)\n", *tag)

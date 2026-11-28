@@ -2,11 +2,13 @@
   // The usage opencode keeps on the controller's own machine: its assistant
   // messages added up per day and per model, with the cost opencode stored.
   import { onMount } from 'svelte'
-  import { getToken } from './api'
+  import { req, UnauthorizedError } from './api'
   import {
     dayLabel, modelName, money, summaryLine, tokenTotal,
     type OpencodeDay, type OpencodeModel, type OpencodeTokens, type OpencodeUsage,
   } from './opencodeUsage'
+
+  let { onsignedout }: { onsignedout?: (e: unknown) => void } = $props()
 
   let usage = $state<OpencodeUsage | null>(null)
   let loading = $state(true), failed = $state(false)
@@ -17,16 +19,12 @@
     loading = true
     failed = false
     try {
-      const token = getToken()
-      const res = await fetch('/api/v2/usage/opencode', {
-        signal: life.signal,
-        cache: 'no-store',
-        headers: token ? { 'X-Reet-Token': token } : {},
-      })
-      if (!res.ok) throw new Error(String(res.status))
+      const res = await req('/api/v2/usage/opencode', { signal: life.signal, cache: 'no-store' })
       usage = await res.json()
-    } catch {
-      if (!life.signal.aborted) failed = true
+    } catch (e) {
+      if (life.signal.aborted) return
+      if (e instanceof UnauthorizedError) { onsignedout?.(e); return }
+      failed = true
     } finally {
       if (!life.signal.aborted) loading = false
     }

@@ -207,7 +207,7 @@ export function clearToken() {
 
 export async function getMachineHealth(signal?:AbortSignal):Promise<import('./terminal/api').HealthResponse> { return (await req('/api/v2/machines/health',{signal,cache:'no-store'})).json() }
 /** `quiet` keeps a background read (the bell's poll) off the shell's progress bar, as the terminal reads are. */
-async function req(path: string, init: RequestInit = {}, quiet = false): Promise<Response> {
+export async function req(path: string, init: RequestInit = {}, quiet = false): Promise<Response> {
   const headers = new Headers(init.headers)
   // A form sets its own Content-Type, boundary included.
   if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')

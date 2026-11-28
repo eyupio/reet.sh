@@ -190,7 +190,7 @@
       {/if}
     </section>
 
-    <OpencodeUsage />
+    <OpencodeUsage {onsignedout} />
 
     <section class="sessions" data-usage-sessions aria-labelledby="usage-sessions">
       <h2 id="usage-sessions">Sessions in this period</h2>

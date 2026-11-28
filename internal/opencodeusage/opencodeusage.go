@@ -133,6 +133,11 @@ func Collect(getenv func(string) string) (Summary, error) {
 	}
 	summary := Summary{Directory: dir}
 	if !exists(db) {
+		// An explicit OPENCODE_DB names one store; if it is absent, reading a
+		// different file would quietly show another channel's data.
+		if strings.TrimSpace(getenv("OPENCODE_DB")) != "" {
+			return summary, nil
+		}
 		db = newestStore(dir)
 		if db == "" {
 			return summary, nil
@@ -211,12 +216,6 @@ func Read(path string) (Summary, error) {
 			summary.Skipped++
 			continue
 		}
-		if id != "" {
-			if _, duplicate := seen[id]; duplicate {
-				continue
-			}
-			seen[id] = struct{}{}
-		}
 		var message messageData
 		if json.Unmarshal([]byte(data), &message) != nil {
 			summary.Skipped++
@@ -224,6 +223,14 @@ func Read(path string) (Summary, error) {
 		}
 		if message.Role != "" && message.Role != "assistant" {
 			continue
+		}
+		// Deduplicate only usable rows, so a malformed copy cannot hide a later
+		// good one with the same id.
+		if id != "" {
+			if _, duplicate := seen[id]; duplicate {
+				continue
+			}
+			seen[id] = struct{}{}
 		}
 		at := message.Time.Created
 		if at <= 0 {

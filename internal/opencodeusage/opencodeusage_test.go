@@ -15,8 +15,13 @@ func env(values map[string]string) func(string) string {
 
 func fixture(t *testing.T, messages ...string) string {
 	t.Helper()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "opencode.db")
+	path := filepath.Join(t.TempDir(), "opencode.db")
+	makeStore(t, path, messages...)
+	return path
+}
+
+func makeStore(t *testing.T, path string, messages ...string) {
+	t.Helper()
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +35,6 @@ func fixture(t *testing.T, messages ...string) string {
 			t.Fatal(err)
 		}
 	}
-	return path
 }
 
 func assistant(id, provider, model string, created int64, input, output, reasoning, read, write int64, cost float64) string {
@@ -154,6 +158,33 @@ func TestCollectHonoursTheDataDirectoryAndAnEmptyStore(t *testing.T) {
 	}
 }
 
+func TestCollectUsesTheNewestChannelNamedStore(t *testing.T) {
+	dir := t.TempDir()
+	at := int64(time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC).UnixMilli())
+	makeStore(t, filepath.Join(dir, "opencode-beta.db"), assistant("m1", "p", "alpha", at, 2, 3, 0, 0, 0, 0.2))
+
+	got, err := Collect(env(map[string]string{"OPENCODE_DATA_DIR": dir}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Directory != dir || got.Messages != 1 || got.Tokens != (Tokens{Input: 2, Output: 3}) {
+		t.Errorf("summary = %+v", got)
+	}
+}
+
+func TestCollectDoesNotReadAnotherStoreForAMissingOverride(t *testing.T) {
+	dir := t.TempDir()
+	makeStore(t, filepath.Join(dir, "opencode-beta.db"), assistant("m1", "p", "alpha", 1, 2, 3, 0, 0, 0, 0.2))
+
+	got, err := Collect(env(map[string]string{"OPENCODE_DATA_DIR": dir, "OPENCODE_DB": "wanted.db"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Messages != 0 || got.Tokens != (Tokens{}) {
+		t.Errorf("a missing explicit store must read nothing, got %+v", got)
+	}
+}
+
 func TestDiscoverPrefersTheOverrides(t *testing.T) {
 	dir, db, ok := Discover(env(map[string]string{
 		"HOME": "/home/person", "XDG_DATA_HOME": "/data", "OPENCODE_DATA_DIR": "/chosen", "OPENCODE_DB": "store.db",
@@ -164,6 +195,10 @@ func TestDiscoverPrefersTheOverrides(t *testing.T) {
 	dir, db, ok = Discover(env(map[string]string{"HOME": "/home/person"}))
 	if !ok || dir != "/home/person/.local/share/opencode" || db != "/home/person/.local/share/opencode/opencode.db" {
 		t.Errorf("default discover = %q %q %v", dir, db, ok)
+	}
+	dir, db, ok = Discover(env(map[string]string{"XDG_DATA_HOME": "/data"}))
+	if !ok || dir != "/data/opencode" || db != "/data/opencode/opencode.db" {
+		t.Errorf("XDG discover = %q %q %v", dir, db, ok)
 	}
 	dir, db, ok = Discover(env(map[string]string{"OPENCODE_DB": "/somewhere/store.db"}))
 	if !ok || dir != "/somewhere" || db != "/somewhere/store.db" {

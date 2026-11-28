@@ -25,15 +25,11 @@ type Skill struct {
 	URL          string   `json:"url,omitempty"`
 	Instructions string   `json:"instructions,omitempty"`
 	State        string   `json:"state,omitempty"`
-	Score        int      `json:"-"`
-}
-
-func ValidStage(stage string) bool {
-	switch stage {
-	case "", "plan", "design", "code", "review", "test", "pr", "babysit", "merge":
-		return true
-	}
-	return false
+	// Tags and Favourite travel with a catalogue row for matching; neither
+	// changes the skill's content.
+	Tags      []string `json:"tags,omitempty"`
+	Favourite bool     `json:"favourite,omitempty"`
+	Score     int      `json:"-"`
 }
 
 // Defaults are versioned in the repository; instance overrides never rewrite them.
@@ -144,7 +140,7 @@ func Recommend(task, stage string, candidates []Skill) []Skill {
 			continue
 		}
 		matches := []string{}
-		name, description := words(sk.Name), words(sk.Description+" "+sk.Keywords)
+		name, description := words(sk.Name), words(sk.Description+" "+sk.Keywords+" "+plainTags(sk.Tags))
 		for word := range query {
 			if name[word] {
 				sk.Score += 3
@@ -176,6 +172,17 @@ func Recommend(task, stage string, candidates []Skill) []Skill {
 		out = out[:4]
 	}
 	return out
+}
+
+func plainTags(tags []string) string {
+	out := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		if strings.HasPrefix(tag, TagStage) || strings.HasPrefix(tag, TagScenario) || strings.HasPrefix(tag, TagDesign) || strings.HasPrefix(tag, TagTest) || tag == TagMatchAny {
+			continue
+		}
+		out = append(out, tag)
+	}
+	return strings.Join(out, " ")
 }
 
 func Prompt(sk Skill) string {

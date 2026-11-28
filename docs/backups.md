@@ -223,6 +223,16 @@ A copy sent to a destination that may pass (a 5xx, 429 or 408, or a
 connection that failed) is tried three times before the run records the
 refusal; a refusal that will not pass is tried once.
 
+A scheduled run that fails, or whose copy reaches no destination that was meant to take it, is recorded as failed
+with the reason, and the instance's administrators get a **Scheduled backup failed** notification (and its email, where
+email is set up), at most one a day while it keeps failing. A copy that was taken but not shipped is still kept on this
+machine and listed. The next run is scheduled before a run starts, so a run that ends the process is not repeated at
+every start.
+
+Fetching a copy from a destination, to restore, verify or download it, is given the time an upload of the same size
+gets: five minutes and eight seconds a MiB. A destination that holds the copy but cannot be reached or does not hand
+it over is reported as that, by name, not as a copy that does not exist.
+
 A copy is sealed and opened as one payload in memory, so this build caps a
 single copy at 512 MiB. That is far above a normal shelf; an instance that has
 kept years of event history may need its history pruned first.

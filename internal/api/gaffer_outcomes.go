@@ -137,6 +137,7 @@ func (s *server) gafferOutcomeCreate(w http.ResponseWriter, r *http.Request) {
 		gafferDeliveryError(w, err)
 		return
 	}
+	s.resolveStageSkills(s.uid(r), in.Objective, in.Sessions)
 	o, err := s.gafferProviders.CreateOutcome(s.uid(r), in.OutcomeInput)
 	if err != nil {
 		gafferOutcomeError(w, err)
@@ -507,6 +508,11 @@ func (s *server) gafferOutcomeAdd(w http.ResponseWriter, r *http.Request) {
 		gafferDeliveryError(w, err)
 		return
 	}
+	objective := ""
+	if existing, e := s.gafferProviders.Outcome(s.uid(r), r.PathValue("id")); e == nil {
+		objective = existing.Objective
+	}
+	s.resolveStageSkills(s.uid(r), objective, in.Sessions)
 	o, err := s.gafferProviders.AddPipelines(s.uid(r), r.PathValue("id"), in.AddPipelinesInput)
 	if err != nil {
 		gafferOutcomeError(w, err)

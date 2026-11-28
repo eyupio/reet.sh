@@ -216,7 +216,7 @@ not a guess about what it could do.
 
 ### 5.2 ccusage
 
-- **Canonical:** ccusage, `https://github.com/ryoppippi/ccusage`, commit
+- **Canonical:** ccusage, `https://github.com/ccusage/ccusage`, commit
   `b1ccd4343e528a031da1f270e15f21bb788c6e04`, inspected 28 November 2026. Last activity 28 November
   2026.
 - **Licence:** MIT, `LICENSE`.
@@ -454,7 +454,7 @@ surfaces are recorded; storage formats are out of scope.
 
 ### 7.1 OpenCode
 
-- **Canonical:** `https://github.com/sst/opencode`, commit
+- **Canonical:** `https://github.com/anomalyco/opencode`, commit
   `c3fa442b45255b9eb3e1943cbbcf66bbadaf14b1`, inspected 28 November 2026. Last activity
   28 November 2026.
 - **Licence:** MIT, `LICENSE`.

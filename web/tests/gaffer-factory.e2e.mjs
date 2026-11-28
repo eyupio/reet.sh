@@ -82,6 +82,8 @@ try {
     // The button pipeline's agent ended its turn with work still running.
     Object.assign(outcomes[0].sessions[1].stages[2],{startedAt:now-30*60000,agentState:'background',agentActiveAt:now-20*60000,agentHeldSince:now-20*60000})
     const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:width<1000,terminalMachines:machines,routes:routesFor(box)})
+    // The durations below are measured from `now`: without this a run slower than a minute reads 43 min for 42.
+    await w.page.clock.setFixedTime(now)
     watch(w,box)
     try {
       const page=w.page
@@ -546,6 +548,36 @@ try {
       expect(box.added).toEqual([{revision:9,confirmed:true,sessions:[{title:'Changelog entry',prompt:'Add a changelog entry. Do not merge.',stages:[{kind:'code',tool:'codex',model:'',tier:'standard'},{kind:'pr',tool:'codex',model:'',tier:'light',backup:{tool:'codex',model:'gpt-small'}}]}]}])
     } finally { await w.context.close() }
   }
+  // From the list itself, on a phone: a running pipeline's card links to its session, a finished outcome's card puts it
+  // away, and several finished outcomes go in one press.
+  {
+    const box={writes:[],merges:[],reviews:[],added:[],retries:[],moved:[],modes:[],told:[],back:[],who:[]}
+    const done=(id,title)=>({...structuredClone(outcomes[1]),id:id.repeat(32),objective:`Tidy ${title}.`,sessions:[{...structuredClone(outcomes[1].sessions[0]),title}]})
+    const list=[structuredClone(outcomes[0]),done('c','Importer logs'),done('b','Importer docs'),done('9','Importer tests')]
+    const routes={...routesFor(box),'/api/v2/gaffer/outcomes':()=>({outcomes:list})}
+    for(const record of list.slice(1))routes[`/api/v2/gaffer/outcomes/${record.id}/archive`]=()=>{box.writes.push(`archive ${record.id[0]}`);record.archivedAt=now;record.revision++;return record}
+    const w=await openWorkspace(browser,{width:390,height:844,terminalMachines:machines,routes})
+    try {
+      const page=w.page
+      await page.goto(base+'/factory')
+      await page.getByRole('button',{name:/^Working/}).click()
+      await expect(page.getByRole('link',{name:'Open the session for Export API',exact:true})).toHaveAttribute('href','/sessions?agent=a1&session=s1')
+      // A pipeline of an outcome that is still on the line offers no putting away.
+      await expect(page.getByRole('region',{name:'Working',exact:true}).getByRole('button',{name:/^Archive outcome/})).toHaveCount(0)
+      await page.getByRole('button',{name:/^Finished or stopped/}).click()
+      const finished=page.getByRole('region',{name:'Finished or stopped',exact:true})
+      await expect(finished.getByRole('button',{name:'Archive all 3 finished outcomes',exact:true})).toBeVisible()
+      await finished.getByRole('button',{name:'Archive outcome: Tidy Importer logs.',exact:true}).click()
+      await expect(page.getByRole('status').filter({hasText:'Archived'})).toContainText('Show archived outcomes to bring it back.')
+      expect(box.writes).toEqual(['archive c'])
+      await expect(finished.locator('article.item')).toHaveCount(2)
+      await page.screenshot({path:`${shots}/list-actions-390.png`,fullPage:true})
+      await finished.getByRole('button',{name:'Archive all 2 finished outcomes',exact:true}).click()
+      await expect(page.getByRole('status').filter({hasText:'Archived 2 finished outcomes.'})).toBeVisible()
+      expect(box.writes).toEqual(['archive c','archive b','archive 9'])
+      await expect(finished.locator('article.item')).toHaveCount(0)
+    } finally { await w.context.close() }
+  }
   // A finished outcome's pipelines sit in Finished or stopped, and the outcome can be archived (kept, hidden, restorable) or deleted (after a confirmation); the account's default only picks which comes first.
   for(const [width,mode] of [[1280,'archive'],[390,'delete']]){
     const box={writes:[],merges:[],reviews:[],added:[],retries:[],moved:[],modes:[],told:[],back:[],who:[]}
@@ -588,10 +620,10 @@ try {
       // Copy for your agent leads the outcome's menu. Archive and Delete follow; the account's default comes first, and Delete is marked.
       const menu=card.getByRole('button',{name:'More for this outcome',exact:true})
       await menu.click()
-      await expect(card.locator('.menu ul button')).toHaveText(mode==='archive'?['Copy for your agent','Archive','Delete']:['Copy for your agent','Delete','Archive'])
-      await expect(card.getByRole('button',{name:'Delete',exact:true})).toHaveClass(/danger/)
+      await expect(card.locator('.menu ul button')).toHaveText(mode==='archive'?['Copy for your agent','Archive outcome','Delete outcome…']:['Copy for your agent','Delete outcome…','Archive outcome'])
+      await expect(card.locator('.menu').getByRole('button',{name:'Delete outcome…',exact:true})).toHaveClass(/danger/)
       // Archive keeps the record: it leaves the floor and the counts, comes back on request, and can be restored.
-      await card.getByRole('button',{name:'Archive',exact:true}).click()
+      await card.locator('.menu').getByRole('button',{name:'Archive outcome',exact:true}).click()
       expect(box.archived).toEqual({revision:3})
       await expect(page.getByRole('status').filter({hasText:'Archived'})).toContainText('Show archived outcomes to bring it back.')
       await expect(page.getByRole('heading',{name:'Nothing on the floor.',exact:true})).toBeVisible()
@@ -618,11 +650,11 @@ try {
       await expect(page.getByRole('status').filter({hasText:'Restored'})).toBeVisible()
       await expect(page.getByRole('button',{name:/archived/})).toHaveCount(0)
       // Delete asks first, says what it does not touch, and names the revision it means.
-      await menu.click();await card.getByRole('button',{name:'Delete',exact:true}).click()
+      await menu.click();await card.locator('.menu').getByRole('button',{name:'Delete outcome…',exact:true}).click()
       const ask=page.getByRole('dialog',{name:'Delete “Tidy the importer logs.”?',exact:true})
       await expect(ask).toContainText('not touched');await ask.getByRole('button',{name:'Cancel',exact:true}).click()
       expect(box.deleted).toBeUndefined()
-      await menu.click();await card.getByRole('button',{name:'Delete',exact:true}).click()
+      await menu.click();await card.locator('.menu').getByRole('button',{name:'Delete outcome…',exact:true}).click()
       await page.getByRole('dialog',{name:'Delete “Tidy the importer logs.”?',exact:true}).getByRole('button',{name:'Delete outcome',exact:true}).click()
       await expect(page.getByRole('status').filter({hasText:'Deleted'})).toBeVisible()
       expect(box.deleted).toBe('?revision=5')

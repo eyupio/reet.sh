@@ -103,7 +103,7 @@ export type AuthStatus = {
   user: User | null
 }
 export type APIToken = { id: number; name: string; createdAt: number; lastUsedAt?: number }
-export type MCPConnection = { id: number; name: string; scope: 'read' | 'write'; enabled: boolean; kind: 'bearer' | 'oauth'; createdAt: number; expiresAt: number; lastUsedAt: number; approveMerges: boolean; /** reet_start_outcome may apply the crew a work order names, within what the project's machine can run. */ chooseCrew: boolean }
+export type MCPConnection = { id: number; name: string; scope: 'read' | 'write'; enabled: boolean; kind: 'bearer' | 'oauth'; createdAt: number; expiresAt: number; lastUsedAt: number; approveMerges: boolean; /** reet_start_outcome may apply the crew a work order names, within what the project's machine can run. */ chooseCrew: boolean; factoryDecisions: boolean }
 export type MCPAccess = { enabled: boolean; browserEnabled: boolean; browserScope: 'read' | 'write'; canWrite: boolean; endpoint: string; connections: MCPConnection[] }
 export type MCPTool = { name: string; title?: string; description: string; inputSchema: Record<string, unknown>; annotations: { readOnlyHint: boolean; destructiveHint?: boolean } }
 export type MCPConsent = { clientName: string; callbackHost: string; scope: 'read' | 'write'; enabled: boolean; canWrite: boolean; account: string }
@@ -368,7 +368,8 @@ export type DeliveryDecisionInput = { requestId: string; decision: 'accept' | 's
 const outcomePath = (id: string) => `/api/v2/gaffer/outcomes/${encodeURIComponent(id)}`
 /** Tries a stopped pipeline again. A step that never started is asked for afresh; a session that did start is kept. */
 /** The person moving a pipeline on from the stage in hand. Their decision: it does not wait for Gaffer's review. */
-export async function moveGafferPipelineOn(o: Pick<GafferOutcome, 'id'>, key: string, stage = '', signal?: AbortSignal): Promise<GafferOutcome> { return (await req(`${outcomePath(o.id)}/sessions/${encodeURIComponent(key)}/advance`, { method: 'POST', body: json(stage ? { confirmed: true, stage } : { confirmed: true }), signal })).json() }
+/** `part` is the part in hand of a split stage, whose parts share the stage's name: a move sent twice then leaves the next part alone. */
+export async function moveGafferPipelineOn(o: Pick<GafferOutcome, 'id'>, key: string, stage = '', part = '', signal?: AbortSignal): Promise<GafferOutcome> { return (await req(`${outcomePath(o.id)}/sessions/${encodeURIComponent(key)}/advance`, { method: 'POST', body: json({ confirmed: true, ...(stage ? { stage } : {}), ...(part ? { part } : {}) }), signal })).json() }
 /** The person sending a pipeline back to the stage in hand or an earlier one, with their reason. That stage and the later ones are done again. */
 export async function sendGafferPipelineBack(o: Pick<GafferOutcome, 'id'>, key: string, stage: string, reason: string, signal?: AbortSignal): Promise<GafferOutcome> { return (await req(`${outcomePath(o.id)}/sessions/${encodeURIComponent(key)}/back`, { method: 'POST', body: json({ stage, reason, confirmed: true }), signal })).json() }
 /** The person's own instruction for the working agent of a pipeline's stage in hand. Accepted is not completed. */
@@ -784,7 +785,7 @@ export async function saveMCPAccess(settings: Partial<Pick<MCPAccess, 'enabled' 
 export async function createMCPConnection(name: string, scope: string, expiresInDays: number): Promise<{ connection: MCPConnection; token: string }> {
   return (await req('/api/v2/mcp/connections', { method: 'POST', body: json({ name, scope, expiresInDays }) })).json()
 }
-export async function updateMCPConnection(id: number, data: { name?: string; scope?: string; enabled?: boolean; expiresInDays?: number; approveMerges?: boolean; chooseCrew?: boolean }): Promise<MCPAccess> {
+export async function updateMCPConnection(id: number, data: { name?: string; scope?: string; enabled?: boolean; expiresInDays?: number; approveMerges?: boolean; chooseCrew?: boolean; factoryDecisions?: boolean }): Promise<MCPAccess> {
   return (await req(`/api/v2/mcp/connections/${id}`, { method: 'PATCH', body: json(data) })).json()
 }
 export async function rotateMCPConnection(id: number): Promise<{ connection: MCPConnection; token: string }> {
@@ -1649,4 +1650,15 @@ export async function getSkillHistory(item: string): Promise<SkillVersion[]> {
 /** Put back: revision's files become the skill's new current version. head is the current version the person saw; 409 when it moved. */
 export async function putBackSkillVersion(item: string, revision: string, head: string): Promise<{ revision: string; publicProblem?: string }> {
   return (await req(`/api/v2/library-history/${encodeURIComponent(item)}/restore`, { method: 'POST', body: json({ revision, head }) })).json()
+}
+
+/** One explicit skill preference: a stage or taxonomy field left empty is broader. */
+export type SkillPin = { skillId: string; stage?: string; scenario?: string; designType?: string; testType?: string }
+export type SkillPreferences = { version: number; pins: SkillPin[] }
+export async function getSkillPreferences(): Promise<SkillPreferences> {
+  return (await req('/api/v2/profile/skill-preferences')).json()
+}
+/** Replaces the whole pin set. A 409 means the form was opened against an older version. */
+export async function saveSkillPreferences(prefs: SkillPreferences): Promise<SkillPreferences> {
+  return (await req('/api/v2/profile/skill-preferences', { method: 'PUT', body: json(prefs) })).json()
 }

@@ -11,7 +11,7 @@
   import ProjectRailHost from '../home/ProjectRailHost.svelte'
   import { GAFFER_GOALS_CHANGED } from '../gafferContext'
   import { onAttentionChanged, signalAttentionChanged } from '../attentionSignal'
-  import { deliveryAnchor, pipelineAnchor, stageInSentence, stageKey, stageName, type NeedChoice } from '../gafferOutcome'
+  import { deliveryAnchor, pipelineAnchor, stageInSentence, stageKey, stageName, outcomeFinished, type NeedChoice } from '../gafferOutcome'
   import { sourceLabel } from '../clineSource'
   import { planEntries, type MachineAccounts } from '../agentAccounts'
   import { machinePlans, PLAN_REFRESH } from '../planLimits'
@@ -221,6 +221,34 @@
       else { chosenId = ''; address({ pipeline: null }, ''); void tick().then(focusFirst) }
     }
   }
+  // Every finished outcome in view, archived in turn: there is no request that takes several.
+  const clearable = $derived(listed.filter(record => !record.archivedAt && outcomeFinished(record)))
+  async function archiveFinished() {
+    if (busy) return
+    busy = true; notice = ''; bad = false
+    const all = clearable; let done = 0
+    try {
+      for (const record of all) { await archiveGafferOutcome(latest(record)); done++ }
+      notice = `Archived ${done} finished outcomes. Show archived outcomes to bring one back.`
+    } catch (e) { fail(e, 'The outcomes were not archived.'); if (done) notice = `Archived ${done} of ${all.length}, then stopped: ${notice}` }
+    if (done) signalAttentionChanged()
+    busy = false
+    await load()
+  }
+  // What a card in the list offers for its outcome: the account's way of putting a finished one away. An archived
+  // outcome's card keeps to its Details.
+  const putawayFor = (record: Outcome) => {
+    if (record.archivedAt || !outcomeFinished(record)) return undefined
+    const many = record.sessions.length > 1 ? ` (${record.sessions.length} pipelines)` : ''
+    return removeMode === 'delete' ? { label: `Delete outcome${many}…`, run: () => { deleting = record } } : { label: `Archive outcome${many}`, run: () => void putAway(record, 'archive') }
+  }
+  // A finished pipeline whose outcome still has others on the line cannot be put away yet; its card says so.
+  const heldBy = (record: Outcome, item: FactoryItem) => {
+    if (item.section !== 'finished' || record.archivedAt || outcomeFinished(record)) return ''
+    const n = items.filter(other => other.id.startsWith(`${record.id}.`) && other.section !== 'finished').length
+    return n ? `It can be archived with its outcome once the other ${n === 1 ? 'pipeline is' : `${n} pipelines are`} finished or stopped.` : ''
+  }
+  const sessionWord = (piece: GafferOutcomeSession) => !piece.sessionId || piece.sessionState === 'gone' ? '' : piece.sessionState === 'ended' ? 'Read the ended session' : 'Open the session'
   const latest = (record: Outcome) => records.find(item => item.id === record.id) ?? record
   // What happened to an outcome's pipelines, read from the activity log when asked for. Each ask reads it again, so a
   // read that failed can be tried again by opening the row once more.
@@ -546,13 +574,14 @@
 </script>
 
 {#snippet entry(item: FactoryItem)}{@const pair = pairs.get(item.id)}{#if pair}{@const record = pair.record}{@const piece = pair.piece}
-  <WaitingItem {item} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
-    permission={approvalFor(piece.sessionId)} sessionId={piece.sessionId ?? ''} sessionHref={piece.sessionId ? sessionHref(record, piece.sessionId) : ''} usable={choice => usable(choice, piece)} onchoose={choice => choose(choice, record, piece)}
+  <WaitingItem {item} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (item.section === 'finished' ? 'dots' : phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
+    permission={approvalFor(piece.sessionId)} sessionId={piece.sessionId ?? ''} sessionHref={piece.sessionId ? sessionHref(record, piece.sessionId) : ''} sessionLabel={sessionWord(piece)} putaway={putawayFor(record)} note={heldBy(record, item)} usable={choice => usable(choice, piece)} onchoose={choice => choose(choice, record, piece)}
     ondetails={() => open(item.id)} onanswered={answered} id={pipelineAnchor(record.id, piece.key)}/>
 {/if}{/snippet}
 
-{#snippet section(key: FactorySection, name: string, none: string)}{@const own = inSection(items, key)}
-  <ListSection {name} count={own.length} summary={sectionSummary(items, key, clock)} open={!!opened[key]} ontoggle={() => toggleSection(key)}>
+{#snippet section(key: FactorySection, name: string, none: string)}{@const own = inSection(items, key)}{@const away = own.filter(item => item.archived).length}
+  <ListSection {name} count={away ? `${own.length - away} · ${away} archived` : own.length} summary={sectionSummary(items, key, clock)} open={!!opened[key]} ontoggle={() => toggleSection(key)}>
+    {#if key === 'finished' && clearable.length > 1}<p class="clear"><button class="btn quiet" type="button" disabled={busy} onclick={() => void archiveFinished()}>Archive all {clearable.length} finished outcomes</button></p>{/if}
     {#each own as item (item.id)}{@render entry(item)}{:else}<p class="none">{none}</p>{/each}
   </ListSection>
 {/snippet}
@@ -674,6 +703,7 @@
   .board{display:grid;gap:20px;min-width:0}
   .list{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-content:start;min-width:0}
   .none{padding:4px 4px 8px;color:var(--muted)}
+  .clear{display:flex;justify-content:flex-end;margin:0}@media(pointer:coarse){.clear .btn{min-height:44px}}
   .floor{display:grid;gap:10px;min-width:0}
   /* In the list beside the detail the floor's filters wrap rather than scroll out of sight. */
   .split .floor :global(.filters){flex-wrap:wrap;overflow-x:visible}.foot{font-size:0.875rem}

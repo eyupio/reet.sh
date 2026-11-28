@@ -63,6 +63,7 @@
     {#if !compact || expanded || paused}<button class="text-button" onclick={pause} aria-pressed={paused}>{paused ? 'Resume' : 'Pause'}</button>{/if}
   </header>
   {#if !paused && (!compact || expanded)}
+    {#each answer?.warnings ?? [] as warning (warning)}<p class="hint" data-skill-warning>{warning}</p>{/each}
     {#if error}<p class="problem" role="alert">{error} <button class="text-button" onclick={() => void load()}>Try again</button></p>{/if}
     {#if !answer && loading}<p class="hint" role="status">Finding a useful match…</p>
     {:else if answer && !shown.length}<p class="hint">No strong match yet. Keep working, or <a href="/community">explore community skills</a>.</p>

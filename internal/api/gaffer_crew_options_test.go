@@ -234,7 +234,7 @@ func TestCrewOptionsRoute(t *testing.T) {
 
 func crewStart(m crewMachine, access mcpAccess, header string) (map[string]any, error) {
 	order := mcpWorkOrder("objective: Ship CSV export.\n"+header, "## Pipeline: Export API\nstages: code, review, test\ntiers: code=heavy (parses input), review=standard, test=light\n\nAdd the export.\n")
-	return m.s.executeMCPFactory(context.Background(), access, "reet_start_outcome", map[string]any{"work_order": order, "project_id": m.project, "agent": "opencode", "confirm": true})
+	return m.s.executeMCPFactory(context.Background(), access, "reet_start_outcome", map[string]any{"work_order": order, "project_id": m.project, "agent": "opencode", "confirm": true, "request_id": startRequest()})
 }
 
 func crewOutcomes(t *testing.T, m crewMachine) []store.GafferOutcome {
@@ -263,7 +263,7 @@ func TestMCPCrewIsNotAppliedWithTheSwitchOff(t *testing.T) {
 	}
 	// The check without project_id says the same, and carries no crew answer.
 	check, err := m.s.executeMCPFactory(context.Background(), m.off, "reet_check_work_order", map[string]any{"work_order": mcpWorkOrder("objective: x\ncrew: heavy=claude\n", mcpOrderBody)})
-	if err != nil || check["note"] != workOrderCrewNote+" "+workOrderCrewAllowNote || check["crew"] != nil {
+	if err != nil || check["note"] != workOrderCrewNote+" "+workOrderCrewAllowNote+" "+mcpDeliveryNote || check["crew"] != nil {
 		t.Fatalf("check: %v %v", check, err)
 	}
 	// Gaffer's own tools and Browser WebMCP have no switch, so they are not told to ask for it.
@@ -271,11 +271,11 @@ func TestMCPCrewIsNotAppliedWithTheSwitchOff(t *testing.T) {
 		own := m.off
 		own.Connection = store.MCPConnection{Kind: kind, Scope: "write", Name: kind}
 		check, err := m.s.executeMCPFactory(context.Background(), own, "reet_check_work_order", map[string]any{"work_order": mcpWorkOrder("objective: x\ncrew: heavy=claude\n", mcpOrderBody)})
-		if err != nil || check["note"] != workOrderCrewNote {
+		if err != nil || check["note"] != workOrderCrewNote+" "+mcpDeliveryNote {
 			t.Fatalf("%s check: %v %v", kind, check, err)
 		}
-		started, err := m.s.executeMCPFactory(context.Background(), own, "reet_start_outcome", map[string]any{"work_order": mcpWorkOrder("objective: Own "+kind+".\ncrew: heavy=claude\n", mcpOrderBody), "project_id": m.project, "agent": "opencode", "confirm": true})
-		if err != nil || started["note"] != workOrderCrewNote+" "+mcpOutcomeMore {
+		started, err := m.s.executeMCPFactory(context.Background(), own, "reet_start_outcome", map[string]any{"work_order": mcpWorkOrder("objective: Own "+kind+".\ncrew: heavy=claude\n", mcpOrderBody), "project_id": m.project, "agent": "opencode", "confirm": true, "request_id": startRequest()})
+		if err != nil || started["note"] != mcpDeliveryNote+" "+workOrderCrewNote+" "+mcpOutcomeMore {
 			t.Fatalf("%s start: %v %v", kind, started, err)
 		}
 	}

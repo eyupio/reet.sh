@@ -21,6 +21,12 @@ type mcpAccess struct {
 
 func (a mcpAccess) canWrite() bool { return a.Connection.Scope == "write" && a.User.Role != "viewer" }
 
+// inApp is Gaffer's own tools and the signed-in browser: the person's, not a
+// stored connection a stage agent on their machine could also be using.
+func (a mcpAccess) inApp() bool {
+	return a.Connection.ID == 0 && (a.Connection.Kind == "gaffer" || a.Connection.Kind == "browser")
+}
+
 // MCP credentials are accepted only on the tool API surface, never on maintenance or admin routes.
 func mcpAPIPath(method, path string) bool {
 	if method == http.MethodGet {
@@ -298,11 +304,13 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 		ExpiresInDays *int    `json:"expiresInDays"`
 		ApproveMerges *bool   `json:"approveMerges"`
 		ChooseCrew    *bool   `json:"chooseCrew"`
+		// FactoryDecisions is answering stage agents and deciding delivery reviews.
+		FactoryDecisions *bool `json:"factoryDecisions"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	oldScope, oldApprove, oldCrew := c.Scope, c.ApproveMerges, c.ChooseCrew
+	oldScope, oldApprove, oldCrew, oldDecide := c.Scope, c.ApproveMerges, c.ChooseCrew, c.FactoryDecisions
 	if in.Name != nil {
 		c.Name = *in.Name
 	}
@@ -318,10 +326,14 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 	if in.ChooseCrew != nil {
 		c.ChooseCrew = *in.ChooseCrew
 	}
-	// Approving a merge and choosing the crew of an outcome it starts are
-	// management controls, so a read-only connection keeps neither permission.
+	if in.FactoryDecisions != nil {
+		c.FactoryDecisions = *in.FactoryDecisions
+	}
+	// Approving a merge, choosing the crew of an outcome it starts and taking
+	// the Factory's decisions are management controls, so a read-only
+	// connection keeps none of these permissions.
 	if c.Scope != "write" {
-		c.ApproveMerges, c.ChooseCrew = false, false
+		c.ApproveMerges, c.ChooseCrew, c.FactoryDecisions = false, false, false
 	}
 	readOnlyOAuth := c.Kind == "oauth" && oldScope == "read"
 	widening := in.Scope != nil && *in.Scope == "write"
@@ -364,7 +376,13 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.eventRequest(r, "mcp-update", "", map[string]any{"name": c.Name, "scope": c.Scope, "enabled": c.Enabled, "approveMerges": c.ApproveMerges, "chooseCrew": c.ChooseCrew})
+	if c.FactoryDecisions != oldDecide {
+		if err := s.st.SetMCPConnectionFactoryDecisions(s.uid(r), c.ID, c.FactoryDecisions); err != nil {
+			writeErr(w, 500, "could not save the connection")
+			return
+		}
+	}
+	s.eventRequest(r, "mcp-update", "", map[string]any{"name": c.Name, "scope": c.Scope, "enabled": c.Enabled, "approveMerges": c.ApproveMerges, "chooseCrew": c.ChooseCrew, "factoryDecisions": c.FactoryDecisions})
 	s.mcpStatus(w, r)
 }
 

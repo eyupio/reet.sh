@@ -25,7 +25,7 @@ try{
    '/api/v2/gaffer/outcomes':{outcomes:[outcome]},
    '/api/v2/gaffer/providers':{providers:[],presets:[],available:true,canUseLocal:true,maxProviders:12},
    // Unslop starts removed from the stage: it must still be listed and selectable again.
-   '/api/v2/skill-buddy/recommendations':r=>{const body=r.postDataJSON();return{skills:[{...unslop,instructions:undefined,state:choices.some(c=>c.action==='selected')?'selected':'dismissed'}],stage:stages[body.stage??0].kind,editable:(body.stage??0)>0,scope:`factory:outcome:a:${body.stage??0}`}},
+   '/api/v2/skill-buddy/recommendations':r=>{const body=r.postDataJSON();return{skills:[{...unslop,instructions:undefined,state:choices.some(c=>c.action==='selected')?'selected':'dismissed'}],stage:stages[body.stage??0].kind,editable:(body.stage??0)>0,scope:`factory:outcome:a:${body.stage??0}`,warnings:['The pin for library:archived-skill was skipped: that skill is not available here.']}},
    '/api/v2/skill-buddy/choose':r=>{const body=r.postDataJSON();choices.push(body);return{text:unslop.instructions,skill:unslop}},
   }})
   await w.page.goto(base+'/skill-insights')
@@ -58,6 +58,7 @@ try{
   await expect(design).toBeVisible();await design.click()
   const buddy=w.page.locator('[data-skill-buddy]')
   await expect(buddy.getByRole('heading',{name:'Skills for design'})).toBeVisible()
+  await expect(buddy.getByText('The pin for library:archived-skill was skipped: that skill is not available here.')).toBeVisible()
   await buddy.getByRole('button',{name:'Review skill',exact:true}).click()
   await expect(buddy.locator('pre')).toContainText('CC BY 4.0')
   await buddy.getByRole('button',{name:'Use for this stage'}).click()

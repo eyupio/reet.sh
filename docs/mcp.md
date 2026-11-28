@@ -175,11 +175,17 @@ Seven tools read the Factory for any connection on a writer account. Two are des
 
 - `reet_list_factory` lists the outcomes, newest first, as short rows: `id`,
   `state`, `objective` (clipped to 200 characters), `project` and, for each
-  pipeline, its `key`, `title`, `state`, `updated_at` and `stage_in_hand`. It
+  pipeline, its `key`, `title`, `state`, `updated_at` and `stage_in_hand`
+  (with `part_in_hand` at one part of a split stage). It
   is paged with `limit` and `offset`; follow `next_offset` until `has_more` is
   false. Archived outcomes are left out unless `include_archived` is true, and
-  then carry `archived_at`. Each page also carries `controller` and `machines`,
+  then carry `archived_at`. `outcome_id` lists one outcome's row, and `state`
+  only the outcomes in that state or with a pipeline in it (`ready_to_merge`
+  or `delivery_review`, say). Each page also carries `controller` and `machines`,
   the builds of the controller and of each machine.
+  To watch for changes, do not read the list or an outcome over and over: call
+  `reet_list_events` with `source=gaffer` and the `after` cursor, and read an
+  outcome again only when an event names it.
 - `reet_get_factory_outcome` reads one outcome in full: each pipeline's state,
   the stage in hand, every stage's state and agent, how its merge is decided,
   and the state of the goal Gaffer follows it with.
@@ -211,23 +217,35 @@ Seven tools read the Factory for any connection on a writer account. Two are des
   session text; a read-only connection receives states only. An outcome with
   many pipelines can be too long to read whole (replies are capped at 25,000
   characters): `pipeline`, a key from `reet_list_factory`, reads one of them.
+  A management connection is also shown what a pipeline waits on you for.
+  `waiting` has what its stage agent has first in line: `approval` (`id`,
+  `title`, `tool_kind`, `command` clipped to 240 characters, `path`,
+  `truncated`, `more_waiting`) and `question` (`id`, `message`, and `fields`
+  with each one's `key`, `kind` and `options`). `delivery_review`, on a
+  pipeline in that state, has `criteria` (each `id`, `text` clipped to 300
+  characters, `status` and its count of `evidence`), the `commit`,
+  `commit_state`, `criteria_revision` and `review_revision` a decision is
+  bound to, `send_back_stages`, `default_stage` and `next`. Reading it asks
+  the pipeline's machine for the commit, as the review card does.
   Each stage has a `name`: the built-in stage's name, or the name of a stage of the person's own pathway. A pipeline that
   was started on a pathway has `pathway`, its name.
 
-Ten more are the person's own controls and need management scope:
+Twelve more are the person's own controls and need management scope:
 
 | Tool | What it does |
 | --- | --- |
-| `reet_move_pipeline_on` | Closes the stage in hand as it stands and starts the next, without waiting for Gaffer's review. Needs `confirm: true` and `stage`, the name of the stage you read as in hand, as the outcome lists it (a built-in stage or one of the pathway's own): a pipeline that has moved on since is not moved again. |
+| `reet_move_pipeline_on` | Closes the stage in hand as it stands and starts the next, without waiting for Gaffer's review. Needs `confirm: true` and `stage`, the name of the stage you read as in hand, as the outcome lists it (a built-in stage or one of the pathway's own): a pipeline that has moved on since is not moved again. The parts of a split stage share its name, so at one of them `part` (the `part_in_hand` you read) is needed too: a call made twice then does not close the next part. |
 | `reet_retry_pipeline` | Tries a pipeline that did not start, or stopped, again. |
 | `reet_set_pipeline_merge` | Makes a pipeline wait for your approval before merging. It cannot switch one to merge by itself; that is set on the Factory page. |
-| `reet_approve_pipeline_merge` | Records approval for a pipeline that is Ready to merge; its agent merges once checks pass. Needs `confirm: true` and `seen_updated_at`, the pipeline's `updated_at` from the read the approval is made on: a pipeline that has changed since is not approved. The connection also needs **May approve Factory merges** switched on under Account → MCP access; without it the call is refused. |
+| `reet_approve_pipeline_merge` | Records approval for a pipeline that is Ready to merge; its agent merges once checks pass. Needs `confirm: true` and `seen_updated_at`, the pipeline's `updated_at` from the read the approval is made on: a pipeline that has changed since is not approved. The same approval asked again answers `applied: false`, and a `pipeline` the outcome does not have is refused with the keys it has. The connection also needs **May approve Factory merges** switched on under Account → MCP access; without it the call is refused. |
 | `reet_stop_outcome` | Stops an outcome. Needs `confirm: true`. An outcome that had already finished answers `applied: false`. |
 | `reet_report_outcome` | One request to the Gaffer provider for a report; may use its credits. |
-| `reet_tell_pipeline_agent` | Queues your instruction for the working agent of a pipeline's stage in hand. Takes a stable `request_id`. `applied` is false when nothing was queued (the agent is waiting on an approval, say); trying again takes a new `request_id`. |
-| `reet_send_pipeline_back` | Has the stage in hand, or an earlier one, done again with your reason. Needs `confirm: true`. `stage` is the stage's name as the outcome lists it; a name the pipeline does not have is refused with the names it does. |
-| `reet_start_outcome` | Starts an outcome in a project: real agent sessions, with ordinary approvals. Needs `confirm: true`. A pipeline's `tiers` says how demanding a stage is (`light`, `standard` or `heavy`), which picks the agent and backup from the user's saved crew; `balance_below` sets when a backup takes over. A pipeline's `parts` splits a stage into two to four named parts, each with a brief and, if it differs, a tier. `pathway` (a pathway's id or its exact name, in any letter case, from `reet_list_pathways`) starts every pipeline on that saved pathway's stages instead; it is refused, with nothing started, if a pipeline also gives `stages`, `tiers` or `parts`, or if no pathway of that name is switched on (the refusal lists the ones that are). It cannot name an agent for a stage or give Gaffer the outcome's decisions. Pass a stable `request_id` to make a retry safe: asked again under the same one, it answers the outcome already started with `applied: false`. Takes `work_order`, the text of a work order, in place of `objective`, `pipelines` and `pathway` (a work order and those arguments together are refused, and nothing is started): its objective, pathway and pipelines, with their acceptance criteria, are used, its `project`, if it names one, must be the project of `project_id`, in any letter case, and a `continues` line is refused (use `reet_add_pipelines`). Its `crew` line is applied only for a connection the account's owner allowed to choose the crew (**May choose the crew for Factory work** under Account → MCP access), to the stages of the tiers it names, for that outcome only; the start is refused, with nothing started, if the project's machine cannot run any agent, model or effort in it. Otherwise the crew is ignored and the saved crew decides. Every other rule here holds unchanged. |
-| `reet_add_pipelines` | Adds up to five pipelines to an outcome. Needs `confirm: true`. Takes `pathway` as `reet_start_outcome` does, with the same refusals. Takes `work_order` in place of `pipelines`, as `reet_start_outcome` does; its `continues` line must be this `outcome_id`. |
+| `reet_tell_pipeline_agent` | Queues your instruction for the working agent of a pipeline's stage in hand. Takes a stable `request_id`. `applied` is false when nothing was queued (the agent is waiting on an approval, say); trying again takes a new `request_id`. A bearer-token or OAuth connection is refused while the pipeline waits at Ready to merge or for its delivery review, so the work shown for that decision is not changed under it. |
+| `reet_send_pipeline_back` | Has the stage in hand, or an earlier one, done again with your reason. Needs `confirm: true` and `seen_updated_at`, the pipeline's `updated_at` from the read it is made on: asked again once the stage has started over, it is refused. `stage` is the stage's name as the outcome lists it; a name the pipeline does not have is refused with the names it does. |
+| `reet_start_outcome` | Starts an outcome in a project: real agent sessions, with ordinary approvals. Needs `confirm: true`. A pipeline's `tiers` says how demanding a stage is (`light`, `standard` or `heavy`), which picks the agent and backup from the user's saved crew; `balance_below` sets when a backup takes over. A pipeline's `parts` splits a stage into two to four named parts, each with a brief and, if it differs, a tier. `pathway` (a pathway's id or its exact name, in any letter case, from `reet_list_pathways`) starts every pipeline on that saved pathway's stages instead; it is refused, with nothing started, if a pipeline also gives `stages`, `tiers` or `parts`, or if no pathway of that name is switched on (the refusal lists the ones that are). It cannot name an agent for a stage or give Gaffer the outcome's decisions. `request_id` (32 lowercase hex characters you choose) is required and makes a retry safe: asked again under the same one, it answers the outcome already started with `applied: false`, even if the project's machine has gone offline since. When a pipeline has acceptance criteria, the `note` says it will stop for a delivery review and how one is decided. Takes `work_order`, the text of a work order, in place of `objective`, `pipelines` and `pathway` (a work order and those arguments together are refused, and nothing is started): its objective, pathway and pipelines, with their acceptance criteria, are used, its `project`, if it names one, must be the project of `project_id`, in any letter case, and a `continues` line is refused (use `reet_add_pipelines`). Its `crew` line is applied only for a connection the account's owner allowed to choose the crew (**May choose the crew for Factory work** under Account → MCP access), to the stages of the tiers it names, for that outcome only; the start is refused, with nothing started, if the project's machine cannot run any agent, model or effort in it. Otherwise the crew is ignored and the saved crew decides. Every other rule here holds unchanged. |
+| `reet_add_pipelines` | Adds up to five pipelines to an outcome. Needs `confirm: true`. Takes `pathway` as `reet_start_outcome` does, with the same refusals. Takes `work_order` in place of `pipelines`, as `reet_start_outcome` does; its `continues` line must be this `outcome_id`. A title already in the outcome is refused, saying so, and nothing is added, so a call sent twice adds once. |
+| `reet_answer_pipeline_agent` | Answers what a pipeline's stage agent is waiting on you for, as `waiting` in `reet_get_factory_outcome` shows it: `approval_id` with `allow` (true or false), or `question_id` with `answers` (each field's key to its answer) or `decline: true`. Needs `confirm: true` and `seen_updated_at`. Only what is first in line is answered, and an approval shown `truncated` can only be denied. The connection needs **May answer stage agents and decide deliveries** switched on under Account → MCP access. |
+| `reet_decide_delivery` | Accepts a delivery or sends it back, for a pipeline in delivery review. Needs `confirm: true`, `decision` (`accept` or `send_back`), a stable `request_id`, and the `criteria_revision`, `review_revision`, `commit` and `statuses` (each criterion's id to its status) from `delivery_review` in the read: if any has changed, nothing is recorded. `send_back` takes `stage` and `notes`. Accepting approves no merge. The same `request_id` asked again answers `applied: false`. It needs the same switch as `reet_answer_pipeline_agent`. |
 
 `reet_list_factory_projects` (a read) lists the projects an outcome can run in.
 
@@ -241,7 +259,9 @@ anything: `ok`, `problems` (always an array; each has a `line`, 0 when it is abo
 `title`, its `stages` with `kind`, `name`, and `part` and `tier` where given, and its number of `criteria`; a pipeline on a
 pathway lists the pathway's stages by name) and, when the order suggests a crew, a `note` saying whether this connection
 may have it applied. With `project_id` it also answers `crew`: `allowed` (whether this connection may choose the crew) and
-`problems` (each agent, model or effort the project's machine cannot take, with what to choose from). It also gives
+`problems` (each agent, model or effort the project's machine cannot take, with what to choose from). When a pipeline
+has criteria, the `note` also says it will stop for a delivery review, and that `reet_decide_delivery` decides one for a
+connection allowed to. It also gives
 `project_id` and `pathway_id` where it finds the project and pathway the order names.
 
 `reet_list_crew_options` (a read) takes `project_id` and answers what a work order's crew can name there: `agents`, each
@@ -261,9 +281,10 @@ Each control answers with the outcome in short, as `reet_list_factory` gives it,
 
 An outcome you started on the Factory page with YOLO has agents that act
 without approvals. Over MCP it can be read, made to wait for approval before
-merging, asked for a report and stopped, and nothing else: telling its agent,
-adding pipelines, sending a stage back, trying a pipeline again, moving it on
-and approving its merge are refused, and are done on the Factory page.
+merging, asked for a report and stopped, and nothing else: telling or
+answering its agent, adding pipelines, sending a stage back, trying a pipeline
+again, moving it on, deciding its delivery and approving its merge are refused,
+and are done on the Factory page.
 
 An outcome started over MCP always runs with ordinary approvals, never YOLO,
 without folder trust, with your usual limits of 12 reviews over 24 hours, and
@@ -292,7 +313,7 @@ already consented OAuth grant. Clients with other OAuth grant types, private
 client secrets or client-ID metadata documents must use the supported public
 dynamic-registration flow or manual bearer authentication.
 
-The 53 tool definitions are shared with the optional stdio package. For accounts
+The 55 tool definitions are shared with the optional stdio package. For accounts
 with write access, read-only connections discover twenty tools and management
 connections fifty-two, including the two separately granted context reads,
 three management-only worker messaging tools and the sixteen Factory tools

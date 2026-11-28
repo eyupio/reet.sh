@@ -17,8 +17,9 @@ import (
 // the acceptance criteria they agreed before it started. A pipeline with
 // criteria stops for it before it merges or is called done. The decision is
 // tied to the criteria revision and the Git commit that were looked at, and
-// it is never Gaffer's, a model's or an MCP client's to take. Accepting a
-// delivery is not approving a merge: that stays its own action.
+// it is never Gaffer's or a model's to take, nor an MCP connection's unless
+// the person allowed that connection to. Accepting a delivery is not
+// approving a merge: that stays its own action.
 
 const (
 	deliveryWaitNote = "Delivery review. The work is ready for your decision against the criteria you agreed. Nothing merges until you accept it."

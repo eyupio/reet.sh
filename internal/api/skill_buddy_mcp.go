@@ -30,9 +30,14 @@ func (s *server) executeMCPBuddy(access mcpAccess, name string, args map[string]
 	if err != nil {
 		return nil, err
 	}
-	sk := skillbuddy.Recommend(task, stage, candidates)
+	prefs, prefsErr := s.st.SkillPreferencesFor(access.User.ID)
+	if prefsErr != nil {
+		prefs = skillbuddy.SkillPreferences{}
+	}
+	resolved := skillbuddy.Resolve(skillbuddy.MatchContext{Task: task, Stage: stage}, candidates, prefs)
+	sk := resolved.Skills
 	for i := range sk {
 		sk[i].Instructions = ""
 	}
-	return map[string]any{"skills": sk, "next": "Load a relevant builtin or personal skill with reet_load_skill. Community entries are suggestions to inspect and add to your library first. Only load what this task needs."}, nil
+	return map[string]any{"skills": sk, "warnings": resolved.Warnings, "usedDefault": resolved.UsedDefault, "next": "Load a relevant builtin or personal skill with reet_load_skill. Community entries are suggestions to inspect and add to your library first. Only load what this task needs."}, nil
 }

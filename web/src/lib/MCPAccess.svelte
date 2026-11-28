@@ -119,6 +119,13 @@
       catch (e) { box.checked = !on; throw e }
     }, on ? 'This connection may now choose the crew for Factory work.' : 'This connection may no longer choose the crew for Factory work.')
   }
+  function allowDecisions(connection: MCPConnection, box: HTMLInputElement) {
+    const on = box.checked
+    void act(async () => {
+      try { await updateMCPConnection(connection.id, { factoryDecisions: on }) }
+      catch (e) { box.checked = !on; throw e }
+    }, on ? 'This connection may now answer stage agents and decide deliveries.' : 'This connection may no longer answer stage agents or decide deliveries.')
+  }
   function rotate(connection: MCPConnection) {
     confirmation = {
       title: `Replace the token for ${connection.name}?`,
@@ -196,6 +203,8 @@
                 <p class="hint merges-hint" id={`merges-hint-${connection.id}`}>Turn this on only for a client you trust: an agent using this connection could then approve its own work.</p>
                 <label class="check merges"><input type="checkbox" checked={connection.chooseCrew} disabled={busy} aria-describedby={`crew-hint-${connection.id}`} onchange={(e) => allowCrew(connection, e.currentTarget)} />May choose the crew for Factory work</label>
                 <p class="hint merges-hint" id={`crew-hint-${connection.id}`}>When this connection starts Factory work, the crew its work order names is applied, only with agents, models and efforts the project’s machine can run. Your saved crew is never changed.</p>
+                <label class="check merges"><input type="checkbox" checked={connection.factoryDecisions} disabled={busy} aria-describedby={`decisions-hint-${connection.id}`} onchange={(e) => allowDecisions(connection, e.currentTarget)} />May answer stage agents and decide deliveries</label>
+                <p class="hint merges-hint" id={`decisions-hint-${connection.id}`}>Turn this on only for a client you trust: it could then allow what a stage agent asks to run on your machine, answer its questions and accept its work for you.</p>
               {/if}
               {#if editing === connection.id}
                 <form class="edit-form" onsubmit={(e) => saveEdit(e, connection)}>

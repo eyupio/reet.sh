@@ -2,7 +2,7 @@ import { terminalRequest } from './terminal/api'
 
 export type BuddySkill = { id: string; name: string; description: string; source: 'builtin' | 'personal' | 'community' | 'curated'; revision: string; reason: string; state?: string; instructions?: string; url?: string }
 export type BuddyContext = { sessionId?: string; outcomeId?: string; pipeline?: string; stage?: number; task?: string }
-export type BuddyAnswer = { skills: BuddySkill[]; stage: string; editable: boolean; scope: string }
+export type BuddyAnswer = { skills: BuddySkill[]; stage: string; editable: boolean; scope: string; warnings?: string[]; usedDefault?: boolean }
 export type BuddyRecord = { scope: string; sessionId: string; stage: string; skill: BuddySkill; at: number }
 export async function recommendSkills(context: BuddyContext, signal?: AbortSignal): Promise<BuddyAnswer> {
   return (await terminalRequest('/api/v2/skill-buddy/recommendations', { method: 'POST', body: JSON.stringify(context), signal })).json()

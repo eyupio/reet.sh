@@ -358,7 +358,8 @@ func TestQueuedGafferInstructionCannotOutliveItsProviderModelOrAccountPermission
 				}
 				in := inputFrom(provider)
 				if change == "provider_revision" {
-					in.Name = "Changed provider"
+					// Another address is another destination. A new name alone keeps what was allowed.
+					in.BaseURL += "/elsewhere"
 				} else {
 					in.AllowSessions = false
 				}

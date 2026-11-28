@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -171,6 +172,7 @@ Configuration (environment variables):
   REET_MAIL_OUTBOX_DIR  Local dev only: write emails here instead of sending
   REET_TOPICS     off to disable topic seeding
   REET_REFRESH    off to disable background metadata refresh
+  REET_EVENTS_KEEP_DAYS  Days of activity to keep (default 365; 0 keeps it for ever)
   REET_RELAY_MAP_URL  Optional HTTPS Tailcat relay map for private agent connections
   REET_OIDC_ISSUER    Turn on sign-in through an identity provider (see docs/single-sign-on.md;
                       also REET_OIDC_CLIENT_ID, REET_OIDC_CLIENT_SECRET[_FILE], REET_OIDC_*)
@@ -281,6 +283,10 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	keepDays, err := eventsKeepDays(os.Getenv("REET_EVENTS_KEEP_DAYS"))
+	if err != nil {
+		return err
+	}
 	publicURL := os.Getenv("REET_PUBLIC_URL")
 	if publicURL == "" {
 		publicURL = terminalControl.PublicURL()
@@ -311,7 +317,7 @@ func serve() error {
 	} else if rep.Created > 0 || rep.Failed > 0 {
 		log.Printf("projects migration: %d accounts, %d folder projects made, %d accounts to try again", rep.Users, rep.Created, rep.Failed)
 	}
-	pruneExpired(st)
+	pruneExpired(st, keepDays)
 	_, _ = st.PruneMail()
 	mode := api.AuthMode(os.Getenv("REET_AUTH"))
 	if terminalControl.AuthMode() != "" {
@@ -412,7 +418,7 @@ func serve() error {
 	mux.Handle("/", api.WithHostedPages(h, web.Handler(publicURL, web.WithSignedIn(h.SignedIn), web.WithPublicPage(publicPageFor(st)), web.WithSitemapURLs(publicURLsFor(st)))))
 	srv := &http.Server{Addr: env("REET_ADDR", ":8080"), Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go reportServer(ctx, st)
-	go pruneEvery(ctx, st, time.Hour)
+	go pruneEvery(ctx, st, keepDays, time.Hour)
 	drained := make(chan struct{})
 	go func() {
 		defer close(drained)
@@ -431,17 +437,32 @@ func serve() error {
 	return nil
 }
 
-// pruneExpired drops events older than a year and the sessions and invites
-// that have run out.
-func pruneExpired(st *store.Store) {
-	_ = st.PruneEvents(time.Now().AddDate(-1, 0, 0).UnixMilli())
+// eventsKeepDays reads REET_EVENTS_KEEP_DAYS, how many days of activity are
+// kept: 365 when it is not set, and 0 to keep activity for ever.
+func eventsKeepDays(v string) (int, error) {
+	if v == "" {
+		return 365, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("REET_EVENTS_KEEP_DAYS must be a whole number of days, or 0 to keep activity for ever: got %q", v)
+	}
+	return n, nil
+}
+
+// pruneExpired drops events older than keepDays days (none when it is 0) and
+// the sessions and invites that have run out.
+func pruneExpired(st *store.Store, keepDays int) {
+	if keepDays > 0 {
+		_ = st.PruneEvents(time.Now().AddDate(0, 0, -keepDays).UnixMilli())
+	}
 	_ = st.PruneSessions(time.Now().UnixMilli())
 	_ = st.PruneInvites(time.Now().UnixMilli())
 }
 
 // pruneEvery repeats the start-up prune while the controller runs, so one
 // that is never restarted does not keep them for good.
-func pruneEvery(ctx context.Context, st *store.Store, every time.Duration) {
+func pruneEvery(ctx context.Context, st *store.Store, keepDays int, every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
@@ -449,7 +470,7 @@ func pruneEvery(ctx context.Context, st *store.Store, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			pruneExpired(st)
+			pruneExpired(st, keepDays)
 		}
 	}
 }

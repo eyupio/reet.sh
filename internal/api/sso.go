@@ -345,7 +345,7 @@ func (s *server) ssoLinkCallback(w http.ResponseWriter, r *http.Request, row sto
 		s.ssoFail(w, r, row.Next, "failed")
 		return
 	}
-	s.event(cur.ID, "ui", "sso-link", "", map[string]any{"name": cur.Name, "email": cur.Email})
+	s.event(cur.ID, eventSource(r), "sso-link", "", map[string]any{"name": cur.Name, "email": cur.Email})
 	redirectLocal(w, r, row.Next)
 }
 
@@ -419,7 +419,7 @@ func (s *server) ssoSignIn(w http.ResponseWriter, r *http.Request, row store.SSO
 				return
 			}
 			user = existing
-			s.event(user.ID, "ui", "sso-link", "", map[string]any{"name": user.Name, "email": user.Email, "by": "email"})
+			s.event(user.ID, eventSource(r), "sso-link", "", map[string]any{"name": user.Name, "email": user.Email, "by": "email"})
 		case !beh.AutoCreate:
 			s.ssoFail(w, r, "/", "no_account")
 			return
@@ -444,7 +444,7 @@ func (s *server) ssoSignIn(w http.ResponseWriter, r *http.Request, row store.SSO
 		// sign-in. A token with no groups claim at all changes nothing.
 		if role, mapped := beh.RoleFor(c.Groups); mapped && role != user.Role {
 			if err := s.st.UpdateUserRole(user.ID, role); err == nil {
-				s.event(user.ID, "ui", "user-role", "", map[string]any{"name": user.Name, "email": user.Email, "role": role, "by": "single sign-on"})
+				s.event(user.ID, eventSource(r), "user-role", "", map[string]any{"name": user.Name, "email": user.Email, "role": role, "by": "single sign-on"})
 				user.Role = role
 			}
 		}
@@ -463,10 +463,10 @@ func (s *server) ssoSignIn(w http.ResponseWriter, r *http.Request, row store.SSO
 	s.setSession(w, r, token, expires)
 	s.st.TouchSSOIdentity(issuer, c.Subject)
 	if created {
-		s.event(user.ID, "ui", "sso-create", "", map[string]any{"name": user.Name, "email": user.Email, "role": user.Role})
+		s.event(user.ID, eventSource(r), "sso-create", "", map[string]any{"name": user.Name, "email": user.Email, "role": user.Role})
 		s.emitNewAccount(user)
 	}
-	s.event(user.ID, "ui", "sso-sign-in", "", map[string]any{"name": user.Name, "email": user.Email})
+	s.event(user.ID, eventSource(r), "sso-sign-in", "", map[string]any{"name": user.Name, "email": user.Email})
 	redirectLocal(w, r, row.Next)
 }
 
@@ -510,7 +510,7 @@ func (s *server) ssoBackchannelLogout(w http.ResponseWriter, r *http.Request) {
 	s.endSessions(ids)
 	if len(ids) > 0 && claims.Subject != "" {
 		if u, ok, _ := s.st.SSOIdentityUser(s.sso.Issuer(), claims.Subject); ok {
-			s.event(u.ID, "ui", "sso-logout", "", map[string]any{"name": u.Name, "email": u.Email, "sessions": len(ids)})
+			s.event(u.ID, eventSource(r), "sso-logout", "", map[string]any{"name": u.Name, "email": u.Email, "sessions": len(ids)})
 		}
 	}
 	w.WriteHeader(http.StatusOK)
@@ -574,7 +574,7 @@ func (s *server) ssoUnlink(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "could not unlink")
 		return
 	}
-	s.event(u.ID, "ui", "sso-unlink", "", map[string]any{"name": u.Name, "email": u.Email})
+	s.event(u.ID, eventSource(r), "sso-unlink", "", map[string]any{"name": u.Name, "email": u.Email})
 	w.WriteHeader(http.StatusNoContent)
 }
 

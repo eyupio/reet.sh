@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/auth"
 	"github.com/eyupio/reet.sh/internal/mail"
@@ -283,5 +284,29 @@ func TestAdminResetSendsALinkWhenMailIsReady(t *testing.T) {
 	// Nothing changes until the link is used.
 	if code, _ := do(t, m.srv, "POST", "/api/v2/auth/sign-in", `{"email":"sam@example.com","password":"old-enough-password"}`); code != 200 {
 		t.Fatalf("old password stopped working before the link was used: %d", code)
+	}
+}
+
+// One address is sent at most five reset mails an hour, however slowly they
+// are asked for, and the sixth ask is answered exactly as the first.
+func TestResetMailsHaveAnHourlyCapPerEmail(t *testing.T) {
+	t.Parallel()
+	m := newMailSrv(t)
+	setupMailOwner(t, m.srv)
+	// The per-minute limit is lifted, as if the asks were minutes apart.
+	m.srv.Config.Handler.(*Server).s.limiter = auth.NewLimiter(1000, time.Minute)
+	var first string
+	for i := 0; i < 6; i++ {
+		code, body := do(t, m.srv, "POST", "/api/v2/auth/forgot", `{"email":"owner@example.com"}`)
+		if i == 0 {
+			first = body
+		}
+		if code != 200 || body != first {
+			t.Fatalf("ask %d: %d %s, want 200 %s", i, code, body, first)
+		}
+	}
+	sendQueue(t, m.q)
+	if n := len(m.fake.Messages()); n != 5 {
+		t.Fatalf("%d reset mails were sent in an hour, want 5", n)
 	}
 }

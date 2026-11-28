@@ -315,8 +315,11 @@ If a change succeeds but its response exceeds the limit, the error explicitly
 says the change succeeded. Read the saved state before making another change;
 do not retry the write just to retrieve its response.
 Recent activity pages with `before`/`after` event-ID cursors and can be filtered
-by `action`, `source` and skill. Changes made through MCP are recorded with
-`source: "mcp"` and the client name in the event detail.
+by `action`, `source` and skill. Changes made through the `/mcp` endpoint are
+recorded with `source: "mcp"` and the connection's name in the event detail.
+The source comes from how the request signed in, so the stdio bridge, which
+uses a personal API token, is recorded as `source: "token"` with
+`claimedClient: "mcp"`: a claim, not a checked fact.
 Inventories include scan time and completeness: an old or incomplete scan does
 not prove what is installed today.
 

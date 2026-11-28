@@ -53,4 +53,4 @@ Refusals:
 - `crew names the <tier> tier twice. Keep one.`
 - `crew cannot use “<value>”. Write an agent reet can run as <agent>/<model>/<effort>, with model and effort optional.`
 - `Remove crew: a pathway names its own agents.`
-- `Remove crew: an outcome's crew was chosen when it started.` (with `continues`)
+- `Remove crew: an outcome's crew was chosen when it started. Give the new stages a tier with tiers: instead.` (with `continues`)

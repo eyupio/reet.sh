@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // workReportHandoverBytes clips a stage's handover as reet_get_factory_outcome does.
@@ -41,7 +42,7 @@ func WorkReport(o store.GafferOutcome, handovers bool) string {
 			if st.Tier != "" {
 				b.WriteString(" (" + oneLine(st.Tier) + ")")
 			}
-			b.WriteString("\n")
+			b.WriteString(stageRanOn(st) + "\n")
 		}
 		for _, st := range piece.Stages {
 			if handovers && st.Summary != "" {
@@ -67,6 +68,43 @@ func WorkReport(o store.GafferOutcome, handovers bool) string {
 	}
 	b.WriteString("\nTo add work to this outcome, answer with a work order whose header carries `continues: " + o.ID + "` and one `## Pipeline: <title>` section per new pipeline. Its objective is ignored.\n")
 	return b.String()
+}
+
+// stageRanOn is what a stage was chosen to run on and, once its session was
+// read back, whether it is on that, in the Factory page's words.
+func stageRanOn(st store.GafferOutcomeStage) string {
+	if st.Tool == "" {
+		return ""
+	}
+	out := " · " + terminalproto.ToolName(st.Tool)
+	switch {
+	case st.Model != "":
+		out += " · " + oneLine(st.Model)
+	case st.ChoiceCheck != "":
+		out += " · default model"
+	}
+	if st.Effort != "" {
+		out += " · " + oneLine(st.Effort) + " effort"
+	}
+	note := ""
+	if st.ChoiceNote != "" {
+		note = ": " + oneLine(st.ChoiceNote)
+	}
+	switch st.ChoiceCheck {
+	case "applied":
+		out += " · applied"
+	case "mismatch":
+		out += " · not as chosen" + note
+	case "unchecked":
+		out += " · not checked" + note
+	}
+	if st.First != nil || st.Balanced != "" {
+		out += " · on its backup"
+		if st.Balanced != "" {
+			out += ": " + oneLine(st.Balanced)
+		}
+	}
+	return out
 }
 
 // stageName is a stage's label, with the part's title for one part of a split stage.

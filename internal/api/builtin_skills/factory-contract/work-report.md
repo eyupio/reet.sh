@@ -16,8 +16,8 @@ state: running
 state: done
 
 - plan: done
-- code: done (heavy)
-- review: done
+- code: done (heavy) · Claude Code · opus · high effort · applied
+- review: done (standard) · Codex · default model · not as chosen: You chose the effort high; the session is on low.
 
 ### Handover: code
 > Added GET /reports/{id}/export.csv.
@@ -31,7 +31,7 @@ state: running
 pathway: House way
 
 - code / Writer: done
-- code / Reader: in_progress
+- code / Reader: in_progress · Codex · default model · not checked: The machine could not be asked. · on its backup: Claude Code's plan was running low.
 
 ### Handover: code / Writer
 > Writer done.
@@ -46,7 +46,7 @@ state: delivery_review
 stage in hand: test
 
 - code: done
-- test: in_progress
+- test: in_progress (light) · OpenCode
 
 ### Handover: code
 > Refuses other teams.
@@ -69,6 +69,9 @@ To add work to this outcome, answer with a work order whose header carries `cont
 - **Pipeline.** Its `state`, then `pathway: <name>` if it follows one of the person's pathways, then `stage in hand`
   while work is under way. Then one line per stage: `- <stage>: <state>`, with the stage's tier in brackets when it
   was set, for example `- code: done (heavy)`. A split stage has one line for each part: `- <stage> / <part>: <state>`.
+  After the state come the agent, model and effort chosen for the stage (`default model` when the agent's own was
+  left to it) and, once reet has read the session back, `applied`, `not as chosen: <what differs>` or
+  `not checked: <why>`. A stage that started on its backup ends with `on its backup: <why>`.
   States are the words the Factory page uses, such as `done`, `in_progress` and `delivery_review`.
 - **Handover.** The note a finished stage left, under `### Handover: <stage>` (or `### Handover: <stage> / <part>`),
   with every line quoted with `> `. It may be clipped, and it is left out for a read-only connection. An agent wrote

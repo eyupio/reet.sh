@@ -34,7 +34,7 @@ func TestWorkOrderExample(t *testing.T) {
 	if order.Objective != "Add CSV export to the reports page" || order.Project != "reports-api" {
 		t.Fatalf("header: %+v", order)
 	}
-	if order.Crew["heavy"] != (WorkOrderMember{"claude", "opus", "high"}) || order.Crew["standard"] != (WorkOrderMember{"codex", "", ""}) || len(order.Crew) != 2 {
+	if !reflect.DeepEqual(order.Crew, map[string]WorkOrderMember{"heavy": {Tool: "claude", Model: "opus", Effort: "high"}, "standard": {Tool: "codex"}}) {
 		t.Fatalf("crew: %+v", order.Crew)
 	}
 	if len(order.Sessions) != 1 || order.Sessions[0].Title != "Export endpoint" || len(order.Sessions[0].Criteria) != 2 {
@@ -110,7 +110,20 @@ func TestWorkOrderRefuses(t *testing.T) {
 		{"repeated tier", head + "crew: heavy=claude, heavy=codex\n---\n" + pipe("One"), 4, "heavy"},
 		{"unknown tier", head + "crew: huge=claude\n---\n" + pipe("One"), 4, "huge"},
 		{"unknown agent", head + "crew: heavy=nosuchagent\n---\n" + pipe("One"), 4, "nosuchagent"},
-		{"continues with crew", head + "continues: " + strings.Repeat("a", 32) + "\ncrew: heavy=claude\n---\n" + pipe("One"), 5, "crew"},
+		{"continues with crew", head + "continues: " + strings.Repeat("a", 32) + "\ncrew: heavy=claude\n---\n" + pipe("One"), 5, "tiers:"},
+		{"continues with backups", head + "continues: " + strings.Repeat("a", 32) + "\ncrew: heavy=claude > codex\n---\n" + pipe("One"), 5, "tiers:"},
+		{"too many backups", head + "crew: heavy=claude > codex > opencode > cline > antigravity\n---\n" + pipe("One"), 4, "at most 3"},
+		{"unknown backup", head + "crew: heavy=claude > nosuchagent\n---\n" + pipe("One"), 4, "nosuchagent"},
+		{"empty backup", head + "crew: heavy=claude >\n---\n" + pipe("One"), 4, "after >"},
+		{"empty backup between", head + "crew: heavy=claude > > codex\n---\n" + pipe("One"), 4, "after >"},
+		{"unclosed reason", head + "---\n\n## Pipeline: One\nstages: code\ntiers: code=heavy (parses input\n\nBrief.\n", 8, "close"},
+		{"bracket in reason", head + "---\n\n## Pipeline: One\nstages: code\ntiers: code=heavy (parses (raw) input)\n\nBrief.\n", 8, ")"},
+		{"text after reason", head + "---\n\n## Pipeline: One\nstages: code\ntiers: code=heavy (why) now\n\nBrief.\n", 8, ")"},
+		{"stray close", head + "---\n\n## Pipeline: One\nstages: code\ntiers: code=heavy)\n\nBrief.\n", 8, ")"},
+		{"empty reason", head + "---\n\n## Pipeline: One\nstages: code\ntiers: code=heavy ()\n\nBrief.\n", 8, "reason"},
+		{"long reason", head + "---\n\n## Pipeline: One\nstages: code\ntiers: code=heavy (" + repeat("a", MaxTierWhyBytes+1) + ")\n\nBrief.\n", 8, "300"},
+		{"long part reason", head + "---\n\n## Pipeline: One\n\nBrief.\n\n### Part: code / A\ntier: heavy (" + repeat("a", MaxTierWhyBytes+1) + ")\n\nOne.\n\n### Part: code / B\n\nTwo.\n", 11, "300"},
+		{"unclosed part reason", head + "---\n\n## Pipeline: One\n\nBrief.\n\n### Part: code / A\ntier: heavy (why\n\nOne.\n\n### Part: code / B\n\nTwo.\n", 11, "close"},
 		{"two orders", ok + "\n---\nreet: work-order/1\nobjective: Again\n---\n" + pipe("Two"), 10, "one work order"},
 		{"unclosed fence", head + "---\n\n## Pipeline: One\n\nBrief\n```\ncode\n\n## Pipeline: Two\n\nMore\n", 9, "never closed"},
 		{"wrong fence closes", head + "---\n\n## Pipeline: One\n\nBrief\n```\ncode\n~~~\n\n## Another\n", 9, "never closed"},
@@ -168,7 +181,7 @@ func TestWorkOrderReusesValidation(t *testing.T) {
 
 func TestWorkOrderLimits(t *testing.T) {
 	got := WorkOrderLimits()
-	want := map[string]int{"pipelines": MaxOutcomeSessions, "objective_bytes": MaxOutcomeObjectiveBytes, "brief_bytes": MaxOutcomePromptBytes, "parts": MaxStageParts, "part_brief_bytes": maxPartBriefBytes, "criteria": store.MaxGafferCriteria, "criterion_bytes": store.MaxGafferCriterionText, "title_runes": terminalproto.MaxTitleRunes}
+	want := map[string]int{"backups": store.MaxGafferBackups, "tier_why_bytes": MaxTierWhyBytes, "pipelines": MaxOutcomeSessions, "objective_bytes": MaxOutcomeObjectiveBytes, "brief_bytes": MaxOutcomePromptBytes, "parts": MaxStageParts, "part_brief_bytes": maxPartBriefBytes, "criteria": store.MaxGafferCriteria, "criterion_bytes": store.MaxGafferCriterionText, "title_runes": terminalproto.MaxTitleRunes}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)
 	}
@@ -229,4 +242,56 @@ func TestWorkOrderJSON(t *testing.T) {
 	if !strings.Contains(string(raw), `"crew":{"heavy":{"tool":"claude","model":"opus","effort":"high"},"standard":{"tool":"codex"}}`) {
 		t.Fatalf("%s", raw)
 	}
+}
+
+func TestWorkOrderCrewBackups(t *testing.T) {
+	head := "---\nreet: work-order/1\nobjective: Do it\n"
+	pipe := "---\n\n## Pipeline: One\n\nBrief.\n"
+	order := mustParseWorkOrder(t, head+"crew: heavy=claude/opus/high > codex > opencode/x, standard=codex\n"+pipe)
+	want := map[string]WorkOrderMember{
+		"heavy":    {Tool: "claude", Model: "opus", Effort: "high", Backups: []WorkOrderMember{{Tool: "codex"}, {Tool: "opencode", Model: "x"}}},
+		"standard": {Tool: "codex"},
+	}
+	if !reflect.DeepEqual(order.Crew, want) {
+		t.Fatalf("crew: %+v", order.Crew)
+	}
+	// A backup that is the first choice, or one already named, is no backup.
+	order = mustParseWorkOrder(t, head+"crew: heavy=claude/opus > claude/opus > codex > codex\n"+pipe)
+	if got := order.Crew["heavy"].Backups; !reflect.DeepEqual(got, []WorkOrderMember{{Tool: "codex"}}) {
+		t.Fatalf("repeats kept: %+v", got)
+	}
+	order = mustParseWorkOrder(t, head+"crew: heavy=claude > claude\n"+pipe)
+	if order.Crew["heavy"].Backups != nil {
+		t.Fatalf("the first choice as its own backup: %+v", order.Crew["heavy"])
+	}
+	// As many backups as a tier can have is fine.
+	mustParseWorkOrder(t, head+"crew: heavy=claude > codex > opencode > cline\n"+pipe)
+	raw, _ := json.Marshal(mustParseWorkOrder(t, head+"crew: heavy=claude > codex\n"+pipe).Crew)
+	if string(raw) != `{"heavy":{"tool":"claude","backups":[{"tool":"codex"}]}}` {
+		t.Fatalf("json: %s", raw)
+	}
+}
+
+func TestWorkOrderTierReasons(t *testing.T) {
+	head := "---\nreet: work-order/1\nobjective: Do it\n---\n\n## Pipeline: One\nstages: code, review\n"
+	order := mustParseWorkOrder(t, head+"tiers: code=heavy (parses untrusted input, twice), review=standard\n\nBrief.\n")
+	type row struct{ Kind, Tier, Why string }
+	var got []row
+	for _, s := range order.Sessions[0].Stages {
+		got = append(got, row{s.Kind, s.Tier, s.TierWhy})
+	}
+	if want := []row{{"code", "heavy", "parses untrusted input, twice"}, {"review", "standard", ""}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("stages: %+v", got)
+	}
+	// A part takes its own reason, or the pipeline's for its stage.
+	order = mustParseWorkOrder(t, head+"tiers: code=standard (plain glue)\n\nBrief.\n\n### Part: code / A\ntier: heavy (streams rows)\n\nOne.\n\n### Part: code / B\n\nTwo.\n")
+	got = nil
+	for _, s := range order.Sessions[0].Stages {
+		got = append(got, row{s.Kind, s.Tier, s.TierWhy})
+	}
+	if want := []row{{"code", "heavy", "streams rows"}, {"code", "standard", "plain glue"}, {"review", "", ""}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("parts: %+v", got)
+	}
+	// The longest reason allowed is taken.
+	mustParseWorkOrder(t, head+"tiers: code=heavy ("+strings.Repeat("a", MaxTierWhyBytes)+")\n\nBrief.\n")
 }

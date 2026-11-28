@@ -168,6 +168,9 @@ type OutcomeInput struct {
 	Crew *TemplateCrew `json:"-"`
 }
 
+// MaxTierWhyBytes is the longest reason a stage's tier can carry.
+const MaxTierWhyBytes = 300
+
 // OutcomeStageInput is one stage of a planned pipeline: what it is and which
 // agent and model do it. A plan from Gaffer's provider carries the kind only.
 type OutcomeStageInput struct {
@@ -674,7 +677,7 @@ func outcomePieces(items []OutcomeSession, tool, model, provider string, crew st
 			// How demanding the stage is: what Gaffer or the person said, else
 			// its kind's default. It is kept with the stage either way.
 			tier, why := stage.Tier, strings.TrimSpace(stage.TierWhy)
-			if tier != "" && !validStageTier(tier) || len(why) > 300 || why != "" && !store.ValidWorkerText(why) {
+			if tier != "" && !validStageTier(tier) || len(why) > MaxTierWhyBytes || why != "" && !store.ValidWorkerText(why) {
 				return nil, invalid("sessions", "Choose light, standard or heavy for each stage of “"+title+"”.")
 			}
 			if tier == "" {

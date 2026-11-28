@@ -77,6 +77,7 @@ func TestIntegrationSkillLimits(t *testing.T) {
 		"pipelines": "Pipelines in one work order", "objective_bytes": "Objective (bytes)", "brief_bytes": "Pipeline brief (bytes)",
 		"parts": "Parts in one split stage (at most)", "part_brief_bytes": "Part brief (bytes)", "criteria": "Criteria in one pipeline",
 		"criterion_bytes": "One criterion (bytes)", "title_runes": "Pipeline or part title (characters)",
+		"backups": "Backups for one tier of the crew", "tier_why_bytes": "A tier's reason (bytes)",
 	}
 	limits := gaffer.WorkOrderLimits()
 	if len(labels) != len(limits) {

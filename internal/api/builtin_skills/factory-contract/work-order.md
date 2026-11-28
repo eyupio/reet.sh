@@ -115,6 +115,8 @@ These are the figures this controller enforces, read from the code.
 | Criteria in one pipeline | 10 |
 | One criterion (bytes) | 240 |
 | Pipeline or part title (characters) | 80 |
+| Backups for one tier of the crew | 3 |
+| A tier's reason (bytes) | 300 |
 
 A figure over its limit is refused; nothing is clipped.
 

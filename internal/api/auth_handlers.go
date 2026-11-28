@@ -116,7 +116,7 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "could not start a session")
 		return
 	}
-	s.event(user.ID, "ui", "setup", "", map[string]any{"name": user.Name, "email": user.Email})
+	s.event(user.ID, eventSource(r), "setup", "", map[string]any{"name": user.Name, "email": user.Email})
 	writeJSON(w, http.StatusOK, user)
 }
 
@@ -189,7 +189,7 @@ func (s *server) signUp(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "could not start a session")
 		return
 	}
-	s.event(user.ID, "ui", "signup", "", map[string]any{"name": user.Name, "email": user.Email})
+	s.event(user.ID, eventSource(r), "signup", "", map[string]any{"name": user.Name, "email": user.Email})
 	if s.mail != nil {
 		if err := s.mail.Welcome(r.Context(), user); err != nil {
 			log.Printf("email: queueing a welcome: %v", err)
@@ -285,7 +285,7 @@ func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "could not start a session")
 		return
 	}
-	s.event(user.ID, "ui", "sign-in", "", map[string]any{"name": user.Name, "email": user.Email})
+	s.event(user.ID, eventSource(r), "sign-in", "", map[string]any{"name": user.Name, "email": user.Email})
 	writeJSON(w, http.StatusOK, user)
 }
 
@@ -293,7 +293,7 @@ func (s *server) signOut(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" {
 		hash := auth.HashToken(c.Value)
 		if user, ok, _ := s.st.SessionUser(hash, time.Now().UnixMilli()); ok {
-			s.event(user.ID, "ui", "sign-out", "", map[string]any{"name": user.Name, "email": user.Email})
+			s.event(user.ID, eventSource(r), "sign-out", "", map[string]any{"name": user.Name, "email": user.Email})
 		}
 		_ = s.st.DeleteSession(hash)
 		s.endSessions([]string{hash})

@@ -292,7 +292,9 @@ test('tidy tools cover compact reads, batch edits, dry runs and MCP audit events
   const mergePreview = await call(client, 'merge_environments', { from_id: envs.items[0].id, to_id: envs.items[1].id });
   assert.equal(mergePreview.dry_run, true);
 
-  const events = await call(client, 'list_events', { source: 'mcp', action: 'bulk-update', limit: 5 });
+  // The bridge signs in with a token, so its changes are not recorded as the hosted MCP endpoint's: what it says of itself is a claim.
+  const events = await call(client, 'list_events', { action: 'bulk-update', limit: 5 });
+  assert.ok(events.events.every(event => event.source !== 'mcp' && event.detail.includes('"claimedClient":"mcp"')));
   assert.ok(events.events.length >= 1);
   assert.ok(events.next_before > 0);
 });

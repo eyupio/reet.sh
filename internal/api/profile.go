@@ -319,7 +319,7 @@ func (s *server) profileSave(w http.ResponseWriter, r *http.Request) {
 		profile = saved
 	}
 	if len(detail) > 0 {
-		s.event(user.ID, "ui", "profile", "", detail)
+		s.event(user.ID, eventSource(r), "profile", "", detail)
 	}
 	updated, _, _ := s.st.UserByID(user.ID)
 	writeJSON(w, 200, map[string]any{"user": updated, "profile": profile, "chatEnabled": chatEnabled(profile)})
@@ -393,7 +393,7 @@ func (s *server) profilePassword(w http.ResponseWriter, r *http.Request) {
 	_, _ = s.st.DeleteOtherSessions(user.ID, auth.HashToken(token))
 	// API tokens and MCP connections stay: machines sync with a token, and a
 	// routine change must not cut them off. A reset by email link revokes them.
-	s.event(user.ID, "ui", "password-change", "", map[string]any{"name": user.Name})
+	s.event(user.ID, eventSource(r), "password-change", "", map[string]any{"name": user.Name})
 	s.emitPasswordChanged(user, time.Now())
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
@@ -462,7 +462,7 @@ func (s *server) profileEndSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	s.event(user.ID, "ui", "session-end", "", map[string]any{"session": id})
+	s.event(user.ID, eventSource(r), "session-end", "", map[string]any{"session": id})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -478,7 +478,7 @@ func (s *server) profileEndOtherSessions(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 500, err.Error())
 		return
 	}
-	s.event(user.ID, "ui", "session-end-others", "", map[string]any{"ended": n})
+	s.event(user.ID, eventSource(r), "session-end-others", "", map[string]any{"ended": n})
 	writeJSON(w, 200, map[string]any{"ended": n})
 }
 

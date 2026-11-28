@@ -374,7 +374,7 @@ func (s *server) forgotPassword(w http.ResponseWriter, r *http.Request) {
 		if err := s.mail.PasswordReset(r.Context(), u, mail.ResetTTL); err != nil {
 			log.Printf("email: queueing a password reset: %v", err)
 		} else {
-			s.event(u.ID, "ui", "password-reset-request", "", map[string]any{"email": u.Email})
+			s.event(u.ID, eventSource(r), "password-reset-request", "", map[string]any{"email": u.Email})
 		}
 	}
 	writeJSON(w, http.StatusOK, answer)
@@ -420,7 +420,7 @@ func (s *server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "that reset link is invalid, has expired, or has already been used. Ask for a new one")
 		return
 	}
-	s.event(u.ID, "ui", "password-reset", "", map[string]any{"name": u.Name, "email": u.Email})
+	s.event(u.ID, eventSource(r), "password-reset", "", map[string]any{"name": u.Name, "email": u.Email})
 	s.emitPasswordChanged(u, time.Now())
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Your password changed. Every session was signed out, and every API token and MCP connection was revoked."})
 }

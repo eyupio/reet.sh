@@ -380,6 +380,40 @@ func TestQueryTokenIsReadOnlyAtQuick(t *testing.T) {
 	}
 }
 
+// The audit trail says where a change came from by how its request signed
+// in. A script with a personal API token cannot pass as the browser or as a
+// named MCP client by sending headers: what it says is kept as a claim.
+func TestAnEventsSourceIsHowItsRequestSignedIn(t *testing.T) {
+	_, st, srv, owner := auditServer(t, "", WithAuthMode(AuthAccounts))
+	c := &http.Client{Jar: mustJar(t)}
+	if code, body := doClient(t, c, srv, "POST", "/api/v2/auth/sign-in", signInBody(owner.Email, ownerPassword)); code != 200 {
+		t.Fatalf("sign-in: %d %s", code, body)
+	}
+	if _, err := st.CreateAPIToken(owner.ID, "cli", auth.HashToken("reet_token")); err != nil {
+		t.Fatal(err)
+	}
+	spoof := []string{"X-Reet-Source", "mcp", "X-Reet-Client", "Desk"}
+	if code, body := doClient(t, c, srv, "POST", "/api/v2/lists", `{"name":"From the browser"}`, append([]string{"Origin", srv.URL}, spoof...)...); code >= 300 {
+		t.Fatalf("a list from the browser: %d %s", code, body)
+	}
+	if code, body := do(t, srv, "POST", "/api/v2/lists", `{"name":"From a script"}`, append([]string{"Authorization", "Bearer reet_token"}, spoof...)...); code >= 300 {
+		t.Fatalf("a list with a token: %d %s", code, body)
+	}
+	events, _, err := st.ListEventsPageFor(owner.ID, store.EventQuery{Limit: 10, Action: "list-create"})
+	if err != nil || len(events) != 2 {
+		t.Fatalf("list-create events: %+v %v", events, err)
+	}
+	for _, ev := range events {
+		want := "ui"
+		if strings.Contains(ev.Detail, "From a script") {
+			want = "token"
+		}
+		if ev.Source != want || !strings.Contains(ev.Detail, `"claimedClient":"Desk"`) || strings.Contains(ev.Detail, `"client"`) {
+			t.Fatalf("event source %q, want %q, with the client as a claim only: %s", ev.Source, want, ev.Detail)
+		}
+	}
+}
+
 // The limit itself is tested in the store; this is the ordinary path.
 func TestOAuthRegistrationStillRegisters(t *testing.T) {
 	_, _, srv, _ := auditServer(t, "", WithAuthMode(AuthAccounts))

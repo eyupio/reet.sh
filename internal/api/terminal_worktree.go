@@ -196,7 +196,7 @@ func (s *server) terminalWorktreeRemove(w http.ResponseWriter, r *http.Request) 
 		cancel()
 		if errors.Is(statusErr, terminalbroker.ErrWorktreeNotFound) {
 			branch := worktreeBranch(in.Project, in.Run)
-			s.event(uid, "ui", "worktree-remove", "", map[string]string{"machine": in.AgentID, "host": s.machineHost(uid, in.AgentID), "branch": branch, "confirmedBy": "status"})
+			s.event(uid, eventSource(r), "worktree-remove", "", map[string]string{"machine": in.AgentID, "host": s.machineHost(uid, in.AgentID), "branch": branch, "confirmedBy": "status"})
 			s.recordRunWorktreeRemoved(uid, in.AgentID, in.Run)
 			s.autoPruneAfterWorktree(uid, in.AgentID, in.Run)
 			writeJSON(w, 200, map[string]any{"ok": true, "branch": branch, "confirmedBy": "status"})
@@ -211,7 +211,7 @@ func (s *server) terminalWorktreeRemove(w http.ResponseWriter, r *http.Request) 
 	if in.Discard && *in.Changed > 0 {
 		detail["discardedChanges"] = strconv.Itoa(*in.Changed)
 	}
-	s.event(uid, "ui", "worktree-remove", "", detail)
+	s.event(uid, eventSource(r), "worktree-remove", "", detail)
 	s.recordRunWorktreeRemoved(uid, in.AgentID, in.Run)
 	s.autoPruneAfterWorktree(uid, in.AgentID, in.Run)
 	writeJSON(w, 200, map[string]any{"ok": true, "path": removed.Path, "branch": removed.Branch})

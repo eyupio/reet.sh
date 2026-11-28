@@ -425,8 +425,10 @@ try {
       await expect(lineStages.filter({hasText:'Plan'})).toContainText('moved on by you, not handed over by Gaffer')
       await expect(lineStages.filter({hasText:'Design'})).not.toContainText('moved on by you')
       const review=line.getByRole('region',{name:'Review stage',exact:true})
-      await expect(review).toContainText('In this stage');await expect(review).toContainText('42 min')
-      await expect(review).toContainText('Working · last active 20 min ago')
+      // The fixture's times count back from when this script started, and the page counts from its own clock, so a
+      // run that reaches here more than a minute in reads one minute more. Both are right; neither is a wait.
+      await expect(review).toContainText('In this stage');await expect(review).toContainText(/4[23] min/)
+      await expect(review).toContainText(/Working · last active 2[01] min ago/)
       // …and whether the agent, model and effort chosen for a stage were applied, as read back from the machine: a
       // stage on something else says what, and is never shown as confirmed.
       await expect(review).toContainText('Not as chosen. You chose the effort high; the session is on low.')

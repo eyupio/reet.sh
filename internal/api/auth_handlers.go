@@ -218,31 +218,46 @@ func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Failed attempts only are charged, to three keys: the address, the
-	// email from that address, and the email from anywhere. Each is taken
-	// before the password is checked and given back if it is right, so
-	// attempts made at once cannot all slip past a limit; a refused attempt
-	// is given back at once, as it checked nothing.
+	// email from that address, and the email from anywhere. The two that hold
+	// an address are taken before the password is checked and given back if
+	// it is right, so attempts made at once cannot all slip past a limit; an
+	// attempt they refuse is given back at once, as it checked nothing.
 	prefix := s.clientKey(r)
 	keys := []struct {
 		l   *auth.Limiter
 		key string
-	}{{s.addrLimiter, "ip:" + prefix}, {s.limiter, "sign-in:" + prefix + " " + email}, {s.accountLimiter, "email:" + email}}
+	}{{s.addrLimiter, "ip:" + prefix}, {s.limiter, "sign-in:" + prefix + " " + email}}
 	forgive := func(n int) {
 		for _, k := range keys[:n] {
 			k.l.Forgive(k.key)
 		}
 	}
+	// The wait tells a per-minute limit (60) from the account's hourly cap
+	// (more), but not which per-minute key, and is the same whether or not the
+	// account exists. The message holds for either wait.
+	refuse := func(l *auth.Limiter, key string) {
+		wait := max(int(math.Ceil(l.Wait(key).Seconds())), 60)
+		w.Header().Set("Retry-After", strconv.Itoa(wait))
+		writeErr(w, http.StatusTooManyRequests, "too many attempts, try again later")
+	}
 	for i, k := range keys {
 		if !k.l.Take(k.key) {
 			forgive(i)
-			// The wait tells a per-minute limit (60) from the account's hourly
-			// cap (more), but not which per-minute key, and is the same whether
-			// or not the account exists. The message holds for either wait.
-			wait := max(int(math.Ceil(k.l.Wait(k.key).Seconds())), 60)
-			w.Header().Set("Retry-After", strconv.Itoa(wait))
-			writeErr(w, http.StatusTooManyRequests, "too many attempts, try again later")
+			refuse(k.l, k.key)
 			return
 		}
+	}
+	// The email from anywhere is charged after the check, and for a failure
+	// only: anybody can fill it for any email, so a full one refuses wrong
+	// passwords and still lets the right one in. Taking it late loses nothing,
+	// as a full one stops no check.
+	account := "email:" + email
+	failed := func() {
+		if !s.accountLimiter.Take(account) {
+			refuse(s.accountLimiter, account)
+			return
+		}
+		writeErr(w, http.StatusUnauthorized, "email or password is not correct")
 	}
 	user, ok, err := s.st.UserByEmail(email)
 	if err != nil {
@@ -251,7 +266,7 @@ func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ok {
 		_ = auth.VerifyPassword(s.dummyHash, in.Password)
-		writeErr(w, http.StatusUnauthorized, "email or password is not correct")
+		failed()
 		return
 	}
 	good := auth.VerifyPassword(user.PasswordHash, in.Password)
@@ -262,7 +277,7 @@ func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
 	passwordsOff := s.ssoOn() && !s.sso.PasswordLogin() && user.Role != "owner"
 	unusable := user.DisabledAt != 0 || !good
 	if unusable || passwordsOff {
-		writeErr(w, http.StatusUnauthorized, "email or password is not correct")
+		failed()
 		return
 	}
 	forgive(len(keys))

@@ -150,6 +150,7 @@ func TestWrongGuessesFromOneAddressDoNotLockTheOwnerOutElsewhere(t *testing.T) {
 
 // A guess spread over many addresses meets an hourly cap on the account,
 // and the answer says how long it lasts without saying which limit it was.
+// The cap refuses wrong passwords only: the right one still signs in.
 func TestSignInFailuresHaveAnHourlyCapPerAccount(t *testing.T) {
 	s, srv := proxiedAuditServer(t)
 	for i := 0; i < 99; i++ {
@@ -160,9 +161,9 @@ func TestSignInFailuresHaveAnHourlyCapPerAccount(t *testing.T) {
 	if code, _, _ := signInFrom(t, srv, "203.0.113.50", "owner@example.com", "wrong"); code != 401 {
 		t.Fatalf("the hundredth failure: %d", code)
 	}
-	code, body, after := signInFrom(t, srv, "198.51.100.60", "owner@example.com", ownerPassword)
+	code, body, after := signInFrom(t, srv, "198.51.100.60", "owner@example.com", "wrong")
 	if code != http.StatusTooManyRequests {
-		t.Fatalf("past the account cap from a fresh address: %d %s", code, body)
+		t.Fatalf("a wrong password past the account cap from a fresh address: %d %s", code, body)
 	}
 	if n, err := strconv.Atoi(after); err != nil || n < 3590 || n > 3600 {
 		t.Fatalf("Retry-After past the account cap = %q", after)
@@ -171,9 +172,15 @@ func TestSignInFailuresHaveAnHourlyCapPerAccount(t *testing.T) {
 	if !strings.Contains(body, "too many attempts, try again later") {
 		t.Fatalf("the refusal past the account cap reads %s", body)
 	}
-	// Refused attempts are not charged: the fresh address kept its budget.
-	if n := s.addrLimiter.Len() + s.limiter.Len(); n != 1+1 {
-		t.Fatalf("refused attempts left %d address and pair keys, want only the failure's two", n)
+	// An email with no account is answered the same past its cap.
+	for s.accountLimiter.Take("email:nobody@example.com") {
+	}
+	if c, b, _ := signInFrom(t, srv, "198.51.100.61", "nobody@example.com", "wrong"); c != code || b != body {
+		t.Fatalf("no account past the cap: %d %s, want %d %s", c, b, code, body)
+	}
+	// Anybody can fill the cap, so it does not keep the right password out.
+	if code, body, _ := signInFrom(t, srv, "198.51.100.62", "owner@example.com", ownerPassword); code != 200 {
+		t.Fatalf("the right password past the account cap: %d %s", code, body)
 	}
 	// Another account is not held back by it.
 	if code, _, _ := signInFrom(t, srv, "198.51.100.60", "other@example.com", "wrong"); code != 401 {

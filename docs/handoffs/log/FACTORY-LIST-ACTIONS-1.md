@@ -1,0 +1,31 @@
+## FACTORY-LIST-ACTIONS-1: The Factory list's cards open the session and put finished outcomes away (28 November 2026)
+
+**Why.** A critique of the list on a tablet found a Running or Finished card offered Details alone: the session was two
+taps away, archive two, delete three, and clearing N finished outcomes took 2N taps.
+
+**What changed.**
+
+- `WaitingItem.svelte` takes three optional props. `sessionLabel` links any card to its session when the need offers no
+  "open" choice of its own (and the filled button does not already open it). `putaway` is a quiet button after Details.
+  `note` is a muted line under the status sentence. Home passes none of them, so its cards are unchanged.
+- `Factory.svelte` passes them: the session word ("Open the session", "Read the ended session", nothing for a removed
+  session), the account's put-away choice for a finished, unarchived outcome (with the pipeline count when it holds
+  several, since putting away is per outcome), and the note for a finished pipeline of an outcome still on the line.
+  An archived outcome's card still offers only Details, as the existing suite requires.
+- "Archive all N finished outcomes" heads the Finished or stopped section when two or more outcomes in view are
+  finished. It calls the archive request once per outcome, in turn; there is no bulk request. It always archives,
+  whatever the account's default, because archiving can be undone.
+- `PipelineDetail.svelte`: under 600 px the outcome's menu hangs from its button's left edge. It was measured 30 px off
+  the left of a 390 px screen.
+
+**Checked.** `gaffer-factory.e2e.mjs` has a new 390 px block (session link, card archive, bulk archive). That suite,
+`factory-pieces`, `factory-decision`, `factory-delivery`, `gaffer-factory-session`, `home-waiting`, `home-followups`,
+`attention-contract`, `gaffer-outcome` and `gaffer-floor` pass, as do `npm test` and `svelte-check`. The list was looked
+at in light at 390 px.
+
+**Not checked.** The menu's new position was not looked at or measured after the change. Dark, a real tablet and the
+desktop list (whose items are single buttons, so they gain only the bulk button) were not looked at. A bulk archive
+that fails part-way was not exercised: it should report "Archived n of N, then stopped" with the server's reason.
+
+**Left out, from the same critique.** Finished cards are as tall as running ones; with archived outcomes shown the
+section's count includes them and the header's does not; the detail names archive twice ("Archive outcome", "Archive").

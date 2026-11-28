@@ -544,6 +544,36 @@ try {
       expect(box.added).toEqual([{revision:9,confirmed:true,sessions:[{title:'Changelog entry',prompt:'Add a changelog entry. Do not merge.',stages:[{kind:'code',tool:'codex',model:'',tier:'standard'},{kind:'pr',tool:'codex',model:'',tier:'light',backup:{tool:'codex',model:'gpt-small'}}]}]}])
     } finally { await w.context.close() }
   }
+  // From the list itself, on a phone: a running pipeline's card links to its session, a finished outcome's card puts it
+  // away, and several finished outcomes go in one press.
+  {
+    const box={writes:[],merges:[],reviews:[],added:[],retries:[],moved:[],modes:[],told:[],back:[],who:[]}
+    const done=(id,title)=>({...structuredClone(outcomes[1]),id:id.repeat(32),objective:`Tidy ${title}.`,sessions:[{...structuredClone(outcomes[1].sessions[0]),title}]})
+    const list=[structuredClone(outcomes[0]),done('c','Importer logs'),done('b','Importer docs'),done('9','Importer tests')]
+    const routes={...routesFor(box),'/api/v2/gaffer/outcomes':()=>({outcomes:list})}
+    for(const record of list.slice(1))routes[`/api/v2/gaffer/outcomes/${record.id}/archive`]=()=>{box.writes.push(`archive ${record.id[0]}`);record.archivedAt=now;record.revision++;return record}
+    const w=await openWorkspace(browser,{width:390,height:844,terminalMachines:machines,routes})
+    try {
+      const page=w.page
+      await page.goto(base+'/factory')
+      await page.getByRole('button',{name:/^Working/}).click()
+      await expect(page.getByRole('link',{name:'Open the session for Export API',exact:true})).toHaveAttribute('href','/sessions?agent=a1&session=s1')
+      // A pipeline of an outcome that is still on the line offers no putting away.
+      await expect(page.getByRole('region',{name:'Working',exact:true}).getByRole('button',{name:/^Archive outcome/})).toHaveCount(0)
+      await page.getByRole('button',{name:/^Finished or stopped/}).click()
+      const finished=page.getByRole('region',{name:'Finished or stopped',exact:true})
+      await expect(finished.getByRole('button',{name:'Archive all 3 finished outcomes',exact:true})).toBeVisible()
+      await finished.getByRole('button',{name:'Archive outcome: Tidy Importer logs.',exact:true}).click()
+      await expect(page.getByRole('status').filter({hasText:'Archived'})).toContainText('Show archived outcomes to bring it back.')
+      expect(box.writes).toEqual(['archive c'])
+      await expect(finished.locator('article.item')).toHaveCount(2)
+      await page.screenshot({path:`${shots}/list-actions-390.png`,fullPage:true})
+      await finished.getByRole('button',{name:'Archive all 2 finished outcomes',exact:true}).click()
+      await expect(page.getByRole('status').filter({hasText:'Archived 2 finished outcomes.'})).toBeVisible()
+      expect(box.writes).toEqual(['archive c','archive b','archive 9'])
+      await expect(finished.locator('article.item')).toHaveCount(0)
+    } finally { await w.context.close() }
+  }
   // A finished outcome's pipelines sit in Finished or stopped, and the outcome can be archived (kept, hidden, restorable) or deleted (after a confirmation); the account's default only picks which comes first.
   for(const [width,mode] of [[1280,'archive'],[390,'delete']]){
     const box={writes:[],merges:[],reviews:[],added:[],retries:[],moved:[],modes:[],told:[],back:[],who:[]}

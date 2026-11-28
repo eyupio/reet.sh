@@ -366,12 +366,14 @@ func RestoreInstance(ctx context.Context, svc *Service, dataDir, id, password st
 			return RestoreResult{}, err
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
+	// The download is bounded by its own size-based allowance; the minute is
+	// for checking and adapting what arrived.
 	manifest, payload, err := svc.DownloadWithPassword(ctx, 0, id, password)
 	if err != nil {
 		return RestoreResult{}, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
 	temp, err := os.CreateTemp(dataDir, ".reet-restore-*.db")
 	if err != nil {
 		return RestoreResult{}, err

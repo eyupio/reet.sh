@@ -11,7 +11,7 @@
   import ProjectRailHost from '../home/ProjectRailHost.svelte'
   import { GAFFER_GOALS_CHANGED } from '../gafferContext'
   import { onAttentionChanged, signalAttentionChanged } from '../attentionSignal'
-  import { deliveryAnchor, pipelineAnchor, stageInSentence, stageKey, stageName, type NeedChoice } from '../gafferOutcome'
+  import { deliveryAnchor, pipelineAnchor, stageInSentence, stageKey, stageName, outcomeFinished, type NeedChoice } from '../gafferOutcome'
   import { sourceLabel } from '../clineSource'
   import { planEntries, type MachineAccounts } from '../agentAccounts'
   import { machinePlans, PLAN_REFRESH } from '../planLimits'
@@ -23,7 +23,7 @@
   import TemplateSave from './TemplateSave.svelte'
   import GafferFollowedSessions from '../GafferFollowedSessions.svelte'
   import ConfirmDialog from '../ConfirmDialog.svelte'
-  import WorkspaceDialog from '../terminal/WorkspaceDialog.svelte'
+  import CopyByHand from '../CopyByHand.svelte'
   import { copyText } from '../clipboard'
   import AddPipelines, { type AddedPipeline } from './AddPipelines.svelte'
   import PipelineNote from './PipelineNote.svelte'
@@ -221,6 +221,34 @@
       else { chosenId = ''; address({ pipeline: null }, ''); void tick().then(focusFirst) }
     }
   }
+  // Every finished outcome in view, archived in turn: there is no request that takes several.
+  const clearable = $derived(listed.filter(record => !record.archivedAt && outcomeFinished(record)))
+  async function archiveFinished() {
+    if (busy) return
+    busy = true; notice = ''; bad = false
+    const all = clearable; let done = 0
+    try {
+      for (const record of all) { await archiveGafferOutcome(latest(record)); done++ }
+      notice = `Archived ${done} finished outcomes. Show archived outcomes to bring one back.`
+    } catch (e) { fail(e, 'The outcomes were not archived.'); if (done) notice = `Archived ${done} of ${all.length}, then stopped: ${notice}` }
+    if (done) signalAttentionChanged()
+    busy = false
+    await load()
+  }
+  // What a card in the list offers for its outcome: the account's way of putting a finished one away. An archived
+  // outcome's card keeps to its Details.
+  const putawayFor = (record: Outcome) => {
+    if (record.archivedAt || !outcomeFinished(record)) return undefined
+    const many = record.sessions.length > 1 ? ` (${record.sessions.length} pipelines)` : ''
+    return removeMode === 'delete' ? { label: `Delete outcome${many}…`, run: () => { deleting = record } } : { label: `Archive outcome${many}`, run: () => void putAway(record, 'archive') }
+  }
+  // A finished pipeline whose outcome still has others on the line cannot be put away yet; its card says so.
+  const heldBy = (record: Outcome, item: FactoryItem) => {
+    if (item.section !== 'finished' || record.archivedAt || outcomeFinished(record)) return ''
+    const n = items.filter(other => other.id.startsWith(`${record.id}.`) && other.section !== 'finished').length
+    return n ? `It can be archived with its outcome once the other ${n === 1 ? 'pipeline is' : `${n} pipelines are`} finished or stopped.` : ''
+  }
+  const sessionWord = (piece: GafferOutcomeSession) => !piece.sessionId || piece.sessionState === 'gone' ? '' : piece.sessionState === 'ended' ? 'Read the ended session' : 'Open the session'
   const latest = (record: Outcome) => records.find(item => item.id === record.id) ?? record
   // What happened to an outcome's pipelines, read from the activity log when asked for. Each ask reads it again, so a
   // read that failed can be tried again by opening the row once more.
@@ -329,8 +357,9 @@
   }
   // The outcome as an outside agent reads it, copied for the person to paste. Where the browser will not copy, the report
   // is shown to select and copy by hand.
-  let reportShown = $state('')
-  async function copyReport(record: Outcome) {
+  let reportShown = $state(''), reportOpener = $state<HTMLElement | null>(null)
+  async function copyReport(record: Outcome, opener?: HTMLElement) {
+    reportOpener = opener ?? null
     notice = ''; bad = false
     try {
       const text = await getWorkReport(record.id)
@@ -535,7 +564,7 @@
   const actions: DetailActions = {
     choose, setDecisions, setYolo, mergeMode, report, loadHistory, stop, putAway, pick,
     retry: (record, piece) => choose({ id: 'restart', label: 'Try again' }, record, piece),
-    releasing: record => choices?.release(record), copyReport: record => void copyReport(record), deleting: record => { deleting = record }, adding: record => { adding = record }, savingTemplate: record => { savingTemplate = record }, openTemplate: id => { templateWanted = id; templatesOpen = true },
+    releasing: record => choices?.release(record), copyReport: (record, opener) => void copyReport(record, opener), deleting: record => { deleting = record }, adding: record => { adding = record }, savingTemplate: record => { savingTemplate = record }, openTemplate: id => { templateWanted = id; templatesOpen = true },
     moving: ({ record, piece }) => choose({ id: 'move', label: 'Move on' }, record, piece),
     telling: ({ record, piece }) => choose({ id: 'tell', label: 'Tell the agent…' }, record, piece), sending: pair => { sending = pair },
     merging: ({ record, piece }) => choose({ id: 'merge', label: 'Approve merge' }, record, piece), managing: goal => choices?.manage(goal),
@@ -545,13 +574,14 @@
 </script>
 
 {#snippet entry(item: FactoryItem)}{@const pair = pairs.get(item.id)}{#if pair}{@const record = pair.record}{@const piece = pair.piece}
-  <WaitingItem {item} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
-    permission={approvalFor(piece.sessionId)} sessionId={piece.sessionId ?? ''} sessionHref={piece.sessionId ? sessionHref(record, piece.sessionId) : ''} usable={choice => usable(choice, piece)} onchoose={choice => choose(choice, record, piece)}
+  <WaitingItem {item} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (item.section === 'finished' ? 'dots' : phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
+    permission={approvalFor(piece.sessionId)} sessionId={piece.sessionId ?? ''} sessionHref={piece.sessionId ? sessionHref(record, piece.sessionId) : ''} sessionLabel={sessionWord(piece)} putaway={putawayFor(record)} note={heldBy(record, item)} usable={choice => usable(choice, piece)} onchoose={choice => choose(choice, record, piece)}
     ondetails={() => open(item.id)} onanswered={answered} id={pipelineAnchor(record.id, piece.key)}/>
 {/if}{/snippet}
 
-{#snippet section(key: FactorySection, name: string, none: string)}{@const own = inSection(items, key)}
-  <ListSection {name} count={own.length} summary={sectionSummary(items, key, clock)} open={!!opened[key]} ontoggle={() => toggleSection(key)}>
+{#snippet section(key: FactorySection, name: string, none: string)}{@const own = inSection(items, key)}{@const away = own.filter(item => item.archived).length}
+  <ListSection {name} count={away ? `${own.length - away} · ${away} archived` : own.length} summary={sectionSummary(items, key, clock)} open={!!opened[key]} ontoggle={() => toggleSection(key)}>
+    {#if key === 'finished' && clearable.length > 1}<p class="clear"><button class="btn quiet" type="button" disabled={busy} onclick={() => void archiveFinished()}>Archive all {clearable.length} finished outcomes</button></p>{/if}
     {#each own as item (item.id)}{@render entry(item)}{:else}<p class="none">{none}</p>{/each}
   </ListSection>
 {/snippet}
@@ -640,10 +670,7 @@
 {#if savingTemplate}<TemplateSave record={savingTemplate} onclose={() => (savingTemplate = null)} onsaved={saved => { savingTemplate = null; notice = `Saved as template “${saved.content.name}”, version ${saved.version}.`; savedTemplate = { id: saved.id, notice }; bad = false }}/>{/if}
 {#if outcomeOpen}<GafferOutcome template={outcomeTemplate} {timeZone} {dateFormat} projectId={outcomeProject} initialObjective={outcomeObjective} room={floorRoom(goals.map(row => row.goal))} {userId} onstarted={load} onclose={() => void closeOutcome()}/>{/if}
 <PipelineChoices bind:this={choices} bind:busy {userId} {timeZone} {dateFormat} goals={byConversation} {latest} onchanged={load} onnotice={(text, failed = false) => { notice = text; bad = failed }} {onsignedout}/>
-{#if reportShown}<WorkspaceDialog title="Work report" onclose={() => (reportShown = '')}>
-  <p class="report-why">This browser did not let reet copy it. Select the report below and copy it to your agent.</p>
-  <textarea class="report-text" aria-label="Work report" readonly rows="16" value={reportShown} onfocus={event => event.currentTarget.select()}></textarea>
-</WorkspaceDialog>{/if}
+{#if reportShown}<CopyByHand title="Work report" text={reportShown} opener={reportOpener} onclose={() => (reportShown = '')}/>{/if}
 {#if deleting}<ConfirmDialog title={`Delete “${short(deleting.objective)}”?`} body="This erases the outcome, its report and its totals from reet for good. The sessions and pull requests it started are not touched. To keep the record out of sight instead, archive it." confirmLabel="Delete outcome" danger oncancel={() => deleting = null} onconfirm={() => deleting && void putAway(deleting, 'delete')}/>{/if}
 {#if adding}<AddPipelines record={adding} proposals={chosenProposals(adding)} {busy} error={dialogError} oncancel={() => adding = null} onconfirm={(pipelines, pathway) => void add(pipelines, pathway)}/>{/if}
 {#if sending}{@const upTo = Math.min(sending.piece.stage ?? 0, (sending.piece.stages?.length ?? 1) - 1)}<PipelineNote title={`Send “${sending.piece.title}” back`} intro="The stage you choose, and every stage after it, is done again in a fresh agent session in the same folder and branch. The agent is told your reason. Nothing already committed is undone." label="Why it is going back" placeholder="The review found the export leaks other tenants’ rows." confirmLabel="Send back" stages={[...new Map((sending.piece.stages ?? []).slice(0, upTo + 1).map(item => [stageKey(item), stageName(item)]))].map(([kind, label]) => ({ kind, label }))} {busy} error={dialogError} oncancel={() => sending = null} onconfirm={(text, stage) => void sendBack(text, stage)}/>{/if}
@@ -668,7 +695,6 @@
   .top{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap}.identity{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 18px;min-width:0;flex:1 1 320px}.counts{font-size:0.9375rem}
   .top-actions{display:flex;gap:8px;flex-wrap:wrap}.top-actions .btn{min-height:44px;text-decoration:none;display:inline-flex;align-items:center}
   /* What an action did, in the flow under the head: it never covers what it is about. */
-  .report-why{margin:0;color:var(--ink-soft)}.report-text{font:14px/1.5 var(--mono);width:100%;box-sizing:border-box;min-height:44px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);resize:vertical}
   .notice{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:var(--shadow)}.notice.bad{border-color:var(--bad);color:var(--bad)}.notice p{min-width:0}.notice .inline{flex:none}
   .setup{display:grid;grid-template-columns:auto 1fr;gap:16px;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--tint)}.setup-body{display:grid;gap:12px;min-width:0}.setup ol{list-style:none;margin:0;padding:0;display:grid;gap:10px}.setup li{display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:start}.setup li p{color:var(--muted)}.tick{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;border:1px solid var(--line-strong);font-size:0.875rem;font-variant-numeric:tabular-nums}.setup li.done .tick{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}.setup a{color:var(--accent-text);font-weight:600}
   .empty{padding:28px 20px;border:1px dashed var(--line-strong);border-radius:14px;display:grid;gap:8px;text-align:center;justify-items:center}.empty p{color:var(--muted);max-width:56ch}
@@ -677,6 +703,7 @@
   .board{display:grid;gap:20px;min-width:0}
   .list{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-content:start;min-width:0}
   .none{padding:4px 4px 8px;color:var(--muted)}
+  .clear{display:flex;justify-content:flex-end;margin:0}@media(pointer:coarse){.clear .btn{min-height:44px}}
   .floor{display:grid;gap:10px;min-width:0}
   /* In the list beside the detail the floor's filters wrap rather than scroll out of sight. */
   .split .floor :global(.filters){flex-wrap:wrap;overflow-x:visible}.foot{font-size:0.875rem}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -499,6 +500,42 @@ func TestReconcileSnapshotKeepsLiveChats(t *testing.T) {
 	got := reconcileSnapshot(shells, []terminalproto.SessionSnapshot{chat})
 	if len(got.Sessions) != 32 || got.Sessions[0].ID != chat.ID {
 		t.Fatalf("live chat was omitted: %+v", got.Sessions[:2])
+	}
+}
+
+func TestReconcileSnapshotIsIncompleteWhenLiveSessionsDoNotFit(t *testing.T) {
+	shells := make([]terminalproto.SessionSnapshot, 33)
+	for i := range shells {
+		shells[i] = terminalproto.SessionSnapshot{ID: fmt.Sprintf("shell-0123456789-%02d", i), Title: "Shell", State: terminalproto.Running}
+	}
+	if got := reconcileSnapshot(shells, nil); got.Complete || len(got.Sessions) != 32 {
+		t.Fatalf("a cut list of live sessions was sent as complete, or not sent: %v %d", got.Complete, len(got.Sessions))
+	}
+	shells[32].State = terminalproto.Ended
+	if got := reconcileSnapshot(shells, nil); !got.Complete || len(got.Sessions) != 32 {
+		t.Fatalf("history alone made the snapshot incomplete: %v %d", got.Complete, len(got.Sessions))
+	}
+}
+
+// Only a controller that negotiated reconcile-partial-v1 is sent an incomplete
+// list; an older one would refuse it, so it gets the cut list as complete.
+func TestAnIncompleteSnapshotIsSentOnlyToAControllerThatTakesIt(t *testing.T) {
+	r := newSwapRig(t)
+	for i := range 33 {
+		id := fmt.Sprintf("shell-0123456789-%02d", i)
+		r.shells.sessions[id] = terminalhost.ManagedSession{ID: id, Title: "Shell", State: terminalproto.Running, CreatedAt: 1, UpdatedAt: 1}
+	}
+	sw := &agentSwitch{chats: &chatHost{sup: r.sup, link: &chatLink{}}, shells: r.shells}
+	with, err := sw.reconcile(context.Background(), swapFeatures()+","+terminalproto.ReconcilePartialFeature)
+	if err != nil || with.Complete || len(with.Sessions) != 32 {
+		t.Fatalf("with the feature: complete %v, %d sessions, %v", with.Complete, len(with.Sessions), err)
+	}
+	if _, err := terminalproto.Encode(terminalproto.Message{Version: terminalproto.Version, RequestID: "request-0123456789ab", Generation: 1, Body: with}); err != nil {
+		t.Fatalf("the incomplete snapshot does not encode: %v", err)
+	}
+	without, err := sw.reconcile(context.Background(), swapFeatures())
+	if err != nil || !without.Complete || len(without.Sessions) != 32 {
+		t.Fatalf("without the feature: complete %v, %d sessions, %v", without.Complete, len(without.Sessions), err)
 	}
 }
 

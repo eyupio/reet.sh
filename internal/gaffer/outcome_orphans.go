@@ -162,7 +162,8 @@ func (s *Service) StopFollowingOutcome(uid int64, id string, revision int64) (st
 					row.State, row.Note = "unfollowed", stoppedFollowingNote
 					conversations = append(conversations, row.ConversationID)
 				}
-				row.UpdatedAt = now
+				// Stopping withdraws a merge approval: tried again, the pipeline waits at Ready to merge.
+				row.MergeApproved, row.UpdatedAt = false, now
 			}
 		}
 		if o.State == "starting" {

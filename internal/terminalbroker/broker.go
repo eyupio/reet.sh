@@ -873,7 +873,7 @@ func (p *Peer) Synchronize(ctx context.Context) error {
 		return err
 	}
 	snapshot, ok := reply.Body.(*terminalproto.Reconcile)
-	if !ok || !snapshot.Complete {
+	if !ok {
 		return ErrOffline
 	}
 	byID := map[string]terminalproto.SessionSnapshot{}
@@ -891,6 +891,11 @@ func (p *Peer) Synchronize(ctx context.Context) error {
 			continue
 		}
 		observed, exists := byID[s.ID]
+		if !exists && !snapshot.Complete {
+			// The machine has more live sessions than a snapshot holds
+			// (reconcile-partial-v1): one it did not list is not lost.
+			continue
+		}
 		if !exists && s.State == terminalproto.Creating && p.pendingCreateOf(s.ID) != nil {
 			// The machine is still starting it (a worktree fetch can take a
 			// while) and has not registered it yet; its answer settles the row.

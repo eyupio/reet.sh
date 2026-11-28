@@ -911,19 +911,19 @@ func questionFingerprint(q *terminalproto.TerminalQuestion) string {
 // reconcileSnapshot merges terminal and chat receipts without letting history
 // push a live session out of the complete 32-entry snapshot. The controller
 // treats an omitted live session as lost, so when more than 32 are live the
-// snapshot is reported incomplete instead: the controller then changes nothing.
+// snapshot is marked incomplete: the controller applies the 32 it lists and
+// calls nothing else lost (see reconcile for a controller too old for that).
 func reconcileSnapshot(shells, chats []terminalproto.SessionSnapshot) terminalproto.Reconcile {
 	sessions := append(append([]terminalproto.SessionSnapshot{}, shells...), chats...)
 	sort.SliceStable(sessions, func(i, j int) bool {
 		return sessions[i].State.ReservesQuota() && !sessions[j].State.ReservesQuota()
 	})
+	complete := true
 	if len(sessions) > 32 {
-		if sessions[32].State.ReservesQuota() {
-			return terminalproto.Reconcile{}
-		}
+		complete = !sessions[32].State.ReservesQuota()
 		sessions = sessions[:32]
 	}
-	return terminalproto.Reconcile{Complete: true, Sessions: sessions}
+	return terminalproto.Reconcile{Complete: complete, Sessions: sessions}
 }
 
 // mirrorHeaderTimeout covers the controller's cache download (15 minutes) and

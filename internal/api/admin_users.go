@@ -86,7 +86,7 @@ func (s *server) adminUserUpdate(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 500, err.Error())
 			return
 		}
-		s.event(actor.ID, "ui", "user-role", "", map[string]any{"name": target.Name, "email": target.Email, "role": role})
+		s.event(actor.ID, eventSource(r), "user-role", "", map[string]any{"name": target.Name, "email": target.Email, "role": role})
 	}
 	if in.Disabled != nil {
 		if err := s.st.SetUserDisabled(target.ID, *in.Disabled); err != nil {
@@ -100,7 +100,7 @@ func (s *server) adminUserUpdate(w http.ResponseWriter, r *http.Request) {
 			_ = s.st.RevokeUserTokens(target.ID)
 			s.endSessions(ids)
 		}
-		s.event(actor.ID, "ui", "user-disable", "", map[string]any{"name": target.Name, "email": target.Email, "disabled": *in.Disabled})
+		s.event(actor.ID, eventSource(r), "user-disable", "", map[string]any{"name": target.Name, "email": target.Email, "disabled": *in.Disabled})
 	}
 	s.adminUsers(w, r)
 }
@@ -225,6 +225,6 @@ func (s *server) adminUserTransfer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, err.Error())
 		return
 	}
-	s.event(actor.ID, "ui", "user-transfer", "", map[string]any{"name": target.Name, "email": target.Email})
+	s.event(actor.ID, eventSource(r), "user-transfer", "", map[string]any{"name": target.Name, "email": target.Email})
 	s.adminUsers(w, r)
 }

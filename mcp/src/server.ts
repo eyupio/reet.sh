@@ -433,8 +433,8 @@ export function createServer(client: ReetClient, forwarder?: MCPForwarder): McpS
     limit: pagination.limit,
     skill: id.optional(),
     action: z.string().max(100).optional().describe('Exact action, e.g. bulk-update or list-delete.'),
-    source: z.enum(['ui', 'mcp', 'scan', 'import', 'gaffer', 'machine']).optional().describe('Who made the change.'),
-    exclude: z.array(z.enum(['ui', 'mcp', 'scan', 'import', 'gaffer', 'machine'])).max(6).optional().describe('Leave out events from these sources, e.g. ["scan","machine"] to read past routine scans and per-turn YOLO rows.'),
+    source: z.enum(['ui', 'mcp', 'token', 'scan', 'import', 'gaffer', 'machine']).optional().describe('Who made the change.'),
+    exclude: z.array(z.enum(['ui', 'mcp', 'token', 'scan', 'import', 'gaffer', 'machine'])).max(7).optional().describe('Leave out events from these sources, e.g. ["scan","machine"] to read past routine scans and per-turn YOLO rows.'),
     before: z.string().regex(/^\d+$/).optional().describe('Cursor: return events older than this event ID.'),
     after: z.string().regex(/^\d+$/).optional().describe('Cursor: return events newer than this event ID.'),
   }, async ({ limit, skill, action, source, exclude, before, after }) => {

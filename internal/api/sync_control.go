@@ -115,7 +115,7 @@ func (s *server) enrollSyncAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.KeepSynced = true
-	s.event(uid, "ui", "machine-enrol", "", map[string]string{"agent": a.ID, "host": a.Host, "via": via})
+	s.event(uid, eventSource(r), "machine-enrol", "", map[string]string{"agent": a.ID, "host": a.Host, "via": via})
 	writeJSON(w, 201, map[string]any{"agent": a, "secret": secret})
 }
 func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {

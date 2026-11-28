@@ -10,34 +10,64 @@ import (
 )
 
 func (s *server) event(userID int64, source, action, skillID string, detail any) {
-	if err := s.st.AddEventFor(userID, source, action, skillID, detail); err != nil && s.debug {
+	// A lost audit row is always logged: the trail is no use if it can lose
+	// rows without a word.
+	if err := s.st.AddEventFor(userID, source, action, skillID, detail); err != nil {
 		log.Printf("event store action=%s error=%v", action, err)
 	}
 }
 
-// eventRequest attributes a change to the MCP client that made it while keeping
-// the existing UI source for browser-originated calls.
-func (s *server) eventRequest(r *http.Request, action, skillID string, detail any) {
-	source := "ui"
-	if strings.EqualFold(r.Header.Get("X-Reet-Source"), "mcp") {
-		source = "mcp"
+// mcpClientKey holds the name of the MCP connection a request was made for.
+// Only the MCP endpoint's own in-process dispatch sets it.
+type mcpClientKey struct{}
+
+// eventSource says where a change came from by how its request signed in,
+// never by a header the caller chose: "mcp" for a call the MCP endpoint
+// made, "token" for a personal API token, and "ui" for the rest.
+func eventSource(r *http.Request) string {
+	if _, ok := r.Context().Value(mcpClientKey{}).(string); ok {
+		return "mcp"
 	}
-	if client := strings.TrimSpace(r.Header.Get("X-Reet-Client")); client != "" {
+	if usedAPIToken(r) {
+		return "token"
+	}
+	return "ui"
+}
+
+// eventRequest records a change with the source its request signed in as, and
+// the MCP connection's name for a call the MCP endpoint made. What any other
+// caller says of itself in X-Reet-Source or X-Reet-Client, as the stdio MCP
+// bridge does, is kept as a claim and named one.
+func (s *server) eventRequest(r *http.Request, action, skillID string, detail any) {
+	source := eventSource(r)
+	key, client := "client", ""
+	if source == "mcp" {
+		client, _ = r.Context().Value(mcpClientKey{}).(string)
+	} else {
+		key, client = "claimedClient", strings.TrimSpace(r.Header.Get("X-Reet-Client"))
+		if client == "" && strings.EqualFold(r.Header.Get("X-Reet-Source"), "mcp") {
+			client = "mcp"
+		}
+		if len(client) > 100 {
+			client = client[:100]
+		}
+	}
+	if client != "" {
 		switch d := detail.(type) {
 		case nil:
-			detail = map[string]any{"client": client}
+			detail = map[string]any{key: client}
 		case map[string]any:
-			d["client"] = client
+			d[key] = client
 			detail = d
 		case map[string]string:
 			merged := make(map[string]any, len(d)+1)
 			for k, v := range d {
 				merged[k] = v
 			}
-			merged["client"] = client
+			merged[key] = client
 			detail = merged
 		default:
-			detail = map[string]any{"detail": detail, "client": client}
+			detail = map[string]any{"detail": detail, key: client}
 		}
 	}
 	s.event(s.uid(r), source, action, skillID, detail)

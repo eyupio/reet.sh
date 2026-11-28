@@ -224,6 +224,6 @@ func (s *server) machineAccountsRefresh(w http.ResponseWriter, r *http.Request) 
 		terminalError(w, err)
 		return
 	}
-	s.event(uid, "ui", "machine-accounts-read", "", map[string]any{"machine": agent, "limits": true, "state": state})
+	s.event(uid, eventSource(r), "machine-accounts-read", "", map[string]any{"machine": agent, "limits": true, "state": state})
 	writeJSON(w, http.StatusOK, s.accountsAnswer(uid, agent, state))
 }

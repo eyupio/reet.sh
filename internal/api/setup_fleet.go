@@ -260,7 +260,7 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 	}
 	if result.State != terminalproto.SetupOK {
 		status, code, sentence := setupRefusal(result.Reason, result.Agent, result.Name)
-		s.event(uid, "ui", "setup-read", "", map[string]any{"host": host, "state": result.State, "reason": result.Reason, "agent": result.Agent, "name": result.Name})
+		s.event(uid, eventSource(r), "setup-read", "", map[string]any{"host": host, "state": result.State, "reason": result.Reason, "agent": result.Agent, "name": result.Name})
 		writeErrCode(w, status, code, "", sentence, "")
 		return
 	}
@@ -272,7 +272,7 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &refusal) {
 			reason, agent, name = refusal.Reason, refusal.Agent, refusal.Name
 		}
-		s.event(uid, "ui", "setup-read", "", map[string]any{"host": host, "state": "refused", "reason": reason, "agent": agent, "name": name})
+		s.event(uid, eventSource(r), "setup-read", "", map[string]any{"host": host, "state": "refused", "reason": reason, "agent": agent, "name": name})
 		status, code, sentence := setupRefusal(reason, agent, name)
 		if reason == terminalproto.SetupReasonInvalid {
 			status, code, sentence = http.StatusBadGateway, "setup_read_invalid", "That machine sent setup reet can't copy."
@@ -307,7 +307,7 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 	for _, item := range result.Items {
 		items = append(items, setupItemView{Agent: item.Agent, Kind: item.Kind, Name: item.Name, Format: item.Format, Label: item.Label, Bytes: len(item.Content)})
 	}
-	s.event(uid, "ui", "setup-read", "", map[string]any{"host": host, "state": "ok", "items": len(items), "machines": len(machines)})
+	s.event(uid, eventSource(r), "setup-read", "", map[string]any{"host": host, "state": "ok", "items": len(items), "machines": len(machines)})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"readId":    readID,
 		"source":    map[string]any{"agentId": in.AgentID, "host": host, "readAt": readAt},
@@ -472,7 +472,7 @@ func (s *server) setupBatchStart(w http.ResponseWriter, r *http.Request) {
 	if created {
 		// The text now lives in the batch row only.
 		s.setupReads.drop(in.ReadID)
-		s.event(uid, "ui", "setup-batch", "", setupBatchAudit(batch, "start"))
+		s.event(uid, eventSource(r), "setup-batch", "", setupBatchAudit(batch, "start"))
 	}
 	s.setupRuns.Start(uid, batch.ID)
 	status := http.StatusOK
@@ -571,12 +571,12 @@ func (s *server) setupBatchUndo(w http.ResponseWriter, r *http.Request) {
 	detail := map[string]any{"batchId": batchID, "position": position, "host": member.Host, "journal": member.Journal}
 	if err != nil {
 		detail["state"] = "error"
-		s.event(uid, "ui", "setup-batch-undo", "", detail)
+		s.event(uid, eventSource(r), "setup-batch-undo", "", detail)
 		setupCallError(w, err, "Update reet on that machine to undo a copy.")
 		return
 	}
 	detail["state"], detail["reason"] = result.State, result.Reason
-	s.event(uid, "ui", "setup-batch-undo", "", detail)
+	s.event(uid, eventSource(r), "setup-batch-undo", "", detail)
 	if result.State != terminalproto.SetupOK {
 		status, code, sentence := setupRefusal(result.Reason, result.Agent, result.Name)
 		writeErrCode(w, status, code, "", sentence, "")

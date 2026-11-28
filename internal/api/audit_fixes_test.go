@@ -150,6 +150,7 @@ func TestWrongGuessesFromOneAddressDoNotLockTheOwnerOutElsewhere(t *testing.T) {
 
 // A guess spread over many addresses meets an hourly cap on the account,
 // and the answer says how long it lasts without saying which limit it was.
+// The cap refuses wrong passwords only: the right one still signs in.
 func TestSignInFailuresHaveAnHourlyCapPerAccount(t *testing.T) {
 	s, srv := proxiedAuditServer(t)
 	for i := 0; i < 99; i++ {
@@ -160,9 +161,9 @@ func TestSignInFailuresHaveAnHourlyCapPerAccount(t *testing.T) {
 	if code, _, _ := signInFrom(t, srv, "203.0.113.50", "owner@example.com", "wrong"); code != 401 {
 		t.Fatalf("the hundredth failure: %d", code)
 	}
-	code, body, after := signInFrom(t, srv, "198.51.100.60", "owner@example.com", ownerPassword)
+	code, body, after := signInFrom(t, srv, "198.51.100.60", "owner@example.com", "wrong")
 	if code != http.StatusTooManyRequests {
-		t.Fatalf("past the account cap from a fresh address: %d %s", code, body)
+		t.Fatalf("a wrong password past the account cap from a fresh address: %d %s", code, body)
 	}
 	if n, err := strconv.Atoi(after); err != nil || n < 3590 || n > 3600 {
 		t.Fatalf("Retry-After past the account cap = %q", after)
@@ -171,9 +172,15 @@ func TestSignInFailuresHaveAnHourlyCapPerAccount(t *testing.T) {
 	if !strings.Contains(body, "too many attempts, try again later") {
 		t.Fatalf("the refusal past the account cap reads %s", body)
 	}
-	// Refused attempts are not charged: the fresh address kept its budget.
-	if n := s.addrLimiter.Len() + s.limiter.Len(); n != 1+1 {
-		t.Fatalf("refused attempts left %d address and pair keys, want only the failure's two", n)
+	// An email with no account is answered the same past its cap.
+	for s.accountLimiter.Take("email:nobody@example.com") {
+	}
+	if c, b, _ := signInFrom(t, srv, "198.51.100.61", "nobody@example.com", "wrong"); c != code || b != body {
+		t.Fatalf("no account past the cap: %d %s, want %d %s", c, b, code, body)
+	}
+	// Anybody can fill the cap, so it does not keep the right password out.
+	if code, body, _ := signInFrom(t, srv, "198.51.100.62", "owner@example.com", ownerPassword); code != 200 {
+		t.Fatalf("the right password past the account cap: %d %s", code, body)
 	}
 	// Another account is not held back by it.
 	if code, _, _ := signInFrom(t, srv, "198.51.100.60", "other@example.com", "wrong"); code != 401 {
@@ -370,6 +377,40 @@ func TestQueryTokenIsReadOnlyAtQuick(t *testing.T) {
 	}
 	if code := hostStatus(t, s, "localhost", "/quick?t=reet_token&action=save&url="+findSkills); code != 200 {
 		t.Fatalf("/quick with an account token: %d", code)
+	}
+}
+
+// The audit trail says where a change came from by how its request signed
+// in. A script with a personal API token cannot pass as the browser or as a
+// named MCP client by sending headers: what it says is kept as a claim.
+func TestAnEventsSourceIsHowItsRequestSignedIn(t *testing.T) {
+	_, st, srv, owner := auditServer(t, "", WithAuthMode(AuthAccounts))
+	c := &http.Client{Jar: mustJar(t)}
+	if code, body := doClient(t, c, srv, "POST", "/api/v2/auth/sign-in", signInBody(owner.Email, ownerPassword)); code != 200 {
+		t.Fatalf("sign-in: %d %s", code, body)
+	}
+	if _, err := st.CreateAPIToken(owner.ID, "cli", auth.HashToken("reet_token")); err != nil {
+		t.Fatal(err)
+	}
+	spoof := []string{"X-Reet-Source", "mcp", "X-Reet-Client", "Desk"}
+	if code, body := doClient(t, c, srv, "POST", "/api/v2/lists", `{"name":"From the browser"}`, append([]string{"Origin", srv.URL}, spoof...)...); code >= 300 {
+		t.Fatalf("a list from the browser: %d %s", code, body)
+	}
+	if code, body := do(t, srv, "POST", "/api/v2/lists", `{"name":"From a script"}`, append([]string{"Authorization", "Bearer reet_token"}, spoof...)...); code >= 300 {
+		t.Fatalf("a list with a token: %d %s", code, body)
+	}
+	events, _, err := st.ListEventsPageFor(owner.ID, store.EventQuery{Limit: 10, Action: "list-create"})
+	if err != nil || len(events) != 2 {
+		t.Fatalf("list-create events: %+v %v", events, err)
+	}
+	for _, ev := range events {
+		want := "ui"
+		if strings.Contains(ev.Detail, "From a script") {
+			want = "token"
+		}
+		if ev.Source != want || !strings.Contains(ev.Detail, `"claimedClient":"Desk"`) || strings.Contains(ev.Detail, `"client"`) {
+			t.Fatalf("event source %q, want %q, with the client as a claim only: %s", ev.Source, want, ev.Detail)
+		}
 	}
 }
 

@@ -1,12 +1,14 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -274,7 +276,36 @@ func (s *server) gafferWorkReport(w http.ResponseWriter, r *http.Request) {
 		gafferOutcomeError(w, err)
 		return
 	}
+	live := s.workReportLive(r.Context(), s.uid(r), o)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte(gaffer.WorkReport(o, true)))
+	_, _ = w.Write([]byte(gaffer.WorkReport(o, true, live)))
+}
+
+// workReportLive asks for the delivery review of each pipeline that has
+// criteria and waits in or is past its review, as the review page does and
+// all at once, so the wait is the review's own. A pipeline whose read fails
+// is left out: the report prints what was recorded for it.
+func (s *server) workReportLive(ctx context.Context, uid int64, o store.GafferOutcome) map[string]map[string]string {
+	live := map[string]map[string]string{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, piece := range o.Sessions {
+		if len(piece.Criteria) == 0 || piece.State != "delivery_review" && piece.State != "ready_to_merge" && piece.State != "done" {
+			continue
+		}
+		wg.Go(func() {
+			view, err := s.gafferProviders.DeliveryReview(ctx, uid, o.ID, piece.Key)
+			if err != nil {
+				return
+			}
+			if statuses, ok := view.LiveStatuses(); ok {
+				mu.Lock()
+				live[piece.Key] = statuses
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return live
 }

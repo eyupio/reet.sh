@@ -26,7 +26,27 @@ func (s *server) registerHostedRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{username}/{slug}/SKILL.md", s.hostedFile)
 	mux.HandleFunc("GET /{username}/{slug}/.well-known/agent-skills/index.json", s.hostedIndex)
 	mux.HandleFunc("GET /{username}/{slug}/.well-known/agent-skills/{name}/{file...}", s.hostedFile)
+	// The Factory's contract skill has one fixed second address; no other name under /skills/ is served.
+	alias := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			r.SetPathValue("username", builtinOwner)
+			r.SetPathValue("slug", contractSkill)
+			r.SetPathValue("name", contractSkill)
+			r.SetPathValue("at", contractAlias)
+			h(w, r)
+		}
+	}
+	mux.HandleFunc("GET "+contractAlias, alias(s.hostedPublic))
+	mux.HandleFunc("GET "+contractAlias+"/{$}", alias(s.hostedPublic))
+	mux.HandleFunc("GET "+contractAlias+"/SKILL.md", alias(s.hostedFile))
+	mux.HandleFunc("GET "+contractAlias+"/.well-known/agent-skills/index.json", alias(s.hostedIndex))
+	mux.HandleFunc("GET "+contractAlias+"/.well-known/agent-skills/"+contractSkill+"/{file...}", alias(s.hostedFile))
 }
+
+const (
+	contractSkill = "factory-contract"
+	contractAlias = "/skills/integrated-outcome"
+)
 
 // WithHostedPages routes public skill URLs alongside the SPA without capturing
 // existing application routes or exposing the management API without auth. An
@@ -34,6 +54,10 @@ func (s *server) registerHostedRoutes(mux *http.ServeMux) {
 // be mistaken for a hosted skill before the interface sees it.
 func WithHostedPages(api, fallback http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == contractAlias || strings.HasPrefix(r.URL.Path, contractAlias+"/") {
+			api.ServeHTTP(w, r)
+			return
+		}
 		if webroute.Page(r.URL.Path) {
 			fallback.ServeHTTP(w, r)
 			return
@@ -421,6 +445,9 @@ func (s *server) hostedPublic(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Strings(files)
 	p := "/" + r.PathValue("username") + "/" + sk.Slug
+	if at := r.PathValue("at"); at != "" {
+		p = at // the address it was read at, for its links, prompt and install command
+	}
 	origin := requestOrigin(r)
 	updated := time.UnixMilli(sk.UpdatedAt).UTC().Format(time.RFC3339)
 	structured, err := json.Marshal(map[string]any{

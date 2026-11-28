@@ -456,6 +456,12 @@ func deliveryView(o store.GafferOutcome, item store.GafferOutcomeSession, head d
 	return view
 }
 
+// LiveStatuses are the criteria's statuses by id, and whether the machine
+// answered for the commit they are of: when it did not, they say nothing new.
+func (v DeliveryReviewView) LiveStatuses() (map[string]string, bool) {
+	return v.statuses(), v.CommitState == commitVerified || v.CommitState == commitNone
+}
+
 func (v DeliveryReviewView) statuses() map[string]string {
 	out := map[string]string{}
 	for _, c := range v.Criteria {

@@ -10,6 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 func shortenWaits(t *testing.T, delivery, idle time.Duration) {
@@ -477,5 +480,65 @@ func TestAGoalStoppedForAccessThatHoldsAgainFollowsAgain(t *testing.T) {
 	s.reviewStoppedGoal(context.Background(), row)
 	if row, _ = st.GafferGoalFor(p.UserID, g.ConversationID); row.State != "active" {
 		t.Fatalf("the goal should follow again: %+v", row)
+	}
+}
+
+// A rotated key is the same destination: the goals on the provider stay followed.
+func TestARotatedKeyKeepsAGoalFollowed(t *testing.T) {
+	s, st, p := settingsFixture(t)
+	s.SetWorker(&goalWorker{fakeWorker: fakeWorker{st: st}, accept: true})
+	var calls atomic.Int32
+	fake := askingGoalProvider(&calls)
+	defer fake.Close()
+	_, g := goalFixture(t, s, st, p, fake.URL, 12)
+	provider, _ := st.GafferProviderFor(p.UserID, g.ProviderID)
+	in, key := inputFrom(provider), "another-key"
+	in.APIKey = &key
+	if _, err := s.Save(p, in); err != nil {
+		t.Fatal(err)
+	}
+	s.reviewDueGoals(context.Background())
+	row, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
+	if v, err := s.Goal(p.UserID, g.ConversationID); err != nil || !v.Allowed || row.State != "active" {
+		t.Fatalf("a rotated key stopped the goal: %+v allowed=%v err=%v", row, v.Allowed, err)
+	}
+}
+
+// A goal stopped because what was allowed changed is allowed again by the
+// person's one reviewed action, and Gaffer takes no decision on it meanwhile.
+func TestAGoalStoppedForAccessIsThePersonsToAllowAgain(t *testing.T) {
+	s, st, p := settingsFixture(t)
+	s.SetWorker(&goalWorker{fakeWorker: fakeWorker{st: st}, accept: true})
+	var calls atomic.Int32
+	fake := askingGoalProvider(&calls)
+	defer fake.Close()
+	_, g := goalFixture(t, s, st, p, fake.URL, 12)
+	provider, _ := st.GafferProviderFor(p.UserID, g.ProviderID)
+	in := inputFrom(provider)
+	in.BaseURL += "/elsewhere"
+	if _, err := s.Save(p, in); err != nil {
+		t.Fatal(err)
+	}
+	s.reviewDueGoals(context.Background())
+	row, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
+	if row.State != "needs_user" || row.Note != goalAccessNote {
+		t.Fatalf("another address should stop the goal: %+v", row)
+	}
+	o := store.GafferOutcome{OwnerID: p.UserID}
+	piece := store.GafferOutcomeSession{State: "following", ConversationID: g.ConversationID, Stages: []store.GafferOutcomeStage{{}}}
+	if _, ok := s.pipelineStop(o, piece); ok {
+		t.Fatal("an access stop was put to Gaffer as a decision")
+	}
+	session, _ := st.TerminalSessionFor(p.UserID, g.SessionID)
+	if _, err := st.BeginRemoteConnectionFor(p.UserID, session.AgentID, strings.Repeat("1", 32), terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "test", TerminalEnabled: true, TerminalControl: true, Readiness: terminalproto.Ready, ACP: true, ACPLiveControls: true, ACPStartOptions: true}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.Goal(p.UserID, g.ConversationID)
+	if err != nil || v.Allowed || !v.SetupAllowed {
+		t.Fatalf("view before allowing: %+v err=%v", v, err)
+	}
+	v, err = s.SetupGoal(p.UserID, g.ConversationID, GoalSetupInput{GoalInput: GoalInput{GoalPins: v.Pins, Revision: v.Goal.Revision}, ConversationRevision: v.ConversationRevision, Confirmed: true, Action: "resume"})
+	if err != nil || !v.Allowed || v.Goal.State != "active" || v.Goal.ID != g.ID {
+		t.Fatalf("allowing again should resume the same goal: %+v err=%v", v, err)
 	}
 }

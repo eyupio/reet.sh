@@ -138,9 +138,9 @@ func (s *Store) SaveGafferProviderFor(uid int64, p GafferProvider) (GafferProvid
 			return err
 		}
 		// What the person agreed to is where session data goes and what may be sent. A save that leaves all
-		// of that alone (a new name, another effort, a save of nothing) keeps the grants and goals pinned to
+		// of that alone (a new name, another effort, a rotated key, a save of nothing) keeps the grants and goals pinned to
 		// the provider as it was; without this every followed session stopped for the person at once.
-		if old.Kind != p.Kind || old.BaseURL != p.BaseURL || old.Model != p.Model || old.KeySealed != p.KeySealed || old.Enabled != p.Enabled || old.LocalOnly != p.LocalOnly || old.AllowStatus != p.AllowStatus || old.AllowSessions != p.AllowSessions || old.AllowCode != p.AllowCode {
+		if old.Kind != p.Kind || old.BaseURL != p.BaseURL || old.Model != p.Model || old.Enabled != p.Enabled || old.LocalOnly != p.LocalOnly || old.AllowStatus != p.AllowStatus || old.AllowSessions != p.AllowSessions || old.AllowCode != p.AllowCode {
 			return nil
 		}
 		for _, table := range []string{"context_grants", "worker_message_grants"} {

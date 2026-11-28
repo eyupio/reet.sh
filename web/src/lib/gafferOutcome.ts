@@ -688,6 +688,9 @@ export function sessionEndedChoices(last: boolean, gone: boolean): Need {
   if (!gone) choices.push({ id: 'open', label: 'Read the ended session' })
   return recommend(SESSION_ENDED_WHY, choices)
 }
+/** The controller's note on a goal whose session, provider or grants are no longer the ones it was set on. Only the
+ *  person can allow them again, so Gaffer takes no decision on it. */
+export const GOAL_ACCESS_NOTE = 'Session access, provider or sharing permission changed. Review before resuming.'
 type NeedGoal = { state: string; note: string; waitingOnWorker?: boolean; reviewFailed?: boolean; noStep?: boolean; advice?: GoalAdvice }
 /** The controller's note on a review that did not complete, said for the card: what went wrong, then that nothing retries
  *  it. The note's own advice to "resume the goal" is the Try the review again button here. */

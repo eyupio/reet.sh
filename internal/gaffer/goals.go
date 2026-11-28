@@ -120,7 +120,11 @@ func (s *Service) SetupGoal(uid int64, cid string, in GoalSetupInput) (GoalView,
 	if err != nil {
 		return v, err
 	}
-	if _, err = s.store.SetupGafferGoal(uid, in.ConversationRevision, in.Revision, g, in.Action == "resume"); err != nil {
+	halted := false
+	if v.Goal != nil {
+		halted, _ = s.store.GafferWorkerHalted(uid, v.Goal.SessionID)
+	}
+	if _, err = s.store.SetupGafferGoal(uid, in.ConversationRevision, in.Revision, g, in.Action == "resume", halted || s.pipelineStage(uid, cid)); err != nil {
 		return v, err
 	}
 	for _, job := range s.chatJobs {

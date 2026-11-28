@@ -58,6 +58,7 @@ type server struct {
 	limiter        *auth.Limiter
 	addrLimiter    *auth.Limiter // failed password sign-ins per address seen; generous, as a proxy is one address
 	accountLimiter *auth.Limiter // failed password sign-ins per email from any address, against a spread-out guess
+	forgotLimiter  *auth.Limiter // reset mails asked for per email from any address
 	dummyHash      string
 	oauthLimiter   *auth.Limiter
 	enrolLimiter   *auth.Limiter // enrolment codes made per account
@@ -245,7 +246,7 @@ func newServer(st *store.Store, f meta.Fetcher, token string, opts ...Option) *s
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &server{
 		st: st, f: f, token: token, version: "dev", commit: "unknown",
-		authMode: AuthToken, limiter: auth.NewLimiter(5, time.Minute), addrLimiter: auth.NewLimiter(60, time.Minute), accountLimiter: auth.NewLimiter(100, time.Hour), oauthLimiter: auth.NewLimiter(30, time.Minute), dummyHash: dummy,
+		authMode: AuthToken, limiter: auth.NewLimiter(5, time.Minute), addrLimiter: auth.NewLimiter(60, time.Minute), accountLimiter: auth.NewLimiter(100, time.Hour), forgotLimiter: auth.NewLimiter(5, time.Hour), oauthLimiter: auth.NewLimiter(30, time.Minute), dummyHash: dummy,
 		ssoLimiter: auth.NewLimiter(60, time.Minute), logoutLimiter: auth.NewLimiter(60, time.Minute),
 		enrolLimiter: auth.NewLimiter(30, time.Hour), verifyLimiter: auth.NewLimiter(6, time.Hour),
 		folderWrites: auth.NewLimiter(folderProjectWriteLimit, time.Minute),

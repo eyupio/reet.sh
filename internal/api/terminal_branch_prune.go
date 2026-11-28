@@ -107,7 +107,7 @@ func (s *server) machineBranchPrune(w http.ResponseWriter, r *http.Request) {
 		s.machineRequestError(w, err, uid, agent)
 		return
 	}
-	s.event(uid, "ui", "branches-prune", "", map[string]any{
+	s.event(uid, eventSource(r), "branches-prune", "", map[string]any{
 		"machine": agent, "host": s.machineHost(uid, agent), "dir": in.Dir,
 		"deleted": result.Deleted, "skipped": len(result.Skipped),
 	})

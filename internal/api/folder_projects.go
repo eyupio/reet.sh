@@ -736,7 +736,7 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 				// that is recorded, so a later plain remove is never the only
 				// trace of a folder that may be gone.
 				detail["unconfirmed"], detail["clonePath"] = true, p.Dir
-				s.event(uid, "ui", "project-clone-delete", "", detail)
+				s.event(uid, eventSource(r), "project-clone-delete", "", detail)
 			}
 			refusal.write(w)
 			return
@@ -756,7 +756,7 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 	if in.DeleteClone && errors.Is(err, store.ErrFolderProjectNotFound) {
 		// Another tab removed the project while the machine deleted the
 		// clone, and recorded that removal: only the clone is recorded here.
-		s.event(uid, "ui", "project-clone-delete", "", detail)
+		s.event(uid, eventSource(r), "project-clone-delete", "", detail)
 		answer["message"] = message
 		writeJSON(w, http.StatusOK, answer)
 		return
@@ -765,7 +765,7 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 		if in.DeleteClone {
 			// The folder is gone and the project is not: the deletion is
 			// still recorded, under its own name.
-			s.event(uid, "ui", "project-clone-delete", "", detail)
+			s.event(uid, eventSource(r), "project-clone-delete", "", detail)
 			log.Printf("folder projects: store error after a clone was deleted: %v", err)
 			writeErrCode(w, http.StatusInternalServerError, "clone_deleted_project_kept", "", "The clone on "+machine+" was deleted, but reet couldn't remove the project just now. Remove it again.", "")
 			return
@@ -773,7 +773,7 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 		folderRefusal(err, machine).write(w)
 		return
 	}
-	s.event(uid, "ui", "project-remove", "", detail)
+	s.event(uid, eventSource(r), "project-remove", "", detail)
 	answer["message"] = message
 	writeJSON(w, http.StatusOK, answer)
 }

@@ -287,7 +287,7 @@
     {#if here}
       <dl class="facts">
         <div><dt>Agent</dt><dd>{helpers.crew(piece, record)}</dd></div>
-        {#if piece.state !== 'done' && inHand?.balanced}<div><dt>Balanced</dt><dd>{inHand.balanced}</dd></div>{/if}
+        {#if piece.state !== 'done' && inHand?.balanced}<div><dt>{inHand.usageFailover ? 'Usage limit' : 'Balanced'}</dt><dd>{inHand.balanced}</dd></div>{/if}
         {#if piece.state !== 'done'}{@const plan = helpers.planFor(record, piece)}
           {#if plan.length}<div><dt>Plan left</dt><dd><PlanMeters entries={plan} now={planClock} wide /></dd></div>{/if}{/if}
         {#if piece.state === 'following' || piece.state === 'delivery_review' || piece.state === 'ready_to_merge'}{@const applied = stageChoice(piece.stages?.length ? inHand : piece.applied)}
@@ -303,13 +303,13 @@
         <div><dt>Who did it</dt><dd>{node.tier ? `${node.tier} stage · ` : ''}{agentLine(node)}</dd></div>
         <div><dt>How it ended</dt><dd>{node.moved ? 'Done: you moved it on' : node.auto ? 'Done: Gaffer decided to move on' : 'Done: Gaffer handed it over'}</dd></div>
       </dl>
-      {#if node.tierWhy}<p class="handover">Gaffer’s assessment: {node.tierWhy}</p>{/if}
-      {#if node.balanced}<p class="handover"><strong>Balanced.</strong> {node.balanced}</p>{/if}
+      {#if node.tierWhy}<p class="handover">{node.tierWhyFrom === 'work-order' ? 'The work order’s reason' : 'Gaffer’s assessment'}: {node.tierWhy}</p>{/if}
+      {#if node.balanced}<p class="handover"><strong>{node.usageFailover ? 'Another model took over after a usage limit.' : 'Balanced.'}</strong> {node.balanced}</p>{/if}
       {#if node.choice}<p class="handover" class:low={node.choice.tone === 'bad'}><strong>{node.choice.label}.</strong> {node.choice.text}</p>{/if}
       {#if node.summary}<div class="report"><p class="eyebrow">Handover</p><p>{node.summary}</p></div>{/if}
     {:else if node}
       <p>{node.tier ? `${node.tier} stage · ` : ''}{agentLine(node)} will do this stage.</p>
-      {#if node.tierWhy}<p class="handover">Gaffer’s assessment: {node.tierWhy}</p>{/if}
+      {#if node.tierWhy}<p class="handover">{node.tierWhyFrom === 'work-order' ? 'The work order’s reason' : 'Gaffer’s assessment'}: {node.tierWhy}</p>{/if}
     {/if}
   </section>
 
@@ -466,8 +466,10 @@
   .menu ul button{width:100%;min-height:40px;padding:0 12px;border:0;border-radius:6px;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
   .menu ul button:hover:not(:disabled){background:var(--line-soft)}.menu ul button:disabled{opacity:.5;cursor:default}
   .menu ul button.danger{color:var(--bad)}
-  /* On a phone the head's actions sit at the left, so a menu hung from its right edge would run off the screen. */
-  @media(max-width:599px){.menu ul{right:auto;left:0}}
+  /* On a phone the menu's button sits at the head's right, or at its left once the session link wraps the actions
+     onto a line of their own, so a menu hung from either of its edges runs off the screen in the other layout. It
+     hangs under the whole head instead, across its width, which is on the screen in both and covers none of its lines. */
+  @media(max-width:599px){.head{position:relative}.menu{position:static}.menu ul{left:0;right:0}}
   .waits{display:grid;gap:6px;padding:12px 16px;border-radius:10px;background:var(--tint);border:1px solid var(--accent)}
   .waits-head{font-weight:600}
   .advice{overflow-wrap:anywhere}.said{color:var(--muted);overflow-wrap:anywhere}

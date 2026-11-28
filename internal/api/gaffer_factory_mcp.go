@@ -21,7 +21,7 @@ import (
 // anything itself, and an approval or a delivery is answered only by a
 // connection the person has allowed to.
 
-var mcpFactoryReads = map[string]bool{"reet_list_factory": true, "reet_get_factory_outcome": true, "reet_list_factory_projects": true, "reet_list_pathways": true, "reet_check_work_order": true, "reet_get_work_report": true}
+var mcpFactoryReads = map[string]bool{"reet_list_factory": true, "reet_get_factory_outcome": true, "reet_list_factory_projects": true, "reet_list_pathways": true, "reet_check_work_order": true, "reet_get_work_report": true, "reet_list_crew_options": true}
 var mcpFactoryWrites = map[string]bool{
 	"reet_move_pipeline_on": true, "reet_retry_pipeline": true, "reet_set_pipeline_merge": true,
 	"reet_approve_pipeline_merge": true, "reet_stop_outcome": true, "reet_report_outcome": true,
@@ -536,7 +536,10 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		return mcpPage(out, args, nil)
 	}
 	if name == "reet_check_work_order" {
-		return s.mcpCheckWorkOrder(uid, str("work_order"))
+		return s.mcpCheckWorkOrder(uid, access, str("work_order"), str("project_id"))
+	}
+	if name == "reet_list_crew_options" {
+		return s.mcpCrewOptions(uid, str("project_id"))
 	}
 	id, key := str("outcome_id"), str("pipeline")
 	if name == "reet_get_work_report" {
@@ -653,7 +656,8 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	}
 	var o store.GafferOutcome
 	var err error
-	crewIgnored, delivery := false, false
+	// crewIgnored is a work order's crew that was not applied; choseCrew one that was.
+	crewIgnored, choseCrew, delivery := false, false, false
 	// applied says whether the call changed anything; a control that found
 	// nothing to do says so, with why, instead of reporting a change.
 	applied, unchanged := true, "this outcome had already finished"
@@ -671,7 +675,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 			return map[string]any{"outcome": mcpOutcomeRow(existing), "applied": false, "note": "This request_id already started this outcome. Nothing more was started. " + mcpOutcomeMore}, nil
 		}
 		objective, pathwayName, pipelines, crew, perr := s.mcpPipelinesFor(uid, name, args, "")
-		crewIgnored = crew
+		crewIgnored = len(crew) > 0
 		if perr != nil {
 			return nil, perr
 		}
@@ -688,6 +692,14 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 			if _, ok := caps.Capabilities.ChatAgent(str("agent")); !ok && terminalproto.ReviewedChatTool(str("agent")) {
 				return nil, errors.New("That agent cannot run a Gaffer chat on this project's machine right now: it is not installed there, is out of date, or its chat is switched off for this account. Nothing was started.")
 			}
+		}
+		// A connection the person allowed to choose the crew has it applied, once
+		// every agent, model and effort in it is one the machine can take.
+		if crewIgnored && access.Connection.ChooseCrew {
+			if err := s.mcpApplyCrew(uid, str("project_id"), crew, pipelines); err != nil {
+				return nil, err
+			}
+			crewIgnored, choseCrew = false, true
 		}
 		// The person's usual limits; no YOLO, no folder trust and no merge by itself can be asked for here.
 		// When a backup takes over is the client's to say, within the person's bounds; who decides is not.
@@ -711,9 +723,14 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		}
 	case "reet_add_pipelines":
 		_, pathwayName, pipelines, crew, perr := s.mcpPipelinesFor(uid, name, args, id)
-		crewIgnored = crew
+		crewIgnored = len(crew) > 0
 		if perr != nil {
 			return nil, perr
+		}
+		// Added pipelines run on the crew the outcome resolves for them. A
+		// connection that may choose a crew is told so rather than have it ignored.
+		if crewIgnored && access.Connection.ChooseCrew {
+			return nil, errors.New("reet_add_pipelines takes no crew: added pipelines run on the crew the outcome resolves for them. Remove crew: from the work order and give the stages a tier with tiers: instead. Nothing was added.")
 		}
 		pathway, perr := s.mcpUsePathway(uid, pathwayName, pipelines)
 		if perr != nil {
@@ -870,9 +887,18 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	if !applied {
 		return map[string]any{"outcome": mcpOutcomeRow(o), "applied": false, "note": "Nothing was changed: " + unchanged + ". " + mcpOutcomeMore}, nil
 	}
-	s.event(uid, "mcp", "mcp-factory-control", "", map[string]any{"connection": access.Connection.Name, "tool": name, "outcome": id, "pipeline": key})
+	detail := map[string]any{"connection": access.Connection.Name, "tool": name, "outcome": id, "pipeline": key}
+	if choseCrew {
+		detail["chose_crew"] = true
+	}
+	s.event(uid, "mcp", "mcp-factory-control", "", detail)
 	note := mcpOutcomeMore
-	if crewIgnored {
+	switch {
+	case choseCrew:
+		note = workOrderCrewAppliedNote + " " + note
+	case crewIgnored && name == "reet_start_outcome" && crewSwitchable(access):
+		note = workOrderCrewNote + " " + workOrderCrewAllowNote + " " + note
+	case crewIgnored:
 		note = workOrderCrewNote + " " + note
 	}
 	if delivery {
@@ -883,46 +909,78 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 
 const workOrderCrewNote = "The crew suggestion applies only when a person pastes the work order. Over MCP the saved crew decides."
 
+// workOrderCrewAllowNote is said where the person's permission would change that.
+const workOrderCrewAllowNote = "The account's owner can allow this connection to choose the crew under Account → MCP access."
+
+// crewSwitchable is whether this caller has the switch the owner could turn
+// on: a stored connection with management scope. Gaffer's own tools and
+// Browser WebMCP have none, so they are never told to ask for it.
+func crewSwitchable(access mcpAccess) bool {
+	return access.Connection.ID != 0 && access.Connection.Scope == "write"
+}
+
+const workOrderCrewAppliedNote = "The work order's crew was applied to the stages of the tiers it names, for this outcome only. The saved crew is not changed."
+
+// mcpApplyCrew checks a work order's crew against what the project's machine
+// can run and gives it to the pipelines' stages. Any item the machine cannot
+// take refuses the whole start: nothing is dropped and nothing falls back.
+func (s *server) mcpApplyCrew(uid int64, projectID string, crew map[string]gaffer.WorkOrderMember, pipelines []gaffer.OutcomeSession) error {
+	options, _, _, err := s.crewOptions(uid, projectID)
+	if err != nil {
+		return err
+	}
+	if problems := crewProblems(crew, options); len(problems) > 0 {
+		return errors.New("The work order's crew cannot be applied: " + strings.Join(problems, " ") + " reet_list_crew_options lists what this machine can run. Nothing was started.")
+	}
+	saved, err := s.st.GafferCrewFor(uid)
+	if err != nil {
+		return err
+	}
+	applyWorkOrderCrew(pipelines, crew, saved)
+	return nil
+}
+
 // mcpPipelinesFor is what a start or an add is asked to run: the pipelines,
 // objective and pathway of its own arguments, or of its work order. A work
-// order and those arguments are not both taken, and nothing in it chooses a
-// crew, YOLO or a merge. The rest of a start or an add is the same either way.
-func (s *server) mcpPipelinesFor(uid int64, tool string, args map[string]any, outcomeID string) (objective, pathway string, pipelines []gaffer.OutcomeSession, crewIgnored bool, err error) {
+// order and those arguments are not both taken, and nothing in it chooses
+// YOLO or a merge. Its crew is handed back, for a start to apply only for a
+// connection allowed to choose one. The rest is the same either way.
+func (s *server) mcpPipelinesFor(uid int64, tool string, args map[string]any, outcomeID string) (objective, pathway string, pipelines []gaffer.OutcomeSession, crew map[string]gaffer.WorkOrderMember, err error) {
 	str := func(key string) string { v, _ := args[key].(string); return v }
 	text, given := args["work_order"].(string)
 	if !given {
 		pipelines, err = mcpPipelines(args["pipelines"], str("pathway") != "")
-		return str("objective"), str("pathway"), pipelines, false, err
+		return str("objective"), str("pathway"), pipelines, nil, err
 	}
 	if args["pipelines"] != nil || str("objective") != "" || str("pathway") != "" {
-		return "", "", nil, false, errors.New("Give a work order or these arguments, not both. Nothing was started.")
+		return "", "", nil, nil, errors.New("Give a work order or these arguments, not both. Nothing was started.")
 	}
 	order, problems := gaffer.ParseWorkOrder(text)
 	if len(problems) > 0 {
-		return "", "", nil, false, errors.New("The work order has problems: " + mcpProblemLines(problems) + " Nothing was started.")
+		return "", "", nil, nil, errors.New("The work order has problems: " + mcpProblemLines(problems) + " Nothing was started.")
 	}
 	adding := tool == "reet_add_pipelines"
 	switch {
 	case order.Continues != "" && !adding:
-		return "", "", nil, false, errors.New("A work order that continues an outcome is given to reet_add_pipelines, not reet_start_outcome. Nothing was started.")
+		return "", "", nil, nil, errors.New("A work order that continues an outcome is given to reet_add_pipelines, not reet_start_outcome. Nothing was started.")
 	case order.Continues != "" && order.Continues != outcomeID:
-		return "", "", nil, false, errors.New("The work order continues another outcome than outcome_id. Nothing was started.")
+		return "", "", nil, nil, errors.New("The work order continues another outcome than outcome_id. Nothing was started.")
 	}
 	if order.Project != "" {
 		project := args["project_id"]
 		if adding {
 			o, oerr := s.gafferProviders.Outcome(uid, outcomeID)
 			if oerr != nil {
-				return "", "", nil, false, oerr
+				return "", "", nil, nil, oerr
 			}
 			project = o.ProjectID
 		}
 		id, _ := project.(string)
 		if row, perr := s.st.FolderProjectFor(uid, id); perr != nil || !strings.EqualFold(row.Name, order.Project) {
-			return "", "", nil, false, errors.New("The work order is for the project “" + order.Project + "”, which is not the project given. Nothing was started.")
+			return "", "", nil, nil, errors.New("The work order is for the project “" + order.Project + "”, which is not the project given. Nothing was started.")
 		}
 	}
-	return order.Objective, order.Pathway, order.Sessions, len(order.Crew) > 0, nil
+	return order.Objective, order.Pathway, order.Sessions, order.Crew, nil
 }
 
 func mcpProblemLines(problems []gaffer.WorkOrderProblem) string {
@@ -938,8 +996,10 @@ func mcpProblemLines(problems []gaffer.WorkOrderProblem) string {
 }
 
 // mcpCheckWorkOrder says what a work order would start: its pipelines as the
-// outcome would name their stages and tiers. It starts nothing.
-func (s *server) mcpCheckWorkOrder(uid int64, text string) (map[string]any, error) {
+// outcome would name their stages and tiers. With a project, it also checks
+// the crew against that project's machine and says whether this connection
+// may apply it. It starts nothing.
+func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, text, projectID string) (map[string]any, error) {
 	order, problems := gaffer.ParseWorkOrder(text)
 	out := map[string]any{"ok": false, "problems": []gaffer.WorkOrderProblem{}, "plan": []map[string]any{}}
 	if len(problems) > 0 {
@@ -1002,8 +1062,20 @@ func (s *server) mcpCheckWorkOrder(uid int64, text string) (map[string]any, erro
 		}
 		plan = append(plan, map[string]any{"title": piece.Title, "stages": stages, "criteria": len(piece.Criteria)})
 	}
-	if len(order.Crew) > 0 {
+	switch {
+	case len(order.Crew) > 0 && access.Connection.ChooseCrew:
+		notes = append(notes, "This connection may choose the crew: reet_start_outcome applies it to the stages of the tiers it names, for that outcome only, once every agent, model and effort in it is one the project's machine can take.")
+	case len(order.Crew) > 0 && crewSwitchable(access):
+		notes = append(notes, workOrderCrewNote, workOrderCrewAllowNote)
+	case len(order.Crew) > 0:
 		notes = append(notes, workOrderCrewNote)
+	}
+	if projectID != "" {
+		options, _, _, err := s.crewOptions(uid, projectID)
+		if err != nil {
+			return nil, err
+		}
+		out["crew"] = map[string]any{"allowed": access.Connection.ChooseCrew, "problems": crewProblems(order.Crew, options)}
 	}
 	if slices.ContainsFunc(order.Sessions, func(p gaffer.OutcomeSession) bool { return len(p.Criteria) > 0 }) {
 		notes = append(notes, mcpDeliveryNote)

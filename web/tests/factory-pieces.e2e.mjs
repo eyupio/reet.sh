@@ -571,6 +571,22 @@ try{
    await page.getByRole('heading',{name:'Factory',level:1,exact:true}).click();await expect(menu).not.toHaveAttribute('open','');await expect(more).toBeFocused()
   }finally{await w.context.close()}
  })
+ // The outcome menu opens whole on a phone, wherever its button sits: at the header's left when the session link takes
+ // the line with it, at the right when it is alone. Each item lies on the screen and is what a tap at its centre reaches.
+ await step('the outcome menu stays on screen at 390 px',async()=>{
+  for(const [name,tweak] of [['with the session link',undefined],['alone',f=>{f.outcome.sessions[0].sessionState='gone'}]]){
+   const {w,page}=await open(390,{tweak})
+   try{
+    await page.locator(`#pipeline-${oid}-a`).getByRole('button',{name:/^Details/}).click()
+    await page.getByRole('button',{name:'More for this outcome',exact:true}).click()
+    const items=page.locator('.detail .menu ul button')
+    await expect(items.first()).toBeVisible()
+    if(process.env.REET_MENU_SHOTS)await page.screenshot({path:`${process.env.REET_MENU_SHOTS}/factory-pieces-390-${name.replaceAll(' ','-')}.png`})
+    expect(await items.evaluateAll(l=>l.map(b=>{const r=b.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return{text:b.textContent,inside:r.left>=0&&r.right<=390&&r.top>=0&&r.bottom<=844,reached:hit===b||b.contains(hit)}})),name).toEqual(await items.evaluateAll(l=>l.map(b=>({text:b.textContent,inside:true,reached:true}))))
+    expect(await sideways(page)).toBeLessThanOrEqual(390)
+   }finally{await w.context.close()}
+  }
+ })
  // A6, A7: a card's title is a heading, and a failed stage is not the stage in hand.
  await step('card headings, and a failed stage is not current',async()=>{
   const {w,page}=await open(834,{tweak:f=>{Object.assign(f.outcome.sessions[1],{state:'failed',note:'Not started: the agent is missing.'})}})

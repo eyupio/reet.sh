@@ -1,0 +1,3 @@
+[
+  {"say": "api_req_started", "ts": 1793959200000, "text": "{\"tokensIn\":40,\"tokensOut\":4,\"cacheWrites\":0,\"cacheReads\":0,\"modelInfo\":{\"id\":\"root-ext\"}}"}
+]

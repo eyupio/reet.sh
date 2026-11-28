@@ -10,7 +10,7 @@ import "strings"
 var exact = []string{
 	"/", "/welcome", "/signin", "/signup", "/setup", "/reset", "/join",
 	"/sessions", "/machines", "/skills", "/library", "/activity", "/sync", "/sync/advanced", "/sync/advanced/", "/hosting",
-	"/community", "/shared", "/spaces", "/profiles", "/setups", "/prompts", "/prompts/", "/usage", "/usage/",
+	"/community", "/shared", "/spaces", "/profiles", "/setups", "/prompts", "/prompts/", "/usage", "/usage/", "/usage/cline", "/usage/cline/",
 	"/notifications", "/support", "/factory", "/factory/pathways", "/factory/pathways/", "/desks", "/desks/", "/skill-insights", "/skill-insights/",
 	"/admin", "/account",
 }

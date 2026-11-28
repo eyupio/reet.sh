@@ -6,7 +6,8 @@ only says which tool to use when.
 
 | Tool | Use it to |
 | --- | --- |
-| `reet_check_work_order` | Check a work order without starting anything. Pass `work_order`. Any connection on a writer account may call it. |
+| `reet_check_work_order` | Check a work order without starting anything. Pass `work_order`, and `project_id` to check its crew against that project's machine. Any connection on a writer account may call it. |
+| `reet_list_crew_options` | See which agents, models and efforts a `crew:` line may name for a project. Pass `project_id`. |
 | `reet_start_outcome` | Start the outcome from a checked work order. Pass `work_order`, `project_id`, `agent` (the agent that runs the stages, such as `opencode`) and `confirm: true`. |
 | `reet_add_pipelines` | Add the pipelines of a `continues` work order to that outcome. Pass `work_order`, `outcome_id` and `confirm: true`. |
 | `reet_get_work_report` | Read an outcome as a work report. Pass `outcome_id`. |
@@ -27,8 +28,11 @@ when the person asked for exactly that.
 - `plan` has one entry per pipeline: its `title`, its `stages` (each with `kind`, `name`, a `part` for a split stage
   and a `tier` only when the order gave one) and the number of `criteria`. A pipeline on a pathway lists the
   pathway's stage names.
-- `note` says what reet could not match, such as an unknown project, and, if you gave `crew`, that it applies only
-  when a person pastes the work order.
+- `note` says what reet could not match, such as an unknown project, and, if you gave `crew`, whether this connection
+  may have it applied.
+- With `project_id`, `crew` answers `allowed` (whether this connection may choose the crew) and `problems`: each
+  agent, model or effort the project's machine cannot take, with what to choose from. It is there even when the order
+  has no crew.
 - Besides the format, the check refuses a pathway that is not switched on, and a `continues` that is not a running
   outcome of the person's: `No running outcome of yours has that id. Copy a fresh report from the outcome and use its id.`
 
@@ -47,7 +51,13 @@ Each refusal below starts nothing.
 - `continues` given to `reet_start_outcome` is refused: use `reet_add_pipelines`. Given to `reet_add_pipelines`, it must
   equal `outcome_id`.
 - Problems in the work order come back as `The work order has problems: line N: text ...`. Fix them and send it again.
-- `crew:` is never applied over MCP. The tiers and the person's saved crew decide.
+- `crew:` is applied by `reet_start_outcome` only when the person switched on **May choose the crew for Factory work**
+  for this connection. Then every first choice and backup must be one the machine can take (see `reet_list_crew_options`
+  and [tiers-and-crew.md](tiers-and-crew.md)), or the start is refused, naming the item: `The work order's crew cannot be applied: <problems> reet_list_crew_options lists what this
+  machine can run. Nothing was started.` On success the note says the crew was applied for this outcome only. Without
+  the switch the crew is not applied, the note says so, and the tiers and the person's saved crew decide.
+- `reet_add_pipelines` never takes a crew. With the switch on, a work order with `crew:` is refused there: give the
+  stages a tier with `tiers:` instead.
 - Acceptance criteria in the order are kept on their pipelines.
 - Pass `confirm: true` only when the person asked you to start exactly this work. A stable `request_id` makes a retry
   safe.

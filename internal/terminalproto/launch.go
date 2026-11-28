@@ -1,6 +1,7 @@
 package terminalproto
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -55,6 +56,19 @@ func ValidModel(model string) bool { return validModel(model) }
 // levels a preset maps. A preset maps only the levels its CLI takes.
 func ValidEffort(effort string) bool {
 	return BasicEffort(effort) || effort == "xhigh" || effort == "max"
+}
+
+// chatOnlyEfforts are thinking levels a built-in chat agent offers beyond
+// the levels a CLI preset maps. A test in internal/acpagent fails when an
+// agent advertises a level CrewEffortWord does not know.
+var chatOnlyEfforts = []string{"ultra"}
+
+// CrewEffortWord reports whether the last part of a work order's crew member
+// reads as its effort: a level a CLI preset maps, or one a built-in chat
+// agent offers. "default" is not one: the agent's default is an effort left
+// out, so claude/opus/default names a model "opus/default".
+func CrewEffortWord(s string) bool {
+	return s != "" && (ValidEffort(s) || slices.Contains(chatOnlyEfforts, s))
 }
 
 // BasicEffort reports whether effort is the default or one of the levels every

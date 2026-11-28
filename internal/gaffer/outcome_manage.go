@@ -790,7 +790,7 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 			}
 			for j := target; j < len(row.Stages); j++ {
 				// A stage done again is asked for under a new request, so it gets a session of its own.
-				row.Stages[j] = store.GafferOutcomeStage{Kind: row.Stages[j].Kind, Name: row.Stages[j].Name, Prompt: row.Stages[j].Prompt, Tool: row.Stages[j].Tool, Model: row.Stages[j].Model, Effort: askedEffort(row.Stages[j]), Provider: row.Stages[j].Provider, Tier: row.Stages[j].Tier, TierWhy: row.Stages[j].TierWhy, TierFrom: row.Stages[j].TierFrom, FromCrew: row.Stages[j].FromCrew, Part: row.Stages[j].Part, Brief: row.Stages[j].Brief, SkillGuidance: row.Stages[j].SkillGuidance, Backup: row.Stages[j].Backup, More: row.Stages[j].More, First: row.Stages[j].First, Balanced: row.Stages[j].Balanced, State: "pending", RequestID: fresh[j]}
+				row.Stages[j] = store.GafferOutcomeStage{Kind: row.Stages[j].Kind, Name: row.Stages[j].Name, Prompt: row.Stages[j].Prompt, Tool: row.Stages[j].Tool, Model: row.Stages[j].Model, Effort: askedEffort(row.Stages[j]), Provider: row.Stages[j].Provider, Tier: row.Stages[j].Tier, TierWhy: row.Stages[j].TierWhy, TierWhyFrom: row.Stages[j].TierWhyFrom, TierFrom: row.Stages[j].TierFrom, FromCrew: row.Stages[j].FromCrew, Part: row.Stages[j].Part, Brief: row.Stages[j].Brief, SkillGuidance: row.Stages[j].SkillGuidance, Backup: row.Stages[j].Backup, More: row.Stages[j].More, First: row.Stages[j].First, Balanced: row.Stages[j].Balanced, State: "pending", RequestID: fresh[j]}
 			}
 			row.Stages[target].SentBack = why(from)
 			raiseTier(&row.Stages[target], crew, o.Trust, o.Yolo)
@@ -877,7 +877,7 @@ func raiseTier(stage *store.GafferOutcomeStage, crew store.GafferCrew, trust, yo
 	stage.Tool, stage.Model, stage.Effort, stage.Provider = next.Tool, next.Model, next.Effort, next.Provider
 	stage.Backup, stage.More, stage.First, stage.Balanced = next.Backup, next.More, nil, ""
 	stage.TierFrom, stage.Tier = stage.Tier, StageTiers[at+1]
-	stage.TierWhy = "Moved up from " + stage.TierFrom + " because it was sent back."
+	stage.TierWhy, stage.TierWhyFrom = "Moved up from "+stage.TierFrom+" because it was sent back.", ""
 }
 
 // askedEffort is the effort a stage asks for when it is done again: the one

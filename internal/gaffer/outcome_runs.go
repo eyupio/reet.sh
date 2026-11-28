@@ -168,6 +168,24 @@ type OutcomeInput struct {
 	Crew *TemplateCrew `json:"-"`
 }
 
+// MaxTierWhyBytes is the longest reason a stage's tier can carry.
+const MaxTierWhyBytes = 300
+
+// TierWhyFromWorkOrder marks a stage's tier reason as a work order's.
+const TierWhyFromWorkOrder = "work-order"
+
+// tierWhyFrom is a stage's reason source as it is kept: only with a reason,
+// and only the one value there is besides Gaffer's own (empty).
+func tierWhyFrom(from, why string) (string, bool) {
+	if from != "" && from != TierWhyFromWorkOrder {
+		return "", false
+	}
+	if why == "" {
+		return "", true
+	}
+	return from, true
+}
+
 // OutcomeStageInput is one stage of a planned pipeline: what it is and which
 // agent and model do it. A plan from Gaffer's provider carries the kind only.
 type OutcomeStageInput struct {
@@ -183,6 +201,9 @@ type OutcomeStageInput struct {
 	// assessed. A stage that names no agent is done by its tier's.
 	Tier    string `json:"tier,omitempty"`
 	TierWhy string `json:"tierWhy,omitempty"`
+	// TierWhyFrom is TierWhyFromWorkOrder where TierWhy is a work order's
+	// reason rather than Gaffer's, and empty otherwise.
+	TierWhyFrom string `json:"tierWhyFrom,omitempty"`
 	// Backup is the person's second choice for the stage, used when the
 	// first choice's plan is running low and the backup's has more left.
 	Backup *store.GafferStageAgent `json:"backup,omitempty"`
@@ -676,8 +697,12 @@ func outcomePieces(items []OutcomeSession, tool, model, provider string, crew st
 			// How demanding the stage is: what Gaffer or the person said, else
 			// its kind's default. It is kept with the stage either way.
 			tier, why := stage.Tier, strings.TrimSpace(stage.TierWhy)
-			if tier != "" && !validStageTier(tier) || len(why) > 300 || why != "" && !store.ValidWorkerText(why) {
+			if tier != "" && !validStageTier(tier) || len(why) > MaxTierWhyBytes || why != "" && !store.ValidWorkerText(why) {
 				return nil, invalid("sessions", "Choose light, standard or heavy for each stage of “"+title+"”.")
+			}
+			whyFrom, ok := tierWhyFrom(stage.TierWhyFrom, why)
+			if !ok {
+				return nil, invalid("sessions", "A stage's reason comes from Gaffer or from a work order, in “"+title+"”.")
 			}
 			if tier == "" {
 				tier = DefaultStageTier(stage.Kind)
@@ -718,7 +743,7 @@ func outcomePieces(items []OutcomeSession, tool, model, provider string, crew st
 			if err != nil {
 				return nil, err
 			}
-			piece.Stages = append(piece.Stages, store.GafferOutcomeStage{Kind: stage.Kind, Name: stage.Name, Prompt: stage.Prompt, Tool: stageTool, Model: stageModel, Effort: stageEffort, Provider: stageProvider, Backup: backup, More: more, Tier: tier, TierWhy: why, FromCrew: fromCrew, Part: part, Brief: brief, SkillGuidance: stage.Skills, RequestID: id})
+			piece.Stages = append(piece.Stages, store.GafferOutcomeStage{Kind: stage.Kind, Name: stage.Name, Prompt: stage.Prompt, Tool: stageTool, Model: stageModel, Effort: stageEffort, Provider: stageProvider, Backup: backup, More: more, Tier: tier, TierWhy: why, TierWhyFrom: whyFrom, FromCrew: fromCrew, Part: part, Brief: brief, SkillGuidance: stage.Skills, RequestID: id})
 		}
 		if len(piece.Stages) > 0 {
 			piece.Stages[0].RequestID = request

@@ -2,6 +2,7 @@ package gaffer
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -179,5 +180,40 @@ func TestTrustAndYoloAreJudgedOnTheAgentsTheSavedCrewResolvesTo(t *testing.T) {
 		if _, err = r.s.CreateOutcome(r.p.UserID, in); err == nil || !strings.Contains(err.Error(), "Antigravity") {
 			t.Fatalf("%s: Antigravity from the crew without trust: %v", kind, err)
 		}
+	}
+}
+
+// A work order's tier reason is kept as the work order's, so the Factory page
+// never shows it as Gaffer's. The marker is kept only with a reason, takes no
+// other value, and a stage stored without it reads as Gaffer's as before.
+func TestAWorkOrdersTierReasonIsKeptAsTheWorkOrders(t *testing.T) {
+	order := mustParseWorkOrder(t, "---\nreet: work-order/1\nobjective: Do it\n---\n\n## Pipeline: One\nstages: code, review\ntiers: code=heavy (parses untrusted input), review=standard\n\nBrief.\n")
+	if got := order.Sessions[0].Stages; got[0].TierWhyFrom != TierWhyFromWorkOrder || got[1].TierWhyFrom != "" {
+		t.Fatalf("parsed stages: %+v", got)
+	}
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	in := pipelineInput(r, false)
+	in.Sessions[0].Stages = []OutcomeStageInput{
+		{Kind: "code", Tier: "heavy", TierWhy: "Parses untrusted input.", TierWhyFrom: TierWhyFromWorkOrder},
+		{Kind: "review", Tier: "heavy", TierWhy: "Touches the ledger."},
+		{Kind: "test", TierWhyFrom: TierWhyFromWorkOrder},
+	}
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := created.Sessions[0].Stages
+	if got[0].TierWhyFrom != TierWhyFromWorkOrder || got[1].TierWhyFrom != "" || got[2].TierWhyFrom != "" {
+		t.Fatalf("stored stages: %+v", got)
+	}
+	bad := pipelineInput(r, false)
+	bad.Sessions[0].Title, bad.Sessions[0].Stages = "Another", []OutcomeStageInput{{Kind: "code", Tier: "heavy", TierWhy: "Why.", TierWhyFrom: "gaffer"}}
+	if _, err := r.s.CreateOutcome(r.p.UserID, bad); err == nil {
+		t.Fatal("a reason from somewhere else was accepted")
+	}
+	var old store.GafferOutcomeStage
+	if err := json.Unmarshal([]byte(`{"kind":"code","tool":"claude","tier":"heavy","tierWhy":"Touches the ledger."}`), &old); err != nil || old.TierWhyFrom != "" {
+		t.Fatalf("an older stage: %+v %v", old, err)
 	}
 }

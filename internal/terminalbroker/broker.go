@@ -104,20 +104,25 @@ var (
 )
 
 type Peer struct {
-	b            *Broker
-	key          key
-	Generation   int64
-	send         Sender
-	done         chan struct{}
-	once         sync.Once
-	mu           sync.Mutex
-	ready        bool
-	syncMu       sync.Mutex
-	enabled      bool
-	calls        map[string]chan terminalproto.Message
-	streams      map[string]*expected
-	next         int64
-	observations chan terminalproto.Message
+	b          *Broker
+	key        key
+	Generation int64
+	send       Sender
+	done       chan struct{}
+	once       sync.Once
+	mu         sync.Mutex
+	ready      bool
+	syncMu     sync.Mutex
+	enabled    bool
+	calls      map[string]chan terminalproto.Message
+	streams    map[string]*expected
+	next       int64
+	// observations waits for the observation loop, oldest first; wake tells
+	// the loop there is one. observed is each session's last observation on
+	// this connection, to tell a repeat that carries only times.
+	observations []queuedObservation
+	wake         chan struct{}
+	observed     map[string]observedState
 	// removes remembers removes whose answer has not come, by request id, so
 	// an ok that arrives after the call gave up can still be reported.
 	removes map[string]WorktreeTarget
@@ -401,74 +406,151 @@ func (b *Broker) Connect(uid int64, agent string, generation int64, enabled bool
 	if old != nil {
 		old.closeLocked()
 	}
-	p := &Peer{b: b, key: k, Generation: generation, send: send, done: make(chan struct{}), enabled: enabled, calls: map[string]chan terminalproto.Message{}, streams: map[string]*expected{}, observations: make(chan terminalproto.Message, 64), removes: map[string]WorktreeTarget{}}
+	p := &Peer{b: b, key: k, Generation: generation, send: send, done: make(chan struct{}), enabled: enabled, calls: map[string]chan terminalproto.Message{}, streams: map[string]*expected{}, wake: make(chan struct{}, 1), observed: map[string]observedState{}, removes: map[string]WorktreeTarget{}}
 	b.peers[k] = p
 	b.wg.Add(1)
 	go func() { defer b.wg.Done(); p.observe() }()
 	return p, nil
 }
 
-func (p *Peer) observe() {
+// maxObservations is how many observations may wait for the observation loop.
+const maxObservations = 64
+
+type queuedObservation struct {
+	m terminalproto.Message
+	// repeat marks a session change that says nothing but times (activity,
+	// bell): one may be dropped, because a later one carries newer times.
+	repeat bool
+}
+
+type observedState struct {
+	state    terminalproto.SessionState
+	code     int
+	question string
+}
+
+// repeats reports whether s tells only times: the state, exit code and
+// question are those of the session's last observation on this connection, and
+// it carries no folder, worktree or chat id.
+func (p *Peer) repeats(session string, s *terminalproto.SessionChanged) bool {
+	now := observedState{state: s.State, code: -1}
+	if s.ExitCode != nil {
+		now.code = *s.ExitCode
+	} else if s.ExitStatus != nil {
+		now.code = *s.ExitStatus
+	}
+	if s.TerminalQuestion != nil {
+		now.question = s.TerminalQuestion.Fingerprint
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	old, known := p.observed[session]
+	p.observed[session] = now
+	return known && old == now && s.Dir == "" && s.WorktreePath == "" && s.ACPSessionID == ""
+}
+
+// queueObservation hands m to the observation loop, in order. When
+// maxObservations already wait, the oldest repeat makes room; with none to
+// drop, a repeat is itself dropped and anything else is refused (false). A
+// state change is never dropped and never overtakes an earlier one.
+func (p *Peer) queueObservation(m terminalproto.Message, repeat bool) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.observations) >= maxObservations {
+		oldest := slices.IndexFunc(p.observations, func(q queuedObservation) bool { return q.repeat })
+		if oldest < 0 {
+			return repeat
+		}
+		p.observations = slices.Delete(p.observations, oldest, oldest+1)
+	}
+	p.observations = append(p.observations, queuedObservation{m, repeat})
+	select {
+	case p.wake <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+// nextObservation waits for the oldest queued observation; false means the
+// connection closed.
+func (p *Peer) nextObservation() (terminalproto.Message, bool) {
 	for {
 		select {
 		case <-p.done:
-			return
+			return terminalproto.Message{}, false
 		default:
 		}
+		p.mu.Lock()
+		if len(p.observations) > 0 {
+			m := p.observations[0].m
+			p.observations = p.observations[1:]
+			p.mu.Unlock()
+			return m, true
+		}
+		p.mu.Unlock()
 		select {
 		case <-p.done:
-			return
-		case m := <-p.observations:
-			if m.Body == nil {
-				// A settleObservations marker: everything before it is done.
-				p.mu.Lock()
-				done := p.barriers[m.RequestID]
-				delete(p.barriers, m.RequestID)
-				p.mu.Unlock()
-				if done != nil {
-					close(done)
-				}
-				continue
-			}
-			if r, ok := m.Body.(*terminalproto.WorktreeResult); ok {
-				p.b.lateRemoval(p.key.uid, m.RequestID, *r, p)
-				continue
-			}
-			s := m.Body.(*terminalproto.SessionChanged)
-			code := s.ExitCode
-			if code == nil && s.ExitStatus != nil {
-				code = s.ExitStatus
-			}
-			err := p.b.observe(p, p.key.uid, p.key.agent, m.SessionID, p.Generation, s.State, code)
-			observed := err == nil || errors.Is(err, store.ErrRemoteNotFound)
-			hasActivity := s.ActivityAt > 0 || s.BellAt > 0
-			hasOutcome := s.ExitStatus != nil || p.b.peerSupportsAttention(p.key.uid, p.key.agent)
-			signal := hasActivity || hasOutcome
-			if err == nil && signal {
-				_ = p.b.st.ObserveTerminalAttentionFor(p.key.uid, p.key.agent, m.SessionID, p.Generation, s.ActivityAt, s.BellAt)
-			}
-			if err == nil {
-				// A switch to chat whose answer came after its call gave up.
-				p.adoptLateChat(m.SessionID, s)
-				p.noteQuestion(m.SessionID, s.State, s.TerminalQuestion)
-			}
-			if err == nil && s.ACPSessionID != "" {
-				err = p.b.st.RecordTerminalACPSessionFor(p.key.uid, p.key.agent, m.SessionID, s.ACPSessionID)
-			}
-			if observed {
-				// Like the chat id above: a folder is kept only for a change
-				// the controller could observe.
-				p.b.recordLiveDir(p.key.uid, p.key.agent, m.SessionID, s.Dir)
-			}
-			unexpected := err != nil && !errors.Is(err, store.ErrRemoteNotFound)
-			if unexpected && !errors.Is(err, store.ErrTerminalConflict) {
-				p.Close()
-				return
-			}
-			// A worktree create's reply that came after its call gave up.
-			_ = p.b.recordWorktree(p.key.uid, p.key.agent, m.SessionID, s)
-			p.settleCreateOf(m.SessionID)
+			return terminalproto.Message{}, false
+		case <-p.wake:
 		}
+	}
+}
+
+func (p *Peer) observe() {
+	for {
+		m, ok := p.nextObservation()
+		if !ok {
+			return
+		}
+		if m.Body == nil {
+			// A settleObservations marker: everything before it is done.
+			p.mu.Lock()
+			done := p.barriers[m.RequestID]
+			delete(p.barriers, m.RequestID)
+			p.mu.Unlock()
+			if done != nil {
+				close(done)
+			}
+			continue
+		}
+		if r, ok := m.Body.(*terminalproto.WorktreeResult); ok {
+			p.b.lateRemoval(p.key.uid, m.RequestID, *r, p)
+			continue
+		}
+		s := m.Body.(*terminalproto.SessionChanged)
+		code := s.ExitCode
+		if code == nil && s.ExitStatus != nil {
+			code = s.ExitStatus
+		}
+		err := p.b.observe(p, p.key.uid, p.key.agent, m.SessionID, p.Generation, s.State, code)
+		observed := err == nil || errors.Is(err, store.ErrRemoteNotFound)
+		hasActivity := s.ActivityAt > 0 || s.BellAt > 0
+		hasOutcome := s.ExitStatus != nil || p.b.peerSupportsAttention(p.key.uid, p.key.agent)
+		signal := hasActivity || hasOutcome
+		if err == nil && signal {
+			_ = p.b.st.ObserveTerminalAttentionFor(p.key.uid, p.key.agent, m.SessionID, p.Generation, s.ActivityAt, s.BellAt)
+		}
+		if err == nil {
+			// A switch to chat whose answer came after its call gave up.
+			p.adoptLateChat(m.SessionID, s)
+			p.noteQuestion(m.SessionID, s.State, s.TerminalQuestion)
+		}
+		if err == nil && s.ACPSessionID != "" {
+			err = p.b.st.RecordTerminalACPSessionFor(p.key.uid, p.key.agent, m.SessionID, s.ACPSessionID)
+		}
+		if observed {
+			// Like the chat id above: a folder is kept only for a change
+			// the controller could observe.
+			p.b.recordLiveDir(p.key.uid, p.key.agent, m.SessionID, s.Dir)
+		}
+		unexpected := err != nil && !errors.Is(err, store.ErrRemoteNotFound)
+		if unexpected && !errors.Is(err, store.ErrTerminalConflict) {
+			p.Close()
+			return
+		}
+		// A worktree create's reply that came after its call gave up.
+		_ = p.b.recordWorktree(p.key.uid, p.key.agent, m.SessionID, s)
+		p.settleCreateOf(m.SessionID)
 	}
 }
 
@@ -491,11 +573,7 @@ func (p *Peer) settleObservations(limit time.Duration) {
 	}()
 	timer := time.NewTimer(limit)
 	defer timer.Stop()
-	select {
-	case p.observations <- terminalproto.Message{RequestID: id}:
-	case <-p.done:
-		return
-	case <-timer.C:
+	if !p.queueObservation(terminalproto.Message{RequestID: id}, false) {
 		return
 	}
 	select {
@@ -607,10 +685,7 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 		}
 	}
 	if _, ok := m.Body.(*terminalproto.WorktreeResult); ok && p.forgetRemove(m.RequestID) != nil {
-		select {
-		case p.observations <- m:
-		default: // a late answer is reported only when there is room
-		}
+		_ = p.queueObservation(m, false) // a late answer is reported only when there is room
 		return nil
 	}
 	if event, ok := m.Body.(*terminalproto.ACPEvent); ok {
@@ -627,13 +702,13 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 		}
 		return nil
 	}
-	if _, ok := m.Body.(*terminalproto.SessionChanged); ok {
-		select {
-		case p.observations <- m:
+	if s, ok := m.Body.(*terminalproto.SessionChanged); ok {
+		// A full queue drops reports that carry only times and keeps the
+		// connection; only a state change with no room ends it.
+		if p.queueObservation(m, p.repeats(m.SessionID, s)) {
 			return nil
-		default:
-			return ErrOffline
 		}
+		return ErrOffline
 	}
 	// A response may arrive after a bounded RPC timeout. It is uncertain work,
 	// not permission to recreate it; the next reconciliation resolves it.

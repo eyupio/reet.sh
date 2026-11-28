@@ -54,23 +54,7 @@ func ValidateSkillPreferences(in skillbuddy.SkillPreferences) error {
 }
 
 func (s *Store) SkillPreferencesFor(uid int64) (skillbuddy.SkillPreferences, error) {
-	out := skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{}}
-	if err := s.db.QueryRow(`SELECT COALESCE((SELECT version FROM skill_preference_meta WHERE user_id=?),0)`, uid).Scan(&out.Version); err != nil {
-		return out, err
-	}
-	rows, err := s.db.Query(`SELECT skill_id,stage,scenario,design_type,test_type FROM skill_preferences WHERE user_id=? ORDER BY skill_id,stage,scenario,design_type,test_type`, uid)
-	if err != nil {
-		return out, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var p skillbuddy.SkillPin
-		if err := rows.Scan(&p.SkillID, &p.Stage, &p.Scenario, &p.DesignType, &p.TestType); err != nil {
-			return out, err
-		}
-		out.Pins = append(out.Pins, p)
-	}
-	return out, rows.Err()
+	return skillPreferencesTx(s.db, uid)
 }
 
 // SaveSkillPreferencesFor replaces the whole pin set when version is the one

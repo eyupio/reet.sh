@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { getSkillHistory, getSkillPreferences, listLists, putBackSkillVersion, saveSkillPreferences, UnauthorizedError, type ListRef, type SkillPin, type SkillRow, type SkillVersion } from '../api'
+  import { ApiError, getSkillHistory, getSkillPreferences, listLists, putBackSkillVersion, saveSkillPreferences, UnauthorizedError, type ListRef, type SkillPin, type SkillRow, type SkillVersion } from '../api'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import CopyButton from '../CopyButton.svelte'
   import UpdateFromOriginalDialog from './UpdateFromOriginalDialog.svelte'
@@ -131,16 +131,26 @@
       refused(err)
     }
   }
-  async function savePins(next: SkillPin[]) {
+  async function savePins(next: SkillPin[]): Promise<boolean> {
     pinBusy = true
     pinProblem = ''
     try {
       const saved = await saveSkillPreferences({ version: pinVersion, pins: next })
       pins = saved.pins
       pinVersion = saved.version
+      return true
     } catch (err) {
-      if (err instanceof UnauthorizedError) { onerror(err); return }
+      if (err instanceof UnauthorizedError) { onerror(err); return false }
       pinProblem = err instanceof Error ? err.message : String(err)
+      // Reload a form the server refused as stale, so pressing Pin again is not refused forever.
+      if (err instanceof ApiError && err.status === 409) {
+        try {
+          const prefs = await getSkillPreferences()
+          pins = prefs.pins
+          pinVersion = prefs.version
+        } catch { /* the refusal is already shown */ }
+      }
+      return false
     } finally {
       pinBusy = false
     }
@@ -148,8 +158,9 @@
   async function addPin(e: SubmitEvent) {
     e.preventDefault()
     if (pinBusy) return
-    await savePins([...pins, { skillId: skillID, stage: pinStage, scenario: pinScenario, designType: pinDesign, testType: pinTest }])
-    pinStage = ''; pinScenario = ''; pinDesign = ''; pinTest = ''
+    if (await savePins([...pins, { skillId: skillID, stage: pinStage, scenario: pinScenario, designType: pinDesign, testType: pinTest }])) {
+      pinStage = ''; pinScenario = ''; pinDesign = ''; pinTest = ''
+    }
   }
   async function removePin(pin: SkillPin) {
     if (pinBusy) return

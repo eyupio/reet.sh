@@ -658,6 +658,12 @@ func workOrderSession(p *woPipe, onPathway bool, bad func(int, string)) OutcomeS
 			session.Stages = append(session.Stages, OutcomeStageInput{Kind: kind, Tier: tiers[kind], TierWhy: whys[kind]})
 		}
 	}
+	// A reason in the order is the order's, so the Factory never shows it as Gaffer's.
+	for i := range session.Stages {
+		if session.Stages[i].TierWhy != "" {
+			session.Stages[i].TierWhyFrom = TierWhyFromWorkOrder
+		}
+	}
 	return session
 }
 

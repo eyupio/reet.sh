@@ -289,7 +289,7 @@ func TestMCPCrewIsAppliedWithTheSwitchOn(t *testing.T) {
 	}
 	code, review, test := o.Sessions[0].Stages[0], o.Sessions[0].Stages[1], o.Sessions[0].Stages[2]
 	// The heavy tier is the work order's, with its own backups and reason.
-	if code.Tool != "claude" || code.Model != "model-02" || code.Effort != "high" || code.FromCrew || code.TierWhy != "parses input" ||
+	if code.Tool != "claude" || code.Model != "model-02" || code.Effort != "high" || code.FromCrew || code.TierWhy != "parses input" || code.TierWhyFrom != gaffer.TierWhyFromWorkOrder ||
 		!reflect.DeepEqual(code.Backup, &store.GafferStageAgent{Tool: "opencode", Model: "x"}) || len(code.More) != 0 {
 		t.Fatalf("code stage: %+v", code)
 	}

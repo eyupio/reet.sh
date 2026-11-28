@@ -650,8 +650,8 @@ that is on, and a suggestion that does not match one is dropped.
 A connected AI client can read and steer the Factory through [MCP](mcp.md#read-and-steer-the-factory). The six
 reads need a writer account; the rest also need a management connection.
 
-- `reet_list_factory` lists the outcomes as short rows, with each pipeline's state and the stage in hand, a page at a time; it can list one outcome, or those with a pipeline in a state.
-- `reet_get_factory_outcome` reads one outcome in full, or one of its pipelines; a management connection also receives handovers, Gaffer's report, the approval or question a stage agent is waiting on, and a delivery review's criteria.
+- `reet_list_factory` lists the outcomes as short rows, with each pipeline's state and the stage in hand, a page at a time; it can list one outcome, or those with a pipeline in a state. Each row says where the outcome stands (`progress`) and which pipelines wait for you, and why (`needs`).
+- `reet_get_factory_outcome` reads one outcome in full, or one of its pipelines; a management connection also receives handovers (clipped, or one stage's whole with `handover_stage`), Gaffer's report, the approval or question a stage agent is waiting on, and a delivery review's criteria.
 - `reet_list_factory_projects` lists the projects an outcome can run in.
 - `reet_list_pathways` lists your pathways that are on, by name, description and stage names, never their prompts.
 - `reet_check_work_order` reads a work order and says what it would start, starting nothing.

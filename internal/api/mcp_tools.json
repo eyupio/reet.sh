@@ -366,7 +366,7 @@
   {
     "name": "reet_list_factory",
     "title": "List Factory outcomes",
-    "description": "List the Factory’s outcomes, newest first, as short rows: each outcome’s id, state and objective (clipped) and, for each pipeline, its key, title, state, updated_at and the stage in hand. Archived outcomes are left out unless include_archived is true. The answer includes the controller’s build and each machine’s build, to tell whether one is new enough for a feature. A pipeline at one part of a split stage also gives part_in_hand. Pass outcome_id for one outcome’s row, or state for the outcomes in that state or with a pipeline in it. Read one outcome with reet_get_factory_outcome for each stage’s agent and state, how its merge is decided and the goal Gaffer follows it with. The cheap way to watch for changes is reet_list_events with source=gaffer and the after cursor, reading this again only when an event names the outcome. Not available to a read-only account. Handover notes and report text are not included; no session transcript is read. Does not change anything. Returns {data: object} as structured content and text. Pages contain items, count, total_count, has_more and next_offset.",
+    "description": "List the Factory’s outcomes, newest first, as short rows: each outcome’s id, state and objective (clipped) and, for each pipeline, its key, title, state, updated_at and the stage in hand. Archived outcomes are left out unless include_archived is true. The answer includes the controller’s build and each machine’s build, to tell whether one is new enough for a feature. A pipeline at one part of a split stage also gives part_in_hand. A pipeline that waits for the user has needs, a few words saying why (a merge approval, a delivery review, its agent waiting for an approval or an answer, a goal that needs the user, a decision Gaffer left to them), and its outcome then has needs_you: true; a stage whose session has ended is not named in needs. progress says where the outcome stands, from its pipelines: working, waiting_for_you, finished or stopped. state is the controller’s own record: settled means it has no more sessions to start, while pipelines may still be running, so it does not mean finished. read_at is the controller’s clock at this read, in epoch milliseconds like the other times. Pass outcome_id for one outcome’s row, or state for the outcomes in that state or with a pipeline in it. Read one outcome with reet_get_factory_outcome for each stage’s agent and state, how its merge is decided and the goal Gaffer follows it with. The cheap way to watch for changes is reet_list_events with source=gaffer and the after cursor, reading this again only when an event names the outcome. Not available to a read-only account. Handover notes and report text are not included; no session transcript is read. Does not change anything. Returns {data: object} as structured content and text. Pages contain items, count, total_count, has_more and next_offset.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -437,7 +437,7 @@
   {
     "name": "reet_get_factory_outcome",
     "title": "Read one Factory outcome",
-    "description": "Read one outcome and its pipelines in full: each pipeline’s state, the stage in hand, every stage’s state and agent, how its merge is decided and the state of the goal Gaffer follows it with. Each stage also says when it started, who closed it (closed_by: gaffer, person or chat) and, for the stage in hand, what its agent last reported doing and when. A connection with management scope also receives each finished stage’s handover note, clipped to 600 characters, and Gaffer’s latest report, which are derived from session text; other connections receive states only. That connection is also shown what a pipeline waits on the user for. waiting has the approval (id, title, command clipped to 240 characters, truncated) and the question (id, message, fields with their keys and options) its stage agent has first in line, to answer with reet_answer_pipeline_agent. delivery_review, on a pipeline in that state, has each criterion’s id, text (clipped to 300 characters) and status, with the commit, criteria_revision and review_revision a decision is bound to and the stages it can be sent back to, to decide with reet_decide_delivery; reading it asks the project’s machine for the commit. An outcome with many pipelines can be too long to read whole: pass pipeline to read one. The cheap way to watch for changes is reet_list_events with source=gaffer and the after cursor, reading this again only when an event names the outcome. Does not change anything. Returns {data: object} as structured content and text.",
+    "description": "Read one outcome and its pipelines in full: each pipeline’s state, the stage in hand, every stage’s state and agent, how its merge is decided and the state of the goal Gaffer follows it with. Each stage also says when it started, who closed it (closed_by: gaffer, person or chat) and, for the stage in hand, what its agent last reported doing and when. A connection with management scope also receives each finished stage’s handover note, clipped to 600 characters, and Gaffer’s latest report, which are derived from session text; other connections receive states only. That connection is also shown what a pipeline waits on the user for. waiting has the approval (id, title, command clipped to 240 characters, truncated) and the question (id, message, fields with their keys and options) its stage agent has first in line, to answer with reet_answer_pipeline_agent. delivery_review, on a pipeline in that state, has each criterion’s id, text (clipped to 300 characters) and status, with the commit, criteria_revision and review_revision a decision is bound to and the stages it can be sent back to, to decide with reet_decide_delivery; reading it asks the project’s machine for the commit. An outcome with many pipelines can be too long to read whole: pass pipeline to read one. A pipeline that waits for the user has needs, a few words saying why (a merge approval, a delivery review, its agent waiting for an approval or an answer, a goal that needs the user, a decision Gaffer left to them), and its outcome then has needs_you: true; a stage whose session has ended is not named in needs. progress says where the outcome stands, from its pipelines: working, waiting_for_you, finished or stopped. state is the controller’s own record: settled means it has no more sessions to start, while pipelines may still be running, so it does not mean finished. read_at is the controller’s clock at this read, in epoch milliseconds like the other times. The objective is clipped to 200 characters unless full_objective is true. Pass handover_stage with pipeline to read that one stage’s whole handover note instead of the outcome: handovers has the note of the stage, or of each part of a split stage, with truncated: true if a response cannot hold all of it; it needs management scope, as the clipped notes do. The cheap way to watch for changes is reet_list_events with source=gaffer and the after cursor, reading this again only when an event names the outcome. Does not change anything. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -451,6 +451,16 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4
+        },
+        "handover_stage": {
+          "description": "Read only this stage’s whole handover note. The stage’s name as the outcome lists it: a built-in stage (plan, design, code, review, test, pr, babysit, merge) or one of the pathway’s own. Needs pipeline.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "full_objective": {
+          "description": "Give the whole objective, up to 4,000 characters, instead of its first 200. Default false.",
+          "type": "boolean"
         },
         "response_format": {
           "default": "json",
@@ -3239,9 +3249,227 @@
     }
   },
   {
+    "name": "reet_list_machines",
+    "title": "List machines and their health",
+    "description": "List the machines enrolled to this account, one row each: id, name, online (connected to this controller now), locked, paused, terminal_access (on or off), version and commit of its build, last_seen, live_sessions (sessions on it not yet closed; none for a read-only account) and health, its last report when it has sent one: cpu_percent, memory_used_percent, disk_free_bytes, uptime_seconds, fresh and age_ms. health is absent when the controller holds no report for the machine. read_at is the controller’s clock at this read, in epoch milliseconds like last_seen. No machine is asked anything: this is what the controller already knows. No file path, command or session text is included. Does not change anything. Returns {data: object} as structured content and text. Pages contain items, count, total_count, has_more and next_offset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "default": 20,
+          "description": "Maximum items per page (1–100).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "offset": {
+          "default": 0,
+          "description": "Page offset; follow next_offset until has_more is false.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "response_format": {
+          "default": "json",
+          "description": "JSON or a Markdown JSON code block.",
+          "type": "string",
+          "enum": [
+            "json",
+            "markdown"
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "online": {
+                    "type": "boolean"
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "paused": {
+                    "type": "boolean"
+                  },
+                  "terminal_access": {
+                    "type": "boolean"
+                  },
+                  "last_seen": {
+                    "type": "number"
+                  },
+                  "live_sessions": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "online",
+                  "locked",
+                  "paused",
+                  "terminal_access",
+                  "last_seen",
+                  "live_sessions"
+                ],
+                "additionalProperties": {
+                  "$ref": "#/$defs/__schema0"
+                }
+              }
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "total_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "has_more": {
+              "type": "boolean"
+            },
+            "next_offset": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "truncated_reason": {
+              "type": "string"
+            },
+            "read_at": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "items",
+            "count",
+            "total_count",
+            "offset",
+            "has_more",
+            "next_offset",
+            "read_at"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema1"
+          }
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "$defs": {
+        "__schema0": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema0"
+              }
+            },
+            {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/__schema0"
+              }
+            }
+          ]
+        },
+        "__schema1": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema1"
+              }
+            },
+            {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/__schema1"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "reet_list_environments",
     "title": "List scanned environments",
-    "description": "List machine/agent environments with scan completeness, timestamps and skill counts. empty_only and agent narrow the result. Inventories may be stale; complete=false is not proof a missing skill is uninstalled. Does not scan or install anything. Returns {data: object} as structured content and text. Pages contain items, count, total_count, has_more and next_offset.",
+    "description": "List machine/agent environments with scan completeness, timestamps and skill counts, most recently seen first. empty_only, agent and seen_within_days narrow the result; compact leaves out each environment’s per-skill content report and keeps its state and a count. This is the scanned inventory, not live machine health: reet_list_machines says which machines are online. Inventories may be stale; complete=false is not proof a missing skill is uninstalled. Does not scan or install anything. Returns {data: object} as structured content and text. Pages contain items, count, total_count, has_more and next_offset.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3273,6 +3501,17 @@
           "description": "Exact agent filter, e.g. claude or reet-server.",
           "type": "string",
           "maxLength": 100
+        },
+        "compact": {
+          "default": false,
+          "description": "Leave out content.skills, the scan’s report on each skill, and give content.skillCount instead; recommended when a page is cut short.",
+          "type": "boolean"
+        },
+        "seen_within_days": {
+          "description": "Only environments seen in the last this many days, to leave out machines long gone.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3650
         },
         "response_format": {
           "default": "json",

@@ -474,11 +474,35 @@ in the session can be read in full enough to hand over.
 
 ### YOLO and merging by itself
 
+The account default for new pipelines is chosen once in **Factory settings**,
+not in general account preferences: **Wait for approval** or **Merge by itself**.
+[Merging](factory.md#merging) has the full rules.
+
+- **Wait for approval** is where existing accounts start. A pipeline stops at
+  **Ready to merge** and waits for you.
+- **Merge by itself** lets a pipeline's agent merge once every check passes,
+  no review thread is open and there are no conflicts, without stopping.
+- A new pipeline records the account default when it is created, so changing
+  the default later does not alter pipelines already in flight. A pipeline's
+  own **Merge** line still wins, and the line shows its effective mode, which
+  the factory read tools also report.
+- Existing pipelines keep the behaviour they already have. Applying the default
+  to existing pipelines is a separate action that asks you to confirm and first
+  says how many pipelines it would change.
+- A change to the account default, and any pipeline changed by that action, is
+  recorded in the audit log (Activity) with who made the change and the value
+  before and after.
+- An MCP or API connection can read the account default but cannot make it more
+  permissive. Writing it would need a separate permission granted with your
+  consent in the UI, in the same way approving a merge is gated; see
+  [From an AI client](factory.md#from-an-ai-client).
+
 A pipeline whose agent runs on YOLO acts without asking you. Letting it merge
 by itself as well would leave nothing stopping for you between the code and
 the merge, so it takes a separate confirmation: on the **Merge** line of
 **Settings for this outcome**, **Let it merge by itself** asks you to confirm for
-a YOLO pipeline. Until you do,
+a YOLO pipeline. With approvals set to YOLO, merging by itself removes the last
+human gate before code lands. Until you do,
 the pipeline stops at **Ready to merge** and its Merge line reads "Waits for
 you (YOLO)", whatever was ticked when the outcome was approved.
 
@@ -681,7 +705,8 @@ project, choose Gaffer's model. Each step links to where it is done and ticks of
 5. Decide the merge. **Merge by itself** lets each pipeline's agent merge once every
    check passes, no review thread is open and there are no conflicts. Left off, a
    pipeline stops at **Ready to merge** and waits for **Approve merge** on the
-   Factory page. The tick starts from your default in Gaffer settings.
+   Factory page. The tick starts from the account default in **Factory settings**;
+   see [Merging](factory.md#merging).
 6. For OpenCode and Google Antigravity, tick **I trust this folder** if the folder's
    plugins may run.
 7. Choose **Approve and start**. The controller starts each pipeline's first stage as
@@ -738,7 +763,7 @@ because none has listed that agent's models, says so. The outcome dialog checks 
 machine. A Cline tier or backup there has a field for the billing source it
 starts on; left empty, Cline uses its own.
 
-**Account → Gaffer AI → How Gaffer works** has two choices:
+**Account → Gaffer AI → How Gaffer works** has one choice:
 
 - **Look after sessions without asking each time** (on by default). When you tell
   Gaffer to look after sessions, from the Factory or with **Look after** beside a
@@ -746,8 +771,9 @@ starts on; left empty, Cline uses its own.
   **Chat options → Look after this session** still opens the review first. Nothing is read or sent until you ask. **Review first** still
   shows the goal and limits beforehand, and any one session can be reviewed, paused
   or stopped. Turned off, you are shown the review every time.
-- **Let new pipelines merge by themselves** (off by default). The starting value of
-  the merge tick on each new outcome; you can change it per outcome.
+
+How new pipelines merge is a Factory setting, not a Gaffer or general account
+one; see [Merging](factory.md#merging).
 
 ### Other sessions
 

@@ -93,21 +93,31 @@ review, and starts nothing until you approve.
 In **New Factory outcome**, choose **Copy prompt for an outside agent** and paste it to the agent. The prompt holds:
 
 - one line that runs `npx skills use` for this controller's `factory-contract` skill, which tells the agent the format;
-- a short **Context** block: the name of the project chosen in the dialog, the names of your [pathways](#pathways) that
-  are on, and which tiers have a saved crew.
+- one line asking the agent to write a work order for the task you describe and give it back in one code block;
+- a short **Context** block: the name of the project chosen in the dialog (left out when none is chosen), the names of
+  your [pathways](#pathways) that are on, and which tiers have a saved crew.
 
-Nothing else about your account is in it. Names only: no pathway prompts, no model names, no keys.
+Nothing else about your account is in it. Names only: no pathway prompts, no model names, no keys. Where the browser will
+not copy, the prompt is shown for you to select and copy. The agent fetches the skill from your controller's address,
+so an agent running somewhere else cannot reach a controller on `localhost` or a private network; the dialog says so
+when that is the case.
 
 ### Pasting it
 
-Paste the work order the agent gives you into the outcome box. The dialog says **This is a work order**, and
-**Read the work order** replaces **Ask Gaffer for a plan**. Reading one makes no model request.
+Paste the work order the agent gives you into the outcome box. The dialog says whether it is a work order for a new
+outcome or one that adds to an outcome already running, and **Read the work order** replaces **Ask Gaffer for a plan**.
+Reading one makes no model request.
 
 A work order with problems is not started. The problems are listed, each as `Line n: …` with what to change, and you
 can fix the text or ask the agent to. A clean one opens the plan review filled in: the pipelines, their stages, tiers
-and parts, the acceptance criteria, and the project if the work order names one you have. A pathway it names must be
-one of yours that is switched on; if it is not, that is a problem like any other, and the problem lists the pathways
-that are on. Then review and approve as for any plan.
+and parts, the acceptance criteria, and the project it names. If it names a project you do not have, the plan does not
+open: the project is cleared for you to choose, and reading the work order again runs it in your choice. A pathway it
+names must be one of yours that is switched on; if it is not, that is a problem like any other, and the problem lists
+the pathways that are on.
+
+The plan opens on one line saying what was read: how many pipelines, stages and acceptance criteria, and which tiers had
+a crew suggested. A plan from a work order has no reply to Gaffer and no **Decline proposal**: no model is asked
+anything from it. Review and approve as for any plan.
 
 If the work order suggests a crew, the stages show **Suggested by the work order**. It is for this outcome only.
 **Use my saved crew** puts yours back. Your saved crew is never changed, and **Launch readiness** still says what the
@@ -134,7 +144,8 @@ a failure; the [delivery review](#delivery-review) is the live view.
 
 Your agent can answer a work report with another work order, one that names the outcome. Paste it into **New Factory
 outcome** and reet opens the plan review as **Add to “<objective>”**. **Approve and add** adds the pipelines to the
-running outcome. A work order cannot change the outcome's crew or settings.
+running outcome. A work order cannot change the outcome's crew or settings. If the outcome finishes or stops while you
+read, nothing is added, and the dialog says to ask your agent for a work order without the `continues` line instead.
 
 A connected agent can do the same over MCP; see [Read and steer the Factory](mcp.md#read-and-steer-the-factory).
 

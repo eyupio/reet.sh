@@ -76,18 +76,39 @@ async function targets(page){
   expect(small).toEqual([])
 }
 const stagesOf=body=>body.sessions[0].stages
+const summaryOf=(body,crew)=>`✓ Read from your work order: ${body}.${crew?` Crew suggested for ${crew}.`:''} Nothing starts until you approve. A work order cannot switch on YOLO, folder trust or a merge by itself; those stay as you set them here.`
+const top=async page=>page.locator('dialog[open] [data-shell-body]').last().evaluate(el=>{el.scrollTop=0})
 
 try{
   // The four looks: a clean work order opens the plan review filled in, with its crew suggested for this outcome.
   for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dark']]){
     const {f,w,page,dialog}=await open(width,theme)
     try{
+      // Pasting a work order says which kind it is and does not move the button the person is about to press.
+      const before=(await dialog.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).boundingBox()).y
       await paste(dialog,example)
-      await expect(dialog.getByText('This is a work order.',{exact:true})).toBeVisible()
+      await expect(dialog.getByText('This is a work order for a new outcome.',{exact:true})).toBeVisible()
+      await expect(dialog.getByRole('list',{name:'Steps',exact:true})).toContainText('Work order')
       await expect(dialog.getByRole('button',{name:'Ask Gaffer for a plan',exact:true})).toHaveCount(0)
       await expect(dialog.getByRole('button',{name:'Write the plan myself',exact:true})).toHaveCount(0)
+      const after=(await dialog.getByRole('button',{name:'Read the work order',exact:true}).boundingBox()).y
+      expect(Math.abs(after-before)).toBeLessThanOrEqual(8)
       await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
       await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toBeVisible()
+      // The plan opens on one line saying what was read, and the focus is on it.
+      const summary=dialog.locator('.order-summary')
+      await expect(summary).toHaveText(summaryOf('1 pipeline, 5 stages, 2 acceptance criteria','Heavy and Standard'))
+      await expect(summary).toBeFocused()
+      await expect(summary).toHaveAttribute('role','status')
+      // No request to a model can be made from a work order's plan.
+      await expect(dialog.getByRole('region',{name:'Reply to Gaffer',exact:true})).toHaveCount(0)
+      await expect(dialog.getByRole('button',{name:'Send reply',exact:true})).toHaveCount(0)
+      await expect(dialog.getByRole('button',{name:'Decline proposal',exact:true})).toHaveCount(0)
+      await expect(dialog.getByText(/^In reports-api\. Each row below is a pipeline/)).toBeVisible()
+      // The suggestion's label reads as the neighbouring labels do, not as a link.
+      const label=await dialog.locator('.crew-row[aria-label="Heavy crew"] .crew-from').evaluate(el=>{const a=getComputedStyle(el),b=getComputedStyle(el.previousElementSibling);return [a.color===b.color,a.fontWeight===b.fontWeight]})
+      expect(label).toEqual([true,true])
+      await top(page);await page.mouse.move(0,0);await page.screenshot({path:`${shots}/plan-top-${width}-${theme}.png`})
       expect(f.box.checks).toEqual([example])
       await expect(dialog.locator('.objective')).toHaveText('OutcomeAdd CSV export to the reports page')
       await expect(dialog.getByRole('combobox',{name:'Project',exact:true})).toHaveValue('p-reports')
@@ -119,6 +140,7 @@ try{
         // The way back to the saved crew: every tier on it again, the Heavy backup with it.
         await dialog.locator('details.crew summary').click()
         await dialog.getByRole('button',{name:'Use my saved crew',exact:true}).click()
+        await expect(dialog.locator('details.crew > summary')).toBeFocused()
         await expect(dialog.getByText('Suggested by the work order',{exact:true})).toHaveCount(0)
         await expect(dialog.getByRole('combobox',{name:'Heavy agent',exact:true})).toHaveValue('opencode')
         await expect(dialog.getByRole('combobox',{name:'Heavy backup agent',exact:true})).toHaveValue('claude')
@@ -126,6 +148,7 @@ try{
         // Back shows the work order as pasted.
         await dialog.getByRole('button',{name:'Back',exact:true}).click()
         await expect(dialog.getByRole('textbox',{name:'Outcome',exact:true})).toHaveValue(example)
+        await expect(dialog.getByRole('textbox',{name:'Outcome',exact:true})).toBeFocused()
       }
       if(width===1440&&theme==='light'){
         await approve.click()
@@ -179,8 +202,11 @@ try{
       await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
       await dialog.getByRole('button',{name:'Back',exact:true}).click()
       await paste(dialog,'Ship CSV export for billing.')
-      await expect(dialog.getByText('This is a work order.',{exact:true})).toHaveCount(0)
+      await expect(dialog.getByText('This is a work order for a new outcome.',{exact:true})).toHaveCount(0)
+      await expect(dialog.getByRole('list',{name:'Steps',exact:true})).toContainText('Outcome')
       await dialog.getByRole('button',{name:'Write the plan myself',exact:true}).click()
+      // A plan of the person's own keeps the conversation with Gaffer.
+      await expect(dialog.getByRole('textbox',{name:'Reply to Gaffer',exact:true})).toHaveAttribute('placeholder','Not that: keep the export in one session and put its tests with it.')
       await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toBeVisible()
       await expect(dialog.getByText('Suggested by the work order',{exact:true})).toHaveCount(0)
       await expect(dialog.getByRole('list',{name:'Notes on the work order',exact:true})).toHaveCount(0)
@@ -203,20 +229,51 @@ try{
     console.log('ok - an oversized paste is not sent')
   }
 
-  // A suggested agent the machine lacks: its stages cannot start, Approve says why, and a project the server could not
-  // match is a note above the pipelines.
+  // A project the work order names that the person does not have: the plan does not open on whatever was selected.
+  // The select is cleared and says why; once the person chooses and reads again, their choice is what runs and is sent.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const {f,w,page,dialog}=await open(width,theme,{reportsProject:false})
+    try{
+      const select=dialog.getByRole('combobox',{name:'Project',exact:true})
+      await select.selectOption('p-billing')
+      await paste(dialog,example)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await expect(select).toHaveValue('')
+      await expect(select).toBeFocused()
+      const why='The work order names “reports-api”, which is not one of your projects. Choose the project it should run in, then read the work order again.'
+      await expect(dialog.getByText(why,{exact:true})).toBeVisible()
+      await expect(select).toHaveAttribute('aria-describedby',/unmatched/)
+      await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toHaveCount(0)
+      await page.mouse.move(0,0);await page.screenshot({path:`${shots}/unmatched-${width}-${theme}.png`})
+      // Reading again without choosing still opens nothing.
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await expect(select).toBeFocused()
+      await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toHaveCount(0)
+      await select.selectOption('p-billing')
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toBeVisible()
+      await expect(dialog.getByText('Running in billing; the work order named “reports-api”.',{exact:true})).toBeVisible()
+      await expect(dialog.getByRole('list',{name:'Notes on the work order',exact:true})).toHaveCount(0)
+      await expect(dialog.getByRole('combobox',{name:'Project',exact:true})).toHaveValue('p-billing')
+      if(width===1440){
+        await dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true}).click()
+        await expect.poll(()=>f.box.approved.length).toBe(1)
+        expect(f.box.approved[0].projectId).toBe('p-billing')
+      }
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - a project the person does not have is chosen by them before the plan opens')
+
+  // A suggested agent the machine lacks: its stages cannot start, and Approve says why.
   {
-    const {w,dialog}=await open(1440,'light',{machines:noCodex,reportsProject:false})
+    const {w,dialog}=await open(1440,'light',{machines:noCodex})
     try{
       await paste(dialog,example)
       await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
-      await expect(dialog.getByRole('list',{name:'Notes on the work order',exact:true})).toContainText('No project of yours is called “reports-api”. Choose a project when you approve it.')
-      await expect(dialog.getByRole('combobox',{name:'Project',exact:true})).toHaveValue('p-billing')
       await expect(dialog.locator('.stage-tier[data-stage=review] .ready-line')).toContainText('Cannot start')
       await expect(dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true})).toBeDisabled()
       await expect(dialog.locator('p.status')).toContainText('Codex')
-      await dialog.getByRole('list',{name:'Notes on the work order',exact:true}).scrollIntoViewIfNeeded()
-      await w.page.mouse.move(0,0);await w.page.screenshot({path:`${shots}/notes-1440-light.png`})
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
     console.log('ok - an agent the machine lacks holds Approve')
@@ -264,9 +321,14 @@ try{
     const {f,w,page,dialog:first}=await open(width,theme,{withOutcome:true})
     try{
       await paste(first,continuing)
+      await expect(first.getByText('This work order adds to an outcome that is already running.',{exact:true})).toBeVisible()
+      await expect(first.getByRole('list',{name:'Steps',exact:true})).toContainText('Work order')
       await first.getByRole('button',{name:'Read the work order',exact:true}).click()
       // The dialog says what it now does.
       const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
+      await expect(dialog.locator('.order-summary')).toHaveText(summaryOf('1 pipeline, 5 stages, 2 acceptance criteria'))
+      await expect(dialog.locator('.order-summary')).toBeFocused()
+      await expect(dialog.getByText(/^In reports-api\. Each row below is a pipeline/)).toBeVisible()
       await expect(dialog.getByRole('list',{name:'Steps',exact:true})).toContainText('Work order')
       await expect(dialog).toContainText('The controller starts each added pipeline as a chat in this outcome’s project, with ordinary approvals, never in YOLO')
       await expect(dialog.getByRole('heading',{name:'Add to “Add CSV export to the reports page”',exact:true})).toBeVisible()
@@ -312,22 +374,26 @@ try{
     }finally{await w.context.close()}
   }
   console.log('ok - a continuation adds to the running outcome, at 390 px and desktop, light and dark')
-  // An outcome that finished while the person read is not added to, and says so.
-  {
-    const {f,w,page,dialog:first}=await open(1440,'light',{withOutcome:true})
+  // An outcome that finished while the person read is not added to: it says so and what to do instead, the focus is on
+  // that, and Approve and add can no longer be pressed.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const {f,w,page,dialog:first}=await open(width,theme,{withOutcome:true})
     try{
       await paste(first,continuing)
       await first.getByRole('button',{name:'Read the work order',exact:true}).click()
       const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
       f.box.finished=true
       await dialog.getByRole('button',{name:'Approve and add',exact:true}).click()
-      await expect(dialog.getByRole('alert')).toHaveText('“Add CSV export to the reports page” has finished since you read the work order. Nothing was added.')
+      const said=dialog.getByRole('alert')
+      await expect(said).toHaveText('This outcome has finished, so nothing was added. Ask your agent for a work order without the continues line to start a new outcome.')
+      await expect(said).toBeFocused()
       expect(f.box.added).toEqual([])
-      await expect(dialog.getByRole('button',{name:'Approve and add',exact:true})).toBeVisible()
+      await expect(dialog.getByRole('button',{name:'Approve and add',exact:true})).toBeDisabled()
+      await page.mouse.move(0,0);await page.screenshot({path:`${shots}/finished-${width}-${theme}.png`})
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
-    console.log('ok - an outcome that finished meanwhile is not added to')
   }
+  console.log('ok - an outcome that finished meanwhile is not added to')
   // Back from adding puts the person's own project, agent and effort back, and the dialog is a new outcome again.
   {
     const {w,page,dialog}=await open(1440,'light',{withOutcome:true})
@@ -343,7 +409,9 @@ try{
       await expect(dialog.getByRole('combobox',{name:'Project',exact:true})).toHaveValue('p-billing')
       await expect(dialog.getByRole('combobox',{name:'Agent',exact:true})).toHaveValue('claude')
       await expect(dialog.getByRole('combobox',{name:'Effort',exact:true})).toHaveValue('high')
-      await expect(dialog.getByRole('list',{name:'Steps',exact:true})).toContainText('Outcome')
+      // The dialog is a new outcome again; the text is still the work order, so its first step says so.
+      await expect(dialog.getByRole('list',{name:'Steps',exact:true})).toContainText('Work order')
+      await expect(dialog.getByRole('textbox',{name:'Outcome',exact:true})).toBeFocused()
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
     console.log('ok - back from adding puts the earlier choices back')
@@ -393,13 +461,23 @@ try{
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
       if(copies){
         await expect(page.getByText('Copied the work report for “Add CSV export to the reports page”. Paste it to your agent.',{exact:true})).toBeVisible()
+        await expect(more).toBeFocused()
         const copied=await page.evaluate(()=>navigator.clipboard.readText())
         expect(copied.startsWith('---\nreet: work-report/1')).toBe(true);expect(copied).toBe(report)
       }else{
         const shown=page.getByRole('dialog',{name:'Work report',exact:true})
         await expect(shown).toContainText('This browser did not let reet copy it.')
         await expect(shown.getByRole('textbox',{name:'Work report',exact:true})).toHaveValue(report)
-        await page.screenshot({path:`${shots}/menu-failed-${width}-${theme}.png`})
+        // The text takes the screen's height, and Select all selects it.
+        expect((await shown.getByRole('textbox',{name:'Work report',exact:true}).boundingBox()).height).toBeGreaterThan((width<500?844:1000)/2)
+        const all=shown.getByRole('button',{name:'Select all',exact:true})
+        if(width<500)expect((await all.boundingBox()).height).toBeGreaterThanOrEqual(44)
+        await all.click()
+        expect(await page.evaluate(()=>{const el=document.activeElement;return el instanceof HTMLTextAreaElement&&el.selectionStart===0&&el.selectionEnd===el.value.length})).toBe(true)
+        await page.mouse.move(0,0);await page.screenshot({path:`${shots}/report-fallback-${width}-${theme}.png`})
+        await shown.getByRole('button',{name:'Close',exact:true}).click()
+        await expect(shown).toHaveCount(0)
+        await expect(more).toBeFocused()
       }
       expect(reads).toEqual(['GET'])
       expect(w.errors).toEqual([])
@@ -407,18 +485,52 @@ try{
   }
   console.log('ok - copy for your agent, and the report to copy by hand when the browser will not')
 
-  // The prompt for an outside agent: the skill's use line for this controller, then what the dialog holds and no more.
-  {
-    const {w,page,dialog}=await open(1440,'light')
+  // The prompt for an outside agent: the skill's use line for this controller, what to give back, then what the dialog
+  // holds and no more. Its feedback stays until the outcome text changes, and says when the address is only local.
+  const use=`Run \`npx skills@1.7.4 use "${new URL(base).origin}/eyupio/factory-contract" --skill "factory-contract"\` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.\n\nThen write a reet work order for the task I describe, and give it back to me in one code block to paste into reet.\n\nContext:\n`
+  const local='This controller’s address works only on your network. An agent running somewhere else cannot fetch the skill from it.'
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const {w,page,dialog}=await open(width,theme)
     try{
       await w.context.grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(base).origin})
+      await expect(dialog.getByText('Working with an agent outside reet? Copy a prompt for it, then paste the work order it writes here.',{exact:true})).toBeVisible()
       await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-reports')
-      await dialog.getByRole('button',{name:'Copy prompt for an outside agent',exact:true}).click()
-      await expect(dialog.getByText('Copied.',{exact:true})).toBeVisible()
-      const copied=await page.evaluate(()=>navigator.clipboard.readText())
-      expect(copied).toBe(`Run \`npx skills@1.7.4 use "${new URL(base).origin}/eyupio/factory-contract" --skill "factory-contract"\` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.\n\nContext:\n- Project: reports-api\n- Pathways switched on: Careful review\n- Tiers with a saved crew: heavy, standard, light`)
+      const button=dialog.getByRole('button',{name:'Copy prompt for an outside agent',exact:true})
+      await button.click()
+      const done=dialog.getByText('✓ Copied. Give it to your agent, then paste what it writes here.',{exact:true})
+      await expect(done).toBeVisible()
+      await expect(done).toHaveAttribute('role','status')
+      await expect(dialog.getByText(local,{exact:true})).toBeVisible()
+      await expect(button).toBeFocused()
+      expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(`${use}- Project: reports-api\n- Pathways switched on: Careful review\n- Tiers with a saved crew: heavy, standard, light`)
+      await page.mouse.move(0,0);await page.screenshot({path:`${shots}/copied-${width}-${theme}.png`})
+      // It is not a flash: it stays until the outcome text changes.
+      await page.waitForTimeout(3500)
+      await expect(done).toBeVisible()
+      await paste(dialog,example)
+      await expect(done).toHaveCount(0)
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
-    console.log('ok - copy prompt for an outside agent')
   }
+  console.log('ok - copy prompt for an outside agent')
+  // Where the browser will not copy, the prompt is shown to copy by hand, and closing it gives the focus back.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const f=fixture(),w=await openWorkspace(browser,{width,height:width<500?844:1000,theme,touch:width<1000,terminalMachines:f.machines,routes:f.routes}),page=w.page
+    await page.addInitScript(()=>{Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>Promise.reject(new DOMException('Write permission denied.','NotAllowedError'))}});document.execCommand=()=>false})
+    try{
+      await page.goto(base+'/factory')
+      await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
+      const dialog=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
+      await dialog.getByRole('button',{name:'Copy prompt for an outside agent',exact:true}).click()
+      const shown=page.getByRole('dialog',{name:'Prompt for your agent',exact:true})
+      await expect(shown.getByRole('textbox',{name:'Prompt for your agent',exact:true})).toHaveValue(`${use}- Pathways switched on: Careful review\n- Tiers with a saved crew: heavy, standard, light`)
+      await expect(dialog.getByText('Could not copy',{exact:false})).toHaveCount(0)
+      await page.mouse.move(0,0);await page.screenshot({path:`${shots}/prompt-fallback-${width}-${theme}.png`})
+      await shown.getByRole('button',{name:'Close',exact:true}).click()
+      await expect(shown).toHaveCount(0)
+      await expect(dialog.getByRole('button',{name:'Copy prompt for an outside agent',exact:true})).toBeFocused()
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - the prompt to copy by hand when the browser will not')
 }finally{await browser.close()}

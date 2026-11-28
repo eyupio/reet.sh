@@ -23,8 +23,9 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
-  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, type CrewTier, type WorkOrder } from './gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, workOrderKind, workOrderSummary, privateHost, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyText } from './clipboard'
+  import CopyByHand from './CopyByHand.svelte'
   import StageParts from './factory/StageParts.svelte'
   import LaunchReadiness from './factory/LaunchReadiness.svelte'
   import TemplateChanges from './factory/TemplateChanges.svelte'
@@ -83,7 +84,14 @@
   // with the text pasted (Back puts it back), the check's notes and its crew suggestion while that is still applied.
   // `orderFrom` marks the tiers on that suggestion; it is for this outcome only, and the saved crew is never changed.
   const pastedOrder = $derived(isWorkOrder(objective))
-  let order = $state<{ text: string; notes: string[]; crew?: WorkOrder['crew'] } | null>(null), reading = $state(false)
+  // `named` is the project a work order named that the person does not have, when they chose another to run it in.
+  let order = $state<{ text: string; notes: string[]; crew?: WorkOrder['crew']; named?: string } | null>(null), reading = $state(false)
+  // The line the plan opens on, and the place focus goes when it opens.
+  let orderLine = $state(''), summaryLine = $state<HTMLElement>()
+  // A work order naming a project the person does not have: the plan does not open on whatever happens to be selected.
+  let unmatched = $state(''), projectSelect = $state<HTMLSelectElement>(), objectiveBox = $state<HTMLTextAreaElement>()
+  // Why Approve and add can no longer add: the outcome finished, stopped or was put away while the person read.
+  let closed = $state(''), errorLine = $state<HTMLElement>()
   let orderProblems = $state<{ line: number; text: string }[]>([]), problemList = $state<HTMLElement>()
   let orderFrom = $state<Record<CrewTier, boolean>>({ heavy: false, standard: false, light: false })
   // A work order that continues an outcome: its pipelines are added to that outcome, whose project, crew, approvals,
@@ -96,7 +104,10 @@
     adding = null
     if (beforeAdding) { ({ projectId, tool, model, effort, source, explicitSource } = beforeAdding); lastTool = tool; beforeAdding = null }
   }
-  let copied = $state(''), copiedTimer: ReturnType<typeof setTimeout> | undefined
+  // Copy prompt for an outside agent: its feedback stays until the outcome text changes, and the prompt is shown to copy
+  // by hand when the browser will not copy. An agent elsewhere cannot reach a controller on this network to fetch the skill.
+  let copied = $state(''), promptShown = $state(''), copyButton = $state<HTMLButtonElement>()
+  const localOrigin = privateHost(location.hostname)
   // Where a plan has got to, as the controller reports it, and how long it has been. A failed plan keeps its step, so the
   // list shows which one failed.
   const PLAN_STEPS: GafferPlanPhase[] = ['sending', 'writing', 'checking']
@@ -291,7 +302,11 @@
     }
     crewNote = ''
   }
-  function useSavedCrew() { if (order) order.crew = undefined; startCrew() }
+  async function useSavedCrew() {
+    if (order) order.crew = undefined
+    startCrew()
+    await tick(); crewEditor?.querySelector('summary')?.focus()
+  }
   // A work order left behind (another objective, a template) takes its crew suggestion with it.
   function dropOrder() { const had = !!order?.crew || CREW_TIERS.some(({ tier }) => orderFrom[tier]); order = null; leaveAdding(); orderProblems = []; if (had) startCrew() }
   // A tier's backups as the saved crew holds them: the first, then any further ones, each with its Cline source.
@@ -553,6 +568,12 @@
       const read = answer.order
       // The server has checked it is a running outcome of the person's; it is read for its project, agent and revision.
       const into = read.continues ? await getGafferOutcome(read.continues, life.signal) : null
+      // A project the person does not have: the select is cleared and they choose; read again, their choice is used.
+      if (!into && read.project && !answer.projectId && (unmatched !== read.project || (!project && !github))) {
+        unmatched = read.project; projectId = ''
+        await tick(); projectSelect?.focus()
+        return
+      }
       if (!into && !answer.projectId && github && !(await ensureProject())) return
       // The checked pathway must be one this dialog holds, or the plan would fall back to the standard stages and start
       // different work from the order. The list is read again in case it failed or the pathway is newer than it.
@@ -576,7 +597,11 @@
         startCrew()
       }
       else if (answer.projectId) projectId = answer.projectId
-      order = { text, notes: answer.notes, crew: read.crew }
+      // With the person's own choice of project, the server's note that it found none is said in one quiet line instead.
+      const named = !into && read.project && !answer.projectId ? read.project : ''
+      order = { text, notes: named ? answer.notes.filter(note => !/^(No project of yours|More than one project of yours)/.test(note)) : answer.notes, crew: read.crew, ...(named ? { named } : {}) }
+      unmatched = ''; closed = ''
+      orderLine = workOrderSummary(read, pathways.find(p => p.id === answer.pathwayId)?.name ?? '')
       objective = read.objective
       suggestion = undefined; pathwayId = answer.pathwayId; pathwayTouched = !!answer.pathwayId
       summary = ''; reply = ''; planThread = []; declined = false
@@ -585,6 +610,7 @@
       step = 'plan'
       // Set once the change of agent has settled, which resets the source.
       if (into?.provider) { await tick(); source = into.provider; explicitSource = true }
+      await tick(); summaryLine?.focus()
     } catch (e) { if (!life.signal.aborted) planError = e instanceof Error ? e.message : 'The work order could not be read.' }
     finally { reading = false }
   }
@@ -597,22 +623,27 @@
       // The outcome moves while the person reads: what is added is added to it as it now stands.
       const now = await getGafferOutcome(into.id, life.signal)
       const gone = now.archivedAt ? 'was archived' : now.state === 'stopped' ? 'was stopped' : outcomeFinished(now) ? 'has finished' : ''
-      if (gone) { startError = `“${short(now.objective)}” ${gone} since you read the work order. Nothing was added.`; return }
+      if (gone) {
+        closed = `This outcome ${gone}, so nothing was added. Ask your agent for a work order without the continues line to start a new outcome.`
+        await tick(); errorLine?.focus()
+        return
+      }
       record = await addGafferPipelines(now, sessions.map((item, at) => ({ title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? {} : { stages: sentStages[at] }) })), life.signal, pathway?.id)
       step = 'results'; watch(record.id)
       await onstarted()
     } catch (e) {
       if (life.signal.aborted) return
       startError = e instanceof ApiError && e.status === 409 ? `${e.message} Nothing was added.` : e instanceof Error ? e.message : 'The pipelines were not added. Nothing was started.'
+      await tick(); errorLine?.focus()
     }
     finally { busy = false }
   }
   // Back from a work order's plan shows the work order as it was pasted.
-  function back() { if (order) objective = order.text; leaveAdding(); step = 'objective' }
+  async function back() { if (order) objective = order.text; leaveAdding(); step = 'objective'; await tick(); objectiveBox?.focus() }
   async function copyOutsidePrompt() {
     const text = outsideAgentPrompt(location.origin, { project: project?.name, pathways: pathways.filter(p => p.enabled).map(p => p.name), savedTiers: savedSettings.map(row => row.tier) })
-    copied = (await copyText(text)) ? 'Copied.' : 'Could not copy. Try again.'
-    clearTimeout(copiedTimer); copiedTimer = setTimeout(() => { copied = '' }, 3000)
+    if (await copyText(text)) copied = '✓ Copied. Give it to your agent, then paste what it writes here.'
+    else { copied = ''; promptShown = text }
   }
   // A reply is sent back to Gaffer with the proposal it answers, and the revised plan replaces the rows. The person's
   // words stay in the review as part of the exchange; nothing is saved or started until the existing approve action.
@@ -743,24 +774,29 @@
     catch (e) { if (!life.signal.aborted) watchError = e instanceof Error ? e.message : 'The outcome was not stopped.' }
     finally { busy = false }
   }
-  onMount(() => () => { clearInterval(watching); clearTimeout(copiedTimer) })
+  onMount(() => () => clearInterval(watching))
 </script>
 
 <WorkspaceDialog title={adding ? 'Add to an outcome' : 'New Factory outcome'} {onclose}>
   <div class="outcome">
     <ol class="steps" aria-label="Steps">
-      {#each [['objective', template ? 'Template' : adding ? 'Work order' : 'Outcome'],['plan','Plan'],['results','Start']] as [id,name],index (id)}<li aria-current={step===id?'step':undefined} class:done={['objective','plan','results'].indexOf(step)>index}><span class="n">{index+1}</span>{name}</li>{/each}
+      {#each [['objective', template ? 'Template' : (step === 'objective' ? pastedOrder : !!order) ? 'Work order' : 'Outcome'],['plan','Plan'],['results','Start']] as [id,name],index (id)}<li aria-current={step===id?'step':undefined} class:done={['objective','plan','results'].indexOf(step)>index}><span class="n">{index+1}</span>{name}</li>{/each}
     </ol>
     {#if step === 'objective'}
       <p>Describe the result you want. Gaffer can draft the plan for your approval. Once you start it, track the work in Factory.</p>
-      <p class="starts"><button class="link" type="button" onclick={() => { pickingId = ''; picking = true }}>Start from a template</button><button class="link" type="button" onclick={() => void copyOutsidePrompt()}>Copy prompt for an outside agent</button><span class="copied" role="status">{copied}</span></p>
+      <p><button class="link" type="button" onclick={() => { pickingId = ''; picking = true }}>Start from a template</button></p>
+      <div class="outside">
+        <p class="hint">Working with an agent outside reet? Copy a prompt for it, then paste the work order it writes here.</p>
+        <p><button class="link" type="button" bind:this={copyButton} onclick={() => void copyOutsidePrompt()}>Copy prompt for an outside agent</button></p>
+        <p class="copied" role="status">{copied}</p>
+        {#if copied && localOrigin}<p class="hint">This controller’s address works only on your network. An agent running somewhere else cannot fetch the skill from it.</p>{/if}
+      </div>
       {#if loading}<p role="status">Reading your projects…</p>
       {:else if loadError}<p class="warning" role="alert">{loadError}</p>
       {:else}
         <form onsubmit={event => { event.preventDefault(); void (pastedOrder ? readOrder() : ask()) }}>
           <label for={`${formId}-objective`}>Outcome</label>
-          <textarea id={`${formId}-objective`} bind:value={objective} rows="4" maxlength="65536" placeholder="Ship CSV export for billing: an API endpoint, a button on the billing page, and tests." disabled={planning || reading} onpaste={pasted} oninput={() => { orderProblems = [] }}></textarea>
-          {#if pastedOrder}<p class="order-line" role="status"><strong>This is a work order.</strong></p>{/if}
+          <textarea id={`${formId}-objective`} bind:value={objective} rows="4" maxlength="65536" placeholder="Ship CSV export for billing: an API endpoint, a button on the billing page, and tests." disabled={planning || reading} onpaste={pasted} oninput={() => { orderProblems = []; copied = '' }} bind:this={objectiveBox}></textarea>
           {#if orderProblems.length}<ul class="warning order-problems" aria-label="Problems in the work order" tabindex="-1" bind:this={problemList}>{#each orderProblems as problem, at (at)}<li>{problem.line ? `Line ${problem.line}: ` : ''}{problem.text}</li>{/each}</ul>{/if}
           <ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={planning} busy={imageUploading} error={imageError} />
           {@render where()}
@@ -777,8 +813,19 @@
           {#if cloneLine}<p class="hint" role="status">{cloneLine}</p>{/if}
           {#if !projects.length && !github}<p class="hint">No projects yet. Choose <strong>A repository from GitHub…</strong> above, or <a href="/">add a project on Home</a>, so sessions have a folder to work in.</p>{/if}
           {#if project && !project.isRepo}<p class="hint">This folder is not a git repository, so several sessions would share the same files. One session is safest.</p>{/if}
-          {#if provider && !pastedOrder}<p class="hint">Gaffer plans with {provider.name} · {provider.model || 'model not chosen'}. It is sent only what you type here and the project’s name, and may use provider credits.</p>{/if}
-          {#if pastedOrder ? orderBlocker : blocker}<p class={provider&&!objective.trim()?'hint':'warning'} role="status">{pastedOrder ? orderBlocker : blocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
+          <!-- What is said above the buttons for an objective and for a work order share one slot as tall as the taller, so
+               pasting a work order does not move the button the person is about to press. -->
+          <div class="swap">
+            <div class="swap-one" class:off={pastedOrder} aria-hidden={pastedOrder ? 'true' : undefined}>
+              {#if provider}<p class="hint">Gaffer plans with {provider.name} · {provider.model || 'model not chosen'}. It is sent only what you type here and the project’s name, and may use provider credits.</p>{/if}
+              {#if blocker}<p class={provider&&!objective.trim()?'hint':'warning'} role={pastedOrder ? undefined : 'status'}>{blocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
+            </div>
+            <div class="swap-one" class:off={!pastedOrder} aria-hidden={pastedOrder ? undefined : 'true'}>
+              <p class="order-line" role="status"><strong>{workOrderKind(objective)}</strong></p>
+              <p class="hint">reet reads it itself: no model is asked, and nothing starts until you approve the plan.</p>
+              {#if orderBlocker}<p class="warning" role={pastedOrder ? 'status' : undefined}>{orderBlocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
+            </div>
+          </div>
           {@render planProgress()}
           {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
           {#if pastedOrder}<div class="actions"><button class="btn primary" type="submit" disabled={reading || cloning || !!orderBlocker}>{cloning ? 'Cloning…' : reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
@@ -810,6 +857,7 @@
         <div class="actions"><button class="btn primary" type="button" disabled={busy || tplReading || !!approveBlocker} aria-describedby={[merging ? `${formId}-merging` : '', approveBlocker ? `${formId}-blocker` : ''].filter(Boolean).join(' ') || undefined} onclick={() => void startFromTemplate()}>{busy ? 'Starting…' : `Start ${sessions.length} ${sessions.length === 1 ? 'pipeline' : 'pipelines'} from this template`}</button><button class="btn quiet" type="button" disabled={busy} onclick={leaveTemplate}>Back</button></div>
       {/if}
     {:else if step === 'plan'}
+      {#if order && orderLine}<p class="order-summary" role="status" tabindex="-1" bind:this={summaryLine}><span class="mark" aria-hidden="true">✓</span> {orderLine.replace(/^✓ /, '')}</p>{/if}
       {#if adding}<h3 class="adding-head">Add to “{adding.objective}”</h3>
         <p class="hint">These pipelines join the outcome while it runs. Its project, approvals, folder trust and limits stay as they were chosen when it started. Each added stage runs on your saved crew for its tier, or on the outcome’s own agent where no crew is saved.</p>
       {:else}<p class="objective"><span class="eyebrow">Outcome</span>{objective.trim()}</p>{/if}
@@ -825,8 +873,8 @@
       {#if declined}
         <p class="declined" role="status">Proposal declined. Nothing was started. Reply below to tell Gaffer what you want instead, or go back to the outcome.</p>
       {:else}
-      {#if adding}<p class="hint">{adding.projectName}. Each row below is a pipeline: edit its brief{pathway ? '' : ', and tick the stages it runs through'}. The controller starts each added pipeline as a chat in this outcome’s project, {adding.yolo ? 'on YOLO like the rest of this outcome' : 'with ordinary approvals, never in YOLO'}, and Gaffer looks after it stage by stage. None of them merges by itself: each stops at <strong>Ready to merge</strong> and waits for you.</p>
-      {:else}<p class="hint">{project?.name}. Each row below is a pipeline: edit its brief{pathway ? '' : ', and tick the stages it runs through'}. The first stage starts with the prompt shown{project?.isRepo ? ', in its own worktree' : ''}; later stages take over in the same folder.</p>{/if}
+      {#if adding}<p class="hint">In {adding.projectName}. Each row below is a pipeline: edit its brief{pathway ? '' : ', and tick the stages it runs through'}. The controller starts each added pipeline as a chat in this outcome’s project, {adding.yolo ? 'on YOLO like the rest of this outcome' : 'with ordinary approvals, never in YOLO'}, and Gaffer looks after it stage by stage. None of them merges by itself: each stops at <strong>Ready to merge</strong> and waits for you.</p>
+      {:else}{#if order?.named}<p class="hint">Running in {project?.name}; the work order named “{order.named}”.</p>{/if}<p class="hint">In {project?.name}. Each row below is a pipeline: edit its brief{pathway ? '' : ', and tick the stages it runs through'}. The first stage starts with the prompt shown{project?.isRepo ? ', in its own worktree' : ''}; later stages take over in the same folder.</p>{/if}
       {#if !adding}<ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={busy} busy={imageUploading} error={imageError} />{/if}
       {#if images.length && !adding}<p class="hint" role="status">{images.length === 1 ? 'The attached image travels' : `All ${images.length} attached images travel`} with every pipeline this outcome starts.</p>{/if}
       {#if order && !adding}{@render where()}{/if}
@@ -878,11 +926,11 @@
       {#if !adding}{@render launchChoices()}{/if}
       <p class="status" class:warning={!!approveBlocker && !waitOnly} class:hint={!approveBlocker || waitOnly} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (blockerSeen ? 'Nothing is holding the plan now.' : '')} /></p>
       {#if !approveBlocker && !limitsOk}<p class="warning" role="status">Choose a whole number of reviews from 1 to 48 and hours from 1 to 168.</p>{/if}
-      {#if startError}<p class="warning" role="alert">{startError}</p>{/if}
+      {#if closed || startError}<p class="warning" role="alert" tabindex="-1" bind:this={errorLine}>{closed || startError}</p>{/if}
       {/if}
-      {#if !adding}<section class="reply" aria-label="Reply to Gaffer">
+      {#if !order}<section class="reply" aria-label="Reply to Gaffer">
         <label for={`${formId}-reply`}>Reply to Gaffer</label>
-        <textarea id={`${formId}-reply`} aria-label="Reply to Gaffer" bind:value={reply} rows="3" placeholder="Not that — keep the export in one session and put its tests with it." disabled={planning}></textarea>
+        <textarea id={`${formId}-reply`} aria-label="Reply to Gaffer" bind:value={reply} rows="3" placeholder="Not that: keep the export in one session and put its tests with it." disabled={planning}></textarea>
         <p class="hint">Gaffer reads this as an answer to the proposal above. Use it when the split or the scope is wrong; the rows are still yours to edit. Up to {MAX_OUTCOME_REPLY_BYTES.toLocaleString('en-GB')} bytes, sent only when you choose.</p>
         {#if replyProblem && reply.trim()}<p class="warning" role="status">{replyProblem}</p>{/if}
         <div class="actions"><button class="btn" type="button" disabled={planning || !!replyProblem} onclick={() => void sendReply()}>{planning ? 'Gaffer is reading your reply…' : 'Send reply'}</button></div>
@@ -890,9 +938,9 @@
         {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
       </section>{/if}
       <div class="actions">
-        {#if adding}<button class="btn primary" type="button" disabled={busy || !!approveBlocker} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void addToOutcome()}>{busy ? 'Adding…' : 'Approve and add'}</button><button class="btn quiet" type="button" disabled={busy} onclick={back}>Back</button>
+        {#if adding}<button class="btn primary" type="button" disabled={busy || !!approveBlocker || !!closed} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void addToOutcome()}>{busy ? 'Adding…' : 'Approve and add'}</button><button class="btn quiet" type="button" disabled={busy} onclick={back}>Back</button>
         {:else if declined}<button class="btn" type="button" onclick={back}>Back to the outcome</button>
-        {:else}<button class="btn primary" type="button" disabled={busy || planning || !!approveBlocker || !limitsOk} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void approve()}>{busy ? 'Saving the plan…' : `Approve and start ${sessions.length} ${sessions.length === 1 ? 'pipeline' : 'pipelines'}`}</button><button class="btn quiet" type="button" disabled={busy || planning} onclick={() => declining = true}>Decline proposal</button><button class="btn quiet" type="button" disabled={busy || planning} onclick={back}>Back</button>{/if}
+        {:else}<button class="btn primary" type="button" disabled={busy || planning || !!approveBlocker || !limitsOk} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void approve()}>{busy ? 'Saving the plan…' : `Approve and start ${sessions.length} ${sessions.length === 1 ? 'pipeline' : 'pipelines'}`}</button>{#if !order}<button class="btn quiet" type="button" disabled={busy || planning} onclick={() => declining = true}>Decline proposal</button>{/if}<button class="btn quiet" type="button" disabled={busy || planning} onclick={back}>Back</button>{/if}
       </div>
     {:else if record}
       <p class="objective"><span class="eyebrow">Outcome</span>{record.objective}</p>
@@ -915,6 +963,7 @@
     {/if}
   </div>
 </WorkspaceDialog>
+{#if promptShown}<CopyByHand title="Prompt for your agent" text={promptShown} opener={copyButton} onclose={() => (promptShown = '')}/>{/if}
 {#if picking}<Templates openId={pickingId} {timeZone} {dateFormat} onuse={(id, version) => { picking = false; pickingId = ''; void readTemplate(id, version) }} onclose={() => { picking = false; pickingId = '' }}/>{/if}
 {#if yoloOpen && machine}<YoloDialog gates={yoloGates} tool={tool} structured machine={machine.host} enabling oncancel={() => { yoloOpen = false }} onstart={() => { if (yoloCanStart(yoloGates)) yolo = true; yoloOpen = false }}/>{/if}
 {#if declining}<ConfirmDialog title="Decline this proposal?" body="Nothing has started. This plan will not be approved or started, and stays here so you can tell Gaffer what you want instead or go back to the outcome." confirmLabel="Decline proposal" oncancel={() => declining = false} onconfirm={() => { declined = true; declining = false }}/>{/if}
@@ -935,11 +984,12 @@
 {/snippet}
 {#snippet where()}
           <div class="pair">
-            <label>Project<select aria-label="Project" bind:value={projectId} disabled={planning || cloning}>
+            <div class="field"><label>Project<select aria-label="Project" bind:value={projectId} bind:this={projectSelect} disabled={planning || cloning} aria-describedby={unmatched && step === 'objective' ? `${formId}-unmatched` : undefined}>
               <option value="">Choose a project…</option>
               {#each projects as item (item.id)}<option value={item.id}>{item.name}{item.machine ? ` · ${item.machine}` : ''}</option>{/each}
               {#if !template && step === 'objective'}<option value={GITHUB}>A repository from GitHub…</option>{/if}
             </select></label>
+            {#if unmatched && step === 'objective'}<p class="warning" id={`${formId}-unmatched`} role="status">The work order names “{unmatched}”, which is not one of your projects. Choose the project it should run in, then read the work order again.</p>{/if}</div>
             {#if github}<label>Machine<select aria-label="Machine" bind:value={ghHost} disabled={planning || cloning || !cloners.length}>
               {#if !ghHost}<option value="" disabled>{cloners.length ? 'Choose a machine…' : 'None can clone'}</option>{/if}
               {#each cloners as item (item.agentId)}<option value={item.agentId}>{item.host}</option>{/each}
@@ -952,7 +1002,8 @@
             <label>Effort<select aria-label="Effort" bind:value={effort} disabled={planning || efforts(tool).length < 2}>
               {#each efforts(tool) as level (level)}<option value={level}>{level ? level[0].toUpperCase() + level.slice(1) : efforts(tool).length < 2 ? 'Not offered by this agent' : 'Agent’s default effort'}</option>{/each}
             </select></label>
-            {#if !template && !order && !pastedOrder}<label>Sessions<select aria-label="Sessions" bind:value={wanted} disabled={planning}>
+            <!-- A work order sets its own pipelines: the count is hidden then, keeping its place so nothing below moves. -->
+            {#if !template && (step === 'objective' || !order)}<label class:off={pastedOrder} aria-hidden={pastedOrder ? 'true' : undefined}>Sessions<select aria-label="Sessions" bind:value={wanted} disabled={planning || pastedOrder}>
               {#each Array.from({ length: cap }, (_, n) => n + 1) as n (n)}<option value={n}>Up to {n}</option>{/each}
             </select></label>{/if}
             {#if sourceShown}<div class="source-field"><ClineSourceSelect label="Source" value={chosenSource} saved={savedSource} offered={sourceOffered} note={startSource.note} disabled={planning} onchange={pickSource} onsaved={next => savedSource = next} /></div>{/if}
@@ -1085,9 +1136,12 @@
   .plan{list-style:none;margin:0;padding:0;display:grid;gap:12px}.plan li{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px;min-width:0}
   .plan-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.link{border:0;background:none;color:var(--accent-text);font:600 14px var(--sans);cursor:pointer;min-height:44px;padding:0 4px}
   .add{justify-self:start}.adding-head{margin:0;font:600 16px/1.4 var(--sans);overflow-wrap:anywhere}
-  .starts{display:flex;flex-wrap:wrap;align-items:center;gap:0 16px}.copied{font-size:0.875rem;color:var(--muted)}
+  .outside{display:grid;gap:2px}.copied{color:var(--ink)}
+  .field{display:grid;gap:6px;min-width:0;align-content:start}
+  .swap{display:grid;min-width:0}.swap-one{grid-area:1/1;display:grid;gap:12px;align-content:start;min-width:0}.swap-one.off,.pair .off{visibility:hidden}
+  .order-summary{padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--tint);color:var(--ink)}.order-summary .mark{color:var(--good);font-weight:700}.order-summary:focus-visible,.warning[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .order-line{color:var(--ink)}.order-problems{margin:0;padding-left:20px;display:grid;gap:4px;overflow-wrap:anywhere}.order-problems:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  .order-notes{list-style:none;margin:0;padding:0;display:grid;gap:4px;color:var(--ink-soft)}.order-notes span{color:var(--warn);font-weight:700}.crew-role .crew-from{color:var(--accent-text);font-weight:600}
+  .order-notes{list-style:none;margin:0;padding:0;display:grid;gap:4px;color:var(--ink-soft)}.order-notes span{color:var(--warn);font-weight:700}
   .limit-editor summary{min-height:44px;display:list-item;align-content:center;cursor:pointer;font-variant-numeric:tabular-nums}.limit-editor summary span{color:var(--accent-text);margin-left:8px}
   .steps{list-style:none;display:flex;gap:6px 18px;flex-wrap:wrap;margin:0;padding:0 0 12px;border-bottom:1px solid var(--line);color:var(--muted);font-size:0.875rem}.steps li{display:flex;align-items:center;gap:8px}.steps .n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid var(--line-strong);font-variant-numeric:tabular-nums;font-size:0.875rem}.steps li[aria-current]{color:var(--ink);font-weight:600}.steps li[aria-current] .n,.steps li.done .n{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
   .crew-backup{grid-column:1/-1;display:grid;grid-template-columns:subgrid;gap:6px 10px;align-items:start}.crew-slot{align-self:start;line-height:44px;font-size:0.875rem;font-weight:600;color:var(--muted)}.crew-none{grid-column:3/-1;align-self:start;line-height:44px;font-size:0.875rem;color:var(--muted)}.crew-row select{width:100%;min-width:0}

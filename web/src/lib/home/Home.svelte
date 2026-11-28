@@ -1,5 +1,6 @@
 <script lang="ts">
   import Sentence from '../Sentence.svelte'
+  import { formatWhen } from '../time'
   import FleetPlanMeters from '../FleetPlanMeters.svelte'
   import { onMount, tick } from 'svelte'
   import { signalAttentionChanged } from '../attentionSignal'
@@ -137,7 +138,8 @@
   // The pane each waiting desk session is in, so its link opens the desk there (read only for those desks).
   let deskPanes = $state<Map<string, string>>(new Map())
   const readPanes = deskPaneReader(getDesk)
-  let readOnce = false
+  // When everything was last read without a failure, for the line that says the page is showing older data.
+  let readOnce = false, lastRead = 0
   const life = new AbortController()
   const bounded = () => AbortSignal.any([life.signal, AbortSignal.timeout(POLL_MS)])
 
@@ -328,7 +330,8 @@
         if (n.status === 'fulfilled' && n.value) newSkills = n.value
       }
       now = at
-      problem = failed ? (readOnce ? "Couldn't refresh just now. Showing what was last read." : "Couldn't read everything just now. Home tries again every 15 seconds.")
+      if (!failed) lastRead = at
+      problem = failed ? (readOnce ? `Couldn't refresh just now. Showing what was read ${formatWhen(lastRead, timeZone, dateFormat) || 'earlier'}.` : "Couldn't read everything just now. Home tries again every 15 seconds.")
         : factoryFailed ? (readOnce ? 'The Factory could not be read; showing what was last read.' : 'The Factory could not be read. Home tries again every 15 seconds.') : ''
       if (!readOnce) { firstReadFailed = failed; firstReadSettled = true }
       readOnce = true

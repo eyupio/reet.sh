@@ -1,6 +1,7 @@
 // The desk's keys: Alt+Shift chords only, read by physical key (`code`) so a keyboard layout or Shift's symbol does not
-// change them. None shadows a shell key: a shell sees Alt+Shift+letter as Esc and a capital, which nothing binds by
-// default, and Ctrl or Meta with them is left alone. Alt+Shift+M (the Sessions terminal's maximise) is not a desk key;
+// change them. The letter chords shadow no shell key: a shell sees Alt+Shift+letter as Esc and a capital, which nothing
+// binds by default, and Ctrl or Meta with them is left alone. The tab chords (digits and brackets) are readline keys
+// (M-! … M-*, M-{, M-}), so the desk takes them only when there is a tab to go to. Alt+Shift+M (the Sessions terminal's maximise) is not a desk key;
 // a desk pane zooms instead.
 
 export type DeskKey = 'splitRight' | 'splitDown' | 'focusLeft' | 'focusRight' | 'focusUp' | 'focusDown' | 'zoom' | 'closePane' | 'newTab' | 'prevTab' | 'nextTab' | 'commandBar' | { tab: number }

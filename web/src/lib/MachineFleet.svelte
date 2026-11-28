@@ -8,6 +8,8 @@
   import StartAgentDialog from './StartAgentDialog.svelte'
   import { getMachineHealth as machineHealth } from './api'
   import MachineHealthStrip from './terminal/MachineHealthStrip.svelte'
+  import { bytes, fresh as healthFresh, percent, value } from './terminal/health'
+  import type { MachineHealth } from './terminal/api'
   import type { Machine, SyncAgent, SyncEnvironment, SyncJob, SyncSkills, SyncState } from './api'
   import { controlSyncAgent, controlSyncJob, forgetEnvironment, forgetMachine, updateSyncAgent } from './api'
   import { agentBuild, agentGroups, agentUpdateState, agentUpdateTarget, groupLabel, machineMatchesSearch, updateJobFor } from './machines'
@@ -99,6 +101,17 @@
   })
   const fleetCount = $derived(fleetQuery.trim() || fleetFilter !== 'all' ? `${shownMachines.length} of ${machines.length} machines` : `${machines.length} ${machines.length === 1 ? 'machine' : 'machines'}`)
   // Machines enrolled with a personal API token. More than one is said once, above the list, and each row only marks itself.
+  // Above this many machines on the page, each card's health is one line that opens.
+  const DENSE_FROM = 9
+  const dense = $derived(shownMachines.length >= DENSE_FROM)
+  function healthLine(reading: MachineHealth | undefined, at: number): string {
+    const report = reading?.connection?.report
+    if (!reading?.connection?.connected) return 'Awaiting connection'
+    if (!report) return 'Private connection · no health reported yet'
+    const cpu = value(report.cpuPercent), memory = percent(report.memory.totalBytes, report.memory.availableBytes), disk = value(report.disk.availableBytes)
+    const parts = [cpu == null ? '' : `CPU ${Math.round(cpu)}%`, memory == null ? '' : `memory ${Math.round(memory)}%`, disk == null ? '' : `${bytes(disk)} disk free`].filter(Boolean)
+    return `Private connection${healthFresh(reading, at) ? '' : ' · last known'}${parts.length ? ' · ' + parts.join(' · ') : ''}`
+  }
   const legacyCount = $derived(shownMachines.filter((machine) => agentFor(machine)?.legacyToken).length)
   const reviewAgent = $derived(review ? snapshot.agents?.find((agent) => agent.id === review?.agentId) : undefined)
   let health=$state<HealthResponse>({serverNow:Date.now(),machines:[]}), healthElapsed=$state(0),healthReceived=performance.now()
@@ -390,7 +403,12 @@
           </div>
         </header>
         {#if terminalAccess&&enrolled&&!locked&&agentReadiness(enrolled.id)}<p class="start-reason" id={`start-agent-${m}`}><Sentence text={agentReadiness(enrolled.id)} /></p>{/if}
-        {#if enrolled&&health.machines.some(item=>item.agentId===enrolled.id)}<MachineHealthStrip compact health={health.machines.find(item=>item.agentId===enrolled.id)} serverNow={health.serverNow+healthElapsed} />{/if}
+        {#if enrolled&&health.machines.some(item=>item.agentId===enrolled.id)}
+          {@const reading = health.machines.find(item=>item.agentId===enrolled.id)}
+          <!-- A long fleet folds each machine's health to one line, so a screen holds more than two machines. -->
+          {#if dense}<details class="health-fold"><summary><span class="dot {reading?.connection?.connected ? 'current' : 'empty'}" aria-hidden="true"></span><span>{healthLine(reading, health.serverNow+healthElapsed)}</span></summary><MachineHealthStrip compact health={reading} serverNow={health.serverNow+healthElapsed} /></details>
+          {:else}<MachineHealthStrip compact health={reading} serverNow={health.serverNow+healthElapsed} />{/if}
+        {/if}
 
         <p class="meta">
           <span><strong>{machine.skillCount}</strong> unique {machine.skillCount === 1 ? 'skill' : 'skills'}</span>
@@ -656,4 +674,8 @@
   @media (prefers-reduced-motion: reduce) {
     .sync-pulse.live { animation: none; }
     }
+  .health-fold{margin:0 16px}.health-fold>summary{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;color:var(--muted);font-size:0.875rem;font-variant-numeric:tabular-nums;list-style:none}.health-fold>summary::-webkit-details-marker{display:none}
+  .health-fold>summary::after{content:'';width:7px;height:7px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);margin-left:4px;flex:none;transition:transform 160ms ease}.health-fold[open]>summary::after{transform:rotate(-135deg)}
+  .health-fold>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+  @media(pointer:coarse){.agent-list>summary{min-height:44px}}
 </style>

@@ -476,30 +476,32 @@
     else section?.querySelector<HTMLElement>(`[data-pane="${CSS.escape(paneId)}"] .more`)?.focus()
   }
 
-  // Split: a new plain shell on the focused pane's machine, in the folder its shell is in now, beside it.
+  // Split: a new plain shell on the focused pane's machine, in the folder its shell is in now, beside it. `on` is the
+  // New shell dialog's own machine and folder, for a pane beside this one on another machine.
   let splitting = false
-  async function splitPane(dir: Split, paneId = activePaneId) {
+  async function splitPane(dir: Split, paneId = activePaneId, on?: { host: string; dir: string }) {
     const t = activeTab, p = t?.panes[paneId]
     if (!t || !p || phone || template || splitting) return
+    const host = on?.host ?? p.host
     if (ids.length >= MAX_PANES) { notice = 'A tab holds at most nine panes.'; return }
     if (split && !split.roomFor(p.id, dir)) { notice = "There isn't room to split this pane."; return }
-    const limit = limited(p.host)
-    if (limit) { notice = limitSentence(limit, p.host); return }
+    const limit = limited(host)
+    if (limit) { notice = limitSentence(limit, host); return }
     splitting = true
     const mine = auto
-    const key = `split\n${t.id}\n${p.id}\n${dir}`
+    const key = `split\n${t.id}\n${p.id}\n${dir}\n${on ? `${on.host}\n${on.dir}` : ''}`
     try {
       const s = p.session ? sessionById.get(p.session) : undefined
-      const where = s?.liveDir || p.dir
-      const name = cleanName(where.split('/').filter(Boolean).pop() || machineById.get(p.host)?.host || 'Shell')
+      const where = on ? on.dir : s?.liveDir || p.dir
+      const name = cleanName(where.split('/').filter(Boolean).pop() || machineById.get(host)?.host || 'Shell')
       // Pane ids are unique across the whole desk; the id comes first so the shell starts with the pane's own history.
       const { request, pane: pid } = attempt(key)
-      const created = await createTerminal(p.host, request, name, 100, 30, AbortSignal.timeout(15000), where ? { dir: where, deskPane: pid } : { deskPane: pid })
+      const created = await createTerminal(host, request, name, 100, 30, AbortSignal.timeout(15000), where ? { dir: where, deskPane: pid } : { deskPane: pid })
       attempts.delete(key)
       fresh = [...fresh, created]
       onrefresh()
       if (!mine || auto !== mine) { notice = `The shell “${name}” started, but its desk is no longer open. It is in Sessions.`; return }
-      const pane: Pane = { id: pid, name, colour: '', host: p.host, session: created.id, kind: 'shell', dir: created.dir || where, dirAt: Date.now(), start: '' }
+      const pane: Pane = { id: pid, name, colour: '', host, session: created.id, kind: 'shell', dir: created.dir || where, dirAt: Date.now(), start: '' }
       if (t.zoomed) change({ kind: 'zoom', tab: t.id, pane: '' })
       change({ kind: 'addPane', tab: t.id, at: p.id, dir, pane })
       // The pane it was beside may have closed, or the tab filled from another window, while the shell started.
@@ -508,7 +510,7 @@
     } catch (e) {
       if (refused(e)) attempts.delete(key)
       if (e instanceof TerminalError && e.status === 401) { onsignedout(e); return }
-      notice = startProblem(e, p.host)
+      notice = startProblem(e, host)
     } finally { splitting = false }
   }
   function zoom(paneId = activePaneId) {
@@ -892,6 +894,8 @@
   function onKey(event: KeyboardEvent) {
     const k = deskKey(event)
     if (!k || !desk || typingIn(event.target)) return
+    // A tab chord with no tab to go to is left to the shell: Alt+Shift+digit and [ ] are readline's M-! … M-* and M-{ M-}.
+    if (typeof k === 'object' ? !tabs[k.tab - 1] : (k === 'prevTab' || k === 'nextTab') && tabs.length < 2) return
     // Held down, only the focus arrows repeat: a held Alt+Shift+D must not start shell after shell.
     if (event.repeat && !(typeof k === 'string' && k.startsWith('focus'))) { event.preventDefault(); event.stopPropagation(); return }
     if (closing || adding || keysOpen || document.querySelector('dialog[open]')) return
@@ -1108,7 +1112,7 @@
 {/if}
 
 {#if adding}
-  <NewTabDialog {machines} agentId={startAgent} dir={startDir} oncreate={createTab} onclose={() => void closeNewTab()} />
+  <NewTabDialog {machines} agentId={startAgent} dir={startDir} beside={!phone && !template && !!activeTab && ids.length > 0 && ids.length < MAX_PANES} oncreate={(agentId, dir, beside) => beside ? splitPane('right', activePaneId, { host: agentId, dir }) : createTab(agentId, dir)} onclose={() => void closeNewTab()} />
 {/if}
 
 {#if agentStart}

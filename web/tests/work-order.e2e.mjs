@@ -328,7 +328,7 @@ try{
       await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
       await expect(select).toHaveValue('')
       await expect(select).toBeFocused()
-      const why='The work order names “reports-api”, which is not one of your projects. Choose the project it should run in, then read the work order again.'
+      const why='The work order names “reports-api”, which does not match exactly one of your projects. Choose the project it should run in, then read the work order again.'
       await expect(dialog.getByText(why,{exact:true})).toBeVisible()
       await expect(select).toHaveAttribute('aria-describedby',/unmatched/)
       // The note sits under Project without stretching the Agent field beside it.

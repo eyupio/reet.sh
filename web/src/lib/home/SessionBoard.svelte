@@ -575,4 +575,5 @@
     .session-card h4 a { display: block; padding: 6px 0; margin: -6px 0; }
   }
   @media (prefers-reduced-motion: reduce) { .session-card, .details, .disclosure :global(svg) { transition: none; } }
+@media(pointer:coarse){.board-foot a{min-height:44px}}
 </style>

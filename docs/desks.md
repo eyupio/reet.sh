@@ -144,7 +144,7 @@ itself in that browser and before the project's.
 
 Every desk key is Alt+Shift and one more key, read by its place on the keyboard so the layout does not change it. They
 work anywhere on a desk, in a terminal too, but not in a text field (a rename, a search), and not while a dialog is
-open. None of them is a key a shell uses by default. Held down, only the focus arrows repeat.
+open. The letter and arrow chords are not keys a shell uses by default. The tab chords (Alt+Shift+1…9, Alt+Shift+[ and ]) are also bash's own Meta keys (`M-!`, `M-{` and so on), so the desk takes one only when there is a tab for it to go to: with one tab, or for a number past the last tab, the key goes to the shell. Held down, only the focus arrows repeat.
 
 | Keys | Does |
 | --- | --- |

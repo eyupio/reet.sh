@@ -353,6 +353,13 @@ func (s *server) forgotPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	// The answer is the same whether or not the account exists.
 	answer := map[string]string{"message": "If that address has an account here, a reset link is on its way. It works once, for 30 minutes."}
+	// One address is sent at most five reset mails an hour, whoever asks. Past
+	// that the answer is the same and nothing is sent, so the cap tells nobody
+	// whether there is an account.
+	if !s.forgotLimiter.Take("forgot:" + email) {
+		writeJSON(w, http.StatusOK, answer)
+		return
+	}
 	if s.mail == nil || !s.mail.Delivers() {
 		writeJSON(w, http.StatusOK, answer)
 		return

@@ -664,7 +664,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	switch {
 	case choseCrew:
 		note = workOrderCrewAppliedNote + " " + note
-	case crewIgnored && name == "reet_start_outcome":
+	case crewIgnored && name == "reet_start_outcome" && crewSwitchable(access):
 		note = workOrderCrewNote + " " + workOrderCrewAllowNote + " " + note
 	case crewIgnored:
 		note = workOrderCrewNote + " " + note
@@ -676,6 +676,13 @@ const workOrderCrewNote = "The crew suggestion applies only when a person pastes
 
 // workOrderCrewAllowNote is said where the person's permission would change that.
 const workOrderCrewAllowNote = "The account's owner can allow this connection to choose the crew under Account → MCP access."
+
+// crewSwitchable is whether this caller has the switch the owner could turn
+// on: a stored connection with management scope. Gaffer's own tools and
+// Browser WebMCP have none, so they are never told to ask for it.
+func crewSwitchable(access mcpAccess) bool {
+	return access.Connection.ID != 0 && access.Connection.Scope == "write"
+}
 
 const workOrderCrewAppliedNote = "The work order's crew was applied to the stages of the tiers it names, for this outcome only. The saved crew is not changed."
 
@@ -823,8 +830,10 @@ func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, text, projectID 
 	switch {
 	case len(order.Crew) > 0 && access.Connection.ChooseCrew:
 		notes = append(notes, "This connection may choose the crew: reet_start_outcome applies it to the stages of the tiers it names, for that outcome only, once every agent, model and effort in it is one the project's machine can take.")
-	case len(order.Crew) > 0:
+	case len(order.Crew) > 0 && crewSwitchable(access):
 		notes = append(notes, workOrderCrewNote, workOrderCrewAllowNote)
+	case len(order.Crew) > 0:
+		notes = append(notes, workOrderCrewNote)
 	}
 	if projectID != "" {
 		options, _, _, err := s.crewOptions(uid, projectID)

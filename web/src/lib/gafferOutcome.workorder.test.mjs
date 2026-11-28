@@ -130,12 +130,14 @@ test('the prompt for an outside agent is the skill’s use line and what the dia
     { tool: 'claude', name: 'Claude Code', models: ['opus', 'sonnet'], moreModels: 3, modelsListed: true, efforts: ['low', 'medium', 'high'], effortsListed: true },
     { tool: 'opencode', name: 'OpenCode', models: [], moreModels: 0, modelsListed: false, efforts: [], effortsListed: true },
     { tool: 'codex', name: 'Codex', models: ['gpt-x'], moreModels: 0, modelsListed: true, efforts: [], effortsListed: false },
+    { tool: 'cline', name: 'Cline', models: ['anthropic/claude-sonnet-4-5'], moreModels: 0, modelsListed: true, modelsPartial: true, efforts: ['high'], effortsListed: true },
   ], savedTiers: ['heavy'], note: 'Where an agent’s models or efforts are not listed, the machine has not listed them.' }
   const prompt = o.outsideAgentPrompt(origin, { project: 'billing', pathways: ['Careful review', 'Quick fix'], savedTiers: ['heavy', 'light'], crew })
-  assert.equal(prompt, `${use}\n\n${ask}\n\nContext:\n- Project: billing\n- Pathways switched on: Careful review, Quick fix\n- Tiers with a saved crew: heavy, light\n\nCrew you can suggest (name an agent in crew: by the id in backticks):\n` +
+  assert.equal(prompt, `${use}\n\n${ask}\n\nContext:\n- Project: billing\n- Pathways switched on: Careful review, Quick fix\n- Tiers with a saved crew: heavy, light\n\nCrew you can suggest (in crew:, name an agent by the id in backticks and write a model whole, slashes included):\n` +
     '- Claude Code (`claude`): models opus, sonnet and 3 more; efforts low, medium, high\n' +
-    '- OpenCode (`opencode`): models: any the agent accepts; no effort setting, so leave the effort out\n' +
+    '- OpenCode (`opencode`): models: any the agent accepts; efforts: any the agent accepts\n' +
     '- Codex (`codex`): models gpt-x; efforts: any the agent accepts\n' +
+    '- Cline (`cline`): models anthropic/claude-sonnet-4-5 (a partial list: others are checked when the stage starts); efforts high\n' +
     'Suggest a crew only from this list, and leave crew out of the work order otherwise.\nWhere an agent’s models or efforts are not listed, the machine has not listed them.')
   // With no project chosen, the line is left out rather than saying so, and the agent is told to leave crew out.
   assert.equal(o.outsideAgentPrompt(origin, { pathways: [], savedTiers: [] }), `${use}\n\n${ask}\n\nContext:\n- Pathways switched on: none\n- Tiers with a saved crew: none\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.`)

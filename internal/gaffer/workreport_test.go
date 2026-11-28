@@ -161,6 +161,8 @@ func TestWorkReportStageSaysWhatItRanOn(t *testing.T) {
 		{chose(store.GafferOutcomeStage{Kind: "code", State: "done"}, "claude", "", "", "mismatch", ""), "- code: done · Claude Code · default model · not as chosen"},
 		{chose(store.GafferOutcomeStage{Kind: "code", State: "done"}, "claude", "", "", "unchecked", ""), "- code: done · Claude Code · default model · not checked"},
 		{chose(store.GafferOutcomeStage{Kind: "code", State: "done", First: &store.GafferStageAgent{Tool: "claude"}, Balanced: "low\n## Pipeline: x"}, "codex", "", "", "", ""), "- code: done · Codex · on its backup: low ## Pipeline: x"},
+		// A usage limit is not a low plan: the stage may be on a model the person chose, not a backup.
+		{chose(store.GafferOutcomeStage{Kind: "code", State: "done", First: &store.GafferStageAgent{Tool: "claude"}, UsageFailover: true, Balanced: "The working model reached its usage limit. This stage is continuing on Codex in the same folder and branch."}, "codex", "", "", "", ""), "- code: done · Codex · another model took over after a usage limit: The working model reached its usage limit. This stage is continuing on Codex in the same folder and branch."},
 	} {
 		if got := line(tc.st); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)

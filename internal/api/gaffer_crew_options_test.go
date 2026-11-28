@@ -115,7 +115,8 @@ func TestCrewOptionsListWhatTheMachineCanRun(t *testing.T) {
 		t.Fatalf("claude efforts: %+v", claude.Efforts)
 	}
 	// A machine that has never listed an agent's models: the agent is there, with no models, and the note says so.
-	if opencode.ModelsListed || len(opencode.Models) != 0 || opencode.Models == nil || !opencode.EffortsListed || len(opencode.Efforts) != 0 {
+	// It names no efforts for it either, which reads as not listed rather than as no effort setting.
+	if opencode.ModelsListed || len(opencode.Models) != 0 || opencode.Models == nil || opencode.EffortsListed || len(opencode.Efforts) != 0 {
 		t.Fatalf("opencode: %+v", opencode)
 	}
 	if !strings.Contains(note, "not listed") {
@@ -134,7 +135,7 @@ func TestCrewOptionsListWhatTheMachineCanRun(t *testing.T) {
 			keys = append(keys, k)
 		}
 		slices.Sort(keys)
-		if want := []string{"efforts", "effortsListed", "models", "modelsListed", "moreModels", "name", "tool"}; !reflect.DeepEqual(keys, want) {
+		if want := []string{"efforts", "effortsListed", "models", "modelsListed", "modelsPartial", "moreModels", "name", "tool"}; !reflect.DeepEqual(keys, want) {
 			t.Fatalf("keys: %v", keys)
 		}
 	}
@@ -265,6 +266,19 @@ func TestMCPCrewIsNotAppliedWithTheSwitchOff(t *testing.T) {
 	if err != nil || check["note"] != workOrderCrewNote+" "+workOrderCrewAllowNote || check["crew"] != nil {
 		t.Fatalf("check: %v %v", check, err)
 	}
+	// Gaffer's own tools and Browser WebMCP have no switch, so they are not told to ask for it.
+	for _, kind := range []string{"gaffer", "browser"} {
+		own := m.off
+		own.Connection = store.MCPConnection{Kind: kind, Scope: "write", Name: kind}
+		check, err := m.s.executeMCPFactory(context.Background(), own, "reet_check_work_order", map[string]any{"work_order": mcpWorkOrder("objective: x\ncrew: heavy=claude\n", mcpOrderBody)})
+		if err != nil || check["note"] != workOrderCrewNote {
+			t.Fatalf("%s check: %v %v", kind, check, err)
+		}
+		started, err := m.s.executeMCPFactory(context.Background(), own, "reet_start_outcome", map[string]any{"work_order": mcpWorkOrder("objective: Own "+kind+".\ncrew: heavy=claude\n", mcpOrderBody), "project_id": m.project, "agent": "opencode", "confirm": true})
+		if err != nil || started["note"] != workOrderCrewNote+" "+mcpOutcomeMore {
+			t.Fatalf("%s start: %v %v", kind, started, err)
+		}
+	}
 	// An add takes no crew either way; with the switch off it is ignored as before.
 	add, err := m.s.executeMCPFactory(context.Background(), m.off, "reet_add_pipelines", map[string]any{"outcome_id": o.ID, "confirm": true, "work_order": mcpWorkOrder("objective: More.\ncrew: heavy=claude\n", "## Pipeline: More\n\nDo more.\n")})
 	if err != nil || add["note"] != workOrderCrewNote+" "+mcpOutcomeMore {
@@ -330,6 +344,44 @@ func TestMCPCrewKeepsTheSavedBackups(t *testing.T) {
 	}
 }
 
+// An agent the machine names no efforts for takes an effort over MCP: it is
+// checked when the stage starts, never refused here on an empty list.
+func TestMCPCrewTakesAnEffortWhereNoneIsListed(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	if _, err := crewStart(m, m.write, "crew: heavy=opencode/x/high\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A model with slashes is checked whole against the machine's list, and a
+// partial list refuses nothing it does not hold, and says it is partial.
+func TestMCPCrewChecksModelsWithSlashes(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	list := []terminalproto.ModelEntry{{ID: "anthropic/claude-sonnet-4-5", Provider: "anthropic"}}
+	if err := m.s.st.UpsertMachineModelsFor(m.user.ID, store.MachineModels{AgentID: m.agent, Tool: "opencode", State: store.MachineModelsListed, Models: list, FetchedAt: 1, CheckedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := crewStart(m, m.write, "crew: heavy=opencode/anthropic/claude-sonnet-4-5/high\n"); err != nil {
+		t.Fatalf("a listed slashed model: %v", err)
+	}
+	_, err := crewStart(m, m.write, "crew: heavy=claude > opencode/anthropic/claude-opus-9\n")
+	if err == nil || !strings.Contains(err.Error(), "The model anthropic/claude-opus-9 for backup 1 of the heavy tier") || !strings.Contains(err.Error(), "anthropic/claude-sonnet-4-5") {
+		t.Fatalf("an unlisted slashed model: %v", err)
+	}
+	if err := m.s.st.UpsertMachineModelsFor(m.user.ID, store.MachineModels{AgentID: m.agent, Tool: "opencode", State: store.MachineModelsListed, Models: list, More: true, FetchedAt: 2, CheckedAt: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := crewStart(m, m.write, "crew: heavy=opencode/anthropic/claude-opus-9\n"); err != nil {
+		t.Fatalf("a model a partial list does not hold: %v", err)
+	}
+	options, _, note, err := m.s.crewOptions(m.user.ID, m.project)
+	if err != nil || !options[1].ModelsPartial || !strings.Contains(note, "partial") {
+		t.Fatalf("partial list: %+v %q %v", options, note, err)
+	}
+}
+
 func TestMCPCrewRefusals(t *testing.T) {
 	t.Parallel()
 	m := newCrewMachine(t)
@@ -339,7 +391,6 @@ func TestMCPCrewRefusals(t *testing.T) {
 		{"not on the machine", "heavy=cline", "Cline"},
 		{"model not listed", "heavy=claude/model-99", "model-99"},
 		{"effort not offered", "heavy=claude/model-01/max", "max"},
-		{"no effort setting", "heavy=opencode/x/high", "no effort setting"},
 	} {
 		_, err := crewStart(m, m.write, "crew: "+tc.crew+"\n")
 		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "Nothing was started.") {

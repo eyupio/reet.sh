@@ -287,7 +287,7 @@
     {#if here}
       <dl class="facts">
         <div><dt>Agent</dt><dd>{helpers.crew(piece, record)}</dd></div>
-        {#if piece.state !== 'done' && inHand?.balanced}<div><dt>Balanced</dt><dd>{inHand.balanced}</dd></div>{/if}
+        {#if piece.state !== 'done' && inHand?.balanced}<div><dt>{inHand.usageFailover ? 'Usage limit' : 'Balanced'}</dt><dd>{inHand.balanced}</dd></div>{/if}
         {#if piece.state !== 'done'}{@const plan = helpers.planFor(record, piece)}
           {#if plan.length}<div><dt>Plan left</dt><dd><PlanMeters entries={plan} now={planClock} wide /></dd></div>{/if}{/if}
         {#if piece.state === 'following' || piece.state === 'delivery_review' || piece.state === 'ready_to_merge'}{@const applied = stageChoice(piece.stages?.length ? inHand : piece.applied)}
@@ -304,7 +304,7 @@
         <div><dt>How it ended</dt><dd>{node.moved ? 'Done: you moved it on' : node.auto ? 'Done: Gaffer decided to move on' : 'Done: Gaffer handed it over'}</dd></div>
       </dl>
       {#if node.tierWhy}<p class="handover">{node.tierWhyFrom === 'work-order' ? 'The work order’s reason' : 'Gaffer’s assessment'}: {node.tierWhy}</p>{/if}
-      {#if node.balanced}<p class="handover"><strong>Balanced.</strong> {node.balanced}</p>{/if}
+      {#if node.balanced}<p class="handover"><strong>{node.usageFailover ? 'Another model took over after a usage limit.' : 'Balanced.'}</strong> {node.balanced}</p>{/if}
       {#if node.choice}<p class="handover" class:low={node.choice.tone === 'bad'}><strong>{node.choice.label}.</strong> {node.choice.text}</p>{/if}
       {#if node.summary}<div class="report"><p class="eyebrow">Handover</p><p>{node.summary}</p></div>{/if}
     {:else if node}

@@ -27,16 +27,19 @@ type crewOption struct {
 	// Models are the machine's list, favourites first, cut to crewModelCap;
 	// MoreModels counts the rest. ModelsListed is false when the machine has
 	// not listed this agent's models, so a model named for it is not checked.
-	Models       []string `json:"models"`
-	MoreModels   int      `json:"moreModels"`
-	ModelsListed bool     `json:"modelsListed"`
-	// Efforts are the thinking levels the agent offers here, empty for an
-	// agent with no effort setting. EffortsListed is false when the machine
-	// does not describe its agents' options, so an effort is not checked.
+	// ModelsPartial is true when the machine's own list says it is not
+	// whole: a model not in it is then checked only when the stage starts.
+	Models        []string `json:"models"`
+	MoreModels    int      `json:"moreModels"`
+	ModelsListed  bool     `json:"modelsListed"`
+	ModelsPartial bool     `json:"modelsPartial"`
+	// Efforts are the thinking levels the agent offers here. EffortsListed is
+	// false when the machine names none for it, whether it does not describe
+	// its agents' options or described none: an effort is then not checked
+	// here, and the stage starts on the agent's default if it is not offered.
 	Efforts       []string `json:"efforts"`
 	EffortsListed bool     `json:"effortsListed"`
 	all           []string // every model the list holds
-	partial       bool     // the list itself says it is not whole
 }
 
 // errCrewProject is a project that is not the account's.
@@ -89,7 +92,6 @@ func (s *server) crewOptions(uid int64, projectID string) (options []crewOption,
 		}
 		opt := crewOption{Tool: tool, Name: terminalproto.ToolName(tool), Models: []string{}, Efforts: []string{}}
 		if caps.ACPStartOptions && caps.ACPAgentOptions {
-			opt.EffortsListed = true
 			for _, o := range chat.Options {
 				if o.Category == terminalproto.AgentOptionThoughtLevel {
 					for _, v := range o.Values {
@@ -105,7 +107,7 @@ func (s *server) crewOptions(uid int64, projectID string) (options []crewOption,
 			return nil, nil, "", err
 		}
 		if found && row.State == store.MachineModelsListed {
-			opt.ModelsListed, opt.partial = true, row.More
+			opt.ModelsListed, opt.ModelsPartial = true, row.More
 			for _, m := range row.Models {
 				opt.all = append(opt.all, m.ID)
 			}
@@ -126,11 +128,12 @@ func (s *server) crewOptions(uid int64, projectID string) (options []crewOption,
 		} else {
 			unlisted = true
 		}
-		unlisted = unlisted || !opt.EffortsListed
+		opt.EffortsListed = len(opt.Efforts) > 0
+		unlisted = unlisted || !opt.EffortsListed || opt.ModelsPartial
 		options = append(options, opt)
 	}
 	if unlisted {
-		note = "Where an agent's models or efforts are not listed, the machine has not listed them: one named for that agent is checked only when the stage starts."
+		note = "Where an agent's models or efforts are not listed, or its model list is partial, the machine has not listed them all: one named for that agent that is not listed is checked only when the stage starts."
 	}
 	return options, savedTiers, note, nil
 }
@@ -167,7 +170,7 @@ func crewProblems(crew map[string]gaffer.WorkOrderMember, options []crewOption) 
 				continue
 			}
 			opt := options[at]
-			if one.Model != "" && opt.ModelsListed && !opt.partial && !slices.Contains(opt.all, one.Model) {
+			if one.Model != "" && opt.ModelsListed && !opt.ModelsPartial && !slices.Contains(opt.all, one.Model) {
 				list := strings.Join(opt.Models, ", ")
 				if opt.MoreModels > 0 {
 					list += " and " + strconv.Itoa(opt.MoreModels) + " more"
@@ -175,11 +178,7 @@ func crewProblems(crew map[string]gaffer.WorkOrderMember, options []crewOption) 
 				problems = append(problems, "The model "+one.Model+" for "+place+" is not in the machine's list for "+opt.Name+". Choose one of: "+list+", or leave the model out.")
 			}
 			if one.Effort != "" && opt.EffortsListed && !slices.Contains(opt.Efforts, one.Effort) {
-				if len(opt.Efforts) == 0 {
-					problems = append(problems, opt.Name+" has no effort setting on this machine, so leave the effort out of "+place+".")
-				} else {
-					problems = append(problems, opt.Name+" does not offer "+one.Effort+" effort on this machine, for "+place+". Choose one of: "+strings.Join(opt.Efforts, ", ")+", or leave the effort out.")
-				}
+				problems = append(problems, opt.Name+" does not offer "+one.Effort+" effort on this machine, for "+place+". Choose one of: "+strings.Join(opt.Efforts, ", ")+", or leave the effort out.")
 			}
 		}
 	}
@@ -223,7 +222,7 @@ func (s *server) mcpCrewOptions(uid int64, projectID string) (map[string]any, er
 	}
 	agents := []map[string]any{}
 	for _, o := range options {
-		agents = append(agents, map[string]any{"tool": o.Tool, "name": o.Name, "models": o.Models, "more_models": o.MoreModels, "models_listed": o.ModelsListed, "efforts": o.Efforts, "efforts_listed": o.EffortsListed})
+		agents = append(agents, map[string]any{"tool": o.Tool, "name": o.Name, "models": o.Models, "more_models": o.MoreModels, "models_listed": o.ModelsListed, "models_partial": o.ModelsPartial, "efforts": o.Efforts, "efforts_listed": o.EffortsListed})
 	}
 	return map[string]any{"agents": agents, "saved_tiers": saved, "note": note}, nil
 }

@@ -410,8 +410,8 @@ export function sessionCount(plan: unknown[]): number {
   return plan.length
 }
 
-export type TrackNode = { /** Unique in the pipeline: a split stage has one node for each part. */ key: string; kind: string; /** The part's name, for one part of a split stage. */ part: string; label: string; state: 'done' | 'running' | 'waiting' | 'pending' | 'failed'; tool: string; model: string; effort: string; source?: string; summary: string; /** Why the stage ran on its backup instead of its first choice; empty when it did not. */ balanced: string; /** The effort chosen for the stage when its agent did not offer it, so it started on `effort` (the nearest lower level offered) or, with that empty, on the agent's default; empty when nothing was dropped. */ effortNotOffered: string; moved: boolean; /** Gaffer closed the stage itself, on an outcome whose decisions it was given. */ auto: boolean; choice: StageChoice | null; /** The tier's name, empty for a stage with none, and the reason for it: Gaffer's assessment, or the work order's where `tierWhyFrom` says so. */ tier: string; tierWhy: string; tierWhyFrom: '' | 'work-order' }
-type ChosenStage = { tool: string; model?: string; effort?: string; effortNotOffered?: string; tier?: string; tierWhy?: string; tierWhyFrom?: string; balanced?: string; appliedModel?: string; appliedEffort?: string; choiceCheck?: string; choiceNote?: string }
+export type TrackNode = { /** Unique in the pipeline: a split stage has one node for each part. */ key: string; kind: string; /** The part's name, for one part of a split stage. */ part: string; label: string; state: 'done' | 'running' | 'waiting' | 'pending' | 'failed'; tool: string; model: string; effort: string; source?: string; summary: string; /** Why the stage ran on its backup instead of its first choice; empty when it did not. */ balanced: string; /** Another model took over after a usage limit, rather than a backup for a low plan. */ usageFailover: boolean; /** The effort chosen for the stage when its agent did not offer it, so it started on `effort` (the nearest lower level offered) or, with that empty, on the agent's default; empty when nothing was dropped. */ effortNotOffered: string; moved: boolean; /** Gaffer closed the stage itself, on an outcome whose decisions it was given. */ auto: boolean; choice: StageChoice | null; /** The tier's name, empty for a stage with none, and the reason for it: Gaffer's assessment, or the work order's where `tierWhyFrom` says so. */ tier: string; tierWhy: string; tierWhyFrom: '' | 'work-order' }
+type ChosenStage = { tool: string; model?: string; effort?: string; effortNotOffered?: string; tier?: string; tierWhy?: string; tierWhyFrom?: string; balanced?: string; usageFailover?: boolean; appliedModel?: string; appliedEffort?: string; choiceCheck?: string; choiceNote?: string }
 type PipelinePiece = { state: string; stage?: number; stages?: (ChosenStage & { kind: string; part?: string; provider?: string; state: string; summary?: string; closedBy?: string })[] }
 
 /** Whether a stage's agent, model and effort were applied, as the controller read it back from the machine. */
@@ -446,7 +446,7 @@ export function track(piece: PipelinePiece): TrackNode[] {
       else if (['following', 'starting', 'advancing'].includes(piece.state)) state = 'running'
     }
     // A stage the person moved on was closed on their word, not on Gaffer's review of it.
-    return { key: `${stage.kind}:${index}`, kind: stage.kind, part: stage.part ?? '', label: stage.part ? `${stageName(stage)}: ${stage.part}` : stageName(stage), state, tool: stage.tool, model: stage.model ?? '', effort: stage.effort ?? '', choice: stageChoice(stage), tier: stage.tier ? tierLabel(stage.tier) : '', tierWhy: stage.tierWhy ?? '', tierWhyFrom: stage.tierWhy && stage.tierWhyFrom === 'work-order' ? 'work-order' : '', source: stage.provider, summary: stage.summary ?? '', balanced: stage.balanced ?? '', effortNotOffered: stage.effortNotOffered ?? '', moved: stage.state === 'done' && (stage.closedBy === 'person' || stage.closedBy === 'chat'), auto: stage.state === 'done' && stage.closedBy === 'auto' }
+    return { key: `${stage.kind}:${index}`, kind: stage.kind, part: stage.part ?? '', label: stage.part ? `${stageName(stage)}: ${stage.part}` : stageName(stage), state, tool: stage.tool, model: stage.model ?? '', effort: stage.effort ?? '', choice: stageChoice(stage), tier: stage.tier ? tierLabel(stage.tier) : '', tierWhy: stage.tierWhy ?? '', tierWhyFrom: stage.tierWhy && stage.tierWhyFrom === 'work-order' ? 'work-order' : '', source: stage.provider, summary: stage.summary ?? '', balanced: stage.balanced ?? '', usageFailover: !!stage.usageFailover, effortNotOffered: stage.effortNotOffered ?? '', moved: stage.state === 'done' && (stage.closedBy === 'person' || stage.closedBy === 'chat'), auto: stage.state === 'done' && stage.closedBy === 'auto' }
   })
 }
 
@@ -803,7 +803,7 @@ export function workOrderCrew(crew: Crew, suggested: WorkOrder['crew']): { crew:
   return { crew: out, from, spares }
 }
 /** What a project's machine can run, as GET /api/v2/gaffer/crew-options answers it. */
-export type CrewOption = { tool: string; name: string; models: string[]; moreModels: number; modelsListed: boolean; efforts: string[]; effortsListed: boolean }
+export type CrewOption = { tool: string; name: string; models: string[]; moreModels: number; modelsListed: boolean; /** The machine's own list is not whole: a model not in it is checked when the stage starts. */ modelsPartial?: boolean; efforts: string[]; effortsListed: boolean }
 export type CrewOptions = { agents: CrewOption[]; savedTiers: string[]; note: string }
 /** The prompt's Crew you can suggest block: one line per agent with the id the work order needs, then what to do with
  *  it. `undefined` is no project chosen; `null` is a machine whose options could not be read. */
@@ -812,12 +812,12 @@ export function crewOptionsBlock(options: CrewOptions | null | undefined): strin
   if (!options?.agents.length) return `Crew you can suggest: none. ${oneLine(options?.note ?? '') || 'The crew this project’s machine can run could not be read, so leave crew out of the work order.'}`
   const words = (items: string[]) => items.map(oneLine).filter(Boolean).join(', ')
   const lines = options.agents.map(agent => {
-    const models = !agent.modelsListed ? 'models: any the agent accepts' : agent.models.length ? `models ${words(agent.models)}${agent.moreModels ? ` and ${agent.moreModels} more` : ''}` : 'no models listed, so leave the model out'
-    const efforts = !agent.effortsListed ? 'efforts: any the agent accepts' : agent.efforts.length ? `efforts ${words(agent.efforts)}` : 'no effort setting, so leave the effort out'
+    const models = !agent.modelsListed || agent.modelsPartial && !agent.models.length ? 'models: any the agent accepts' : agent.models.length ? `models ${words(agent.models)}${agent.moreModels ? ` and ${agent.moreModels} more` : ''}${agent.modelsPartial ? ' (a partial list: others are checked when the stage starts)' : ''}` : 'no models listed, so leave the model out'
+    const efforts = !agent.effortsListed || !agent.efforts.length ? 'efforts: any the agent accepts' : `efforts ${words(agent.efforts)}`
     return `- ${oneLine(agent.name)} (\`${oneLine(agent.tool)}\`): ${models}; ${efforts}`
   })
   const note = oneLine(options.note)
-  return ['Crew you can suggest (name an agent in crew: by the id in backticks):', ...lines, 'Suggest a crew only from this list, and leave crew out of the work order otherwise.', ...(note ? [note] : [])].join('\n')
+  return ['Crew you can suggest (in crew:, name an agent by the id in backticks and write a model whole, slashes included):', ...lines, 'Suggest a crew only from this list, and leave crew out of the work order otherwise.', ...(note ? [note] : [])].join('\n')
 }
 /** Copy prompt for an outside agent: the factory-contract skill's use line, as its public page gives it (hostedUsePrompt
  *  in internal/api/hosted.go, installPrompt in install.ts; a test keeps them equal), then what the dialog already holds

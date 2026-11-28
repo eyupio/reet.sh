@@ -98,11 +98,16 @@ func stageRanOn(st store.GafferOutcomeStage) string {
 	case "unchecked":
 		out += " · not checked" + note
 	}
-	if st.First != nil || st.Balanced != "" {
+	// A usage limit hands the stage to a backup or to a model the person
+	// chose, so it is not said to be on its backup; a low plan is.
+	switch {
+	case st.UsageFailover:
+		out += " · another model took over after a usage limit"
+	case st.First != nil || st.Balanced != "":
 		out += " · on its backup"
-		if st.Balanced != "" {
-			out += ": " + oneLine(st.Balanced)
-		}
+	}
+	if st.Balanced != "" {
+		out += ": " + oneLine(st.Balanced)
 	}
 	return out
 }

@@ -112,11 +112,7 @@ func (c *collector) collectExtensionTask(dir string) {
 			c.skip()
 			continue
 		}
-		model, found := requestModel(message, request, models)
-		if !found {
-			c.skip()
-			continue
-		}
+		model := requestModel(message, request, models)
 		c.add(day, model, intCounter(request.TokensIn), intCounter(request.TokensOut), intCounter(request.CacheWrites), intCounter(request.CacheReads))
 		counted = true
 	}
@@ -126,22 +122,18 @@ func (c *collector) collectExtensionTask(dir string) {
 }
 
 // requestModel picks the request's own model, else the task's only recorded
-// model. Several recorded models leave the request unlabelled as UnknownModel;
-// none at all means the request cannot be counted.
-func requestModel(message extensionMessage, request extensionRequest, models []string) (string, bool) {
+// model. No recorded model, or several, leaves the request under UnknownModel
+// rather than dropping its tokens.
+func requestModel(message extensionMessage, request extensionRequest, models []string) string {
 	for _, model := range []string{modelID(message.ModelInfo), message.ModelID, message.Model, modelID(request.ModelInfo), request.ModelID, request.Model} {
 		if model != "" {
-			return model, true
+			return model
 		}
 	}
-	switch len(models) {
-	case 0:
-		return "", false
-	case 1:
-		return models[0], true
-	default:
-		return UnknownModel, true
+	if len(models) == 1 {
+		return models[0]
 	}
+	return UnknownModel
 }
 
 func modelID(m *extensionModel) string {

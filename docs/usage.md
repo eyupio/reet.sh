@@ -75,9 +75,10 @@ read, and how many malformed or incomplete records it skipped.
 It reads the VS Code, Cursor and VSCodium extension task folders, plus `CLINE_DIR/data` (or `~/.cline/data`).
 `CLINE_DATA_DIR` replaces those defaults. It tolerates missing folders, truncated sessions and malformed files, and
 never reads Cline's API credentials. Only completed requests count: partial requests, subagent entries, deleted
-requests and entries without a model or counters are skipped. Where compaction removed per-message detail, the
+requests and entries without counters are skipped; a request whose model Cline did not record is grouped under
+*Unknown model*. Where compaction removed per-message detail, the
 session's manifest total is used instead. Cost is not shown, because reet has no reliable model pricing to check it.
-The page reads `GET /usage/cline` with the same account browser check as the Usage page.
+The page reads `GET /api/v2/usage/cline` with the same account browser check as the Usage page.
 
 ## For administrators
 

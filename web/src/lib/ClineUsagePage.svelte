@@ -9,7 +9,7 @@
   async function load() {
     loading = true; error = ''
     try {
-      const response = await terminalRequest('/usage/cline', { signal: AbortSignal.timeout(15000) })
+      const response = await terminalRequest('/api/v2/usage/cline', { signal: AbortSignal.timeout(15000) })
       report = await response.json()
     } catch (e) {
       error = e instanceof TerminalError || e instanceof Error ? e.message : 'Cline usage could not be read.'
@@ -58,8 +58,8 @@
       <section class="panel">
         <h2>By day <span class="sub">UTC</span></h2>
         <table>
-          <thead><tr><th>Day</th><th>Tokens</th><th>Input</th><th>Output</th></tr></thead>
-          <tbody>{#each report.days as row}<tr><td>{dayLabel(row.date)}</td><td class="num">{count(row.total)}</td><td class="num">{count(row.input)}</td><td class="num">{count(row.output)}</td></tr>{/each}</tbody>
+          <thead><tr><th>Day</th><th>Tokens</th><th>Input</th><th>Output</th><th>Cache write</th><th>Cache read</th></tr></thead>
+          <tbody>{#each report.days as row}<tr><td>{dayLabel(row.date)}</td><td class="num">{count(row.total)}</td><td class="num">{count(row.input)}</td><td class="num">{count(row.output)}</td><td class="num">{count(row.cacheWrite)}</td><td class="num">{count(row.cacheRead)}</td></tr>{/each}</tbody>
         </table>
       </section>
     </div>

@@ -29,16 +29,18 @@ func findModel(t *testing.T, report Report, model string) Totals {
 	return Totals{}
 }
 
-// Only a completed, complete request is counted. A partial request, one with no
-// model, a subagent entry, deleted requests, malformed text and a missing
-// counter are each skipped and counted.
+// Only a completed, complete request is counted. A partial request, a subagent
+// entry, deleted requests, malformed text and a missing counter are each
+// skipped and counted; a request with no recorded model still counts, under
+// Unknown model, because its tokens are real.
 func TestExtensionCountsOnlyCompleteRequests(t *testing.T) {
 	report := collect(t, "testdata/extension/skips")
-	wantTotals(t, report.Totals, 100, 20, 5, 3)
-	if report.Tasks != 1 || report.Skipped != 6 {
-		t.Fatalf("tasks %d skipped %d, want 1 and 6", report.Tasks, report.Skipped)
+	wantTotals(t, report.Totals, 109, 29, 5, 3)
+	if report.Tasks != 1 || report.Skipped != 5 {
+		t.Fatalf("tasks %d skipped %d, want 1 and 5", report.Tasks, report.Skipped)
 	}
 	wantTotals(t, findModel(t, report, "model-a"), 100, 20, 5, 3)
+	wantTotals(t, findModel(t, report, UnknownModel), 9, 9, 0, 0)
 }
 
 // A request with no model of its own takes the task's only metadata model; with
@@ -171,5 +173,47 @@ func TestReportOrderingAndBothLayouts(t *testing.T) {
 	}
 	if report.Tasks != 2 {
 		t.Fatalf("tasks %d, want 2", report.Tasks)
+	}
+}
+
+// A truncated manifest does not hide a message file that still has usage: the
+// malformed manifest is counted as skipped and the messages are read.
+func TestCLITruncatedManifestKeepsReadableMessages(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "sessions", "s1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "s1.json"), `{"session_id":"s1"`)
+	writeFile(t, filepath.Join(dir, "s1.messages.json"), `{"messages":[{"ts":1793872800000,"modelInfo":{"id":"m1"},"metrics":{"inputTokens":10,"outputTokens":2}}]}`)
+	report := collect(t, root)
+	wantTotals(t, report.Totals, 10, 2, 0, 0)
+	wantTotals(t, findModel(t, report, "m1"), 10, 2, 0, 0)
+	if report.Tasks != 1 || report.Skipped != 1 {
+		t.Fatalf("tasks %d skipped %d, want 1 and 1", report.Tasks, report.Skipped)
+	}
+}
+
+// A session whose messages carry no metrics contributes no task, so the count
+// stays honest when the history has nothing to add.
+func TestCLIMessagesWithoutMetricsAreNotATask(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "sessions", "s1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "s1.json"), `{"session_id":"s1","started_at":"2026-11-05T00:00:00Z"}`)
+	writeFile(t, filepath.Join(dir, "s1.messages.json"), `{"messages":[{"ts":1793872800000,"modelInfo":{"id":"m1"}}]}`)
+	report := collect(t, root)
+	wantTotals(t, report.Totals, 0, 0, 0, 0)
+	if report.Tasks != 0 {
+		t.Fatalf("tasks %d, want 0", report.Tasks)
+	}
+}
+
+func writeFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

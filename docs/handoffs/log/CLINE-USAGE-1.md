@@ -14,12 +14,13 @@ What changed.
   `~/.cline/data`). `CLINE_DATA_DIR` replaces all defaults. Duplicate roots are
   deduped by real path. Missing or unreadable roots are ignored.
 - Extension parsing reads `ui_messages.json`. Only completed `api_req_started`
-  entries with input and output counters count. `partial` requests, entries with
-  no model, `subagent_usage`, `deleted_api_reqs`, malformed `text` and missing
-  counters are skipped (one each in `Skipped`). A request's model comes from its
-  `modelInfo`; otherwise a single `task_metadata.json` model labels it; several
-  metadata models group it under `Unknown model`. A malformed or empty file
-  beside a healthy task still leaves the task counted.
+  entries with input and output counters count. `partial` requests,
+  `subagent_usage`, `deleted_api_reqs`, malformed `text` and missing counters
+  are skipped (one each in `Skipped`). A request's model comes from its
+  `modelInfo`; otherwise a single `task_metadata.json` model labels it; no
+  recorded model, or several, groups it under `Unknown model` so its tokens
+  still count. A malformed or empty file beside a healthy task still leaves the
+  task counted.
 - CLI parsing reads `<data root>/sessions/<id>/<id>.json` and its
   `.messages.json`. `metadata.aggregateUsage` is the whole-session total. When
   the per-message metrics add up to it, the session keeps per-request days and
@@ -28,10 +29,12 @@ What changed.
   counted from the manifest.
 - Tokens are normalised to disjoint `input`, `output`, `cacheWrite`, `cacheRead`
   buckets; `total` is input plus output, matching the Usage page. Days are UTC.
-- `GET /usage/cline` answers with `directories`, `tasks`, `skipped`, `from`,
-  `to`, `totals`, `days` and `models`. The route uses the Usage page's account
-  browser check (writer only; viewers, account-less requests and cross-site
-  reads are refused). Registered in one line in `internal/api/api.go`.
+- `GET /api/v2/usage/cline` answers with `directories`, `tasks`, `skipped`,
+  `from`, `to`, `totals`, `days` and `models`. The route uses the Usage page's
+  account browser check (writer only; viewers, account-less requests and
+  cross-site reads are refused). Registered in one line in `internal/api/api.go`.
+  It sits under `/api/v2` because `WithHostedPages` sends `/usage/cline` (an SPA
+  page) to the SPA.
 - Web: `web/src/lib/ClineUsagePage.svelte` fetches through `terminalRequest`;
   `web/src/lib/clineUsage.ts` holds the wording. `/usage/cline` is added to the
   SPA route table, one nav entry under Usage, one page title and one render
@@ -41,7 +44,7 @@ Checked: `go test ./internal/clineusage`, the API tests (writer 200 with expecte
 totals, viewer/account-less/cross-site refused), `go test ./internal/webroute`,
 the web unit test for the range, totals, model label, empty and skipped
 sentences, and the real history at `CLINE_DATA_DIR=$HOME/.cline/data`. The real
-run counted 17 sessions with no skips; its CLI totals and the compaction cases
+run counted 7 sessions with no skips; its CLI totals and the compaction cases
 (three sessions whose message sums exceed the manifest) matched a by-hand sum of
 the manifest `aggregateUsage` values.
 

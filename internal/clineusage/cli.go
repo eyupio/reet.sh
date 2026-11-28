@@ -73,8 +73,10 @@ func (c *collector) collectCLISession(dir string) {
 	var manifest cliManifest
 	if raw != nil {
 		if len(strings.TrimSpace(string(raw))) == 0 || json.Unmarshal(raw, &manifest) != nil {
+			// A truncated manifest is still a readable session when its message
+			// file survived, so count the damage and carry on with no manifest.
 			c.skip()
-			return
+			manifest = cliManifest{}
 		}
 	}
 
@@ -86,25 +88,9 @@ func (c *collector) collectCLISession(dir string) {
 	switch {
 	case hasManifest && len(messages) > 0 && !manifestCounts.allZero() && equalCounts(manifestCounts, messageTotals):
 		// The message detail is intact: keep its per-day and per-model split.
-		for i, message := range messages {
-			if message.Metrics == nil {
-				continue
-			}
-			day := messageDays[i]
-			if day == "" {
-				day = manifestDay
-			}
-			if day == "" {
-				continue
-			}
-			model := messageModels[i]
-			if model == "" {
-				model = manifest.Model
-			}
-			input, output, cacheWrite, cacheRead := message.Metrics.values()
-			c.add(day, model, input, output, cacheWrite, cacheRead)
+		if c.addMessages(messages, messageDays, messageModels, manifest, manifestDay) {
+			c.report.Tasks++
 		}
-		c.report.Tasks++
 	case hasManifest && !(manifestCounts.allZero() && !messageTotals.allZero()):
 		if !manifestCounts.allZero() {
 			if day := manifestDay; day != "" {
@@ -114,22 +100,36 @@ func (c *collector) collectCLISession(dir string) {
 			}
 		}
 	case len(messages) > 0:
-		for i, message := range messages {
-			if message.Metrics == nil {
-				continue
-			}
-			day := messageDays[i]
-			if day == "" {
-				day = manifestDay
-			}
-			if day == "" {
-				continue
-			}
-			input, output, cacheWrite, cacheRead := message.Metrics.values()
-			c.add(day, messageModels[i], input, output, cacheWrite, cacheRead)
+		if c.addMessages(messages, messageDays, messageModels, manifest, manifestDay) {
+			c.report.Tasks++
 		}
-		c.report.Tasks++
 	}
+}
+
+// addMessages counts each message that carries metrics, reporting whether any
+// was counted so a session with no readable usage is not counted as a task.
+func (c *collector) addMessages(messages []cliMessage, days, models []string, manifest cliManifest, manifestDay string) bool {
+	counted := false
+	for i, message := range messages {
+		if message.Metrics == nil {
+			continue
+		}
+		day := days[i]
+		if day == "" {
+			day = manifestDay
+		}
+		if day == "" {
+			continue
+		}
+		model := models[i]
+		if model == "" {
+			model = manifest.Model
+		}
+		input, output, cacheWrite, cacheRead := message.Metrics.values()
+		c.add(day, model, input, output, cacheWrite, cacheRead)
+		counted = true
+	}
+	return counted
 }
 
 // cliManifestCounts prefers aggregateUsage (root plus subagents) over usage.

@@ -66,8 +66,8 @@ Under the line are the backups, folded until you open them:
   backup on the first choice's own agent is not said again when that agent's missing sign-in already is.
 
 Sign-ins are read from the machine's last answer even when the latest read could not be made; only that read is then
-said to be old. A machine that does not report an agent's sign-in (Cline, for one) is noted and never counted as a
-problem. Things still being read, such as a model list, are shown as being read, not as a problem.
+said to be old. A machine that does not report an agent's sign-in (Cline, for one) is noted once, naming every agent it
+holds for, and never counted as a problem. Things still being read, such as a model list, are shown as being read, not as a problem.
 
 A model that the machine's list does not have, a list read more than a day ago, a model list or effort levels the machine
 could not give, a missing sign-in and sign-ins the machine could not read are each worded differently, with when the

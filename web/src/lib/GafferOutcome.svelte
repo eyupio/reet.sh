@@ -240,7 +240,9 @@
   const sourceShown = $derived(tool === 'cline' && machine?.capabilities?.acpProvider === true)
   // The agents the work runs on (runTools, below).
   const needsTrust = $derived.by(() => runTools.some(id => id === 'opencode' || id === 'antigravity'))
-  const trustNames = $derived.by(() => [...new Set(runTools.filter(id => id === 'opencode' || id === 'antigravity'))].map(chatToolName).join(' and '))
+  // Who the trust is given to, in words: the agents that will run in the folder for this plan (each stage's first choice
+  // and backups), or the outcome's own agent where no stage names one. When it is needed stays the controller's rule above.
+  const trustNames = $derived.by(() => inWords([...new Set(stageTools.length ? stageTools : [tool])].filter(Boolean).map(chatToolName)))
   const limitsOk = $derived(wholeBetween(maxReviews, 1, 48) && wholeBetween(hours, 1, 168))
   const done = $derived(!!record && record.state !== 'starting')
 
@@ -427,9 +429,10 @@
   // Every agent the start can use, as the controller counts them for folder trust and YOLO: the outcome's own agent, and the
   // first choice and backups of each stage it sends, so a tier no stage uses counts for nothing. A template's stages run on
   // the crew sent for their tiers.
-  const runTools = $derived([...new Set([tool, ...(pathway ? pathwayRuns.flatMap(run => [run.member.tool, ...run.spares.map(one => one.tool)])
+  const stageTools = $derived([...new Set(pathway ? pathwayRuns.flatMap(run => [run.member.tool, ...run.spares.map(one => one.tool)])
     : template && tpl ? [...new Set(tpl.content.pipelines.flatMap(item => item.stages.map(stage => stage.tier)))].flatMap(tier => CREW_TIERS.some(one => one.tier === tier) ? agentsOf([sentFor(tier as 'heavy' | 'standard' | 'light')]) : [])
-    : sentStages.flatMap(agentsOf))])])
+    : sentStages.flatMap(agentsOf))].filter(Boolean))
+  const runTools = $derived([...new Set([tool, ...stageTools])])
   const pathwayReadiness = $derived.by(() => {
     if (!pathway) return []
     const now = Date.now(), held = machine ? accounts[machine.agentId] : undefined
@@ -818,12 +821,15 @@
           <div class="swap">
             <div class="swap-one" class:off={pastedOrder} aria-hidden={pastedOrder ? 'true' : undefined}>
               {#if provider}<p class="hint">Gaffer plans with {provider.name} · {provider.model || 'model not chosen'}. It is sent only what you type here and the project’s name, and may use provider credits.</p>{/if}
-              {#if blocker}<p class={provider&&!objective.trim()?'hint':'warning'} role={pastedOrder ? undefined : 'status'}>{blocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
+              <!-- The slot not in use keeps its height with a ghost of its line, which holds no text of its own. -->
+              {#if blocker && pastedOrder}<p class="ghost" data-ghost={blocker}></p>
+              {:else if blocker}<p class={provider&&!objective.trim()?'hint':'warning'} role="status">{blocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
             </div>
             <div class="swap-one" class:off={!pastedOrder} aria-hidden={pastedOrder ? undefined : 'true'}>
               <p class="order-line" role="status"><strong>{workOrderKind(objective)}</strong></p>
               <p class="hint">reet reads it itself: no model is asked, and nothing starts until you approve the plan.</p>
-              {#if orderBlocker}<p class="warning" role={pastedOrder ? 'status' : undefined}>{orderBlocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
+              {#if orderBlocker && !pastedOrder}<p class="ghost" data-ghost={orderBlocker}></p>
+              {:else if orderBlocker}<p class="warning" role="status">{orderBlocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
             </div>
           </div>
           {@render planProgress()}
@@ -1138,7 +1144,7 @@
   .add{justify-self:start}.adding-head{margin:0;font:600 16px/1.4 var(--sans);overflow-wrap:anywhere}
   .outside{display:grid;gap:2px}.copied{color:var(--ink)}
   .field{display:grid;gap:6px;min-width:0;align-content:start}
-  .swap{display:grid;min-width:0}.swap-one{grid-area:1/1;display:grid;gap:12px;align-content:start;min-width:0}.swap-one.off,.pair .off{visibility:hidden}
+  .swap{display:grid;min-width:0}.swap-one{grid-area:1/1;display:grid;gap:12px;align-content:start;min-width:0}.swap-one.off,.pair .off{visibility:hidden}.ghost::before{content:attr(data-ghost)}
   .order-summary{padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--tint);color:var(--ink)}.order-summary .mark{color:var(--good);font-weight:700}.order-summary:focus-visible,.warning[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .order-line{color:var(--ink)}.order-problems{margin:0;padding-left:20px;display:grid;gap:4px;overflow-wrap:anywhere}.order-problems:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .order-notes{list-style:none;margin:0;padding:0;display:grid;gap:4px;color:var(--ink-soft)}.order-notes span{color:var(--warn);font-weight:700}

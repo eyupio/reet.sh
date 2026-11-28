@@ -265,6 +265,34 @@ try{
   }
   console.log('ok - a project the person does not have is chosen by them before the plan opens')
 
+  // Folder trust names the agents that will run in the folder, and a long criterion can be read in full on a phone
+  // while it is still sent as one line.
+  {
+    const {f,w,page,dialog}=await open(390,'light')
+    try{
+      await paste(dialog,example)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      // The outcome's own agent is OpenCode, which needs the box; every stage runs on Claude Code or Codex.
+      await dialog.getByRole('combobox',{name:'Agent',exact:true}).selectOption('opencode')
+      await dialog.locator('details.crew > summary').click()
+      await dialog.getByRole('combobox',{name:'Light agent',exact:true}).selectOption('claude')
+      await expect(dialog.locator('label.trust').filter({hasText:'I trust this folder'})).toContainText('I trust this folder: Claude Code and Codex may run the plugins and customisations it finds in /work/reports-api.')
+      const long='The export keeps every column of the report in the order the page shows it, quotes any field that holds a comma, and writes dates as ISO 8601 so a spreadsheet reads them.'.padEnd(200,' x').slice(0,200)
+      const field=dialog.getByRole('textbox',{name:'Criterion 1 for pipeline 1',exact:true})
+      await field.fill(long)
+      expect(await field.evaluate(el=>[el.scrollHeight<=el.clientHeight,el.scrollWidth<=el.clientWidth,el.clientHeight>=44])).toEqual([true,true,true])
+      await field.scrollIntoViewIfNeeded();await page.mouse.move(0,0);await page.screenshot({path:`${shots}/criterion-390-light.png`})
+      // Enter adds the next criterion rather than a line break, and a pasted line break becomes a space.
+      await field.press('End');await field.press('Enter')
+      await expect(dialog.getByRole('textbox',{name:'Criterion 3 for pipeline 1',exact:true})).toBeFocused()
+      await expect(field).toHaveValue(long)
+      await dialog.getByRole('textbox',{name:'Criterion 3 for pipeline 1',exact:true}).fill('One\nline')
+      await expect(dialog.getByRole('textbox',{name:'Criterion 3 for pipeline 1',exact:true})).toHaveValue('One line')
+      expect(w.errors).toEqual([]);void f
+    }finally{await w.context.close()}
+    console.log('ok - folder trust names the agents that run, and a long criterion is read in full')
+  }
+
   // A suggested agent the machine lacks: its stages cannot start, and Approve says why.
   {
     const {w,dialog}=await open(1440,'light',{machines:noCodex})

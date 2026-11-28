@@ -542,7 +542,13 @@ func (a *agentSwitch) reconcile(ctx context.Context, features string) (terminalp
 		for i := range chats {
 			chats[i] = chats[i].ForFeatures(features)
 		}
-		return reconcileSnapshot(shellSnapshots(visible, features), chats), nil
+		snapshot := reconcileSnapshot(shellSnapshots(visible, features), chats)
+		if !terminalproto.ParseFeatures(features).Has(terminalproto.ReconcilePartialFeature) {
+			// An older controller refuses an incomplete list and would drop
+			// the machine; it gets the cut list as complete, as it always did.
+			snapshot.Complete = true
+		}
+		return snapshot, nil
 	}
 }
 

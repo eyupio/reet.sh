@@ -162,7 +162,7 @@ The default `REET_AUTH=accounts` creates one owner through the setup page on fir
 | `REET_DATA_PATH` | `./data` | Host folder for the database. Must exist and be writable by `REET_UID:REET_GID`. |
 | `REET_UID`, `REET_GID` | `1000` | User the container runs as. `init-env.sh` sets these to `id -u` / `id -g`. |
 | `REET_PORT` | `8080` | Host port for the UI. |
-| `REET_VERSION` | `latest` | Compose image tag; when exported, also selects CLI installs/upgrades (`latest`, `dev`, or a release tag). Compose additionally accepts `sha-<short>`. |
+| `REET_VERSION` | `latest` | Compose image tag; when exported, also selects CLI installs/upgrades (`latest`, `dev`, or a release tag). `latest` is the newest stable release; `dev` follows main and is unreleased. Compose additionally accepts `sha-<short>`. |
 | `REET_AUTH` | `accounts` | `accounts` (owner setup and sessions), `token` (the single `REET_TOKEN`) or `none` (trusted LAN, no sign-in). |
 | `REET_TOKEN` | empty | Accounts mode: setup bootstrap and fallback scan token until a personal token exists. Token mode: the only credential. Empty means no token. |
 | `REET_SIGNUP` | empty | Set to `open` to allow self-serve member accounts. Empty keeps accounts invite-only. |
@@ -552,7 +552,7 @@ The whole UI design studies compare Library, Workbench and Focus across the sign
 
 Version tags also publish checksummed Linux and macOS binaries through the [binary release workflow](.github/workflows/release.yml).
 
-The `Dockerfile` builds the UI and the binary and cross-compiles for `linux/amd64` and `linux/arm64`. The GitHub Actions workflow tests every push and publishes `ghcr.io/eyupio/reet.sh` (`latest`, `vX.Y.Z` and `sha-<short>` tags) from `main` and version tags.
+The `Dockerfile` builds the UI and the binary and cross-compiles for `linux/amd64` and `linux/arm64`. The GitHub Actions workflow tests every push and publishes `ghcr.io/eyupio/reet.sh`: `dev` and `sha-<short>` from `main`, and `vX.Y.Z` and `latest` from a version tag. `latest` moves only on a stable release, so a routine `docker compose pull` never runs unreleased code.
 
 
 ## Project layout

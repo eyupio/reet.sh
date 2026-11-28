@@ -144,8 +144,12 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
+          # `latest` is what docker-compose.yml pulls by default, so it moves only on a stable release tag
+          # (vX.Y.Z, no prerelease suffix). Main publishes `dev`: a routine `docker compose pull` must not run
+          # unreleased code and its migrations on a production database.
+          flavor: latest=false
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
             type=raw,value=dev,enable={{is_default_branch}}
             type=semver,pattern=v{{version}}
             type=sha,prefix=sha-

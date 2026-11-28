@@ -221,6 +221,12 @@ func (s *Service) addPipelinesOnce(uid int64, id string, in AddPipelinesInput) (
 	for _, row := range current.Sessions {
 		taken[row.Title] = true
 	}
+	// Said on its own, so a request sent twice reads as already done, not as a bad title.
+	for _, item := range in.Sessions {
+		if title := strings.TrimSpace(item.Title); taken[title] {
+			return current, invalid("sessions", "A pipeline called “"+title+"” is already in this outcome. Nothing was added. If this request was sent before, it was applied then.")
+		}
+	}
 	crew, err := s.store.GafferCrewFor(uid)
 	if err != nil {
 		return current, err
@@ -515,6 +521,14 @@ func outcomeReport(raw json.RawMessage, taken map[string]bool) (string, []store.
 // has left it meanwhile, nothing is moved, so a stage they never saw is not
 // closed on a decision made about another.
 func (s *Service) MovePipelineOn(uid int64, id, key, stage string) (store.GafferOutcome, error) {
+	return s.MovePipelinePartOn(uid, id, key, stage, "")
+}
+
+// MovePipelinePartOn is MovePipelineOn for a caller that may ask twice. The
+// parts of a split stage share its name, so part, when given, is the part
+// that was in hand: asked again once that part is closed, the next part is
+// not closed with it.
+func (s *Service) MovePipelinePartOn(uid int64, id, key, stage, part string) (store.GafferOutcome, error) {
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, err
 	}
@@ -534,6 +548,9 @@ func (s *Service) MovePipelineOn(uid int64, id, key, stage string) (store.Gaffer
 		}
 		if stage != "" && piece.Stages[piece.Stage].Label() != stage {
 			return outcomeView(o), invalid("advance", "That pipeline has already left the "+stage+" stage and is now at "+piece.Stages[piece.Stage].Label()+". Look at it again before moving it on.")
+		}
+		if part != "" && piece.Stages[piece.Stage].Part != part {
+			return outcomeView(o), invalid("advance", "That pipeline has already left the “"+part+"” part of the "+stage+" stage. Look at it again before moving it on.")
 		}
 		if err := s.movePipelineOn(uid, piece.ConversationID, "", "person"); err != nil {
 			return outcomeView(o), err

@@ -840,6 +840,17 @@ func settleStoppedOutcome(o *store.GafferOutcome) (changed bool) {
 }
 
 func (s *Service) Outcomes(uid int64) ([]store.GafferOutcome, error) {
+	rows, err := s.OutcomesInShort(uid)
+	for i := range rows {
+		rows[i] = s.withAgentUsage(uid, rows[i])
+	}
+	return rows, err
+}
+
+// OutcomesInShort is Outcomes without what each stage in hand has used and
+// what its session is doing, which cost several reads a pipeline: for a
+// listing that shows states only.
+func (s *Service) OutcomesInShort(uid int64) ([]store.GafferOutcome, error) {
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return nil, err
 	}
@@ -848,7 +859,7 @@ func (s *Service) Outcomes(uid int64) ([]store.GafferOutcome, error) {
 		return nil, err
 	}
 	for i := range rows {
-		rows[i] = withoutEvidence(s.withAgentUsage(uid, outcomeView(rows[i])))
+		rows[i] = withoutEvidence(outcomeView(rows[i]))
 	}
 	return rows, nil
 }

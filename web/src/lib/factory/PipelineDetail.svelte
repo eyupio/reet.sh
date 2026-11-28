@@ -250,8 +250,8 @@
             <li><button type="button" onclick={() => { closeMenu(true); actions.copyReport(record, menuButton) }}>Copy for your agent</button></li>
             {#if record.state === 'starting'}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.stop(record))}>Stop starting sessions</button></li>{/if}
             {#if !finished}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.releasing(record))}>Stop following</button></li>
-            {:else}{#snippet archive()}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.putAway(record, 'archive'))}>Archive</button></li>{/snippet}
-              {#snippet remove()}<li><button class="danger" type="button" disabled={busy} onclick={() => fromMenu(() => actions.deleting(record))}>Delete</button></li>{/snippet}
+            {:else}{#snippet archive()}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.putAway(record, 'archive'))}>Archive outcome</button></li>{/snippet}
+              {#snippet remove()}<li><button class="danger" type="button" disabled={busy} onclick={() => fromMenu(() => actions.deleting(record))}>Delete outcome…</button></li>{/snippet}
               {#if removeMode === 'delete'}{@render remove()}{@render archive()}{:else}{@render archive()}{@render remove()}{/if}{/if}
           {/if}
         </ul>
@@ -466,6 +466,8 @@
   .menu ul button{width:100%;min-height:40px;padding:0 12px;border:0;border-radius:6px;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
   .menu ul button:hover:not(:disabled){background:var(--line-soft)}.menu ul button:disabled{opacity:.5;cursor:default}
   .menu ul button.danger{color:var(--bad)}
+  /* On a phone the head's actions sit at the left, so a menu hung from its right edge would run off the screen. */
+  @media(max-width:599px){.menu ul{right:auto;left:0}}
   .waits{display:grid;gap:6px;padding:12px 16px;border-radius:10px;background:var(--tint);border:1px solid var(--accent)}
   .waits-head{font-weight:600}
   .advice{overflow-wrap:anywhere}.said{color:var(--muted);overflow-wrap:anywhere}

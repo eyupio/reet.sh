@@ -12,7 +12,9 @@
   // The page passes the hash-link `id` (and any other attributes) in `rest`.
   // With `detailsHref`, Details is a link to that address (Home); without it, a button that calls `ondetails` (the Factory).
   // With `sessionHref`, a card that waits on the person also links to the stage's session, so what the agent did can be read before choosing.
-  let { item, layout, pipeline, selected = false, busy = false, permission, sessionId = '', sessionHref = '', usable, onchoose, ondetails, detailsHref = '', onanswered, ...rest }: {
+  // With `sessionLabel` too, every other card links there under that label: the session is where the work is.
+  // `putaway` is the one way to clear a finished outcome from the list itself; `note` says why a card cannot be cleared yet.
+  let { item, layout, pipeline, selected = false, busy = false, permission, sessionId = '', sessionHref = '', sessionLabel = '', putaway, note = '', usable, onchoose, ondetails, detailsHref = '', onanswered, ...rest }: {
     item: FactoryItem
     layout: 'card' | 'row' | 'compact'
     pipeline: 'labelled' | 'circles' | 'dots'
@@ -21,6 +23,9 @@
     permission?: NonNullable<NeedCard['approval']>
     sessionId?: string
     sessionHref?: string
+    sessionLabel?: string
+    putaway?: { label: string; run: () => void }
+    note?: string
     usable: (choice: NeedChoice) => boolean
     onchoose: (choice: NeedChoice) => void
     ondetails: () => void
@@ -43,7 +48,11 @@
   // neither needs the detail. With no backup the other model is the filled button already.
   const recover = $derived(!item.archived && filled?.id !== 'replace-worker' ? item.need?.choices.find(choice => choice.id === 'replace-worker' && usable(choice)) : undefined)
   // The session is a link on the card, not a button: it is a place to go. When opening it is the filled choice, that button does it.
-  const session = $derived(!item.archived && sessionHref ? item.need?.choices.find(choice => choice.id === 'open' && !choice.primary && usable(choice)) : undefined)
+  const session = $derived.by(() => {
+    if (item.archived || !sessionHref) return ''
+    const offered = item.need?.choices.find(choice => choice.id === 'open' && !choice.primary && usable(choice))?.label
+    return offered ?? (filled?.id === 'open' || filled?.id === 'answer' ? '' : sessionLabel)
+  })
   const tone = $derived(item.kind === 'failed' || (item.section === 'waiting' && item.need?.problem) ? 'bad' : item.section === 'waiting' ? 'you' : item.kind === 'running' ? 'good' : 'plain')
   // What the stage's agent is doing, so the person can judge before opening its session.
   const activity = $derived.by(() => { const text = item.agent ? agentActivity(item.agent, Date.now()).text : ''; return text ? `Agent: ${text[0].toLowerCase()}${text.slice(1)}` : '' })
@@ -94,9 +103,10 @@
     {@render head(true)}
     {@render stages(size)}
     {@render why()}
+    {#if note}<p class="activity">{note}</p>{/if}
     <!-- An approval's command and its Allow and Deny sit above the row of buttons, so Details never squeezes them. -->
     {#if item.kind === 'approval' && permission && !item.archived}{@render approval()}{/if}
-    <div class="buttons" data-floating-clearance="avoid">{@render buttons(false)}{#if session}<a class="btn quiet" href={sessionHref} aria-label={`${session.label} for ${item.title}`}>{session.label}</a>{/if}</div>
+    <div class="buttons" data-floating-clearance="avoid">{@render buttons(false)}{#if session}<a class="btn quiet" href={sessionHref} aria-label={`${session} for ${item.title}`}>{session}</a>{/if}{#if putaway}<button type="button" class="btn quiet" disabled={busy} aria-label={`${putaway.label}: ${short(item.objective)}`} onclick={putaway.run}>{putaway.label}</button>{/if}</div>
   </article>
 {/snippet}
 

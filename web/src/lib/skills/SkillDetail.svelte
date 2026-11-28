@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { getSkillHistory, listLists, putBackSkillVersion, UnauthorizedError, type ListRef, type SkillRow, type SkillVersion } from '../api'
+  import { getSkillHistory, getSkillPreferences, listLists, putBackSkillVersion, saveSkillPreferences, UnauthorizedError, type ListRef, type SkillPin, type SkillRow, type SkillVersion } from '../api'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import CopyButton from '../CopyButton.svelte'
   import UpdateFromOriginalDialog from './UpdateFromOriginalDialog.svelte'
@@ -9,7 +9,7 @@
   // A skill, opened: where it is on each machine, its tags and lists, where it came from, its notes and what to do with
   // it. Nothing here chooses machines: it reports them. Each write goes through the page (the props below), which keeps
   // the row and says what happened; a refusal shows here, beside what was pressed.
-  let { row, id, canWrite, machines = 0, tagNames = [], onnotes, ontag, onlist, onpublish, onuseversion, onoriginal, onputback, onerror }: {
+  let { row, id, canWrite, machines = 0, tagNames = [], onlike, onnotes, ontag, onlist, onpublish, onuseversion, onoriginal, onputback, onerror }: {
     row: SkillRow
     /** The detail's element id, which the name's aria-controls names. */
     id: string
@@ -17,6 +17,7 @@
     /** Every tag the library uses, offered as the person types one. */
     tagNames?: string[]
     /** Each write resolves once saved and rejects with why it wasn't. */
+    onlike: (row: SkillRow) => void
     onnotes: (row: SkillRow, notes: string) => Promise<void>
     ontag: (row: SkillRow, name: string) => Promise<void>
     onlist: (row: SkillRow, list: ListRef) => Promise<void>
@@ -99,6 +100,60 @@
     } finally {
       tagBusy = false
     }
+  }
+
+  // Pin for kinds of work. The whole set is saved together, so a stale form
+  // is refused and reloaded rather than overwriting someone else's edit.
+  const STAGES = ['plan', 'design', 'code', 'review', 'test', 'pr', 'babysit', 'merge']
+  const SCENARIOS = ['feature', 'bugfix', 'refactor', 'documentation']
+  const DESIGNS = ['api', 'data', 'concurrency', 'security', 'reliability', 'frontend']
+  const TESTS = ['unit', 'integration', 'end-to-end', 'regression', 'performance', 'security', 'accessibility']
+  let pinning = $state(false)
+  let pinBusy = $state(false)
+  let pinProblem = $state('')
+  let pins = $state<SkillPin[]>([])
+  let pinVersion = $state(0)
+  let pinStage = $state('')
+  let pinScenario = $state('')
+  let pinDesign = $state('')
+  let pinTest = $state('')
+  const skillID = $derived('library:' + row.id)
+  const myPins = $derived(pins.filter(p => p.skillId === skillID))
+  async function startPin() {
+    pinning = true
+    pinProblem = ''
+    try {
+      const prefs = await getSkillPreferences()
+      pins = prefs.pins
+      pinVersion = prefs.version
+    } catch (err) {
+      pinning = false
+      refused(err)
+    }
+  }
+  async function savePins(next: SkillPin[]) {
+    pinBusy = true
+    pinProblem = ''
+    try {
+      const saved = await saveSkillPreferences({ version: pinVersion, pins: next })
+      pins = saved.pins
+      pinVersion = saved.version
+    } catch (err) {
+      if (err instanceof UnauthorizedError) { onerror(err); return }
+      pinProblem = err instanceof Error ? err.message : String(err)
+    } finally {
+      pinBusy = false
+    }
+  }
+  async function addPin(e: SubmitEvent) {
+    e.preventDefault()
+    if (pinBusy) return
+    await savePins([...pins, { skillId: skillID, stage: pinStage, scenario: pinScenario, designType: pinDesign, testType: pinTest }])
+    pinStage = ''; pinScenario = ''; pinDesign = ''; pinTest = ''
+  }
+  async function removePin(pin: SkillPin) {
+    if (pinBusy) return
+    await savePins(pins.filter(p => p !== pin))
   }
 
   // Add to list: the person's lists this skill is not on yet, read when asked for.
@@ -305,6 +360,32 @@
           </form>
         {/if}
       </section>
+      {#if canWrite && row.shelfId}
+        <section aria-labelledby={`${uid}-pin`}>
+          <h4 id={`${uid}-pin`}>Pin for</h4>
+          {#if myPins.length}
+            <ul class="chip-list" aria-label={`Pins for ${row.name}`}>
+              {#each myPins as pin (pin.skillId + ':' + (pin.stage ?? '') + ':' + (pin.scenario ?? '') + ':' + (pin.designType ?? '') + ':' + (pin.testType ?? ''))}
+                <li>{[pin.stage, pin.scenario, pin.designType, pin.testType].filter(Boolean).join(', ') || 'any work'}
+                  <button type="button" class="link" disabled={pinBusy} onclick={() => removePin(pin)}>Remove</button></li>
+              {/each}
+            </ul>
+          {/if}
+          {#if !pinning}<button type="button" class="link" onclick={startPin}>Pin for…</button>{/if}
+          {#if pinning}
+            <form class="inline" onsubmit={addPin}>
+              <label>Stage<select bind:value={pinStage}><option value="">Any</option>{#each STAGES as s (s)}<option value={s}>{s}</option>{/each}</select></label>
+              <label>Scenario<select bind:value={pinScenario}><option value="">Any</option>{#each SCENARIOS as s (s)}<option value={s}>{s}</option>{/each}</select></label>
+              <label>Design<select bind:value={pinDesign}><option value="">Any</option>{#each DESIGNS as s (s)}<option value={s}>{s}</option>{/each}</select></label>
+              <label>Test<select bind:value={pinTest}><option value="">Any</option>{#each TESTS as s (s)}<option value={s}>{s}</option>{/each}</select></label>
+              <button type="submit" class="btn primary" aria-busy={pinBusy} disabled={pinBusy}>Pin</button>
+              <button type="button" class="btn" onclick={() => (pinning = false)}>Done</button>
+            </form>
+          {/if}
+          {#if pinProblem}<p class="problem" role="alert">{pinProblem}</p>{/if}
+          <p class="hint">Pins let Gaffer and chat pick this skill for matching work.</p>
+        </section>
+      {/if}
       <section aria-labelledby={`${uid}-lists`}>
         <h4 id={`${uid}-lists`}>Lists</h4>
         <div class="chips">
@@ -353,6 +434,7 @@
         {/if}
       </section>
       <div class="uses">
+        {#if canWrite}<button type="button" class="btn" aria-pressed={row.liked} onclick={() => onlike(row)}>{row.liked ? 'Liked' : 'Like'}</button>{/if}
         {#if canWrite}<a class="btn" href={editHref} aria-label={`Edit ${row.name}`}>Edit</a>{/if}
         <CopyButton text={copyPrompt(row)} label="Copy prompt" ariaLabel={`Copy prompt for ${row.name}`} />
         {#if canWrite && row.published}

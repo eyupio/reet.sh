@@ -100,7 +100,7 @@
     {/if}
   </div>
   {#if open}
-    <SkillDetail {row} id={detailId} {canWrite} {machines} {tagNames} {onnotes} {ontag} {onlist} {onpublish} {onuseversion} {onoriginal} {onputback} {onerror} />
+    <SkillDetail {row} id={detailId} {canWrite} {machines} {tagNames} {onlike} {onnotes} {ontag} {onlist} {onpublish} {onuseversion} {onoriginal} {onputback} {onerror} />
   {/if}
 </li>
 

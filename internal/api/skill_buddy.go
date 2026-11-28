@@ -94,7 +94,10 @@ func (s *server) buddyCatalogue(uid int64) ([]skillbuddy.Skill, error) {
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.st.LibraryFor(uid)
+	// One copy of each skill, as the Skills page lists them: a machine's copy
+	// of a skill the library also holds from its source would be the same
+	// skill recommended twice, and the linked one is what machines are sent.
+	items, err := s.st.LibraryViewFor(uid)
 	if err != nil {
 		return nil, err
 	}

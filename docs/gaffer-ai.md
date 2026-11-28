@@ -474,13 +474,21 @@ in the session can be read in full enough to hand over.
 
 ### YOLO and merging by itself
 
+The account default today is **Let new pipelines merge by themselves** in Gaffer
+settings, off by default, and you can change it for any one outcome when you
+approve its plan. A planned change moves it to **Factory settings**, with **Wait
+for approval** and **Merge by itself**, so each new pipeline records the default
+when it is created and existing pipelines are not changed; see
+[Merging](factory.md#merging).
+
 A pipeline whose agent runs on YOLO acts without asking you. Letting it merge
 by itself as well would leave nothing stopping for you between the code and
 the merge, so it takes a separate confirmation: on the **Merge** line of
 **Settings for this outcome**, **Let it merge by itself** asks you to confirm for
-a YOLO pipeline. Until you do,
-the pipeline stops at **Ready to merge** and its Merge line reads "Waits for
-you (YOLO)", whatever was ticked when the outcome was approved.
+a YOLO pipeline. Until you confirm, the pipeline stops at **Ready to merge** and
+its Merge line reads "Waits for you (YOLO)", whatever was ticked when the
+outcome was approved. With approvals set to YOLO, merging by itself removes the
+last human gate before code lands.
 
 ### Whether your choice of agent, model and effort was applied
 

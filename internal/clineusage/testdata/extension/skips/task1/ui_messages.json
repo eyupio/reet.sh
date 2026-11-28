@@ -1,0 +1,10 @@
+[
+  {"say": "api_req_started", "ts": 1793872800000, "text": "{\"tokensIn\":100,\"tokensOut\":20,\"cacheWrites\":5,\"cacheReads\":3,\"modelInfo\":{\"id\":\"model-a\"}}"},
+  {"say": "api_req_started", "ts": 1793872800000, "text": "{\"tokensIn\":500,\"tokensOut\":500,\"cacheWrites\":0,\"cacheReads\":0,\"partial\":true,\"modelInfo\":{\"id\":\"model-a\"}}"},
+  {"say": "api_req_started", "ts": 1793872800000, "text": "{\"tokensIn\":9,\"tokensOut\":9,\"cacheWrites\":0,\"cacheReads\":0}"},
+  {"say": "subagent_usage", "ts": 1793872800000, "text": "{}"},
+  {"say": "deleted_api_reqs", "ts": 1793872800000, "text": "{}"},
+  {"say": "api_req_started", "ts": 1793872800000, "text": "{not json"},
+  {"say": "api_req_started", "ts": 1793872800000, "text": "{\"tokensIn\":7,\"cacheWrites\":0,\"cacheReads\":0,\"modelInfo\":{\"id\":\"model-a\"}}"},
+  {"say": "text", "ts": 1793872800000, "text": "an ordinary message, not usage"}
+]

@@ -1,0 +1,4 @@
+{"messages": [
+  {"ts": 1793872800000, "modelInfo": {"id": "m1"}, "metrics": {"inputTokens": 400, "outputTokens": 40, "cacheWriteTokens": 10, "cacheReadTokens": 20}},
+  {"ts": 1793959200000, "modelInfo": {"id": "m2"}, "metrics": {"inputTokens": 50, "outputTokens": 5, "cacheWriteTokens": 0, "cacheReadTokens": 0}}
+]}

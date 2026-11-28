@@ -1,0 +1,9 @@
+{
+  "session_id": "s1",
+  "started_at": "2026-11-06T09:00:00Z",
+  "status": "completed",
+  "model": "root-model",
+  "metadata": {
+    "aggregateUsage": {"inputTokens": 60, "outputTokens": 6, "cacheReadTokens": 0, "cacheWriteTokens": 0}
+  }
+}

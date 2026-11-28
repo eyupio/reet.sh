@@ -166,7 +166,7 @@ try {
    await expect(more).toBeVisible()
    const links = await more.getByRole('link').allInnerTexts()
    // Neither Control (folded into Home and Machines) nor Activity (in the account) is under More any more.
-   expect(links.map(t=>t.replace(/\s+/g,' ').trim())).toEqual(['Skills','Library','Prompts','Setups','Lists','Write a skill','Skill insights','Usage','Teams & organisations','Community','Support','Documentation','Personal settings Applies to your account','Instance administration Applies to everyone on this instance'])
+   expect(links.map(t=>t.replace(/\s+/g,' ').trim())).toEqual(['Skills','Library','Prompts','Setups','Lists','Write a skill','Skill insights','Usage','Cline usage','Teams & organisations','Community','Support','Documentation','Personal settings Applies to your account','Instance administration Applies to everyone on this instance'])
    // Where the account menu is only a circle, More lists both kinds of settings and says who each applies to.
    await expect(more.getByRole('region',{name:'Settings'}).getByRole('link')).toHaveCount(2)
    await expect(more.getByRole('link',{name:'Personal settings'})).toHaveAttribute('href','/account/profile')
@@ -283,10 +283,10 @@ try {
   await tabs(page).getByRole('button',{name:'More',exact:true}).click()
   const more = page.getByRole('navigation',{name:'More pages'})
   const names = await more.getByRole('link').allInnerTexts()
-  expect(names.map(t=>t.trim())).toEqual(['Library','Prompts','Setups','Lists','Write a skill','Skill insights','Usage','Teams & organisations','Community','Support','Documentation'])
+  expect(names.map(t=>t.trim())).toEqual(['Library','Prompts','Setups','Lists','Write a skill','Skill insights','Usage','Cline usage','Teams & organisations','Community','Support','Documentation'])
   await expect(more.getByRole('region',{name:'Skills & tools'}).getByRole('link')).toHaveText(['Library','Prompts','Setups','Lists','Write a skill','Skill insights'])
   await expect(more.getByRole('region',{name:'Help & community'}).getByRole('link')).toHaveText(['Community','Support','Documentation'])
-  await expect(more.getByRole('region',{name:'Workspace'}).getByRole('link')).toHaveText(['Usage','Teams & organisations'])
+  await expect(more.getByRole('region',{name:'Workspace'}).getByRole('link')).toHaveText(['Usage','Cline usage','Teams & organisations'])
   const hrefs = [...await tabs(page).getByRole('link').evaluateAll(els=>els.map(e=>e.getAttribute('href'))), ...await more.getByRole('link').evaluateAll(els=>els.map(e=>e.getAttribute('href')))]
   for (const former of ['/machines','/sessions','/skills','/profiles','/shared','/community','/support','/spaces','/hosting'])
    expect(hrefs, `${former} is reachable`).toContain(former)

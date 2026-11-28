@@ -76,4 +76,5 @@
   .signout:hover, .signout:focus-visible, .admin:hover, .admin:focus-visible { color: var(--ink); text-decoration: underline; }
   @media (pointer: coarse) { .signout, .admin { min-height: 44px; } }
   @media (max-width: 560px) { footer { padding: 0 16px; } .descriptor { display: none; } }
+@media(pointer:coarse){footer a{display:inline-flex;align-items:center;min-height:44px}}
 </style>

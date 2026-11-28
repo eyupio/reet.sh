@@ -8,7 +8,7 @@
   // New tab: a plain shell on a machine, in a folder (typed, or found with the machine's folder browser). It starts on the
   // focused pane's machine and folder. Opening it is the press that starts the shell; nothing starts before. A pane's
   // Choose a folder and Choose a machine use the same fields under their own title (`fixed` keeps the pane's machine).
-  let { machines, agentId: startAgent = '', dir: startDir = '', title = 'New tab', aside = 'A plain shell, in the folder you choose.', submit: submitLabel = 'Open tab', busyLabel = 'Opening…', fixed = false, browsing = false, oncreate, onclose }: {
+  let { machines, agentId: startAgent = '', dir: startDir = '', title = 'New tab', aside = 'A plain shell, in the folder you choose.', submit: submitLabel = 'Open tab', busyLabel = 'Opening…', fixed = false, browsing = false, beside: canBeside = false, oncreate, onclose }: {
     machines: TerminalMachine[]
     agentId?: string
     dir?: string
@@ -20,8 +20,10 @@
     fixed?: boolean
     /** The machine's folder browser is open from the start. */
     browsing?: boolean
-    /** Starts the shell and adds the tab; a refusal is thrown and shown here. */
-    oncreate: (agentId: string, dir: string) => Promise<void>
+    /** Offer to open the shell as a pane beside the focused one, on this tab, instead of in a tab of its own. */
+    beside?: boolean
+    /** Starts the shell and adds the tab, or the pane when `beside`; a refusal is thrown and shown here. */
+    oncreate: (agentId: string, dir: string, beside: boolean) => Promise<void>
     onclose: () => void
   } = $props()
 
@@ -35,7 +37,7 @@
   // svelte-ignore state_referenced_locally
   let dir = $state(agentId === startAgent ? startDir : '')
   // svelte-ignore state_referenced_locally
-  let browse = $state(browsing), busy = $state(false), error = $state('')
+  let browse = $state(browsing), busy = $state(false), error = $state(''), where = $state<'tab' | 'beside'>('tab')
   const machine = $derived(usable.find(m => m.agentId === agentId))
   const canBrowse = $derived(!!machine?.ready && !!machine.capabilities?.browse && !machine.capabilities.browseOff)
 
@@ -52,7 +54,7 @@
     if (problem) { error = problem; return }
     busy = true; error = ''
     try {
-      await oncreate(machine.agentId, folder)
+      await oncreate(machine.agentId, folder, canBeside && where === 'beside')
       dialog?.close()
       onclose()
     } catch (e) {
@@ -78,12 +80,16 @@
       <label class="field"><span>Folder <small>Leave empty for the machine’s home folder</small></span>
         <div class="folder"><input aria-label="Folder" bind:value={dir} placeholder="~/project" autocomplete="off" spellcheck="false" /><button type="button" class="btn" disabled={!canBrowse} title={canBrowse ? '' : 'This machine cannot list its folders just now.'} onclick={() => (browse = !browse)}>Browse</button></div>
       </label>
+      {#if canBeside}<fieldset class="where"><legend>Open it</legend>
+        <label><input type="radio" name={`${titleId}-where`} value="tab" bind:group={where} /> In a new tab</label>
+        <label><input type="radio" name={`${titleId}-where`} value="beside" bind:group={where} /> Beside the focused pane</label>
+      </fieldset>{/if}
       {#if browse && machine}<FolderBrowser agentId={machine.agentId} host={machine.host} session={browseId} start={dir} chosen={dir} serial={job => job()} onuse={picked => { dir = picked.path; browse = false }} />{/if}
     {/if}
     {#if error}<p class="bad" role="alert">{error}</p>{/if}
     <div class="actions" data-shell-foot>
       <button type="button" class="btn quiet" onclick={close}>Cancel</button>
-      <button type="submit" class="btn primary" disabled={!machine || unavailable || busy} aria-busy={busy}>{busy ? busyLabel : submitLabel}</button>
+      <button type="submit" class="btn primary" disabled={!machine || unavailable || busy} aria-busy={busy}>{busy ? busyLabel : canBeside && where === 'beside' ? 'Open pane' : submitLabel}</button>
     </div>
   </form>
 </dialog>
@@ -95,6 +101,11 @@
   h2 { margin: 0; font: 600 1.5rem/1.15 var(--serif); letter-spacing: -0.02em; }
   p { margin: 0; color: var(--muted); }
   .field { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+  .where { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; min-width: 0; }
+  .where legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+  .where label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+  .where input { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
+  .where input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .field small { font-weight: 400; color: var(--muted); font-size: 14px; }
   .folder { display: flex; gap: 8px; }
   .folder input { flex: 1; font-family: var(--mono); }

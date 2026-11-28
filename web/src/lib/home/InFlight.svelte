@@ -211,4 +211,5 @@
     .group-by .lead { display: none; }
     header { gap: 8px; }
   }
+@media(pointer:coarse){a[href='/sessions?view=list']{display:inline-flex;align-items:center;min-height:44px}}
 </style>

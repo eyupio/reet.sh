@@ -37,7 +37,7 @@ func newCrewMachine(t *testing.T) crewMachine {
 	caps.AgentsV2, caps.ACPLiveControls, caps.ACPStartOptions, caps.ACPAgentOptions = true, true, true, true
 	agents := []terminalproto.ACPAgent{
 		{Tool: "claude", Adapter: "claude-agent-acp", State: "available", MinimumVersion: "1", Options: []terminalproto.ACPAgentOption{{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"default", "low", "medium", "high"}}}},
-		{Tool: "codex", Adapter: "codex-acp", State: "available", MinimumVersion: "1"},
+		{Tool: "codex", Adapter: "codex-acp", State: "available", MinimumVersion: "1", Options: []terminalproto.ACPAgentOption{{ID: "reasoning_effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"low", "medium", "high", "xhigh", "max", "ultra"}}}},
 		{Tool: "opencode", Adapter: "opencode", State: "available", MinimumVersion: "1.19.5"},
 	}
 	caps.ACPAgents = &agents
@@ -354,6 +354,24 @@ func TestMCPCrewTakesAnEffortWhereNoneIsListed(t *testing.T) {
 	}
 }
 
+// An effort only a chat agent offers, such as Codex's ultra, is read as the
+// effort of a crew member and applied over MCP when the machine lists it.
+func TestMCPCrewAppliesAnEffortOnlyAChatAgentOffers(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	accounts := []terminalproto.AgentAccount{{Tool: "codex", State: terminalproto.AccountSignedIn, Method: "subscription", LimitsState: terminalproto.AccountLimitsNotAsked}}
+	if err := m.s.st.SaveMachineAccountsFor(m.user.ID, m.agent, accounts, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := crewStart(m, m.write, "crew: heavy=codex/gpt-5/ultra\n"); err != nil {
+		t.Fatal(err)
+	}
+	o, _ := m.s.st.GafferOutcomeFor(m.user.ID, crewOutcomes(t, m)[0].ID)
+	if code := o.Sessions[0].Stages[0]; code.Tool != "codex" || code.Model != "gpt-5" || code.Effort != "ultra" {
+		t.Fatalf("code stage: %+v", code)
+	}
+}
+
 // A model with slashes is checked whole against the machine's list, and a
 // partial list refuses nothing it does not hold, and says it is partial.
 func TestMCPCrewChecksModelsWithSlashes(t *testing.T) {
@@ -405,7 +423,7 @@ func TestMCPCrewRefusals(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "low, medium, high") {
 		t.Fatalf("efforts to choose from: %v", err)
 	}
-	_, err = crewStart(m, m.write, "crew: heavy=codex\n")
+	_, err = crewStart(m, m.write, "crew: heavy=codex/gpt-5/ultra\n")
 	if err == nil || !strings.Contains(err.Error(), "Claude Code (claude), OpenCode (opencode)") {
 		t.Fatalf("agents to choose from: %v", err)
 	}

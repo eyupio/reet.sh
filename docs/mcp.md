@@ -271,7 +271,8 @@ agent the project's machine can run as a Factory chat and has not reported signe
 when the machine names none); `saved_tiers`, the tiers with a saved crew; and a `note`. A model the list does not hold is
 refused on start only when the list is listed and whole; an effort only when efforts are listed. A crew member is
 `agent[/model[/effort]]`, and a model may hold slashes (`opencode/anthropic/claude-sonnet-4-5/high`): with three or more
-parts the last is the effort only when it is `low`, `medium`, `high`, `xhigh` or `max`. Nothing about plans or accounts
+parts the last is the effort only when it is one of the efforts agents offer (`low`, `medium`, `high`, `xhigh`, `max`,
+`ultra`), never `default`. Nothing about plans or accounts
 is included.
 
 `reet_get_work_report` (a read) takes `outcome_id` and answers `report`: the outcome as a Markdown work report for an outside

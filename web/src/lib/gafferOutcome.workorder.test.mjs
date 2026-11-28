@@ -174,3 +174,10 @@ test('an address an agent elsewhere cannot reach is told apart', () => {
   for (const host of ['localhost', 'LOCALHOST', '127.0.0.1', '127.4.5.6', '[::1]', '::1', '10.0.0.8', '192.168.1.20', '172.16.0.1', '172.31.255.1', 'reet.local', 'box.lan', 'Box.LAN']) assert.equal(o.privateHost(host), true, host)
   for (const host of ['reet.example.test', '172.15.0.1', '172.32.0.1', '11.0.0.1', '192.169.0.1', 'localhost.example.com', 'lan.example.com']) assert.equal(o.privateHost(host), false, host)
 })
+
+test('an effort only a chat agent offers is kept from a work order to what is sent', () => {
+  const crew = { heavy: { tool: 'opencode', model: '' }, standard: { tool: 'opencode', model: '' }, light: { tool: 'opencode', model: '' } }
+  const out = o.workOrderCrew(crew, { heavy: { tool: 'codex', model: 'gpt-5', effort: 'ultra' } })
+  const sent = o.withReportedEfforts(o.stagePlan(['plan'], out.crew, true), tool => tool === 'codex' ? ['', 'low', 'ultra'] : [''])
+  assert.deepEqual(sent.map(s => [s.tool, s.model, s.effort]), [['codex', 'gpt-5', 'ultra']])
+})

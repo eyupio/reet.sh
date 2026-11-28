@@ -476,7 +476,8 @@ func workOrderCrew(raw string, bad func(string)) map[string]WorkOrderMember {
 
 // workOrderMember reads one <agent>[/<model>[/<effort>]]. A model may hold
 // slashes (OpenCode's are provider/model), so with three or more parts the
-// last is the effort only when it is one of reet's effort words; otherwise
+// last is the effort only when terminalproto.CrewEffortWord says so (an effort
+// level reet or a built-in chat agent knows, never "default"); otherwise
 // everything after the agent is the model. Two parts are always agent and
 // model. An empty part is refused.
 func workOrderMember(who string, bad func(string)) (WorkOrderMember, bool) {
@@ -486,7 +487,7 @@ func workOrderMember(who string, bad func(string)) (WorkOrderMember, bool) {
 		parts[i] = strings.TrimSpace(parts[i])
 	}
 	member := WorkOrderMember{Tool: parts[0]}
-	if rest := parts[1:]; len(rest) > 1 && terminalproto.ValidEffort(rest[len(rest)-1]) && rest[len(rest)-1] != "" {
+	if rest := parts[1:]; len(rest) > 1 && terminalproto.CrewEffortWord(rest[len(rest)-1]) {
 		member.Model, member.Effort = strings.Join(rest[:len(rest)-1], "/"), rest[len(rest)-1]
 	} else {
 		member.Model = strings.Join(rest, "/")

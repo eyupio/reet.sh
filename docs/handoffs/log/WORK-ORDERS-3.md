@@ -10,7 +10,9 @@ plan: `docs/superpowers/plans/2026-11-28-work-order-crew.md`.
 - `crew: heavy=claude/opus/high > codex > opencode`: up to 3 backups per tier after `>`. A backup equal to the first
   choice, or named twice, is dropped. Too many, an unknown agent or an empty `>` is a problem with its line.
 - Slashes in a member: the first part is the agent; with three or more parts the last is the effort only when it is
-  one of reet's effort words (`terminalproto.ValidEffort`: low, medium, high, xhigh, max) and everything between is the
+  an effort word (`terminalproto.CrewEffortWord`: the CLI levels low, medium, high, xhigh, max and the chat-only
+  `ultra` Codex offers; an `internal/acpagent` test fails if a built-in agent advertises one it lacks; `default` is
+  never one, so the agent's default is an effort left out) and everything between is the
   model, slashes kept (`opencode/anthropic/claude-sonnet-4-5/high`); otherwise everything after the agent is the
   model. Two parts are always agent and model (`claude/high` is a model called high). An empty part is refused.
 - A tier's reason in brackets: `tiers: code=heavy (parses untrusted input, twice)`, and `tier: heavy (why)` under a
@@ -71,6 +73,10 @@ plan: `docs/superpowers/plans/2026-11-28-work-order-crew.md`.
 - Hooks tests: `Ran 31 tests … OK`. `mkdocs build --strict` and `python3 scripts/check-docs.py`: `Docs checks passed:
   77 pages`.
 - The design detector on the changed files found one thing, the older connect-card stripe noted below.
+
+**After the automated review.** The effort words first followed `ValidEffort` alone, so `codex/gpt-5/ultra` read as model
+`gpt-5/ultra`; they now include every level a built-in chat agent offers (see above), and a crew naming `ultra` is
+applied over MCP where the machine lists it.
 
 **Fix wave after review.** Slashed models (above); the clipboard write inside the click (above); a model list the
 machine marks partial is reported as `modelsPartial` and the note says such a model is checked when the stage starts;

@@ -55,8 +55,12 @@ between slashes so:
 
 - The first part is the agent.
 - With two parts, the second is the model, whatever it is: `claude/high` is a model called `high`, not an effort.
-- With three or more, the last part is the effort only when it is `low`, `medium`, `high`, `xhigh` or `max`, and
-  everything between is the model. Otherwise everything after the agent is the model.
+- With three or more, the last part is the effort only when it is an effort word, and everything between is the
+  model. Otherwise everything after the agent is the model. The effort words are the efforts agents offer, as the crew
+  list gives them: `low`, `medium`, `high`, `xhigh`, `max` and `ultra`. Name only an effort the list gives for that
+  agent.
+- `default` is not an effort: for the agent's own default, leave the effort out. `claude/opus/default` is a model
+  called `opus/default`.
 - An empty part (`claude//high`, `codex/`, a slash at either end) is refused.
 
 ```

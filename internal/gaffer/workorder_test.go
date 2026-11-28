@@ -287,6 +287,8 @@ func TestWorkOrderCrewModelsWithSlashes(t *testing.T) {
 		"opencode/anthropic/claude-sonnet-4-5/high": {Tool: "opencode", Model: "anthropic/claude-sonnet-4-5", Effort: "high"},
 		"opencode/openrouter/anthropic/opus/max":    {Tool: "opencode", Model: "openrouter/anthropic/opus", Effort: "max"},
 		"claude/high":                               {Tool: "claude", Model: "high"},
+		"codex/gpt-5/ultra":                         {Tool: "codex", Model: "gpt-5", Effort: "ultra"},
+		"claude/opus/default":                       {Tool: "claude", Model: "opus/default"},
 		"codex":                                     {Tool: "codex"},
 	} {
 		if got := mustParseWorkOrder(t, head+"crew: heavy="+who+"\n"+pipe).Crew["heavy"]; !reflect.DeepEqual(got, want) {

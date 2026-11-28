@@ -446,6 +446,7 @@ func (s *server) routes() http.Handler {
 	s.registerModelRoutes(mux)
 	s.registerAccountRoutes(mux)
 	s.registerUsageRoutes(mux)
+	mux.HandleFunc("GET /usage/cline", s.terminalAccess(s.sameOriginRead(s.clineUsage), true))
 	s.registerSkillBuddy(mux)
 	s.registerSoftwareRoutes(mux)
 	s.registerSetupFleetRoutes(mux)

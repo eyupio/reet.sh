@@ -71,6 +71,7 @@
     Prompts: () => loadPage(() => import('./lib/Prompts.svelte')),
     SkillInsights: () => loadPage(() => import('./lib/SkillInsights.svelte')),
     Usage: () => loadPage(() => import('./lib/UsagePage.svelte')),
+    ClineUsage: () => loadPage(() => import('./lib/ClineUsagePage.svelte')),
     SignIn: () => loadPage(() => import('./lib/SignIn.svelte')),
     SignUp: () => loadPage(() => import('./lib/SignUp.svelte')),
     Notifications: () => loadPage(() => import('./lib/Notifications.svelte')),
@@ -154,6 +155,7 @@
   // Usage: each agent's plan left and the tokens its sessions reported, for the accounts that have Sessions.
   const isSkillInsights = location.pathname === '/skill-insights' || location.pathname === '/skill-insights/'
   const isUsage = location.pathname === '/usage' || location.pathname === '/usage/'
+  const isClineUsage = location.pathname === '/usage/cline' || location.pathname === '/usage/cline/'
   // Without Sessions access (a viewer, a token or an open instance) /sessions shows Machines, as /terminals did.
   const isMachines = isSync || isTerminals || isSessions || location.pathname === '/machines' || ['/account/machines', '/account/sync'].includes(location.pathname)
   const isAdmin = location.pathname.startsWith('/admin')
@@ -226,7 +228,7 @@
     { href: '/profiles', label: 'Setups', group: 'Skills & tools', current: isProfiles },
     { href: '/shared', label: 'Lists', group: 'Skills & tools', current: isShared || isList },
     ...(canWrite ? [{ href: '/hosting', label: 'Write a skill', group: 'Skills & tools', current: isHosting }] : []),
-    ...(sessionsAccess ? [{ href: '/usage', label: 'Usage', group: 'Workspace', current: isUsage }, { href: '/skill-insights', label: 'Skill insights', group: 'Skills & tools', current: isSkillInsights }] : []),
+    ...(sessionsAccess ? [{ href: '/usage', label: 'Usage', group: 'Workspace', current: isUsage }, { href: '/usage/cline', label: 'Cline usage', group: 'Workspace', current: isClineUsage }, { href: '/skill-insights', label: 'Skill insights', group: 'Skills & tools', current: isSkillInsights }] : []),
     { href: '/spaces', label: 'Teams & organisations', group: 'Workspace', current: isSpaces },
     // An open instance has no account menu.
     ...(authMode === 'none' ? [{ href: '/admin/overview', label: 'Instance administration', group: 'Workspace', current: isAdmin }] : []),
@@ -606,7 +608,7 @@
   }
 
   const defaultPageTitle = $derived(
-    (isCommunity ? 'Public community' : isShared ? 'Your lists' : isSpaces ? 'Teams & organisations' : isJoin ? 'Join reet.sh' : isReset ? 'Choose a new password' : authMode === 'accounts' && setupRequired ? 'Set up reet.sh' : isSignUp ? 'Create your account' : authChecked && !authenticated ? 'Sign in' : isHosting ? 'Write a skill' : isLibrary ? 'Library' : isNotifications ? 'Notifications' : isSupport ? 'Support' : isTicket ? 'Support ticket' : isAdmin ? 'Instance administration' : isHome ? 'Home' : isPathways && sessionsAccess ? 'Pathways' : isFactory ? 'Factory' : isDesks && sessionsAccess ? 'Desks' : isActivity ? 'Activity' : isSync ? 'Sync' : (isTerminals || isSessions) && sessionsAccess ? 'Sessions' : isMachines ? 'Machines' : isAccount ? 'Personal settings' : isProfiles ? 'Setups' : isPrompts ? 'Prompts' : isSkillInsights ? 'Skill insights' : isUsage ? 'Usage' : isList ? 'Shared list' : isSkills ? 'Skills' : 'Page not found') + ' · reet.sh'
+    (isCommunity ? 'Public community' : isShared ? 'Your lists' : isSpaces ? 'Teams & organisations' : isJoin ? 'Join reet.sh' : isReset ? 'Choose a new password' : authMode === 'accounts' && setupRequired ? 'Set up reet.sh' : isSignUp ? 'Create your account' : authChecked && !authenticated ? 'Sign in' : isHosting ? 'Write a skill' : isLibrary ? 'Library' : isNotifications ? 'Notifications' : isSupport ? 'Support' : isTicket ? 'Support ticket' : isAdmin ? 'Instance administration' : isHome ? 'Home' : isPathways && sessionsAccess ? 'Pathways' : isFactory ? 'Factory' : isDesks && sessionsAccess ? 'Desks' : isActivity ? 'Activity' : isSync ? 'Sync' : (isTerminals || isSessions) && sessionsAccess ? 'Sessions' : isMachines ? 'Machines' : isAccount ? 'Personal settings' : isProfiles ? 'Setups' : isPrompts ? 'Prompts' : isSkillInsights ? 'Skill insights' : isClineUsage ? 'Cline usage' : isUsage ? 'Usage' : isList ? 'Shared list' : isSkills ? 'Skills' : 'Page not found') + ' · reet.sh'
   )
   const pageTitle = $derived(workspaceTitle || defaultPageTitle)
 
@@ -868,6 +870,9 @@
   {:else if isSkillInsights}
     {#if authMode !== 'accounts' || !canWrite}<PageHeader group="Workspace" title="Sign in with a writer account to see skill insights."/>
     {:else}{#await pages.SkillInsights()}<RouteSkeleton variant="cards"/>{:then {default: Page}}<Page/>{:catch}<PageLoadError/>{/await}{/if}
+  {:else if isClineUsage}
+    {#if authMode !== 'accounts' || !canWrite}<PageHeader group="Workspace" title="Sign in with a writer account to see Cline usage."/>
+    {:else}{#await pages.ClineUsage()}<RouteSkeleton variant="cards"/>{:then {default: Page}}<Page/>{:catch}<PageLoadError/>{/await}{/if}
   {:else if isUsage}
     {#if authMode !== 'accounts'}
       <PageHeader group="Workspace" title="Usage needs an account." />

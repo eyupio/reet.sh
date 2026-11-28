@@ -66,6 +66,19 @@ The figures are the agents' own counts, passed on as numbers. reet attaches no p
 - Removing a session from the history, forgetting its machine or revoking the machine does not remove what it
   reported; deleting your account does.
 
+## Cline usage
+
+**More → Usage → Cline usage** reads Cline's own task history on the machine running the controller, separate from
+the reports above. It shows input, output, cache-write and cache-read tokens per UTC day and per model, the folders it
+read, and how many malformed or incomplete records it skipped.
+
+It reads the VS Code, Cursor and VSCodium extension task folders, plus `CLINE_DIR/data` (or `~/.cline/data`).
+`CLINE_DATA_DIR` replaces those defaults. It tolerates missing folders, truncated sessions and malformed files, and
+never reads Cline's API credentials. Only completed requests count: partial requests, subagent entries, deleted
+requests and entries without a model or counters are skipped. Where compaction removed per-message detail, the
+session's manifest total is used instead. Cost is not shown, because reet has no reliable model pricing to check it.
+The page reads `GET /usage/cline` with the same account browser check as the Usage page.
+
 ## For administrators
 
 The page reads `GET /api/v2/usage?from=<ms>&to=<ms>` (a browser account session, same origin; it answers while

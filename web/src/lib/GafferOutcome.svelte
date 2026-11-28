@@ -530,6 +530,8 @@
       if (order.continues) {
         try { continuing = await getGafferOutcome(order.continues, life.signal) }
         catch (e) { if (!life.signal.aborted) planError = e instanceof Error ? e.message : 'The outcome to add to could not be read.'; return }
+        // shortcut: a new stage starts on the agent's default effort, not whatever effort an existing stage of this
+        // outcome happens to have been given; upgrade to reading that back if it turns out to matter.
         projectId = continuing.projectId; tool = continuing.tool; model = continuing.model ?? ''; effort = ''
       } else if (res.projectId) projectId = res.projectId
       objective = order.objective

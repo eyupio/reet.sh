@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -499,6 +500,20 @@ func TestReconcileSnapshotKeepsLiveChats(t *testing.T) {
 	got := reconcileSnapshot(shells, []terminalproto.SessionSnapshot{chat})
 	if len(got.Sessions) != 32 || got.Sessions[0].ID != chat.ID {
 		t.Fatalf("live chat was omitted: %+v", got.Sessions[:2])
+	}
+}
+
+func TestReconcileSnapshotIsIncompleteWhenLiveSessionsDoNotFit(t *testing.T) {
+	shells := make([]terminalproto.SessionSnapshot, 33)
+	for i := range shells {
+		shells[i] = terminalproto.SessionSnapshot{ID: fmt.Sprintf("shell-0123456789-%02d", i), Title: "Shell", State: terminalproto.Running}
+	}
+	if got := reconcileSnapshot(shells, nil); got.Complete || len(got.Sessions) != 0 {
+		t.Fatalf("a cut list of live sessions was sent as complete: %v %d", got.Complete, len(got.Sessions))
+	}
+	shells[32].State = terminalproto.Ended
+	if got := reconcileSnapshot(shells, nil); !got.Complete || len(got.Sessions) != 32 {
+		t.Fatalf("history alone made the snapshot incomplete: %v %d", got.Complete, len(got.Sessions))
 	}
 }
 

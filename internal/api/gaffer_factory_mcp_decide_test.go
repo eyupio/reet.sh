@@ -134,6 +134,24 @@ func TestFactoryMCPMoveOnFromAPartNeedsThePart(t *testing.T) {
 	}
 }
 
+// The page's Move on names the part it showed, so a second click that arrives
+// once that part is closed does not close the next one.
+func TestMoveOnFromThePageNamesThePart(t *testing.T) {
+	t.Parallel()
+	s, srv, owner, user := factoryMCPServer(t)
+	o := factoryRecord(t, s, user.ID, "c", "following", func(p *store.GafferOutcomeSession) {
+		p.Stage, p.ConversationID = 1, strings.Repeat("6", 32)
+		p.Stages = []store.GafferOutcomeStage{{Kind: "code", Part: "Query", Tool: "opencode", State: "done"}, {Kind: "code", Part: "Button", Tool: "opencode", State: "running"}}
+	})
+	code, body := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes/"+o.ID+"/sessions/a/advance", `{"confirmed":true,"stage":"code","part":"Query"}`)
+	if code < 400 || !strings.Contains(body, "already left the “Query” part") {
+		t.Fatalf("a move from a part already closed: %d %s", code, body)
+	}
+	if now, err := s.st.GafferOutcomeFor(user.ID, o.ID); err != nil || now.Sessions[0].Stage != 1 || now.Sessions[0].Stages[1].State != "running" {
+		t.Fatalf("the next part was touched: %v", err)
+	}
+}
+
 // A stage agent holds the same kind of connection as the person's client, so
 // over one nothing is told to an agent whose work waits for a decision.
 func TestFactoryMCPTellIsRefusedWhileADecisionWaits(t *testing.T) {

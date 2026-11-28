@@ -368,7 +368,8 @@ export type DeliveryDecisionInput = { requestId: string; decision: 'accept' | 's
 const outcomePath = (id: string) => `/api/v2/gaffer/outcomes/${encodeURIComponent(id)}`
 /** Tries a stopped pipeline again. A step that never started is asked for afresh; a session that did start is kept. */
 /** The person moving a pipeline on from the stage in hand. Their decision: it does not wait for Gaffer's review. */
-export async function moveGafferPipelineOn(o: Pick<GafferOutcome, 'id'>, key: string, stage = '', signal?: AbortSignal): Promise<GafferOutcome> { return (await req(`${outcomePath(o.id)}/sessions/${encodeURIComponent(key)}/advance`, { method: 'POST', body: json(stage ? { confirmed: true, stage } : { confirmed: true }), signal })).json() }
+/** `part` is the part in hand of a split stage, whose parts share the stage's name: a move sent twice then leaves the next part alone. */
+export async function moveGafferPipelineOn(o: Pick<GafferOutcome, 'id'>, key: string, stage = '', part = '', signal?: AbortSignal): Promise<GafferOutcome> { return (await req(`${outcomePath(o.id)}/sessions/${encodeURIComponent(key)}/advance`, { method: 'POST', body: json({ confirmed: true, ...(stage ? { stage } : {}), ...(part ? { part } : {}) }), signal })).json() }
 /** The person sending a pipeline back to the stage in hand or an earlier one, with their reason. That stage and the later ones are done again. */
 export async function sendGafferPipelineBack(o: Pick<GafferOutcome, 'id'>, key: string, stage: string, reason: string, signal?: AbortSignal): Promise<GafferOutcome> { return (await req(`${outcomePath(o.id)}/sessions/${encodeURIComponent(key)}/back`, { method: 'POST', body: json({ stage, reason, confirmed: true }), signal })).json() }
 /** The person's own instruction for the working agent of a pipeline's stage in hand. Accepted is not completed. */

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 )
 
 // objectManifestOf describes an already-sealed copy so its S3 object carries
@@ -95,22 +94,23 @@ func (s *Service) fetchRemotePayload(ctx context.Context, r runtimeRemote, ref C
 	return payload, nil
 }
 
-// findRemoteRef lists one destination and returns the copy with this id.
-func (s *Service) findRemoteRef(ctx context.Context, r runtimeRemote, ownerID int64, id string) (CopyRef, bool) {
+// findRemoteRef lists one destination and returns the copy with this id. An
+// error means the destination could not be asked, which is not "no such copy".
+func (s *Service) findRemoteRef(ctx context.Context, r runtimeRemote, ownerID int64, id string) (CopyRef, bool, error) {
 	cl, err := newS3Client(r.S3)
 	if err != nil {
-		return CopyRef{}, false
+		return CopyRef{}, false, err
 	}
 	objects, err := cl.List(ctx, listingPrefix(r.S3.Prefix, scopeOf(ownerID), ownerID))
 	if err != nil {
-		return CopyRef{}, false
+		return CopyRef{}, false, err
 	}
 	for _, ref := range DiscoverCopies(strings.Trim(r.S3.Prefix, "/"), objects) {
 		if ref.Name == id {
-			return ref, true
+			return ref, true, nil
 		}
 	}
-	return CopyRef{}, false
+	return CopyRef{}, false, nil
 }
 
 // fetchRemoteSealed finds a copy at any enabled destination and returns its
@@ -120,21 +120,32 @@ func (s *Service) fetchRemoteSealed(ctx context.Context, ownerID int64, id strin
 	if err != nil {
 		return nil, err
 	}
+	var failed error
 	for _, r := range remotes {
 		usable := !r.Disabled && r.Problem == "" && r.S3.Configured()
 		if !usable {
 			continue
 		}
-		ref, ok := s.findRemoteRef(ctx, r, ownerID, id)
+		ref, ok, err := s.findRemoteRef(ctx, r, ownerID, id)
+		if err != nil {
+			failed = fmt.Errorf("asking %s for the copy: %w", r.Name, err)
+			continue
+		}
 		if !ok {
 			continue
 		}
-		rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		// A download gets what an upload of the same size gets.
+		rctx, cancel := context.WithTimeout(ctx, uploadTimeout(int(ref.Size)))
 		data, err := s.fetchRemotePayload(rctx, r, ref)
 		cancel()
 		if err == nil {
 			return data, nil
 		}
+		failed = fmt.Errorf("fetching the copy from %s: %w", r.Name, err)
+	}
+	if failed != nil {
+		// Found but not fetched is not "no such copy".
+		return nil, failed
 	}
 	return nil, os.ErrNotExist
 }

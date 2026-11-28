@@ -56,6 +56,7 @@ var catalogue = []Type{
 	{Key: "staff_new_account", Audience: Staff, Group: "Accounts", Label: "New account", Description: "A person created an account or accepted an invitation.", Template: mail.TplStaffNewAccount, OwnerDefault: true, AdminDefault: true},
 	{Key: "ticket_opened", Audience: User, Group: "Support", Label: "New team ticket", Description: "A member opened a support ticket for a team you manage.", Template: mail.TplTicketOpened},
 	{Key: "ticket_replied", Audience: User, Group: "Support", Label: "Support ticket reply", Description: "Somebody replied to a support ticket you opened or manage.", Template: mail.TplTicketReply},
+	{Key: "machine_offline", Audience: User, Group: "Machines", Label: "Machine went offline", Description: "A machine with terminal access on has been disconnected for more than ten minutes.", Template: mail.TplMachineOffline, Tone: "warning"},
 	{Key: "security_password_changed", Audience: User, Group: "Security", Label: "Password changed", Description: "Your password was changed or reset.", Template: mail.TplPasswordChanged, Locked: securityLocked, Security: true, Tone: "warning"},
 }
 
@@ -312,6 +313,8 @@ func why(t Type, r Recipient, team string) string {
 	switch {
 	case r.Admin:
 		return "You were sent this because you are on support for this reet instance. You can change your own notification choices under Account."
+	case t.Group == "Machines":
+		return "You were sent this because this machine is enrolled to your account. You can change your own notification choices under Account."
 	case r.Manager && team != "":
 		return "You were sent this because you manage " + team + ". You can change your own notification choices under Account."
 	}

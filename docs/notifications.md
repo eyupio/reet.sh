@@ -51,6 +51,7 @@ session needs you or has ended, while reet is closed: see
 | New account | Staff | A sign-up or an accepted invitation created an account. |
 | New team ticket | People | A member opened a ticket for a team you manage. |
 | Support ticket reply | People | Somebody replied to a ticket you opened or manage. |
+| Machine went offline | People | A machine of yours with terminal access on has been disconnected for more than ten minutes. One notice for each disconnection, and no more than one an hour for a machine that keeps dropping. None for a machine you paused or removed, and none after a controller restart until the machine has connected again. |
 | Password changed | People | Your password was changed or reset. Always on. |
 
 A notification is keyed on the event: reporting the same occurrence twice

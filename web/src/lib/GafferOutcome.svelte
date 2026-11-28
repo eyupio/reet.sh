@@ -996,7 +996,7 @@
               {#each projects as item (item.id)}<option value={item.id}>{item.name}{item.machine ? ` · ${item.machine}` : ''}</option>{/each}
               {#if !template && step === 'objective'}<option value={GITHUB}>A repository from GitHub…</option>{/if}
             </select></label>
-            {#if unmatched && step === 'objective'}<p class="warning" id={`${formId}-unmatched`} role="status">The work order names “{unmatched}”, which is not one of your projects. Choose the project it should run in, then read the work order again.</p>{/if}</div>
+            {#if unmatched && step === 'objective'}<p class="warning" id={`${formId}-unmatched`} role="status">The work order names “{unmatched}”, which does not match exactly one of your projects. Choose the project it should run in, then read the work order again.</p>{/if}</div>
             {#if github}<label>Machine<select aria-label="Machine" bind:value={ghHost} disabled={planning || cloning || !cloners.length}>
               {#if !ghHost}<option value="" disabled>{cloners.length ? 'Choose a machine…' : 'None can clone'}</option>{/if}
               {#each cloners as item (item.agentId)}<option value={item.agentId}>{item.host}</option>{/each}

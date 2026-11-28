@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -144,10 +145,18 @@ const mcpOutcomeMore = "This is the outcome in short. reet_get_factory_outcome h
 // mcpOutcomeRow is an outcome in short, as a list row and as the answer to a
 // control: where it stands and which stage each pipeline is at, in a few
 // hundred bytes however long the pipelines are. It carries no session text.
-func mcpOutcomeRow(o store.GafferOutcome) map[string]any {
+func mcpOutcomeRow(o store.GafferOutcome, goals map[string]store.GafferGoal) map[string]any {
 	pipelines := []map[string]any{}
+	needsYou := false
 	for _, piece := range o.Sessions {
 		row := map[string]any{"key": piece.Key, "title": piece.Title, "state": piece.State, "updated_at": piece.UpdatedAt}
+		var goal *store.GafferGoal
+		if g, ok := goals[piece.ConversationID]; ok && piece.ConversationID != "" {
+			goal = &g
+		}
+		if needs := mcpNeeds(o, piece, goal); needs != "" {
+			row["needs"], needsYou = needs, true
+		}
 		if piece.Stage < len(piece.Stages) && piece.Stages[piece.Stage].State != "done" {
 			row["stage_in_hand"] = piece.Stages[piece.Stage].Label()
 			if part := piece.Stages[piece.Stage].Part; part != "" {
@@ -156,17 +165,86 @@ func mcpOutcomeRow(o store.GafferOutcome) map[string]any {
 		}
 		pipelines = append(pipelines, row)
 	}
-	row := map[string]any{"id": o.ID, "state": o.State, "objective": truncate(o.Objective, 200), "project": o.ProjectName, "updated_at": o.UpdatedAt, "pipelines": pipelines}
+	row := map[string]any{"id": o.ID, "state": o.State, "progress": mcpProgress(o, needsYou), "objective": truncate(o.Objective, mcpObjectiveBytes), "project": o.ProjectName, "updated_at": o.UpdatedAt, "pipelines": pipelines}
+	if needsYou {
+		row["needs_you"] = true
+	}
 	if o.ArchivedAt > 0 {
 		row["archived_at"] = o.ArchivedAt
 	}
 	return row
 }
 
+// mcpObjectiveBytes is the most of an objective a read carries unless all of it is asked for.
+const mcpObjectiveBytes = 200
+
+// mcpNeeds says in a few words why a pipeline waits for the person, or "" when
+// it does not. It reads only the outcome's record and its goal, so a list can
+// say it for every pipeline. A stage whose session has ended is not named
+// here: knowing that takes a read of each session.
+func mcpNeeds(o store.GafferOutcome, piece store.GafferOutcomeSession, goal *store.GafferGoal) string {
+	switch piece.State {
+	case "delivery_review":
+		return "delivery review"
+	case "ready_to_merge":
+		return "merge approval"
+	}
+	if piece.State != "following" || goal == nil || goal.State != "needs_user" && goal.State != "limit" {
+		return ""
+	}
+	if goal.WaitingOnWorker {
+		return "its agent waits for an approval or an answer"
+	}
+	// As the page says it: Gaffer was asked about the stage in hand and left it.
+	if piece.Stage < len(piece.Stages) && piece.Stages[piece.Stage].Decided > 0 {
+		label := piece.Stages[piece.Stage].Label()
+		if slices.ContainsFunc(o.Decisions, func(d store.GafferOutcomeDecision) bool { return d.Failed && d.Key == piece.Key && d.Stage == label }) {
+			return "a decision Gaffer left to you"
+		}
+	}
+	return strings.TrimSuffix("goal needs you: "+truncate(goal.Note, 120), ": ")
+}
+
+// mcpProgress is where an outcome stands, from its pipelines: the stored
+// state says only whether the controller still has sessions to start.
+func mcpProgress(o store.GafferOutcome, needsYou bool) string {
+	ended, done := 0, 0
+	for _, piece := range o.Sessions {
+		switch piece.State {
+		case "done":
+			done++
+			ended++
+		case "failed", "cancelled", "unfollowed":
+			ended++
+		}
+	}
+	switch {
+	case needsYou:
+		return "waiting_for_you"
+	case ended < len(o.Sessions):
+		return "working"
+	case done == len(o.Sessions):
+		return "finished"
+	}
+	return "stopped"
+}
+
+// mcpGoals is every goal of the account by its conversation, in one read.
+func (s *server) mcpGoals(uid int64) map[string]store.GafferGoal {
+	out := map[string]store.GafferGoal{}
+	if rows, err := s.st.GafferGoalsFor(uid); err == nil {
+		for _, g := range rows {
+			out[g.ConversationID] = g
+		}
+	}
+	return out
+}
+
 // mcpOutcome is an outcome as an MCP client reads it. Words taken from
 // sessions (stage handovers and Gaffer's report) go only to a connection that
 // may also control the Factory.
-func (s *server) mcpOutcome(ctx context.Context, uid int64, o store.GafferOutcome, full bool) map[string]any {
+func (s *server) mcpOutcome(ctx context.Context, uid int64, o store.GafferOutcome, full, wholeObjective bool) map[string]any {
+	needsYou := false
 	approvals := "ask"
 	if o.Yolo {
 		approvals = "yolo"
@@ -302,21 +380,37 @@ func (s *server) mcpOutcome(ctx context.Context, uid int64, o store.GafferOutcom
 				row["delivery_review"] = s.mcpDelivery(ctx, uid, o.ID, piece.Key)
 			}
 		}
+		var goal *store.GafferGoal
 		if piece.ConversationID != "" {
 			if g, err := s.st.GafferGoalFor(uid, piece.ConversationID); err == nil {
+				goal = &g
 				row["goal"] = map[string]any{"state": g.State, "note": g.Note, "reviews_used": g.UsedReviews, "reviews_max": g.MaxReviews, "expires_at": g.ExpiresAt, "waiting_on_agent": g.WaitingOnWorker, "review_failed": g.ReviewFailed, "last_reviewed_at": g.LastReviewedAt}
 			}
 		}
+		needs := mcpNeeds(o, piece, goal)
+		if needs == "" && row["waiting"] != nil {
+			needs = "its agent waits for an approval or an answer"
+		}
+		if needs != "" {
+			row["needs"], needsYou = needs, true
+		}
 		pipelines = append(pipelines, row)
 	}
+	objective := o.Objective
+	if !wholeObjective {
+		objective = truncate(objective, mcpObjectiveBytes)
+	}
 	out := map[string]any{
-		"id": o.ID, "revision": o.Revision, "objective": o.Objective, "state": o.State, "note": o.Note,
+		"id": o.ID, "revision": o.Revision, "objective": objective, "state": o.State, "progress": mcpProgress(o, needsYou), "note": o.Note,
 		"project": o.ProjectName, "agent": o.Tool, "approvals": approvals, "reports_by_itself": o.AutoReport,
 		"created_at": o.CreatedAt, "updated_at": o.UpdatedAt, "pipelines": pipelines, "machine_id": o.AgentID,
 	}
 	// Who takes the decisions when a stage stops: the person, or Gaffer for
 	// them. What Gaffer decided is listed; its reasons are words about
 	// sessions, so they go only to a connection that may control the Factory.
+	if needsYou {
+		out["needs_you"] = true
+	}
 	out["balance_below"] = gaffer.DefaultBalanceBelow
 	if o.BalanceBelow > 0 {
 		out["balance_below"] = o.BalanceBelow
@@ -467,6 +561,10 @@ func (s *server) executeMCPFactory(ctx context.Context, access mcpAccess, name s
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, errors.New("That outcome is not available to this account. List the Factory to see the outcomes there are.")
 	}
+	// The times in a read are the controller's; read_at is its clock at the read, to measure them against.
+	if err == nil && mcpFactoryReads[name] {
+		out["read_at"] = time.Now().UnixMilli()
+	}
 	return out, err
 }
 
@@ -481,14 +579,14 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		if err != nil {
 			return nil, err
 		}
-		out := []any{}
+		out, goals := []any{}, s.mcpGoals(uid)
 		for _, o := range rows {
 			inState := func(piece store.GafferOutcomeSession) bool { return piece.State == str("state") }
 			if o.ArchivedAt > 0 && args["include_archived"] != true || str("outcome_id") != "" && o.ID != str("outcome_id") ||
 				str("state") != "" && o.State != str("state") && !slices.ContainsFunc(o.Sessions, inState) {
 				continue
 			}
-			out = append(out, mcpOutcomeRow(o))
+			out = append(out, mcpOutcomeRow(o, goals))
 		}
 		// The builds answer "is this controller, or that machine, new enough
 		// for a feature": a client otherwise has to guess from side effects.
@@ -558,7 +656,41 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 				return nil, errors.New("That outcome has no pipeline \"" + key + "\". reet_list_factory has the keys of its pipelines.")
 			}
 		}
-		return map[string]any{"outcome": s.mcpOutcome(ctx, uid, o, full)}, nil
+		// One stage's handover whole, where a read of the outcome clips each to mcpHandoverBytes.
+		if named := str("handover_stage"); named != "" {
+			if key == "" {
+				return nil, errors.New("Pass pipeline with handover_stage: the key of the pipeline whose stage it is.")
+			}
+			if !full {
+				return nil, errors.New("Handover notes are derived from session text, so they go only to a connection with management scope.")
+			}
+			if err := mcpStageNamed(o, key, named); err != nil {
+				return nil, errors.New(strings.TrimSuffix(err.Error(), " Nothing was changed."))
+			}
+			// The parts of a split stage share its name, so each part's note is given.
+			notes, left, cut := []map[string]any{}, mcpResponseLimit-2000, false
+			for _, stage := range o.Sessions[0].Stages {
+				if stage.Label() != named || stage.Summary == "" {
+					continue
+				}
+				text := stage.Summary
+				if len(text) > left {
+					text, cut = truncate(text, left), true
+				}
+				left -= len(text)
+				note := map[string]any{"stage": named, "state": stage.State, "text": text}
+				if stage.Part != "" {
+					note["part"] = stage.Part
+				}
+				notes = append(notes, note)
+			}
+			out := map[string]any{"outcome_id": o.ID, "pipeline": key, "handovers": notes}
+			if cut {
+				out["truncated"] = true
+			}
+			return out, nil
+		}
+		return map[string]any{"outcome": s.mcpOutcome(ctx, uid, o, full, args["full_objective"] == true)}, nil
 	}
 	confirmed := args["confirm"] == true
 	needsConfirm := name == "reet_tell_pipeline_agent" || name == "reet_start_outcome" || name == "reet_add_pipelines" || name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || name == "reet_stop_outcome" || mcpFactoryDecisions[name]
@@ -668,7 +800,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 			return nil, errors.New("Pass request_id: 32 lowercase hexadecimal characters you choose for this start and keep if you ask again, so a call that was not answered does not start a second outcome. Nothing was started.")
 		}
 		if existing, eerr := s.gafferProviders.Outcome(uid, rid); eerr == nil {
-			return map[string]any{"outcome": mcpOutcomeRow(existing), "applied": false, "note": "This request_id already started this outcome. Nothing more was started. " + mcpOutcomeMore}, nil
+			return map[string]any{"outcome": mcpOutcomeRow(existing, s.mcpGoals(uid)), "applied": false, "note": "This request_id already started this outcome. Nothing more was started. " + mcpOutcomeMore}, nil
 		}
 		objective, pathwayName, pipelines, crew, perr := s.mcpPipelinesFor(uid, name, args, "")
 		crewIgnored = crew
@@ -862,7 +994,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		return nil, err
 	}
 	if !applied {
-		return map[string]any{"outcome": mcpOutcomeRow(o), "applied": false, "note": "Nothing was changed: " + unchanged + ". " + mcpOutcomeMore}, nil
+		return map[string]any{"outcome": mcpOutcomeRow(o, s.mcpGoals(uid)), "applied": false, "note": "Nothing was changed: " + unchanged + ". " + mcpOutcomeMore}, nil
 	}
 	s.event(uid, "mcp", "mcp-factory-control", "", map[string]any{"connection": access.Connection.Name, "tool": name, "outcome": id, "pipeline": key})
 	note := mcpOutcomeMore
@@ -872,7 +1004,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	if delivery {
 		note = mcpDeliveryNote + " " + note
 	}
-	return map[string]any{"outcome": mcpOutcomeRow(o), "applied": true, "note": note}, nil
+	return map[string]any{"outcome": mcpOutcomeRow(o, s.mcpGoals(uid)), "applied": true, "note": note}, nil
 }
 
 const workOrderCrewNote = "The crew suggestion applies only when a person pastes the work order. Over MCP the saved crew decides."

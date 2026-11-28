@@ -132,7 +132,7 @@ CREATE TABLE session (
 );
 ```
 
-Evidence: S1:`packages/core/src/session/sql.ts:43-48`; observed schema. Confidence
+Evidence: S1:`packages/core/src/session/sql.ts:43-59`, S1:`packages/core/src/database/schema.sql.ts:3-10`; observed schema. Confidence
 High. Limitation: other columns are omitted here for brevity.
 
 The `message.data` column is JSON and carries `cost`, `tokens`, `modelID`,
@@ -403,7 +403,7 @@ files, Medium for all Cline writers.
 | Compaction strips per-message metrics and folds their totals into `metadata.usageBefore` on the compaction message | S2:`sdk/packages/core/src/extensions/context/basic-compaction.ts:314-341`, S2:`sdk/packages/core/src/extensions/context/basic-compaction.ts:640-660` | High | After compaction, summing `metrics` from messages undercounts. The manifest aggregate still holds the session total. |
 | Repeated compaction accumulates earlier totals on the first message | S2:`sdk/packages/core/src/extensions/context/basic-compaction.ts:640-647` | High | This preserves aggregate usage, not per-message history. |
 | Automatic age-based retention | Not verified | Not verified | No automatic session expiry was found in the read paths. |
-| Team event retention | The team store keeps newest events, not usage | S2:`sdk/packages/core/src/services/storage/sqlite-team-store.ts:131-133` | High | This retention does not apply to session usage. |
+| Team event retention | S2:`sdk/packages/core/src/services/storage/sqlite-team-store.ts:131-133` | High | The team store keeps newest events, not usage; that retention does not apply to session usage. |
 
 The important failure mode is compaction. A naive per-message sum loses usage
 after compaction. The session manifest and `sessions.db` metadata keep the
@@ -457,7 +457,7 @@ retention and any remote Cline account usage.
 
 | Source | Location | Evidence | Confidence | Limitation |
 | --- | --- | --- | --- | --- |
-| Ollama Cloud usage API | `GET https://ollama.com/api/usage?range=24h|7d|30d&scope=self|team` | D3:`docs/api/cloud-usage.mdx:9-114`, D3:`docs/openapi.yaml:2112-2179` | High for the interface, Medium for runtime | Not called; needs an account key and would read private account data. |
+| Ollama Cloud usage API | `GET https://ollama.com/api/usage` with `range` (`24h`, `7d`, `30d`) and `scope` (`self`, `team`) | D3:`docs/api/cloud-usage.mdx:9-114`, D3:`docs/openapi.yaml:2112-2179` | High for the interface, Medium for runtime | Not called; needs an account key and would read private account data. |
 | Ollama Cloud balance API | `GET https://ollama.com/api/balance` | D3:`docs/api/balance.mdx:9-36`, D3:`docs/openapi.yaml:2180-2196` | High for the interface, Medium for runtime | Not called for the same reason. |
 | Ollama Cloud web page | `https://ollama.com/settings/usage` | D3:`docs/cloud.mdx:80-82` | Medium | Behind account authentication; not accessed. |
 | Local server proxy | `GET http://127.0.0.1:11434/api/usage` and `/api/balance` | S3:`server/routes.go:2375-2377`, S3:`server/routes.go:2649-2661` | High | The local server proxies the signed-in account and strips caller credentials. It is not a local usage store. |

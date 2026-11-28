@@ -91,7 +91,8 @@ Left for later.
 run in eight with "That outcome changed. Reload it before trying again", and never alone in 60 runs. It puts an outcome
 straight into the store and later writes it on the revision it was created with. The outcome supervisor
 (`startOutcomeSupervisor`, `internal/gaffer/outcome_runs.go`) runs its first pass when the test's server starts and can
-write the same outcome in between, which moves the revision. That is the controller doing its job, so the test now
-reads the revision before it writes. This is the failure seen once, unnamed, while ACCESS-AUDIT-1 was being written.
-It passed 40 runs alone after the change; the loaded run that caught it was not repeated 30 times afterwards.
-
+write the same outcome in between, which moves the revision. A request also wakes the supervisor, so reading the
+revision once just before the write was not enough: that version failed again on the second loaded run. That is the
+controller doing its job, so the test now does what any writer of an outcome does when it loses: it reads the outcome
+again and tries again (up to 20 times, and fails on any other error). This is the failure seen once, unnamed, while
+ACCESS-AUDIT-1 was being written.

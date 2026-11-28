@@ -11,11 +11,13 @@ What changed.
 - **Merge approval (A).** `internal/gaffer/outcome_orphans.go`: `StopFollowingOutcome` clears `MergeApproved` on every
   pipeline it stops. `internal/gaffer/outcome_runs.go`: a merge stage whose launch failed and is known to have started
   nothing clears it too. A launch that may have started (`UnsureRequest`) keeps it, so the session it started is still
-  taken up as the existing tests expect. Tried again, the pipeline is back at Ready to merge.
+  taken up as the existing tests expect. `retryPipeline` (`outcome_manage.go`) clears it by the same rule when the merge
+  session a followed pipeline was in has ended. Tried again, the pipeline is back at Ready to merge.
 - **Split stages (B).** `MovePipelinePartOn` in `internal/gaffer/outcome_manage.go` is `MovePipelineOn` with the part
-  that was in hand; `MovePipelineOn` calls it with none, so the page and older callers are unchanged. Over MCP,
-  `reet_move_pipeline_on` takes `part` and is refused without it when the stage in hand is a part. Both reads give
-  `part_in_hand`.
+  that was in hand; `MovePipelineOn` calls it with none. The page sends the part it showed (`moveGafferPipelineOn`
+  in `web/src/lib/api.ts`, `PipelineChoices.svelte`) and its route passes it on; an older page that sends none still
+  works. Over MCP, `reet_move_pipeline_on` takes `part` and is refused without it when the stage in hand is a part.
+  Both reads give `part_in_hand`.
 - **Retries (C).** `reet_start_outcome` requires `request_id`, in the schema and in the handler, and looks the request
   up before it reads the work order or asks whether the machine is online. `reet_send_pipeline_back` requires
   `seen_updated_at`, checked by `mcpPipelineSeen`, which `reet_approve_pipeline_merge` and the answer tool share.
@@ -58,25 +60,24 @@ Checked.
 
 - `go build ./...`, `go vet ./...`, and `go test ./internal/gaffer/... ./internal/api/... ./internal/store/...`: all
   pass.
-- New tests: `TestAMergeApprovalDoesNotOutliveARefusedOrStoppedMerge` (fails without the two clears),
-  `TestMovingAPartOnTwiceDoesNotCloseTheNextPart`, and in `internal/api/gaffer_factory_mcp_decide_test.go` the start
+- New tests: `TestAMergeApprovalDoesNotOutliveARefusedOrStoppedMerge` and
+  `TestRetryingAMergeWhoseSessionEndedWaitsForApprovalAgain` (each fails without its clear),
+  `TestMovingAPartOnTwiceDoesNotCloseTheNextPart`, `TestMoveOnFromThePageNamesThePart`, and in `internal/api/gaffer_factory_mcp_decide_test.go` the start
   request id and replay with the machine gone, the list filters, writes asked twice, the part needed to move on, tell
   refused while a decision waits, the permission and its switch, a delivery decision refused on an older review, and
   an approval and a question read and answered against a fake machine.
 - `cd mcp && npm test` (contract matches, 18 tests) and `cd web && npm run check`.
+- `web/tests/account-mcp.e2e.mjs` against a built UI, with a new case for the switch (off by default, switched by
+  keyboard, a failed save not left looking made, its own permission) and its height at 390 and 320 px. With
+  `REET_E2E_SHOTS=<folder>` the suite also saves the section at 1440x900 light and 390x844 dark; both were looked at.
 
 Not checked.
 
-- No browser suite was run: `web/tests/account-mcp.e2e.mjs` does not cover the new switch, and it was not looked at in
-  light and dark or at 390 px.
+- The other browser suites, and the page's Move on in a browser.
 - An accepted delivery over MCP end to end. The API tests have no machine that reports a commit, so the test stops at
   the review-revision guard; acceptance itself is `DecideDelivery`, covered in `internal/gaffer`.
 - No real agent and no real MCP client were used.
 
 Left for later.
 
-- The page's **Move on** still sends the stage's name only, so a double click on a part of a split stage can close the
-  next part. It needs `part` sent from `moveGafferPipelineOn`.
-- A merge session that died while its pipeline was still followed keeps its approval; **Try again** then starts a new
-  merge session without asking. Only the stopped and failed-to-start cases were in the finding.
 - A client sees 240 characters of an approval's command. Showing more would let it allow longer ones.

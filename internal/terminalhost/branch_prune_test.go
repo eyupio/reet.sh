@@ -4,6 +4,7 @@ package terminalhost
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -106,6 +107,26 @@ func TestPruneBranchesDeletesOnlySafeAtShownTip(t *testing.T) {
 	}
 	if _, err := testGitErr(repo, "rev-parse", "--verify", "--quiet", "refs/heads/unmerged"); err != nil {
 		t.Fatal("unmerged was deleted")
+	}
+}
+
+func TestPruneBranchesDeletesNothingWhenWorktreesCannotBeListed(t *testing.T) {
+	home := worktreeHome(t)
+	repo := newRepo(t, home, "prune-closed")
+	testGit(t, repo, "worktree", "add", "-q", "-b", "checkedout", filepath.Join(home, "co-closed"))
+	tip := pruneTip(t, planPrune(t, home, repo), "checkedout")
+	git := func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		if len(args) > 1 && args[0] == "worktree" && args[1] == "list" {
+			return nil, errors.New("git worktree list failed")
+		}
+		return ExecGit(ctx, dir, args...)
+	}
+	result := PruneBranches(context.Background(), home, terminalproto.BranchPrune{Dir: repo, Branches: []terminalproto.BranchPruneTarget{{Name: "checkedout", OID: tip}}}, git)
+	if result.Reason != terminalproto.BranchesGitFailed || len(result.Deleted) != 0 {
+		t.Fatalf("pruned without the worktree list: %+v", result)
+	}
+	if out := testGit(t, repo, "branch", "--list", "checkedout"); !strings.Contains(out, "checkedout") {
+		t.Fatal("a branch a worktree has checked out was deleted")
 	}
 }
 

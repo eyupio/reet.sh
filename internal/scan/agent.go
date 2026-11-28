@@ -471,6 +471,11 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 		return fmt.Errorf("cannot lock agent enrollment: %w", err)
 	}
 	defer lock.Close()
+	if !*once {
+		// First of all: a new build that crashes later in its start must
+		// already have been counted.
+		noteAgentStart(*config)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancelAgent := context.WithCancel(ctx)
@@ -790,7 +795,7 @@ func agentCycle(ctx context.Context, c agentConfig, config string, out io.Writer
 		// itself and sends the result. If exec fails here, put the old binary
 		// back and report the failure from this process instead.
 		if err := restartAgent(restartPath); err != nil {
-			undoPendingUpdate(config)
+			undoPendingUpdate(config, restartPath)
 			result.Status = "failed"
 			result.Message = "The new binary was installed but the agent could not restart; the previous binary is in place. " + err.Error()
 		} else {

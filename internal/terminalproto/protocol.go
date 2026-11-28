@@ -620,10 +620,16 @@ type Reconcile struct {
 	Sessions []SessionSnapshot `json:"sessions"`
 }
 
+// ReconcilePartialFeature negotiates an incomplete snapshot that still lists
+// sessions: the machine has more live sessions than the 32 a snapshot holds,
+// sends the 32 that fit with Complete false, and the controller applies those
+// and calls nothing it does not see lost. A controller without the feature
+// refuses such a message, so it is never sent one.
+const ReconcilePartialFeature = "reconcile-partial-v1"
+
 func (Reconcile) kind() string { return "reconcile" }
 func (r Reconcile) valid() bool {
-	partial := !r.Complete && len(r.Sessions) != 0
-	if len(r.Sessions) > 32 || partial {
+	if len(r.Sessions) > 32 {
 		return false
 	}
 	seen := map[string]bool{}

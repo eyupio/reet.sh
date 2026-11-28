@@ -846,4 +846,86 @@ try{
   }
   console.log('ok - a pathway is named on the sheet')
 
+  // STEERING. A follow-up's Tell and Send back are rows with their own ticks; Approve applies the ticked ones, send backs
+  // first, then tells, then the new pipelines, each with the stage in hand it was read at.
+  const openSteer=async(width,theme,text)=>{
+    const o=await open(width,theme,{withOutcome:true,two:true})
+    await paste(o.dialog,text)
+    await o.dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+    return {...o,dialog:o.page.getByRole('dialog',{name:'Add to an outcome',exact:true})}
+  }
+  for(const [width,theme] of [[390,'dark'],[1440,'light']]){
+    const {f,w,page,dialog}=await openSteer(width,theme,steerText)
+    try{
+      await expect(dialog.locator('.order-summary')).toHaveText('✓ Read: 2 actions. Nothing starts until you approve.')
+      await expect(dialog.getByRole('list',{name:'Pipelines',exact:true})).toHaveCount(0)
+      const back=dialog.getByRole('checkbox',{name:'Send code of “Export API” back · at code now',exact:true})
+      const tell=dialog.getByRole('checkbox',{name:'Tell “Export UI” · at review now',exact:true})
+      await expect(back).toBeChecked();await expect(tell).toBeChecked()
+      await expect(tell).toHaveAccessibleDescription(steering[1].text)
+      if(width<500)expect((await dialog.locator('.steering label').first().boundingBox()).height).toBeGreaterThanOrEqual(44)
+      const approve=dialog.getByRole('button',{name:'Approve 2 actions',exact:true})
+      await page.evaluate(()=>document.documentElement.scrollWidth).then(sw=>expect(sw).toBeLessThanOrEqual(width))
+      await dialogFits(page)
+      await page.mouse.move(0,0);await page.screenshot({path:`${sheetShots}/steering-${width}-${theme}.png`})
+      // Unticking an action means it is not sent.
+      await tell.uncheck()
+      await expect(dialog.getByRole('button',{name:'Approve 1 action',exact:true})).toBeVisible()
+      await back.uncheck()
+      await expect(dialog.getByRole('button',{name:'Approve 0 actions',exact:true})).toBeDisabled()
+      await back.check()
+      await dialog.getByRole('button',{name:'Approve 1 action',exact:true}).click()
+      await expect.poll(()=>f.box.calls.length).toBe(1)
+      expect(f.box.calls[0]).toEqual({kind:'back',key:'a',body:{stage:'code',reason:steering[0].text,confirmed:true,stageInHand:'code',stageIndex:0}})
+      const result=dialog.locator('section.applied')
+      await expect(result).toHaveAttribute('role','status')
+      await expect(result).toBeFocused()
+      await expect(result.getByRole('listitem')).toHaveText(['✓Send code of “Export API” back Done. The controller is starting the code stage again, with your reason.'])
+      void approve
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - steering rows, each with its own tick; an unticked one is not sent')
+  // Review Focus 1: a pipeline moves on between reading and Approve. Its action is not done, with the server's sentence;
+  // the others are done, in order, and the pipelines are still added.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const {f,w,page,dialog}=await openSteer(width,theme,steerWithPipeline)
+    try{
+      const moved='That pipeline has moved on since the work order was read: it was at the review stage and is now at the test stage. Nothing was told.'
+      f.box.refuse['b/tell']=moved
+      await expect(dialog.locator('.order-summary')).toHaveText('✓ Read: 1 pipeline, 5 stages, 2 criteria and 2 actions. Nothing starts until you approve.')
+      await dialog.getByRole('button',{name:'Approve 2 actions and add',exact:true}).click()
+      await expect.poll(()=>f.box.calls.length).toBe(3)
+      expect(f.box.calls.map(c=>[c.kind,c.key??''])).toEqual([['back','a'],['tell','b'],['add','']])
+      const tellBody=f.box.calls[1].body
+      expect(tellBody.text).toBe(steering[1].text);expect(tellBody.stageInHand).toBe('review');expect(tellBody.stageIndex).toBe(1);expect(tellBody.requestId).toMatch(/^[0-9a-f]{32}$/)
+      // The add goes to the outcome as it stands after the send back and the tell.
+      expect(f.box.calls[2].body.revision).toBe(f.box.revision+2)
+      const result=dialog.locator('section.applied')
+      await expect(result).toBeFocused()
+      await expect(result.getByRole('heading')).toHaveText('2 of 3 done')
+      await expect(result.getByRole('listitem')).toHaveText([
+        '✓Send code of “Export API” back Done. The controller is starting the code stage again, with your reason.',
+        `!Tell “Export UI” Not done. ${moved}`,
+        '✓Add “Export endpoint” Done. The controller is starting it.'])
+      await expect(result).toContainText('What was not done is unchanged.')
+      await page.mouse.move(0,0);await page.screenshot({path:`${sheetShots}/result-${width}-${theme}.png`})
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - a pipeline that moved on is not told, and the rest is done')
+  // Review Focus 2: two pipelines with one title is a problem on its line, and nothing opens.
+  {
+    const {f,w,dialog}=await open(1440,'light',{withOutcome:true,two:true})
+    try{
+      await paste(dialog,steerText+'\n#### ambiguous\n')
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await expect(dialog.getByRole('list',{name:'Problems in the work order',exact:true})).toHaveText('Line 10: This outcome has 2 pipelines called “Export UI”, so which one is meant cannot be told. Do this one on the Factory page.')
+      await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+      expect(f.box.calls).toEqual([])
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - an ambiguous title is a problem with its line')
+
 }finally{await browser.close()}

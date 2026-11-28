@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/skillbuddy"
@@ -76,5 +77,47 @@ func TestFactoryApprovalAddsOnlyPinnedSkills(t *testing.T) {
 	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions)
 	if len(sessions[0].Stages[0].Skills) != 1 || sessions[0].Stages[0].Skills[0].ID != id || sessions[0].Stages[0].Skills[0].State != "selected" {
 		t.Fatalf("pin not added: %+v", sessions[0].Stages[0].Skills)
+	}
+}
+
+// A pin whose skill was archived still stands, so a chat recommendation must say it was skipped rather than pick
+// nothing and leave the person guessing.
+func TestChatRecommendationWarnsAboutASkippedPin(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	base := ""
+	if _, err := f.st.SaveLibraryContentFor(f.uid, "", storeWrite("pinned", skillbundle.ContentFile{Path: "SKILL.md", Data: []byte("---\nname: pinned\ndescription: about pinned\n---\nDo it.\n")}, &base)); err != nil {
+		t.Fatal(err)
+	}
+	items, err := f.st.LibraryFor(f.uid)
+	if err != nil || len(items) == 0 {
+		t.Fatal(items, err)
+	}
+	id := "library:" + items[0].ID
+	if _, err := f.st.SaveSkillPreferencesFor(f.uid, skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{{SkillID: id, Stage: "code"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.SetSkillStatusFor(f.uid, []string{items[0].ID}, store.SkillArchived, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	o, err := f.st.CreateGafferOutcomeFor(f.uid, store.GafferOutcome{
+		ID: strings.Repeat("e", 32), Objective: "Fix the bug",
+		Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Fix", Prompt: "Fix the bug", Stages: []store.GafferOutcomeStage{{Kind: "code"}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 0})
+	if code != 200 {
+		t.Fatalf("recommend %d %s", code, raw)
+	}
+	warnings, _ := out["warnings"].([]any)
+	found := false
+	for _, w := range warnings {
+		if s, ok := w.(string); ok && strings.Contains(s, id) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no skipped-pin warning: %s", raw)
 	}
 }

@@ -24,7 +24,7 @@
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
   import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, workOrderKind, workOrderSummary, privateHost, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
-  import { copyText } from './clipboard'
+  import { copyLater } from './clipboard'
   import CopyByHand from './CopyByHand.svelte'
   import StageParts from './factory/StageParts.svelte'
   import LaunchReadiness from './factory/LaunchReadiness.svelte'
@@ -648,12 +648,13 @@
   // Back from a work order's plan shows the work order as it was pasted.
   async function back() { if (order) objective = order.text; leaveAdding(); step = 'objective'; await tick(); objectiveBox?.focus() }
   async function copyOutsidePrompt() {
-    // What the chosen project's machine can run, read from what the controller keeps (no machine round trip). A failed
-    // read is null: the prompt then tells the agent to leave crew out.
-    const crew: CrewOptions | null | undefined = project?.id ? await getGafferCrewOptions(project.id, life.signal).catch(() => null) : undefined
-    const text = outsideAgentPrompt(location.origin, { project: project?.name, pathways: pathways.filter(p => p.enabled).map(p => p.name), savedTiers: savedSettings.map(row => row.tier), crew })
-    if (await copyText(text)) copied = '✓ Copied. Give it to your agent, then paste what it writes here.'
-    else { copied = ''; promptShown = text }
+    // The crew list is read from what the controller keeps (no machine round trip); a failed read is null, and the
+    // prompt then tells the agent to leave crew out. The copy starts now, inside the click, with the prompt to follow.
+    const id = project?.id, ctx = { project: project?.name, pathways: pathways.filter(p => p.enabled).map(p => p.name), savedTiers: savedSettings.map(row => row.tier) }
+    const crew: Promise<CrewOptions | null | undefined> = id ? getGafferCrewOptions(id, life.signal).catch(() => null) : Promise.resolve(undefined)
+    const done = await copyLater(crew.then(options => outsideAgentPrompt(location.origin, { ...ctx, crew: options })))
+    if (done.ok) copied = '✓ Copied. Give it to your agent, then paste what it writes here.'
+    else { copied = ''; promptShown = done.text }
   }
   // A reply is sent back to Gaffer with the proposal it answers, and the revised plan replaces the rows. The person's
   // words stay in the review as part of the exchange; nothing is saved or started until the existing approve action.

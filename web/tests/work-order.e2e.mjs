@@ -612,7 +612,7 @@ try{
   // holds and no more. Its feedback stays until the outcome text changes, and says when the address is only local.
   const use=`Run \`npx skills@1.7.4 use "${new URL(base).origin}/eyupio/factory-contract" --skill "factory-contract"\` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.\n\nThen write a reet work order for the task I describe, and give it back to me in one code block to paste into reet.\n\nContext:\n`
   // The crew the machine can run, one line per agent with the id the work order needs, and what to do with it.
-  const crewBlock='Crew you can suggest (name an agent in crew: by the id in backticks):\n- Claude Code (`claude`): models opus, claude-model; efforts low, medium, high, max\n- OpenCode (`opencode`): models: any the agent accepts; no effort setting, so leave the effort out\nSuggest a crew only from this list, and leave crew out of the work order otherwise.\n'+crewOptions.note
+  const crewBlock='Crew you can suggest (in crew:, name an agent by the id in backticks and write a model whole, slashes included):\n- Claude Code (`claude`): models opus, claude-model; efforts low, medium, high, max\n- OpenCode (`opencode`): models: any the agent accepts; efforts: any the agent accepts\nSuggest a crew only from this list, and leave crew out of the work order otherwise.\n'+crewOptions.note
   const local='This controller’s address works only on your network. An agent running somewhere else cannot fetch the skill from it.'
   for(const [width,theme] of [[1440,'light'],[390,'dark']]){
     const {f,w,page,dialog}=await open(width,theme)
@@ -641,6 +641,48 @@ try{
     }finally{await w.context.close()}
   }
   console.log('ok - copy prompt for an outside agent')
+  // The copy starts inside the click, before the crew list has come back, so a browser that copies only during the
+  // click takes it; the text it is given holds the crew block once the list arrives.
+  {
+    let release
+    const gate=new Promise(r=>{release=r})
+    const f=fixture()
+    let asked=0
+    f.routes['/api/v2/gaffer/crew-options']=async()=>{asked++;await gate;return crewOptions}
+    const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:f.machines,routes:f.routes}),page=w.page
+    await page.addInitScript(()=>{
+      window.__writes=[]
+      Object.defineProperty(navigator,'clipboard',{value:{write:items=>{const at={inClick:window.event?.type==='click',text:''};window.__writes.push(at);items[0].getType('text/plain').then(blob=>blob.text()).then(text=>{at.text=text});return Promise.resolve()},writeText:()=>Promise.reject(new Error('writeText was used'))}})
+    })
+    try{
+      await page.goto(base+'/factory')
+      await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
+      const dialog=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
+      await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-reports')
+      await dialog.getByRole('button',{name:'Copy prompt for an outside agent',exact:true}).click()
+      await expect.poll(()=>asked).toBe(1)
+      // Written within the click, while the crew list is still held back.
+      expect(await page.evaluate(()=>window.__writes.map(one=>[one.inClick,one.text]))).toEqual([[true,'']])
+      release()
+      await expect(dialog.getByText('✓ Copied. Give it to your agent, then paste what it writes here.',{exact:true})).toBeVisible()
+      await expect.poll(()=>page.evaluate(()=>window.__writes[0].text)).toContain(crewBlock)
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  // Without ClipboardItem the prompt is copied as before, once it is made.
+  {
+    const {w,page,dialog}=await open(1440,'light')
+    try{
+      await w.context.grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(base).origin})
+      await page.evaluate(()=>{delete window.ClipboardItem})
+      await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-reports')
+      await dialog.getByRole('button',{name:'Copy prompt for an outside agent',exact:true}).click()
+      await expect(dialog.getByText('✓ Copied. Give it to your agent, then paste what it writes here.',{exact:true})).toBeVisible()
+      expect(await page.evaluate(()=>navigator.clipboard.readText())).toContain(crewBlock)
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - the copy starts inside the click, and without ClipboardItem it still copies')
   // Where the browser will not copy, the prompt is shown to copy by hand, and closing it gives the focus back.
   for(const [width,theme] of [[1440,'light'],[390,'dark']]){
     const f=fixture(),w=await openWorkspace(browser,{width,height:width<500?844:1000,theme,touch:width<1000,terminalMachines:f.machines,routes:f.routes}),page=w.page

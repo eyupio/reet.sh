@@ -9,6 +9,10 @@ plan: `docs/superpowers/plans/2026-11-28-work-order-crew.md`.
 
 - `crew: heavy=claude/opus/high > codex > opencode`: up to 3 backups per tier after `>`. A backup equal to the first
   choice, or named twice, is dropped. Too many, an unknown agent or an empty `>` is a problem with its line.
+- Slashes in a member: the first part is the agent; with three or more parts the last is the effort only when it is
+  one of reet's effort words (`terminalproto.ValidEffort`: low, medium, high, xhigh, max) and everything between is the
+  model, slashes kept (`opencode/anthropic/claude-sonnet-4-5/high`); otherwise everything after the agent is the
+  model. Two parts are always agent and model (`claude/high` is a model called high). An empty part is refused.
 - A tier's reason in brackets: `tiers: code=heavy (parses untrusted input, twice)`, and `tier: heavy (why)` under a
   part. Commas inside the brackets do not split; an unclosed bracket, a bracket inside, text after it, an empty or an
   over-300-byte reason are problems with their line.
@@ -38,7 +42,10 @@ plan: `docs/superpowers/plans/2026-11-28-work-order-crew.md`.
 
 **Web (`web/src/lib`)**
 
-- **Copy prompt for an outside agent** ends with a **Crew you can suggest** block read from crew options when copied:
+- **Copy prompt for an outside agent** starts the clipboard write inside the click (`copyLater` in `clipboard.ts`:
+  `navigator.clipboard.write` with a `ClipboardItem` whose text is a promise), so a browser that copies only during the
+  click takes it; the crew options are read meanwhile. Without `ClipboardItem`, or if that write fails, it waits for the
+  text and copies as before, then falls back to the copy-by-hand screen. The prompt ends with a **Crew you can suggest** block read from crew options:
   one line per agent, `- Claude Code (`claude`): models opus, sonnet and 3 more; efforts low, medium, high`,
   `models: any the agent accepts` where the machine keeps no list, then a line to suggest only from it. No project, or
   a machine that has not answered, is one line telling the agent to leave crew out.
@@ -65,9 +72,17 @@ plan: `docs/superpowers/plans/2026-11-28-work-order-crew.md`.
   77 pages`.
 - The design detector on the changed files found one thing, the older connect-card stripe noted below.
 
+**Fix wave after review.** Slashed models (above); the clipboard write inside the click (above); a model list the
+machine marks partial is reported as `modelsPartial` and the note says such a model is checked when the stage starts;
+an agent with no efforts named reads as `efforts_listed: false` rather than "no effort setting", so a valid effort is
+not refused over MCP; Gaffer's own tools and Browser WebMCP are no longer told the owner can allow the crew switch; the
+`work_order` tool description says what happens with the switch on and off; and a stage another model took over after
+a usage limit reads `another model took over after a usage limit: <why>` in the report and on the Factory page,
+instead of "on its backup" and "Balanced".
+
 **Not checked.** A live run on a controller with a real machine and agents signed in, and a real MCP client starting
-an outcome with the switch on. A screen reader. Safari's clipboard after the crew-options read (the copy waits for one
-small request; where the browser refuses, the copy-by-hand screen opens as before).
+an outcome with the switch on. A screen reader. Safari and iOS were not run: the in-click write is checked in Chromium
+with a stubbed clipboard that records it was called during the click before the crew list arrived.
 
 **Known limits.**
 

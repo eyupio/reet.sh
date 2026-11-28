@@ -177,3 +177,7 @@ test('a failed mail check or test points at the settings that fix it, and nothin
   assert.equal(eventRemedy(event('mail-check', { ok: true })), null)
   assert.equal(eventRemedy(event('project-create', { name: 'Site' })), null)
 })
+test('an MCP start that chose its crew says so', () => {
+  assert.equal(eventLabel(event('mcp-factory-control', { connection: 'Laptop agent', tool: 'reet_start_outcome', chose_crew: true })), 'Laptop agent started an outcome and chose its crew')
+  assert.equal(eventLabel(event('mcp-factory-control', { connection: 'Laptop agent', tool: 'reet_start_outcome' })), 'Laptop agent started an outcome')
+})

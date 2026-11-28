@@ -303,13 +303,13 @@
         <div><dt>Who did it</dt><dd>{node.tier ? `${node.tier} stage · ` : ''}{agentLine(node)}</dd></div>
         <div><dt>How it ended</dt><dd>{node.moved ? 'Done: you moved it on' : node.auto ? 'Done: Gaffer decided to move on' : 'Done: Gaffer handed it over'}</dd></div>
       </dl>
-      {#if node.tierWhy}<p class="handover">Gaffer’s assessment: {node.tierWhy}</p>{/if}
+      {#if node.tierWhy}<p class="handover">{node.tierWhyFrom === 'work-order' ? 'The work order’s reason' : 'Gaffer’s assessment'}: {node.tierWhy}</p>{/if}
       {#if node.balanced}<p class="handover"><strong>Balanced.</strong> {node.balanced}</p>{/if}
       {#if node.choice}<p class="handover" class:low={node.choice.tone === 'bad'}><strong>{node.choice.label}.</strong> {node.choice.text}</p>{/if}
       {#if node.summary}<div class="report"><p class="eyebrow">Handover</p><p>{node.summary}</p></div>{/if}
     {:else if node}
       <p>{node.tier ? `${node.tier} stage · ` : ''}{agentLine(node)} will do this stage.</p>
-      {#if node.tierWhy}<p class="handover">Gaffer’s assessment: {node.tierWhy}</p>{/if}
+      {#if node.tierWhy}<p class="handover">{node.tierWhyFrom === 'work-order' ? 'The work order’s reason' : 'Gaffer’s assessment'}: {node.tierWhy}</p>{/if}
     {/if}
   </section>
 

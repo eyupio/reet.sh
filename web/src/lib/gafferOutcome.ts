@@ -834,13 +834,15 @@ export function outsideAgentPrompt(origin: string, ctx: { project?: string; path
 }
 /** What a pasted work order is, said as soon as it is pasted: one that starts an outcome, or one whose header has a
  *  `continues:` line and adds to a running one. '' for text that is not a work order. */
-export function workOrderKind(text: string): string {
+export function workOrderKind(text: string, into?: { id: string; objective: string }): string {
   const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)
   const at = lines.findIndex((line, n) => line.trim() === '---' && (lines[n + 1] ?? '').trim().startsWith('reet: work-order/'))
   if (at < 0) return ''
   const end = lines.findIndex((line, n) => n > at && line.trim() === '---')
   const header = lines.slice(at + 1, end < 0 ? undefined : end)
-  return header.some(line => /^continues\s*:/.test(line.trim())) ? 'This work order adds to an outcome that is already running.' : 'This is a work order for a new outcome.'
+  const continues = header.some(line => /^continues\s*:/.test(line.trim()))
+  if (into && (!continues || continuesOf(text).id === into.id)) return `This work order will add to “${oneLine(into.objective)}”.`
+  return continues ? 'This work order adds to an outcome that is already running.' : 'This is a work order for a new outcome.'
 }
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const inWordsList = (items: string[]) => items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : items[0] ?? ''
@@ -853,6 +855,69 @@ export function workOrderSummary(order: WorkOrder, pathway = ''): string {
   const spares = CREW_TIERS.filter(({ tier }) => order.crew?.[tier]?.tool && order.crew[tier]?.backups?.length).map(item => item.label)
   const what = `${count(rows.length, 'pipeline', 'pipelines')}${pathway ? ` on the pathway “${pathway}”` : `, ${count(stages, 'stage', 'stages')}`}, ${criteria ? count(criteria, 'acceptance criterion', 'acceptance criteria') : 'no acceptance criteria'}`
   return `✓ Read from your work order: ${what}.${crew.length ? ` Crew suggested for ${inWordsList(crew)}${spares.length ? `, with backups for ${inWordsList(spares)}` : ''}.` : ''} Nothing starts until you approve. A work order cannot switch on YOLO, folder trust or a merge by itself; those stay as you set them here.`
+}
+/** The short sheet's first line: what was read, in the plan's own counts, and that nothing starts until the person
+ *  approves. `actions` is how many Tell and Send back sections it holds. */
+export function sheetSummary(order: WorkOrder, actions = 0, pathway = ''): string {
+  const rows = workOrderSessions(order), criteria = rows.reduce((sum, row) => sum + cleanCriteria(row.criteria).length, 0)
+  const stages = rows.reduce((sum, row) => sum + (row.stages?.length ?? 0), 0)
+  const what = [
+    rows.length ? `${count(rows.length, 'pipeline', 'pipelines')}${pathway ? ` on “${pathway}”` : `, ${count(stages, 'stage', 'stages')}`}, ${count(criteria, 'criterion', 'criteria')}` : '',
+    actions ? count(actions, 'action', 'actions') : '',
+  ].filter(Boolean).join(' and ')
+  return `✓ Read: ${what}. Nothing starts until you approve.`
+}
+/** A pipeline's stages in one line, a split stage with its count: "Plan › Code (2 parts) › Review". */
+export function sheetStages(item: PlanSession): string {
+  return (item.stages ?? []).map(kind => { const n = stageParts(item, kind).length; return n > 1 ? `${stageLabel(kind)} (${n} parts)` : stageLabel(kind) }).join(' › ')
+}
+/** The tiers a pipeline's stages and parts run on, Heavy first. */
+export function pipelineTiers(item: PlanSession): CrewTier[] {
+  const used = new Set((item.stages ?? []).flatMap(kind => { const parts = stageParts(item, kind); return parts.length > 1 ? parts.map(part => part.tier) : [stageTier(kind, item).tier] }))
+  return CREW_TIERS.map(one => one.tier).filter(tier => used.has(tier))
+}
+/** The reasons a work order gave for its tiers, a split stage's by part: "Code, Streaming writer". */
+export function tierReasons(item: PlanSession): { stage: string; tier: CrewTier; why: string }[] {
+  return (item.stages ?? []).flatMap(kind => {
+    const parts = stageParts(item, kind)
+    if (parts.length > 1) return parts.flatMap(part => part.why ? [{ stage: `${stageLabel(kind)}, ${part.title}`, tier: part.tier, why: part.why }] : [])
+    const rated = stageTier(kind, item)
+    return rated.why ? [{ stage: stageLabel(kind), tier: rated.tier, why: rated.why }] : []
+  })
+}
+/** One Tell or Send back as its row names it. A built-in stage reads in lower case. */
+export const steerLabel = (steer: { kind: string; pipelineTitle: string; stage: string }): string =>
+  steer.kind === 'tell' ? `Tell “${steer.pipelineTitle}”` : `Send ${stageInSentence(STAGES.find(one => one.kind === steer.stage)?.label ?? steer.stage)} of “${steer.pipelineTitle}” back`
+/** Steering in the order it is applied: every send back, then every tell, each in the order of the work order. */
+export const steerOrder = <T extends { kind: string }>(list: readonly T[]): T[] => [...list.filter(one => one.kind === 'sendBack'), ...list.filter(one => one.kind !== 'sendBack')]
+/** The header's continues: value, and its line (1-based, as problems count), or '' and 0. */
+export function continuesOf(text: string): { id: string; line: number } {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)
+  const at = lines.findIndex((line, n) => line.trim() === '---' && (lines[n + 1] ?? '').trim().startsWith('reet: work-order/'))
+  for (let n = at + 1; at >= 0 && n < lines.length && lines[n].trim() !== '---'; n++) {
+    const found = /^continues\s*:(.*)$/.exec(lines[n].trim())
+    if (found) return { id: found[1].trim(), line: n + 1 }
+  }
+  return { id: '', line: 0 }
+}
+/** A work order pasted on an outcome, with no continues: line, made to continue that outcome. The continues: line takes
+ *  the objective: line's place (a continuation has no objective), and a crew: line is blanked (an outcome's crew was
+ *  chosen when it started), so every other line keeps its number. With no objective: line, continues: goes straight
+ *  after the reet: line, and `back` turns a problem's line in the text sent into its line in the text pasted.
+ *  `crew` says a crew: line was left out. */
+export function withContinues(text: string, id: string): { text: string; back: (line: number) => number; crew: boolean } {
+  const lines = text.split('\n'), same = (line: number) => line
+  const at = lines.findIndex((line, n) => line.trim() === '---' && (lines[n + 1] ?? '').trim().startsWith('reet: work-order/'))
+  if (at < 0 || continuesOf(text).line) return { text, back: same, crew: false }
+  let end = lines.findIndex((line, n) => n > at && line.trim() === '---')
+  if (end < 0) end = lines.length
+  const find = (key: string) => lines.findIndex((line, n) => n > at && n < end && new RegExp(`^${key}\\s*:`).test(line.trim()))
+  const crew = find('crew')
+  if (crew >= 0) lines[crew] = ''
+  const objective = find('objective')
+  if (objective >= 0) { lines[objective] = `continues: ${id}`; return { text: lines.join('\n'), back: same, crew: crew >= 0 } }
+  const added = at + 3 // the line the continues: line is on, counted from 1
+  return { text: [...lines.slice(0, at + 2), `continues: ${id}`, ...lines.slice(at + 2)].join('\n'), back: line => line > added ? line - 1 : line === added ? at + 2 : line, crew: crew >= 0 }
 }
 /** Whether a controller's host is one an agent running somewhere else cannot reach: this machine, a private network
  *  address, or a name that only resolves on the local network. */

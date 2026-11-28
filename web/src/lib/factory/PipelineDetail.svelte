@@ -250,8 +250,8 @@
             <li><button type="button" onclick={() => fromMenu(() => actions.copyReport(record))}>Copy for your agent</button></li>
             {#if record.state === 'starting'}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.stop(record))}>Stop starting sessions</button></li>{/if}
             {#if !finished}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.releasing(record))}>Stop following</button></li>
-            {:else}{#snippet archive()}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.putAway(record, 'archive'))}>Archive</button></li>{/snippet}
-              {#snippet remove()}<li><button class="danger" type="button" disabled={busy} onclick={() => fromMenu(() => actions.deleting(record))}>Delete</button></li>{/snippet}
+            {:else}{#snippet archive()}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.putAway(record, 'archive'))}>Archive outcome</button></li>{/snippet}
+              {#snippet remove()}<li><button class="danger" type="button" disabled={busy} onclick={() => fromMenu(() => actions.deleting(record))}>Delete outcome…</button></li>{/snippet}
               {#if removeMode === 'delete'}{@render remove()}{@render archive()}{:else}{@render archive()}{@render remove()}{/if}{/if}
           {/if}
         </ul>

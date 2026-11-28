@@ -616,10 +616,10 @@ try {
       // Copy for your agent leads the outcome's menu. Archive and Delete follow; the account's default comes first, and Delete is marked.
       const menu=card.getByRole('button',{name:'More for this outcome',exact:true})
       await menu.click()
-      await expect(card.locator('.menu ul button')).toHaveText(mode==='archive'?['Copy for your agent','Archive','Delete']:['Copy for your agent','Delete','Archive'])
-      await expect(card.getByRole('button',{name:'Delete',exact:true})).toHaveClass(/danger/)
+      await expect(card.locator('.menu ul button')).toHaveText(mode==='archive'?['Copy for your agent','Archive outcome','Delete outcome…']:['Copy for your agent','Delete outcome…','Archive outcome'])
+      await expect(card.locator('.menu').getByRole('button',{name:'Delete outcome…',exact:true})).toHaveClass(/danger/)
       // Archive keeps the record: it leaves the floor and the counts, comes back on request, and can be restored.
-      await card.getByRole('button',{name:'Archive',exact:true}).click()
+      await card.locator('.menu').getByRole('button',{name:'Archive outcome',exact:true}).click()
       expect(box.archived).toEqual({revision:3})
       await expect(page.getByRole('status').filter({hasText:'Archived'})).toContainText('Show archived outcomes to bring it back.')
       await expect(page.getByRole('heading',{name:'Nothing on the floor.',exact:true})).toBeVisible()
@@ -646,11 +646,11 @@ try {
       await expect(page.getByRole('status').filter({hasText:'Restored'})).toBeVisible()
       await expect(page.getByRole('button',{name:/archived/})).toHaveCount(0)
       // Delete asks first, says what it does not touch, and names the revision it means.
-      await menu.click();await card.getByRole('button',{name:'Delete',exact:true}).click()
+      await menu.click();await card.locator('.menu').getByRole('button',{name:'Delete outcome…',exact:true}).click()
       const ask=page.getByRole('dialog',{name:'Delete “Tidy the importer logs.”?',exact:true})
       await expect(ask).toContainText('not touched');await ask.getByRole('button',{name:'Cancel',exact:true}).click()
       expect(box.deleted).toBeUndefined()
-      await menu.click();await card.getByRole('button',{name:'Delete',exact:true}).click()
+      await menu.click();await card.locator('.menu').getByRole('button',{name:'Delete outcome…',exact:true}).click()
       await page.getByRole('dialog',{name:'Delete “Tidy the importer logs.”?',exact:true}).getByRole('button',{name:'Delete outcome',exact:true}).click()
       await expect(page.getByRole('status').filter({hasText:'Deleted'})).toBeVisible()
       expect(box.deleted).toBe('?revision=5')

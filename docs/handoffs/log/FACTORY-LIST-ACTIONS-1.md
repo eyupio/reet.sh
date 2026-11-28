@@ -27,5 +27,11 @@ at in light at 390 px.
 desktop list (whose items are single buttons, so they gain only the bulk button) were not looked at. A bulk archive
 that fails part-way was not exercised: it should report "Archived n of N, then stopped" with the server's reason.
 
-**Left out, from the same critique.** Finished cards are as tall as running ones; with archived outcomes shown the
-section's count includes them and the header's does not; the detail names archive twice ("Archive outcome", "Archive").
+**Added after, from the same critique.**
+
+- A finished pipeline's card on a tablet or phone draws its stages as the small dots the desktop list uses. It saves
+  about 24 px a card at 390 px, no more: the caption and the status sentence are kept.
+- With archived outcomes shown, Finished or stopped counts them apart ("2 · 1 archived"), so it agrees with the header.
+- The outcome's menu names its two ways of putting away as the bar does: "Archive outcome" and "Delete outcome…".
+  `gaffer-factory.e2e.mjs` and `factory-pieces.e2e.mjs` now find them inside the menu, since the names are no longer
+  unique on the page. `factory-templates` was run too.

@@ -573,13 +573,13 @@
 </script>
 
 {#snippet entry(item: FactoryItem)}{@const pair = pairs.get(item.id)}{#if pair}{@const record = pair.record}{@const piece = pair.piece}
-  <WaitingItem {item} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
+  <WaitingItem {item} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (item.section === 'finished' ? 'dots' : phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
     permission={approvalFor(piece.sessionId)} sessionId={piece.sessionId ?? ''} sessionHref={piece.sessionId ? sessionHref(record, piece.sessionId) : ''} sessionLabel={sessionWord(piece)} putaway={putawayFor(record)} note={heldBy(record, item)} usable={choice => usable(choice, piece)} onchoose={choice => choose(choice, record, piece)}
     ondetails={() => open(item.id)} onanswered={answered} id={pipelineAnchor(record.id, piece.key)}/>
 {/if}{/snippet}
 
-{#snippet section(key: FactorySection, name: string, none: string)}{@const own = inSection(items, key)}
-  <ListSection {name} count={own.length} summary={sectionSummary(items, key, clock)} open={!!opened[key]} ontoggle={() => toggleSection(key)}>
+{#snippet section(key: FactorySection, name: string, none: string)}{@const own = inSection(items, key)}{@const away = own.filter(item => item.archived).length}
+  <ListSection {name} count={away ? `${own.length - away} · ${away} archived` : own.length} summary={sectionSummary(items, key, clock)} open={!!opened[key]} ontoggle={() => toggleSection(key)}>
     {#if key === 'finished' && clearable.length > 1}<p class="clear"><button class="btn quiet" type="button" disabled={busy} onclick={() => void archiveFinished()}>Archive all {clearable.length} finished outcomes</button></p>{/if}
     {#each own as item (item.id)}{@render entry(item)}{:else}<p class="none">{none}</p>{/each}
   </ListSection>

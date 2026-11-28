@@ -466,8 +466,10 @@
   .menu ul button{width:100%;min-height:40px;padding:0 12px;border:0;border-radius:6px;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
   .menu ul button:hover:not(:disabled){background:var(--line-soft)}.menu ul button:disabled{opacity:.5;cursor:default}
   .menu ul button.danger{color:var(--bad)}
-  /* On a phone the head's actions sit at the left, so a menu hung from its right edge would run off the screen. */
-  @media(max-width:599px){.menu ul{right:auto;left:0}}
+  /* On a phone the menu's button sits at the head's right, or at its left once the session link wraps the actions
+     onto a line of their own, so a menu hung from either of its edges runs off the screen in the other layout. It
+     hangs under the whole head instead, across its width, which is on the screen in both and covers none of its lines. */
+  @media(max-width:599px){.head{position:relative}.menu{position:static}.menu ul{left:0;right:0}}
   .waits{display:grid;gap:6px;padding:12px 16px;border-radius:10px;background:var(--tint);border:1px solid var(--accent)}
   .waits-head{font-weight:600}
   .advice{overflow-wrap:anywhere}.said{color:var(--muted);overflow-wrap:anywhere}

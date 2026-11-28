@@ -92,3 +92,10 @@ with a stubbed clipboard that records it was called during the click before the 
   list, not from any account.
 - `MCPAccess.svelte` keeps an older inset stripe on its connect card, which the design detector flags; it is not part
   of this change and was left as it looks.
+
+**After merging main (28 November 2026).** Main's FACTORY-LIST-ACTIONS-1 hung the outcome's ⋯ menu from its button's
+left edge under 600 px, which is right only when the session link wraps the header's actions onto a line of their own.
+With no session link the button stays at the header's right and the menu ran off the right edge, so `work-order`'s
+"Copy for your agent" could not be tapped (the suite failed on main too). On a phone the menu now hangs under the whole
+header, across its width, in both layouts. `factory-pieces` checks both layouts at 390 px and `work-order` its own:
+every item is on the screen and is what a tap at its centre reaches. Looked at in light and dark at 390 px.

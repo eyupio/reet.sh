@@ -580,6 +580,9 @@ try{
       await expect(item).toBeVisible()
       if(width<500)expect((await item.boundingBox()).height).toBeGreaterThanOrEqual(44)
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/menu-${width}-${theme}.png`})
+      if(process.env.REET_MENU_SHOTS&&width<500)await page.screenshot({path:`${process.env.REET_MENU_SHOTS}/work-order-${width}-${theme}.png`})
+      // On a phone the whole menu is on the screen, and a tap at each item's centre reaches that item.
+      if(width<500)expect(await page.locator('.menu ul button').evaluateAll(l=>l.map(b=>{const r=b.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return[b.textContent,r.left>=0&&r.right<=390&&r.top>=0&&r.bottom<=844,hit===b||b.contains(hit)]}))).toEqual(await page.locator('.menu ul button').evaluateAll(l=>l.map(b=>[b.textContent,true,true])))
       await item.click()
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
       if(copies){

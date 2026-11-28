@@ -77,6 +77,7 @@ type server struct {
 	mail           *mail.Mailer
 	notify         *notify.Service
 	releases       *agentupdate.Checker
+	ollama         ollamaUsageReader
 
 	// skillFetcher gets public skills for the reet copy; skillCopies waits for
 	// the background runs (tests only) and the rest keeps them one per account.
@@ -447,6 +448,7 @@ func (s *server) routes() http.Handler {
 	s.registerModelRoutes(mux)
 	s.registerAccountRoutes(mux)
 	s.registerUsageRoutes(mux)
+	s.registerOllamaUsageRoutes(mux)
 	s.registerSkillBuddy(mux)
 	s.registerSoftwareRoutes(mux)
 	s.registerSetupFleetRoutes(mux)

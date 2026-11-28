@@ -180,6 +180,7 @@ The default `REET_AUTH=accounts` creates one owner through the setup page on fir
 | `REET_PUBLIC_URL` | empty | Canonical public origin, also the default for links in email. |
 | `REET_MAIL_OUTBOX_DIR` | empty | Local development only: write each email here as `.eml`/`.html` instead of sending it. Never set this on a public instance. |
 | `SKILLS_SH_TOKEN` | empty | Optional skills.sh API token (needs a Vercel OIDC token, so it can't be generated). Without it, reet reads the public skills.sh pages. |
+| `OLLAMA_API_KEY` | empty | Optional Ollama Cloud account key. When set, the Usage page shows the account's own request, spend and token totals from ollama.com; without it the card says usage is not configured. The key stays on the server and is never sent to a browser. |
 | `REET_LOG` | empty | Set to `debug` for one line per metadata fetch; writes are always logged without tokens. |
 | `REET_TOPICS` | empty | Set to `off` to stop the daily skills.sh topic seed (nine read-only page fetches a day). |
 | `REET_ENV` | hostname | Stable name for this machine in scan/sync/server reports. |
@@ -220,7 +221,7 @@ mkdir -p data
 
 If the container exits with "unable to open database file", the data folder isn't writable by `REET_UID:REET_GID`; fix it with `chown -R "$(id -u):$(id -g)" data` and restart.
 
-(The `reet` server itself reads `REET_ADDR` (default `:8080`), `REET_DATA_DIR`, `REET_TOKEN` and `SKILLS_SH_TOKEN`; compose maps the settings above onto them.)
+(The `reet` server itself reads `REET_ADDR` (default `:8080`), `REET_DATA_DIR`, `REET_TOKEN`, `SKILLS_SH_TOKEN` and `OLLAMA_API_KEY`; compose maps the settings above onto them.)
 
 ## Install the binary
 

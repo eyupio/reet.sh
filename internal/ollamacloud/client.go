@@ -16,6 +16,7 @@ import (
 
 const (
 	cacheTTL         = 60 * time.Second
+	failureTTL       = 30 * time.Second
 	requestTimeout   = 10 * time.Second
 	maxResponseBytes = 1 << 20
 	defaultBaseURL   = "https://ollama.com/api/usage"
@@ -71,8 +72,16 @@ type Result struct {
 	RetryAfter int
 }
 
+// failureEntry keeps a failed read out of the provider's way for a short
+// window, so a page refresh during an outage or rate limit cannot hammer it.
+type failureEntry struct {
+	result Result
+	expiry time.Time
+}
+
 // Client reads the account's usage. It caches successful reads per range for
-// cacheTTL; failures are never cached, so a retry asks the provider again.
+// cacheTTL and failures for failureTTL (or longer when the provider sends a
+// Retry-After).
 type Client struct {
 	apiKey  string
 	baseURL string
@@ -80,6 +89,7 @@ type Client struct {
 	now     func() time.Time
 	mu      sync.Mutex
 	success map[Range]Result
+	failure map[Range]failureEntry
 }
 
 // New returns a client for the key. A blank key makes every read no_key
@@ -96,6 +106,7 @@ func New(apiKey string) *Client {
 		},
 		now:     time.Now,
 		success: map[Range]Result{},
+		failure: map[Range]failureEntry{},
 	}
 }
 
@@ -110,10 +121,17 @@ func (c *Client) Usage(ctx context.Context, r Range) Result {
 	if cached, ok := c.cached(r, checkedAt); ok {
 		return cached
 	}
+	if cached, ok := c.cachedFailure(r, checkedAt); ok {
+		return cached
+	}
+	fail := func() Result {
+		c.rememberFailure(base)
+		return base
+	}
 
 	endpoint, err := url.Parse(c.baseURL)
 	if err != nil {
-		return base
+		return fail()
 	}
 	q := endpoint.Query()
 	q.Set("range", string(r))
@@ -124,7 +142,7 @@ func (c *Client) Usage(ctx context.Context, r Range) Result {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
-		return base
+		return fail()
 	}
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	req.Header.Set("User-Agent", "reet.sh")
@@ -132,7 +150,7 @@ func (c *Client) Usage(ctx context.Context, r Range) Result {
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return base
+		return fail()
 	}
 	defer resp.Body.Close()
 
@@ -140,11 +158,11 @@ func (c *Client) Usage(ctx context.Context, r Range) Result {
 	case http.StatusOK:
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 		if err != nil || len(body) > maxResponseBytes {
-			return base
+			return fail()
 		}
 		result, ok := parse(body, r, checkedAt)
 		if !ok {
-			return base
+			return fail()
 		}
 		c.store(result)
 		return result
@@ -156,7 +174,7 @@ func (c *Client) Usage(ctx context.Context, r Range) Result {
 			base.RetryAfter = seconds
 		}
 	}
-	return base
+	return fail()
 }
 
 func (c *Client) cached(r Range, now time.Time) (Result, bool) {
@@ -169,10 +187,33 @@ func (c *Client) cached(r Range, now time.Time) (Result, bool) {
 	return result, true
 }
 
+func (c *Client) cachedFailure(r Range, now time.Time) (Result, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.failure[r]
+	if !ok || !now.Before(entry.expiry) {
+		return Result{}, false
+	}
+	return entry.result, true
+}
+
+// rememberFailure keeps the provider's state for failureTTL, or longer when a
+// rate limit names a positive Retry-After.
+func (c *Client) rememberFailure(result Result) {
+	ttl := failureTTL
+	if retry := time.Duration(result.RetryAfter) * time.Second; retry > ttl {
+		ttl = retry
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failure[result.Range] = failureEntry{result: result, expiry: result.CheckedAt.Add(ttl)}
+}
+
 func (c *Client) store(result Result) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.success[result.Range] = result
+	delete(c.failure, result.Range)
 }
 
 type providerTotals struct {

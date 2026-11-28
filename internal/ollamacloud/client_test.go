@@ -172,7 +172,7 @@ func TestUsageRefusesABodyOverOneMiB(t *testing.T) {
 	}
 }
 
-func TestUsageCachesSuccessesButNotFailures(t *testing.T) {
+func TestUsageCachesSuccessesAndBrieflyCachesFailures(t *testing.T) {
 	var calls atomic.Int32
 	body := usageBody
 	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -194,14 +194,44 @@ func TestUsageCachesSuccessesButNotFailures(t *testing.T) {
 	if calls.Load() != 1 || !second.CheckedAt.Equal(first.CheckedAt) {
 		t.Fatalf("calls %d, first %v, second %v", calls.Load(), first.CheckedAt, second.CheckedAt)
 	}
-	// After the minute it reads again; a failure is not cached.
+	// After the minute it reads again; a failure is held for failureTTL.
 	c.now = func() time.Time { return base.Add(61 * time.Second) }
 	if got := c.Usage(context.Background(), Range24h); got.State != StateUnavailable {
 		t.Fatalf("%+v", got)
 	}
 	c.now = func() time.Time { return base.Add(62 * time.Second) }
+	if got := c.Usage(context.Background(), Range24h); got.State != StateUnavailable || calls.Load() != 2 {
+		t.Fatalf("failure was not cached: calls %d, %+v", calls.Load(), got)
+	}
+	// Once the failure window passes it reads again and can recover.
+	c.now = func() time.Time { return base.Add(61*time.Second + failureTTL) }
 	if got := c.Usage(context.Background(), Range24h); got.State != StateOK || calls.Load() != 3 {
 		t.Fatalf("calls %d, %+v", calls.Load(), got)
+	}
+}
+
+func TestUsageHonoursALongRetryAfterOverTheShortFailureWindow(t *testing.T) {
+	var calls atomic.Int32
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "120")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	base := time.UnixMilli(1_700_000_000_000)
+	c.now = func() time.Time { return base }
+	if got := c.Usage(context.Background(), Range24h); got.State != StateRateLimited || got.RetryAfter != 120 {
+		t.Fatalf("%+v", got)
+	}
+	// Past failureTTL but inside the provider's Retry-After: still cached.
+	c.now = func() time.Time { return base.Add(failureTTL + time.Second) }
+	if got := c.Usage(context.Background(), Range24h); got.State != StateRateLimited || calls.Load() != 1 {
+		t.Fatalf("calls %d, %+v", calls.Load(), got)
+	}
+	// Past Retry-After it asks again.
+	c.now = func() time.Time { return base.Add(121 * time.Second) }
+	c.Usage(context.Background(), Range24h)
+	if calls.Load() != 2 {
+		t.Fatalf("calls %d", calls.Load())
 	}
 }
 

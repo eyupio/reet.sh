@@ -113,6 +113,12 @@ func (s *Service) retryPipeline(uid int64, id, key string, revision int64, only 
 					row.SessionID, row.ConversationID = "", ""
 					if staged {
 						row.Stages[row.Stage].SessionID, row.Stages[row.Stage].ConversationID = "", ""
+						// The approval was of the merge that session was doing. A new
+						// one is asked for at Ready to merge, unless a launch may
+						// still be running that the approval was for.
+						if row.Stages[row.Stage].Kind == "merge" && row.UnsureRequest == "" {
+							row.MergeApproved = false
+						}
 					}
 				}
 				if staged && row.SessionID != "" && row.SessionID != row.Stages[row.Stage].SessionID {

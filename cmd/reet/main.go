@@ -28,6 +28,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/meta"
 	"github.com/eyupio/reet.sh/internal/notify"
 	"github.com/eyupio/reet.sh/internal/oidc"
+	"github.com/eyupio/reet.sh/internal/ollamacloud"
 	"github.com/eyupio/reet.sh/internal/scan"
 	"github.com/eyupio/reet.sh/internal/setup"
 	"github.com/eyupio/reet.sh/internal/skillfetch"
@@ -382,6 +383,7 @@ func serve() error {
 		strings.EqualFold(strings.TrimSpace(os.Getenv("REET_SIGNUP")), "true")
 	releases := agentupdate.NewChecker()
 	go releases.Info(context.Background())
+	ollamaCloud := ollamacloud.New(os.Getenv("OLLAMA_API_KEY"))
 	h := api.New(st, meta.Default(os.Getenv("SKILLS_SH_TOKEN")), os.Getenv("REET_TOKEN"),
 		api.WithRemoteTerminals(terminalControl.Enabled()),
 		api.WithAuthMode(mode), api.WithVersion(version, commit), api.WithDebug(os.Getenv("REET_LOG") == "debug"),
@@ -391,7 +393,7 @@ func serve() error {
 		api.WithPrivateConnection(bcfg.Sealer, os.Getenv("REET_RELAY_MAP_URL")),
 		api.WithGafferProviders(bcfg.Sealer),
 		api.WithSkillFetcher(skillfetch.Fetcher{}), // the guarded default client
-		api.WithReleaseChecker(releases), api.WithOIDC(sso))
+		api.WithReleaseChecker(releases), api.WithOIDC(sso), api.WithOllamaCloud(ollamaCloud))
 	defer func() { terminalControl.Close(); h.Close() }()
 	if err := terminalControl.Serve(h.SetRemoteTerminals, h.RemoteTerminalsAvailable, terminalcontrol.Options{Configure: h.ConfigureTerminalOrigin, Reason: h.RemoteTerminalsReason, PublicURL: h.RemoteTerminalPublicURL, AuthMode: h.RemoteTerminalAuthMode}); err != nil {
 		return err

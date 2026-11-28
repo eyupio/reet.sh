@@ -8,6 +8,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/backup"
 	"github.com/eyupio/reet.sh/internal/mail"
 	"github.com/eyupio/reet.sh/internal/notify"
+	"github.com/eyupio/reet.sh/internal/ollamacloud"
 	"github.com/eyupio/reet.sh/internal/sealed"
 )
 
@@ -53,6 +54,12 @@ func WithVersion(version, commit string) Option {
 // Without it the controller reports no available versions and never auto-updates.
 func WithReleaseChecker(c *agentupdate.Checker) Option {
 	return func(s *server) { s.releases = c }
+}
+
+// WithOllamaCloud gives the API the Ollama Cloud usage client. Without one,
+// the Usage page says no key is configured. The key stays inside the client.
+func WithOllamaCloud(c *ollamacloud.Client) Option {
+	return func(s *server) { s.ollama = c }
 }
 
 // WithDebug enables per-fetch debug logging.

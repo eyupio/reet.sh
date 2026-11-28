@@ -33,8 +33,8 @@ func WorkReport(o store.GafferOutcome, handovers bool, live map[string]map[strin
 		if piece.PathwayName != "" {
 			b.WriteString("pathway: " + oneLine(piece.PathwayName) + "\n")
 		}
-		if piece.Stage < len(piece.Stages) && piece.Stages[piece.Stage].State != "done" {
-			b.WriteString("stage in hand: " + oneLine(piece.Stages[piece.Stage].Label()) + "\n")
+		if name := StageInHand(piece); name != "" {
+			b.WriteString("stage in hand: " + oneLine(name) + "\n")
 		}
 		if len(piece.Stages) > 0 {
 			b.WriteString("\n")

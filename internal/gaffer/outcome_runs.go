@@ -899,6 +899,17 @@ func (s *Service) Outcome(uid int64, id string) (store.GafferOutcome, error) {
 	return withoutEvidence(s.withAgentUsage(uid, outcomeView(o))), err
 }
 
+// WorkReportOutcome is an outcome as its work report reads it: with the
+// delivery evidence the recorded criteria statuses are worked out from, which
+// the ordinary read leaves out.
+func (s *Service) WorkReportOutcome(uid int64, id string) (store.GafferOutcome, error) {
+	if _, err := s.chatPrincipal(uid); err != nil {
+		return store.GafferOutcome{}, err
+	}
+	o, err := s.store.GafferOutcomeFor(uid, id)
+	return outcomeView(o), err
+}
+
 // StopOutcome ends the starting of sessions not yet attempted. Sessions
 // already started keep running and keep their goals.
 func (s *Service) StopOutcome(uid int64, id string, revision int64) (store.GafferOutcome, error) {

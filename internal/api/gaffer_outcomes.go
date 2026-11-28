@@ -56,7 +56,10 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 }
 
 func gafferOutcomeError(w http.ResponseWriter, err error) {
+	var moved *gaffer.StageMoved
 	switch {
+	case errors.As(err, &moved):
+		writeErr(w, 409, moved.Message)
 	case errors.Is(err, store.ErrGafferOutcomeLimit), errors.Is(err, store.ErrGafferOutcomeBusy), errors.Is(err, store.ErrGafferOutcomeActive):
 		writeErr(w, 409, err.Error())
 	case errors.Is(err, store.ErrNotFound):
@@ -380,8 +383,9 @@ func (s *server) gafferOutcomeBack(w http.ResponseWriter, r *http.Request) {
 		Stage     string `json:"stage"`
 		Reason    string `json:"reason"`
 		Confirmed bool   `json:"confirmed"`
-		// StageInHand, when given, is the stage the person was shown.
+		// StageInHand and StageIndex, when given, are the stage the person was shown.
 		StageInHand *string `json:"stageInHand"`
+		StageIndex  *int    `json:"stageIndex"`
 	}
 	if !decodeStrictJSON(w, r, 8<<10, &in, "That request is invalid.") {
 		return
@@ -394,10 +398,7 @@ func (s *server) gafferOutcomeBack(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "Remote sessions are disabled on this controller, so Gaffer cannot start any.")
 		return
 	}
-	if !s.stillInHand(w, r, in.StageInHand, "sent back") {
-		return
-	}
-	o, err := s.gafferProviders.SendPipelineBack(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Stage, in.Reason)
+	o, err := s.gafferProviders.SendPipelineBackAsSeen(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Stage, in.Reason, stageSeen(in.StageInHand, in.StageIndex))
 	if err != nil {
 		gafferOutcomeError(w, err)
 		return
@@ -407,32 +408,17 @@ func (s *server) gafferOutcomeBack(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, o)
 }
 
-// stillInHand refuses a tell or send-back made from a pasted work order once
-// the pipeline has left the stage the person was shown (seen). A caller that
-// sends no stage is not checked. A pipeline the outcome lacks is left to the
-// action to refuse.
-func (s *server) stillInHand(w http.ResponseWriter, r *http.Request, seen *string, done string) bool {
-	if seen == nil {
-		return true
+// stageSeen is the stage in hand a pasted work order showed the person, or
+// nil when the request names none.
+func stageSeen(name *string, index *int) *gaffer.StageSeen {
+	if name == nil {
+		return nil
 	}
-	o, err := s.gafferProviders.Outcome(s.uid(r), r.PathValue("id"))
-	if err != nil {
-		gafferOutcomeError(w, err)
-		return false
+	seen := &gaffer.StageSeen{Name: *name, Index: -1}
+	if index != nil {
+		seen.Index = *index
 	}
-	at := func(stage string) string {
-		if stage == "" {
-			return "no stage in hand"
-		}
-		return "the " + stage + " stage"
-	}
-	for _, piece := range o.Sessions {
-		if now := stageInHand(piece); piece.Key == r.PathValue("key") && now != *seen {
-			writeErr(w, 409, "That pipeline has moved on since the work order was read: it was at "+at(*seen)+" and is now at "+at(now)+". Nothing was "+done+".")
-			return false
-		}
-	}
-	return true
+	return seen
 }
 
 // gafferOutcomeTell passes the person's instruction to the working agent of a
@@ -441,16 +427,14 @@ func (s *server) gafferOutcomeTell(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		RequestID string `json:"requestId"`
 		Text      string `json:"text"`
-		// StageInHand, when given, is the stage the person was shown.
+		// StageInHand and StageIndex, when given, are the stage the person was shown.
 		StageInHand *string `json:"stageInHand"`
+		StageIndex  *int    `json:"stageIndex"`
 	}
 	if !decodeStrictJSON(w, r, 16<<10, &in, "That instruction is invalid or too large.") {
 		return
 	}
-	if !s.stillInHand(w, r, in.StageInHand, "told") {
-		return
-	}
-	m, err := s.gafferProviders.TellPipelineAgent(r.Context(), s.uid(r), r.PathValue("id"), r.PathValue("key"), in.RequestID, in.Text)
+	m, err := s.gafferProviders.TellPipelineAgentAsSeen(r.Context(), s.uid(r), r.PathValue("id"), r.PathValue("key"), in.RequestID, in.Text, stageSeen(in.StageInHand, in.StageIndex))
 	if err != nil {
 		gafferOutcomeError(w, err)
 		return

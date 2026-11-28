@@ -667,6 +667,13 @@ func MergesByItself(o store.GafferOutcome, row store.GafferOutcomeSession) bool 
 // every one after it are to do again, in a fresh session in the same folder
 // and branch; the agent is told why. Nothing already committed is undone.
 func (s *Service) SendPipelineBack(uid int64, id, key, kind, reason string) (store.GafferOutcome, error) {
+	return s.SendPipelineBackAsSeen(uid, id, key, kind, reason, nil)
+}
+
+// SendPipelineBackAsSeen is SendPipelineBack for a person who was shown the
+// stage in hand (seen, nil for none): a pipeline no longer at it is not sent
+// back, judged again in the write itself.
+func (s *Service) SendPipelineBackAsSeen(uid int64, id, key, kind, reason string, seen *StageSeen) (store.GafferOutcome, error) {
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, err
 	}
@@ -679,7 +686,52 @@ func (s *Service) SendPipelineBack(uid int64, id, key, kind, reason string) (sto
 	}
 	return s.sendPipelineBack(uid, id, key, kind, func(from string) string {
 		return "Sent back from the " + from + " stage. " + clipBytes(reason, 1500)
-	}, nil, nil)
+	}, nil, nil, seen)
+}
+
+// StageSeen is the stage in hand a person was shown for a pipeline: its name
+// as StageInHand gives it and its index, which tells the parts of a split
+// stage apart. Index is -1 when only the name is known.
+type StageSeen struct {
+	Name  string
+	Index int
+}
+
+// StageMoved is a tell or send-back refused because the pipeline is no
+// longer at the stage the person was shown.
+type StageMoved struct{ Message string }
+
+func (e *StageMoved) Error() string { return e.Message }
+
+// StageInHand is the name the Factory gives a pipeline's stage in hand, as
+// its work report prints it; empty when it has none.
+func StageInHand(piece store.GafferOutcomeSession) string {
+	if piece.Stage < len(piece.Stages) && piece.Stages[piece.Stage].State != "done" {
+		return piece.Stages[piece.Stage].Label()
+	}
+	return ""
+}
+
+// moved says why a pipeline is no longer at the stage seen, or nil while it is.
+func (seen *StageSeen) moved(piece store.GafferOutcomeSession, done string) error {
+	if seen == nil {
+		return nil
+	}
+	now := StageInHand(piece)
+	if now == seen.Name && (seen.Index < 0 || seen.Index == piece.Stage) {
+		return nil
+	}
+	at := func(name string, index int) string {
+		if name == "" {
+			return "no stage in hand"
+		}
+		words := "the " + name + " stage"
+		if index >= 0 && index < len(piece.Stages) && piece.Stages[index].Label() == name && piece.Stages[index].Part != "" {
+			words += " (part “" + piece.Stages[index].Part + "”)"
+		}
+		return words
+	}
+	return &StageMoved{"That pipeline has moved on since the work order was read: it was at " + at(seen.Name, seen.Index) + " and is now at " + at(now, piece.Stage) + ". Nothing was " + done + "."}
 }
 
 const maxSendBackReasonBytes = 2000
@@ -700,7 +752,7 @@ func validSendBackReason(reason string) bool {
 // record then notes the decision on the pipeline, saved with the rest. With
 // neither, this is the person's plain send-back, which is not for a pipeline
 // waiting on its delivery review: that decision is recorded.
-func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(from string) string, check func(row store.GafferOutcomeSession) error, record func(row *store.GafferOutcomeSession)) (store.GafferOutcome, error) {
+func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(from string) string, check func(row store.GafferOutcomeSession) error, record func(row *store.GafferOutcomeSession), seen *StageSeen) (store.GafferOutcome, error) {
 	o, err := s.store.GafferOutcomeFor(uid, id)
 	if err != nil {
 		return o, err
@@ -715,6 +767,12 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 	for i := range o.Sessions {
 		if o.Sessions[i].Key == key {
 			piece = &o.Sessions[i]
+		}
+	}
+	if piece != nil {
+		// Asked before anything is touched, and again in the write below.
+		if err := seen.moved(*piece, "sent back"); err != nil {
+			return outcomeView(o), err
 		}
 	}
 	if piece != nil && check != nil {
@@ -774,12 +832,18 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 	found := false
 	var refused error
 	abandoned := ""
+	if s.beforeBackWrite != nil {
+		s.beforeBackWrite()
+	}
 	o, err = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
 		found, refused, abandoned = false, nil, ""
 		for i := range o.Sessions {
 			row := &o.Sessions[i]
 			if row.Key != key || len(row.Stages) != len(fresh) || o.ArchivedAt > 0 {
 				continue
+			}
+			if refused = seen.moved(*row, "sent back"); refused != nil {
+				return false
 			}
 			if check != nil {
 				if refused = check(*row); refused != nil {
@@ -836,6 +900,13 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 // of the stage in hand, for its next turn. It uses the session's messaging
 // grant, given when the outcome was approved. Accepted is not completed.
 func (s *Service) TellPipelineAgent(ctx context.Context, uid int64, id, key, request, text string) (store.WorkerMessage, error) {
+	return s.TellPipelineAgentAsSeen(ctx, uid, id, key, request, text, nil)
+}
+
+// TellPipelineAgentAsSeen is TellPipelineAgent for a person who was shown the
+// stage in hand (seen, nil for none). The check is made on the same read that
+// picks the session told, so the text goes only to the session of the stage seen.
+func (s *Service) TellPipelineAgentAsSeen(ctx context.Context, uid int64, id, key, request, text string, seen *StageSeen) (store.WorkerMessage, error) {
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.WorkerMessage{}, err
 	}
@@ -848,6 +919,9 @@ func (s *Service) TellPipelineAgent(ctx context.Context, uid int64, id, key, req
 	for _, piece := range o.Sessions {
 		if piece.Key != key {
 			continue
+		}
+		if err := seen.moved(piece, "told"); err != nil {
+			return store.WorkerMessage{}, err
 		}
 		if piece.SessionID == "" || piece.ConversationID == "" || piece.State != "following" && piece.State != "unfollowed" && piece.State != "delivery_review" && piece.State != "ready_to_merge" {
 			return store.WorkerMessage{}, invalid("tell", "That pipeline has no working session to tell right now.")

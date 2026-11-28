@@ -1026,7 +1026,7 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 			return o, DeliveryReviewView{}, none, false, invalid("stage", "Choose a stage this pipeline has done to send the delivery back to. The merge is not one of them.")
 		}
 		words := sentBackWords(view, notes)
-		_, err = s.sendPipelineBack(uid, id, key, decision.Stage, func(string) string { return words }, check, record)
+		_, err = s.sendPipelineBack(uid, id, key, decision.Stage, func(string) string { return words }, check, record, nil)
 	} else {
 		var refused error
 		_, err = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {

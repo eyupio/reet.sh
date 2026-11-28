@@ -543,7 +543,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	}
 	id, key := str("outcome_id"), str("pipeline")
 	if name == "reet_get_work_report" {
-		o, err := s.gafferProviders.Outcome(uid, id)
+		o, err := s.gafferProviders.WorkReportOutcome(uid, id)
 		if err != nil {
 			return nil, err
 		}

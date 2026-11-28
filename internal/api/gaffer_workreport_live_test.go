@@ -126,3 +126,73 @@ func TestMCPWorkReportReadsCriteriaLive(t *testing.T) {
 	}
 	checkLiveReport(t, out["report"].(string), machine)
 }
+
+// recordedReportOutcome has pipelines no machine is asked about or can answer
+// for, each with one criterion and recorded evidence: one waiting for its
+// delivery review with nothing started since its pass, one at work with a
+// needs_work verdict, and one whose work started again after its pass.
+func recordedReportOutcome(t *testing.T, st *store.Store, uid int64) store.GafferOutcome {
+	t.Helper()
+	piece := func(key, title, verdict string, startedAt int64) store.GafferOutcomeSession {
+		return store.GafferOutcomeSession{Key: key, Title: title, Prompt: "Do it.", RequestID: strings.Repeat(key, 32), WorkDir: "/work/" + key,
+			Criteria: []store.GafferCriterion{{ID: strings.Repeat(key, 32), Text: "It works for " + title + ".", Revision: 1}}, CriteriaRevision: 1,
+			Evidence: []store.GafferEvidence{{ID: strings.Repeat("e", 31) + key, CriterionID: strings.Repeat(key, 32), Kind: "note", Verdict: verdict, Text: "Tried it.", CriteriaRevision: 1, Commit: strings.Repeat("a", 40), At: 100}},
+			Stages:   []store.GafferOutcomeStage{{Kind: "code", Tool: "opencode", StartedAt: startedAt}}}
+	}
+	o, err := st.CreateGafferOutcomeFor(uid, store.GafferOutcome{ID: strings.Repeat("d", 32), Objective: "Ship CSV export.", AgentID: "machine-1", ProjectID: "project-1", Dir: "/work/billing", Tool: "opencode", MaxReviews: 8, Hours: 24,
+		Sessions: []store.GafferOutcomeSession{piece("a", "Waiting", "passed", 50), piece("b", "Needs work", "needs_work", 200), piece("c", "Resumed", "passed", 200)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err = st.UpdateGafferOutcomeFor(uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool {
+		o.State = "following"
+		o.Sessions[0].State, o.Sessions[1].State, o.Sessions[2].State = "delivery_review", "following", "following"
+		for i := range o.Sessions {
+			o.Sessions[i].Stages[0].StartedAt = []int64{50, 200, 200}[i]
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
+// The recorded statuses follow the report's own rule, read from the evidence
+// saved for the outcome: the ordinary outcome read leaves the evidence out.
+func checkRecordedReport(t *testing.T, report string) {
+	t.Helper()
+	for _, want := range []string{"- [passed] It works for Waiting.\n", "- [needs_work] It works for Needs work.\n", "- [unverified] It works for Resumed.\n"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("the report lacks %q:\n%s", want, report)
+		}
+	}
+	if strings.Contains(report, "are live") || strings.Count(report, "Statuses are as last recorded") != 3 {
+		t.Errorf("footers:\n%s", report)
+	}
+}
+
+func TestWorkReportRoutePrintsRecordedStatuses(t *testing.T) {
+	st, srv, owner := templateServer(t)
+	o := recordedReportOutcome(t, st, 1)
+	code, report := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/outcomes/"+o.ID+"/work-report", "")
+	if code != 200 {
+		t.Fatalf("%d %s", code, report)
+	}
+	checkRecordedReport(t, report)
+	// The outcome as the Factory page reads it still carries no evidence.
+	if code, body := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/outcomes/"+o.ID, ""); code != 200 || strings.Contains(body, "Tried it.") {
+		t.Fatalf("the outcome read: %d %.200s", code, body)
+	}
+}
+
+func TestMCPWorkReportPrintsRecordedStatuses(t *testing.T) {
+	t.Parallel()
+	s, user, write, _, _ := factoryMCPPathways(t)
+	o := recordedReportOutcome(t, s.st, user.ID)
+	out, err := s.executeMCPFactory(context.Background(), write, "reet_get_work_report", map[string]any{"outcome_id": o.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkRecordedReport(t, out["report"].(string))
+}

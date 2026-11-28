@@ -97,25 +97,18 @@ func (s *server) gafferWorkOrderCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 // workOrderSteer is one tell or send-back of a work order as it would apply
-// to the outcome now. StageInHand is sent back with it when the person
-// confirms, so a pipeline that has moved on since is not steered.
+// to the outcome now. StageInHand and StageIndex are sent back with it when
+// the person confirms, so a pipeline that has moved on since, to the next
+// part of a split stage included, is not steered.
 type workOrderSteer struct {
 	Kind          string `json:"kind"` // tell or sendBack
 	PipelineKey   string `json:"pipelineKey"`
 	PipelineTitle string `json:"pipelineTitle"`
 	Stage         string `json:"stage"` // the stage sent back to; empty for a tell
 	StageInHand   string `json:"stageInHand"`
+	StageIndex    int    `json:"stageIndex"`
 	Text          string `json:"text"`
 	Line          int    `json:"line"`
-}
-
-// stageInHand is the name the Factory gives a pipeline's stage in hand, as
-// its work report prints it; empty when it has none.
-func stageInHand(piece store.GafferOutcomeSession) string {
-	if piece.Stage < len(piece.Stages) && piece.Stages[piece.Stage].State != "done" {
-		return piece.Stages[piece.Stage].Label()
-	}
-	return ""
 }
 
 // workOrderSteering resolves a work order's tells and send-backs against the
@@ -165,7 +158,7 @@ func workOrderSteering(o store.GafferOutcome, order gaffer.WorkOrder) ([]workOrd
 			continue
 		}
 		piece := found[0]
-		row := workOrderSteer{Kind: "tell", PipelineKey: piece.Key, PipelineTitle: piece.Title, StageInHand: stageInHand(piece), Text: a.text, Line: a.line}
+		row := workOrderSteer{Kind: "tell", PipelineKey: piece.Key, PipelineTitle: piece.Title, StageInHand: gaffer.StageInHand(piece), StageIndex: piece.Stage, Text: a.text, Line: a.line}
 		switch piece.State {
 		case "following", "ready_to_merge":
 		case "delivery_review":
@@ -271,7 +264,7 @@ func (s *server) workOrderRunning(uid int64, id string) (bool, error) {
 
 // gafferWorkReport is an outcome as the Markdown an outside agent reads.
 func (s *server) gafferWorkReport(w http.ResponseWriter, r *http.Request) {
-	o, err := s.gafferProviders.Outcome(s.uid(r), r.PathValue("id"))
+	o, err := s.gafferProviders.WorkReportOutcome(s.uid(r), r.PathValue("id"))
 	if err != nil {
 		gafferOutcomeError(w, err)
 		return

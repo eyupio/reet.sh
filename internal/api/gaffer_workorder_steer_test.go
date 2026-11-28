@@ -65,8 +65,8 @@ func TestWorkOrderCheckResolvesSteering(t *testing.T) {
 	head := "---\nreet: work-order/1\ncontinues: " + o.ID + "\n---\n"
 	a := checkSteer(t, call, head+"\n## Send back: REPORTS / EXPORTS / Code\n\nThe permission check is missing.\n\n## Tell: reports / exports\n\nUse the CSV writer.\n")
 	want := []map[string]any{
-		{"kind": "sendBack", "pipelineKey": "a", "pipelineTitle": "Reports / exports", "stage": "code", "stageInHand": "review", "text": "The permission check is missing.", "line": float64(6)},
-		{"kind": "tell", "pipelineKey": "a", "pipelineTitle": "Reports / exports", "stage": "", "stageInHand": "review", "text": "Use the CSV writer.", "line": float64(10)},
+		{"kind": "sendBack", "pipelineKey": "a", "pipelineTitle": "Reports / exports", "stage": "code", "stageInHand": "review", "stageIndex": float64(1), "text": "The permission check is missing.", "line": float64(6)},
+		{"kind": "tell", "pipelineKey": "a", "pipelineTitle": "Reports / exports", "stage": "", "stageInHand": "review", "stageIndex": float64(1), "text": "Use the CSV writer.", "line": float64(10)},
 	}
 	if len(a.Problems) != 0 || len(a.Steering) != 2 {
 		t.Fatalf("clean: %+v", a)
@@ -133,8 +133,12 @@ func TestTellAndSendBackRefuseAMovedPipeline(t *testing.T) {
 		if code != 409 || !strings.Contains(body, "moved on since the work order was read: it was at the code stage and is now at the review stage") {
 			t.Fatalf("%s moved: %d %s", name, code, body)
 		}
+		// The index tells a stage of the same name apart, as the parts of a split stage are.
+		if code, body := call("a", `,"stageInHand":"review","stageIndex":2`); code != 409 || !strings.Contains(body, "moved on") {
+			t.Fatalf("%s at another index: %d %s", name, code, body)
+		}
 		// Pipelines a and b stand alike: one is asked with the stage shown, the other without.
-		seenCode, seen := call("a", `,"stageInHand":"review"`)
+		seenCode, seen := call("a", `,"stageInHand":"review","stageIndex":1`)
 		plainCode, plain := call("b", "")
 		if strings.Contains(seen, "moved on") || seenCode != plainCode {
 			t.Fatalf("%s as shown: %d %s, without the stage: %d %s", name, seenCode, seen, plainCode, plain)

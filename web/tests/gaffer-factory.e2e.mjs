@@ -82,6 +82,8 @@ try {
     // The button pipeline's agent ended its turn with work still running.
     Object.assign(outcomes[0].sessions[1].stages[2],{startedAt:now-30*60000,agentState:'background',agentActiveAt:now-20*60000,agentHeldSince:now-20*60000})
     const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:width<1000,terminalMachines:machines,routes:routesFor(box)})
+    // The durations below are measured from `now`: without this a run slower than a minute reads 43 min for 42.
+    await w.page.clock.setFixedTime(now)
     watch(w,box)
     try {
       const page=w.page

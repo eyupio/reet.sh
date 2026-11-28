@@ -2,6 +2,7 @@ package gaffer
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,10 +19,16 @@ var DefaultWorkOrderStages = []string{"code", "review", "test", "pr", "babysit",
 
 const workOrderPrefix = "reet: work-order/"
 
+// MaxWorkOrderBackups is how many backups one tier of a work order's crew may name.
+const MaxWorkOrderBackups = store.MaxGafferBackups
+
 type WorkOrderMember struct {
 	Tool   string `json:"tool"`
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	// Backups replace the saved crew's backups for the tier, in the order
+	// they are tried. A backup has none of its own.
+	Backups []WorkOrderMember `json:"backups,omitempty"`
 }
 
 type WorkOrderProblem struct {
@@ -50,6 +57,8 @@ func WorkOrderLimits() map[string]int {
 		"criteria":         store.MaxGafferCriteria,
 		"criterion_bytes":  store.MaxGafferCriterionText,
 		"title_runes":      terminalproto.MaxTitleRunes,
+		"backups":          MaxWorkOrderBackups,
+		"tier_why_bytes":   MaxTierWhyBytes,
 	}
 }
 
@@ -202,7 +211,7 @@ func ParseWorkOrder(text string) (WorkOrder, []WorkOrderProblem) {
 		}
 		order.Objective = "" // ignored when pipelines are added to an outcome
 		if i, ok := at["crew"]; ok {
-			bad(i, "Remove crew: an outcome's crew was chosen when it started.")
+			bad(i, "Remove crew: an outcome's crew was chosen when it started. Give the new stages a tier with tiers: instead.")
 		}
 	} else if !seen["objective"] {
 		bad(1, "Add an objective: line to the header.")
@@ -412,7 +421,8 @@ var (
 	partSettings     = map[string]string{"stage": tierForm, "stages": tierForm, "tier": tierForm, "tiers": tierForm}
 )
 
-// workOrderCrew reads <tier>=<agent>[/<model>[/<effort>]] entries.
+// workOrderCrew reads <tier>=<agent>[/<model>[/<effort>]] entries, each
+// with up to MaxWorkOrderBackups backups after a >.
 func workOrderCrew(raw string, bad func(string)) map[string]WorkOrderMember {
 	crew := map[string]WorkOrderMember{}
 	for _, entry := range strings.Split(raw, ",") {
@@ -426,24 +436,121 @@ func workOrderCrew(raw string, bad func(string)) map[string]WorkOrderMember {
 			bad("crew names the " + tier + " tier twice. Keep one.")
 			continue
 		}
-		parts := strings.Split(strings.TrimSpace(who), "/")
-		member := WorkOrderMember{Tool: strings.TrimSpace(parts[0])}
-		if len(parts) > 1 {
-			member.Model = strings.TrimSpace(parts[1])
-		}
-		if len(parts) > 2 {
-			member.Effort = strings.TrimSpace(parts[2])
-		}
-		if len(parts) > 3 || !terminalproto.ReviewedChatTool(member.Tool) || member.Model != "" && !terminalproto.ValidModel(member.Model) || member.Effort != "" && !terminalproto.ValidModel(member.Effort) {
-			bad("crew cannot use “" + strings.TrimSpace(who) + "”. Write an agent reet can run as <agent>/<model>/<effort>, with model and effort optional.")
+		names := strings.Split(who, ">")
+		if len(names)-1 > MaxWorkOrderBackups {
+			bad("A tier has at most " + strconv.Itoa(MaxWorkOrderBackups) + " backups, and " + tier + " names " + strconv.Itoa(len(names)-1) + ". Remove some.")
 			continue
 		}
-		crew[tier] = member
+		member, ok := workOrderMember(names[0], bad)
+		for _, name := range names[1:] {
+			if !ok {
+				break
+			}
+			if strings.TrimSpace(name) == "" {
+				bad("crew has nothing after > for the " + tier + " tier. Name a backup agent after each >, or remove the >.")
+				ok = false
+				break
+			}
+			var spare WorkOrderMember
+			if spare, ok = workOrderMember(name, bad); !ok {
+				break
+			}
+			// The first choice, or a backup already named, is no backup at all.
+			again := spare.Tool == member.Tool && spare.Model == member.Model && spare.Effort == member.Effort
+			for _, have := range member.Backups {
+				again = again || have.Tool == spare.Tool && have.Model == spare.Model && have.Effort == spare.Effort
+			}
+			if !again {
+				member.Backups = append(member.Backups, spare)
+			}
+		}
+		if ok {
+			crew[tier] = member
+		}
 	}
 	if len(crew) == 0 {
 		return nil
 	}
 	return crew
+}
+
+// workOrderMember reads one <agent>[/<model>[/<effort>]]. A model may hold
+// slashes (OpenCode's are provider/model), so with three or more parts the
+// last is the effort only when terminalproto.CrewEffortWord says so (an effort
+// level reet or a built-in chat agent knows, never "default"); otherwise
+// everything after the agent is the model. Two parts are always agent and
+// model. An empty part is refused.
+func workOrderMember(who string, bad func(string)) (WorkOrderMember, bool) {
+	who = strings.TrimSpace(who)
+	parts := strings.Split(who, "/")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	member := WorkOrderMember{Tool: parts[0]}
+	if rest := parts[1:]; len(rest) > 1 && terminalproto.CrewEffortWord(rest[len(rest)-1]) {
+		member.Model, member.Effort = strings.Join(rest[:len(rest)-1], "/"), rest[len(rest)-1]
+	} else {
+		member.Model = strings.Join(rest, "/")
+	}
+	if slices.Contains(parts, "") {
+		bad("crew has an empty part in “" + who + "”. Write <agent>, <agent>/<model> or <agent>/<model>/<effort>, with no empty part between slashes.")
+		return member, false
+	}
+	if !terminalproto.ReviewedChatTool(member.Tool) || member.Model != "" && !terminalproto.ValidModel(member.Model) || member.Effort != "" && !terminalproto.ValidModel(member.Effort) {
+		bad("crew cannot use “" + who + "”. Write an agent reet can run as <agent>/<model>/<effort>, with model and effort optional.")
+		return member, false
+	}
+	return member, true
+}
+
+// splitOutsideBrackets splits a setting on the commas that are not inside a
+// tier's reason.
+func splitOutsideBrackets(raw string) []string {
+	var out []string
+	depth, from := 0, 0
+	for i, c := range raw {
+		switch {
+		case c == '(':
+			depth++
+		case c == ')' && depth > 0:
+			depth--
+		case c == ',' && depth == 0:
+			out = append(out, raw[from:i])
+			from = i + 1
+		}
+	}
+	return append(out, raw[from:])
+}
+
+// tierWithWhy cuts a tier from the reason after it in brackets, as in
+// "heavy (parses untrusted input)". problem is empty when both are well written.
+func tierWithWhy(s string) (tier, why, problem string) {
+	const form = "Write a tier's reason in one pair of brackets after the tier, such as heavy (parses untrusted input), with no other brackets."
+	s = strings.TrimSpace(s)
+	open := strings.IndexByte(s, '(')
+	if open < 0 {
+		if strings.Contains(s, ")") {
+			return s, "", form
+		}
+		return s, "", ""
+	}
+	tier, rest := strings.TrimSpace(s[:open]), s[open+1:]
+	end := strings.IndexByte(rest, ')')
+	if end < 0 {
+		return tier, "", "Close the reason after " + tier + " with ), as in heavy (parses untrusted input)."
+	}
+	why = strings.TrimSpace(rest[:end])
+	switch {
+	case strings.TrimSpace(rest[end+1:]) != "" || strings.Contains(why, "("):
+		return tier, "", form
+	case why == "":
+		return tier, "", "Write a reason inside the brackets after " + tier + ", or remove the brackets."
+	case len(why) > MaxTierWhyBytes:
+		return tier, "", "A tier's reason is at most " + strconv.Itoa(MaxTierWhyBytes) + " bytes. Shorten it."
+	case !store.ValidWorkerText(why):
+		return tier, "", "Write a tier's reason as plain text."
+	}
+	return tier, why, ""
 }
 
 // workOrderSession turns one pipeline section into a session.
@@ -503,12 +610,15 @@ func workOrderSession(p *woPipe, onPathway bool, bad func(int, string)) OutcomeS
 		}
 		return false
 	}
-	tiers := map[string]string{}
+	tiers, whys := map[string]string{}, map[string]string{}
 	if raw, ok := settings["tiers"]; ok {
-		for _, entry := range strings.Split(raw, ",") {
+		for _, entry := range splitOutsideBrackets(raw) {
 			kind, tier, _ := strings.Cut(strings.TrimSpace(entry), "=")
-			kind, tier = strings.TrimSpace(kind), strings.TrimSpace(tier)
+			tier, why, problem := tierWithWhy(tier)
+			kind = strings.TrimSpace(kind)
 			switch {
+			case problem != "":
+				bad(settingAt["tiers"], problem)
 			case !has(kind):
 				bad(settingAt["tiers"], "tiers names “"+kind+"”, which is not one of this pipeline's stages.")
 			case !validStageTier(tier):
@@ -516,7 +626,7 @@ func workOrderSession(p *woPipe, onPathway bool, bad func(int, string)) OutcomeS
 			case tiers[kind] != "":
 				bad(settingAt["tiers"], "tiers gives "+kind+" a tier twice. Keep one.")
 			default:
-				tiers[kind] = tier
+				tiers[kind], whys[kind] = tier, why
 			}
 		}
 	}
@@ -533,11 +643,14 @@ func workOrderSession(p *woPipe, onPathway bool, bad func(int, string)) OutcomeS
 			bad(part.line, "This pipeline has no "+part.kind+" stage to split. Add it to stages:.")
 			continue
 		}
-		stage := OutcomeStageInput{Kind: part.kind, Part: part.title, Tier: tiers[part.kind]}
+		stage := OutcomeStageInput{Kind: part.kind, Part: part.title, Tier: tiers[part.kind], TierWhy: whys[part.kind]}
 		own, ownAt, body := woSettings(part.body, partSettings, "part", bad)
-		if tier, ok := own["tier"]; ok {
-			stage.Tier = tier
-			if !validStageTier(tier) {
+		if raw, ok := own["tier"]; ok {
+			tier, why, problem := tierWithWhy(raw)
+			stage.Tier, stage.TierWhy = tier, why
+			if problem != "" {
+				bad(ownAt["tier"], problem)
+			} else if !validStageTier(tier) {
 				bad(ownAt["tier"], "A part's tier is light, standard or heavy, not “"+tier+"”.")
 			}
 		}
@@ -554,7 +667,13 @@ func workOrderSession(p *woPipe, onPathway bool, bad func(int, string)) OutcomeS
 		if parts := split[kind]; len(parts) > 0 {
 			session.Stages = append(session.Stages, parts...)
 		} else {
-			session.Stages = append(session.Stages, OutcomeStageInput{Kind: kind, Tier: tiers[kind]})
+			session.Stages = append(session.Stages, OutcomeStageInput{Kind: kind, Tier: tiers[kind], TierWhy: whys[kind]})
+		}
+	}
+	// A reason in the order is the order's, so the Factory never shows it as Gaffer's.
+	for i := range session.Stages {
+		if session.Stages[i].TierWhy != "" {
+			session.Stages[i].TierWhyFrom = TierWhyFromWorkOrder
 		}
 	}
 	return session

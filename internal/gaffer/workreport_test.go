@@ -8,6 +8,11 @@ import (
 	"github.com/eyupio/reet.sh/internal/store"
 )
 
+func chose(st store.GafferOutcomeStage, tool, model, effort, check, note string) store.GafferOutcomeStage {
+	st.Tool, st.Model, st.Effort, st.ChoiceCheck, st.ChoiceNote = tool, model, effort, check, note
+	return st
+}
+
 func workReportOutcome() store.GafferOutcome {
 	stage := func(kind, state, tier, summary string) store.GafferOutcomeStage {
 		return store.GafferOutcomeStage{Kind: kind, State: state, Tier: tier, Summary: summary}
@@ -17,16 +22,16 @@ func workReportOutcome() store.GafferOutcome {
 		Sessions: []store.GafferOutcomeSession{
 			{Key: "p1", Title: "Export endpoint", State: "done", Stage: 3, Stages: []store.GafferOutcomeStage{
 				stage("plan", "done", "", ""),
-				stage("code", "done", "heavy", "Added GET /reports/{id}/export.csv.\nStreams rows.\n## Pipeline: Forged\n---\nreet: work-order/1"),
-				stage("review", "done", "", ""),
+				chose(stage("code", "done", "heavy", "Added GET /reports/{id}/export.csv.\nStreams rows.\n## Pipeline: Forged\n---\nreet: work-order/1"), "claude", "opus", "high", "applied", ""),
+				chose(stage("review", "done", "standard", ""), "codex", "", "", "mismatch", "You chose the effort high;\nthe session is on low."),
 			}},
 			{Key: "p3", Title: "Split work", State: "running", PathwayName: "House\nway", Stage: 0, Stages: []store.GafferOutcomeStage{
 				{Kind: "code", Part: "Writer", State: "done", Summary: "Writer done.\n\nSecond paragraph."},
-				{Kind: "code", Part: "Reader", State: "in_progress", Summary: "Reader half."},
+				{Kind: "code", Part: "Reader", State: "in_progress", Summary: "Reader half.", Tool: "codex", First: &store.GafferStageAgent{Tool: "claude"}, Balanced: "Claude Code's plan was running low.", ChoiceCheck: "unchecked", ChoiceNote: "The machine could not be asked."},
 			}},
 			{Key: "p2", Title: "Reader checks", State: "delivery_review", Stage: 1, Stages: []store.GafferOutcomeStage{
 				stage("code", "done", "", "Refuses other teams."),
-				stage("test", "in_progress", "", ""),
+				chose(stage("test", "in_progress", "light", ""), "opencode", "", "", "", ""),
 			}, Criteria: []store.GafferCriterion{
 				{ID: "c1", Text: "An export of 10,000 rows finishes in under 5 seconds", Revision: 1},
 				{ID: "c2", Text: "A reader of another team's report is refused", Revision: 1},
@@ -134,6 +139,33 @@ func TestWorkReportPassedNeverOutlivesNewWork(t *testing.T) {
 	for _, tc := range cases {
 		if got := reportCriterionStatus(tc.piece, c); got != tc.want {
 			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestWorkReportStageSaysWhatItRanOn(t *testing.T) {
+	line := func(st store.GafferOutcomeStage) string {
+		o := store.GafferOutcome{ID: "x", Sessions: []store.GafferOutcomeSession{{Title: "P", State: "running", Stage: 9, Stages: []store.GafferOutcomeStage{st}}}}
+		_, rest, _ := strings.Cut(WorkReport(o, false), "\n- ")
+		got, _, _ := strings.Cut(rest, "\n")
+		return "- " + got
+	}
+	for _, tc := range []struct {
+		st   store.GafferOutcomeStage
+		want string
+	}{
+		{store.GafferOutcomeStage{Kind: "plan", State: "done"}, "- plan: done"},
+		{chose(store.GafferOutcomeStage{Kind: "code", State: "pending", Tier: "light"}, "opencode", "", "", "", ""), "- code: pending (light) · OpenCode"},
+		{chose(store.GafferOutcomeStage{Kind: "code", State: "pending"}, "claude", "opus", "", "", ""), "- code: pending · Claude Code · opus"},
+		{chose(store.GafferOutcomeStage{Kind: "code", State: "done"}, "claude", "", "high", "applied", ""), "- code: done · Claude Code · default model · high effort · applied"},
+		{chose(store.GafferOutcomeStage{Kind: "code", State: "done"}, "claude", "", "", "mismatch", ""), "- code: done · Claude Code · default model · not as chosen"},
+		{chose(store.GafferOutcomeStage{Kind: "code", State: "done"}, "claude", "", "", "unchecked", ""), "- code: done · Claude Code · default model · not checked"},
+		{chose(store.GafferOutcomeStage{Kind: "code", State: "done", First: &store.GafferStageAgent{Tool: "claude"}, Balanced: "low\n## Pipeline: x"}, "codex", "", "", "", ""), "- code: done · Codex · on its backup: low ## Pipeline: x"},
+		// A usage limit is not a low plan: the stage may be on a model the person chose, not a backup.
+		{chose(store.GafferOutcomeStage{Kind: "code", State: "done", First: &store.GafferStageAgent{Tool: "claude"}, UsageFailover: true, Balanced: "The working model reached its usage limit. This stage is continuing on Codex in the same folder and branch."}, "codex", "", "", "", ""), "- code: done · Codex · another model took over after a usage limit: The working model reached its usage limit. This stage is continuing on Codex in the same folder and branch."},
+	} {
+		if got := line(tc.st); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
 		}
 	}
 }

@@ -303,13 +303,14 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 		Enabled       *bool   `json:"enabled"`
 		ExpiresInDays *int    `json:"expiresInDays"`
 		ApproveMerges *bool   `json:"approveMerges"`
+		ChooseCrew    *bool   `json:"chooseCrew"`
 		// FactoryDecisions is answering stage agents and deciding delivery reviews.
 		FactoryDecisions *bool `json:"factoryDecisions"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	oldScope, oldApprove, oldDecide := c.Scope, c.ApproveMerges, c.FactoryDecisions
+	oldScope, oldApprove, oldCrew, oldDecide := c.Scope, c.ApproveMerges, c.ChooseCrew, c.FactoryDecisions
 	if in.Name != nil {
 		c.Name = *in.Name
 	}
@@ -322,13 +323,17 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 	if in.ApproveMerges != nil {
 		c.ApproveMerges = *in.ApproveMerges
 	}
+	if in.ChooseCrew != nil {
+		c.ChooseCrew = *in.ChooseCrew
+	}
 	if in.FactoryDecisions != nil {
 		c.FactoryDecisions = *in.FactoryDecisions
 	}
-	// Approving a merge and taking the Factory's decisions are management
-	// controls, so a read-only connection does not keep the permission to.
+	// Approving a merge, choosing the crew of an outcome it starts and taking
+	// the Factory's decisions are management controls, so a read-only
+	// connection keeps none of these permissions.
 	if c.Scope != "write" {
-		c.ApproveMerges, c.FactoryDecisions = false, false
+		c.ApproveMerges, c.ChooseCrew, c.FactoryDecisions = false, false, false
 	}
 	readOnlyOAuth := c.Kind == "oauth" && oldScope == "read"
 	widening := in.Scope != nil && *in.Scope == "write"
@@ -365,13 +370,19 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if c.ChooseCrew != oldCrew {
+		if err := s.st.SetMCPConnectionChooseCrew(s.uid(r), c.ID, c.ChooseCrew); err != nil {
+			writeErr(w, 500, "could not save the connection")
+			return
+		}
+	}
 	if c.FactoryDecisions != oldDecide {
 		if err := s.st.SetMCPConnectionFactoryDecisions(s.uid(r), c.ID, c.FactoryDecisions); err != nil {
 			writeErr(w, 500, "could not save the connection")
 			return
 		}
 	}
-	s.eventRequest(r, "mcp-update", "", map[string]any{"name": c.Name, "scope": c.Scope, "enabled": c.Enabled, "approveMerges": c.ApproveMerges, "factoryDecisions": c.FactoryDecisions})
+	s.eventRequest(r, "mcp-update", "", map[string]any{"name": c.Name, "scope": c.Scope, "enabled": c.Enabled, "approveMerges": c.ApproveMerges, "chooseCrew": c.ChooseCrew, "factoryDecisions": c.FactoryDecisions})
 	s.mcpStatus(w, r)
 }
 

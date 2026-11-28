@@ -23,7 +23,7 @@ Rules:
 - `continues` is the outcome id exactly as the work report gives it. A value that is not an id is refused:
   `continues takes an outcome's id, as written in its work report.`
 - `objective` is not needed and is ignored: the outcome keeps its own.
-- `crew:` is refused. The outcome's crew was chosen when it started.
+- `crew:` is refused. The outcome's crew was chosen when it started. Give the new stages a tier with `tiers:` instead.
 - `project:` is not needed. The outcome stays in its project. Over MCP, if given, it must name that project. On paste
   it is not checked: the pipelines join the outcome's project whatever it says.
 - reet checks that the outcome is one of the person's that is still running. Otherwise: `No running outcome of yours has that id. Copy a fresh report from the outcome and use its id.`

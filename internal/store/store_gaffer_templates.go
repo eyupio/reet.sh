@@ -39,12 +39,14 @@ type GafferTemplateCriterion struct {
 }
 
 type GafferTemplateStage struct {
-	Kind    string                `json:"kind"`
-	Part    string                `json:"part,omitempty"`
-	Brief   string                `json:"brief,omitempty"`
-	Tier    string                `json:"tier"`
-	TierWhy string                `json:"tierWhy,omitempty"`
-	Skills  []GafferTemplateSkill `json:"skills,omitempty"`
+	Kind    string `json:"kind"`
+	Part    string `json:"part,omitempty"`
+	Brief   string `json:"brief,omitempty"`
+	Tier    string `json:"tier"`
+	TierWhy string `json:"tierWhy,omitempty"`
+	// TierWhyFrom is "work-order" where TierWhy is a work order's reason.
+	TierWhyFrom string                `json:"tierWhyFrom,omitempty"`
+	Skills      []GafferTemplateSkill `json:"skills,omitempty"`
 }
 
 type GafferTemplatePipeline struct {

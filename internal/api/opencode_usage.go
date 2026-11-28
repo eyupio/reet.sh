@@ -8,7 +8,9 @@ import (
 )
 
 // registerOpencodeUsageRoutes reads the opencode store on the controller's own
-// machine. The Usage page shows it beside the agents' reported counts.
+// machine. The Usage page shows it beside the agents' reported counts. Like the
+// Ollama Cloud figure, it is an instance-wide read: any account session that is
+// not a viewer may see it, because the store belongs to the controller user.
 func (s *server) registerOpencodeUsageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/usage/opencode", s.terminalAccess(s.sameOriginRead(s.opencodeUsage), true))
 }

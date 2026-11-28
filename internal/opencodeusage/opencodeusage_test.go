@@ -216,6 +216,64 @@ func TestReadRefusesACorruptStore(t *testing.T) {
 	}
 }
 
+func TestReadUsesTheVersionTwoMessageTable(t *testing.T) {
+	at := int64(time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC).UnixMilli())
+	path := filepath.Join(t.TempDir(), "opencode.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, schema := range []string{
+		`create table message (id text, time_created integer, data text)`,
+		`create table session_message (id text, session_id text, type text, seq integer, time_created integer, time_updated integer, data text)`,
+	} {
+		if _, err := db.Exec(schema); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`insert into message (id, time_created, data) values ('legacy', 0, ?)`, assistant("legacy", "p", "old", at, 1, 0, 0, 0, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`insert into session_message (id, session_id, type, seq, time_created, time_updated, data) values ('new', 's', 'assistant', 1, ?, ?, ?)`, at, at, assistant("new", "p", "current", at, 2, 3, 0, 0, 0, 0.4)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`insert into session_message (id, session_id, type, seq, time_created, time_updated, data) values ('user', 's', 'user', 2, ?, ?, '{}')`, at, at); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	got, err := Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Messages != 1 || got.Tokens != (Tokens{Input: 2, Output: 3}) || got.Cost != 0.4 {
+		t.Errorf("summary = %+v", got)
+	}
+	if len(got.Models) != 1 || got.Models[0].Model != "current" {
+		t.Errorf("models = %+v", got.Models)
+	}
+}
+
+func TestReadWithoutAMessageTableIsEmpty(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`create table session (id text)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	got, err := Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Messages != 0 || len(got.Days) != 0 || len(got.Models) != 0 {
+		t.Errorf("summary = %+v", got)
+	}
+}
+
 func TestRealOpencodeUsageIfSet(t *testing.T) {
 	dir := os.Getenv("REET_OPENCODE_DATA_DIR")
 	if dir == "" {

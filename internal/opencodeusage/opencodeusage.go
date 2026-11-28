@@ -185,7 +185,8 @@ func Read(path string) (Summary, error) {
 	defer cancel()
 	query := url.Values{"_pragma": {"busy_timeout(" + busyTimeout + ")"}}
 	query.Set("mode", "ro")
-	if !exists(path+"-wal") || !exists(path+"-shm") {
+	// immutable skips the WAL, so it is only safe when neither sidecar exists.
+	if !exists(path+"-wal") && !exists(path+"-shm") {
 		query.Set("immutable", "1")
 	}
 	dsn := url.URL{Scheme: "file", Path: path, RawQuery: query.Encode()}
@@ -196,15 +197,22 @@ func Read(path string) (Summary, error) {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 
-	// json_valid keeps malformed rows visible to the Skipped count; the role
-	// filter keeps user messages, which carry no usage, out of the read.
-	rows, err := db.QueryContext(ctx, `select id, time_created, data from message where json_valid(data) = 0 or json_extract(data, '$.role') = 'assistant'`)
+	// opencode 1.x keeps assistant messages in message; 2.x moved them to
+	// session_message, and a migrated store may still carry the legacy table.
+	statement, err := messageQuery(ctx, db)
+	if err != nil {
+		return Summary{}, err
+	}
+	summary := Summary{Days: []Day{}, Models: []Model{}}
+	if statement == "" {
+		return summary, nil
+	}
+	rows, err := db.QueryContext(ctx, statement)
 	if err != nil {
 		return Summary{}, err
 	}
 	defer rows.Close()
 
-	summary := Summary{Days: []Day{}, Models: []Model{}}
 	days := map[string]*Day{}
 	models := map[string]*Model{}
 	seen := map[string]struct{}{}
@@ -309,6 +317,26 @@ func Read(path string) (Summary, error) {
 		return left.Model < right.Model
 	})
 	return summary, nil
+}
+
+// messageQuery picks the assistant-message table this store has. Version 2's
+// session_message wins when both remain, because new sessions are written
+// there. json_valid keeps malformed version 1 rows visible to the Skipped
+// count; the role filter keeps user messages, which carry no usage, out.
+func messageQuery(ctx context.Context, db *sql.DB) (string, error) {
+	for _, candidate := range []struct{ table, query string }{
+		{"session_message", `select id, time_created, data from session_message where type = 'assistant'`},
+		{"message", `select id, time_created, data from message where json_valid(data) = 0 or json_extract(data, '$.role') = 'assistant'`},
+	} {
+		var found int
+		if err := db.QueryRowContext(ctx, `select count(*) from sqlite_master where type = 'table' and name = ?`, candidate.table).Scan(&found); err != nil {
+			return "", err
+		}
+		if found > 0 {
+			return candidate.query, nil
+		}
+	}
+	return "", nil
 }
 
 type messageData struct {

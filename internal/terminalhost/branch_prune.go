@@ -85,11 +85,15 @@ func PlanBranchPrune(ctx context.Context, home string, req terminalproto.BranchP
 		}
 	}
 	checkedOut := map[string]bool{}
-	if out, err := git(ctx, dir, "worktree", "list", "--porcelain"); err == nil {
-		for _, line := range strings.Split(string(out), "\n") {
-			if name, ok := strings.CutPrefix(line, "branch refs/heads/"); ok && terminalproto.ValidRefName(name) {
-				checkedOut[name] = true
-			}
+	out, err := git(ctx, dir, "worktree", "list", "--porcelain")
+	if err != nil || ctx.Err() != nil {
+		// Without the list no branch can be shown to be free of a worktree:
+		// nothing is planned, so nothing is pruned.
+		return terminalproto.BranchPrunePlanResult{Reason: terminalproto.BranchesGitFailed}
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if name, ok := strings.CutPrefix(line, "branch refs/heads/"); ok && terminalproto.ValidRefName(name) {
+			checkedOut[name] = true
 		}
 	}
 

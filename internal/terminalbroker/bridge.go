@@ -144,8 +144,10 @@ func (b *Broker) Serve(ctx context.Context, uid int64, source, id string, c *web
 		return err
 	}
 	// At most MaxQueuedOutputBytes of pending output, however small its
-	// frames. Overflow closes the attachment; no dropped bytes are disguised
-	// as a complete live terminal.
+	// frames. A browser that falls behind holds back this attachment's own
+	// stream from the machine (every attachment has its own), never another
+	// session or the control connection, and no bytes are dropped. One that
+	// stops taking output altogether is closed by the 5 s write limit below.
 	output := newOutputQueue()
 	errs := make(chan error, 4)
 	var wg sync.WaitGroup
@@ -170,8 +172,8 @@ func (b *Broker) Serve(ctx context.Context, uid int64, source, id string, c *web
 				return terminalproto.ErrInvalid
 			}
 			p.recordTraffic(0, len(data))
-			if !output.push(data) {
-				return ErrOffline
+			if !output.push(vctx, data) {
+				return vctx.Err()
 			}
 		}
 	})
@@ -274,27 +276,42 @@ const maxQueuedOutputFrames = 1024
 type outputQueue struct {
 	frames chan []byte
 	bytes  atomic.Int64
+	// room is signalled when the writer takes a frame.
+	room chan struct{}
 }
 
 func newOutputQueue() *outputQueue {
-	return &outputQueue{frames: make(chan []byte, maxQueuedOutputFrames)}
+	return &outputQueue{frames: make(chan []byte, maxQueuedOutputFrames), room: make(chan struct{}, 1)}
 }
 
-// push queues a frame; false means the browser fell too far behind.
-func (q *outputQueue) push(data []byte) bool {
-	if q.bytes.Add(int64(len(data))) > terminalproto.MaxQueuedOutputBytes {
-		return false
+// push queues a frame. When the queue is at its byte or frame limit it waits
+// for the writer to take some, which is the back-pressure on the machine's
+// stream; false means ctx ended first.
+func (q *outputQueue) push(ctx context.Context, data []byte) bool {
+	for q.bytes.Load() > 0 && q.bytes.Load()+int64(len(data)) > terminalproto.MaxQueuedOutputBytes {
+		select {
+		case <-q.room:
+		case <-ctx.Done():
+			return false
+		}
 	}
+	q.bytes.Add(int64(len(data)))
 	select {
 	case q.frames <- data:
 		return true
-	default:
+	case <-ctx.Done():
 		return false
 	}
 }
 
 // took accounts for a frame the writer received from frames.
-func (q *outputQueue) took(data []byte) { q.bytes.Add(-int64(len(data))) }
+func (q *outputQueue) took(data []byte) {
+	q.bytes.Add(-int64(len(data)))
+	select {
+	case q.room <- struct{}{}:
+	default:
+	}
+}
 
 func message(h terminalproto.StreamHello, body terminalproto.Body) terminalproto.Message {
 	return terminalproto.Message{Version: terminalproto.Version, Generation: h.Generation, RequestID: h.RequestID, SessionID: h.SessionID, AttachmentID: h.AttachmentID, AttachmentGeneration: h.AttachmentGeneration, Body: body}

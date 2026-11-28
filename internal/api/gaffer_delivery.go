@@ -12,7 +12,8 @@ import (
 // account's, like the outcome routes it sits under: the outcome is read by
 // its owner, so another account's outcome is not found, and the pipeline,
 // criteria and evidence are resolved inside that outcome only. No API token
-// or MCP connection can read or decide a delivery.
+// reaches them. An MCP connection the person allowed to reads a review and
+// decides it through its own tools (gaffer_factory_mcp.go), by the same call.
 
 func gafferDeliveryError(w http.ResponseWriter, err error) {
 	var conflict *gaffer.DeliveryConflict

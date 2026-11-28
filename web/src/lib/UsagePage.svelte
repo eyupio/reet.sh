@@ -7,6 +7,7 @@
   import Skeleton from './Skeleton.svelte'
   import AgentMark from './AgentMark.svelte'
   import OpencodeUsage from './OpencodeUsage.svelte'
+  import OllamaCloudUsage from './OllamaCloudUsage.svelte'
   import { UnauthorizedError } from './api'
   import { readAgo } from './agentAccounts'
   import { machinePlans } from './planLimits'
@@ -118,6 +119,8 @@
     <button type="button" class="btn" onclick={() => void load()} disabled={loading}>{loading ? 'Trying…' : 'Try again'}</button>
   </div>
 {/if}
+
+<OllamaCloudUsage {period} {onsignedout} />
 
 {#if !answer && loading}
   <Skeleton label="Reading usage…" shape="cards" count={3} height="160px" />

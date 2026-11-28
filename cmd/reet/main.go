@@ -28,6 +28,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/meta"
 	"github.com/eyupio/reet.sh/internal/notify"
 	"github.com/eyupio/reet.sh/internal/oidc"
+	"github.com/eyupio/reet.sh/internal/ollamacloud"
 	"github.com/eyupio/reet.sh/internal/scan"
 	"github.com/eyupio/reet.sh/internal/setup"
 	"github.com/eyupio/reet.sh/internal/skillfetch"
@@ -359,6 +360,18 @@ func serve() error {
 	queue := &mail.Queue{Store: st, Settings: mailSettings}
 	mailer := &mail.Mailer{Store: st, Settings: mailSettings, Queue: queue}
 	notifier := &notify.Service{Store: st, Mail: mailer}
+	backups.OnScheduledFailure(func(ownerID int64, reason string) {
+		if ownerID != 0 {
+			return // a person's own shelf copy shows its failure on their Backups page
+		}
+		now := time.Now()
+		// One notice a day while it keeps failing.
+		if err := notifier.Emit(ctx, notify.Event{Type: "staff_backup_failed", Key: "backup-failed:" + now.UTC().Format("2006-01-02"),
+			Title: "A scheduled backup failed", Body: reason, Link: "/admin/backups", Tone: "warning",
+			Data: mail.Data{Actor: reason, When: now}}); err != nil {
+			log.Printf("backups: telling the administrators failed: %v", err)
+		}
+	})
 	go queue.Loop(ctx, time.Minute)
 	go notifier.Loop(ctx, time.Hour)
 	mailNow := mailSettings.Current()
@@ -370,6 +383,7 @@ func serve() error {
 		strings.EqualFold(strings.TrimSpace(os.Getenv("REET_SIGNUP")), "true")
 	releases := agentupdate.NewChecker()
 	go releases.Info(context.Background())
+	ollamaCloud := ollamacloud.New(os.Getenv("OLLAMA_API_KEY"))
 	h := api.New(st, meta.Default(os.Getenv("SKILLS_SH_TOKEN")), os.Getenv("REET_TOKEN"),
 		api.WithRemoteTerminals(terminalControl.Enabled()),
 		api.WithAuthMode(mode), api.WithVersion(version, commit), api.WithDebug(os.Getenv("REET_LOG") == "debug"),
@@ -379,7 +393,7 @@ func serve() error {
 		api.WithPrivateConnection(bcfg.Sealer, os.Getenv("REET_RELAY_MAP_URL")),
 		api.WithGafferProviders(bcfg.Sealer),
 		api.WithSkillFetcher(skillfetch.Fetcher{}), // the guarded default client
-		api.WithReleaseChecker(releases), api.WithOIDC(sso))
+		api.WithReleaseChecker(releases), api.WithOIDC(sso), api.WithOllamaCloud(ollamaCloud))
 	defer func() { terminalControl.Close(); h.Close() }()
 	if err := terminalControl.Serve(h.SetRemoteTerminals, h.RemoteTerminalsAvailable, terminalcontrol.Options{Configure: h.ConfigureTerminalOrigin, Reason: h.RemoteTerminalsReason, PublicURL: h.RemoteTerminalPublicURL, AuthMode: h.RemoteTerminalAuthMode}); err != nil {
 		return err
@@ -401,7 +415,9 @@ func serve() error {
 	srv := &http.Server{Addr: env("REET_ADDR", ":8080"), Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go reportServer(ctx, st)
 	go pruneEvery(ctx, st, time.Hour)
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -411,6 +427,9 @@ func serve() error {
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	// ListenAndServe returns as soon as Shutdown starts; the store must stay
+	// open until the requests in flight have finished.
+	<-drained
 	return nil
 }
 

@@ -41,7 +41,11 @@ func gafferToolGroup(name string, readOnly bool) string {
 	return "Shelf: change"
 }
 
-func gafferToolOffered(name string) bool { return !mcpWorkerTool(name) && !mcpContextTool(name) }
+// Nor are the two that take the person's decisions for them: Gaffer decides
+// for an outcome only when the person gave it that outcome's decisions.
+func gafferToolOffered(name string) bool {
+	return !mcpWorkerTool(name) && !mcpContextTool(name) && !mcpFactoryDecisions[name]
+}
 
 // gafferToolReturnsSessionText reports whether a tool's answer can carry
 // words a working agent wrote. The Factory's one-outcome read answers with

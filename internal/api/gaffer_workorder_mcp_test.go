@@ -18,7 +18,7 @@ func mcpWorkOrder(header, body string) string {
 const mcpOrderBody = "## Pipeline: Export API\n\nAdd the export.\n\n### Criteria\n- It exports CSV\n- It is tested\n"
 
 func mcpOrderArgs(project, order string) map[string]any {
-	return map[string]any{"work_order": order, "project_id": project, "agent": "opencode", "confirm": true}
+	return map[string]any{"work_order": order, "project_id": project, "agent": "opencode", "confirm": true, "request_id": startRequest()}
 }
 
 func TestMCPChecksAWorkOrder(t *testing.T) {

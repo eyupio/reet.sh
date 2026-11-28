@@ -259,7 +259,9 @@ func DefaultStageTier(kind string) string {
 
 // StageKinds is the order a pipeline runs in. A pipeline may leave stages
 // out, never reorder them.
-var StageKinds = []string{"plan", "design", "code", "review", "test", "pr", "babysit", "merge"}
+// StageKinds is the canonical skillbuddy stage list, kept as an alias for
+// callers that still name it here.
+var StageKinds = skillbuddy.Stages
 
 var stageWork = map[string]string{
 	"plan":    "Plan this piece of work: read the relevant code, then write a short implementation plan in the session with the files to change, the approach and the risks. Change no code yet.",
@@ -840,6 +842,17 @@ func settleStoppedOutcome(o *store.GafferOutcome) (changed bool) {
 }
 
 func (s *Service) Outcomes(uid int64) ([]store.GafferOutcome, error) {
+	rows, err := s.OutcomesInShort(uid)
+	for i := range rows {
+		rows[i] = s.withAgentUsage(uid, rows[i])
+	}
+	return rows, err
+}
+
+// OutcomesInShort is Outcomes without what each stage in hand has used and
+// what its session is doing, which cost several reads a pipeline: for a
+// listing that shows states only.
+func (s *Service) OutcomesInShort(uid int64) ([]store.GafferOutcome, error) {
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return nil, err
 	}
@@ -848,7 +861,7 @@ func (s *Service) Outcomes(uid int64) ([]store.GafferOutcome, error) {
 		return nil, err
 	}
 	for i := range rows {
-		rows[i] = withoutEvidence(s.withAgentUsage(uid, outcomeView(rows[i])))
+		rows[i] = withoutEvidence(outcomeView(rows[i]))
 	}
 	return rows, nil
 }
@@ -1683,7 +1696,15 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			case unsure != "":
 				note = asked + " was not asked for again: " + clipBytes(err.Error(), 300) + " reet cannot tell whether an earlier launch started it. Try again once the machine can be reached: a session that did start is taken up."
 			}
-			after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = unsure }))
+			after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
+				row.UnsureRequest = unsure
+				// An approval was of the merge that was asked for. One known to
+				// have started nothing is asked again, so Try again waits at
+				// Ready to merge. A launch that may have started is taken up.
+				if staged && item.Stages[item.Stage].Kind == "merge" && unsure == "" {
+					row.MergeApproved = false
+				}
+			}))
 			if stepErr == nil && wrote {
 				s.auditPipeline(after, item.Key)
 			}

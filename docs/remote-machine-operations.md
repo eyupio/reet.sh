@@ -105,7 +105,8 @@ outcome afterwards. Automatic updates are on by default per machine and are set
 in the machine's **Settings**; they wait an hour after an attempt that ended.
 Turning them off leaves **Review update** on the card for a deliberate one. An update
 keeps the previous binary and restores it automatically if the new build cannot
-report to the controller. New terminal control is negotiated separately from
+report to the controller, or is started a second time before it has reported
+(a build that crashes as it starts, once its service or you start it again). New terminal control is negotiated separately from
 health; older health-only agents keep monitoring without gaining shells.
 
 ## Host setup and root

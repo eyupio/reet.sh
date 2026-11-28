@@ -163,6 +163,17 @@ test('a cause is said once, with the tiers and stages it affects', () => {
   assert.equal(two.blocker, 'Cline is not on workshop now. Change the agent of the Heavy and Standard crews under “Choose who does what”.')
 })
 
+test('a sign-in the machine does not report is said once for every agent it holds for', () => {
+  const quiet = tool => r.launchReadiness(input({ accounts: read(), member: { tool, model: `${tool}-big`, effort: '' }, saved: null }))
+  const row = (stage, crew, tool) => ({ stage, crew, readiness: quiet(tool) })
+  const s = r.launchSummary([row('Plan', 'Heavy', 'claude'), row('Code', 'Heavy', 'claude'), row('Review', 'Standard', 'codex'), row('Test', 'Standard', 'codex'), row('PR', 'Light', 'opencode')])
+  const notes = s.causes.filter(cause => /sign-in/.test(cause.text))
+  assert.deepEqual(notes, [{ level: 'note', text: 'workshop does not report the sign-ins of Claude Code, Codex and OpenCode, so reet cannot tell. None of them is needed to start.', machine: false, crews: ['Heavy', 'Standard', 'Light'], stages: ['Plan', 'Code', 'Review', 'Test', 'PR'] }])
+  // One agent keeps its own sentence.
+  const one = r.launchSummary([row('Plan', 'Heavy', 'claude'), row('Code', 'Standard', 'claude')]).causes.filter(cause => /sign-in/.test(cause.text))
+  assert.deepEqual(one.map(cause => [cause.text, cause.crews]), [['workshop does not report Claude Code’s sign-in, so reet cannot tell. It is not needed to start.', ['Heavy', 'Standard']]])
+})
+
 test('a machine that is not connected is one cause for every tier, and has no crew to change', () => {
   const off = r.launchReadiness(input({ machine: machine({ ready: false }) }))
   const s = r.launchSummary([{ stage: 'Code', crew: 'Standard', readiness: off }, { stage: 'Review', crew: 'Heavy', readiness: off }])

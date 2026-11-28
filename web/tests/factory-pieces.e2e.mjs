@@ -604,7 +604,7 @@ try{
    await page.locator(`#pipeline-${oid}-a`).getByRole('button',{name:/^Details/}).click()
    await expect(page).toHaveURL(/[?&]pipeline=/)
    await page.getByRole('button',{name:'More for this outcome',exact:true}).click()
-   await page.getByRole('button',{name:'Archive',exact:true}).click()
+   await page.locator('.menu').getByRole('button',{name:'Archive outcome',exact:true}).click()
    await expect(page.getByRole('region',{name:'Working',exact:true})).toBeVisible()
    // Leaving the detail steps back in the history, which lands a moment after the list is drawn.
    await expect(page).not.toHaveURL(/[?&]pipeline=/)
@@ -679,7 +679,7 @@ try{
    await page.locator(`#pipeline-${oid}-a`).getByRole('button',{name:/^Details/}).click()
    await expect(page).toHaveURL(/[?&]pipeline=/)
    await page.getByRole('button',{name:'More for this outcome',exact:true}).click()
-   await page.getByRole('button',{name:'Archive',exact:true}).click()
+   await page.locator('.menu').getByRole('button',{name:'Archive outcome',exact:true}).click()
    await expect(page.getByRole('region',{name:'Working',exact:true})).toBeVisible()
    await expect.poll(()=>new URL(page.url()).searchParams.get('pipeline')).toBeNull()
    await page.goBack()

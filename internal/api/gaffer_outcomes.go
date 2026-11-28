@@ -137,6 +137,7 @@ func (s *server) gafferOutcomeCreate(w http.ResponseWriter, r *http.Request) {
 		gafferDeliveryError(w, err)
 		return
 	}
+	s.resolveStageSkills(s.uid(r), in.Objective, in.Sessions)
 	o, err := s.gafferProviders.CreateOutcome(s.uid(r), in.OutcomeInput)
 	if err != nil {
 		gafferOutcomeError(w, err)
@@ -341,8 +342,10 @@ func (s *server) gafferOutcomeMerge(w http.ResponseWriter, r *http.Request) {
 func (s *server) gafferOutcomeAdvance(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Confirmed bool `json:"confirmed"`
-		// Stage is the stage the person was shown as in hand.
+		// Stage is the stage the person was shown as in hand, and Part its
+		// part when that stage is split.
 		Stage string `json:"stage"`
+		Part  string `json:"part"`
 	}
 	if !decodeStrictJSON(w, r, 1024, &in, "That request is invalid.") {
 		return
@@ -360,7 +363,7 @@ func (s *server) gafferOutcomeAdvance(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "Remote sessions are disabled on this controller, so Gaffer cannot start any.")
 		return
 	}
-	o, err := s.gafferProviders.MovePipelineOn(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Stage)
+	o, err := s.gafferProviders.MovePipelinePartOn(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Stage, in.Part)
 	if err != nil {
 		gafferOutcomeError(w, err)
 		return
@@ -507,6 +510,11 @@ func (s *server) gafferOutcomeAdd(w http.ResponseWriter, r *http.Request) {
 		gafferDeliveryError(w, err)
 		return
 	}
+	objective := ""
+	if existing, e := s.gafferProviders.Outcome(s.uid(r), r.PathValue("id")); e == nil {
+		objective = existing.Objective
+	}
+	s.resolveStageSkills(s.uid(r), objective, in.Sessions)
 	o, err := s.gafferProviders.AddPipelines(s.uid(r), r.PathValue("id"), in.AddPipelinesInput)
 	if err != nil {
 		gafferOutcomeError(w, err)

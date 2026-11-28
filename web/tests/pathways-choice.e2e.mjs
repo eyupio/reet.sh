@@ -348,14 +348,15 @@ try{
     expect(w.errors).toEqual([])
    } finally { await w.context.close() }
   }
-  // A stage on an agent that needs folder trust shows the trust box, and Antigravity holds the start until it is ticked.
+  // A stage on an agent that needs folder trust shows the trust box, naming the agents that run in the folder, and
+  // Antigravity holds the start until it is ticked.
   {
    const {f,w,page}=await open(1280,'light',{pathways:[...PATHWAYS,PLUGINS,GRAVITY],tools:['claude','opencode','antigravity']})
    try{
     const outcome=await toPlan(page)
     await expect(outcome.getByRole('checkbox',{name:/^I trust this folder/})).toHaveCount(0)
     await choose(outcome,'Plugin pass')
-    await expect(outcome.getByRole('checkbox',{name:/^I trust this folder: OpenCode may run/})).toBeVisible()
+    await expect(outcome.getByRole('checkbox',{name:/^I trust this folder: OpenCode and Claude Code may run/})).toBeVisible()
     await expect(approve(outcome)).toBeEnabled()
     await choose(outcome,'Gravity pass')
     await expect(status(outcome)).toHaveText('Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or change the stage in the pathway.')
@@ -541,7 +542,7 @@ try{
    try{
     const outcome=await toPlan(page)
     await choose(outcome,'Quick fix')
-    const trust=outcome.getByRole('checkbox',{name:/^I trust this folder: Google Antigravity/})
+    const trust=outcome.getByRole('checkbox',{name:/^I trust this folder: Claude Code and Google Antigravity \(AGY\) may run/})
     await expect(trust).toBeVisible()
     await expect(outcome.locator('p.status')).toHaveText('Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or change the stage in the pathway.')
     await expect(approve(outcome)).toBeDisabled()
@@ -561,7 +562,7 @@ try{
    try{
     const outcome=await toPlan(page,()=>page.getByRole('dialog',{name:'New Factory outcome',exact:true}).getByRole('combobox',{name:'Agent',exact:true}).selectOption('antigravity'))
     await choose(outcome,'Own agents')
-    const trust=outcome.getByRole('checkbox',{name:/^I trust this folder: Google Antigravity/})
+    const trust=outcome.getByRole('checkbox',{name:/^I trust this folder: Claude Code may run/})
     await expect(trust).toBeVisible()
     await expect(approve(outcome)).toBeDisabled()
     await trust.check()
@@ -578,7 +579,7 @@ try{
    const {f,w,page}=await open(1280,'light',{tools:['claude','antigravity'],crew:{standard:{tool:'claude',backup:{tool:'antigravity'}}}})
    try{
     const outcome=await toPlan(page)
-    const trust=outcome.getByRole('checkbox',{name:/^I trust this folder: Google Antigravity/})
+    const trust=outcome.getByRole('checkbox',{name:/^I trust this folder: Claude Code and Google Antigravity \(AGY\) may run/})
     await expect(trust).toBeVisible()
     await expect(outcome.locator('p.status')).toHaveText('Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or choose another agent.')
     await expect(approve(outcome)).toBeDisabled()

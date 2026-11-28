@@ -23,13 +23,12 @@ var lockDecisions = map[string]struct {
 	body    terminalproto.Body
 }{
 	// Allowed: they only report state, or end or stop something.
-	"reconcile":       {true, &terminalproto.Reconcile{}},
-	"end":             {true, &terminalproto.End{}},
-	"detach":          {true, &terminalproto.Detach{}},
-	"acp_cancel":      {true, &terminalproto.ACPCancel{}},
-	"worktree_status": {true, &terminalproto.WorktreeStatus{}},
-	"native_view":     {true, &terminalproto.NativeView{}},
-	"probe":           {true, &terminalproto.Probe{}},
+	"reconcile":   {true, &terminalproto.Reconcile{}},
+	"end":         {true, &terminalproto.End{}},
+	"detach":      {true, &terminalproto.Detach{}},
+	"acp_cancel":  {true, &terminalproto.ACPCancel{}},
+	"native_view": {true, &terminalproto.NativeView{}},
+	"probe":       {true, &terminalproto.Probe{}},
 	// Refused: each starts, attaches, types, reads, changes or uploads.
 	"create":              {false, &terminalproto.Create{}},
 	"attach":              {false, &terminalproto.Attach{}},
@@ -37,6 +36,7 @@ var lockDecisions = map[string]struct {
 	"renew_attachment":    {false, &terminalproto.RenewAttachment{}},
 	"history":             {false, &terminalproto.History{}},
 	"command_history":     {false, &terminalproto.CommandHistory{}},
+	"worktree_status":     {false, &terminalproto.WorktreeStatus{}},
 	"worktree_remove":     {false, &terminalproto.WorktreeRemove{}},
 	"inspect":             {false, &terminalproto.Inspect{}},
 	"browse":              {false, &terminalproto.Browse{}},

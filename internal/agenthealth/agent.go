@@ -124,11 +124,13 @@ type AgentConfig struct {
 	// machineLock is machine-lock-v1 negotiated; locked is the lock as last
 	// read, for capabilities. chatsHeld is set once a chat event was held
 	// back because the machine was locked.
-	machineLock  bool
-	locked       bool
-	lockedAt     int64
-	chatsHeld    *atomic.Bool
-	OnConnection func(bool)
+	machineLock bool
+	// reconcilePartial is reconcile-partial-v1 negotiated.
+	reconcilePartial bool
+	locked           bool
+	lockedAt         int64
+	chatsHeld        *atomic.Bool
+	OnConnection     func(bool)
 	// OnError receives why the private connection is down, and "" once it is up.
 	OnError           func(string)
 	TerminalSession   TerminalFactory
@@ -646,12 +648,13 @@ func lockedAt(cfg AgentConfig) int64 {
 }
 
 // lockAllows is the allow-list a locked machine still serves: requests that
-// only report state, or end or stop something. Every other kind, including
-// one added later, is refused while the machine is locked.
+// only report whether sessions run, or end or stop something. Every other
+// kind, including one added later, is refused while the machine is locked. A
+// worktree's status is refused: it names the branch and the changed files.
 func lockAllows(body terminalproto.Body) bool {
 	switch body.(type) {
 	case *terminalproto.Reconcile, *terminalproto.End, *terminalproto.Detach, *terminalproto.ACPCancel,
-		*terminalproto.WorktreeStatus, *terminalproto.NativeView, *terminalproto.Probe:
+		*terminalproto.NativeView, *terminalproto.Probe:
 		return true
 	}
 	return false
@@ -1153,6 +1156,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.attention = terminalproto.SupportsAttention(advertised)
 	cfg.progress = terminalproto.SupportsProgress(advertised)
 	cfg.machineLock = terminalproto.SupportsMachineLock(advertised)
+	cfg.reconcilePartial = terminalproto.ParseFeatures(advertised).Has(terminalproto.ReconcilePartialFeature)
 }
 
 // setTerminalFeatures tells the terminal dispatcher which negotiated
@@ -1339,6 +1343,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.mirrorFirst {
 		features = append(features, terminalproto.SoftwareMirrorFirstFeature)
+	}
+	if cfg.reconcilePartial {
+		features = append(features, terminalproto.ReconcilePartialFeature)
 	}
 	return strings.Join(features, ",")
 }

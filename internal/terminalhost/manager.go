@@ -80,9 +80,12 @@ type Manager struct {
 	// toolVersion reads what an agent binary prints for --version; tests replace it.
 	toolVersion func(context.Context, string) string
 	// git runs git for worktrees (ExecGit); tests replace it.
-	git      GitRunner
-	mu       sync.Mutex
-	uploadMu sync.Mutex
+	git GitRunner
+	// worktreeMu is held for the whole of a worktree create and a worktree
+	// remove, which release mu around git. It is always taken before mu.
+	worktreeMu sync.Mutex
+	mu         sync.Mutex
+	uploadMu   sync.Mutex
 	// uploadReserved counts quota already promised to uploads that are
 	// streaming but have not published a file yet.
 	uploadReserved map[string]uploadReservation
@@ -195,6 +198,17 @@ func (m *Manager) consented() bool {
 	return m.open() == nil
 }
 
+// liveSessions counts the sessions that reserve quota.
+func liveSessions(r hostRegistry) int {
+	n := 0
+	for _, s := range r.Sessions {
+		if s.State.ReservesQuota() {
+			n++
+		}
+	}
+	return n
+}
+
 func updatedAt(s ManagedSession) int64 {
 	now := time.Now().UnixMilli()
 	if now < s.UpdatedAt {
@@ -229,6 +243,31 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 	if in.Worktree != "" && m.consented() {
 		plan = PlanBase(ctx, m.home, in.Dir, in.Project, in.Worktree, in.Base, baseFresh(ctx), m.git)
 	}
+	// A worktree is made (or, on a retry with a new request id, adopted) last
+	// before the intent is saved, and the agent starts in it. Until tmux has
+	// shown that no session was started, a worktree this call created is
+	// removed again on any failure; an adopted one is never touched.
+	// A new request id with the SAME run token (and Project and repository)
+	// adopts the existing worktree and starts another agent in it. Preventing
+	// that is the orchestrator's job: it derives request ids from run,
+	// position and attempt, and uses a new attempt only after a definite
+	// refusal, when no agent was started.
+	var worktree Worktree
+	started := false
+	if in.Worktree != "" {
+		// worktreeMu, not m.mu, keeps this create and a remove of the same
+		// worktree apart: git runs below with m.mu released. The undo is
+		// deferred here so it too runs without m.mu.
+		m.worktreeMu.Lock()
+		defer m.worktreeMu.Unlock()
+		defer func() {
+			if !started {
+				undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+				defer cancel()
+				_ = worktree.Undo(undoCtx, m.git)
+			}
+		}()
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.open(); err != nil {
@@ -242,7 +281,8 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 	if err != nil {
 		return ManagedSession{}, err
 	}
-	defer lock.Close()
+	// lock is taken again after the worktree is made; a nil one closes harmlessly.
+	defer func() { _ = lock.Close() }()
 	r, err := m.loadRegistry()
 	if err != nil {
 		return ManagedSession{}, err
@@ -253,13 +293,19 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 		if !sameRequest {
 			return ManagedSession{}, ErrOperationConflict
 		}
-		if err := m.reconcileLocked(ctx, &r); err != nil {
-			return r.Sessions[sessionID], err
+		// A save may prune an old ended session; its replay still answers it.
+		s := r.Sessions[sessionID]
+		err := m.reconcileLocked(ctx, &r)
+		if now, ok := r.Sessions[sessionID]; ok {
+			s = now
 		}
-		return r.Sessions[sessionID], nil
+		return s, err
 	}
 	if _, ok := r.Sessions[sessionID]; ok {
 		return ManagedSession{}, ErrOperationConflict
+	}
+	if liveSessions(r) >= maxLiveSessions {
+		return ManagedSession{}, ErrSessionCapacity
 	}
 	// Resolve the agent and folder before any intent is saved: a refused launch
 	// (ErrLaunchUnavailable, reported as launch_failed) leaves no registry entry,
@@ -311,30 +357,37 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 	if err := m.defaults(ctx); err != nil {
 		return ManagedSession{}, err
 	}
-	// A worktree is made (or, on a retry with a new request id, adopted) last
-	// before the intent is saved, and the agent starts in it. Until tmux has
-	// shown that no session was started, a worktree this call created is
-	// removed again on any failure; an adopted one is never touched.
-	// A new request id with the SAME run token (and Project and repository)
-	// adopts the existing worktree and starts another agent in it. Preventing
-	// that is the orchestrator's job: it derives request ids from run,
-	// position and attempt, and uses a new attempt only after a definite
-	// refusal, when no agent was started.
-	var worktree Worktree
-	started := false
 	if in.Worktree != "" {
 		reportStage(ctx, terminalproto.StageWorktree)
-		if worktree, err = PrepareWorktreeFrom(ctx, m.home, dir, in.Project, in.Worktree, in.Base, plan, m.git); err != nil {
+		// git can take a minute. Neither m.mu nor the registry lock is held
+		// across it, or every listing, attach and lease renewal on this
+		// machine would wait behind one slow repository.
+		_ = lock.Close()
+		m.mu.Unlock()
+		worktree, err = PrepareWorktreeFrom(ctx, m.home, dir, in.Project, in.Worktree, in.Base, plan, m.git)
+		m.mu.Lock()
+		if err != nil {
 			return ManagedSession{}, err
 		}
 		dir = worktree.Path
-		defer func() {
-			if !started {
-				undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-				defer cancel()
-				_ = worktree.Undo(undoCtx, m.git)
-			}
-		}()
+		// The registry is read afresh: other calls ran meanwhile, and the
+		// checks made before git are made again on what they left.
+		if lock, err = m.registryLock(ctx); err != nil {
+			return ManagedSession{}, err
+		}
+		if r, err = m.loadRegistry(); err != nil {
+			return ManagedSession{}, err
+		}
+		if err := m.open(); err != nil {
+			return ManagedSession{}, err
+		}
+		_, replayed := r.Operations[key]
+		if _, taken := r.Sessions[sessionID]; replayed || taken {
+			return ManagedSession{}, ErrOperationConflict
+		}
+		if liveSessions(r) >= maxLiveSessions {
+			return ManagedSession{}, ErrSessionCapacity
+		}
 	}
 	at := time.Now().UnixMilli()
 	s := ManagedSession{ID: sessionID, Title: in.Title, Tool: in.Tool, State: terminalproto.Creating, CreatedAt: at, UpdatedAt: at, CreateRequestID: requestID}
@@ -852,10 +905,11 @@ func (m *Manager) ListModels(ctx context.Context, tool string) terminalproto.Mod
 }
 
 // WorktreeStatus reports a run's worktree (see the package function) after
-// the same local consent check as every other operation.
+// the same local consent check as every other operation. A locked machine
+// refuses it: the answer names the branch and the changed files.
 func (m *Manager) WorktreeStatus(ctx context.Context, in terminalproto.WorktreeStatus) (terminalproto.WorktreeState, error) {
 	m.mu.Lock()
-	err := m.allowed()
+	err := m.open()
 	m.mu.Unlock()
 	if err != nil {
 		return terminalproto.WorktreeState{}, err
@@ -864,12 +918,15 @@ func (m *Manager) WorktreeStatus(ctx context.Context, in terminalproto.WorktreeS
 }
 
 // WorktreeRemove removes a run's worktree (see the package function). It holds
-// the manager lock like Create, so a create adopting the same worktree never
-// runs at the same time as its removal.
+// worktreeMu like a worktree Create, so a create adopting the same worktree
+// never runs at the same time as its removal. m.mu is not held across git.
 func (m *Manager) WorktreeRemove(ctx context.Context, in terminalproto.WorktreeRemove) (WorktreeRemoved, error) {
+	m.worktreeMu.Lock()
+	defer m.worktreeMu.Unlock()
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := m.open(); err != nil {
+	err := m.open()
+	m.mu.Unlock()
+	if err != nil {
 		return WorktreeRemoved{}, err
 	}
 	return RemoveWorktree(ctx, m.home, in.Project, in.Repo, in.Run, WorktreeCounts{Changed: in.Changed, Unpushed: in.Unpushed, Discard: in.Discard, Fingerprint: in.Fingerprint}, m.git)

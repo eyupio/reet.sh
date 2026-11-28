@@ -4,7 +4,7 @@
   // dialogs (a merge, a new budget, stopping the outcome) go to the pipeline's card there.
   import { onMount } from 'svelte'
   import { listGafferGoals, listGafferOutcomes, type GafferGoalOverview, type GafferOutcome } from '../api'
-  import { MAX_STAGE_DECISIONS, deliveryHref, stageKey, waitingDecisions, type FactoryMember, type NeedChoice } from '../gafferOutcome'
+  import { GOAL_ACCESS_NOTE, MAX_STAGE_DECISIONS, deliveryHref, stageKey, waitingDecisions, type FactoryMember, type NeedChoice } from '../gafferOutcome'
   import Decision from './Decision.svelte'
   import PipelineChoices from './PipelineChoices.svelte'
 
@@ -39,7 +39,7 @@
   const kind = $derived(inHand ? stageKey(inHand) : '')
   // Why Gaffer is leaving this to the person, so the card answers "why is it not sending this itself?" and says what to
   // do about it. A lost session or a merge is the person's whatever the outcome's decisions setting is.
-  const note = $derived(waiting?.kind !== 'goal' || !record ? '' : !record.automation
+  const note = $derived(waiting?.kind !== 'goal' || !record ? '' : goal?.goal.note === GOAL_ACCESS_NOTE ? 'Only you can allow this again. Have Gaffer look again asks first.' : !record.automation
     ? 'You decide this outcome’s decisions. Pick one below, or turn on Gaffer decides on the Factory card to have Gaffer take them.'
     : used >= MAX_STAGE_DECISIONS ? `Gaffer has taken its ${MAX_STAGE_DECISIONS} decisions on this stage, so this one is yours. Pick one below.`
     : used > 0 && taken.some(item => item.failed && item.key === waiting.piece.key && item.stage === kind) ? 'Gaffer left this one to you. Pick one below; its reason is on the Factory card.'

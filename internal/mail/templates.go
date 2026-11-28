@@ -26,8 +26,8 @@ const (
 	TplTicketReply     = "ticket_reply"
 	TplTicketAssigned  = "ticket_assigned"
 	TplStaffNewAccount = "staff_new_account"
-
-	TplMachineOffline = "machine_offline"
+	TplBackupFailed    = "backup_failed"
+	TplMachineOffline  = "machine_offline"
 )
 
 // Data is what a message is written from.
@@ -85,7 +85,7 @@ func Templates() []string {
 	return []string{
 		TplPasswordReset, TplPasswordChanged, TplInvite, TplWelcome, TplTest,
 		TplTeamMemberJoined, TplTeamMemberLeft, TplTeamMemberRole, TplTeamListShared,
-		TplTicketOpened, TplTicketReply, TplTicketAssigned, TplStaffNewAccount,
+		TplTicketOpened, TplTicketReply, TplTicketAssigned, TplStaffNewAccount, TplBackupFailed,
 		TplMachineOffline,
 	}
 }
@@ -241,6 +241,21 @@ var messages = map[string]func(Data) Content{
 			Facts:  facts,
 			Button: &Link{Label: "Open the ticket", URL: d.Link},
 			Why:    or(d.Why, "You were sent this because a support ticket was assigned to you."),
+		}
+	},
+	TplBackupFailed: func(d Data) Content {
+		return Content{
+			Subject:   "A scheduled backup failed",
+			Preheader: "The scheduled backup of this reet instance did not complete.",
+			Heading:   "A scheduled backup failed",
+			Tone:      "warning",
+			Intro: []string{
+				hello(d),
+				"The scheduled backup on " + at(d.When) + " did not complete. Until it does, the newest copy you could restore is an older one.",
+			},
+			Facts:  []Fact{{"What went wrong", or(d.Actor, "not recorded")}},
+			Button: &Link{Label: "Open Backups", URL: d.Link},
+			Why:    or(d.Why, "You were sent this because you administer this reet instance."),
 		}
 	},
 	TplStaffNewAccount: func(d Data) Content {

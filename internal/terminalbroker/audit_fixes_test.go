@@ -363,10 +363,12 @@ func TestLaunchProgressNeedsAPendingRequestAndIsBounded(t *testing.T) {
 }
 
 func TestOutputQueueCountsBytesNotFrames(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	q := newOutputQueue()
 	for i := range 64 {
-		if !q.push([]byte{'x'}) {
-			t.Fatalf("tiny frame %d closed the attachment", i)
+		if !q.push(ctx, []byte{'x'}) {
+			t.Fatalf("tiny frame %d was refused", i)
 		}
 	}
 	for range 64 {
@@ -374,20 +376,38 @@ func TestOutputQueueCountsBytesNotFrames(t *testing.T) {
 	}
 	full := make([]byte, terminalproto.MaxBinaryBytes)
 	for i := range terminalproto.MaxQueuedOutputBytes / terminalproto.MaxBinaryBytes {
-		if !q.push(full) {
+		if !q.push(ctx, full) {
 			t.Fatalf("frame %d refused inside the byte budget", i)
 		}
 	}
-	if q.push([]byte{'x'}) {
-		t.Fatal("output over the byte budget was queued")
+	// Over the byte budget the reader waits for the browser; nothing is
+	// dropped and the attachment stays.
+	pushed := make(chan bool, 1)
+	go func() { pushed <- q.push(ctx, []byte{'x'}) }()
+	select {
+	case <-pushed:
+		t.Fatal("output over the byte budget was queued without waiting")
+	case <-time.After(50 * time.Millisecond):
 	}
+	q.took(<-q.frames)
+	if !<-pushed {
+		t.Fatal("the waiting frame was not queued once there was room")
+	}
+	// The frame count is bounded the same way, and a closed bridge ends the wait.
 	q = newOutputQueue()
 	for range maxQueuedOutputFrames {
-		if !q.push([]byte{'x'}) {
+		if !q.push(ctx, []byte{'x'}) {
 			t.Fatal("a frame inside both bounds was refused")
 		}
 	}
-	if q.push([]byte{'x'}) {
+	go func() { pushed <- q.push(ctx, []byte{'x'}) }()
+	select {
+	case <-pushed:
 		t.Fatal("the frame count is unbounded")
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	if <-pushed {
+		t.Fatal("a frame was queued after the bridge closed")
 	}
 }

@@ -28,6 +28,7 @@ func (s *server) registerSkillBuddy(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/skill-buddy/recommendations", s.terminalAccess(s.buddyRecommendations, true))
 	mux.HandleFunc("POST /api/v2/skill-buddy/choose", s.terminalAccess(s.buddyChoose, true))
 	mux.HandleFunc("GET /api/v2/skill-buddy/insights", s.terminalAccess(s.sameOriginRead(s.buddyInsights), true))
+	s.registerSkillPreferences(mux)
 }
 
 func (s *server) buddyScope(uid int64, in buddyContext) (scope, stage, task string, editable bool, err error) {
@@ -110,10 +111,18 @@ func (s *server) buddyCatalogue(uid int64) ([]skillbuddy.Skill, error) {
 			continue
 		}
 		desc := ""
+		var tags []string
+		favourite := false
 		if it.Metadata != nil {
 			desc = it.Metadata.Description
+			favourite = it.Metadata.Liked
+			for _, tag := range it.Metadata.Tags {
+				if !tag.Hidden {
+					tags = append(tags, tag.Name)
+				}
+			}
 		}
-		out = append(out, skillbuddy.Skill{ID: "library:" + it.ID, Name: it.Name, Description: desc, Source: "personal", Revision: it.RevisionID})
+		out = append(out, skillbuddy.Skill{ID: "library:" + it.ID, Name: it.Name, Description: desc, Source: "personal", Revision: it.RevisionID, Tags: tags, Favourite: favourite})
 	}
 	// Only explicitly public community metadata is searched; no private notes or files.
 	_, community, err := s.st.Community()
@@ -204,7 +213,12 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "Skills could not be read.")
 		return
 	}
-	recommendations := skillbuddy.Recommend(task, stage, catalogue)
+	prefs, prefsErr := s.st.SkillPreferencesFor(uid)
+	if prefsErr != nil {
+		prefs = skillbuddy.SkillPreferences{}
+	}
+	resolved := skillbuddy.Resolve(skillbuddy.MatchContext{Task: task, Stage: stage}, catalogue, prefs)
+	recommendations := resolved.Skills
 	if err = s.st.RecordSkillBuddySuggestionsFor(uid, scope, in.SessionID, stage, recommendations); err != nil {
 		writeErr(w, 500, "Suggestions could not be saved.")
 		return
@@ -233,7 +247,7 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 			recommendations = append(recommendations, sk)
 		}
 	}
-	writeJSON(w, 200, map[string]any{"skills": recommendations, "stage": stage, "editable": editable, "scope": scope})
+	writeJSON(w, 200, map[string]any{"skills": recommendations, "stage": stage, "editable": editable, "scope": scope, "warnings": resolved.Warnings, "usedDefault": resolved.UsedDefault})
 }
 
 func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {

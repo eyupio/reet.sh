@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 type transport func(*http.Request) (*http.Response, error)
@@ -846,4 +847,32 @@ func TestServerEnvIncludesTrustedProxies(t *testing.T) {
 		}
 	}
 	t.Fatal("reet install does not save REET_TRUSTED_PROXIES")
+}
+
+func TestAnUpgradeKeepsOnlyTheNewestFewDatabaseCopies(t *testing.T) {
+	data, state := t.TempDir(), t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(data, "reet.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("CREATE TABLE example(value TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	var last string
+	for i := 0; i < keepUpgradeCopies+2; i++ {
+		if last, err = backupDB(context.Background(), data, state); err != nil {
+			t.Fatal(err)
+		}
+		// Copies are ordered by their file time.
+		at := time.Now().Add(time.Duration(i-10) * time.Minute)
+		os.Chtimes(last, at, at)
+	}
+	left, _ := filepath.Glob(filepath.Join(state, "backups", "reet-*.db"))
+	if len(left) != keepUpgradeCopies {
+		t.Fatalf("%d copies left, want %d", len(left), keepUpgradeCopies)
+	}
+	if _, err := os.Stat(last); err != nil {
+		t.Fatalf("the copy just taken was removed: %v", err)
+	}
 }

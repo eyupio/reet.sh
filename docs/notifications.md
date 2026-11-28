@@ -49,6 +49,7 @@ session needs you or has ended, while reet is closed: see
 | Requester replied | Staff | A requester added to a ticket. |
 | Ticket assigned to you | Staff | An administrator was given a ticket. |
 | New account | Staff | A sign-up or an accepted invitation created an account. |
+| Scheduled backup failed | Staff | A scheduled backup of the instance failed or reached no destination. One a day while it keeps failing. |
 | New team ticket | People | A member opened a ticket for a team you manage. |
 | Support ticket reply | People | Somebody replied to a ticket you opened or manage. |
 | Machine went offline | People | A machine of yours with terminal access on has been disconnected for more than ten minutes. One notice for each disconnection, and no more than one an hour for a machine that keeps dropping. None for a machine you paused or removed, and none after a controller restart until the machine has connected again. |

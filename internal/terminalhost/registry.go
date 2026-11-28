@@ -18,6 +18,15 @@ import (
 
 const maxRegistryBytes = 16 << 20
 
+// registryKeep is how long a session that no longer reserves quota stays in
+// the registry after its last change. Until then a retried create or end of it
+// is answered from its receipts; after that the id is unknown again.
+const registryKeep = 7 * 24 * time.Hour
+
+// maxLiveSessions is how many sessions may reserve quota at once. It is the
+// size of the complete snapshot the controller reads (terminalproto.Reconcile).
+const maxLiveSessions = 32
+
 var (
 	ErrRegistry          = errors.New("terminal registry is unavailable, invalid, or belongs to another enrollment")
 	ErrSessionMissing    = errors.New("managed terminal session is missing")
@@ -188,7 +197,30 @@ func (m *Manager) validateRegistry(r hostRegistry) error {
 	return nil
 }
 
+// pruneRegistry drops each session that no longer reserves quota and last
+// changed more than registryKeep ago, with every receipt that names it, so the
+// registry never fills up with history (validateRegistry refuses past 4,096
+// sessions). A recent session keeps its receipts.
+func pruneRegistry(r hostRegistry, now time.Time) {
+	cutoff := now.Add(-registryKeep).UnixMilli()
+	old := func(id string) bool {
+		s, ok := r.Sessions[id]
+		return ok && !s.State.ReservesQuota() && s.UpdatedAt < cutoff
+	}
+	for key, op := range r.Operations {
+		if old(op.SessionID) {
+			delete(r.Operations, key)
+		}
+	}
+	for id := range r.Sessions {
+		if old(id) {
+			delete(r.Sessions, id)
+		}
+	}
+}
+
 func (m *Manager) saveRegistry(r hostRegistry) error {
+	pruneRegistry(r, time.Now())
 	if m.validateRegistry(r) != nil {
 		return ErrRegistry
 	}

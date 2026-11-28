@@ -31,7 +31,7 @@ function world() {
    skillRow('improve-animations', {originKind:'kept', origin:'Elitebook', editedOn:{agentId:'agent-elitebook', host:'Elitebook'}, editedOnProblem:'The copy on Elitebook holds a file over 8 MiB, which reet does not copy.'}),
    skillRow('my_skill', {originKind:'kept', origin:'studio'}),
   ],
-  posts: [], gets: [],
+  posts: [], gets: [], prefs: {version:0, pins:[]},
   // seo-cluster's saved versions, newest first, as GET /api/v2/library-history answers them.
   history: [
    {revision:'rev-3', kind:'edit', digest:'d3', files:2, savedAt:Date.UTC(2026, 10, 12, 12), current:true},
@@ -84,6 +84,13 @@ function routes(w) {
    const tags = [...r.tags, ...b.add.map((name, i) => ({id:100 + i, name}))]
    w.rows = w.rows.map(x => x === r ? {...x, tags} : x)
    return {id:b.id, tags}
+  },
+  '/api/v2/profile/skill-preferences': req => {
+   if (req.method() === 'GET') return w.prefs
+   const b = post('prefs', req)
+   if (b.version !== w.prefs.version) return {status:409, json:{error:'Your skill preferences changed since this form was opened. Reload and try again.'}}
+   w.prefs = {version:w.prefs.version + 1, pins:b.pins}
+   return w.prefs
   },
   '/api/v2/library-history/item-seo-cluster': () => { w.gets.push(['history', Date.now()]); return {revisions:w.history} },
   '/api/v2/library-history/item-seo-cluster/restore': req => {
@@ -559,6 +566,44 @@ try {
   expect(errors).toEqual([])
   await context.close()
   passed.push('history follows')
+ }
+
+ // Pin for asks the account's preferences, then saves the whole set: choosing a stage and scenario and pressing Pin
+ // posts a pin for this skill, shows it with Remove, and Remove clears it. A refused stale form reloads rather than
+ // being stuck. Like in the opened detail posts to /api/skill and reads back as Liked.
+ if (run('pins and like')) {
+  const {context, page, errors, w} = await open()
+  const detail = await openRow(page, 'seo-cluster')
+  await detail.getByRole('button', {name:'Pin for…'}).click()
+  await detail.getByLabel('Stage').selectOption('code')
+  await detail.getByLabel('Scenario').selectOption('bugfix')
+  await detail.getByRole('button', {name:'Pin', exact:true}).click()
+  await expect.poll(() => posts(w, 'prefs')).toEqual([{version:0, pins:[{skillId:'library:item-seo-cluster', stage:'code', scenario:'bugfix', designType:'', testType:''}]}])
+  const mine = detail.getByRole('list', {name:'Pins for seo-cluster'})
+  await expect(mine).toContainText('code, bugfix')
+  await mine.getByRole('button', {name:'Remove'}).click()
+  await expect.poll(() => posts(w, 'prefs')).toHaveLength(2)
+  expect(posts(w, 'prefs')[1]).toEqual({version:1, pins:[]})
+  await expect(detail.getByRole('list', {name:'Pins for seo-cluster'})).toHaveCount(0)
+  // A form opened before someone else saved is refused once, then reloaded so the next press is not refused again.
+  w.prefs = {version:9, pins:[]}
+  await page.route('**/api/v2/profile/skill-preferences', route => route.request().method() === 'PUT'
+   ? route.fulfill({status:409, json:{error:'Your skill preferences changed since this form was opened. Reload and try again.'}})
+   : route.fulfill({json:w.prefs}))
+  await detail.getByLabel('Stage').selectOption('code')
+  await detail.getByLabel('Scenario').selectOption('bugfix')
+  await detail.getByRole('button', {name:'Pin', exact:true}).click()
+  await expect(detail.getByRole('alert')).toHaveText('Your skill preferences changed since this form was opened. Reload and try again.')
+  await page.unroute('**/api/v2/profile/skill-preferences')
+  await detail.getByRole('button', {name:'Pin', exact:true}).click()
+  await expect.poll(() => posts(w, 'prefs')).toHaveLength(3)
+  expect(posts(w, 'prefs')[2]).toEqual({version:9, pins:[{skillId:'library:item-seo-cluster', stage:'code', scenario:'bugfix', designType:'', testType:''}]})
+  await detail.getByRole('button', {name:'Like'}).click()
+  await expect.poll(() => posts(w, 'skill')).toEqual([{id:'demo/toolkit/seo-cluster', liked:true}])
+  await expect(detail.getByRole('button', {name:'Liked'})).toHaveAttribute('aria-pressed', 'true')
+  expect(errors).toEqual([])
+  await context.close()
+  passed.push('pins and like')
  }
 
  // At each width, light and dark: nothing under 14 px, every target at least 44 px, no sideways scroll.

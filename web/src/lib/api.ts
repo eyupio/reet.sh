@@ -1649,3 +1649,14 @@ export async function getSkillHistory(item: string): Promise<SkillVersion[]> {
 export async function putBackSkillVersion(item: string, revision: string, head: string): Promise<{ revision: string; publicProblem?: string }> {
   return (await req(`/api/v2/library-history/${encodeURIComponent(item)}/restore`, { method: 'POST', body: json({ revision, head }) })).json()
 }
+
+/** One explicit skill preference: a stage or taxonomy field left empty is broader. */
+export type SkillPin = { skillId: string; stage?: string; scenario?: string; designType?: string; testType?: string }
+export type SkillPreferences = { version: number; pins: SkillPin[] }
+export async function getSkillPreferences(): Promise<SkillPreferences> {
+  return (await req('/api/v2/profile/skill-preferences')).json()
+}
+/** Replaces the whole pin set. A 409 means the form was opened against an older version. */
+export async function saveSkillPreferences(prefs: SkillPreferences): Promise<SkillPreferences> {
+  return (await req('/api/v2/profile/skill-preferences', { method: 'PUT', body: json(prefs) })).json()
+}

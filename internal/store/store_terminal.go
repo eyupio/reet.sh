@@ -958,6 +958,21 @@ func (s *Store) ObserveTerminalStateFor(uid int64, agentID, sessionID string, ge
 	if !validState || !validExit {
 		return terminalproto.ErrInvalid
 	}
+	// A running session reports its activity every second with its state
+	// unchanged. Nothing is written then: no commit, and updated_at stays the
+	// time of the last real change. Anything else takes the full path below.
+	if next == terminalproto.Running {
+		var same int
+		err := s.db.QueryRow(`SELECT 1 FROM terminal_sessions t
+			JOIN remote_agent_capabilities c ON c.agent_id=t.agent_id AND c.user_id=t.user_id
+			JOIN users u ON u.id=t.user_id
+			WHERE t.id=? AND t.agent_id=? AND t.user_id=? AND t.state=? AND c.generation=? AND u.disabled_at=0
+			AND NOT EXISTS(SELECT 1 FROM terminal_operations o WHERE o.session_id=t.id AND o.user_id=t.user_id AND o.agent_id=t.agent_id AND o.state='pending')`,
+			sessionID, agentID, uid, next, generation).Scan(&same)
+		if err == nil {
+			return nil
+		}
+	}
 	return s.withTx(func(tx *sql.Tx) error {
 		if err := lockRemoteAgent(tx, uid, agentID, false); err != nil {
 			return err

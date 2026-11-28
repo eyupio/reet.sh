@@ -259,7 +259,9 @@ func DefaultStageTier(kind string) string {
 
 // StageKinds is the order a pipeline runs in. A pipeline may leave stages
 // out, never reorder them.
-var StageKinds = []string{"plan", "design", "code", "review", "test", "pr", "babysit", "merge"}
+// StageKinds is the canonical skillbuddy stage list, kept as an alias for
+// callers that still name it here.
+var StageKinds = skillbuddy.Stages
 
 var stageWork = map[string]string{
 	"plan":    "Plan this piece of work: read the relevant code, then write a short implementation plan in the session with the files to change, the approach and the risks. Change no code yet.",

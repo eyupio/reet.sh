@@ -25,15 +25,11 @@ type Skill struct {
 	URL          string   `json:"url,omitempty"`
 	Instructions string   `json:"instructions,omitempty"`
 	State        string   `json:"state,omitempty"`
-	Score        int      `json:"-"`
-}
-
-func ValidStage(stage string) bool {
-	switch stage {
-	case "", "plan", "design", "code", "review", "test", "pr", "babysit", "merge":
-		return true
-	}
-	return false
+	// Tags and Favourite travel with a catalogue row for matching; neither
+	// changes the skill's content.
+	Tags      []string `json:"tags,omitempty"`
+	Favourite bool     `json:"favourite,omitempty"`
+	Score     int      `json:"-"`
 }
 
 // Defaults are versioned in the repository; instance overrides never rewrite them.
@@ -147,7 +143,7 @@ func Recommend(task, stage string, candidates []Skill) []Skill {
 			continue
 		}
 		matches := []string{}
-		name, description := words(sk.Name), words(sk.Description+" "+sk.Keywords)
+		name, description := words(sk.Name), words(sk.Description+" "+sk.Keywords+" "+plainTags(sk.Tags))
 		// Each task word the skill shares counts once, and a little more in its
 		// name, so a skill about several of the task's words ranks above one
 		// that shares a single word. One word outside the name is not enough.
@@ -182,6 +178,17 @@ func Recommend(task, stage string, candidates []Skill) []Skill {
 		out = out[:4]
 	}
 	return out
+}
+
+func plainTags(tags []string) string {
+	out := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		if strings.HasPrefix(tag, TagStage) || strings.HasPrefix(tag, TagScenario) || strings.HasPrefix(tag, TagDesign) || strings.HasPrefix(tag, TagTest) || tag == TagMatchAny {
+			continue
+		}
+		out = append(out, tag)
+	}
+	return strings.Join(out, " ")
 }
 
 func Prompt(sk Skill) string {

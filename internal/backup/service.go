@@ -31,7 +31,13 @@ type Service struct {
 	cfg Config
 	log *slog.Logger
 	mu  sync.Mutex
+	// failed is told when a scheduled copy fails or reaches no destination.
+	failed func(ownerID int64, reason string)
 }
+
+// OnScheduledFailure sets who is told when a scheduled copy fails or reaches
+// no destination. Set it before Start.
+func (s *Service) OnScheduledFailure(fn func(ownerID int64, reason string)) { s.failed = fn }
 
 func New(st *store.Store, cfg Config) *Service {
 	return &Service{st: st, cfg: cfg, log: slog.Default()}
@@ -644,11 +650,22 @@ func (s *Service) runLocked(ctx context.Context, ownerID int64, trigger string, 
 	if err != nil {
 		return Item{}, err
 	}
+	tell := func(reason string) {
+		if trigger == "schedule" && s.failed != nil {
+			s.failed(ownerID, reason)
+		}
+	}
 	fail := func(cause error) (Item, error) {
 		finished := time.Now().UnixMilli()
 		_ = s.st.FinishBackupRun(run.ID, "failed", finished, 0, "", "", cause.Error())
 		s.finish(ownerID, started, "failed", cause.Error())
+		tell(cause.Error())
 		return Item{}, cause
+	}
+	if trigger == "schedule" && settings.EverySeconds > 0 {
+		// The next run is set before this one starts: a run that kills the
+		// process must not be run again at every start.
+		_ = s.st.SetBackupNextAt(ownerID, time.Now().Add(time.Duration(settings.EverySeconds)*time.Second).UnixMilli())
 	}
 	if destination == store.DestinationRemote {
 		remotes, err := s.enabledRemotes(ownerID)
@@ -778,11 +795,16 @@ func (s *Service) runLocked(ctx context.Context, ownerID int64, trigger string, 
 	if remoteOnly && shipErr == nil {
 		shipErr = errors.New("no enabled destination took the copy, so it was kept on this machine")
 	}
+	state, problem := "succeeded", ""
 	if shipErr != nil {
+		// The copy exists here, but a copy no destination took is not the
+		// backup that was asked for, so the run is not called a success.
 		s.log.Error("backup shipped nowhere", "owner", ownerID, "id", id, "error", shipErr)
+		state, problem = "failed", "The copy was taken but reached no destination, so it is only on this machine: "+shipErr.Error()
+		tell(problem)
 	}
-	_ = s.st.FinishBackupRun(run.ID, "succeeded", finished, item.Bytes, path, offsite, "")
-	s.finish(ownerID, started, "succeeded", "")
+	_ = s.st.FinishBackupRun(run.ID, state, finished, item.Bytes, path, offsite, problem)
+	s.finish(ownerID, started, state, problem)
 	if settings, err := s.settingsFor(ownerID); err == nil {
 		_, _ = s.pruneLocal(ownerID, settings.Keep)
 		_ = s.pruneRemotes(ctx, ownerID, settings.Keep)

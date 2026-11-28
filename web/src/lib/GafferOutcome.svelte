@@ -554,6 +554,14 @@
       // The server has checked it is a running outcome of the person's; it is read for its project, agent and revision.
       const into = read.continues ? await getGafferOutcome(read.continues, life.signal) : null
       if (!into && !answer.projectId && github && !(await ensureProject())) return
+      // The checked pathway must be one this dialog holds, or the plan would fall back to the standard stages and start
+      // different work from the order. The list is read again in case it failed or the pathway is newer than it.
+      if (answer.pathwayId && !pathways.some(p => p.id === answer.pathwayId)) pathways = await listGafferPathways(life.signal)
+      if (answer.pathwayId && !pathways.some(p => p.id === answer.pathwayId)) {
+        orderProblems = [{ line: 0, text: 'The pathway this work order names could not be read, so nothing was opened. Try again.' }]
+        await tick(); problemList?.focus()
+        return
+      }
       // Nothing is changed until every check has passed. Each read starts from the saved crew, so an earlier work
       // order's suggestion never outlives it. (The server refuses crew with a pathway, so the two never arrive together.)
       dropOrder()

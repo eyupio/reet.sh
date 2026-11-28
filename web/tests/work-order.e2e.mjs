@@ -42,6 +42,8 @@ function fixture({machines=everyAgent,reportsProject=true,withOutcome=false}={})
       const {text}=r.postDataJSON();box.checks.push(text)
       const empty={order:null,problems:[],projectId:'',pathwayId:'',notes:[]}
       if(text.includes('yolo: true'))return{...empty,problems:[{line:4,text:'The header has no “yolo” key. Use reet, objective, project, crew, pathway or continues.'}]}
+      // A pathway the server found that this dialog's list does not hold.
+      if(text.includes('pathway: Newer way'))return{...empty,order:{...order,pathway:'Newer way'},projectId:'p-reports',pathwayId:'pw9'}
       if(text.includes('crew: light=claude'))return{...empty,order:{...order,crew:{light:{tool:'claude'}}},projectId:'p-reports'}
       // The parser clears the objective of a continuation, and refuses crew with it.
       if(text.includes('continues:')){const {crew:_,...rest}=order;return{...empty,order:{...rest,objective:'',project:undefined,continues:oid}}}
@@ -238,6 +240,22 @@ try{
     }finally{await w.context.close()}
   }
   console.log('ok - problems are listed by line and nothing moves on')
+
+  // A pathway the check found but the dialog cannot read is never swapped for the standard stages: nothing opens.
+  {
+    const {f,w,dialog}=await open(1440,'light')
+    try{
+      await paste(dialog,example.replace('project: reports-api\n','project: reports-api\npathway: Newer way\n'))
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      const problems=dialog.getByRole('list',{name:'Problems in the work order',exact:true})
+      await expect(problems).toHaveText('The pathway this work order names could not be read, so nothing was opened. Try again.')
+      await expect(problems).toBeFocused()
+      await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toHaveCount(0)
+      expect(f.box.approved).toEqual([])
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - a pathway the dialog cannot read opens nothing')
 
   // A work order that continues a running outcome opens the same plan review in an adding mode: the outcome's own choices
   // are not offered again, and Approve and add sends the pipelines to the add request with their stages and criteria.

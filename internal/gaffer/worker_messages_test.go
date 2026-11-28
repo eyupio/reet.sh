@@ -358,7 +358,9 @@ func TestQueuedGafferInstructionCannotOutliveItsProviderModelOrAccountPermission
 				}
 				in := inputFrom(provider)
 				if change == "provider_revision" {
-					in.Name = "Changed provider"
+					// A new key is another account at the provider. A new name alone keeps what was allowed.
+					key := "another-key"
+					in.APIKey = &key
 				} else {
 					in.AllowSessions = false
 				}

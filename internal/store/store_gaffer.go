@@ -134,6 +134,21 @@ func (s *Store) SaveGafferProviderFor(uid int64, p GafferProvider) (GafferProvid
 			return ErrGafferConflict
 		}
 		_, err = tx.Exec(`UPDATE gaffer_providers SET revision=revision+1,name=?,kind=?,base_url=?,model=?,reasoning_effort=?,enabled=?,local_only=?,allow_status=?,allow_sessions=?,allow_code=?,key_sealed=?,check_at=0,check_error='',updated_at=? WHERE user_id=? AND id=? AND revision=?`, p.Name, p.Kind, p.BaseURL, p.Model, p.ReasoningEffort, p.Enabled, p.LocalOnly, p.AllowStatus, p.AllowSessions, p.AllowCode, p.KeySealed, at, uid, p.ID, p.Revision)
+		if err != nil {
+			return err
+		}
+		// What the person agreed to is where session data goes and what may be sent. A save that leaves all
+		// of that alone (a new name, another effort, a save of nothing) keeps the grants and goals pinned to
+		// the provider as it was; without this every followed session stopped for the person at once.
+		if old.Kind != p.Kind || old.BaseURL != p.BaseURL || old.Model != p.Model || old.KeySealed != p.KeySealed || old.Enabled != p.Enabled || old.LocalOnly != p.LocalOnly || old.AllowStatus != p.AllowStatus || old.AllowSessions != p.AllowSessions || old.AllowCode != p.AllowCode {
+			return nil
+		}
+		for _, table := range []string{"context_grants", "worker_message_grants"} {
+			if _, err = tx.Exec(`UPDATE `+table+` SET provider_revision=? WHERE user_id=? AND kind='gaffer' AND provider_id=? AND provider_revision=?`, p.Revision+1, uid, p.ID, p.Revision); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(`UPDATE gaffer_goals SET data=json_set(data,'$.providerRevision',?) WHERE user_id=? AND json_extract(data,'$.providerId')=? AND json_extract(data,'$.providerRevision')=?`, p.Revision+1, uid, p.ID, p.Revision)
 		return err
 	})
 	if err != nil {

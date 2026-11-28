@@ -491,6 +491,11 @@ func (s *Store) ReleaseGafferGoalWatch(g GafferGoal, note string) error {
 			return err
 		}
 		cur.State, cur.Note, cur.NextAt, cur.WaitingOnWorker = "active", note, now(), false
+		// A goal whose access no longer holds would stop again at its next review, and be released again
+		// after it: it stays stopped until the person has reviewed.
+		if err = goalAuthority(tx, cur); err != nil {
+			return err
+		}
 		// The stop this goal carried is over; a later one is its own.
 		cur.NoStep, cur.Advice = false, nil
 		return saveGoal(tx, cur)

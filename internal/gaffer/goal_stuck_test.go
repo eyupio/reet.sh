@@ -415,3 +415,67 @@ func TestALiveWorkingSessionReleasesAGoalWithoutANewEvent(t *testing.T) {
 		t.Fatalf("a working session should release the goal: %+v", row)
 	}
 }
+
+// A provider saved with nothing changed about where session data goes or what
+// may be sent keeps every goal on it followed. Saved otherwise, the goal stops
+// for the person and stays stopped however far the session moves on.
+func TestAProviderSaveStopsAGoalOnlyWhenWhatWasAllowedChanged(t *testing.T) {
+	s, st, p := settingsFixture(t)
+	s.SetWorker(&goalWorker{fakeWorker: fakeWorker{st: st}, accept: true})
+	var calls atomic.Int32
+	fake := askingGoalProvider(&calls)
+	defer fake.Close()
+	_, g := goalFixture(t, s, st, p, fake.URL, 12)
+	save := func(change func(*Input)) {
+		t.Helper()
+		provider, err := st.GafferProviderFor(p.UserID, g.ProviderID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := inputFrom(provider)
+		change(&in)
+		if _, err = s.Save(p, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(func(in *Input) { in.Name += " renamed" })
+	s.reviewDueGoals(context.Background())
+	row, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
+	if v, err := s.Goal(p.UserID, g.ConversationID); err != nil || !v.Allowed || row.State != "active" {
+		t.Fatalf("a rename stopped the goal: %+v allowed=%v err=%v", row, v.Allowed, err)
+	}
+	save(func(in *Input) { in.AllowCode = false })
+	if err := st.ObserveGafferGoal(row, "active", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	s.reviewDueGoals(context.Background())
+	row, _ = st.GafferGoalFor(p.UserID, g.ConversationID)
+	if row.State != "needs_user" || row.Note != goalAccessNote {
+		t.Fatalf("a narrowed provider should stop the goal: %+v", row)
+	}
+	// The session moving on, or the stop being looked at again, releases nothing.
+	workerProgress(t, st, g, 2)
+	s.reviewStoppedGoal(context.Background(), row)
+	if row, _ = st.GafferGoalFor(p.UserID, g.ConversationID); row.State != "needs_user" || calls.Load() != 0 {
+		t.Fatalf("a goal without its access was released: %+v calls=%d", row, calls.Load())
+	}
+}
+
+// A stop for access that holds again with nothing changed was a passing fault:
+// the goal follows again by itself, whether or not the session has moved.
+func TestAGoalStoppedForAccessThatHoldsAgainFollowsAgain(t *testing.T) {
+	s, st, p := settingsFixture(t)
+	s.SetWorker(&goalWorker{fakeWorker: fakeWorker{st: st}, accept: true})
+	var calls atomic.Int32
+	fake := askingGoalProvider(&calls)
+	defer fake.Close()
+	_, g := goalFixture(t, s, st, p, fake.URL, 12)
+	if err := st.ObserveGafferGoal(g, "needs_user", goalAccessNote, 0); err != nil {
+		t.Fatal(err)
+	}
+	row, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
+	s.reviewStoppedGoal(context.Background(), row)
+	if row, _ = st.GafferGoalFor(p.UserID, g.ConversationID); row.State != "active" {
+		t.Fatalf("the goal should follow again: %+v", row)
+	}
+}

@@ -2,6 +2,7 @@ package gaffer
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strconv"
 	"strings"
@@ -289,6 +290,8 @@ func (s *Service) reviewDueGoals(ctx context.Context) {
 const goalNoStepNote = "Gaffer reviewed this and chose no next step, so it has stopped here. Nothing is being asked of you in particular: tell the agent what to do next, resume the goal to have Gaffer look again, or move the work on if it is done."
 
 const (
+	// goalAccessNote is a goal whose session, provider or grants are no longer the ones it was set on.
+	goalAccessNote    = "Session access, provider or sharing permission changed. Review before resuming."
 	workerWaitingNote = "The working model needs your input or approval. Gaffer cannot answer for you, and carries on once you have."
 	heldGoalRecheck   = 15 * time.Second
 	// workerUnwatchedNote is a goal whose working model's held work reet stopped waiting for.
@@ -420,7 +423,14 @@ func (s *Service) reviewStoppedGoal(ctx context.Context, g store.GafferGoal) {
 		lookAgain()
 		return
 	}
+	// A stop for access that holds again was a passing fault (the store, or a session between its chat and
+	// its terminal as its machine reconnected): anything the person changed moves a revision the goal is
+	// pinned to, and the release refuses it.
+	note := "The working session has moved on since Gaffer stopped for you. Gaffer is following again."
 	moved := seq > g.LastSeq
+	if g.Note == goalAccessNote {
+		moved, note = true, "Gaffer can reach the session again, with nothing you allowed changed. Gaffer is following again."
+	}
 	if !moved {
 		// A turn that is running may not have retained an event since the stop
 		// yet. Its own report of working is enough, as long as it is newer than
@@ -431,7 +441,6 @@ func (s *Service) reviewStoppedGoal(ctx context.Context, g store.GafferGoal) {
 		lookAgain()
 		return
 	}
-	note := "The working session has moved on since Gaffer stopped for you. Gaffer is following again."
 	if err := s.store.ReleaseGafferGoalWatch(g, note); err != nil {
 		// No room among the active goals yet, or the goal changed: look again later.
 		lookAgain()
@@ -472,7 +481,11 @@ func (s *Service) reviewGoal(ctx context.Context, g store.GafferGoal) {
 		return
 	}
 	if err := s.store.CheckGafferGoal(g.OwnerID, g.ConversationID, g.ID, g.Revision, ""); err != nil {
-		observe("needs_user", "Session access, provider or sharing permission changed. Review before resuming.", time.Minute)
+		// Only the store saying no is a change of access. A read that failed says nothing about what the
+		// person allowed: the goal stays due and is looked at again.
+		if errors.Is(err, store.ErrNotFound) || errors.Is(err, sql.ErrNoRows) {
+			observe("needs_user", goalAccessNote, time.Minute)
+		}
 		return
 	}
 	row, err := s.store.TerminalSessionFor(g.OwnerID, g.SessionID)

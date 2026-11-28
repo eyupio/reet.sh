@@ -1,0 +1,109 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+// The machine list says which machines are connected now, with the last
+// health report of one that sent it, and nothing of another account's.
+func TestMCPListMachinesSaysWhichMachinesAreUp(t *testing.T) {
+	t.Parallel()
+	s, srv, owner, user := factoryMCPServer(t)
+	up, caps := operatorMachine(t, s, user.ID, "up-box")
+	if _, _, err := s.st.EnrollSyncAgent(user.ID, "gone-box", "1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := s.healthHub.Connect(user.ID, up.ID, caps.Generation, caps.InstanceID, caps.Capabilities, func(context.Context, terminalproto.Message) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	cpu, total, free, disk, diskFree, uptime := 12.34, 8e9, 2e9, 1e11, 4e10, 3600.0
+	conn.Report(terminalproto.HealthReport{SchemaVersion: 1, Sequence: 1, AgentInstanceID: caps.InstanceID, SampledAt: time.Now().UnixMilli(), Scope: "host", CPUPercent: terminalproto.Reading{Value: &cpu},
+		Memory: terminalproto.CapacityReading{Total: terminalproto.Reading{Value: &total}, Available: terminalproto.Reading{Value: &free}},
+		Disk:   terminalproto.CapacityReading{Total: terminalproto.Reading{Value: &disk}, Available: terminalproto.Reading{Value: &diskFree}}, HostUptimeSeconds: terminalproto.Reading{Value: &uptime}}, time.Now())
+	// Over a real read-only connection, so the answer is also checked against the tool's declared output.
+	token, _ := mcpManual(t, owner, srv, "read")
+	before := time.Now().UnixMilli()
+	out := mcpData(t, mcpSession(t, srv, token), "reet_list_machines", map[string]any{})
+	rows := map[string]map[string]any{}
+	for _, item := range out["items"].([]any) {
+		rows[item.(map[string]any)["name"].(string)] = item.(map[string]any)
+	}
+	if at, _ := out["read_at"].(float64); len(rows) != 2 || int64(at) < before {
+		t.Fatalf("machines: %v", out)
+	}
+	got := rows["up-box"]
+	health, _ := got["health"].(map[string]any)
+	if got["online"] != true || got["terminal_access"] != true || got["locked"] != false || got["paused"] != false || got["version"] != "1.2.3" ||
+		health["cpu_percent"] != 12.3 || health["memory_used_percent"] != 75.0 || health["disk_free_bytes"] != 4e10 || health["uptime_seconds"] != 3600.0 || health["fresh"] != true {
+		t.Fatalf("the connected machine: %v", got)
+	}
+	if gone := rows["gone-box"]; gone["online"] != false || gone["health"] != nil || gone["terminal_access"] != false {
+		t.Fatalf("the machine never connected: %v", gone)
+	}
+	raw := fmt.Sprint(out)
+	if strings.Contains(raw, "/home") || strings.Contains(raw, "osUser") {
+		t.Fatalf("the list carries more than states: %s", raw)
+	}
+	other, err := s.st.CreateUser("other@example.test", "Other", "member", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = s.executeMCP(context.Background(), nil, mcpAccess{User: other, Connection: store.MCPConnection{ID: 4, Scope: "read"}}, "", "reet_list_machines", map[string]any{})
+	if err != nil || out["total_count"] != 0 {
+		t.Fatalf("another account's list: %v %v", out, err)
+	}
+}
+
+// Environments come most recently seen first, can leave out those long gone
+// and, compact, carry a count in place of each skill's scan report.
+func TestMCPListEnvironmentsNewestFirstRecentAndCompact(t *testing.T) {
+	ts, st, browser, uid := mcpAccounts(t)
+	for _, host := range []string{"a-long-gone", "z-seen-today"} {
+		if err := st.TouchEnvironmentFor(uid, host, "reet-server", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := sql.Open("sqlite", filepath.Join(st.Dir(), "reet.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`UPDATE environments SET last_seen=? WHERE host='a-long-gone'`, time.Now().Add(-40*24*time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	token, _ := mcpManual(t, browser, ts, "read")
+	session := mcpSession(t, ts, token)
+	hosts := func(args map[string]any) (string, map[string]any) {
+		items := mcpData(t, session, "reet_list_environments", args)["items"].([]any)
+		var got []string
+		for _, item := range items {
+			got = append(got, item.(map[string]any)["host"].(string))
+		}
+		return strings.Join(got, ","), items[0].(map[string]any)
+	}
+	order, first := hosts(map[string]any{})
+	if order != "z-seen-today,a-long-gone" {
+		t.Fatalf("order: %s", order)
+	}
+	if content, _ := first["content"].(map[string]any); content["skills"] == nil {
+		t.Fatalf("the full row lost its scan report: %v", first)
+	}
+	if recent, _ := hosts(map[string]any{"seen_within_days": 30}); recent != "z-seen-today" {
+		t.Fatalf("seen in 30 days: %s", recent)
+	}
+	_, compact := hosts(map[string]any{"compact": true})
+	if content, _ := compact["content"].(map[string]any); content["state"] != "not_reported" || content["skillCount"] != 0.0 || content["skills"] != nil {
+		t.Fatalf("compact: %v", compact)
+	}
+}

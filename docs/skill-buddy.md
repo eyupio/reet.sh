@@ -71,7 +71,12 @@ Connect the agent to reet's hosted MCP server through **Account → MCP access**
 Two tools provide progressive loading:
 
 1. `reet_recommend_skills`: pass the task and optional Factory stage; receive
-   up to four metadata matches with reasons.
+   up to four metadata matches with reasons. A skill is matched on the words
+   its name, description and keywords share with the task, and one that shares
+   several ranks above one that shares a single word. Words a task is written
+   with that name no topic ("find", "check", "write") are not matched, and a
+   skill your library holds twice, from its source and as a machine's copy,
+   is offered once.
 2. `reet_load_skill`: fetch one selected system or Active personal skill's exact
    current instructions and revision.
 

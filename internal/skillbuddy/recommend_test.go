@@ -144,3 +144,23 @@ func TestImpeccableWorkflowRecommendations(t *testing.T) {
 		})
 	}
 }
+
+// A task is matched on its topics, not on the words it is written with: an
+// incident gets the skill about incidents, and nothing for the word "find".
+func TestAnIncidentTaskIsMatchedOnItsTopicNotOnTheWordFind(t *testing.T) {
+	task := "It is 3am and a global production system is down. Triage the incident: find what changed, check service health on several machines, roll back the last deploy if it caused it, and write status updates."
+	catalogue := append(Builtins(),
+		Skill{ID: "library:find-skills", Name: "find-skills", Description: "Find and install agent skills from the open ecosystem.", Source: "personal"},
+		Skill{ID: "library:reet-seo", Name: "reet-seo", Description: "Search engine optimisation for the reet.sh site.", Source: "personal"},
+		Skill{ID: "library:reet-observability-and-reliability", Name: "reet-observability-and-reliability", Description: "Incident response for a production service: triage, health, alerts and a safe roll back.", Source: "personal"},
+	)
+	got := Recommend(task, "", catalogue)
+	if len(got) == 0 || got[0].ID != "library:reet-observability-and-reliability" {
+		t.Fatalf("the reliability skill is not first: %+v", got)
+	}
+	for _, sk := range got {
+		if sk.ID == "library:find-skills" || sk.ID == "builtin:debugging" {
+			t.Errorf("recommended for the word find: %s (%s)", sk.ID, sk.Reason)
+		}
+	}
+}

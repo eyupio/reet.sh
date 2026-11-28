@@ -2848,9 +2848,11 @@ try {
       await expect(dialog.getByRole('radio', { name: 'In a new tab' })).toBeChecked()
       await dialog.getByLabel('Machine').selectOption({ label: 'db-prod' })
       await dialog.getByRole('radio', { name: 'Beside the focused pane' }).check()
+      if (shots) await page.screenshot({ path: `${shots}/desk-new-shell-beside.png` })
       await dialog.getByRole('button', { name: 'Open pane' }).click()
       await expect(dialog).toHaveCount(0)
       await quiet()
+      if (shots) await page.screenshot({ path: `${shots}/desk-two-machines.png` })
       expect(creates.length).toBe(before + 1)
       const made = creates.at(-1).deskPane, tab = lastDoc().tabs.find(t => t.panes[made])
       // On the tab that was open, beside what was there, and on the machine chosen: no tab of its own.

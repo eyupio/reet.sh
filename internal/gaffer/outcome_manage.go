@@ -674,12 +674,20 @@ func (s *Service) SendPipelineBack(uid int64, id, key, kind, reason string) (sto
 		return store.GafferOutcome{}, err
 	}
 	reason = strings.TrimSpace(reason)
-	if reason == "" || len(reason) > 2000 || !store.ValidWorkerText(reason) {
+	if !validSendBackReason(reason) {
 		return store.GafferOutcome{}, invalid("back", "Say why it is being sent back, in up to 2,000 UTF-8 bytes of plain text.")
 	}
 	return s.sendPipelineBack(uid, id, key, kind, func(from string) string {
 		return "Sent back from the " + from + " stage. " + clipBytes(reason, 1500)
 	}, nil, nil)
+}
+
+const maxSendBackReasonBytes = 2000
+
+// validSendBackReason is the rule for the reason a pipeline is sent back with, here and in a work order.
+func validSendBackReason(reason string) bool {
+	reason = strings.TrimSpace(reason)
+	return reason != "" && len(reason) <= maxSendBackReasonBytes && store.ValidWorkerText(reason)
 }
 
 // sendPipelineBack does the sending back. why is given the stage the pipeline

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
@@ -31,7 +33,7 @@ func (s *server) gafferWorkOrderCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	uid := s.uid(r)
 	order, problems := gaffer.ParseWorkOrder(in.Text)
-	out := map[string]any{"order": nil, "problems": []gaffer.WorkOrderProblem{}, "projectId": "", "pathwayId": "", "notes": []string{}}
+	out := map[string]any{"order": nil, "problems": []gaffer.WorkOrderProblem{}, "projectId": "", "pathwayId": "", "notes": []string{}, "steering": []workOrderSteer{}}
 	w.Header().Set("Cache-Control", "no-store")
 	if len(problems) > 0 {
 		out["problems"] = problems
@@ -69,10 +71,19 @@ func (s *server) gafferWorkOrderCheck(w http.ResponseWriter, r *http.Request) {
 		}
 		if !running {
 			problems = append(problems, gaffer.WorkOrderProblem{Line: 0, Text: workOrderNotRunning})
+		} else if len(order.Tells)+len(order.SendBacks) > 0 {
+			o, err := s.gafferProviders.Outcome(uid, order.Continues)
+			if err != nil {
+				gafferOutcomeError(w, err)
+				return
+			}
+			steering, steerProblems := workOrderSteering(o, order)
+			problems = append(problems, steerProblems...)
+			out["steering"] = steering
 		}
 	}
 	if len(problems) > 0 {
-		out["problems"] = problems
+		out["problems"], out["steering"] = problems, []workOrderSteer{}
 		writeJSON(w, 200, out)
 		return
 	}
@@ -81,6 +92,115 @@ func (s *server) gafferWorkOrderCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	out["order"] = order
 	writeJSON(w, 200, out)
+}
+
+// workOrderSteer is one tell or send-back of a work order as it would apply
+// to the outcome now. StageInHand is sent back with it when the person
+// confirms, so a pipeline that has moved on since is not steered.
+type workOrderSteer struct {
+	Kind          string `json:"kind"` // tell or sendBack
+	PipelineKey   string `json:"pipelineKey"`
+	PipelineTitle string `json:"pipelineTitle"`
+	Stage         string `json:"stage"` // the stage sent back to; empty for a tell
+	StageInHand   string `json:"stageInHand"`
+	Text          string `json:"text"`
+	Line          int    `json:"line"`
+}
+
+// stageInHand is the name the Factory gives a pipeline's stage in hand, as
+// its work report prints it; empty when it has none.
+func stageInHand(piece store.GafferOutcomeSession) string {
+	if piece.Stage < len(piece.Stages) && piece.Stages[piece.Stage].State != "done" {
+		return piece.Stages[piece.Stage].Label()
+	}
+	return ""
+}
+
+// workOrderSteering resolves a work order's tells and send-backs against the
+// outcome as it stands: titles and stage names in any letter case, never the
+// first of two pipelines with one title. Each problem has its section's line.
+func workOrderSteering(o store.GafferOutcome, order gaffer.WorkOrder) ([]workOrderSteer, []gaffer.WorkOrderProblem) {
+	steering, problems := []workOrderSteer{}, []gaffer.WorkOrderProblem{}
+	type action struct {
+		back               bool
+		title, stage, text string
+		line               int
+	}
+	var actions []action
+	for _, t := range order.Tells {
+		actions = append(actions, action{false, t.Pipeline, "", t.Text, t.Line})
+	}
+	for _, b := range order.SendBacks {
+		actions = append(actions, action{true, b.Pipeline, b.Stage, b.Reason, b.Line})
+	}
+	slices.SortStableFunc(actions, func(a, b action) int { return a.line - b.line })
+	titles := []string{}
+	for _, piece := range o.Sessions {
+		titles = append(titles, piece.Title)
+	}
+	for _, a := range actions {
+		problem := func(text string) { problems = append(problems, gaffer.WorkOrderProblem{Line: a.line, Text: text}) }
+		done := "told anything"
+		if a.back {
+			done = "sent back"
+		}
+		if o.Yolo {
+			problem("This outcome runs on YOLO, so its agents are not told anything or sent back from a pasted work order. Do it on the Factory page.")
+			continue
+		}
+		var found []store.GafferOutcomeSession
+		for _, piece := range o.Sessions {
+			if strings.EqualFold(piece.Title, a.title) {
+				found = append(found, piece)
+			}
+		}
+		if len(found) == 0 {
+			problem("This outcome has no pipeline called “" + a.title + "”. Its pipelines are: " + strings.Join(titles, ", ") + ".")
+			continue
+		}
+		if len(found) > 1 {
+			problem("This outcome has " + strconv.Itoa(len(found)) + " pipelines called “" + a.title + "”, so which one is meant cannot be told. Do this one on the Factory page.")
+			continue
+		}
+		piece := found[0]
+		row := workOrderSteer{Kind: "tell", PipelineKey: piece.Key, PipelineTitle: piece.Title, StageInHand: stageInHand(piece), Text: a.text, Line: a.line}
+		switch piece.State {
+		case "following", "ready_to_merge":
+		case "delivery_review":
+			if a.back {
+				problem("“" + piece.Title + "” is waiting for your delivery review. Send it back from the review, so the decision and its reasons are recorded.")
+				continue
+			}
+		case "done", "failed", "cancelled", "stopped", "unfollowed":
+			problem("“" + piece.Title + "” has finished or was stopped, so it cannot be " + done + ". Try it again on the Factory page first.")
+			continue
+		default:
+			problem("“" + piece.Title + "” has no stage at work right now, so it cannot be " + done + ". Paste this again once it has started.")
+			continue
+		}
+		if a.back {
+			row.Kind = "sendBack"
+			at, target, labels := min(piece.Stage, len(piece.Stages)-1), -1, []string{}
+			for i, st := range piece.Stages {
+				if strings.EqualFold(st.Label(), a.stage) && target < 0 {
+					target, row.Stage = i, st.Label()
+				}
+				if !slices.Contains(labels, st.Label()) {
+					labels = append(labels, st.Label())
+				}
+			}
+			switch {
+			case target < 0:
+				problem("“" + piece.Title + "” has no “" + a.stage + "” stage. Its stages are: " + strings.Join(labels, ", ") + ".")
+				continue
+			case target > at:
+				problem("“" + piece.Title + "” has not reached the " + row.Stage + " stage yet. Send it back to the stage in hand, " + piece.Stages[at].Label() + ", or one before it.")
+				continue
+			}
+		}
+		steering = append(steering, row)
+	}
+	return steering, problems
 }
 
 // workOrderProject finds the project a work order names, in any letter case.

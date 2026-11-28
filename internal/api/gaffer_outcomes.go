@@ -380,6 +380,8 @@ func (s *server) gafferOutcomeBack(w http.ResponseWriter, r *http.Request) {
 		Stage     string `json:"stage"`
 		Reason    string `json:"reason"`
 		Confirmed bool   `json:"confirmed"`
+		// StageInHand, when given, is the stage the person was shown.
+		StageInHand *string `json:"stageInHand"`
 	}
 	if !decodeStrictJSON(w, r, 8<<10, &in, "That request is invalid.") {
 		return
@@ -392,6 +394,9 @@ func (s *server) gafferOutcomeBack(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "Remote sessions are disabled on this controller, so Gaffer cannot start any.")
 		return
 	}
+	if !s.stillInHand(w, r, in.StageInHand, "sent back") {
+		return
+	}
 	o, err := s.gafferProviders.SendPipelineBack(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Stage, in.Reason)
 	if err != nil {
 		gafferOutcomeError(w, err)
@@ -402,14 +407,47 @@ func (s *server) gafferOutcomeBack(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, o)
 }
 
+// stillInHand refuses a tell or send-back made from a pasted work order once
+// the pipeline has left the stage the person was shown (seen). A caller that
+// sends no stage is not checked. A pipeline the outcome lacks is left to the
+// action to refuse.
+func (s *server) stillInHand(w http.ResponseWriter, r *http.Request, seen *string, done string) bool {
+	if seen == nil {
+		return true
+	}
+	o, err := s.gafferProviders.Outcome(s.uid(r), r.PathValue("id"))
+	if err != nil {
+		gafferOutcomeError(w, err)
+		return false
+	}
+	at := func(stage string) string {
+		if stage == "" {
+			return "no stage in hand"
+		}
+		return "the " + stage + " stage"
+	}
+	for _, piece := range o.Sessions {
+		if now := stageInHand(piece); piece.Key == r.PathValue("key") && now != *seen {
+			writeErr(w, 409, "That pipeline has moved on since the work order was read: it was at "+at(*seen)+" and is now at "+at(now)+". Nothing was "+done+".")
+			return false
+		}
+	}
+	return true
+}
+
 // gafferOutcomeTell passes the person's instruction to the working agent of a
 // pipeline's stage in hand. The text is theirs; nothing is added to it.
 func (s *server) gafferOutcomeTell(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		RequestID string `json:"requestId"`
 		Text      string `json:"text"`
+		// StageInHand, when given, is the stage the person was shown.
+		StageInHand *string `json:"stageInHand"`
 	}
 	if !decodeStrictJSON(w, r, 16<<10, &in, "That instruction is invalid or too large.") {
+		return
+	}
+	if !s.stillInHand(w, r, in.StageInHand, "told") {
 		return
 	}
 	m, err := s.gafferProviders.TellPipelineAgent(r.Context(), s.uid(r), r.PathValue("id"), r.PathValue("key"), in.RequestID, in.Text)

@@ -928,4 +928,100 @@ try{
   }
   console.log('ok - an ambiguous title is a problem with its line')
 
+  // THE OUTCOME ROW. Work with your agent: Copy for your agent and Paste a work order side by side. Paste opens the dialog
+  // for this outcome, the box focused; a work order with no continues: line adds to it.
+  for(const [width,theme] of [[390,'dark'],[1440,'light'],[390,'light'],[1440,'dark']]){
+    const f=fixture({withOutcome:true}),w=await openWorkspace(browser,{width,height:width<500?844:1000,theme,touch:width<1000,terminalMachines:f.machines,routes:f.routes}),page=w.page
+    try{
+      await page.goto(`${base}/factory?pipeline=${oid}.a`)
+      const row=page.getByRole('group',{name:'Work with your agent',exact:true})
+      const copy=row.getByRole('button',{name:'Copy for your agent',exact:true}),pasteIt=row.getByRole('button',{name:'Paste a work order',exact:true})
+      await expect(copy).toBeVisible();await expect(pasteIt).toBeVisible()
+      for(const b of [copy,pasteIt]){const r=await b.boundingBox();expect(r.x).toBeGreaterThanOrEqual(0);expect(r.x+r.width).toBeLessThanOrEqual(width);if(width<500)expect(r.height).toBeGreaterThanOrEqual(44)}
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      await row.evaluate(el=>el.scrollIntoView({block:'center'}));await page.mouse.move(0,0);await page.screenshot({path:`${sheetShots}/row-${width}-${theme}.png`})
+      // The menu keeps its item, and on a phone the whole menu is still on the screen.
+      await page.getByRole('button',{name:'More for this outcome',exact:true}).click()
+      await expect(page.locator('.menu').getByRole('button',{name:'Copy for your agent',exact:true})).toBeVisible()
+      if(width<500)expect(await page.locator('.menu ul button').evaluateAll(l=>l.every(b=>{const r=b.getBoundingClientRect();return r.left>=0&&r.right<=390&&r.top>=0&&r.bottom<=844}))).toBe(true)
+      await page.keyboard.press('Escape')
+      await pasteIt.click()
+      const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
+      const box=dialog.getByRole('textbox',{name:'Work order',exact:true})
+      await expect(box).toBeFocused()
+      await box.fill(example)
+      await expect(dialog.getByText('This work order will add to “Add CSV export to the reports page”.',{exact:true})).toBeVisible()
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await expect(dialog.getByRole('heading',{name:'Add to “Add CSV export to the reports page”',exact:true})).toBeVisible()
+      // Sent as a continuation of this outcome, line for line, its crew left out and said so.
+      expect(f.box.checks.at(-1).split('\n').slice(0,6)).toEqual(['---','reet: work-order/1',`continues: ${oid}`,'project: reports-api','','---'])
+      await expect(dialog.getByRole('list',{name:'Notes on the work order',exact:true})).toContainText('The work order’s crew: line is left out.')
+      if(width===1440&&theme==='light'){
+        await dialog.getByRole('button',{name:'Approve and add',exact:true}).click()
+        await expect.poll(()=>f.box.added.length).toBe(1)
+        await dialog.getByRole('button',{name:/^(Back to the Factory|Close and let it run)$/}).click()
+        await expect(pasteIt).toBeFocused()
+      }
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - the outcome’s Work with your agent row, and pasting a work order on it')
+  // One that continues another outcome is refused, naming it.
+  {
+    const f=fixture({withOutcome:true}),w=await openWorkspace(browser,{width:390,height:844,theme:'light',touch:true,terminalMachines:f.machines,routes:f.routes}),page=w.page
+    try{
+      await page.goto(`${base}/factory?pipeline=${oid}.a`)
+      await page.getByRole('group',{name:'Work with your agent',exact:true}).getByRole('button',{name:'Paste a work order',exact:true}).click()
+      const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
+      await dialog.getByRole('textbox',{name:'Work order',exact:true}).fill(continuing.replace(oid,'f'.repeat(32)))
+      await expect(dialog.getByText('This work order adds to an outcome that is already running.',{exact:true})).toBeVisible()
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      const problems=dialog.getByRole('list',{name:'Problems in the work order',exact:true})
+      await expect(problems).toHaveText('Line 3: This work order continues “Tidy the billing page”, not “Add CSV export to the reports page”. Paste it on that outcome, or ask your agent for a work order that continues this one.')
+      await expect(problems).toBeFocused()
+      expect(f.box.added).toEqual([])
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  // A finished outcome offers the copy only; an archived one has no row.
+  for(const [over,copy,pasteIt] of [[{sessions:running.sessions.map(p=>({...p,state:'done'}))},1,0],[{archivedAt:now,sessions:running.sessions.map(p=>({...p,state:'done'}))},0,0]]){
+    const f=fixture({withOutcome:true})
+    f.routes['/api/v2/gaffer/outcomes']=r=>r.method()==='POST'?{}:{outcomes:[{...running,...over}]}
+    const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:f.machines,routes:f.routes}),page=w.page
+    try{
+      await page.goto(`${base}/factory?pipeline=${oid}.a`)
+      await expect(page.getByRole('heading',{name:'Export API',exact:true})).toBeVisible()
+      const row=page.getByRole('group',{name:'Work with your agent',exact:true})
+      await expect(row.getByRole('button',{name:'Copy for your agent',exact:true})).toHaveCount(copy)
+      await expect(row.getByRole('button',{name:'Paste a work order',exact:true})).toHaveCount(pasteIt)
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - another outcome’s work order is refused, and a finished or archived outcome offers no paste')
+
+  // Copy for your agent when the report is slow (its criteria are read live): the copy starts inside the click, the
+  // button says it is copying, and the report lands on the clipboard once it is read.
+  {
+    let release
+    const gate=new Promise(r=>{release=r})
+    const f=fixture({withOutcome:true}),w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:f.machines,routes:f.routes}),page=w.page
+    await page.route(`**/api/v2/gaffer/outcomes/${oid}/work-report`,async route=>{await gate;return route.fulfill({status:200,contentType:'text/plain; charset=utf-8',body:report})})
+    await page.addInitScript(()=>{
+      window.__writes=[]
+      Object.defineProperty(navigator,'clipboard',{value:{write:items=>{const at={inClick:window.event?.type==='click',text:''};window.__writes.push(at);return items[0].getType('text/plain').then(blob=>blob.text()).then(text=>{at.text=text})},writeText:()=>Promise.reject(new Error('writeText was used'))}})
+    })
+    try{
+      await page.goto(`${base}/factory?pipeline=${oid}.a`)
+      const row=page.getByRole('group',{name:'Work with your agent',exact:true})
+      await row.getByRole('button',{name:'Copy for your agent',exact:true}).click()
+      await expect(row.getByRole('button',{name:'Copying…',exact:true})).toHaveAttribute('aria-busy','true')
+      expect(await page.evaluate(()=>window.__writes.map(one=>[one.inClick,one.text]))).toEqual([[true,'']])
+      release()
+      await expect(page.getByText('Copied the work report for “Add CSV export to the reports page”. Paste it to your agent.',{exact:true})).toBeVisible()
+      expect(await page.evaluate(()=>window.__writes[0].text)).toBe(report)
+      await expect(row.getByRole('button',{name:'Copy for your agent',exact:true})).toBeVisible()
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - a slow work report is copied from inside the click, and says it is copying')
 }finally{await browser.close()}

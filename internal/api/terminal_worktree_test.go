@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -811,11 +812,24 @@ func TestAWorktreeAFactoryPipelineWorksInIsNotRemoved(t *testing.T) {
 	if item.Removed || item.Status != sweepBlocked || item.Reason != "in_pipeline" || len(f.worktreeSent()) != 0 {
 		t.Fatalf("sweep: %+v", item)
 	}
-	if _, err = f.st.UpdateGafferOutcomeFor(f.uid, created.ID, created.Revision, func(o *store.GafferOutcome) bool {
-		o.Sessions[0].State = "done"
-		return true
-	}); err != nil {
-		t.Fatal(err)
+	// The outcome supervisor writes this outcome too (at start, and when a request wakes it), which moves its revision.
+	// A writer that loses reads the outcome again and tries again, as the message says; writing once on the revision
+	// from creation failed about one loaded run in eight.
+	for try := 0; ; try++ {
+		now, err := f.st.GafferOutcomeFor(f.uid, created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.st.UpdateGafferOutcomeFor(f.uid, created.ID, now.Revision, func(o *store.GafferOutcome) bool {
+			o.Sessions[0].State = "done"
+			return true
+		})
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, store.ErrGafferOutcomeBusy) || try == 20 {
+			t.Fatal(err)
+		}
 	}
 	if code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/terminal/worktrees/remove", worktreeRequest(f.agent.ID, map[string]any{"changed": 0, "unpushed": 0})); code != 200 {
 		t.Fatal("after the pipeline finished", code, raw)

@@ -183,6 +183,18 @@ Seven tools read the Factory for any connection on a writer account. Two are des
   only the outcomes in that state or with a pipeline in it (`ready_to_merge`
   or `delivery_review`, say). Each page also carries `controller` and `machines`,
   the builds of the controller and of each machine.
+  A pipeline that waits for you has `needs`, a few words saying why: `merge approval`, `delivery review`,
+  `its agent waits for an approval or an answer`, `goal needs you: …` with the goal's note,
+  `a decision Gaffer left to you`, or `failed: …` with the pipeline's note, for one that failed and is yours to
+  try again or leave. Its outcome then has `needs_you: true`. A stage whose session has ended is not
+  named in `needs`: knowing that takes a read of each session.
+  `progress` says where the outcome stands, from its pipelines: `waiting_for_you` when any pipeline has `needs`
+  (a failed one included, even while others run), else `working`, `finished` (every pipeline done) or `stopped`
+  (nothing is running and what did not finish was stopped, not failed). `state` is the controller's own
+  record: `settled` means it has no more sessions to start, while pipelines may still be running, so it does not
+  mean finished.
+  `read_at` is the controller's clock at the read, in epoch milliseconds like every other time, so a client can
+  tell how old `updated_at` is. Every Factory read carries it.
   To watch for changes, do not read the list or an outcome over and over: call
   `reet_list_events` with `source=gaffer` and the `after` cursor, and read an
   outcome again only when an event names it.
@@ -217,6 +229,11 @@ Seven tools read the Factory for any connection on a writer account. Two are des
   session text; a read-only connection receives states only. An outcome with
   many pipelines can be too long to read whole (replies are capped at 25,000
   characters): `pipeline`, a key from `reet_list_factory`, reads one of them.
+  `handover_stage`, with `pipeline`, reads that one stage's whole handover instead of the outcome: `handovers` has
+  the note of the stage, or of each part of a split stage, and `truncated: true` if a reply cannot hold all of it.
+  It needs management scope, as the clipped notes do.
+  The outcome's `objective` is clipped to 200 characters unless `full_objective` is true.
+  The outcome carries `progress`, `needs_you` and `read_at`, and each pipeline `needs`, as the list does.
   A management connection is also shown what a pipeline waits on you for.
   `waiting` has what its stage agent has first in line: `approval` (`id`,
   `title`, `tool_kind`, `command` clipped to 240 characters, `path`,
@@ -315,11 +332,11 @@ client secrets or client-ID metadata documents must use the supported public
 dynamic-registration flow or manual bearer authentication.
 
 The 55 tool definitions are shared with the optional stdio package. For accounts
-with write access, read-only connections discover twenty tools and management
-connections fifty-two, including the two separately granted context reads,
-three management-only worker messaging tools and the sixteen Factory tools
-(six reads and ten management-only controls).
-Viewer accounts retain ten read tools.
+with write access, read-only connections discover twenty-two tools and management
+connections all fifty-six, including the two separately granted context reads,
+three management-only worker messaging tools and the nineteen Factory tools
+(seven reads and twelve management-only controls).
+Viewer accounts retain eleven read tools.
 Collections support bounded pages and filters. Responses are capped at 25,000
 characters; use smaller pages or more specific filters for large shelves.
 `reet_list_skills` has `compact: true` (or `fields`) for large libraries; it
@@ -337,6 +354,19 @@ uses a personal API token, is recorded as `source: "token"` with
 `claimedClient: "mcp"`: a claim, not a checked fact.
 Inventories include scan time and completeness: an old or incomplete scan does
 not prove what is installed today.
+`reet_list_environments` lists the most recently seen environments first. `seen_within_days` leaves out machines
+long gone, and `compact: true` leaves out each environment's per-skill content report (`content.skills`) and gives
+`content.skillCount` in its place.
+
+## Machines
+
+`reet_list_machines` says which of your machines are up. It lists one row for each enrolled machine: `id`, `name`,
+`online` (connected to this controller now), `locked`, `paused`, `terminal_access`, `version`, `commit`, `last_seen`,
+`live_sessions` (sessions on it not yet closed; none for a read-only account) and `health`, the machine's last
+report when the controller holds one: `cpu_percent`, `memory_used_percent`, `disk_free_bytes`, `uptime_seconds`,
+`fresh` and `age_ms`. `read_at` is the controller's clock at the read. It is what the Machines page shows: no
+machine is asked anything, and no path, command or session text is included. It is available to every connection,
+and changes nothing.
 
 ## Active, Archived and Delete
 

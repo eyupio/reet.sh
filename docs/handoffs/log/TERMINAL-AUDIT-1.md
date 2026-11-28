@@ -14,10 +14,15 @@ What changed.
   by the save it triggers still answers with that session.
 - **A machine refuses a create past 32 live terminals** (`Manager.Create`, `maxLiveSessions`) with
   `ErrSessionCapacity`, which the connector already maps to `capacity`. The controller reads a snapshot of at most 32
-  sessions and calls an omitted live one lost; a plain shell cannot leave lost. As a second guard `reconcileSnapshot`
-  (`internal/terminalagent/agent.go`) answers an incomplete, empty snapshot when a live session would have to be cut
-  (history alone is still cut as before), and the chat list no longer cuts itself to 32 first. The controller treats an
-  incomplete snapshot as a failed reconcile and changes nothing.
+  sessions and calls an omitted live one lost; a plain shell cannot leave lost. Chats are not counted in that cap
+  and a machine may already be over it, so there is a second guard, negotiated as `reconcile-partial-v1`: when a live
+  session has to be cut, `reconcileSnapshot` (`internal/terminalagent/agent.go`) sends the 32 that fit, live first,
+  with `Complete: false` (history alone is still cut as before, and the chat list no longer cuts itself to 32 first).
+  The controller (`Peer.Synchronize`) applies the sessions an incomplete snapshot lists, calls none it does not see
+  lost, and keeps the connection. `Reconcile.valid` allows the incomplete list, and the feature is in
+  `agreedControlFeatures` and the machine's own negotiation (`internal/agenthealth/agent.go`). A controller without
+  the feature would refuse the message and drop the machine, so `agentSwitch.reconcile` sends it the cut list as
+  complete, which is what it got before this change: one live session is called lost there, as on `main`.
 - **Git for a worktree runs without the manager lock** (`Manager.Create`, `Manager.WorktreeRemove`). A new
   `worktreeMu` is held for the whole of a worktree create and a worktree remove, and is always taken before `m.mu`.
   A worktree create does its checks under `m.mu` and the registry lock, releases both for `git worktree add`, takes
@@ -61,7 +66,10 @@ Tests, each failing without its change: `TestRegistryDropsOldEndedSessionsAndKee
 `TestCreateIsRefusedAtSessionCapacity`, `TestWorktreeGitRunsWithoutTheManagerLock` (List and a lease renewal answer
 while `git worktree add` is held; a remove of the same worktree waits), `TestALockedMachineRefusesWorktreeStatus`,
 `TestPruneBranchesDeletesNothingWhenWorktreesCannotBeListed` (`internal/terminalhost`);
-`TestReconcileSnapshotIsIncompleteWhenLiveSessionsDoNotFit` (`internal/terminalagent`);
+`TestReconcileSnapshotIsIncompleteWhenLiveSessionsDoNotFit` and
+`TestAnIncompleteSnapshotIsSentOnlyToAControllerThatTakesIt` (`internal/terminalagent`);
+`TestAMachineWithThirtyThreeLiveSessionsStaysConnectedAndLosesNone` (`internal/terminalbroker`: a machine with 33
+live sessions connects afresh, the connection stays usable and all 33 rows stay running);
 `TestASecondStartThatNeverConfirmedRestoresThePreviousBinary` and the marker-less case added to
 `TestUndoPutThePreviousBinaryBackAndForgotTheMarker` (`internal/scan`);
 `TestAnUnchangedRunningObservationWritesNothing` (`internal/store`);
@@ -78,9 +86,11 @@ Not checked, and known limits.
 
 - Nothing was run against a real machine, a real controller or a real browser: no update that crashes at start, no
   slow repository, no slow browser, no machine with thousands of old sessions.
-- Chats are not counted in the machine's capacity, and nothing caps live chats. 32 terminals and one live chat make
-  the snapshot incomplete, and a connection that cannot complete its first reconcile is closed and tried again until a
-  session ends. That is safer than a wrong "lost", but the machine is unreachable from the controller meanwhile.
+- Chats are not counted in the machine's capacity, and nothing caps live chats. Past 32 live sessions the machine
+  stays reachable and nothing is called lost, but a session the snapshot leaves out is not reconciled: if it ended
+  while the machine was disconnected, the controller keeps showing it as running until fewer than 33 are live. Its
+  changes while connected still arrive one by one. With a controller older than `reconcile-partial-v1` the 33rd live
+  session is still called lost.
 - An update's second start rolls back whoever caused it. A background agent that crashes at start and is not started
   again (no service manager) stays on the new build until someone starts it.
 - Activity still costs one commit a second per busy session (`ObserveTerminalAttentionFor`). Only the state write was

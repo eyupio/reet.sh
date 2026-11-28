@@ -79,6 +79,10 @@ func (s *Service) pipelineStop(o store.GafferOutcome, piece store.GafferOutcomeS
 	if err != nil || g.ActiveTurnID != "" {
 		return pipelineStop{}, false
 	}
+	if g.State == "needs_user" && g.Note == goalAccessNote {
+		// What Gaffer may see is the person's to allow again: no decision of Gaffer's own can.
+		return pipelineStop{}, false
+	}
 	if g.State == "needs_user" && !g.WaitingOnWorker {
 		if status, err := s.store.GafferWorkerStatusFor(o.OwnerID, piece.SessionID); err == nil && status.UsageLimited() {
 			return pipelineStop{}, false

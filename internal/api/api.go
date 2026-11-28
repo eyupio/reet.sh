@@ -144,6 +144,10 @@ type server struct {
 	// Session cleanup after a confirmed close (session_isolation.go).
 	sessionCleanupMu sync.Mutex
 	sessionCleanup   map[string]bool
+
+	// offline is when each machine last disconnected and when its owner was last told, by account and machine.
+	offlineMu sync.Mutex
+	offline   map[string]machineOffline
 }
 
 // Server is the application handler. Close releases an active private

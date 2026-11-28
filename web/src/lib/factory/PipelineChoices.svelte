@@ -27,7 +27,7 @@
   // what changed is said through `onchanged`, and what happened through `onnotice`. A choice that was carried out also
   // tells the app's attention read (the bell, the title), while `busy` is still set, so a page that listens and shares
   // `busy` can leave that signal to its own `onchanged`.
-  import { approveGafferMerge, controlGafferGoal, getGafferGoal, moveGafferPipelineOn, recoverGafferPipeline, restartGafferPipeline, retryGafferPipeline, stopFollowingGafferOutcome, tellGafferPipelineAgent, type GafferGoalOverview } from '../api'
+  import { approveGafferMerge, controlGafferGoal, getGafferGoal, moveGafferPipelineOn, recoverGafferPipeline, restartGafferPipeline, retryGafferPipeline, setupGafferGoal, stopFollowingGafferOutcome, tellGafferPipelineAgent, type GafferGoalOverview, type GafferGoalView } from '../api'
   import { heldStops, sessionLost, stageInSentence, stageKey } from '../gafferOutcome'
   import { toolName } from '../agentLaunch'
   import { signalAttentionChanged } from '../attentionSignal'
@@ -60,6 +60,7 @@
   let replacing = $state<Pair | null>(null)
   // The stage's session is still open: running it again ends that session, so the person confirms first.
   let restarting = $state<Pair | null>(null)
+  let allowing = $state<{ piece: GafferOutcomeSession; view: GafferGoalView } | null>(null)
   let managing = $state<GafferGoalOverview | null>(null), releasing = $state<Outcome | null>(null)
   // What Gaffer would say to the agent, as the words the Tell dialog starts from.
   let tellStart = $state('')
@@ -100,11 +101,31 @@
     try {
       const view = await getGafferGoal(piece.conversationId)
       if (!view.goal) throw new Error('That goal is no longer there.')
-      if (!view.allowed) throw new Error(view.reason || 'Review this goal’s permissions before trying again.')
+      if (!view.allowed) {
+        // What Gaffer may see or send has to be allowed again first, which is the person's to do: ask, then do both.
+        if (!view.setupAllowed || view.requiresProviderAccess) throw new Error('Gaffer’s provider is paused or no longer allowed session text and code, or the session’s chat is not running. Check the provider in Gaffer settings and the session, then try again.')
+        allowing = { piece, view }
+        busy = false
+        return
+      }
       await controlGafferGoal(piece.conversationId, view.goal.revision, 'resume', view.pins, true)
       signalAttentionChanged()
       onnotice(`Gaffer is reviewing “${piece.title}” again.`)
     } catch (e) { fail(e, 'The review was not tried again.') }
+    busy = false
+    await onchanged()
+  }
+  async function allowAgain() {
+    if (!allowing || busy) return
+    const { piece, view } = allowing
+    allowing = null
+    if (!piece.conversationId || !view.goal) return
+    busy = true; onnotice('')
+    try {
+      await setupGafferGoal(piece.conversationId, { ...view.pins, revision: view.goal.revision, conversationRevision: view.conversationRevision ?? 0, confirmed: true, action: 'resume' })
+      signalAttentionChanged()
+      onnotice(`Gaffer is following “${piece.title}” again.`)
+    } catch (e) { fail(e, 'Gaffer was not allowed this session again.') }
     busy = false
     await onchanged()
   }
@@ -126,7 +147,8 @@
     if (!moving || busy) return
     const { record, piece } = moving
     busy = true; onnotice(''); moving = null
-    try { await moveGafferPipelineOn(record, piece.key, stageKey(piece.stages?.[piece.stage ?? 0] ?? { kind: '' })); signalAttentionChanged(); onnotice(`Moved “${piece.title}” on. The controller is starting its next stage.`) }
+    const inHand = piece.stages?.[piece.stage ?? 0]
+    try { await moveGafferPipelineOn(record, piece.key, stageKey(inHand ?? { kind: '' }), inHand?.part ?? ''); signalAttentionChanged(); onnotice(`Moved “${piece.title}” on. The controller is starting its next stage.`) }
     catch (e) { fail(e, 'That pipeline was not moved on.') }
     busy = false
     await onchanged()
@@ -172,6 +194,7 @@
     onstarted={async () => { replacing = null; signalAttentionChanged(); onnotice('Gaffer is continuing this stage with the model you chose.'); await onchanged() }}/>
 {/if}
 {#if restarting}{@const pair = restarting}<ConfirmDialog title={`Run “${pair.piece.title}” again in a new session?`} body={RESTART_BODY} confirmLabel="Run again" oncancel={() => restarting = null} onconfirm={() => { const { record, piece } = pair; restarting = null; void retry(record, piece, false, true) }}/>{/if}
+{#if allowing}<ConfirmDialog title={`Let Gaffer follow “${allowing.piece.title}” again?`} body={`Gaffer stopped because what it may see for this session no longer matches what was allowed when the stage started: its provider was changed, or sharing was. This allows ${allowing.view.providerName || 'Gaffer’s provider'} to read this session’s history and message text and to send its agent instructions, as before, and Gaffer then reviews the stage. Nothing else is changed.`} confirmLabel="Allow and look again" oncancel={() => allowing = null} onconfirm={() => void allowAgain()}/>{/if}
 {#if releasing}<ConfirmDialog title={`Stop following “${short(releasing.objective)}”?`} body="Gaffer and the controller stop looking after every unfinished pipeline in this outcome and start nothing more for it. Sessions that still exist keep running, and nothing is merged or closed. Use this when a session was lost or removed, or the work is no longer wanted; you can then archive or delete the outcome." confirmLabel="Stop following" oncancel={() => releasing = null} onconfirm={() => releasing && void stopFollowing(releasing)}/>{/if}
 {#if moving}{@const inHand = moving.piece.stages?.[moving.piece.stage ?? 0]}{@const at = stageInSentence(inHand ?? { kind: '' })}{@const heldNow = inHand?.agentState === 'background'}{@const nextStage = moving.piece.stages?.[(moving.piece.stage ?? 0) + 1]}{@const next = nextStage?.kind ?? ''}{@const nextName = nextStage ? stageInSentence(nextStage) : ''}<ConfirmDialog title={next ? `Move “${moving.piece.title}” on to ${nextName}?` : `Finish the ${at} stage of “${moving.piece.title}”?`} body={`${heldNow ? `${heldStops(toolName(inHand?.tool ?? ''), inHand?.agentHeldSince, Date.now())} ` : ''}This is your call: the ${at} stage is closed as it stands, without waiting for Gaffer to find it done${next ? `, and the controller starts the ${nextName} stage with Gaffer’s last review as its handover` : ''}. ${next === 'merge' && !mergesByItself(moving.record, moving.piece) ? 'It then stops at Ready to merge and waits for you.' : next === 'merge' ? 'This pipeline merges by itself once every check passes.' : 'Nothing is merged by this.'}`} confirmLabel={next ? 'Move on' : 'Finish stage'} oncancel={() => moving = null} onconfirm={() => void moveOn()}/>{/if}
 {#if telling}<PipelineNote title={`Tell the agent of “${telling.piece.title}”`} intro="Your words go to this pipeline’s working agent for its next turn, exactly as you write them. It cannot interrupt the agent or answer an approval." label="Instruction" placeholder="Write the plan as text now: files, approach, risks. Change no code." initial={tellStart} confirmLabel="Send to the agent" {busy} error={dialogError} oncancel={() => telling = null} onconfirm={text => void tell(text)}/>{/if}

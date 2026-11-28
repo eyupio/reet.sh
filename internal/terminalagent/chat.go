@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -661,14 +660,7 @@ func (h *chatHost) snapshots() []terminalproto.SessionSnapshot {
 			ActivityAt:   cs.activityAt, BellAt: cs.bellAt,
 		})
 	}
-	// The controller only needs live sessions to avoid marking them lost; keep
-	// ended receipts too, but never let history push a live one out.
-	if len(out) > 32 {
-		sort.SliceStable(out, func(i, j int) bool {
-			return out[i].State.ReservesQuota() && !out[j].State.ReservesQuota()
-		})
-		out = out[:32]
-	}
+	// reconcileSnapshot cuts the list; cutting here would hide a live chat from it.
 	return out
 }
 

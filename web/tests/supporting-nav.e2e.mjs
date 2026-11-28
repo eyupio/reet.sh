@@ -350,7 +350,7 @@ try {
     await writer.page.goto(`${base}/spaces`)
     await expect(writer.page.getByRole('heading', { level: 1, name: 'Teams & organisations', exact: true })).toBeVisible()
     await expect(writer.page.locator('.page-heading').getByText('Workspace', { exact: true })).toBeVisible()
-    await expect(writer.page.locator('.page-head').getByRole('navigation', { name: 'Workspace' }).getByRole('link')).toHaveText(['Usage', 'Teams & organisations'])
+    await expect(writer.page.locator('.page-head').getByRole('navigation', { name: 'Workspace' }).getByRole('link')).toHaveText(['Usage', 'Cline usage', 'Teams & organisations'])
     expect(writer.errors).toEqual([])
     await writer.context.close()
     // A viewer has no Sessions, so no Usage: Teams alone in Workspace, the label and no row.

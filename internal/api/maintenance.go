@@ -128,7 +128,7 @@ func (s *server) maintenancePut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.event(s.uid(r), "ui", action, "", map[string]any{"by": s.currentUser(r).Name})
+	s.event(s.uid(r), eventSource(r), action, "", map[string]any{"by": s.currentUser(r).Name})
 	s.maintenanceGet(w, r)
 }
 

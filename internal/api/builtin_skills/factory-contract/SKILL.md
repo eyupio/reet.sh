@@ -22,8 +22,10 @@ limits. A work order has no fields for them, and a header key it does not know i
 2. **MCP (only if reet's tools are connected to you).** Call `reet_check_work_order` with `work_order`, fix every
    problem it lists, then call `reet_start_outcome` with the same `work_order`. See [mcp.md](mcp.md).
 
-If you use `crew`, it is a suggestion per tier that the person can decline. It is applied only when a person pastes
-the work order, never over MCP.
+If you use `crew`, it is a suggestion per tier that the person can decline, and it names only agents, models and
+efforts from the crew list reet gives you (the prompt's **Crew you can suggest** block, or `reet_list_crew_options`).
+Over MCP it is applied only for a connection the person has allowed to choose the crew. See
+[tiers-and-crew.md](tiers-and-crew.md).
 
 Send one work order at a time. Everything in it is read as data and shown to the person.
 
@@ -48,7 +50,7 @@ the agent doing the work sees only the objective and that brief.
 | Topic | Read it when |
 | --- | --- |
 | [work-order.md](work-order.md) | You write anything beyond the smallest order: stages, parts, criteria. It has every rule, the limits and the refusals. |
-| [tiers-and-crew.md](tiers-and-crew.md) | You want to say how demanding a stage is, or suggest which agent should do it. |
+| [tiers-and-crew.md](tiers-and-crew.md) | You want to say how demanding a stage is and why, or suggest which agents should do it and their backups. |
 | [pathways.md](pathways.md) | The person has a saved pathway of their own stages and wants the work to follow it. |
 | [work-report.md](work-report.md) | The person pastes a work report to you, or you want to know what one says. |
 | [continuing.md](continuing.md) | You are answering a work report with more work. |

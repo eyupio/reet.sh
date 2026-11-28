@@ -1,5 +1,5 @@
 import {chromium,expect} from '@playwright/test'
-import {mkdir,readFile} from 'node:fs/promises'
+import {mkdir,readFile,writeFile} from 'node:fs/promises'
 import {openWorkspace} from './helpers/workspace.mjs'
 
 // A work order pasted into New Factory outcome: the controller reads it (POST /api/v2/gaffer/work-orders/check, answered
@@ -7,6 +7,8 @@ import {openWorkspace} from './helpers/workspace.mjs'
 // Launch readiness says what the machine cannot run, and nothing it says turns on YOLO, folder trust or merging.
 const base=process.env.REET_UI_URL||'http://127.0.0.1:4173',shots=process.env.REET_UI_SCREENSHOTS||'/tmp/reet-work-order'
 await mkdir(shots,{recursive:true})
+const crewShots=process.env.REET_CREW_SHOTS||shots
+await mkdir(crewShots,{recursive:true})
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']})
 const now=Date.now(),pid='a'.repeat(32),oid='e'.repeat(32)
 const example=await readFile(new URL('../../internal/gaffer/testdata/workorder_example.md',import.meta.url),'utf8')
@@ -18,15 +20,20 @@ const everyAgent=[machine([agent('claude'),agent('codex'),agent('opencode')])],n
 const folder=(id,name)=>({id,host:'a1',machine:'workshop',dir:`/work/${name}`,name,isRepo:true,baseBranch:'',worktreeDefault:'',colour:'',position:0,version:1,createdAt:now,updatedAt:now})
 // The order the server reads from the example (TestWorkOrderExample in internal/gaffer/workorder_test.go).
 const order={objective:'Add CSV export to the reports page',project:'reports-api',crew:{heavy:{tool:'claude',model:'opus',effort:'high'},standard:{tool:'codex'}},sessions:[{title:'Export endpoint',prompt:'Add GET /reports/{id}/export.csv … (the brief: self-contained prose, any Markdown,\nup to the first ### heading)',criteria:['An export of 10,000 rows finishes in under 5 seconds','A reader of another team’s report is refused'],stages:[{kind:'plan'},{kind:'code',tier:'heavy',part:'Streaming writer',brief:'Write rows as they are read, never the whole file in memory.'},{kind:'code',tier:'heavy',part:'Endpoint and auth',brief:'Wire the handler and reuse the report’s read permission.'},{kind:'review',tier:'standard'},{kind:'test'},{kind:'pr'}]}]}
-// The saved crew: OpenCode on every tier, with a backup on Heavy that the work order's suggestion leaves out.
+// The saved crew: OpenCode on every tier, with a backup on Heavy that the work order's suggestion keeps.
 const savedCrew={light:{tool:'opencode',model:''},standard:{tool:'opencode',model:''},heavy:{tool:'opencode',model:'',backup:{tool:'claude',model:''}}}
 
 // A running outcome of the person's, to add to and to copy the report of.
 const running={id:oid,revision:3,objective:'Add CSV export to the reports page',state:'settled',note:'',agentId:'a1',projectId:'p-reports',projectName:'reports-api',dir:'/work/reports-api',tool:'opencode',model:'',providerId:pid,maxReviews:12,hours:24,trust:false,yolo:false,createdAt:now-3600000,updatedAt:now,
   sessions:[{key:'a',title:'Export API',prompt:'p',state:'following',note:'The code stage is under way.',updatedAt:now,stage:0,sessionState:'running',stages:[{kind:'code',tool:'opencode',model:'',state:'running',requestId:'r'},{kind:'review',tool:'opencode',model:'',state:'pending',requestId:'r'}]}]}
+// What the project's machine can run, as GET /api/v2/gaffer/crew-options answers it, and the order that names
+// backups and gives reasons (the grammar of TestWorkOrderCrewBackups and TestWorkOrderTierReasons).
+const crewOptions={agents:[{tool:'claude',name:'Claude Code',models:['opus','claude-model'],moreModels:0,modelsListed:true,efforts:['low','medium','high','max'],effortsListed:true},{tool:'opencode',name:'OpenCode',models:[],moreModels:0,modelsListed:false,efforts:[],effortsListed:true}],savedTiers:['light','standard','heavy'],note:'Where an agent\'s models or efforts are not listed, the machine has not listed them: one named for that agent is checked only when the stage starts.'}
+const crewed=example.replace('crew: heavy=claude/opus/high, standard=codex','crew: heavy=claude/opus/high > codex > opencode, standard=codex')
+const crewedOrder={...order,crew:{heavy:{tool:'claude',model:'opus',effort:'high',backups:[{tool:'codex'},{tool:'opencode'}]},standard:{tool:'codex'}},sessions:[{...order.sessions[0],stages:order.sessions[0].stages.map(s=>s.part==='Streaming writer'?{...s,tierWhy:'streams rows from untrusted input'}:s.kind==='plan'?{...s,tier:'heavy',tierWhy:'the export format is a contract with other teams'}:s.kind==='test'?{...s,tier:'heavy',tierWhy:'parses untrusted input, twice'}:s)}]}
 const report=`---\nreet: work-report/1\noutcome: ${oid}\nobjective: Add CSV export to the reports page\n---\n\n## Pipeline: Export API\n\nstate: following\n`
 function fixture({machines=everyAgent,reportsProject=true,withOutcome=false}={}){
-  const box={checks:[],approved:[],added:[],revision:3,finished:false}
+  const box={checks:[],approved:[],added:[],options:[],revision:3,finished:false}
   const routes={
     '/api/v2/gaffer/providers':{providers:[provider],presets:[],available:true,canUseLocal:true,maxProviders:12},
     '/api/v2/gaffer/crew':{crew:savedCrew,saved:true,tiers:['light','standard','heavy'],defaults:{}},
@@ -38,12 +45,14 @@ function fixture({machines=everyAgent,reportsProject=true,withOutcome=false}={})
     '/api/v2/gaffer/goals':()=>({goals:[],readAt:now}),
     '/api/v2/gaffer/conversations':{conversation:{id:'f'.repeat(32),sessionId:'',providerId:pid,model:'',revision:1,createdAt:now,updatedAt:now},turns:[]},
     '/api/v2/terminal/sessions':{sessions:[]},
+    '/api/v2/gaffer/crew-options':r=>{box.options.push(new URL(r.url()).searchParams.get('project'));return crewOptions},
     '/api/v2/gaffer/work-orders/check':r=>{
       const {text}=r.postDataJSON();box.checks.push(text)
       const empty={order:null,problems:[],projectId:'',pathwayId:'',notes:[]}
       if(text.includes('yolo: true'))return{...empty,problems:[{line:4,text:'The header has no “yolo” key. Use reet, objective, project, crew, pathway or continues.'}]}
       // A pathway the server found that this dialog's list does not hold.
       if(text.includes('pathway: Newer way'))return{...empty,order:{...order,pathway:'Newer way'},projectId:'p-reports',pathwayId:'pw9'}
+      if(text.includes('> codex > opencode'))return{...empty,order:crewedOrder,projectId:'p-reports'}
       if(text.includes('crew: light=claude'))return{...empty,order:{...order,crew:{light:{tool:'claude'}}},projectId:'p-reports'}
       // The parser clears the objective of a continuation, and refuses crew with it.
       if(text.includes('continues:')){const {crew:_,...rest}=order;return{...empty,order:{...rest,objective:'',project:undefined,continues:oid}}}
@@ -171,8 +180,10 @@ try{
         expect(stagesOf(body).map(s=>[s.kind,s.part??'',s.tier,s.tool,s.model,s.effort??''])).toEqual([
           ['plan','','heavy','claude','opus','high'],['code','Streaming writer','heavy','claude','opus','high'],['code','Endpoint and auth','heavy','claude','opus','high'],
           ['review','','standard','codex','',''],['test','','standard','codex','',''],['pr','','light','opencode','','']])
-        // The saved Heavy backup does not ride along with the suggestion.
-        expect(stagesOf(body).some(s=>s.backup)).toBe(false)
+        // The saved Heavy backup rides along with the suggestion; the other tiers had none.
+        expect(stagesOf(body).map(s=>s.backup?.tool??'')).toEqual(['claude','claude','claude','','',''])
+        // The order gave its tiers no reasons, so none is sent.
+        expect(stagesOf(body).some(s=>s.tierWhy||s.tierWhyFrom)).toBe(false)
         expect(body.sessions[0].criteria).toEqual(order.sessions[0].criteria)
         expect(body.yolo).toBe(false);expect(body.trust).toBe(false);expect(body.autoMerge).toBe(false)
         expect(JSON.stringify(body)).not.toMatch(/"(yolo|trust|autoMerge)":true/)
@@ -208,6 +219,70 @@ try{
     }finally{await w.context.close()}
     console.log('ok - a second work order starts from the saved crew')
   }
+
+  // A work order that names backups and gives reasons: the summary says so, the Backups line says whose they are, each
+  // reason is shown as the work order's, and what is sent carries them, marked as the work order's.
+  for(const [width,theme] of [[390,'dark'],[1440,'light']]){
+    const {f,w,page,dialog}=await open(width,theme)
+    try{
+      await paste(dialog,crewed)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await expect(dialog.locator('.order-summary')).toHaveText(summaryOf('1 pipeline, 5 stages, 2 acceptance criteria','Heavy and Standard, with backups for Heavy'))
+      await expect(dialog.locator('.stage-tier[data-stage=plan] .stage-why')).toContainText('Suggested by the work order. the export format is a contract with other teams')
+      await expect(dialog.locator('.stage-tier[data-stage=test] .stage-why')).toContainText('Suggested by the work order. parses untrusted input, twice')
+      await expect(dialog.getByRole('group',{name:'Part 1 of Code in pipeline 1',exact:true})).toContainText('Suggested by the work order. streams rows from untrusted input')
+      await expect(dialog.getByText('Gaffer’s assessment',{exact:false})).toHaveCount(0)
+      await dialog.locator('.stage-tier[data-stage=test]').scrollIntoViewIfNeeded();await page.mouse.move(0,0);await page.screenshot({path:`${crewShots}/plan-reasons-${width}-${theme}.png`})
+      await dialog.locator('details.crew summary').click()
+      const heavy=dialog.getByRole('group',{name:'Heavy backup',exact:true})
+      await expect(dialog.getByRole('combobox',{name:'Heavy backup agent',exact:true})).toHaveValue('codex')
+      await expect(dialog.getByRole('combobox',{name:'Heavy backup 2 agent',exact:true})).toHaveValue('opencode')
+      await expect(heavy).toContainText('Backups named by the work order, for this outcome only.')
+      await expect(dialog.getByRole('group',{name:'Light backup',exact:true})).not.toContainText('work order')
+      await heavy.scrollIntoViewIfNeeded();await page.mouse.move(0,0);await page.screenshot({path:`${crewShots}/plan-backups-${width}-${theme}.png`})
+      await page.evaluate(()=>document.documentElement.scrollWidth).then(sw=>expect(sw).toBeLessThanOrEqual(width))
+      await dialogFits(page)
+      if(width<500)await targets(page)
+      if(width===1440){
+        await dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true}).click()
+        await expect.poll(()=>f.box.approved.length).toBe(1)
+        const stages=stagesOf(f.box.approved[0])
+        expect(stages.map(s=>[s.kind,s.part??'',s.tier,s.tool,s.backup?.tool??'',(s.moreBackups??[]).map(m=>m.tool).join(),s.tierWhy??'',s.tierWhyFrom??''])).toEqual([
+          ['plan','','heavy','claude','codex','opencode','the export format is a contract with other teams','work-order'],
+          ['code','Streaming writer','heavy','claude','codex','opencode','streams rows from untrusted input','work-order'],
+          ['code','Endpoint and auth','heavy','claude','codex','opencode','',''],
+          ['review','','standard','codex','','','',''],
+          ['test','','heavy','claude','codex','opencode','parses untrusted input, twice','work-order'],
+          ['pr','','light','opencode','','','','']])
+      }
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  // Changing a backup takes the work order's label off it: what is there is the person's choice now.
+  {
+    const {w,dialog}=await open(1440,'light')
+    try{
+      await paste(dialog,crewed)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await dialog.locator('details.crew summary').click()
+      await dialog.getByRole('combobox',{name:'Heavy backup agent',exact:true}).selectOption('claude')
+      await expect(dialog.getByRole('group',{name:'Heavy backup',exact:true})).not.toContainText('work order')
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  // A suggested tier with no backups named keeps the saved ones, and says so.
+  {
+    const {w,dialog}=await open(1440,'light')
+    try{
+      await paste(dialog,example)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await dialog.locator('details.crew summary').click()
+      await expect(dialog.getByRole('combobox',{name:'Heavy backup agent',exact:true})).toHaveValue('claude')
+      await expect(dialog.getByRole('group',{name:'Heavy backup',exact:true})).toContainText('Your saved backups for this tier are kept.')
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - a work order’s backups and reasons, at 390 px and desktop')
   {
     const {f,w,dialog}=await open(1440,'light')
     try{
@@ -505,6 +580,9 @@ try{
       await expect(item).toBeVisible()
       if(width<500)expect((await item.boundingBox()).height).toBeGreaterThanOrEqual(44)
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/menu-${width}-${theme}.png`})
+      if(process.env.REET_MENU_SHOTS&&width<500)await page.screenshot({path:`${process.env.REET_MENU_SHOTS}/work-order-${width}-${theme}.png`})
+      // On a phone the whole menu is on the screen, and a tap at each item's centre reaches that item.
+      if(width<500)expect(await page.locator('.menu ul button').evaluateAll(l=>l.map(b=>{const r=b.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return[b.textContent,r.left>=0&&r.right<=390&&r.top>=0&&r.bottom<=844,hit===b||b.contains(hit)]}))).toEqual(await page.locator('.menu ul button').evaluateAll(l=>l.map(b=>[b.textContent,true,true])))
       await item.click()
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
       if(copies){
@@ -536,9 +614,11 @@ try{
   // The prompt for an outside agent: the skill's use line for this controller, what to give back, then what the dialog
   // holds and no more. Its feedback stays until the outcome text changes, and says when the address is only local.
   const use=`Run \`npx skills@1.7.4 use "${new URL(base).origin}/eyupio/factory-contract" --skill "factory-contract"\` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.\n\nThen write a reet work order for the task I describe, and give it back to me in one code block to paste into reet.\n\nContext:\n`
+  // The crew the machine can run, one line per agent with the id the work order needs, and what to do with it.
+  const crewBlock='Crew you can suggest (in crew:, name an agent by the id in backticks and write a model whole, slashes included):\n- Claude Code (`claude`): models opus, claude-model; efforts low, medium, high, max\n- OpenCode (`opencode`): models: any the agent accepts; efforts: any the agent accepts\nSuggest a crew only from this list, and leave crew out of the work order otherwise.\n'+crewOptions.note
   const local='This controller’s address works only on your network. An agent running somewhere else cannot fetch the skill from it.'
   for(const [width,theme] of [[1440,'light'],[390,'dark']]){
-    const {w,page,dialog}=await open(width,theme)
+    const {f,w,page,dialog}=await open(width,theme)
     try{
       await w.context.grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(base).origin})
       await expect(dialog.getByText('Working with an agent outside reet? Copy a prompt for it, then paste the work order it writes here.',{exact:true})).toBeVisible()
@@ -550,7 +630,10 @@ try{
       await expect(done).toHaveAttribute('role','status')
       await expect(dialog.getByText(local,{exact:true})).toBeVisible()
       await expect(button).toBeFocused()
-      expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(`${use}- Project: reports-api\n- Pathways switched on: Careful review\n- Tiers with a saved crew: heavy, standard, light`)
+      const copiedText=await page.evaluate(()=>navigator.clipboard.readText())
+      expect(copiedText).toBe(`${use}- Project: reports-api\n- Pathways switched on: Careful review\n- Tiers with a saved crew: heavy, standard, light\n\n${crewBlock}`)
+      expect(f.box.options).toEqual(['p-reports'])
+      if(width===1440)await writeFile(`${crewShots}/copied-prompt.txt`,copiedText)
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/copied-${width}-${theme}.png`})
       // It is not a flash: it stays until the outcome text changes.
       await page.waitForTimeout(3500)
@@ -561,6 +644,48 @@ try{
     }finally{await w.context.close()}
   }
   console.log('ok - copy prompt for an outside agent')
+  // The copy starts inside the click, before the crew list has come back, so a browser that copies only during the
+  // click takes it; the text it is given holds the crew block once the list arrives.
+  {
+    let release
+    const gate=new Promise(r=>{release=r})
+    const f=fixture()
+    let asked=0
+    f.routes['/api/v2/gaffer/crew-options']=async()=>{asked++;await gate;return crewOptions}
+    const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:f.machines,routes:f.routes}),page=w.page
+    await page.addInitScript(()=>{
+      window.__writes=[]
+      Object.defineProperty(navigator,'clipboard',{value:{write:items=>{const at={inClick:window.event?.type==='click',text:''};window.__writes.push(at);items[0].getType('text/plain').then(blob=>blob.text()).then(text=>{at.text=text});return Promise.resolve()},writeText:()=>Promise.reject(new Error('writeText was used'))}})
+    })
+    try{
+      await page.goto(base+'/factory')
+      await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
+      const dialog=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
+      await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-reports')
+      await dialog.getByRole('button',{name:'Copy prompt for an outside agent',exact:true}).click()
+      await expect.poll(()=>asked).toBe(1)
+      // Written within the click, while the crew list is still held back.
+      expect(await page.evaluate(()=>window.__writes.map(one=>[one.inClick,one.text]))).toEqual([[true,'']])
+      release()
+      await expect(dialog.getByText('✓ Copied. Give it to your agent, then paste what it writes here.',{exact:true})).toBeVisible()
+      await expect.poll(()=>page.evaluate(()=>window.__writes[0].text)).toContain(crewBlock)
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  // Without ClipboardItem the prompt is copied as before, once it is made.
+  {
+    const {w,page,dialog}=await open(1440,'light')
+    try{
+      await w.context.grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(base).origin})
+      await page.evaluate(()=>{delete window.ClipboardItem})
+      await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-reports')
+      await dialog.getByRole('button',{name:'Copy prompt for an outside agent',exact:true}).click()
+      await expect(dialog.getByText('✓ Copied. Give it to your agent, then paste what it writes here.',{exact:true})).toBeVisible()
+      expect(await page.evaluate(()=>navigator.clipboard.readText())).toContain(crewBlock)
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - the copy starts inside the click, and without ClipboardItem it still copies')
   // Where the browser will not copy, the prompt is shown to copy by hand, and closing it gives the focus back.
   for(const [width,theme] of [[1440,'light'],[390,'dark']]){
     const f=fixture(),w=await openWorkspace(browser,{width,height:width<500?844:1000,theme,touch:width<1000,terminalMachines:f.machines,routes:f.routes}),page=w.page
@@ -571,7 +696,7 @@ try{
       const dialog=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
       await dialog.getByRole('button',{name:'Copy prompt for an outside agent',exact:true}).click()
       const shown=page.getByRole('dialog',{name:'Prompt for your agent',exact:true})
-      await expect(shown.getByRole('textbox',{name:'Prompt for your agent',exact:true})).toHaveValue(`${use}- Pathways switched on: Careful review\n- Tiers with a saved crew: heavy, standard, light`)
+      await expect(shown.getByRole('textbox',{name:'Prompt for your agent',exact:true})).toHaveValue(`${use}- Pathways switched on: Careful review\n- Tiers with a saved crew: heavy, standard, light\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.`)
       await expect(dialog.getByText('Could not copy',{exact:false})).toHaveCount(0)
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/prompt-fallback-${width}-${theme}.png`})
       await shown.getByRole('button',{name:'Close',exact:true}).click()

@@ -9,7 +9,7 @@ after(async () => { await client?.close(); await api?.close(); });
 
 test('stdio discovery declares schemas, strict inputs and correct mutation hints', async () => {
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 52);
+  assert.equal(tools.length, 56);
   for (const tool of tools) {
     assert.ok(tool.title && tool.description && tool.outputSchema);
     assert.equal(tool.inputSchema.additionalProperties, false);
@@ -92,6 +92,9 @@ test('environment summaries retain scan quality and inventory pages', async () =
   assert.equal(envs.items[0].complete, true);
   assert.equal(envs.items[0].skillCount, 3);
   assert.equal(envs.items[0].skills, undefined);
+  const compact = await call(client, 'list_environments', { host: 'laptop', compact: true, seen_within_days: 1 });
+  assert.equal(compact.items[0].content.skills, undefined);
+  assert.equal(typeof compact.items[0].content.skillCount, 'number');
   const detail = await call(client, 'get_environment', { id: envs.items[0].id, limit: 1 });
   assert.equal(detail.items.length, 1);
   assert.equal(detail.total_count, 3);
@@ -214,8 +217,8 @@ test('hosted HTTP and stdio forwarding preserve user scope across SDK languages'
   const bridge = await connect(accounts.url, 'reet_mcp_fixture_read');
   try {
     await remote.connect(new StreamableHTTPClientTransport(new URL(`${accounts.url}/mcp`), { requestInit: { headers: { Authorization: 'Bearer reet_mcp_fixture_write' } } }));
-    assert.equal((await remote.listTools()).tools.length, 52);
-    assert.equal((await bridge.listTools()).tools.length, 20);
+    assert.equal((await remote.listTools()).tools.length, 56);
+    assert.equal((await bridge.listTools()).tools.length, 22);
     assert.deepEqual(await call(remote, 'list_context_access', {}), { scopes: [] });
     assert.deepEqual(await call(bridge, 'list_context_access', {}), { scopes: [] });
     await assert.rejects(call(remote, 'get_context', {}), /not allowed|forbidden|access/i);
@@ -292,7 +295,9 @@ test('tidy tools cover compact reads, batch edits, dry runs and MCP audit events
   const mergePreview = await call(client, 'merge_environments', { from_id: envs.items[0].id, to_id: envs.items[1].id });
   assert.equal(mergePreview.dry_run, true);
 
-  const events = await call(client, 'list_events', { source: 'mcp', action: 'bulk-update', limit: 5 });
+  // The bridge signs in with a token, so its changes are not recorded as the hosted MCP endpoint's: what it says of itself is a claim.
+  const events = await call(client, 'list_events', { action: 'bulk-update', limit: 5 });
+  assert.ok(events.events.every(event => event.source !== 'mcp' && event.detail.includes('"claimedClient":"mcp"')));
   assert.ok(events.events.length >= 1);
   assert.ok(events.next_before > 0);
 });

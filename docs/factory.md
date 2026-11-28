@@ -95,9 +95,15 @@ In **New Factory outcome**, choose **Copy prompt for an outside agent** and past
 - one line that runs `npx skills use` for this controller's `factory-contract` skill, which tells the agent the format;
 - one line asking the agent to write a work order for the task you describe and give it back in one code block;
 - a short **Context** block: the name of the project chosen in the dialog (left out when none is chosen), the names of
-  your [pathways](#pathways) that are on, and which tiers have a saved crew.
+  your [pathways](#pathways) that are on, and which tiers have a saved crew;
+- a **Crew you can suggest** block: for the project's machine, each agent that can run a Factory chat there and has
+  not been reported signed out, with the id the work order uses, up to twelve of its listed models (your favourites
+  first, then `and N more`) and the efforts it offers, and a line telling the agent to suggest only from this list.
+  When no project is chosen, or the machine has not said what it can run, the block is one line telling the agent to
+  leave the crew out.
 
-Nothing else about your account is in it. Names only: no pathway prompts, no model names, no keys. Where the browser will
+Nothing else about your account is in it: no pathway prompts, no keys, nothing about plans, usage or who is signed
+in. Where the browser will
 not copy, the prompt is shown for you to select and copy. The agent fetches the skill from your controller's address,
 so an agent running somewhere else cannot reach a controller on `localhost` or a private network; the dialog says so
 when that is the case.
@@ -115,13 +121,28 @@ open: the project is cleared for you to choose, and reading the work order again
 names must be one of yours that is switched on; if it is not, that is a problem like any other, and the problem lists
 the pathways that are on.
 
-The plan opens on one line saying what was read: how many pipelines, stages and acceptance criteria, and which tiers had
-a crew suggested. A plan from a work order has no reply to Gaffer and no **Decline proposal**: no model is asked
+The plan opens on one line saying what was read: how many pipelines, stages and acceptance criteria, which tiers had
+a crew suggested, and which of those had backups named. A plan from a work order has no reply to Gaffer and no **Decline proposal**: no model is asked
 anything from it. Review and approve as for any plan.
 
 If the work order suggests a crew, the stages show **Suggested by the work order**. It is for this outcome only.
 **Use my saved crew** puts yours back. Your saved crew is never changed, and **Launch readiness** still says what the
 machine cannot run.
+
+A suggested tier keeps the backups you saved for it, except one that is the suggested first choice itself. The work
+order may name its own backups instead (`crew: heavy=claude/opus/high > codex > opencode`); then they replace yours for
+that tier, and the crew's **Backup** line says **Backups named by the work order, for this outcome only**. Kept ones
+say **Your saved backups for this tier are kept**. Change a backup and it is yours again.
+
+Each member is `agent`, `agent/model` or `agent/model/effort`. A model may hold slashes, as OpenCode's do:
+`opencode/anthropic/claude-sonnet-4-5/high` is OpenCode on `anthropic/claude-sonnet-4-5` at high effort. With three or
+more parts the last is the effort only when it is one of the efforts agents offer (`low`, `medium`, `high`, `xhigh`,
+`max`, `ultra`; the crew list says which each agent has); with two, the second is always the model. `default` is never
+an effort: leave the effort out for the agent's own default. An empty part between slashes is a problem with its line.
+
+A work order may give a tier its reason, in brackets: `tiers: code=heavy (parses untrusted input)`. The reason shows
+beside the stage as **Suggested by the work order**, and on the Factory page once the outcome runs as **The work
+order's reason**, never as Gaffer's assessment.
 
 ### What stays yours
 
@@ -148,6 +169,16 @@ running outcome. A work order cannot change the outcome's crew or settings. If t
 read, nothing is added, and the dialog says to ask your agent for a work order without the `continues` line instead.
 
 A connected agent can do the same over MCP; see [Read and steer the Factory](mcp.md#read-and-steer-the-factory).
+
+### The crew over MCP
+
+An agent connected over MCP reads the same crew list with `reet_list_crew_options`. A work order it starts with
+`reet_start_outcome` has its crew applied only when you allow that connection to: **May choose the crew for Factory
+work**, under **Account → MCP access**, beside **May approve Factory merges**. It is off until you turn it on. With it
+on, every agent, backup, model and effort in the crew must be one the project's machine can run, or the start is
+refused and nothing starts; the crew is for that outcome only, your saved crew is never changed, and Activity records
+that the connection chose the crew. With it off, the crew is not applied, the saved crew decides, and the answer says
+so. Making a connection read-only turns the switch off.
 
 ### The format
 
@@ -482,8 +513,9 @@ to merge** (changing their words there withdraws your acceptance and the merge a
 the pipeline moves between stages, or once it has finished or failed, and a pipeline in delivery review cannot have
 every criterion removed.
 
-Gaffer never accepts a delivery for you, and there is no MCP tool for it. A read-only account, an API token and an MCP
-connection cannot change a review. Outcomes saved before criteria existed have no review and behave as before.
+Gaffer never accepts a delivery for you. A read-only account and an API token cannot change a review. An MCP
+connection can read one and decide it only when you have switched on **May answer stage agents and decide deliveries**
+for it; see [From an AI client](#from-an-ai-client). It cannot add evidence or edit criteria. Outcomes saved before criteria existed have no review and behave as before.
 
 ## Merging
 
@@ -649,17 +681,19 @@ that is on, and a suggestion that does not match one is dropped.
 A connected AI client can read and steer the Factory through [MCP](mcp.md#read-and-steer-the-factory). The six
 reads need a writer account; the rest also need a management connection.
 
-- `reet_list_factory` lists the outcomes as short rows, with each pipeline's state and the stage in hand, a page at a time.
-- `reet_get_factory_outcome` reads one outcome in full, or one of its pipelines; a management connection also receives handovers and Gaffer's report.
+- `reet_list_factory` lists the outcomes as short rows, with each pipeline's state and the stage in hand, a page at a time; it can list one outcome, or those with a pipeline in a state. Each row says where the outcome stands (`progress`) and which pipelines wait for you, and why (`needs`).
+- `reet_get_factory_outcome` reads one outcome in full, or one of its pipelines; a management connection also receives handovers (clipped, or one stage's whole with `handover_stage`), Gaffer's report, the approval or question a stage agent is waiting on, and a delivery review's criteria.
 - `reet_list_factory_projects` lists the projects an outcome can run in.
 - `reet_list_pathways` lists your pathways that are on, by name, description and stage names, never their prompts.
 - `reet_check_work_order` reads a work order and says what it would start, starting nothing.
 - `reet_get_work_report` reads an outcome as a work report; a management connection also receives handovers.
-- `reet_start_outcome` starts an outcome in a project, with ordinary approvals; it can start every pipeline on a pathway you name, or from a work order.
+- `reet_start_outcome` starts an outcome in a project, with ordinary approvals; it can start every pipeline on a pathway you name, or from a work order. It needs a `request_id`, so a call sent twice starts one outcome.
 - `reet_add_pipelines` adds up to five pipelines to an outcome, on a pathway if you name one, or from a work order that continues the outcome.
-- `reet_move_pipeline_on` closes the stage in hand, which you name as the outcome lists it, and starts the next.
-- `reet_tell_pipeline_agent` queues your instruction for the working agent of the stage in hand.
-- `reet_send_pipeline_back` has the stage in hand, or an earlier one, named as the outcome lists it, done again with your reason.
+- `reet_move_pipeline_on` closes the stage in hand, which you name as the outcome lists it (with its part, at one part of a split stage), and starts the next.
+- `reet_tell_pipeline_agent` queues your instruction for the working agent of the stage in hand. A bearer-token or OAuth connection cannot tell an agent whose pipeline waits at Ready to merge or in delivery review.
+- `reet_send_pipeline_back` has the stage in hand, or an earlier one, named as the outcome lists it, done again with your reason. It is of the pipeline as it was read, so a call sent twice sends it back once.
+- `reet_answer_pipeline_agent` allows or denies the approval a stage agent is waiting on, or answers its question. The connection needs your permission; see below.
+- `reet_decide_delivery` accepts a delivery or sends it back, on the commit, criteria and statuses that were read. The connection needs the same permission.
 - `reet_retry_pipeline` tries a pipeline that did not start, or stopped, again.
 - `reet_set_pipeline_merge` makes a pipeline wait for your approval before merging. It cannot do the opposite.
 - `reet_approve_pipeline_merge` records your approval for a pipeline that is Ready to merge. The connection needs your permission to approve merges; see below.
@@ -667,7 +701,10 @@ reads need a writer account; the rest also need a management connection.
 - `reet_stop_outcome` stops an outcome. Sessions already running keep running.
 
 An outcome that runs on YOLO can only be read, made to wait before merging, asked for a report and stopped over MCP.
-No tool answers an approval, turns on YOLO, gives Gaffer an outcome's decisions or merges anything itself.
+No tool turns on YOLO, gives Gaffer an outcome's decisions or merges anything itself.
+
+To watch an outcome, a client reads `reet_list_events` with `source=gaffer` and the `after` cursor, and reads the
+outcome again only when an event names it.
 
 Approving a merge needs one more permission. A stage's agent can use the same connection as your own client on its
 machine, and reet cannot tell the two apart, so a connection that may approve merges lets an agent approve its own
@@ -676,6 +713,20 @@ until you turn it on, for existing connections too; turn it on only for a client
 `reet_approve_pipeline_merge` is refused and nothing is approved: approve on the Factory page instead. Making a
 connection read-only turns the switch off. Gaffer's own tools and Browser WebMCP act as you in your signed-in browser,
 so the switch does not apply to them.
+
+Answering a stage agent and deciding a delivery need a permission of their own, for the same reason: **May answer stage
+agents and decide deliveries**, beside the merge switch, off until you turn it on and turned off when the connection is
+made read-only. With it a client can allow or deny what a stage agent asks to run, answer its questions, and accept a
+delivery or send it back, so work with criteria that was started over MCP can be finished over MCP. Without it
+`reet_answer_pipeline_agent` and `reet_decide_delivery` are refused and nothing changes. An approval is shown to a
+client as the first 240 characters of its command; one that is longer can only be denied by a client, and is allowed in
+reet, where all of it is shown. A delivery decision names the commit, the criteria revision, the review revision and
+each criterion's status the client read, and is refused if any has changed, as a decision on the review card is.
+Browser WebMCP acts as you and needs no switch. Gaffer is not given these two tools: it decides for an outcome only when
+you gave it that outcome's decisions.
+
+A merge approval is for one start of the merge. If the merge stage fails to start on the machine, or you stop following
+the outcome, the approval is withdrawn: **Try again** brings the pipeline back to **Ready to merge**.
 
 ## Limits
 

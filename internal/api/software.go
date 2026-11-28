@@ -264,7 +264,7 @@ func (s *server) softwareBatchStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if created {
-		s.event(uid, "ui", "software-batch", "", softwareBatchAudit(batch, "start"))
+		s.event(uid, eventSource(r), "software-batch", "", softwareBatchAudit(batch, "start"))
 	}
 	// A replay starts too: pass refuses to drive a stopped, done or abandoned
 	// batch, so this only covers a create whose driver never began.
@@ -686,7 +686,7 @@ func (s *server) machineSoftwareApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.event(uid, "ui", "software-apply", "", map[string]any{
+	s.event(uid, eventSource(r), "software-apply", "", map[string]any{
 		"host": host, "tool": tool, "action": string(action), "state": string(result.State),
 		"version": result.Version, "previous": result.Previous, "reason": string(result.Reason),
 		"source": result.Source,

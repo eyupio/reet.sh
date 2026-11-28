@@ -278,7 +278,7 @@ const isTier = (tier: unknown): tier is CrewTier => tier === 'heavy' || tier ===
 export const defaultTier = (kind: string): CrewTier => STAGES.find(stage => stage.kind === kind)?.tier ?? 'standard'
 /** The tiers a pipeline's stages are on where that is not their default, and Gaffer's reasons. A stage Gaffer rated
  *  has an entry in `whys`, empty when it gave no reason, so its tier can be told from one the person chose. */
-export type StageRatings = { tiers?: Record<string, CrewTier>; whys?: Record<string, string>; parts?: Record<string, StagePart[]> }
+export type StageRatings = { tiers?: Record<string, CrewTier>; whys?: Record<string, string>; parts?: Record<string, StagePart[]>; /** The ratings came from a pasted work order, so their reasons are the work order's, not Gaffer's. */ from?: 'order' }
 /** Gaffer's assessment as a plan carries it. Only a tier that is one is kept. */
 export function planRatings(stages: { kind: string; tier?: string; tierWhy?: string; part?: string; brief?: string }[] | undefined): StageRatings {
   const tiers: Record<string, CrewTier> = {}, whys: Record<string, string> = {}, parts: Record<string, StagePart[]> = {}
@@ -334,7 +334,7 @@ export function stageTier(kind: string, ratings: StageRatings | undefined): { ti
 }
 /** The ratings after the person puts a stage on a tier. Their choice replaces Gaffer's, so its reason goes; choosing
  *  the default clears the entry. */
-export function withTier(ratings: StageRatings | undefined, kind: string, tier: string): Required<StageRatings> {
+export function withTier(ratings: StageRatings | undefined, kind: string, tier: string): Required<Omit<StageRatings, 'from'>> {
   const tiers = { ...(ratings?.tiers ?? {}) }, whys = { ...(ratings?.whys ?? {}) }
   delete whys[kind]
   if (isTier(tier) && tier !== defaultTier(kind)) tiers[kind] = tier; else delete tiers[kind]
@@ -365,7 +365,7 @@ export type SentSpare = { tool: string; model?: string; effort?: string; provide
 /** What is sent for one pipeline: each chosen stage with its tier and the agent and model of the crew member for that
  *  tier. Gaffer's reason goes with a tier that is Gaffer's. A Cline stage carries its chosen billing source when the
  *  machine takes one; empty is Cline's own choice and is left out. */
-export function stagePlan(kinds: Iterable<string>, crew: Crew, sourceSupported = true, ratings?: StageRatings): { kind: string; tool: string; model: string; effort?: string; provider?: string; tier: CrewTier; tierWhy?: string; backup?: SentSpare; moreBackups?: SentSpare[]; part?: string; brief?: string }[] {
+export function stagePlan(kinds: Iterable<string>, crew: Crew, sourceSupported = true, ratings?: StageRatings): { kind: string; tool: string; model: string; effort?: string; provider?: string; tier: CrewTier; tierWhy?: string; tierWhyFrom?: 'work-order'; backup?: SentSpare; moreBackups?: SentSpare[]; part?: string; brief?: string }[] {
   // A split stage is sent as one entry for each part, in order, each on its own tier's agent.
   const entries = orderStages(kinds).flatMap(kind => { const parts = stageParts(ratings, kind); return parts.length > 1 ? parts.map(part => ({ kind, part })) : [{ kind, part: undefined as StagePart | undefined }] })
   return entries.map(({ kind, part }) => {
@@ -381,7 +381,7 @@ export function stagePlan(kinds: Iterable<string>, crew: Crew, sourceSupported =
       if (same({ tool: member.tool, ...(member.model.trim() ? { model: member.model.trim() } : {}), ...(member.effort ? { effort: member.effort } : {}), ...(source ? { provider: source } : {}) }) || spares.some(same)) continue
       spares.push(sent)
     }
-    return { kind, tool: member.tool, model: member.model.trim(), ...(member.effort ? { effort: member.effort } : {}), ...(source ? { provider: source } : {}), tier, ...(why ? { tierWhy: why } : {}), ...(part ? { part: part.title.trim(), brief: part.brief.trim() } : {}), ...(spares.length ? { backup: spares[0] } : {}), ...(spares.length > 1 ? { moreBackups: spares.slice(1) } : {}) }
+    return { kind, tool: member.tool, model: member.model.trim(), ...(member.effort ? { effort: member.effort } : {}), ...(source ? { provider: source } : {}), tier, ...(why ? { tierWhy: why, ...(ratings?.from === 'order' ? { tierWhyFrom: 'work-order' as const } : {}) } : {}), ...(part ? { part: part.title.trim(), brief: part.brief.trim() } : {}), ...(spares.length ? { backup: spares[0] } : {}), ...(spares.length > 1 ? { moreBackups: spares.slice(1) } : {}) }
   })
 }
 
@@ -410,8 +410,8 @@ export function sessionCount(plan: unknown[]): number {
   return plan.length
 }
 
-export type TrackNode = { /** Unique in the pipeline: a split stage has one node for each part. */ key: string; kind: string; /** The part's name, for one part of a split stage. */ part: string; label: string; state: 'done' | 'running' | 'waiting' | 'pending' | 'failed'; tool: string; model: string; effort: string; source?: string; summary: string; /** Why the stage ran on its backup instead of its first choice; empty when it did not. */ balanced: string; /** The effort chosen for the stage when its agent did not offer it, so it started on `effort` (the nearest lower level offered) or, with that empty, on the agent's default; empty when nothing was dropped. */ effortNotOffered: string; moved: boolean; /** Gaffer closed the stage itself, on an outcome whose decisions it was given. */ auto: boolean; choice: StageChoice | null; /** The tier's name, empty for a stage with none, and Gaffer's reason where the tier was its assessment. */ tier: string; tierWhy: string }
-type ChosenStage = { tool: string; model?: string; effort?: string; effortNotOffered?: string; tier?: string; tierWhy?: string; balanced?: string; appliedModel?: string; appliedEffort?: string; choiceCheck?: string; choiceNote?: string }
+export type TrackNode = { /** Unique in the pipeline: a split stage has one node for each part. */ key: string; kind: string; /** The part's name, for one part of a split stage. */ part: string; label: string; state: 'done' | 'running' | 'waiting' | 'pending' | 'failed'; tool: string; model: string; effort: string; source?: string; summary: string; /** Why the stage ran on its backup instead of its first choice; empty when it did not. */ balanced: string; /** Another model took over after a usage limit, rather than a backup for a low plan. */ usageFailover: boolean; /** The effort chosen for the stage when its agent did not offer it, so it started on `effort` (the nearest lower level offered) or, with that empty, on the agent's default; empty when nothing was dropped. */ effortNotOffered: string; moved: boolean; /** Gaffer closed the stage itself, on an outcome whose decisions it was given. */ auto: boolean; choice: StageChoice | null; /** The tier's name, empty for a stage with none, and the reason for it: Gaffer's assessment, or the work order's where `tierWhyFrom` says so. */ tier: string; tierWhy: string; tierWhyFrom: '' | 'work-order' }
+type ChosenStage = { tool: string; model?: string; effort?: string; effortNotOffered?: string; tier?: string; tierWhy?: string; tierWhyFrom?: string; balanced?: string; usageFailover?: boolean; appliedModel?: string; appliedEffort?: string; choiceCheck?: string; choiceNote?: string }
 type PipelinePiece = { state: string; stage?: number; stages?: (ChosenStage & { kind: string; part?: string; provider?: string; state: string; summary?: string; closedBy?: string })[] }
 
 /** Whether a stage's agent, model and effort were applied, as the controller read it back from the machine. */
@@ -446,7 +446,7 @@ export function track(piece: PipelinePiece): TrackNode[] {
       else if (['following', 'starting', 'advancing'].includes(piece.state)) state = 'running'
     }
     // A stage the person moved on was closed on their word, not on Gaffer's review of it.
-    return { key: `${stage.kind}:${index}`, kind: stage.kind, part: stage.part ?? '', label: stage.part ? `${stageName(stage)}: ${stage.part}` : stageName(stage), state, tool: stage.tool, model: stage.model ?? '', effort: stage.effort ?? '', choice: stageChoice(stage), tier: stage.tier ? tierLabel(stage.tier) : '', tierWhy: stage.tierWhy ?? '', source: stage.provider, summary: stage.summary ?? '', balanced: stage.balanced ?? '', effortNotOffered: stage.effortNotOffered ?? '', moved: stage.state === 'done' && (stage.closedBy === 'person' || stage.closedBy === 'chat'), auto: stage.state === 'done' && stage.closedBy === 'auto' }
+    return { key: `${stage.kind}:${index}`, kind: stage.kind, part: stage.part ?? '', label: stage.part ? `${stageName(stage)}: ${stage.part}` : stageName(stage), state, tool: stage.tool, model: stage.model ?? '', effort: stage.effort ?? '', choice: stageChoice(stage), tier: stage.tier ? tierLabel(stage.tier) : '', tierWhy: stage.tierWhy ?? '', tierWhyFrom: stage.tierWhy && stage.tierWhyFrom === 'work-order' ? 'work-order' : '', source: stage.provider, summary: stage.summary ?? '', balanced: stage.balanced ?? '', usageFailover: !!stage.usageFailover, effortNotOffered: stage.effortNotOffered ?? '', moved: stage.state === 'done' && (stage.closedBy === 'person' || stage.closedBy === 'chat'), auto: stage.state === 'done' && stage.closedBy === 'auto' }
   })
 }
 
@@ -688,6 +688,9 @@ export function sessionEndedChoices(last: boolean, gone: boolean): Need {
   if (!gone) choices.push({ id: 'open', label: 'Read the ended session' })
   return recommend(SESSION_ENDED_WHY, choices)
 }
+/** The controller's note on a goal whose session, provider or grants are no longer the ones it was set on. Only the
+ *  person can allow them again, so Gaffer takes no decision on it. */
+export const GOAL_ACCESS_NOTE = 'Session access, provider or sharing permission changed. Review before resuming.'
 type NeedGoal = { state: string; note: string; waitingOnWorker?: boolean; reviewFailed?: boolean; noStep?: boolean; advice?: GoalAdvice }
 /** The controller's note on a review that did not complete, said for the card: what went wrong, then that nothing retries
  *  it. The note's own advice to "resume the goal" is the Try the review again button here. */
@@ -771,8 +774,9 @@ export function decisionText(d: { about: string; choice?: string; failed?: boole
 // Work orders. An outside agent writes one with the factory-contract skill; pasted as the outcome, the controller reads it
 // (POST /api/v2/gaffer/work-orders/check) and the plan review opens filled in. It is data: nothing in it is obeyed beyond
 // its fields, and its crew is a suggestion for this outcome only.
-export type WorkOrderMember = { tool: string; model?: string; effort?: string }
-export type WorkOrder = { objective: string; project?: string; pathway?: string; continues?: string; crew?: Partial<Record<CrewTier, WorkOrderMember>>; sessions: { title: string; prompt: string; stages?: { kind: string; tier?: string; part?: string; brief?: string }[]; criteria?: string[] }[] }
+/** One crew suggestion: the first choice and the backups the work order names for its tier, in the order they are tried. */
+export type WorkOrderMember = { tool: string; model?: string; effort?: string; backups?: { tool: string; model?: string; effort?: string }[] }
+export type WorkOrder = { objective: string; project?: string; pathway?: string; continues?: string; crew?: Partial<Record<CrewTier, WorkOrderMember>>; sessions: { title: string; prompt: string; stages?: { kind: string; tier?: string; tierWhy?: string; part?: string; brief?: string }[]; criteria?: string[] }[] }
 /** Whether a paste is meant as a work order: a `---` line with `reet: work-order/` on the next, as gaffer.IsWorkOrder reads it. */
 export function isWorkOrder(text: string): boolean {
   const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)
@@ -782,27 +786,51 @@ export function isWorkOrder(text: string): boolean {
 export function workOrderSessions(order: WorkOrder): PlanSession[] {
   return order.sessions.map((item, at) => ({ key: `order-${at + 1}`, title: item.title, prompt: item.prompt, from: 'order' as const, stages: item.stages?.length ? orderStages([...new Set(item.stages.map(stage => stage.kind))]) : [...DEFAULT_STAGES], ...planRatings(item.stages), ...(item.criteria?.length ? { criteria: [...item.criteria] } : {}) }))
 }
-/** The crew with a work order's suggestions in place: each tier it names takes that agent, model and effort and none of
- *  the saved backups; the other tiers are left as they are. An agent this machine lacks is still applied, so Launch
- *  readiness, not this, says it cannot start. */
-export function workOrderCrew(crew: Crew, suggested: WorkOrder['crew']): { crew: Crew; from: Record<CrewTier, boolean> } {
-  const out = { ...crew }, from: Record<CrewTier, boolean> = { heavy: false, standard: false, light: false }
+/** The crew with a work order's suggestions in place: each tier it names takes that agent, model and effort, and the
+ *  backups the work order names for it, else the saved backups that tier had (one that is the suggested first choice
+ *  again is no backup, as stagePlan treats it). The other tiers are left as they are. An agent this machine lacks is
+ *  still applied, so Launch readiness, not this, says it cannot start. `spares` says whose backups a tier now has. */
+export function workOrderCrew(crew: Crew, suggested: WorkOrder['crew']): { crew: Crew; from: Record<CrewTier, boolean>; spares: Record<CrewTier, '' | 'order' | 'saved'> } {
+  const out = { ...crew }, from: Record<CrewTier, boolean> = { heavy: false, standard: false, light: false }, spares: Record<CrewTier, '' | 'order' | 'saved'> = { heavy: '', standard: '', light: '' }
   for (const { tier } of CREW_TIERS) {
     const one = suggested?.[tier]
     if (!one?.tool) continue
-    out[tier] = { tool: one.tool, model: one.model ?? '', effort: one.effort ?? '' }
+    const first = { tool: one.tool, model: one.model ?? '', effort: one.effort ?? '' }
+    const same = (spare: CrewSpare) => spare.tool === first.tool && spare.model.trim() === first.model && (spare.effort ?? '') === first.effort && !(spare.source ?? '').trim()
+    const named: CrewSpare[] = (one.backups ?? []).map(spare => ({ tool: spare.tool, model: spare.model ?? '', effort: spare.effort ?? '' }))
+    const list = named.length ? named : [crew[tier].backup, ...(crew[tier].more ?? [])].flatMap(spare => spare?.tool && !same(spare) ? [{ ...spare }] : [])
+    out[tier] = { ...first, ...(list.length ? { backup: list[0] } : {}), ...(list.length > 1 ? { more: list.slice(1, MAX_BACKUPS) } : {}) }
     from[tier] = true
+    spares[tier] = named.length ? 'order' : list.length ? 'saved' : ''
   }
-  return { crew: out, from }
+  return { crew: out, from, spares }
+}
+/** What a project's machine can run, as GET /api/v2/gaffer/crew-options answers it. */
+export type CrewOption = { tool: string; name: string; models: string[]; moreModels: number; modelsListed: boolean; /** The machine's own list is not whole: a model not in it is checked when the stage starts. */ modelsPartial?: boolean; efforts: string[]; effortsListed: boolean }
+export type CrewOptions = { agents: CrewOption[]; savedTiers: string[]; note: string }
+/** The prompt's Crew you can suggest block: one line per agent with the id the work order needs, then what to do with
+ *  it. `undefined` is no project chosen; `null` is a machine whose options could not be read. */
+export function crewOptionsBlock(options: CrewOptions | null | undefined): string {
+  if (options === undefined) return 'Crew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.'
+  if (!options?.agents.length) return `Crew you can suggest: none. ${oneLine(options?.note ?? '') || 'The crew this project’s machine can run could not be read, so leave crew out of the work order.'}`
+  const words = (items: string[]) => items.map(oneLine).filter(Boolean).join(', ')
+  const lines = options.agents.map(agent => {
+    const models = !agent.modelsListed || agent.modelsPartial && !agent.models.length ? 'models: any the agent accepts' : agent.models.length ? `models ${words(agent.models)}${agent.moreModels ? ` and ${agent.moreModels} more` : ''}${agent.modelsPartial ? ' (a partial list: others are checked when the stage starts)' : ''}` : 'no models listed, so leave the model out'
+    const efforts = !agent.effortsListed || !agent.efforts.length ? 'efforts: any the agent accepts' : `efforts ${words(agent.efforts)}`
+    return `- ${oneLine(agent.name)} (\`${oneLine(agent.tool)}\`): ${models}; ${efforts}`
+  })
+  const note = oneLine(options.note)
+  return ['Crew you can suggest (in crew:, name an agent by the id in backticks and write a model whole, slashes included):', ...lines, 'Suggest a crew only from this list, and leave crew out of the work order otherwise.', ...(note ? [note] : [])].join('\n')
 }
 /** Copy prompt for an outside agent: the factory-contract skill's use line, as its public page gives it (hostedUsePrompt
- *  in internal/api/hosted.go, installPrompt in install.ts; a test keeps them equal), then what the dialog already holds.
- *  Nothing else about the account goes in it. The sentence is written out here because this file imports nothing. */
-export function outsideAgentPrompt(origin: string, ctx: { project?: string; pathways: string[]; savedTiers: CrewTier[] }): string {
+ *  in internal/api/hosted.go, installPrompt in install.ts; a test keeps them equal), then what the dialog already holds
+ *  and the crew the project's machine can run. Nothing else about the account goes in it, and nothing about plans or
+ *  sign-ins. The sentence is written out here because this file imports nothing. */
+export function outsideAgentPrompt(origin: string, ctx: { project?: string; pathways: string[]; savedTiers: CrewTier[]; crew?: CrewOptions | null }): string {
   const use = `Run \`npx skills@1.7.4 use "${origin}/eyupio/factory-contract" --skill "factory-contract"\` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.`
   const list = (items: string[]) => items.map(oneLine).filter(Boolean).join(', ') || 'none'
   const project = oneLine(ctx.project ?? '')
-  return `${use}\n\nThen write a reet work order for the task I describe, and give it back to me in one code block to paste into reet.\n\nContext:\n${project ? `- Project: ${project}\n` : ''}- Pathways switched on: ${list(ctx.pathways)}\n- Tiers with a saved crew: ${list(ctx.savedTiers)}`
+  return `${use}\n\nThen write a reet work order for the task I describe, and give it back to me in one code block to paste into reet.\n\nContext:\n${project ? `- Project: ${project}\n` : ''}- Pathways switched on: ${list(ctx.pathways)}\n- Tiers with a saved crew: ${list(ctx.savedTiers)}\n\n${crewOptionsBlock(project ? ctx.crew ?? null : undefined)}`
 }
 /** What a pasted work order is, said as soon as it is pasted: one that starts an outcome, or one whose header has a
  *  `continues:` line and adds to a running one. '' for text that is not a work order. */
@@ -822,8 +850,9 @@ export function workOrderSummary(order: WorkOrder, pathway = ''): string {
   const rows = workOrderSessions(order), criteria = rows.reduce((sum, row) => sum + cleanCriteria(row.criteria).length, 0)
   const stages = rows.reduce((sum, row) => sum + (row.stages?.length ?? 0), 0)
   const crew = CREW_TIERS.filter(({ tier }) => order.crew?.[tier]?.tool).map(item => item.label)
+  const spares = CREW_TIERS.filter(({ tier }) => order.crew?.[tier]?.tool && order.crew[tier]?.backups?.length).map(item => item.label)
   const what = `${count(rows.length, 'pipeline', 'pipelines')}${pathway ? ` on the pathway “${pathway}”` : `, ${count(stages, 'stage', 'stages')}`}, ${criteria ? count(criteria, 'acceptance criterion', 'acceptance criteria') : 'no acceptance criteria'}`
-  return `✓ Read from your work order: ${what}.${crew.length ? ` Crew suggested for ${inWordsList(crew)}.` : ''} Nothing starts until you approve. A work order cannot switch on YOLO, folder trust or a merge by itself; those stay as you set them here.`
+  return `✓ Read from your work order: ${what}.${crew.length ? ` Crew suggested for ${inWordsList(crew)}${spares.length ? `, with backups for ${inWordsList(spares)}` : ''}.` : ''} Nothing starts until you approve. A work order cannot switch on YOLO, folder trust or a merge by itself; those stay as you set them here.`
 }
 /** Whether a controller's host is one an agent running somewhere else cannot reach: this machine, a private network
  *  address, or a name that only resolves on the local network. */

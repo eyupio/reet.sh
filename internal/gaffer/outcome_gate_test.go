@@ -71,6 +71,66 @@ func TestRetryingAPipelineThatWaitsForItsMergeDoesNotStartTheMerge(t *testing.T)
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 1 })
 }
 
+// An approval does not outlive the merge it was for: a merge stage the machine
+// refused to start, or one the person stopped, waits for approval again when
+// the pipeline is tried again.
+func TestAMergeApprovalDoesNotOutliveARefusedOrStoppedMerge(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	in := pipelineInput(r, false)
+	in.Sessions[0].Stages = []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "merge", Tool: "opencode"}}
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+	r.s.stageHandedOver(r.p.UserID, code.ConversationID, "Done.", "gaffer")
+	r.mergeWaits(t, created.ID, 1)
+	r.starter.mu.Lock()
+	r.starter.refuse["Export API · merge"] = "That agent isn't installed on that machine."
+	r.starter.mu.Unlock()
+	r.approveMerge(t, created.ID)
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "unfollowed" })
+	r.starter.mu.Lock()
+	delete(r.starter.refuse, "Export API · merge")
+	r.starter.mu.Unlock()
+	r.retry(t, created.ID)
+	if again := r.mergeWaits(t, created.ID, 2); again.MergeApproved {
+		t.Fatalf("after the refused merge was tried again: %+v", again)
+	}
+	// Approved again and started, then stopped: the approval goes with the stop.
+	r.approveMerge(t, created.ID)
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 1 })
+	o, err := r.s.StopFollowingOutcome(r.p.UserID, created.ID, r.settle(t, created.ID).Revision)
+	if err != nil || o.Sessions[0].MergeApproved {
+		t.Fatalf("after the stop: %v %+v", err, o.Sessions[0])
+	}
+}
+
+// A merge session that ended while its pipeline was still followed took its
+// approval with it: tried again, the merge is not started in a new session
+// until the person approves it again.
+func TestRetryingAMergeWhoseSessionEndedWaitsForApprovalAgain(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	in := pipelineInput(r, false)
+	in.Sessions[0].Stages = []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "merge", Tool: "opencode"}}
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+	r.s.stageHandedOver(r.p.UserID, code.ConversationID, "Done.", "gaffer")
+	r.mergeWaits(t, created.ID, 1)
+	r.approveMerge(t, created.ID)
+	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 1 })
+	r.endSession(t, merge.SessionID, false)
+	r.retry(t, created.ID)
+	if again := r.mergeWaits(t, created.ID, 2); again.MergeApproved {
+		t.Fatalf("after the retry: %+v", again)
+	}
+}
+
 // A pipeline whose only or first stage is the merge is held at the gate like
 // any other: nothing is launched until the person approves.
 func TestAPipelineThatBeginsWithItsMergeWaitsForApproval(t *testing.T) {

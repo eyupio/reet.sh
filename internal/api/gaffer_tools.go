@@ -41,7 +41,11 @@ func gafferToolGroup(name string, readOnly bool) string {
 	return "Shelf: change"
 }
 
-func gafferToolOffered(name string) bool { return !mcpWorkerTool(name) && !mcpContextTool(name) }
+// Nor are the two that take the person's decisions for them: Gaffer decides
+// for an outcome only when the person gave it that outcome's decisions.
+func gafferToolOffered(name string) bool {
+	return !mcpWorkerTool(name) && !mcpContextTool(name) && !mcpFactoryDecisions[name]
+}
 
 // gafferToolReturnsSessionText reports whether a tool's answer can carry
 // words a working agent wrote. The Factory's one-outcome read answers with
@@ -49,7 +53,7 @@ func gafferToolOffered(name string) bool { return !mcpWorkerTool(name) && !mcpCo
 // Factory control is marked too, as when it answered with the outcome in full,
 // though it now answers in short: a change after one still waits for the person.
 func gafferToolReturnsSessionText(name string) bool {
-	return mcpFactoryTool(name) && name != "reet_list_factory" && name != "reet_list_factory_projects" && name != "reet_list_pathways" && name != "reet_check_work_order"
+	return mcpFactoryTool(name) && name != "reet_list_factory" && name != "reet_list_factory_projects" && name != "reet_list_pathways" && name != "reet_check_work_order" && name != "reet_list_crew_options"
 }
 
 // gafferToolReturnsOthersText reports whether a tool's answer can carry words

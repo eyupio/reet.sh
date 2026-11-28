@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -464,7 +465,7 @@ func TestPrivateControlAdvertisesWorktreeBesideLaunch(t *testing.T) {
 	}
 	defer c.CloseNow()
 	features := response.Header.Get(terminalproto.FeatureHeader)
-	if features != "command-history-v1,launch-v1,resume-v1,worktree-v1,browse-v1,branches-v1,branch-prune-v1,branch-sync-v1,"+terminalproto.BaseFreshFeature+",clipboard-v1,upload-v1,models-v1,models-refresh-v1,acp-v1,acp-worktree-v1,acp-agents-v1,acp-history-v1,acp-approval-v1,session-mode-v1,session-mode-agents-v1,native-chat-view-v1,chat-reattach-v1,chat-reattach-detail-v1,acp-question-v1,acp-model-v1,acp-model-catalogue-v1,acp-live-controls-v1,acp-start-options-v1,acp-provider-v1,acp-commands-v1,acp-previews-v1,acp-usage-v1,"+terminalproto.ACPBackgroundFeature+",acp-agent-mode-v1,acp-agent-options-v1,acp-agent-reattach-v1,acp-tool-details-v1,acp-image-v1,acp-long-prompt-v1,shell-dir-v1,"+terminalproto.DeskShellFeature+",attention-v1,software-v1,software-apply-v1,"+terminalproto.SoftwareMirrorFirstFeature+","+terminalproto.ProgressFeature+","+terminalproto.InspectFeature+","+terminalproto.AntigravityFeature+","+terminalproto.AntigravityACPFeature+","+terminalproto.CopilotFeature+","+terminalproto.EffortLevelsFeature+","+terminalproto.ChatGateFeature+","+terminalproto.RepoCloneFeature+","+terminalproto.AgentAccountsFeature+","+terminalproto.RepoCloneRemoveFeature+","+terminalproto.RepoCloneFetchFeature+","+terminalproto.RepoListFeature+","+terminalproto.TerminalQuestionFeature+","+terminalproto.MachineLockFeature+","+terminalproto.SetupReadFeature+","+terminalproto.SetupApplyFeature+","+terminalproto.SetupRollbackFeature+","+terminalproto.AgentsFeature || !terminalproto.SupportsRepoList(features) || !terminalproto.SupportsRepoClone(features) || !terminalproto.SupportsRepoCloneRemove(features) || !terminalproto.SupportsRepoCloneFetch(features) || !terminalproto.SupportsCopilot(features) || !terminalproto.SupportsAgentAccounts(features) || !terminalproto.SupportsInspect(features) || !terminalproto.SupportsSessionMode(features) || !terminalproto.SupportsNativeView(features) || !terminalproto.SupportsResume(features) || !terminalproto.SupportsWorktree(features) || !terminalproto.SupportsClipboard(features) || !terminalproto.SupportsUpload(features) || !terminalproto.SupportsModels(features) || !terminalproto.SupportsACPApproval(features) || !terminalproto.SupportsACPModel(features) || !terminalproto.SupportsACPLiveControls(features) || !terminalproto.SupportsACPStartOptions(features) || !terminalproto.SupportsACPCommands(features) || !terminalproto.SupportsACPAgentMode(features) || !terminalproto.SupportsACPAgentOptions(features) || !terminalproto.SupportsACPAgentReattach(features) || !terminalproto.SupportsACPImages(features) || !terminalproto.SupportsAttention(features) || !terminalproto.SupportsSoftware(features) || !terminalproto.SupportsSoftwareApply(features) || !terminalproto.SupportsSoftwareMirrorFirst(features) || !terminalproto.SupportsTerminalQuestion(features) {
+	if features != "command-history-v1,launch-v1,resume-v1,worktree-v1,browse-v1,branches-v1,branch-prune-v1,branch-sync-v1,"+terminalproto.BaseFreshFeature+",clipboard-v1,upload-v1,models-v1,models-refresh-v1,acp-v1,acp-worktree-v1,acp-agents-v1,acp-history-v1,acp-approval-v1,session-mode-v1,session-mode-agents-v1,native-chat-view-v1,chat-reattach-v1,chat-reattach-detail-v1,acp-question-v1,acp-model-v1,acp-model-catalogue-v1,acp-live-controls-v1,acp-start-options-v1,acp-provider-v1,acp-commands-v1,acp-previews-v1,acp-usage-v1,"+terminalproto.ACPBackgroundFeature+",acp-agent-mode-v1,acp-agent-options-v1,acp-agent-reattach-v1,acp-tool-details-v1,acp-image-v1,acp-long-prompt-v1,shell-dir-v1,"+terminalproto.DeskShellFeature+",attention-v1,software-v1,software-apply-v1,"+terminalproto.SoftwareMirrorFirstFeature+","+terminalproto.ProgressFeature+","+terminalproto.InspectFeature+","+terminalproto.AntigravityFeature+","+terminalproto.AntigravityACPFeature+","+terminalproto.CopilotFeature+","+terminalproto.EffortLevelsFeature+","+terminalproto.ChatGateFeature+","+terminalproto.RepoCloneFeature+","+terminalproto.AgentAccountsFeature+","+terminalproto.RepoCloneRemoveFeature+","+terminalproto.RepoCloneFetchFeature+","+terminalproto.RepoListFeature+","+terminalproto.TerminalQuestionFeature+","+terminalproto.MachineLockFeature+","+terminalproto.SetupReadFeature+","+terminalproto.SetupApplyFeature+","+terminalproto.SetupRollbackFeature+","+terminalproto.ReconcilePartialFeature+","+terminalproto.AgentsFeature || !terminalproto.SupportsRepoList(features) || !terminalproto.SupportsRepoClone(features) || !terminalproto.SupportsRepoCloneRemove(features) || !terminalproto.SupportsRepoCloneFetch(features) || !terminalproto.SupportsCopilot(features) || !terminalproto.SupportsAgentAccounts(features) || !terminalproto.SupportsInspect(features) || !terminalproto.SupportsSessionMode(features) || !terminalproto.SupportsNativeView(features) || !terminalproto.SupportsResume(features) || !terminalproto.SupportsWorktree(features) || !terminalproto.SupportsClipboard(features) || !terminalproto.SupportsUpload(features) || !terminalproto.SupportsModels(features) || !terminalproto.SupportsACPApproval(features) || !terminalproto.SupportsACPModel(features) || !terminalproto.SupportsACPLiveControls(features) || !terminalproto.SupportsACPStartOptions(features) || !terminalproto.SupportsACPCommands(features) || !terminalproto.SupportsACPAgentMode(features) || !terminalproto.SupportsACPAgentOptions(features) || !terminalproto.SupportsACPAgentReattach(features) || !terminalproto.SupportsACPImages(features) || !terminalproto.SupportsAttention(features) || !terminalproto.SupportsSoftware(features) || !terminalproto.SupportsSoftwareApply(features) || !terminalproto.SupportsSoftwareMirrorFirst(features) || !terminalproto.SupportsTerminalQuestion(features) {
 		t.Fatal("features", features)
 	}
 }
@@ -811,11 +812,24 @@ func TestAWorktreeAFactoryPipelineWorksInIsNotRemoved(t *testing.T) {
 	if item.Removed || item.Status != sweepBlocked || item.Reason != "in_pipeline" || len(f.worktreeSent()) != 0 {
 		t.Fatalf("sweep: %+v", item)
 	}
-	if _, err = f.st.UpdateGafferOutcomeFor(f.uid, created.ID, created.Revision, func(o *store.GafferOutcome) bool {
-		o.Sessions[0].State = "done"
-		return true
-	}); err != nil {
-		t.Fatal(err)
+	// The outcome supervisor writes this outcome too (at start, and when a request wakes it), which moves its revision.
+	// A writer that loses reads the outcome again and tries again, as the message says; writing once on the revision
+	// from creation failed about one loaded run in eight.
+	for try := 0; ; try++ {
+		now, err := f.st.GafferOutcomeFor(f.uid, created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.st.UpdateGafferOutcomeFor(f.uid, created.ID, now.Revision, func(o *store.GafferOutcome) bool {
+			o.Sessions[0].State = "done"
+			return true
+		})
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, store.ErrGafferOutcomeBusy) || try == 20 {
+			t.Fatal(err)
+		}
 	}
 	if code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/terminal/worktrees/remove", worktreeRequest(f.agent.ID, map[string]any{"changed": 0, "unpushed": 0})); code != 200 {
 		t.Fatal("after the pipeline finished", code, raw)

@@ -146,7 +146,7 @@ func templateFromOutcome(o store.GafferOutcome) (store.GafferTemplateContent, er
 	for _, p := range o.Sessions {
 		pipeline := store.GafferTemplatePipeline{Title: p.Title, Prompt: p.Prompt, AutoMerge: p.AutoMerge}
 		for _, st := range p.Stages {
-			stage := store.GafferTemplateStage{Kind: st.Kind, Part: st.Part, Brief: st.Brief, Tier: st.Tier, TierWhy: st.TierWhy}
+			stage := store.GafferTemplateStage{Kind: st.Kind, Part: st.Part, Brief: st.Brief, Tier: st.Tier, TierWhy: st.TierWhy, TierWhyFrom: st.TierWhyFrom}
 			for _, sk := range st.SkillGuidance {
 				stage.Skills = append(stage.Skills, store.GafferTemplateSkill{ID: sk.ID, Name: sk.Name, Source: sk.Source, Revision: sk.Revision})
 			}
@@ -168,7 +168,7 @@ func templateSessions(c store.GafferTemplateContent) []OutcomeSession {
 		auto := p.AutoMerge
 		item := OutcomeSession{Title: p.Title, Prompt: p.Prompt, AutoMerge: &auto}
 		for _, st := range p.Stages {
-			item.Stages = append(item.Stages, OutcomeStageInput{Kind: st.Kind, Part: st.Part, Brief: st.Brief, Tier: st.Tier, TierWhy: st.TierWhy})
+			item.Stages = append(item.Stages, OutcomeStageInput{Kind: st.Kind, Part: st.Part, Brief: st.Brief, Tier: st.Tier, TierWhy: st.TierWhy, TierWhyFrom: st.TierWhyFrom})
 		}
 		for _, cr := range p.Criteria {
 			item.Criteria, item.CriteriaIDs = append(item.Criteria, cr.Text), append(item.CriteriaIDs, cr.ID)
@@ -215,6 +215,10 @@ func normalTemplate(c *store.GafferTemplateContent, known []store.GafferTemplate
 		for j := range p.Stages {
 			st := &p.Stages[j]
 			st.Part, st.Brief, st.TierWhy = strings.TrimSpace(st.Part), strings.TrimSpace(st.Brief), strings.TrimSpace(st.TierWhy)
+			var ok bool
+			if st.TierWhyFrom, ok = tierWhyFrom(st.TierWhyFrom, st.TierWhy); !ok {
+				return invalid("pipelines", "A stage's reason comes from Gaffer or from a work order.")
+			}
 			if st.Tier == "" {
 				st.Tier = DefaultStageTier(st.Kind)
 			}

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -209,5 +210,20 @@ func TestTheChoicesAreWrittenToTheActivityLogWithoutASecret(t *testing.T) {
 		if !strings.Contains(detail, want) {
 			t.Fatalf("detail %s lacks %s", detail, want)
 		}
+	}
+}
+
+func TestOpenRefusesADatabaseANewerReleaseWrote(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(fmt.Sprintf(`PRAGMA user_version=%d`, SchemaVersion+1)); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), "newer reet") {
+		t.Fatalf("Open of a newer database = %v, want a refusal", err)
 	}
 }

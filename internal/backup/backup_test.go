@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -960,5 +961,70 @@ func TestADestinationPassphraseSealsAgainAndAFetchUnwrapsIt(t *testing.T) {
 	r.S3.Passphrase = "the wrong destination passphrase"
 	if _, err := svc.fetchRemotePayload(context.Background(), r, ref); err == nil || !strings.Contains(err.Error(), "passphrase") {
 		t.Fatalf("a wrong destination passphrase was not named: %v", err)
+	}
+}
+
+func TestAScheduledCopyThatReachesNoDestinationIsAFailureSomebodyIsToldOf(t *testing.T) {
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "<Error><Code>AccessDenied</Code></Error>", http.StatusForbidden)
+	}))
+	defer broken.Close()
+	svc, st, user := testService(t, nil)
+	if _, err := svc.CreateRemote(user.ID, RemoteInput{
+		Name: ptr("mine"), Endpoint: ptr(broken.URL), Bucket: ptr("bucket"), AccessKey: ptr("key"),
+		SecretKey: ptr("secret"), PathStyle: rawBool(true), Keep: ptrInt(3),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SaveSettings(user.ID, SettingsInput{EverySeconds: 3600, Keep: 5, Destination: store.DestinationBoth}); err != nil {
+		t.Fatal(err)
+	}
+	var told []string
+	svc.OnScheduledFailure(func(ownerID int64, reason string) {
+		if ownerID == user.ID {
+			told = append(told, reason)
+		}
+	})
+	addSkill(t, st, user.ID, "owner/repo/unshipped")
+	item, err := svc.RunUser(context.Background(), user.ID, "schedule")
+	if err != nil || !item.Local {
+		t.Fatalf("the copy should still be taken and kept here: %+v, %v", item, err)
+	}
+	settings, err := st.BackupSettingsFor(user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.LastState != "failed" || !strings.Contains(settings.LastError, "reached no destination") {
+		t.Fatalf("last run = %q %q, want a failure that says it reached no destination", settings.LastState, settings.LastError)
+	}
+	if len(told) != 1 || !strings.Contains(told[0], "reached no destination") {
+		t.Fatalf("told = %q, want one notice", told)
+	}
+	if settings.NextAt <= time.Now().UnixMilli() {
+		t.Fatalf("next run = %d, want it in the future", settings.NextAt)
+	}
+}
+
+func TestACopyADestinationHoldsButCannotGiveIsNotCalledMissing(t *testing.T) {
+	fake := newFakeS3(t)
+	svc, st, user := testService(t, fake)
+	if _, err := svc.CreateRemote(user.ID, RemoteInput{
+		Name: ptr("mine"), Endpoint: ptr(fake.server.URL), Bucket: ptr("bucket"), AccessKey: ptr("key"),
+		SecretKey: ptr("secret"), PathStyle: rawBool(true), Keep: ptrInt(5),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SaveSettings(user.ID, SettingsInput{Keep: 5, Destination: store.DestinationRemote}); err != nil {
+		t.Fatal(err)
+	}
+	addSkill(t, st, user.ID, "owner/repo/remote")
+	item, err := svc.RunUser(context.Background(), user.ID, "test")
+	if err != nil || item.Local {
+		t.Fatalf("remote-only item = %+v, %v", item, err)
+	}
+	fake.server.Close()
+	_, err = svc.RestoreUser(context.Background(), user.ID, item.ID)
+	if err == nil || errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "mine") {
+		t.Fatalf("restore with the destination down = %v, want an error that names the destination, not \"does not exist\"", err)
 	}
 }

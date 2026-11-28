@@ -4,7 +4,7 @@
   // controller start each session through the ordinary launch and put it in Gaffer's care. This dialog only watches:
   // the work carries on if it is closed. Nothing starts on the model's say-so: a proposed session is text until Approve.
   import { onMount, tick, untrack } from 'svelte'
-  import { ApiError, addGafferPipelines, checkWorkOrder, createGafferOutcome, diffGafferTemplate, getGafferCrew, getGafferTemplate, launchGafferTemplate, type Template, type TemplateDiff, type TemplateLaunchInput, type GafferOutcomeInput, saveGafferCrew, type GafferCrew, getGafferOutcome, getGafferSettings, getProfile, getYoloSetting, listGafferPathways, listModelFavourites, planGafferOutcome, type GafferOutcomePlan, type Pathway, type GafferPlanPhase, stopGafferOutcome, type GafferOutcome, type GafferProvider, type YoloSetting } from './api'
+  import { ApiError, addGafferPipelines, checkWorkOrder, getGafferCrewOptions, createGafferOutcome, diffGafferTemplate, getGafferCrew, getGafferTemplate, launchGafferTemplate, type Template, type TemplateDiff, type TemplateLaunchInput, type GafferOutcomeInput, saveGafferCrew, type GafferCrew, getGafferOutcome, getGafferSettings, getProfile, getYoloSetting, listGafferPathways, listModelFavourites, planGafferOutcome, type GafferOutcomePlan, type Pathway, type GafferPlanPhase, stopGafferOutcome, type GafferOutcome, type GafferProvider, type YoloSetting } from './api'
   import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalMachines, type FolderProject, type TerminalMachine } from './terminal/api'
   import { imageFiles } from './terminal/upload'
   import ImageAttachment from './ImageAttachment.svelte'
@@ -23,8 +23,8 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
-  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, workOrderKind, workOrderSummary, privateHost, type CrewTier, type WorkOrder } from './gafferOutcome'
-  import { copyText } from './clipboard'
+  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, workOrderKind, workOrderSummary, privateHost, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
+  import { copyLater } from './clipboard'
   import CopyByHand from './CopyByHand.svelte'
   import StageParts from './factory/StageParts.svelte'
   import LaunchReadiness from './factory/LaunchReadiness.svelte'
@@ -94,6 +94,8 @@
   let closed = $state(''), errorLine = $state<HTMLElement>()
   let orderProblems = $state<{ line: number; text: string }[]>([]), problemList = $state<HTMLElement>()
   let orderFrom = $state<Record<CrewTier, boolean>>({ heavy: false, standard: false, light: false })
+  // Whose backups a suggested tier has: the ones the work order names, or the person's saved ones it kept.
+  let orderSpares = $state<Record<CrewTier, '' | 'order' | 'saved'>>({ heavy: '', standard: '', light: '' })
   // A work order that continues an outcome: its pipelines are added to that outcome, whose project, crew, approvals,
   // trust and limits were fixed when it started. Only the pipelines are the person's to change here.
   let adding = $state<GafferOutcome | null>(null)
@@ -265,7 +267,7 @@
   // A tier's first choice as the dialog starts it: the saved crew's where this machine can run it, else the outcome's own agent.
   function startTier(tier: keyof Crew) {
     const member = savedCrew?.[tier], useSaved = savedHere(tier)
-    chosenRoles[tier] = useSaved; editedRoles[tier] = false; droppedEffort[tier] = ''; orderFrom[tier] = false
+    chosenRoles[tier] = useSaved; editedRoles[tier] = false; droppedEffort[tier] = ''; orderFrom[tier] = false; orderSpares[tier] = ''
     crew[tier] = useSaved
       ? { tool: member!.tool!, model: member!.model ?? '', effort: member!.effort ?? '', source: member!.provider ?? '' }
       : { tool, model, effort, source: chosenSource }
@@ -291,16 +293,17 @@
     crewNote = CREW_TIERS.some(({ tier }) => chosenRoles[tier]) ? 'Started from your saved crew.' : ''
   }
   // A work order's crew goes on top of the crew the dialog starts from, again whenever that is started afresh (another
-  // machine), until the person puts the saved crew back. Its tiers take none of the saved backups.
+  // machine), until the person puts the saved crew back. Its tiers keep their saved backups unless it names its own.
   function applyOrderCrew() {
     if (!order?.crew) return
     const out = workOrderCrew(crewSent, order.crew)
+    const spare = (one: { tool: string; model: string; effort?: string; source?: string } | undefined): Spare => ({ tool: one?.tool ?? '', model: one?.model ?? '', effort: one?.effort ?? '', source: one?.source ?? '' })
     for (const { tier } of CREW_TIERS) {
       if (!out.from[tier]) continue
       const one = out.crew[tier]
       crew[tier] = { tool: one.tool, model: one.model, effort: one.effort ?? '', source: '' }
-      backups[tier] = { tool: '', model: '', effort: '' }; more[tier] = []
-      chosenRoles[tier] = true; editedRoles[tier] = false; droppedEffort[tier] = ''; crewSourceExplicit[tier] = false; orderFrom[tier] = true
+      backups[tier] = spare(one.backup); more[tier] = (one.more ?? []).map(spare)
+      chosenRoles[tier] = true; editedRoles[tier] = false; droppedEffort[tier] = ''; crewSourceExplicit[tier] = false; orderFrom[tier] = true; orderSpares[tier] = out.spares[tier]
     }
     crewNote = ''
   }
@@ -645,9 +648,13 @@
   // Back from a work order's plan shows the work order as it was pasted.
   async function back() { if (order) objective = order.text; leaveAdding(); step = 'objective'; await tick(); objectiveBox?.focus() }
   async function copyOutsidePrompt() {
-    const text = outsideAgentPrompt(location.origin, { project: project?.name, pathways: pathways.filter(p => p.enabled).map(p => p.name), savedTiers: savedSettings.map(row => row.tier) })
-    if (await copyText(text)) copied = '✓ Copied. Give it to your agent, then paste what it writes here.'
-    else { copied = ''; promptShown = text }
+    // The crew list is read from what the controller keeps (no machine round trip); a failed read is null, and the
+    // prompt then tells the agent to leave crew out. The copy starts now, inside the click, with the prompt to follow.
+    const id = project?.id, ctx = { project: project?.name, pathways: pathways.filter(p => p.enabled).map(p => p.name), savedTiers: savedSettings.map(row => row.tier) }
+    const crew: Promise<CrewOptions | null | undefined> = id ? getGafferCrewOptions(id, life.signal).catch(() => null) : Promise.resolve(undefined)
+    const done = await copyLater(crew.then(options => outsideAgentPrompt(location.origin, { ...ctx, crew: options })))
+    if (done.ok) copied = '✓ Copied. Give it to your agent, then paste what it writes here.'
+    else { copied = ''; promptShown = done.text }
   }
   // A reply is sent back to Gaffer with the proposal it answers, and the revised plan replaces the rows. The person's
   // words stay in the review as part of the exchange; nothing is saved or started until the existing approve action.
@@ -913,7 +920,7 @@
           </div>
           {#if item.stages?.length}<div class="stage-tiers" role="group" aria-label={`Pipeline ${index + 1} stage tiers`}>
             {#each item.stages as kind (kind)}{@const split = stageParts(item, kind)}{#if split.length > 1}
-            <StageParts {kind} where={`pipeline ${index + 1}`} parts={split} {busy} ready={tier => tierReady[tier]} who={tier => { const one = crew[tier]; return `${one.tool ? chatToolName(one.tool) : 'No agent'}${one.model.trim() ? ` · ${one.model.trim()}` : ' · Agent’s default model'}${one.effort ? ` · ${one.effort} effort` : ''}` }}
+            <StageParts {kind} where={`pipeline ${index + 1}`} parts={split} {busy} whyBy={item.from === 'order' ? 'Suggested by the work order' : 'Gaffer’s assessment'} ready={tier => tierReady[tier]} who={tier => { const one = crew[tier]; return `${one.tool ? chatToolName(one.tool) : 'No agent'}${one.model.trim() ? ` · ${one.model.trim()}` : ' · Agent’s default model'}${one.effort ? ` · ${one.effort} effort` : ''}` }}
               onchange={(at, next) => item.parts = withPart(item, kind, at, next)} onadd={() => item.parts = withNewPart(item, kind)} onjoin={() => item.parts = withoutParts(item, kind)}/>
             {:else}{@const rated = stageTier(kind, item)}{@const member = crew[rated.tier]}
             <div class="stage-tier" class:changed={rated.changed} data-stage={kind}>
@@ -921,7 +928,7 @@
               <select aria-label={`${stageLabel(kind)} tier in pipeline ${index + 1}`} value={rated.tier} onchange={event => setTier(item, kind, event.currentTarget.value)}>{#each CREW_TIERS as choice (choice.tier)}<option value={choice.tier}>{choice.label}</option>{/each}</select>
               <LaunchReadiness ready={tierReady[rated.tier]} label={`${stageLabel(kind)} in pipeline ${index + 1}`}/>
               {#if stageTakesParts(kind)}<button class="link stage-splitter" type="button" disabled={busy} aria-label={`Split ${stageLabel(kind)} in pipeline ${index + 1} into parts`} onclick={() => item.parts = withNewPart(item, kind)}>Split into parts</button>{/if}
-              {#if rated.changed}<p class="stage-why"><strong>{rated.by === 'gaffer' ? item.from === 'order' ? 'Suggested by the work order' : 'Gaffer’s assessment' : 'Your choice'}.</strong> {rated.why || `The default for ${stageLabel(kind).toLowerCase()} is ${tierLabel(rated.standard)}.`} <button class="link" type="button" aria-label={`Put ${stageLabel(kind)} in pipeline ${index + 1} back on ${tierLabel(rated.standard)}`} onclick={() => setTier(item, kind, rated.standard)}>Move back to {tierLabel(rated.standard)} tier</button></p>{/if}
+              {#if rated.changed || rated.why}<p class="stage-why"><strong>{rated.by === 'gaffer' ? item.from === 'order' ? 'Suggested by the work order' : 'Gaffer’s assessment' : 'Your choice'}.</strong> {rated.why || `The default for ${stageLabel(kind).toLowerCase()} is ${tierLabel(rated.standard)}.`}{#if rated.changed} <button class="link" type="button" aria-label={`Put ${stageLabel(kind)} in pipeline ${index + 1} back on ${tierLabel(rated.standard)}`} onclick={() => setTier(item, kind, rated.standard)}>Move back to {tierLabel(rated.standard)} tier</button>{/if}</p>{/if}
             </div>{/if}{/each}
           </div>{/if}
           {#if true}{@const count = (item.stages ?? []).reduce((sum, kind) => sum + Math.max(1, stageParts(item, kind).length), 0)}{@const splits = (item.stages ?? []).filter(kind => stageParts(item, kind).length > 1).length}<p class="hint">{item.stages?.length ?? 0} {item.stages?.length === 1 ? 'stage' : 'stages'}{splits ? `, ${splits} split into parts: ${count} agent sessions in all, one after another.` : ', each in an agent session of its own.'}</p>{/if}
@@ -1104,19 +1111,20 @@
                 {#if crew[item.tier].tool === 'cline' && machine?.capabilities?.acpProvider}<div class="crew-source"><ClineSourceSelect label={`${item.label} source`} value={crew[item.tier].source ?? ''} saved={crew[item.tier].source || savedSource} offered={sourceOffered} disabled={planning || busy} onchange={next => pickCrewSource(item.tier, next)} onsaved={next => savedSource = next} /></div>{/if}
                 <div class="crew-backup" role="group" aria-label={`${item.label} backup`}>
                   <span class="crew-slot">Backup</span>
-                  <select aria-label={`${item.label} backup agent`} bind:value={backups[item.tier].tool} disabled={planning || busy || !tools.length} onchange={() => { backups[item.tier].model = ''; backups[item.tier].effort = ''; backups[item.tier].source = ''; if (!backups[item.tier].tool) more[item.tier] = [] }}><option value="">No backup</option>{@render awayAgent(backups[item.tier].tool)}{#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}</select>
+                  <select aria-label={`${item.label} backup agent`} bind:value={backups[item.tier].tool} disabled={planning || busy || !tools.length} onchange={() => { orderSpares[item.tier] = ''; backups[item.tier].model = ''; backups[item.tier].effort = ''; backups[item.tier].source = ''; if (!backups[item.tier].tool) more[item.tier] = [] }}><option value="">No backup</option>{@render awayAgent(backups[item.tier].tool)}{#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}</select>
                   {#if backups[item.tier].tool}
                     <GafferModelSelect label={`${item.label} backup model`} tool={backups[item.tier].tool} bind:value={backups[item.tier].model} machine={offeredFor(backups[item.tier].tool)} {favourites} host={machine?.host ?? ''} disabled={planning || busy}/>
                     <select aria-label={`${item.label} backup effort`} bind:value={backups[item.tier].effort} disabled={planning || busy || efforts(backups[item.tier].tool).length < 2}>{#each efforts(backups[item.tier].tool) as level (level)}<option value={level}>{level ? `${level[0].toUpperCase()}${level.slice(1)} effort` : efforts(backups[item.tier].tool).length < 2 ? 'No effort setting' : 'Default effort'}</option>{/each}</select>
                     {#if backups[item.tier].tool === 'cline' && machine?.capabilities?.acpProvider}<div class="crew-source"><ClineSourceSelect label={`${item.label} backup source`} value={backups[item.tier].source ?? ''} saved={backups[item.tier].source || savedSource} offered={sourceOffered} disabled={planning || busy} onchange={next => backups[item.tier].source = next} onsaved={next => savedSource = next} /></div>{/if}
                     {#each more[item.tier] as extra, n (n)}
                       <span class="crew-slot">Then</span>
-                      <select aria-label={`${item.label} backup ${n + 2} agent`} bind:value={extra.tool} disabled={planning || busy} onchange={() => { if (!extra.tool) more[item.tier] = more[item.tier].filter((_, at) => at !== n); else { extra.model = ''; extra.effort = ''; extra.source = '' } }}><option value="">Remove this backup</option>{@render awayAgent(extra.tool)}{#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}</select>
+                      <select aria-label={`${item.label} backup ${n + 2} agent`} bind:value={extra.tool} disabled={planning || busy} onchange={() => { orderSpares[item.tier] = ''; if (!extra.tool) more[item.tier] = more[item.tier].filter((_, at) => at !== n); else { extra.model = ''; extra.effort = ''; extra.source = '' } }}><option value="">Remove this backup</option>{@render awayAgent(extra.tool)}{#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}</select>
                       <GafferModelSelect label={`${item.label} backup ${n + 2} model`} tool={extra.tool} bind:value={extra.model} machine={offeredFor(extra.tool)} {favourites} host={machine?.host ?? ''} disabled={planning || busy}/>
                       <select aria-label={`${item.label} backup ${n + 2} effort`} bind:value={extra.effort} disabled={planning || busy || efforts(extra.tool).length < 2}>{#each efforts(extra.tool) as level (level)}<option value={level}>{level ? `${level[0].toUpperCase()}${level.slice(1)} effort` : efforts(extra.tool).length < 2 ? 'No effort setting' : 'Default effort'}</option>{/each}</select>
                       {#if extra.tool === 'cline' && machine?.capabilities?.acpProvider}<div class="crew-source"><ClineSourceSelect label={`${item.label} backup ${n + 2} source`} value={extra.source ?? ''} saved={extra.source || savedSource} offered={sourceOffered} disabled={planning || busy} onchange={next => extra.source = next} onsaved={next => savedSource = next} /></div>{/if}
                     {/each}
-                    {#if more[item.tier].length < MAX_BACKUPS - 1}<button class="link crew-more" type="button" disabled={planning || busy} aria-label={`Add another backup for ${item.label}`} onclick={() => more[item.tier] = [...more[item.tier], { tool: tools.find(id => id !== backups[item.tier].tool) ?? tools[0] ?? '', model: '', effort: '' }]}>Add another backup</button>{/if}
+                    {#if orderSpares[item.tier]}<span class="crew-spares-from">{orderSpares[item.tier] === 'order' ? 'Backups named by the work order, for this outcome only.' : 'Your saved backups for this tier are kept.'}</span>{/if}
+                    {#if more[item.tier].length < MAX_BACKUPS - 1}<button class="link crew-more" type="button" disabled={planning || busy} aria-label={`Add another backup for ${item.label}`} onclick={() => { orderSpares[item.tier] = ''; more[item.tier] = [...more[item.tier], { tool: tools.find(id => id !== backups[item.tier].tool) ?? tools[0] ?? '', model: '', effort: '' }] }}>Add another backup</button>{/if}
                   {:else}<span class="crew-none">Stages stay on the first choice.</span>{/if}
                 </div>
               </div>{/each}
@@ -1154,7 +1162,7 @@
   .steps{list-style:none;display:flex;gap:6px 18px;flex-wrap:wrap;margin:0;padding:0 0 12px;border-bottom:1px solid var(--line);color:var(--muted);font-size:0.875rem}.steps li{display:flex;align-items:center;gap:8px}.steps .n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid var(--line-strong);font-variant-numeric:tabular-nums;font-size:0.875rem}.steps li[aria-current]{color:var(--ink);font-weight:600}.steps li[aria-current] .n,.steps li.done .n{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
   .crew-backup{grid-column:1/-1;display:grid;grid-template-columns:subgrid;gap:6px 10px;align-items:start}.crew-slot{align-self:start;line-height:44px;font-size:0.875rem;font-weight:600;color:var(--muted)}.crew-none{grid-column:3/-1;align-self:start;line-height:44px;font-size:0.875rem;color:var(--muted)}.crew-row select{width:100%;min-width:0}
   .balance{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);align-items:center;gap:6px 10px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}.balance label{font-weight:600;line-height:1.3}.percent{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;color:var(--ink)}.percent input{width:5.5rem;min-height:44px;text-align:right;font-variant-numeric:tabular-nums}.balance+.hint{margin-top:8px}@media(max-width:479px){.balance{grid-template-columns:1fr}}
-  .crew-more{grid-column:2/-1;justify-self:start;min-height:44px;font-size:0.875rem}.crew-reset{margin-left:auto}
+  .crew-more{grid-column:2/-1;justify-self:start;min-height:44px;font-size:0.875rem}.crew-spares-from{grid-column:2/-1;font-size:0.875rem;color:var(--muted)}.crew-reset{margin-left:auto}
   .saved-crew{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
   .saved-crew h3{margin:0;font:600 14px var(--sans)}
   .saved-crew-list{margin:0;display:grid;gap:4px}

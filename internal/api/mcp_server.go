@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -270,15 +272,12 @@ func (s *server) mcpDo(ctx context.Context, api http.Handler, access mcpAccess, 
 		}
 	}
 	raw, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(context.WithValue(ctx, userContextKey{}, access.User), method, origin+path+"?"+query.Encode(), bytes.NewReader(raw))
+	ctx = context.WithValue(context.WithValue(ctx, userContextKey{}, access.User), mcpClientKey{}, access.Connection.Name)
+	req, err := http.NewRequestWithContext(ctx, method, origin+path+"?"+query.Encode(), bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Reet-Source", "mcp")
-	if access.Connection.Name != "" {
-		req.Header.Set("X-Reet-Client", access.Connection.Name)
-	}
 	w := &mcpBuffer{header: make(http.Header)}
 	api.ServeHTTP(w, req)
 	if w.err != nil {
@@ -408,6 +407,9 @@ func (s *server) executeMCP(ctx context.Context, api http.Handler, access mcpAcc
 	if mcpFactoryTool(name) {
 		return s.executeMCPFactory(ctx, access, name, args)
 	}
+	if name == "reet_list_machines" {
+		return s.mcpListMachines(access, args)
+	}
 	if name == "reet_forget_machine" || name == "reet_merge_machines" {
 		return s.executeMCPMachines(ctx, api, access, origin, name, args)
 	}
@@ -420,7 +422,7 @@ func (s *server) executeMCP(ctx context.Context, api http.Handler, access mcpAcc
 	query := url.Values{}
 	body := map[string]any{}
 	for key, value := range args {
-		knownKey := key == "response_format" || key == "limit" || key == "offset"
+		knownKey := key == "response_format" || key == "limit" || key == "offset" || key == "compact" || key == "seen_within_days"
 		if !knownKey {
 			body[key] = value
 		}
@@ -585,16 +587,29 @@ func (s *server) executeMCP(ctx context.Context, api http.Handler, access mcpAcc
 		meta["counts"] = data["counts"]
 	case "reet_list_environments":
 		filtered := []any{}
+		seen := func(env any) float64 { at, _ := env.(map[string]any)["lastSeen"].(float64); return at }
+		since := 0.0
+		if days, ok := args["seen_within_days"].(float64); ok {
+			since = float64(time.Now().UnixMilli()) - days*24*60*60*1000
+		}
 		for _, item := range items {
 			env := item.(map[string]any)
-			if host := str("host"); host != "" && env["host"] != host {
+			if host := str("host"); host != "" && env["host"] != host || seen(env) < since {
 				continue
 			}
 			skills, _ := mcpItems(env, "skills")
 			delete(env, "skills")
 			env["skillCount"] = len(skills)
+			// The scan's report on each skill can be longer than a whole answer; compact keeps its state and a count.
+			if content, ok := env["content"].(map[string]any); ok && args["compact"] == true {
+				reported, _ := mcpItems(content, "skills")
+				delete(content, "skills")
+				content["skillCount"] = len(reported)
+			}
 			filtered = append(filtered, env)
 		}
+		// Most recently seen first, so machines long gone do not fill the first page.
+		slices.SortStableFunc(filtered, func(a, b any) int { return int(seen(b) - seen(a)) })
 		items = filtered
 	case "reet_get_environment":
 		found := false

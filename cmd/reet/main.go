@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -28,6 +29,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/meta"
 	"github.com/eyupio/reet.sh/internal/notify"
 	"github.com/eyupio/reet.sh/internal/oidc"
+	"github.com/eyupio/reet.sh/internal/ollamacloud"
 	"github.com/eyupio/reet.sh/internal/scan"
 	"github.com/eyupio/reet.sh/internal/setup"
 	"github.com/eyupio/reet.sh/internal/skillfetch"
@@ -171,6 +173,7 @@ Configuration (environment variables):
   REET_MAIL_OUTBOX_DIR  Local dev only: write emails here instead of sending
   REET_TOPICS     off to disable topic seeding
   REET_REFRESH    off to disable background metadata refresh
+  REET_EVENTS_KEEP_DAYS  Days of activity to keep (default 365; 0 keeps it for ever)
   REET_RELAY_MAP_URL  Optional HTTPS Tailcat relay map for private agent connections
   REET_OIDC_ISSUER    Turn on sign-in through an identity provider (see docs/single-sign-on.md;
                       also REET_OIDC_CLIENT_ID, REET_OIDC_CLIENT_SECRET[_FILE], REET_OIDC_*)
@@ -281,6 +284,10 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	keepDays, err := eventsKeepDays(os.Getenv("REET_EVENTS_KEEP_DAYS"))
+	if err != nil {
+		return err
+	}
 	publicURL := os.Getenv("REET_PUBLIC_URL")
 	if publicURL == "" {
 		publicURL = terminalControl.PublicURL()
@@ -311,7 +318,7 @@ func serve() error {
 	} else if rep.Created > 0 || rep.Failed > 0 {
 		log.Printf("projects migration: %d accounts, %d folder projects made, %d accounts to try again", rep.Users, rep.Created, rep.Failed)
 	}
-	pruneExpired(st)
+	pruneExpired(st, keepDays)
 	_, _ = st.PruneMail()
 	mode := api.AuthMode(os.Getenv("REET_AUTH"))
 	if terminalControl.AuthMode() != "" {
@@ -359,6 +366,18 @@ func serve() error {
 	queue := &mail.Queue{Store: st, Settings: mailSettings}
 	mailer := &mail.Mailer{Store: st, Settings: mailSettings, Queue: queue}
 	notifier := &notify.Service{Store: st, Mail: mailer}
+	backups.OnScheduledFailure(func(ownerID int64, reason string) {
+		if ownerID != 0 {
+			return // a person's own shelf copy shows its failure on their Backups page
+		}
+		now := time.Now()
+		// One notice a day while it keeps failing.
+		if err := notifier.Emit(ctx, notify.Event{Type: "staff_backup_failed", Key: "backup-failed:" + now.UTC().Format("2006-01-02"),
+			Title: "A scheduled backup failed", Body: reason, Link: "/admin/backups", Tone: "warning",
+			Data: mail.Data{Actor: reason, When: now}}); err != nil {
+			log.Printf("backups: telling the administrators failed: %v", err)
+		}
+	})
 	go queue.Loop(ctx, time.Minute)
 	go notifier.Loop(ctx, time.Hour)
 	mailNow := mailSettings.Current()
@@ -370,6 +389,7 @@ func serve() error {
 		strings.EqualFold(strings.TrimSpace(os.Getenv("REET_SIGNUP")), "true")
 	releases := agentupdate.NewChecker()
 	go releases.Info(context.Background())
+	ollamaCloud := ollamacloud.New(os.Getenv("OLLAMA_API_KEY"))
 	h := api.New(st, meta.Default(os.Getenv("SKILLS_SH_TOKEN")), os.Getenv("REET_TOKEN"),
 		api.WithRemoteTerminals(terminalControl.Enabled()),
 		api.WithAuthMode(mode), api.WithVersion(version, commit), api.WithDebug(os.Getenv("REET_LOG") == "debug"),
@@ -379,7 +399,7 @@ func serve() error {
 		api.WithPrivateConnection(bcfg.Sealer, os.Getenv("REET_RELAY_MAP_URL")),
 		api.WithGafferProviders(bcfg.Sealer),
 		api.WithSkillFetcher(skillfetch.Fetcher{}), // the guarded default client
-		api.WithReleaseChecker(releases), api.WithOIDC(sso))
+		api.WithReleaseChecker(releases), api.WithOIDC(sso), api.WithOllamaCloud(ollamaCloud))
 	defer func() { terminalControl.Close(); h.Close() }()
 	if err := terminalControl.Serve(h.SetRemoteTerminals, h.RemoteTerminalsAvailable, terminalcontrol.Options{Configure: h.ConfigureTerminalOrigin, Reason: h.RemoteTerminalsReason, PublicURL: h.RemoteTerminalPublicURL, AuthMode: h.RemoteTerminalAuthMode}); err != nil {
 		return err
@@ -400,8 +420,10 @@ func serve() error {
 	mux.Handle("/", api.WithHostedPages(h, web.Handler(publicURL, web.WithSignedIn(h.SignedIn), web.WithPublicPage(publicPageFor(st)), web.WithSitemapURLs(publicURLsFor(st)))))
 	srv := &http.Server{Addr: env("REET_ADDR", ":8080"), Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go reportServer(ctx, st)
-	go pruneEvery(ctx, st, time.Hour)
+	go pruneEvery(ctx, st, keepDays, time.Hour)
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -411,20 +433,38 @@ func serve() error {
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	// ListenAndServe returns as soon as Shutdown starts; the store must stay
+	// open until the requests in flight have finished.
+	<-drained
 	return nil
 }
 
-// pruneExpired drops events older than a year and the sessions and invites
-// that have run out.
-func pruneExpired(st *store.Store) {
-	_ = st.PruneEvents(time.Now().AddDate(-1, 0, 0).UnixMilli())
+// eventsKeepDays reads REET_EVENTS_KEEP_DAYS, how many days of activity are
+// kept: 365 when it is not set, and 0 to keep activity for ever.
+func eventsKeepDays(v string) (int, error) {
+	if v == "" {
+		return 365, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("REET_EVENTS_KEEP_DAYS must be a whole number of days, or 0 to keep activity for ever: got %q", v)
+	}
+	return n, nil
+}
+
+// pruneExpired drops events older than keepDays days (none when it is 0) and
+// the sessions and invites that have run out.
+func pruneExpired(st *store.Store, keepDays int) {
+	if keepDays > 0 {
+		_ = st.PruneEvents(time.Now().AddDate(0, 0, -keepDays).UnixMilli())
+	}
 	_ = st.PruneSessions(time.Now().UnixMilli())
 	_ = st.PruneInvites(time.Now().UnixMilli())
 }
 
 // pruneEvery repeats the start-up prune while the controller runs, so one
 // that is never restarted does not keep them for good.
-func pruneEvery(ctx context.Context, st *store.Store, every time.Duration) {
+func pruneEvery(ctx context.Context, st *store.Store, keepDays int, every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
@@ -432,7 +472,7 @@ func pruneEvery(ctx context.Context, st *store.Store, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			pruneExpired(st)
+			pruneExpired(st, keepDays)
 		}
 	}
 }

@@ -77,6 +77,7 @@ func TestIntegrationSkillLimits(t *testing.T) {
 		"pipelines": "Pipelines in one work order", "objective_bytes": "Objective (bytes)", "brief_bytes": "Pipeline brief (bytes)",
 		"parts": "Parts in one split stage (at most)", "part_brief_bytes": "Part brief (bytes)", "criteria": "Criteria in one pipeline",
 		"criterion_bytes": "One criterion (bytes)", "title_runes": "Pipeline or part title (characters)",
+		"backups": "Backups for one tier of the crew", "tier_why_bytes": "A tier's reason (bytes)",
 	}
 	limits := gaffer.WorkOrderLimits()
 	if len(labels) != len(limits) {
@@ -146,5 +147,46 @@ func TestIntegrationSkillReportExampleIsTheGolden(t *testing.T) {
 	}
 	if block+"\n" != string(want) {
 		t.Fatalf("the example in work-report.md differs from the golden report:\n%s", block)
+	}
+}
+
+// Every crew:, tiers: and tier: example in the topics, fenced or inline, is
+// one the parser takes: backups after >, and a tier's reason in brackets.
+func TestIntegrationSkillEveryCrewAndTierExampleParses(t *testing.T) {
+	span := regexp.MustCompile("`((?:crew|tiers?): [^`<]+)`|(?m)^((?:crew|tiers?): [^<\n]+)$")
+	seen := map[string]int{}
+	for _, name := range []string{"SKILL.md", "tiers-and-crew.md", "work-order.md", "mcp.md", "continuing.md"} {
+		for _, m := range span.FindAllStringSubmatch(contractTopic(t, name), -1) {
+			line := strings.Join(strings.Fields(m[1]+m[2]), " ")
+			if strings.Contains(line, " or ") {
+				continue // a sentence about the form, such as tier: light, standard or heavy
+			}
+			key, _, _ := strings.Cut(line, ":")
+			crew, tiers, part := "", "", ""
+			switch key {
+			case "crew":
+				crew = line + "\n"
+			case "tiers":
+				tiers = line + "\n"
+			default:
+				part = "\n### Part: code / A\n" + line + "\n\nOne.\n\n### Part: code / B\n\nTwo.\n"
+			}
+			order := "---\nreet: work-order/1\nobjective: Do it\n" + crew + "---\n\n## Pipeline: One\nstages: plan, design, code, review, test, pr\n" + tiers + "\nBrief.\n" + part
+			if _, problems := gaffer.ParseWorkOrder(order); len(problems) > 0 {
+				t.Errorf("%s: %q does not parse: %v", name, line, problems)
+			}
+			seen[key]++
+			if strings.Contains(line, ">") {
+				seen["backups"]++
+			}
+			if strings.Contains(line, "(") {
+				seen["reasons"]++
+			}
+		}
+	}
+	for _, key := range []string{"crew", "tiers", "tier", "backups", "reasons"} {
+		if seen[key] == 0 {
+			t.Errorf("no %s example was found in the topics: %v", key, seen)
+		}
 	}
 }

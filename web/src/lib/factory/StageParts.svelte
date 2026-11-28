@@ -5,9 +5,10 @@
   import LaunchReadiness from './LaunchReadiness.svelte'
   import type { StageReadiness } from './launchReadiness'
 
-  let { kind, where, parts, busy = false, who, ready, onchange, onadd, onjoin }: {
+  let { kind, where, parts, busy = false, whyBy = 'Gaffer’s assessment', who, ready, onchange, onadd, onjoin }: {
     kind: string; /** Which pipeline this is, in words, for the controls' names: "pipeline 2" or a pipeline's title. */ where: string
     parts: StagePart[]; busy?: boolean
+    /** Whose reason a part's `why` is: Gaffer's, or the work order's the plan was read from. */ whyBy?: string
     /** The agent, model and effort a tier means here, in words. */ who: (tier: StagePart['tier']) => string
     /** What a tier will run on, before approval; drawn under each part. */ ready?: (tier: StagePart['tier']) => StageReadiness
     /** One part changed, or was removed when `next` is null. */ onchange: (index: number, next: Partial<StagePart> | null) => void
@@ -25,8 +26,8 @@
     <button class="link remove" type="button" disabled={busy} aria-label={`Remove part ${at + 1} of ${name} in ${where}`} onclick={() => onchange(at, null)}>Remove</button>
     <textarea aria-label={`Part ${at + 1} brief`} placeholder="What this part does. Its agent sees only this and the handover from the part before." rows="2" maxlength="1000" value={part.brief} disabled={busy} oninput={event => onchange(at, { brief: event.currentTarget.value })}></textarea>
     {#if ready}<LaunchReadiness ready={ready(part.tier)} label={`part ${at + 1} of ${name} in ${where}`}/>
-      {#if part.why}<span class="who"><span class="why"><strong>Gaffer’s assessment.</strong> {part.why}</span></span>{/if}
-    {:else}<span class="who">{who(part.tier)}{#if part.why}<span class="why"><strong>Gaffer’s assessment.</strong> {part.why}</span>{/if}</span>{/if}
+      {#if part.why}<span class="who"><span class="why"><strong>{whyBy}.</strong> {part.why}</span></span>{/if}
+    {:else}<span class="who">{who(part.tier)}{#if part.why}<span class="why"><strong>{whyBy}.</strong> {part.why}</span>{/if}</span>{/if}
   </div>{/each}
   {#if parts.length < MAX_STAGE_PARTS}<button class="link add" type="button" disabled={busy} aria-label={`Add a part to ${name} in ${where}`} onclick={onadd}>Add a part</button>{/if}
 </div>

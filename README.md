@@ -162,7 +162,7 @@ The default `REET_AUTH=accounts` creates one owner through the setup page on fir
 | `REET_DATA_PATH` | `./data` | Host folder for the database. Must exist and be writable by `REET_UID:REET_GID`. |
 | `REET_UID`, `REET_GID` | `1000` | User the container runs as. `init-env.sh` sets these to `id -u` / `id -g`. |
 | `REET_PORT` | `8080` | Host port for the UI. |
-| `REET_VERSION` | `latest` | Compose image tag; when exported, also selects CLI installs/upgrades (`latest`, `dev`, or a release tag). Compose additionally accepts `sha-<short>`. |
+| `REET_VERSION` | `latest` | Compose image tag; when exported, also selects CLI installs/upgrades (`latest`, `dev`, or a release tag). `latest` is the newest stable release; `dev` follows main and is unreleased. Compose additionally accepts `sha-<short>`. |
 | `REET_AUTH` | `accounts` | `accounts` (owner setup and sessions), `token` (the single `REET_TOKEN`) or `none` (trusted LAN, no sign-in). |
 | `REET_TOKEN` | empty | Accounts mode: setup bootstrap and fallback scan token until a personal token exists. Token mode: the only credential. Empty means no token. |
 | `REET_SIGNUP` | empty | Set to `open` to allow self-serve member accounts. Empty keeps accounts invite-only. |
@@ -180,12 +180,14 @@ The default `REET_AUTH=accounts` creates one owner through the setup page on fir
 | `REET_PUBLIC_URL` | empty | Canonical public origin, also the default for links in email. |
 | `REET_MAIL_OUTBOX_DIR` | empty | Local development only: write each email here as `.eml`/`.html` instead of sending it. Never set this on a public instance. |
 | `SKILLS_SH_TOKEN` | empty | Optional skills.sh API token (needs a Vercel OIDC token, so it can't be generated). Without it, reet reads the public skills.sh pages. |
+| `OLLAMA_API_KEY` | empty | Optional Ollama Cloud account key. When set, the Usage page shows the account's own request, spend and token totals from ollama.com; without it the card says usage is not configured. The key stays on the server and is never sent to a browser. |
 | `REET_LOG` | empty | Set to `debug` for one line per metadata fetch; writes are always logged without tokens. |
 | `REET_TOPICS` | empty | Set to `off` to stop the daily skills.sh topic seed (nine read-only page fetches a day). |
 | `REET_ENV` | hostname | Stable name for this machine in scan/sync/server reports. |
 | `REET_CONTROLLER_URL` | empty | Optional remote controller to receive a server process's scans every minute. |
 | `REET_CONTROLLER_TOKEN` | empty | Personal token from the remote controller account; separate from this instance's bootstrap token. |
 | `REET_REFRESH` | empty | Set to `off` to stop the six-hourly metadata refresh (the 50 oldest skills, two seconds apart). |
+| `REET_EVENTS_KEEP_DAYS` | `365` | Days of activity (the audit trail) to keep; older rows are deleted hourly. `0` keeps it for ever. Anything but a whole number of days stops the start. |
 | `REET_RELAY_MAP_URL` | empty | Optional HTTPS Tailcat relay map for private agent connections. Empty uses the Tailcat default. It must be reachable by the controller; it is never returned to a browser. |
 | `REET_BACKUP_KEY` | generated | Passphrase that seals every backup and every stored destination secret. Use `reet backup keygen`, and keep a copy away from this machine. Empty generates `data/backup.key` on first start. |
 | `REET_BACKUP_DIR` | `<data>/backups` | Where this machine keeps copies. |
@@ -219,7 +221,7 @@ mkdir -p data
 
 If the container exits with "unable to open database file", the data folder isn't writable by `REET_UID:REET_GID`; fix it with `chown -R "$(id -u):$(id -g)" data` and restart.
 
-(The `reet` server itself reads `REET_ADDR` (default `:8080`), `REET_DATA_DIR`, `REET_TOKEN` and `SKILLS_SH_TOKEN`; compose maps the settings above onto them.)
+(The `reet` server itself reads `REET_ADDR` (default `:8080`), `REET_DATA_DIR`, `REET_TOKEN`, `SKILLS_SH_TOKEN` and `OLLAMA_API_KEY`; compose maps the settings above onto them.)
 
 ## Install the binary
 
@@ -551,7 +553,7 @@ The whole UI design studies compare Library, Workbench and Focus across the sign
 
 Version tags also publish checksummed Linux and macOS binaries through the [binary release workflow](.github/workflows/release.yml).
 
-The `Dockerfile` builds the UI and the binary and cross-compiles for `linux/amd64` and `linux/arm64`. The GitHub Actions workflow tests every push and publishes `ghcr.io/eyupio/reet.sh` (`latest`, `vX.Y.Z` and `sha-<short>` tags) from `main` and version tags.
+The `Dockerfile` builds the UI and the binary and cross-compiles for `linux/amd64` and `linux/arm64`. The GitHub Actions workflow tests every push and publishes `ghcr.io/eyupio/reet.sh`: `dev` and `sha-<short>` from `main`, and `vX.Y.Z` and `latest` from a version tag. `latest` moves only on a stable release, so a routine `docker compose pull` never runs unreleased code.
 
 
 ## Project layout

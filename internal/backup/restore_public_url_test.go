@@ -82,7 +82,7 @@ func TestTheChecklistNamesEverySettingTheServerReads(t *testing.T) {
 			named[n] = true
 		}
 	}
-	pattern := regexp.MustCompile(`REET_[A-Z0-9_]+|SKILLS_SH_TOKEN`)
+	pattern := regexp.MustCompile(`REET_[A-Z0-9_]+|SKILLS_SH_TOKEN|OLLAMA_API_KEY`)
 	found := map[string]string{}
 	read := func(path, from, to string) {
 		raw, err := os.ReadFile(path)

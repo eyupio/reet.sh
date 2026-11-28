@@ -54,7 +54,7 @@ The first line after the opening `---` is `reet: work-order/1`. Each key is give
 | `reet` | Required. `work-order/1`. Any other version is refused. |
 | `objective` | Required, unless `continues` is given. The outcome in plain text. |
 | `project` | Optional. A project's name, matched exactly in any letter case. No match is not an error: the person chooses the project. Never an id or a path. |
-| `crew` | Optional. Who should do the work, per tier. See [tiers-and-crew.md](tiers-and-crew.md). |
+| `crew` | Optional. Who should do the work, per tier, with up to 3 backups each after `>`: `heavy=claude/opus/high > codex`. A model may hold slashes (`opencode/anthropic/claude-sonnet-4-5`); the last part is an effort only when it is an effort the crew list gives (`low` to `max`, or `ultra`), never `default`. Name only what reet's crew list offers. See [tiers-and-crew.md](tiers-and-crew.md). |
 | `pathway` | Optional. A saved pathway's exact name. See [pathways.md](pathways.md). |
 | `continues` | Optional. An outcome's id from a work report. See [continuing.md](continuing.md). |
 
@@ -93,7 +93,9 @@ four. Parts of a stage run in the order written.
 ### Tiers
 
 `tiers:` gives a stage's tier as `<stage>=<tier>` pairs, each stage once, for example
-`tiers: code=heavy, review=standard`. A part's own `tier:` line, directly under its heading, overrides it. See [tiers-and-crew.md](tiers-and-crew.md).
+`tiers: code=heavy, review=standard`. A part's own `tier:` line, directly under its heading, overrides it. Either may
+give its reason in brackets after the tier, such as `code=heavy (parses untrusted input)` or `tier: heavy (streams
+rows)`. See [tiers-and-crew.md](tiers-and-crew.md), which also lists the refusals for backups and reasons.
 
 ### Criteria
 
@@ -115,6 +117,8 @@ These are the figures this controller enforces, read from the code.
 | Criteria in one pipeline | 10 |
 | One criterion (bytes) | 240 |
 | Pipeline or part title (characters) | 80 |
+| Backups for one tier of the crew | 3 |
+| A tier's reason (bytes) | 300 |
 
 A figure over its limit is refused; nothing is clipped.
 

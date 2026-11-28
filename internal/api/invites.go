@@ -56,7 +56,7 @@ func (s *server) adminInvite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	s.event(actor.ID, "ui", "invite", "", map[string]any{"email": email, "role": role})
+	s.event(actor.ID, eventSource(r), "invite", "", map[string]any{"email": email, "role": role})
 	emailed := false
 	if s.mail != nil && s.mail.Delivers() {
 		if err := s.mail.Invite(r.Context(), email, role, s.mailBase(r)+"/join?token="+raw, expires, actor.Name); err != nil {
@@ -136,7 +136,7 @@ func (s *server) join(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "could not start a session")
 		return
 	}
-	s.event(user.ID, "ui", "join", "", map[string]any{"name": user.Name, "email": user.Email})
+	s.event(user.ID, eventSource(r), "join", "", map[string]any{"name": user.Name, "email": user.Email})
 	if s.mail != nil {
 		if err := s.mail.Welcome(r.Context(), user); err != nil {
 			log.Printf("email: queueing a welcome: %v", err)

@@ -54,6 +54,9 @@ type GafferOutcomeStage struct {
 	// TierWhy is Gaffer's reason where the tier is its own assessment.
 	Tier    string `json:"tier,omitempty"`
 	TierWhy string `json:"tierWhy,omitempty"`
+	// TierWhyFrom is "work-order" where TierWhy is a work order's reason, not
+	// Gaffer's; empty otherwise, as on every outcome stored before it.
+	TierWhyFrom string `json:"tierWhyFrom,omitempty"`
 	// TierFrom is the tier the stage had before it was sent back and moved up
 	// one, which it is only once; empty when it was not moved.
 	TierFrom string `json:"tierFrom,omitempty"`

@@ -26,6 +26,8 @@ const (
 	TplTicketReply     = "ticket_reply"
 	TplTicketAssigned  = "ticket_assigned"
 	TplStaffNewAccount = "staff_new_account"
+	TplBackupFailed    = "backup_failed"
+	TplMachineOffline  = "machine_offline"
 )
 
 // Data is what a message is written from.
@@ -41,7 +43,9 @@ type Data struct {
 	Base     string
 	Inviter  string
 	Instance string
-	Why      string
+	// Machine is the machine a notice is about, by the name it enrolled with.
+	Machine string
+	Why     string
 	// Audience is managers or members, for a team notice's footer.
 	Audience string
 	When     time.Time
@@ -81,7 +85,8 @@ func Templates() []string {
 	return []string{
 		TplPasswordReset, TplPasswordChanged, TplInvite, TplWelcome, TplTest,
 		TplTeamMemberJoined, TplTeamMemberLeft, TplTeamMemberRole, TplTeamListShared,
-		TplTicketOpened, TplTicketReply, TplTicketAssigned, TplStaffNewAccount,
+		TplTicketOpened, TplTicketReply, TplTicketAssigned, TplStaffNewAccount, TplBackupFailed,
+		TplMachineOffline,
 	}
 }
 
@@ -238,6 +243,21 @@ var messages = map[string]func(Data) Content{
 			Why:    or(d.Why, "You were sent this because a support ticket was assigned to you."),
 		}
 	},
+	TplBackupFailed: func(d Data) Content {
+		return Content{
+			Subject:   "A scheduled backup failed",
+			Preheader: "The scheduled backup of this reet instance did not complete.",
+			Heading:   "A scheduled backup failed",
+			Tone:      "warning",
+			Intro: []string{
+				hello(d),
+				"The scheduled backup on " + at(d.When) + " did not complete. Until it does, the newest copy you could restore is an older one.",
+			},
+			Facts:  []Fact{{"What went wrong", or(d.Actor, "not recorded")}},
+			Button: &Link{Label: "Open Backups", URL: d.Link},
+			Why:    or(d.Why, "You were sent this because you administer this reet instance."),
+		}
+	},
 	TplStaffNewAccount: func(d Data) Content {
 		return Content{
 			Subject:   "New account: " + or(d.Actor, d.Email),
@@ -250,6 +270,23 @@ var messages = map[string]func(Data) Content{
 			Facts:  []Fact{{"Name", or(d.Actor, "not given")}, {"Email", d.Email}, {"Role", or(d.Role, "member")}},
 			Button: &Link{Label: "Open Users", URL: d.Link},
 			Why:    or(d.Why, "You were sent this because you are on support for this reet instance."),
+		}
+	},
+	TplMachineOffline: func(d Data) Content {
+		machine := or(d.Machine, "One of your machines")
+		return Content{
+			Subject:   "Machine offline: " + or(d.Machine, "one of your machines"),
+			Preheader: machine + " has been disconnected from reet for more than " + minutes(d.Minutes) + ".",
+			Heading:   "A machine went offline",
+			Tone:      "warning",
+			Intro: []string{
+				hello(d),
+				machine + " lost its connection to reet on " + at(d.When) + " and has not come back. Sessions on it cannot be reached until it reconnects.",
+			},
+			Facts:  []Fact{{"Machine", or(d.Machine, "not named")}, {"Disconnected", at(d.When)}},
+			Button: &Link{Label: "Open Machines", URL: d.Link},
+			After:  []string{"A machine you paused or removed is not reported. If it was switched off on purpose, there is nothing to do."},
+			Why:    or(d.Why, "You were sent this because this machine is enrolled to your account."),
 		}
 	},
 	TplTicketOpened: func(d Data) Content {

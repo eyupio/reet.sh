@@ -364,7 +364,7 @@ func (s *server) machineModelsRefresh(w http.ResponseWriter, r *http.Request) {
 	if row.State == store.MachineModelsListed {
 		count = len(row.Models)
 	}
-	s.event(uid, "ui", "machine-models-read", "", map[string]any{
+	s.event(uid, eventSource(r), "machine-models-read", "", map[string]any{
 		"machine": agent, "tool": in.Tool, "state": row.State, "count": count,
 	})
 	if row.State == store.MachineModelsFailed && row.Reason == terminalproto.ModelsConflict {

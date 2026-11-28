@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -26,6 +27,8 @@ type pendingUpdate struct {
 	Previous   string `json:"previous"`
 	Started    int64  `json:"started"`
 	Attempts   int    `json:"attempts,omitempty"`
+	// Starts counts the processes that started with this marker in place.
+	Starts int `json:"starts,omitempty"`
 }
 
 func pendingUpdatePath(config string) string { return config + ".update" }
@@ -143,12 +146,31 @@ func shouldRollback(err error, started int64, at time.Time) bool {
 
 // undoPendingUpdate is used when the process could not re-exec after the new
 // binary was written: put the old bytes back so a later service restart does
-// not pick up an update nobody verified.
-func undoPendingUpdate(config string) {
+// not pick up an update nobody verified. A target too old to read the marker
+// has none, so the previous binary is found beside the target, not through it.
+func undoPendingUpdate(config, target string) {
+	_ = lifecycle.ReplaceBinary(target+".previous", target)
+	clearPendingUpdate(config)
+}
+
+// noteAgentStart counts this start in the pending-update marker, before the
+// agent does anything else. A marker still there at the second start means the
+// first one never confirmed the new build (it crashed, or was stopped, before
+// a cycle could), so the previous binary goes back.
+func noteAgentStart(config string) {
 	pending, ok := loadPendingUpdate(config)
 	if !ok {
 		return
 	}
-	_ = lifecycle.ReplaceBinary(pending.Previous, pending.Target)
-	clearPendingUpdate(config)
+	pending.Starts++
+	if pending.Starts < 2 {
+		_ = savePendingUpdate(config, pending)
+		return
+	}
+	reason := fmt.Sprintf("The new %s build did not stay up; restored %s.", describeBuild(pending.To, pending.Commit), describeBuild(pending.From, pending.FromCommit))
+	if err := rollbackPendingUpdate(config, pending, reason); err != nil {
+		// As in checkPendingUpdate: never wedge the agent on a marker it cannot act on.
+		clearPendingUpdate(config)
+		_ = writePrivate(config+".result", agentResult{ID: pending.JobID, Status: "failed", Message: fmt.Sprintf("The new build did not stay up and the previous binary could not be restored: %v", err)})
+	}
 }

@@ -19,9 +19,8 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 // handover can then never open a heading, a "---" header or a section.
 // Criteria status comes from the latest recorded verdict for the present
 // wording; checks are read live from GitHub and so are shown as unverified.
-// live holds, by pipeline key, the statuses by criterion id its delivery
-// review gave just now: such a pipeline prints those, with the live footer.
-func WorkReport(o store.GafferOutcome, handovers bool, live map[string]map[string]string) string {
+func WorkReport(o store.GafferOutcome, opts WorkReportOptions) string {
+	handovers, live := opts.Handovers, opts.Live
 	var b strings.Builder
 	b.WriteString("---\nreet: work-report/1\noutcome: " + o.ID + "\nobjective: " + oneLine(o.Objective) + "\nstate: " + o.State + "\n")
 	if o.ArchivedAt > 0 {
@@ -54,7 +53,9 @@ func WorkReport(o store.GafferOutcome, handovers bool, live map[string]map[strin
 				}
 			}
 		}
-		if len(piece.Criteria) > 0 {
+		if len(piece.Criteria) > 0 && !opts.Criteria {
+			b.WriteString("\n### Criteria\nThis pipeline has acceptance criteria; they are given only to a connection with management scope.\n")
+		} else if len(piece.Criteria) > 0 {
 			b.WriteString("\n### Criteria\n")
 			now, isLive := live[piece.Key]
 			for _, c := range piece.Criteria {
@@ -79,6 +80,16 @@ func WorkReport(o store.GafferOutcome, handovers bool, live map[string]map[strin
 	}
 	b.WriteString("\nTo add work to this outcome, answer with a work order whose header carries `continues: " + o.ID + "` and one `## Pipeline: <title>` section per new pipeline. Its objective is ignored.\n")
 	return b.String()
+}
+
+// WorkReportOptions say what a work report holds. Handovers adds each
+// stage's handover note and Criteria the criteria with their statuses, both
+// for a reader allowed them. Live holds, by pipeline key, the statuses by
+// criterion id its delivery review read from the branch just now: such a
+// pipeline prints those, with the live footer.
+type WorkReportOptions struct {
+	Handovers, Criteria bool
+	Live                map[string]map[string]string
 }
 
 // stageRanOn is what a stage was chosen to run on and, once its session was

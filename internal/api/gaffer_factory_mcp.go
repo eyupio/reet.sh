@@ -547,7 +547,12 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"report": gaffer.WorkReport(o, full, s.workReportLive(ctx, uid, o))}, nil
+		// Criteria go where reet_get_factory_outcome gives them: to a full read only.
+		opts := gaffer.WorkReportOptions{Handovers: full, Criteria: full}
+		if full {
+			opts.Live = s.workReportLive(ctx, uid, o)
+		}
+		return map[string]any{"report": gaffer.WorkReport(o, opts)}, nil
 	}
 	if name == "reet_get_factory_outcome" {
 		o, err := s.gafferProviders.Outcome(uid, id)

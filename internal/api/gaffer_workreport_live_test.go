@@ -29,7 +29,9 @@ func (f *folderMachine) OutcomeWorkState(_ context.Context, _ int64, _, dir stri
 	f.mu.Lock()
 	f.asked = append(f.asked, dir)
 	f.mu.Unlock()
-	if head, ok := f.heads[dir]; ok {
+	if head, ok := f.heads[dir]; ok && head == "" {
+		return terminalproto.InspectResult{Reason: "not_repo"}, nil // a plain folder
+	} else if ok {
 		return terminalproto.InspectResult{Repo: true, Branch: "reet/export", Head: head}, nil
 	}
 	return terminalproto.InspectResult{}, errors.New("offline")
@@ -195,4 +197,66 @@ func TestMCPWorkReportPrintsRecordedStatuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkRecordedReport(t, out["report"].(string))
+}
+
+// A project folder that is not a repository has no branch: its review is
+// decided without a commit, and the report does not call its statuses live.
+func TestWorkReportOfAPlainFolderIsNotLive(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal, _ := sealed.NewSealer(strings.Repeat("gaffer-test-", 8), "test")
+	h := New(st, meta.Fetcher{}, "bootstrap", WithAuthMode(AuthAccounts), WithPublicURL("http://localhost:8080"), WithGafferProviders(seal))
+	srv := httptest.NewServer(h)
+	t.Cleanup(func() { srv.Close(); h.Close(); st.Close() })
+	owner := &http.Client{Jar: mustJar(t)}
+	if code, _ := gafferClient(t, owner, srv, "POST", "/api/v2/auth/setup", `{"name":"Owner","email":"owner@example.test","password":"long-enough-password"}`, "X-Reet-Token", "bootstrap"); code != 200 {
+		t.Fatalf("setup %d", code)
+	}
+	machine := &folderMachine{outcomeStarter: outcomeStarter{h.s}, heads: map[string]string{"/work/online": ""}}
+	h.s.gafferProviders.SetSessionStarter(machine)
+	project, err := st.CreateFolderProjectFor(1, store.FolderProject{Host: "machine-1", Dir: "/work/notes", Name: "notes", IsRepo: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := liveReportOutcome(t, st, 1)
+	if _, err := st.UpdateGafferOutcomeFor(1, o.ID, o.Revision, func(o *store.GafferOutcome) bool { o.ProjectID = project.ID; return true }); err != nil {
+		t.Fatal(err)
+	}
+	code, report := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/outcomes/"+o.ID+"/work-report", "")
+	if code != 200 || strings.Contains(report, "are live") || strings.Count(report, "Statuses are as last recorded") != 3 {
+		t.Fatalf("%d %s", code, report)
+	}
+	if machine.asked == nil {
+		t.Fatal("the plain folder was not asked")
+	}
+}
+
+// Over MCP the criteria go where reet_get_factory_outcome gives them: to a
+// management connection, which also has them read live. Another connection
+// is told they exist and is given neither their wording nor their statuses.
+func TestMCPWorkReportGivesCriteriaToAManagementConnectionOnly(t *testing.T) {
+	t.Parallel()
+	s, user, write, _, _ := factoryMCPPathways(t)
+	machine := &folderMachine{outcomeStarter: outcomeStarter{s}, heads: map[string]string{"/work/online": strings.Repeat("a", 40)}}
+	s.gafferProviders.SetSessionStarter(machine)
+	o := liveReportOutcome(t, s.st, user.ID)
+	read := mcpAccess{User: write.User, Connection: store.MCPConnection{ID: 3, Name: "reader", Scope: "read"}}
+	out, err := s.executeMCPFactory(context.Background(), read, "reet_get_work_report", map[string]any{"outcome_id": o.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := out["report"].(string)
+	if strings.Contains(report, "It works for") || strings.Contains(report, "Statuses are") || strings.Count(report, "### Criteria\nThis pipeline has acceptance criteria; they are given only to a connection with management scope.\n") != 3 {
+		t.Fatalf("read connection:\n%s", report)
+	}
+	if len(machine.asked) != 0 {
+		t.Fatalf("the machine was asked for a read connection: %v", machine.asked)
+	}
+	out, err = s.executeMCPFactory(context.Background(), write, "reet_get_work_report", map[string]any{"outcome_id": o.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkLiveReport(t, out["report"].(string), machine)
 }

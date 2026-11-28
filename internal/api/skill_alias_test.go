@@ -52,7 +52,9 @@ func TestSkillAliasServesTheFactoryContract(t *testing.T) {
 		code, kind, body := aliasGet(t, srv, alias+p)
 		wantCode, wantKind, want := aliasGet(t, srv, home+p)
 		if p == "" || p == "/" {
-			want = strings.ReplaceAll(want, srv.URL+home, srv.URL+alias)
+			// The prompt, the install command and the links move to the alias; the canonical address does not.
+			want = strings.ReplaceAll(want, `&#34;`+srv.URL+home+`&#34;`, `&#34;`+srv.URL+alias+`&#34;`)
+			want = strings.ReplaceAll(want, "add "+srv.URL+home+"<", "add "+srv.URL+alias+"<")
 			want = strings.ReplaceAll(want, `href="`+home+`/`, `href="`+alias+`/`)
 		}
 		if code != 200 || code != wantCode || kind != wantKind || body != want {
@@ -65,8 +67,20 @@ func TestSkillAliasServesTheFactoryContract(t *testing.T) {
 			t.Errorf("the alias page lacks %q", want)
 		}
 	}
-	if strings.Contains(page, srv.URL+home) {
-		t.Error("the alias page still gives the other address")
+	if strings.Contains(page, "use &#34;"+srv.URL+home) || strings.Contains(page, "add "+srv.URL+home) {
+		t.Error("the alias page's prompt or install command gives the other address")
+	}
+	// One address is indexed: both pages name the skill's own as canonical.
+	for _, at := range []string{alias, home} {
+		_, _, page := aliasGet(t, srv, at)
+		for _, want := range []string{`<link rel="canonical" href="` + srv.URL + home + `" />`, `<meta property="og:url" content="` + srv.URL + home + `">`, `"url":"` + srv.URL + home + `"`} {
+			if !strings.Contains(page, want) {
+				t.Errorf("%s lacks %q", at, want)
+			}
+		}
+		if strings.Contains(page, `"`+srv.URL+alias+`"`) || strings.Contains(page, `content="`+srv.URL+alias) {
+			t.Errorf("%s names the alias as its address", at)
+		}
 	}
 }
 

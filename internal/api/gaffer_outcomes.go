@@ -56,7 +56,7 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 }
 
 func gafferOutcomeError(w http.ResponseWriter, err error) {
-	var moved *gaffer.StageMoved
+	var moved *gaffer.SteeringRefused
 	switch {
 	case errors.As(err, &moved):
 		writeErr(w, 409, moved.Message)

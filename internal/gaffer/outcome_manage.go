@@ -697,11 +697,12 @@ type StageSeen struct {
 	Index int
 }
 
-// StageMoved is a tell or send-back refused because the pipeline is no
-// longer at the stage the person was shown.
-type StageMoved struct{ Message string }
+// SteeringRefused is a tell or send-back from a pasted work order refused
+// because the pipeline is no longer at the stage the person was shown, or
+// because the outcome now runs on YOLO.
+type SteeringRefused struct{ Message string }
 
-func (e *StageMoved) Error() string { return e.Message }
+func (e *SteeringRefused) Error() string { return e.Message }
 
 // StageInHand is the name the Factory gives a pipeline's stage in hand, as
 // its work report prints it; empty when it has none.
@@ -712,10 +713,17 @@ func StageInHand(piece store.GafferOutcomeSession) string {
 	return ""
 }
 
-// moved says why a pipeline is no longer at the stage seen, or nil while it is.
-func (seen *StageSeen) moved(piece store.GafferOutcomeSession, done string) error {
+// SteerYoloRefusal is why an outcome on YOLO is not steered from a pasted work order.
+const SteerYoloRefusal = "This outcome runs on YOLO, so its agents are not told anything or sent back from a pasted work order. Do it on the Factory page."
+
+// moved says why a pipeline may not be steered as seen, or nil while it may:
+// its outcome runs on YOLO, or it is no longer at the stage seen.
+func (seen *StageSeen) moved(o store.GafferOutcome, piece store.GafferOutcomeSession, done string) error {
 	if seen == nil {
 		return nil
+	}
+	if o.Yolo {
+		return &SteeringRefused{SteerYoloRefusal}
 	}
 	now := StageInHand(piece)
 	if now == seen.Name && (seen.Index < 0 || seen.Index == piece.Stage) {
@@ -731,7 +739,7 @@ func (seen *StageSeen) moved(piece store.GafferOutcomeSession, done string) erro
 		}
 		return words
 	}
-	return &StageMoved{"That pipeline has moved on since the work order was read: it was at " + at(seen.Name, seen.Index) + " and is now at " + at(now, piece.Stage) + ". Nothing was " + done + "."}
+	return &SteeringRefused{"That pipeline has moved on since the work order was read: it was at " + at(seen.Name, seen.Index) + " and is now at " + at(now, piece.Stage) + ". Nothing was " + done + "."}
 }
 
 const maxSendBackReasonBytes = 2000
@@ -771,7 +779,7 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 	}
 	if piece != nil {
 		// Asked before anything is touched, and again in the write below.
-		if err := seen.moved(*piece, "sent back"); err != nil {
+		if err := seen.moved(o, *piece, "sent back"); err != nil {
 			return outcomeView(o), err
 		}
 	}
@@ -842,7 +850,7 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 			if row.Key != key || len(row.Stages) != len(fresh) || o.ArchivedAt > 0 {
 				continue
 			}
-			if refused = seen.moved(*row, "sent back"); refused != nil {
+			if refused = seen.moved(*o, *row, "sent back"); refused != nil {
 				return false
 			}
 			if check != nil {
@@ -920,7 +928,7 @@ func (s *Service) TellPipelineAgentAsSeen(ctx context.Context, uid int64, id, ke
 		if piece.Key != key {
 			continue
 		}
-		if err := seen.moved(piece, "told"); err != nil {
+		if err := seen.moved(o, piece, "told"); err != nil {
 			return store.WorkerMessage{}, err
 		}
 		if piece.SessionID == "" || piece.ConversationID == "" || piece.State != "following" && piece.State != "unfollowed" && piece.State != "delivery_review" && piece.State != "ready_to_merge" {

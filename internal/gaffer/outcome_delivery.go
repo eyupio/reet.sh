@@ -456,10 +456,11 @@ func deliveryView(o store.GafferOutcome, item store.GafferOutcomeSession, head d
 	return view
 }
 
-// LiveStatuses are the criteria's statuses by id, and whether the machine
-// answered for the commit they are of: when it did not, they say nothing new.
+// LiveStatuses are the criteria's statuses by id, and whether they were read
+// from a branch just now: only when the machine reported the commit. A folder
+// that is not a repository has no branch to read them from.
 func (v DeliveryReviewView) LiveStatuses() (map[string]string, bool) {
-	return v.statuses(), v.CommitState == commitVerified || v.CommitState == commitNone
+	return v.statuses(), v.CommitState == commitVerified
 }
 
 func (v DeliveryReviewView) statuses() map[string]string {

@@ -1027,7 +1027,7 @@
   {
     "name": "reet_get_work_report",
     "title": "Read an outcome as a work report",
-    "description": "Read one outcome as a work report: Markdown with its state, each pipeline’s stages and where they stand, for an outside agent to read. A pipeline waiting in or past its delivery review has its criteria read live from its branch when its machine answers; the line after them says whether they were. A connection with management scope also receives each finished stage’s handover note, derived from session text; other connections receive no handovers. Does not change anything. Returns {data: object} as structured content and text.",
+    "description": "Read one outcome as a work report: Markdown with its state, each pipeline’s stages and where they stand, for an outside agent to read. A connection with management scope also receives each pipeline’s criteria with their statuses, read live from its branch when the pipeline waits in or is past its delivery review and its machine answers (the line after them says whether they were), and each finished stage’s handover note, derived from session text. Other connections are told that a pipeline has criteria and receive neither. Does not change anything. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -140,7 +140,7 @@ func workOrderSteering(o store.GafferOutcome, order gaffer.WorkOrder) ([]workOrd
 			done = "sent back"
 		}
 		if o.Yolo {
-			problem("This outcome runs on YOLO, so its agents are not told anything or sent back from a pasted work order. Do it on the Factory page.")
+			problem(gaffer.SteerYoloRefusal)
 			continue
 		}
 		var found []store.GafferOutcomeSession
@@ -272,7 +272,7 @@ func (s *server) gafferWorkReport(w http.ResponseWriter, r *http.Request) {
 	live := s.workReportLive(r.Context(), s.uid(r), o)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte(gaffer.WorkReport(o, true, live)))
+	_, _ = w.Write([]byte(gaffer.WorkReport(o, gaffer.WorkReportOptions{Handovers: true, Criteria: true, Live: live})))
 }
 
 // workReportLive asks for the delivery review of each pipeline that has

@@ -26,7 +26,7 @@ func TestSteeringAsSeenIsRefusedOnceThePipelineMoved(t *testing.T) {
 		return p.State == "following" && p.Stage == 1 && p.ConversationID != ""
 	})
 
-	var moved *StageMoved
+	var moved *SteeringRefused
 	wasFirst := &StageSeen{Name: "code", Index: 0}
 	_, err = r.s.SendPipelineBackAsSeen(uid, created.ID, "a", "code", "Again.", wasFirst)
 	if !errors.As(err, &moved) || !strings.Contains(moved.Message, "it was at the code stage (part “Ledger query”) and is now at the code stage (part “Download button”). Nothing was sent back.") {
@@ -49,5 +49,28 @@ func TestSteeringAsSeenIsRefusedOnceThePipelineMoved(t *testing.T) {
 	}
 	if p := o.Sessions[0]; p.Stage < 1 || p.Stages[0].SentBack != "" || strings.HasPrefix(p.Note, "Sent back") {
 		t.Fatalf("the moved pipeline was sent back: stage %d, note %q", p.Stage, p.Note)
+	}
+
+	// The outcome is put on YOLO after the first read: the write refuses it.
+	now := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "following" && p.Stage == 2 && p.ConversationID != ""
+	})
+	r.s.beforeBackWrite = func() {
+		// The controller writes too; read again when it wrote in between.
+		_, err := r.s.outcomeStep(uid, created.ID, func(o *store.GafferOutcome) bool { o.Yolo = true; return true })
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	_, err = r.s.SendPipelineBackAsSeen(uid, created.ID, "a", "code", "Again.", &StageSeen{Name: "review", Index: now.Stage})
+	r.s.beforeBackWrite = nil
+	if !errors.As(err, &moved) || moved.Message != SteerYoloRefusal {
+		t.Fatalf("put on YOLO between the read and the write: %v", err)
+	}
+	if o, _ := r.st.GafferOutcomeFor(uid, created.ID); o.Sessions[0].Stages[0].SentBack != "" {
+		t.Fatal("a YOLO outcome was sent back")
+	}
+	if _, err = r.s.TellPipelineAgentAsSeen(context.Background(), uid, created.ID, "a", strings.Repeat("8", 32), "Carry on.", &StageSeen{Name: "review", Index: now.Stage}); !errors.As(err, &moved) || moved.Message != SteerYoloRefusal {
+		t.Fatalf("tell on YOLO: %v", err)
 	}
 }

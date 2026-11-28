@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
 )
 
@@ -143,5 +144,34 @@ func TestTellAndSendBackRefuseAMovedPipeline(t *testing.T) {
 		if strings.Contains(seen, "moved on") || seenCode != plainCode {
 			t.Fatalf("%s as shown: %d %s, without the stage: %d %s", name, seenCode, seen, plainCode, plain)
 		}
+	}
+}
+
+// An outcome put on YOLO after the work order was read is not steered from
+// it: a tell or send-back that names the stage seen is refused with the
+// check's own sentence. The Factory page's buttons name no stage and are
+// judged as they always were.
+func TestSteeringAsSeenRefusesAYoloOutcome(t *testing.T) {
+	st, srv, owner, _, _ := pathwayStart(t)
+	o := steerOutcome(t, st, 1, strings.Repeat("a", 32), true)
+	base := "/api/v2/gaffer/outcomes/" + o.ID + "/sessions/"
+	seen := `,"stageInHand":"review","stageIndex":1`
+	tell := func(key, extra string) (int, string) {
+		return gafferClient(t, owner, srv, "POST", base+key+"/tell", `{"requestId":"`+strings.Repeat("1", 32)+`","text":"Hello."`+extra+`}`)
+	}
+	back := func(key, extra string) (int, string) {
+		return gafferClient(t, owner, srv, "POST", base+key+"/back", `{"stage":"code","reason":"Again.","confirmed":true`+extra+`}`)
+	}
+	for name, call := range map[string]func(string, string) (int, string){"tell": tell, "back": back} {
+		if code, body := call("a", seen); code != 409 || !strings.Contains(body, gaffer.SteerYoloRefusal) {
+			t.Fatalf("%s as seen: %d %s", name, code, body)
+		}
+		if _, body := call("b", ""); strings.Contains(body, "YOLO") {
+			t.Fatalf("%s from the Factory page: %s", name, body)
+		}
+	}
+	// The Factory page's own send-back still goes through on YOLO.
+	if code, body := back("c", ""); code != 200 {
+		t.Fatalf("plain send-back: %d %s", code, body)
 	}
 }

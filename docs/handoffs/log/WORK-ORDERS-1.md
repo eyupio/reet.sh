@@ -31,16 +31,17 @@ limits; choose an agent over MCP; start anything without the person's approval (
 - `go vet ./...` and `go test ./...` passed on the branch before the last fixes (50 packages); after them
   `go test ./internal/gaffer ./internal/api` passed again (117 s and 244 s).
 - `cd mcp && npm test`: 18 of 18. `cd web && npm run check`: 135 test files, svelte-check 0 errors.
-- `web/tests/work-order.e2e.mjs`: 12 cases at 390 px and desktop, light and dark.
+- `web/tests/work-order.e2e.mjs`: 13 cases at 390 px and desktop, light and dark.
 - Hooks tests and `python3 scripts/check-docs.py` pass.
 - A built controller serves `/eyupio/factory-contract`, its index with the six topics, and the topic files.
+- `npx skills@1.7.4 use "http://localhost:8080/eyupio/factory-contract" --skill "factory-contract"` against a controller
+  built from the branch prints the skill and downloads `SKILL.md` and the six topics into one supporting-files folder.
 - Each task had a review against the spec, and the whole branch had one more; their findings are fixed in the commits.
 
 **Not checked**
 
 - No live end-to-end run: a real paste into a controller with accounts, a connected machine and a Gaffer provider was
   not made. The check route was exercised by its tests and the dialog by the browser suite against a mocked API.
-- `npx skills use` was not run against a controller, so how the skills CLI lays out the topic files was not seen.
 - The docs site was not built with `mkdocs build --strict` after the hook change; its tests pass.
 
 **Known limits**

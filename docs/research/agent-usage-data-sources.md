@@ -104,7 +104,7 @@ Research pages are excluded from MkDocs publication by `mkdocs.yml`.
 | Write-ahead log sidecars | `opencode.db-wal`, `opencode.db-shm` beside the database | Observed | High | A read-only reader can see a stale snapshot if the WAL is not checkpointed; SQLite read-only URI mode is the safe default. |
 | CLI stats | `opencode stats` | D1:`packages/web/src/content/docs/cli.mdx:447-462`, S1:`packages/opencode/src/cli/cmd/stats.ts:49-68`; probed | High | Human-readable table only; no JSON output option in 1.19.6. |
 | Session export | `opencode export <sessionID>` | D1:`packages/web/src/content/docs/cli.mdx:466-468`; help output mentions JSON | Medium | The export includes conversation data, not just usage, so it is a poor collector input for privacy reasons. |
-| Logs | `~/.local/share/opencode/log/opencode.log` | S1:`packages/core/src/global.ts:22-23`; observed | High | This is an operational log, not a usage record. Its size on the measured machine (about 220 MB) also makes it a poor primary source. |
+| Logs | `~/.local/share/opencode/log/opencode.log` | S1:`packages/core/src/global.ts:22-23`, S1:`packages/core/src/observability/logging.ts:49`; observed | High | This is an operational log, not a usage record. Its size on the measured machine (about 220 MB) also makes it a poor primary source. |
 
 The measured database was about 35 GB including the WAL. That size is an
 observation, not a limit, but it rules out reading the whole database on every
@@ -172,7 +172,8 @@ and part follow:
 }
 ```
 
-Evidence: S1:`packages/schema/src/v1/session.ts:240-256`,
+Evidence: S1:`packages/schema/src/v1/session.ts:453-485` (message),
+S1:`packages/schema/src/v1/session.ts:240-256` (step),
 S1:`packages/core/src/database/migration/20260510033149_session_usage.ts:14-53`;
 observed key names. Confidence High. Limitation: `total` is optional, and older
 rows can have zeroes until the migration has run.
@@ -203,7 +204,7 @@ the command's model breakdown adds reasoning tokens to output tokens
 | Level | Timestamp | Granularity | Evidence | Confidence | Limitation |
 | --- | --- | --- | --- | --- | --- |
 | Session | `session.time_created`, `session.time_updated`, optional `time_archived` | One aggregate per session | S1:`packages/core/src/session/sql.ts:43-59`, S1:`packages/core/src/database/schema.sql.ts:3-10` | High | `time_updated` moves whenever the session changes, so it is not a usage timestamp. |
-| Message | `message.data.time.created` and `time.completed` | One usage record per assistant message | S1:`packages/schema/src/v1/session.ts:240-256`; observed | High | User messages do not carry usage. |
+| Message | `message.data.time.created` and `time.completed` | One usage record per assistant message | S1:`packages/schema/src/v1/session.ts:453-485`; observed | High | User messages do not carry usage. |
 | Step | Part time fields, with a `step-finish` part | One usage record per model step | S1:`packages/schema/src/v1/session.ts:240-256`; observed | High | A single assistant message can contain more than one step, so summing messages and steps together double-counts. |
 | CLI window | Filter on `session.time_updated` | Whole sessions only | S1:`packages/opencode/src/cli/cmd/stats.ts:95-113` | High | `--days` includes a session if it was touched in the window, then reports the session's whole totals. A session started before the window contributes all of its usage. |
 
@@ -215,7 +216,7 @@ Confidence High.
 | Behaviour | Evidence | Confidence | Limitation |
 | --- | --- | --- | --- |
 | Explicit session removal deletes the session and its children | S1:`packages/opencode/src/session/session.ts:606-623` | High | The code publishes a deleted event and removes events; the database cascade is part of the event store, not a separate retention job. |
-| Archiving hides a session from the default list but keeps it | S1:`packages/opencode/src/session/session.ts:557-563` | High | Archived sessions still contribute to an all-time query unless the collector filters them out. |
+| Archiving hides a session from the default list but keeps it | S1:`packages/opencode/src/session/session.ts:557-563`, S1:`packages/opencode/src/session/session.ts:755-757` | High | Archived sessions still contribute to an all-time query unless the collector filters them out. |
 | Compaction pruning erases old tool output, not usage fields | S1:`packages/opencode/src/session/compaction.ts:270-317` | High | The prune path modifies completed tool parts only; it does not rewrite session or step usage. |
 | Automatic age-based retention | Not verified | Not verified | No automatic purge was found in the read paths, but this note cannot prove one is absent. |
 
@@ -666,12 +667,12 @@ those commits on 28 November 2026.
 | D2 | Cline docs at S2: `https://github.com/cline/cline/tree/06f0ec711ea417430d552b98e7911fdac6f495a1/docs`; subagents at `docs/features/subagents.mdx:22`; OpenTelemetry events at `docs/enterprise-solutions/monitoring/opentelemetry-events.mdx:126-129` and `:410-427` |
 | D3 | Ollama docs at S3: `https://github.com/ollama/ollama/tree/45e6011815c74acde6a346512856b69dd79dd22b/docs`; usage at `docs/api/usage.mdx:5-38`; cloud usage at `docs/api/cloud-usage.mdx:9-118`; balance at `docs/api/balance.mdx:9-60`; authentication at `docs/api/authentication.mdx:9-32`; cloud overview at `docs/cloud.mdx:80-82`; OpenAPI at `docs/openapi.yaml:1018-1074` and `:2112-2196` |
 
-Source paths used inline:
+Source paths read:
 
 - opencode: `packages/core/src/global.ts`, `packages/core/src/database/database.ts`,
   `packages/core/src/database/migration/20260510033149_session_usage.ts`,
   `packages/core/src/session/sql.ts`, `packages/core/src/database/schema.sql.ts`, `packages/core/src/session/info.ts`,
-  `packages/core/src/session/projector.ts`, `packages/core/src/session/compaction.ts`,
+  `packages/core/src/session/projector.ts`, `packages/opencode/src/session/compaction.ts`,
   `packages/opencode/src/session/session.ts`,
   `packages/opencode/src/cli/cmd/stats.ts`,
   `packages/schema/src/v1/session.ts`,

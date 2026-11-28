@@ -246,9 +246,13 @@ may have it applied. With `project_id` it also answers `crew`: `allowed` (whethe
 
 `reet_list_crew_options` (a read) takes `project_id` and answers what a work order's crew can name there: `agents`, each
 agent the project's machine can run as a Factory chat and has not reported signed out, with `tool`, `name`, up to 12
-`models` (favourites first; `more_models` counts the rest, `models_listed` is false when the machine has not listed them)
-and the `efforts` it offers (`efforts_listed` is false when the machine does not say); `saved_tiers`, the tiers with a
-saved crew; and a `note`. Nothing about plans or accounts is included.
+`models` (favourites first; `more_models` counts the rest, `models_listed` is false when the machine has not listed them,
+`models_partial` is true when the machine's own list is not whole) and the `efforts` it offers (`efforts_listed` is false
+when the machine names none); `saved_tiers`, the tiers with a saved crew; and a `note`. A model the list does not hold is
+refused on start only when the list is listed and whole; an effort only when efforts are listed. A crew member is
+`agent[/model[/effort]]`, and a model may hold slashes (`opencode/anthropic/claude-sonnet-4-5/high`): with three or more
+parts the last is the effort only when it is `low`, `medium`, `high`, `xhigh` or `max`. Nothing about plans or accounts
+is included.
 
 `reet_get_work_report` (a read) takes `outcome_id` and answers `report`: the outcome as a Markdown work report for an outside
 agent. Only a connection with management scope receives each finished stage's handover; other connections receive none.

@@ -116,6 +116,10 @@ func TestWorkOrderRefuses(t *testing.T) {
 		{"unknown backup", head + "crew: heavy=claude > nosuchagent\n---\n" + pipe("One"), 4, "nosuchagent"},
 		{"empty backup", head + "crew: heavy=claude >\n---\n" + pipe("One"), 4, "after >"},
 		{"empty backup between", head + "crew: heavy=claude > > codex\n---\n" + pipe("One"), 4, "after >"},
+		{"empty model", head + "crew: heavy=claude//high\n---\n" + pipe("One"), 4, "empty part"},
+		{"trailing slash", head + "crew: heavy=codex/\n---\n" + pipe("One"), 4, "empty part"},
+		{"leading slash", head + "crew: heavy=/codex\n---\n" + pipe("One"), 4, "empty part"},
+		{"empty part in a backup", head + "crew: heavy=claude > opencode/anthropic/\n---\n" + pipe("One"), 4, "empty part"},
 		{"unclosed reason", head + "---\n\n## Pipeline: One\nstages: code\ntiers: code=heavy (parses input\n\nBrief.\n", 8, "close"},
 		{"bracket in reason", head + "---\n\n## Pipeline: One\nstages: code\ntiers: code=heavy (parses (raw) input)\n\nBrief.\n", 8, ")"},
 		{"text after reason", head + "---\n\n## Pipeline: One\nstages: code\ntiers: code=heavy (why) now\n\nBrief.\n", 8, ")"},
@@ -269,6 +273,29 @@ func TestWorkOrderCrewBackups(t *testing.T) {
 	raw, _ := json.Marshal(mustParseWorkOrder(t, head+"crew: heavy=claude > codex\n"+pipe).Crew)
 	if string(raw) != `{"heavy":{"tool":"claude","backups":[{"tool":"codex"}]}}` {
 		t.Fatalf("json: %s", raw)
+	}
+}
+
+// A model may hold slashes: with three or more parts the last is the effort
+// only when it is one of reet's effort words, and two parts are agent and model.
+func TestWorkOrderCrewModelsWithSlashes(t *testing.T) {
+	head := "---\nreet: work-order/1\nobjective: Do it\n"
+	pipe := "---\n\n## Pipeline: One\n\nBrief.\n"
+	for who, want := range map[string]WorkOrderMember{
+		"claude/opus/high":                          {Tool: "claude", Model: "opus", Effort: "high"},
+		"opencode/anthropic/claude-sonnet-4-5":      {Tool: "opencode", Model: "anthropic/claude-sonnet-4-5"},
+		"opencode/anthropic/claude-sonnet-4-5/high": {Tool: "opencode", Model: "anthropic/claude-sonnet-4-5", Effort: "high"},
+		"opencode/openrouter/anthropic/opus/max":    {Tool: "opencode", Model: "openrouter/anthropic/opus", Effort: "max"},
+		"claude/high":                               {Tool: "claude", Model: "high"},
+		"codex":                                     {Tool: "codex"},
+	} {
+		if got := mustParseWorkOrder(t, head+"crew: heavy="+who+"\n"+pipe).Crew["heavy"]; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v, want %+v", who, got, want)
+		}
+	}
+	order := mustParseWorkOrder(t, head+"crew: heavy=claude > opencode/anthropic/claude-sonnet-4-5/low\n"+pipe)
+	if got := order.Crew["heavy"].Backups; !reflect.DeepEqual(got, []WorkOrderMember{{Tool: "opencode", Model: "anthropic/claude-sonnet-4-5", Effort: "low"}}) {
+		t.Fatalf("backup: %+v", got)
 	}
 }
 

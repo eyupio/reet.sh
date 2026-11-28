@@ -52,8 +52,8 @@ Each refusal below starts nothing.
   equal `outcome_id`.
 - Problems in the work order come back as `The work order has problems: line N: text ...`. Fix them and send it again.
 - `crew:` is applied by `reet_start_outcome` only when the person switched on **May choose the crew for Factory work**
-  for this connection. Then every first choice and backup must be one `reet_list_crew_options` lists, or the start is
-  refused, naming the item: `The work order's crew cannot be applied: <problems> reet_list_crew_options lists what this
+  for this connection. Then every first choice and backup must be one the machine can take (see `reet_list_crew_options`
+  and [tiers-and-crew.md](tiers-and-crew.md)), or the start is refused, naming the item: `The work order's crew cannot be applied: <problems> reet_list_crew_options lists what this
   machine can run. Nothing was started.` On success the note says the crew was applied for this outcome only. Without
   the switch the crew is not applied, the note says so, and the tiers and the person's saved crew decide.
 - `reet_add_pipelines` never takes a crew. With the switch on, a work order with `crew:` is refused there: give the

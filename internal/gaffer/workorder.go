@@ -2,6 +2,7 @@ package gaffer
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -473,18 +474,28 @@ func workOrderCrew(raw string, bad func(string)) map[string]WorkOrderMember {
 	return crew
 }
 
-// workOrderMember reads one <agent>[/<model>[/<effort>]].
+// workOrderMember reads one <agent>[/<model>[/<effort>]]. A model may hold
+// slashes (OpenCode's are provider/model), so with three or more parts the
+// last is the effort only when it is one of reet's effort words; otherwise
+// everything after the agent is the model. Two parts are always agent and
+// model. An empty part is refused.
 func workOrderMember(who string, bad func(string)) (WorkOrderMember, bool) {
 	who = strings.TrimSpace(who)
 	parts := strings.Split(who, "/")
-	member := WorkOrderMember{Tool: strings.TrimSpace(parts[0])}
-	if len(parts) > 1 {
-		member.Model = strings.TrimSpace(parts[1])
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
 	}
-	if len(parts) > 2 {
-		member.Effort = strings.TrimSpace(parts[2])
+	member := WorkOrderMember{Tool: parts[0]}
+	if rest := parts[1:]; len(rest) > 1 && terminalproto.ValidEffort(rest[len(rest)-1]) && rest[len(rest)-1] != "" {
+		member.Model, member.Effort = strings.Join(rest[:len(rest)-1], "/"), rest[len(rest)-1]
+	} else {
+		member.Model = strings.Join(rest, "/")
 	}
-	if len(parts) > 3 || !terminalproto.ReviewedChatTool(member.Tool) || member.Model != "" && !terminalproto.ValidModel(member.Model) || member.Effort != "" && !terminalproto.ValidModel(member.Effort) {
+	if slices.Contains(parts, "") {
+		bad("crew has an empty part in “" + who + "”. Write <agent>, <agent>/<model> or <agent>/<model>/<effort>, with no empty part between slashes.")
+		return member, false
+	}
+	if !terminalproto.ReviewedChatTool(member.Tool) || member.Model != "" && !terminalproto.ValidModel(member.Model) || member.Effort != "" && !terminalproto.ValidModel(member.Effort) {
 		bad("crew cannot use “" + who + "”. Write an agent reet can run as <agent>/<model>/<effort>, with model and effort optional.")
 		return member, false
 	}

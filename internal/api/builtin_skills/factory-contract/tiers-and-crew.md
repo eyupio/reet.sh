@@ -49,8 +49,24 @@ Refusals:
 crew: heavy=claude/opus/high > codex > opencode, standard=codex
 ```
 
-Each entry is `<tier>=<agent>[/<model>[/<effort>]]`, separated by commas, each tier at most once. After the first
-choice come up to 3 backups, each after a `>` and written the same way, in the order they are tried when the first
+Each entry is `<tier>=<agent>[/<model>[/<effort>]]`, separated by commas, each tier at most once. A model may hold
+slashes, as OpenCode's do (`provider/model`): write it whole, exactly as the crew list gives it. reet reads the parts
+between slashes so:
+
+- The first part is the agent.
+- With two parts, the second is the model, whatever it is: `claude/high` is a model called `high`, not an effort.
+- With three or more, the last part is the effort only when it is `low`, `medium`, `high`, `xhigh` or `max`, and
+  everything between is the model. Otherwise everything after the agent is the model.
+- An empty part (`claude//high`, `codex/`, a slash at either end) is refused.
+
+```
+crew: standard=opencode/anthropic/claude-sonnet-4-5/high > opencode/anthropic/claude-haiku-4-5
+```
+
+The first choice there is OpenCode on `anthropic/claude-sonnet-4-5` at `high` effort; the backup is the same agent on
+`anthropic/claude-haiku-4-5`, with no effort named.
+
+After the first choice come up to 3 backups, each after a `>` and written the same way, in the order they are tried when the first
 choice's plan runs low. A backup that repeats the first choice, or one already named, is dropped. With no backups
 named, the tier keeps the backups the person saved for it.
 
@@ -61,9 +77,12 @@ Suggest only what the person's machine can run. The list comes with the work:
 - **Paste.** The prompt the person copies from reet for you ends with a **Crew you can suggest** block: one line per
   agent, with its id in backticks (write that id in `crew:`), the models it lists (at most 12, then `and N more`) and
   the efforts it offers. `models: any the agent accepts` and `efforts: any the agent accepts` mean the machine keeps
-  no list, so reet checks what you name only when the stage starts; `no effort setting` means leave the effort out.
+  no list, so reet checks what you name only when the stage starts. A model list marked partial is not whole: a model
+  not in it is also checked only when the stage starts.
 - **MCP.** `reet_list_crew_options` with `project_id` answers the same list as data: `agents` (each with `tool`,
-  `name`, `models`, `more_models`, `models_listed`, `efforts`, `efforts_listed`), `saved_tiers` and a `note`.
+  `name`, `models`, `more_models`, `models_listed`, `models_partial`, `efforts`, `efforts_listed`), `saved_tiers` and a
+  `note`. `models_listed` or `efforts_listed` false, or `models_partial` true, means what you name there that the list
+  does not hold is checked only when the stage starts.
 
 If you have no list, or it is empty, or the person did not ask for particular agents, leave `crew:` out. Then the
 person's saved crew decides.
@@ -88,6 +107,7 @@ Refusals:
 - `Write crew as <tier>=<agent>, with light, standard or heavy for the tier; “<entry>” is not that.`
 - `crew names the <tier> tier twice. Keep one.`
 - `crew cannot use “<value>”. Write an agent reet can run as <agent>/<model>/<effort>, with model and effort optional.`
+- `crew has an empty part in “<value>”. Write <agent>, <agent>/<model> or <agent>/<model>/<effort>, with no empty part between slashes.`
 - `A tier has at most 3 backups, and <tier> names <n>. Remove some.`
 - `crew has nothing after > for the <tier> tier. Name a backup agent after each >, or remove the >.`
 - `Remove crew: a pathway names its own agents.`

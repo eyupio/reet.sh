@@ -134,6 +134,11 @@ order may name its own backups instead (`crew: heavy=claude/opus/high > codex > 
 that tier, and the crew's **Backup** line says **Backups named by the work order, for this outcome only**. Kept ones
 say **Your saved backups for this tier are kept**. Change a backup and it is yours again.
 
+Each member is `agent`, `agent/model` or `agent/model/effort`. A model may hold slashes, as OpenCode's do:
+`opencode/anthropic/claude-sonnet-4-5/high` is OpenCode on `anthropic/claude-sonnet-4-5` at high effort. With three or
+more parts the last is the effort only when it is `low`, `medium`, `high`, `xhigh` or `max`; with two, the second is
+always the model. An empty part between slashes is a problem with its line.
+
 A work order may give a tier its reason, in brackets: `tiers: code=heavy (parses untrusted input)`. The reason shows
 beside the stage as **Suggested by the work order**, and on the Factory page once the outcome runs as **The work
 order's reason**, never as Gaffer's assessment.

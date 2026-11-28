@@ -95,9 +95,15 @@ In **New Factory outcome**, choose **Copy prompt for an outside agent** and past
 - one line that runs `npx skills use` for this controller's `factory-contract` skill, which tells the agent the format;
 - one line asking the agent to write a work order for the task you describe and give it back in one code block;
 - a short **Context** block: the name of the project chosen in the dialog (left out when none is chosen), the names of
-  your [pathways](#pathways) that are on, and which tiers have a saved crew.
+  your [pathways](#pathways) that are on, and which tiers have a saved crew;
+- a **Crew you can suggest** block: for the project's machine, each agent that can run a Factory chat there and has
+  not been reported signed out, with the id the work order uses, up to twelve of its listed models (your favourites
+  first, then `and N more`) and the efforts it offers, and a line telling the agent to suggest only from this list.
+  When no project is chosen, or the machine has not said what it can run, the block is one line telling the agent to
+  leave the crew out.
 
-Nothing else about your account is in it. Names only: no pathway prompts, no model names, no keys. Where the browser will
+Nothing else about your account is in it: no pathway prompts, no keys, nothing about plans, usage or who is signed
+in. Where the browser will
 not copy, the prompt is shown for you to select and copy. The agent fetches the skill from your controller's address,
 so an agent running somewhere else cannot reach a controller on `localhost` or a private network; the dialog says so
 when that is the case.
@@ -115,13 +121,22 @@ open: the project is cleared for you to choose, and reading the work order again
 names must be one of yours that is switched on; if it is not, that is a problem like any other, and the problem lists
 the pathways that are on.
 
-The plan opens on one line saying what was read: how many pipelines, stages and acceptance criteria, and which tiers had
-a crew suggested. A plan from a work order has no reply to Gaffer and no **Decline proposal**: no model is asked
+The plan opens on one line saying what was read: how many pipelines, stages and acceptance criteria, which tiers had
+a crew suggested, and which of those had backups named. A plan from a work order has no reply to Gaffer and no **Decline proposal**: no model is asked
 anything from it. Review and approve as for any plan.
 
 If the work order suggests a crew, the stages show **Suggested by the work order**. It is for this outcome only.
 **Use my saved crew** puts yours back. Your saved crew is never changed, and **Launch readiness** still says what the
 machine cannot run.
+
+A suggested tier keeps the backups you saved for it, except one that is the suggested first choice itself. The work
+order may name its own backups instead (`crew: heavy=claude/opus/high > codex > opencode`); then they replace yours for
+that tier, and the crew's **Backup** line says **Backups named by the work order, for this outcome only**. Kept ones
+say **Your saved backups for this tier are kept**. Change a backup and it is yours again.
+
+A work order may give a tier its reason, in brackets: `tiers: code=heavy (parses untrusted input)`. The reason shows
+beside the stage as **Suggested by the work order**, and on the Factory page once the outcome runs as **The work
+order's reason**, never as Gaffer's assessment.
 
 ### What stays yours
 
@@ -148,6 +163,16 @@ running outcome. A work order cannot change the outcome's crew or settings. If t
 read, nothing is added, and the dialog says to ask your agent for a work order without the `continues` line instead.
 
 A connected agent can do the same over MCP; see [Read and steer the Factory](mcp.md#read-and-steer-the-factory).
+
+### The crew over MCP
+
+An agent connected over MCP reads the same crew list with `reet_list_crew_options`. A work order it starts with
+`reet_start_outcome` has its crew applied only when you allow that connection to: **May choose the crew for Factory
+work**, under **Account → MCP access**, beside **May approve Factory merges**. It is off until you turn it on. With it
+on, every agent, backup, model and effort in the crew must be one the project's machine can run, or the start is
+refused and nothing starts; the crew is for that outcome only, your saved crew is never changed, and Activity records
+that the connection chose the crew. With it off, the crew is not applied, the saved crew decides, and the answer says
+so. Making a connection read-only turns the switch off.
 
 ### The format
 

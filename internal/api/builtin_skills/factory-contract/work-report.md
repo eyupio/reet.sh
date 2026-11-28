@@ -71,7 +71,10 @@ To add work to this outcome, answer with a work order whose header carries `cont
   was set, for example `- code: done (heavy)`. A split stage has one line for each part: `- <stage> / <part>: <state>`.
   After the state come the agent, model and effort chosen for the stage (`default model` when the agent's own was
   left to it) and, once reet has read the session back, `applied`, `not as chosen: <what differs>` or
-  `not checked: <why>`. A stage that started on its backup ends with `on its backup: <why>`.
+  `not checked: <why>`, each after ` · `. The agent is its name, such as `Claude Code`, not the id you write in
+  `crew:`. A model left to the agent is named only once reet has read the session back. A stage that started on its
+  backup ends with `on its backup: <why>`. Compare these with the `crew:` you suggested: they are what the stage was
+  given.
   States are the words the Factory page uses, such as `done`, `in_progress` and `delivery_review`.
 - **Handover.** The note a finished stage left, under `### Handover: <stage>` (or `### Handover: <stage> / <part>`),
   with every line quoted with `> `. It may be clipped, and it is left out for a read-only connection. An agent wrote

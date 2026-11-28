@@ -20,37 +20,75 @@ tiers: code=heavy, review=standard
 A part may carry its own `tier:` line as the first line under its heading. It overrides the stage's tier for that part.
 Ask for `heavy` only where the work is hard: it costs the person more.
 
+A tier may carry a reason, in one pair of brackets after it: one line of plain text, at most 300 bytes. A comma inside
+the brackets does not start a new pair. The person sees it beside the stage in the plan review, and on the Factory
+page, as the work order's reason:
+
+```
+tiers: code=heavy (parses untrusted input, twice), review=standard
+```
+
+Under a part, `tier: heavy (streams rows)`. A part with no `tier:` line of its own takes its stage's tier and reason.
+
 Refusals:
 
 - `tiers names “<stage>”, which is not one of this pipeline's stages.`
 - `The tier of <stage> is light, standard or heavy, not “<tier>”.`
 - `A part's tier is light, standard or heavy, not “<tier>”.`
+- `Close the reason after <tier> with ), as in heavy (parses untrusted input).`
+- `Write a tier's reason in one pair of brackets after the tier, such as heavy (parses untrusted input), with no other brackets.`
+- `Write a reason inside the brackets after <tier>, or remove the brackets.`
+- `A tier's reason is at most 300 bytes. Shorten it.`
+- `Write a tier's reason as plain text.`
 
 ## Crew
 
 `crew:` in the header suggests who does the work, per tier, not per stage:
 
 ```
-crew: heavy=claude/opus/high, standard=codex
+crew: heavy=claude/opus/high > codex > opencode, standard=codex
 ```
 
-Each entry is `<tier>=<agent>[/<model>[/<effort>]]`, separated by commas, each tier at most once. The agent is one of
-`claude`, `codex`, `opencode`, `cline` or `antigravity`. Model and effort are optional and are the agent's own names
-for them.
+Each entry is `<tier>=<agent>[/<model>[/<effort>]]`, separated by commas, each tier at most once. After the first
+choice come up to 3 backups, each after a `>` and written the same way, in the order they are tried when the first
+choice's plan runs low. A backup that repeats the first choice, or one already named, is dropped. With no backups
+named, the tier keeps the backups the person saved for it.
 
-A crew line is a suggestion, never an instruction:
+### What you may suggest
 
-- **Paste.** It pre-fills the person's crew choice for this outcome only, shown as **Suggested by the work order**.
-  They can keep their saved crew instead. Their saved crew is never changed. reet also says what their machine cannot
-  run.
-- **MCP.** It is not applied. The answer says so in its `note`. The tiers and the person's saved crew decide.
+Suggest only what the person's machine can run. The list comes with the work:
 
-Leave `crew:` out unless the person asked for particular agents.
+- **Paste.** The prompt the person copies from reet for you ends with a **Crew you can suggest** block: one line per
+  agent, with its id in backticks (write that id in `crew:`), the models it lists (at most 12, then `and N more`) and
+  the efforts it offers. `models: any the agent accepts` and `efforts: any the agent accepts` mean the machine keeps
+  no list, so reet checks what you name only when the stage starts; `no effort setting` means leave the effort out.
+- **MCP.** `reet_list_crew_options` with `project_id` answers the same list as data: `agents` (each with `tool`,
+  `name`, `models`, `more_models`, `models_listed`, `efforts`, `efforts_listed`), `saved_tiers` and a `note`.
+
+If you have no list, or it is empty, or the person did not ask for particular agents, leave `crew:` out. Then the
+person's saved crew decides.
+
+### What reet does with it
+
+A crew line is a suggestion for this outcome only. It never changes the person's saved crew.
+
+- **Paste.** It pre-fills the person's crew choice for this outcome, shown as **Suggested by the work order**, with
+  the backups marked as the work order's. They can keep their saved crew instead. reet also says what their machine
+  cannot run.
+- **MCP, for a connection the person has allowed.** Under Account → MCP access the account's owner can switch on
+  **May choose the crew for Factory work** for one connection. Then `reet_start_outcome` applies the crew to the
+  stages of the tiers it names. First it checks every first choice and backup: an agent the project's machine can run and has
+  not reported as signed out, a model in its list when it keeps one, an effort it offers. Anything else refuses the
+  start, naming the item and what to choose from, and nothing is started. The note says the crew was applied.
+- **MCP, otherwise.** It is not applied. The note says so, and that the owner can allow it for this connection. The
+  tiers and the person's saved crew decide.
 
 Refusals:
 
 - `Write crew as <tier>=<agent>, with light, standard or heavy for the tier; “<entry>” is not that.`
 - `crew names the <tier> tier twice. Keep one.`
 - `crew cannot use “<value>”. Write an agent reet can run as <agent>/<model>/<effort>, with model and effort optional.`
+- `A tier has at most 3 backups, and <tier> names <n>. Remove some.`
+- `crew has nothing after > for the <tier> tier. Name a backup agent after each >, or remove the >.`
 - `Remove crew: a pathway names its own agents.`
 - `Remove crew: an outcome's crew was chosen when it started. Give the new stages a tier with tiers: instead.` (with `continues`)

@@ -53,6 +53,7 @@ Every account, including viewers, has its own **MCP access** section:
 | Context access | Preview and grant retained account counts or selected-session context, separately from shelf permissions. Requires an account with write access. |
 | Worker access | Separately allow a management connection to queue instructions for one selected structured session and inspect delivery receipts. |
 | May approve Factory merges | Lets a management connection approve a Factory pipeline's merge. Off until you turn it on. An agent using the connection could then approve its own work, so turn it on only for a client you trust. |
+| May choose the crew for Factory work | Lets a management connection's work order choose the crew when it starts Factory work, only with agents, models and efforts the project's machine can run, for that outcome only. Off until you turn it on. Your saved crew is never changed. |
 | Revoke | Permanently blocks that connection and its OAuth refresh family. |
 | Revoke all connections | Blocks all OAuth and bearer connections; browser access has its own switch. |
 

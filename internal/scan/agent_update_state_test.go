@@ -122,12 +122,59 @@ func TestUndoPutThePreviousBinaryBackAndForgotTheMarker(t *testing.T) {
 	if err := savePendingUpdate(config, pendingUpdate{JobID: "job-1", To: "v1.1.0", Target: target, Previous: previous}); err != nil {
 		t.Fatal(err)
 	}
-	undoPendingUpdate(config)
+	undoPendingUpdate(config, target)
 	if b, _ := os.ReadFile(target); string(b) != "old" {
 		t.Fatalf("target: %q", b)
 	}
 	if _, ok := loadPendingUpdate(config); ok {
 		t.Fatal("marker kept")
+	}
+	// A target too old to read the marker leaves none; the binary still goes back.
+	if err := os.WriteFile(target, []byte("new"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	undoPendingUpdate(config, target)
+	if b, _ := os.ReadFile(target); string(b) != "old" {
+		t.Fatalf("target without a marker: %q", b)
+	}
+}
+
+func TestASecondStartThatNeverConfirmedRestoresThePreviousBinary(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "agent.json")
+	target := filepath.Join(dir, "reet")
+	previous := target + ".previous"
+	if err := os.WriteFile(target, []byte("new"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(previous, []byte("old"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := savePendingUpdate(config, pendingUpdate{JobID: "job-1", From: "v1.0.0", To: "v1.1.0", Target: target, Previous: previous}); err != nil {
+		t.Fatal(err)
+	}
+	oldExec := agentExec
+	restarted := ""
+	agentExec = func(path string, _ []string, _ []string) error { restarted = path; return nil }
+	t.Cleanup(func() { agentExec = oldExec })
+
+	noteAgentStart(config)
+	if b, _ := os.ReadFile(target); string(b) != "new" || restarted != "" {
+		t.Fatalf("the first start rolled back: %q %q", b, restarted)
+	}
+	if p, ok := loadPendingUpdate(config); !ok || p.Starts != 1 {
+		t.Fatalf("the first start was not counted: %+v %v", p, ok)
+	}
+	noteAgentStart(config)
+	if b, _ := os.ReadFile(target); string(b) != "old" || restarted != target {
+		t.Fatalf("the second start did not restore and restart: %q %q", b, restarted)
+	}
+	if _, ok := loadPendingUpdate(config); ok {
+		t.Fatal("marker kept")
+	}
+	var result agentResult
+	if b, err := os.ReadFile(config + ".result"); err != nil || json.Unmarshal(b, &result) != nil || result.Status != "rolled_back" || result.ID != "job-1" {
+		t.Fatalf("result: %+v %v", result, err)
 	}
 }
 

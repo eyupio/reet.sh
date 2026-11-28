@@ -498,14 +498,15 @@ outcome** says which.
     Today the starting tick comes from **Let new pipelines merge by themselves** in Gaffer settings. A planned change
     moves the account default to **Factory settings**, not general account preferences, with two values: **Wait for
     approval** and **Merge by itself**. Each new pipeline will record the default when it is created, so changing the
-    default later will not alter pipelines already in flight. A per-pipeline **Merge** choice will still win, and the
-    effective mode will be shown in the UI and reported by the factory read tools. Existing accounts will start on
-    **Wait for approval**, and existing pipelines will keep their behaviour; applying the default to existing pipelines
-    will be a separate, explicitly confirmed action that first says how many pipelines it would change. Changes to the
-    account default, and any pipeline changed by that action, will be recorded in the audit log with who made the change
-    and the value before and after. An MCP or API connection will be able to read the default but not make it more
-    permissive: writing it will need a separate permission granted with your consent in the UI, in the same way
-    approving a merge is gated.
+    default later will not alter pipelines already in flight. Added pipelines and pipelines started over MCP will still
+    stop at Ready to merge. A per-pipeline **Merge** choice will still win, and the effective mode will be shown in the
+    UI and reported by the factory read tools. An account that has not switched the setting on will stay on **Wait for
+    approval**, and existing pipelines will keep their behaviour; applying the default to existing pipelines will be a
+    separate, explicitly confirmed action that first says how many pipelines it would change. Changes to the account
+    default, and any pipeline changed by that action, will be recorded in the audit log with who made the change and the
+    value before and after. An MCP or API connection will be able to read the default but not make it more permissive:
+    writing it will need a separate permission granted with your consent in the UI, in the same way approving a merge is
+    gated.
 
 ## Stopping, retrying and sending back
 

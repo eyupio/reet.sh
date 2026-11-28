@@ -22,7 +22,7 @@
     deleting: (record: Outcome) => void
     adding: (record: Outcome) => void
     /** Copies the outcome's work report, the Markdown an outside agent reads, to the clipboard. */
-    copyReport: (record: Outcome) => void
+    copyReport: (record: Outcome, opener?: HTMLElement) => void
     /** Saves the finished outcome's plan as a private template. */
     savingTemplate: (record: Outcome) => void
     /** Opens a template, from the line that says an outcome was started from it. */
@@ -53,7 +53,7 @@
 <script lang="ts">
   // One pipeline, all of it: where it stands, what waits on the person, the facts of the stage they pick, the rest in
   // rows that open, and one bar of what can be done. Every action is the page's own; this only draws and asks.
-  import { changedAfterAccept, DEFAULT_STAGES, MAX_STAGE_DECISIONS, agentActivity, agentTokensText, ago, contextLeft, decisionText, outcomeAgentUsage, outcomeFinished, outcomeUsage, pipelineAgentUsage, pipelineStatus, pipelineUsage, sessionLost, stageChoice, stageKey, stageLabel, timeLeft, tokensText } from '../gafferOutcome'
+  import { changedAfterAccept, DEFAULT_STAGES, GOAL_ACCESS_NOTE, MAX_STAGE_DECISIONS, agentActivity, agentTokensText, ago, contextLeft, decisionText, outcomeAgentUsage, outcomeFinished, outcomeUsage, pipelineAgentUsage, pipelineStatus, pipelineUsage, sessionLost, stageChoice, stageKey, stageLabel, timeLeft, tokensText } from '../gafferOutcome'
   import { chatToolName } from '../terminal/api'
   import { sourceLabel } from '../clineSource'
   import { eventLabel } from '../events'
@@ -149,7 +149,7 @@
   // A decision Gaffer could not take, or chose to leave, keeps this stop with the person; saying it is deciding would be
   // a promise nothing is going to keep.
   const leftToYou = $derived(used > 0 && taken.some(d => d.failed && d.key === piece.key && !!inHand && d.stage === stageKey(inHand)))
-  const gafferNote = $derived(record.archivedAt || !record.automation || item.kind === 'merge' || item.kind === 'delivery' || usageLimited ? '' : leftToYou ? 'Gaffer left this one to you. See what it decided, below.' : goal?.goal.waitingOnWorker ? (used >= MAX_STAGE_DECISIONS ? '' : 'If the agent is asking a multiple-choice question and nothing else, Gaffer answers it. You can still answer first.') : used >= MAX_STAGE_DECISIONS ? `Gaffer has taken its ${MAX_STAGE_DECISIONS} decisions on this stage, so this one is yours.` : 'Gaffer is deciding this. You can still choose first.')
+  const gafferNote = $derived(record.archivedAt || !record.automation || item.kind === 'merge' || item.kind === 'delivery' || usageLimited ? '' : goal?.goal.note === GOAL_ACCESS_NOTE ? 'Only you can allow this again. Have Gaffer look again asks first.' : leftToYou ? 'Gaffer left this one to you. See what it decided, below.' : goal?.goal.waitingOnWorker ? (used >= MAX_STAGE_DECISIONS ? '' : 'If the agent is asking a multiple-choice question and nothing else, Gaffer answers it. You can still answer first.') : used >= MAX_STAGE_DECISIONS ? `Gaffer has taken its ${MAX_STAGE_DECISIONS} decisions on this stage, so this one is yours.` : 'Gaffer is deciding this. You can still choose first.')
 
   // One bar: the choices of what waits, then the buttons a pipeline has today, each only once. A choice and a button
   // that do the same thing share a key. Opening the session is a link (`href`).
@@ -247,7 +247,7 @@
         <ul>
           {#if record.archivedAt}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.putAway(record, 'restore'))}>Restore</button></li>
           {:else}
-            <li><button type="button" onclick={() => fromMenu(() => actions.copyReport(record))}>Copy for your agent</button></li>
+            <li><button type="button" onclick={() => { closeMenu(true); actions.copyReport(record, menuButton) }}>Copy for your agent</button></li>
             {#if record.state === 'starting'}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.stop(record))}>Stop starting sessions</button></li>{/if}
             {#if !finished}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.releasing(record))}>Stop following</button></li>
             {:else}{#snippet archive()}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.putAway(record, 'archive'))}>Archive</button></li>{/snippet}

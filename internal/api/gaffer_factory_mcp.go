@@ -559,6 +559,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		if perr != nil {
 			return nil, perr
 		}
+		s.resolveStageSkills(uid, objective, pipelines)
 		o, err = s.gafferProviders.CreateOutcome(uid, gaffer.OutcomeInput{Objective: objective, ProjectID: str("project_id"), Tool: str("agent"), Model: str("model"), Sessions: pipelines, BalanceBelow: balanceBelow, MaxReviews: 12, Hours: 24, Confirmed: true, AutoReport: args["reports_by_itself"] == true, RequestID: str("request_id")})
 		id = o.ID
 		if err == nil {
@@ -574,6 +575,11 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		if perr != nil {
 			return nil, perr
 		}
+		objective := ""
+		if existing, e := s.gafferProviders.Outcome(uid, id); e == nil {
+			objective = existing.Objective
+		}
+		s.resolveStageSkills(uid, objective, pipelines)
 		o, err = s.gafferProviders.AddPipelines(uid, id, gaffer.AddPipelinesInput{Confirmed: true, Sessions: pipelines})
 		if err == nil {
 			s.recordPathwaySkills(uid, pathway, o, len(pipelines))

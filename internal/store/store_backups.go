@@ -429,6 +429,13 @@ func (s *Store) FinishBackup(ownerID, at, nextAt int64, state, errText string) e
 	return err
 }
 
+// SetBackupNextAt moves an owner's next scheduled copy without touching the
+// rest of their settings.
+func (s *Store) SetBackupNextAt(ownerID, nextAt int64) error {
+	_, err := s.db.Exec(`UPDATE backup_settings SET next_at=?, updated_at=? WHERE owner_id=?`, nextAt, now(), ownerID)
+	return err
+}
+
 // BackupDueUsers lists user owners whose next copy is due, never the instance
 // (owner 0), which the service schedules itself.
 func (s *Store) BackupDueUsers(at int64) ([]int64, error) {

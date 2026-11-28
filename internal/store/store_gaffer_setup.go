@@ -10,7 +10,7 @@ import (
 // SetupGafferGoal commits the one reviewed browser action as one transaction.
 // Provider maxima, this conversation's grants and its goal either all change or
 // none change. Other conversations/clients receive no new grant.
-func (s *Store) SetupGafferGoal(uid, conversationRevision, expected int64, g GafferGoal, resume bool) (GafferGoal, error) {
+func (s *Store) SetupGafferGoal(uid, conversationRevision, expected int64, g GafferGoal, resume, reviewNow bool) (GafferGoal, error) {
 	err := s.withTx(func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`UPDATE users SET id=id WHERE id=?`, uid); err != nil {
 			return err
@@ -96,6 +96,10 @@ func (s *Store) SetupGafferGoal(uid, conversationRevision, expected int64, g Gaf
 		if resume {
 			if err := tx.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM terminal_chat_events WHERE user_id=? AND session_id=? AND json_extract(event,'$.kind') IN ('agent','tool','status')`, uid, c.SessionID).Scan(&g.LastSeq); err != nil {
 				return err
+			}
+			if reviewNow && g.LastSeq > 0 {
+				// As a plain resume does: the work already there is reviewed, not waited past.
+				g.LastSeq--
 			}
 			return controlGafferGoal(tx, uid, c.ID, expected, "resume", g, &g)
 		}

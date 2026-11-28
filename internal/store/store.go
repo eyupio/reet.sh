@@ -360,6 +360,17 @@ func Open(dir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Restore and import refuse a newer copy; the live file gets the same
+	// check before this build writes its own idea of the schema over it.
+	var have int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&have); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if have > SchemaVersion {
+		db.Close()
+		return nil, fmt.Errorf("this database was last opened by a newer reet (schema %d; this release reads up to %d): run that release, or restore a copy taken before the upgrade", have, SchemaVersion)
+	}
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, err
@@ -573,6 +584,10 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	if err := st.migrateSkillBuddy(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := st.migrateSkillPreferences(); err != nil {
 		db.Close()
 		return nil, err
 	}

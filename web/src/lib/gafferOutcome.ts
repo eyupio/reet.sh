@@ -688,6 +688,9 @@ export function sessionEndedChoices(last: boolean, gone: boolean): Need {
   if (!gone) choices.push({ id: 'open', label: 'Read the ended session' })
   return recommend(SESSION_ENDED_WHY, choices)
 }
+/** The controller's note on a goal whose session, provider or grants are no longer the ones it was set on. Only the
+ *  person can allow them again, so Gaffer takes no decision on it. */
+export const GOAL_ACCESS_NOTE = 'Session access, provider or sharing permission changed. Review before resuming.'
 type NeedGoal = { state: string; note: string; waitingOnWorker?: boolean; reviewFailed?: boolean; noStep?: boolean; advice?: GoalAdvice }
 /** The controller's note on a review that did not complete, said for the card: what went wrong, then that nothing retries
  *  it. The note's own advice to "resume the goal" is the Try the review again button here. */
@@ -801,5 +804,37 @@ export function workOrderCrew(crew: Crew, suggested: WorkOrder['crew']): { crew:
 export function outsideAgentPrompt(origin: string, ctx: { project?: string; pathways: string[]; savedTiers: CrewTier[] }): string {
   const use = `Run \`npx skills@1.7.4 use "${origin}/eyupio/factory-contract" --skill "factory-contract"\` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.`
   const list = (items: string[]) => items.map(oneLine).filter(Boolean).join(', ') || 'none'
-  return `${use}\n\nContext:\n- Project: ${oneLine(ctx.project ?? '') || 'not chosen yet'}\n- Pathways switched on: ${list(ctx.pathways)}\n- Tiers with a saved crew: ${list(ctx.savedTiers)}`
+  const project = oneLine(ctx.project ?? '')
+  return `${use}\n\nThen write a reet work order for the task I describe, and give it back to me in one code block to paste into reet.\n\nContext:\n${project ? `- Project: ${project}\n` : ''}- Pathways switched on: ${list(ctx.pathways)}\n- Tiers with a saved crew: ${list(ctx.savedTiers)}`
+}
+/** What a pasted work order is, said as soon as it is pasted: one that starts an outcome, or one whose header has a
+ *  `continues:` line and adds to a running one. '' for text that is not a work order. */
+export function workOrderKind(text: string): string {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)
+  const at = lines.findIndex((line, n) => line.trim() === '---' && (lines[n + 1] ?? '').trim().startsWith('reet: work-order/'))
+  if (at < 0) return ''
+  const end = lines.findIndex((line, n) => n > at && line.trim() === '---')
+  const header = lines.slice(at + 1, end < 0 ? undefined : end)
+  return header.some(line => /^continues\s*:/.test(line.trim())) ? 'This work order adds to an outcome that is already running.' : 'This is a work order for a new outcome.'
+}
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+const inWordsList = (items: string[]) => items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : items[0] ?? ''
+/** The line the plan opens on when it was read from a work order: what was read, in the plan's own counts (a split
+ *  stage is one stage, as the plan's rows say), and what a work order cannot do. `pathway` is the pathway's name. */
+export function workOrderSummary(order: WorkOrder, pathway = ''): string {
+  const rows = workOrderSessions(order), criteria = rows.reduce((sum, row) => sum + cleanCriteria(row.criteria).length, 0)
+  const stages = rows.reduce((sum, row) => sum + (row.stages?.length ?? 0), 0)
+  const crew = CREW_TIERS.filter(({ tier }) => order.crew?.[tier]?.tool).map(item => item.label)
+  const what = `${count(rows.length, 'pipeline', 'pipelines')}${pathway ? ` on the pathway “${pathway}”` : `, ${count(stages, 'stage', 'stages')}`}, ${criteria ? count(criteria, 'acceptance criterion', 'acceptance criteria') : 'no acceptance criteria'}`
+  return `✓ Read from your work order: ${what}.${crew.length ? ` Crew suggested for ${inWordsList(crew)}.` : ''} Nothing starts until you approve. A work order cannot switch on YOLO, folder trust or a merge by itself; those stay as you set them here.`
+}
+/** Whether a controller's host is one an agent running somewhere else cannot reach: this machine, a private network
+ *  address, or a name that only resolves on the local network. */
+export function privateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (host === 'localhost' || host === '::1' || host.endsWith('.local') || host.endsWith('.lan')) return true
+  const ip = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host)
+  if (!ip) return false
+  const [a, b] = [Number(ip[1]), Number(ip[2])]
+  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31)
 }

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -79,7 +80,26 @@ func backupDB(ctx context.Context, data, state string) (string, error) {
 		os.Remove(dest)
 		return "", err
 	}
+	// One plain copy is left per upgrade; only the newest few are any use.
+	if old, _ := filepath.Glob(filepath.Join(dir, "reet-*.db")); len(old) > keepUpgradeCopies {
+		sort.Slice(old, func(i, j int) bool { return modTime(old[i]).After(modTime(old[j])) })
+		for _, path := range old[keepUpgradeCopies:] {
+			if path != dest {
+				os.Remove(path)
+			}
+		}
+	}
 	return dest, nil
+}
+
+const keepUpgradeCopies = 3
+
+func modTime(path string) time.Time {
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
 }
 
 // Call only after a managed service has been confirmed stopped.

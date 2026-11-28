@@ -225,7 +225,8 @@ export function launchReadiness(input: ReadinessInput): StageReadiness {
   }
 }
 
-export type ReadinessItem = { level: 'blocked' | 'look' | 'note'; text: string; /** The machine, not a tier: it holds for every stage. */ machine?: true; /** The machine is locked: waiting, not failed. */ waiting?: true }
+export type ReadinessItem = { level: 'blocked' | 'look' | 'note'; text: string; /** The machine, not a tier: it holds for every stage. */ machine?: true; /** The machine is locked: waiting, not failed. */ waiting?: true
+  /** A sign-in the machine does not report, said once for every agent it holds for. */ unreported?: { host: string; agent: string } }
 
 /** Everything one tier has to say. A machine that is not connected, or an agent that is not on it, is the whole story:
  *  the tier’s model, effort, sign-in and backups do not matter until that is fixed. */
@@ -244,13 +245,13 @@ export function readinessItems(ready: StageReadiness): ReadinessItem[] {
     spares.set(key, [...(spares.get(key) ?? []), String(at + 1)])
   })
   return [
-    ...facts.map((item): ReadinessItem => ({ level: item.quiet ? 'note' : 'look', text: item.text })),
+    ...facts.map((item): ReadinessItem => ({ level: item.quiet ? 'note' : 'look', text: item.text, ...(item === ready.signIn && item.label === 'Sign-in not reported' ? { unreported: { host: ready.machine || 'this machine', agent: ready.agent.label } } : {}) })),
     ...later.map((text): ReadinessItem => ({ level: 'note', text })),
     ...[...spares].map(([text, at]): ReadinessItem => ({ level: 'look', text: `${at.length > 1 ? 'Backups' : 'Backup'} ${inWords(at)}, ${text}` })),
   ]
 }
 
-export type LaunchCause = Omit<ReadinessItem, 'machine'> & { machine: boolean; /** Tier labels, Heavy first. */ crews: string[]; /** Stage labels in plan order. */ stages: string[] }
+export type LaunchCause = Omit<ReadinessItem, 'machine' | 'unreported'> & { machine: boolean; /** Tier labels, Heavy first. */ crews: string[]; /** Stage labels in plan order. */ stages: string[] }
 const CREW_ORDER = ['Heavy', 'Standard', 'Light'], LEVEL_ORDER = ['blocked', 'look', 'note']
 /** "Heavy and Standard", "Code, Review and Test". */
 export const inWords = (items: readonly string[]) => new Intl.ListFormat('en-GB', { type: 'conjunction' }).format(items)
@@ -265,10 +266,18 @@ export function launchSummary(stages: readonly { /** "Code"; a part of a split s
   const waiting = stages.filter(item => item.readiness.level === 'blocked' && item.readiness.locked).length
   const reading = stages.filter(item => item.readiness.level === 'ready' && item.readiness.pending).length
   const ready = count('ready') - reading, look = count('look'), blocked = count('blocked')
-  const found = new Map<string, LaunchCause>()
-  for (const item of stages) for (const one of readinessItems(item.readiness)) {
-    const cause = found.get(one.text) ?? { ...one, machine: !!one.machine, crews: [], stages: [] }
-    found.set(one.text, cause)
+  const found = new Map<string, LaunchCause>(), unreported = new Map<string, string[]>()
+  for (const item of stages) for (const { unreported: quiet, ...one } of readinessItems(item.readiness)) {
+    // The same note about another agent's sign-in is the same cause: it is said once, naming every agent.
+    const key = quiet ? `unreported:${quiet.host}` : one.text
+    const cause = found.get(key) ?? { ...one, machine: !!one.machine, crews: [], stages: [] }
+    found.set(key, cause)
+    if (quiet) {
+      const agents = unreported.get(key) ?? []
+      if (!agents.includes(quiet.agent)) agents.push(quiet.agent)
+      unreported.set(key, agents)
+      if (agents.length > 1) cause.text = `${quiet.host} does not report the sign-ins of ${inWords(agents)}, so reet cannot tell. None of them is needed to start.`
+    }
     if (!cause.crews.includes(item.crew)) cause.crews.push(item.crew)
     if (!cause.stages.includes(item.stage)) cause.stages.push(item.stage)
   }

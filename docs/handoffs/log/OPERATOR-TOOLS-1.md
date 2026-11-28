@@ -14,7 +14,7 @@ What changed.
   to every connection, a read-only account included, as the page is. `live_sessions` comes from `TerminalSessionsFor`,
   which gives a read-only account none.
 - **Needs you.** `mcpNeeds` in `internal/api/gaffer_factory_mcp.go` says in a few words why a pipeline waits:
-  `ready_to_merge`, `delivery_review`, a goal in `needs_user` or `limit` (with its note), a goal waiting on its agent,
+  `ready_to_merge`, `delivery_review`, `failed` (with the pipeline's note), a goal in `needs_user` or `limit` (with its note), a goal waiting on its agent,
   or a decision Gaffer failed to take for the stage in hand. `reet_list_factory` puts it on each pipeline as `needs`
   and sets `needs_you` on the outcome. The list reads every goal in one query (`GafferGoalsFor`, in `mcpGoals`), so it
   makes no read per pipeline. `reet_get_factory_outcome` says the same, and also when `waiting` holds an approval or a
@@ -48,7 +48,9 @@ Decisions worth knowing.
 - `needs` does not name a stage whose session has ended. The page works that out from each session's state, which is
   the per-pipeline read FACTORY-AUDIT-1 took out of the list. The pipeline's own `state` and `note` still say it in
   `reet_get_factory_outcome`.
-- A failed pipeline has no `needs`, though the page lists it under what waits. Its outcome reads `stopped`.
+- A failed pipeline has `needs` (`failed: ` and its note), as the page lists it under what waits, so its outcome
+  reads `waiting_for_you`, also while other pipelines run and for as long as it stays failed: a person tries it
+  again or stops following. `stopped` is left for outcomes whose unfinished pipelines were stopped or cancelled.
 - A failed Gaffer decision is named only while the goal still needs the person: the decision stays in the record
   after the person has dealt with it.
 - The environment order changed for every caller of the tool, with no `sort` argument. No test relied on the old

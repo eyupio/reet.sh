@@ -188,6 +188,9 @@ func mcpNeeds(o store.GafferOutcome, piece store.GafferOutcomeSession, goal *sto
 		return "delivery review"
 	case "ready_to_merge":
 		return "merge approval"
+	case "failed":
+		// The page lists it under what waits: only the person tries it again or leaves it.
+		return strings.TrimSuffix("failed: "+truncate(piece.Note, 120), ": ")
 	}
 	if piece.State != "following" || goal == nil || goal.State != "needs_user" && goal.State != "limit" {
 		return ""

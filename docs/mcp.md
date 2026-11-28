@@ -183,11 +183,13 @@ Six tools read the Factory for any connection on a writer account. Two are descr
   or `delivery_review`, say). Each page also carries `controller` and `machines`,
   the builds of the controller and of each machine.
   A pipeline that waits for you has `needs`, a few words saying why: `merge approval`, `delivery review`,
-  `its agent waits for an approval or an answer`, `goal needs you: …` with the goal's note, or
-  `a decision Gaffer left to you`. Its outcome then has `needs_you: true`. A stage whose session has ended is not
+  `its agent waits for an approval or an answer`, `goal needs you: …` with the goal's note,
+  `a decision Gaffer left to you`, or `failed: …` with the pipeline's note, for one that failed and is yours to
+  try again or leave. Its outcome then has `needs_you: true`. A stage whose session has ended is not
   named in `needs`: knowing that takes a read of each session.
-  `progress` says where the outcome stands, from its pipelines: `working`, `waiting_for_you`, `finished` (every
-  pipeline done) or `stopped` (nothing is running and not every pipeline finished). `state` is the controller's own
+  `progress` says where the outcome stands, from its pipelines: `waiting_for_you` when any pipeline has `needs`
+  (a failed one included, even while others run), else `working`, `finished` (every pipeline done) or `stopped`
+  (nothing is running and what did not finish was stopped, not failed). `state` is the controller's own
   record: `settled` means it has no more sessions to start, while pipelines may still be running, so it does not
   mean finished.
   `read_at` is the controller's clock at the read, in epoch milliseconds like every other time, so a client can

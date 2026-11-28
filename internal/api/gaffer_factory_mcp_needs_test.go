@@ -70,6 +70,7 @@ func TestFactoryMCPListSaysWhichPipelinesNeedThePerson(t *testing.T) {
 	asked := factoryRecord(t, s, user.ID, "c", "following", func(p *store.GafferOutcomeSession) { p.SessionID, p.ConversationID = session, conversation })
 	factoryRecord(t, s, user.ID, "d", "following", nil)
 	factoryRecord(t, s, user.ID, "e", "ready_to_merge", nil)
+	factoryRecord(t, s, user.ID, "f", "failed", func(p *store.GafferOutcomeSession) { p.Note = "The machine went offline." })
 	out, err := s.executeMCPFactory(ctx, write, "reet_list_factory", map[string]any{})
 	if err != nil {
 		t.Fatal(err)
@@ -87,6 +88,9 @@ func TestFactoryMCPListSaysWhichPipelinesNeedThePerson(t *testing.T) {
 	if got := pipelinesOf(t, rows["e"])[0]; rows["e"]["needs_you"] != true || got["needs"] != "merge approval" {
 		t.Fatalf("a merge that waits: %v", rows["e"])
 	}
+	if got := pipelinesOf(t, rows["f"])[0]; rows["f"]["needs_you"] != true || rows["f"]["progress"] != "waiting_for_you" || got["needs"] != "failed: The machine went offline." {
+		t.Fatalf("a pipeline that failed: %v", rows["f"])
+	}
 	one, err := s.executeMCPFactory(ctx, write, "reet_get_factory_outcome", map[string]any{"outcome_id": asked.ID})
 	if err != nil {
 		t.Fatal(err)
@@ -102,7 +106,7 @@ func TestFactoryMCPProgressTellsRunningFromFinished(t *testing.T) {
 	t.Parallel()
 	s, user, write := factoryMCPFixture(t)
 	ctx := context.Background()
-	want := map[string]string{"following": "working", "done": "finished", "unfollowed": "stopped", "failed": "stopped", "ready_to_merge": "waiting_for_you"}
+	want := map[string]string{"following": "working", "done": "finished", "unfollowed": "stopped", "failed": "waiting_for_you", "ready_to_merge": "waiting_for_you"}
 	ids := map[string]string{}
 	for i, state := range []string{"following", "done", "unfollowed", "failed", "ready_to_merge"} {
 		ids[factoryRecord(t, s, user.ID, string("abcdef"[i]), state, nil).ID] = state

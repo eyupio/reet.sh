@@ -31,6 +31,7 @@ export const outputs: Record<string, z.ZodType> = {
   create_tag: tag,
   rename_tag: jsonObject({ id: z.number().int(), name: z.string(), affected: z.number().int().nonnegative() }),
   delete_tag: jsonObject({ id: z.number().int(), affected: z.number().int().nonnegative(), dry_run: z.boolean().optional(), deleted: z.boolean().optional() }),
+  list_machines: page(jsonObject({ ...named, online: z.boolean(), locked: z.boolean(), paused: z.boolean(), terminal_access: z.boolean(), last_seen: z.number(), live_sessions: z.number().int() })).extend({ read_at: z.number() }),
   list_environments: page(jsonObject({ ...named, host: z.string(), agent: z.string(), complete: z.boolean(), scannedAt: z.number(), skillCount: z.number().int() })),
   get_environment: page(inventorySkill).extend({ environment: jsonObject({ ...named, complete: z.boolean(), scannedAt: z.number() }) }),
   delete_environment: jsonObject({ dry_run: z.boolean(), deleted: z.number().int().optional(), would_delete: z.array(jsonObject(named)).optional(), environments: z.array(jsonObject(named)).optional(), blocked: z.array(jsonObject({ id: z.string() })).optional() }),

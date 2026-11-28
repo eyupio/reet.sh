@@ -164,7 +164,7 @@ func (s *server) browsePage(uid int64, agent, nonce, start string) {
 	} else {
 		err = s.st.UpdateEventDetailFor(uid, v.id, "folder-browse", detail)
 	}
-	if err != nil && s.debug {
+	if err != nil {
 		log.Printf("folder-browse audit: %v", err)
 	}
 }

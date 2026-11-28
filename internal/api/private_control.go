@@ -133,6 +133,8 @@ func (s *server) privateControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer hubConn.Close()
+	// Ten minutes on, the machine's owner is told if it has not come back.
+	defer func() { s.machineDisconnected(uid, agent.ID, time.Now()) }()
 	peer, err := s.terminals.Connect(uid, agent.ID, caps.Generation, s.terminalEnabled() && caps.Capabilities.TerminalControl && caps.Capabilities.TerminalEnabled && caps.Capabilities.Readiness == terminalproto.Ready, terminalbroker.Sender(send))
 	if err != nil {
 		return

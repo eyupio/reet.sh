@@ -230,3 +230,16 @@ test('a work order pasted on an outcome continues it, and its problems keep thei
   assert.equal(o.workOrderKind(already.replace('f'.repeat(32), id), into), 'This work order will add to “Add CSV export”.')
   assert.equal(o.workOrderKind(already, into), 'This work order adds to an outcome that is already running.')
 })
+
+test('a lone carriage return ends a line, as the parser reads it', () => {
+  const id = 'e'.repeat(32), cr = example.replaceAll('\n', '\r')
+  assert.equal(o.isWorkOrder(cr), true)
+  assert.equal(o.workOrderKind(cr, { id, objective: 'Add CSV export' }), 'This work order will add to “Add CSV export”.')
+  const made = o.withContinues(cr, id)
+  assert.equal(made.text.split('\n')[2], `continues: ${id}`)
+  assert.equal(made.text.split('\n').length, cr.split('\r').length)
+  assert.deepEqual(o.continuesOf(made.text), { id, line: 3 })
+  assert.deepEqual(o.headerValue(cr, 'project'), { id: 'reports-api', line: 4 })
+  const [first, second, ...rest] = example.split('\n'), mixed = `${first}\r\n${second}\r${rest.join('\n')}`
+  assert.equal(o.withContinues(mixed, id).text.split('\n')[2], `continues: ${id}`)
+})

@@ -35,7 +35,8 @@ Rules:
 - Do not repeat work that is `done`. Say in the brief what the earlier pipelines already did, and what is left.
 - The person can paste it into **New Factory outcome**, or into **Paste a work order** on the outcome itself. There, a
   work order with no `continues:` line is taken as adding to that outcome; still write `continues:`, so it works in
-  either place.
+  either place. There, a `project:` that is not the outcome's project is refused:
+  `This work order is for “<project>”, and this outcome runs in “<project>”. Paste it into New Factory outcome to start it there, or ask your agent for one for this outcome.`
 
 ## Tell and Send back
 

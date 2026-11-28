@@ -68,7 +68,11 @@ function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew
       if(text.includes('> codex > opencode'))return{...empty,order:crewedOrder,projectId:'p-reports'}
       if(text.includes('crew: light=claude'))return{...empty,order:{...order,crew:{light:{tool:'claude'}}},projectId:'p-reports'}
       // The parser clears the objective of a continuation, and refuses crew with it.
-      if(text.includes('continues:')){const {crew:_,...rest}=order;return{...empty,order:{...rest,objective:'',project:undefined,continues:oid}}}
+      // A project: line is resolved as the server resolves it, for a continuation too.
+      const named=/(?:^|[\r\n])project: ([^\r\n]*)/.exec(text)?.[1],known={'reports-api':'p-reports',billing:'p-billing'}
+      // An order that is read without continues, as a server that took a lone \r for no line end would read it.
+      if(text.includes('read-as-new'))return{...empty,order,projectId:'p-reports'}
+      if(text.includes('continues:')){const {crew:_,...rest}=order;return{...empty,order:{...rest,objective:'',project:named,continues:oid},projectId:known[named]??''}}
       return reportsProject?{...empty,order,projectId:'p-reports'}:{...empty,order,notes:['No project of yours is called “reports-api”. Choose a project when you approve it.']}
     },
     '/api/v2/gaffer/outcomes':r=>{
@@ -927,6 +931,21 @@ try{
     }finally{await w.context.close()}
   }
   console.log('ok - an ambiguous title is a problem with its line')
+  // A tell lost on the network may have arrived: it is not said to be not done.
+  {
+    const {f,w,page,dialog}=await openSteer(1440,'light',steerText)
+    try{
+      await page.route(`**/api/v2/gaffer/outcomes/${oid}/sessions/b/tell`,route=>route.abort('failed'))
+      await dialog.getByRole('button',{name:'Approve 2 actions',exact:true}).click()
+      const result=dialog.locator('section.applied')
+      await expect(result).toBeFocused()
+      await expect(result.getByRole('listitem').nth(1)).toHaveText(/^!Tell “Export UI” Not known\. .+ It may have arrived\. Look at the pipeline on the Factory page before you try again\.$/)
+      await expect(result).toContainText('What is not known may have happened')
+      expect(f.box.calls.map(c=>c.kind)).toEqual(['back'])
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - a tell lost on the network may have arrived, and says so')
 
   // THE OUTCOME ROW. Work with your agent: Copy for your agent and Paste a work order side by side. Paste opens the dialog
   // for this outcome, the box focused; a work order with no continues: line adds to it.
@@ -983,6 +1002,30 @@ try{
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
   }
+  // Opened on an outcome, the dialog only adds to that outcome: a work order for another project, one naming a project
+  // the person does not have, and one not read as a continuation of it are refused, and nothing opens.
+  for(const [text,line,said] of [
+    [example.replace('project: reports-api','project: billing'),'Line 4: ','This work order is for “billing”, and this outcome runs in “reports-api”. Paste it into New Factory outcome to start it there, or ask your agent for one for this outcome.'],
+    [example.replace('project: reports-api','project: nowhere'),'Line 4: ','This work order is for “nowhere”, and this outcome runs in “reports-api”. Paste it into New Factory outcome to start it there, or ask your agent for one for this outcome.'],
+    [example.replace('up to the first ### heading)','up to the first ### heading) read-as-new'),'','This work order was not read as adding to “Add CSV export to the reports page”, so nothing was opened. Ask your agent for a work order that continues this outcome.'],
+  ]){
+    const f=fixture({withOutcome:true}),w=await openWorkspace(browser,{width:390,height:844,theme:'dark',touch:true,terminalMachines:f.machines,routes:f.routes}),page=w.page
+    try{
+      await page.goto(`${base}/factory?pipeline=${oid}.a`)
+      await page.getByRole('group',{name:'Work with your agent',exact:true}).getByRole('button',{name:'Paste a work order',exact:true}).click()
+      const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
+      await dialog.getByRole('textbox',{name:'Work order',exact:true}).fill(text)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      const problems=dialog.getByRole('list',{name:'Problems in the work order',exact:true})
+      await expect(problems).toHaveText(line+said)
+      await expect(problems).toBeFocused()
+      await expect(dialog.getByRole('button',{name:/^Approve/})).toHaveCount(0)
+      await expect(dialog.getByRole('list',{name:'Pipelines',exact:true})).toHaveCount(0)
+      expect(f.box.added).toEqual([]);expect(f.box.approved).toEqual([])
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - pasted on an outcome, another project or a new outcome is refused')
   // A finished outcome offers the copy only; an archived one has no row.
   for(const [over,copy,pasteIt] of [[{sessions:running.sessions.map(p=>({...p,state:'done'}))},1,0],[{archivedAt:now,sessions:running.sessions.map(p=>({...p,state:'done'}))},0,0]]){
     const f=fixture({withOutcome:true})

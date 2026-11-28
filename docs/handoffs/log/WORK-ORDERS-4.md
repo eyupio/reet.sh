@@ -40,6 +40,11 @@ plan: `docs/superpowers/plans/2026-11-28-work-order-round-trip.md`.
 - `addTo` prop: opened from **Paste a work order**, the box is focused; a paste with no `continues:` is sent with the
   `objective:` line replaced by `continues: <id>` and `crew:` blanked, so every line keeps its number (`withContinues`);
   one that continues another outcome is refused on its `continues` line, naming that outcome.
+- After the branch review: from **Paste a work order** the dialog only adds to that outcome. A `project:` other than
+  the outcome's (or one the person does not have) is refused on its line, and a read that does not come back as a
+  continuation of that outcome is refused on line 0; nothing opens. Every helper that walks a paste's lines splits on
+  `\r\n`, a lone `\r` and `\n` alike (`orderLines`), as the parser does. A tell or send back lost on the network reads
+  **Not known.** with "It may have arrived", by `mayHaveArrived`, not **Not done.**
 - `PipelineDetail.svelte`: the **Work with your agent** row (not for archived outcomes; Paste only while running);
   `Factory.svelte` copies the report with `copyLater` and shows **Copying…** until the live read returns.
 - Pure helpers in `gafferOutcome.ts` with unit tests: `sheetSummary`, `sheetStages`, `pipelineTiers`, `tierReasons`,
@@ -62,13 +67,19 @@ Send back that parse; `TestIntegrationSkillEntryIsShort` keeps `SKILL.md` under 
   from inside the click), `factory-pieces`, `gaffer-factory`, `gaffer-outcome`, `factory-delivery`,
   `factory-templates`, `pathways-choice`: all exit 0.
 - `go test ./internal/api -run 'IntegrationSkill|Hosted|Builtin'`: ok.
+- After the review fixes: `npm run check` (136 test files, 0 errors); `work-order` (30 cases, new: another project, an
+  unknown project and a read that is not a continuation, each refused from the outcome; a tell aborted on the network),
+  `factory-pieces` and `gaffer-outcome`: exit 0. A unit test covers lone `\r` text.
 - Hooks tests: `Ran 31 tests … OK`. `mkdocs build --strict` and `python3 scripts/check-docs.py`: `Docs checks passed:
   77 pages`.
 - The design detector on the changed files: no findings. Screenshots of the sheet, the steering rows, the result list
   and the outcome row at 390 px dark and 1440 px light were looked at.
 
 **Not checked.** A live controller with real machines and agents; a screen reader; Safari and iOS (the in-click copy is
-checked in Chromium with a stubbed clipboard).
+checked in Chromium with a stubbed clipboard). Two tests failed once each today and passed when run again, with their
+cause not found: `web/tests/gaffer-goal.e2e.mjs` on CI for #992, and
+`TestSkillBuddyFutureStagePinsReviewedGuidanceAndRefusesRunningStage` in one local full run of `internal/api`. Neither
+is on the list in `docs/handoffs/flaky-tests.md`.
 
 **Known limits.**
 

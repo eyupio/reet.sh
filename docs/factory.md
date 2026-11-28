@@ -190,7 +190,8 @@ without the `continues` line instead.
 
 Pasted on the outcome, a work order without a `continues` line is taken as adding to that outcome, and the dialog says
 so before you read it; its `crew` line is left out, with a note. One that continues a different outcome is refused,
-naming it. **Paste a work order** is offered while the outcome is running, not once it has finished, stopped or been
+naming it, and so is one whose `project` line names a project other than the outcome's: paste that one into **New
+Factory outcome** instead. From the outcome, a work order only ever adds to that outcome; nothing else opens. **Paste a work order** is offered while the outcome is running, not once it has finished, stopped or been
 archived.
 
 #### Telling and sending back

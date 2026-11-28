@@ -777,9 +777,12 @@ export function decisionText(d: { about: string; choice?: string; failed?: boole
 /** One crew suggestion: the first choice and the backups the work order names for its tier, in the order they are tried. */
 export type WorkOrderMember = { tool: string; model?: string; effort?: string; backups?: { tool: string; model?: string; effort?: string }[] }
 export type WorkOrder = { objective: string; project?: string; pathway?: string; continues?: string; crew?: Partial<Record<CrewTier, WorkOrderMember>>; sessions: { title: string; prompt: string; stages?: { kind: string; tier?: string; tierWhy?: string; part?: string; brief?: string }[]; criteria?: string[] }[] }
+/** A paste's lines as gaffer.ParseWorkOrder counts them: a leading byte order mark dropped, and \r\n, a lone \r and \n
+ *  each one line end. */
+const orderLines = (text: string): string[] => text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)
 /** Whether a paste is meant as a work order: a `---` line with `reet: work-order/` on the next, as gaffer.IsWorkOrder reads it. */
 export function isWorkOrder(text: string): boolean {
-  const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)
+  const lines = orderLines(text)
   return lines.some((line, at) => line.trim() === '---' && (lines[at + 1] ?? '').trim().startsWith('reet: work-order/'))
 }
 /** A work order's pipelines as the plan review's rows: stages, tiers, parts and criteria. */
@@ -835,7 +838,7 @@ export function outsideAgentPrompt(origin: string, ctx: { project?: string; path
 /** What a pasted work order is, said as soon as it is pasted: one that starts an outcome, or one whose header has a
  *  `continues:` line and adds to a running one. '' for text that is not a work order. */
 export function workOrderKind(text: string, into?: { id: string; objective: string }): string {
-  const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)
+  const lines = orderLines(text)
   const at = lines.findIndex((line, n) => line.trim() === '---' && (lines[n + 1] ?? '').trim().startsWith('reet: work-order/'))
   if (at < 0) return ''
   const end = lines.findIndex((line, n) => n > at && line.trim() === '---')
@@ -892,10 +895,14 @@ export const steerLabel = (steer: { kind: string; pipelineTitle: string; stage: 
 export const steerOrder = <T extends { kind: string }>(list: readonly T[]): T[] => [...list.filter(one => one.kind === 'sendBack'), ...list.filter(one => one.kind !== 'sendBack')]
 /** The header's continues: value, and its line (1-based, as problems count), or '' and 0. */
 export function continuesOf(text: string): { id: string; line: number } {
-  const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)
+  return headerValue(text, 'continues')
+}
+/** A header key's value and its line (1-based, as problems count), or '' and 0. */
+export function headerValue(text: string, key: string): { id: string; line: number } {
+  const lines = orderLines(text)
   const at = lines.findIndex((line, n) => line.trim() === '---' && (lines[n + 1] ?? '').trim().startsWith('reet: work-order/'))
   for (let n = at + 1; at >= 0 && n < lines.length && lines[n].trim() !== '---'; n++) {
-    const found = /^continues\s*:(.*)$/.exec(lines[n].trim())
+    const found = new RegExp(`^${key}\\s*:(.*)$`).exec(lines[n].trim())
     if (found) return { id: found[1].trim(), line: n + 1 }
   }
   return { id: '', line: 0 }
@@ -906,7 +913,7 @@ export function continuesOf(text: string): { id: string; line: number } {
  *  after the reet: line, and `back` turns a problem's line in the text sent into its line in the text pasted.
  *  `crew` says a crew: line was left out. */
 export function withContinues(text: string, id: string): { text: string; back: (line: number) => number; crew: boolean } {
-  const lines = text.split('\n'), same = (line: number) => line
+  const lines = orderLines(text), same = (line: number) => line
   const at = lines.findIndex((line, n) => line.trim() === '---' && (lines[n + 1] ?? '').trim().startsWith('reet: work-order/'))
   if (at < 0 || continuesOf(text).line) return { text, back: same, crew: false }
   let end = lines.findIndex((line, n) => n > at && line.trim() === '---')

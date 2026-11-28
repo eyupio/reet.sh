@@ -23,7 +23,7 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
-  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, workOrderKind, workOrderSummary, privateHost, sheetSummary, sheetStages, pipelineTiers, tierReasons, steerLabel, steerOrder, continuesOf, withContinues, stageInSentence, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, workOrderKind, workOrderSummary, privateHost, sheetSummary, sheetStages, pipelineTiers, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyLater } from './clipboard'
   import CopyByHand from './CopyByHand.svelte'
   import StageParts from './factory/StageParts.svelte'
@@ -109,7 +109,7 @@
   let steering = $state<(WorkOrderSteer & { on: boolean })[]>([])
   const ticked = $derived(steering.filter(one => one.on))
   // What Approve did, one row per action, once any Tell or Send back was applied.
-  let applied = $state<{ label: string; ok: boolean; said: string }[] | null>(null), appliedBox = $state<HTMLElement>()
+  let applied = $state<{ label: string; ok: boolean; unsure?: boolean; said: string }[] | null>(null), appliedBox = $state<HTMLElement>()
   // The person's own project, agent, model, effort and Cline source from before, put back when they leave the adding
   // mode. The source goes back with its agent, so the change of agent does not reset it.
   let beforeAdding: { projectId: string; tool: string; model: string; effort: string; source: string; explicitSource: boolean } | null = null
@@ -600,10 +600,18 @@
       const read = answer.order
       // The server has checked it is a running outcome of the person's; it is read for its project, agent and revision.
       const into = read.continues ? await getGafferOutcome(read.continues, life.signal) : null
-      if (addTo && into && into.id !== addTo.id) {
-        orderProblems = [{ line: continuesOf(text).line, text: `This work order continues “${into.objective}”, not “${addTo.objective}”. Paste it on that outcome, or ask your agent for a work order that continues this one.` }]
-        await tick(); problemList?.focus()
-        return
+      // Opened on an outcome, the dialog only ever adds to that outcome: anything else is refused and nothing opens.
+      if (addTo) {
+        const named = headerValue(text, 'project')
+        const refused = into && into.id !== addTo.id ? { line: continuesOf(text).line, text: `This work order continues “${into.objective}”, not “${addTo.objective}”. Paste it on that outcome, or ask your agent for a work order that continues this one.` }
+          : !into ? { line: 0, text: `This work order was not read as adding to “${addTo.objective}”, so nothing was opened. Ask your agent for a work order that continues this outcome.` }
+          : read.project && answer.projectId !== addTo.projectId ? { line: named.line, text: `This work order is for “${read.project}”, and this outcome runs in “${addTo.projectName}”. Paste it into New Factory outcome to start it there, or ask your agent for one for this outcome.` }
+          : null
+        if (refused) {
+          orderProblems = [refused]
+          await tick(); problemList?.focus()
+          return
+        }
       }
       // A project the person does not have: the select is cleared and they choose; read again, their choice is used.
       if (!into && read.project && !answer.projectId && (unmatched !== read.project || (!project && !github))) {
@@ -686,7 +694,7 @@
   // backs first, then tells, then the add. Each carries the stage in hand the person was shown, so a pipeline that has
   // moved on since is refused by the server and said so here. One that fails does not stop the others.
   async function applySteering(now: GafferOutcome, pipelines: Parameters<typeof addGafferPipelines>[1]) {
-    const rows: { label: string; ok: boolean; said: string }[] = []
+    const rows: { label: string; ok: boolean; unsure?: boolean; said: string }[] = []
     const why = (e: unknown, fallback: string) => e instanceof Error && e.message ? e.message : fallback
     for (const one of steerOrder(ticked)) {
       const seen = { stageInHand: one.stageInHand, ...(one.stageIndex !== undefined ? { stageIndex: one.stageIndex } : {}) }
@@ -702,7 +710,8 @@
         }
       } catch (e) {
         if (life.signal.aborted) return
-        rows.push({ label, ok: false, said: why(e, 'It was not applied.') })
+        // A request lost on the way may still have arrived: that is said, not reported as not done.
+        rows.push(mayHaveArrived(e) ? { label, ok: false, unsure: true, said: `${why(e, 'The answer did not come back.')} It may have arrived. Look at the pipeline on the Factory page before you try again.` } : { label, ok: false, said: why(e, 'It was not applied.') })
       }
     }
     if (pipelines.length) {
@@ -1056,8 +1065,8 @@
       {#if applied}{@const missed = applied.filter(row => !row.ok).length}
         <section class="applied" role="status" tabindex="-1" aria-labelledby={`${formId}-applied`} bind:this={appliedBox}>
           <h3 id={`${formId}-applied`}>{missed ? `${applied.length - missed} of ${applied.length} done` : applied.length === 1 ? 'Done' : `All ${applied.length} done`}</h3>
-          <ul>{#each applied as row, at (at)}<li class:missed={!row.ok}><span class="mark" aria-hidden="true">{row.ok ? '✓' : '!'}</span><span><strong>{row.label}</strong> {row.ok ? 'Done.' : 'Not done.'} {row.said}</span></li>{/each}</ul>
-          <p class="hint">{missed ? 'What was not done is unchanged. Do it on the Factory page, or copy a fresh work report for your agent and paste what it writes.' : 'Follow it on the Factory page. Copy for your agent gives your agent the outcome as it is now.'}</p>
+          <ul>{#each applied as row, at (at)}<li class:missed={!row.ok}><span class="mark" aria-hidden="true">{row.ok ? '✓' : '!'}</span><span><strong>{row.label}</strong> {row.ok ? 'Done.' : row.unsure ? 'Not known.' : 'Not done.'} {row.said}</span></li>{/each}</ul>
+          <p class="hint">{missed ? (applied.some(row => row.unsure) ? 'What is not known may have happened: look at its pipeline before you try it again. ' : '') + 'What was not done is unchanged. Do it on the Factory page, or copy a fresh work report for your agent and paste what it writes.' : 'Follow it on the Factory page. Copy for your agent gives your agent the outcome as it is now.'}</p>
         </section>
         {#if !record}<div class="actions"><button class="btn primary" type="button" onclick={onclose}>Back to the Factory</button></div>{/if}
       {/if}

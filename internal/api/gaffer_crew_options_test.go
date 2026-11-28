@@ -1,0 +1,458 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/eyupio/reet.sh/internal/auth"
+	"github.com/eyupio/reet.sh/internal/gaffer"
+	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+// crewMachine is a project on a machine that runs Claude Code, Codex and
+// OpenCode as chats. Claude Code lists 15 models and offers three efforts,
+// Codex is reported signed out, and OpenCode has never listed its models.
+type crewMachine struct {
+	s       *server
+	user    store.User
+	write   mcpAccess // a connection the owner allowed to choose the crew
+	off     mcpAccess // the same connection with the switch off
+	project string
+	agent   string
+}
+
+func newCrewMachine(t *testing.T) crewMachine {
+	t.Helper()
+	s, user, write, _, _ := factoryMCPPathways(t)
+	caps := launchCaps("claude", "codex", "opencode")
+	caps.ACP, caps.ACPHistory, caps.ACPImages, caps.ACPApproval, caps.ShellDir = true, true, true, true, true
+	caps.AgentsV2, caps.ACPLiveControls, caps.ACPStartOptions, caps.ACPAgentOptions = true, true, true, true
+	agents := []terminalproto.ACPAgent{
+		{Tool: "claude", Adapter: "claude-agent-acp", State: "available", MinimumVersion: "1", Options: []terminalproto.ACPAgentOption{{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"default", "low", "medium", "high"}}}},
+		{Tool: "codex", Adapter: "codex-acp", State: "available", MinimumVersion: "1"},
+		{Tool: "opencode", Adapter: "opencode", State: "available", MinimumVersion: "1.19.5"},
+	}
+	caps.ACPAgents = &agents
+	// Both gated chats are switched on, so Codex is left out for its sign-in alone.
+	profile, err := s.st.ProfileFor(user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile.ChatAgents = map[string]bool{"claude": true, "codex": true}
+	if err = s.st.SaveProfileFor(user.ID, profile); err != nil {
+		t.Fatal(err)
+	}
+	machine, _, err := s.st.EnrollSyncAgent(user.ID, "crew-machine", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.st.BeginRemoteConnectionFor(user.ID, machine.ID, strings.Repeat("2", 32), caps); err != nil {
+		t.Fatal(err)
+	}
+	project, err := s.st.CreateFolderProjectFor(user.ID, store.FolderProject{Host: machine.ID, Dir: "/work/crew", Name: "crew", IsRepo: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var models []terminalproto.ModelEntry
+	for i := 1; i <= 15; i++ {
+		models = append(models, terminalproto.ModelEntry{ID: fmt.Sprintf("model-%02d", i), Provider: "anthropic"})
+	}
+	if err = s.st.UpsertMachineModelsFor(user.ID, store.MachineModels{AgentID: machine.ID, Tool: "claude", State: store.MachineModelsListed, Models: models, FetchedAt: 1, CheckedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{"model-14", "model-03"} {
+		if _, _, err = s.st.AddModelFavouriteFor(user.ID, "claude", m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accounts := []terminalproto.AgentAccount{
+		{Tool: "claude", State: terminalproto.AccountSignedIn, Method: "subscription", Account: "person@example.test", Plan: "max", LimitsState: terminalproto.AccountLimitsRead, Limits: []terminalproto.AccountLimit{{Kind: "session", Label: "5h", UsedPercent: 40}}, LimitsAt: time.Now().UnixMilli()},
+		{Tool: "codex", State: terminalproto.AccountNone, LimitsState: terminalproto.AccountLimitsNotAsked},
+	}
+	if err = s.st.SaveMachineAccountsFor(user.ID, machine.ID, accounts, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.st.SetGafferCrewFor(user.ID, store.GafferCrew{
+		Heavy:    store.GafferCrewTier{Tool: "opencode", Model: "big", Backup: &store.GafferStageAgent{Tool: "claude"}, More: []store.GafferStageAgent{{Tool: "opencode", Model: "spare"}}},
+		Standard: store.GafferCrewTier{Tool: "opencode", Model: "mid"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	on := write
+	on.Connection.ChooseCrew = true
+	return crewMachine{s: s, user: user, write: on, off: write, project: project.ID, agent: machine.ID}
+}
+
+func TestCrewOptionsListWhatTheMachineCanRun(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	options, saved, note, err := m.s.crewOptions(m.user.ID, m.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tools []string
+	for _, o := range options {
+		tools = append(tools, o.Tool)
+	}
+	// Codex is reported signed out, so it is left out.
+	if !reflect.DeepEqual(tools, []string{"claude", "opencode"}) {
+		t.Fatalf("agents: %v", tools)
+	}
+	claude, opencode := options[0], options[1]
+	// Favourites first, capped at twelve with the rest counted.
+	if claude.Name != "Claude Code" || len(claude.Models) != 12 || claude.MoreModels != 3 || claude.Models[0] != "model-14" || claude.Models[1] != "model-03" || claude.Models[2] != "model-01" || !claude.ModelsListed {
+		t.Fatalf("claude: %+v", claude)
+	}
+	if !reflect.DeepEqual(claude.Efforts, []string{"low", "medium", "high"}) || !claude.EffortsListed {
+		t.Fatalf("claude efforts: %+v", claude.Efforts)
+	}
+	// A machine that has never listed an agent's models: the agent is there, with no models, and the note says so.
+	if opencode.ModelsListed || len(opencode.Models) != 0 || opencode.Models == nil || !opencode.EffortsListed || len(opencode.Efforts) != 0 {
+		t.Fatalf("opencode: %+v", opencode)
+	}
+	if !strings.Contains(note, "not listed") {
+		t.Fatalf("note: %q", note)
+	}
+	if !reflect.DeepEqual(saved, []string{"standard", "heavy"}) {
+		t.Fatalf("saved tiers: %v", saved)
+	}
+	// Nothing about plan usage or the signed-in account is in them.
+	raw, _ := json.Marshal(options)
+	var rows []map[string]any
+	_ = json.Unmarshal(raw, &rows)
+	for _, row := range rows {
+		var keys []string
+		for k := range row {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		if want := []string{"efforts", "effortsListed", "models", "modelsListed", "moreModels", "name", "tool"}; !reflect.DeepEqual(keys, want) {
+			t.Fatalf("keys: %v", keys)
+		}
+	}
+	if s := string(raw); strings.Contains(s, "person@example.test") || strings.Contains(s, "max") || strings.Contains(s, "40") {
+		t.Fatalf("usage or identity in crew options: %s", s)
+	}
+}
+
+func TestCrewOptionsOfAMachineThatHasNotAnswered(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	machine, _, err := m.s.st.EnrollSyncAgent(m.user.ID, "silent", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := m.s.st.CreateFolderProjectFor(m.user.ID, store.FolderProject{Host: machine.ID, Dir: "/work/silent", Name: "silent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	options, _, note, err := m.s.crewOptions(m.user.ID, project.ID)
+	if err != nil || len(options) != 0 || options == nil || !strings.Contains(note, "leave crew out") {
+		t.Fatalf("%+v %q %v", options, note, err)
+	}
+	if _, _, _, err = m.s.crewOptions(m.user.ID, "nope"); err == nil {
+		t.Fatal("a project that is not there")
+	}
+}
+
+func TestCrewOptionsOverMCPAndTheRoute(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	ctx := context.Background()
+	out, err := m.s.executeMCPFactory(ctx, m.off, "reet_list_crew_options", map[string]any{"project_id": m.project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := out["agents"].([]map[string]any)
+	if len(agents) != 2 || agents[0]["tool"] != "claude" || agents[0]["more_models"] != 3 || agents[0]["models_listed"] != true || !reflect.DeepEqual(out["saved_tiers"], []string{"standard", "heavy"}) {
+		t.Fatalf("answer: %v", out)
+	}
+	if !mcpFactoryReads["reet_list_crew_options"] || gafferToolReturnsSessionText("reet_list_crew_options") {
+		t.Fatal("crew options are a Factory read with no session text")
+	}
+	viewer := mcpAccess{User: store.User{ID: m.user.ID, Role: "viewer"}, Connection: store.MCPConnection{ID: 3, Name: "viewer", Scope: "write"}}
+	if _, err := m.s.executeMCPFactory(ctx, viewer, "reet_list_crew_options", map[string]any{"project_id": m.project}); err == nil {
+		t.Fatal("a viewer read crew options")
+	}
+	if _, err := m.s.executeMCPFactory(ctx, m.off, "reet_list_crew_options", map[string]any{"project_id": "nope"}); err == nil || !strings.Contains(err.Error(), "reet_list_factory_projects") {
+		t.Fatalf("missing project: %v", err)
+	}
+}
+
+func TestCrewOptionsRoute(t *testing.T) {
+	t.Parallel()
+	s, srv, owner, user := factoryMCPServer(t)
+	machine, _, err := s.st.EnrollSyncAgent(user.ID, "m", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.st.BeginRemoteConnectionFor(user.ID, machine.ID, strings.Repeat("3", 32), terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "test", TerminalEnabled: true, TerminalControl: true, Readiness: terminalproto.Ready, ACP: true}); err != nil {
+		t.Fatal(err)
+	}
+	project, err := s.st.CreateFolderProjectFor(user.ID, store.FolderProject{Host: machine.ID, Dir: "/work/x", Name: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v2/gaffer/crew-options?project=" + project.ID
+	code, body := gafferClient(t, owner, srv, "GET", path, "")
+	var got struct {
+		Agents     []crewOption `json:"agents"`
+		SavedTiers []string     `json:"savedTiers"`
+		Note       *string      `json:"note"`
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &got) != nil || len(got.Agents) != 1 || got.Agents[0].Tool != "opencode" || got.SavedTiers == nil || got.Note == nil {
+		t.Fatalf("%d %s", code, body)
+	}
+	if code, _ := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/crew-options?project=nope", ""); code != 404 {
+		t.Fatalf("missing project: %d", code)
+	}
+	if code, _ := gafferClient(t, &http.Client{}, srv, "GET", path, ""); code != 401 {
+		t.Fatalf("signed out: %d", code)
+	}
+	password, _ := auth.HashPassword("long-enough-password")
+	v, err := s.st.CreateUser("viewer-crew@example.test", "viewer", "viewer", password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer := &http.Client{Jar: mustJar(t)}
+	if code, _ := gafferClient(t, viewer, srv, "POST", "/api/v2/auth/sign-in", `{"email":"`+v.Email+`","password":"long-enough-password"}`); code != 200 {
+		t.Fatal(code)
+	}
+	if code, _ := gafferClient(t, viewer, srv, "GET", path, ""); code != 403 {
+		t.Fatalf("viewer: %d", code)
+	}
+}
+
+func crewStart(m crewMachine, access mcpAccess, header string) (map[string]any, error) {
+	order := mcpWorkOrder("objective: Ship CSV export.\n"+header, "## Pipeline: Export API\nstages: code, review, test\ntiers: code=heavy (parses input), review=standard, test=light\n\nAdd the export.\n")
+	return m.s.executeMCPFactory(context.Background(), access, "reet_start_outcome", map[string]any{"work_order": order, "project_id": m.project, "agent": "opencode", "confirm": true})
+}
+
+func crewOutcomes(t *testing.T, m crewMachine) []store.GafferOutcome {
+	t.Helper()
+	rows, err := m.s.st.GafferOutcomesFor(m.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// With the switch off, a start is as it was, and the note adds one sentence.
+func TestMCPCrewIsNotAppliedWithTheSwitchOff(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	out, err := crewStart(m, m.off, "crew: heavy=claude/model-02/high\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["note"] != workOrderCrewNote+" "+workOrderCrewAllowNote+" "+mcpOutcomeMore {
+		t.Fatalf("note: %q", out["note"])
+	}
+	o, _ := m.s.st.GafferOutcomeFor(m.user.ID, crewOutcomes(t, m)[0].ID)
+	if code := o.Sessions[0].Stages[0]; code.Tool != "opencode" || code.Model != "big" || !code.FromCrew {
+		t.Fatalf("code stage: %+v", code)
+	}
+	// The check without project_id says the same, and carries no crew answer.
+	check, err := m.s.executeMCPFactory(context.Background(), m.off, "reet_check_work_order", map[string]any{"work_order": mcpWorkOrder("objective: x\ncrew: heavy=claude\n", mcpOrderBody)})
+	if err != nil || check["note"] != workOrderCrewNote+" "+workOrderCrewAllowNote || check["crew"] != nil {
+		t.Fatalf("check: %v %v", check, err)
+	}
+	// An add takes no crew either way; with the switch off it is ignored as before.
+	add, err := m.s.executeMCPFactory(context.Background(), m.off, "reet_add_pipelines", map[string]any{"outcome_id": o.ID, "confirm": true, "work_order": mcpWorkOrder("objective: More.\ncrew: heavy=claude\n", "## Pipeline: More\n\nDo more.\n")})
+	if err != nil || add["note"] != workOrderCrewNote+" "+mcpOutcomeMore {
+		t.Fatalf("add: %v %v", add, err)
+	}
+}
+
+func TestMCPCrewIsAppliedWithTheSwitchOn(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	before, _ := m.s.st.GafferCrewFor(m.user.ID)
+	out, err := crewStart(m, m.write, "crew: heavy=claude/model-02/high > opencode/x, light=claude\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out["note"].(string), "applied") || strings.Contains(out["note"].(string), workOrderCrewNote) {
+		t.Fatalf("note: %v", out["note"])
+	}
+	o, _ := m.s.st.GafferOutcomeFor(m.user.ID, crewOutcomes(t, m)[0].ID)
+	if o.Yolo || o.Trust || o.Sessions[0].AutoMerge {
+		t.Fatalf("an MCP start gained YOLO, trust or auto-merge: %+v", o)
+	}
+	code, review, test := o.Sessions[0].Stages[0], o.Sessions[0].Stages[1], o.Sessions[0].Stages[2]
+	// The heavy tier is the work order's, with its own backups and reason.
+	if code.Tool != "claude" || code.Model != "model-02" || code.Effort != "high" || code.FromCrew || code.TierWhy != "parses input" ||
+		!reflect.DeepEqual(code.Backup, &store.GafferStageAgent{Tool: "opencode", Model: "x"}) || len(code.More) != 0 {
+		t.Fatalf("code stage: %+v", code)
+	}
+	// A tier the order does not name keeps the saved crew.
+	if review.Tool != "opencode" || review.Model != "mid" || !review.FromCrew {
+		t.Fatalf("review stage: %+v", review)
+	}
+	// A suggested tier with no backups named keeps the saved ones, here none.
+	if test.Tool != "claude" || test.Backup != nil {
+		t.Fatalf("test stage: %+v", test)
+	}
+	after, _ := m.s.st.GafferCrewFor(m.user.ID)
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("the saved crew changed: %+v", after)
+	}
+	events, _ := m.s.st.ListEventsFor(m.user.ID, 20, "")
+	found := false
+	for _, e := range events {
+		found = found || e.Action == "mcp-factory-control" && strings.Contains(e.Detail, `"connection":"manager"`) && strings.Contains(e.Detail, `"chose_crew":true`)
+	}
+	if !found {
+		t.Fatalf("no Activity event names the connection and the crew: %+v", events)
+	}
+}
+
+// A suggested tier keeps the saved backups for it, except one that is the
+// suggested first choice itself.
+func TestMCPCrewKeepsTheSavedBackups(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	if _, err := crewStart(m, m.write, "crew: heavy=claude\n"); err != nil {
+		t.Fatal(err)
+	}
+	o, _ := m.s.st.GafferOutcomeFor(m.user.ID, crewOutcomes(t, m)[0].ID)
+	code := o.Sessions[0].Stages[0]
+	if code.Tool != "claude" || !reflect.DeepEqual(code.Backup, &store.GafferStageAgent{Tool: "opencode", Model: "spare"}) || len(code.More) != 0 {
+		t.Fatalf("code stage: %+v", code)
+	}
+}
+
+func TestMCPCrewRefusals(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	for _, tc := range []struct{ name, crew, want string }{
+		{"signed out", "heavy=codex", "Codex"},
+		{"signed-out backup", "heavy=claude > codex", "Codex"},
+		{"not on the machine", "heavy=cline", "Cline"},
+		{"model not listed", "heavy=claude/model-99", "model-99"},
+		{"effort not offered", "heavy=claude/model-01/max", "max"},
+		{"no effort setting", "heavy=opencode/x/high", "no effort setting"},
+	} {
+		_, err := crewStart(m, m.write, "crew: "+tc.crew+"\n")
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "Nothing was started.") {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+	if n := len(crewOutcomes(t, m)); n != 0 {
+		t.Fatalf("a refusal started %d outcomes", n)
+	}
+	// The refusal says what to choose from.
+	_, err := crewStart(m, m.write, "crew: heavy=claude/model-02/max\n")
+	if err == nil || !strings.Contains(err.Error(), "low, medium, high") {
+		t.Fatalf("efforts to choose from: %v", err)
+	}
+	_, err = crewStart(m, m.write, "crew: heavy=codex\n")
+	if err == nil || !strings.Contains(err.Error(), "Claude Code (claude), OpenCode (opencode)") {
+		t.Fatalf("agents to choose from: %v", err)
+	}
+}
+
+// A model named for an agent whose models were never listed is not refused
+// for being unknown: there is no list to check it against.
+func TestMCPCrewTakesAModelWhereNoListIsKept(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	if _, err := crewStart(m, m.write, "crew: heavy=opencode/anything\n"); err != nil {
+		t.Fatal(err)
+	}
+	o, _ := m.s.st.GafferOutcomeFor(m.user.ID, crewOutcomes(t, m)[0].ID)
+	if code := o.Sessions[0].Stages[0]; code.Tool != "opencode" || code.Model != "anything" {
+		t.Fatalf("code stage: %+v", code)
+	}
+}
+
+func TestMCPAddPipelinesRefusesACrewWithTheSwitchOn(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	if _, err := crewStart(m, m.write, ""); err != nil {
+		t.Fatal(err)
+	}
+	o := crewOutcomes(t, m)[0]
+	_, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_add_pipelines", map[string]any{"outcome_id": o.ID, "confirm": true, "work_order": mcpWorkOrder("objective: More.\ncrew: heavy=claude\n", mcpOrderBody)})
+	if err == nil || !strings.Contains(err.Error(), "tiers:") {
+		t.Fatalf("add: %v", err)
+	}
+	after, _ := m.s.st.GafferOutcomeFor(m.user.ID, o.ID)
+	if len(after.Sessions) != 1 {
+		t.Fatalf("pipelines were added: %d", len(after.Sessions))
+	}
+	// Continuing with a crew is refused by the parser, as on paste.
+	_, err = m.s.executeMCPFactory(context.Background(), m.write, "reet_add_pipelines", map[string]any{"outcome_id": o.ID, "confirm": true, "work_order": mcpWorkOrder("continues: "+o.ID+"\ncrew: heavy=claude\n", mcpOrderBody)})
+	if err == nil || !strings.Contains(err.Error(), "tiers:") {
+		t.Fatalf("continues: %v", err)
+	}
+}
+
+func TestMCPCheckValidatesTheCrewForAProject(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	ctx := context.Background()
+	check := func(access mcpAccess, crew string) map[string]any {
+		t.Helper()
+		out, err := m.s.executeMCPFactory(ctx, access, "reet_check_work_order", map[string]any{"work_order": mcpWorkOrder("objective: x\ncrew: "+crew+"\n", mcpOrderBody), "project_id": m.project})
+		if err != nil || out["ok"] != true {
+			t.Fatalf("check: %v %v", out, err)
+		}
+		return out["crew"].(map[string]any)
+	}
+	if got := check(m.write, "heavy=claude/model-01/high"); got["allowed"] != true || len(got["problems"].([]string)) != 0 {
+		t.Fatalf("good crew: %v", got)
+	}
+	if got := check(m.off, "heavy=codex"); got["allowed"] != false || len(got["problems"].([]string)) != 1 || !strings.Contains(got["problems"].([]string)[0], "Codex") {
+		t.Fatalf("signed out: %v", got)
+	}
+	if got := check(m.write, "heavy=claude/model-99 > codex"); len(got["problems"].([]string)) != 2 {
+		t.Fatalf("two problems: %v", got)
+	}
+	_ = gaffer.MaxWorkOrderBackups
+}
+
+// The permission is given from a signed-in browser, as the merge switch is,
+// and a read-only connection does not keep it.
+func TestMCPCrewChoiceIsSetOnlyFromASignedInBrowser(t *testing.T) {
+	t.Parallel()
+	s, srv, owner, _ := factoryMCPServer(t)
+	token, id := mcpManual(t, owner, srv, "write")
+	path := fmt.Sprintf("/api/v2/mcp/connections/%d", id)
+	listed := func() (crew, merges bool) {
+		t.Helper()
+		for _, entry := range mcpJSON(t, owner, srv, "GET", "/api/v2/mcp", nil, 200)["connections"].([]any) {
+			if c := entry.(map[string]any); int64(c["id"].(float64)) == id {
+				return c["chooseCrew"].(bool), c["approveMerges"].(bool)
+			}
+		}
+		t.Fatalf("connection %d is not listed", id)
+		return
+	}
+	if crew, _ := listed(); crew {
+		t.Fatal("a new connection may choose the crew")
+	}
+	if status, _ := doClient(t, http.DefaultClient, srv, "PATCH", path, `{"chooseCrew":true}`, "Content-Type", "application/json", "Authorization", "Bearer "+token); status != 401 && status != 403 {
+		t.Fatalf("the token changed its own permission: %d", status)
+	}
+	mcpJSON(t, owner, srv, "PATCH", path, map[string]any{"chooseCrew": true}, 200)
+	if crew, merges := listed(); !crew || merges {
+		t.Fatalf("saved: crew %v merges %v", crew, merges)
+	}
+	_, c, ok, err := s.st.MCPUser(auth.HashToken(token), time.Now().UnixMilli())
+	if err != nil || !ok || !c.ChooseCrew {
+		t.Fatalf("credential: %+v %v %v", c, ok, err)
+	}
+	mcpJSON(t, owner, srv, "PATCH", path, map[string]any{"scope": "read"}, 200)
+	if crew, _ := listed(); crew {
+		t.Fatal("a read-only connection holds the permission")
+	}
+}

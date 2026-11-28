@@ -297,11 +297,12 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 		Enabled       *bool   `json:"enabled"`
 		ExpiresInDays *int    `json:"expiresInDays"`
 		ApproveMerges *bool   `json:"approveMerges"`
+		ChooseCrew    *bool   `json:"chooseCrew"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	oldScope, oldApprove := c.Scope, c.ApproveMerges
+	oldScope, oldApprove, oldCrew := c.Scope, c.ApproveMerges, c.ChooseCrew
 	if in.Name != nil {
 		c.Name = *in.Name
 	}
@@ -314,10 +315,13 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 	if in.ApproveMerges != nil {
 		c.ApproveMerges = *in.ApproveMerges
 	}
-	// Approving a merge is a management control, so a read-only connection
-	// does not keep the permission to.
+	if in.ChooseCrew != nil {
+		c.ChooseCrew = *in.ChooseCrew
+	}
+	// Approving a merge and choosing the crew of an outcome it starts are
+	// management controls, so a read-only connection keeps neither permission.
 	if c.Scope != "write" {
-		c.ApproveMerges = false
+		c.ApproveMerges, c.ChooseCrew = false, false
 	}
 	readOnlyOAuth := c.Kind == "oauth" && oldScope == "read"
 	widening := in.Scope != nil && *in.Scope == "write"
@@ -354,7 +358,13 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.eventRequest(r, "mcp-update", "", map[string]any{"name": c.Name, "scope": c.Scope, "enabled": c.Enabled, "approveMerges": c.ApproveMerges})
+	if c.ChooseCrew != oldCrew {
+		if err := s.st.SetMCPConnectionChooseCrew(s.uid(r), c.ID, c.ChooseCrew); err != nil {
+			writeErr(w, 500, "could not save the connection")
+			return
+		}
+	}
+	s.eventRequest(r, "mcp-update", "", map[string]any{"name": c.Name, "scope": c.Scope, "enabled": c.Enabled, "approveMerges": c.ApproveMerges, "chooseCrew": c.ChooseCrew})
 	s.mcpStatus(w, r)
 }
 

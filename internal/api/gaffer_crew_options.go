@@ -1,0 +1,244 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/eyupio/reet.sh/internal/gaffer"
+	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+// The crew a work order may suggest: for a project's machine, each agent it
+// can run as a Factory chat and has not reported signed out, the models its
+// list holds and the efforts it offers. It is built from what the controller
+// already keeps for Launch readiness, with no round trip to the machine, and
+// says nothing about plan usage or which account is signed in.
+
+// crewModelCap is how many of an agent's models the options name.
+const crewModelCap = 12
+
+type crewOption struct {
+	Tool string `json:"tool"`
+	Name string `json:"name"`
+	// Models are the machine's list, favourites first, cut to crewModelCap;
+	// MoreModels counts the rest. ModelsListed is false when the machine has
+	// not listed this agent's models, so a model named for it is not checked.
+	Models       []string `json:"models"`
+	MoreModels   int      `json:"moreModels"`
+	ModelsListed bool     `json:"modelsListed"`
+	// Efforts are the thinking levels the agent offers here, empty for an
+	// agent with no effort setting. EffortsListed is false when the machine
+	// does not describe its agents' options, so an effort is not checked.
+	Efforts       []string `json:"efforts"`
+	EffortsListed bool     `json:"effortsListed"`
+	all           []string // every model the list holds
+	partial       bool     // the list itself says it is not whole
+}
+
+// errCrewProject is a project that is not the account's.
+var errCrewProject = errors.New("That project is not available to this account. reet_list_factory_projects lists the projects there are.")
+
+func (s *server) crewOptions(uid int64, projectID string) (options []crewOption, savedTiers []string, note string, err error) {
+	project, err := s.st.FolderProjectFor(uid, projectID)
+	if errors.Is(err, store.ErrFolderProjectNotFound) {
+		return nil, nil, "", errCrewProject
+	}
+	if err != nil {
+		return nil, nil, "", err
+	}
+	crew, err := s.st.GafferCrewFor(uid)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	savedTiers = []string{}
+	for _, tier := range []string{"light", "standard", "heavy"} {
+		if crew.Tier(tier).Tool != "" {
+			savedTiers = append(savedTiers, tier)
+		}
+	}
+	options = []crewOption{}
+	reported, err := s.st.RemoteCapabilitiesFor(uid, project.Host)
+	if errors.Is(err, store.ErrRemoteNotFound) || err == nil && !reported.Capabilities.ACP {
+		return options, savedTiers, "This project's machine has not said which agents it can run, so leave crew out of the work order.", nil
+	}
+	if err != nil {
+		return nil, nil, "", err
+	}
+	caps := reported.Capabilities
+	signedOut := map[string]bool{}
+	if kept, ok, err := s.st.MachineAccountsFor(uid, project.Host); err != nil {
+		return nil, nil, "", err
+	} else if ok {
+		for _, a := range kept.Accounts {
+			signedOut[a.Tool] = a.State == terminalproto.AccountNone
+		}
+	}
+	favourites, err := s.st.ModelFavouritesFor(uid)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	unlisted := false
+	for _, tool := range terminalproto.LaunchTools() {
+		chat, ok := caps.ChatAgent(tool)
+		if !ok || signedOut[tool] {
+			continue
+		}
+		opt := crewOption{Tool: tool, Name: terminalproto.ToolName(tool), Models: []string{}, Efforts: []string{}}
+		if caps.ACPStartOptions && caps.ACPAgentOptions {
+			opt.EffortsListed = true
+			for _, o := range chat.Options {
+				if o.Category == terminalproto.AgentOptionThoughtLevel {
+					for _, v := range o.Values {
+						if v != "" && v != "default" && !slices.Contains(opt.Efforts, v) {
+							opt.Efforts = append(opt.Efforts, v)
+						}
+					}
+				}
+			}
+		}
+		row, found, err := s.st.MachineModelsFor(uid, project.Host, tool)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		if found && row.State == store.MachineModelsListed {
+			opt.ModelsListed, opt.partial = true, row.More
+			for _, m := range row.Models {
+				opt.all = append(opt.all, m.ID)
+			}
+			var first, rest []string
+			for _, f := range favourites.Favourites {
+				if f.Tool == tool && slices.Contains(opt.all, f.Model) && !slices.Contains(first, f.Model) {
+					first = append(first, f.Model)
+				}
+			}
+			for _, m := range opt.all {
+				if !slices.Contains(first, m) {
+					rest = append(rest, m)
+				}
+			}
+			ordered := append(first, rest...)
+			opt.Models = ordered[:min(len(ordered), crewModelCap)]
+			opt.MoreModels = len(ordered) - len(opt.Models)
+		} else {
+			unlisted = true
+		}
+		unlisted = unlisted || !opt.EffortsListed
+		options = append(options, opt)
+	}
+	if unlisted {
+		note = "Where an agent's models or efforts are not listed, the machine has not listed them: one named for that agent is checked only when the stage starts."
+	}
+	return options, savedTiers, note, nil
+}
+
+// crewProblems checks every first choice and backup of a work order's crew
+// against the options, and names each item that the machine cannot take
+// with what to choose from. It never drops an item.
+func crewProblems(crew map[string]gaffer.WorkOrderMember, options []crewOption) []string {
+	problems := []string{}
+	var names []string
+	for _, o := range options {
+		names = append(names, o.Name+" ("+o.Tool+")")
+	}
+	for _, tier := range []string{"light", "standard", "heavy"} {
+		member, ok := crew[tier]
+		if !ok {
+			continue
+		}
+		who := append([]gaffer.WorkOrderMember{member}, member.Backups...)
+		for n, one := range who {
+			place := "the " + tier + " tier"
+			if n > 0 {
+				place = "backup " + strconv.Itoa(n) + " of the " + tier + " tier"
+			}
+			at := slices.IndexFunc(options, func(o crewOption) bool { return o.Tool == one.Tool })
+			if at < 0 {
+				line := terminalproto.ToolName(one.Tool) + " for " + place + " is not an agent this project's machine can run as a Factory chat now, or the machine reports it signed out."
+				if len(names) == 0 {
+					line += " The machine has not said which agents it can run, so leave crew out."
+				} else {
+					line += " Choose one of: " + strings.Join(names, ", ") + "."
+				}
+				problems = append(problems, line)
+				continue
+			}
+			opt := options[at]
+			if one.Model != "" && opt.ModelsListed && !opt.partial && !slices.Contains(opt.all, one.Model) {
+				list := strings.Join(opt.Models, ", ")
+				if opt.MoreModels > 0 {
+					list += " and " + strconv.Itoa(opt.MoreModels) + " more"
+				}
+				problems = append(problems, "The model "+one.Model+" for "+place+" is not in the machine's list for "+opt.Name+". Choose one of: "+list+", or leave the model out.")
+			}
+			if one.Effort != "" && opt.EffortsListed && !slices.Contains(opt.Efforts, one.Effort) {
+				if len(opt.Efforts) == 0 {
+					problems = append(problems, opt.Name+" has no effort setting on this machine, so leave the effort out of "+place+".")
+				} else {
+					problems = append(problems, opt.Name+" does not offer "+one.Effort+" effort on this machine, for "+place+". Choose one of: "+strings.Join(opt.Efforts, ", ")+", or leave the effort out.")
+				}
+			}
+		}
+	}
+	return problems
+}
+
+// applyWorkOrderCrew gives the stages of each tier the crew names its first
+// choice and backups, for this outcome only. A tier that names no backups
+// keeps the saved crew's for it; outcomePieces drops one that is the first
+// choice itself. Other tiers are left to the saved crew.
+func applyWorkOrderCrew(pipelines []gaffer.OutcomeSession, crew map[string]gaffer.WorkOrderMember, saved store.GafferCrew) {
+	for i := range pipelines {
+		for j := range pipelines[i].Stages {
+			st := &pipelines[i].Stages[j]
+			tier := st.Tier
+			if tier == "" {
+				tier = gaffer.DefaultStageTier(st.Kind)
+			}
+			member, ok := crew[tier]
+			if !ok || st.Tool != "" {
+				continue
+			}
+			st.Tool, st.Model, st.Effort = member.Tool, member.Model, member.Effort
+			st.Backup, st.More = saved.Tier(tier).Backup, saved.Tier(tier).More
+			if len(member.Backups) > 0 {
+				var spares []store.GafferStageAgent
+				for _, b := range member.Backups {
+					spares = append(spares, store.GafferStageAgent{Tool: b.Tool, Model: b.Model, Effort: b.Effort})
+				}
+				st.Backup, st.More = &spares[0], spares[1:]
+			}
+		}
+	}
+}
+
+// mcpCrewOptions is the crew options as an MCP client reads them.
+func (s *server) mcpCrewOptions(uid int64, projectID string) (map[string]any, error) {
+	options, saved, note, err := s.crewOptions(uid, projectID)
+	if err != nil {
+		return nil, err
+	}
+	agents := []map[string]any{}
+	for _, o := range options {
+		agents = append(agents, map[string]any{"tool": o.Tool, "name": o.Name, "models": o.Models, "more_models": o.MoreModels, "models_listed": o.ModelsListed, "efforts": o.Efforts, "efforts_listed": o.EffortsListed})
+	}
+	return map[string]any{"agents": agents, "saved_tiers": saved, "note": note}, nil
+}
+
+// gafferCrewOptions is the crew options for the outside-agent prompt.
+func (s *server) gafferCrewOptions(w http.ResponseWriter, r *http.Request) {
+	options, saved, note, err := s.crewOptions(s.uid(r), r.URL.Query().Get("project"))
+	if errors.Is(err, errCrewProject) {
+		writeErr(w, 404, "That project is not available to this account.")
+		return
+	}
+	if err != nil {
+		writeErr(w, 500, "The machine's agents could not be read.")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"agents": options, "savedTiers": saved, "note": note})
+}

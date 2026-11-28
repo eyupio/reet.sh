@@ -905,10 +905,11 @@ func (m *Manager) ListModels(ctx context.Context, tool string) terminalproto.Mod
 }
 
 // WorktreeStatus reports a run's worktree (see the package function) after
-// the same local consent check as every other operation.
+// the same local consent check as every other operation. A locked machine
+// refuses it: the answer names the branch and the changed files.
 func (m *Manager) WorktreeStatus(ctx context.Context, in terminalproto.WorktreeStatus) (terminalproto.WorktreeState, error) {
 	m.mu.Lock()
-	err := m.allowed()
+	err := m.open()
 	m.mu.Unlock()
 	if err != nil {
 		return terminalproto.WorktreeState{}, err

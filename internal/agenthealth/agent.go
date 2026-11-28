@@ -646,12 +646,13 @@ func lockedAt(cfg AgentConfig) int64 {
 }
 
 // lockAllows is the allow-list a locked machine still serves: requests that
-// only report state, or end or stop something. Every other kind, including
-// one added later, is refused while the machine is locked.
+// only report whether sessions run, or end or stop something. Every other
+// kind, including one added later, is refused while the machine is locked. A
+// worktree's status is refused: it names the branch and the changed files.
 func lockAllows(body terminalproto.Body) bool {
 	switch body.(type) {
 	case *terminalproto.Reconcile, *terminalproto.End, *terminalproto.Detach, *terminalproto.ACPCancel,
-		*terminalproto.WorktreeStatus, *terminalproto.NativeView, *terminalproto.Probe:
+		*terminalproto.NativeView, *terminalproto.Probe:
 		return true
 	}
 	return false

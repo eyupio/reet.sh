@@ -52,9 +52,14 @@ the user and the API-token mark, the same prune. No new dependency, table or abs
 
 **Not checked**
 
-- The first full run of the Go command failed once in `internal/api` and the failing test's name was not captured.
-  Three later runs of `internal/api` passed (one inside the whole command with `-count=1`, the other five packages
-  passing too). Treat it as an unidentified intermittent failure until it is seen again.
+- The first full run of the Go command failed once in `internal/api` and the failing test's name was not captured
+  (only the end of the output was kept). The Go code did not change afterwards. It was then hunted and not seen
+  again: `internal/api` passed 11 more times with `-count=1` before `main` was merged in. Eight of those kept a full
+  log: four plain runs, one inside the whole six-package command (the conditions of the failed run), one with
+  `-shuffle=on` (seed not printed on a pass), one with `-shuffle=20261128`, and one with `-race -timeout=40m` as CI
+  runs it (1811 s, no race reported). Two of the plain runs ran beside another run to load the machine. After the
+  merge the whole command passed again. The cause was not found, so nothing is added to `flaky-tests.md`: there is
+  no test to name.
 - The image workflow was not run: the tag rule was read against the metadata action's documented inputs only.
 - No browser check: nothing under `web/` changed. Activity shows the source as text, so `token` appears as it is.
 

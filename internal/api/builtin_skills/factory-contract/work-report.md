@@ -84,8 +84,10 @@ To add work to this outcome, answer with a work order whose header carries `cont
 - **Criteria.** Each is `passed`, `needs_work` or `unverified`. The list ends with `Statuses are live, read from the
   branch just now.` when reet asked the pipeline's machine as the report was made: the statuses are the delivery
   review's own. Otherwise it ends with `Statuses are as last recorded; the delivery review in reet is the live view.`,
-  and `passed` is shown only while the pipeline waits for the person and no work has started since the check.
-  Otherwise a criterion shows `unverified`.
+  and the statuses are the ones recorded at the last check: `needs_work` as recorded, and `passed` only while the
+  pipeline waits for the person and no work has started since; otherwise `unverified`. Live means reet read the
+  pipeline's branch through its machine for this report; each pipeline is read on its own, so one report can hold both
+  lines when a machine could not be asked or the pipeline is not yet at its delivery review.
   **`unverified` is not a failure.** It means the report cannot say. The work may be fine; the live view in reet
   settles it. Do not redo work because of `unverified`, and do not call it passed. `needs_work` is a real finding.
 - **Waiting for the person.** What only the person can do next: `Delivery review.` or `Ready to merge.` Do not try to

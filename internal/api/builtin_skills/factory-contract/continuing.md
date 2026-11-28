@@ -1,6 +1,6 @@
 # Continuing an outcome
 
-After a work report, you may add work to the same outcome. Answer with a work order whose header carries the outcome's
+After a work report, you may add work to the same outcome, and correct the pipelines that are running. Answer with a work order whose header carries the outcome's
 id from the report:
 
 ```markdown
@@ -33,5 +33,83 @@ Rules:
 - Each `## Pipeline:` section is added as a new pipeline, under the same rules as a first work order, and the
   person confirms it first. At most 5 pipelines in one order.
 - Do not repeat work that is `done`. Say in the brief what the earlier pipelines already did, and what is left.
-- Paste continuation only adds pipelines. It does not steer a running pipeline, send a stage back or approve a merge:
-  the person does those in reet. A connected agent has tools for them (see [mcp.md](mcp.md)).
+- The person can paste it into **New Factory outcome**, or into **Paste a work order** on the outcome itself. There, a
+  work order with no `continues:` line is taken as adding to that outcome; still write `continues:`, so it works in
+  either place.
+
+## Tell and Send back
+
+A work order that continues an outcome may also correct pipelines that are running, beside its `## Pipeline:`
+sections or instead of them:
+
+- `## Tell: <pipeline title>`, then what to tell the pipeline's working agent, in plain text up to 8,000 bytes. It
+  reaches the agent of the stage in hand for its next turn.
+- `## Send back: <pipeline title> / <stage name>`, then why, in plain text up to 2,000 bytes. That stage and every
+  stage after it is done again in a fresh session in the same folder and branch, and the agent is told your reason.
+  The stage name is what follows the last ` / `, so a pipeline title may hold a slash.
+
+A worked example, for an outcome whose `Export endpoint` pipeline is at its test stage:
+
+```markdown
+---
+reet: work-order/1
+continues: 0123456789abcdef0123456789abcdef
+---
+
+## Send back: Export endpoint / review
+
+The review missed the permission check on shared reports. Check that a reader of another team's report is refused.
+
+## Tell: Export endpoint
+
+Use the existing CSV writer in internal/export; do not add a dependency.
+
+## Pipeline: Export button
+
+Add an Export CSV button to the reports page that calls GET /reports/{id}/export.csv.
+```
+
+How reet reads them:
+
+- Titles and stage names are matched exactly, in any letter case, against the outcome as it stands when the work order
+  is read. Use the titles and stage names the work report gives.
+- At most one `## Tell:` and one `## Send back:` for each pipeline in one work order.
+- They need `continues:`. A work order without it is refused at each such heading.
+- Nothing is applied by pasting. The person sees each action as a row with its own tick, beside the stage the pipeline
+  is at, and chooses. Approve applies the ticked ones in order: send backs, then tells, then new pipelines.
+- Each action is tied to the stage the person was shown. If the pipeline has moved on by the time they approve, that
+  action is not applied and reet says so; the others still are. Ask for a fresh work report if that happens.
+- Inside these sections, as in a brief, use headings of level 4 or deeper; `---` and `###` headings are refused.
+- Moving on, retrying, stopping, merging and approvals are not in a work order. The person does those in reet.
+
+**Paste only.** Over MCP a work order with these sections is refused by `reet_start_outcome` and
+`reet_add_pipelines`, and `reet_check_work_order` reports them with a note. A connected agent uses
+`reet_tell_pipeline_agent` and `reet_send_pipeline_back` instead, under their own rules (see [mcp.md](mcp.md)).
+
+### Refusals you will meet
+
+From reading the work order:
+
+- `## Tell: and ## Send back: steer an outcome that is already running, so the header needs continues: <outcome id>, with the id from its work report.`
+- `Write this heading as ## Tell: <pipeline title>, with that spelling and letter case.` (for `## tell:` and the like)
+- `Write this heading as ## Send back: <pipeline title> / <stage name>, with that spelling and letter case.`
+- `Write this heading as ## Tell: <pipeline title>, with the pipeline's title as its work report gives it.`
+- `Write this heading as ## Send back: <pipeline title> / <stage name>. The stage name is what follows the last “ / ”, so a pipeline title may hold a slash.`
+- `This work order already tells “<title>” something, at line <n>. Merge them into one ## Tell: section.`
+- `This work order already sends “<title>” back, at line <n>. Keep one ## Send back: section for it.`
+- `Write what to tell the agent under this heading, or remove the heading.`
+- `What to tell the agent is plain text of up to 8,000 UTF-8 bytes. Shorten it.`
+- `Say why it is being sent back under this heading, in up to 2,000 UTF-8 bytes of plain text.`
+
+From checking it against the outcome:
+
+- `This outcome has no pipeline called “<title>”. Its pipelines are: <titles>.`
+- `This outcome has <n> pipelines called “<title>”, so which one is meant cannot be told. Do this one on the Factory page.`
+- `“<title>” has no “<stage>” stage. Its stages are: <stages>.`
+- `“<title>” has not reached the <stage> stage yet. Send it back to the stage in hand, <stage>, or one before it.`
+- `“<title>” is waiting for your delivery review. Send it back from the review, so the decision and its reasons are recorded.` (a tell is still allowed there)
+- `“<title>” has finished or was stopped, so it cannot be told anything. Try it again on the Factory page first.` (or `sent back`)
+- `“<title>” has no stage at work right now, so it cannot be told anything. Paste this again once it has started.` (or `sent back`)
+- `This outcome runs on YOLO, so its agents are not told anything or sent back from a pasted work order. Do it on the Factory page.`
+
+When the person approves and the pipeline has moved on since: `That pipeline has moved on since the work order was read: it was at the <stage> stage and is now at the <stage> stage. Nothing was told.` (or `Nothing was sent back.`; a split stage names its part).

@@ -262,7 +262,10 @@ may have it applied. With `project_id` it also answers `crew`: `allowed` (whethe
 `problems` (each agent, model or effort the project's machine cannot take, with what to choose from). When a pipeline
 has criteria, the `note` also says it will stop for a delivery review, and that `reet_decide_delivery` decides one for a
 connection allowed to. It also gives
-`project_id` and `pathway_id` where it finds the project and pathway the order names.
+`project_id` and `pathway_id` where it finds the project and pathway the order names. `## Tell:` and `## Send back:`
+sections are listed under `steering`, each with its `line`, and the `note` says they apply only when the work order is
+pasted in reet: `reet_start_outcome` and `reet_add_pipelines` refuse a work order that has them, and nothing starts.
+Use `reet_tell_pipeline_agent` and `reet_send_pipeline_back` instead.
 
 `reet_list_crew_options` (a read) takes `project_id` and answers what a work order's crew can name there: `agents`, each
 agent the project's machine can run as a Factory chat and has not reported signed out, with `tool`, `name`, up to 12
@@ -277,6 +280,8 @@ is included.
 
 `reet_get_work_report` (a read) takes `outcome_id` and answers `report`: the outcome as a Markdown work report for an outside
 agent. Only a connection with management scope receives each finished stage's handover; other connections receive none.
+A pipeline waiting in or past its delivery review has its criteria read live from its branch when its machine answers,
+within the delivery review's own wait; the line after them says whether they were live or as last recorded.
 
 Each control answers with the outcome in short, as `reet_list_factory` gives it, with `applied` and a `note`. Call `reet_get_factory_outcome` for every stage.
 

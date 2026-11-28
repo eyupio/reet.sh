@@ -285,14 +285,19 @@ stage in hand: test
  // project, crew and settings controls gone, and Approve and add posts to the outcome's own add-pipelines route.
  {
   const continueId='c'.repeat(32)
+  // The outcome's own code stage runs on claude/opus, standard tier. The account's saved crew (below) disagrees for
+  // that same tier, and also has a light tier this outcome has never used: adding to the outcome must follow the
+  // outcome's own stages, not the saved crew, for the tier it has used, and the outcome's own single agent, not the
+  // saved crew either, for the tier it has not.
   const continueOutcome={id:continueId,revision:3,objective:'Add CSV export to the reports page',state:'settled',note:'',agentId:'a1',projectId:'p-reports',projectName:'reports-api',dir:'/work/reports-api',tool:'claude',model:'opus',providerId:pid,maxReviews:12,hours:24,createdAt:now-3600000,updatedAt:now,sessions:[
    {key:'a',title:'Export endpoint',prompt:'Add GET /reports/{id}/export.csv for billing.',state:'following',note:'The test stage is under way.',sessionId:'s1',conversationId:'1'.repeat(32),updatedAt:now,stage:3,stages:[
-    {kind:'plan',tool:'claude',model:'opus',state:'done',requestId:'r'},
-    {kind:'code',tool:'claude',model:'opus',state:'done',requestId:'r'},
-    {kind:'review',tool:'claude',model:'opus',state:'done',requestId:'r'},
-    {kind:'test',tool:'claude',model:'opus',state:'running',requestId:'r'},
+    {kind:'plan',tool:'claude',model:'opus',tier:'heavy',state:'done',requestId:'r'},
+    {kind:'code',tool:'claude',model:'opus',tier:'standard',state:'done',requestId:'r'},
+    {kind:'review',tool:'claude',model:'opus',tier:'heavy',state:'done',requestId:'r'},
+    {kind:'test',tool:'claude',model:'opus',tier:'standard',state:'running',requestId:'r'},
    ]},
   ]}
+  const conflictingSavedCrew={crew:{light:{tool:'cline',model:'haiku'},standard:{tool:'codex',model:'gpt-5-codex'},heavy:{}},saved:true,tiers:['light','standard','heavy'],defaults:{}}
   const continueText=`---
 reet: work-order/1
 continues: ${continueId}
@@ -312,6 +317,9 @@ Document the export endpoint.
   const continueCheck={order:continueOrder,problems:[],projectId:'',pathwayId:'',notes:[]}
   const f=fixture(),added=[]
   f.routes['/api/v2/gaffer/work-orders/check']=request=>{const {text}=request.postDataJSON();f.box.checks.push(text);return continueCheck}
+  // The saved crew is read as soon as the dialog opens, on the one project it preselects, before anything is
+  // pasted: this is the case that must not leak into what gets posted once a continuing work order is read.
+  f.routes['/api/v2/gaffer/crew']=conflictingSavedCrew
   f.routes[`/api/v2/gaffer/outcomes/${continueId}`]=continueOutcome
   f.routes[`/api/v2/gaffer/outcomes/${continueId}/sessions`]=request=>{
    const input=request.postDataJSON();added.push(input)
@@ -347,10 +355,14 @@ Document the export endpoint.
    expect(sent.revision).toBe(3)
    expect(sent.sessions[0].title).toBe('Export docs')
    expect(sent.sessions[0].criteria).toEqual(['The README lists the new endpoint'])
+   // code is the outcome's own standard-tier stage (claude/opus), never the account's saved standard (codex): the
+   // crew that leaked in from the dialog's own preselected project before the paste must not survive the read.
    const codeStage=sent.sessions[0].stages.find(stage=>stage.kind==='code')
-   expect(codeStage.tool).toBe('claude')
+   expect(codeStage.tool).toBe('claude');expect(codeStage.model).toBe('opus')
+   // pr is light, a tier this outcome has never used: it falls back to the outcome's own single agent (claude/opus),
+   // not the saved crew's light tier (cline) either.
    const prStage=sent.sessions[0].stages.find(stage=>stage.kind==='pr')
-   expect(prStage.tool).toBe('claude')
+   expect(prStage.tool).toBe('claude');expect(prStage.model).toBe('opus')
    expect(w.errors).toEqual([])
   } finally { await w.context.close() }
  }

@@ -263,6 +263,24 @@
     backups[tier] = spares[0] ?? { tool: '', model: '', effort: '' }
     more[tier] = spares.slice(1, MAX_BACKUPS)
   }
+  // Adding to an outcome runs a tier's new stages on whatever that outcome already runs that tier on: the first
+  // existing stage of this tier in any of its pipelines, backups included — never the account's saved crew (the
+  // mount effect above never gets to apply it: see the `continuing` guard on it below), and never only the
+  // outcome's own single top-level agent unless the outcome has not used this tier yet. This also undoes whatever
+  // the saved crew already put here before the work order was pasted (that effect runs on the project the dialog
+  // opened on, before anyone has typed anything).
+  function applyContinuingTier(tier: CrewTier, outcome: GafferOutcome) {
+    const stage = outcome.sessions.flatMap(session => session.stages ?? []).find(one => one.tier === tier)
+    chosenRoles[tier] = true; editedRoles[tier] = false; droppedEffort[tier] = ''; workOrderSuggested[tier] = false
+    crew[tier] = stage
+      ? { tool: stage.tool, model: stage.model ?? '', effort: stage.effort ?? '', source: stage.provider ?? '' }
+      : { tool: outcome.tool, model: outcome.model ?? '', effort: '', source: '' }
+    crewSourceExplicit[tier] = !!stage?.provider
+    const toSpare = (one: { tool: string; model?: string; effort?: string; provider?: string }): Spare => ({ tool: one.tool, model: one.model ?? '', effort: one.effort ?? '', source: one.provider ?? '' })
+    const spares = stage ? [stage.backup, ...(stage.moreBackups ?? [])].flatMap(one => one?.tool ? [toSpare(one)] : []) : []
+    backups[tier] = spares[0] ?? { tool: '', model: '', effort: '' }
+    more[tier] = spares.slice(1, MAX_BACKUPS)
+  }
   // The saved default for who decides is where this dialog starts; the person still chooses for this outcome.
   onMount(() => { void getGafferCrew(life.signal).then(answer => { if (life.signal.aborted) return; if (answer.saved) { savedCrew = answer.crew; crewRead = 'saved'; if (answer.crew.gafferDecides) automation = true } else crewRead = 'empty' }).catch(() => { if (!life.signal.aborted) crewRead = 'failed' }) })
   $effect(() => {
@@ -530,9 +548,11 @@
       if (order.continues) {
         try { continuing = await getGafferOutcome(order.continues, life.signal) }
         catch (e) { if (!life.signal.aborted) planError = e instanceof Error ? e.message : 'The outcome to add to could not be read.'; return }
-        // shortcut: a new stage starts on the agent's default effort, not whatever effort an existing stage of this
-        // outcome happens to have been given; upgrade to reading that back if it turns out to matter.
         projectId = continuing.projectId; tool = continuing.tool; model = continuing.model ?? ''; effort = ''
+        // Every tier runs on what this outcome already runs it on, not the account's saved crew (which the mount
+        // effect above may already have applied to the project this dialog happened to open on, before this was
+        // read): each tier's own existing stage, falling back to the outcome's single agent for one it has not used.
+        for (const { tier } of CREW_TIERS) applyContinuingTier(tier, continuing)
       } else if (res.projectId) projectId = res.projectId
       objective = order.objective
       if (res.pathwayId) { pathwayId = res.pathwayId; pathwayTouched = true }

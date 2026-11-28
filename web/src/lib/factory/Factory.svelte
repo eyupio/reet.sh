@@ -319,11 +319,20 @@
     reporting = ''
   }
   // Copies the outcome's work report: text an outside agent can read and answer with a work order naming `continues`.
+  // Safari only allows a clipboard write made directly from the click, so the report is read after the write call
+  // itself, not before it: ClipboardItem's data may be a promise it resolves once that read answers. A browser
+  // with no ClipboardItem falls back to reading first, as every other clipboard copy here already does.
   async function copyReport(record: Outcome) {
     if (busy) return
     notice = ''; bad = false
-    try { await navigator.clipboard.writeText(await getWorkReport(record.id)); notice = 'Copied the work report to your clipboard.' }
-    catch (e) { fail(e, 'The work report could not be copied.') }
+    try {
+      if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': getWorkReport(record.id).then(text => new Blob([text], { type: 'text/plain' })) })])
+      } else {
+        await navigator.clipboard.writeText(await getWorkReport(record.id))
+      }
+      notice = 'Copied the work report to your clipboard.'
+    } catch (e) { fail(e, 'The work report could not be copied.') }
   }
   // Every proposal starts ticked, whoever asked for the report and whenever the page was opened; nothing is added until the person says so.
   const ticked = (record: Outcome) => picked[record.id] ?? (record.report?.proposals ?? []).map(item => item.title)

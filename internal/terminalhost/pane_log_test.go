@@ -5,6 +5,7 @@ package terminalhost
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/terminalproto"
+	"golang.org/x/sys/unix"
 )
 
 // typed sends one line to the session's shell.
@@ -180,30 +182,209 @@ func TestPaneLogFollowsNoLinkAndNeedsARunningSession(t *testing.T) {
 	}
 }
 
-// The cap holds whichever block the shell's ulimit -f counts: a POSIX sh
-// counts 512 bytes, bash run as itself 1,024 (as an older bash run as sh does).
-func TestPaneLogCommandCapsUnderEitherBlockSize(t *testing.T) {
-	paneLogMaxBytes = 2048
-	t.Cleanup(func() { paneLogMaxBytes = terminalproto.PaneLogMaxBytes })
-	for _, shell := range []string{"sh", "bash"} {
-		bin, err := exec.LookPath(shell)
-		if err != nil {
-			continue
+// tmux starts the running binary as a pane log's copier. Under go test that
+// binary is this one, so it answers as reet's hidden subcommand does.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == PaneLogCopyCommand {
+		if err := CopyPaneLog(os.Args[2:], os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
-		path := filepath.Join(t.TempDir(), "it's #{x} %d.log")
-		if err := os.WriteFile(path, nil, 0o600); err != nil {
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// The command tmux is given starts the running binary, from a path and into a
+// file whose names the shell and tmux would both read as syntax, and the
+// copier stops at the cap, counting what the file already holds.
+func TestPaneLogCommandStartsTheBinaryItRunsAs(t *testing.T) {
+	paneLogMaxBytes = 2048
+	t.Cleanup(func() { paneLogMaxBytes, paneLogBinary = terminalproto.PaneLogMaxBytes, os.Executable })
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(shortTempDir(t), "it's \"#{x}\" %d $HOME")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(dir, "reet copy")
+	if err := os.Link(self, binary); err != nil {
+		data, err := os.ReadFile(self)
+		if err != nil {
 			t.Fatal(err)
 		}
-		// tmux undoes the doubling of # and % before the shell sees the command.
-		command := strings.NewReplacer("##", "#", "%%", "%").Replace(paneLogCommand(path))
-		cmd := exec.Command(bin, "-c", command)
-		cmd.Stdin = strings.NewReader(strings.Repeat("x", 9000))
-		_ = cmd.Run()
-		if info, err := os.Stat(path); err != nil || info.Size() != 2048 {
-			t.Fatalf("%s: the log is %v bytes, not the cap of 2048 (%v)", shell, info.Size(), err)
+		if err := os.WriteFile(binary, data, 0o700); err != nil {
+			t.Fatal(err)
 		}
-		if _, err := os.Stat(path + ".probe"); err == nil {
-			t.Fatalf("%s: the probe file was left behind", shell)
+	}
+	paneLogBinary = func() (string, error) { return binary, nil }
+	path := filepath.Join(dir, "a.log")
+	if err := os.WriteFile(path, []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command, err := paneLogCommand(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// tmux undoes the doubling of # and % before the shell sees the command.
+	cmd := exec.Command("sh", "-c", strings.NewReplacer("##", "#", "%%", "%").Replace(command))
+	cmd.Stdin = strings.NewReader(strings.Repeat("x", 9000))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the copier failed: %v %s", err, out)
+	}
+	if data, err := os.ReadFile(path); err != nil || len(data) != 2048 || !strings.HasPrefix(string(data), "keptxxx") {
+		t.Fatalf("the log is %d bytes, not the cap of 2048 after what it held (%v)", len(data), err)
+	}
+}
+
+// The copier writes only to this user's own private plain file, opened by
+// itself: a link, a file others can read, a folder and a missing file (it
+// never makes one) are refused, and nothing is written through any of them.
+func TestPaneLogCopierRefusesAnythingButThePrivateFile(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.log")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(dir, "shared.log")
+	if err := os.WriteFile(shared, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(dir, "fifo.log")
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "missing.log")
+	for _, path := range []string{link, shared, fifo, dir, missing} {
+		if err := CopyPaneLog([]string{"1024", path}, strings.NewReader("secret")); err == nil {
+			t.Fatalf("%s was written to", path)
+		}
+	}
+	for _, path := range []string{target, shared} {
+		if info, err := os.Stat(path); err != nil || info.Size() != 0 {
+			t.Fatalf("%s was changed: %v %v", path, info, err)
+		}
+	}
+	if _, err := os.Lstat(missing); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the copier made a file", err)
+	}
+	for _, args := range [][]string{nil, {"0", target}, {"many", target}, {"1024", target, "more"}} {
+		if err := CopyPaneLog(args, strings.NewReader("x")); err == nil {
+			t.Fatalf("%q was accepted", args)
+		}
+	}
+	if err := CopyPaneLog([]string{"4", target}, strings.NewReader("abcdefgh")); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(target); string(data) != "abcd" {
+		t.Fatalf("the private file holds %q, not the first 4 bytes", data)
+	}
+}
+
+// Without its own binary reet starts no log: nothing else copies in its
+// place, the pane is not piped and no file is left.
+func TestPaneLogIsRefusedWithoutTheRunningBinary(t *testing.T) {
+	m, _ := managerFixture(t)
+	ctx := context.Background()
+	s := createManaged(t, m, 1)
+	t.Cleanup(func() { paneLogBinary = os.Executable })
+	for name, binary := range map[string]func() (string, error){
+		"unknown": func() (string, error) { return "", errors.New("no path") },
+		"gone":    func() (string, error) { return filepath.Join(m.home, "reet"), nil },
+	} {
+		paneLogBinary = binary
+		if state, err := m.PaneLog(ctx, s.ID, terminalproto.PaneLogOn); err == nil || state.On {
+			t.Fatalf("%s: a log started: %+v", name, state)
+		}
+		if entries, _ := os.ReadDir(paneLogDir(m.home)); len(entries) != 0 {
+			t.Fatalf("%s: the refused log left a file: %v", name, entries)
+		}
+	}
+	paneLogBinary = os.Executable
+	if state, err := m.PaneLog(ctx, s.ID, terminalproto.PaneLogStatus); err != nil || state.On {
+		t.Fatalf("the refused log runs: %+v %v", state, err)
+	}
+}
+
+// Turning a log on removes finished log files a month old, and only those:
+// not a recent one, not a running session's, not a link or what it points at,
+// and nothing reet did not name.
+func TestTurningALogOnRemovesOnlyOldFinishedLogs(t *testing.T) {
+	m, _ := managerFixture(t)
+	ctx := context.Background()
+	s := createManaged(t, m, 1)
+	first, err := m.PaneLog(ctx, s.ID, terminalproto.PaneLogOn)
+	if err != nil || !first.On {
+		t.Fatal(first, err)
+	}
+	if _, err := m.PaneLog(ctx, s.ID, terminalproto.PaneLogOff); err != nil {
+		t.Fatal(err)
+	}
+	dir := paneLogDir(m.home)
+	old := time.Now().Add(-paneLogKeep - time.Hour)
+	aged := func(name string, at time.Time) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if _, err := os.Lstat(path); err != nil {
+			if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	gone := aged(testSessionID(7)+"-20260101T000000Z.log", old)
+	keep := []string{
+		aged(testSessionID(7)+"-20260102T000000Z.log", time.Now().Add(-paneLogKeep+time.Hour)), // not old enough
+		aged(filepath.Base(first.Path), old),                                                   // a running session's
+		aged("notes.txt", old),
+		aged(testSessionID(7)+"-20260101T000000Z.log.probe", old),
+		aged(testSessionID(7)+"-yesterday.log", old),
+		aged("short-20260101T000000Z.log", old), // not a session id
+	}
+	elsewhere := filepath.Join(shortTempDir(t), "target")
+	if err := os.WriteFile(elsewhere, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(elsewhere, old, old); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, testSessionID(8)+"-20260101T000000Z.log")
+	if err := os.Symlink(elsewhere, link); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(dir, testSessionID(9)+"-20260101T000000Z.log")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(folder, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	if state, err := m.PaneLog(ctx, s.ID, terminalproto.PaneLogStatus); err != nil || state.On {
+		t.Fatal(state, err)
+	}
+	if _, err := os.Lstat(gone); err != nil {
+		t.Fatal("a status read removed a log", err)
+	}
+	second, err := m.PaneLog(ctx, s.ID, terminalproto.PaneLogOn)
+	if err != nil || !second.On || second.Path == first.Path {
+		t.Fatal(second, err)
+	}
+	if _, err := os.Lstat(gone); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the old finished log was kept", err)
+	}
+	for _, path := range append(keep, link, elsewhere, folder, second.Path) {
+		if _, err := os.Lstat(path); err != nil {
+			t.Fatalf("%s was removed: %v", path, err)
 		}
 	}
 }

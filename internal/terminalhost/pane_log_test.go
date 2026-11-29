@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -386,5 +387,72 @@ func TestTurningALogOnRemovesOnlyOldFinishedLogs(t *testing.T) {
 		if _, err := os.Lstat(path); err != nil {
 			t.Fatalf("%s was removed: %v", path, err)
 		}
+	}
+}
+
+// tmux keeps "##[" as it is, so a path holding "#[" would reach the shell
+// changed: such a log is refused, not started on a file nothing writes to.
+func TestPaneLogCommandRefusesAPathTmuxWouldChange(t *testing.T) {
+	if _, err := paneLogCommand(filepath.Join(t.TempDir(), "a#[b]c.log")); !errors.Is(err, ErrUnsafePath) {
+		t.Fatalf("a path holding #[: %v", err)
+	}
+	if _, err := paneLogCommand(filepath.Join(t.TempDir(), "a#b[c].log")); err != nil {
+		t.Fatalf("a path holding # and [ apart: %v", err)
+	}
+}
+
+// A log some copier still holds is not swept however old it looks: that is
+// how a quiet log of another enrollment in the same home is told from a
+// finished one.
+func TestTheSweepKeepsALogACopierStillHolds(t *testing.T) {
+	home := t.TempDir()
+	dir := paneLogDir(home)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * paneLogKeep)
+	held := filepath.Join(dir, testSessionID(1)+"-"+old.UTC().Format(paneLogStamp)+".log")
+	done := filepath.Join(dir, testSessionID(2)+"-"+old.UTC().Format(paneLogStamp)+".log")
+	for _, path := range []string{held, done} {
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in, out := io.Pipe()
+	copied := make(chan error, 1)
+	go func() { copied <- CopyPaneLog([]string{"1024", held}, in) }()
+	// The copier takes its lock before its first read; one byte through says it has.
+	if _, err := out.Write([]byte("y")); err != nil {
+		t.Fatal(err)
+	}
+	// Wait for that byte to be in the file, then make the file look old again.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if info, err := os.Stat(held); err == nil && info.Size() == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the copier wrote nothing")
+		}
+	}
+	if err := os.Chtimes(held, old, old); err != nil {
+		t.Fatal(err)
+	}
+	sweepPaneLogs(home, func(string) bool { return false }, time.Now())
+	if _, err := os.Stat(held); err != nil {
+		t.Fatal("a log a copier still holds was removed:", err)
+	}
+	if _, err := os.Stat(done); err == nil {
+		t.Fatal("a finished old log was kept")
+	}
+	_ = out.Close()
+	if err := <-copied; err != nil {
+		t.Fatal(err)
+	}
+	sweepPaneLogs(home, func(string) bool { return false }, time.Now())
+	if _, err := os.Stat(held); err == nil {
+		t.Fatal("the log was kept after its copier left")
 	}
 }

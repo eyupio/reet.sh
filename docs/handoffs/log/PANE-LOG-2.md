@@ -99,3 +99,18 @@ age check taken out together, the copier test and the sweep test failed.
 - **The same-user limit is narrower, not gone**: someone running as the machine's user can read the logs and replace
   reet's binary.
 - **`internal/terminalhost` does not compile for Windows**, before this change and after; no stub was added.
+
+**After a review of the pull request (the automated one did not run), four fixes**
+
+- A path that holds `#[` is refused: tmux keeps `##[` as it is, so the shell was given a different path and the log
+  said on while recording nothing (`TestPaneLogCommandRefusesAPathTmuxWouldChange`).
+- The copier holds a lock on its file while it lives, and the sweep removes only a file it can lock. A quiet log
+  written under another enrollment in the same home is no longer taken for a finished one
+  (`TestTheSweepKeepsALogACopierStillHolds`).
+- A chat is refused as busy when the terminals could not be counted within five seconds, where it used to be let
+  past the cap uncounted.
+- `off` no longer says where a log is or how much it holds on a machine whose terminal access is off; before, only a
+  locked machine kept that back.
+
+Left from that review: in a tab hidden for a long time the browser slows timers, so a dead chat stream may be noticed
+only once the tab is shown again.

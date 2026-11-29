@@ -61,6 +61,11 @@ func paneLogCommand(path string) (string, error) {
 	if info, err := os.Stat(binary); err != nil || !filepath.IsAbs(binary) || !info.Mode().IsRegular() {
 		return "", fmt.Errorf("pane log: reet's own binary is not at %s", binary)
 	}
+	// tmux undoes the doubling of # below except before [, which it keeps for
+	// its styles: the shell would then be given a different path.
+	if strings.Contains(binary, "#[") || strings.Contains(path, "#[") {
+		return "", fmt.Errorf("%w: tmux cannot be given a path that holds #[", ErrUnsafePath)
+	}
 	command := "exec " + shellQuoteLiteral(binary) + " " + PaneLogCopyCommand + " " + strconv.FormatInt(paneLogMaxBytes, 10) + " " + shellQuoteLiteral(path)
 	return strings.NewReplacer("#", "##", "%", "%%").Replace(command), nil
 }
@@ -91,6 +96,9 @@ func CopyPaneLog(args []string, in io.Reader) error {
 	if uint32(st.Mode)&unix.S_IFMT != unix.S_IFREG || uint32(st.Mode)&0o7777 != 0o600 || int(st.Uid) != os.Geteuid() {
 		return fmt.Errorf("%w: the log is not this user's private plain file", ErrUnsafePath)
 	}
+	// Held while this copier lives, so a sweep (sweepPaneLogs) can tell a log
+	// that is quiet from one that is finished, whoever started it.
+	_ = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
 	buf := make([]byte, 32<<10)
 	for left := limit - st.Size; left > 0; {
 		n, err := in.Read(buf[:min(int64(len(buf)), left)])
@@ -117,7 +125,8 @@ func CopyPaneLog(args []string, in io.Reader) error {
 // checked the folders. Only plain files named as newPaneLog names them go; a
 // link is neither removed nor followed. A log still being written is kept: a
 // running session's files are skipped (its log may have been quiet that
-// long), and any other writer's file changed recently.
+// long), and so is a file a copier still holds its lock on, which covers a
+// log another enrollment in the same home is writing.
 func sweepPaneLogs(home string, running func(sessionID string) bool, now time.Time) {
 	dir := paneLogDir(home)
 	entries, err := os.ReadDir(dir)
@@ -137,7 +146,15 @@ func sweepPaneLogs(home string, running func(sessionID string) bool, now time.Ti
 		if err != nil || !info.Mode().IsRegular() || ownedByCurrentUser(info) != nil || now.Sub(info.ModTime()) < paneLogKeep {
 			continue
 		}
-		_ = os.Remove(filepath.Join(dir, entry.Name()))
+		path := filepath.Join(dir, entry.Name())
+		fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if err != nil {
+			continue
+		}
+		if unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) == nil {
+			_ = os.Remove(path)
+		}
+		_ = unix.Close(fd)
 	}
 }
 
@@ -268,10 +285,12 @@ func (m *Manager) PaneLog(ctx context.Context, sessionID, action string) (termin
 		running = false
 	}
 	state.On = running
-	state.Bytes = size
 	state.Full = !running && full
-	if !m.isLocked() {
-		state.Path = path
+	// Where the log is and how much it holds are told only where a status
+	// read would be: not on a locked machine or one with terminal access off,
+	// which may still stop a log.
+	if m.open() == nil {
+		state.Path, state.Bytes = path, size
 	}
 	return state, nil
 }

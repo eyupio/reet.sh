@@ -18,7 +18,8 @@ import (
 func TestAChatIsRefusedWhenTerminalsAndChatsFillTheMachine(t *testing.T) {
 	h, _, _ := testChatHost(t)
 	shells := terminalhost.MaxLiveSessions
-	h.shells = func(moving []string) int { return shells + len(moving) }
+	var countErr error
+	h.shells = func(moving []string) (int, error) { return shells + len(moving), countErr }
 	in := terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode", Structured: true, Trust: true, Dir: h.sup.opts.Home}
 	if _, err := h.open("request-0123456789", "session-0123456789", in, true); !errors.Is(err, terminalhost.ErrSessionCapacity) {
 		t.Fatalf("a chat on a full machine: %v", err)
@@ -49,6 +50,12 @@ func TestAChatIsRefusedWhenTerminalsAndChatsFillTheMachine(t *testing.T) {
 	delete(h.sup.swapping, "session-2123456789")
 	h.sup.mu.Unlock()
 	shells++
+	// Terminals that could not be counted in time refuse the chat as busy.
+	countErr = context.DeadlineExceeded
+	if _, err := h.open("request-4123456789", "session-4123456789", in, true); !errors.Is(err, terminalhost.ErrOperationConflict) {
+		t.Fatalf("a chat started without the terminals counted: %v", err)
+	}
+	countErr = nil
 	// A swap's start gets past the cap: it fails on the start itself.
 	stopped := errors.New("stopped")
 	h.sup.start = func(context.Context, acpagent.Options) (chatProcess, error) { return nil, stopped }

@@ -90,7 +90,11 @@ review, and starts nothing until you approve.
 
 ### Getting an agent to write one
 
-In **New Factory outcome**, choose **Copy prompt for an outside agent** and paste it to the agent. The prompt holds:
+In **New Factory outcome**, choose **Bring a plan from your agent**. It has three steps: choose the project, copy the
+prompt shown and give it to the agent with your task, then paste the work order the agent writes. Once you have copied
+the prompt you can close the dialog: this browser remembers the project and opens on the same step until a work order
+is read, or you choose **Describe it to Gaffer**. A work order pasted into the outcome box on the Gaffer side is read
+too. The prompt holds:
 
 - one line that runs `npx skills use` for this controller's `factory-contract` skill, which tells the agent the format;
 - one line asking the agent to write a work order for the task you describe and give it back in one code block;

@@ -1435,7 +1435,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  @media (pointer: coarse) {
   .gaffer-entry { width: 44px; height: 44px; }
   .tool-head { min-height: 44px; }
-  /* A touch browser zooms the page in to a field under 16px when it takes focus and leaves it scaled; app.css only sets 16px up to 560px. */
+  /* A touch browser zooms the page in to a field under 16px when it takes focus and leaves it scaled; these set their own size, which wins over the app.css touch rule. */
   .composer-input, .model-picker, .qfield textarea { font-size: 16px; }
   .skills-btn, .icon-btn { min-height: 44px; min-width: 44px; }
   .field-actions .btn { min-height: 44px; }

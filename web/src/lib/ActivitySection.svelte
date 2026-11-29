@@ -365,6 +365,7 @@
     border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--muted);
     font: inherit; font-size: 0.875rem; cursor: pointer;
   }
+  @media (pointer: coarse) { .filters button { min-height: 44px; } }
   .filters button:hover { color: var(--ink); border-color: var(--muted); }
   .filters button[aria-pressed='true'] { border-color: var(--accent); background: var(--tint); color: var(--ink); font-weight: 600; }
   .filters small { color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }

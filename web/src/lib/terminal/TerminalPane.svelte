@@ -728,6 +728,8 @@
   .screen.reading {visibility:hidden}
   .screen :global(.xterm) {height:100%;padding:0}
   .screen :global(.xterm-viewport) {overscroll-behavior:contain}
+  /* xterm's own sheet paints this layer black: in the light theme it showed as a dark band under the last row. */
+  .screen :global(.xterm .xterm-viewport) {background-color:transparent}
   .screen :global(.xterm-screen) {touch-action:pinch-zoom}
   .connection-message {max-height:72px;overflow:auto;padding:6px 12px;margin:0;font-size:0.875rem;background:var(--tint);border-bottom:1px solid var(--line)}
   .agent-copy {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:6px 12px;font-size:0.875rem;background:var(--tint);border-bottom:1px solid var(--line)}

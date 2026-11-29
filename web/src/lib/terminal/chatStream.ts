@@ -5,6 +5,9 @@ import { applyChatEvent, resetChat, type ChatEvent, type ChatState } from '../ch
 /** A stream's events wait this long, or until BATCH_MAX have arrived, before they are applied together. */
 export const BATCH_MS = 16
 export const BATCH_MAX = 1000
+// The controller sends a ping event every 15 s. Once one is heard on a stream, this long with no event at all means the
+// stream is dead. A check that runs late means the page was asleep or throttled, so it waits one more ping before it judges.
+const pingEvery = 15_000, silenceLimit = 35_000, lateBy = 5_000
 
 /** Whether a reset says the controller dropped earlier messages. A reset with no readable body is a plain one. */
 export function resetTruncated(data: string): boolean {
@@ -42,7 +45,25 @@ export function createChatStream(options: ChatStreamOptions) {
   function stopFlush() {
     if (flushTimer !== undefined) { clearTimeout(flushTimer); flushTimer = undefined }
   }
-  function closeStream() { source?.close(); source = undefined }
+  let pinged = false
+  let watch: ReturnType<typeof setTimeout> | undefined
+  function unwatch() { if (watch !== undefined) clearTimeout(watch); watch = undefined; pinged = false }
+  function closeStream() { unwatch(); source?.close(); source = undefined }
+  // A dropped stream says nothing about being busy until its next reset.
+  function dropped() { unwatch(); setChat({ ...chat(), connection: 'reconnecting' }); stopSettle(); setReplayed(false) }
+  /** An event arrived on a stream that pings: the silence is counted from now. An older controller sends no ping, and
+   *  its silence is never judged. An EventSource on a connection that died with no close reports no error, so a silent
+   *  one is closed and opened again by hand; the controller starts every stream with a reset and the whole chat, so
+   *  nothing is lost or shown twice. */
+  function heard(wait = silenceLimit) {
+    if (watch !== undefined) clearTimeout(watch)
+    const due = Date.now() + wait
+    watch = setTimeout(() => {
+      watch = undefined
+      if (Date.now() - due > lateBy) heard(pingEvery + lateBy)
+      else { closeStream(); dropped(); open() }
+    }, wait)
+  }
   function flushEvents() {
     stopFlush()
     if (!pendingEvents.length) return
@@ -75,16 +96,18 @@ export function createChatStream(options: ChatStreamOptions) {
     const parsed = parseChatEvent(event.data)
     if (parsed !== undefined) queueEvent(parsed)
   }
+  function open() {
+    const stream = options.open ? options.open(options.url) : new EventSource(options.url)
+    source = stream
+    stream.addEventListener('reset', ((event: MessageEvent) => { if (pinged) heard(); readReset(event) }) as EventListener)
+    stream.addEventListener('chat', ((event: MessageEvent) => { if (pinged) heard(); readEvent(event) }) as EventListener)
+    stream.addEventListener('ping', () => { pinged = true; heard() })
+    stream.onopen = () => { setChat({ ...chat(), connection: 'open' }) }
+    // The browser reconnects a stream it reports dropped; the new connection is judged again after its first ping.
+    stream.onerror = () => { if (alive) dropped() }
+  }
   return {
-    start() {
-      const stream = options.open ? options.open(options.url) : new EventSource(options.url)
-      source = stream
-      stream.addEventListener('reset', readReset as EventListener)
-      stream.addEventListener('chat', readEvent as EventListener)
-      stream.onopen = () => { setChat({ ...chat(), connection: 'open' }) }
-      // A dropped stream says nothing about being busy until its next reset.
-      stream.onerror = () => { if (alive) { setChat({ ...chat(), connection: 'reconnecting' }); stopSettle(); setReplayed(false) } }
-    },
+    start: open,
     /** Drops what is waiting and closes the stream; nothing it holds fires afterwards. */
     stop() { alive = false; pendingEvents = []; stopFlush(); stopSettle(); closeStream() },
   }

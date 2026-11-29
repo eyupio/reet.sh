@@ -257,7 +257,7 @@ type chatHost struct {
 	link *chatLink
 	// shells counts the connection's live terminal sessions for the machine's
 	// one cap; nil (no terminal manager) counts none.
-	shells func(moving []string) int
+	shells func(moving []string) (int, error)
 }
 
 // chatFeatures is one control connection's negotiated chat delivery. Named
@@ -496,7 +496,13 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 	// terminals are read without s.mu, which a terminal create takes under the
 	// manager's lock. A session changing kind keeps the slot it had.
 	if h.shells != nil && !swapping {
-		live += h.shells(moving)
+		shells, err := h.shells(moving)
+		if err != nil {
+			// The terminals could not be counted in time: the chat is refused
+			// as busy, not let past the cap uncounted.
+			return terminalproto.SessionChanged{}, terminalhost.ErrOperationConflict
+		}
+		live += shells
 	}
 	if !swapping && live > terminalhost.MaxLiveSessions {
 		return terminalproto.SessionChanged{}, terminalhost.ErrSessionCapacity

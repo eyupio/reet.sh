@@ -116,13 +116,17 @@ func newAgentConn(ctx context.Context, opts terminalhost.ManagerOptions, supervi
 	c.m, c.managerErr = terminalhost.NewManager(ctx, opts)
 	if c.m != nil {
 		m := c.m
-		c.chats.shells = func(moving []string) int {
+		c.chats.shells = func(moving []string) (int, error) {
 			countCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
 			// A registry that cannot be read starts no terminal either, and
-			// lists none: its sessions count as none.
-			n, _ := m.LiveSessions(countCtx, moving...)
-			return n
+			// lists none: its sessions count as none. A count that ran out of
+			// time behind another terminal call is not a count.
+			n, err := m.LiveSessions(countCtx, moving...)
+			if countCtx.Err() == nil {
+				err = nil
+			}
+			return n, err
 		}
 	}
 	c.switcher = &agentSwitch{chats: c.chats, shells: swapShells(c.m)}

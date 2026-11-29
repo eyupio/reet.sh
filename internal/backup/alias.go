@@ -18,8 +18,15 @@ const (
 	CompressionNone    = sealed.CompressionNone
 	CompressionGzip    = sealed.CompressionGzip
 	MinPassword        = sealed.MinPassword
-	maxObjectBytes     = sealed.MaxObjectBytes
 )
+
+// maxObjectBytes is the largest copy this build takes, before or after it is
+// sealed: a copy is held whole in memory to be sealed, checked and opened. It
+// is a variable so a test can lower it.
+var maxObjectBytes int64 = sealed.MaxObjectBytes
+
+// nearLimit is where the Backups page starts to warn, before copies fail.
+func nearLimit() int64 { return maxObjectBytes / 5 * 4 }
 
 func NewSealer(key, source string) (*Sealer, error) { return sealed.NewSealer(key, source) }
 

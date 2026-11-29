@@ -944,7 +944,7 @@ reet agent service install</pre><CopyButton text={'reet agent stop\nreet agent s
   }
   @media(pointer:coarse){.workspace-actions .btn{min-height:40px;min-width:40px}.quick-machine{min-width:40px}.workspace-toolbar .find-machine{min-height:40px}.workspace-title>a{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;box-sizing:border-box}}
   /* A touch tablet (wider than a phone, not a phone held sideways): the toolbar's targets are 44 px, as everything around the session screen. */
-  @media(pointer:coarse) and (min-width:651px) and (max-width:1099px) and (min-height:501px){.workspace-actions .btn,.workspace-toolbar .find-machine,.quick-machine{min-height:44px;min-width:44px}.workspace-title>a{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:0;box-sizing:border-box}}
+  @media(pointer:coarse) and (min-width:651px) and (max-width:1366px) and (min-height:501px){.workspace-actions .btn,.workspace-toolbar .find-machine,.quick-machine{min-height:44px;min-width:44px}.workspace-title>a{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:0;box-sizing:border-box}}
 
  @media(max-width:650px){.details-toggle{min-width:44px;min-height:44px;padding:0;justify-content:center}.details-toggle span{display:none}}
  @media(pointer:coarse){.details-toggle{min-height:44px}}

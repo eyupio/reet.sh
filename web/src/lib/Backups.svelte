@@ -604,6 +604,7 @@
           <div><dt>Next run</dt><dd>{status.settings.everySeconds ? when(status.settings.nextAt) : 'Manual only'}</dd></div>
           <div><dt>Protection</dt><dd>{protectionText()}</dd></div>
           {#if status.settings.destination !== 'remote'}<div><dt>Local retention</dt><dd>{status.settings.keep ? `Newest ${status.settings.keep} copies` : 'Every copy'}</dd></div>{/if}
+          {#if status.maxCopyBytes}<div><dt>Largest copy</dt><dd>{Math.round(status.maxCopyBytes / 2 ** 20)} MiB</dd></div>{/if}
         </dl>
         {#if status.settings.destination === 'remote'}<p class="policy-note">Copies are removed from this machine after a successful off-site upload. If all uploads fail, a recovery copy stays here. Changing this setting does not remove older local copies.</p>{/if}
       </section>

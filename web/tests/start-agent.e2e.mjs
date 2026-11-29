@@ -491,7 +491,7 @@ try{
   {answer:{status:422,json:{error:"That agent isn't installed on that machine.",code:'tool_not_installed',message:"That agent isn't installed on that machine.",field:'tool'}},text:"That agent isn't installed on that machine.",focus:p.agent},
   {answer:{status:422,json:{error:'Write the opening prompt as at least two words.',code:'prompt_unsupported',message:'Write the opening prompt as at least two words.',field:'prompt'}},text:'Write the opening prompt as at least two words.',focus:p.prompt},
   {answer:{status:409,json:{error:'Update reet on that machine to start agents.',code:'launch_unsupported',message:'Update reet on that machine to start agents.'}},text:'Update reet on that machine to start agents.',focus:p.machine},
-  {answer:{status:409,json:{error:'terminal session limit reached'}},text:'The terminal session limit has been reached. End a session and try again.',focus:p.start},
+  {answer:{status:409,json:{error:'terminal session limit reached'}},text:'That machine is at its limit of live terminals and chats. End one and try again.',focus:p.start},
   {answer:{status:409,json:{error:'terminal operation conflicts with current state'}},text:'That request changed. Start it again.',focus:p.start},
   {answer:{status:403,json:{error:'terminal access denied'}},text:'Something changed. Check again.',focus:p.start},
   {answer:{status:401,json:{error:'unauthorized'}},text:"You've been signed out. Sign in again to continue.",focus:p.start},

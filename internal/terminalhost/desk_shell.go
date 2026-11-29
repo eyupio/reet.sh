@@ -249,6 +249,26 @@ func privateHistoryFile(path string) error {
 	return nil
 }
 
+// privateDeskDirs makes ~/.reet, ~/.reet/desks and then dirs, each of the
+// last two kinds private (0700) and a real folder of the machine's user.
+func privateDeskDirs(home string, dirs ...string) error {
+	reet := filepath.Join(home, ".reet")
+	// reet's own folder may already be shared by other features; it is made
+	// if missing and only checked to be a real folder.
+	if err := os.Mkdir(reet, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if info, err := os.Lstat(reet); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%w: %s is not a folder", ErrUnsafePath, reet)
+	}
+	for _, dir := range append([]string{deskRoot(home)}, dirs...) {
+		if err := privateDir(dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // prepareDeskShell writes the wrapper for shell (atomically, 0600 in 0700
 // folders) and the pane's history file. Any error means the shell is started
 // as a plain create instead.
@@ -257,26 +277,13 @@ func prepareDeskShell(home, shell, pane string) error {
 	if historyFile == "" {
 		return terminalproto.ErrInvalid
 	}
-	dirs := []string{filepath.Join(home, ".reet"), deskRoot(home), deskShellDir(home), deskHistoryDir(home)}
+	dirs := []string{deskShellDir(home), deskHistoryDir(home)}
 	kind := deskShellKind(shell)
 	if kind == "zsh" {
 		dirs = append(dirs, deskZshDotDir(home))
 	}
-	for _, dir := range dirs {
-		if dir == filepath.Join(home, ".reet") {
-			// reet's own folder may already be shared by other features; it
-			// is made if missing and only checked to be a real folder.
-			if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-				return err
-			}
-			if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-				return fmt.Errorf("%w: %s is not a folder", ErrUnsafePath, dir)
-			}
-			continue
-		}
-		if err := privateDir(dir); err != nil {
-			return err
-		}
+	if err := privateDeskDirs(home, dirs...); err != nil {
+		return err
 	}
 	if kind == "bash" {
 		if err := writePrivateFile(deskBashSeed(home), []byte(deskBashSeedLine+"\n")); err != nil {

@@ -118,6 +118,7 @@ type AgentConfig struct {
 	inspect            bool
 	shellDir           bool
 	deskShell          bool
+	paneLog            bool
 	terminalQuestion   bool
 	attention          bool
 	progress           bool
@@ -651,11 +652,15 @@ func lockedAt(cfg AgentConfig) int64 {
 // only report whether sessions run, or end or stop something. Every other
 // kind, including one added later, is refused while the machine is locked. A
 // worktree's status is refused: it names the branch and the changed files.
+// Of a pane's log only stopping it is served: turning one on, or reading
+// where it is, is refused.
 func lockAllows(body terminalproto.Body) bool {
-	switch body.(type) {
+	switch b := body.(type) {
 	case *terminalproto.Reconcile, *terminalproto.End, *terminalproto.Detach, *terminalproto.ACPCancel,
 		*terminalproto.NativeView, *terminalproto.Probe:
 		return true
+	case *terminalproto.PaneLog:
+		return b.Action == terminalproto.PaneLogOff
 	}
 	return false
 }
@@ -1152,6 +1157,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.inspect = terminalproto.SupportsInspect(advertised)
 	cfg.shellDir = terminalproto.SupportsShellDir(advertised)
 	cfg.deskShell = terminalproto.SupportsDeskShell(advertised)
+	cfg.paneLog = terminalproto.SupportsPaneLog(advertised)
 	cfg.terminalQuestion = terminalproto.SupportsTerminalQuestion(advertised)
 	cfg.attention = terminalproto.SupportsAttention(advertised)
 	cfg.progress = terminalproto.SupportsProgress(advertised)
@@ -1325,6 +1331,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.shellDir {
 		features = append(features, terminalproto.ShellDirFeature)
+	}
+	if cfg.paneLog {
+		features = append(features, terminalproto.PaneLogFeature)
 	}
 	if cfg.deskShell {
 		features = append(features, terminalproto.DeskShellFeature)
@@ -1578,6 +1587,9 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		// The live folder is read for every running session, as attention
 		// is, so it follows terminal control alone.
 		DeskShell: cfg.deskShell && control,
+		// Said while terminal access is off or the machine is locked too, so
+		// a log that runs can still be stopped; starting one is refused there.
+		PaneLog: cfg.paneLog && control,
 		// The question is read with attention, for every running session;
 		// whether an answer may be typed is the machine's terminal switch,
 		// checked per answer.

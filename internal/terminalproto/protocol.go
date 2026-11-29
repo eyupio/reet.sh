@@ -241,6 +241,9 @@ type Capabilities struct {
 	// DeskShell is sent only when desk-shell-v1 was negotiated; the machine
 	// then reports each running session's live folder.
 	DeskShell bool `json:"deskShell,omitempty"`
+	// PaneLog is sent only when pane-log-v1 was negotiated; the machine can
+	// then copy a terminal session's output to a file of its own.
+	PaneLog bool `json:"paneLog,omitempty"`
 	// TerminalQuestion is sent only when terminal-question-v1 was negotiated;
 	// the machine then reports a terminal agent's question and takes answers.
 	TerminalQuestion bool `json:"terminalQuestion,omitempty"`
@@ -337,6 +340,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.RepoClone {
 		features = append(features, RepoCloneFeature)
+	}
+	if c.PaneLog {
+		features = append(features, PaneLogFeature)
 	}
 	if c.DeskShell {
 		features = append(features, DeskShellFeature)
@@ -459,6 +465,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if c.RepoList && !(c.Worktree && SupportsRepoList(features)) {
+		return ErrInvalid
+	}
+	if c.PaneLog && !(c.TerminalControl && SupportsPaneLog(features)) {
 		return ErrInvalid
 	}
 	if c.DeskShell && !SupportsDeskShell(features) {
@@ -967,7 +976,7 @@ func (m Message) Validate() error {
 		return ErrInvalid
 	}
 	kind := m.Body.kind()
-	session := kind == "native_view" || kind == "native_view_result" || kind == "create" || kind == "attach" || kind == "resize" || kind == "renew_attachment" || kind == "detach" || kind == "end" || kind == "history" || kind == "command_history" || kind == "session_changed" || kind == "upload" || kind == "acp_prompt" || kind == "acp_cancel" || kind == "acp_permission" || kind == "acp_question_answer" || kind == "acp_mode" || kind == "acp_agent_mode" || kind == "session_mode" || kind == "chat_reattach" || kind == "acp_model" || kind == "acp_event" || kind == "acp_control" || kind == "acp_control_result" || kind == "acp_preview" || kind == "acp_preview_result" || kind == "terminal_answer"
+	session := kind == "native_view" || kind == "native_view_result" || kind == "pane_log" || kind == "pane_log_state" || kind == "create" || kind == "attach" || kind == "resize" || kind == "renew_attachment" || kind == "detach" || kind == "end" || kind == "history" || kind == "command_history" || kind == "session_changed" || kind == "upload" || kind == "acp_prompt" || kind == "acp_cancel" || kind == "acp_permission" || kind == "acp_question_answer" || kind == "acp_mode" || kind == "acp_agent_mode" || kind == "session_mode" || kind == "chat_reattach" || kind == "acp_model" || kind == "acp_event" || kind == "acp_control" || kind == "acp_control_result" || kind == "acp_preview" || kind == "acp_preview_result" || kind == "terminal_answer"
 	attachment := kind == "attach" || kind == "resize" || kind == "renew_attachment" || kind == "detach" || kind == "history" || kind == "command_history" || kind == "upload" || kind == "result" && m.AttachmentID != ""
 	requiresSession := session && !ValidID(m.SessionID)
 	straySession := !session && m.SessionID != "" && (kind != "result" || !ValidID(m.SessionID))
@@ -1134,6 +1143,10 @@ func Decode(data []byte) (Message, error) {
 		b = &ACPMode{}
 	case "acp_agent_mode":
 		b = &ACPAgentMode{}
+	case "pane_log":
+		b = &PaneLog{}
+	case "pane_log_state":
+		b = &PaneLogState{}
 	case "native_view":
 		b = &NativeView{}
 	case "native_view_result":

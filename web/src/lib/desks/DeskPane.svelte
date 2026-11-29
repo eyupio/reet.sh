@@ -2,7 +2,7 @@
   import { tick, type Snippet } from 'svelte'
   import TerminalPane, { type TerminalActions } from '../terminal/TerminalPane.svelte'
   import type { ConnectionState } from '../terminal/connection'
-  import { hasHiddenChars, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, sessionHref, stripHiddenChars, type TerminalMachine, type TerminalSession } from '../terminal/api'
+  import { hasHiddenChars, LOCKED_SENTENCE, PANE_LOG_CAP, paneLog, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, sessionHref, stripHiddenChars, TerminalError, type PaneLogState, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { projectColourHex, type ProjectColour } from '../projectColour'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
   import { middleEllipsis } from '../sessions/middleEllipsis'
@@ -173,6 +173,56 @@
   }
   function removeStart() { if (pane.start) onstartcommand?.(''); closeStart() }
 
+  // Log output to a file: off until it is switched on for this pane's shell. The file is written on the pane's machine
+  // and stays there; this page only learns whether it runs, where it is and how big. The first time, a dialog says what
+  // is written and where.
+  const LOG_SEEN = 'reet-desk-log-confirmed', LOG_DIR = '~/.reet/desks/logs'
+  const canLog = $derived(!!machine?.capabilities?.paneLog)
+  const locked = $derived(!!machine?.locked)
+  let log = $state<PaneLogState>(), logError = $state(''), logBusy = $state(false), logAsk = $state(false), logDialog = $state<HTMLDialogElement>()
+  $effect(() => { void sessionId; log = undefined; logError = '' })
+  // A live shell on a machine that can log is asked once, and every half minute while it logs, so a log that stopped at
+  // its cap is said here.
+  $effect(() => {
+    const id = sessionId
+    if (!attaching || !id || !canLog || locked) return
+    const stop = new AbortController()
+    const read = () => paneLog(id, 'status', stop.signal).then(state => { log = state }, () => { /* asked again at the next turn */ })
+    void read()
+    const timer = setInterval(() => { if (log?.on) void read() }, 30000)
+    return () => { stop.abort(); clearInterval(timer) }
+  })
+  // The switch can always stop a log this page knows of, a locked machine's included; it starts one only where the
+  // machine can and is not locked.
+  const logAllowed = $derived(!!log?.on || (canLog && !locked))
+  const logHint = $derived(log?.on ? (log.path ? `Writing to ${dirLabel(log.path)} on ${host}.` : '')
+    : !canLog ? `reet on ${host} is too old to log output. Update it there.`
+    : locked ? LOCKED_SENTENCE : '')
+  const logNote = $derived(logError || (log?.full ? `Logging stopped: the file reached ${PANE_LOG_CAP}. Switch it on again to start a new file.` : ''))
+  async function setLog(on: boolean) {
+    if (!session || logBusy) return
+    logBusy = true; logError = ''
+    try { log = await paneLog(session.id, on ? 'on' : 'off') } catch (e) {
+      logError = !(e instanceof TerminalError) || e.status === 503 ? `${host} is not reporting, so the log was not changed. Try again once it is back.`
+        : e.code ? e.message : 'The log could not be changed just now. Try again.'
+    } finally { logBusy = false }
+  }
+  async function toggleLog() {
+    closeMenu(true)
+    if (log?.on) { void setLog(false); return }
+    let seen = false
+    try { seen = localStorage.getItem(LOG_SEEN) === '1' } catch { /* asked again */ }
+    if (seen) { void setLog(true); return }
+    logAsk = true; await tick(); logDialog?.showModal()
+  }
+  function closeLogAsk(start: boolean) {
+    logDialog?.close(); logAsk = false
+    section?.querySelector<HTMLElement>('.more')?.focus()
+    if (!start) return
+    try { localStorage.setItem(LOG_SEEN, '1') } catch { /* asked again next time */ }
+    void setLog(true)
+  }
+
   function act(kind: PaneActionKind) {
     if (kind === 'takeover') terminal?.takeOver()
     else if (kind === 'retry' && mounted) terminal?.retryNow()
@@ -194,7 +244,7 @@
     {/if}
     {#if host}<span class="host" class:fit={phone} title={host}>{host}</span>{/if}
     {#if folder}<span class="dir" title={folder}>{middleEllipsis(dirLabel(folder), 48)}</span>{/if}
-    <span class="st">{#if receiving}<span class="rcv">Receiving</span>{/if}<span class={`word ${tone}`} data-status={shown === 'live' ? status : undefined} data-held={held ? '' : undefined}>{#if held}<span class="status-ring" aria-hidden="true"></span>{/if}{word}{#if held}<span class="vh">. {HELD_SENTENCE}</span>{:else if stopped}<span class="vh">. {STOPPED_LINE}</span>{/if}</span>
+    <span class="st">{#if receiving}<span class="rcv">Receiving</span>{/if}{#if log?.on}<span class="rcv log" title={log.path}>Logging</span>{:else if log?.full}<span class="rcv log" title={log.path}>Log full</span>{/if}<span class={`word ${tone}`} data-status={shown === 'live' ? status : undefined} data-held={held ? '' : undefined}>{#if held}<span class="status-ring" aria-hidden="true"></span>{/if}{word}{#if held}<span class="vh">. {HELD_SENTENCE}</span>{:else if stopped}<span class="vh">. {STOPPED_LINE}</span>{/if}</span>
       <button type="button" class="more" aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={!!menu} onclick={openMenu}>⋮</button>
     </span>
   </header>
@@ -212,6 +262,7 @@
       {/key}
       {#if startup}<StartupBar command={startup} ready={connection === 'live'} onrun={runStartup} ondismiss={() => onstartup?.(false)} />{/if}
       {#if note}<p class="note">{note}</p>{/if}
+      {#if logNote}<p class="note" role="status" title={logNote}>{logNote}</p>{/if}
       {#if card}<PaneStateCard {card} {dir} overlay onaction={act} />{/if}
     {:else if card}
       <PaneStateCard {card} {dir} {busy} {error} onaction={act} />
@@ -246,6 +297,10 @@
       <button type="button" role="menuitem" aria-haspopup="menu" disabled={movable.length === 0 && !canOwnTab} onclick={() => openList('move')}>Move to tab…</button>
     {/if}
     <button type="button" role="menuitem" aria-haspopup="dialog" onclick={() => { closeMenu(false); void openStart() }}>Start-up command…</button>
+    {#if mounted && session}
+      <button type="button" role="menuitemcheckbox" aria-checked={!!log?.on} aria-describedby={logHint ? `${startId}-loghint` : undefined} disabled={!logAllowed || logBusy} onclick={toggleLog}>{#if log?.on}<span aria-hidden="true">✓</span>{/if}Log output to a file</button>
+      {#if logHint}<p class="menu-hint" id={`${startId}-loghint`}>{logHint}</p>{/if}
+    {/if}
     {#if session}<a role="menuitem" href={sessionHref(session)}>Open in Sessions</a>{/if}
     <button type="button" role="menuitem" class="danger" onclick={() => { closeMenu(false); onclose() }}>Close</button>
   </DeskMenu>
@@ -269,7 +324,24 @@
   </dialog>
 {/if}
 
+{#if logAsk}
+  <dialog bind:this={logDialog} class="startup" use:shell={{ sheet: 'bottom' }} aria-labelledby={`${startId}-log`} oncancel={event => { event.preventDefault(); closeLogAsk(false) }}>
+    <div class="box" data-shell-card>
+      <h2 id={`${startId}-log`}>Log this pane’s output?</h2>
+      <p class="say">Everything printed in this pane, secrets included, is written to a file in {LOG_DIR} on {host}, until you switch it off, the shell ends or the file reaches {PANE_LOG_CAP}.</p>
+      <div class="actions" data-shell-foot>
+        <span class="gap"></span>
+        <button type="button" class="btn quiet" onclick={() => closeLogAsk(false)}>Cancel</button>
+        <button type="button" class="btn primary" onclick={() => closeLogAsk(true)}>Start logging</button>
+      </div>
+    </div>
+  </dialog>
+{/if}
+
 <style>
+  .startup .say { margin: 0; overflow-wrap: anywhere; }
+  /* The sentence under the switch wraps inside the menu's own width: it never makes the menu wider. */
+  .menu-hint { box-sizing: border-box; width: 0; min-width: 100%; margin: 0; padding: 0 10px 6px; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
   .startup { width: min(480px, calc(100vw - 32px)); max-width: none; padding: 0; border: 0; background: transparent; color: var(--ink); }
   .startup::backdrop { background: var(--scrim); }
   .startup .box { display: flex; flex-direction: column; gap: 12px; padding: 24px; background: var(--card-raised); border: 1px solid var(--line-strong); border-radius: 16px; box-shadow: var(--shadow); }

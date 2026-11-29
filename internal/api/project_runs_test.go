@@ -572,7 +572,7 @@ func TestProjectRunMachineRefusalsHaveTheirOwnSentences(t *testing.T) {
 		}
 	}
 	_, _, list := f.do(t, f.cookie, "GET", "/api/v2/projects/"+id+"/runs", nil)
-	if !strings.Contains(list, "The terminal session limit has been reached.") || !strings.Contains(list, "That machine refused to start the agent.") {
+	if !strings.Contains(list, "That machine is at its limit of live terminals and chats.") || !strings.Contains(list, "That machine refused to start the agent.") {
 		t.Fatal(list)
 	}
 	f.mu.Lock()

@@ -52,7 +52,8 @@
   .desk-menu :global(:is(button, a)[role^='menuitem']:not(.colours button)) { min-height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font: inherit; text-align: left; text-decoration: none; display: flex; align-items: center; gap: 8px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .desk-menu :global(:is(button, a)[role^='menuitem']:not(.colours button):hover:not(:disabled)) { background: var(--line-soft); }
   .desk-menu :global(:is(button, a)[role^='menuitem']:not(.colours button):focus-visible) { background: var(--line-soft); outline: 2px solid var(--accent-text); outline-offset: -2px; }
-  .desk-menu :global(button[role^='menuitem']:disabled) { color: var(--faint); cursor: default; }
+  /* As specific as the rule above, so a disabled item is drawn faint. */
+  .desk-menu :global(button[role^='menuitem']:disabled:not(.colours button)) { color: var(--faint); cursor: default; }
   .desk-menu :global(.danger) { color: var(--bad); }
   .desk-menu :global(hr) { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--line-soft); }
   .desk-menu :global(.swatch) { width: 10px; height: 10px; border-radius: 3px; flex: none; background: var(--swatch, transparent); border: 1px solid var(--line-strong); }

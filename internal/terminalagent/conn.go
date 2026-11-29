@@ -111,7 +111,20 @@ func newAgentConn(ctx context.Context, opts terminalhost.ManagerOptions, supervi
 		usage:      features.Has(terminalproto.ACPUsageFeature),
 		background: features.Has(terminalproto.ACPBackgroundFeature),
 	})
+	// One cap for the machine: each side counts the other's live sessions.
+	opts.OtherLive = c.chats.sup.liveFor
 	c.m, c.managerErr = terminalhost.NewManager(ctx, opts)
+	if c.m != nil {
+		m := c.m
+		c.chats.shells = func(moving []string) int {
+			countCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			// A registry that cannot be read starts no terminal either, and
+			// lists none: its sessions count as none.
+			n, _ := m.LiveSessions(countCtx, moving...)
+			return n
+		}
+	}
 	c.switcher = &agentSwitch{chats: c.chats, shells: swapShells(c.m)}
 	c.swaps = newSwapGroup()
 	managerCtx, stopManager := context.WithCancel(context.WithoutCancel(ctx))

@@ -371,7 +371,7 @@ moves focus to the field concerned. Your next Start is a new request:
 | Agent not installed (422 `tool_not_installed`) | "That agent isn't installed on that machine." |
 | One-word prompt for Claude Code or Codex (422 `prompt_unsupported`) | "Write the opening prompt as at least two words." |
 | Machine too old for launch requests (409 `launch_unsupported`) | "Update reet on that machine to start agents." |
-| Session limit (409) | "The terminal session limit has been reached. End a session and try again." It appears when a machine itself refuses for capacity; the message doesn't say which limit was reached. |
+| Session limit (409) | "That machine is at its limit of live terminals and chats. End one and try again." It appears when the machine itself refuses: it runs at most 32 live sessions, terminals and chats counted together. |
 | The same request with different details (409) | "That request changed. Start it again." |
 | Browser terminals switched off on the server (403) | "Browser terminals are switched off on this server." |
 | Signed out (401) | "You've been signed out. Sign in again to continue." On the Machines page the sign-in card then takes over. |

@@ -23,9 +23,10 @@ const maxRegistryBytes = 16 << 20
 // is answered from its receipts; after that the id is unknown again.
 const registryKeep = 7 * 24 * time.Hour
 
-// maxLiveSessions is how many sessions may reserve quota at once. It is the
-// size of the complete snapshot the controller reads (terminalproto.Reconcile).
-const maxLiveSessions = 32
+// MaxLiveSessions is how many sessions may reserve quota at once on a machine,
+// terminals and structured chats together. It is the size of the complete
+// snapshot the controller reads (terminalproto.Reconcile).
+const MaxLiveSessions = 32
 
 var (
 	ErrRegistry          = errors.New("terminal registry is unavailable, invalid, or belongs to another enrollment")

@@ -132,7 +132,7 @@ const pick = async (page, name, option) => {
 // A start in several projects: the run as the server keeps it, with one member per project.
 const runMember = (position, projectId, name, state, over={}) => ({position,host:'a1',dir:`/home/dev/${name.toLowerCase()}`,tool:'claude',model:'',state,code:'',sentence:'',sessionId:'',
  worktreePath:'',worktreeRepo:'',worktreeBranch:'',worktreeRun:'',worktreeProject:'',sharesCheckout:false,attempt:1,projectId,name,base:'',...over})
-const LIMIT = 'The terminal session limit has been reached. End a session and try again.'
+const LIMIT = 'That machine is at its limit of live terminals and chats. End one and try again.'
 const selectionRun = members => ({id:'run-1',origin:'selection',projectId:'',projectName:members.map(m => m.name).join(', '),state:members.some(m => m.state === 'pending') ? 'running' : 'partial',startedAt:now,useWorktrees:true,worktreeProject:'',members})
 const blog = () => fproject('fp4','Blog','a1','/home/dev/blog',{position:3})
 

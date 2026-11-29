@@ -567,7 +567,7 @@ recomputed from the saved folder) and `run` = `worktreeRun`. A successful remove
 | `tool_not_installed` | "That agent isn't installed on that machine." |
 | `folder_unavailable` | "That folder isn't available on that machine." |
 | `prompt_unsupported` | "Write the opening prompt as at least two words." |
-| `session_limit` | "The terminal session limit has been reached. End a session and try again." |
+| `session_limit` | "That machine is at its limit of live terminals and chats. End one and try again." |
 | `not_repo_root` | "That folder isn't the top of a git repository." |
 | `repo_busy` | "That repository is in the middle of a merge, rebase or similar. Finish or abort it first." |
 | `worktree_exists` | "A worktree or branch with this run's name is already on that machine, so nothing was started." |

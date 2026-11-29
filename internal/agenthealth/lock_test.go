@@ -29,6 +29,8 @@ var lockDecisions = map[string]struct {
 	"acp_cancel":  {true, &terminalproto.ACPCancel{}},
 	"native_view": {true, &terminalproto.NativeView{}},
 	"probe":       {true, &terminalproto.Probe{}},
+	// Only stopping a log; TestALockedMachineOnlyStopsAPaneLog has the rest.
+	"pane_log": {true, &terminalproto.PaneLog{Action: terminalproto.PaneLogOff}},
 	// Refused: each starts, attaches, types, reads, changes or uploads.
 	"create":              {false, &terminalproto.Create{}},
 	"attach":              {false, &terminalproto.Attach{}},
@@ -93,6 +95,7 @@ var lockDecisions = map[string]struct {
 	"acp_preview_result":       {false, &terminalproto.ACPPreviewResult{}},
 	"acp_control_result":       {false, &terminalproto.ACPControlResult{}},
 	"native_view_result":       {false, &terminalproto.NativeViewResult{}},
+	"pane_log_state":           {false, &terminalproto.PaneLogState{}},
 	"acp_event":                {false, &terminalproto.ACPEvent{}},
 }
 
@@ -177,6 +180,21 @@ func TestALockedMachineServesOnlyItsAllowList(t *testing.T) {
 			if body, ok := reply.Body.(terminalproto.Result); !ok || body.Code != want || reply.RequestID != ask.RequestID || reply.SessionID != ask.SessionID {
 				t.Errorf("%s refused as %+v, want %s", kind, reply, want)
 			}
+		}
+	}
+}
+
+// A locked machine stops a pane's log when asked, and neither starts one nor
+// says where one is.
+func TestALockedMachineOnlyStopsAPaneLog(t *testing.T) {
+	for action, served := range map[string]bool{terminalproto.PaneLogOff: true, terminalproto.PaneLogOn: false, terminalproto.PaneLogStatus: false} {
+		gate, forwarded, sent := lockGate(t, true, true)
+		ask := terminalproto.Message{Version: terminalproto.Version, RequestID: "lock-request-000004", SessionID: "session-0000000001", Generation: 1, Body: &terminalproto.PaneLog{Action: action}}
+		if err := gate(t.Context(), ask); err != nil {
+			t.Fatal(action, err)
+		}
+		if (len(*forwarded) == 1) != served || (len(*sent) == 1) == served {
+			t.Errorf("pane log %s while locked: served %v, refused %v", action, *forwarded, *sent)
 		}
 	}
 }

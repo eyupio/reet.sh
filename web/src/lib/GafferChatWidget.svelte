@@ -137,7 +137,7 @@
     update(mobile)
     return { update, destroy() { handle?.destroy?.() } }
   }
-  function dispose() { epoch++; request?.abort(); modelRequest?.abort(); modelEpoch++; stream?.close(); stream = undefined }
+  function dispose() { epoch++; request?.abort(); modelRequest?.abort(); modelEpoch++; closeStream() }
   // Focus goes back to the control that opened the panel, or to an entry that can be seen: on a touch screen's session
   // the floating launcher is hidden and the session's own Ask Gaffer may have been drawn again while the panel was open.
   function focusEntry(button?: HTMLElement) {
@@ -178,29 +178,45 @@
     finally { if (mine === epoch) { loading = false; if (canAutoFocus() && panel?.contains(document.activeElement)) void tick().then(() => { if (mine === epoch && open && panel?.contains(document.activeElement)) composer?.focus({preventScroll:true}) }) } }
   }
   function scrollEnd() { if (stickToBottom) void tick().then(() => transcript?.scrollTo({top: transcript.scrollHeight})) }
+  // The controller pings a reply stream every 10 s. Once one is heard, this long with no event at all means the connection
+  // died without saying so. A check that runs late means the page was asleep, so it waits one more ping before it judges.
+  const pingEvery = 10_000, silenceLimit = 25_000, lateBy = 5_000
+  let watch: ReturnType<typeof setTimeout> | undefined
+  function closeStream() { clearTimeout(watch); watch = undefined; stream?.close(); stream = undefined }
+  function paused() { closeStream(); streamError = 'The reply connection paused. Reconnect to read Gaffer’s saved answer.' }
   function observe(turn: GafferTurn, mine = epoch) {
-    stream?.close(); streamError = ''
+    closeStream(); streamError = ''
     const source = new EventSource(gafferTurnEventsURL(turn.conversationId, turn.id), {withCredentials:true}); stream = source
+    // An older controller sends no ping, and its silence is never judged.
+    let pinged = false
+    const heard = (wait = silenceLimit) => {
+      clearTimeout(watch); const due = Date.now() + wait
+      watch = setTimeout(() => {
+        if (Date.now() - due > lateBy) heard(pingEvery + lateBy); else paused()
+      }, wait)
+    }
+    source.addEventListener('ping', () => { if (mine === epoch && stream === source) { pinged = true; heard() } })
     source.addEventListener('turn', event => {
       if (mine !== epoch || stream !== source || !open || !view || view.conversation.id !== turn.conversationId) return
+      if (pinged) heard()
       try {
         const next = parseGafferTurn((event as MessageEvent).data, turn.conversationId, turn.id)
         view = {...view, turns: view.turns.map(t => t.id === next.id ? newerGafferTurn(t, next) : t)}; scrollEnd()
         const ask = next.tools?.find(t => t.state === 'pending')
         if (ask) said = `Gaffer asks to use ${ask.name}. Approve or decline.`; else if (next.state !== 'running') said = `Gaffer: ${gafferTurnLabel(next)}.`
         if (next.state !== 'running') {
-          source.close(); stream = undefined; cancelling = false
+          closeStream(); cancelling = false
           // A fresh revision is required before another send or model change.
           updating = true
           void getGafferConversation(scope, request?.signal).then(answer => {
             if (mine === epoch) view = answer
           }).catch(e => { if (mine === epoch) streamError = message(e) }).finally(() => { if (mine === epoch) updating = false })
         }
-      } catch (e) { source.close(); if (mine === epoch) { stream = undefined; streamError = message(e) } }
+      } catch (e) { closeStream(); streamError = message(e) }
     })
     source.onerror = () => {
       source.close()
-      if (mine === epoch && stream === source && open) { stream = undefined; streamError = 'The reply connection paused. Reconnect to read Gaffer’s saved answer.' }
+      if (mine === epoch && stream === source && open) paused()
     }
   }
   async function close() { wantedDraft = null; open = false;full=false; confirming = false; freshConfirm = false; historyOpen = false; choicesOpen = false; optionsOpen = false; workerOpen = false; goalOpen = false; followedOpen = false; relay = false; dispose(); await tick(); focusEntry() }
@@ -360,7 +376,7 @@
   async function removeConversation(fresh = false) {
     if (!current) return
     const mine = epoch, key = scope; updating = true; confirming = false; freshConfirm = false; error = ''; streamError = ''; cancelling = false
-    try { await removeGafferConversation(current.conversation, request?.signal); if (mine === epoch) { stream?.close(); stream = undefined; remember(key, null); view = null; drafts[key] = ''; notice = fresh ? 'Fresh chat ready. Ask away.' : 'Conversation removed. Fresh brew, fresh start.'; if (fresh && canAutoFocus()) void tick().then(() => composer?.focus({preventScroll:true})) } }
+    try { await removeGafferConversation(current.conversation, request?.signal); if (mine === epoch) { closeStream(); remember(key, null); view = null; drafts[key] = ''; notice = fresh ? 'Fresh chat ready. Ask away.' : 'Conversation removed. Fresh brew, fresh start.'; if (fresh && canAutoFocus()) void tick().then(() => composer?.focus({preventScroll:true})) } }
     catch (e) { if (mine === epoch) error = message(e) }
     finally { if (mine === epoch) updating = false }
   }

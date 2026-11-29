@@ -250,6 +250,40 @@ try{
  await expect(panel(native.page).getByText('Native streamed answer.',{exact:true})).toBeVisible()
  expect(native.box.posts).toHaveLength(1);expect(native.errors).toEqual([]);await native.context.close()
 
+ // A reply connection that died without saying so. The page's clock is driven, not slept.
+ const quiet=await open();await quiet.page.clock.install();await show(quiet)
+ const pausedNote=panel(quiet.page).getByText('The reply connection paused. Reconnect to read Gaffer’s saved answer.',{exact:true})
+ const reconnect=panel(quiet.page).getByRole('button',{name:'Reconnect reply',exact:true}),cancelAnswer=panel(quiet.page).getByRole('button',{name:'Cancel answer',exact:true})
+ const ask=async text=>{await panel(quiet.page).getByLabel('Message Gaffer').fill(text);await panel(quiet.page).getByRole('button',{name:'Send message',exact:true}).click();await expect(cancelAnswer).toBeVisible()}
+ const emit=(type,data={})=>quiet.page.evaluate(([type,data])=>window.__gafferStream.emit(type,data),[type,data])
+ const live=()=>[...quiet.box.conversations.values()][0].turns.at(-1)
+ // A stream that never pinged (an older controller) is never judged, whatever else it says.
+ await ask('Take your time');await emit('turn',{...live(),answer:'Thinking',updatedAt:now+1})
+ await quiet.page.clock.runFor(600_000)
+ await expect(pausedNote).toHaveCount(0);await expect(cancelAnswer).toBeVisible()
+ // After a ping, each event starts the count again, and 25 seconds with none is a paused reply.
+ await emit('ping');await quiet.page.clock.runFor(20_000)
+ await emit('turn',{...live(),answer:'Thinking hard',updatedAt:now+2});await quiet.page.clock.runFor(20_000)
+ await expect(pausedNote).toHaveCount(0)
+ await quiet.page.clock.runFor(6_000)
+ await expect(pausedNote).toBeVisible();await expect(reconnect).toBeVisible()
+ expect(await quiet.page.evaluate(()=>window.__gafferStream.closed)).toBe(true)
+ // Reconnect reads the answer the controller saved meanwhile.
+ Object.assign(live(),{state:'completed',answer:'Saved while nobody was listening.',updatedAt:now+3,finishedAt:now+3});[...quiet.box.conversations.values()][0].conversation.revision++
+ await reconnect.click()
+ await expect(panel(quiet.page).getByText('Saved while nobody was listening.',{exact:true})).toBeVisible();await expect(pausedNote).toHaveCount(0)
+ // A tab that slept runs its check late: that judges nothing until one more ping has had time to come.
+ await ask('And another');await emit('ping');await quiet.page.clock.fastForward(3_600_000)
+ await expect(pausedNote).toHaveCount(0)
+ await quiet.page.clock.runFor(16_000)
+ await expect(pausedNote).toBeVisible()
+ // Reconnect while the answer is still running opens a new stream, and a finished turn leaves no count behind.
+ await reconnect.click();await expect(cancelAnswer).toBeVisible();await expect(pausedNote).toHaveCount(0)
+ await emit('ping');await finish(quiet,'completed','Done and dusted.')
+ await quiet.page.clock.runFor(120_000)
+ await expect(pausedNote).toHaveCount(0)
+ expect(quiet.errors).toEqual([]);await quiet.context.close()
+
  const rich=await open({seed:true,width:800,height:1280})
  const richView=rich.box.conversations.get('');richView.turns[0].answer='## A proper look\n\n- **First:** check the failing job.\n- Keep the worker on the same goal.\n\nUse `git status` before changing anything.\n\n```sh\ngit status\n```\n\n<img src=x onerror="window.__gafferXss=true"> [unsafe](javascript:alert(1))'
  await show(rich)

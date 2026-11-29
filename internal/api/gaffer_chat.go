@@ -124,6 +124,9 @@ func (s *server) gafferTurnCancel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"requested": true})
 }
 
+// How long a reply stream with nothing new to say waits before its next ping. A variable so a test can shorten it.
+var gafferHeartbeatEvery = 10 * time.Second
+
 // Streaming observes a durable turn; disconnecting this read never replays or
 // cancels a provider call. Reconnecting starts with the latest persisted state.
 func (s *server) gafferTurnEvents(w http.ResponseWriter, r *http.Request) {
@@ -177,9 +180,10 @@ func (s *server) gafferTurnEvents(w http.ResponseWriter, r *http.Request) {
 				}
 				last = data
 				heartbeat = time.Now()
-			} else if time.Since(heartbeat) > 10*time.Second {
+			} else if time.Since(heartbeat) > gafferHeartbeatEvery {
 				_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
-				if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil {
+				// A named event, not a comment: the page can hear it, and so notice a connection that died without saying so.
+				if _, err := fmt.Fprint(w, "event: ping\ndata: {}\n\n"); err != nil {
 					return
 				}
 				flusher.Flush()

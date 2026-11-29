@@ -77,9 +77,12 @@ function reset({ empty = false } = {}) {
   projectsFail = false; renameFail = false; projectReads = 0
   profileRemove = false; deletes = []; deleteLeft = new Set(); endFail = new Set(); createDeskFail = null; docRefuse = new Map(); adjustDoc = null
   machines.splice(1)
-  for (const k of ['launch', 'tools', 'agentsV2']) delete machines[0].capabilities[k]
+  for (const k of ['launch', 'tools', 'agentsV2', 'paneLog']) delete machines[0].capabilities[k]
+  logs = new Map(); logCalls = []
 }
 let posts = []
+// Each session's output log as its machine would report it (by session id), and every log request as sent.
+let logs = new Map(), logCalls = []
 // The sessions whose shell turns bracketed paste on.
 let bracketed = new Set()
 // The command bar's reads: the account's saved commands and each folder's folders (by path), when a part sets them;
@@ -149,6 +152,14 @@ const api = async route => {
     if (endFail.has(id)) return route.fulfill({ status: 503, json: { error: 'terminal machine is reconnecting; retry after it reconnects' } })
     // An end of a session that has already ended changes nothing in Sessions (the machine forgets the pane's history).
     sessions = sessions.map(s => s.id === id && !['ended', 'exited', 'lost'].includes(s.state) ? { ...s, state: 'ended' } : s)
+  }
+  else if (path.endsWith('/log') && method === 'POST') {
+    // As the machine: on starts a file it names itself, off stops it, status only reads.
+    const id = path.split('/').at(-2), { action } = request.postDataJSON()
+    logCalls.push({ id, action })
+    if (action === 'on') logs.set(id, { on: true, path: `/home/dev/.reet/desks/logs/${id}-20261129T100000Z.log` })
+    else if (action === 'off' && logs.has(id)) logs.set(id, { ...logs.get(id), on: false })
+    data = logs.get(id) ?? { on: false }
   }
   else if (path.endsWith('/history')) {
     historyReads++
@@ -336,6 +347,119 @@ async function expectCard(id, state, tag, heading, primary) {
   await expect(pane(id).locator('.tag')).toHaveText(tag)
   await expect(pane(id).getByRole('heading', { name: heading, exact: true })).toBeVisible()
   await expect(pane(id).locator('.btn.primary')).toHaveText(primary)
+}
+
+async function paneLogPart() {
+  // ── Log output to a file: the pane's switch, its first-time confirmation, the header's word, and an old machine ──
+  const logOf = id => logCalls.filter(c => c.id === id).map(c => c.action)
+  const menuButton = page.getByRole('button', { name: 'Actions for reet' })
+  const item = page.getByRole('menuitemcheckbox', { name: 'Log output to a file' })
+  const word = pane('pane-deploy').locator('.ph .log')
+  const dialog = page.getByRole('dialog', { name: 'Log this pane’s output?' })
+  const shot = async name => { if (shots) { await mkdir(shots, { recursive: true }); await page.waitForTimeout(300); await page.screenshot({ path: `${shots}/${name}.png` }) } }
+  reset()
+  machines[0].capabilities.paneLog = true
+  if (shots) await page.setViewportSize({ width: 1440, height: 900 })
+  await openDesk()
+  await page.evaluate(() => localStorage.removeItem('reet-desk-log-confirmed'))
+  await attached(['sess-deploy'])
+  // The page asks once whether a log runs; nothing is switched on by opening a desk.
+  await expect.poll(() => logOf('sess-deploy')).toEqual(['status'])
+  await expect(word).toHaveCount(0)
+  await menuButton.click()
+  await expect(item).toBeEnabled()
+  await expect(item).toHaveAttribute('aria-checked', 'false')
+  await expect(page.locator('.menu-hint')).toHaveCount(0)
+  await shot('desk-log-menu-light')
+  // The first time, a dialog says what is written and where; Cancel switches nothing on and is not remembered.
+  await item.click()
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('.say')).toHaveText('Everything printed in this pane, secrets included, is written to a file in ~/.reet/desks/logs on studio, until you switch it off, the shell ends or the file reaches 64 MiB.')
+  await shot('desk-log-confirm-light')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(menuButton).toBeFocused()
+  await menuButton.click()
+  await item.click()
+  await expect(dialog).toBeVisible()
+  expect(logOf('sess-deploy')).toEqual(['status'])
+  await dialog.getByRole('button', { name: 'Start logging' }).click()
+  await expect.poll(() => logOf('sess-deploy')).toEqual(['status', 'on'])
+  // The header says it is logging, beside the status, and names the file on hover.
+  await expect(word).toHaveText('Logging')
+  await expect(word).toHaveAttribute('title', '/home/dev/.reet/desks/logs/sess-deploy-20261129T100000Z.log')
+  await shot('desk-log-header-light')
+  await menuButton.click()
+  await expect(item).toHaveAttribute('aria-checked', 'true')
+  await expect(page.locator('.menu-hint')).toHaveText('Writing to ~/.reet/desks/logs/sess-deploy-20261129T100000Z.log on studio.')
+  await shot('desk-log-menu-on-light')
+  // Switching it off asks nothing; switching it on again does not ask a second time.
+  await item.click()
+  await expect.poll(() => logOf('sess-deploy')).toEqual(['status', 'on', 'off'])
+  await expect(word).toHaveCount(0)
+  await menuButton.click()
+  await item.click()
+  await expect.poll(() => logOf('sess-deploy')).toEqual(['status', 'on', 'off', 'on'])
+  await expect(dialog).toHaveCount(0)
+  await expect(word).toHaveText('Logging')
+  // A refusal is said in the pane, and the word stays as the machine last said.
+  await page.route('**/api/v2/terminal/sessions/sess-deploy/log', route => route.fulfill({ status: 409, json: { error: 'That machine could not log this pane’s output.', code: 'pane_log_failed' } }), { times: 1 })
+  await menuButton.click()
+  await item.click()
+  await expect(pane('pane-deploy').locator('.note[role=status]')).toHaveText('That machine could not log this pane’s output.')
+  await expect(word).toHaveText('Logging')
+  // A log that stopped at its cap is said in the header and in the pane.
+  logs.set('sess-deploy', { on: false, full: true, path: '/home/dev/.reet/desks/logs/sess-deploy-20261129T100000Z.log', bytes: 64 * 1024 * 1024 })
+  await openDesk()
+  await expect(word).toHaveText('Log full')
+  await expect(pane('pane-deploy').locator('.note[role=status]')).toHaveText('Logging stopped: the file reached 64 MiB. Switch it on again to start a new file.')
+  await shot('desk-log-full-light')
+  console.log('ok - Log output to a file asks the first time, shows Logging in the header, and says when it stops')
+
+  // An older machine: the switch is there, disabled, with a sentence saying why, and the machine is never asked.
+  reset()
+  await openDesk()
+  await attached(['sess-deploy'])
+  await menuButton.click()
+  await expect(item).toBeDisabled()
+  // It is drawn as switched off for good: not in the colour of an item that can be pressed.
+  const inkOf = locator => locator.evaluate(el => getComputedStyle(el).color)
+  expect(await inkOf(item)).not.toBe(await inkOf(page.getByRole('menuitem', { name: 'Rename' })))
+  await expect(page.locator('.menu-hint')).toHaveText('reet on studio is too old to log output. Update it there.')
+  await shot('desk-log-old-machine-light')
+  await page.keyboard.press('Escape')
+  await quiet()
+  expect(logCalls).toEqual([])
+  console.log('ok - a machine too old to log shows the switch disabled and says why')
+  if (shots) await page.setViewportSize({ width: 1360, height: 860 })
+
+  // A phone, dark: the word is in view in the header, and the switch is a 44 px target.
+  {
+    reset()
+    machines[0].capabilities.paneLog = true
+    logs.set('sess-deploy', { on: true, path: '/home/dev/.reet/desks/logs/sess-deploy-20261129T100000Z.log' })
+    profileTheme = 'dark'
+    const pc = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, colorScheme: 'dark' })
+    const pp = await pc.newPage()
+    pp.on('pageerror', error => errors.push(error.message))
+    await pp.route('**/api/**', api)
+    await pp.routeWebSocket('**/api/v2/terminal/socket', socketStub)
+    await pp.goto(`${base}/desks/desk-prod`)
+    const phoneWord = pp.locator('.desk-pane[data-pane="pane-deploy"] .ph .log')
+    await expect(phoneWord).toHaveText('Logging')
+    const box = await phoneWord.boundingBox()
+    expect(box.x >= 0 && box.x + box.width <= 390).toBe(true)
+    expect(await pp.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    if (shots) { await pp.waitForTimeout(300); await pp.screenshot({ path: `${shots}/desk-log-header-phone-dark.png` }) }
+    await pp.getByRole('button', { name: 'Actions for reet' }).click()
+    const phoneItem = pp.getByRole('menuitemcheckbox', { name: 'Log output to a file' })
+    await expect(phoneItem).toHaveAttribute('aria-checked', 'true')
+    expect((await phoneItem.boundingBox()).height).toBeGreaterThanOrEqual(44)
+    if (shots) { await pp.waitForTimeout(300); await pp.screenshot({ path: `${shots}/desk-log-menu-phone-dark.png` }) }
+    await pc.close()
+    profileTheme = 'light'
+    console.log('ok - on a phone the header says Logging and the switch is a 44 px target')
+  }
 }
 
 async function commandBarPart() {
@@ -3086,6 +3210,7 @@ try {
 
 
   await commandBarPart()
+  await paneLogPart()
 
   // ── the look, in both themes and on a phone ──
   if (shots) {

@@ -151,6 +151,16 @@ export function browserViewport(): ViewportReading {
   const visual = window.visualViewport
   return { innerWidth, innerHeight, visual: visual ? { height: visual.height, offsetTop: visual.offsetTop, scale: visual.scale } : null }
 }
+/**
+ * Asks Android browsers to resize the page for the keyboard while a full-height screen is mounted; other pages keep the
+ * default. Returns what restores the previous value. Without it one Android browser's visual viewport still subtracts a
+ * bottom toolbar it hides while typing, which leaves a blank band about 90 px tall above the keyboard.
+ */
+export function resizeForKeyboard(): () => void {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]'), content = meta?.getAttribute('content') ?? null
+  if (meta && content !== null && !/interactive-widget/.test(content)) meta.setAttribute('content', `${content}, interactive-widget=resizes-content`)
+  return () => { if (meta && content !== null) meta.setAttribute('content', content) }
+}
 // One tracker per page, so the workspace and a maximised pane agree on the tallest height seen.
 export const pageViewport = new ViewportTracker()
 

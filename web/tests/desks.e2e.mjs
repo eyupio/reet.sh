@@ -898,6 +898,39 @@ try {
   }
   console.log('ok - the desk is fitted above an on-screen keyboard')
 
+  // ── a browser that resizes the page for the keyboard ──
+  // The desk asks for it (interactive-widget=resizes-content) and trusts the page's height over a visual viewport that
+  // still subtracts a hidden toolbar, so no blank band is left above the keyboard.
+  {
+    reset()
+    const phone = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true })
+    const pp = await phone.newPage()
+    pp.on('pageerror', error => errors.push(error.message))
+    await pp.addInitScript(() => {
+      const fake = new EventTarget()
+      Object.assign(fake, { height: innerHeight, width: innerWidth, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 })
+      Object.defineProperty(window, 'visualViewport', { value: fake, configurable: true })
+      window.__keyboard = height => { fake.height = height; fake.dispatchEvent(new Event('resize')) }
+    })
+    await pp.route('**/api/**', api)
+    await pp.routeWebSocket('**/api/v2/terminal/socket', socketStub)
+    await pp.goto(`${base}/desks/desk-prod`)
+    await expect(pp.locator('.bar .tabs').getByRole('tab', { name: 'deploy', exact: true })).toBeVisible()
+    await expect(pp.locator('meta[name="viewport"]')).toHaveAttribute('content', /interactive-widget=resizes-content/)
+    await pp.locator('.area textarea').first().focus()
+    // The page itself shrinks to 480 px while the visual viewport reports 60 px less.
+    await pp.setViewportSize({ width: 390, height: 480 })
+    await pp.evaluate(() => window.__keyboard(420))
+    await expect(pp.locator('.dhead')).toBeHidden()
+    await expect(pp.locator('.site-header')).toBeHidden()
+    const ends = () => pp.evaluate(() => ({ desk: Math.round(document.querySelector('.desk-screen').getBoundingClientRect().bottom), area: Math.round(document.querySelector('.area').getBoundingClientRect().bottom) }))
+    expect(await ends(), 'the desk reaches the keyboard, with no band above it').toEqual({ desk: 480, area: 480 })
+    await pp.goto(`${base}/desks`)
+    await expect(pp.locator('meta[name="viewport"]')).not.toHaveAttribute('content', /interactive-widget/)
+    await phone.close()
+  }
+  console.log('ok - the desk asks the browser to resize for the keyboard and fills the page it is given')
+
   // ── loading another page reads only the desk list, never a desk ──
   // Home (and the bell on every other page) reads the list to keep desk sessions off Home and to mark one that waits;
   // with nothing waiting on a desk, no desk itself is read.

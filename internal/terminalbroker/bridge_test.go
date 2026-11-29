@@ -3,7 +3,6 @@ package terminalbroker
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -42,7 +41,9 @@ func TestOnlyABrowserThatAskedHearsPings(t *testing.T) {
 		if asked && (err != nil || frame != `{"type":"ping"}`) {
 			t.Fatalf("a browser that asked heard %q, %v", frame, err)
 		}
-		if !asked && !errors.Is(err, context.DeadlineExceeded) {
+		// The read ends at its limit, sometimes while it answers a protocol
+		// ping, so the error varies; what matters is that no frame came.
+		if !asked && err == nil {
 			t.Fatalf("a browser that did not ask heard %q, %v", frame, err)
 		}
 		select {

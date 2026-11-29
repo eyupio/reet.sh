@@ -962,3 +962,41 @@ func TestReattachRouteOptionalTrustBody(t *testing.T) {
 		})
 	}
 }
+
+// A page cannot see an SSE comment, so the stream's sign of life is a named event it can listen for.
+func TestChatStreamSendsAPingThePageCanHear(t *testing.T) {
+	every := chatHeartbeatEvery
+	chatHeartbeatEvery = 20 * time.Millisecond
+	t.Cleanup(func() { chatHeartbeatEvery = every })
+	f := launchAPIFixture(t, chatCaps())
+	code, out, body := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{
+		"tool": "opencode", "structured": true, "trust": true, "dir": "/tmp",
+	}))
+	if code != 200 {
+		t.Fatalf("create: %d %s", code, body)
+	}
+	session, _ := out["id"].(string)
+	server := httptest.NewServer(f.srv)
+	defer server.Close()
+	req, _ := http.NewRequest("GET", server.URL+"/api/v2/terminal/sessions/"+session+"/chat", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: f.cookie})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	resp, err := http.DefaultClient.Do(req.WithContext(ctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	reader := bufio.NewReader(resp.Body)
+	var text strings.Builder
+	for !strings.Contains(text.String(), "event: ping\ndata: {}\n\nevent: ping\ndata: {}\n\n") {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("no two pings before the stream ended (%v):\n%s", err, text.String())
+		}
+		text.WriteString(line)
+	}
+	if !strings.HasPrefix(text.String(), "event: reset\n") {
+		t.Fatalf("the stream starts with its reset:\n%s", text.String())
+	}
+}

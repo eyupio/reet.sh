@@ -34,6 +34,10 @@ func (s *server) registerTerminalChatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/reattach", s.terminal(s.terminalChatReattach))
 }
 
+// chatHeartbeatEvery is how often a chat stream sends a ping. The page judges a stream dead by its silence
+// (web/src/lib/terminal/chatStream.ts), so the two change together.
+var chatHeartbeatEvery = 15 * time.Second
+
 func (s *server) terminalChat(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.terminalChatTarget(w, r); !ok {
 		return
@@ -55,7 +59,7 @@ func (s *server) terminalChat(w http.ResponseWriter, r *http.Request) {
 		writeChatSSE(w, event)
 	}
 	flusher.Flush()
-	heartbeat := time.NewTicker(15 * time.Second)
+	heartbeat := time.NewTicker(chatHeartbeatEvery)
 	defer heartbeat.Stop()
 	for {
 		select {
@@ -67,7 +71,9 @@ func (s *server) terminalChat(w http.ResponseWriter, r *http.Request) {
 			if !access || !s.terminalEnabled() {
 				return
 			}
-			_, _ = fmt.Fprint(w, ": keep-alive\n\n")
+			// A named event, not a comment: a page cannot see a comment, and it is by these that it knows the stream is
+			// alive. A page loaded before this listens for reset and chat only, and an EventSource drops the rest.
+			_, _ = fmt.Fprint(w, "event: ping\ndata: {}\n\n")
 			flusher.Flush()
 		case event, ok := <-events:
 			if !ok {

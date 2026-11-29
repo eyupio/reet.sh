@@ -43,7 +43,34 @@ type WorkOrder struct {
 	Continues string                     `json:"continues,omitempty"`
 	Crew      map[string]WorkOrderMember `json:"crew,omitempty"` // key: light|standard|heavy
 	Sessions  []OutcomeSession           `json:"sessions"`
+	// Tells and SendBacks steer pipelines of the outcome continued. Nothing
+	// applies them by itself: the person confirms each one.
+	Tells     []WorkOrderTell     `json:"tells,omitempty"`
+	SendBacks []WorkOrderSendBack `json:"sendBacks,omitempty"`
 }
+
+// WorkOrderTell is a ## Tell: section: text for the working agent of the pipeline of that title.
+type WorkOrderTell struct {
+	Pipeline string `json:"pipeline"`
+	Text     string `json:"text"`
+	Line     int    `json:"line"`
+}
+
+// WorkOrderSendBack is a ## Send back: section: the pipeline of that title sent back to a stage, with the reason.
+type WorkOrderSendBack struct {
+	Pipeline string `json:"pipeline"`
+	Stage    string `json:"stage"`
+	Reason   string `json:"reason"`
+	Line     int    `json:"line"`
+}
+
+// WorkOrderSteerNeedsContinues is the problem of a steering section in a work order that continues no outcome.
+const WorkOrderSteerNeedsContinues = "## Tell: and ## Send back: steer an outcome that is already running, so the header needs continues: <outcome id>, with the id from its work report."
+
+const (
+	tellForm     = "## Tell: <pipeline title>"
+	sendBackForm = "## Send back: <pipeline title> / <stage name>"
+)
 
 // WorkOrderLimits are the figures a work order is held to, read from the
 // constants and validators that enforce them.
@@ -123,6 +150,14 @@ type woPart struct {
 	line, stage int
 	kind, title string
 	body        []woLine
+}
+
+// woSteer is a ## Tell: or ## Send back: section; title is all after the colon.
+type woSteer struct {
+	line  int
+	back  bool
+	title string
+	body  []woLine
 }
 
 type woPipe struct {
@@ -229,8 +264,9 @@ func ParseWorkOrder(text string) (WorkOrder, []WorkOrderProblem) {
 
 	// The body: sections, with fenced code left alone.
 	var pipes []*woPipe
+	var steers []*woSteer
 	var cur *[]woLine
-	started := false
+	started, steering := false, false
 	var fenceChar byte // the character and length of the open code fence; 0 when none
 	fenceLen, fenceAt := 0, 0
 	for i := end + 1; i < len(block); i++ {
@@ -263,21 +299,31 @@ func ParseWorkOrder(text string) (WorkOrder, []WorkOrderProblem) {
 			case heading == 2 && strings.HasPrefix(title, "Pipeline:"):
 				last = &woPipe{line: i, title: strings.TrimSpace(strings.TrimPrefix(title, "Pipeline:"))}
 				pipes = append(pipes, last)
-				cur = &last.lead
-			case heading == 3 && last != nil && strings.HasPrefix(title, "Part:"):
+				cur, steering = &last.lead, false
+			case heading == 2 && (strings.HasPrefix(title, "Tell:") || strings.HasPrefix(title, "Send back:")):
+				back := strings.HasPrefix(title, "Send back:")
+				_, rest, _ := strings.Cut(title, ":")
+				steer := &woSteer{line: i, back: back, title: strings.TrimSpace(rest)}
+				steers = append(steers, steer)
+				cur, steering = &steer.body, true
+			case heading == 2 && steerNearMiss(title) != "":
+				// Never read as something else: a near miss is refused with the form to write.
+				bad(i, "Write this heading as "+steerNearMiss(title)+", with that spelling and letter case.")
+				cur, steering = nil, true
+			case heading == 3 && last != nil && !steering && strings.HasPrefix(title, "Part:"):
 				kind, name, _ := strings.Cut(strings.TrimPrefix(title, "Part:"), "/")
 				part := &woPart{line: i, kind: strings.TrimSpace(kind), title: strings.TrimSpace(name)}
 				part.stage = stageIndex(part.kind)
 				last.parts = append(last.parts, part)
 				cur = &part.body
-			case heading == 3 && last != nil && title == "Criteria":
+			case heading == 3 && last != nil && !steering && title == "Criteria":
 				if last.critLine != 0 {
 					bad(i, "A pipeline has one ### Criteria list. Merge them.")
 				}
 				last.critLine = i + 1
 				cur = &last.crit
 			default:
-				bad(i, "“"+trimmed+"” is not a section of a work order. Use ## Pipeline: <title>, ### Part: <stage> / <title> or ### Criteria; inside a brief use headings of level 4 or deeper.")
+				bad(i, "“"+trimmed+"” is not a section of a work order. Use ## Pipeline: <title>, ### Part: <stage> / <title>, ### Criteria, "+tellForm+" or "+sendBackForm+"; inside a brief use headings of level 4 or deeper.")
 				cur = nil
 			}
 			started = true
@@ -295,9 +341,10 @@ func ParseWorkOrder(text string) (WorkOrder, []WorkOrderProblem) {
 	if fenceChar != 0 {
 		bad(fenceAt, "This code block is never closed. Close it with a line of the same fence characters, so the headings after it are read as headings.")
 	}
-	if len(pipes) == 0 && len(problems) == 0 {
+	if len(pipes) == 0 && len(steers) == 0 && len(problems) == 0 {
 		whole("Add at least one ## Pipeline: <title> section.")
 	}
+	order.Tells, order.SendBacks = workOrderSteering(steers, order.Continues != "", offset, bad)
 
 	titles := map[string]bool{}
 	for k, p := range pipes {
@@ -333,13 +380,76 @@ func ParseWorkOrder(text string) (WorkOrder, []WorkOrderProblem) {
 			check[i] = s
 		}
 	}
-	if _, err := outcomePieces(check, "opencode", "", "", store.GafferCrew{}, false, map[string]bool{}, 0); err != nil {
+	if len(check) == 0 {
+		order.Sessions = []OutcomeSession{} // steering alone adds no pipeline
+	} else if _, err := outcomePieces(check, "opencode", "", "", store.GafferCrew{}, false, map[string]bool{}, 0); err != nil {
 		whole(workOrderWhy(err))
 	}
 	if len(problems) > 0 {
 		return WorkOrder{}, problems
 	}
 	return order, nil
+}
+
+// steerNearMiss is the form a heading that is nearly ## Tell: or ## Send back: should be written in, else "".
+func steerNearMiss(title string) string {
+	word, _, ok := strings.Cut(title, ":")
+	if !ok {
+		return ""
+	}
+	switch strings.NewReplacer(" ", "", "-", "", "_", "").Replace(strings.ToLower(word)) {
+	case "tell":
+		return tellForm
+	case "sendback":
+		return sendBackForm
+	}
+	return ""
+}
+
+// workOrderSteering reads the steering sections. At most one of each kind per
+// pipeline, titles compared in any letter case as they are matched.
+func workOrderSteering(steers []*woSteer, continues bool, offset int, bad func(int, string)) (tells []WorkOrderTell, backs []WorkOrderSendBack) {
+	told, sent := map[string]int{}, map[string]int{}
+	for _, st := range steers {
+		if !continues {
+			bad(st.line, WorkOrderSteerNeedsContinues)
+			continue
+		}
+		text := workOrderText(st.body)
+		if !st.back {
+			switch first, dup := told[strings.ToLower(st.title)]; {
+			case st.title == "":
+				bad(st.line, "Write this heading as "+tellForm+", with the pipeline's title as its work report gives it.")
+			case dup:
+				bad(st.line, "This work order already tells “"+st.title+"” something, at line "+strconv.Itoa(offset+first+1)+". Merge them into one ## Tell: section.")
+			case text == "":
+				bad(st.line, "Write what to tell the agent under this heading, or remove the heading.")
+			case !store.ValidWorkerText(text):
+				bad(st.line, "What to tell the agent is plain text of up to 8,000 UTF-8 bytes. Shorten it.")
+			default:
+				told[strings.ToLower(st.title)] = st.line
+				tells = append(tells, WorkOrderTell{Pipeline: st.title, Text: text, Line: offset + st.line + 1})
+			}
+			continue
+		}
+		// The stage follows the last " / ", so a pipeline's title may hold a slash.
+		cut := strings.LastIndex(st.title, " / ")
+		if cut <= 0 || strings.TrimSpace(st.title[cut+3:]) == "" || strings.TrimSpace(st.title[:cut]) == "" {
+			bad(st.line, "Write this heading as "+sendBackForm+". The stage name is what follows the last “ / ”, so a pipeline title may hold a slash.")
+			continue
+		}
+		title, stage := strings.TrimSpace(st.title[:cut]), strings.TrimSpace(st.title[cut+3:])
+		switch first, dup := sent[strings.ToLower(title)]; {
+		case dup:
+			bad(st.line, "This work order already sends “"+title+"” back, at line "+strconv.Itoa(offset+first+1)+". Keep one ## Send back: section for it.")
+		case !validSendBackReason(text):
+			bad(st.line, "Say why it is being sent back under this heading, in up to 2,000 UTF-8 bytes of plain text.")
+		default:
+			sent[strings.ToLower(title)] = st.line
+			backs = append(backs, WorkOrderSendBack{Pipeline: title, Stage: stage, Reason: text, Line: offset + st.line + 1})
+		}
+	}
+	return tells, backs
 }
 
 func workOrderWhy(err error) string {

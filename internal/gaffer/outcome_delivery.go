@@ -456,6 +456,13 @@ func deliveryView(o store.GafferOutcome, item store.GafferOutcomeSession, head d
 	return view
 }
 
+// LiveStatuses are the criteria's statuses by id, and whether they were read
+// from a branch just now: only when the machine reported the commit. A folder
+// that is not a repository has no branch to read them from.
+func (v DeliveryReviewView) LiveStatuses() (map[string]string, bool) {
+	return v.statuses(), v.CommitState == commitVerified
+}
+
 func (v DeliveryReviewView) statuses() map[string]string {
 	out := map[string]string{}
 	for _, c := range v.Criteria {
@@ -1020,7 +1027,7 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 			return o, DeliveryReviewView{}, none, false, invalid("stage", "Choose a stage this pipeline has done to send the delivery back to. The merge is not one of them.")
 		}
 		words := sentBackWords(view, notes)
-		_, err = s.sendPipelineBack(uid, id, key, decision.Stage, func(string) string { return words }, check, record)
+		_, err = s.sendPipelineBack(uid, id, key, decision.Stage, func(string) string { return words }, check, record, nil)
 	} else {
 		var refused error
 		_, err = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {

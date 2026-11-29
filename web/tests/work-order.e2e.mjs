@@ -13,7 +13,7 @@ const browser=await chromium.launch({headless:true,executablePath:process.env.PL
 const now=Date.now(),pid='a'.repeat(32),oid='e'.repeat(32)
 const example=await readFile(new URL('../../internal/gaffer/testdata/workorder_example.md',import.meta.url),'utf8')
 const provider={id:pid,revision:1,name:'Workshop Gaffer',kind:'openai_compatible',baseUrl:'https://example.test/v1',model:'gaffer-model',enabled:true,isDefault:true,localOnly:false,allowSessions:true,allowCode:true,hasKey:true,createdAt:now,updatedAt:now}
-const ADAPTER={claude:'claude-agent-acp',codex:'codex-acp',opencode:'opencode'}
+const ADAPTER={claude:'claude-agent-acp',codex:'codex-acp',opencode:'opencode',antigravity:'agy'}
 const agent=(tool,state='available')=>({tool,adapter:ADAPTER[tool],state,options:tool==='claude'?[{id:'effort',category:'thought_level',values:['default','low','medium','high','max']}]:[]})
 const machine=agents=>({agentId:'a1',host:'workshop',ready:true,capabilities:{launch:true,yolo:true,acp:true,acpStartOptions:true,acpAgents:agents}})
 const everyAgent=[machine([agent('claude'),agent('codex'),agent('opencode')])],noCodex=[machine([agent('claude'),agent('codex','missing'),agent('opencode')])]
@@ -31,17 +31,26 @@ const running={id:oid,revision:3,objective:'Add CSV export to the reports page',
 const crewOptions={agents:[{tool:'claude',name:'Claude Code',models:['opus','claude-model'],moreModels:0,modelsListed:true,efforts:['low','medium','high','max'],effortsListed:true},{tool:'opencode',name:'OpenCode',models:[],moreModels:0,modelsListed:false,efforts:[],effortsListed:true}],savedTiers:['light','standard','heavy'],note:'Where an agent\'s models or efforts are not listed, the machine has not listed them: one named for that agent is checked only when the stage starts.'}
 const crewed=example.replace('crew: heavy=claude/opus/high, standard=codex','crew: heavy=claude/opus/high > codex > opencode, standard=codex')
 const crewedOrder={...order,crew:{heavy:{tool:'claude',model:'opus',effort:'high',backups:[{tool:'codex'},{tool:'opencode'}]},standard:{tool:'codex'}},sessions:[{...order.sessions[0],stages:order.sessions[0].stages.map(s=>s.part==='Streaming writer'?{...s,tierWhy:'streams rows from untrusted input'}:s.kind==='plan'?{...s,tier:'heavy',tierWhy:'the export format is a contract with other teams'}:s.kind==='test'?{...s,tier:'heavy',tierWhy:'parses untrusted input, twice'}:s)}]}
+// A work order that continues the running outcome.
+const continuing=example.replace('objective: Add CSV export to the reports page\n',`continues: ${oid}\n`).replace('project: reports-api\n','').replace('crew: heavy=claude/opus/high, standard=codex\n','')
 const report=`---\nreet: work-report/1\noutcome: ${oid}\nobjective: Add CSV export to the reports page\n---\n\n## Pipeline: Export API\n\nstate: following\n`
-function fixture({machines=everyAgent,reportsProject=true,withOutcome=false}={}){
-  const box={checks:[],approved:[],added:[],options:[],revision:3,finished:false}
+// A second pipeline of the running outcome, at its review stage, for the steering cases.
+const second={key:'b',title:'Export UI',prompt:'p',state:'following',note:'The review stage is under way.',updatedAt:now,stage:1,sessionState:'running',stages:[{kind:'code',tool:'opencode',model:'',state:'done',requestId:'r'},{kind:'review',tool:'opencode',model:'',state:'running',requestId:'r'}]}
+// A follow-up with a Send back and a Tell, and what the check answers for it (the grammar of TestWorkOrderSteering).
+const steerText=`---\nreet: work-order/1\ncontinues: ${oid}\n---\n\n## Send back: Export API / code\n\nThe permission check is missing.\n\n## Tell: Export UI\n\nUse the existing CSV writer in internal/export; do not add a dependency.\n`
+const steering=[{kind:'sendBack',pipelineKey:'a',pipelineTitle:'Export API',stage:'code',stageInHand:'code',stageIndex:0,text:'The permission check is missing.',line:6},{kind:'tell',pipelineKey:'b',pipelineTitle:'Export UI',stage:'',stageInHand:'review',stageIndex:1,text:'Use the existing CSV writer in internal/export; do not add a dependency.',line:10}]
+const steerWithPipeline=steerText+'\n## Pipeline: Export endpoint\n\nAdd the endpoint.\n'
+function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew=savedCrew,crewFails=false,accountsFail=false,two=false}={}){
+  const box={checks:[],approved:[],added:[],options:[],revision:3,finished:false,calls:[],refuse:{}}
+  const outcome=two?{...running,sessions:[...running.sessions,second]}:running
   const routes={
     '/api/v2/gaffer/providers':{providers:[provider],presets:[],available:true,canUseLocal:true,maxProviders:12},
-    '/api/v2/gaffer/crew':{crew:savedCrew,saved:true,tiers:['light','standard','heavy'],defaults:{}},
+    '/api/v2/gaffer/crew':crewFails?{status:500,json:{error:'The crew could not be read.'}}:{crew,saved:true,tiers:['light','standard','heavy'],defaults:{}},
     '/api/v2/gaffer/pathways':{pathways:[{id:'pw1',name:'Careful review',description:'',enabled:true,stages:[{kind:'code'},{kind:'review'}],createdAt:now,updatedAt:now},{id:'pw2',name:'Old way',description:'',enabled:false,stages:[{kind:'code'}],createdAt:now,updatedAt:now}]},
     '/api/v2/folder-projects':{projects:reportsProject?[folder('p-billing','billing'),folder('p-reports','reports-api')]:[folder('p-billing','billing')],savedWaiting:0},
     '/api/v2/settings/yolo':{allowed:true,changedBy:'owner@example.test'},
     '/api/v2/machines/a1/models':r=>{const tool=new URL(r.url()).searchParams.get('tool');return {tool,state:'listed',models:[{id:'opus',provider:''},{id:`${tool}-model`,provider:''}],more:false,source:'cli',version:'1',fetchedAt:now,checkedAt:now,reason:'',sentence:''}},
-    '/api/v2/machines/a1/accounts':{state:'read',sentence:'',planLimits:false,checkedAt:now,accounts:[]},
+    '/api/v2/machines/a1/accounts':accountsFail?{status:500,json:{error:'The sign-ins could not be read.'}}:{state:'read',sentence:'',planLimits:false,checkedAt:now,accounts:[]},
     '/api/v2/gaffer/goals':()=>({goals:[],readAt:now}),
     '/api/v2/gaffer/conversations':{conversation:{id:'f'.repeat(32),sessionId:'',providerId:pid,model:'',revision:1,createdAt:now,updatedAt:now},turns:[]},
     '/api/v2/terminal/sessions':{sessions:[]},
@@ -49,23 +58,34 @@ function fixture({machines=everyAgent,reportsProject=true,withOutcome=false}={})
     '/api/v2/gaffer/work-orders/check':r=>{
       const {text}=r.postDataJSON();box.checks.push(text)
       const empty={order:null,problems:[],projectId:'',pathwayId:'',notes:[]}
+      if(text.includes('## Tell: Export UI')&&text.includes('ambiguous'))return{...empty,problems:[{line:10,text:'This outcome has 2 pipelines called “Export UI”, so which one is meant cannot be told. Do this one on the Factory page.'}],steering:[]}
+      if(text.includes('## Tell:')){const {crew:_,...rest}=order;return{...empty,order:{...rest,objective:'',project:undefined,continues:oid,sessions:text.includes('## Pipeline:')?rest.sessions:[]},steering}}
+      if(text.includes('continues: '+'f'.repeat(32)))return{...empty,order:{...order,crew:undefined,objective:'',project:undefined,continues:'f'.repeat(32)}}
+      if(text.includes('pathway: Careful review'))return{...empty,order:{...order,crew:undefined,pathway:'Careful review'},projectId:'p-reports',pathwayId:'pw1'}
       if(text.includes('yolo: true'))return{...empty,problems:[{line:4,text:'The header has no “yolo” key. Use reet, objective, project, crew, pathway or continues.'}]}
       // A pathway the server found that this dialog's list does not hold.
       if(text.includes('pathway: Newer way'))return{...empty,order:{...order,pathway:'Newer way'},projectId:'p-reports',pathwayId:'pw9'}
       if(text.includes('> codex > opencode'))return{...empty,order:crewedOrder,projectId:'p-reports'}
       if(text.includes('crew: light=claude'))return{...empty,order:{...order,crew:{light:{tool:'claude'}}},projectId:'p-reports'}
       // The parser clears the objective of a continuation, and refuses crew with it.
-      if(text.includes('continues:')){const {crew:_,...rest}=order;return{...empty,order:{...rest,objective:'',project:undefined,continues:oid}}}
+      // A project: line is resolved as the server resolves it, for a continuation too.
+      const named=/(?:^|[\r\n])project: ([^\r\n]*)/.exec(text)?.[1],known={'reports-api':'p-reports',billing:'p-billing'}
+      // An order that is read without continues, as a server that took a lone \r for no line end would read it.
+      if(text.includes('read-as-new'))return{...empty,order,projectId:'p-reports'}
+      if(text.includes('continues:')){const {crew:_,...rest}=order;return{...empty,order:{...rest,objective:'',project:named,continues:oid},projectId:known[named]??''}}
       return reportsProject?{...empty,order,projectId:'p-reports'}:{...empty,order,notes:['No project of yours is called “reports-api”. Choose a project when you approve it.']}
     },
     '/api/v2/gaffer/outcomes':r=>{
-      if(r.method()!=='POST')return {outcomes:withOutcome?[running]:[]}
+      if(r.method()!=='POST')return {outcomes:withOutcome?[outcome]:[]}
       const input=r.postDataJSON();box.approved.push(input)
       return {status:201,json:{id:oid,revision:1,objective:input.objective,state:'settled',note:'',agentId:'a1',projectId:input.projectId,projectName:'reports-api',dir:'/work/reports-api',tool:input.tool,providerId:pid,maxReviews:12,hours:24,sessions:input.sessions.map((s,n)=>({key:'abcde'[n],title:s.title,prompt:s.prompt,state:'following',note:'Started and followed.',updatedAt:now,stage:0,stages:[]})),createdAt:now,updatedAt:now}}
     },
     // `revision` moves as a running outcome's does; `finished` is the outcome finishing while the person reads.
-    [`/api/v2/gaffer/outcomes/${oid}`]:()=>box.added.length?{...running,revision:box.revision+1,sessions:[...running.sessions,{key:'b',title:'Export endpoint',prompt:'p',state:'following',note:'Started and followed.',updatedAt:now,stage:0,stages:[]}]}:{...running,revision:box.revision,sessions:running.sessions.map(piece=>box.finished?{...piece,state:'done'}:piece)},
-    [`/api/v2/gaffer/outcomes/${oid}/sessions`]:r=>{box.added.push(r.postDataJSON());return{...running,revision:4,sessions:[...running.sessions,{key:'b',title:'Export endpoint',prompt:'p',state:'waiting',note:'Waiting its turn.',updatedAt:now,stage:0,stages:[]}]}},
+    [`/api/v2/gaffer/outcomes/${'f'.repeat(32)}`]:{...running,id:'f'.repeat(32),objective:'Tidy the billing page'},
+    [`/api/v2/gaffer/outcomes/${oid}`]:()=>two?{...outcome,revision:box.revision+box.calls.length}:box.added.length?{...running,revision:box.revision+1,sessions:[...running.sessions,{key:'b',title:'Export endpoint',prompt:'p',state:'following',note:'Started and followed.',updatedAt:now,stage:0,stages:[]}]}:{...running,revision:box.revision,sessions:running.sessions.map(piece=>box.finished?{...piece,state:'done'}:piece)},
+    // Tell and Send back as the Factory page's own buttons send them; `refuse` answers one as the server does once its pipeline moved.
+    ...Object.fromEntries(['a','b'].flatMap(key=>['tell','back'].map(kind=>[`/api/v2/gaffer/outcomes/${oid}/sessions/${key}/${kind}`,r=>{const body=r.postDataJSON();box.calls.push({kind,key,body});const no=box.refuse[`${key}/${kind}`];return no?{status:409,json:{error:no}}:kind==='tell'?{message:{id:'m1',state:'queued'}}:{...outcome,revision:box.revision+box.calls.length}}]))),
+    [`/api/v2/gaffer/outcomes/${oid}/sessions`]:r=>{box.calls.push({kind:'add',body:r.postDataJSON()});box.added.push(r.postDataJSON());return{...running,revision:4,sessions:[...running.sessions,{key:'b',title:'Export endpoint',prompt:'p',state:'waiting',note:'Waiting its turn.',updatedAt:now,stage:0,stages:[]}]}},
   }
   return {box,routes,machines}
 }
@@ -78,6 +98,8 @@ async function open(width,theme,over){
   return {f,w,page:w.page,dialog}
 }
 const paste=async(dialog,text)=>dialog.getByRole('textbox',{name:'Outcome',exact:true}).fill(text)
+// Reads a clean work order and leaves its short sheet for the full plan review.
+const readFull=async dialog=>{await dialog.getByRole('button',{name:'Read the work order',exact:true}).click();await dialog.getByRole('button',{name:'Edit the plan',exact:true}).click()}
 const dialogFits=async page=>expect(await page.locator('dialog[open] [data-shell-body]').last().evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
 // Every control in the open dialog is at least 44 px tall on a phone.
 async function targets(page){
@@ -115,7 +137,7 @@ try{
       const count=dialog.getByRole('combobox',{name:'Sessions',exact:true})
       await expect(count).toBeDisabled();await expect(count).toHaveText('Set by the work order')
       expect(await holeAfterFields(dialog)).toBeLessThanOrEqual(48)
-      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await readFull(dialog)
       await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toBeVisible()
       // The plan opens on one line saying what was read, and the focus is on it.
       const summary=dialog.locator('.order-summary')
@@ -199,11 +221,11 @@ try{
     const {f,w,dialog}=await open(1440,'light')
     try{
       await paste(dialog,example)
-      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await readFull(dialog)
       await expect(dialog.locator('.crew-row[aria-label="Heavy crew"]')).toContainText('Suggested by the work order')
       await dialog.getByRole('button',{name:'Back',exact:true}).click()
       await paste(dialog,example.replace('crew: heavy=claude/opus/high, standard=codex','crew: light=claude'))
-      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await readFull(dialog)
       await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toBeVisible()
       await expect(dialog.locator('.crew-row[aria-label="Heavy crew"]')).not.toContainText('Suggested by the work order')
       await expect(dialog.locator('.crew-row[aria-label="Standard crew"]')).not.toContainText('Suggested by the work order')
@@ -226,7 +248,7 @@ try{
     const {f,w,page,dialog}=await open(width,theme)
     try{
       await paste(dialog,crewed)
-      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await readFull(dialog)
       await expect(dialog.locator('.order-summary')).toHaveText(summaryOf('1 pipeline, 5 stages, 2 acceptance criteria','Heavy and Standard, with backups for Heavy'))
       await expect(dialog.locator('.stage-tier[data-stage=plan] .stage-why')).toContainText('Suggested by the work order. the export format is a contract with other teams')
       await expect(dialog.locator('.stage-tier[data-stage=test] .stage-why')).toContainText('Suggested by the work order. parses untrusted input, twice')
@@ -263,7 +285,7 @@ try{
     const {w,dialog}=await open(1440,'light')
     try{
       await paste(dialog,crewed)
-      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await readFull(dialog)
       await dialog.locator('details.crew summary').click()
       await dialog.getByRole('combobox',{name:'Heavy backup agent',exact:true}).selectOption('claude')
       await expect(dialog.getByRole('group',{name:'Heavy backup',exact:true})).not.toContainText('work order')
@@ -275,7 +297,7 @@ try{
     const {w,dialog}=await open(1440,'light')
     try{
       await paste(dialog,example)
-      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await readFull(dialog)
       await dialog.locator('details.crew summary').click()
       await expect(dialog.getByRole('combobox',{name:'Heavy backup agent',exact:true})).toHaveValue('claude')
       await expect(dialog.getByRole('group',{name:'Heavy backup',exact:true})).toContainText('Your saved backups for this tier are kept.')
@@ -345,7 +367,7 @@ try{
       await expect(select).toBeFocused()
       await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toHaveCount(0)
       await select.selectOption('p-billing')
-      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await readFull(dialog)
       await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toBeVisible()
       await expect(dialog.getByText('Running in billing; the work order named “reports-api”.',{exact:true})).toBeVisible()
       await expect(dialog.getByRole('list',{name:'Notes on the work order',exact:true})).toHaveCount(0)
@@ -366,7 +388,7 @@ try{
     const {f,w,page,dialog}=await open(390,'light')
     try{
       await paste(dialog,example)
-      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await readFull(dialog)
       // The outcome's own agent is OpenCode, which needs the box; every stage runs on Claude Code or Codex.
       await dialog.getByRole('combobox',{name:'Agent',exact:true}).selectOption('opencode')
       await dialog.locator('details.crew > summary').click()
@@ -394,6 +416,11 @@ try{
     try{
       await paste(dialog,example)
       await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      // The short sheet steps aside by itself, saying why, and the focus is on that line.
+      const aside=dialog.locator('p.aside')
+      await expect(aside).toHaveText('! A stage cannot start on workshop, so the full plan is open to change who does it.')
+      await expect(aside).toBeFocused()
+      await expect(dialog.getByRole('button',{name:'Edit the plan',exact:true})).toHaveCount(0)
       await expect(dialog.locator('.stage-tier[data-stage=review] .ready-line')).toContainText('Cannot start')
       await expect(dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true})).toBeDisabled()
       await expect(dialog.locator('p.status')).toContainText('Codex')
@@ -439,7 +466,6 @@ try{
 
   // A work order that continues a running outcome opens the same plan review in an adding mode: the outcome's own choices
   // are not offered again, and Approve and add sends the pipelines to the add request with their stages and criteria.
-  const continuing=example.replace('objective: Add CSV export to the reports page\n',`continues: ${oid}\n`).replace('project: reports-api\n','').replace('crew: heavy=claude/opus/high, standard=codex\n','')
   for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dark']]){
     const {f,w,page,dialog:first}=await open(width,theme,{withOutcome:true})
     try{
@@ -448,7 +474,7 @@ try{
       await expect(first.getByRole('list',{name:'Steps',exact:true})).toContainText('Work order')
       await first.getByRole('button',{name:'Read the work order',exact:true}).click()
       // The dialog says what it now does.
-      const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
+      const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true});await dialog.getByRole('button',{name:'Edit the plan',exact:true}).click()
       await expect(dialog.locator('.order-summary')).toHaveText(summaryOf('1 pipeline, 5 stages, 2 acceptance criteria'))
       await expect(dialog.locator('.order-summary')).toBeFocused()
       await expect(dialog.getByText(/^In reports-api\. Each row below is a pipeline/)).toBeVisible()
@@ -576,7 +602,7 @@ try{
       await page.goto(`${base}/factory?pipeline=${oid}.a`)
       const more=page.getByRole('button',{name:'More for this outcome',exact:true})
       await more.click()
-      const item=page.getByRole('button',{name:'Copy for your agent',exact:true})
+      const item=page.locator('.menu').getByRole('button',{name:'Copy for your agent',exact:true})
       await expect(item).toBeVisible()
       if(width<500)expect((await item.boundingBox()).height).toBeGreaterThanOrEqual(44)
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/menu-${width}-${theme}.png`})
@@ -707,4 +733,339 @@ try{
     }finally{await w.context.close()}
   }
   console.log('ok - the prompt to copy by hand when the browser will not')
+
+  // THE SHORT SHEET. A clean work order opens on one screen: what was read, the pipeline's stages, the tiers a crew was
+  // suggested for, the criteria to open, Launch readiness in one line, and what the outcome starts with.
+  const sheetShots=process.env.REET_SHEET_SHOTS||shots
+  await mkdir(sheetShots,{recursive:true})
+  for(const [width,theme] of [[390,'light'],[390,'dark'],[1440,'light'],[1440,'dark']]){
+    const {w,page,dialog}=await open(width,theme)
+    try{
+      await paste(dialog,example)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      const summary=dialog.locator('.order-summary')
+      await expect(summary).toHaveText('✓ Read: 1 pipeline, 5 stages, 2 criteria. Nothing starts until you approve.')
+      await expect(summary).toBeFocused()
+      await expect(dialog.getByRole('heading',{name:'Add CSV export to the reports page',exact:true})).toBeVisible()
+      await expect(dialog.getByText('in reports-api on workshop',{exact:true})).toBeVisible()
+      const pipes=dialog.getByRole('list',{name:'Pipelines',exact:true})
+      await expect(pipes.locator('.sheet-title')).toHaveText('Export endpoint')
+      await expect(pipes.locator('.sheet-stages')).toHaveText('Plan › Code (2 parts) › Review › Test › PR')
+      await expect(pipes.locator('.sheet-tier')).toHaveText(['Heavy Claude Code · opus · high effort · suggested','Standard Codex · Agent’s default model · suggested'])
+      const criteria=pipes.locator('details.sheet-criteria')
+      await expect(criteria.locator('summary')).toHaveText('2 acceptance criteria')
+      await expect(dialog.locator('p.launch')).toContainText('On workshop: 6 of 6 stages ready.')
+      await expect(dialog.locator('.sheet-start')).toHaveText('Approvals: Ask me · Decisions: Ask me')
+      await expect(dialog.getByText('A work order cannot switch on YOLO, folder trust or a merge by itself.',{exact:true})).toBeVisible()
+      // Nothing of the full review is here: no rows to edit, no crew editor.
+      await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toHaveCount(0)
+      await expect(dialog.locator('details.crew')).toHaveCount(0)
+      // One screen on a phone: the primary button is in view without scrolling.
+      const approve=dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true})
+      await expect(approve).toBeEnabled();await expect(approve).toHaveClass(/primary/)
+      expect(await page.locator('dialog[open] [data-shell-body]').last().evaluate(el=>el.scrollTop)).toBe(0)
+      const box=await approve.boundingBox(),height=width<500?844:1000
+      expect(box.y+box.height).toBeLessThanOrEqual(height)
+      await page.evaluate(()=>document.documentElement.scrollWidth).then(sw=>expect(sw).toBeLessThanOrEqual(width))
+      await dialogFits(page)
+      if(width<500)await targets(page)
+      await page.mouse.move(0,0);await page.screenshot({path:`${sheetShots}/sheet-${width}-${theme}.png`})
+      // The criteria open to be read.
+      await criteria.locator('summary').click()
+      await expect(criteria.getByRole('listitem')).toHaveText(order.sessions[0].criteria)
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - a clean work order opens on the short sheet, on one screen at 390 px')
+
+  // The sheet and the full review send the same request for the same order: one code path builds it.
+  {
+    const bodies=[]
+    for(const edit of [false,true]){
+      const {f,w,dialog}=await open(1440,'light')
+      try{
+        await paste(dialog,example)
+        if(edit)await readFull(dialog);else await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+        await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toHaveCount(edit?1:0)
+        await dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true}).click()
+        await expect.poll(()=>f.box.approved.length).toBe(1)
+        const {requestId:_,...body}=f.box.approved[0];bodies.push(body)
+        expect(w.errors).toEqual([])
+      }finally{await w.context.close()}
+    }
+    expect(bodies[0]).toEqual(bodies[1])
+    const added=[]
+    for(const edit of [false,true]){
+      const {f,w,page,dialog:first}=await open(1440,'light',{withOutcome:true})
+      try{
+        await paste(first,continuing)
+        await first.getByRole('button',{name:'Read the work order',exact:true}).click()
+        const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
+        await expect(dialog.getByRole('heading',{name:'Add to “Add CSV export to the reports page”',exact:true})).toBeVisible()
+        if(edit)await dialog.getByRole('button',{name:'Edit the plan',exact:true}).click()
+        await dialog.getByRole('button',{name:'Approve and add',exact:true}).click()
+        await expect.poll(()=>f.box.added.length).toBe(1)
+        added.push(f.box.added[0])
+        expect(w.errors).toEqual([])
+      }finally{await w.context.close()}
+    }
+    expect(added[0]).toEqual(added[1])
+  }
+  console.log('ok - the sheet and the full review send the same request')
+
+  // The sheet steps aside for the full review by itself, with one line saying why, when the plan needs a choice it does
+  // not offer or what it would say could not be read. (A stage that cannot start is the noCodex case above.)
+  const antigravity=[machine([agent('claude'),agent('codex'),agent('opencode'),agent('antigravity')])]
+  for(const [over,why] of [
+    [{crewFails:true},'! Your saved Factory crew could not be read, so the full plan is open. Check who does each stage before you approve.'],
+    [{machines:antigravity,crew:{...savedCrew,light:{tool:'antigravity',model:''}}},'! Google Antigravity starts only in a folder you trust, so the full plan is open for you to decide.'],
+    [{accountsFail:true},'! What workshop can run could not all be read, so the full plan is open. Check Launch readiness before you approve.'],
+  ]){
+    const {w,page,dialog}=await open(390,'dark',over)
+    try{
+      await paste(dialog,example)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      const aside=dialog.locator('p.aside')
+      await expect(aside).toHaveText(why)
+      await expect(aside).toBeFocused()
+      await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toBeVisible()
+      await expect(dialog.getByRole('button',{name:'Edit the plan',exact:true})).toHaveCount(0)
+      if(over.crewFails)await page.screenshot({path:`${sheetShots}/aside-390-dark.png`})
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - the sheet steps aside, saying why')
+  // A pathway the work order names is on the sheet by name, with its stages.
+  {
+    const {f,w,dialog}=await open(1440,'light')
+    try{
+      await paste(dialog,example.replace('crew: heavy=claude/opus/high, standard=codex\n','pathway: Careful review\n'))
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await expect(dialog.locator('.order-summary')).toHaveText('✓ Read: 1 pipeline on “Careful review”, 2 criteria. Nothing starts until you approve.')
+      await expect(dialog.getByRole('list',{name:'Stages of Careful review',exact:true})).toHaveText(/Code.*Review/)
+      await dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true}).click()
+      await expect.poll(()=>f.box.approved.length).toBe(1)
+      expect(f.box.approved[0].pathway).toBe('pw1')
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - a pathway is named on the sheet')
+
+  // STEERING. A follow-up's Tell and Send back are rows with their own ticks; Approve applies the ticked ones, send backs
+  // first, then tells, then the new pipelines, each with the stage in hand it was read at.
+  const openSteer=async(width,theme,text)=>{
+    const o=await open(width,theme,{withOutcome:true,two:true})
+    await paste(o.dialog,text)
+    await o.dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+    return {...o,dialog:o.page.getByRole('dialog',{name:'Add to an outcome',exact:true})}
+  }
+  for(const [width,theme] of [[390,'dark'],[1440,'light']]){
+    const {f,w,page,dialog}=await openSteer(width,theme,steerText)
+    try{
+      await expect(dialog.locator('.order-summary')).toHaveText('✓ Read: 2 actions. Nothing starts until you approve.')
+      await expect(dialog.getByRole('list',{name:'Pipelines',exact:true})).toHaveCount(0)
+      const back=dialog.getByRole('checkbox',{name:'Send code of “Export API” back · at code now',exact:true})
+      const tell=dialog.getByRole('checkbox',{name:'Tell “Export UI” · at review now',exact:true})
+      await expect(back).toBeChecked();await expect(tell).toBeChecked()
+      await expect(tell).toHaveAccessibleDescription(steering[1].text)
+      if(width<500)expect((await dialog.locator('.steering label').first().boundingBox()).height).toBeGreaterThanOrEqual(44)
+      const approve=dialog.getByRole('button',{name:'Approve 2 actions',exact:true})
+      await page.evaluate(()=>document.documentElement.scrollWidth).then(sw=>expect(sw).toBeLessThanOrEqual(width))
+      await dialogFits(page)
+      await page.mouse.move(0,0);await page.screenshot({path:`${sheetShots}/steering-${width}-${theme}.png`})
+      // Unticking an action means it is not sent.
+      await tell.uncheck()
+      await expect(dialog.getByRole('button',{name:'Approve 1 action',exact:true})).toBeVisible()
+      await back.uncheck()
+      await expect(dialog.getByRole('button',{name:'Approve 0 actions',exact:true})).toBeDisabled()
+      await back.check()
+      await dialog.getByRole('button',{name:'Approve 1 action',exact:true}).click()
+      await expect.poll(()=>f.box.calls.length).toBe(1)
+      expect(f.box.calls[0]).toEqual({kind:'back',key:'a',body:{stage:'code',reason:steering[0].text,confirmed:true,stageInHand:'code',stageIndex:0}})
+      const result=dialog.locator('section.applied')
+      await expect(result).toHaveAttribute('role','status')
+      await expect(result).toBeFocused()
+      await expect(result.getByRole('listitem')).toHaveText(['✓Send code of “Export API” back Done. The controller is starting the code stage again, with your reason.'])
+      void approve
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - steering rows, each with its own tick; an unticked one is not sent')
+  // Review Focus 1: a pipeline moves on between reading and Approve. Its action is not done, with the server's sentence;
+  // the others are done, in order, and the pipelines are still added.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const {f,w,page,dialog}=await openSteer(width,theme,steerWithPipeline)
+    try{
+      const moved='That pipeline has moved on since the work order was read: it was at the review stage and is now at the test stage. Nothing was told.'
+      f.box.refuse['b/tell']=moved
+      await expect(dialog.locator('.order-summary')).toHaveText('✓ Read: 1 pipeline, 5 stages, 2 criteria and 2 actions. Nothing starts until you approve.')
+      await dialog.getByRole('button',{name:'Approve 2 actions and add',exact:true}).click()
+      await expect.poll(()=>f.box.calls.length).toBe(3)
+      expect(f.box.calls.map(c=>[c.kind,c.key??''])).toEqual([['back','a'],['tell','b'],['add','']])
+      const tellBody=f.box.calls[1].body
+      expect(tellBody.text).toBe(steering[1].text);expect(tellBody.stageInHand).toBe('review');expect(tellBody.stageIndex).toBe(1);expect(tellBody.requestId).toMatch(/^[0-9a-f]{32}$/)
+      // The add goes to the outcome as it stands after the send back and the tell.
+      expect(f.box.calls[2].body.revision).toBe(f.box.revision+2)
+      const result=dialog.locator('section.applied')
+      await expect(result).toBeFocused()
+      await expect(result.getByRole('heading')).toHaveText('2 of 3 done')
+      await expect(result.getByRole('listitem')).toHaveText([
+        '✓Send code of “Export API” back Done. The controller is starting the code stage again, with your reason.',
+        `!Tell “Export UI” Not done. ${moved}`,
+        '✓Add “Export endpoint” Done. The controller is starting it.'])
+      await expect(result).toContainText('What was not done is unchanged.')
+      await page.mouse.move(0,0);await page.screenshot({path:`${sheetShots}/result-${width}-${theme}.png`})
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - a pipeline that moved on is not told, and the rest is done')
+  // Review Focus 2: two pipelines with one title is a problem on its line, and nothing opens.
+  {
+    const {f,w,dialog}=await open(1440,'light',{withOutcome:true,two:true})
+    try{
+      await paste(dialog,steerText+'\n#### ambiguous\n')
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await expect(dialog.getByRole('list',{name:'Problems in the work order',exact:true})).toHaveText('Line 10: This outcome has 2 pipelines called “Export UI”, so which one is meant cannot be told. Do this one on the Factory page.')
+      await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+      expect(f.box.calls).toEqual([])
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - an ambiguous title is a problem with its line')
+  // A tell lost on the network may have arrived: it is not said to be not done.
+  {
+    const {f,w,page,dialog}=await openSteer(1440,'light',steerText)
+    try{
+      await page.route(`**/api/v2/gaffer/outcomes/${oid}/sessions/b/tell`,route=>route.abort('failed'))
+      await dialog.getByRole('button',{name:'Approve 2 actions',exact:true}).click()
+      const result=dialog.locator('section.applied')
+      await expect(result).toBeFocused()
+      await expect(result.getByRole('listitem').nth(1)).toHaveText(/^!Tell “Export UI” Not known\. .+ It may have arrived\. Look at the pipeline on the Factory page before you try again\.$/)
+      await expect(result).toContainText('What is not known may have happened')
+      expect(f.box.calls.map(c=>c.kind)).toEqual(['back'])
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - a tell lost on the network may have arrived, and says so')
+
+  // THE OUTCOME ROW. Work with your agent: Copy for your agent and Paste a work order side by side. Paste opens the dialog
+  // for this outcome, the box focused; a work order with no continues: line adds to it.
+  for(const [width,theme] of [[390,'dark'],[1440,'light'],[390,'light'],[1440,'dark']]){
+    const f=fixture({withOutcome:true}),w=await openWorkspace(browser,{width,height:width<500?844:1000,theme,touch:width<1000,terminalMachines:f.machines,routes:f.routes}),page=w.page
+    try{
+      await page.goto(`${base}/factory?pipeline=${oid}.a`)
+      const row=page.getByRole('group',{name:'Work with your agent',exact:true})
+      const copy=row.getByRole('button',{name:'Copy for your agent',exact:true}),pasteIt=row.getByRole('button',{name:'Paste a work order',exact:true})
+      await expect(copy).toBeVisible();await expect(pasteIt).toBeVisible()
+      for(const b of [copy,pasteIt]){const r=await b.boundingBox();expect(r.x).toBeGreaterThanOrEqual(0);expect(r.x+r.width).toBeLessThanOrEqual(width);if(width<500)expect(r.height).toBeGreaterThanOrEqual(44)}
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      await row.evaluate(el=>el.scrollIntoView({block:'center'}));await page.mouse.move(0,0);await page.screenshot({path:`${sheetShots}/row-${width}-${theme}.png`})
+      // The menu keeps its item, and on a phone the whole menu is still on the screen.
+      await page.getByRole('button',{name:'More for this outcome',exact:true}).click()
+      await expect(page.locator('.menu').getByRole('button',{name:'Copy for your agent',exact:true})).toBeVisible()
+      if(width<500)expect(await page.locator('.menu ul button').evaluateAll(l=>l.every(b=>{const r=b.getBoundingClientRect();return r.left>=0&&r.right<=390&&r.top>=0&&r.bottom<=844}))).toBe(true)
+      await page.keyboard.press('Escape')
+      await pasteIt.click()
+      const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
+      const box=dialog.getByRole('textbox',{name:'Work order',exact:true})
+      await expect(box).toBeFocused()
+      await box.fill(example)
+      await expect(dialog.getByText('This work order will add to “Add CSV export to the reports page”.',{exact:true})).toBeVisible()
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await expect(dialog.getByRole('heading',{name:'Add to “Add CSV export to the reports page”',exact:true})).toBeVisible()
+      // Sent as a continuation of this outcome, line for line, its crew left out and said so.
+      expect(f.box.checks.at(-1).split('\n').slice(0,6)).toEqual(['---','reet: work-order/1',`continues: ${oid}`,'project: reports-api','','---'])
+      await expect(dialog.getByRole('list',{name:'Notes on the work order',exact:true})).toContainText('The work order’s crew: line is left out.')
+      if(width===1440&&theme==='light'){
+        await dialog.getByRole('button',{name:'Approve and add',exact:true}).click()
+        await expect.poll(()=>f.box.added.length).toBe(1)
+        await dialog.getByRole('button',{name:/^(Back to the Factory|Close and let it run)$/}).click()
+        await expect(pasteIt).toBeFocused()
+      }
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - the outcome’s Work with your agent row, and pasting a work order on it')
+  // One that continues another outcome is refused, naming it.
+  {
+    const f=fixture({withOutcome:true}),w=await openWorkspace(browser,{width:390,height:844,theme:'light',touch:true,terminalMachines:f.machines,routes:f.routes}),page=w.page
+    try{
+      await page.goto(`${base}/factory?pipeline=${oid}.a`)
+      await page.getByRole('group',{name:'Work with your agent',exact:true}).getByRole('button',{name:'Paste a work order',exact:true}).click()
+      const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
+      await dialog.getByRole('textbox',{name:'Work order',exact:true}).fill(continuing.replace(oid,'f'.repeat(32)))
+      await expect(dialog.getByText('This work order adds to an outcome that is already running.',{exact:true})).toBeVisible()
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      const problems=dialog.getByRole('list',{name:'Problems in the work order',exact:true})
+      await expect(problems).toHaveText('Line 3: This work order continues “Tidy the billing page”, not “Add CSV export to the reports page”. Paste it on that outcome, or ask your agent for a work order that continues this one.')
+      await expect(problems).toBeFocused()
+      expect(f.box.added).toEqual([])
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  // Opened on an outcome, the dialog only adds to that outcome: a work order for another project, one naming a project
+  // the person does not have, and one not read as a continuation of it are refused, and nothing opens.
+  for(const [text,line,said] of [
+    [example.replace('project: reports-api','project: billing'),'Line 4: ','This work order is for “billing”, and this outcome runs in “reports-api”. Paste it into New Factory outcome to start it there, or ask your agent for one for this outcome.'],
+    [example.replace('project: reports-api','project: nowhere'),'Line 4: ','This work order is for “nowhere”, and this outcome runs in “reports-api”. Paste it into New Factory outcome to start it there, or ask your agent for one for this outcome.'],
+    [example.replace('up to the first ### heading)','up to the first ### heading) read-as-new'),'','This work order was not read as adding to “Add CSV export to the reports page”, so nothing was opened. Ask your agent for a work order that continues this outcome.'],
+  ]){
+    const f=fixture({withOutcome:true}),w=await openWorkspace(browser,{width:390,height:844,theme:'dark',touch:true,terminalMachines:f.machines,routes:f.routes}),page=w.page
+    try{
+      await page.goto(`${base}/factory?pipeline=${oid}.a`)
+      await page.getByRole('group',{name:'Work with your agent',exact:true}).getByRole('button',{name:'Paste a work order',exact:true}).click()
+      const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
+      await dialog.getByRole('textbox',{name:'Work order',exact:true}).fill(text)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      const problems=dialog.getByRole('list',{name:'Problems in the work order',exact:true})
+      await expect(problems).toHaveText(line+said)
+      await expect(problems).toBeFocused()
+      await expect(dialog.getByRole('button',{name:/^Approve/})).toHaveCount(0)
+      await expect(dialog.getByRole('list',{name:'Pipelines',exact:true})).toHaveCount(0)
+      expect(f.box.added).toEqual([]);expect(f.box.approved).toEqual([])
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - pasted on an outcome, another project or a new outcome is refused')
+  // A finished outcome offers the copy only; an archived one has no row.
+  for(const [over,copy,pasteIt] of [[{sessions:running.sessions.map(p=>({...p,state:'done'}))},1,0],[{archivedAt:now,sessions:running.sessions.map(p=>({...p,state:'done'}))},0,0]]){
+    const f=fixture({withOutcome:true})
+    f.routes['/api/v2/gaffer/outcomes']=r=>r.method()==='POST'?{}:{outcomes:[{...running,...over}]}
+    const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:f.machines,routes:f.routes}),page=w.page
+    try{
+      await page.goto(`${base}/factory?pipeline=${oid}.a`)
+      await expect(page.getByRole('heading',{name:'Export API',exact:true})).toBeVisible()
+      const row=page.getByRole('group',{name:'Work with your agent',exact:true})
+      await expect(row.getByRole('button',{name:'Copy for your agent',exact:true})).toHaveCount(copy)
+      await expect(row.getByRole('button',{name:'Paste a work order',exact:true})).toHaveCount(pasteIt)
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - another outcome’s work order is refused, and a finished or archived outcome offers no paste')
+
+  // Copy for your agent when the report is slow (its criteria are read live): the copy starts inside the click, the
+  // button says it is copying, and the report lands on the clipboard once it is read.
+  {
+    let release
+    const gate=new Promise(r=>{release=r})
+    const f=fixture({withOutcome:true}),w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:f.machines,routes:f.routes}),page=w.page
+    await page.route(`**/api/v2/gaffer/outcomes/${oid}/work-report`,async route=>{await gate;return route.fulfill({status:200,contentType:'text/plain; charset=utf-8',body:report})})
+    await page.addInitScript(()=>{
+      window.__writes=[]
+      Object.defineProperty(navigator,'clipboard',{value:{write:items=>{const at={inClick:window.event?.type==='click',text:''};window.__writes.push(at);return items[0].getType('text/plain').then(blob=>blob.text()).then(text=>{at.text=text})},writeText:()=>Promise.reject(new Error('writeText was used'))}})
+    })
+    try{
+      await page.goto(`${base}/factory?pipeline=${oid}.a`)
+      const row=page.getByRole('group',{name:'Work with your agent',exact:true})
+      await row.getByRole('button',{name:'Copy for your agent',exact:true}).click()
+      await expect(row.getByRole('button',{name:'Copying…',exact:true})).toHaveAttribute('aria-busy','true')
+      expect(await page.evaluate(()=>window.__writes.map(one=>[one.inClick,one.text]))).toEqual([[true,'']])
+      release()
+      await expect(page.getByText('Copied the work report for “Add CSV export to the reports page”. Paste it to your agent.',{exact:true})).toBeVisible()
+      expect(await page.evaluate(()=>window.__writes[0].text)).toBe(report)
+      await expect(row.getByRole('button',{name:'Copy for your agent',exact:true})).toBeVisible()
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - a slow work report is copied from inside the click, and says it is copying')
 }finally{await browser.close()}

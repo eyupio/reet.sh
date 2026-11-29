@@ -644,11 +644,16 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	}
 	id, key := str("outcome_id"), str("pipeline")
 	if name == "reet_get_work_report" {
-		o, err := s.gafferProviders.Outcome(uid, id)
+		o, err := s.gafferProviders.WorkReportOutcome(uid, id)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"report": gaffer.WorkReport(o, full)}, nil
+		// Criteria go where reet_get_factory_outcome gives them: to a full read only.
+		opts := gaffer.WorkReportOptions{Handovers: full, Criteria: full}
+		if full {
+			opts.Live = s.workReportLive(ctx, uid, o)
+		}
+		return map[string]any{"report": gaffer.WorkReport(o, opts)}, nil
 	}
 	if name == "reet_get_factory_outcome" {
 		o, err := s.gafferProviders.Outcome(uid, id)
@@ -1091,6 +1096,10 @@ func (s *server) mcpPipelinesFor(uid int64, tool string, args map[string]any, ou
 		return "", "", nil, nil, errors.New("Give a work order or these arguments, not both. Nothing was started.")
 	}
 	order, problems := gaffer.ParseWorkOrder(text)
+	steers := slices.ContainsFunc(problems, func(p gaffer.WorkOrderProblem) bool { return p.Text == gaffer.WorkOrderSteerNeedsContinues })
+	if steers || len(order.Tells)+len(order.SendBacks) > 0 {
+		return "", "", nil, nil, errors.New(mcpSteerRefusal + " Nothing was started.")
+	}
 	if len(problems) > 0 {
 		return "", "", nil, nil, errors.New("The work order has problems: " + mcpProblemLines(problems) + " Nothing was started.")
 	}
@@ -1117,6 +1126,8 @@ func (s *server) mcpPipelinesFor(uid int64, tool string, args map[string]any, ou
 	}
 	return order.Objective, order.Pathway, order.Sessions, order.Crew, nil
 }
+
+const mcpSteerRefusal = "## Tell: and ## Send back: sections apply only when the work order is pasted in reet. Over MCP, use reet_tell_pipeline_agent and reet_send_pipeline_back, and remove those sections from the work order."
 
 func mcpProblemLines(problems []gaffer.WorkOrderProblem) string {
 	var out []string
@@ -1214,6 +1225,18 @@ func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, text, projectID 
 	}
 	if slices.ContainsFunc(order.Sessions, func(p gaffer.OutcomeSession) bool { return len(p.Criteria) > 0 }) {
 		notes = append(notes, mcpDeliveryNote)
+	}
+	// Understood, and not applied over MCP: the person confirms each in reet.
+	steering := []map[string]any{}
+	for _, t := range order.Tells {
+		steering = append(steering, map[string]any{"kind": "tell", "pipeline": t.Pipeline, "line": t.Line})
+	}
+	for _, b := range order.SendBacks {
+		steering = append(steering, map[string]any{"kind": "sendBack", "pipeline": b.Pipeline, "stage": b.Stage, "line": b.Line})
+	}
+	if len(steering) > 0 {
+		out["steering"] = steering
+		notes = append(notes, mcpSteerRefusal)
 	}
 	if len(notes) > 0 {
 		out["note"] = strings.Join(notes, " ")

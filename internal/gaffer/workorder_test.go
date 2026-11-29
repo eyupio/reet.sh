@@ -324,3 +324,77 @@ func TestWorkOrderTierReasons(t *testing.T) {
 	// The longest reason allowed is taken.
 	mustParseWorkOrder(t, head+"tiers: code=heavy ("+strings.Repeat("a", MaxTierWhyBytes)+")\n\nBrief.\n")
 }
+
+func TestWorkOrderSteering(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	head := "---\nreet: work-order/1\ncontinues: " + id + "\n---\n"
+	order := mustParseWorkOrder(t, head+"\n## Tell: Export endpoint\n\nUse the CSV writer.\n\n#### Why\n\nNo new dependency.\n\n## Send back: Reports / exports / review\n\nThe review missed the permission check.\n\n## Pipeline: More\n\nDo more.\n")
+	wantTells := []WorkOrderTell{{Pipeline: "Export endpoint", Text: "Use the CSV writer.\n\n#### Why\n\nNo new dependency.", Line: 6}}
+	wantBacks := []WorkOrderSendBack{{Pipeline: "Reports / exports", Stage: "review", Reason: "The review missed the permission check.", Line: 14}}
+	if !reflect.DeepEqual(order.Tells, wantTells) || !reflect.DeepEqual(order.SendBacks, wantBacks) || len(order.Sessions) != 1 {
+		t.Fatalf("steering: %+v", order)
+	}
+	raw, _ := json.Marshal(order)
+	if !strings.Contains(string(raw), `"tells":[{"pipeline":"Export endpoint",`) || !strings.Contains(string(raw), `"sendBacks":[{"pipeline":"Reports / exports","stage":"review",`) {
+		t.Fatalf("json: %s", raw)
+	}
+	// Steering alone is a work order, with no pipeline to add.
+	only := mustParseWorkOrder(t, head+"\n## Tell: One\n\nStop and say where you are.\n")
+	if len(only.Tells) != 1 || only.Sessions == nil || len(only.Sessions) != 0 {
+		t.Fatalf("steering only: %+v", only)
+	}
+	// A fenced heading inside a Tell is its text.
+	fenced := mustParseWorkOrder(t, head+"\n## Tell: One\n\n```\n## Pipeline: Not one\n```\n")
+	if fenced.Tells[0].Text != "```\n## Pipeline: Not one\n```" || len(fenced.Sessions) != 0 {
+		t.Fatalf("fenced: %+v", fenced)
+	}
+	// The longest text and reason allowed are taken.
+	mustParseWorkOrder(t, head+"\n## Tell: One\n\n"+strings.Repeat("a", 8000)+"\n\n## Send back: One / code\n\n"+strings.Repeat("b", maxSendBackReasonBytes)+"\n")
+}
+
+func TestWorkOrderSteeringRefuses(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	head := "---\nreet: work-order/1\ncontinues: " + id + "\n---\n"
+	tell := "\n## Tell: One\n\nDo this.\n"
+	tests := []struct {
+		name, text string
+		line       int
+		has        string
+	}{
+		{"tell without continues", "---\nreet: work-order/1\nobjective: Do it\n---\n" + tell, 6, "continues: <outcome id>"},
+		{"send back without continues", "---\nreet: work-order/1\nobjective: Do it\n---\n\n## Pipeline: One\n\nBrief.\n\n## Send back: One / code\n\nWhy.\n", 10, "continues: <outcome id>"},
+		{"two tells", head + tell + tell, 10, "line 6"},
+		{"two tells in another case", head + tell + "\n## Tell: ONE\n\nAnd this.\n", 10, "already tells"},
+		{"two send backs", head + "\n## Send back: One / code\n\nWhy.\n\n## Send back: One / review\n\nWhy.\n", 10, "already sends"},
+		{"empty tell", head + "\n## Tell: One\n\n## Pipeline: Two\n\nBrief.\n", 6, "write what to tell"},
+		{"empty reason", head + "\n## Send back: One / code\n", 6, "say why"},
+		{"no title", head + "\n## Tell:\n\nDo this.\n", 6, "## Tell: <pipeline title>"},
+		{"no stage", head + "\n## Send back: One\n\nWhy.\n", 6, "last “ / ”"},
+		{"empty stage", head + "\n## Send back: One / \n\nWhy.\n", 6, "last “ / ”"},
+		{"empty title before the stage", head + "\n## Send back:  / code\n\nWhy.\n", 6, "last “ / ”"},
+		{"long tell", head + "\n## Tell: One\n\n" + strings.Repeat("a", 8001) + "\n", 6, "8,000"},
+		{"long reason", head + "\n## Send back: One / code\n\n" + strings.Repeat("a", maxSendBackReasonBytes+1) + "\n", 6, "2,000"},
+		{"lower case tell", head + "\n## tell: One\n\nDo this.\n", 6, "Write this heading as ## Tell: <pipeline title>"},
+		{"hyphenated send back", head + "\n## Send-back: One / code\n\nWhy.\n", 6, "Write this heading as ## Send back: <pipeline title> / <stage name>"},
+		{"one-word send back", head + "\n## Sendback: One / code\n\nWhy.\n", 6, "## Send back: <pipeline title> / <stage name>"},
+		{"unknown spelling", head + "\n## Tell agent: One\n\nDo this.\n", 6, "not a section"},
+		{"h3 in a tell", head + "\n## Tell: One\n\nDo this.\n\n### Context\n\nMore.\n", 10, "Context"},
+		{"part under a tell", head + "\n## Pipeline: Two\n\nBrief.\n\n## Tell: One\n\nDo this.\n\n### Part: code / A\n\nOne.\n", 14, "Part"},
+		{"criteria under a send back", head + "\n## Send back: One / code\n\nWhy.\n\n### Criteria\n- x\n", 10, "Criteria"},
+		{"rule in a tell", head + "\n## Tell: One\n\nDo this.\n---\n", 9, "---"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, problems := ParseWorkOrder(tc.text)
+			if len(problems) != 1 {
+				t.Fatalf("want one problem, got %+v", problems)
+			}
+			if !reflect.DeepEqual(got, WorkOrder{}) {
+				t.Fatalf("a refused order returned %+v", got)
+			}
+			if problems[0].Line != tc.line || !strings.Contains(strings.ToLower(problems[0].Text), strings.ToLower(tc.has)) {
+				t.Fatalf("got %+v, want line %d with %q", problems[0], tc.line, tc.has)
+			}
+		})
+	}
+}

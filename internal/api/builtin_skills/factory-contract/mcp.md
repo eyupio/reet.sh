@@ -38,7 +38,8 @@ when the person asked for exactly that.
 
 ## Reading a report
 
-`reet_get_work_report` answers `{report}`, the work report as Markdown (see [work-report.md](work-report.md)).
+`reet_get_work_report` answers `{report}`, the work report as Markdown (see [work-report.md](work-report.md)). Handovers and
+criteria are in it only for a connection with management scope.
 Handovers are included only for a management connection.
 
 ## Rules that differ from paste

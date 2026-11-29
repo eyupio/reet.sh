@@ -185,3 +185,65 @@ test('an effort only a chat agent offers is kept from a work order to what is se
   const sent = o.withReportedEfforts(o.stagePlan(['plan'], out.crew, true), tool => tool === 'codex' ? ['', 'low', 'ultra'] : [''])
   assert.deepEqual(sent.map(s => [s.tool, s.model, s.effort]), [['codex', 'gpt-5', 'ultra']])
 })
+
+test('the short sheet says what was read, a pipeline’s stages, tiers and reasons', () => {
+  assert.equal(o.sheetSummary(order), '✓ Read: 1 pipeline, 5 stages, 2 criteria. Nothing starts until you approve.')
+  assert.equal(o.sheetSummary({ ...order, sessions: [] }, 2), '✓ Read: 2 actions. Nothing starts until you approve.')
+  assert.equal(o.sheetSummary(order, 1, 'Careful review'), '✓ Read: 1 pipeline on “Careful review”, 2 criteria and 1 action. Nothing starts until you approve.')
+  const [row] = o.workOrderSessions(order)
+  assert.equal(o.sheetStages(row), 'Plan › Code (2 parts) › Review › Test › PR')
+  assert.deepEqual(o.pipelineTiers(row), ['heavy', 'standard', 'light'])
+  assert.deepEqual(o.pipelineTiers(o.workOrderSessions({ ...order, sessions: [{ ...order.sessions[0], stages: [{ kind: 'code' }, { kind: 'pr' }] }] })[0]), ['standard', 'light'])
+  assert.deepEqual(o.tierReasons(row), [])
+  const why = o.workOrderSessions({ ...order, sessions: [{ ...order.sessions[0], stages: [{ kind: 'plan', tier: 'heavy', tierWhy: 'a contract' }, { kind: 'code', tier: 'heavy', part: 'Writer', brief: 'b', tierWhy: 'untrusted input' }, { kind: 'code', part: 'Auth', brief: 'b' }, { kind: 'test', tier: 'heavy' }] }] })[0]
+  assert.deepEqual(o.tierReasons(why), [{ stage: 'Plan', tier: 'heavy', why: 'a contract' }, { stage: 'Code, Writer', tier: 'heavy', why: 'untrusted input' }])
+})
+
+test('steering rows are named and applied send backs first', () => {
+  const tell = { kind: 'tell', pipelineTitle: 'Export endpoint', stage: '' }, back = { kind: 'sendBack', pipelineTitle: 'Export endpoint', stage: 'review' }
+  assert.equal(o.steerLabel(tell), 'Tell “Export endpoint”')
+  assert.equal(o.steerLabel(back), 'Send review of “Export endpoint” back')
+  assert.equal(o.steerLabel({ ...back, stage: 'Security pass' }), 'Send Security pass of “Export endpoint” back')
+  assert.deepEqual(o.steerOrder([tell, back, { ...tell, pipelineTitle: 'B' }]).map(one => one.kind + one.pipelineTitle), ['sendBackExport endpoint', 'tellExport endpoint', 'tellB'])
+})
+
+test('a work order pasted on an outcome continues it, and its problems keep their lines', () => {
+  const id = 'e'.repeat(32), into = { id, objective: 'Add CSV export' }
+  assert.deepEqual(o.continuesOf(example), { id: '', line: 0 })
+  // The objective: line becomes the continues: line and the crew: line is blanked, so every line keeps its number.
+  const made = o.withContinues(example, id)
+  assert.equal(made.text.split('\n')[2], `continues: ${id}`)
+  assert.equal(made.text.split('\n')[4], '')
+  assert.equal(made.text.split('\n').length, example.split('\n').length)
+  assert.equal(made.crew, true)
+  assert.deepEqual(o.continuesOf(made.text), { id, line: 3 })
+  assert.deepEqual([made.back(2), made.back(9)], [2, 9])
+  assert.equal(o.withContinues(example.replace('crew: heavy=claude/opus/high, standard=codex\n', ''), id).crew, false)
+  // With no objective: line it is put after the reet: line, and the lines after it are counted back.
+  const bare = example.replace('objective: Add CSV export to the reports page\n', '')
+  const put = o.withContinues(bare, id)
+  assert.equal(put.text.split('\n')[2], `continues: ${id}`)
+  assert.deepEqual([put.back(2), put.back(3), put.back(4), put.back(9)], [2, 2, 3, 8])
+  const fenced = 'Here it is.\n\n```markdown\n' + bare + '```\n'
+  assert.equal(o.withContinues(fenced, id).text.split('\n')[5], `continues: ${id}`)
+  assert.equal(o.withContinues(fenced, id).back(7), 6)
+  const already = example.replace('objective: Add CSV export to the reports page', `continues: ${'f'.repeat(32)}`)
+  assert.equal(o.withContinues(already, id).text, already)
+  assert.deepEqual(o.continuesOf(already), { id: 'f'.repeat(32), line: 3 })
+  assert.equal(o.workOrderKind(example, into), 'This work order will add to “Add CSV export”.')
+  assert.equal(o.workOrderKind(already.replace('f'.repeat(32), id), into), 'This work order will add to “Add CSV export”.')
+  assert.equal(o.workOrderKind(already, into), 'This work order adds to an outcome that is already running.')
+})
+
+test('a lone carriage return ends a line, as the parser reads it', () => {
+  const id = 'e'.repeat(32), cr = example.replaceAll('\n', '\r')
+  assert.equal(o.isWorkOrder(cr), true)
+  assert.equal(o.workOrderKind(cr, { id, objective: 'Add CSV export' }), 'This work order will add to “Add CSV export”.')
+  const made = o.withContinues(cr, id)
+  assert.equal(made.text.split('\n')[2], `continues: ${id}`)
+  assert.equal(made.text.split('\n').length, cr.split('\r').length)
+  assert.deepEqual(o.continuesOf(made.text), { id, line: 3 })
+  assert.deepEqual(o.headerValue(cr, 'project'), { id: 'reports-api', line: 4 })
+  const [first, second, ...rest] = example.split('\n'), mixed = `${first}\r\n${second}\r${rest.join('\n')}`
+  assert.equal(o.withContinues(mixed, id).text.split('\n')[2], `continues: ${id}`)
+})

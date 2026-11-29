@@ -1,10 +1,14 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -31,7 +35,7 @@ func (s *server) gafferWorkOrderCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	uid := s.uid(r)
 	order, problems := gaffer.ParseWorkOrder(in.Text)
-	out := map[string]any{"order": nil, "problems": []gaffer.WorkOrderProblem{}, "projectId": "", "pathwayId": "", "notes": []string{}}
+	out := map[string]any{"order": nil, "problems": []gaffer.WorkOrderProblem{}, "projectId": "", "pathwayId": "", "notes": []string{}, "steering": []workOrderSteer{}}
 	w.Header().Set("Cache-Control", "no-store")
 	if len(problems) > 0 {
 		out["problems"] = problems
@@ -69,10 +73,19 @@ func (s *server) gafferWorkOrderCheck(w http.ResponseWriter, r *http.Request) {
 		}
 		if !running {
 			problems = append(problems, gaffer.WorkOrderProblem{Line: 0, Text: workOrderNotRunning})
+		} else if len(order.Tells)+len(order.SendBacks) > 0 {
+			o, err := s.gafferProviders.Outcome(uid, order.Continues)
+			if err != nil {
+				gafferOutcomeError(w, err)
+				return
+			}
+			steering, steerProblems := workOrderSteering(o, order)
+			problems = append(problems, steerProblems...)
+			out["steering"] = steering
 		}
 	}
 	if len(problems) > 0 {
-		out["problems"] = problems
+		out["problems"], out["steering"] = problems, []workOrderSteer{}
 		writeJSON(w, 200, out)
 		return
 	}
@@ -81,6 +94,108 @@ func (s *server) gafferWorkOrderCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	out["order"] = order
 	writeJSON(w, 200, out)
+}
+
+// workOrderSteer is one tell or send-back of a work order as it would apply
+// to the outcome now. StageInHand and StageIndex are sent back with it when
+// the person confirms, so a pipeline that has moved on since, to the next
+// part of a split stage included, is not steered.
+type workOrderSteer struct {
+	Kind          string `json:"kind"` // tell or sendBack
+	PipelineKey   string `json:"pipelineKey"`
+	PipelineTitle string `json:"pipelineTitle"`
+	Stage         string `json:"stage"` // the stage sent back to; empty for a tell
+	StageInHand   string `json:"stageInHand"`
+	StageIndex    int    `json:"stageIndex"`
+	Text          string `json:"text"`
+	Line          int    `json:"line"`
+}
+
+// workOrderSteering resolves a work order's tells and send-backs against the
+// outcome as it stands: titles and stage names in any letter case, never the
+// first of two pipelines with one title. Each problem has its section's line.
+func workOrderSteering(o store.GafferOutcome, order gaffer.WorkOrder) ([]workOrderSteer, []gaffer.WorkOrderProblem) {
+	steering, problems := []workOrderSteer{}, []gaffer.WorkOrderProblem{}
+	type action struct {
+		back               bool
+		title, stage, text string
+		line               int
+	}
+	var actions []action
+	for _, t := range order.Tells {
+		actions = append(actions, action{false, t.Pipeline, "", t.Text, t.Line})
+	}
+	for _, b := range order.SendBacks {
+		actions = append(actions, action{true, b.Pipeline, b.Stage, b.Reason, b.Line})
+	}
+	slices.SortStableFunc(actions, func(a, b action) int { return a.line - b.line })
+	titles := []string{}
+	for _, piece := range o.Sessions {
+		titles = append(titles, piece.Title)
+	}
+	for _, a := range actions {
+		problem := func(text string) { problems = append(problems, gaffer.WorkOrderProblem{Line: a.line, Text: text}) }
+		done := "told anything"
+		if a.back {
+			done = "sent back"
+		}
+		if o.Yolo {
+			problem(gaffer.SteerYoloRefusal)
+			continue
+		}
+		var found []store.GafferOutcomeSession
+		for _, piece := range o.Sessions {
+			if strings.EqualFold(piece.Title, a.title) {
+				found = append(found, piece)
+			}
+		}
+		if len(found) == 0 {
+			problem("This outcome has no pipeline called “" + a.title + "”. Its pipelines are: " + strings.Join(titles, ", ") + ".")
+			continue
+		}
+		if len(found) > 1 {
+			problem("This outcome has " + strconv.Itoa(len(found)) + " pipelines called “" + a.title + "”, so which one is meant cannot be told. Do this one on the Factory page.")
+			continue
+		}
+		piece := found[0]
+		row := workOrderSteer{Kind: "tell", PipelineKey: piece.Key, PipelineTitle: piece.Title, StageInHand: gaffer.StageInHand(piece), StageIndex: piece.Stage, Text: a.text, Line: a.line}
+		switch piece.State {
+		case "following", "ready_to_merge":
+		case "delivery_review":
+			if a.back {
+				problem("“" + piece.Title + "” is waiting for your delivery review. Send it back from the review, so the decision and its reasons are recorded.")
+				continue
+			}
+		case "done", "failed", "cancelled", "stopped", "unfollowed":
+			problem("“" + piece.Title + "” has finished or was stopped, so it cannot be " + done + ". Try it again on the Factory page first.")
+			continue
+		default:
+			problem("“" + piece.Title + "” has no stage at work right now, so it cannot be " + done + ". Paste this again once it has started.")
+			continue
+		}
+		if a.back {
+			row.Kind = "sendBack"
+			at, target, labels := min(piece.Stage, len(piece.Stages)-1), -1, []string{}
+			for i, st := range piece.Stages {
+				if strings.EqualFold(st.Label(), a.stage) && target < 0 {
+					target, row.Stage = i, st.Label()
+				}
+				if !slices.Contains(labels, st.Label()) {
+					labels = append(labels, st.Label())
+				}
+			}
+			switch {
+			case target < 0:
+				problem("“" + piece.Title + "” has no “" + a.stage + "” stage. Its stages are: " + strings.Join(labels, ", ") + ".")
+				continue
+			case target > at:
+				problem("“" + piece.Title + "” has not reached the " + row.Stage + " stage yet. Send it back to the stage in hand, " + piece.Stages[at].Label() + ", or one before it.")
+				continue
+			}
+		}
+		steering = append(steering, row)
+	}
+	return steering, problems
 }
 
 // workOrderProject finds the project a work order names, in any letter case.
@@ -149,12 +264,41 @@ func (s *server) workOrderRunning(uid int64, id string) (bool, error) {
 
 // gafferWorkReport is an outcome as the Markdown an outside agent reads.
 func (s *server) gafferWorkReport(w http.ResponseWriter, r *http.Request) {
-	o, err := s.gafferProviders.Outcome(s.uid(r), r.PathValue("id"))
+	o, err := s.gafferProviders.WorkReportOutcome(s.uid(r), r.PathValue("id"))
 	if err != nil {
 		gafferOutcomeError(w, err)
 		return
 	}
+	live := s.workReportLive(r.Context(), s.uid(r), o)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte(gaffer.WorkReport(o, true)))
+	_, _ = w.Write([]byte(gaffer.WorkReport(o, gaffer.WorkReportOptions{Handovers: true, Criteria: true, Live: live})))
+}
+
+// workReportLive asks for the delivery review of each pipeline that has
+// criteria and waits in or is past its review, as the review page does and
+// all at once, so the wait is the review's own. A pipeline whose read fails
+// is left out: the report prints what was recorded for it.
+func (s *server) workReportLive(ctx context.Context, uid int64, o store.GafferOutcome) map[string]map[string]string {
+	live := map[string]map[string]string{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, piece := range o.Sessions {
+		if len(piece.Criteria) == 0 || piece.State != "delivery_review" && piece.State != "ready_to_merge" && piece.State != "done" {
+			continue
+		}
+		wg.Go(func() {
+			view, err := s.gafferProviders.DeliveryReview(ctx, uid, o.ID, piece.Key)
+			if err != nil {
+				return
+			}
+			if statuses, ok := view.LiveStatuses(); ok {
+				mu.Lock()
+				live[piece.Key] = statuses
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return live
 }

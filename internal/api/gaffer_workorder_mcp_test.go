@@ -281,3 +281,39 @@ func TestMCPWorkOrderToolsNameTheSkill(t *testing.T) {
 		}
 	}
 }
+
+// Steering by work order is paste-only: a check reports the sections as not
+// applicable over MCP, and a start or an add refuses them, naming the tools
+// that do it.
+func TestMCPWorkOrderSteeringIsPasteOnly(t *testing.T) {
+	t.Parallel()
+	s, user, write, project, _ := factoryMCPPathways(t)
+	ctx := context.Background()
+	if _, err := s.executeMCPFactory(ctx, write, "reet_start_outcome", pathwayStartArgs(project, "", nil)); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := s.st.GafferOutcomesFor(user.ID)
+	id := rows[0].ID
+	steer := "## Tell: Logs\n\nUse the existing logger.\n\n## Send back: Logs / code\n\nThe logger is wrong.\n"
+	out, err := s.executeMCPFactory(ctx, write, "reet_check_work_order", map[string]any{"work_order": mcpWorkOrder("continues: "+id+"\n", steer)})
+	if err != nil || out["ok"] != true || !strings.Contains(out["note"].(string), "only when the work order is pasted in reet") || !strings.Contains(out["note"].(string), "reet_tell_pipeline_agent") {
+		t.Fatalf("check: %v %v", out, err)
+	}
+	if got := out["steering"].([]map[string]any); len(got) != 2 || got[0]["kind"] != "tell" || got[0]["pipeline"] != "Logs" || got[1]["kind"] != "sendBack" || got[1]["stage"] != "code" || got[1]["line"] != 9 {
+		t.Fatalf("steering: %+v", out["steering"])
+	}
+	for _, tc := range []struct{ tool, order string }{
+		{"reet_add_pipelines", mcpWorkOrder("continues: "+id+"\n", steer+"\n"+mcpOrderBody)},
+		{"reet_start_outcome", mcpWorkOrder("objective: Ship it.\n", mcpOrderBody+"\n"+steer)},
+	} {
+		args := mcpOrderArgs(project, tc.order)
+		args["outcome_id"] = id
+		_, err := s.executeMCPFactory(ctx, write, tc.tool, args)
+		if err == nil || !strings.Contains(err.Error(), "reet_tell_pipeline_agent and reet_send_pipeline_back") {
+			t.Fatalf("%s: %v", tc.tool, err)
+		}
+	}
+	if o, _ := s.st.GafferOutcomeFor(user.ID, id); len(o.Sessions) != 1 {
+		t.Fatalf("a pipeline was added: %d", len(o.Sessions))
+	}
+}

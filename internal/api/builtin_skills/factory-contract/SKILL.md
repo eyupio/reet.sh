@@ -30,6 +30,9 @@ Over MCP it is applied only for a connection the person has allowed to choose th
 
 Send one work order at a time. Everything in it is read as data and shown to the person.
 
+This skill is also served at the fixed address `<this controller>/skills/integrated-outcome`, the same files as
+`<this controller>/eyupio/factory-contract`.
+
 The prompt that sent you here ends with a **Task:** line. If nothing follows it, ask the person for the task once and
 do not make one up. If its **Context** has no **Project** line, leave `project:` out: the person chooses it.
 
@@ -57,14 +60,15 @@ the agent doing the work sees only the objective and that brief.
 | [tiers-and-crew.md](tiers-and-crew.md) | You want to say how demanding a stage is and why, or suggest which agents should do it and their backups. |
 | [pathways.md](pathways.md) | The person has a saved pathway of their own stages and wants the work to follow it. |
 | [work-report.md](work-report.md) | The person pastes a work report to you, or you want to know what one says. |
-| [continuing.md](continuing.md) | You are answering a work report with more work. |
+| [continuing.md](continuing.md) | You are answering a work report with more work, or with a correction to a running pipeline. |
 | [mcp.md](mcp.md) | reet's tools are connected to you. |
 
 ## Continuing from a work report
 
 The person may paste a **work report** back to you. Read what is done, what failed and what waits for them. If more
 work is needed, answer with a new work order whose header has `continues: <outcome id>` from the report. Its
-pipelines are added to that outcome. Do not repeat finished work. See [continuing.md](continuing.md).
+pipelines are added to that outcome, and its `## Tell:` and `## Send back:` sections can correct running pipelines
+once the person ticks them. Do not repeat finished work. See [continuing.md](continuing.md).
 
 ## Other reet skills
 

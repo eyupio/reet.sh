@@ -1205,7 +1205,7 @@
   .copied{color:var(--ink)}.copied:empty{position:absolute;width:0;height:0;overflow:hidden}
   .route{display:grid;grid-template-columns:1fr 1fr;justify-self:stretch}.route label{padding:8px 12px;line-height:1.3;gap:10px}.route input{flex:none}
   .bring{margin:0;padding-left:22px;display:grid;gap:20px;min-width:0}.bring>li{min-width:0}.bring>li>*+*{margin-top:8px}.bring>li::marker{font-weight:600}.bring h3{margin:0;font:600 14px/1.5 var(--sans)}
-  .prompt{font:13px/1.5 var(--mono);resize:vertical}
+  .prompt{font:14px/1.5 var(--mono);resize:vertical}
   .field{display:grid;gap:6px;min-width:0;align-content:start}
   .swap{display:grid;min-width:0}.swap-one{grid-area:1/1;display:grid;gap:12px;align-content:start;min-width:0}.swap-one.off{visibility:hidden}.ghost::before{content:attr(data-ghost)}
   .order-summary{padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--tint);color:var(--ink)}.order-summary .mark{color:var(--good);font-weight:700}.order-summary:focus-visible,.warning[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

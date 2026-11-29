@@ -1,0 +1,25 @@
+package api
+
+import (
+	"net/http"
+	"os"
+
+	"github.com/eyupio/reet.sh/internal/opencodeusage"
+)
+
+// registerOpencodeUsageRoutes reads the opencode store on the controller's own
+// machine. The Usage page shows it beside the agents' reported counts. Like the
+// Ollama Cloud figure, it is an instance-wide read: any account session that is
+// not a viewer may see it, because the store belongs to the controller user.
+func (s *server) registerOpencodeUsageRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v2/usage/opencode", s.terminalAccess(s.sameOriginRead(s.opencodeUsage), true))
+}
+
+func (s *server) opencodeUsage(w http.ResponseWriter, r *http.Request) {
+	summary, err := opencodeusage.Collect(os.Getenv)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "opencode usage could not be read")
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
+}

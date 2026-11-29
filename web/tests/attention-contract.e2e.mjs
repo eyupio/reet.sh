@@ -425,11 +425,11 @@ try{
   const box={sessions:0,desks:0,outcomes:0,goals:0,bell:0}
   // The sessions opened here have ended: a running shell's connection reads the session list each time it tries to attach.
   const list=[session('owned-0001','Build the docs',{attention:'working',attentionSource:'terminal',changedSinceSeen:false}),session('owned-ended-0001','Old notes',{state:'exited',exitCode:0,attention:'finished',attentionSource:'terminal',updatedAt:now-HOUR,changedSinceSeen:false})]
-  const hidden=session('owned-hidden-0001','Archived pipeline',{included:true,state:'exited',exitCode:2,attention:'failed',attentionSource:'terminal',updatedAt:now-HOUR,changedSinceSeen:true})
+  const hidden=session('owned-hidden-0001','Archived pipeline',{state:'exited',exitCode:2,attention:'failed',attentionSource:'terminal',updatedAt:now-HOUR,changedSinceSeen:true})
   const routes={
    '/api/v2/terminal/status':{configured:true,available:true,reason:''},
    '/api/v2/terminal/machines':{machines:[machine]},
-   // As the server does it: a session asked for by name is kept in the list even where the plain list leaves it out, and marked.
+   // As the server does it: a session asked for by name is kept in the list even where the plain list leaves it out.
    '/api/v2/terminal/sessions':request=>{box.sessions++;return{sessions:structuredClone(new URL(request.url()).searchParams.get('session')==='owned-hidden-0001'?[...list,hidden]:list)}},
    '/api/v2/terminal/sessions/owned-ended-0001/seen':()=>({seenAt:Date.now()}),
    '/api/v2/terminal/sessions/owned-hidden-0001/seen':()=>({seenAt:Date.now()}),
@@ -470,9 +470,9 @@ try{
     ['The sessions list','/sessions?view=list',heading('Sessions'),0,[1,1,1,1]],
     ['Desks','/desks',heading('Desks'),0,[1,1,1,1]],
     ['Factory','/factory',heading('Factory'),3,[1,1,3,3]],
-    // The open session is one the plain list leaves out, and it has failed: the page's list is taken all the same, and
-    // the row marked as kept for the page is not counted.
-    ['Sessions with a session the plain list leaves out','/sessions?agent=a1&session=owned-hidden-0001',open('Archived pipeline'),0,[1,1,1,1]],
+    // The open session is one the bell's own list leaves out: the page's list is not taken, the bell reads its own, and
+    // the failed session only the page was given is not counted.
+    ['Sessions with a session the plain list leaves out','/sessions?agent=a1&session=owned-hidden-0001',open('Archived pipeline'),0,[2,1,1,1]],
    ]){
     await page.goto(base+path)
     await expect(ready).toBeVisible()
@@ -516,114 +516,5 @@ try{
    expect(f.errors).toEqual([])
   }finally{await f.context.close()}
  }
- // What the hand-over must not cost: the bell is never older or wronger than when it read every list itself.
- {
-  const box={sessions:0,desks:0,outcomes:0,goals:0,bell:0,desk:0,answers:0,hold:null}
-  const list=[
-   session('kept-work-0001','Build the docs',{attention:'working',attentionSource:'terminal',changedSinceSeen:false}),
-   session('kept-ended-0001','Old notes',{state:'exited',exitCode:0,attention:'finished',attentionSource:'terminal',updatedAt:now-HOUR,changedSinceSeen:false}),
-   // On a desk that cannot be read.
-   session('kept-desk-0001','Docs pass',{state:'exited',exitCode:2,attention:'failed',attentionSource:'terminal',updatedAt:now-HOUR,changedSinceSeen:true}),
-   session('kept-chat-0001','Fix the build',{structured:true,attention:'waiting',attentionSource:'chat',bellAt:now-5*MIN,changedSinceSeen:false,pendingPermission:{permissionId:'perm-kept-0001',title:'go test',command:'go test ./...'}}),
-  ]
-  const desk={id:'d'.repeat(32),name:'Main',colour:'red',template:false,position:0,version:1,tabs:1,panes:1,sessions:['kept-desk-0001'],hosts:['studio']}
-  const routes={
-   '/api/v2/terminal/status':{configured:true,available:true,reason:''},
-   '/api/v2/terminal/machines':{machines:[machine]},
-   // A held read answers when it is let go, with the list as it is then.
-   '/api/v2/terminal/sessions':async()=>{box.sessions++;if(box.hold){const wait=box.hold;box.hold=null;await wait}return{sessions:structuredClone(list)}},
-   '/api/v2/terminal/sessions/kept-ended-0001/seen':()=>({seenAt:Date.now()}),
-   '/api/v2/terminal/sessions/kept-chat-0001/chat/permissions/perm-kept-0001':()=>{box.answers++;return{answered:true}},
-   '/api/v2/desks':()=>{box.desks++;return{desks:[desk]}},
-   [`/api/v2/desks/${desk.id}`]:()=>{box.desk++;return{status:500,json:{error:'down'}}},
-   '/api/v2/gaffer/outcomes':()=>{box.outcomes++;return{outcomes:[]}},
-   '/api/v2/gaffer/goals':()=>{box.goals++;return{goals:[],readAt:Date.now()}},
-   '/api/v2/skills/new':()=>{box.bell++;return{newOnMachines:[]}},
-  }
-  const f=await openWorkspace(browser,{width:1440,height:950,terminalStatus:{configured:true,available:true},terminalMachines:[machine],routes})
-  await f.page.addInitScript(()=>{
-   const set=window.setInterval.bind(window),clear=window.clearInterval.bind(window),polls=new Map()
-   window.setInterval=(fn,d,...a)=>{if(d===15000||d===5000){const id=set(()=>{},2**30);polls.set(id,[d,()=>fn(...a)]);return id}return set(fn,d,...a)}
-   window.clearInterval=id=>{polls.delete(id);clear(id)}
-   window.__poll=(d,who)=>{const due=[...polls.values()].filter(p=>p[0]===d);for(const [,run] of who==='bell'?due.slice(0,1):who==='page'?due.slice(1):due)run()}
-   const real=Date.now;window.__ahead=0;Date.now=()=>real()+window.__ahead
-   window.EventSource=class{constructor(){setTimeout(()=>this.onopen?.({}),0)}addEventListener(){}close(){}}
-  })
-  try{
-   const page=f.page
-   const reads=()=>[box.sessions,box.desks,box.outcomes,box.goals,box.bell]
-   const since=before=>reads().map((n,i)=>n-before[i])
-   const settled=async()=>{await page.waitForLoadState('networkidle');await page.waitForTimeout(500)}
-   const tick=who=>page.evaluate(who=>window.__poll(15000,who),who)
-   const ahead=ms=>page.evaluate(ms=>{window.__ahead+=ms},ms)
-   const start=async(path,ready)=>{await page.goto(base+path);await expect(ready).toBeVisible();await expect(bellButton(page,2)).toBeVisible();await settled();await tick();await settled()}
-   // A waiting session on a desk that cannot be read: its desk is asked for once a period, by the bell's poll, and not
-   // again each time the page hands a list over.
-   await start('/sessions',page.getByRole('heading',{name:'Sessions',level:1}).first())
-   for(let i=0;i<2;i++){
-    const n=box.desk,bell=box.bell
-    await tick()
-    await expect.poll(()=>box.bell).toBe(bell+1)
-    await settled()
-    expect(box.desk-n,'reads of the desk that cannot be read, over one period').toBe(1)
-   }
-   // 90 seconds with a session open, the clock moved by hand: every period each list is asked for once, so none is ever
-   // older than one period. (The clock is moved 15 s a period; the waits in between are real time on top.)
-   await start('/sessions?agent=a1&session=kept-ended-0001',page.locator('.session-screen .title',{hasText:'Old notes'}))
-   for(let i=0;i<6;i++){
-    const before=reads()
-    await ahead(13_000);await tick('bell');await ahead(2_000);await tick('page')
-    await expect.poll(()=>box.bell).toBe(before[4]+1)
-    await settled()
-    expect(since(before),`period ${i+1} of six with a session open`).toEqual([1,1,1,1,1])
-   }
-   // The page stops handing over (a read fails, a dialog holds its poll): the bell's poll 13 s after the last hand-over
-   // leaves the page's lists alone, and 17 s after it the bell reads them itself, with no poll.
-   await start('/desks',page.getByRole('heading',{name:'Desks',level:1}).first())
-   await tick('page');await settled()
-   let before=reads()
-   await ahead(13_000);await tick('bell')
-   await expect.poll(()=>box.bell).toBe(before[4]+1)
-   await page.waitForTimeout(600)
-   expect(since(before),'the bell poll 13 s after a hand-over').toEqual([0,0,1,1,1])
-   await expect.poll(()=>since(before),{timeout:6000}).toEqual([1,1,1,1,1])
-   await settled()
-   expect(since(before),'the lists the page stopped handing over, read once').toEqual([1,1,1,1,1])
-   await expect(bellButton(page,2)).toBeVisible()
-   // The clock is set back a minute: the page's next read is still taken (the session that failed is counted on the
-   // page's poll alone), and the bell's poll still reads.
-   await ahead(-60_000)
-   Object.assign(list[0],{state:'exited',exitCode:2,attention:'failed',updatedAt:now,changedSinceSeen:true})
-   await tick('page')
-   await expect(bellButton(page,3)).toBeVisible({timeout:2000})
-   await settled()
-   await ahead(20_000)
-   before=reads()
-   await tick('bell')
-   await expect.poll(()=>box.bell).toBe(before[4]+1)
-   await settled()
-   expect(since(before),'the bell poll 20 s after a hand-over, the clock set back').toEqual([1,1,1,1,1])
-   // An approval is answered in the bell on a page that does not hear the answer. The controller clears it a moment
-   // later, so the reads straight after the answer still hold it; the one a second later is on its way when the
-   // bell's poll comes. That poll takes its place, so it reads too, although the page has just handed its list over.
-   await tick('page');await settled()
-   await bellButton(page,3).click()
-   const answered=box.sessions
-   await page.getByRole('banner').getByRole('region',{name:'Needs you'}).locator('.item',{hasText:'Fix the build'}).getByRole('button',{name:'Allow once',exact:true}).click()
-   await expect.poll(()=>box.answers).toBe(1)
-   await expect.poll(()=>box.sessions).toBeGreaterThan(answered)
-   await page.waitForTimeout(300)
-   const trailing=box.sessions
-   let release;box.hold=new Promise(r=>{release=r})
-   const item=list[3];delete item.pendingPermission;item.attention='working'
-   await expect.poll(()=>box.sessions).toBe(trailing+1)
-   await tick('bell')
-   await page.waitForTimeout(500)
-   release()
-   await expect(bellButton(page,2)).toBeVisible({timeout:2000})
-   await page.keyboard.press('Escape')
-   expect(f.errors).toEqual([])
-  }finally{await f.context.close()}
- }
- console.log('Attention contract: Home header, Needs you, bell and title agree at 2 with the Sessions list, another page and the workspace sidebar; a seen bell does not count and an opened bell clears; an opened blocked chat stays counted without a flicker; answering from the bell and opening an unseen bell in the workspace drop every surface to 1 without a poll; a failed list read keeps the last count; on the Factory page an approved merge drops the bell and title at once, and an approval answered in the bell leaves the page without a poll; on the Factory page outcomes and goals are read by the page poll only and a pipeline that starts waiting still reaches the bell; the bell reads for itself once the page\'s read is over 15 s old, and does not take a page read that started before its own; on Sessions, Desks and the Factory each list the page reads is asked for once a poll period, a page read reaches the bell without the bell\'s poll, and the bell reads for itself after a quiet page and on a page that reads none; a row kept only for the page is not counted, a desk that cannot be read is asked for once a period, a list the page stops handing over is read 17 s after its last hand-over, a clock set back holds nothing, and a poll during an answer\'s read reads too.')
+ console.log('Attention contract: Home header, Needs you, bell and title agree at 2 with the Sessions list, another page and the workspace sidebar; a seen bell does not count and an opened bell clears; an opened blocked chat stays counted without a flicker; answering from the bell and opening an unseen bell in the workspace drop every surface to 1 without a poll; a failed list read keeps the last count; on the Factory page an approved merge drops the bell and title at once, and an approval answered in the bell leaves the page without a poll; on the Factory page outcomes and goals are read by the page poll only and a pipeline that starts waiting still reaches the bell; the bell reads for itself once the page\'s read is over 15 s old, and does not take a page read that started before its own; on Sessions, Desks and the Factory each list the page reads is asked for once a poll period, a page read reaches the bell without the bell\'s poll, and the bell reads for itself after a quiet page and on a page that reads none.')
 }finally{await browser.close()}

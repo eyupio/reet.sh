@@ -352,10 +352,6 @@ func currentGeneration(tx *sql.Tx, uid int64, agentID string, generation int64) 
 }
 
 type TerminalSession struct {
-	// Included marks the one row a listing kept only because it was asked for
-	// by id (TerminalSessionsForListing): the plain list leaves it out, so a
-	// reader that counts from the list knows not to count it. Never stored.
-	Included      bool                       `json:"included,omitempty"`
 	RemoveHistory bool                       `json:"removeHistory"`
 	ID            string                     `json:"id"`
 	AgentID       string                     `json:"agentId"`
@@ -539,24 +535,9 @@ const listingHideFactorySessions = ` AND (terminal_sessions.id=? OR NOT (
 // TerminalSessionsForListing is the list the Home and Sessions pages read. It
 // applies the Factory filter before LIMIT so stale rows cannot crowd out live ones.
 // A non-empty include keeps that one session, for a direct link to an archived
-// or deleted outcome's session, and marks it Included when the list without
-// include would have left it out.
+// or deleted outcome's session.
 func (s *Store) TerminalSessionsForListing(uid int64, include string) ([]TerminalSession, error) {
-	list, err := s.terminalSessionsFor(uid, listingHideFactorySessions, include)
-	if err != nil || include == "" {
-		return list, err
-	}
-	for i := range list {
-		if list[i].ID != include {
-			continue
-		}
-		var plain int
-		if err := s.readStmts.queryRow(`SELECT COUNT(*) FROM terminal_sessions WHERE user_id=? AND id=?`+listingHideFactorySessions, uid, include, "").Scan(&plain); err != nil {
-			return nil, err
-		}
-		list[i].Included = plain == 0
-	}
-	return list, nil
+	return s.terminalSessionsFor(uid, listingHideFactorySessions, include)
 }
 
 func (s *Store) terminalSessionsFor(uid int64, filter string, extra ...any) ([]TerminalSession, error) {

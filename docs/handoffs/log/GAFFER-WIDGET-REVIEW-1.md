@@ -43,3 +43,7 @@ After review: the panel's clearance counts only a dock in the lower half of the 
 option), so a marked region above it, such as a decision under the session header, no longer squeezes the panel
 against the top; `gaffer-widget-ux.e2e.mjs` checks it. The announcement line is cleared when a message is sent or a
 tool is answered, so two replies in a row with the same words are both announced.
+
+After CI: `stage-follow` failed in CI (not locally) because the lifted panel had moved up whole and covered the stage
+tracker it clicks. The panel's top now stays where its preset puts it and only its foot comes up (`--gaffer-lift`), so
+a lifted panel covers a part of what it covered before and nothing new.

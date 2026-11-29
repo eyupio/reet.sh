@@ -493,15 +493,16 @@
 
 <style>
 
-  /* Both rest on the same floor, and both rise above a composer or action dock that grows beneath them. */
-  .gaffer-launcher,.gaffer-chat{--gaffer-rest:calc(var(--bottom-chrome,0px) - var(--gaffer-reserve,0px) + 40px);--gaffer-floor:var(--launcher-clearance,var(--gaffer-rest))}
+  /* Both rest on the same floor, and both rise above a composer or action dock that grows beneath them. The panel's
+     top stays where it was and its foot comes up (--gaffer-lift), so lifting it covers nothing it did not cover before. */
+  .gaffer-launcher,.gaffer-chat{--gaffer-rest:calc(var(--bottom-chrome,0px) - var(--gaffer-reserve,0px) + 40px);--gaffer-floor:var(--launcher-clearance,var(--gaffer-rest));--gaffer-lift:calc(var(--gaffer-floor) - var(--gaffer-rest))}
   .gaffer-anchor-space{position:fixed;inset:auto 0 0;height:var(--bottom-chrome,0px);pointer-events:none;z-index:-1}
   .gaffer-launcher{position:fixed;z-index:18;right:calc(20px + env(safe-area-inset-right,0px));bottom:var(--gaffer-floor);display:flex;width:56px;height:56px;padding:0;border:0;border-radius:50%;background:var(--card);box-shadow:0 5px 22px var(--scrim);cursor:pointer}
   .gaffer-launcher[data-side=left]{right:auto;left:calc(20px + env(safe-area-inset-left,0px))}
-  .gaffer-chat{box-sizing:border-box;position:fixed;z-index:30;inset:auto calc(16px + env(safe-area-inset-right,0px)) var(--gaffer-floor) auto;margin:0;width:min(28rem,calc(100vw - 32px));height:min(42rem,calc(100dvh - var(--gaffer-floor) - 24px));min-width:min(22rem,calc(100vw - 32px));min-height:min(26rem,calc(100dvh - var(--gaffer-floor) - 24px));max-width:calc(100vw - 32px);max-height:calc(100dvh - var(--gaffer-floor) - 24px);padding:0;border:1px solid var(--line-strong);border-radius:12px;background:var(--card);color:var(--ink);box-shadow:0 16px 64px var(--scrim);overflow:hidden;resize:both}
+  .gaffer-chat{box-sizing:border-box;position:fixed;z-index:30;inset:auto calc(16px + env(safe-area-inset-right,0px)) var(--gaffer-floor) auto;margin:0;width:min(28rem,calc(100vw - 32px));height:calc(min(42rem,calc(100dvh - var(--gaffer-rest) - 24px)) - var(--gaffer-lift));min-width:min(22rem,calc(100vw - 32px));min-height:min(26rem,calc(100dvh - var(--gaffer-floor) - 24px));max-width:calc(100vw - 32px);max-height:calc(100dvh - var(--gaffer-floor) - 24px);padding:0;border:1px solid var(--line-strong);border-radius:12px;background:var(--card);color:var(--ink);box-shadow:0 16px 64px var(--scrim);overflow:hidden;resize:both}
   .gaffer-chat[open]{display:flex;flex-direction:column}.gaffer-chat[data-side=left]{inset:auto auto var(--gaffer-floor) calc(16px + env(safe-area-inset-left,0px))}
-  .gaffer-chat[data-size=compact]{width:min(24rem,calc(100vw - 32px));height:min(32rem,calc(100dvh - var(--gaffer-floor) - 24px))}
-  .gaffer-chat[data-size=expanded]{width:min(46rem,calc(100vw - 32px));height:min(52rem,calc(100dvh - var(--gaffer-floor) - 24px))}
+  .gaffer-chat[data-size=compact]{width:min(24rem,calc(100vw - 32px));height:calc(min(32rem,calc(100dvh - var(--gaffer-rest) - 24px)) - var(--gaffer-lift))}
+  .gaffer-chat[data-size=expanded]{width:min(46rem,calc(100vw - 32px));height:calc(min(52rem,calc(100dvh - var(--gaffer-rest) - 24px)) - var(--gaffer-lift))}
   .gaffer-chat[data-full]{inset:16px; width:calc(100vw - 32px);height:calc(100dvh - 32px);max-height:calc(100dvh - 32px);resize:none}
   .gaffer-chat::backdrop{background:var(--scrim)}
   .chat-head{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);flex:none;background:linear-gradient(180deg,var(--card-raised),var(--bg-sunk));cursor:grab;touch-action:none;user-select:none;transition:box-shadow .15s ease}

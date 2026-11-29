@@ -19,3 +19,4 @@ pathways-choice
 home-followups
 home-waiting
 gaffer-widget-ux
+launcher-rows

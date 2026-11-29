@@ -614,10 +614,11 @@ try{
   // The prompt for an outside agent: the skill's use line for this controller, what to give back, then what the dialog
   // holds and no more. It is the second way to start: the project, the prompt shown before it is copied (with the
   // word that the address is only local), then the work order. A copy is remembered, so the dialog opens there again.
-  const use=`Run \`npx skills@1.7.4 use "${new URL(base).origin}/eyupio/factory-contract" --skill "factory-contract"\` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.\n\nThen write a reet work order for the task I describe, and give it back to me in one code block to paste into reet.\n\nContext:\n`
+  const use=`Run \`npx skills@1.7.4 use "${new URL(base).origin}/eyupio/factory-contract" --skill "factory-contract"\` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.\n\nThen write a reet work order for the task at the end of this message, and give it back to me in one code block to paste into reet. If the task is empty, ask me for it once and do not make one up.\n\nContext:\n`
+  const named='- Pathways switched on (name one in the work order only if my task asks for it):\n  - Careful review\n'
   // The crew the machine can run, one line per agent with the id the work order needs, and what to do with it.
   const crewBlock='Crew you can suggest (in crew:, name an agent by the id in backticks and write a model whole, slashes included):\n- Claude Code (`claude`): models opus, claude-model; efforts low, medium, high, max\n- OpenCode (`opencode`): models: any the agent accepts; efforts: any the agent accepts\nSuggest a crew only from this list, and leave crew out of the work order otherwise.\n'+crewOptions.note
-  const copiedLine='✓ Copied. Give it to your agent with the task you want done, then paste the work order it writes below.'
+  const copiedLine='✓ Copied. Paste it to your agent and write your task on its last line, then paste the work order it writes below.'
   const bringWay=dialog=>dialog.getByRole('radio',{name:'Bring a plan from your agent',exact:true}).check()
   const local='This controller’s address works only on your network. An agent running somewhere else cannot fetch the skill from it.'
   for(const [width,theme] of [[1440,'light'],[390,'dark']]){
@@ -630,11 +631,11 @@ try{
       await expect(dialog.getByRole('list',{name:'Steps',exact:true})).toContainText('Work order')
       // The prompt is shown before anything is copied, and so is the word about the address.
       const prompt=dialog.getByRole('textbox',{name:'Prompt for your agent',exact:true})
-      await expect(prompt).toHaveValue(`${use}- Pathways switched on: Careful review\n- Tiers with a saved crew: heavy, standard, light\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.`)
+      await expect(prompt).toHaveValue(`${use}${named}- Tiers with a saved crew: heavy, standard, light\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.\n\nTask:\n`)
       await expect(dialog.getByText(local,{exact:true})).toBeVisible()
       await expect(dialog.getByRole('button',{name:'Read the work order',exact:true})).toBeDisabled()
       await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-reports')
-      const whole=`${use}- Project: reports-api\n- Pathways switched on: Careful review\n- Tiers with a saved crew: heavy, standard, light\n\n${crewBlock}`
+      const whole=`${use}- Project: reports-api\n${named}- Tiers with a saved crew: heavy, standard, light\n\n${crewBlock}\n\nTask:\n`
       await expect(prompt).toHaveValue(whole)
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/bring-${width}-${theme}.png`})
       const button=dialog.getByRole('button',{name:'Copy the prompt',exact:true})
@@ -731,7 +732,7 @@ try{
       const dialog=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
       await bringWay(dialog)
       const shown=dialog.getByRole('textbox',{name:'Prompt for your agent',exact:true})
-      await expect(shown).toHaveValue(`${use}- Pathways switched on: Careful review\n- Tiers with a saved crew: heavy, standard, light\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.`)
+      await expect(shown).toHaveValue(`${use}${named}- Tiers with a saved crew: heavy, standard, light\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.\n\nTask:\n`)
       await dialog.getByRole('button',{name:'Copy the prompt',exact:true}).click()
       await expect(dialog.getByText('This browser did not let reet copy it. It is selected above: copy it by hand.',{exact:true})).toBeVisible()
       await expect(shown).toBeFocused()

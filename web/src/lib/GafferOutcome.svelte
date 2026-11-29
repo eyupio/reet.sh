@@ -123,7 +123,7 @@
   const localOrigin = privateHost(location.hostname)
   const copyLine = $derived(copyFailed ? 'This browser did not let reet copy it. It is selected above: copy it by hand.'
     : copiedText && promptText && copiedText !== promptText ? '! The prompt has changed since you copied it. Copy it again.'
-    : copiedText ? '✓ Copied. Give it to your agent with the task you want done, then paste the work order it writes below.'
+    : copiedText ? '✓ Copied. Paste it to your agent and write your task on its last line, then paste the work order it writes below.'
     : earlier ? 'You copied this prompt earlier. Paste the work order below, or copy the prompt again.' : '')
   // Where a plan has got to, as the controller reports it, and how long it has been. A failed plan keeps its step, so the
   // list shows which one failed.
@@ -835,7 +835,7 @@
             <ol class="bring">
               <li><h3>Choose the project it is for</h3>{@render where('project')}{@render repo()}</li>
               <li><h3>Copy this prompt to your agent</h3>
-                <p class="hint">It tells your agent how to write a work order, and names your project, your pathways and the agents its machine can run. Nothing else about your account is in it.</p>
+                <p class="hint">It tells your agent how to write a work order, and names your project, your pathways and the agents its machine can run. Nothing else about your account is in it. Your task goes on its last line, once you have pasted it.</p>
                 <textarea class="prompt" readonly rows="8" aria-label="Prompt for your agent" value={promptText} placeholder="Reading what this project’s machine can run…" bind:this={promptBox}></textarea>
                 {#if localOrigin}<p class="hint">This controller’s address works only on your network. An agent running somewhere else cannot fetch the skill from it.</p>{/if}
                 <div class="actions"><button class="btn" type="button" onclick={() => void copyOutsidePrompt()}>{copiedText || earlier ? 'Copy again' : 'Copy the prompt'}</button></div>

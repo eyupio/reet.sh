@@ -3241,6 +3241,31 @@ try {
     console.log('ok - input from a pane that is not the focused one is not sent on')
   }
 
+  // ── a lower pane's menu stays inside the viewport, and scrolls when the window is shorter than it ──
+  {
+    reset()
+    desks.get('desk-split').doc.tabs[0].root = { split: 'down', ratio: 0.65, a: leaf('pane-a'), b: leaf('pane-b') }
+    await openSplit()
+    await pane('pane-b').getByRole('button', { name: 'Actions for beta' }).click()
+    const menu = page.getByRole('menu', { name: 'Actions for beta' })
+    await expect(menu).toBeVisible()
+    await expect.poll(() => menu.evaluate(el => {
+      const r = el.getBoundingClientRect()
+      return r.top >= 8 && r.bottom <= innerHeight - 8
+    })).toBe(true)
+    await expect(menu.getByRole('menuitem', { name: 'Close' })).toBeInViewport()
+    await expect(menu.getByRole('menuitemradio', { name: 'No colour' })).toBeInViewport()
+    await page.setViewportSize({ width: 1360, height: 180 })
+    await expect.poll(() => menu.evaluate(el => {
+      const r = el.getBoundingClientRect()
+      return r.top >= 8 && r.bottom <= innerHeight - 8 && el.scrollHeight > el.clientHeight
+    })).toBe(true)
+    await menu.getByRole('menuitem', { name: 'Close' }).scrollIntoViewIfNeeded()
+    await expect(menu.getByRole('menuitem', { name: 'Close' })).toBeInViewport()
+    await page.setViewportSize({ width: 1360, height: 860 })
+    await page.keyboard.press('Escape')
+    console.log('ok - a lower pane menu stays inside the viewport and scrolls when the window is shorter')
+  }
 
   await commandBarPart()
   await paneLogPart()

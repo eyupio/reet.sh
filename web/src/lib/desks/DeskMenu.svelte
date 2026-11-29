@@ -17,9 +17,28 @@
     children: Snippet
   } = $props()
 
+  const EDGE = 8
   let menu = $state<HTMLElement>()
+  let vw = $state(typeof window === 'undefined' ? 1024 : innerWidth)
+  let vh = $state(typeof window === 'undefined' ? 768 : innerHeight)
+  let size = $state({ w: 240, h: 320 })
   const items = () => [...(menu?.querySelectorAll<HTMLElement>('[role^=menuitem]:not(:disabled)') ?? [])]
   onMount(() => { void tick().then(() => items()[0]?.focus()) })
+
+  function measure() {
+    if (!menu) return
+    const w = menu.offsetWidth, h = menu.offsetHeight
+    if (w !== size.w || h !== size.h) size = { w, h }
+  }
+  $effect(() => {
+    const el = menu
+    if (!el) return
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  })
 
   function keys(event: KeyboardEvent) {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onclose(true); return }
@@ -32,12 +51,22 @@
     const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1
     list[event.key === 'Home' ? 0 : event.key === 'End' ? list.length - 1 : (at + step + list.length) % list.length]?.focus()
   }
-  // Kept inside the window, whatever the point.
-  const left = $derived(Math.min(Math.max(8, x), Math.max(8, innerWidth - 248)))
-  const top = $derived(Math.min(Math.max(8, y), Math.max(8, innerHeight - 320)))
+  // Kept inside the window from its measured size: opens above the opener when it will not fit below, or clamps into
+  // the viewport and scrolls when the viewport is shorter than the menu.
+  const left = $derived(Math.min(Math.max(EDGE, x), Math.max(EDGE, vw - EDGE - size.w)))
+  const top = $derived.by(() => {
+    const maxTop = Math.max(EDGE, vh - EDGE - size.h)
+    if (y <= maxTop) return Math.max(EDGE, y)
+    const above = opener ? opener.getBoundingClientRect().top - 4 - size.h : -1
+    if (above >= EDGE) return Math.min(above, maxTop)
+    return maxTop
+  })
 </script>
 
-<svelte:window onpointerdown={event => { if (menu && !menu.contains(event.target as Node) && !opener?.contains(event.target as Node)) onclose(false) }} />
+<svelte:window
+  onresize={() => { vw = innerWidth; vh = innerHeight }}
+  onpointerdown={event => { if (menu && !menu.contains(event.target as Node) && !opener?.contains(event.target as Node)) onclose(false) }}
+/>
 
 <div class="desk-menu" role="menu" aria-label={label} tabindex="-1" bind:this={menu} style={`left:${left}px;top:${top}px`} onkeydown={keys}>
   {@render children()}
@@ -48,7 +77,8 @@
 </div>
 
 <style>
-  .desk-menu { position: fixed; z-index: 60; min-width: 210px; max-width: 280px; display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--card-raised); box-shadow: 0 14px 34px var(--scrim); font-size: 14px; }
+  .desk-menu { position: fixed; z-index: 60; box-sizing: border-box; min-width: 210px; max-width: min(280px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--card-raised); box-shadow: 0 14px 34px var(--scrim); font-size: 14px; }
+  .desk-menu > :global(*) { flex-shrink: 0; }
   .desk-menu :global(:is(button, a)[role^='menuitem']:not(.colours button)) { min-height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font: inherit; text-align: left; text-decoration: none; display: flex; align-items: center; gap: 8px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .desk-menu :global(:is(button, a)[role^='menuitem']:not(.colours button):hover:not(:disabled)) { background: var(--line-soft); }
   .desk-menu :global(:is(button, a)[role^='menuitem']:not(.colours button):focus-visible) { background: var(--line-soft); outline: 2px solid var(--accent-text); outline-offset: -2px; }

@@ -329,42 +329,53 @@ func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.OutcomeID != "" {
-		o, e := s.st.GafferOutcomeFor(uid, in.OutcomeID)
-		if e != nil {
+		if _, e := s.st.GafferOutcomeFor(uid, in.OutcomeID); e != nil {
 			writeErr(w, 404, "Outcome unavailable.")
 			return
 		}
 		changed := false
-		_, e = s.st.UpdateGafferOutcomeFor(uid, o.ID, o.Revision, func(next *store.GafferOutcome) bool {
-			for i := range next.Sessions {
-				p := &next.Sessions[i]
-				if p.Key != in.Pipeline || in.Stage <= p.Stage || in.Stage >= len(p.Stages) {
-					continue
-				}
-				st := &p.Stages[in.Stage]
-				if st.State != "pending" {
-					return false
-				}
-				guidance := []skillbuddy.Skill{}
-				size := 0
-				for _, old := range st.SkillGuidance {
-					if old.ID != sk.ID {
-						guidance = append(guidance, old)
-						size += len(skillbuddy.Prompt(old))
+		// The controller records its own progress on the outcome as it runs, so
+		// the choice is applied to the record as it now stands, read again when
+		// the controller wrote in between; the stage is judged on that record.
+		e := store.ErrGafferOutcomeBusy
+		for attempt := 0; errors.Is(e, store.ErrGafferOutcomeBusy) && attempt < 5; attempt++ {
+			o, err := s.st.GafferOutcomeFor(uid, in.OutcomeID)
+			if err != nil {
+				e = err
+				break
+			}
+			changed = false
+			_, e = s.st.UpdateGafferOutcomeFor(uid, o.ID, o.Revision, func(next *store.GafferOutcome) bool {
+				for i := range next.Sessions {
+					p := &next.Sessions[i]
+					if p.Key != in.Pipeline || in.Stage <= p.Stage || in.Stage >= len(p.Stages) {
+						continue
 					}
-				}
-				if in.Action == "selected" {
-					if len(guidance) >= 2 || size+len(text) > gaffer.MaxStageGuidanceBytes {
+					st := &p.Stages[in.Stage]
+					if st.State != "pending" {
 						return false
 					}
-					guidance = append(guidance, sk)
+					guidance := []skillbuddy.Skill{}
+					size := 0
+					for _, old := range st.SkillGuidance {
+						if old.ID != sk.ID {
+							guidance = append(guidance, old)
+							size += len(skillbuddy.Prompt(old))
+						}
+					}
+					if in.Action == "selected" {
+						if len(guidance) >= 2 || size+len(text) > gaffer.MaxStageGuidanceBytes {
+							return false
+						}
+						guidance = append(guidance, sk)
+					}
+					st.SkillGuidance = guidance
+					changed = true
+					return true
 				}
-				st.SkillGuidance = guidance
-				changed = true
-				return true
-			}
-			return false
-		})
+				return false
+			})
+		}
 		if e != nil || !changed {
 			writeErr(w, 409, "The stage changed, or its guidance exceeds two skills / 6,000 bytes. Refresh and choose again.")
 			return

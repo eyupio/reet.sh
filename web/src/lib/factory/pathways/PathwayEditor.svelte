@@ -352,14 +352,16 @@
     const line = lineOf()
     if (!canvas || !line) return
     const cards = [...line.querySelectorAll<HTMLElement>('[data-stage-index]')].map(el => el.getBoundingClientRect())
-    let target = targetAt(item, x, y, cards, canvas.getBoundingClientRect(), phone), why = ''
+    // The line, not the canvas it sits in: above and below the line is not a drop, as the hint and the tests say.
+    const box = line.getBoundingClientRect()
+    let target = targetAt(item, x, y, cards, box, phone), why = ''
     if (target?.type === 'slot') {
       why = item.type === 'stage' ? canInsert(draft.stages, newStage(item.kind, draft.stages), target.at) : item.type === 'card' ? canMove(draft.stages, item.from, slotTo(item.from, target.at)) : ''
       if (why) target = null
     } else if (target) why = refusal(item, target.at)
     dragging = { item, x, y, target, why }
     bar = target?.type === 'slot' ? barAt(target.at, cards) : null
-    const box = line.getBoundingClientRect(), bottom = Math.max(...cards.map(c => c.bottom))
+    const bottom = Math.max(...cards.map(c => c.bottom))
     floor = !phone && cards.length && x >= box.left && x <= box.right && y >= box.top && y <= bottom ? bottom + 12 : 0
     const below = floor && ghost ? floor + ghost.height + 16 : cards.length ? bottom + 18 : box.top + box.height / 2
     // The hint has three places, each inside the window, none over the pointer, the insertion bar or the card that takes the

@@ -1051,7 +1051,7 @@ async function editorHintAbovePointer(theme){
   const cdp=await page.context().newCDPSession(page)
   const touchAt=(type,p)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:p?[{x:Math.round(p.x),y:Math.round(p.y)}]:[]})
   await item(page,'stage:design').scrollIntoViewIfNeeded()
-  const line=await page.locator('[data-pathway-line]').boundingBox()
+  const line=await page.locator('[data-pathway-line]').boundingBox(),before=await titles(page)
   for(const [lift,name] of [[20,'design'],[line.y-50,'review']]){
    await item(page,`stage:${name}`).scrollIntoViewIfNeeded()
    const from=centre(await item(page,`stage:${name}`).boundingBox())
@@ -1059,12 +1059,14 @@ async function editorHintAbovePointer(theme){
    await touchAt('touchStart',from)
    await page.waitForTimeout(400)
    for(let n=1;n<=10;n++)await touchAt('touchMove',{x:from.x+(to.x-from.x)*n/10,y:from.y+(to.y-from.y)*n/10})
-   await expect(hint(page)).toBeVisible()
+   await expect(hint(page)).toHaveText(`Drop on the line to add ${name==='design'?'Design':'Review'}.`)
    const h=await hint(page).boundingBox()
    await insideWindow(page,h)
    expect(to.x<h.x||to.x>h.x+h.width||to.y<h.y||to.y>h.y+h.height,`the hint covers the pointer at ${to.y}`).toBe(true)
    if(lift===20)await held(page,'p3-drag-hint-pointer-above',900,theme)
    await touchAt('touchEnd')
+   // Above the line is not a drop: the drag ends with the pathway as it was.
+   await expect.poll(()=>titles(page)).toEqual(before)
   }
   expect(w.errors).toEqual([])
  }finally{await w.context.close()}

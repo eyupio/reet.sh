@@ -35,6 +35,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/skillfetch"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalcontrol"
+	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/web"
 )
 
@@ -242,6 +243,12 @@ backup to preserve accounts, lists, teams and sync references.
 	case "branches":
 		if code := runBranches(args, os.Stdout); code != 0 {
 			os.Exit(code)
+		}
+	case terminalhost.PaneLogCopyCommand:
+		// Not in the help: a machine's tmux runs it to copy a pane's output to its log.
+		if err := terminalhost.CopyPaneLog(args, os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
 	default:
 		fmt.Fprintln(os.Stderr, "usage: reet serve | reet terminal | reet install | reet upgrade | reet doctor | reet healthcheck | reet scan | reet setup | reet backup | reet branches | reet version")

@@ -336,6 +336,7 @@
   pre { flex: 1 1 260px; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 0.875rem/1.6 var(--mono); }
   .advanced-fleet { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 12px; }
   .advanced-fleet > summary { cursor: pointer; min-height: 32px; color: var(--muted); font-weight: 600; font-size: 0.875rem; }
+  @media (pointer: coarse) { .advanced-fleet > summary, .maintenance > summary { padding: 12px 0; } }
   .banners { display: contents; }
   .error { padding: 12px; border: 1px solid var(--bad); border-radius: 8px; overflow-wrap: anywhere; }
   @media (max-width: 560px) {

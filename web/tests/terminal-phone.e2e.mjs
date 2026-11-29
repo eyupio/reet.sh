@@ -171,6 +171,9 @@ try{
  expect(tickets[0].cols).toBeGreaterThanOrEqual(50)
  // The first attach is not nudged: tmux repaints its grid on attach.
  await settle(page,frames);expect(frames.filter(frame=>frame.rows<tickets[0].rows)).toEqual([])
+ // In the light theme nothing under the last row is painted black: xterm's own sheet colours its viewport layer, which
+ // showed as a dark band where the screen is not a whole number of rows tall.
+ expect(await page.locator('.xterm-viewport').evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
  // Compact one-line chrome: each row is one 44 px target plus its border (at most 46), and every toolbar, key and header control is 44 × 44 px or larger.
  for(const selector of ['.pane>header','.terminal-toolbar','.mobile-keys'])expect((await box(page,selector)).height).toBeLessThanOrEqual(46)
  for(const control of await page.locator('.terminal-toolbar button,.mobile-keys button').all()){const size=await control.boundingBox();expect(size.height).toBeGreaterThanOrEqual(44);expect(size.width).toBeGreaterThanOrEqual(44)}
@@ -568,6 +571,21 @@ try{
   expect(tab.errors).toEqual([])
   await tab.context.close()
  }
+
+ // ── A phone's focus mode (what a first visit gets): the slim header names the machine under the session's name, and keeps
+ // it with the keyboard up, in one 44 px row. The pane's own header, which names it otherwise, has stepped aside. A phone
+ // held sideways keeps one line. ──
+ {const f=await open({width:390,height:844,touch:true,focus:true}),p=f.page
+  const where=p.locator('.session-screen .head .location')
+  await expect(p.locator('.pane>header')).toBeHidden()
+  await expect(where).toBeVisible();await expect(where).toHaveText('dev-laptop')
+  await p.locator('.xterm-helper-textarea').focus();await p.evaluate(()=>window.__keyboard(500));await settle(p,f.frames)
+  await expect(where).toBeVisible()
+  expect((await box(p,'.session-screen .identity-row')).height).toBeLessThanOrEqual(46)
+  expect(f.errors).toEqual([]);await f.context.close()
+  const side=await open({width:844,height:390,touch:true,focus:true})
+  await expect(side.page.locator('.session-screen .head .location')).toBeHidden()
+  await side.context.close()}
 
  // ── Desktop and tablet keep their layout; a narrow window without touch keeps its header ──
  for(const [width,height] of [[1360,900],[768,900],[390,844]]){

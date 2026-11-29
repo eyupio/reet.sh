@@ -57,3 +57,4 @@ terminal-organisation
 terminal-phone
 desks
 desks-phone
+tablet

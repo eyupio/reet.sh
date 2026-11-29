@@ -159,6 +159,7 @@
   .fold { margin-top: 12px; }
   .fold summary { min-height: 40px; display: flex; align-items: center; color: var(--muted); cursor: pointer; font-weight: 600; }
   .fold summary:hover { color: var(--ink); }
+  @media (pointer: coarse) { .forgot summary, .fold summary { min-height: 44px; } }
   .fold > p { margin: 4px 0 0; color: var(--muted); font-size: 0.875rem; }
   .fold form { margin-top: 12px; }
 </style>

@@ -223,6 +223,7 @@
   .steps { margin-top: 4px; }
   .steps > summary { cursor: pointer; color: var(--muted); font-size: 0.875rem; }
   .steps > summary:hover { color: var(--ink); }
+  @media (pointer: coarse) { .steps > summary { padding: 12px 0; } }
   .steps[open] > summary { margin-bottom: 6px; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
   .actions .btn { min-height: 34px; padding: 6px 11px; font-size: 0.875rem; }

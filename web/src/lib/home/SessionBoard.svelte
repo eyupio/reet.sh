@@ -569,8 +569,9 @@
   @media (pointer: coarse) {
     .stage-head > button { min-width: 44px; min-height: 44px; display: inline-grid; place-items: center; margin: -8px -8px -8px 0; }
     .density { width: 44px; height: 44px; align-items: center; }
-    .display select { min-height: 44px; }
+    .display select { min-height: 44px; font-size: 16px; }
     .views button, .search input, .filter-button { min-height: 44px; }
+    .search input { font-size: 16px; }
     .empty button { min-height: 44px; padding-inline: 12px; }
     .session-card h4 a { display: block; padding: 6px 0; margin: -6px 0; }
   }

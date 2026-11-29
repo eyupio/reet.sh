@@ -49,4 +49,5 @@
  .software {min-height:44px}
  .projects-drawer {margin:20px 0 0;border-top:1px solid var(--line);padding-top:12px}
  .projects-drawer > summary {cursor:pointer;color:var(--muted);font-size:0.875rem;font-weight:600;min-height:32px}
+ @media(pointer:coarse){.projects-drawer > summary{padding:12px 0}}
 </style>

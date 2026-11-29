@@ -50,7 +50,11 @@ type launchAPI struct {
 	// answers records every terminal_answer; answerCode answers it (default ok).
 	answers    []terminalproto.TerminalAnswer
 	answerCode terminalproto.ResultCode
-	peer       *terminalbroker.Peer
+	// paneLogs records every pane_log action; paneLog answers it (default: the
+	// plain ok result an unknown request gets).
+	paneLogs []string
+	paneLog  func(action string) terminalproto.Body
+	peer     *terminalbroker.Peer
 }
 
 func (f *launchAPI) sent() []terminalproto.Create {
@@ -145,6 +149,15 @@ func launchAPIFixture(t *testing.T, caps terminalproto.Capabilities) *launchAPI 
 			reply.Body = terminalproto.SessionChanged{State: terminalproto.Running}
 			if respond != nil {
 				reply.Body = respond(*op)
+			}
+		case terminalproto.PaneLog:
+			f.mu.Lock()
+			f.paneLogs = append(f.paneLogs, op.Action)
+			respond := f.paneLog
+			f.mu.Unlock()
+			reply.Body = terminalproto.Result{Code: terminalproto.OK}
+			if respond != nil {
+				reply.Body = respond(op.Action)
 			}
 		case terminalproto.WorktreeStatus, terminalproto.WorktreeRemove:
 			f.mu.Lock()

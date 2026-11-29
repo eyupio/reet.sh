@@ -121,6 +121,7 @@ func TestIntegrationSkillListsBuiltins(t *testing.T) {
 }
 
 func TestIntegrationSkillEveryWorkOrderShownParses(t *testing.T) {
+	tells, backs := 0, 0
 	for _, name := range append([]string{"SKILL.md"}, contractTopics...) {
 		rest := contractTopic(t, name)
 		for {
@@ -129,11 +130,28 @@ func TestIntegrationSkillEveryWorkOrderShownParses(t *testing.T) {
 				break
 			}
 			block, tail, _ := strings.Cut(after, "\n```")
-			if _, problems := gaffer.ParseWorkOrder("---\nreet: work-order/" + block); len(problems) > 0 {
+			order, problems := gaffer.ParseWorkOrder("---\nreet: work-order/" + block)
+			if len(problems) > 0 {
 				t.Errorf("%s: a work order shown there does not parse: %v", name, problems)
 			}
+			tells, backs = tells+len(order.Tells), backs+len(order.SendBacks)
 			rest = tail
 		}
+	}
+	// continuing.md shows a Tell and a Send back the parser reads as such, not as text.
+	if tells == 0 || backs == 0 {
+		t.Errorf("the topics show %d Tell and %d Send back sections that parse; want at least one of each", tells, backs)
+	}
+}
+
+// The entry point stays short, and names the second address once.
+func TestIntegrationSkillEntryIsShort(t *testing.T) {
+	entry := contractTopic(t, "SKILL.md")
+	if n := strings.Count(entry, "\n"); n >= 120 {
+		t.Errorf("SKILL.md has %d lines; keep it under 120", n)
+	}
+	if n := strings.Count(entry, "/skills/integrated-outcome"); n != 1 {
+		t.Errorf("SKILL.md names /skills/integrated-outcome %d times, want once", n)
 	}
 }
 

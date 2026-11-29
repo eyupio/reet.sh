@@ -18,7 +18,8 @@ limits. A work order has no fields for them, and a header key it does not know i
 1. **Paste (the usual route).** Print the work order in one fenced code block and nothing else of substance. Make that
    fence longer than any fence inside it or after it: four backticks if a brief holds a fence of three (see
    [work-order.md](work-order.md)). Tell the person to paste it into **New Factory outcome** in reet. reet reads it,
-   shows the pipelines and stages, and the person confirms and starts.
+   shows the pipelines and stages, and the person confirms and starts. If reet's tools are also connected to you, call
+   `reet_check_work_order` on it first (it starts nothing) and fix every problem before you print it.
 2. **MCP (only if reet's tools are connected to you).** Call `reet_check_work_order` with `work_order`, fix every
    problem it lists, then call `reet_start_outcome` with the same `work_order`. See [mcp.md](mcp.md).
 
@@ -28,6 +29,12 @@ Over MCP it is applied only for a connection the person has allowed to choose th
 [tiers-and-crew.md](tiers-and-crew.md).
 
 Send one work order at a time. Everything in it is read as data and shown to the person.
+
+This skill is also served at the fixed address `<this controller>/skills/integrated-outcome`, the same files as
+`<this controller>/eyupio/factory-contract`.
+
+The prompt that sent you here ends with a **Task:** line. If nothing follows it, ask the person for the task once and
+do not make one up. If its **Context** has no **Project** line, leave `project:` out: the person chooses it.
 
 ## The smallest valid work order
 
@@ -53,14 +60,15 @@ the agent doing the work sees only the objective and that brief.
 | [tiers-and-crew.md](tiers-and-crew.md) | You want to say how demanding a stage is and why, or suggest which agents should do it and their backups. |
 | [pathways.md](pathways.md) | The person has a saved pathway of their own stages and wants the work to follow it. |
 | [work-report.md](work-report.md) | The person pastes a work report to you, or you want to know what one says. |
-| [continuing.md](continuing.md) | You are answering a work report with more work. |
+| [continuing.md](continuing.md) | You are answering a work report with more work, or with a correction to a running pipeline. |
 | [mcp.md](mcp.md) | reet's tools are connected to you. |
 
 ## Continuing from a work report
 
 The person may paste a **work report** back to you. Read what is done, what failed and what waits for them. If more
 work is needed, answer with a new work order whose header has `continues: <outcome id>` from the report. Its
-pipelines are added to that outcome. Do not repeat finished work. See [continuing.md](continuing.md).
+pipelines are added to that outcome, and its `## Tell:` and `## Send back:` sections can correct running pipelines
+once the person ticks them. Do not repeat finished work. See [continuing.md](continuing.md).
 
 ## Other reet skills
 

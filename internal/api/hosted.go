@@ -26,7 +26,27 @@ func (s *server) registerHostedRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{username}/{slug}/SKILL.md", s.hostedFile)
 	mux.HandleFunc("GET /{username}/{slug}/.well-known/agent-skills/index.json", s.hostedIndex)
 	mux.HandleFunc("GET /{username}/{slug}/.well-known/agent-skills/{name}/{file...}", s.hostedFile)
+	// The Factory's contract skill has one fixed second address; no other name under /skills/ is served.
+	alias := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			r.SetPathValue("username", builtinOwner)
+			r.SetPathValue("slug", contractSkill)
+			r.SetPathValue("name", contractSkill)
+			r.SetPathValue("at", contractAlias)
+			h(w, r)
+		}
+	}
+	mux.HandleFunc("GET "+contractAlias, alias(s.hostedPublic))
+	mux.HandleFunc("GET "+contractAlias+"/{$}", alias(s.hostedPublic))
+	mux.HandleFunc("GET "+contractAlias+"/SKILL.md", alias(s.hostedFile))
+	mux.HandleFunc("GET "+contractAlias+"/.well-known/agent-skills/index.json", alias(s.hostedIndex))
+	mux.HandleFunc("GET "+contractAlias+"/.well-known/agent-skills/"+contractSkill+"/{file...}", alias(s.hostedFile))
 }
+
+const (
+	contractSkill = "factory-contract"
+	contractAlias = "/skills/integrated-outcome"
+)
 
 // WithHostedPages routes public skill URLs alongside the SPA without capturing
 // existing application routes or exposing the management API without auth. An
@@ -34,6 +54,10 @@ func (s *server) registerHostedRoutes(mux *http.ServeMux) {
 // be mistaken for a hosted skill before the interface sees it.
 func WithHostedPages(api, fallback http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == contractAlias || strings.HasPrefix(r.URL.Path, contractAlias+"/") {
+			api.ServeHTTP(w, r)
+			return
+		}
 		if webroute.Page(r.URL.Path) {
 			fallback.ServeHTTP(w, r)
 			return
@@ -397,8 +421,8 @@ func requestOrigin(r *http.Request) string {
 }
 
 var hostedPage = template.Must(template.New("hosted").Parse(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Skill.Slug}} by {{.Username}} · reet.sh</title><meta name="description" content="{{.Skill.Description}}"><meta name="robots" content="index,follow"><link rel="canonical" href="{{.Origin}}{{.Path}}" />
-<meta property="og:type" content="article"><meta property="og:site_name" content="reet.sh"><meta property="og:title" content="{{.Skill.Slug}} by {{.Username}} · reet.sh"><meta property="og:description" content="{{.Skill.Description}}"><meta property="og:url" content="{{.Origin}}{{.Path}}"><meta property="og:image" content="{{.Origin}}/og-image.png"><meta property="og:image:alt" content="reet.sh: Your AI agents. Your machines. One control room." />
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Skill.Slug}} by {{.Username}} · reet.sh</title><meta name="description" content="{{.Skill.Description}}"><meta name="robots" content="index,follow"><link rel="canonical" href="{{.Canonical}}" />
+<meta property="og:type" content="article"><meta property="og:site_name" content="reet.sh"><meta property="og:title" content="{{.Skill.Slug}} by {{.Username}} · reet.sh"><meta property="og:description" content="{{.Skill.Description}}"><meta property="og:url" content="{{.Canonical}}"><meta property="og:image" content="{{.Origin}}/og-image.png"><meta property="og:image:alt" content="reet.sh: Your AI agents. Your machines. One control room." />
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{{.Skill.Slug}} by {{.Username}} · reet.sh"><meta name="twitter:description" content="{{.Skill.Description}}"><meta name="twitter:image" content="{{.Origin}}/og-image.png">
 <script type="application/ld+json">{{.StructuredData}}</script><style>
 :root{color-scheme:light dark;font-family:system-ui,sans-serif}body{max-width:850px;margin:0 auto;padding:32px 20px;line-height:1.6}a{color:inherit}header{display:flex;justify-content:space-between;gap:16px}h1{overflow-wrap:anywhere;margin-bottom:8px}.muted{opacity:.7}pre{padding:20px;background:light-dark(#f4f3ee,#222);border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}code{font-size:.95em}li{overflow-wrap:anywhere}h2{margin-top:32px}nav[aria-label=Breadcrumb]{font-size:.85rem;opacity:.8;margin:0 0 18px}nav[aria-label=Breadcrumb] span{overflow-wrap:anywhere}</style></head>
@@ -422,6 +446,11 @@ func (s *server) hostedPublic(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(files)
 	p := "/" + r.PathValue("username") + "/" + sk.Slug
 	origin := requestOrigin(r)
+	// Search engines and the structured data know one address, the skill's own.
+	canonical := origin + p
+	if at := r.PathValue("at"); at != "" {
+		p = at // the address it was read at, for its links, prompt and install command
+	}
 	updated := time.UnixMilli(sk.UpdatedAt).UTC().Format(time.RFC3339)
 	structured, err := json.Marshal(map[string]any{
 		"@context": "https://schema.org",
@@ -430,8 +459,8 @@ func (s *server) hostedPublic(w http.ResponseWriter, r *http.Request) {
 				"@type":          "SoftwareSourceCode",
 				"name":           sk.Slug,
 				"description":    sk.Description,
-				"url":            origin + p,
-				"codeRepository": origin + p + "/SKILL.md",
+				"url":            canonical,
+				"codeRepository": canonical + "/SKILL.md",
 				"dateModified":   updated,
 				"author":         map[string]any{"@type": "Person", "name": r.PathValue("username")},
 				"isPartOf":       map[string]any{"@type": "WebSite", "name": "reet.sh", "url": origin + "/"},
@@ -441,7 +470,7 @@ func (s *server) hostedPublic(w http.ResponseWriter, r *http.Request) {
 				"itemListElement": []any{
 					map[string]any{"@type": "ListItem", "position": 1, "name": "reet.sh", "item": origin + "/"},
 					map[string]any{"@type": "ListItem", "position": 2, "name": "Community", "item": origin + "/community"},
-					map[string]any{"@type": "ListItem", "position": 3, "name": sk.Slug, "item": origin + p},
+					map[string]any{"@type": "ListItem", "position": 3, "name": sk.Slug, "item": canonical},
 				},
 			},
 		},
@@ -458,7 +487,7 @@ func (s *server) hostedPublic(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
-	_ = hostedPage.Execute(w, map[string]any{"ImportedFrom": importedFrom, "Skill": sk, "Username": r.PathValue("username"), "Path": p, "Files": files, "Command": "npx " + ref.SkillsCLI + " add " + origin + p, "Prompt": hostedUsePrompt(origin+p, sk.Slug), "Origin": origin, "Updated": updated, "StructuredData": template.JS(structured)})
+	_ = hostedPage.Execute(w, map[string]any{"ImportedFrom": importedFrom, "Skill": sk, "Username": r.PathValue("username"), "Path": p, "Files": files, "Command": "npx " + ref.SkillsCLI + " add " + origin + p, "Prompt": hostedUsePrompt(origin+p, sk.Slug), "Origin": origin, "Canonical": canonical, "Updated": updated, "StructuredData": template.JS(structured)})
 }
 
 func (s *server) parseSkillInput(r *http.Request, input string) (ref.Ref, error) {

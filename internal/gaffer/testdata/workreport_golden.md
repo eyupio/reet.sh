@@ -46,8 +46,8 @@ stage in hand: test
 
 ### Criteria
 - [passed] An export of 10,000 rows finishes in under 5 seconds
-- [unverified] A reader of another team's report is refused
-Statuses are as last recorded; the delivery review in reet is the live view.
+- [passed] A reader of another team's report is refused
+Statuses are live, read from the branch just now.
 
 ### Waiting for the person
 Delivery review.

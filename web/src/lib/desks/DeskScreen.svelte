@@ -14,7 +14,7 @@
   import { createAutosave, type Autosave, type Change, type SaveState } from './autosave'
   import type { TerminalActions } from '../terminal/TerminalPane.svelte'
   import { isPhone, screenShortSide } from '../terminal/panelLayout'
-  import { browserViewport, fittedHeight, pageViewport } from '../terminal/sizing'
+  import { browserViewport, fittedHeight, pageViewport, resizeForKeyboard } from '../terminal/sizing'
   import { shell } from '../dialogShell'
   import { layout as treeLayout, leaves, MAX_PANES, MAX_TABS, neighbour, newId, type Pane, type Split, type Tab } from './tree'
   import { DESK_KEYS, deskKey } from './keys'
@@ -134,15 +134,19 @@
     document.documentElement.toggleAttribute('data-desk-screen', true)
     // An on-screen keyboard that overlays the page leaves the window's height as it was, so the screen is fitted to
     // what is left above it and the terminals keep their last rows and their keys bar in view.
+    // Android browsers that honour this shrink the page itself for the keyboard, so no blank band is left above it.
+    const restoreViewport = resizeForKeyboard()
     let fitFrame = 0
     const fit = () => {
       cancelAnimationFrame(fitFrame)
       fitFrame = requestAnimationFrame(() => {
-        const reading = browserViewport(), height = fittedHeight(pageViewport.read(reading), reading)
+        const reading = browserViewport(), usable = pageViewport.read(reading), height = fittedHeight(usable, reading)
         const root = document.documentElement
+        // The keyboard is up when the page is fitted above it (it overlays), or when the browser shrank the page itself.
+        const keyboardUp = height !== null || (usable.shrink >= 0.15 && (reading.visual?.scale ?? 1) <= 1.05)
         // Typing in a pane on a touch screen: only the tab bar stays above it, so the terminal gets the room.
         const at = document.activeElement, inBar = !!section?.querySelector('.cbar')?.contains(at)
-        typing = height !== null && matchMedia('(pointer: coarse)').matches && (inBar || !!section?.querySelector('.area')?.contains(at))
+        typing = keyboardUp && matchMedia('(pointer: coarse)').matches && (inBar || !!section?.querySelector('.area')?.contains(at))
         barTyping = typing && inBar
         if (height === null) root.style.removeProperty('--desk-fit')
         else {
@@ -163,6 +167,7 @@
       document.removeEventListener('focusin', fit)
       document.removeEventListener('focusout', fit)
       typing = false
+      restoreViewport()
       removeEventListener('resize', fit)
       visualViewport?.removeEventListener('resize', fit)
       visualViewport?.removeEventListener('scroll', fit)

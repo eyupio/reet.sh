@@ -15,6 +15,10 @@ export function keepLauncherClear(node: HTMLElement, options: { avoid?: boolean 
     const current = new Set(document.querySelectorAll<HTMLElement>('[data-floating-clearance]'))
     for (const region of regions) if (!current.has(region)) { size.unobserve(region); regions.delete(region) }
     for (const region of current) if (!regions.has(region)) { regions.add(region); size.observe(region) }
+    // Rows move when content above them loads or changes, which is neither a mutation watched here nor a resize of the
+    // rows themselves. The page's content changing height is the sign of it (observing twice is a no-op).
+    const content = document.querySelector('main')
+    if (content) size.observe(content)
     node.style.removeProperty('--launcher-clearance')
     const box = node.getBoundingClientRect()
     const viewport = window.visualViewport
@@ -33,7 +37,10 @@ export function keepLauncherClear(node: HTMLElement, options: { avoid?: boolean 
       const bars = [...regions].filter(region => region.dataset.floatingClearance === 'controls')
       const column = (r: DOMRect, gap: number) => r.width && r.height && r.left < box.right + gap && r.right > box.left - gap
       const rest = bottom
-      const controlsIn = (region: HTMLElement) => [...region.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea')]
+      // A closed menu's items still report a box, just below the row: they are not on screen, so they are no obstacle.
+      // The menu's own summary is a control like any button.
+      const controlsIn = (region: HTMLElement) => [...region.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, summary')]
+        .filter(control => control.checkVisibility?.() ?? true)
         .map(control => control.getBoundingClientRect()).filter(r => column(r, 4))
       bottom = clearOf(marked.map(region => region.getBoundingClientRect()).filter(r => column(r, 8)), 8, rest, box.height, viewTop, true)
       // No gap between the rows fits the button: keep it off the buttons themselves and let it cover text instead.

@@ -93,14 +93,16 @@ review, and starts nothing until you approve.
 In **New Factory outcome**, choose **Copy prompt for an outside agent** and paste it to the agent. The prompt holds:
 
 - one line that runs `npx skills use` for this controller's `factory-contract` skill, which tells the agent the format;
-- one line asking the agent to write a work order for the task you describe and give it back in one code block;
+- one line asking the agent to write a work order for the task at the end of the prompt and give it back in one code
+  block, and to ask you for the task if it is empty;
 - a short **Context** block: the name of the project chosen in the dialog (left out when none is chosen), the names of
-  your [pathways](#pathways) that are on, and which tiers have a saved crew;
+  your [pathways](#pathways) that are on, one to a line, and which tiers have a saved crew;
 - a **Crew you can suggest** block: for the project's machine, each agent that can run a Factory chat there and has
   not been reported signed out, with the id the work order uses, up to twelve of its listed models (your favourites
   first, then `and N more`) and the efforts it offers, and a line telling the agent to suggest only from this list.
   When no project is chosen, or the machine has not said what it can run, the block is one line telling the agent to
-  leave the crew out.
+  leave the crew out;
+- an empty **Task:** line at the end, for you to write the task after it before you send the prompt.
 
 Nothing else about your account is in it: no pathway prompts, no keys, nothing about plans, usage or who is signed
 in. Where the browser will
@@ -121,9 +123,21 @@ open: the project is cleared for you to choose, and reading the work order again
 names must be one of yours that is switched on; if it is not, that is a problem like any other, and the problem lists
 the pathways that are on.
 
-The plan opens on one line saying what was read: how many pipelines, stages and acceptance criteria, which tiers had
-a crew suggested, and which of those had backups named. A plan from a work order has no reply to Gaffer and no **Decline proposal**: no model is asked
-anything from it. Review and approve as for any plan.
+A clean work order opens on a **short sheet**, one screen even on a phone: a line saying what was read, the objective
+and where it runs, then for each pipeline its title, its stages in one line (`Plan › Code (2 parts) › Review › Test ›
+PR`), the tiers the work order suggested a crew for and who (with how many backups it named), a tier's reason where it
+gives one, and its acceptance criteria to open and read. Under them are Launch readiness in one line and the approvals
+and decisions the outcome starts with. **Approve and start** on the sheet sends exactly what the full review would
+send. **Edit the plan** opens the full plan review with everything as read; from there you approve in the full review.
+
+The sheet steps aside by itself, and the full review opens with one line saying why, when the plan needs something the
+sheet does not offer: a stage cannot start, Google Antigravity needs folder trust, what the machine can run could not
+all be read, or your saved crew could not be read. Anything else that holds Approve is said on the sheet, and **Edit
+the plan** becomes its main button.
+
+The full review opens on one line saying what was read: how many pipelines, stages and acceptance criteria, which tiers
+had a crew suggested, and which of those had backups named. A plan from a work order has no reply to Gaffer and no
+**Decline proposal**: no model is asked anything from it. Review and approve as for any plan.
 
 If the work order suggests a crew, the stages show **Suggested by the work order**. It is for this outcome only.
 **Use my saved crew** puts yours back. Your saved crew is never changed, and **Launch readiness** still says what the
@@ -156,17 +170,45 @@ reet never takes these from a work order. They are set in the dialog, by you:
 
 ### Giving the work back to your agent
 
-In an outcome's **⋯** menu, **Copy for your agent** copies a **work report**: the outcome's state, each pipeline stage by
-stage, the handover notes the stages left, and the acceptance criteria as last recorded. Give it to your agent so it
-knows where things stand. A criterion reads `unverified` when work has started again since it was reviewed. That is not
-a failure; the [delivery review](#delivery-review) is the live view.
+Each outcome's detail has a **Work with your agent** row with **Copy for your agent** and **Paste a work order** side by
+side; **Copy for your agent** is in the outcome's **⋯** menu too. It copies a **work report**: the outcome's state, each
+pipeline stage by stage, the handover notes the stages left, and the acceptance criteria. Give it to your agent so it
+knows where things stand.
+
+For a pipeline waiting in or past its [delivery review](#delivery-review), reet asks the pipeline's machine for the
+criteria as the delivery review does, and the report says `Statuses are live, read from the branch just now.` Where
+the machine cannot be asked, or the pipeline is not there yet, that pipeline's criteria are as last recorded, and the
+report says so. A recorded criterion reads `unverified` when work has started again since it was checked. That is not
+a failure. Reading live can take a few seconds; the button says **Copying…** meanwhile, and the copy still lands on
+the clipboard.
 
 ### Continuing an outcome
 
-Your agent can answer a work report with another work order, one that names the outcome. Paste it into **New Factory
-outcome** and reet opens the plan review as **Add to “<objective>”**. **Approve and add** adds the pipelines to the
-running outcome. A work order cannot change the outcome's crew or settings. If the outcome finishes or stops while you
-read, nothing is added, and the dialog says to ask your agent for a work order without the `continues` line instead.
+Your agent can answer a work report with another work order, one that names the outcome. Paste it into **Paste a work
+order** on the outcome, or into **New Factory outcome**, and reet opens it as **Add to “<objective>”**. **Approve and
+add** adds the pipelines to the running outcome. A work order cannot change the outcome's crew or settings. If the
+outcome finishes or stops while you read, nothing is added, and the dialog says to ask your agent for a work order
+without the `continues` line instead.
+
+Pasted on the outcome, a work order without a `continues` line is taken as adding to that outcome, and the dialog says
+so before you read it; its `crew` line is left out, with a note. One that continues a different outcome is refused,
+naming it, and so is one whose `project` line names a project other than the outcome's: paste that one into **New
+Factory outcome** instead. From the outcome, a work order only ever adds to that outcome; nothing else opens. **Paste a work order** is offered while the outcome is running, not once it has finished, stopped or been
+archived.
+
+#### Telling and sending back
+
+A work order that continues an outcome may also correct pipelines that are running: `## Tell: <pipeline title>` with
+what to tell its working agent, and `## Send back: <pipeline title> / <stage>` with why. Nothing is applied by pasting.
+Each shows as a row with its own tick, beside the stage the pipeline is at as reet read it, and the text in full. A
+work order with only these shows no pipelines, and its button reads **Approve 2 actions** (or however many are ticked).
+
+**Approve** applies the ticked ones through the same calls as the Factory page's own buttons: send backs first, then
+tells, then any new pipelines. Each is tied to the stage you were shown. If the pipeline has moved on since, that one
+is not applied, and the others still are. A list then says what was done (✓) and what was not (!), with the reason.
+A title two pipelines share, a stage the pipeline has not reached, a pipeline waiting for its delivery review (for a
+send back) and a YOLO outcome are problems, each with its line, and nothing opens. Moving on, retrying, stopping and
+merging stay on the Factory page.
 
 A connected agent can do the same over MCP; see [Read and steer the Factory](mcp.md#read-and-steer-the-factory).
 
@@ -182,8 +224,9 @@ so. Making a connection read-only turns the switch off.
 
 ### The format
 
-The agent reads the full contract from the skill at `/eyupio/factory-contract` on your controller. This is a worked
-example:
+The agent reads the full contract from the skill at `/eyupio/factory-contract` on your controller. The same skill is
+also served at the fixed address `/skills/integrated-outcome`, for a tool that wants one address that does not name an
+account. This is a worked example:
 
 ```markdown
 ---
@@ -223,7 +266,7 @@ Wire the handler and reuse the report's read permission.
 | `project` | Optional. A project's name. No match is not an error: you choose the project. |
 | `crew` | Optional. A suggested agent, model and effort per tier. |
 | `pathway` | Optional. The exact name of one of your pathways. |
-| `continues` | Optional. The id of a running outcome, from its work report. |
+| `continues` | Optional. The id of a running outcome, from its work report. With it, `## Tell:` and `## Send back:` sections may correct running pipelines. |
 
 ## The page
 

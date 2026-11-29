@@ -6,6 +6,7 @@
   import PageHeader from './PageHeader.svelte'
   import Skeleton from './Skeleton.svelte'
   import AgentMark from './AgentMark.svelte'
+  import OpencodeUsage from './OpencodeUsage.svelte'
   import OllamaCloudUsage from './OllamaCloudUsage.svelte'
   import { UnauthorizedError } from './api'
   import { readAgo } from './agentAccounts'
@@ -191,6 +192,8 @@
         <p class="line">Gaffer made no model requests in this period.</p>
       {/if}
     </section>
+
+    <OpencodeUsage {onsignedout} />
 
     <section class="sessions" data-usage-sessions aria-labelledby="usage-sessions">
       <h2 id="usage-sessions">Sessions in this period</h2>

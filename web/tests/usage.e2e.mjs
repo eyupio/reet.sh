@@ -26,6 +26,9 @@ const zero = () => AGENTS.map(([tool, name, reports]) => ({ tool, name, reports,
 const session = (id, over = {}) => ({ id, title: `Session ${id}`, tool: 'claude', model: 'made-up-large', agentId: 'a1', host: 'studio', projectId: null, structured: true, state: 'ended', archived: false, factory: false, input: 1000, output: 200, cached: 0, lastAt: now - 10 * minute, contextUsed: 0, contextSize: 0, ...over })
 // Ollama Cloud's read: the instance account's totals for the range the page asked for.
 const ollama = range => ({ state: 'ok', range, checkedAt: now - minute, sentence: 'Ollama Cloud usage for the instance account.', from: new Date(now - day).toISOString(), until: new Date(now).toISOString(), totals: { requestCount: 42, usageUsd: 0.42, inputTokens: 90_000, cachedInputTokens: 0, outputTokens: 10_000 } })
+// opencode's local store: one day and one model, with one unreadable entry left out.
+const opencodeTokens = { input: 1_000, output: 200, reasoning: 50, cacheRead: 300, cacheWrite: 10 }
+const opencodeUsage = { directory: '/home/sam/.local/share/opencode', from: Date.UTC(2026, 10, 27, 10), to: Date.UTC(2026, 10, 27, 11), days: [{ date: '2026-11-27', tokens: opencodeTokens, cost: 0.12, messages: 2 }], models: [{ provider: 'anthropic', model: 'claude-sonnet-4-5', tokens: opencodeTokens, cost: 0.12, messages: 2 }], tokens: opencodeTokens, cost: 0.12, messages: 2, skipped: 1 }
 
 // The figures for a range: today is smaller than seven days, so a period change shows in the totals.
 function figures(from, to, { since = now - 20 * day, more = false } = {}) {
@@ -50,6 +53,7 @@ async function open({ width = 1440, height = 900, touch = false, theme = 'light'
   const opened = await openWorkspace(browser, { width, height, touch, theme, scale, terminalStatus: active, terminalMachines: machines, sessionFocus: false, routes: {
     '/api/v2/usage': request => { const q = new URL(request.url()).searchParams, from = Number(q.get('from')), to = Number(q.get('to')); asked.push({ from, to }); return usage(from, to, asked.length) },
     '/api/v2/ollama/usage': request => ollama(new URL(request.url()).searchParams.get('range')),
+    '/api/v2/usage/opencode': () => opencodeUsage,
     ...Object.fromEntries(Object.entries(plans).map(([id, answer]) => [`/api/v2/machines/${id}/accounts`, () => { reads.push(id); return answer }])),
   } })
   await opened.page.addInitScript(() => { window.EventSource = class { addEventListener() {} close() {} } })
@@ -118,6 +122,12 @@ try {
     const cloud = page.locator('[data-ollama-cloud]')
     await expect(cloud.locator('[data-ollama-sentence]')).toHaveText('Ollama Cloud usage for the instance account.')
     await expect(cloud.locator('.figures dd')).toHaveText(['42', 'US$0.42', '90k (0 cached)', '10k'])
+    // opencode's own local store, beside the agents' reports.
+    const local = page.locator('[data-opencode-usage]')
+    await expect(local).toContainText('1,560 tokens · $0.12 across one day, 27 Nov 2026')
+    await expect(local).toContainText('/home/sam/.local/share/opencode')
+    await expect(local).toContainText('1 entry was unreadable and left out.')
+    await expect(local).toContainText('anthropic · claude-sonnet-4-5')
     expect(reads.sort()).toEqual(['a1', 'a2'])
     expect(state.unexpected).toEqual([])
     expect(errors).toEqual([])

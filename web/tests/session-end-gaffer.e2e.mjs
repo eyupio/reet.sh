@@ -64,7 +64,7 @@ try{
   await p.goto(base+'/')
   await p.getByRole('button',{name:'Ask Gaffer',exact:true}).click()
   const chat=p.getByRole('dialog',{name:'Gaffer',exact:true})
-  await expect(chat).toContainText('General Gaffer chat')
+  await expect(chat).toContainText('General chat')
   // General chat leads to the Factory page. Both Open actions land on the session itself: no Gaffer panel opens.
   await chat.getByRole('link',{name:'Factory',exact:true}).click()
   await expect(p).toHaveURL(/\/factory$/)

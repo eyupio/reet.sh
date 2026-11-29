@@ -49,7 +49,7 @@
   let inlineOpener: HTMLElement | undefined
   let settings = $state<GafferSettings | null>(null), view = $state<GafferConversationView | null>(null), loadedScope = $state<string | null>(null)
   let loading = $state(false), sending = $state(false), updating = $state(false), cancelling = $state(false), confirming = $state(false), freshConfirm = $state(false)
-  let error = $state(''), notice = $state(''), streamError = $state(''), choicesOpen = $state(false)
+  let said = $state(''), error = $state(''), notice = $state(''), streamError = $state(''), choicesOpen = $state(false)
   let providerId = $state(''), model = $state(''), models = $state<string[]>([]), fetchingModels = $state(false), modelsError = $state(''), manualModel = $state(false)
   let drafts = $state<Record<string,string>>({}), pending = $state<PendingGafferSend | null>(null)
   const pendingMemory = new Map<string,PendingGafferSend>()
@@ -66,7 +66,7 @@
   async function answerTool(turn: string, tool: string, approve: boolean) {
     if (!view || answering) return
     const conversation = view.conversation.id
-    answering = tool; error = ''
+    answering = tool; error = ''; said = ''
     try {
       const next = await answerGafferTool(conversation, turn, tool, approve)
       if (view?.conversation.id === conversation) view = { ...view, turns: view.turns.map(t => t.id === next.id ? next : t) }
@@ -111,11 +111,12 @@
   })
   $effect(() => {
     if (!phone) { phoneChat = false; return }
-    const update = () => { phoneChat = !!document.querySelector('.chat-pane') }
+    let frame = 0
+    const update = () => { frame = 0; phoneChat = !!document.querySelector('.chat-pane') }
     update()
-    const observer = new MutationObserver(update)
+    const observer = new MutationObserver(() => { if (!frame) frame = requestAnimationFrame(update) })
     observer.observe(document.body, { childList: true, subtree: true })
-    return () => observer.disconnect()
+    return () => { observer.disconnect(); cancelAnimationFrame(frame) }
   })
   $effect(() => { const key = scope, shown = open; untrack(() => { contextOpen=false; choicesOpen=false; optionsOpen=false; workerOpen=false;goalOpen=false;followedOpen=false;relay=false; if (shown) void load(key); else dispose() }) })
   $effect(() => {
@@ -153,7 +154,7 @@
   }
   async function load(key = scope) {
     dispose(); const mine = epoch, controller = new AbortController(); request = controller
-    loading = true; sending = false; updating = false; cancelling = false; confirming = false; freshConfirm = false; error = ''; notice = ''; streamError = ''; loadedScope = null; view = null
+    loading = true; sending = false; updating = false; cancelling = false; confirming = false; freshConfirm = false; said = ''; error = ''; notice = ''; streamError = ''; loadedScope = null; view = null
     models = []; modelsError = ''; fetchingModels = false; manualModel = false
     pending = pendingMemory.get(key) ?? readGafferReceipt(userId, key)
     if (unavailable) { loading = false; loadedScope = key; return }
@@ -185,6 +186,8 @@
       try {
         const next = parseGafferTurn((event as MessageEvent).data, turn.conversationId, turn.id)
         view = {...view, turns: view.turns.map(t => t.id === next.id ? newerGafferTurn(t, next) : t)}; scrollEnd()
+        const ask = next.tools?.find(t => t.state === 'pending')
+        if (ask) said = `Gaffer asks to use ${ask.name}. Approve or decline.`; else if (next.state !== 'running') said = `Gaffer: ${gafferTurnLabel(next)}.`
         if (next.state !== 'running') {
           source.close(); stream = undefined; cancelling = false
           // A fresh revision is required before another send or model change.
@@ -317,10 +320,12 @@
     event.preventDefault()
     void send()
   }
-  async function send(existing?: PendingGafferSend) {
-    if (!existing && (blocked || !drafts[scope]?.trim() || bytes > 8000)) return
-    const mine = epoch, key = scope, text = existing?.text ?? drafts[key] ?? ''
-    sending = true; error = ''; notice = ''
+  // `again` is the prompt of a failed turn: it is sent as it was, and a draft being typed is left alone.
+  async function send(existing?: PendingGafferSend, again?: string) {
+    if (!existing && (blocked || (again === undefined && (!drafts[scope]?.trim() || bytes > 8000)))) return
+    const mine = epoch, key = scope, text = existing?.text ?? again ?? drafts[key] ?? ''
+    // Cleared so that the same words for the next turn are a change, and are announced again.
+    sending = true; error = ''; notice = ''; said = ''
     let admitted = false, accepted = false
     try {
       let answer = current
@@ -363,28 +368,28 @@
 
 <div class="gaffer-anchor-space" data-gaffer-space aria-hidden="true"></div>
 {#if !open&&!keyboardEditing&&!phoneChat}
-  <button class="gaffer-launcher" data-side={panelSide} bind:this={launcher} use:keepLauncherClear={{avoid: true}} aria-label="Ask Gaffer" aria-expanded="false" aria-haspopup="dialog" title="Ask Gaffer" onclick={() => open = true}>
+  <button class="gaffer-launcher" data-side={panelSide} bind:this={launcher} use:keepLauncherClear={{avoid: true}} aria-label="Ask Gaffer" aria-haspopup="dialog" title="Ask Gaffer" onclick={() => open = true}>
     <GafferCompanionAvatar size={56}/>
   </button>
 {/if}
 {#if open}
-  <dialog class="gaffer-chat" data-size={panelSize} data-side={panelSide} data-full={full||undefined} bind:this={panel} use:phoneShell={modal} use:moveGafferPanel={{reset:`${panelSize}:${panelSide}:${full}:${phone}:${layoutRevision}`,modal}} aria-labelledby="gaffer-chat-title" aria-modal={modal ? 'true' : 'false'} oncancel={event => {event.preventDefault(); void close()}} onkeydown={event => { if (event.key === 'Escape') {event.preventDefault(); event.stopPropagation(); void close()} }}>
+  <dialog class="gaffer-chat" data-size={panelSize} data-side={panelSide} data-full={full||undefined} bind:this={panel} use:keepLauncherClear={{dock: true}} use:phoneShell={modal} use:moveGafferPanel={{reset:`${panelSize}:${panelSide}:${full}:${phone}:${layoutRevision}`,modal}} aria-labelledby="gaffer-chat-title" aria-modal={modal ? 'true' : 'false'} oncancel={event => {event.preventDefault(); void close()}} onkeydown={event => { if (event.key === 'Escape') {event.preventDefault(); event.stopPropagation(); void close()} }}>
     <header class="chat-head" data-shell-head data-gaffer-drag>
       <button class="identity" type="button" data-gaffer-move disabled={modal} aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown" aria-label="Move Gaffer panel with arrow keys or by dragging" title={modal ? 'Gaffer moves with the screen on this size' : 'Drag to move · arrow keys nudge · double-click to snap back'}><GafferCompanionAvatar size={32} thinking={!!running}/></button>
-      <div class="heading"><h2 id="gaffer-chat-title">Gaffer</h2><p class="scope-title" class:follow-scope-label={!scope} title={`${scopeTitle} · ${brainTitle}`}>{#if scope}{scopeTitle}{:else}<span class="sr-only">General Gaffer chat · </span>Factory <span aria-hidden="true">›</span>{/if}</p>{#if !scope}<a class="follow-scope" href="/factory" aria-label="Factory" title="Open the Factory: every pipeline Gaffer runs and every session it looks after"></a>{/if}</div>
+      <div class="heading"><h2 id="gaffer-chat-title">Gaffer</h2><p class="scope-title" title={`${scopeTitle} · ${brainTitle}`}>{#if scope}{scopeTitle}{:else}General chat · <a class="follow-scope" href="/factory" title="Open the Factory: every pipeline Gaffer runs and every session it looks after">Factory <span aria-hidden="true">›</span></a>{/if}</p></div>
       <div class="head-actions" role="group" aria-label="Gaffer panel tools">
-        <button class="icon" type="button" bind:this={freshButton} aria-label="New conversation" title={freshTitle} aria-haspopup="dialog" disabled={!canStartFresh} onclick={startFresh}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg></button>
+        <button class="icon" type="button" bind:this={freshButton} aria-label="New conversation" title={freshTitle} aria-haspopup="dialog" disabled={!canStartFresh} onclick={startFresh}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14" /></svg></button>
         <button class="icon" bind:this={historyButton} aria-label="Conversation history" title="Conversation history" aria-haspopup="dialog" onclick={() => historyOpen = true}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2.6 7M3 4v7h7M12 7v5l3 2" /></svg></button>
         <button class="icon" bind:this={optionsButton} aria-label="Chat options" title="Chat options" aria-haspopup="dialog" onclick={() => optionsOpen=true}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
         <button class="icon expand" aria-label={full ? 'Restore panel' : 'Full screen'} aria-pressed={full} title={full ? 'Restore panel' : 'Full screen'} onclick={() => full = !full}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d={full ? 'M4 10h6V4M20 14h-6v6M10 10 3 3m11 11 7 7' : 'M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7'} /></svg></button>
         <button class="icon" data-shell-close aria-label="Close Gaffer" title="Close the panel; keep the current answer running" onclick={() => void close()}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
       </div>
     </header>
-    <div class="panel-layout"><div class="panel-sizes" role="group" aria-label="Gaffer panel size">{#each [['compact','Compact'],['comfortable','Default'],['expanded','Expanded']] as [value,label]}<button type="button" aria-pressed={panelSize===value} disabled={full} onclick={()=>layout(value as GafferPanelSize)}>{label}</button>{/each}</div><div class="panel-position" role="group" aria-label="Panel position"><button type="button" aria-label="Place Gaffer on the left" title="Dock Gaffer on the left" aria-pressed={panelSide==='left'} disabled={full} onclick={()=>layout(panelSize,'left')}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2.5" /><path d="M9 3v18" /></svg></button><button type="button" aria-label="Place Gaffer on the right" title="Dock Gaffer on the right" aria-pressed={panelSide==='right'} disabled={full} onclick={()=>layout(panelSize,'right')}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2.5" /><path d="M15 3v18" /></svg></button><button class="snap" type="button" aria-label="Snap Gaffer back to its corner" title="Reset a moved or resized panel" disabled={full} onclick={snapPanel}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 2.6-6.4" /><path d="M3 4v5h5" /></svg></button></div></div>
     {#if unavailable}
       <div class="unavailable" data-shell-body><h3>This session uses a terminal.</h3><p>A session companion needs a supported structured chat. You can still talk to Gaffer in General chat.</p><button class="btn" onclick={() => mode = 'general'}>Open general chat</button></div>
     {:else}
       <div class="conversation-body" data-shell-body>
+      <p class="sr-only" role="status">{said}</p>
       {#if following}
         <div class="follow-bar" role="status" data-state={following.state}>
           <span class="follow-dot" aria-hidden="true"></span>
@@ -395,19 +400,20 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (The scrolling history must be reachable with a keyboard.) -->
       <div class="transcript" bind:this={transcript} data-shell-body onscroll={() => {if (transcript) stickToBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 90}} tabindex="0" role="region" aria-label="Gaffer conversation messages">
         {#if loading}<p class="empty" role="status">Finding our place…</p>
-        {:else if loadedScope === scope && !error && !current?.turns.length}<div class="welcome"><GafferCompanionAvatar size={112} sitting/><div class="welcome-copy"><h3>Ey up. I’m Gaffer.</h3><p>Talk it through, question the plan, or ask for a second pair of eyes.</p><p class="note">{scope?'Choose “Look after this session” to review access and set a goal in one place.':'For work you want to hand over, create a Factory outcome. Gaffer drafts the plan for your approval and follows the work in Factory.'}</p>{#if !scope}<div class="floor-entry"><a class="btn primary" href="/factory?outcome=1">New Factory outcome</a><a class="btn" href="/factory">View Factory</a></div>{/if}</div></div>{/if}
+        {:else if loadedScope === scope && !error && !current?.turns.length}<div class="welcome"><GafferCompanionAvatar size={112} sitting/><div class="welcome-copy"><h3>Ey up. I’m Gaffer.</h3><p>Talk it through, question the plan, or ask for a second pair of eyes.</p><p class="note">{scope?'Choose “Look after this session” to review access and set a goal in one place.':'For work you want to hand over, create a Factory outcome. Gaffer drafts the plan for your approval and follows the work in Factory.'}</p>{#if !scope}<div class="floor-entry"><a class="btn" href="/factory?outcome=1">New Factory outcome</a><a class="btn" href="/factory">View Factory</a></div>{/if}</div></div>{/if}
         {#if loadedScope === scope}{#each current?.turns ?? [] as turn (turn.id)}
           <article class="turn">
             <div class="user-message"><p class="speaker">{turn.goalId?'Goal review':'You'}</p><p class="message-text">{turn.prompt}</p></div>
             <div class="gaffer-message"><div class="reply-head"><p class="speaker"><GafferCompanionAvatar size={36} thinking={turn.state==='running'} seed={parseInt(turn.id.slice(-6),16)||0}/>Gaffer</p><span class="state" class:bad={turn.state === 'failed'}>{gafferTurnLabel(turn)}</span></div>
               {#if turn.answer}<GafferProse text={turn.answer} />{:else if turn.state === 'running'}<p class="thinking" role="status">Putting the thinking cap on…</p>{/if}
               {#if turn.error}<p class="turn-error" role="status">{turn.error}</p>{/if}
+              {#if turn.state==='failed'&&!turn.goalId&&turn.id===current?.turns.at(-1)?.id}<button class="btn" type="button" disabled={blocked} onclick={() => void send(undefined, turn.prompt)}>Try again</button>{/if}
               {#if turn.cut}<p class="turn-error">This reply reached its output limit and may be incomplete.</p>{/if}
               {#each turn.tools ?? [] as tool (tool.id)}<div class="tool-call" class:pending={tool.state === 'pending'}>
                 <p class="tool-head"><strong>{tool.state === 'pending' ? 'Gaffer asks to use' : tool.state === 'declined' ? 'You declined' : tool.state === 'failed' ? 'Tool failed' : tool.state === 'approved' ? 'Running' : 'Gaffer used'}</strong> <code>{tool.name}</code></p>
                 {#if tool.args && tool.args !== '{}'}<pre class="tool-args" aria-label={`Arguments for ${tool.name}`}>{toolArgs(tool.args)}</pre>{/if}
                 {#if tool.state === 'pending'}<p class="note">Nothing has run. Approve runs exactly this call once.</p>
-                  <div class="tool-actions"><button class="primary" type="button" disabled={!!answering} onclick={() => void answerTool(turn.id, tool.id, true)}>{answering === tool.id ? 'Running…' : 'Approve'}</button><button class="quiet" type="button" disabled={!!answering} onclick={() => void answerTool(turn.id, tool.id, false)}>Decline</button></div>
+                  <div class="tool-actions"><button class="btn primary" type="button" disabled={!!answering} onclick={() => void answerTool(turn.id, tool.id, true)}>{answering === tool.id ? 'Running…' : 'Approve'}</button><button class="btn" type="button" disabled={!!answering} onclick={() => void answerTool(turn.id, tool.id, false)}>Decline</button></div>
                 {:else if tool.result}<details class="tool-result"><summary>{tool.state === 'failed' ? 'Why it failed' : 'Result'}</summary><pre>{tool.result}</pre></details>{/if}
               </div>{/each}
               {#if turn.workerGrantRevision&&turn.state!=='running'&&!updating&&!loading&&!streamError&&!current?.messages?.some(m=>m.turnId===turn.id)}<p class="note">No worker instruction was queued for this request.</p>{/if}
@@ -437,7 +443,7 @@
         <textarea id="gaffer-message" bind:this={composer} value={drafts[scope] ?? ''} oninput={event => drafts[scope] = event.currentTarget.value} disabled={sending || loading} rows="2" placeholder="Talk it through with Gaffer…" aria-describedby={composeHelpId} title="Enter to send · Shift + Enter for a new line" onkeydown={composeKey}></textarea>
         <div class="compose-actions">
           <div class="compose-tools"><button class="model-control" bind:this={modelButton} type="button" aria-label="Model" aria-haspopup="dialog" title={`Gaffer: ${provider?.name || 'Choose a provider'} · ${model || provider?.model || 'Choose a model'}`} disabled={loading||sending||updating} onclick={openChoices}><span>{model || provider?.model || 'Choose model'}</span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></button>
-          {#if scope&&!unavailable}<button class="context-control" class:shared={current?.goal?.state==='active'} type="button" aria-label={current?.goal?`${current.goal.state==='active'?'Gaffer following':current.goal.state==='needs_user'?'Goal needs you':current.goal.state==='limit'?'Goal limit reached':`Goal ${current.goal.state}`} · ${current.goal.usedReviews}/${current.goal.maxReviews} reviews`:'Look after this session'} title="Look after this session" disabled={loading||sending||updating||dirty} onclick={()=>void goalChoices('',$gafferStanding)}><span class="context-dot" aria-hidden="true"></span><span>{current?.goal?(current.goal.state==='active'?'Following':current.goal.state==='needs_user'?'Needs you':current.goal.state==='limit'?'Limit reached':current.goal.state):'Look after'}</span></button>{:else}          <button class="context-control" bind:this={contextButton} class:attention={current?.context?.needsReview} class:shared={contextLabel==='Selected context shared'} type="button" aria-label="Context" aria-describedby={contextDescriptionId} aria-haspopup="dialog" title={contextLabel} disabled={loading||sending||updating||dirty} onclick={()=>void contextChoices()}><span class="context-dot" aria-hidden="true"></span><span>{current?.context?.needsReview?'Review context':contextLabel==='Selected context shared'?'Context on':'Context off'}</span></button>{/if}<span id={contextDescriptionId} class="sr-only">{contextLabel}</span></div>
+          {#if scope&&!unavailable}<button class="context-control" class:shared={current?.goal?.state==='active'} type="button" aria-label={current?.goal?`${current.goal.state==='active'?'Gaffer following':current.goal.state==='needs_user'?'Goal needs you':current.goal.state==='limit'?'Goal limit reached':`Goal ${current.goal.state}`} · ${current.goal.usedReviews}/${current.goal.maxReviews} reviews`:'Look after this session'} title="Look after this session" aria-haspopup="dialog" disabled={loading||sending||updating||dirty} onclick={()=>void goalChoices('',$gafferStanding)}><span class="context-dot" aria-hidden="true"></span><span>{current?.goal?(current.goal.state==='active'?'Following':current.goal.state==='needs_user'?'Needs you':current.goal.state==='limit'?'Limit reached':current.goal.state):'Look after'}</span></button>{:else}          <button class="context-control" bind:this={contextButton} class:attention={current?.context?.needsReview} class:shared={contextLabel==='Selected context shared'} type="button" aria-label="Context" aria-describedby={contextDescriptionId} aria-haspopup="dialog" title={contextLabel} disabled={loading||sending||updating||dirty} onclick={()=>void contextChoices()}><span class="context-dot" aria-hidden="true"></span><span>{current?.context?.needsReview?'Review context':contextLabel==='Selected context shared'?'Context on':'Context off'}</span></button>{/if}<span id={contextDescriptionId} class="sr-only">{contextLabel}</span></div>
           {#if running}<button class="send-control stop" type="button" aria-label="Cancel answer" title="Cancel Gaffer’s answer" disabled={cancelling || sending} onclick={() => void cancelAnswer()}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button>{:else}<button class="send-control" aria-label="Send message" title="Send message · Enter" disabled={blocked || !drafts[scope]?.trim() || bytes > 8000}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>{/if}
         </div>
         {#if bytes>7200||dirty}<p class="compose-hint" class:bad={bytes>8000}>{bytes>7200?`${bytes.toLocaleString()} / 8,000 bytes`:'Apply your model choice first'}</p>{/if}
@@ -475,6 +481,7 @@
     <p>Gaffer: {provider?.name||'Choose a provider'} · {model||provider?.model||'Choose a model'}</p>
     <p>Your critical buddy, with a brew standing by. Closing the panel keeps the current answer running.</p>
     <a class="btn" href="/account/gaffer">Gaffer settings</a>
+    {#if !modal}<div class="panel-layout"><div class="panel-sizes" role="group" aria-label="Gaffer panel size">{#each [['compact','Compact'],['comfortable','Default'],['expanded','Expanded']] as [value,label]}<button type="button" aria-pressed={panelSize===value} onclick={()=>layout(value as GafferPanelSize)}>{label}</button>{/each}</div><div class="panel-position" role="group" aria-label="Panel position"><button type="button" aria-label="Place Gaffer on the left" title="Dock Gaffer on the left" aria-pressed={panelSide==='left'} onclick={()=>layout(panelSize,'left')}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2.5" /><path d="M9 3v18" /></svg></button><button type="button" aria-label="Place Gaffer on the right" title="Dock Gaffer on the right" aria-pressed={panelSide==='right'} onclick={()=>layout(panelSize,'right')}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2.5" /><path d="M15 3v18" /></svg></button><button class="snap" type="button" aria-label="Snap Gaffer back to its corner" title="Reset a moved or resized panel" onclick={snapPanel}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 2.6-6.4" /><path d="M3 4v5h5" /></svg></button></div></div>{/if}
     {#if scope&&!unavailable}<button class="btn" type="button" disabled={loading||sending||updating||dirty} onclick={()=>void goalChoices()}>Look after this session</button><details><summary>Advanced session controls</summary><div class="chat-options"><button class="btn" type="button" disabled={loading||sending||updating||dirty} onclick={()=>void workerChoices()}>Worker messages</button><button class="btn" type="button" title={contextLabel} aria-describedby={contextDescriptionId} disabled={loading||sending||updating||dirty} onclick={()=>{optionsOpen=false;void contextChoices()}}>Context sharing</button></div></details>{/if}
     <button class="btn" type="button" onclick={()=>{optionsOpen=false;followedOpen=true}}>Factory floor</button>
     {#if current}<button class="btn remove" aria-label="Remove conversation" disabled={sending||updating||loading} onclick={()=>{optionsOpen=false;confirming=true}}>Remove chat</button>{/if}
@@ -486,14 +493,16 @@
 
 <style>
 
-  .gaffer-launcher,.gaffer-chat{--gaffer-floor:calc(var(--bottom-chrome,0px) - var(--gaffer-reserve,0px) + 40px)}
+  /* Both rest on the same floor, and both rise above a composer or action dock that grows beneath them. The panel's
+     top stays where it was and its foot comes up (--gaffer-lift), so lifting it covers nothing it did not cover before. */
+  .gaffer-launcher,.gaffer-chat{--gaffer-rest:calc(var(--bottom-chrome,0px) - var(--gaffer-reserve,0px) + 40px);--gaffer-floor:var(--launcher-clearance,var(--gaffer-rest));--gaffer-lift:calc(var(--gaffer-floor) - var(--gaffer-rest))}
   .gaffer-anchor-space{position:fixed;inset:auto 0 0;height:var(--bottom-chrome,0px);pointer-events:none;z-index:-1}
-  .gaffer-launcher{position:fixed;z-index:18;right:calc(20px + env(safe-area-inset-right,0px));bottom:var(--launcher-clearance,var(--gaffer-floor));display:flex;width:56px;height:56px;padding:0;border:0;border-radius:50%;background:var(--card);box-shadow:0 5px 22px var(--scrim);cursor:pointer}
+  .gaffer-launcher{position:fixed;z-index:18;right:calc(20px + env(safe-area-inset-right,0px));bottom:var(--gaffer-floor);display:flex;width:56px;height:56px;padding:0;border:0;border-radius:50%;background:var(--card);box-shadow:0 5px 22px var(--scrim);cursor:pointer}
   .gaffer-launcher[data-side=left]{right:auto;left:calc(20px + env(safe-area-inset-left,0px))}
-  .gaffer-chat{box-sizing:border-box;position:fixed;z-index:30;inset:auto calc(16px + env(safe-area-inset-right,0px)) var(--gaffer-floor) auto;margin:0;width:min(28rem,calc(100vw - 32px));height:min(42rem,calc(100dvh - var(--gaffer-floor) - 24px));min-width:min(22rem,calc(100vw - 32px));min-height:min(26rem,calc(100dvh - var(--gaffer-floor) - 24px));max-width:calc(100vw - 32px);max-height:calc(100dvh - var(--gaffer-floor) - 24px);padding:0;border:1px solid var(--line-strong);border-radius:12px;background:var(--card);color:var(--ink);box-shadow:0 16px 64px var(--scrim);overflow:hidden;resize:both}
+  .gaffer-chat{box-sizing:border-box;position:fixed;z-index:30;inset:auto calc(16px + env(safe-area-inset-right,0px)) var(--gaffer-floor) auto;margin:0;width:min(28rem,calc(100vw - 32px));height:calc(min(42rem,calc(100dvh - var(--gaffer-rest) - 24px)) - var(--gaffer-lift));min-width:min(22rem,calc(100vw - 32px));min-height:min(26rem,calc(100dvh - var(--gaffer-floor) - 24px));max-width:calc(100vw - 32px);max-height:calc(100dvh - var(--gaffer-floor) - 24px);padding:0;border:1px solid var(--line-strong);border-radius:12px;background:var(--card);color:var(--ink);box-shadow:0 16px 64px var(--scrim);overflow:hidden;resize:both}
   .gaffer-chat[open]{display:flex;flex-direction:column}.gaffer-chat[data-side=left]{inset:auto auto var(--gaffer-floor) calc(16px + env(safe-area-inset-left,0px))}
-  .gaffer-chat[data-size=compact]{width:min(24rem,calc(100vw - 32px));height:min(32rem,calc(100dvh - var(--gaffer-floor) - 24px))}
-  .gaffer-chat[data-size=expanded]{width:min(46rem,calc(100vw - 32px));height:min(52rem,calc(100dvh - var(--gaffer-floor) - 24px))}
+  .gaffer-chat[data-size=compact]{width:min(24rem,calc(100vw - 32px));height:calc(min(32rem,calc(100dvh - var(--gaffer-rest) - 24px)) - var(--gaffer-lift))}
+  .gaffer-chat[data-size=expanded]{width:min(46rem,calc(100vw - 32px));height:calc(min(52rem,calc(100dvh - var(--gaffer-rest) - 24px)) - var(--gaffer-lift))}
   .gaffer-chat[data-full]{inset:16px; width:calc(100vw - 32px);height:calc(100dvh - 32px);max-height:calc(100dvh - 32px);resize:none}
   .gaffer-chat::backdrop{background:var(--scrim)}
   .chat-head{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);flex:none;background:linear-gradient(180deg,var(--card-raised),var(--bg-sunk));cursor:grab;touch-action:none;user-select:none;transition:box-shadow .15s ease}
@@ -503,21 +512,21 @@
   .identity:hover:not(:disabled){border-color:var(--accent);box-shadow:0 0 0 3px var(--tint)}
   .identity:active:not(:disabled){cursor:grabbing;transform:scale(.96)}
   .identity:disabled{cursor:default;border-color:transparent;background:transparent}
-  .identity:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  .panel-layout{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 10px;border-bottom:1px solid var(--line);background:var(--card);flex:none}
+  .identity:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  @media (prefers-reduced-motion:reduce){.identity{transition:none}.identity:active:not(:disabled){transform:none}}
+  .panel-layout{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
   .panel-sizes,.panel-position{display:flex;align-items:center;gap:3px}
   .panel-layout button{display:grid;place-items:center;min-height:32px;padding:5px 10px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted);font:500 14px var(--sans);cursor:pointer;transition:background .15s ease,color .15s ease,border-color .15s ease}
   .panel-layout button:hover:not(:disabled){background:var(--tint);color:var(--ink)}
-  .panel-layout button[aria-pressed=true]{color:var(--accent-text);background:var(--tint);border-color:var(--accent)}
+  .panel-layout button[aria-pressed=true]{color:var(--accent-text);background:var(--tint);border-color:var(--accent-text)}
   .panel-layout button:disabled{opacity:.45;cursor:default}
   .panel-position button{width:32px;padding:0}
-  /* A moved panel marks its snap-back tool, so the way home stays visible. */
-  :global(.gaffer-chat[data-gaffer-placed]) .snap{color:var(--accent-text);border-color:var(--accent)}
   .panel-layout svg{display:block}
   .heading{position:relative;flex:1;min-width:0}
-  .follow-scope{position:absolute;inset:0;min-height:44px;width:100%;border:0;border-radius:4px;background:transparent;cursor:pointer}
-  .follow-scope:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
-  .scope-title.follow-scope-label{color:var(--accent-text)}
+  .follow-scope{color:var(--accent-text);border-radius:4px}
+  .follow-scope:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  /* Padding on an inline link grows what a finger can hit without growing the line. */
+  @media (pointer:coarse){.follow-scope{padding:14px 8px 14px 0}}
   h2{font:600 18px/1.15 var(--serif);margin:0;letter-spacing:-.01em}
   h3{font:600 23px/1.25 var(--serif);margin:0 0 10px}
   .scope-title{margin:3px 0 0;font-size:14px;line-height:1.3;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -526,7 +535,7 @@
   .icon:hover:not(:disabled){background:var(--tint);color:var(--ink)}
   .icon:active:not(:disabled){background:var(--accent-wash)}
   .icon:disabled{opacity:.4;cursor:default}
-  .icon[aria-pressed=true]{background:var(--tint);border-color:var(--accent);color:var(--accent-text)}
+  .icon[aria-pressed=true]{background:var(--tint);border-color:var(--accent-text);color:var(--accent-text)}
   .head-actions svg{display:block}
   .icon:hover,.quiet:hover,.model-control:hover,.context-control:hover { background:var(--tint);color:var(--ink); }
   select,input,textarea { width:100%;box-sizing:border-box;min-height:42px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg);color:var(--ink);padding:8px 10px;font:400 14px/1.45 var(--sans);min-width:0; }
@@ -555,9 +564,9 @@
   .reply-details { min-width:0;flex:1; }
   .reply-details summary { cursor:pointer;min-height:32px;align-content:center; }
   .reply-details p { overflow-wrap:anywhere;line-height:1.5;margin:4px 0; }
-  .tool-call { margin:10px 0;padding:10px;border:1px solid var(--line);border-radius:8px;display:grid;gap:8px;min-width:0; }.tool-call.pending { border-color:var(--accent); }.tool-head { margin:0;font-size:14px; }.tool-head code { font:14px var(--mono);overflow-wrap:anywhere; }
+  .tool-call { margin:10px 0;padding:10px;border:1px solid var(--line);border-radius:8px;display:grid;gap:8px;min-width:0; }.tool-call.pending { border-color:var(--accent-text); }.tool-head { margin:0;font-size:14px; }.tool-head code { font:14px var(--mono);overflow-wrap:anywhere; }
   .tool-args,.tool-result pre { margin:0;padding:8px;border-radius:6px;background:var(--bg);font:14px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto; }.tool-actions { display:flex;gap:8px;flex-wrap:wrap; }.tool-actions button { min-height:44px; }.tool-result summary { cursor:pointer;font-size:14px;min-height:32px; }
-  .turn-error { border-left:2px solid var(--accent);padding-left:10px;font-size:14px;color:var(--muted);line-height:1.5; }
+  .turn-error { display:flex;gap:8px;font-size:14px;color:var(--ink-soft);line-height:1.5; }.turn-error::before { content:"!";flex:none;font-weight:700;color:var(--bad); }
   .thinking { font-size:14px;color:var(--muted); }
   .feedback { flex:none;margin:8px 16px;padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg-sunk);font-size:14px;overflow-wrap:anywhere; }
   .feedback p { margin:0 0 6px;line-height:1.4; }
@@ -566,9 +575,9 @@
   .follow-bar { flex:none;display:flex;align-items:center;gap:8px;margin:10px 14px 0;padding:6px 10px;border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));border-radius:8px;background:color-mix(in srgb,var(--accent) 8%,transparent);font-size:14px;line-height:1.4; }
   .follow-bar p { flex:1;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-soft); }
   .follow-bar strong { color:var(--ink); }
-  .follow-dot { flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent); }
+  .follow-dot { flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent-text); }
   .follow-bar .quiet { flex:none;min-height:30px;padding:0 8px;color:var(--bad); }
-  @media (pointer:coarse) { .follow-bar .quiet { min-height:40px;min-width:44px; } }
+  @media (pointer:coarse) { .follow-bar .quiet { min-height:44px;min-width:44px; } }
   .setup,.unavailable { padding:16px;font-size:14px;line-height:1.5; }
   .unavailable { flex:1;overflow:auto; }
   .composer { padding:10px 14px 12px;border-top:1px solid var(--line);flex:none;background:var(--card); }
@@ -588,13 +597,13 @@
   .chat-options { display:grid;gap:14px;font-size:14px;line-height:1.5; }.chat-options p { margin:0;overflow-wrap:anywhere; }.chat-options .btn { text-align:center; }.remove { color:var(--bad); }
   .request-mode { margin:0 0 6px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;color:var(--accent-text); }.worker-receipt { margin:12px 0;padding:10px;border:1px solid var(--line);border-radius:8px; }.worker-receipt summary { cursor:pointer;font-size:14px; }.worker-receipt p { margin-top:8px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
-  button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  @media (pointer:coarse) { .icon { width:44px;height:44px;min-height:44px; }.identity { width:44px;height:44px; }.panel-layout button { min-height:44px; }.send-control { width:44px;min-height:44px; }.model-control,.context-control,.reply-details summary { min-height:44px; } }
+  button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  @media (pointer:coarse) { .icon { width:44px;height:44px;min-height:44px; }.identity { width:44px;height:44px; }.panel-layout button { min-height:44px; }.send-control { width:44px;min-height:44px; }.model-control,.context-control,.reply-details summary,.tool-result summary,.quiet { min-height:44px; }.panel-position button { width:44px; } }
   @media (max-width:767px), (max-height:500px) and (pointer:coarse) and (orientation:landscape) {
-    .gaffer-launcher,.gaffer-chat{--gaffer-floor:calc(var(--bottom-chrome,0px) - var(--gaffer-reserve,0px) + max(8px,env(safe-area-inset-bottom,0px)))}
+    .gaffer-launcher,.gaffer-chat{--gaffer-rest:calc(var(--bottom-chrome,0px) - var(--gaffer-reserve,0px) + max(8px,env(safe-area-inset-bottom,0px)))}
     .gaffer-launcher{right:calc(12px + env(safe-area-inset-right,0px))}.gaffer-launcher[data-side=left]{left:calc(12px + env(safe-area-inset-left,0px))}
-    .gaffer-chat,.gaffer-chat[data-size],.gaffer-chat[data-side],.gaffer-chat[data-full]{--gaffer-sides:calc(24px + env(safe-area-inset-left,0px) + env(safe-area-inset-right,0px));inset:calc(var(--shell-top,0px) + 12px) auto auto calc(12px + env(safe-area-inset-left,0px));width:calc(100vw - var(--gaffer-sides));min-width:0;max-width:calc(100vw - var(--gaffer-sides));height:calc(var(--shell-height,100dvh) - 24px);min-height:0;max-height:calc(var(--shell-height,100dvh) - 24px);resize:none}.expand,.panel-layout{display:none}
-    .chat-head { padding:8px 10px;gap:8px; }.icon { width:40px;height:44px;min-height:44px; }.identity { width:44px;height:44px; }.transcript { padding:20px 16px; }.composer { padding:8px 12px; }
+    .gaffer-chat,.gaffer-chat[data-size],.gaffer-chat[data-side],.gaffer-chat[data-full]{--gaffer-sides:calc(24px + env(safe-area-inset-left,0px) + env(safe-area-inset-right,0px));inset:calc(var(--shell-top,0px) + 12px) auto auto calc(12px + env(safe-area-inset-left,0px));width:calc(100vw - var(--gaffer-sides));min-width:0;max-width:calc(100vw - var(--gaffer-sides));height:calc(var(--shell-height,100dvh) - 24px);min-height:0;max-height:calc(var(--shell-height,100dvh) - 24px);resize:none}.expand{display:none}
+    .chat-head { padding:8px 10px;gap:8px; }.icon { width:44px;height:44px;min-height:44px; }.identity { width:44px;height:44px; }.transcript { padding:20px 16px; }.composer { padding:8px 12px; }
     .btn,.quiet,select,input { min-height:44px; }.model-control,.context-control { min-height:44px; }.send-control { width:44px;min-height:44px; }textarea { font-size:16px; }
   }
   @media (max-width:380px) { .chat-head { padding:8px;gap:6px; }.head-actions { gap:0; }.scope-title { font-size:14px; } }

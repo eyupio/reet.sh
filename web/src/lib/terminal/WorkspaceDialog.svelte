@@ -20,7 +20,7 @@
   /* minmax(0,1fr): a long unwrapped line inside cannot widen the column past the dialog's own width. */
   dialog[open] { display:grid; grid-template-rows:auto minmax(0,1fr); grid-template-columns:minmax(0,1fr); }
   dialog.wide { width:min(820px,calc(100vw - 24px)); }
-  dialog::backdrop { background:rgb(20 18 15 / .4); }
+  dialog::backdrop { background:var(--scrim); }
   header { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:18px 20px 14px; border-bottom:1px solid var(--line); background:var(--card); }
   .heading { min-width:0; }
   h2 { font:500 1.35rem/1.2 var(--serif); margin:0; overflow-wrap:anywhere; }

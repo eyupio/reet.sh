@@ -810,19 +810,13 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 		return outcomeView(o), invalid("back", "Choose the stage in hand or one before it.")
 	}
 	// A pipeline in delivery review has no stage at work: its last goal was
-	// closed when that stage was handed over, so there is none to stop here,
-	// and a decision that lost a race must not stop the goal of a stage the
-	// winning one has since started.
+	// closed when that stage was handed over, so there is none to stop, and a
+	// decision that lost a race must not stop the goal of a stage the winning
+	// one has since started. The goal is stopped only once the write below
+	// has sent the pipeline back: a send-back refused there changes nothing.
 	if piece.ConversationID != "" && check == nil {
-		if g, err := s.store.GafferGoalFor(uid, piece.ConversationID); err == nil {
-			if g.ActiveTurnID != "" {
-				return outcomeView(o), invalid("back", "Gaffer is reviewing this stage right now. Try again in a moment.")
-			}
-			if g.State != "stopped" && g.State != "completed" {
-				if _, err := s.store.ControlGafferGoal(uid, piece.ConversationID, g.Revision, "stop", store.GafferGoal{SessionID: g.SessionID}); err != nil {
-					return outcomeView(o), err
-				}
-			}
+		if g, err := s.store.GafferGoalFor(uid, piece.ConversationID); err == nil && g.ActiveTurnID != "" {
+			return outcomeView(o), invalid("back", "Gaffer is reviewing this stage right now. Try again in a moment.")
 		}
 	}
 	from, left := piece.Stages[at].Label(), piece.SessionID
@@ -839,12 +833,12 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 	}
 	found := false
 	var refused error
-	abandoned := ""
+	abandoned, leftConversation := "", ""
 	if s.beforeBackWrite != nil {
 		s.beforeBackWrite()
 	}
 	o, err = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
-		found, refused, abandoned = false, nil, ""
+		found, refused, abandoned, leftConversation = false, nil, "", ""
 		for i := range o.Sessions {
 			row := &o.Sessions[i]
 			if row.Key != key || len(row.Stages) != len(fresh) || o.ArchivedAt > 0 {
@@ -864,6 +858,7 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 			}
 			// Sending work back is the person asking for it to be done: it sets a stopped outcome going again.
 			settleStoppedOutcome(o)
+			leftConversation = row.ConversationID
 			row.Retire(row.ConversationID)
 			for j := target; j < len(row.Stages); j++ {
 				row.Retire(row.Stages[j].ConversationID)
@@ -897,11 +892,29 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 	if !found {
 		return outcomeView(o), store.ErrGafferOutcomeBusy
 	}
+	if check == nil && leftConversation != "" {
+		s.stopLeftGoal(uid, leftConversation)
+	}
 	// The stage done again gets a session of its own; the one that was left is finished with.
 	s.endFinishedSession(context.Background(), o, key, left, "The pipeline was sent back to the "+kind+" stage.")
 	s.endUnansweredLaunch(o, key, abandoned, "The pipeline was sent back to the "+kind+" stage while this session's launch was not answered.")
 	s.wakeOutcomes()
 	return outcomeView(o), nil
+}
+
+// stopLeftGoal stops Gaffer's goal for the stage a pipeline was sent back
+// from, now that it is sent back. The record is saved already, so a goal that
+// changed meanwhile is read again rather than the send-back reported failed.
+func (s *Service) stopLeftGoal(uid int64, conversation string) {
+	for attempt := 0; attempt < 5; attempt++ {
+		g, err := s.store.GafferGoalFor(uid, conversation)
+		if err != nil || g.State == "stopped" || g.State == "completed" {
+			return
+		}
+		if _, err = s.store.ControlGafferGoal(uid, conversation, g.Revision, "stop", store.GafferGoal{SessionID: g.SessionID}); err == nil {
+			return
+		}
+	}
 }
 
 // TellPipelineAgent passes the person's own instruction to the working agent

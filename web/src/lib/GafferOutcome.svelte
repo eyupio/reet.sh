@@ -137,7 +137,7 @@
   const shownPrompt = $derived(promptText ? withTask(promptText, task) : '')
   const copyLine = $derived(copyFailed ? 'This browser did not let reet copy it. It is selected above: copy it by hand.'
     : copiedText && shownPrompt && copiedText !== shownPrompt ? '! The prompt has changed since you copied it. Copy it again.'
-    : copiedText ? '✓ Copied, with your task. Paste it to your agent, then paste the work order it writes below.'
+    : copiedText ? `✓ Copied${task.trim() ? ', with your task' : ''}. Paste it to your agent, then paste the work order it writes below.`
     : earlier ? 'You copied this prompt earlier. Paste the work order below, or copy the prompt again.' : '')
   // Where a plan has got to, as the controller reports it, and how long it has been. A failed plan keeps its step, so the
   // list shows which one failed.

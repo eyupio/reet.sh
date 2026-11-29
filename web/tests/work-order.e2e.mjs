@@ -644,7 +644,7 @@ try{
   const named='- Pathways switched on (name one in the work order only if my task asks for it):\n  - Careful review\n'
   // The crew the machine can run, one line per agent with the id the work order needs, and what to do with it.
   const crewBlock='Crew you can suggest (in crew:, name an agent by the id in backticks and write a model whole, slashes included):\n- Claude Code (`claude`): models opus, claude-model; efforts low, medium, high, max\n- OpenCode (`opencode`): models: any the agent accepts; efforts: any the agent accepts\nSuggest a crew only from this list, and leave crew out of the work order otherwise.\n'+crewOptions.note
-  const copiedLine='✓ Copied. Paste it to your agent and write your task on its last line, then paste the work order it writes below.'
+  const copiedLine='✓ Copied. Paste it to your agent, then paste the work order it writes below.'
   const bringWay=dialog=>dialog.getByRole('radio',{name:'Bring a plan from your agent',exact:true}).check()
   const local='This controller’s address works only on your network. An agent running somewhere else cannot fetch the skill from it.'
   for(const [width,theme] of [[1440,'light'],[390,'dark']]){
@@ -703,6 +703,29 @@ try{
     }finally{await w.context.close()}
   }
   console.log('ok - copy prompt for an outside agent')
+  // The task the person types is added after the prompt's Task line as they type, goes with the copy, and leaves the
+  // prompt as it was when the field is empty or only spaces.
+  {
+    const {w,page,dialog}=await open(1440,'light')
+    try{
+      await w.context.grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(base).origin})
+      await bringWay(dialog)
+      const task=dialog.getByRole('textbox',{name:'Your task',exact:true})
+      const prompt=dialog.getByRole('textbox',{name:'Prompt for your agent',exact:true})
+      await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-reports')
+      const whole=`${use}- Project: reports-api\n${named}- Tiers with a saved crew: heavy, standard, light\n\n${crewBlock}\n\nTask:\n`
+      await expect(prompt).toHaveValue(whole)
+      await task.fill('Add a CSV export to the reports page.')
+      await expect(prompt).toHaveValue(`${whole}Add a CSV export to the reports page.`)
+      await dialog.getByRole('button',{name:'Copy the prompt',exact:true}).click()
+      await expect(dialog.getByText('✓ Copied, with your task. Paste it to your agent, then paste the work order it writes below.',{exact:true})).toBeVisible()
+      expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(`${whole}Add a CSV export to the reports page.`)
+      await task.fill('   ')
+      await expect(prompt).toHaveValue(whole)
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - the task is added to the prompt as it is typed, and copied with it')
   // The copy starts inside the click, before the crew list has come back, so a browser that copies only during the
   // click takes it; the text it is given holds the crew block once the list arrives.
   {

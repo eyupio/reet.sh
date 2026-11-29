@@ -780,7 +780,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   {#if statusDetail && !failed}<span class="detail">{statusDetail}</span>{/if}
  </div>
  <div class="chat-actions">
-  {#if $gafferChatEntry && !ended}<button type="button" class="gaffer-entry" aria-label="Ask Gaffer" title="Ask Gaffer about this session" onclick={event => $gafferChatEntry?.(event.currentTarget)}><GafferCompanionAvatar size={24} /></button>{/if}
+  {#if $gafferChatEntry && !ended}<button type="button" class="gaffer-entry" aria-label="Ask Gaffer" aria-haspopup="dialog" title="Ask Gaffer about this session" onclick={event => $gafferChatEntry?.(event.currentTarget)}><GafferCompanionAvatar size={24} /></button>{/if}
  </div>
  </div>
  {#if reattaching}

@@ -76,6 +76,8 @@
     max-width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; overflow-x: hidden; padding: 0; border: 0;
     background: transparent; color: var(--ink);
   }
+  /* The shell's own max-width (the screen less its insets) outranks the one above; off a phone's sheet this one wins. */
+  @media (min-width: 560px) { dialog[open][open] { max-width: min(440px, calc(100vw - 32px)); } }
   dialog::backdrop { background: var(--scrim); }
   .box {
     padding: 24px; background: var(--card); border: 1px solid var(--line); border-radius: 16px;

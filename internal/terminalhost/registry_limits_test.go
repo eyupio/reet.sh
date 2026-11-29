@@ -70,7 +70,7 @@ func TestCreateIsRefusedAtSessionCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := time.Now().UnixMilli()
-	for n := 1; n <= maxLiveSessions; n++ {
+	for n := 1; n <= MaxLiveSessions; n++ {
 		r.Sessions[testSessionID(n)] = ManagedSession{ID: testSessionID(n), Title: "Build", State: terminalproto.Running, CreatedAt: at, UpdatedAt: at, CreateRequestID: testRequestID(n)}
 		r.Operations[receiptKey("create", testRequestID(n))] = operationReceipt{RequestID: testRequestID(n), SessionID: testSessionID(n), Kind: "create", Create: &in, Complete: true}
 	}
@@ -80,8 +80,26 @@ func TestCreateIsRefusedAtSessionCapacity(t *testing.T) {
 	if _, err := m.Create(ctx, testRequestID(99), testSessionID(99), in); !errors.Is(err, ErrSessionCapacity) {
 		t.Fatalf("create past capacity: %v", err)
 	}
-	if r, _ := m.loadRegistry(); len(r.Sessions) != maxLiveSessions {
+	if r, _ := m.loadRegistry(); len(r.Sessions) != MaxLiveSessions {
 		t.Fatal("a refused create left a session behind")
+	}
+}
+
+// The cap is one number for the machine: a chat kept outside the manager takes
+// a slot too, and a session changing kind keeps the slot it has.
+func TestCreateCountsLiveSessionsKeptOutsideTheManager(t *testing.T) {
+	m, _ := managerFixture(t)
+	ctx := context.Background()
+	in := terminalproto.Create{Title: "Build", Cols: 80, Rows: 24}
+	m.otherLive = func(id string) (int, bool) { return MaxLiveSessions, id == testSessionID(2) }
+	if _, err := m.Create(ctx, testRequestID(1), testSessionID(1), in); !errors.Is(err, ErrSessionCapacity) {
+		t.Fatalf("a create with %d live chats: %v", MaxLiveSessions, err)
+	}
+	if s, err := m.Create(ctx, testRequestID(2), testSessionID(2), in); err != nil || s.State != terminalproto.Running {
+		t.Fatalf("a session changing kind lost its slot: %v %v", s.State, err)
+	}
+	if n, err := m.LiveSessions(ctx); err != nil || n != 1 {
+		t.Fatalf("live terminals: %d %v", n, err)
 	}
 }
 

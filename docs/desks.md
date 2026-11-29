@@ -312,6 +312,39 @@ history, beside your usual one.
 The history is your shell's own: its size is your `HISTSIZE` and `HISTFILESIZE` (or `SAVEHIST`), and what it saves is
 up to your shell.
 
+## Logging a pane's output to a file
+
+A pane with a live terminal has a switch in its menu, **Log output to a file**. It is off until you switch it on, for
+that pane only, and nothing is written while it is off.
+
+- **Switching it on.** The first time in a browser, a dialog says what happens: "Everything printed in this pane,
+  secrets included, is written to a file in ~/.reet/desks/logs on `<machine>`, until you switch it off, the shell ends or
+  the file reaches 64 MiB." **Start logging** starts it; Cancel changes nothing and the dialog is shown again next
+  time. After that the switch starts a log without asking.
+- **While it is on** the pane header says **Logging** beside the status, on a phone too, and the menu says which file:
+  "Writing to ~/.reet/desks/logs/`<file>` on `<machine>`." The switch has a tick; pressing it again stops the log.
+- **Where the file is.** On the pane's machine, in the home folder of the user reet runs as:
+  `~/.reet/desks/logs/<session id>-<UTC time>.log`. The machine chooses the name; nothing the controller sends is part
+  of it. The folder is mode 0700 and the file 0600, the file is made new each time (never an existing one, never
+  through a symlink) and the folder is refused if it is a link or another user's. The file holds what the terminal
+  printed from the moment the log was switched on, escape sequences and all: `less -R` or `cat` shows it as it looked.
+- **When it stops.** When you switch it off, when the pane's shell ends, or when the file reaches 64 MiB. At the cap
+  the header says **Log full** and the pane says "Logging stopped: the file reached 64 MiB. Switch it on again to
+  start a new file." Switching it on again starts a new file; the full one is left as it is.
+- **A reet restart on the machine** does not stop a log: the copy is done by the machine's tmux server, and the page
+  reads whether a log runs from tmux and which file it is from the folder. A machine reboot ends the shell and its log.
+- **A locked machine** (`reet agent lock`) starts no log and does not say where one is. A log that is running can still
+  be switched off from the desk.
+- **An older machine.** The switch is shown switched off with "reet on `<machine>` is too old to log output. Update it
+  there." It needs the `pane-log-v1` feature, and terminal access on.
+- **Activity** records each time a log is switched on or off, with the session, the machine and the file's path.
+
+What it does not do: the log never leaves the machine (the controller is told only whether it runs, the path and the
+size, and has no way to read it); reet never deletes, rotates or compresses a log file, so remove the ones you no longer
+want yourself; what you type is in the log only as far as the terminal printed it back; and a Gaffer chat has no log.
+The route is `POST /api/v2/terminal/sessions/{id}/log` with `{"action": "on" | "off" | "status"}`, under the terminal
+routes' rules.
+
 ## The start-up command
 
 A pane can hold a start-up command of up to 2,000 characters (**Start-up command…** in the pane menu). reet never runs
@@ -417,9 +450,13 @@ left as it is for a larger screen. Alt+Shift+arrows step through the panes in or
 | A pane's size | 20 columns by 8 rows | browser |
 | Live sessions a machine | 24 | browser only |
 | Live sessions an account | 64 | browser only |
+| Live sessions a machine, terminals and chats together | 32 | machine |
+| A pane's output log | 64 MiB a file | machine |
 
-The session limits count creating, running and ending sessions, desk panes or not. They are checked by the browser
-(here and in Sessions); the controller and machines do not count them.
+The session limits count creating, running and ending sessions, desk panes or not. The first two are checked by the
+browser (here and in Sessions); the controller does not count them. The machine's own limit of 32 is what stops a start
+the browser's check did not see (another browser, a Factory run): it refuses the 33rd terminal or chat, and the pane
+or dialog says the machine is at its limit.
 
 ## Machines without the update
 
@@ -491,6 +528,20 @@ shows; the pane then reads **Not started** and offers Start. A reopen that finds
 starts nothing, and the session it had reserved is removed from history at once.
 
 ## Not done and not verified
+
+- **A pane's output log has not been run on a real machine**, on macOS, or on tmux 3.2 by hand; its tests ran on Linux
+  with tmux 3.4 and a POSIX `/bin/sh`. The cap relies on that shell's `ulimit -f` counting 512-byte blocks, as POSIX
+  says; a `/bin/sh` that counts 1,024-byte blocks would stop the file at 128 MiB and the page would never say **Log
+  full**.
+- **The log file is opened by its path.** reet makes the file itself, new and without following a symlink, in folders
+  it has checked; tmux's helper then appends to that path after checking it is still a plain file. Someone already
+  running as the same user on the machine could swap the path in between.
+- **Log files are never removed by reet.** There is no sweep, as there is for pane history.
+- **The page learns that a log stopped at its cap within half a minute**, not at once, and only for a pane that is
+  open on a desk.
+- **On a locked machine the desk cannot read whether a log runs.** A page opened after the lock shows the switch
+  switched off with the lock's sentence, even if a log is running; unlock the machine, or end the shell, to stop it.
+- **A pane piped by something other than reet** (a `tmux pipe-pane` you ran yourself) refuses the switch.
 
 - **zsh per-pane history is verified on Linux only.** The wrapper's real-shell tests (both wrapper tests, and a
   `~/.zshenv` that defaults `ZDOTDIR` to `~/.config/zsh`) ran on Linux with zsh 5.9. They have not been run on macOS,

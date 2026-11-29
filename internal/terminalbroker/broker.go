@@ -731,7 +731,7 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 		p.b.lateReplies.Add(1)
 		return nil
 	case *terminalproto.BaseCheckResult, *terminalproto.BranchSyncResult, *terminalproto.BranchPrunePlanResult, *terminalproto.BranchPruneResult,
-		*terminalproto.SoftwareApplyResult, *terminalproto.RepoCloneResult, *terminalproto.NativeViewResult, *terminalproto.AccountsResult,
+		*terminalproto.SoftwareApplyResult, *terminalproto.RepoCloneResult, *terminalproto.NativeViewResult, *terminalproto.PaneLogState, *terminalproto.AccountsResult,
 		*terminalproto.RepoCloneState, *terminalproto.RepoCloneRemoved, *terminalproto.SetupFleetResult:
 		// An answer whose call already gave up. Refusing it here would end the
 		// machine's connection over an answer that merely came late, so it is
@@ -1265,6 +1265,8 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 						return s, false, &WorktreeError{Reason: op.Reason, Detail: op.Detail}
 					}
 					return s, false, ErrWorktreeRefused
+				case terminalproto.Capacity:
+					return s, false, store.ErrTerminalCapacity
 				default:
 					if refusal := acpRefusal(op.Code, op.Detail); refusal != nil {
 						return s, false, refusal
@@ -1344,6 +1346,10 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 			}
 		case terminalproto.WorktreeRefused:
 			refusal = &WorktreeError{Reason: r.Reason, Detail: r.Detail}
+		case terminalproto.Capacity:
+			// The machine is at its cap of live sessions, terminals and
+			// chats together: said as the limit, not as a start that failed.
+			refusal = store.ErrTerminalCapacity
 		default:
 			refusal = acpRefusal(r.Code, r.Detail)
 		}

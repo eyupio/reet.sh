@@ -360,6 +360,14 @@ func (c *agentConn) dispatch(callCtx context.Context, msg terminalproto.Message)
 		// The machine reads the screen again and works out the keys itself.
 		r.reply.Body = terminalproto.Result{Code: terminalproto.OK}
 		return r.respond(c.m.AnswerQuestion(callCtx, msg.SessionID, op.Fingerprint, op.Option))
+	case *terminalproto.PaneLog:
+		state, err := c.m.PaneLog(callCtx, msg.SessionID, op.Action)
+		if !terminalproto.ValidDir(state.Path) {
+			// A path the protocol would refuse is not sent; the log still runs.
+			state.Path = ""
+		}
+		r.reply.Body = state
+		return r.respond(err)
 	default:
 		return terminalproto.ErrInvalid
 	}
@@ -433,6 +441,10 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 		}
 	case *terminalproto.NativeView:
 		if !has(terminalproto.NativeViewFeature) {
+			return terminalproto.ErrInvalid
+		}
+	case *terminalproto.PaneLog:
+		if !has(terminalproto.PaneLogFeature) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.Attach:

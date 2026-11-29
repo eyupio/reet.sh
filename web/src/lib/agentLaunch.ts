@@ -309,7 +309,7 @@ export function refusalText(status: number, code?: string, message?: string): st
   if (c === 'acp_resume_not_found') return message || "That reet session's history is no longer available."
   if (c === 'shell_dir_unsupported') return message || 'Update reet on that machine to open a terminal in that folder.'
   if (c === 'acp_history_unsupported') return message || 'Update reet on that machine to reopen reet sessions with their history.'
-  if (status === 409 && c === '' && msg.includes('session limit')) return 'The terminal session limit has been reached. End a session and try again.'
+  if (status === 409 && c === '' && msg.includes('session limit')) return 'That machine is at its limit of live terminals and chats. End one and try again.'
   if (status === 409 && c === '') return 'That request changed. Start it again.'
   if (status === 503) return 'That machine is reconnecting. Try again in a moment.'
   if (status === 403 && msg.includes('disabled by the server')) return 'Browser terminals are switched off on this server.'

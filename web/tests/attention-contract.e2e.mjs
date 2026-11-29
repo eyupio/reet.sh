@@ -71,6 +71,12 @@ async function homeCounts(page,n){
  await expect(waiting.locator('.waiting-list > li')).toHaveCount(n)
  await surfaces(page,n,'Home')
 }
+// A Factory page poll that reads its list. The page starts no read while its last one is still landing, so a tick given
+// then reads nothing: the tick is given again until a read has left. It is one read either way.
+async function factoryPoll(page,reads){
+ const n=reads()
+ await expect.poll(async()=>{if(reads()===n)await page.evaluate(()=>window.__poll(5000));return reads()}).toBe(n+1)
+}
 const sidebar=page=>page.getByRole('complementary',{name:'Session navigation'})
 async function showSidebar(page){if(await sidebar(page).count()===0)await page.locator('.workspace-actions').getByRole('button',{name:/^(Sessions|Show sessions)/}).click()}
 async function sidebarCount(page,n){
@@ -339,7 +345,7 @@ try{
    await page.waitForTimeout(300)
    const before={...box}
    // A page poll reads both, and is waited for until both have been read.
-   const pagePoll=async()=>{const n=box.outcomeReads,g=box.goalReads;await page.evaluate(()=>window.__poll(5000));await expect.poll(()=>[box.outcomeReads,box.goalReads]).toEqual([n+1,g+1])}
+   const pagePoll=async()=>{const g=box.goalReads;await factoryPoll(page,()=>box.outcomeReads);await expect.poll(()=>box.goalReads).toBe(g+1)}
    const bellPoll=async()=>{const n=box.bellReads;await page.evaluate(()=>window.__poll(15000));await expect.poll(()=>box.bellReads).toBe(n+1);await page.waitForTimeout(300)}
    await pagePoll();await pagePoll();await bellPoll();await pagePoll()
    expect([box.outcomeReads-before.outcomeReads,box.goalReads-before.goalReads,box.bellReads-before.bellReads]).toEqual([3,3,1])
@@ -384,7 +390,7 @@ try{
   try{
    const page=f.page
    const ahead=ms=>page.evaluate(ms=>{window.__ahead+=ms},ms)
-   const pagePoll=async()=>{const n=box.outcomeReads;await page.evaluate(()=>window.__poll(5000));await expect.poll(()=>box.outcomeReads).toBe(n+1)}
+   const pagePoll=()=>factoryPoll(page,()=>box.outcomeReads)
    const bellPoll=async()=>{const n=box.bellReads;await page.evaluate(()=>window.__poll(15000));await expect.poll(()=>box.bellReads).toBe(n+1);await page.waitForTimeout(300)}
    await page.goto(base+'/factory')
    await expect(page.getByRole('main').getByRole('button',{name:/^Approve the merge/}).first()).toBeVisible()
@@ -411,5 +417,104 @@ try{
    expect(f.errors).toEqual([])
   }finally{await f.context.close()}
  }
- console.log('Attention contract: Home header, Needs you, bell and title agree at 2 with the Sessions list, another page and the workspace sidebar; a seen bell does not count and an opened bell clears; an opened blocked chat stays counted without a flicker; answering from the bell and opening an unseen bell in the workspace drop every surface to 1 without a poll; a failed list read keeps the last count; on the Factory page an approved merge drops the bell and title at once, and an approval answered in the bell leaves the page without a poll; on the Factory page outcomes and goals are read by the page poll only and a pipeline that starts waiting still reaches the bell; the bell reads for itself once the page\'s read is over 15 s old, and does not take a page read that started before its own.')
+ // The page under the bell hands it the lists both read, so over a poll period (the bell's 15 s poll, the page's 15 s
+ // poll and, on the Factory, its three 5 s polls) each such list is asked for once, not twice. What the page reads
+ // reaches the bell without the bell's own poll; a page that stops handing over, and a page that reads none of the
+ // lists, leave the bell reading for itself.
+ {
+  const box={sessions:0,desks:0,outcomes:0,goals:0,bell:0}
+  // The sessions opened here have ended: a running shell's connection reads the session list each time it tries to attach.
+  const list=[session('owned-0001','Build the docs',{attention:'working',attentionSource:'terminal',changedSinceSeen:false}),session('owned-ended-0001','Old notes',{state:'exited',exitCode:0,attention:'finished',attentionSource:'terminal',updatedAt:now-HOUR,changedSinceSeen:false})]
+  const hidden=session('owned-hidden-0001','Archived pipeline',{state:'exited',exitCode:2,attention:'failed',attentionSource:'terminal',updatedAt:now-HOUR,changedSinceSeen:true})
+  const routes={
+   '/api/v2/terminal/status':{configured:true,available:true,reason:''},
+   '/api/v2/terminal/machines':{machines:[machine]},
+   // As the server does it: a session asked for by name is kept in the list even where the plain list leaves it out.
+   '/api/v2/terminal/sessions':request=>{box.sessions++;return{sessions:structuredClone(new URL(request.url()).searchParams.get('session')==='owned-hidden-0001'?[...list,hidden]:list)}},
+   '/api/v2/terminal/sessions/owned-ended-0001/seen':()=>({seenAt:Date.now()}),
+   '/api/v2/terminal/sessions/owned-hidden-0001/seen':()=>({seenAt:Date.now()}),
+   '/api/v2/desks':()=>{box.desks++;return{desks:[]}},
+   '/api/v2/gaffer/outcomes':()=>{box.outcomes++;return{outcomes:[]}},
+   '/api/v2/gaffer/goals':()=>{box.goals++;return{goals:[],readAt:Date.now()}},
+   // On these pages only the bell reads this, so it tells that the bell's poll ran.
+   '/api/v2/skills/new':()=>{box.bell++;return{newOnMachines:[]}},
+  }
+  const f=await openWorkspace(browser,{width:1440,height:950,terminalStatus:{configured:true,available:true},terminalMachines:[machine],routes})
+  await f.page.addInitScript(()=>{
+   const set=window.setInterval.bind(window),clear=window.clearInterval.bind(window),polls=new Map()
+   window.setInterval=(fn,d,...a)=>{if(d===15000||d===5000){const id=set(()=>{},2**30);polls.set(id,[d,()=>fn(...a)]);return id}return set(fn,d,...a)}
+   window.clearInterval=id=>{polls.delete(id);clear(id)}
+   // The bell's poll is the first 15 s timer set: the app shell mounts before the page it shows.
+   window.__poll=(d,who)=>{const due=[...polls.values()].filter(p=>p[0]===d);for(const [,run] of who==='bell'?due.slice(0,1):who==='page'?due.slice(1):due)run()}
+   const real=Date.now;window.__ahead=0;Date.now=()=>real()+window.__ahead
+   window.EventSource=class{constructor(){setTimeout(()=>this.onopen?.({}),0)}addEventListener(){}close(){}}
+  })
+  try{
+   const page=f.page
+   const reads=()=>[box.sessions,box.desks,box.outcomes,box.goals,box.bell]
+   const settled=async()=>{await page.waitForLoadState('networkidle');await page.waitForTimeout(500)}
+   const tick=(d,who)=>page.evaluate(([d,who])=>window.__poll(d,who),[d,who])
+   // One period: the Factory's 5 s polls one after another, then every 15 s poll, the bell's first as it was set first.
+   const period=async(name,fives,want)=>{
+    const before=reads()
+    for(let i=0;i<fives;i++)await factoryPoll(page,()=>box.outcomes)
+    await tick(15000)
+    await expect.poll(()=>box.bell).toBe(before[4]+1)
+    await settled()
+    expect(reads().map((n,i)=>n-before[i]),`${name}: sessions, desks, outcomes, goals and the bell's own read, over one period`).toEqual([...want,1])
+   }
+   const heading=name=>page.getByRole('heading',{name,level:1}).first(),open=title=>page.locator('.session-screen .title',{hasText:title})
+   for(const [name,path,ready,fives,want] of [
+    ['Sessions','/sessions',heading('Sessions'),0,[1,1,1,1]],
+    ['Sessions with a session open','/sessions?agent=a1&session=owned-ended-0001',open('Old notes'),0,[1,1,1,1]],
+    ['The sessions list','/sessions?view=list',heading('Sessions'),0,[1,1,1,1]],
+    ['Desks','/desks',heading('Desks'),0,[1,1,1,1]],
+    ['Factory','/factory',heading('Factory'),3,[1,1,3,3]],
+    // The open session is one the bell's own list leaves out: the page's list is not taken, the bell reads its own, and
+    // the failed session only the page was given is not counted.
+    ['Sessions with a session the plain list leaves out','/sessions?agent=a1&session=owned-hidden-0001',open('Archived pipeline'),0,[2,1,1,1]],
+   ]){
+    await page.goto(base+path)
+    await expect(ready).toBeVisible()
+    await expect(bellButton(page,0)).toBeVisible()
+    await settled()
+    // The first poll after a load may still read twice: a first page read that left before the bell's own is not taken.
+    await tick(15000);await settled()
+    await period(name,fives,want);await period(name,fives,want)
+    await expect(bellButton(page,0)).toBeVisible()
+   }
+   // The session fails: the Sessions page reads it on its own poll and the bell counts it at once, without a poll of its own.
+   await page.goto(base+'/sessions')
+   await expect(bellButton(page,0)).toBeVisible()
+   await settled()
+   Object.assign(list[0],{state:'exited',exitCode:2,attention:'failed',updatedAt:Date.now(),changedSinceSeen:true})
+   let before=reads()
+   await tick(15000,'page')
+   await expect(bellButton(page,1)).toBeVisible({timeout:2000})
+   await settled()
+   expect(reads().map((n,i)=>n-before[i]),'the page poll alone').toEqual([1,1,1,0,0])
+   // The page has handed nothing over for 15 s (it is paused, failing or hidden): the bell's next poll reads every list itself.
+   await page.evaluate(()=>{window.__ahead+=15_000})
+   before=reads()
+   await tick(15000,'bell')
+   await expect.poll(()=>box.bell).toBe(before[4]+1)
+   await settled()
+   expect(reads().map((n,i)=>n-before[i]),'the bell poll after a quiet page').toEqual([1,1,1,1,1])
+   await surfaces(page,1,'Sessions')
+   // A page that reads none of the lists: the bell reads them all on every poll, as before.
+   await page.goto(base+'/skills')
+   await surfaces(page,1,'Skills')
+   await settled()
+   for(let i=0;i<2;i++){
+    before=reads()
+    await tick(15000,'bell')
+    await expect.poll(()=>box.sessions).toBe(before[0]+1)
+    await settled()
+    expect(reads().slice(0,4).map((n,i)=>n-before[i]),'the bell poll on a page that owns no list').toEqual([1,1,1,1])
+   }
+   await surfaces(page,1,'Skills')
+   expect(f.errors).toEqual([])
+  }finally{await f.context.close()}
+ }
+ console.log('Attention contract: Home header, Needs you, bell and title agree at 2 with the Sessions list, another page and the workspace sidebar; a seen bell does not count and an opened bell clears; an opened blocked chat stays counted without a flicker; answering from the bell and opening an unseen bell in the workspace drop every surface to 1 without a poll; a failed list read keeps the last count; on the Factory page an approved merge drops the bell and title at once, and an approval answered in the bell leaves the page without a poll; on the Factory page outcomes and goals are read by the page poll only and a pipeline that starts waiting still reaches the bell; the bell reads for itself once the page\'s read is over 15 s old, and does not take a page read that started before its own; on Sessions, Desks and the Factory each list the page reads is asked for once a poll period, a page read reaches the bell without the bell\'s poll, and the bell reads for itself after a quiet page and on a page that reads none.')
 }finally{await browser.close()}

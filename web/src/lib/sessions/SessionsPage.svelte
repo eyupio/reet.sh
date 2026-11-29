@@ -8,6 +8,7 @@
   import ProjectRailHost from '../home/ProjectRailHost.svelte'
   import ProjectWorktrees from '../home/ProjectWorktrees.svelte'
   import { GROUP_CHOICES, needingIds, needsYou, projectWorktrees, railState, sessionOwners, shortAge, stateWord, type GroupBy } from '../home'
+  import type { OnPageRead } from '../home/whatWaits'
   import { offDesks, type DeskRef } from '../home/deskSessions'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
   import { PROJECT_COLOURS, projectColourHex } from '../projectColour'
@@ -26,9 +27,11 @@
   // are the full project rail (the phone rail, moved here from Home): its menus, Select and the state words.
   // The bell and the title count by the app's one rule (App reads it on this page as on every page but Home); this page
   // reads its list again whenever something is answered or marked seen there.
-  let { userId, onsignedout }: {
+  let { userId, onsignedout, onread }: {
     userId: number
     onsignedout: (e: unknown) => void
+    /** Hands each read of the sessions, desks and outcomes to the app shell, whose bell would otherwise read them again. */
+    onread?: OnPageRead
   } = $props()
 
   const POLL_MS = 15_000
@@ -166,12 +169,14 @@
   let loading = false, generation = 0
   async function load(explicit = false) {
     if (life.signal.aborted || (loading && !explicit)) return
-    const mine = ++generation
+    const mine = ++generation, startedAt = Date.now()
     loading = true; checking = true
     try {
       const [s, p, t, h, g, d, o] = await Promise.allSettled([terminalSessions(bounded()), folderProjectList(bounded()), terminalMachines(bounded()), machineHealth(bounded()), listProjectGroups(bounded()), listDesks(bounded()), listGafferOutcomes(bounded())])
       if (life.signal.aborted || mine !== generation) return
       if ([s, p, t, h].some(r => r.status === 'rejected' && refused(r.reason))) return signOut()
+      const read = <T,>(r: PromiseSettledResult<T>) => r.status === 'fulfilled' ? r.value : undefined
+      onread?.({ sessions: read(s), desks: read(d), outcomes: read(o) }, startedAt)
       // An account that lost terminal access (403) is shown nothing it can no longer open, as the workspace does.
       denied = [s, t].some(r => r.status === 'rejected' && r.reason instanceof TerminalError && r.reason.status === 403)
       if (denied) { sessions = []; terminals = []; failed = false; return }

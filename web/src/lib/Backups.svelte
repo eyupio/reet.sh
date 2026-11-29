@@ -705,7 +705,7 @@
                 {#if item.local}<span class="tag">this machine</span>{/if}
                 {#each item.remotes as remote (remote)}<span class="tag">{remote}</span>{/each}
               </div>
-              <div class="copy-actions">
+              <div class="copy-actions" data-floating-clearance="avoid">
                 <button type="button" class="btn quiet" onclick={() => verify(item)} disabled={busy === `verify:${item.id}`}>
                   {busy === `verify:${item.id}` ? 'Verifying…' : 'Verify'}
                 </button>

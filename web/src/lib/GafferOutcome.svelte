@@ -4,7 +4,7 @@
   // controller start each session through the ordinary launch and put it in Gaffer's care. This dialog only watches:
   // the work carries on if it is closed. Nothing starts on the model's say-so: a proposed session is text until Approve.
   import { onMount, tick, untrack } from 'svelte'
-  import { ApiError, addGafferPipelines, checkWorkOrder, getGafferCrewOptions, createGafferOutcome, diffGafferTemplate, getGafferCrew, getGafferTemplate, launchGafferTemplate, type Template, type TemplateDiff, type TemplateLaunchInput, type GafferOutcomeInput, saveGafferCrew, type GafferCrew, getGafferOutcome, getGafferSettings, getProfile, getYoloSetting, listGafferPathways, listModelFavourites, planGafferOutcome, type GafferOutcomePlan, type Pathway, type GafferPlanPhase, stopGafferOutcome, type GafferOutcome, type GafferProvider, type YoloSetting } from './api'
+  import { ApiError, addGafferPipelines, checkWorkOrder, sendGafferPipelineBack, tellGafferPipelineAgent, type WorkOrderSteer, getGafferCrewOptions, createGafferOutcome, diffGafferTemplate, getGafferCrew, getGafferTemplate, launchGafferTemplate, type Template, type TemplateDiff, type TemplateLaunchInput, type GafferOutcomeInput, saveGafferCrew, type GafferCrew, getGafferOutcome, getGafferSettings, getProfile, getYoloSetting, listGafferPathways, listModelFavourites, planGafferOutcome, type GafferOutcomePlan, type Pathway, type GafferPlanPhase, stopGafferOutcome, type GafferOutcome, type GafferProvider, type YoloSetting } from './api'
   import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalMachines, type FolderProject, type TerminalMachine } from './terminal/api'
   import { imageFiles } from './terminal/upload'
   import ImageAttachment from './ImageAttachment.svelte'
@@ -23,7 +23,7 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
-  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, workOrderKind, workOrderSummary, privateHost, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, workOrderKind, workOrderSummary, privateHost, sheetSummary, sheetStages, pipelineTiers, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyLater } from './clipboard'
   import StageParts from './factory/StageParts.svelte'
   import LaunchReadiness from './factory/LaunchReadiness.svelte'
@@ -32,7 +32,7 @@
   import Templates from './factory/Templates.svelte'
   import PathwayChoice, { stageLine } from './factory/pathways/PathwayChoice.svelte'
   import { resolvePathwayRuns, stageTitle } from './factory/pathways'
-  import { attemptIds, mayHaveArrived } from './factory/delivery'
+  import { attemptIds, mayHaveArrived, newRequestId } from './factory/delivery'
   import { changesSince, changesWords, conflictWords, mergeLine, refusedGaps, skippedKeys, tierCrew } from './factory/templates'
   import { reveal } from './dialogShell'
   import { inWords, launchReadiness, missingCrewLine, launchSummary, type ModelsRead } from './factory/launchReadiness'
@@ -43,7 +43,10 @@
   import { cloneForStart } from './cloneForStart'
   import { cloneFolder, repoProject, parseGitHubRepo } from './githubRepo'
 
-  let { room, userId = 0, projectId: wantedProject = '', initialObjective = '', template: initialTemplate, timeZone = '', dateFormat = 'locale', onclose, onstarted }: { room: number; userId?: number; timeZone?: string; dateFormat?: string;
+  let { room, userId = 0, projectId: wantedProject = '', initialObjective = '', template: initialTemplate, addTo, timeZone = '', dateFormat = 'locale', onclose, onstarted }: { room: number; userId?: number; timeZone?: string; dateFormat?: string;
+    /** The outcome the dialog was opened on to paste a work order for: one without continues: adds to it, and one that
+     *  continues another outcome is refused. */
+    addTo?: GafferOutcome;
     /** A template to start from: the dialog opens on its plan, read only, with the launch choices still open. */
     template?: { id: string; version: number };
     /** The project the page had chosen when the dialog opened; it starts selected and can be changed. */
@@ -86,7 +89,7 @@
   // `named` is the project a work order named that the person does not have, when they chose another to run it in.
   let order = $state<{ text: string; notes: string[]; crew?: WorkOrder['crew']; named?: string } | null>(null), reading = $state(false)
   // The line the plan opens on, and the place focus goes when it opens.
-  let orderLine = $state(''), summaryLine = $state<HTMLElement>()
+  let orderLine = $state(''), sheetLine = $state(''), summaryLine = $state<HTMLElement>()
   // A work order naming a project the person does not have: the plan does not open on whatever happens to be selected.
   let unmatched = $state(''), projectSelect = $state<HTMLSelectElement>(), objectiveBox = $state<HTMLTextAreaElement>()
   // Why Approve and add can no longer add: the outcome finished, stopped or was put away while the person read.
@@ -98,6 +101,14 @@
   // A work order that continues an outcome: its pipelines are added to that outcome, whose project, crew, approvals,
   // trust and limits were fixed when it started. Only the pipelines are the person's to change here.
   let adding = $state<GafferOutcome | null>(null)
+  // A clean work order opens on the short sheet: a second view of this same state, so its Approve is the full review's.
+  // The sheet steps aside for the full review by itself, saying why, when the plan needs something it does not offer.
+  let view = $state<'sheet' | 'full'>('full'), asideWhy = $state(''), asideLine = $state<HTMLElement>()
+  // The Tell and Send back sections of a continuation, as the check resolved them, each with the person's tick.
+  let steering = $state<(WorkOrderSteer & { on: boolean })[]>([])
+  const ticked = $derived(steering.filter(one => one.on))
+  // What Approve did, one row per action, once any Tell or Send back was applied.
+  let applied = $state<{ label: string; ok: boolean; unsure?: boolean; said: string }[] | null>(null), appliedBox = $state<HTMLElement>()
   // The person's own project, agent, model, effort and Cline source from before, put back when they leave the adding
   // mode. The source goes back with its agent, so the change of agent does not reset it.
   let beforeAdding: { projectId: string; tool: string; model: string; effort: string; source: string; explicitSource: boolean } | null = null
@@ -112,7 +123,7 @@
   const BRING = 'reet.factory.bring'
   function recall(): string | null { try { return localStorage.getItem(BRING) } catch { return null } }
   function remember(id: string | null) { try { if (id === null) localStorage.removeItem(BRING); else localStorage.setItem(BRING, id) } catch { /* not remembered */ } }
-  const waited = untrack(() => initialObjective || initialTemplate) ? null : recall()
+  const waited = untrack(() => initialObjective || initialTemplate || addTo) ? null : recall()
   let route = $state<'gaffer' | 'agent'>(waited === null ? 'gaffer' : 'agent'), earlier = $state(waited !== null)
   // A work order pasted into the outcome box is read from there too, as it always was.
   const bring = $derived(route === 'agent' || pastedOrder)
@@ -328,7 +339,7 @@
     await tick(); crewEditor?.querySelector('summary')?.focus()
   }
   // A work order left behind (another objective, a template) takes its crew suggestion with it.
-  function dropOrder() { const had = !!order?.crew || CREW_TIERS.some(({ tier }) => orderFrom[tier]); order = null; leaveAdding(); orderProblems = []; if (had) startCrew() }
+  function dropOrder() { const had = !!order?.crew || CREW_TIERS.some(({ tier }) => orderFrom[tier]); order = null; steering = []; view = 'full'; asideWhy = ''; leaveAdding(); orderProblems = []; if (had) startCrew() }
   // A tier's backups as the saved crew holds them: the first, then any further ones, each with its Cline source.
   const sentSpare = (one: Spare) => ({ tool: one.tool, model: one.model.trim(), effort: one.effort, ...(one.tool === 'cline' && one.source ? { provider: one.source } : {}) })
   function spareFields(tier: 'light' | 'standard' | 'heavy') {
@@ -472,9 +483,22 @@
     return split.length > 1 ? split.map(part => ({ stage, crew: tierLabel(part.tier), readiness: tierReady[part.tier] })) : [{ stage, crew: tierLabel(stageTier(kind, item).tier), readiness: tierReady[stageTier(kind, item).tier] }]
   }))))
   const unknownCrew = $derived(crewRead === 'failed' && pathwayRuns.some(run => run.origin === 'unknown-crew') ? 'Your saved Factory crew could not be read, so reet cannot tell which agent this pathway’s stages run on. Nothing can start until the crew can be read.' : '')
-  const approveBlocker = $derived(crewRead === 'reading' ? 'Reading your saved Factory crew…' : ((template || (order && !adding)) && blocker) || (pathway ? planBlocker(sessions.map(item => ({ ...item, stages: undefined })), room) : planBlocker(sessions, room) || partsBlocker(sessions)) || unknownCrew || launch.blocker || (template && gaps.length && !skipOk ? 'Tick “Start without these skills” to go on, or choose another version.' : '') || (!adding && runTools.includes('antigravity') && !trust ? `Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or ${pathway ? 'change the stage in the pathway' : 'choose another agent'}.` : ''))
+  const approveBlocker = $derived(crewRead === 'reading' ? 'Reading your saved Factory crew…' : ((template || (order && !adding)) && blocker) || (steering.length && !sessions.length ? (ticked.length ? '' : 'Tick at least one action to apply it, or go back.') : pathway ? planBlocker(sessions.map(item => ({ ...item, stages: undefined })), room) : planBlocker(sessions, room) || partsBlocker(sessions)) || unknownCrew || launch.blocker || (template && gaps.length && !skipOk ? 'Tick “Start without these skills” to go on, or choose another version.' : '') || (!adding && runTools.includes('antigravity') && !trust ? `Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or ${pathway ? 'change the stage in the pathway' : 'choose another agent'}.` : ''))
   // A machine that is only locked is waiting, not failing: the hold is said quietly.
   const waitOnly = $derived(!!approveBlocker && approveBlocker === launch.blocker && launch.waiting === launch.blocked)
+  // Why the short sheet gives way to the full review: something there needs the person's choice, or what the sheet would
+  // say could not be read. Once it has stepped aside the full review stays.
+  const readFailed = $derived(!!machine && (accounts[machine.agentId] === null || runTools.some(id => offerFailed[`${machine.agentId}:${id}`])))
+  const asideReason = $derived(step !== 'plan' || view !== 'sheet' ? ''
+    : crewRead === 'failed' ? 'Your saved Factory crew could not be read, so the full plan is open. Check who does each stage before you approve.'
+    : launch.blocked > launch.waiting ? `A stage cannot start on ${machine?.host || 'this machine'}, so the full plan is open to change who does it.`
+    : !adding && runTools.includes('antigravity') ? 'Google Antigravity starts only in a folder you trust, so the full plan is open for you to decide.'
+    : readFailed ? `What ${machine?.host || 'the machine'} can run could not all be read, so the full plan is open. Check Launch readiness before you approve.`
+    : '')
+  $effect(() => { const why = asideReason; if (why) untrack(() => { asideWhy = why; view = 'full'; void tick().then(() => asideLine?.focus()) }) })
+  // Something the sheet cannot change holds Approve: the sheet says so, and Edit the plan is its primary action. A crew
+  // still being read, or a machine waiting to be unlocked, only waits.
+  const sheetHeld = $derived(!!approveBlocker && !waitOnly && crewRead !== 'reading' || (!adding && !limitsOk))
   // The status by Approve is one element for good, so that a blocker clearing is announced as well as one appearing.
   let blockerSeen = $state(false)
   $effect(() => { if (step !== 'plan') blockerSeen = false; else if (approveBlocker) blockerSeen = true })
@@ -580,16 +604,31 @@
       reading = false; await tick(); problemList?.focus()
       return
     }
+    // Pasted on an outcome, a work order with no continues: line continues that outcome; its problems keep the lines pasted.
+    const sent = addTo && !continuesOf(text).line ? withContinues(text, addTo.id) : { text, back: (line: number) => line, crew: false }
     try {
-      const answer = await checkWorkOrder(text, life.signal)
+      const answer = await checkWorkOrder(sent.text, life.signal)
       if (answer.problems.length || !answer.order) {
-        orderProblems = answer.problems.length ? answer.problems : [{ line: 0, text: 'The work order could not be read.' }]
+        orderProblems = answer.problems.length ? answer.problems.map(one => ({ ...one, line: one.line && sent.back(one.line) })) : [{ line: 0, text: 'The work order could not be read.' }]
         await tick(); problemList?.focus()
         return
       }
       const read = answer.order
       // The server has checked it is a running outcome of the person's; it is read for its project, agent and revision.
       const into = read.continues ? await getGafferOutcome(read.continues, life.signal) : null
+      // Opened on an outcome, the dialog only ever adds to that outcome: anything else is refused and nothing opens.
+      if (addTo) {
+        const named = headerValue(text, 'project')
+        const refused = into && into.id !== addTo.id ? { line: continuesOf(text).line, text: `This work order continues “${into.objective}”, not “${addTo.objective}”. Paste it on that outcome, or ask your agent for a work order that continues this one.` }
+          : !into ? { line: 0, text: `This work order was not read as adding to “${addTo.objective}”, so nothing was opened. Ask your agent for a work order that continues this outcome.` }
+          : read.project && answer.projectId !== addTo.projectId ? { line: named.line, text: `This work order is for “${read.project}”, and this outcome runs in “${addTo.projectName}”. Paste it into New Factory outcome to start it there, or ask your agent for one for this outcome.` }
+          : null
+        if (refused) {
+          orderProblems = [refused]
+          await tick(); problemList?.focus()
+          return
+        }
+      }
       // A project the person does not have: the select is cleared and they choose; read again, their choice is used.
       if (!into && read.project && !answer.projectId && (unmatched !== read.project || (!project && !github))) {
         // The agent goes with the project, so its field says to choose a project rather than showing nothing.
@@ -622,18 +661,22 @@
       else if (answer.projectId) projectId = answer.projectId
       // With the person's own choice of project, the server's note that it found none is said in one quiet line instead.
       const named = !into && read.project && !answer.projectId ? read.project : ''
-      order = { text, notes: named ? answer.notes.filter(note => !/^(No project of yours|More than one project of yours)/.test(note)) : answer.notes, crew: read.crew, ...(named ? { named } : {}) }
+      const notes = [...(named ? answer.notes.filter(note => !/^(No project of yours|More than one project of yours)/.test(note)) : answer.notes), ...(sent.crew ? ['The work order’s crew: line is left out. This outcome’s crew was chosen when it started.'] : [])]
+      order = { text, notes, crew: read.crew, ...(named ? { named } : {}) }
       unmatched = ''; closed = ''
       orderLine = workOrderSummary(read, pathways.find(p => p.id === answer.pathwayId)?.name ?? '')
+      sheetLine = sheetSummary(read, answer.steering?.length ?? 0, pathways.find(p => p.id === answer.pathwayId)?.name ?? '')
       objective = read.objective
       suggestion = undefined; pathwayId = answer.pathwayId; pathwayTouched = !!answer.pathwayId
       summary = ''; reply = ''; planThread = []; declined = false
       sessions = workOrderSessions(read)
+      steering = (answer.steering ?? []).map(one => ({ ...one, on: true }))
+      applied = null; asideWhy = ''; view = 'sheet'
       applyOrderCrew()
       step = 'plan'; remember(null); earlier = false
       // Set once the change of agent has settled, which resets the source.
       if (into?.provider) { await tick(); source = into.provider; explicitSource = true }
-      await tick(); summaryLine?.focus()
+      await tick(); (asideWhy ? asideLine : summaryLine)?.focus()
     } catch (e) { if (!life.signal.aborted) planError = e instanceof Error ? e.message : 'The work order could not be read.' }
     finally { reading = false }
   }
@@ -651,7 +694,9 @@
         await tick(); errorLine?.focus()
         return
       }
-      record = await addGafferPipelines(now, sessions.map((item, at) => ({ title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? {} : { stages: sentStages[at] }) })), life.signal, pathway?.id)
+      const added = () => sessions.map((item, at) => ({ title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? {} : { stages: sentStages[at] }) }))
+      if (ticked.length) { await applySteering(now, added()); return }
+      record = await addGafferPipelines(now, added(), life.signal, pathway?.id)
       step = 'results'; watch(record.id)
       await onstarted()
     } catch (e) {
@@ -661,6 +706,51 @@
     }
     finally { busy = false }
   }
+  // The ticked Tell and Send back actions, then the pipelines, through the calls the Factory page's own buttons make: send
+  // backs first, then tells, then the add. Each carries the stage in hand the person was shown, so a pipeline that has
+  // moved on since is refused by the server and said so here. One that fails does not stop the others.
+  async function applySteering(now: GafferOutcome, pipelines: Parameters<typeof addGafferPipelines>[1]) {
+    const rows: { label: string; ok: boolean; unsure?: boolean; said: string }[] = []
+    const why = (e: unknown, fallback: string) => e instanceof Error && e.message ? e.message : fallback
+    for (const one of steerOrder(ticked)) {
+      const seen = { stageInHand: one.stageInHand, ...(one.stageIndex !== undefined ? { stageIndex: one.stageIndex } : {}) }
+      const label = steerLabel(one)
+      try {
+        if (one.kind === 'sendBack') {
+          await sendGafferPipelineBack(now, one.pipelineKey, one.stage, one.text, life.signal, seen)
+          rows.push({ label, ok: true, said: `The controller is starting the ${stageInSentence(one.stage)} stage again, with your reason.` })
+        } else {
+          const sent = await tellGafferPipelineAgent(now, one.pipelineKey, newRequestId(), one.text, life.signal, seen)
+          const ok = ['sent', 'queued', 'sending'].includes(sent.message.state)
+          rows.push({ label, ok, said: ok ? 'The agent has it for its next turn.' : `It was not delivered: ${sent.message.note || sent.message.state}.` })
+        }
+      } catch (e) {
+        if (life.signal.aborted) return
+        // A request lost on the way may still have arrived: that is said, not reported as not done.
+        rows.push(mayHaveArrived(e) ? { label, ok: false, unsure: true, said: `${why(e, 'The answer did not come back.')} It may have arrived. Look at the pipeline on the Factory page before you try again.` } : { label, ok: false, said: why(e, 'It was not applied.') })
+      }
+    }
+    if (pipelines.length) {
+      const label = pipelines.length === 1 ? `Add “${pipelines[0].title}”` : `Add ${pipelines.length} pipelines`
+      try {
+        // A send back moves the outcome's revision, so the add goes to the outcome as it now stands.
+        record = await addGafferPipelines(rows.some(row => row.ok) ? await getGafferOutcome(now.id, life.signal) : now, pipelines, life.signal, pathway?.id)
+        rows.push({ label, ok: true, said: pipelines.length === 1 ? 'The controller is starting it.' : 'The controller is starting them.' })
+        watch(record.id)
+      } catch (e) {
+        if (life.signal.aborted) return
+        rows.push({ label, ok: false, said: why(e, 'The pipelines were not added. Nothing was started.') })
+      }
+    }
+    applied = rows; step = 'results'
+    await onstarted()
+    await tick(); appliedBox?.focus()
+  }
+  const actionCount = (n: number) => `${n} ${n === 1 ? 'action' : 'actions'}`
+  const addLabel = $derived(busy ? (ticked.length ? 'Applying…' : 'Adding…') : !sessions.length ? `Approve ${actionCount(ticked.length)}` : ticked.length ? `Approve ${actionCount(ticked.length)} and add` : 'Approve and add')
+  const startLabel = $derived(busy ? 'Saving the plan…' : `Approve and start ${sessions.length} ${sessions.length === 1 ? 'pipeline' : 'pipelines'}`)
+  // Edit the plan opens the full review on everything as read. There is no way back to the sheet from there.
+  async function editPlan() { view = 'full'; asideWhy = ''; await tick(); summaryLine?.focus() }
   // Back from a work order's plan shows the work order as it was pasted.
   async function back() { if (order) objective = order.text; leaveAdding(); step = 'objective'; await tick(); objectiveBox?.focus() }
   // The prompt as it would be copied now. The crew list is read once per project from what the controller keeps (no
@@ -812,26 +902,36 @@
     finally { busy = false }
   }
   onMount(() => () => clearInterval(watching))
+  // Opened on an outcome to paste a work order: the box takes the focus as soon as it is there.
+  let boxFocused = false
+  $effect(() => { if (addTo && objectiveBox && !boxFocused) { boxFocused = true; objectiveBox.focus() } })
 </script>
 
-<WorkspaceDialog title={adding ? 'Add to an outcome' : 'New Factory outcome'} {onclose}>
+<WorkspaceDialog title={adding || addTo ? 'Add to an outcome' : 'New Factory outcome'} {onclose}>
   <div class="outcome">
     <ol class="steps" aria-label="Steps">
-      {#each [['objective', template ? 'Template' : (step === 'objective' ? bring : !!order) ? 'Work order' : 'Outcome'],['plan','Plan'],['results','Start']] as [id,name],index (id)}<li aria-current={step===id?'step':undefined} class:done={['objective','plan','results'].indexOf(step)>index}><span class="n">{index+1}</span>{name}</li>{/each}
+      {#each [['objective', template ? 'Template' : addTo || (step === 'objective' ? bring : !!order) ? 'Work order' : 'Outcome'],['plan','Plan'],['results',applied && !record ? 'Done' : 'Start']] as [id,name],index (id)}<li aria-current={step===id?'step':undefined} class:done={['objective','plan','results'].indexOf(step)>index}><span class="n">{index+1}</span>{name}</li>{/each}
     </ol>
     {#if step === 'objective'}
-      <div class="choice route" role="radiogroup" aria-label="How to start">
+      {#if addTo}<p>Paste the work order your agent wrote for “{addTo.objective}”. reet reads it itself and shows what it would do. Nothing changes until you approve.</p>
+      {:else}<div class="choice route" role="radiogroup" aria-label="How to start">
         <label class:on={route === 'gaffer'}><input type="radio" name={`${formId}-route`} checked={route === 'gaffer'} disabled={planning || reading} onchange={() => setRoute('gaffer')}/>Describe it to Gaffer</label>
         <label class:on={route === 'agent'}><input type="radio" name={`${formId}-route`} checked={route === 'agent'} disabled={planning || reading} onchange={() => setRoute('agent')}/>Bring a plan from your agent</label>
       </div>
       {#if route === 'agent'}<p>Plan the work with an agent you already use outside reet, such as one in your editor or terminal. It writes the plan as a work order, reet reads it, and nothing starts until you approve it.</p>
       {:else}<p>Describe the result you want. Gaffer can draft the plan for your approval. Once you start it, track the work in Factory.</p>
-        <p><button class="link" type="button" onclick={() => { pickingId = ''; picking = true }}>Start from a template</button></p>{/if}
+        <p><button class="link" type="button" onclick={() => { pickingId = ''; picking = true }}>Start from a template</button></p>{/if}{/if}
       {#if loading}<p role="status">Reading your projects…</p>
       {:else if loadError}<p class="warning" role="alert">{loadError}</p>
       {:else}
-        <form onsubmit={event => { event.preventDefault(); if (!bring) void ask(); else if (pastedOrder) void readOrder() }}>
-          {#if route === 'agent'}
+        <form onsubmit={event => { event.preventDefault(); if (pastedOrder) void readOrder(); else if (!addTo && !bring) void ask() }}>
+          {#if addTo}
+            {@render box('Work order', '---\nreet: work-order/1\n…')}
+            <p class="order-line" role="status"><strong>{objective.trim() && !pastedOrder ? 'This is not a work order. It starts with a --- line, then reet: work-order/1.' : workOrderKind(objective, addTo)}</strong></p>
+            {#if orderBlocker}<p class="warning" role="status">{orderBlocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
+            {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
+            <div class="actions"><button class="btn primary" type="submit" disabled={reading || !pastedOrder || !!orderBlocker}>{reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
+          {:else}{#if route === 'agent'}
             <ol class="bring">
               <li><h3>Choose the project it is for</h3>{@render where('project')}{@render repo()}</li>
               <li><h3>Copy this prompt to your agent</h3>
@@ -842,6 +942,7 @@
                 <p class="copied" role="status">{copyLine}</p>
               </li>
               <li>{@render box('Paste the work order your agent writes', '---\nreet: work-order/1\n…')}
+                <ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={planning} busy={imageUploading} error={imageError} />
                 {#if objective.trim() && !pastedOrder}<p class="warning" role="status">This does not look like a work order. One starts with a --- line, then a line that begins reet: work-order/. Paste the whole code block your agent gave you.</p>
                   <p><button class="link" type="button" onclick={() => setRoute('gaffer')}>Describe it to Gaffer instead</button></p>
                 {:else if !objective.trim() && (copiedText || earlier)}<p class="hint">Waiting for your agent’s work order. You can close this and come back: reet remembers where you were in this browser.</p>{/if}
@@ -849,6 +950,7 @@
             </ol>
             {@render where('rest')}
           {:else}{@render box('Outcome', 'Ship CSV export for billing: an API endpoint, a button on the billing page, and tests.')}
+            <ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={planning} busy={imageUploading} error={imageError} />
             {@render where()}
           {/if}
           {@render savedCrewBlock()}
@@ -877,6 +979,7 @@
           {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
           {#if bring}<div class="actions"><button class="btn primary" type="submit" disabled={reading || cloning || !pastedOrder || !!orderBlocker}>{cloning ? 'Cloning…' : reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
           {:else}<div class="actions"><button class="btn primary" type="submit" disabled={planning || cloning || !!blocker}>{cloning ? 'Cloning…' : planning ? 'Gaffer is planning…' : 'Ask Gaffer for a plan'}</button><button class="btn quiet" type="button" disabled={planning || cloning || !!blocker} onclick={() => void writeOwn()}>Write the plan myself</button></div>{/if}
+          {/if}
         </form>
       {/if}
     {:else if step === 'plan' && template}
@@ -903,7 +1006,10 @@
         {#if startError}<p class="warning" role="alert">{startError}</p>{/if}
         <div class="actions"><button class="btn primary" type="button" disabled={busy || tplReading || !!approveBlocker} aria-describedby={[merging ? `${formId}-merging` : '', approveBlocker ? `${formId}-blocker` : ''].filter(Boolean).join(' ') || undefined} onclick={() => void startFromTemplate()}>{busy ? 'Starting…' : `Start ${sessions.length} ${sessions.length === 1 ? 'pipeline' : 'pipelines'} from this template`}</button><button class="btn quiet" type="button" disabled={busy} onclick={leaveTemplate}>Back</button></div>
       {/if}
+    {:else if step === 'plan' && view === 'sheet' && order}
+      {@render sheet()}
     {:else if step === 'plan'}
+      {#if asideWhy}<p class="aside warning" role="status" tabindex="-1" bind:this={asideLine}><span class="mark" aria-hidden="true">!</span> {asideWhy}</p>{/if}
       {#if order && orderLine}<p class="order-summary" role="status" tabindex="-1" bind:this={summaryLine}><span class="mark" aria-hidden="true">✓</span> {orderLine.replace(/^✓ /, '')}</p>{/if}
       {#if adding}<h3 class="adding-head">Add to “{adding.objective}”</h3>
         <p class="hint">These pipelines join the outcome while it runs. Its project, approvals, folder trust and limits stay as they were chosen when it started. Each added stage runs on your saved crew for its tier, or on the outcome’s own agent where no crew is saved.</p>
@@ -928,7 +1034,8 @@
       {#if !pathway && !adding}{@render crewDetails()}{/if}
       {@render readinessPanel()}
       {#if order?.notes.length}<ul class="order-notes" aria-label="Notes on the work order">{#each order.notes as note, at (at)}<li><span aria-hidden="true">!</span> {note}</li>{/each}</ul>{/if}
-      <ol class="plan" aria-label="Planned sessions">
+      {@render steeringRows()}
+      {#if sessions.length || !steering.length}<ol class="plan" aria-label="Planned sessions">
         {#each sessions as item, index (item.key)}<li>
           <div class="plan-head"><label for={`${formId}-${item.key}-title`}>Pipeline {index + 1}</label><button class="link" type="button" aria-label={`Remove pipeline ${index + 1}`} onclick={() => removeSession(item.key)}>Remove</button></div>
           <input id={`${formId}-${item.key}-title`} aria-label={`Pipeline ${index + 1} title`} bind:value={item.title} maxlength="80" placeholder="Short title"/>
@@ -968,7 +1075,7 @@
           {/if}
           <CriteriaEditor bind:items={item.criteria} who={`pipeline ${index + 1}`} disabled={busy}/>
         </li>{/each}
-      </ol>
+      </ol>{/if}
       {#if sessions.length < cap}<button class="btn quiet add" type="button" onclick={addSession}>Add a pipeline</button>{/if}
       {#if !adding}{@render launchChoices()}{/if}
       <p class="status" class:warning={!!approveBlocker && !waitOnly} class:hint={!approveBlocker || waitOnly} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (blockerSeen ? 'Nothing is holding the plan now.' : '')} /></p>
@@ -985,11 +1092,20 @@
         {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
       </section>{/if}
       <div class="actions">
-        {#if adding}<button class="btn primary" type="button" disabled={busy || !!approveBlocker || !!closed} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void addToOutcome()}>{busy ? 'Adding…' : 'Approve and add'}</button><button class="btn quiet" type="button" disabled={busy} onclick={back}>Back</button>
+        {#if adding}<button class="btn primary" type="button" disabled={busy || !!approveBlocker || !!closed} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void addToOutcome()}>{addLabel}</button><button class="btn quiet" type="button" disabled={busy} onclick={back}>Back</button>
         {:else if declined}<button class="btn" type="button" onclick={back}>Back to the outcome</button>
-        {:else}<button class="btn primary" type="button" disabled={busy || planning || !!approveBlocker || !limitsOk} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void approve()}>{busy ? 'Saving the plan…' : `Approve and start ${sessions.length} ${sessions.length === 1 ? 'pipeline' : 'pipelines'}`}</button>{#if !order}<button class="btn quiet" type="button" disabled={busy || planning} onclick={() => declining = true}>Decline proposal</button>{/if}<button class="btn quiet" type="button" disabled={busy || planning} onclick={back}>Back</button>{/if}
+        {:else}<button class="btn primary" type="button" disabled={busy || planning || !!approveBlocker || !limitsOk} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void approve()}>{startLabel}</button>{#if !order}<button class="btn quiet" type="button" disabled={busy || planning} onclick={() => declining = true}>Decline proposal</button>{/if}<button class="btn quiet" type="button" disabled={busy || planning} onclick={back}>Back</button>{/if}
       </div>
-    {:else if record}
+    {:else if applied || record}
+      {#if applied}{@const missed = applied.filter(row => !row.ok).length}
+        <section class="applied" role="status" tabindex="-1" aria-labelledby={`${formId}-applied`} bind:this={appliedBox}>
+          <h3 id={`${formId}-applied`}>{missed ? `${applied.length - missed} of ${applied.length} done` : applied.length === 1 ? 'Done' : `All ${applied.length} done`}</h3>
+          <ul>{#each applied as row, at (at)}<li class:missed={!row.ok}><span class="mark" aria-hidden="true">{row.ok ? '✓' : '!'}</span><span><strong>{row.label}</strong> {row.ok ? 'Done.' : row.unsure ? 'Not known.' : 'Not done.'} {row.said}</span></li>{/each}</ul>
+          <p class="hint">{missed ? (applied.some(row => row.unsure) ? 'What is not known may have happened: look at its pipeline before you try it again. ' : '') + 'What was not done is unchanged. Do it on the Factory page, or copy a fresh work report for your agent and paste what it writes.' : 'Follow it on the Factory page. Copy for your agent gives your agent the outcome as it is now.'}</p>
+        </section>
+        {#if !record}<div class="actions"><button class="btn primary" type="button" onclick={onclose}>Back to the Factory</button></div>{/if}
+      {/if}
+      {#if record}
       <p class="objective"><span class="eyebrow">Outcome</span>{record.objective}</p>
       <p role="status" class="result-line">{done ? outcomeSummary(record.sessions) : startingProgress(record.sessions)}</p>
       {#if (record.images ?? []).length}<ul class="outcome-images" aria-label="Images attached to the outcome">
@@ -1007,6 +1123,7 @@
       {#if done}<p class="hint">Each session has its own goal naming this outcome, and its own budget. The floor groups them under the outcome; only you mark a goal complete.</p>
         <div class="actions"><button class="btn primary" type="button" onclick={onclose}>Back to the Factory</button></div>
       {:else}<div class="actions"><button class="btn" type="button" onclick={onclose}>Close and let it run</button><button class="btn quiet" type="button" disabled={busy} onclick={() => void stop()}>Stop starting sessions</button></div>{/if}
+      {/if}
     {/if}
   </div>
 </WorkspaceDialog>
@@ -1014,6 +1131,49 @@
 {#if yoloOpen && machine}<YoloDialog gates={yoloGates} tool={tool} structured machine={machine.host} enabling oncancel={() => { yoloOpen = false }} onstart={() => { if (yoloCanStart(yoloGates)) yolo = true; yoloOpen = false }}/>{/if}
 {#if declining}<ConfirmDialog title="Decline this proposal?" body="Nothing has started. This plan will not be approved or started, and stays here so you can tell Gaffer what you want instead or go back to the outcome." confirmLabel="Decline proposal" oncancel={() => declining = false} onconfirm={() => { declined = true; declining = false }}/>{/if}
 
+<!-- The short sheet: the work order as read, on one screen, with the same Approve as the full review. -->
+{#snippet sheet()}
+      <p class="order-summary" role="status" tabindex="-1" bind:this={summaryLine}><span class="mark" aria-hidden="true">✓</span> {sheetLine.replace(/^✓ /, '')}</p>
+      <div class="sheet-head">
+        <h3 class="adding-head">{adding ? `Add to “${adding.objective}”` : objective.trim()}</h3>
+        <p class="hint">in {adding ? adding.projectName : project?.name}{machine ? ` on ${machine.host}` : ''}</p>
+      </div>
+      {#if order?.named}<p class="hint">The work order named “{order.named}”.</p>{/if}
+      {#if order?.notes.length}<ul class="order-notes" aria-label="Notes on the work order">{#each order.notes as note, at (at)}<li><span aria-hidden="true">!</span> {note}</li>{/each}</ul>{/if}
+      {#if sessions.length}<ul class="sheet-pipes" aria-label="Pipelines">{#each sessions as item (item.key)}{@const criteria = cleanCriteria(item.criteria)}<li>
+        <p class="sheet-title">{item.title}</p>
+        {#if pathway}{@render stageLine(pathway.name, pathway.stages)}
+        {:else}<p class="sheet-stages">{sheetStages(item)}</p>
+          {#each pipelineTiers(item).filter(tier => orderFrom[tier]) as tier (tier)}{@const spares = orderSpares[tier] === 'order' ? [backups[tier], ...more[tier]].filter(one => one.tool).length : 0}
+            <p class="sheet-tier"><strong>{tierLabel(tier)}</strong> {tierReady[tier].line}{spares ? ` · ${spares} ${spares === 1 ? 'backup' : 'backups'}` : ''} <span class="quiet">· suggested</span></p>{/each}
+          {#each tierReasons(item) as reason (reason.stage)}<p class="sheet-why">{reason.stage} on {tierLabel(reason.tier)}: {reason.why}</p>{/each}
+        {/if}
+        {#if criteria.length}<details class="sheet-criteria"><summary>{criteria.length} acceptance {criteria.length === 1 ? 'criterion' : 'criteria'}</summary><ul>{#each criteria as one, at (at)}<li>{one}</li>{/each}</ul></details>
+        {:else}<p class="hint">No acceptance criteria</p>{/if}
+      </li>{/each}</ul>{/if}
+      {@render steeringRows()}
+      {#if sessions.length && launch.ready + launch.look + launch.blocked + launch.reading}<p class="launch" class:look={launch.look > 0 || launch.waiting > 0} class:ok={!launch.look && !launch.waiting && !launch.reading}><span aria-hidden="true">{launch.waiting ? '!' : launch.look ? '!' : launch.reading ? '…' : '✓'}</span> On {machine?.host || 'the machine'}: {launch.text}{launch.look ? ' Edit the plan to read what to look at.' : ''}</p>{/if}
+      {#if sessions.length}<p class="sheet-start">Approvals: {(adding ? adding.yolo : yolo) ? 'YOLO' : 'Ask me'} · Decisions: {(adding ? adding.automation : automation) ? 'Gaffer decides' : 'Ask me'}{#if !adding && autoMerge && hasMerge} · Merges by itself when green{/if}</p>
+        <p class="hint">A work order cannot switch on YOLO, folder trust or a merge by itself.</p>{/if}
+      <p class="status" class:warning={sheetHeld} class:hint={!sheetHeld} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (!adding && !limitsOk ? 'Choose a whole number of reviews from 1 to 48 and hours from 1 to 168. Edit the plan to change them.' : '')} /></p>
+      {#if closed || startError}<p class="warning" role="alert" tabindex="-1" bind:this={errorLine}>{closed || startError}</p>{/if}
+      <div class="actions">
+        <button class="btn" class:primary={!sheetHeld} type="button" disabled={busy || planning || !!approveBlocker || !!closed || (!adding && !limitsOk)} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void (adding ? addToOutcome() : approve())}>{adding ? addLabel : startLabel}</button>
+        <button class="btn" class:primary={sheetHeld} class:quiet={!sheetHeld} type="button" disabled={busy} onclick={() => void editPlan()}>Edit the plan</button>
+        <button class="btn quiet" type="button" disabled={busy} onclick={back}>Back</button>
+      </div>
+{/snippet}
+<!-- A continuation's Tell and Send back sections: each applies only if it is ticked, and only to the stage shown. -->
+{#snippet steeringRows()}
+      {#if steering.length}<fieldset class="steering"><legend>{steering.length === 1 ? 'An action on a running pipeline' : 'Actions on running pipelines'}</legend>
+        <ul>{#each steering as one, at (at)}<li>
+          <input type="checkbox" id={`${formId}-steer-${at}`} bind:checked={one.on} disabled={busy} aria-describedby={`${formId}-steer-${at}-text`}/>
+          <label for={`${formId}-steer-${at}`}><strong>{steerLabel(one)}</strong> <span class="hint">· {one.stageInHand ? `at ${stageInSentence(one.stageInHand)} now` : 'no stage in hand'}</span></label>
+          <p class="steer-text" id={`${formId}-steer-${at}-text`}>{one.text}</p>
+        </li>{/each}</ul>
+        <p class="hint">Each ticked action is applied only if its pipeline is still at the stage shown. Send backs go first, then tells{sessions.length ? ', then the new pipelines' : ''}.</p>
+      </fieldset>{/if}
+{/snippet}
 <!-- Where the work runs and which agent starts it. A template's launch has no session count, and no repository to clone first. -->
 {#snippet planProgress()}
   {#if planPhase}
@@ -1033,7 +1193,6 @@
           <label for={`${formId}-objective`}>{label}</label>
           <textarea id={`${formId}-objective`} bind:value={objective} rows="4" maxlength="65536" {placeholder} disabled={planning || reading} onpaste={pasted} oninput={() => { orderProblems = [] }} bind:this={objectiveBox}></textarea>
           {#if orderProblems.length}<ul class="warning order-problems" aria-label="Problems in the work order" tabindex="-1" bind:this={problemList}>{#each orderProblems as problem, at (at)}<li>{problem.line ? `Line ${problem.line}: ` : ''}{problem.text}</li>{/each}</ul>{/if}
-          <ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={planning} busy={imageUploading} error={imageError} />
 {/snippet}
 {#snippet repo()}
           {#if github}
@@ -1252,6 +1411,22 @@
   .plan-progress{display:grid;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:12px}.plan-progress ol{list-style:none;margin:0;padding:0;display:grid;gap:6px}.plan-progress li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:8px;color:var(--muted);overflow-wrap:anywhere}.plan-progress li.done{color:var(--ink)}.plan-progress li[aria-current]{color:var(--ink);font-weight:600}.plan-progress li.failed{color:var(--bad);font-weight:600}.plan-progress .mark{text-align:center}.plan-progress li[aria-current] .mark{animation:plan-wait 1.2s ease-in-out infinite}.plan-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-variant-numeric:tabular-nums}
   @keyframes plan-wait{50%{opacity:.35}}@media(prefers-reduced-motion:reduce){.plan-progress li[aria-current] .mark{animation:none}}
   .actions{display:flex;flex-wrap:wrap;gap:8px}.btn{min-height:44px}
+  .aside{padding:10px 14px;border:1px solid var(--warn);border-radius:10px;color:var(--ink)}.aside .mark{color:var(--warn);font-weight:700}.aside:focus-visible,.applied:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .sheet-head{display:grid;gap:0}
+  .sheet-pipes{list-style:none;margin:0;padding:0;display:grid;gap:8px}.sheet-pipes>li{display:grid;gap:2px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;min-width:0}
+  .sheet-title{font-weight:600}.sheet-stages{color:var(--ink-soft)}
+  .sheet-tier{font-size:0.875rem;color:var(--ink-soft)}.launch.ok span{color:var(--good)}.sheet-tier strong{font-weight:600;color:var(--ink)}.sheet-tier .quiet{color:var(--muted)}
+  .sheet-why{font-size:0.875rem;color:var(--muted)}
+  .sheet-criteria summary{min-height:44px;display:list-item;align-content:center;cursor:pointer;color:var(--ink-soft)}.sheet-criteria ul{margin:0;padding-left:20px;display:grid;gap:2px}
+  .sheet-start{color:var(--ink-soft)}
+  .steering{border:0;margin:0;padding:0;display:grid;gap:6px;min-width:0}.steering legend{font-weight:600;padding:0;margin-bottom:6px}
+  .steering ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+  .steering li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:2px 10px;align-items:start;padding:10px 14px;border:1px solid var(--line);border-radius:12px;min-width:0}
+  .steering input{width:20px;height:20px;min-height:0;margin:12px 0 0;padding:0;accent-color:var(--accent)}
+  .steering label{display:block;min-height:44px;align-content:center;font-weight:400;cursor:pointer;overflow-wrap:anywhere}.steering label strong{font-weight:600}
+  .steer-text{grid-column:2;white-space:pre-wrap;color:var(--ink-soft)}
+  .applied{display:grid;gap:8px}.applied h3{margin:0;font:600 16px/1.4 var(--sans)}.applied ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+  .applied li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:8px;overflow-wrap:anywhere}.applied .mark{font-weight:700;color:var(--good);text-align:center}.applied li.missed .mark{color:var(--warn)}
   button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   @media(max-width:559px){.pair,.pair.two{grid-template-columns:1fr}}
 </style>

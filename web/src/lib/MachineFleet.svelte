@@ -387,7 +387,7 @@
             </p>
             <p class="status-detail">{sync.detail} <a class="sync-link" href="/sync">View sync status</a></p>
           </div>
-          <div class="head-actions">
+          <div class="head-actions" data-floating-clearance="avoid">
             {#if terminalAccess && enrolled}
               {#if locked}<button class="btn" type="button" disabled aria-describedby={`locked-${m}`}>Open terminal</button>{:else}<a class="btn" href={openTerminalHref(enrolled.id)}>Open terminal</a>{/if}
               <button class="btn" type="button" disabled={!!agentReadiness(enrolled.id)} aria-describedby={locked ? `locked-${m}` : agentReadiness(enrolled.id) ? `start-agent-${m}` : undefined} onclick={(event) => void beginStart(enrolled.id, event.currentTarget)}>Start an agent</button>

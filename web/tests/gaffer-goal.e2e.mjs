@@ -102,6 +102,9 @@ try{
    await w.page.goto(`${base}/sessions?agent=a1&session=${sid}`);await w.page.getByRole('button',{name:'Ask Gaffer',exact:true}).click()
    const chat=w.page.getByRole('dialog',{name:'Gaffer',exact:true}),goal=w.page.getByRole('dialog',{name:'Look after this session',exact:true})
    const openGoal=async()=>{await chat.getByRole('button',{name:'Chat options',exact:true}).click();await w.page.getByRole('dialog',{name:'Chat options',exact:true}).getByRole('button',{name:'Look after this session',exact:true}).click()}
+   // The floating Ask Gaffer can open a general chat before the session has loaded; the chat then moves to the session and
+   // closes any Chat options opened in between. Wait, as a person would, for the chat to be about this session.
+   await expect(chat.getByRole('button',{name:'Look after this session',exact:true})).toBeVisible()
    f.box.allowed=true;await openGoal();const input=goal.locator('input[type=file]')
    await goal.getByLabel('Agreed goal',{exact:true}).fill('Ensure a PR is raised. Bring decisions back to me. Do not merge.')
    await input.setInputFiles({name:'drawing.gif',mimeType:'image/gif',buffer:PNG})

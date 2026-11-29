@@ -167,13 +167,15 @@ beside it). Its parts:
   terminal's right edge, from under the header to the foot of the screen; every target in the header, the toolbar, the
   tabs, the sheet, the docked sessions panel (its rows, menus and swatches; the separator has a 44 × 88 px grip that
   reaches into the panel's widened padding, covers no control and reaches no further over the terminal than its 24 px
-  track; beside the mini rail there is no grip, only the 24 px track, which covers no rail button) and the pane's header and footer is at least 44 px on touch; so are the terminal toolbar and the on-screen keys.
+  track; beside the mini rail there is no grip, only the 24 px track, which covers no rail button) and the pane's header and footer is at least 44 px on touch; so are the terminal toolbar and the on-screen keys. A tablet held sideways
+  (1100–1366 px on touch) has the desktop layout, and its workspace toolbar and docked sessions panel keep 44 px targets.
 - **Phones** keep the same session actions as desktop. Outside super focus, the identity row shows the
   session and its state, with labelled **Focus**, **Theatre**, **Details** and **More** controls. Interface and approval
   choices stay visible below it, with 44 px touch targets; the toolbar wraps instead of moving them into the menu.
   **Terminal here** opens a terminal in the same folder. A session opens in super focus, where Back, the title, the
   state and **Exit focus** are the header and **Exit focus** restores the full controls. With the keyboard up, the site's
-  top bar steps aside and the session controls remain reachable.
+  top bar steps aside and the session controls remain reachable. A terminal in super focus names its project and
+  machine under the title, with the keyboard up too (upright only; held sideways the header is one line).
 - **A touch tablet with its keyboard up** (a touch screen up to 1366 px wide that lost a quarter of its height while a
   session is typed in): the top bar, the workspace toolbar and the pane's header and footer step aside and the session
   header is one row, as on a phone. At 820 × 1180 with a keyboard over 42% of the screen the terminal has 30 rows

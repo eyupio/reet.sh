@@ -117,6 +117,8 @@
     flex: 1; min-width: 0; min-height: 0; height: 100%; padding: 0; border: 0; border-radius: 0; outline: none; background: none; box-shadow: none;
     color: var(--ink); font: 400 0.88rem var(--sans);
   }
+  /* 16 px on any touch screen, so focusing the field never zooms the page (a tablet held sideways has the field in the top bar). */
+  @media (pointer: coarse) { .jump input.field { font-size: 16px; } }
   input::placeholder { color: var(--muted); opacity: 1; }
   input::-webkit-search-cancel-button { display: none; }
   .jump:has(input:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 1px; }

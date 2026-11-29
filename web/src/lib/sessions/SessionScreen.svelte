@@ -721,6 +721,9 @@
     .session-screen.focus .heading { min-width: 0; max-width: none; flex: 1 1 100px; }
     .session-screen.focus .title { font: 600 16px/1.25 var(--sans); }
     .session-screen.focus .sub, .session-screen.focus .where-phone { display: none; }
+    /* A terminal in focus names its machine under the title: the pane's own header, which did, has stepped aside,
+       and a command typed on the wrong machine is the mistake to avoid. A phone held sideways keeps one line. */
+    .session-screen.focus.terminal-view .location { display: block; margin: 0; line-height: 1.3; }
     .session-screen.focus .identity-row > .pill { display: inline-flex; }
     /* A chat's session actions wait behind Exit focus. A terminal keeps them: its pane header, where End and Rename
        also live, has stepped aside. */
@@ -779,7 +782,7 @@
     .identity-row { flex: 1 1 190px; min-width: 0; min-height: 44px; flex-wrap: nowrap; padding-bottom: 0; }
     .header-actions { width: auto; margin-left: auto; }
     .heading { max-width: 100px; min-width: 0; }
-    .where-phone { display: none; }
+    .where-phone, .session-screen.focus.terminal-view .location { display: none; }
   }
   /* With the phone keyboard up the site's chrome steps aside (keyboardChrome) and the slim header stays, as the mock-up's phone
      session draws it; the status line gives its row to the terminal. */

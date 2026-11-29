@@ -257,7 +257,7 @@ type chatHost struct {
 	link *chatLink
 	// shells counts the connection's live terminal sessions for the machine's
 	// one cap; nil (no terminal manager) counts none.
-	shells func() int
+	shells func(moving []string) int
 }
 
 // chatFeatures is one control connection's negotiated chat delivery. Named
@@ -479,7 +479,7 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 	h.sup.requests[requestID] = sessionID
 	h.sup.starting[requestID] = sessionID
 	_, swapping := h.sup.swapping[sessionID]
-	live := h.sup.quotaLocked()
+	live, moving := h.sup.quotaLocked(), h.sup.movingLocked()
 	h.sup.mu.Unlock()
 	succeeded := false
 	defer func() {
@@ -496,7 +496,7 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 	// terminals are read without s.mu, which a terminal create takes under the
 	// manager's lock. A session changing kind keeps the slot it had.
 	if h.shells != nil && !swapping {
-		live += h.shells()
+		live += h.shells(moving)
 	}
 	if !swapping && live > terminalhost.MaxLiveSessions {
 		return terminalproto.SessionChanged{}, terminalhost.ErrSessionCapacity
@@ -707,13 +707,28 @@ func (s *chatSupervisor) quotaLocked() int {
 	return n
 }
 
+// movingLocked names the sessions a swap is moving that hold no chat slot: a
+// terminal on its way to a chat, or a chat already forgotten for its terminal.
+// Each keeps the slot it had, so no other start can take it; the caller holds
+// s.mu.
+func (s *chatSupervisor) movingLocked() []string {
+	var ids []string
+	for id := range s.swapping {
+		if cs := s.sessions[id]; cs == nil || !(cs.state.ReservesQuota() || cs.stray) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // liveFor is what a terminal create asks (ManagerOptions.OtherLive): the chats
-// holding a live slot, and whether sessionID is a session a swap is moving.
-func (s *chatSupervisor) liveFor(sessionID string) (int, bool) {
+// holding a live slot, whether sessionID is a session a swap is moving, and
+// the sessions being moved that hold no chat slot.
+func (s *chatSupervisor) liveFor(sessionID string) (int, bool, []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, swapping := s.swapping[sessionID]
-	return s.quotaLocked(), swapping
+	return s.quotaLocked(), swapping, s.movingLocked()
 }
 
 // liveTool counts this process's live sessions for one tool, across every

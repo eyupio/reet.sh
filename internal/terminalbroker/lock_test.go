@@ -69,3 +69,44 @@ func TestALockedAnswerIsErrLocked(t *testing.T) {
 		t.Fatalf("a locked answer read as %v", err)
 	}
 }
+
+// A log that runs on a machine that was then locked can still be stopped from
+// here; starting one or reading where it is does not reach the machine.
+func TestALockedMachineStillStopsAPaneLog(t *testing.T) {
+	b, p, uid, agent := fixture(t)
+	rec, err := b.st.RemoteCapabilitiesRawFor(uid, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Capabilities.PaneLog = true
+	if err = b.st.UpdateRemoteCapabilitiesFor(uid, agent, rec.InstanceID, rec.Generation, rec.Capabilities); err != nil {
+		t.Fatal(err)
+	}
+	s, err := b.Create(t.Context(), uid, agent, ID(), terminalproto.Create{Title: "Work", Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockMachine(t, b, p, uid, agent)
+	asked := ""
+	p.send = func(_ context.Context, m terminalproto.Message) error {
+		asked = m.Body.(terminalproto.PaneLog).Action
+		m.Body = terminalproto.PaneLogState{}
+		data, err := terminalproto.Encode(m)
+		if err != nil {
+			return err
+		}
+		reply, err := terminalproto.Decode(data)
+		if err != nil {
+			return err
+		}
+		return p.Receive(reply)
+	}
+	for _, action := range []string{terminalproto.PaneLogOn, terminalproto.PaneLogStatus} {
+		if _, _, err := b.PaneLog(t.Context(), uid, s.ID, action); err == nil || asked != "" {
+			t.Fatalf("%s reached a locked machine: %v", action, err)
+		}
+	}
+	if _, state, err := b.PaneLog(t.Context(), uid, s.ID, terminalproto.PaneLogOff); err != nil || asked != terminalproto.PaneLogOff || state.On {
+		t.Fatalf("stopping a log on a locked machine: %+v %v (asked %q)", state, err, asked)
+	}
+}

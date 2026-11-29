@@ -32,7 +32,9 @@ func (b *Broker) PaneLog(ctx context.Context, uid int64, session, action string)
 	if s.Structured || s.State != terminalproto.Running {
 		return s, state, store.ErrRemoteNotFound
 	}
-	p, err := b.peer(uid, s.AgentID, true)
+	// Stopping a log only ends a recording, so it reaches a machine whose
+	// terminal access is off or that is locked, as ending a session does.
+	p, err := b.peer(uid, s.AgentID, action != terminalproto.PaneLogOff)
 	if err != nil {
 		return s, state, err
 	}

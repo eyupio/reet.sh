@@ -18,7 +18,7 @@ import (
 func TestAChatIsRefusedWhenTerminalsAndChatsFillTheMachine(t *testing.T) {
 	h, _, _ := testChatHost(t)
 	shells := terminalhost.MaxLiveSessions
-	h.shells = func() int { return shells }
+	h.shells = func(moving []string) int { return shells + len(moving) }
 	in := terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode", Structured: true, Trust: true, Dir: h.sup.opts.Home}
 	if _, err := h.open("request-0123456789", "session-0123456789", in, true); !errors.Is(err, terminalhost.ErrSessionCapacity) {
 		t.Fatalf("a chat on a full machine: %v", err)
@@ -26,7 +26,7 @@ func TestAChatIsRefusedWhenTerminalsAndChatsFillTheMachine(t *testing.T) {
 	if r := chatResult(terminalhost.ErrSessionCapacity); r.Code != terminalproto.Capacity {
 		t.Fatalf("the refusal is reported as %q", r.Code)
 	}
-	if n, _ := h.sup.liveFor("session-0123456789"); n != 0 {
+	if n, _, _ := h.sup.liveFor("session-0123456789"); n != 0 {
 		t.Fatalf("a refused chat kept a slot: %d", n)
 	}
 	shells--
@@ -36,6 +36,19 @@ func TestAChatIsRefusedWhenTerminalsAndChatsFillTheMachine(t *testing.T) {
 	if _, err := h.open("request-1123456789", "session-1123456789", in, true); !errors.Is(err, terminalhost.ErrSessionCapacity) {
 		t.Fatalf("31 terminals and a chat left room for another chat: %v", err)
 	}
+	// A terminal on its way to a chat is live nowhere for a moment and keeps
+	// its slot: with 30 terminals, one chat and that swap, nothing else starts.
+	shells--
+	h.sup.mu.Lock()
+	h.sup.markSwapLocked("session-2123456789", "Moving")
+	h.sup.mu.Unlock()
+	if _, err := h.open("request-3123456789", "session-3123456789", in, true); !errors.Is(err, terminalhost.ErrSessionCapacity) {
+		t.Fatalf("a chat took the slot of a session changing kind: %v", err)
+	}
+	h.sup.mu.Lock()
+	delete(h.sup.swapping, "session-2123456789")
+	h.sup.mu.Unlock()
+	shells++
 	// A swap's start gets past the cap: it fails on the start itself.
 	stopped := errors.New("stopped")
 	h.sup.start = func(context.Context, acpagent.Options) (chatProcess, error) { return nil, stopped }

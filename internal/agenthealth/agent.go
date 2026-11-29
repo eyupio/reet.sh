@@ -1587,8 +1587,9 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		// The live folder is read for every running session, as attention
 		// is, so it follows terminal control alone.
 		DeskShell: cfg.deskShell && control,
-		// A log copies what a terminal prints, so it follows terminal access.
-		PaneLog: cfg.paneLog && control && enabled,
+		// Said while terminal access is off or the machine is locked too, so
+		// a log that runs can still be stopped; starting one is refused there.
+		PaneLog: cfg.paneLog && control,
 		// The question is read with attention, for every running session;
 		// whether an answer may be typed is the machine's terminal switch,
 		// checked per answer.

@@ -58,8 +58,10 @@ type ManagerOptions struct {
 	// OtherLive reports the live sessions this machine runs outside the
 	// manager (its structured chats), so MaxLiveSessions is one number for
 	// both. held is true when sessionID already holds a slot there (a session
-	// changing kind), so its create takes no new one. nil counts none.
-	OtherLive func(sessionID string) (n int, held bool)
+	// changing kind), so its create takes no new one. moving names the sessions
+	// in the middle of changing kind that are live on neither side for a
+	// moment: each still holds its slot. nil counts none.
+	OtherLive func(sessionID string) (n int, held bool, moving []string)
 }
 
 type Manager struct {
@@ -70,7 +72,7 @@ type Manager struct {
 	consent    func() error
 	// locked nil means the machine is never locked.
 	locked    func() bool
-	otherLive func(sessionID string) (int, bool)
+	otherLive func(sessionID string) (int, bool, []string)
 	// clipboardConsent nil means clipboard forwarding is allowed.
 	clipboardConsent func() error
 	// uploadConsent nil means image uploads are allowed.
@@ -208,14 +210,16 @@ func (m *Manager) consented() bool {
 // cap, counting the live sessions kept outside the manager too.
 func (m *Manager) full(r hostRegistry, sessionID string) bool {
 	other, held := 0, false
+	var moving []string
 	if m.otherLive != nil {
-		other, held = m.otherLive(sessionID)
+		other, held, moving = m.otherLive(sessionID)
 	}
-	return !held && liveSessions(r)+other >= MaxLiveSessions
+	return !held && liveSessions(r, moving...)+other >= MaxLiveSessions
 }
 
-// LiveSessions is how many terminal sessions reserve quota now.
-func (m *Manager) LiveSessions(ctx context.Context) (int, error) {
+// LiveSessions is how many terminal sessions reserve quota now, with those of
+// moving (sessions changing kind) that are not among them.
+func (m *Manager) LiveSessions(ctx context.Context, moving ...string) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	lock, err := m.registryLock(ctx)
@@ -224,14 +228,20 @@ func (m *Manager) LiveSessions(ctx context.Context) (int, error) {
 	}
 	defer lock.Close()
 	r, err := m.loadRegistry()
-	return liveSessions(r), err
+	return liveSessions(r, moving...), err
 }
 
-// liveSessions counts the sessions that reserve quota.
-func liveSessions(r hostRegistry) int {
+// liveSessions counts the sessions that reserve quota, and each of held that
+// is not one of them: a slot kept for a session that is live nowhere just now.
+func liveSessions(r hostRegistry, held ...string) int {
 	n := 0
 	for _, s := range r.Sessions {
 		if s.State.ReservesQuota() {
+			n++
+		}
+	}
+	for _, id := range held {
+		if s, ok := r.Sessions[id]; !ok || !s.State.ReservesQuota() {
 			n++
 		}
 	}

@@ -99,6 +99,13 @@ full log at 1440 px light and the header and menu at 390 px dark, looked at. Loc
 - **tmux 3.2 was not run locally** (no container runtime here). `pipe-pane`, `#{pane_pipe}`, the format and date
   expansion of its command and `display-message -p` are all older than 3.2, and the "tmux minimum (3.2)" job runs the
   `internal/terminalhost` tests, these included, when a pull request is opened.
+- **Two findings from the pull request's review, both fixed.** A log running on a machine that was then locked (or
+  whose terminal access was switched off) could not be stopped from the controller: the broker asked for a ready
+  machine and the machine withdrew the capability. The capability now follows terminal control alone, and the broker
+  sends `off` to a connected machine whatever its access; `on` and `status` still need a ready one
+  (`TestALockedMachineStillStopsAPaneLog`). And a session changing kind was, for a moment, live on neither side, so
+  another start could take its slot and the machine ran 33: both sides now count such a session
+  (`movingLocked`, `liveSessions`).
 - **The cap no longer assumes how the shell counts `ulimit -f`.** The first pull request run failed on macOS
   (`TestPaneLogStopsAtItsCap`): its `sh` is an older bash that counts 1,024-byte blocks where a POSIX `sh` counts 512,
   so the file passed its cap. The command now measures the block first, with a probe file beside the log written

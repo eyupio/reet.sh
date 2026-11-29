@@ -91,7 +91,7 @@ func TestCreateCountsLiveSessionsKeptOutsideTheManager(t *testing.T) {
 	m, _ := managerFixture(t)
 	ctx := context.Background()
 	in := terminalproto.Create{Title: "Build", Cols: 80, Rows: 24}
-	m.otherLive = func(id string) (int, bool) { return MaxLiveSessions, id == testSessionID(2) }
+	m.otherLive = func(id string) (int, bool, []string) { return MaxLiveSessions, id == testSessionID(2), nil }
 	if _, err := m.Create(ctx, testRequestID(1), testSessionID(1), in); !errors.Is(err, ErrSessionCapacity) {
 		t.Fatalf("a create with %d live chats: %v", MaxLiveSessions, err)
 	}
@@ -100,6 +100,18 @@ func TestCreateCountsLiveSessionsKeptOutsideTheManager(t *testing.T) {
 	}
 	if n, err := m.LiveSessions(ctx); err != nil || n != 1 {
 		t.Fatalf("live terminals: %d %v", n, err)
+	}
+	// A session in the middle of changing kind, live nowhere for a moment,
+	// keeps its slot: another create cannot take it. One that is still a live
+	// terminal is counted once.
+	moving := []string{testSessionID(9)}
+	m.otherLive = func(string) (int, bool, []string) { return MaxLiveSessions - 2, false, moving }
+	if _, err := m.Create(ctx, testRequestID(3), testSessionID(3), in); !errors.Is(err, ErrSessionCapacity) {
+		t.Fatalf("a create took the slot of a session changing kind: %v", err)
+	}
+	moving = []string{testSessionID(2)}
+	if _, err := m.Create(ctx, testRequestID(3), testSessionID(3), in); err != nil {
+		t.Fatalf("a session changing kind was counted twice: %v", err)
 	}
 }
 

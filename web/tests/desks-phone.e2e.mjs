@@ -245,6 +245,25 @@ try {
       const lb = await last.boundingBox()
       expect(lb.x + lb.width, id).toBeLessThanOrEqual(kb.x + kb.width + 1)
     }
+    // The lower pane's menu stays inside the viewport so Close and the colour swatches are reachable, and scrolls if short.
+    await page.locator('.desk-pane[data-pane="pane-c"] .more').tap()
+    const paneMenu = page.getByRole('menu', { name: 'Actions for gamma' })
+    await expect(paneMenu).toBeVisible()
+    await expect.poll(() => paneMenu.evaluate(el => {
+      const r = el.getBoundingClientRect()
+      return r.top >= 8 && r.bottom <= innerHeight - 8
+    })).toBe(true)
+    await expect(paneMenu.getByRole('menuitem', { name: 'Close' })).toBeInViewport()
+    await expect(paneMenu.getByRole('menuitemradio', { name: 'No colour' })).toBeInViewport()
+    await page.setViewportSize({ width: 820, height: 220 })
+    await expect.poll(() => paneMenu.evaluate(el => {
+      const r = el.getBoundingClientRect()
+      return r.top >= 8 && r.bottom <= innerHeight - 8 && el.scrollHeight > el.clientHeight
+    })).toBe(true)
+    await paneMenu.getByRole('menuitem', { name: 'Close' }).scrollIntoViewIfNeeded()
+    await expect(paneMenu.getByRole('menuitem', { name: 'Close' })).toBeInViewport()
+    await page.keyboard.press('Escape')
+    await page.setViewportSize({ width: 820, height: 1180 })
     if (shots) { await mkdir(shots, { recursive: true }); await page.screenshot({ path: `${shots}/desk-tablet-split.png` }) }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await context.close()

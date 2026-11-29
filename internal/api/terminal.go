@@ -705,7 +705,8 @@ func (s *server) terminalSocket(w http.ResponseWriter, r *http.Request) {
 	kind, data, err := c.Read(ctx)
 	cancel()
 	var hello struct {
-		Ticket string `json:"ticket"`
+		Ticket    string `json:"ticket"`
+		Heartbeat bool   `json:"heartbeat"`
 	}
 	validKind := err == nil && kind == websocket.MessageText
 	validSize := len(data) <= 1024
@@ -725,7 +726,7 @@ func (s *server) terminalSocket(w http.ResponseWriter, r *http.Request) {
 		u, ok, err := s.st.SessionUser(hash, time.Now().UnixMilli())
 		return err == nil && ok && u.ID == uid && u.Role != "viewer"
 	}
-	if err := s.terminals.Serve(r.Context(), uid, hash, hello.Ticket, c, authorize); err != nil {
+	if err := s.terminals.Serve(r.Context(), uid, hash, hello.Ticket, c, authorize, hello.Heartbeat); err != nil {
 		_ = c.Close(websocket.StatusPolicyViolation, "attachment closed; obtain fresh authorization and resynchronise")
 	}
 }

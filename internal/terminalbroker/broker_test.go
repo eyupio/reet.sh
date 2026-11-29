@@ -234,7 +234,7 @@ func TestTerminalTicketCannotCrossConnectionGenerations(t *testing.T) {
 	next.mu.Lock()
 	next.ready = true
 	next.mu.Unlock()
-	if err = b.Serve(t.Context(), uid, "login", ticket, nil, func() bool { return true }); !errors.Is(err, ErrTicket) {
+	if err = b.Serve(t.Context(), uid, "login", ticket, nil, func() bool { return true }, false); !errors.Is(err, ErrTicket) {
 		t.Fatal("old generation ticket accepted", err)
 	}
 }

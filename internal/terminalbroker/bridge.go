@@ -15,6 +15,10 @@ import (
 
 const leaseSeconds = 15
 
+// heartbeatEvery is how often a browser that asked hears a ping, and how often
+// every browser's connection is checked for a pong. A test shortens it.
+var heartbeatEvery = 10 * time.Second
+
 type Bridge struct {
 	source        string
 	peer          *Peer
@@ -49,7 +53,9 @@ func (v *Bridge) setHost(c *websocket.Conn) {
 // Serve consumes a ticket after the API reauthenticates its browser principal.
 // authorize must check the original login, enrollment and current session state
 // again at every renewal. It must never just trust the initial HTTP context.
-func (b *Broker) Serve(ctx context.Context, uid int64, source, id string, c *websocket.Conn, authorize func() bool) error {
+// heartbeat is whether the browser asked for pings: one loaded before they
+// existed takes any text frame but "ready" as a fault, so it is sent none.
+func (b *Broker) Serve(ctx context.Context, uid int64, source, id string, c *websocket.Conn, authorize func() bool, heartbeat bool) error {
 	if !b.start() {
 		return ErrOffline
 	}
@@ -149,7 +155,7 @@ func (b *Broker) Serve(ctx context.Context, uid int64, source, id string, c *web
 	// session or the control connection, and no bytes are dropped. One that
 	// stops taking output altogether is closed by the 5 s write limit below.
 	output := newOutputQueue()
-	errs := make(chan error, 4)
+	errs := make(chan error, 5)
 	var wg sync.WaitGroup
 	start := func(fn func() error) {
 		wg.Add(1)
@@ -177,12 +183,25 @@ func (b *Broker) Serve(ctx context.Context, uid int64, source, id string, c *web
 			}
 		}
 	})
+	every := heartbeatEvery
 	start(func() error {
+		// A browser cannot tell a quiet shell from a dead connection, so one
+		// that asked hears a ping, from the one writer of its output.
+		var pings <-chan time.Time
+		if heartbeat {
+			ticker := time.NewTicker(every)
+			defer ticker.Stop()
+			pings = ticker.C
+		}
 		for {
 			select {
 			case data := <-output.frames:
 				output.took(data)
 				if err := write(vctx, c, websocket.MessageBinary, data); err != nil {
+					return err
+				}
+			case <-pings:
+				if err := write(vctx, c, websocket.MessageText, []byte(`{"type":"ping"}`)); err != nil {
 					return err
 				}
 			case <-vctx.Done():
@@ -225,6 +244,26 @@ func (b *Broker) Serve(ctx context.Context, uid int64, source, id string, c *web
 			}
 			if err = resultOK(reply); err != nil {
 				return err
+			}
+		}
+	})
+	start(func() error {
+		// A browser whose connection died without a close frame answers no
+		// pong, and its attachment is freed. The reader above takes the pong,
+		// and the library serialises this control frame with the output writer.
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				pctx, stop := context.WithTimeout(vctx, every)
+				err := c.Ping(pctx)
+				stop()
+				if err != nil {
+					return err
+				}
+			case <-vctx.Done():
+				return vctx.Err()
 			}
 		}
 	})

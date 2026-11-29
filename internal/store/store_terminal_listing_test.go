@@ -134,6 +134,36 @@ func TestTerminalSessionsForListingHidesArchivedAndDeletedFactorySessions(t *tes
 	if !listed(archived, archived) || !listed(deleted, deleted) {
 		t.Fatal("direct link to a hidden Factory session not kept")
 	}
+	// Only the row kept for the link is marked, and only where the plain list leaves it out.
+	marked := func(include string) []string {
+		t.Helper()
+		list, err := st.TerminalSessionsForListing(uid, include)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := []string{}
+		for _, s := range list {
+			if s.Included {
+				ids = append(ids, s.ID)
+			}
+		}
+		return ids
+	}
+	if got := marked(archived); len(got) != 1 || got[0] != archived {
+		t.Fatalf("archived session kept by its link is not the one marked: %v", got)
+	}
+	if got := marked(deleted); len(got) != 1 || got[0] != deleted {
+		t.Fatalf("deleted outcome's session kept by its link is not the one marked: %v", got)
+	}
+	if got := marked(live); len(got) != 0 {
+		t.Fatalf("a session the plain list holds is marked: %v", got)
+	}
+	if got := marked(ordinary); len(got) != 0 {
+		t.Fatalf("an ordinary session is marked: %v", got)
+	}
+	if got := marked(""); len(got) != 0 {
+		t.Fatalf("a plain list marks a row: %v", got)
+	}
 	if !listed(ordinary, "") || !listed(plainGoal, "") {
 		t.Fatal("ordinary or non-Factory session hidden")
 	}

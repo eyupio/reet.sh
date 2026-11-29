@@ -9,10 +9,9 @@ import { deskOf, type DeskLookup } from './deskSessions'
 import type { DeskSummary } from '../desks/api'
 
 /** The lists the bell counts from that a page also reads. A page hands the ones it has just read to the app shell
- *  (`onread`), with when that read started, so the bell does not read them again. `included` is the session the page
- *  asked the list to keep (the workspace's open session), which the bell's own list may not hold. */
+ *  (`onread`), with when that read started, so the bell does not read them again. */
 export type PageLists = { sessions?: TerminalSession[]; desks?: DeskSummary[]; outcomes?: GafferOutcome[]; goals?: GafferGoalOverview[] }
-export type OnPageRead = (lists: PageLists, startedAt: number, included?: string) => void
+export type OnPageRead = (lists: PageLists, startedAt: number) => void
 
 export type WhatWaits = { entries: WaitingEntry[]; items: FactoryItem[]; cards: NeedCard[] }
 

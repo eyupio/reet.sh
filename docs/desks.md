@@ -530,9 +530,9 @@ starts nothing, and the session it had reserved is removed from history at once.
 ## Not done and not verified
 
 - **A pane's output log has not been run on a real machine**, on macOS, or on tmux 3.2 by hand; its tests ran on Linux
-  with tmux 3.4 and a POSIX `/bin/sh`. The cap relies on that shell's `ulimit -f` counting 512-byte blocks, as POSIX
-  says; a `/bin/sh` that counts 1,024-byte blocks would stop the file at 128 MiB and the page would never say **Log
-  full**.
+  with tmux 3.4. The shell that copies the output measures how its own `ulimit -f` counts (512-byte blocks in a POSIX
+  `sh`, 1,024-byte blocks in the older bash that macOS runs as `sh`) by writing a small probe file beside the log, so
+  the cap is 64 MiB under either.
 - **The log file is opened by its path.** reet makes the file itself, new and without following a symlink, in folders
   it has checked; tmux's helper then appends to that path after checking it is still a plain file. Someone already
   running as the same user on the machine could swap the path in between.

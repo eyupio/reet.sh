@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -176,5 +177,33 @@ func TestPaneLogFollowsNoLinkAndNeedsARunningSession(t *testing.T) {
 	}
 	if _, err := m.PaneLog(ctx, s.ID, "tail"); !errors.Is(err, terminalproto.ErrInvalid) {
 		t.Fatal("an unknown action:", err)
+	}
+}
+
+// The cap holds whichever block the shell's ulimit -f counts: a POSIX sh
+// counts 512 bytes, bash run as itself 1,024 (as an older bash run as sh does).
+func TestPaneLogCommandCapsUnderEitherBlockSize(t *testing.T) {
+	paneLogMaxBytes = 2048
+	t.Cleanup(func() { paneLogMaxBytes = terminalproto.PaneLogMaxBytes })
+	for _, shell := range []string{"sh", "bash"} {
+		bin, err := exec.LookPath(shell)
+		if err != nil {
+			continue
+		}
+		path := filepath.Join(t.TempDir(), "it's #{x} %d.log")
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// tmux undoes the doubling of # and % before the shell sees the command.
+		command := strings.NewReplacer("##", "#", "%%", "%").Replace(paneLogCommand(path))
+		cmd := exec.Command(bin, "-c", command)
+		cmd.Stdin = strings.NewReader(strings.Repeat("x", 9000))
+		_ = cmd.Run()
+		if info, err := os.Stat(path); err != nil || info.Size() != 2048 {
+			t.Fatalf("%s: the log is %v bytes, not the cap of 2048 (%v)", shell, info.Size(), err)
+		}
+		if _, err := os.Stat(path + ".probe"); err == nil {
+			t.Fatalf("%s: the probe file was left behind", shell)
+		}
 	}
 }

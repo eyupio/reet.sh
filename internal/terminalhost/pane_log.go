@@ -23,7 +23,7 @@ import (
 // from the folder, so it survives a restart of the agent with the tmux server.
 
 // paneLogMaxBytes is where a log file stops; a variable so a test need not
-// write 64 MiB. It is a multiple of 512 (see paneLogCommand).
+// write 64 MiB. It is a multiple of 1,024 (see paneLogCommand).
 var paneLogMaxBytes int64 = terminalproto.PaneLogMaxBytes
 
 func paneLogDir(home string) string { return filepath.Join(deskRoot(home), "logs") }
@@ -36,12 +36,17 @@ func paneLogDir(home string) string { return filepath.Join(deskRoot(home), "logs
 // status-left), so # and % are doubled. The
 // shell opens the file by its path, so it first refuses a path that has
 // become a link since newPaneLog made the file. The cap is the kernel's own
-// file size limit (ulimit -f counts 512-byte blocks in a POSIX sh, which is
-// what tmux runs), so cat writes each read at once and the file stops at
-// exactly the cap; head -c would hold output back in its buffer.
+// file size limit, so cat writes each read at once and the file stops at
+// exactly the cap; head -c would hold output back in its buffer. ulimit -f
+// counts 512-byte blocks in a POSIX sh and 1,024-byte blocks in an older bash
+// run as sh (macOS), so the shell first measures its own block: a probe file
+// beside the log, written under a limit of one block.
 func paneLogCommand(path string) string {
 	quoted := shellQuoteLiteral(path)
-	command := "test -f " + quoted + " && test ! -L " + quoted + " && ulimit -f " + strconv.FormatInt(paneLogMaxBytes/512, 10) + " && exec cat >> " + quoted
+	probe := shellQuoteLiteral(path + ".probe")
+	command := "test -f " + quoted + " && test ! -L " + quoted +
+		" && umask 077 && rm -f " + probe + " && { (ulimit -f 1 && head -c 1024 /dev/zero > " + probe + ") 2>/dev/null; b=$(($(wc -c < " + probe + "))); rm -f " + probe + "; }" +
+		" && test \"$b\" -ge 512 && ulimit -f $((" + strconv.FormatInt(paneLogMaxBytes, 10) + " / b)) && exec cat >> " + quoted
 	return strings.NewReplacer("#", "##", "%", "%%").Replace(command)
 }
 

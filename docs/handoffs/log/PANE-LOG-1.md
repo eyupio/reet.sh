@@ -99,8 +99,11 @@ full log at 1440 px light and the header and menu at 390 px dark, looked at. Loc
 - **tmux 3.2 was not run locally** (no container runtime here). `pipe-pane`, `#{pane_pipe}`, the format and date
   expansion of its command and `display-message -p` are all older than 3.2, and the "tmux minimum (3.2)" job runs the
   `internal/terminalhost` tests, these included, when a pull request is opened.
-- **The cap depends on `/bin/sh` counting `ulimit -f` in 512-byte blocks**, as POSIX says and as dash and bash run as
-  `sh` do. A shell that counts 1,024-byte blocks would stop at 128 MiB and the page would not say **Log full**.
+- **The cap no longer assumes how the shell counts `ulimit -f`.** The first pull request run failed on macOS
+  (`TestPaneLogStopsAtItsCap`): its `sh` is an older bash that counts 1,024-byte blocks where a POSIX `sh` counts 512,
+  so the file passed its cap. The command now measures the block first, with a probe file beside the log written
+  under a limit of one block and removed at once. `TestPaneLogCommandCapsUnderEitherBlockSize` runs the command under
+  `sh` and under `bash`, which counts 1,024.
 - **"Never following a symlink" holds for making the file, not for every later write.** tmux's helper opens the file
   by path after reet made it, behind a check that it is still a plain file. Someone already running as the same user
   could swap it in that moment. A helper that keeps the descriptor would need reet's own binary as the pipe command;

@@ -23,7 +23,7 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
-  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, workOrderKind, workOrderSummary, privateHost, sheetSummary, sheetStages, pipelineTiers, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, sheetStages, pipelineTiers, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyLater } from './clipboard'
   import StageParts from './factory/StageParts.svelte'
   import LaunchReadiness from './factory/LaunchReadiness.svelte'
@@ -129,12 +129,15 @@
   const bring = $derived(route === 'agent' || pastedOrder)
   function setRoute(next: 'gaffer' | 'agent') { route = next; if (next === 'gaffer') { remember(null); earlier = false } }
   // `promptMade` is the prompt as a promise, so a copy starts inside the click even while the crew list is being read.
-  let promptText = $state(''), copiedText = $state(''), copyFailed = $state(false), promptBox = $state<HTMLTextAreaElement>()
+  let promptText = $state(''), copiedText = $state(''), copyFailed = $state(false), task = $state(''), promptBox = $state<HTMLTextAreaElement>()
   let promptMade: Promise<string> = Promise.resolve(''), crewAsked: { id: string; options: Promise<CrewOptions | null> } | null = null
   const localOrigin = privateHost(location.hostname)
+  // The base prompt with the task as typed. An empty base means the crew read is still pending, so the box keeps its
+  // placeholder rather than showing the task on its own.
+  const shownPrompt = $derived(promptText ? withTask(promptText, task) : '')
   const copyLine = $derived(copyFailed ? 'This browser did not let reet copy it. It is selected above: copy it by hand.'
-    : copiedText && promptText && copiedText !== promptText ? '! The prompt has changed since you copied it. Copy it again.'
-    : copiedText ? '✓ Copied. Paste it to your agent and write your task on its last line, then paste the work order it writes below.'
+    : copiedText && shownPrompt && copiedText !== shownPrompt ? '! The prompt has changed since you copied it. Copy it again.'
+    : copiedText ? `✓ Copied${task.trim() ? ', with your task' : ''}. Paste it to your agent, then paste the work order it writes below.`
     : earlier ? 'You copied this prompt earlier. Paste the work order below, or copy the prompt again.' : '')
   // Where a plan has got to, as the controller reports it, and how long it has been. A failed plan keeps its step, so the
   // list shows which one failed.
@@ -767,7 +770,7 @@
     return () => { live = false }
   })
   async function copyOutsidePrompt() {
-    const id = project?.id ?? '', done = await copyLater(promptMade)
+    const id = project?.id ?? '', wanted = task, done = await copyLater(promptMade.then(base => withTask(base, wanted)))
     copyFailed = !done.ok
     if (done.ok) { copiedText = done.text; remember(id) }
     else { await tick(); promptBox?.focus(); promptBox?.select() }
@@ -935,8 +938,11 @@
             <ol class="bring">
               <li><h3>Choose the project it is for</h3>{@render where('project')}{@render repo()}</li>
               <li><h3>Copy this prompt to your agent</h3>
-                <p class="hint">It tells your agent how to write a work order, and names your project, your pathways and the agents its machine can run. Nothing else about your account is in it. Your task goes on its last line, once you have pasted it.</p>
-                <textarea class="prompt" readonly rows="8" aria-label="Prompt for your agent" value={promptText} placeholder="Reading what this project’s machine can run…" bind:this={promptBox}></textarea>
+                <p class="hint">It tells your agent how to write a work order, and names your project, your pathways and the agents its machine can run. Nothing else about your account is in it. Your task is added to the end of the prompt below.</p>
+                <label for={`${formId}-task`}>Your task</label>
+                <textarea id={`${formId}-task`} bind:value={task} rows="3" maxlength="65536" aria-describedby={`${formId}-task-hint`} placeholder="What should the agent build or change?" disabled={planning}></textarea>
+                <p class="hint" id={`${formId}-task-hint`}>Added to the end of the prompt below, after ‘Task:’.</p>
+                <textarea class="prompt" readonly rows="8" aria-label="Prompt for your agent" value={shownPrompt} placeholder="Reading what this project’s machine can run…" bind:this={promptBox}></textarea>
                 {#if localOrigin}<p class="hint">This controller’s address works only on your network. An agent running somewhere else cannot fetch the skill from it.</p>{/if}
                 <div class="actions"><button class="btn" type="button" onclick={() => void copyOutsidePrompt()}>{copiedText || earlier ? 'Copy again' : 'Copy the prompt'}</button></div>
                 <p class="copied" role="status">{copyLine}</p>

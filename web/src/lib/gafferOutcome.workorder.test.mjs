@@ -247,3 +247,25 @@ test('a lone carriage return ends a line, as the parser reads it', () => {
   const [first, second, ...rest] = example.split('\n'), mixed = `${first}\r\n${second}\r${rest.join('\n')}`
   assert.equal(o.withContinues(mixed, id).text.split('\n')[2], `continues: ${id}`)
 })
+
+test('the prompt appends the person’s task after its Task line, and nothing else', () => {
+  const base = 'Context:\n- Project: billing\n\nTask:\n'
+  // Empty or whitespace-only adds nothing at all.
+  for (const empty of ['', '  ', '\n', '\n\t  \r\n']) assert.equal(o.withTask(base, empty), base)
+  // A task goes once, after Task:, with no heading of its own and no doubled newline.
+  const one = o.withTask(base, 'Export CSV for billing')
+  assert.equal(one, 'Context:\n- Project: billing\n\nTask:\nExport CSV for billing')
+  assert.equal(one.endsWith('Task:\nExport CSV for billing'), true)
+  assert.equal(one.includes('## Task'), false)
+  assert.equal(one.includes('\n\n\n'), false)
+  // Leading and trailing whitespace is trimmed; internal newlines are kept.
+  assert.equal(o.withTask(base, '\n  Add the endpoint.\nThen the tests.  \n\n'), 'Context:\n- Project: billing\n\nTask:\nAdd the endpoint.\nThen the tests.')
+  // Setting then clearing restores the exact base.
+  const set = o.withTask(base, 'Add a button')
+  assert.equal(o.withTask(set.slice(0, set.indexOf('Task:') + 'Task:\n'.length), '   '), base)
+  assert.equal(o.withTask(base, ''), base)
+  // A task that happens to repeat text from earlier in the prompt is still appended once at the end.
+  const repeated = o.withTask(base, '- Project: billing')
+  assert.equal(repeated, `${base}- Project: billing`)
+  assert.equal(repeated.split('- Project: billing').length, 3)
+})

@@ -66,7 +66,7 @@
   async function answerTool(turn: string, tool: string, approve: boolean) {
     if (!view || answering) return
     const conversation = view.conversation.id
-    answering = tool; error = ''
+    answering = tool; error = ''; said = ''
     try {
       const next = await answerGafferTool(conversation, turn, tool, approve)
       if (view?.conversation.id === conversation) view = { ...view, turns: view.turns.map(t => t.id === next.id ? next : t) }
@@ -324,7 +324,8 @@
   async function send(existing?: PendingGafferSend, again?: string) {
     if (!existing && (blocked || (again === undefined && (!drafts[scope]?.trim() || bytes > 8000)))) return
     const mine = epoch, key = scope, text = existing?.text ?? again ?? drafts[key] ?? ''
-    sending = true; error = ''; notice = ''
+    // Cleared so that the same words for the next turn are a change, and are announced again.
+    sending = true; error = ''; notice = ''; said = ''
     let admitted = false, accepted = false
     try {
       let answer = current
@@ -372,7 +373,7 @@
   </button>
 {/if}
 {#if open}
-  <dialog class="gaffer-chat" data-size={panelSize} data-side={panelSide} data-full={full||undefined} bind:this={panel} use:keepLauncherClear use:phoneShell={modal} use:moveGafferPanel={{reset:`${panelSize}:${panelSide}:${full}:${phone}:${layoutRevision}`,modal}} aria-labelledby="gaffer-chat-title" aria-modal={modal ? 'true' : 'false'} oncancel={event => {event.preventDefault(); void close()}} onkeydown={event => { if (event.key === 'Escape') {event.preventDefault(); event.stopPropagation(); void close()} }}>
+  <dialog class="gaffer-chat" data-size={panelSize} data-side={panelSide} data-full={full||undefined} bind:this={panel} use:keepLauncherClear={{dock: true}} use:phoneShell={modal} use:moveGafferPanel={{reset:`${panelSize}:${panelSide}:${full}:${phone}:${layoutRevision}`,modal}} aria-labelledby="gaffer-chat-title" aria-modal={modal ? 'true' : 'false'} oncancel={event => {event.preventDefault(); void close()}} onkeydown={event => { if (event.key === 'Escape') {event.preventDefault(); event.stopPropagation(); void close()} }}>
     <header class="chat-head" data-shell-head data-gaffer-drag>
       <button class="identity" type="button" data-gaffer-move disabled={modal} aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown" aria-label="Move Gaffer panel with arrow keys or by dragging" title={modal ? 'Gaffer moves with the screen on this size' : 'Drag to move · arrow keys nudge · double-click to snap back'}><GafferCompanionAvatar size={32} thinking={!!running}/></button>
       <div class="heading"><h2 id="gaffer-chat-title">Gaffer</h2><p class="scope-title" title={`${scopeTitle} · ${brainTitle}`}>{#if scope}{scopeTitle}{:else}General chat · <a class="follow-scope" href="/factory" title="Open the Factory: every pipeline Gaffer runs and every session it looks after">Factory <span aria-hidden="true">›</span></a>{/if}</p></div>

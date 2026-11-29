@@ -57,6 +57,11 @@ try{
       if(width>=768&&height>500){
         await expect(chat.getByRole('group',{name:'Gaffer panel size',exact:true})).toHaveCount(0)
         await expect.poll(panelClear,{message:`${theme} ${width}x${height}: open panel clears the composer`}).toBe(true)
+        // Only a dock at the foot lifts the panel: a marked region above it (a decision under the session header) must not squeeze it.
+        const rested=await chat.boundingBox()
+        await w.page.evaluate(()=>new Promise(done=>{const high=document.createElement('div');high.id='high-region';high.dataset.floatingClearance='';high.style.cssText='position:fixed;top:120px;left:0;right:0;height:40px';document.body.append(high);requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(done)))}))
+        expect(Math.round((await chat.boundingBox()).height)).toBe(Math.round(rested.height))
+        await w.page.evaluate(()=>document.getElementById('high-region').remove())
         for(const [name,remWidth,remHeight]of [['Compact',24,32],['Default',28,42],['Expanded',46,52]]){
           await layout(name)
           const rect=await chat.boundingBox();expect(Math.abs(rect.width-Math.min(remWidth*16,width-32))).toBeLessThan(2);expect(Math.abs(rect.height-Math.min(remHeight*16,height-await floor()-24))).toBeLessThan(2)

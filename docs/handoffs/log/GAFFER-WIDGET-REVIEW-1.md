@@ -38,3 +38,8 @@ Not done, and why:
 - No shortcut opens Gaffer and Escape does not close it from the page: a global key would be taken from terminals.
 - The composer field's edge is 1.34:1 against the card, as inputs are across the product (`--line`, `--line-strong`).
 - The chip colours behind the avatar in `gafferCompanionAvatar.css` are still literals matched to the artwork.
+
+After review: the panel's clearance counts only a dock in the lower half of the screen (`keepLauncherClear`'s `dock`
+option), so a marked region above it, such as a decision under the session header, no longer squeezes the panel
+against the top; `gaffer-widget-ux.e2e.mjs` checks it. The announcement line is cleared when a message is sent or a
+tool is answered, so two replies in a row with the same words are both announced.

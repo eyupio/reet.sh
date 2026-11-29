@@ -5,7 +5,9 @@
 // above that covers none. A region marked "controls" (an action bar whose buttons sit on one side) only keeps it off the
 // buttons themselves, so it may rest over the bar's empty side rather than climb above the whole bar. Without `avoid`
 // such regions are ignored, so another floating thing (the sync dock) is not moved by the rows of a list.
-export function keepLauncherClear(node: HTMLElement, options: { avoid?: boolean } = {}) {
+// With `dock`, only a region in the lower half of the screen counts: a tall panel rises above a composer at the foot, and
+// is not squeezed against the top by a region that sits above it.
+export function keepLauncherClear(node: HTMLElement, options: { avoid?: boolean; dock?: boolean } = {}) {
   let frame = 0
   const regions = new Set<HTMLElement>()
   const size = new ResizeObserver(schedule)
@@ -24,6 +26,7 @@ export function keepLauncherClear(node: HTMLElement, options: { avoid?: boolean 
     for (const region of regions) {
       if (region.dataset.floatingClearance === 'avoid' || region.dataset.floatingClearance === 'controls') continue
       const r = region.getBoundingClientRect()
+      if (options.dock && r.top < (viewTop + viewBottom) / 2) continue
       if (r.width && r.height && r.bottom > viewTop && r.top < viewBottom && r.left < box.right && r.right > box.left) {
         bottom = Math.max(bottom, innerHeight - r.top + 12)
       }
@@ -52,7 +55,7 @@ export function keepLauncherClear(node: HTMLElement, options: { avoid?: boolean 
   window.visualViewport?.addEventListener('resize', schedule)
   window.visualViewport?.addEventListener('scroll', schedule)
   schedule()
-  return {update(next: { avoid?: boolean } = {}) { options = next; schedule() }, destroy() {
+  return {update(next: { avoid?: boolean; dock?: boolean } = {}) { options = next; schedule() }, destroy() {
     changes.disconnect(); size.disconnect(); cancelAnimationFrame(frame)
     window.removeEventListener('resize', schedule)
     document.removeEventListener('scroll', schedule, true)

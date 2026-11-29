@@ -838,6 +838,13 @@ export function outsideAgentPrompt(origin: string, ctx: { project?: string; path
   const pathwayLines = pathways.length ? `- Pathways switched on (name one in the work order only if my task asks for it):\n${pathways.map(name => `  - ${name}`).join('\n')}` : '- Pathways switched on: none'
   return `${use}\n\nThen write a reet work order for the task at the end of this message, and give it back to me in one code block to paste into reet. If the task is empty, ask me for it once and do not make one up.\n\nContext:\n${project ? `- Project: ${project}\n` : ''}${pathwayLines}\n- Tiers with a saved crew: ${tiers}\n\n${crewOptionsBlock(project ? ctx.crew ?? null : undefined)}\n\nTask:\n`
 }
+/** The prompt with the person's task appended after its final `Task:` line. An empty or whitespace-only task leaves the
+ *  prompt exactly as it is, so clearing it returns the prompt to its base form. Internal newlines are kept; only the
+ *  task's leading and trailing whitespace is trimmed. */
+export function withTask(basePrompt: string, task: string): string {
+  const text = task.trim()
+  return text ? `${basePrompt}${text}` : basePrompt
+}
 /** What a pasted work order is, said as soon as it is pasted: one that starts an outcome, or one whose header has a
  *  `continues:` line and adds to a running one. '' for text that is not a work order. */
 export function workOrderKind(text: string, into?: { id: string; objective: string }): string {

@@ -125,7 +125,9 @@ test('the prompt for an outside agent is the skill’s use line and what the dia
   const origin = 'https://reet.example.test'
   const use = installPrompt({ sourceType: 'hosted', url: `${origin}/eyupio/factory-contract`, name: 'factory-contract', slug: 'factory-contract' })
   assert.equal(use, 'Run `npx skills@1.7.4 use "https://reet.example.test/eyupio/factory-contract" --skill "factory-contract"` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.')
-  const ask = 'Then write a reet work order for the task I describe, and give it back to me in one code block to paste into reet.'
+  const ask = 'Then write a reet work order for the task at the end of this message, and give it back to me in one code block to paste into reet. If the task is empty, ask me for it once and do not make one up.'
+  const ending = '\n\nTask:\n'
+  const named = 'Pathways switched on (name one in the work order only if my task asks for it):'
   const crew = { agents: [
     { tool: 'claude', name: 'Claude Code', models: ['opus', 'sonnet'], moreModels: 3, modelsListed: true, efforts: ['low', 'medium', 'high'], effortsListed: true },
     { tool: 'opencode', name: 'OpenCode', models: [], moreModels: 0, modelsListed: false, efforts: [], effortsListed: true },
@@ -133,19 +135,21 @@ test('the prompt for an outside agent is the skill’s use line and what the dia
     { tool: 'cline', name: 'Cline', models: ['anthropic/claude-sonnet-4-5'], moreModels: 0, modelsListed: true, modelsPartial: true, efforts: ['high'], effortsListed: true },
   ], savedTiers: ['heavy'], note: 'Where an agent’s models or efforts are not listed, the machine has not listed them.' }
   const prompt = o.outsideAgentPrompt(origin, { project: 'billing', pathways: ['Careful review', 'Quick fix'], savedTiers: ['heavy', 'light'], crew })
-  assert.equal(prompt, `${use}\n\n${ask}\n\nContext:\n- Project: billing\n- Pathways switched on: Careful review, Quick fix\n- Tiers with a saved crew: heavy, light\n\nCrew you can suggest (in crew:, name an agent by the id in backticks and write a model whole, slashes included):\n` +
+  assert.equal(prompt, `${use}\n\n${ask}\n\nContext:\n- Project: billing\n- ${named}\n  - Careful review\n  - Quick fix\n- Tiers with a saved crew: heavy, light\n\nCrew you can suggest (in crew:, name an agent by the id in backticks and write a model whole, slashes included):\n` +
     '- Claude Code (`claude`): models opus, sonnet and 3 more; efforts low, medium, high\n' +
     '- OpenCode (`opencode`): models: any the agent accepts; efforts: any the agent accepts\n' +
     '- Codex (`codex`): models gpt-x; efforts: any the agent accepts\n' +
     '- Cline (`cline`): models anthropic/claude-sonnet-4-5 (a partial list: others are checked when the stage starts); efforts high\n' +
-    'Suggest a crew only from this list, and leave crew out of the work order otherwise.\nWhere an agent’s models or efforts are not listed, the machine has not listed them.')
+    `Suggest a crew only from this list, and leave crew out of the work order otherwise.\nWhere an agent’s models or efforts are not listed, the machine has not listed them.${ending}`)
   // With no project chosen, the line is left out rather than saying so, and the agent is told to leave crew out.
-  assert.equal(o.outsideAgentPrompt(origin, { pathways: [], savedTiers: [] }), `${use}\n\n${ask}\n\nContext:\n- Pathways switched on: none\n- Tiers with a saved crew: none\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.`)
+  assert.equal(o.outsideAgentPrompt(origin, { pathways: [], savedTiers: [] }), `${use}\n\n${ask}\n\nContext:\n- Pathways switched on: none\n- Tiers with a saved crew: none\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.${ending}`)
   // A machine that has not answered, or a read that failed, is one line saying to leave crew out.
-  assert.ok(o.outsideAgentPrompt(origin, { project: 'billing', pathways: [], savedTiers: [], crew: { agents: [], savedTiers: [], note: 'This project\'s machine has not said which agents it can run, so leave crew out of the work order.' } }).endsWith('\n\nCrew you can suggest: none. This project\'s machine has not said which agents it can run, so leave crew out of the work order.'))
-  assert.ok(o.outsideAgentPrompt(origin, { project: 'billing', pathways: [], savedTiers: [], crew: null }).endsWith('\n\nCrew you can suggest: none. The crew this project’s machine can run could not be read, so leave crew out of the work order.'))
+  assert.ok(o.outsideAgentPrompt(origin, { project: 'billing', pathways: [], savedTiers: [], crew: { agents: [], savedTiers: [], note: 'This project\'s machine has not said which agents it can run, so leave crew out of the work order.' } }).endsWith('\n\nCrew you can suggest: none. This project\'s machine has not said which agents it can run, so leave crew out of the work order.' + ending))
+  assert.ok(o.outsideAgentPrompt(origin, { project: 'billing', pathways: [], savedTiers: [], crew: null }).endsWith('\n\nCrew you can suggest: none. The crew this project’s machine can run could not be read, so leave crew out of the work order.' + ending))
   // A name is one line: it cannot add lines of its own to the context.
-  assert.ok(o.outsideAgentPrompt(origin, { project: 'a\nb', pathways: ['c\n- d'], savedTiers: [] }).includes('- Project: a b\n- Pathways switched on: c - d\n- Tiers with a saved crew: none\n\n'))
+  assert.ok(o.outsideAgentPrompt(origin, { project: 'a\nb', pathways: ['c\n- d'], savedTiers: [] }).includes(`- Project: a b\n- ${named}\n  - c - d\n- Tiers with a saved crew: none\n\n`))
+  // A pathway name with commas stays one entry.
+  assert.ok(o.outsideAgentPrompt(origin, { pathways: ['Design, Code, Review'], savedTiers: [] }).includes(`${named}\n  - Design, Code, Review\n- Tiers`))
   assert.ok(o.outsideAgentPrompt(origin, { project: 'b', pathways: [], savedTiers: [], crew: { agents: [{ ...crew.agents[0], name: 'X\n- Y', models: ['m\nn'] }], savedTiers: [], note: '' } }).includes('- X - Y (`claude`): models m n and 3 more;'))
 })
 

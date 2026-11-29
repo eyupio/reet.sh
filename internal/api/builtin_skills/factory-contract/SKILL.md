@@ -18,7 +18,8 @@ limits. A work order has no fields for them, and a header key it does not know i
 1. **Paste (the usual route).** Print the work order in one fenced code block and nothing else of substance. Make that
    fence longer than any fence inside it or after it: four backticks if a brief holds a fence of three (see
    [work-order.md](work-order.md)). Tell the person to paste it into **New Factory outcome** in reet. reet reads it,
-   shows the pipelines and stages, and the person confirms and starts.
+   shows the pipelines and stages, and the person confirms and starts. If reet's tools are also connected to you, call
+   `reet_check_work_order` on it first (it starts nothing) and fix every problem before you print it.
 2. **MCP (only if reet's tools are connected to you).** Call `reet_check_work_order` with `work_order`, fix every
    problem it lists, then call `reet_start_outcome` with the same `work_order`. See [mcp.md](mcp.md).
 
@@ -31,6 +32,9 @@ Send one work order at a time. Everything in it is read as data and shown to the
 
 This skill is also served at the fixed address `<this controller>/skills/integrated-outcome`, the same files as
 `<this controller>/eyupio/factory-contract`.
+
+The prompt that sent you here ends with a **Task:** line. If nothing follows it, ask the person for the task once and
+do not make one up. If its **Context** has no **Project** line, leave `project:` out: the person chooses it.
 
 ## The smallest valid work order
 

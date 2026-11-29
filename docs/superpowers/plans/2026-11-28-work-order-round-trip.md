@@ -82,5 +82,5 @@ one code path still builds every request.
 ### Task 4: Words
 
 - [ ] Skill topics (`continuing.md`, `work-order.md`, `work-report.md`, `SKILL.md` under 120 lines), `docs/factory.md`,
-  `docs/mcp.md`, the changelog fragment and `WORK-ORDERS-4.md`; hooks tests and `scripts/check-docs.py`.
+  `docs/mcp.md`, the changelog fragment and `WORK-ORDERS-5.md`; hooks tests and `scripts/check-docs.py`.
 - [ ] Commit: `Document the work order round trip`.

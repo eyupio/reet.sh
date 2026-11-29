@@ -826,14 +826,17 @@ export function crewOptionsBlock(options: CrewOptions | null | undefined): strin
   return ['Crew you can suggest (in crew:, name an agent by the id in backticks and write a model whole, slashes included):', ...lines, 'Suggest a crew only from this list, and leave crew out of the work order otherwise.', ...(note ? [note] : [])].join('\n')
 }
 /** Copy prompt for an outside agent: the factory-contract skill's use line, as its public page gives it (hostedUsePrompt
- *  in internal/api/hosted.go, installPrompt in install.ts; a test keeps them equal), then what the dialog already holds
- *  and the crew the project's machine can run. Nothing else about the account goes in it, and nothing about plans or
- *  sign-ins. The sentence is written out here because this file imports nothing. */
+ *  in internal/api/hosted.go, installPrompt in install.ts; a test keeps them equal), then what the dialog already holds,
+ *  the crew the project's machine can run, and an empty Task line for the person to fill in after pasting. Nothing
+ *  else about the account goes in it, and nothing about plans or sign-ins. The sentence is written out here because this file imports nothing. */
 export function outsideAgentPrompt(origin: string, ctx: { project?: string; pathways: string[]; savedTiers: CrewTier[]; crew?: CrewOptions | null }): string {
   const use = `Run \`npx skills@1.7.4 use "${origin}/eyupio/factory-contract" --skill "factory-contract"\` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.`
-  const list = (items: string[]) => items.map(oneLine).filter(Boolean).join(', ') || 'none'
-  const project = oneLine(ctx.project ?? '')
-  return `${use}\n\nThen write a reet work order for the task I describe, and give it back to me in one code block to paste into reet.\n\nContext:\n${project ? `- Project: ${project}\n` : ''}- Pathways switched on: ${list(ctx.pathways)}\n- Tiers with a saved crew: ${list(ctx.savedTiers)}\n\n${crewOptionsBlock(project ? ctx.crew ?? null : undefined)}`
+  const names = (items: string[]) => items.map(oneLine).filter(Boolean)
+  const tiers = names(ctx.savedTiers).join(', ') || 'none'
+  // One pathway per line: a pathway's name may hold commas, so a joined list cannot be told apart.
+  const pathways = names(ctx.pathways), project = oneLine(ctx.project ?? '')
+  const pathwayLines = pathways.length ? `- Pathways switched on (name one in the work order only if my task asks for it):\n${pathways.map(name => `  - ${name}`).join('\n')}` : '- Pathways switched on: none'
+  return `${use}\n\nThen write a reet work order for the task at the end of this message, and give it back to me in one code block to paste into reet. If the task is empty, ask me for it once and do not make one up.\n\nContext:\n${project ? `- Project: ${project}\n` : ''}${pathwayLines}\n- Tiers with a saved crew: ${tiers}\n\n${crewOptionsBlock(project ? ctx.crew ?? null : undefined)}\n\nTask:\n`
 }
 /** What a pasted work order is, said as soon as it is pasted: one that starts an outcome, or one whose header has a
  *  `continues:` line and adds to a running one. '' for text that is not a work order. */

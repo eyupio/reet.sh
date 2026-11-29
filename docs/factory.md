@@ -93,14 +93,16 @@ review, and starts nothing until you approve.
 In **New Factory outcome**, choose **Copy prompt for an outside agent** and paste it to the agent. The prompt holds:
 
 - one line that runs `npx skills use` for this controller's `factory-contract` skill, which tells the agent the format;
-- one line asking the agent to write a work order for the task you describe and give it back in one code block;
+- one line asking the agent to write a work order for the task at the end of the prompt and give it back in one code
+  block, and to ask you for the task if it is empty;
 - a short **Context** block: the name of the project chosen in the dialog (left out when none is chosen), the names of
-  your [pathways](#pathways) that are on, and which tiers have a saved crew;
+  your [pathways](#pathways) that are on, one to a line, and which tiers have a saved crew;
 - a **Crew you can suggest** block: for the project's machine, each agent that can run a Factory chat there and has
   not been reported signed out, with the id the work order uses, up to twelve of its listed models (your favourites
   first, then `and N more`) and the efforts it offers, and a line telling the agent to suggest only from this list.
   When no project is chosen, or the machine has not said what it can run, the block is one line telling the agent to
-  leave the crew out.
+  leave the crew out;
+- an empty **Task:** line at the end, for you to write the task after it before you send the prompt.
 
 Nothing else about your account is in it: no pathway prompts, no keys, nothing about plans, usage or who is signed
 in. Where the browser will

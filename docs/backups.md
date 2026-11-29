@@ -234,8 +234,13 @@ gets: five minutes and eight seconds a MiB. A destination that holds the copy bu
 it over is reported as that, by name, not as a copy that does not exist.
 
 A copy is sealed and opened as one payload in memory, so this build caps a
-single copy at 512 MiB. That is far above a normal shelf; an instance that has
-kept years of event history may need its history pruned first.
+single copy at 512 MiB, before and after it is sealed. That is far above a
+normal shelf; an instance that has kept years of event history may need its
+history pruned first. The Backups page shows the limit under **Backup policy**
+as **Largest copy**, and warns under **Needs attention** once the database is
+over four fifths of it (about 410 MiB). Past the limit a copy is not taken: the
+run fails with the size and the limit, the page shows that as the last run, and
+a scheduled run tells the administrators as any failed backup does.
 
 ## What an off-site object is
 

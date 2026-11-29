@@ -50,3 +50,36 @@ That suite is unstable on `main`: its Factory block failed 2 runs of 8 on an unc
 that reads nothing within 5 s), and 3 of 8 with the tried change. It is not in `docs/handoffs/flaky-tests.md` yet.
 
 Also seen and left alone: `/api/version` is read two or three times and `/api/v2/profile` twice on a first load.
+
+### The 512 MiB backup limit
+
+A copy is held whole in memory: the snapshot is read into a slice, sealed, opened again to check it, written and
+uploaded from that slice, and a restore, an import and a fetch from a destination read one whole. The limit bounds that
+memory, in `internal/sealed/archive.go` (`MaxObjectBytes`, used by `internal/backup` and `internal/setup`),
+`internal/objectstore/s3.go` (a fetch) and `internal/backup/restore.go` (`MaxImportBytes`, an upload to
+`/api/v2/admin/backups/import`). Streaming means a sealed format written and checked in pieces, a multipart upload and
+a restore that reads from disk: well over 150 lines, so the limit stays.
+
+What already held: a snapshot over the limit fails before it is read into memory, with its size and the limit; the run
+is recorded as failed and shown as the last run; a scheduled run tells the administrators (`OnScheduledFailure`). The
+limit was a constant, so no test covered it. `docs/backups.md` said the limit; the page did not.
+
+Changed:
+
+- `maxObjectBytes` in `internal/backup` is a variable, so tests can lower it.
+- A copy is refused when it passes the limit once sealed. Sealing adds a header, so a copy that does not compress
+  could fit before and not after, and every way of bringing it back would refuse it.
+- The page's status has a `backup.near_limit` warning for the instance once the database file is over four fifths of
+  the limit, and `maxCopyBytes`. The page shows the warning under Needs attention, as it shows any finding, and
+  **Largest copy** under Backup policy. `docs/backups.md` says both.
+
+`internal/backup/size_limit_test.go`: a scheduled copy over the limit fails with the sentence, leaves a failed run and
+nothing on disk, and is told once (this one passes without the change apart from needing the variable); a copy over
+the limit only once sealed is not taken; the warning appears past four fifths, for the instance only. The last two fail
+without the change. `web/tests/admin-backups.e2e.mjs` checks the policy row in light and dark at 1440, 390 and 320 px
+(fails on the old build) and the warning at 1440 px light and 390 px dark.
+
+Not done: the warning reads the database file, which holds free pages a snapshot leaves out, so it can come early, and
+a person's own copy (a JSON export) has no warning. No real database near 512 MiB was copied; the tests lower the
+limit. Streaming is the follow-up, in this order: seal and check in pieces to a file, upload that file in parts, then
+restore from a file.

@@ -613,7 +613,8 @@ try{
 
   // The prompt for an outside agent: the skill's use line for this controller, what to give back, then what the dialog
   // holds and no more. Its feedback stays until the outcome text changes, and says when the address is only local.
-  const use=`Run \`npx skills@1.7.4 use "${new URL(base).origin}/eyupio/factory-contract" --skill "factory-contract"\` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.\n\nThen write a reet work order for the task I describe, and give it back to me in one code block to paste into reet.\n\nContext:\n`
+  const use=`Run \`npx skills@1.7.4 use "${new URL(base).origin}/eyupio/factory-contract" --skill "factory-contract"\` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.\n\nThen write a reet work order for the task at the end of this message, and give it back to me in one code block to paste into reet. If the task is empty, ask me for it once and do not make one up.\n\nContext:\n`
+  const named='- Pathways switched on (name one in the work order only if my task asks for it):\n  - Careful review\n'
   // The crew the machine can run, one line per agent with the id the work order needs, and what to do with it.
   const crewBlock='Crew you can suggest (in crew:, name an agent by the id in backticks and write a model whole, slashes included):\n- Claude Code (`claude`): models opus, claude-model; efforts low, medium, high, max\n- OpenCode (`opencode`): models: any the agent accepts; efforts: any the agent accepts\nSuggest a crew only from this list, and leave crew out of the work order otherwise.\n'+crewOptions.note
   const local='This controller’s address works only on your network. An agent running somewhere else cannot fetch the skill from it.'
@@ -631,7 +632,7 @@ try{
       await expect(dialog.getByText(local,{exact:true})).toBeVisible()
       await expect(button).toBeFocused()
       const copiedText=await page.evaluate(()=>navigator.clipboard.readText())
-      expect(copiedText).toBe(`${use}- Project: reports-api\n- Pathways switched on: Careful review\n- Tiers with a saved crew: heavy, standard, light\n\n${crewBlock}`)
+      expect(copiedText).toBe(`${use}- Project: reports-api\n${named}- Tiers with a saved crew: heavy, standard, light\n\n${crewBlock}\n\nTask:\n`)
       expect(f.box.options).toEqual(['p-reports'])
       if(width===1440)await writeFile(`${crewShots}/copied-prompt.txt`,copiedText)
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/copied-${width}-${theme}.png`})
@@ -696,7 +697,7 @@ try{
       const dialog=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
       await dialog.getByRole('button',{name:'Copy prompt for an outside agent',exact:true}).click()
       const shown=page.getByRole('dialog',{name:'Prompt for your agent',exact:true})
-      await expect(shown.getByRole('textbox',{name:'Prompt for your agent',exact:true})).toHaveValue(`${use}- Pathways switched on: Careful review\n- Tiers with a saved crew: heavy, standard, light\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.`)
+      await expect(shown.getByRole('textbox',{name:'Prompt for your agent',exact:true})).toHaveValue(`${use}${named}- Tiers with a saved crew: heavy, standard, light\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.\n\nTask:\n`)
       await expect(dialog.getByText('Could not copy',{exact:false})).toHaveCount(0)
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/prompt-fallback-${width}-${theme}.png`})
       await shown.getByRole('button',{name:'Close',exact:true}).click()

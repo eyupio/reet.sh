@@ -71,6 +71,12 @@ async function homeCounts(page,n){
  await expect(waiting.locator('.waiting-list > li')).toHaveCount(n)
  await surfaces(page,n,'Home')
 }
+// A Factory page poll that reads its list. The page starts no read while its last one is still landing, so a tick given
+// then reads nothing: the tick is given again until a read has left. It is one read either way.
+async function factoryPoll(page,reads){
+ const n=reads()
+ await expect.poll(async()=>{if(reads()===n)await page.evaluate(()=>window.__poll(5000));return reads()}).toBe(n+1)
+}
 const sidebar=page=>page.getByRole('complementary',{name:'Session navigation'})
 async function showSidebar(page){if(await sidebar(page).count()===0)await page.locator('.workspace-actions').getByRole('button',{name:/^(Sessions|Show sessions)/}).click()}
 async function sidebarCount(page,n){
@@ -339,7 +345,7 @@ try{
    await page.waitForTimeout(300)
    const before={...box}
    // A page poll reads both, and is waited for until both have been read.
-   const pagePoll=async()=>{const n=box.outcomeReads,g=box.goalReads;await page.evaluate(()=>window.__poll(5000));await expect.poll(()=>[box.outcomeReads,box.goalReads]).toEqual([n+1,g+1])}
+   const pagePoll=async()=>{const g=box.goalReads;await factoryPoll(page,()=>box.outcomeReads);await expect.poll(()=>box.goalReads).toBe(g+1)}
    const bellPoll=async()=>{const n=box.bellReads;await page.evaluate(()=>window.__poll(15000));await expect.poll(()=>box.bellReads).toBe(n+1);await page.waitForTimeout(300)}
    await pagePoll();await pagePoll();await bellPoll();await pagePoll()
    expect([box.outcomeReads-before.outcomeReads,box.goalReads-before.goalReads,box.bellReads-before.bellReads]).toEqual([3,3,1])
@@ -384,7 +390,7 @@ try{
   try{
    const page=f.page
    const ahead=ms=>page.evaluate(ms=>{window.__ahead+=ms},ms)
-   const pagePoll=async()=>{const n=box.outcomeReads;await page.evaluate(()=>window.__poll(5000));await expect.poll(()=>box.outcomeReads).toBe(n+1)}
+   const pagePoll=()=>factoryPoll(page,()=>box.outcomeReads)
    const bellPoll=async()=>{const n=box.bellReads;await page.evaluate(()=>window.__poll(15000));await expect.poll(()=>box.bellReads).toBe(n+1);await page.waitForTimeout(300)}
    await page.goto(base+'/factory')
    await expect(page.getByRole('main').getByRole('button',{name:/^Approve the merge/}).first()).toBeVisible()

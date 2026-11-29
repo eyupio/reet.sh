@@ -331,8 +331,14 @@ that pane only, and nothing is written while it is off.
 - **When it stops.** When you switch it off, when the pane's shell ends, or when the file reaches 64 MiB. At the cap
   the header says **Log full** and the pane says "Logging stopped: the file reached 64 MiB. Switch it on again to
   start a new file." Switching it on again starts a new file; the full one is left as it is.
-- **A reet restart on the machine** does not stop a log: the copy is done by the machine's tmux server, and the page
-  reads whether a log runs from tmux and which file it is from the folder. A machine reboot ends the shell and its log.
+- **How long a file is kept.** Each time a log is switched on, on any pane of that machine, reet removes the finished
+  log files in that folder that have not changed for 30 days. A file belonging to a terminal that is still running is
+  never removed, however quiet it has been. Nothing is removed at any other moment, so on a machine where no log is
+  ever switched on again the old files stay; copy a log you want to keep somewhere else.
+- **A reet restart on the machine** does not stop a log: the copy is done by a small reet process the machine's tmux
+  server started, and the page reads whether a log runs from tmux and which file it is from the folder. A reet update
+  does not stop it either: the running copy carries on, and the next log uses the new reet. A machine reboot ends the
+  shell and its log.
 - **A locked machine** (`reet agent lock`) starts no log and does not say where one is. A log that is running can still
   be switched off from the desk.
 - **An older machine.** The switch is shown switched off with "reet on `<machine>` is too old to log output. Update it
@@ -340,8 +346,8 @@ that pane only, and nothing is written while it is off.
 - **Activity** records each time a log is switched on or off, with the session, the machine and the file's path.
 
 What it does not do: the log never leaves the machine (the controller is told only whether it runs, the path and the
-size, and has no way to read it); reet never deletes, rotates or compresses a log file, so remove the ones you no longer
-want yourself; what you type is in the log only as far as the terminal printed it back; and a Gaffer chat has no log.
+size, and has no way to read it); reet never rotates or compresses a log file, and removes one only as described
+above; what you type is in the log only as far as the terminal printed it back; and a Gaffer chat has no log.
 The route is `POST /api/v2/terminal/sessions/{id}/log` with `{"action": "on" | "off" | "status"}`, under the terminal
 routes' rules.
 
@@ -452,6 +458,7 @@ left as it is for a larger screen. Alt+Shift+arrows step through the panes in or
 | Live sessions an account | 64 | browser only |
 | Live sessions a machine, terminals and chats together | 32 | machine |
 | A pane's output log | 64 MiB a file | machine |
+| A finished output log is kept | 30 days after it last changed | machine |
 
 The session limits count creating, running and ending sessions, desk panes or not. The first two are checked by the
 browser (here and in Sessions); the controller does not count them. The machine's own limit of 32 is what stops a start
@@ -530,13 +537,15 @@ starts nothing, and the session it had reserved is removed from history at once.
 ## Not done and not verified
 
 - **A pane's output log has not been run on a real machine**, on macOS, or on tmux 3.2 by hand; its tests ran on Linux
-  with tmux 3.4. The shell that copies the output measures how its own `ulimit -f` counts (512-byte blocks in a POSIX
-  `sh`, 1,024-byte blocks in the older bash that macOS runs as `sh`) by writing a small probe file beside the log, so
-  the cap is 64 MiB under either.
-- **The log file is opened by its path.** reet makes the file itself, new and without following a symlink, in folders
-  it has checked; tmux's helper then appends to that path after checking it is still a plain file. Someone already
-  running as the same user on the machine could swap the path in between.
-- **Log files are never removed by reet.** There is no sweep, as there is for pane history.
+  with tmux 3.4. The copy is done by reet itself (tmux starts `reet pane-log-copy`, which is not in the help), which
+  opens the file without following a link, refuses anything but a plain file of its own user with mode 0600, and
+  counts the bytes to stop at 64 MiB; no shell limit is involved any more.
+- **The shell tmux uses still starts the copy.** tmux can only be given a shell command, so the machine's tmux runs
+  one line that starts reet by its own path. If that path no longer holds reet when a log is switched on, the log is
+  refused; nothing else copies in its place. Someone already running as the same user on the machine can still do
+  what that user can: read the logs, or replace reet itself.
+- **Old log files are removed only when a log is switched on**, not on a timer, and the 30 days is not a setting. A
+  log left running by a tmux server reet no longer manages is protected only by having changed in the last 30 days.
 - **The page learns that a log stopped at its cap within half a minute**, not at once, and only for a pane that is
   open on a desk.
 - **On a locked machine the desk cannot read whether a log runs.** A page opened after the lock shows the switch

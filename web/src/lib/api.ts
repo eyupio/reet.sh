@@ -1221,6 +1221,8 @@ export type BackupStatus = {
   items: BackupItem[]
   unreachable?: string[]
   findings: BackupFinding[]
+  /** The largest copy this build takes, in bytes. */
+  maxCopyBytes?: number
 }
 export type BackupRemoteInput = {
   name?: string

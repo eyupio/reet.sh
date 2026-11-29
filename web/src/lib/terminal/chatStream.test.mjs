@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { test } from 'node:test'
+import { test, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import ts from 'typescript'
 
@@ -19,14 +19,14 @@ class FakeEventSource {
 }
 
 function pane() {
-  const log = { chat: initialChat(), replayed: undefined, changes: 0, replayedWrites: [], source: undefined }
+  const log = { chat: initialChat(), replayed: undefined, changes: 0, replayedWrites: [], source: undefined, sources: [] }
   const stream = createChatStream({
     url: '/chat',
     chat: () => log.chat,
     setChat: next => { log.chat = next },
     setReplayed: value => { log.replayed = value; log.replayedWrites.push(value) },
     changed: () => { log.changes++ },
-    open: url => (log.source = new FakeEventSource(url)),
+    open: url => { log.sources.push(log.source = new FakeEventSource(url)); return log.source },
   })
   return { log, stream }
 }
@@ -147,4 +147,104 @@ test('stop closes the stream and nothing it held fires afterwards', async () => 
   const chat = log.chat
   log.source.onerror()
   assert.equal(log.chat, chat, 'a late error does not mark a closed pane as reconnecting')
+})
+
+// The heartbeat cases run on a fake clock. A quiet stretch passes a second at a time: one long tick would run the check
+// late, and a late check waits rather than judges.
+const quiet = seconds => { for (let i = 0; i < seconds; i++) mock.timers.tick(1000) }
+function pinging() {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const { log, stream } = pane()
+  stream.start()
+  log.source.onopen()
+  log.source.emit('reset', {})
+  log.source.emit('chat', agent(1, 'hel'))
+  mock.timers.tick(50)
+  return { log, stream, cleanup: () => { stream.stop(); mock.timers.reset() } }
+}
+
+test('a controller that sends no ping is never judged dead by its silence', () => {
+  const f = pinging()
+  try {
+    quiet(600)
+    assert.equal(f.log.sources.length, 1)
+    assert.equal(f.log.source.closed, false)
+    assert.equal(f.log.chat.connection, 'open')
+  } finally { f.cleanup() }
+})
+
+test('after one ping, 35 seconds with no event replaces the stream once, and the replay leaves each message once', () => {
+  const f = pinging()
+  try {
+    const first = f.log.source
+    first.emit('ping', {})
+    mock.timers.tick(34000); first.emit('ping', {})
+    mock.timers.tick(34000); first.emit('chat', agent(2, 'lo'))
+    mock.timers.tick(34999)
+    assert.equal(f.log.sources.length, 1)
+    assert.equal(f.log.chat.connection, 'open')
+    mock.timers.tick(1)
+    assert.equal(first.closed, true)
+    assert.equal(f.log.sources.length, 2)
+    assert.equal(f.log.source.url, '/chat')
+    assert.equal(f.log.chat.connection, 'reconnecting')
+    assert.equal(f.log.replayed, false)
+    assert.equal(f.log.chat.lastSeq, 2, 'what was read stays on screen until the new stream resets it')
+    // The new stream starts, as every stream does, with a reset and the whole chat.
+    f.log.source.onopen()
+    f.log.source.emit('reset', {})
+    f.log.source.emit('chat', agent(1, 'hel')); f.log.source.emit('chat', agent(2, 'lo')); f.log.source.emit('chat', agent(3, '!'))
+    mock.timers.tick(50)
+    assert.equal(f.log.chat.connection, 'open')
+    assert.equal(f.log.replayed, true)
+    assert.equal(f.log.chat.items.length, 1)
+    assert.equal(f.log.chat.items[0].text, 'hello!')
+    assert.equal(f.log.chat.lastSeq, 3)
+    // The new stream has heard no ping yet, so nothing more is judged.
+    quiet(600)
+    assert.equal(f.log.sources.length, 2)
+  } finally { f.cleanup() }
+})
+
+test('a page that slept past the limit waits for the next ping before it judges, and reconnects when none comes', () => {
+  const f = pinging()
+  try {
+    f.log.source.emit('ping', {})
+    // The clock moves an hour and no timer runs, as in a phone that was put away; then the late check runs.
+    mock.timers.setTime(Date.now() + 60 * 60 * 1000); mock.timers.tick(35000)
+    assert.equal(f.log.sources.length, 1)
+    mock.timers.tick(19000); f.log.source.emit('ping', {})
+    mock.timers.tick(34000)
+    assert.equal(f.log.sources.length, 1)
+    mock.timers.setTime(Date.now() + 60 * 60 * 1000); mock.timers.tick(1000)
+    assert.equal(f.log.sources.length, 1)
+    mock.timers.tick(20000)
+    assert.equal(f.log.sources.length, 2)
+    assert.equal(f.log.chat.connection, 'reconnecting')
+  } finally { f.cleanup() }
+})
+
+test('a stream the browser reports dropped is left to the browser, and is judged again only after its next ping', () => {
+  const f = pinging()
+  try {
+    f.log.source.emit('ping', {})
+    f.log.source.onerror()
+    quiet(600)
+    assert.equal(f.log.sources.length, 1)
+    f.log.source.emit('ping', {})
+    mock.timers.tick(35000)
+    assert.equal(f.log.sources.length, 2)
+  } finally { f.cleanup() }
+})
+
+test('a stopped chat stops counting the silence', () => {
+  const f = pinging()
+  try {
+    f.log.source.emit('ping', {})
+    f.stream.stop()
+    const chat = f.log.chat
+    quiet(600)
+    assert.equal(f.log.sources.length, 1)
+    assert.equal(f.log.chat, chat)
+  } finally { f.cleanup() }
 })

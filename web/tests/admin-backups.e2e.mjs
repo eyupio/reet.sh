@@ -44,6 +44,7 @@ const backup = {
     { id: 'b3', kind: 'instance', target: 'reet-b3.tar.age', takenAt: now - 3 * DAY, bytes: 3_456_789, version: 'v1.4.1', local: true, remotes: ['s3-eu', 'r2'] },
   ],
   findings: [{ severity: 'warning', code: 'key_local', message: 'The backup key is stored on the same disk as the backups.' }],
+  maxCopyBytes: 512 * 2 ** 20,
 }
 const routes = () => ({
   '/api/admin/status': adminStatus,
@@ -159,6 +160,8 @@ try {
         await expect(page.locator('.cards article').filter({ has: page.getByRole('heading', { name: 'On this machine', exact: true }) }).locator('p')).toHaveText('0')
         await expect(page.getByRole('heading', { name: 'Needs attention' })).toHaveCount(0)
         await expect(page.getByText('Successful off-site uploads leave no local copy.')).toBeVisible()
+        // The policy says how large a copy can be, before anyone meets the limit.
+        await expect(page.locator('.policy > div').filter({ hasText: 'Largest copy' }).locator('dd')).toHaveText('512 MiB')
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
         if (process.env.REET_UI_SCREENSHOTS && width !== 320) await page.screenshot({ path: `${process.env.REET_UI_SCREENSHOTS}/backups-overview-${width}-${theme}.png`, fullPage: true })
         await page.getByRole('button', { name: 'View local copies' }).click()
@@ -173,6 +176,21 @@ try {
         expect(errors).toEqual([])
         await context.close()
       }
+    }
+  }
+
+  if (run('near-limit')) {
+    // A database close to the largest copy is said under Needs attention, in the server's words, before a backup fails.
+    const message = 'The database is 430 MiB and a copy of it cannot be larger than 512 MiB in this build. Past that, every backup fails: prune the event history before it gets there.'
+    for (const [theme, width] of [['light', 1440], ['dark', 390]]) {
+      const { context, page, errors } = await open({ width, theme, touch: width < 500, routes: { ...routes(), '/api/v2/admin/backups': { ...backup, findings: [{ severity: 'warning', code: 'backup.near_limit', message }] } } })
+      await page.goto(`${base}/admin/backups`)
+      await expect(page.getByRole('heading', { name: 'Backups need attention' })).toBeVisible()
+      await expect(page.getByRole('region', { name: 'Needs attention' }).locator('li.warning')).toContainText(message)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      if (process.env.REET_UI_SCREENSHOTS) await page.screenshot({ path: `${process.env.REET_UI_SCREENSHOTS}/backups-near-limit-${width}-${theme}.png`, fullPage: true })
+      expect(errors).toEqual([])
+      await context.close()
     }
   }
 

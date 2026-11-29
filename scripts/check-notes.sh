@@ -5,10 +5,14 @@
 #   scripts/check-notes.sh [BASE]     BASE is the branch to compare with (default origin/main)
 #
 # A handoff entry is a new docs/handoffs/log/*.md. A changelog fragment is a new changelog.d/*.md other than README.md.
-# Only a person can say whether a change is visible to someone running reet, so the fragment is only advised.
+# Only a person can say whether a change is visible to someone running reet, so the fragment is only advised. Every
+# fragment that is there must be one bullet, though (changelog.d/README.md).
 set -eu
 
 base=${1:-origin/main}
+
+# The release script's own parser reads every fragment, so one it would stop on fails here and never reaches main.
+python3 "$(dirname "$0")/changelog_collect.py" >/dev/null
 added=$(git diff --diff-filter=A --name-only "$base"...HEAD)
 
 if ! echo "$added" | grep -q '^docs/handoffs/log/[^/]*\.md$'; then

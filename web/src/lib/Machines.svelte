@@ -6,7 +6,8 @@
   import ProjectsBar from './ProjectsBar.svelte'
   import FleetSoftware from './FleetSoftware.svelte'
   import { onMount, type Component } from 'svelte'
-  let { canWrite, accounts, monitoring=false, userId=0, timeZone = '', dateFormat = 'locale', onsignedout, ontitle }: { canWrite: boolean; accounts: boolean; monitoring?:boolean;userId?:number; timeZone?: string; dateFormat?: string; onsignedout?: (e: unknown) => void; ontitle?: (title: string) => void } = $props()
+  import type { OnPageRead } from './home/whatWaits'
+  let { canWrite, accounts, monitoring=false, userId=0, timeZone = '', dateFormat = 'locale', onsignedout, ontitle, onread }: { canWrite: boolean; accounts: boolean; monitoring?:boolean;userId?:number; timeZone?: string; dateFormat?: string; onsignedout?: (e: unknown) => void; ontitle?: (title: string) => void; onread?: OnPageRead } = $props()
   let error = $state(''), softwareOpen = $state(false)
   // A session address (?session=, ?agent= or view=terminal) opens the workspace. A bare /sessions reaches this page only for
   // someone without Sessions (a viewer, a token or an open instance), who gets the Machines page itself.
@@ -17,7 +18,7 @@
   // svelte-ignore state_referenced_locally
   const focus = (new URLSearchParams(location.search).get('machine') ?? '')
   const workspaceContext = query.get('theatre') !== '1' && !!(query.get('session') || query.get('agent'))
-  let TerminalView = $state<Component<{userId?:number; ontitle?: (title: string) => void}>>()
+  let TerminalView = $state<Component<{userId?:number; ontitle?: (title: string) => void; onread?: OnPageRead}>>()
   onMount(()=>{let disposed=false;if(terminals&&accounts&&canWrite)void import('./terminal/TerminalWorkspace.svelte').then(module=>{if(!disposed)TerminalView=module.default}).catch(()=>{if(!disposed)error='Could not load the terminal workspace. Refresh this page to retry.'});return()=>{disposed=true}})
 </script>
 {#if !terminals}
@@ -30,7 +31,7 @@
     {#snippet actions()}{#if accounts && canWrite}<button type="button" class="btn software" onclick={() => (softwareOpen = true)}>Software</button>{/if}{/snippet}
   </PageHeader>
 {/if}
-{#if terminals && accounts && canWrite}{#if TerminalView}<TerminalView {userId} {ontitle} />{:else if error}<p class="notice bad" role="alert">{error}</p>{:else}
+{#if terminals && accounts && canWrite}{#if TerminalView}<TerminalView {userId} {ontitle} {onread} />{:else if error}<p class="notice bad" role="alert">{error}</p>{:else}
   <WorkspaceSkeleton label="Loading the terminal workspace" context={workspaceContext} />
   {/if}{:else}
 <EnvironmentSync {canWrite} {accounts} {timeZone} {dateFormat} monitorAccess={monitoring} terminalAccess={accounts&&canWrite} {onsignedout} startConnect={location.hash === '#connect-machine'}>

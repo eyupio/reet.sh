@@ -10,7 +10,7 @@
   import { onAttentionChanged, signalAttentionChanged } from './lib/attentionSignal'
   import { listFolderProjects, markSessionSeen, sessionHref, terminalMachines, terminalSessions, type FolderProject } from './lib/terminal/api'
   import { sessionOwners, titleWithAttention } from './lib/home'
-  import { whatWaits } from './lib/home/whatWaits'
+  import { whatWaits, type PageLists } from './lib/home/whatWaits'
   import { deskPaneReader } from './lib/home/deskSessions'
   import type { WaitingEntry } from './lib/home/homeWaiting'
   import { inventoryMachines } from './lib/machines'
@@ -375,55 +375,78 @@
   }
 
   // A slow earlier load must not overwrite a newer one (an answer's refresh can overtake the poll's).
-  // The Factory's outcomes and Gaffer's goals as last read: a failed read of either keeps the last count, as a failed
-  // sessions read does.
-  // The desks too: a waiting session on a desk is marked with it and opens on it. Until they are read none is marked.
-  let attentionGeneration = 0, lastOutcomes: GafferOutcome[] = [], lastGoals: GafferGoalOverview[] | undefined, lastDesks: DeskSummary[] | undefined, lastNewSkills: NewSkill[] = []
+  // The lists as last read: a failed read of any but the sessions keeps the last one, and a failed sessions read keeps
+  // the last count. Until the desks are read no waiting session is marked with one.
+  let attentionGeneration = 0, countGeneration = 0, lastNewSkills: NewSkill[] = [], lastProjects: FolderProject[] = [], lastHosts: { agentId: string; host: string }[] = []
+  const last: PageLists = {}
   const readDeskPanes = deskPaneReader(getDesk)
-  // The Factory reads outcomes and goals every 5 seconds and hands them here, so while its reads are recent the bell's
-  // poll does not read them again. A paused Factory (a dialog open) stops handing them over and the poll reads its own;
-  // a load after an answer always reads, as the Factory's own read of it may not have landed yet. A Factory read that
-  // started before the bell's own last read of them may hold an item answered since, so it is not taken.
-  let factoryReadAt = 0, ownReadAt = 0
-  function factoryRead(outcomes: GafferOutcome[], goals: GafferGoalOverview[], startedAt: number) {
-    if (startedAt < ownReadAt) return
-    lastOutcomes = outcomes; lastGoals = goals; factoryReadAt = startedAt
-    applyFinished(outcomes)
+  // The page under the bell reads some of the same lists on its own timer (Sessions, Desks and the Factory their
+  // sessions; Sessions and Desks the desks; Sessions and the Factory the outcomes; the Factory the goals) and hands
+  // each read here. A handed list is counted at once, and the bell's poll does not read a list handed over in the last
+  // 15 seconds. A page that stops handing over (it failed, is paused or hidden) leaves the poll to read for itself; a
+  // load after an answer always reads, as the page's own read of it may not have landed yet. A page read that started
+  // before the bell's own last read of that list may hold an item answered since, so it is not taken.
+  // The workspace's session list keeps its open session even where the plain list leaves it out (a session of an
+  // archived pipeline), and the bell must not count that one. So a list that kept a session is taken only while the
+  // bell's own last read, no more than a minute old, held that session too.
+  // shortcut: with a session open the bell still reads the sessions itself once a minute; a list read that says which
+  // session it added would end that.
+  const handedAt: Record<string, number> = {}, ownAt: Record<string, number> = {}
+  let plain = new Set<string>()
+  function pageRead(lists: PageLists, startedAt: number, included = '') {
+    for (const name of ['sessions', 'desks', 'outcomes', 'goals'] as const) {
+      if (lists[name] === undefined || startedAt < Math.max(ownAt[name] ?? 0, handedAt[name] ?? 0)) continue
+      if (name === 'sessions' && included && !(plain.has(included) && startedAt - (ownAt.sessions ?? 0) < 60000)) continue
+      ;(last as Record<string, unknown>)[name] = lists[name]; handedAt[name] = startedAt
+      if (name === 'outcomes') applyFinished(lists.outcomes!)
+    }
+    if (authenticated && !needsAuth && sessionsAccess && !isHome) void countAttention()
   }
   async function loadAttention(poll = false) {
     if (!authenticated || needsAuth || !sessionsAccess || isHome) return
     const mine = ++attentionGeneration, startedAt = Date.now()
-    const fromFactory = poll && isFactory && startedAt - factoryReadAt < 15000
+    const handed = (name: keyof PageLists) => poll && startedAt - (handedAt[name] ?? 0) < 15000
+    // A list the page handed over after this read left is the newer one, so this read of it is dropped.
+    const take = <K extends keyof PageLists>(name: K, read: PromiseSettledResult<PageLists[K]>) => {
+      if (read.status === 'rejected' || handed(name) || (handedAt[name] ?? 0) > startedAt) return
+      last[name] = read.value; ownAt[name] = Math.max(ownAt[name] ?? 0, startedAt)
+    }
     try {
       // A background read: like the terminal reads, it does not drive the progress bar.
-      const [read, outcomes, goals, desks, fresh] = await Promise.allSettled([terminalSessions(),
-        fromFactory ? Promise.resolve(lastOutcomes) : listGafferOutcomes(undefined, true),
-        fromFactory ? Promise.resolve({ goals: lastGoals }) : listGafferGoals(undefined, true), listDesks(), loadNewSkills()])
+      const [sessions, outcomes, goals, desks, fresh] = await Promise.allSettled([handed('sessions') ? last.sessions : terminalSessions(),
+        handed('outcomes') ? last.outcomes : listGafferOutcomes(undefined, true),
+        handed('goals') ? last.goals : listGafferGoals(undefined, true).then(view => view.goals), handed('desks') ? last.desks : listDesks(), loadNewSkills()])
       if (mine !== attentionGeneration) return
-      if (read.status === 'rejected') return
-      const sessions = read.value
-      if (outcomes.status === 'fulfilled') { lastOutcomes = outcomes.value; applyFinished(outcomes.value) }
-      if (goals.status === 'fulfilled') lastGoals = goals.value.goals
-      if (!fromFactory && outcomes.status === 'fulfilled' && goals.status === 'fulfilled') ownReadAt = Math.max(ownReadAt, startedAt)
-      if (desks.status === 'fulfilled') lastDesks = desks.value
+      if (sessions.status === 'rejected') return
+      take('sessions', sessions); take('outcomes', outcomes); take('goals', goals); take('desks', desks)
+      if (ownAt.sessions === startedAt) plain = new Set(sessions.value?.map(s => s.id))
+      if (outcomes.status === 'fulfilled' && last.outcomes) applyFinished(last.outcomes)
       if (fresh.status === 'fulfilled') lastNewSkills = fresh.value
-      let projects: FolderProject[] = []
-      const hosts = environments.map(e => ({ agentId: e.id, host: e.host }))
-      if (sessions.length > 0) {
-        const [p, m] = await Promise.allSettled([sessions.some(s => s.projectId) ? listFolderProjects() : Promise.resolve([]), terminalMachines()])
+      if (last.sessions?.length) {
+        const [p, m] = await Promise.allSettled([last.sessions.some(s => s.projectId) ? listFolderProjects() : Promise.resolve([]), terminalMachines()])
         if (mine !== attentionGeneration) return
-        if (p.status === 'fulfilled') projects = p.value
-        if (m.status === 'fulfilled') for (const tm of m.value) hosts.push({ agentId: tm.agentId, host: tm.host })
+        lastProjects = p.status === 'fulfilled' ? p.value : []
+        lastHosts = m.status === 'fulfilled' ? m.value.map(tm => ({ agentId: tm.agentId, host: tm.host })) : []
       }
-      if (mine !== attentionGeneration) return
-      const owners = sessionOwners(sessions, projects), at = Date.now()
-      let entries = whatWaits(sessions, at, owners, hosts, lastOutcomes, lastGoals, { desks: lastDesks }, lastNewSkills).entries
+      await countAttention()
+    } catch { /* bell stays quiet when terminal sessions cannot be read */ }
+  }
+  // Counts what waits from the lists as last read or handed over, reading none of them. (The panes of a desk are read
+  // once per version of the desk.)
+  async function countAttention() {
+    const sessions = last.sessions
+    if (!sessions) return
+    const mine = ++countGeneration
+    try {
+      const hosts = [...environments.map(e => ({ agentId: e.id, host: e.host })), ...lastHosts]
+      const owners = sessionOwners(sessions, lastProjects), at = Date.now()
+      let entries = whatWaits(sessions, at, owners, hosts, last.outcomes ?? [], last.goals, { desks: last.desks }, lastNewSkills).entries
       // A waiting desk session opens on the desk at its pane: the panes of the desks holding one (each read once per version).
       const onDesks = new Set(entries.flatMap(entry => entry.source === 'session' && entry.desk ? [entry.card.sessionId] : entry.source === 'gaffer' && entry.desk ? [entry.goal.sessionId] : []))
-      if (lastDesks && onDesks.size) {
-        const panes = await readDeskPanes(lastDesks, onDesks, AbortSignal.timeout(15_000))
-        if (mine !== attentionGeneration) return
-        entries = whatWaits(sessions, at, owners, hosts, lastOutcomes, lastGoals, { desks: lastDesks, panes }, lastNewSkills).entries
+      if (last.desks && onDesks.size) {
+        const panes = await readDeskPanes(last.desks, onDesks, AbortSignal.timeout(15_000))
+        if (mine !== countGeneration) return
+        entries = whatWaits(sessions, at, owners, hosts, last.outcomes ?? [], last.goals, { desks: last.desks, panes }, lastNewSkills).entries
       }
       waitingEntries = entries
       onAnswered = () => loadAttention()
@@ -434,7 +457,7 @@
           await loadAttention()
         } catch { /* next poll recovers */ }
       }
-    } catch { /* bell stays quiet when terminal sessions cannot be read */ }
+    } catch { /* the last count stays; the next poll recovers */ }
   }
 
   onMount(() => {
@@ -798,7 +821,7 @@
     {#await pages.Factory()}
       <RouteSkeleton variant="cards" />
     {:then { default: Page }}
-      <Page userId={currentUser?.id ?? 0} {timeZone} {dateFormat} onsignedout={fail} onread={factoryRead} />
+      <Page userId={currentUser?.id ?? 0} {timeZone} {dateFormat} onsignedout={fail} onread={pageRead} />
     {:catch}
       <PageLoadError />
     {/await}
@@ -806,7 +829,7 @@
     {#await pages.Desks()}
       <RouteSkeleton variant={deskOpen ? 'workspace' : 'cards'} />
     {:then { default: Page }}
-      <Page userId={currentUser?.id ?? 0} onsignedout={fail} onscreen={open => (deskOpen = open)} />
+      <Page userId={currentUser?.id ?? 0} onsignedout={fail} onscreen={open => (deskOpen = open)} onread={pageRead} />
     {:catch}
       <PageLoadError />
     {/await}
@@ -814,7 +837,7 @@
     {#await pages.SessionsPage()}
       <RouteSkeleton variant="rows" />
     {:then { default: Page }}
-      <Page userId={currentUser?.id ?? 0} onsignedout={fail} />
+      <Page userId={currentUser?.id ?? 0} onsignedout={fail} onread={pageRead} />
     {:catch}
       <PageLoadError />
     {/await}
@@ -831,7 +854,7 @@
     {#await pages.Machines()}
       <RouteSkeleton variant={terminalLayout ? 'workspace' : 'rows'} />
     {:then { default: Page }}
-      <Page userId={currentUser?.id??0} onsignedout={fail} {canWrite} {timeZone} {dateFormat} monitoring={authMode==='accounts'||authMode==='token'} accounts={authMode === 'accounts'}  ontitle={title => (workspaceTitle = title)} />
+      <Page userId={currentUser?.id??0} onsignedout={fail} {canWrite} {timeZone} {dateFormat} monitoring={authMode==='accounts'||authMode==='token'} accounts={authMode === 'accounts'}  ontitle={title => (workspaceTitle = title)} onread={pageRead} />
     {:catch}
       <PageLoadError />
     {/await}

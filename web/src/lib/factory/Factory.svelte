@@ -8,7 +8,6 @@
   import { UnauthorizedError } from '../api'
   import { projectRunning, projectWorktrees } from '../home'
   import { clampRailWidth, RAIL_DEFAULT, readWidth } from '../shell/workspaceLayout'
-  import type { OnPageRead } from '../home/whatWaits'
   import ProjectRailHost from '../home/ProjectRailHost.svelte'
   import { GAFFER_GOALS_CHANGED } from '../gafferContext'
   import { onAttentionChanged, signalAttentionChanged } from '../attentionSignal'
@@ -37,8 +36,8 @@
   import { factoryItems, inSection, sectionSummary, type FactoryItem, type FactorySection } from './factoryList'
   import { readSections, writeSections } from './sectionMemory'
 
-  // onread hands each fresh read to the app shell, whose bell would otherwise read the same outcomes, goals and sessions again.
-  let { userId = 0, timeZone = '', dateFormat = 'locale', onsignedout, onread }: { userId?: number; timeZone?: string; dateFormat?: string; onsignedout?: (e: unknown) => void; onread?: OnPageRead } = $props()
+  // onread hands each fresh read to the app shell, whose bell would otherwise read the same outcomes and goals again.
+  let { userId = 0, timeZone = '', dateFormat = 'locale', onsignedout, onread }: { userId?: number; timeZone?: string; dateFormat?: string; onsignedout?: (e: unknown) => void; onread?: (outcomes: Outcome[], goals: GafferGoalOverview[], startedAt: number) => void } = $props()
   let records = $state<Outcome[]>([]), goals = $state<GafferGoalOverview[]>([]), loading = $state(true), error = $state(''), readAt = $state(0)
   // What a new installation still needs before a pipeline can run. Each is read once and again after an outcome dialog closes.
   let setup = $state<{ provider: boolean; machine: boolean; project: boolean } | null>(null)
@@ -114,7 +113,7 @@
   let railGeneration = 0, railLoading = false
   async function loadRail(explicit = false) {
     if (life.signal.aborted || (railLoading && !explicit)) return
-    const mine = ++railGeneration, startedAt = Date.now()
+    const mine = ++railGeneration
     railLoading = true
     try {
       const [p, g, s, h, m] = await Promise.allSettled([folderProjectList(bounded()), listProjectGroups(bounded()), terminalSessions(bounded()), machineHealth(bounded()), terminalMachines(bounded())])
@@ -122,7 +121,7 @@
       if ([p, g, s, h, m].some(r => r.status === 'rejected' && signedOut(r.reason))) { life.abort(); onsignedout?.(new UnauthorizedError()); return }
       if (p.status === 'fulfilled') { projects = p.value.projects; savedWaiting = p.value.savedWaiting ?? 0; projectsFailed = false } else projectsFailed = projects === undefined
       if (g.status === 'fulfilled') groups = g.value
-      if (s.status === 'fulfilled') { sessions = s.value; sessionsFailed = false; onread?.({ sessions: s.value }, startedAt) } else sessionsFailed = sessions === undefined
+      if (s.status === 'fulfilled') { sessions = s.value; sessionsFailed = false } else sessionsFailed = sessions === undefined
       // Connected machines come from the health report; where this sign-in cannot read it, from the machines that are ready.
       if (h.status === 'fulfilled') machineReporting = new Map((h.value.machines ?? []).map(item => [item.agentId, item.state === 'connected']))
       else if (m.status === 'fulfilled') machineReporting = new Map(m.value.map(item => [item.agentId, item.ready]))
@@ -166,7 +165,7 @@
       const [owned, view] = await Promise.all([listGafferOutcomes(current.signal), listGafferGoals(current.signal)])
       if (mine !== epoch) return
       records = owned; goals = view.goals; readAt = view.readAt; error = ''
-      onread?.({ outcomes: owned, goals: view.goals }, startedAt)
+      onread?.(owned, view.goals, startedAt)
     } catch (e) { if (mine === epoch && !current.signal.aborted) error = e instanceof Error ? e.message : 'The factory could not be read.' }
     finally { if (mine === epoch) { loading = false; reading = 0 } }
   }

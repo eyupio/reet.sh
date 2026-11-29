@@ -21,7 +21,6 @@
   import type { ProjectColour } from '../projectColour'
   import { needingIds, needsYou, projectRunning, sessionOwners, sessionTabTitle } from '../home'
   import { offDesks, type DeskRef } from '../home/deskSessions'
-  import type { OnPageRead } from '../home/whatWaits'
   import { listDesks } from '../desks/api'
   import MachineHealthStrip from './MachineHealthStrip.svelte'
   import TerminalPane from './TerminalPane.svelte'
@@ -47,8 +46,7 @@
   import { ALWAYS_DOCKED, MINI_WIDTH, PANEL_MIN, SNAP_TO_MINI, keepOpen, PANEL_DEFAULT, changeMode, chevronNext, clampPanelWidth, defaultLayout, defaultPanelWidth, isPhone, layoutRecord, panelDocks, panelMode, readLayout, screenShortSide, widestPanel, type PanelMode } from './panelLayout'
   import { clearOpenTerminalRequestId, openTerminalRequestId, reusableSessionFor, wantsOpenTerminal } from './openTerminal'
 
-  // onread hands each read of the sessions, desks and outcomes to the app shell, whose bell would otherwise read them again.
-  let {userId=0,ontitle,onread}:{userId?:number;ontitle?:(title:string)=>void;onread?:OnPageRead}=$props()
+  let {userId=0,ontitle}:{userId?:number;ontitle?:(title:string)=>void}=$props()
   // svelte-ignore state_referenced_locally
   const preferenceKey=`reet-terminal-layout:${userId}`
   // The saved layout is read before the first paint, so the waiting skeleton and the real workspace agree on every width.
@@ -360,15 +358,14 @@
     if(signal?.aborted)request.abort()
     signal?.addEventListener('abort',stop,{once:true})
     const timeout=setTimeout(stop,10000)
-    const firstLoad=loading,startedAt=Date.now(),included=selectedSession
+    const firstLoad=loading
     // The Factory read is a helper: bounded on its own, so a slow one cannot hold up the sessions or fail the refresh.
     const factorySignal=AbortSignal.any([request.signal,AbortSignal.timeout(4000)])
     try {
-      const [nextMachines,nextSessions,nextHealth,nextProjects,nextDesks,nextOutcomes]=await Promise.all([terminalMachines(request.signal),terminalSessions(request.signal,included),machineHealth(request.signal).then(data=>({data,error:''})).catch(()=>({data:null,error:'Resource readings are temporarily unavailable. Existing readings are marked by their observation time.'})),folderProjectList(request.signal).then(answer=>({projects:answer.projects})).catch(()=>({projects:null})),listDesks(request.signal).then(data=>({data})).catch(()=>({data:undefined})),listGafferOutcomes(factorySignal).then(found=>({found})).catch(()=>({found:undefined}))])
+      const [nextMachines,nextSessions,nextHealth,nextProjects,nextDesks,nextOutcomes]=await Promise.all([terminalMachines(request.signal),terminalSessions(request.signal,selectedSession),machineHealth(request.signal).then(data=>({data,error:''})).catch(()=>({data:null,error:'Resource readings are temporarily unavailable. Existing readings are marked by their observation time.'})),folderProjectList(request.signal).then(answer=>({projects:answer.projects})).catch(()=>({projects:null})),listDesks(request.signal).then(data=>({data})).catch(()=>({data:undefined})),listGafferOutcomes(factorySignal).then(found=>({found})).catch(()=>({found:undefined}))])
       if(disposed)return
       // A pre-mutation observation must not overwrite a confirmed local result.
       if(version!==inventoryVersion){refreshAgain=true;return}
-      onread?.({sessions:nextSessions,desks:nextDesks.data,outcomes:nextOutcomes.found},startedAt,included)
       statusError='';accessDenied=false
       const selectionBeforeRefresh=selectedSession
       const removedAfterClose=sessions.find(item=>item.id===selectedSession)?.removeHistory&&!nextSessions.some(item=>item.id===selectedSession)

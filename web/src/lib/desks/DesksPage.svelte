@@ -5,7 +5,6 @@
   import { shell } from '../dialogShell'
   import type { ProjectColour } from '../projectColour'
   import { endTerminal, terminalClosed, terminalMachines, terminalSessions, TerminalError, type TerminalMachine, type TerminalSession } from '../terminal/api'
-  import type { OnPageRead } from '../home/whatWaits'
   import { createDesk, deleteDesk, listDesks, patchDesk, StaleDesk, type Desk, type DeskSummary } from './api'
   import DeskList from './DeskList.svelte'
   import DeskScreen from './DeskScreen.svelte'
@@ -13,13 +12,11 @@
   // The Desks tab: /desks lists the desks and /desks/<id> opens one. /desks opens the desk last used in this browser
   // when it is still there (the one id kept in this browser), else the list. The sessions and machines the panes need
   // are read here, every 15 seconds while the page is in view, as Sessions does.
-  let { userId, onsignedout, onscreen, onread }: {
+  let { userId, onsignedout, onscreen }: {
     userId: number
     onsignedout: (e: unknown) => void
     /** Told whether a desk (rather than the list) is open, so the shell can give it the whole window. */
     onscreen?: (desk: boolean) => void
-    /** Hands each read of the desks and the sessions to the app shell, whose bell would otherwise read them again. */
-    onread?: OnPageRead
   } = $props()
 
   const POLL_MS = 15_000
@@ -59,9 +56,7 @@
   async function loadDesks() {
     try {
       // A desk written by a newer reet is never listed (the controller leaves it out; this is the browser's own check).
-      const startedAt = Date.now(), all = await listDesks()
-      onread?.({ desks: all }, startedAt)
-      desks = all.filter(d => !((d as { schema?: number }).schema! > 1))
+      desks = (await listDesks()).filter(d => !((d as { schema?: number }).schema! > 1))
       listed = true; listFailed = false
     } catch (e) {
       if (signedOut(e)) return
@@ -69,9 +64,8 @@
     }
   }
   async function loadLive() {
-    const startedAt = Date.now()
     const [s, m] = await Promise.allSettled([terminalSessions(bounded()), terminalMachines(bounded())])
-    if (s.status === 'fulfilled') { sessions = s.value; onread?.({ sessions: s.value }, startedAt) } else if (signedOut(s.reason)) return
+    if (s.status === 'fulfilled') sessions = s.value; else if (signedOut(s.reason)) return
     if (m.status === 'fulfilled') machines = m.value; else if (signedOut(m.reason)) return
     if (s.status === 'fulfilled' && m.status === 'fulfilled') ready = true
   }

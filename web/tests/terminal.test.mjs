@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { test, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
@@ -103,6 +103,80 @@ test('slow renderer and oversized frames detach instead of growing an unbounded 
     assert.equal(f.connection.text('blocked'), false)
     assert.equal(f.renders.length, 1)
   } finally { f.cleanup() }
+})
+
+// The heartbeat cases run on a fake clock. Promises are real, so a turn of the event loop lets a reconnect's reads finish.
+const turn = () => new Promise(resolve => setImmediate(resolve))
+async function heartbeatFixture() {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const f = fixture()
+  const socket = await f.open()
+  socket.message(new Uint8Array([65]).buffer); f.renders.at(-1).done()
+  assert.equal(f.states.at(-1), 'live')
+  return { ...f, socket, cleanup: () => { f.cleanup(); mock.timers.reset() } }
+}
+
+test('a terminal asks for pings, and a controller that sends none is never judged dead by its silence', async () => {
+  const f = await heartbeatFixture()
+  try {
+    assert.deepEqual(JSON.parse(f.socket.sent[0]), { ticket: 'ticket0123456789abcdef', heartbeat: true })
+    mock.timers.tick(60 * 60 * 1000); await turn()
+    assert.equal(f.states.at(-1), 'live')
+    assert.equal(f.sockets.length, 1)
+    assert.equal(f.connection.text('still sent'), true)
+  } finally { f.cleanup() }
+})
+
+test('after one ping, 25 seconds with no frame replaces the socket once; a ping or output starts the count again', async () => {
+  const f = await heartbeatFixture()
+  try {
+    f.socket.message('{"type":"ping"}')
+    assert.equal(f.states.at(-1), 'live')
+    mock.timers.tick(24000); f.socket.message('{"type":"ping"}')
+    mock.timers.tick(24000); f.socket.message(new Uint8Array([66]).buffer); f.renders.at(-1).done()
+    mock.timers.tick(24999)
+    assert.equal(f.states.at(-1), 'live')
+    mock.timers.tick(1)
+    assert.equal(f.states.at(-1), 'reconnecting')
+    assert.equal(f.socket.readyState, 3)
+    assert.equal(f.connection.text('lost'), false)
+    mock.timers.tick(2000); await turn()
+    assert.equal(f.sockets.length, 2)
+    // The new socket has heard no ping yet, so nothing more is judged.
+    mock.timers.tick(60 * 60 * 1000); await turn()
+    assert.equal(f.sockets.length, 2)
+  } finally { f.cleanup() }
+})
+
+test('a page that slept past the limit waits for the next ping before it judges, and reconnects when none comes', async () => {
+  const f = await heartbeatFixture()
+  try {
+    f.socket.message('{"type":"ping"}')
+    // The clock moves an hour and no timer runs, as in a laptop that slept; then the late check runs.
+    mock.timers.setTime(Date.now() + 60 * 60 * 1000); mock.timers.tick(25000)
+    assert.equal(f.states.at(-1), 'live')
+    mock.timers.tick(14000); f.socket.message('{"type":"ping"}')
+    mock.timers.tick(24000)
+    assert.equal(f.states.at(-1), 'live')
+    mock.timers.setTime(Date.now() + 60 * 60 * 1000); mock.timers.tick(1000)
+    assert.equal(f.states.at(-1), 'live')
+    mock.timers.tick(15000)
+    assert.equal(f.states.at(-1), 'reconnecting')
+  } finally { f.cleanup() }
+})
+
+test('a detached or disposed terminal stops counting the silence', async () => {
+  for (const stop of ['detach', 'dispose']) {
+    const f = await heartbeatFixture()
+    try {
+      f.socket.message('{"type":"ping"}')
+      f.connection[stop]()
+      const states = f.states.length
+      mock.timers.tick(60 * 60 * 1000); await turn()
+      assert.equal(f.states.length, states)
+      assert.equal(f.sockets.length, 1)
+    } finally { f.cleanup() }
+  }
 })
 
 test('health preserves missing readings and distinguishes last-known observations', () => {

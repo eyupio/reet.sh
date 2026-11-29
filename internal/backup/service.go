@@ -108,6 +108,8 @@ type StatusView struct {
 	Items       []Item               `json:"items"`
 	Unreachable []string             `json:"unreachable,omitempty"`
 	Findings    []Finding            `json:"findings"`
+	// MaxCopyBytes is the largest copy this build takes.
+	MaxCopyBytes int64 `json:"maxCopyBytes"`
 }
 
 type KeyView struct {
@@ -286,7 +288,7 @@ func (s *Service) Status(ctx context.Context, ownerID int64) (StatusView, error)
 		Scope: scopeOf(ownerID), Enabled: s.Usable(), Dir: s.cfg.Dir,
 		Key:      KeyView{Source: s.cfg.KeySource, Path: s.cfg.KeyPath},
 		Settings: settings, Remotes: remotes, Runs: runs, Items: items, Unreachable: unreachable,
-		Findings: []Finding{},
+		Findings: []Finding{}, MaxCopyBytes: maxObjectBytes,
 		Defaults: Defaults{
 			EverySeconds: int64(s.cfg.Every / time.Second), Keep: s.cfg.Keep,
 			UserEvery: int64(s.cfg.UserEvery / time.Second), UserKeep: s.cfg.UserKeep,
@@ -304,6 +306,12 @@ func (s *Service) Status(ctx context.Context, ownerID int64) (StatusView, error)
 			if f.Code != "backup.no_offsite" && f.Code != "backup.instance_off" {
 				view.Findings = append(view.Findings, f)
 			}
+		}
+		// A copy of the instance is a snapshot of the database, so its file
+		// says how near the limit the next copy is, before one fails.
+		if size, err := s.st.Size(); err == nil && size > nearLimit() {
+			view.Findings = append(view.Findings, Finding{Severity: "warning", Code: "backup.near_limit",
+				Message: fmt.Sprintf("The database is %d MiB and a copy of it cannot be larger than %d MiB in this build. Past that, every backup fails: prune the event history before it gets there.", size>>20, maxObjectBytes>>20)})
 		}
 		if settings.EverySeconds == 0 {
 			view.Findings = append(view.Findings, Finding{Severity: "info", Code: "backup.instance_off",
@@ -734,7 +742,7 @@ func (s *Service) runLocked(ctx context.Context, ownerID int64, trigger string, 
 			return fail(err)
 		}
 	}
-	if len(payload) > maxObjectBytes {
+	if int64(len(payload)) > maxObjectBytes {
 		return fail(fmt.Errorf("this copy would be %d MiB, larger than this build's %d MiB limit; reduce the event history or keep the copy on this machine only", len(payload)>>20, maxObjectBytes>>20))
 	}
 	var password string
@@ -750,6 +758,12 @@ func (s *Service) runLocked(ctx context.Context, ownerID int64, trigger string, 
 	})
 	if err != nil {
 		return fail(err)
+	}
+	// A restore, an import and a fetch from a destination all refuse a sealed
+	// copy over the limit, and sealing adds a header to a copy that does not
+	// compress: one that could not be brought back is not taken.
+	if int64(len(sealed)) > maxObjectBytes {
+		return fail(fmt.Errorf("this copy is %d bytes once sealed, larger than the %d MiB this build can restore; turn compression on or prune the event history", len(sealed), maxObjectBytes>>20))
 	}
 	// Open what was just written, as a restore would, before it counts as a
 	// copy: a bad seal or a bad compression must not reach a destination or

@@ -638,35 +638,67 @@ try{
   console.log('ok - copy for your agent, and the report to copy by hand when the browser will not')
 
   // The prompt for an outside agent: the skill's use line for this controller, what to give back, then what the dialog
-  // holds and no more. Its feedback stays until the outcome text changes, and says when the address is only local.
+  // holds and no more. It is the second way to start: the project, the prompt shown before it is copied (with the
+  // word that the address is only local), then the work order. A copy is remembered, so the dialog opens there again.
   const use=`Run \`npx skills@1.7.4 use "${new URL(base).origin}/eyupio/factory-contract" --skill "factory-contract"\` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.\n\nThen write a reet work order for the task at the end of this message, and give it back to me in one code block to paste into reet. If the task is empty, ask me for it once and do not make one up.\n\nContext:\n`
   const named='- Pathways switched on (name one in the work order only if my task asks for it):\n  - Careful review\n'
   // The crew the machine can run, one line per agent with the id the work order needs, and what to do with it.
   const crewBlock='Crew you can suggest (in crew:, name an agent by the id in backticks and write a model whole, slashes included):\n- Claude Code (`claude`): models opus, claude-model; efforts low, medium, high, max\n- OpenCode (`opencode`): models: any the agent accepts; efforts: any the agent accepts\nSuggest a crew only from this list, and leave crew out of the work order otherwise.\n'+crewOptions.note
+  const copiedLine='✓ Copied. Paste it to your agent and write your task on its last line, then paste the work order it writes below.'
+  const bringWay=dialog=>dialog.getByRole('radio',{name:'Bring a plan from your agent',exact:true}).check()
   const local='This controller’s address works only on your network. An agent running somewhere else cannot fetch the skill from it.'
   for(const [width,theme] of [[1440,'light'],[390,'dark']]){
     const {f,w,page,dialog}=await open(width,theme)
     try{
       await w.context.grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(base).origin})
-      await expect(dialog.getByText('Working with an agent outside reet? Copy a prompt for it, then paste the work order it writes here.',{exact:true})).toBeVisible()
+      const ways=dialog.getByRole('radiogroup',{name:'How to start',exact:true})
+      await expect(ways.getByRole('radio',{name:'Describe it to Gaffer',exact:true})).toBeChecked()
+      await ways.getByRole('radio',{name:'Bring a plan from your agent',exact:true}).check()
+      await expect(dialog.getByRole('list',{name:'Steps',exact:true})).toContainText('Work order')
+      // The prompt is shown before anything is copied, and so is the word about the address.
+      const prompt=dialog.getByRole('textbox',{name:'Prompt for your agent',exact:true})
+      await expect(prompt).toHaveValue(`${use}${named}- Tiers with a saved crew: heavy, standard, light\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.\n\nTask:\n`)
+      await expect(dialog.getByText(local,{exact:true})).toBeVisible()
+      await expect(dialog.getByRole('button',{name:'Read the work order',exact:true})).toBeDisabled()
       await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-reports')
-      const button=dialog.getByRole('button',{name:'Copy prompt for an outside agent',exact:true})
+      const whole=`${use}- Project: reports-api\n${named}- Tiers with a saved crew: heavy, standard, light\n\n${crewBlock}\n\nTask:\n`
+      await expect(prompt).toHaveValue(whole)
+      await page.mouse.move(0,0);await page.screenshot({path:`${shots}/bring-${width}-${theme}.png`})
+      const button=dialog.getByRole('button',{name:'Copy the prompt',exact:true})
       await button.click()
-      const done=dialog.getByText('✓ Copied. Give it to your agent, then paste what it writes here.',{exact:true})
+      const done=dialog.getByText(copiedLine,{exact:true})
       await expect(done).toBeVisible()
       await expect(done).toHaveAttribute('role','status')
-      await expect(dialog.getByText(local,{exact:true})).toBeVisible()
-      await expect(button).toBeFocused()
+      await expect(dialog.getByRole('button',{name:'Copy again',exact:true})).toBeFocused()
+      await expect(dialog.getByText('Waiting for your agent’s work order. You can close this and come back: reet remembers where you were in this browser.',{exact:true})).toBeVisible()
       const copiedText=await page.evaluate(()=>navigator.clipboard.readText())
-      expect(copiedText).toBe(`${use}- Project: reports-api\n${named}- Tiers with a saved crew: heavy, standard, light\n\n${crewBlock}\n\nTask:\n`)
+      expect(copiedText).toBe(whole)
       expect(f.box.options).toEqual(['p-reports'])
       if(width===1440)await writeFile(`${crewShots}/copied-prompt.txt`,copiedText)
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/copied-${width}-${theme}.png`})
-      // It is not a flash: it stays until the outcome text changes.
-      await page.waitForTimeout(3500)
+      // Another project is another prompt, and the copy is said to be out of date.
+      await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('')
+      await expect(dialog.getByText('! The prompt has changed since you copied it. Copy it again.',{exact:true})).toBeVisible()
+      await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-reports')
       await expect(done).toBeVisible()
-      await paste(dialog,example)
-      await expect(done).toHaveCount(0)
+      // What is not a work order is never offered to Gaffer from here.
+      const box=dialog.getByRole('textbox',{name:'Paste the work order your agent writes',exact:true})
+      await box.fill('Here is your plan: add a CSV export.')
+      await expect(dialog.getByText('This does not look like a work order. One starts with a --- line, then a line that begins reet: work-order/. Paste the whole code block your agent gave you.',{exact:true})).toBeVisible()
+      await expect(dialog.getByRole('button',{name:'Read the work order',exact:true})).toBeDisabled()
+      await expect(dialog.getByRole('button',{name:'Ask Gaffer for a plan',exact:true})).toHaveCount(0)
+      await expect(done).toBeVisible()
+      // Closed and opened again, the dialog is where the person left it: this way, this project, waiting.
+      await dialog.getByRole('button',{name:'Close New Factory outcome',exact:true}).click()
+      await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
+      await expect(dialog.getByRole('radio',{name:'Bring a plan from your agent',exact:true})).toBeChecked()
+      await expect(dialog.getByRole('combobox',{name:'Project',exact:true})).toHaveValue('p-reports')
+      await expect(dialog.getByText('You copied this prompt earlier. Paste the work order below, or copy the prompt again.',{exact:true})).toBeVisible()
+      await box.fill(example)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await expect(dialog.getByRole('button',{name:'Edit the plan',exact:true})).toBeVisible()
+      // Read, it is no longer waited for.
+      expect(await page.evaluate(()=>localStorage.getItem('reet.factory.bring'))).toBe(null)
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
   }
@@ -688,14 +720,16 @@ try{
       await page.goto(base+'/factory')
       await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
       const dialog=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
+      await bringWay(dialog)
       await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-reports')
-      await dialog.getByRole('button',{name:'Copy prompt for an outside agent',exact:true}).click()
       await expect.poll(()=>asked).toBe(1)
+      await dialog.getByRole('button',{name:'Copy the prompt',exact:true}).click()
       // Written within the click, while the crew list is still held back.
       expect(await page.evaluate(()=>window.__writes.map(one=>[one.inClick,one.text]))).toEqual([[true,'']])
       release()
-      await expect(dialog.getByText('✓ Copied. Give it to your agent, then paste what it writes here.',{exact:true})).toBeVisible()
+      await expect(dialog.getByText(copiedLine,{exact:true})).toBeVisible()
       await expect.poll(()=>page.evaluate(()=>window.__writes[0].text)).toContain(crewBlock)
+      expect(asked).toBe(1)
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
   }
@@ -705,15 +739,16 @@ try{
     try{
       await w.context.grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(base).origin})
       await page.evaluate(()=>{delete window.ClipboardItem})
+      await bringWay(dialog)
       await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-reports')
-      await dialog.getByRole('button',{name:'Copy prompt for an outside agent',exact:true}).click()
-      await expect(dialog.getByText('✓ Copied. Give it to your agent, then paste what it writes here.',{exact:true})).toBeVisible()
+      await dialog.getByRole('button',{name:'Copy the prompt',exact:true}).click()
+      await expect(dialog.getByText(copiedLine,{exact:true})).toBeVisible()
       expect(await page.evaluate(()=>navigator.clipboard.readText())).toContain(crewBlock)
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
   }
   console.log('ok - the copy starts inside the click, and without ClipboardItem it still copies')
-  // Where the browser will not copy, the prompt is shown to copy by hand, and closing it gives the focus back.
+  // Where the browser will not copy, the prompt is already there: it is selected to copy by hand, in place.
   for(const [width,theme] of [[1440,'light'],[390,'dark']]){
     const f=fixture(),w=await openWorkspace(browser,{width,height:width<500?844:1000,theme,touch:width<1000,terminalMachines:f.machines,routes:f.routes}),page=w.page
     await page.addInitScript(()=>{Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>Promise.reject(new DOMException('Write permission denied.','NotAllowedError'))}});document.execCommand=()=>false})
@@ -721,14 +756,15 @@ try{
       await page.goto(base+'/factory')
       await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
       const dialog=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
-      await dialog.getByRole('button',{name:'Copy prompt for an outside agent',exact:true}).click()
-      const shown=page.getByRole('dialog',{name:'Prompt for your agent',exact:true})
-      await expect(shown.getByRole('textbox',{name:'Prompt for your agent',exact:true})).toHaveValue(`${use}${named}- Tiers with a saved crew: heavy, standard, light\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.\n\nTask:\n`)
-      await expect(dialog.getByText('Could not copy',{exact:false})).toHaveCount(0)
+      await bringWay(dialog)
+      const shown=dialog.getByRole('textbox',{name:'Prompt for your agent',exact:true})
+      await expect(shown).toHaveValue(`${use}${named}- Tiers with a saved crew: heavy, standard, light\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.\n\nTask:\n`)
+      await dialog.getByRole('button',{name:'Copy the prompt',exact:true}).click()
+      await expect(dialog.getByText('This browser did not let reet copy it. It is selected above: copy it by hand.',{exact:true})).toBeVisible()
+      await expect(shown).toBeFocused()
+      expect(await shown.evaluate(box=>box.selectionEnd-box.selectionStart)).toBe((await shown.inputValue()).length)
+      await expect(page.getByRole('dialog')).toHaveCount(1)
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/prompt-fallback-${width}-${theme}.png`})
-      await shown.getByRole('button',{name:'Close',exact:true}).click()
-      await expect(shown).toHaveCount(0)
-      await expect(dialog.getByRole('button',{name:'Copy prompt for an outside agent',exact:true})).toBeFocused()
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
   }

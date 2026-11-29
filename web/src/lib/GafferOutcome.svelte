@@ -25,7 +25,6 @@
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
   import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, workOrderKind, workOrderSummary, privateHost, sheetSummary, sheetStages, pipelineTiers, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyLater } from './clipboard'
-  import CopyByHand from './CopyByHand.svelte'
   import StageParts from './factory/StageParts.svelte'
   import LaunchReadiness from './factory/LaunchReadiness.svelte'
   import TemplateChanges from './factory/TemplateChanges.svelte'
@@ -117,10 +116,26 @@
     adding = null
     if (beforeAdding) { ({ projectId, tool, model, effort, source, explicitSource } = beforeAdding); lastTool = tool; beforeAdding = null }
   }
-  // Copy prompt for an outside agent: its feedback stays until the outcome text changes, and the prompt is shown to copy
-  // by hand when the browser will not copy. An agent elsewhere cannot reach a controller on this network to fetch the skill.
-  let copied = $state(''), promptShown = $state(''), copyButton = $state<HTMLButtonElement>()
+  // Two ways to start: describe the outcome to Gaffer, or bring a work order from an agent outside reet. The second is
+  // three steps: the project, the prompt (always shown, as it is what leaves), then the work order. A copied prompt is
+  // remembered in this browser with its project, so the dialog opens on the wait for the work order after the person
+  // has been away. An agent elsewhere cannot reach a controller on this network to fetch the skill.
+  const BRING = 'reet.factory.bring'
+  function recall(): string | null { try { return localStorage.getItem(BRING) } catch { return null } }
+  function remember(id: string | null) { try { if (id === null) localStorage.removeItem(BRING); else localStorage.setItem(BRING, id) } catch { /* not remembered */ } }
+  const waited = untrack(() => initialObjective || initialTemplate || addTo) ? null : recall()
+  let route = $state<'gaffer' | 'agent'>(waited === null ? 'gaffer' : 'agent'), earlier = $state(waited !== null)
+  // A work order pasted into the outcome box is read from there too, as it always was.
+  const bring = $derived(route === 'agent' || pastedOrder)
+  function setRoute(next: 'gaffer' | 'agent') { route = next; if (next === 'gaffer') { remember(null); earlier = false } }
+  // `promptMade` is the prompt as a promise, so a copy starts inside the click even while the crew list is being read.
+  let promptText = $state(''), copiedText = $state(''), copyFailed = $state(false), promptBox = $state<HTMLTextAreaElement>()
+  let promptMade: Promise<string> = Promise.resolve(''), crewAsked: { id: string; options: Promise<CrewOptions | null> } | null = null
   const localOrigin = privateHost(location.hostname)
+  const copyLine = $derived(copyFailed ? 'This browser did not let reet copy it. It is selected above: copy it by hand.'
+    : copiedText && promptText && copiedText !== promptText ? '! The prompt has changed since you copied it. Copy it again.'
+    : copiedText ? '✓ Copied. Paste it to your agent and write your task on its last line, then paste the work order it writes below.'
+    : earlier ? 'You copied this prompt earlier. Paste the work order below, or copy the prompt again.' : '')
   // Where a plan has got to, as the controller reports it, and how long it has been. A failed plan keeps its step, so the
   // list shows which one failed.
   const PLAN_STEPS: GafferPlanPhase[] = ['sending', 'writing', 'checking']
@@ -530,6 +545,7 @@
       provider = settings.available ? settings.providers.find(item => item.isDefault && item.enabled) ?? null : null
       projects = folders; machines = found
       if (folders.some(item => item.id === wantedProject)) projectId = wantedProject
+      else if (waited && folders.some(item => item.id === waited)) projectId = waited
       else if (folders.length === 1) projectId = folders[0].id
     }).catch(e => { if (!life.signal.aborted) loadError = e instanceof Error ? e.message : 'Projects and machines could not be read.' })
       .finally(() => { loading = false })
@@ -657,7 +673,7 @@
       steering = (answer.steering ?? []).map(one => ({ ...one, on: true }))
       applied = null; asideWhy = ''; view = 'sheet'
       applyOrderCrew()
-      step = 'plan'
+      step = 'plan'; remember(null); earlier = false
       // Set once the change of agent has settled, which resets the source.
       if (into?.provider) { await tick(); source = into.provider; explicitSource = true }
       await tick(); (asideWhy ? asideLine : summaryLine)?.focus()
@@ -737,14 +753,24 @@
   async function editPlan() { view = 'full'; asideWhy = ''; await tick(); summaryLine?.focus() }
   // Back from a work order's plan shows the work order as it was pasted.
   async function back() { if (order) objective = order.text; leaveAdding(); step = 'objective'; await tick(); objectiveBox?.focus() }
-  async function copyOutsidePrompt() {
-    // The crew list is read from what the controller keeps (no machine round trip); a failed read is null, and the
-    // prompt then tells the agent to leave crew out. The copy starts now, inside the click, with the prompt to follow.
+  // The prompt as it would be copied now. The crew list is read once per project from what the controller keeps (no
+  // machine round trip); a failed read is null, and the prompt then tells the agent to leave crew out.
+  $effect(() => {
+    if (route !== 'agent' || step !== 'objective' || loading) return
     const id = project?.id, ctx = { project: project?.name, pathways: pathways.filter(p => p.enabled).map(p => p.name), savedTiers: savedSettings.map(row => row.tier) }
-    const crew: Promise<CrewOptions | null | undefined> = id ? getGafferCrewOptions(id, life.signal).catch(() => null) : Promise.resolve(undefined)
-    const done = await copyLater(crew.then(options => outsideAgentPrompt(location.origin, { ...ctx, crew: options })))
-    if (done.ok) copied = '✓ Copied. Give it to your agent, then paste what it writes here.'
-    else { copied = ''; promptShown = done.text }
+    if (id && crewAsked?.id !== id) crewAsked = { id, options: getGafferCrewOptions(id, life.signal).catch(() => null) }
+    const crew: Promise<CrewOptions | null | undefined> = id ? crewAsked!.options : Promise.resolve(undefined)
+    let live = true
+    promptText = ''
+    promptMade = crew.then(options => outsideAgentPrompt(location.origin, { ...ctx, crew: options }))
+    void promptMade.then(text => { if (live) promptText = text })
+    return () => { live = false }
+  })
+  async function copyOutsidePrompt() {
+    const id = project?.id ?? '', done = await copyLater(promptMade)
+    copyFailed = !done.ok
+    if (done.ok) { copiedText = done.text; remember(id) }
+    else { await tick(); promptBox?.focus(); promptBox?.select() }
   }
   // A reply is sent back to Gaffer with the proposal it answers, and the revised plan replaces the rows. The person's
   // words stay in the review as part of the exchange; nothing is saved or started until the existing approve action.
@@ -884,65 +910,74 @@
 <WorkspaceDialog title={adding || addTo ? 'Add to an outcome' : 'New Factory outcome'} {onclose}>
   <div class="outcome">
     <ol class="steps" aria-label="Steps">
-      {#each [['objective', template ? 'Template' : addTo || (step === 'objective' ? pastedOrder : !!order) ? 'Work order' : 'Outcome'],['plan','Plan'],['results',applied && !record ? 'Done' : 'Start']] as [id,name],index (id)}<li aria-current={step===id?'step':undefined} class:done={['objective','plan','results'].indexOf(step)>index}><span class="n">{index+1}</span>{name}</li>{/each}
+      {#each [['objective', template ? 'Template' : addTo || (step === 'objective' ? bring : !!order) ? 'Work order' : 'Outcome'],['plan','Plan'],['results',applied && !record ? 'Done' : 'Start']] as [id,name],index (id)}<li aria-current={step===id?'step':undefined} class:done={['objective','plan','results'].indexOf(step)>index}><span class="n">{index+1}</span>{name}</li>{/each}
     </ol>
     {#if step === 'objective'}
       {#if addTo}<p>Paste the work order your agent wrote for “{addTo.objective}”. reet reads it itself and shows what it would do. Nothing changes until you approve.</p>
+      {:else}<div class="choice route" role="radiogroup" aria-label="How to start">
+        <label class:on={route === 'gaffer'}><input type="radio" name={`${formId}-route`} checked={route === 'gaffer'} disabled={planning || reading} onchange={() => setRoute('gaffer')}/>Describe it to Gaffer</label>
+        <label class:on={route === 'agent'}><input type="radio" name={`${formId}-route`} checked={route === 'agent'} disabled={planning || reading} onchange={() => setRoute('agent')}/>Bring a plan from your agent</label>
+      </div>
+      {#if route === 'agent'}<p>Plan the work with an agent you already use outside reet, such as one in your editor or terminal. It writes the plan as a work order, reet reads it, and nothing starts until you approve it.</p>
       {:else}<p>Describe the result you want. Gaffer can draft the plan for your approval. Once you start it, track the work in Factory.</p>
-      <p><button class="link" type="button" onclick={() => { pickingId = ''; picking = true }}>Start from a template</button></p>
-      <div class="outside">
-        <p class="hint">Working with an agent outside reet? Copy a prompt for it, then paste the work order it writes here.</p>
-        <p><button class="link" type="button" bind:this={copyButton} onclick={() => void copyOutsidePrompt()}>Copy prompt for an outside agent</button></p>
-        <p class="copied" role="status">{copied}</p>
-        {#if copied && localOrigin}<p class="hint">This controller’s address works only on your network. An agent running somewhere else cannot fetch the skill from it.</p>{/if}
-      </div>{/if}
+        <p><button class="link" type="button" onclick={() => { pickingId = ''; picking = true }}>Start from a template</button></p>{/if}{/if}
       {#if loading}<p role="status">Reading your projects…</p>
       {:else if loadError}<p class="warning" role="alert">{loadError}</p>
       {:else}
-        <form onsubmit={event => { event.preventDefault(); void (pastedOrder ? readOrder() : addTo ? undefined : ask()) }}>
-          <label for={`${formId}-objective`}>{addTo ? 'Work order' : 'Outcome'}</label>
-          <textarea id={`${formId}-objective`} bind:value={objective} rows="4" maxlength="65536" placeholder="Ship CSV export for billing: an API endpoint, a button on the billing page, and tests." disabled={planning || reading} onpaste={pasted} oninput={() => { orderProblems = []; copied = '' }} bind:this={objectiveBox}></textarea>
-          {#if orderProblems.length}<ul class="warning order-problems" aria-label="Problems in the work order" tabindex="-1" bind:this={problemList}>{#each orderProblems as problem, at (at)}<li>{problem.line ? `Line ${problem.line}: ` : ''}{problem.text}</li>{/each}</ul>{/if}
+        <form onsubmit={event => { event.preventDefault(); if (pastedOrder) void readOrder(); else if (!addTo && !bring) void ask() }}>
           {#if addTo}
+            {@render box('Work order', '---\nreet: work-order/1\n…')}
             <p class="order-line" role="status"><strong>{objective.trim() && !pastedOrder ? 'This is not a work order. It starts with a --- line, then reet: work-order/1.' : workOrderKind(objective, addTo)}</strong></p>
             {#if orderBlocker}<p class="warning" role="status">{orderBlocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
             {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
             <div class="actions"><button class="btn primary" type="submit" disabled={reading || !pastedOrder || !!orderBlocker}>{reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
-          {:else}
-          <ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={planning} busy={imageUploading} error={imageError} />
-          {@render where()}
+          {:else}{#if route === 'agent'}
+            <ol class="bring">
+              <li><h3>Choose the project it is for</h3>{@render where('project')}{@render repo()}</li>
+              <li><h3>Copy this prompt to your agent</h3>
+                <p class="hint">It tells your agent how to write a work order, and names your project, your pathways and the agents its machine can run. Nothing else about your account is in it. Your task goes on its last line, once you have pasted it.</p>
+                <textarea class="prompt" readonly rows="8" aria-label="Prompt for your agent" value={promptText} placeholder="Reading what this project’s machine can run…" bind:this={promptBox}></textarea>
+                {#if localOrigin}<p class="hint">This controller’s address works only on your network. An agent running somewhere else cannot fetch the skill from it.</p>{/if}
+                <div class="actions"><button class="btn" type="button" onclick={() => void copyOutsidePrompt()}>{copiedText || earlier ? 'Copy again' : 'Copy the prompt'}</button></div>
+                <p class="copied" role="status">{copyLine}</p>
+              </li>
+              <li>{@render box('Paste the work order your agent writes', '---\nreet: work-order/1\n…')}
+                <ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={planning} busy={imageUploading} error={imageError} />
+                {#if objective.trim() && !pastedOrder}<p class="warning" role="status">This does not look like a work order. One starts with a --- line, then a line that begins reet: work-order/. Paste the whole code block your agent gave you.</p>
+                  <p><button class="link" type="button" onclick={() => setRoute('gaffer')}>Describe it to Gaffer instead</button></p>
+                {:else if !objective.trim() && (copiedText || earlier)}<p class="hint">Waiting for your agent’s work order. You can close this and come back: reet remembers where you were in this browser.</p>{/if}
+              </li>
+            </ol>
+            {@render where('rest')}
+          {:else}{@render box('Outcome', 'Ship CSV export for billing: an API endpoint, a button on the billing page, and tests.')}
+            <ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={planning} busy={imageUploading} error={imageError} />
+            {@render where()}
+          {/if}
           {@render savedCrewBlock()}
           {@render crewDetails()}
-          {#if github}
-            <div class="repo-field">
-              <label for={`${formId}-gh-repo`}>Repository</label>
-              <RepoField id={`${formId}-gh-repo`} machine={machine ?? undefined} bind:value={ghRepo} problem={ghProblem} disabled={planning || cloning} onleave={() => (ghLeft = true)} onsignedout={() => (planError = 'You were signed out. Sign in again, then try again.')} />
-              {#if ghKnown}<p class="hint">Works in your project {ghKnown.name}, {ghKnown.dir}.</p>
-              {:else if ghParsed && machine}<p class="hint">reet clones it to {cloneFolder(ghParsed)} on {machine.host} before Gaffer plans. Once the outcome is done reet removes the clone, unless that would lose work.</p>{/if}
-            </div>
-          {/if}
+          {#if route !== 'agent'}{@render repo()}{/if}
           {#if cloneLine}<p class="hint" role="status">{cloneLine}</p>{/if}
           {#if !projects.length && !github}<p class="hint">No projects yet. Choose <strong>A repository from GitHub…</strong> above, or <a href="/">add a project on Home</a>, so sessions have a folder to work in.</p>{/if}
           {#if project && !project.isRepo}<p class="hint">This folder is not a git repository, so several sessions would share the same files. One session is safest.</p>{/if}
           <!-- What is said above the buttons for an objective and for a work order share one slot as tall as the taller, so
                pasting a work order does not move the button the person is about to press. -->
           <div class="swap">
-            <div class="swap-one" class:off={pastedOrder} aria-hidden={pastedOrder ? 'true' : undefined}>
+            <div class="swap-one" class:off={bring} aria-hidden={bring ? 'true' : undefined}>
               {#if provider}<p class="hint">Gaffer plans with {provider.name} · {provider.model || 'model not chosen'}. It is sent only what you type here and the project’s name, and may use provider credits.</p>{/if}
               <!-- The slot not in use keeps its height with a ghost of its line, which holds no text of its own. -->
-              {#if blocker && pastedOrder}<p class="ghost" data-ghost={blocker}></p>
+              {#if blocker && bring}<p class="ghost" data-ghost={blocker}></p>
               {:else if blocker}<p class={provider&&!objective.trim()?'hint':'warning'} role="status">{blocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
             </div>
-            <div class="swap-one" class:off={!pastedOrder} aria-hidden={pastedOrder ? undefined : 'true'}>
+            <div class="swap-one" class:off={!bring} aria-hidden={bring ? undefined : 'true'}>
               <p class="order-line" role="status"><strong>{workOrderKind(objective)}</strong></p>
               <p class="hint">reet reads it itself: no model is asked, and nothing starts until you approve the plan.</p>
-              {#if orderBlocker && !pastedOrder}<p class="ghost" data-ghost={orderBlocker}></p>
+              {#if orderBlocker && !bring}<p class="ghost" data-ghost={orderBlocker}></p>
               {:else if orderBlocker}<p class="warning" role="status">{orderBlocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
             </div>
           </div>
           {@render planProgress()}
           {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
-          {#if pastedOrder}<div class="actions"><button class="btn primary" type="submit" disabled={reading || cloning || !!orderBlocker}>{cloning ? 'Cloning…' : reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
+          {#if bring}<div class="actions"><button class="btn primary" type="submit" disabled={reading || cloning || !pastedOrder || !!orderBlocker}>{cloning ? 'Cloning…' : reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
           {:else}<div class="actions"><button class="btn primary" type="submit" disabled={planning || cloning || !!blocker}>{cloning ? 'Cloning…' : planning ? 'Gaffer is planning…' : 'Ask Gaffer for a plan'}</button><button class="btn quiet" type="button" disabled={planning || cloning || !!blocker} onclick={() => void writeOwn()}>Write the plan myself</button></div>{/if}
           {/if}
         </form>
@@ -1092,7 +1127,6 @@
     {/if}
   </div>
 </WorkspaceDialog>
-{#if promptShown}<CopyByHand title="Prompt for your agent" text={promptShown} opener={copyButton} onclose={() => (promptShown = '')}/>{/if}
 {#if picking}<Templates openId={pickingId} {timeZone} {dateFormat} onuse={(id, version) => { picking = false; pickingId = ''; void readTemplate(id, version) }} onclose={() => { picking = false; pickingId = '' }}/>{/if}
 {#if yoloOpen && machine}<YoloDialog gates={yoloGates} tool={tool} structured machine={machine.host} enabling oncancel={() => { yoloOpen = false }} onstart={() => { if (yoloCanStart(yoloGates)) yolo = true; yoloOpen = false }}/>{/if}
 {#if declining}<ConfirmDialog title="Decline this proposal?" body="Nothing has started. This plan will not be approved or started, and stays here so you can tell Gaffer what you want instead or go back to the outcome." confirmLabel="Decline proposal" oncancel={() => declining = false} onconfirm={() => { declined = true; declining = false }}/>{/if}
@@ -1154,9 +1188,26 @@
     </div>
   {/if}
 {/snippet}
-{#snippet where()}
+<!-- The outcome's text, or the work order: one box, so what is typed or pasted is kept when the way to start changes. -->
+{#snippet box(label: string, placeholder: string)}
+          <label for={`${formId}-objective`}>{label}</label>
+          <textarea id={`${formId}-objective`} bind:value={objective} rows="4" maxlength="65536" {placeholder} disabled={planning || reading} onpaste={pasted} oninput={() => { orderProblems = [] }} bind:this={objectiveBox}></textarea>
+          {#if orderProblems.length}<ul class="warning order-problems" aria-label="Problems in the work order" tabindex="-1" bind:this={problemList}>{#each orderProblems as problem, at (at)}<li>{problem.line ? `Line ${problem.line}: ` : ''}{problem.text}</li>{/each}</ul>{/if}
+{/snippet}
+{#snippet repo()}
+          {#if github}
+            <div class="repo-field">
+              <label for={`${formId}-gh-repo`}>Repository</label>
+              <RepoField id={`${formId}-gh-repo`} machine={machine ?? undefined} bind:value={ghRepo} problem={ghProblem} disabled={planning || cloning} onleave={() => (ghLeft = true)} onsignedout={() => (planError = 'You were signed out. Sign in again, then try again.')} />
+              {#if ghKnown}<p class="hint">Works in your project {ghKnown.name}, {ghKnown.dir}.</p>
+              {:else if ghParsed && machine}<p class="hint">reet clones it to {cloneFolder(ghParsed)} on {machine.host} before Gaffer plans. Once the outcome is done reet removes the clone, unless that would lose work.</p>{/if}
+            </div>
+          {/if}
+{/snippet}
+<!-- `part` is for the work-order way, where the project is the first step and the rest follows the work order. -->
+{#snippet where(part: '' | 'project' | 'rest' = '')}
           <div class="pair">
-            <div class="field"><label>Project<select aria-label="Project" bind:value={projectId} bind:this={projectSelect} disabled={planning || cloning} aria-describedby={unmatched && step === 'objective' ? `${formId}-unmatched` : undefined}>
+            {#if part !== 'rest'}<div class="field"><label>Project<select aria-label="Project" bind:value={projectId} bind:this={projectSelect} disabled={planning || cloning} aria-describedby={unmatched && step === 'objective' ? `${formId}-unmatched` : undefined}>
               <option value="">Choose a project…</option>
               {#each projects as item (item.id)}<option value={item.id}>{item.name}{item.machine ? ` · ${item.machine}` : ''}</option>{/each}
               {#if !template && step === 'objective'}<option value={GITHUB}>A repository from GitHub…</option>{/if}
@@ -1165,8 +1216,8 @@
             {#if github}<label>Machine<select aria-label="Machine" bind:value={ghHost} disabled={planning || cloning || !cloners.length}>
               {#if !ghHost}<option value="" disabled>{cloners.length ? 'Choose a machine…' : 'None can clone'}</option>{/if}
               {#each cloners as item (item.agentId)}<option value={item.agentId}>{item.host}</option>{/each}
-            </select></label>{/if}
-            <label>Agent<select aria-label="Agent" bind:value={tool} disabled={planning || !tools.length} onchange={() => { model = ''; effort = ''; source = ''; explicitSource = false }}>
+            </select></label>{/if}{/if}
+            {#if part !== 'project'}<label>Agent<select aria-label="Agent" bind:value={tool} disabled={planning || !tools.length} onchange={() => { model = ''; effort = ''; source = ''; explicitSource = false }}>
               {#if !tools.length}<option value="">{project ? 'None available' : 'Choose a project first'}</option>{/if}
               {#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}
             </select></label>
@@ -1175,13 +1226,13 @@
               {#each efforts(tool) as level (level)}<option value={level}>{level ? level[0].toUpperCase() + level.slice(1) : efforts(tool).length < 2 ? 'Not offered by this agent' : 'Agent’s default effort'}</option>{/each}
             </select></label>
             <!-- A work order sets its own pipelines: the count says so in its place, so nothing below moves. -->
-            {#if !template && (step === 'objective' || !order)}<label>Sessions{#if pastedOrder}<select aria-label="Sessions" disabled><option>Set by the work order</option></select>
+            {#if !template && (step === 'objective' || !order)}<label>Sessions{#if bring}<select aria-label="Sessions" disabled><option>Set by the work order</option></select>
             {:else}<select aria-label="Sessions" bind:value={wanted} disabled={planning}>
               {#each Array.from({ length: cap }, (_, n) => n + 1) as n (n)}<option value={n}>Up to {n}</option>{/each}
             </select>{/if}</label>{/if}
-            {#if sourceShown}<div class="source-field"><ClineSourceSelect label="Source" value={chosenSource} saved={savedSource} offered={sourceOffered} note={startSource.note} disabled={planning} onchange={pickSource} onsaved={next => savedSource = next} /></div>{/if}
+            {#if sourceShown}<div class="source-field"><ClineSourceSelect label="Source" value={chosenSource} saved={savedSource} offered={sourceOffered} note={startSource.note} disabled={planning} onchange={pickSource} onsaved={next => savedSource = next} /></div>{/if}{/if}
           </div>
-          {#if launchesInWorktree && machine && project}
+          {#if part !== 'project' && launchesInWorktree && machine && project}
             <div class="latest-field">
               <LatestCodeChoice agentId={machine.agentId} host={machine.host} dir={project.dir} base={project.baseBranch}
                 value={latestChoice} disabled={planning} onchange={(choice) => { latestOverride = choice === 'github'; planError = '' }} />
@@ -1310,7 +1361,10 @@
   .plan{list-style:none;margin:0;padding:0;display:grid;gap:12px}.plan li{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px;min-width:0}
   .plan-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.link{border:0;background:none;color:var(--accent-text);font:600 14px var(--sans);cursor:pointer;min-height:44px;padding:0 4px}
   .add{justify-self:start}.adding-head{margin:0;font:600 16px/1.4 var(--sans);overflow-wrap:anywhere}
-  .outside{display:grid;gap:2px}.copied{color:var(--ink)}
+  .copied{color:var(--ink)}.copied:empty{position:absolute;width:0;height:0;overflow:hidden}
+  .route{display:grid;grid-template-columns:1fr 1fr;justify-self:stretch}.route label{padding:8px 12px;line-height:1.3;gap:10px}.route input{flex:none}
+  .bring{margin:0;padding-left:22px;display:grid;gap:20px;min-width:0}.bring>li{min-width:0}.bring>li>*+*{margin-top:8px}.bring>li::marker{font-weight:600}.bring h3{margin:0;font:600 14px/1.5 var(--sans)}
+  .prompt{font:14px/1.5 var(--mono);resize:vertical}
   .field{display:grid;gap:6px;min-width:0;align-content:start}
   .swap{display:grid;min-width:0}.swap-one{grid-area:1/1;display:grid;gap:12px;align-content:start;min-width:0}.swap-one.off{visibility:hidden}.ghost::before{content:attr(data-ghost)}
   .order-summary{padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--tint);color:var(--ink)}.order-summary .mark{color:var(--good);font-weight:700}.order-summary:focus-visible,.warning[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

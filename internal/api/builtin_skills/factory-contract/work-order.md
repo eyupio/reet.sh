@@ -56,7 +56,7 @@ The first line after the opening `---` is `reet: work-order/1`. Each key is give
 | `project` | Optional. A project's name, matched exactly in any letter case. No match is not an error: the person chooses the project. Never an id or a path. |
 | `crew` | Optional. Who should do the work, per tier, with up to 3 backups each after `>`: `heavy=claude/opus/high > codex`. A model may hold slashes (`opencode/anthropic/claude-sonnet-4-5`); the last part is an effort only when it is an effort the crew list gives (`low` to `max`, or `ultra`), never `default`. Name only what reet's crew list offers. See [tiers-and-crew.md](tiers-and-crew.md). |
 | `pathway` | Optional. A saved pathway's exact name. See [pathways.md](pathways.md). |
-| `continues` | Optional. An outcome's id from a work report. See [continuing.md](continuing.md). |
+| `continues` | Optional. An outcome's id from a work report. With it, `## Tell:` and `## Send back:` sections may correct running pipelines. See [continuing.md](continuing.md). |
 
 Any other key is refused. There is no key for YOLO, folder trust, merging, approvals, decisions or limits.
 
@@ -137,13 +137,13 @@ The ones you are most likely to meet:
 - `Give “<key>” a value, or remove the line.` (for `project`, `pathway` or `continues`)
 - `“<key>” is a name of 1 to 80 plain characters. Shorten it.` (for `project` or `pathway`)
 - `The header needs a closing --- line.`
-- `Add at least one ## Pipeline: <title> section.`
+- `Add at least one ## Pipeline: <title> section.` (a work order with `continues:` may hold only `## Tell:` and `## Send back:` sections instead)
 - `Give the pipeline a title of 1 to 80 plain characters.`
 - `Send the work order on its own, or inside one code fence. Remove the text before it.`
 - `The code fence around the work order could close here or at a later line. Wrap the work order in a longer fence than any fence inside it or after it, such as ````.`
 - `Send one work order per paste. Remove everything from this line on.`
 - `Start each pipeline with ## Pipeline: <title>.`
-- `“<heading>” is not a section of a work order. Use ## Pipeline: <title>, ### Part: <stage> / <title> or ### Criteria; inside a brief use headings of level 4 or deeper.`
+- `“<heading>” is not a section of a work order. Use ## Pipeline: <title>, ### Part: <stage> / <title>, ### Criteria, ## Tell: <pipeline title> or ## Send back: <pipeline title> / <stage name>; inside a brief use headings of level 4 or deeper.`
 - `A brief cannot hold a --- line. Remove it.`
 - `This code block is never closed. Close it with a line of the same fence characters, so the headings after it are read as headings.`
 - `“<name>” is not a stage. The stages are plan, design, code, review, test, pr, babysit, merge.`

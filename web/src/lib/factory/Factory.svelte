@@ -24,7 +24,7 @@
   import GafferFollowedSessions from '../GafferFollowedSessions.svelte'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import CopyByHand from '../CopyByHand.svelte'
-  import { copyText } from '../clipboard'
+  import { copyLater } from '../clipboard'
   import AddPipelines, { type AddedPipeline } from './AddPipelines.svelte'
   import PipelineNote from './PipelineNote.svelte'
   import ProjectPicker from './ProjectPicker.svelte'
@@ -140,7 +140,10 @@
     try { localStorage.setItem('reet.rail.width', String(railWidth)) } catch { /* The rail keeps its width for this page. */ }
   }
   // Open the composer in the project the page is narrowed to, or the one whose + was pressed.
-  function openOutcome(project = scope?.kind === 'project' ? scope.id : '', objective = '') { outcomeProject = project; outcomeObjective = objective; outcomeOpen = true }
+  function openOutcome(project = scope?.kind === 'project' ? scope.id : '', objective = '') { outcomeProject = project; outcomeObjective = objective; outcomeAddTo = undefined; outcomeOpener = null; outcomeOpen = true }
+  // Paste a work order, from an outcome: the same dialog, on that outcome, and the focus goes back to the button after.
+  let outcomeAddTo = $state<Outcome | undefined>(), outcomeOpener: HTMLElement | null = null
+  function pasteOrder(record: Outcome, opener?: HTMLElement) { outcomeProject = record.projectId; outcomeObjective = ''; outcomeAddTo = latest(record); outcomeOpener = opener ?? null; outcomeOpen = true }
   const listed = $derived((showArchived ? records : floor).filter(inScope))
   // Goals the page draws inside a pipeline are left out of the list of other sessions below.
   const drawn = $derived(records.flatMap(record => record.sessions.flatMap(piece => [piece.conversationId, ...(piece.stages ?? []).map(stage => stage.conversationId), ...(piece.retired ?? [])])).filter((id): id is string => !!id))
@@ -191,10 +194,11 @@
     return () => { offAttention(); epoch++; controller?.abort(); life.abort(); clearInterval(timer); clearInterval(railTimer); query.removeEventListener('change', resized); small.removeEventListener('change', resized); window.removeEventListener(GAFFER_GOALS_CHANGED, changed) }
   })
   async function closeOutcome() {
-    outcomeOpen = false; outcomeTemplate = undefined; floorKey++
+    const opener = outcomeOpener
+    outcomeOpen = false; outcomeTemplate = undefined; outcomeAddTo = undefined; outcomeOpener = null; floorKey++
     address({ outcome: null, project: null })
     await Promise.all([load(), loadSetup(), loadRail(true)]); await tick()
-    if (outcomeButton?.isConnected) outcomeButton.focus({ preventScroll: true }); else welcome?.focus()
+    if (opener?.isConnected) opener.focus({ preventScroll: true }); else if (outcomeButton?.isConnected) outcomeButton.focus({ preventScroll: true }); else welcome?.focus()
   }
   async function stop(record: Outcome) {
     if (busy) return
@@ -362,14 +366,19 @@
   // The outcome as an outside agent reads it, copied for the person to paste. Where the browser will not copy, the report
   // is shown to select and copy by hand.
   let reportShown = $state(''), reportOpener = $state<HTMLElement | null>(null)
+  // The report may wait for the machine (its criteria are read live), so the copy starts inside the click with the text
+  // to follow, and the button says it is copying until then.
+  let copying = $state('')
   async function copyReport(record: Outcome, opener?: HTMLElement) {
+    if (copying) return
     reportOpener = opener ?? null
-    notice = ''; bad = false
+    notice = ''; bad = false; copying = record.id
     try {
-      const text = await getWorkReport(record.id)
-      if (await copyText(text)) notice = `Copied the work report for “${short(record.objective)}”. Paste it to your agent.`
-      else reportShown = text
+      const done = await copyLater(getWorkReport(record.id))
+      if (done.ok) notice = `Copied the work report for “${short(record.objective)}”. Paste it to your agent.`
+      else reportShown = done.text
     } catch (e) { fail(e, 'The work report could not be read.') }
+    finally { copying = '' }
   }
   async function add(chosen: AddedPipeline[], pathway: string) {
     if (!adding || busy) return
@@ -568,7 +577,7 @@
   const actions: DetailActions = {
     choose, setDecisions, setYolo, mergeMode, report, loadHistory, stop, putAway, pick,
     retry: (record, piece) => choose({ id: 'restart', label: 'Try again' }, record, piece),
-    releasing: record => choices?.release(record), copyReport: (record, opener) => void copyReport(record, opener), deleting: record => { deleting = record }, adding: record => { adding = record }, savingTemplate: record => { savingTemplate = record }, openTemplate: id => { templateWanted = id; templatesOpen = true },
+    releasing: record => choices?.release(record), copyReport: (record, opener) => void copyReport(record, opener), pasting: pasteOrder, deleting: record => { deleting = record }, adding: record => { adding = record }, savingTemplate: record => { savingTemplate = record }, openTemplate: id => { templateWanted = id; templatesOpen = true },
     moving: ({ record, piece }) => choose({ id: 'move', label: 'Move on' }, record, piece),
     telling: ({ record, piece }) => choose({ id: 'tell', label: 'Tell the agent…' }, record, piece), sending: pair => { sending = pair },
     merging: ({ record, piece }) => choose({ id: 'merge', label: 'Approve merge' }, record, piece), managing: goal => choices?.manage(goal),
@@ -656,7 +665,7 @@
         {#if !narrow}{@render foot()}{/if}
       </div>{/if}
       {#if selected && selectedPair}{@const record = selectedPair.record}{@const piece = selectedPair.piece}<div class="pane" bind:this={pane}>
-        {#key selected.id}<PipelineDetail {record} {piece} item={selected} goal={piece.conversationId ? byConversation.get(piece.conversationId) : undefined} goals={byConversation} {busy} {reporting} {clock} {planClock}
+        {#key selected.id}<PipelineDetail {record} {piece} item={selected} goal={piece.conversationId ? byConversation.get(piece.conversationId) : undefined} goals={byConversation} {busy} {reporting} {copying} {clock} {planClock}
           timeline={timeline[record.id]} ticked={ticked(record)} bind:expanded {narrow} reviewShown={reviewFor === selected.id} {removeMode} position={place >= 0 ? { at: place + 1, of: waitingItems.length } : undefined} {actions} {helpers}
           permission={approvalFor(piece.sessionId)} onanswered={answered}
           onback={back} onprev={() => step(-1)} onnext={() => step(1)}/>{/key}
@@ -672,7 +681,7 @@
 
 {#if templatesOpen}<Templates openId={templateWanted} {timeZone} {dateFormat} onuse={(id, version) => { templatesOpen = false; address({ template: null }); outcomeTemplate = { id, version }; openOutcome() }} onclose={() => { templatesOpen = false; address({ template: null }); void tick().then(() => templatesButton?.focus({ preventScroll: true })) }}/>{/if}
 {#if savingTemplate}<TemplateSave record={savingTemplate} onclose={() => (savingTemplate = null)} onsaved={saved => { savingTemplate = null; notice = `Saved as template “${saved.content.name}”, version ${saved.version}.`; savedTemplate = { id: saved.id, notice }; bad = false }}/>{/if}
-{#if outcomeOpen}<GafferOutcome template={outcomeTemplate} {timeZone} {dateFormat} projectId={outcomeProject} initialObjective={outcomeObjective} room={floorRoom(goals.map(row => row.goal))} {userId} onstarted={load} onclose={() => void closeOutcome()}/>{/if}
+{#if outcomeOpen}<GafferOutcome template={outcomeTemplate} addTo={outcomeAddTo} {timeZone} {dateFormat} projectId={outcomeProject} initialObjective={outcomeObjective} room={floorRoom(goals.map(row => row.goal))} {userId} onstarted={load} onclose={() => void closeOutcome()}/>{/if}
 <PipelineChoices bind:this={choices} bind:busy {userId} {timeZone} {dateFormat} goals={byConversation} {latest} onchanged={load} onnotice={(text, failed = false) => { notice = text; bad = failed }} {onsignedout}/>
 {#if reportShown}<CopyByHand title="Work report" text={reportShown} opener={reportOpener} onclose={() => (reportShown = '')}/>{/if}
 {#if deleting}<ConfirmDialog title={`Delete “${short(deleting.objective)}”?`} body="This erases the outcome, its report and its totals from reet for good. The sessions and pull requests it started are not touched. To keep the record out of sight instead, archive it." confirmLabel="Delete outcome" danger oncancel={() => deleting = null} onconfirm={() => deleting && void putAway(deleting, 'delete')}/>{/if}

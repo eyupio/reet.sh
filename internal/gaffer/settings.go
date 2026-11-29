@@ -185,8 +185,11 @@ type Service struct {
 	// endTried holds when ending a session last failed, by session ID.
 	endTried sync.Map
 	// rebalancing is held for a pass of rebalanceStopped.
-	rebalancing     sync.Mutex
-	workerEnabled   func() bool
+	rebalancing   sync.Mutex
+	workerEnabled func() bool
+	// beforeBackWrite, set only by tests, runs between a send-back's first
+	// read and its write, where a pipeline may move.
+	beforeBackWrite func()
 	workerLimiter   *auth.Limiter
 	store           *store.Store
 	sealer          *sealed.Sealer

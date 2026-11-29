@@ -23,6 +23,8 @@
     adding: (record: Outcome) => void
     /** Copies the outcome's work report, the Markdown an outside agent reads, to the clipboard. */
     copyReport: (record: Outcome, opener?: HTMLElement) => void
+    /** Opens the work order dialog on this outcome, to paste what the person's agent wrote back. */
+    pasting: (record: Outcome, opener?: HTMLElement) => void
     /** Saves the finished outcome's plan as a private template. */
     savingTemplate: (record: Outcome) => void
     /** Opens a template, from the line that says an outcome was started from it. */
@@ -70,7 +72,7 @@
   import { ciRun, ciWord, gafferFixes } from './githubFacts'
   import type { FactoryItem } from './factoryList'
 
-  let { record, piece, item, goal, goals, busy, reporting, clock, planClock, timeline, ticked, expanded = $bindable(), narrow = false, reviewShown = false, removeMode = 'archive', position, permission, onanswered, actions, helpers, onback, onprev, onnext }: {
+  let { record, piece, item, goal, goals, busy, reporting, copying = '', clock, planClock, timeline, ticked, expanded = $bindable(), narrow = false, reviewShown = false, removeMode = 'archive', position, permission, onanswered, actions, helpers, onback, onprev, onnext }: {
     record: Outcome
     piece: GafferOutcomeSession
     item: FactoryItem
@@ -78,6 +80,8 @@
     goals: ReadonlyMap<string, GafferGoalOverview>
     busy: boolean
     reporting: string
+    /** The outcome whose work report is being read to copy, while that read is under way. */
+    copying?: string
     clock: number
     planClock: number
     timeline: HistoryEntry | undefined
@@ -215,6 +219,10 @@
     document.addEventListener('keydown', key); document.addEventListener('pointerdown', press, true)
     return () => { document.removeEventListener('keydown', key); document.removeEventListener('pointerdown', press, true) }
   })
+  // The round trip with an outside agent: its report out, its work order back in. A work order adds to a running
+  // outcome only, as the add request allows; the report of a finished one can still be copied.
+  let copyButton = $state<HTMLButtonElement>(), pasteButton = $state<HTMLButtonElement>()
+  const canPaste = $derived(!archived && !finished && record.state !== 'stopped')
   // The objective is a sentence; before " · pipeline n of m" its closing full stop goes.
   const objective = $derived(record.objective.trim().replace(/\.+$/, ''))
 </script>
@@ -247,7 +255,7 @@
         <ul>
           {#if record.archivedAt}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.putAway(record, 'restore'))}>Restore</button></li>
           {:else}
-            <li><button type="button" onclick={() => { closeMenu(true); actions.copyReport(record, menuButton) }}>Copy for your agent</button></li>
+            <li><button type="button" aria-busy={copying === record.id} onclick={() => { closeMenu(true); actions.copyReport(record, menuButton) }}>{copying === record.id ? 'Copying…' : 'Copy for your agent'}</button></li>
             {#if record.state === 'starting'}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.stop(record))}>Stop starting sessions</button></li>{/if}
             {#if !finished}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.releasing(record))}>Stop following</button></li>
             {:else}{#snippet archive()}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.putAway(record, 'archive'))}>Archive outcome</button></li>{/snippet}
@@ -337,6 +345,13 @@
   {/if}
 
   <div class="rows">
+    {#if !archived}<div class="row agent" role="group" aria-labelledby={`${uid}-agent`}>
+      <span class="label" id={`${uid}-agent`}>Work with your agent</span>
+      <div class="agent-actions">
+        <button class="btn" type="button" bind:this={copyButton} aria-busy={copying === record.id} onclick={() => actions.copyReport(record, copyButton)}>{copying === record.id ? 'Copying…' : 'Copy for your agent'}</button>
+        {#if canPaste}<button class="btn" type="button" bind:this={pasteButton} onclick={() => actions.pasting(record, pasteButton)}>Paste a work order</button>{/if}
+      </div>
+    </div>{/if}
     <details class="row">
       <summary><span class="label">Gaffer’s report</span><span class="headline">{reportLine}</span></summary>
       <div class="body">
@@ -505,6 +520,10 @@
   .row summary::-webkit-details-marker{display:none}.row summary{list-style:none}
   .row .headline{margin-left:auto;color:var(--muted);font-size:0.875rem;overflow-wrap:anywhere}
   .row summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+  /* A row of its own, not a disclosure: the label where the others have theirs, the two actions where their headline is. */
+  .agent{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;min-height:44px;padding:6px 16px 6px 40px}
+  .agent-actions{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}.agent-actions .btn{min-height:44px}
+  @media(max-width:560px){.agent{padding:8px 16px 12px}.agent-actions{margin-left:0;width:100%;flex-wrap:nowrap}.agent-actions .btn{flex:1 1 0;padding-inline:8px}}
   .body{display:grid;gap:10px;padding:4px 16px 14px;min-width:0}
   .actions{display:flex;flex-wrap:wrap;gap:8px}.actions .btn{min-height:44px}
   .proposals{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:12px}.proposals li+li{border-top:1px solid var(--line)}

@@ -56,7 +56,10 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 }
 
 func gafferOutcomeError(w http.ResponseWriter, err error) {
+	var moved *gaffer.SteeringRefused
 	switch {
+	case errors.As(err, &moved):
+		writeErr(w, 409, moved.Message)
 	case errors.Is(err, store.ErrGafferOutcomeLimit), errors.Is(err, store.ErrGafferOutcomeBusy), errors.Is(err, store.ErrGafferOutcomeActive):
 		writeErr(w, 409, err.Error())
 	case errors.Is(err, store.ErrNotFound):
@@ -380,6 +383,9 @@ func (s *server) gafferOutcomeBack(w http.ResponseWriter, r *http.Request) {
 		Stage     string `json:"stage"`
 		Reason    string `json:"reason"`
 		Confirmed bool   `json:"confirmed"`
+		// StageInHand and StageIndex, when given, are the stage the person was shown.
+		StageInHand *string `json:"stageInHand"`
+		StageIndex  *int    `json:"stageIndex"`
 	}
 	if !decodeStrictJSON(w, r, 8<<10, &in, "That request is invalid.") {
 		return
@@ -392,7 +398,7 @@ func (s *server) gafferOutcomeBack(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "Remote sessions are disabled on this controller, so Gaffer cannot start any.")
 		return
 	}
-	o, err := s.gafferProviders.SendPipelineBack(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Stage, in.Reason)
+	o, err := s.gafferProviders.SendPipelineBackAsSeen(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Stage, in.Reason, stageSeen(in.StageInHand, in.StageIndex))
 	if err != nil {
 		gafferOutcomeError(w, err)
 		return
@@ -402,17 +408,33 @@ func (s *server) gafferOutcomeBack(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, o)
 }
 
+// stageSeen is the stage in hand a pasted work order showed the person, or
+// nil when the request names none.
+func stageSeen(name *string, index *int) *gaffer.StageSeen {
+	if name == nil {
+		return nil
+	}
+	seen := &gaffer.StageSeen{Name: *name, Index: -1}
+	if index != nil {
+		seen.Index = *index
+	}
+	return seen
+}
+
 // gafferOutcomeTell passes the person's instruction to the working agent of a
 // pipeline's stage in hand. The text is theirs; nothing is added to it.
 func (s *server) gafferOutcomeTell(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		RequestID string `json:"requestId"`
 		Text      string `json:"text"`
+		// StageInHand and StageIndex, when given, are the stage the person was shown.
+		StageInHand *string `json:"stageInHand"`
+		StageIndex  *int    `json:"stageIndex"`
 	}
 	if !decodeStrictJSON(w, r, 16<<10, &in, "That instruction is invalid or too large.") {
 		return
 	}
-	m, err := s.gafferProviders.TellPipelineAgent(r.Context(), s.uid(r), r.PathValue("id"), r.PathValue("key"), in.RequestID, in.Text)
+	m, err := s.gafferProviders.TellPipelineAgentAsSeen(r.Context(), s.uid(r), r.PathValue("id"), r.PathValue("key"), in.RequestID, in.Text, stageSeen(in.StageInHand, in.StageIndex))
 	if err != nil {
 		gafferOutcomeError(w, err)
 		return

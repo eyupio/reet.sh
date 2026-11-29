@@ -125,7 +125,9 @@ test('the prompt for an outside agent is the skill’s use line and what the dia
   const origin = 'https://reet.example.test'
   const use = installPrompt({ sourceType: 'hosted', url: `${origin}/eyupio/factory-contract`, name: 'factory-contract', slug: 'factory-contract' })
   assert.equal(use, 'Run `npx skills@1.7.4 use "https://reet.example.test/eyupio/factory-contract" --skill "factory-contract"` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.')
-  const ask = 'Then write a reet work order for the task I describe, and give it back to me in one code block to paste into reet.'
+  const ask = 'Then write a reet work order for the task at the end of this message, and give it back to me in one code block to paste into reet. If the task is empty, ask me for it once and do not make one up.'
+  const ending = '\n\nTask:\n'
+  const named = 'Pathways switched on (name one in the work order only if my task asks for it):'
   const crew = { agents: [
     { tool: 'claude', name: 'Claude Code', models: ['opus', 'sonnet'], moreModels: 3, modelsListed: true, efforts: ['low', 'medium', 'high'], effortsListed: true },
     { tool: 'opencode', name: 'OpenCode', models: [], moreModels: 0, modelsListed: false, efforts: [], effortsListed: true },
@@ -133,19 +135,21 @@ test('the prompt for an outside agent is the skill’s use line and what the dia
     { tool: 'cline', name: 'Cline', models: ['anthropic/claude-sonnet-4-5'], moreModels: 0, modelsListed: true, modelsPartial: true, efforts: ['high'], effortsListed: true },
   ], savedTiers: ['heavy'], note: 'Where an agent’s models or efforts are not listed, the machine has not listed them.' }
   const prompt = o.outsideAgentPrompt(origin, { project: 'billing', pathways: ['Careful review', 'Quick fix'], savedTiers: ['heavy', 'light'], crew })
-  assert.equal(prompt, `${use}\n\n${ask}\n\nContext:\n- Project: billing\n- Pathways switched on: Careful review, Quick fix\n- Tiers with a saved crew: heavy, light\n\nCrew you can suggest (in crew:, name an agent by the id in backticks and write a model whole, slashes included):\n` +
+  assert.equal(prompt, `${use}\n\n${ask}\n\nContext:\n- Project: billing\n- ${named}\n  - Careful review\n  - Quick fix\n- Tiers with a saved crew: heavy, light\n\nCrew you can suggest (in crew:, name an agent by the id in backticks and write a model whole, slashes included):\n` +
     '- Claude Code (`claude`): models opus, sonnet and 3 more; efforts low, medium, high\n' +
     '- OpenCode (`opencode`): models: any the agent accepts; efforts: any the agent accepts\n' +
     '- Codex (`codex`): models gpt-x; efforts: any the agent accepts\n' +
     '- Cline (`cline`): models anthropic/claude-sonnet-4-5 (a partial list: others are checked when the stage starts); efforts high\n' +
-    'Suggest a crew only from this list, and leave crew out of the work order otherwise.\nWhere an agent’s models or efforts are not listed, the machine has not listed them.')
+    `Suggest a crew only from this list, and leave crew out of the work order otherwise.\nWhere an agent’s models or efforts are not listed, the machine has not listed them.${ending}`)
   // With no project chosen, the line is left out rather than saying so, and the agent is told to leave crew out.
-  assert.equal(o.outsideAgentPrompt(origin, { pathways: [], savedTiers: [] }), `${use}\n\n${ask}\n\nContext:\n- Pathways switched on: none\n- Tiers with a saved crew: none\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.`)
+  assert.equal(o.outsideAgentPrompt(origin, { pathways: [], savedTiers: [] }), `${use}\n\n${ask}\n\nContext:\n- Pathways switched on: none\n- Tiers with a saved crew: none\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.${ending}`)
   // A machine that has not answered, or a read that failed, is one line saying to leave crew out.
-  assert.ok(o.outsideAgentPrompt(origin, { project: 'billing', pathways: [], savedTiers: [], crew: { agents: [], savedTiers: [], note: 'This project\'s machine has not said which agents it can run, so leave crew out of the work order.' } }).endsWith('\n\nCrew you can suggest: none. This project\'s machine has not said which agents it can run, so leave crew out of the work order.'))
-  assert.ok(o.outsideAgentPrompt(origin, { project: 'billing', pathways: [], savedTiers: [], crew: null }).endsWith('\n\nCrew you can suggest: none. The crew this project’s machine can run could not be read, so leave crew out of the work order.'))
+  assert.ok(o.outsideAgentPrompt(origin, { project: 'billing', pathways: [], savedTiers: [], crew: { agents: [], savedTiers: [], note: 'This project\'s machine has not said which agents it can run, so leave crew out of the work order.' } }).endsWith('\n\nCrew you can suggest: none. This project\'s machine has not said which agents it can run, so leave crew out of the work order.' + ending))
+  assert.ok(o.outsideAgentPrompt(origin, { project: 'billing', pathways: [], savedTiers: [], crew: null }).endsWith('\n\nCrew you can suggest: none. The crew this project’s machine can run could not be read, so leave crew out of the work order.' + ending))
   // A name is one line: it cannot add lines of its own to the context.
-  assert.ok(o.outsideAgentPrompt(origin, { project: 'a\nb', pathways: ['c\n- d'], savedTiers: [] }).includes('- Project: a b\n- Pathways switched on: c - d\n- Tiers with a saved crew: none\n\n'))
+  assert.ok(o.outsideAgentPrompt(origin, { project: 'a\nb', pathways: ['c\n- d'], savedTiers: [] }).includes(`- Project: a b\n- ${named}\n  - c - d\n- Tiers with a saved crew: none\n\n`))
+  // A pathway name with commas stays one entry.
+  assert.ok(o.outsideAgentPrompt(origin, { pathways: ['Design, Code, Review'], savedTiers: [] }).includes(`${named}\n  - Design, Code, Review\n- Tiers`))
   assert.ok(o.outsideAgentPrompt(origin, { project: 'b', pathways: [], savedTiers: [], crew: { agents: [{ ...crew.agents[0], name: 'X\n- Y', models: ['m\nn'] }], savedTiers: [], note: '' } }).includes('- X - Y (`claude`): models m n and 3 more;'))
 })
 
@@ -180,4 +184,66 @@ test('an effort only a chat agent offers is kept from a work order to what is se
   const out = o.workOrderCrew(crew, { heavy: { tool: 'codex', model: 'gpt-5', effort: 'ultra' } })
   const sent = o.withReportedEfforts(o.stagePlan(['plan'], out.crew, true), tool => tool === 'codex' ? ['', 'low', 'ultra'] : [''])
   assert.deepEqual(sent.map(s => [s.tool, s.model, s.effort]), [['codex', 'gpt-5', 'ultra']])
+})
+
+test('the short sheet says what was read, a pipeline’s stages, tiers and reasons', () => {
+  assert.equal(o.sheetSummary(order), '✓ Read: 1 pipeline, 5 stages, 2 criteria. Nothing starts until you approve.')
+  assert.equal(o.sheetSummary({ ...order, sessions: [] }, 2), '✓ Read: 2 actions. Nothing starts until you approve.')
+  assert.equal(o.sheetSummary(order, 1, 'Careful review'), '✓ Read: 1 pipeline on “Careful review”, 2 criteria and 1 action. Nothing starts until you approve.')
+  const [row] = o.workOrderSessions(order)
+  assert.equal(o.sheetStages(row), 'Plan › Code (2 parts) › Review › Test › PR')
+  assert.deepEqual(o.pipelineTiers(row), ['heavy', 'standard', 'light'])
+  assert.deepEqual(o.pipelineTiers(o.workOrderSessions({ ...order, sessions: [{ ...order.sessions[0], stages: [{ kind: 'code' }, { kind: 'pr' }] }] })[0]), ['standard', 'light'])
+  assert.deepEqual(o.tierReasons(row), [])
+  const why = o.workOrderSessions({ ...order, sessions: [{ ...order.sessions[0], stages: [{ kind: 'plan', tier: 'heavy', tierWhy: 'a contract' }, { kind: 'code', tier: 'heavy', part: 'Writer', brief: 'b', tierWhy: 'untrusted input' }, { kind: 'code', part: 'Auth', brief: 'b' }, { kind: 'test', tier: 'heavy' }] }] })[0]
+  assert.deepEqual(o.tierReasons(why), [{ stage: 'Plan', tier: 'heavy', why: 'a contract' }, { stage: 'Code, Writer', tier: 'heavy', why: 'untrusted input' }])
+})
+
+test('steering rows are named and applied send backs first', () => {
+  const tell = { kind: 'tell', pipelineTitle: 'Export endpoint', stage: '' }, back = { kind: 'sendBack', pipelineTitle: 'Export endpoint', stage: 'review' }
+  assert.equal(o.steerLabel(tell), 'Tell “Export endpoint”')
+  assert.equal(o.steerLabel(back), 'Send review of “Export endpoint” back')
+  assert.equal(o.steerLabel({ ...back, stage: 'Security pass' }), 'Send Security pass of “Export endpoint” back')
+  assert.deepEqual(o.steerOrder([tell, back, { ...tell, pipelineTitle: 'B' }]).map(one => one.kind + one.pipelineTitle), ['sendBackExport endpoint', 'tellExport endpoint', 'tellB'])
+})
+
+test('a work order pasted on an outcome continues it, and its problems keep their lines', () => {
+  const id = 'e'.repeat(32), into = { id, objective: 'Add CSV export' }
+  assert.deepEqual(o.continuesOf(example), { id: '', line: 0 })
+  // The objective: line becomes the continues: line and the crew: line is blanked, so every line keeps its number.
+  const made = o.withContinues(example, id)
+  assert.equal(made.text.split('\n')[2], `continues: ${id}`)
+  assert.equal(made.text.split('\n')[4], '')
+  assert.equal(made.text.split('\n').length, example.split('\n').length)
+  assert.equal(made.crew, true)
+  assert.deepEqual(o.continuesOf(made.text), { id, line: 3 })
+  assert.deepEqual([made.back(2), made.back(9)], [2, 9])
+  assert.equal(o.withContinues(example.replace('crew: heavy=claude/opus/high, standard=codex\n', ''), id).crew, false)
+  // With no objective: line it is put after the reet: line, and the lines after it are counted back.
+  const bare = example.replace('objective: Add CSV export to the reports page\n', '')
+  const put = o.withContinues(bare, id)
+  assert.equal(put.text.split('\n')[2], `continues: ${id}`)
+  assert.deepEqual([put.back(2), put.back(3), put.back(4), put.back(9)], [2, 2, 3, 8])
+  const fenced = 'Here it is.\n\n```markdown\n' + bare + '```\n'
+  assert.equal(o.withContinues(fenced, id).text.split('\n')[5], `continues: ${id}`)
+  assert.equal(o.withContinues(fenced, id).back(7), 6)
+  const already = example.replace('objective: Add CSV export to the reports page', `continues: ${'f'.repeat(32)}`)
+  assert.equal(o.withContinues(already, id).text, already)
+  assert.deepEqual(o.continuesOf(already), { id: 'f'.repeat(32), line: 3 })
+  assert.equal(o.workOrderKind(example, into), 'This work order will add to “Add CSV export”.')
+  assert.equal(o.workOrderKind(already.replace('f'.repeat(32), id), into), 'This work order will add to “Add CSV export”.')
+  assert.equal(o.workOrderKind(already, into), 'This work order adds to an outcome that is already running.')
+})
+
+test('a lone carriage return ends a line, as the parser reads it', () => {
+  const id = 'e'.repeat(32), cr = example.replaceAll('\n', '\r')
+  assert.equal(o.isWorkOrder(cr), true)
+  assert.equal(o.workOrderKind(cr, { id, objective: 'Add CSV export' }), 'This work order will add to “Add CSV export”.')
+  const made = o.withContinues(cr, id)
+  assert.equal(made.text.split('\n')[2], `continues: ${id}`)
+  assert.equal(made.text.split('\n').length, cr.split('\r').length)
+  assert.deepEqual(o.continuesOf(made.text), { id, line: 3 })
+  assert.deepEqual(o.headerValue(cr, 'project'), { id: 'reports-api', line: 4 })
+  const [first, second, ...rest] = example.split('\n'), mixed = `${first}\r\n${second}\r${rest.join('\n')}`
+  assert.equal(o.withContinues(mixed, id).text.split('\n')[2], `continues: ${id}`)
 })

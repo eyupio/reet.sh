@@ -41,7 +41,7 @@
   import NewSessionChoice, { type NewSessionKind } from './NewSessionChoice.svelte'
   import { gafferChatEntry } from '../gafferContext'
   import TerminalCommandReference from './TerminalCommandReference.svelte'
-  import { pageViewport, browserViewport, keyboardLikelyOpen, PHONE_SCREEN, TOUCH_TABLET } from './sizing'
+  import { pageViewport, browserViewport, keyboardLikelyOpen, resizeForKeyboard, PHONE_SCREEN, TOUCH_TABLET } from './sizing'
   import { chromeFocus } from '../shell/chrome.svelte'
   import { ALWAYS_DOCKED, MINI_WIDTH, PANEL_MIN, SNAP_TO_MINI, keepOpen, PANEL_DEFAULT, changeMode, chevronNext, clampPanelWidth, defaultLayout, defaultPanelWidth, isPhone, layoutRecord, panelDocks, panelMode, readLayout, screenShortSide, widestPanel, type PanelMode } from './panelLayout'
   import { clearOpenTerminalRequestId, openTerminalRequestId, reusableSessionFor, wantsOpenTerminal } from './openTerminal'
@@ -705,9 +705,8 @@
     // real workspace is bound, and tear it down if that surface is removed.
     if (!workspace) return
     // The layout was read above, before the first paint.
-    // Only this workspace asks Android browsers to resize the page for the keyboard; other pages keep the default.
-    const viewportMeta=document.querySelector<HTMLMetaElement>('meta[name="viewport"]'),viewportContent=viewportMeta?.getAttribute('content')??null
-    if(viewportMeta&&viewportContent!==null&&!/interactive-widget/.test(viewportContent))viewportMeta.setAttribute('content',`${viewportContent}, interactive-widget=resizes-content`)
+    // Only this workspace (and the desk screen) asks Android browsers to resize the page for the keyboard; other pages keep the default.
+    const restoreViewport=resizeForKeyboard(),viewportMeta=document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
     let frame=0
     const coarse=matchMedia('(pointer:coarse)'),narrow=matchMedia(PHONE_SCREEN),tablet=matchMedia(TOUCH_TABLET)
     const editing=()=>{const focus=document.activeElement;return focus instanceof HTMLElement&&!!focus.closest('.pane,.chat-pane')&&focus.matches('textarea,input,[contenteditable]:not([contenteditable="false"])')}
@@ -733,7 +732,7 @@
     const viewportChanged=()=>{const wasDocked=panelView==='docked';viewportWidth=innerWidth;screenSide=readScreen();if(wasDocked&&!panelDocks(viewportWidth,pinned,phone))mode='closed'}
     window.addEventListener('resize',viewportChanged)
     measure();window.addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure);window.visualViewport?.addEventListener('scroll',measure);document.addEventListener('focusin',measure);document.addEventListener('focusout',measure)
-    return()=>{if(viewportMeta&&viewportContent!==null)viewportMeta.setAttribute('content',viewportContent);cancelAnimationFrame(frame);observer.disconnect();chrome.disconnect();window.removeEventListener('resize',viewportChanged);window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('scroll',measure);document.removeEventListener('focusin',measure);document.removeEventListener('focusout',measure)}
+    return()=>{restoreViewport();cancelAnimationFrame(frame);observer.disconnect();chrome.disconnect();window.removeEventListener('resize',viewportChanged);window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('scroll',measure);document.removeEventListener('focusin',measure);document.removeEventListener('focusout',measure)}
   })
   onMount(()=>{
     const abort=new AbortController();void refresh(abort.signal)

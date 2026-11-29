@@ -1,0 +1,4 @@
+- **Desks: a shell beside the focused pane on any machine, and shell keys given back**: the New shell dialog can open
+  its shell beside the focused pane, on whichever machine you choose. Alt+Shift+1…9 and Alt+Shift+[ ] go to the shell
+  when there is no tab for them to switch to. Two panes side by side hold 80 columns at 1440 px, and a phone pane
+  names its machine.

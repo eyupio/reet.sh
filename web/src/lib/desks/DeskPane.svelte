@@ -192,9 +192,9 @@
     {:else}
       <span class="nm" title={name}>{name}</span>
     {/if}
-    {#if host && !phone}<span class="host">{host}</span>{/if}
+    {#if host}<span class="host" class:fit={phone} title={host}>{host}</span>{/if}
     {#if folder}<span class="dir" title={folder}>{middleEllipsis(dirLabel(folder), 48)}</span>{/if}
-    <span class="st">{#if receiving}<span class="rcv">Receiving</span>{/if}<span class={`word ${tone}`} data-status={status} data-held={held ? '' : undefined}>{#if held}<span class="status-ring" aria-hidden="true"></span>{/if}{word}{#if held}<span class="vh">. {HELD_SENTENCE}</span>{:else if stopped}<span class="vh">. {STOPPED_LINE}</span>{/if}</span>
+    <span class="st">{#if receiving}<span class="rcv">Receiving</span>{/if}<span class={`word ${tone}`} data-status={shown === 'live' ? status : undefined} data-held={held ? '' : undefined}>{#if held}<span class="status-ring" aria-hidden="true"></span>{/if}{word}{#if held}<span class="vh">. {HELD_SENTENCE}</span>{:else if stopped}<span class="vh">. {STOPPED_LINE}</span>{/if}</span>
       <button type="button" class="more" aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={!!menu} onclick={openMenu}>⋮</button>
     </span>
   </header>
@@ -291,6 +291,8 @@
   .nm { color: var(--ink-soft); font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .focused .nm { color: var(--ink); }
   .host { flex: none; }
+  /* On a phone the machine may be cut short, but it is never left out: two panes can be on different machines. */
+  .host.fit { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dir { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .st { margin-left: auto; display: flex; align-items: center; gap: 4px; flex: none; }
   .word.good { color: var(--good); } .word.bad { color: var(--bad); } .word.warn { color: var(--warn); }

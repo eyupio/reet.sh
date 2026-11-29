@@ -154,16 +154,20 @@
   // The list and the detail are drawn once there is a pipeline to show.
   const board = $derived(!loading && listed.length > 0)
 
+  // When the read in hand began, 0 when none is: the timer leaves a read that is still under way alone, since starting
+  // another aborts it and a controller slower than the timer would then never be read at all.
+  let reading = 0
   async function load() {
     controller?.abort(); controller = new AbortController()
     const current = controller, mine = ++epoch, startedAt = Date.now()
+    reading = startedAt
     try {
       const [owned, view] = await Promise.all([listGafferOutcomes(current.signal), listGafferGoals(current.signal)])
       if (mine !== epoch) return
       records = owned; goals = view.goals; readAt = view.readAt; error = ''
       onread?.(owned, view.goals, startedAt)
     } catch (e) { if (mine === epoch && !current.signal.aborted) error = e instanceof Error ? e.message : 'The factory could not be read.' }
-    finally { if (mine === epoch) loading = false }
+    finally { if (mine === epoch) { loading = false; reading = 0 } }
   }
   async function loadSetup() {
     try {
@@ -181,7 +185,7 @@
     if (new URLSearchParams(location.search).get('outcome') === '1') openOutcome(wanted)
     const named = new URLSearchParams(location.search).get('template')
     if (named) { templateWanted = named; templatesOpen = true }
-    const timer = setInterval(() => { clock = Date.now(); if (!document.hidden && !outcomeOpen && !choices?.holdsRefresh() && !adding && !reporting) void load() }, 5000)
+    const timer = setInterval(() => { clock = Date.now(); if (!document.hidden && !outcomeOpen && !choices?.holdsRefresh() && !adding && !reporting && !(reading && clock - reading < 30000)) void load() }, 5000)
     const changed = () => void load()
     window.addEventListener(GAFFER_GOALS_CHANGED, changed)
     // Something was answered or done elsewhere (the bell, another surface): the list and the sessions' approvals are read

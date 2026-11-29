@@ -443,10 +443,14 @@ try {
 
   if (run('prune')) {
     const { context, page, errors } = await open({})
-    page.on('dialog', dialog => dialog.accept())
     await page.goto(`${base}/admin/backups`)
     await openTab(page, /^Destinations/)
     await page.getByRole('button', { name: 'Apply retention now' }).click()
+    // The page's own dialog asks, says what is deleted, and Cancel has the focus.
+    const ask = page.getByRole('dialog', { name: 'Apply retention now?' })
+    await expect(ask).toContainText('Deleted copies cannot be brought back.')
+    await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused()
+    await ask.getByRole('button', { name: 'Delete older copies' }).click()
     await expect(page.getByRole('status').filter({ hasText: 'Removed 0 copies.' })).toBeVisible()
     await expect(page.getByRole('alert').filter({ hasText: 'Cannot read properties' })).toHaveCount(0)
     expect(errors).toEqual([])

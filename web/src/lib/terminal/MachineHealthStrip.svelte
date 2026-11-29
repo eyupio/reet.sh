@@ -32,4 +32,5 @@
   .dot{width:7px;height:7px;border-radius:50%;background:var(--muted)}.dot.connected{background:var(--good);box-shadow:0 0 0 3px color-mix(in srgb,var(--good) 12%,transparent)}
   dl{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:16px 0 0}dl>div{min-width:0;border-right:1px solid var(--line);padding-right:12px}dl>div:last-child{border:0}dt{font-size:0.875rem;color:var(--muted);margin-bottom:6px}dd{font:500 1.5rem/1.2 var(--mono,monospace);margin:0;font-variant-numeric:tabular-nums}dd.compact{font-size:1.15rem}dd small{font-size:0.875rem;color:var(--muted)}.meter{display:block;height:3px;margin-top:6px;border-radius:2px;background:var(--line-soft);overflow:hidden}.meter>span{display:block;height:100%;border-radius:2px;background:var(--accent)}.stale .meter>span{background:var(--muted)}.stale dd{color:var(--muted)}
   @media(max-width:650px){.health{padding:14px}dl{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 10px}.health-title>span:last-child{margin-left:0;width:100%}dl>div{border:0;padding:0}dd{font-size:1.2rem}dd.compact{font-size:.95rem}}
+  @media(pointer:coarse){.connection-details summary{padding-block:11px}}
 </style>

@@ -2833,6 +2833,43 @@ try {
     console.log('ok - a change made just before the page goes is still saved')
   }
 
+  // ── A shell beside the focused pane on another machine, from the one dialog; and tab chords with no tab go to the shell ──
+  {
+    reset()
+    const other = 'b'.repeat(agent.length)
+    machines.push({ ...machines[0], agentId: other, host: 'db-prod' })
+    try {
+      await openDesk()
+      await quiet(); patches = []
+      const before = creates.length, tabsBefore = (await page.getByRole('tab').count())
+      await page.getByRole('button', { name: 'New tab' }).click()
+      await page.getByRole('menuitem', { name: 'New shell…' }).click()
+      const dialog = page.getByRole('dialog', { name: 'New tab' })
+      await expect(dialog.getByRole('radio', { name: 'In a new tab' })).toBeChecked()
+      await dialog.getByLabel('Machine').selectOption({ label: 'db-prod' })
+      await dialog.getByRole('radio', { name: 'Beside the focused pane' }).check()
+      if (shots) await page.screenshot({ path: `${shots}/desk-new-shell-beside.png` })
+      await dialog.getByRole('button', { name: 'Open pane' }).click()
+      await expect(dialog).toHaveCount(0)
+      await quiet()
+      if (shots) await page.screenshot({ path: `${shots}/desk-two-machines.png` })
+      expect(creates.length).toBe(before + 1)
+      const made = creates.at(-1).deskPane, tab = lastDoc().tabs.find(t => t.panes[made])
+      // On the tab that was open, beside what was there, and on the machine chosen: no tab of its own.
+      expect(Object.keys(tab.panes).length).toBeGreaterThan(1)
+      expect(tab.panes[made].host).toBe(other)
+      expect(await page.getByRole('tab').count()).toBe(tabsBefore)
+      // Alt+Shift+9 with no ninth tab is the shell's key (readline's M-(), so the desk leaves it alone; Alt+Shift+1 is taken.
+      const reaches = async key => {
+        await page.evaluate(() => { document.activeElement?.blur?.(); window.__desk = 'taken'; const seen = e => { if (!e.code.startsWith('Digit')) return; window.__desk = e.defaultPrevented ? 'prevented' : 'left' }; window.addEventListener('keydown', seen); setTimeout(() => window.removeEventListener('keydown', seen), 2000) })
+        await page.keyboard.press(key)
+        return page.evaluate(() => window.__desk)
+      }
+      expect(await reaches('Alt+Shift+9')).toBe('left')
+      expect(await reaches('Alt+Shift+1')).toBe('taken')
+    } finally { machines.pop() }
+  }
+
   // ── New tab and Split: one start per press, the limits first, and plain sentences ──
   {
     reset()

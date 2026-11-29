@@ -256,13 +256,29 @@ func TestCreateGenericMachineRefusalIsNotAudited(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.reply = func(terminalproto.Create) terminalproto.Body {
-		return terminalproto.Result{Code: terminalproto.Capacity}
+		return terminalproto.Result{Code: terminalproto.Denied}
 	}
 	status, out, raw := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "cline", "yolo": true}))
 	if status != 200 || out["state"] != "lost" {
 		t.Fatalf("create: %d %s", status, raw)
 	}
 	if len(launchEvents(t, f.st, f.uid)) != 0 || len(worktreeEvents(t, f.st, f.uid, "yolo-launch")) != 0 {
+		t.Fatal("a refused launch was audited")
+	}
+}
+
+// A machine at its cap of live sessions answers a create with the session
+// limit, not with a session that reads as a start the machine refused.
+func TestCreateOnAFullMachineSaysTheSessionLimit(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	f.reply = func(terminalproto.Create) terminalproto.Body {
+		return terminalproto.Result{Code: terminalproto.Capacity}
+	}
+	status, out, raw := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "claude"}))
+	if status != 409 || out["error"] != "terminal session limit reached" {
+		t.Fatalf("create: %d %s", status, raw)
+	}
+	if len(launchEvents(t, f.st, f.uid)) != 0 {
 		t.Fatal("a refused launch was audited")
 	}
 }

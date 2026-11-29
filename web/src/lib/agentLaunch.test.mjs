@@ -175,7 +175,7 @@ test('refusal sentences', () => {
   assert.equal(refusalText(422, 'tool_not_installed'), "That agent isn't installed on that machine.")
   assert.equal(refusalText(422, 'folder_unavailable'), "That folder isn't available on that machine.")
   assert.equal(refusalText(422, 'prompt_unsupported'), 'Write the opening prompt as at least two words.')
-  assert.equal(refusalText(409, undefined, 'terminal session limit reached'), 'The terminal session limit has been reached. End a session and try again.')
+  assert.equal(refusalText(409, undefined, 'terminal session limit reached'), 'That machine is at its limit of live terminals and chats. End one and try again.')
   assert.equal(refusalText(409, '', 'terminal operation conflicts with current state'), 'That request changed. Start it again.')
   assert.equal(refusalText(409, undefined, undefined), 'That request changed. Start it again.')
   assert.equal(refusalText(503, '', 'terminal machine is reconnecting; retry after it reconnects'), 'That machine is reconnecting. Try again in a moment.')

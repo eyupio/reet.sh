@@ -231,12 +231,23 @@ func TestLaunchFailedIsReportedOnFirstAttemptAndReplay(t *testing.T) {
 	if len(f.sent()) != 1 {
 		t.Fatal("replay dispatched again", f.sent())
 	}
-	// Other refusals keep their existing outcome.
+	// A machine at its cap of live sessions is the session limit, on the
+	// first answer and on a replay, for a terminal and for a chat.
 	f.reply = func(terminalproto.Create) terminalproto.Body {
 		return terminalproto.Result{Code: terminalproto.Capacity}
 	}
+	full := ID()
+	for _, attempt := range []string{"first answer", "replay"} {
+		if s, err := f.b.Create(t.Context(), f.uid, f.agent, full, in); !errors.Is(err, store.ErrTerminalCapacity) || s.State != terminalproto.Lost {
+			t.Fatal("capacity refusal was not the session limit on the", attempt, s, err)
+		}
+	}
+	// Other refusals keep their existing outcome.
+	f.reply = func(terminalproto.Create) terminalproto.Body {
+		return terminalproto.Result{Code: terminalproto.Denied}
+	}
 	if s, err := f.b.Create(t.Context(), f.uid, f.agent, ID(), in); err != nil || s.State != terminalproto.Lost {
-		t.Fatal("capacity refusal changed", s, err)
+		t.Fatal("denied refusal changed", s, err)
 	}
 }
 

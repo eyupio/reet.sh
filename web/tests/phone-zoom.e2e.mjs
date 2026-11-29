@@ -37,7 +37,7 @@ const launchRunExtra = (() => {
  const second = {...first, id:'fp81', name:PROJECT80B, dir:`${first.dir}_docs`, baseBranch:'', position:1}
  const run = {id:'run-long', origin:'selection', projectId:'', projectName:`${PROJECT80}, ${PROJECT80B}`, state:'partial', startedAt:Date.now(), useWorktrees:true, worktreeProject:'', members:[
   launchRunMember(0, first, PROJECT80, 'started', {sessionId:'session-long80'}),
-  launchRunMember(1, second, PROJECT80B, 'failed', {code:'session_limit', sentence:'The terminal session limit has been reached. End a session and try again.'})]}
+  launchRunMember(1, second, PROJECT80B, 'failed', {code:'session_limit', sentence:'That machine is at its limit of live terminals and chats. End one and try again.'})]}
  // A machine that takes each project's own base (agentsV2), so Start is offered.
  const machines = homeExtra['/api/v2/terminal/machines'].machines.map(m => ({...m, capabilities:{...m.capabilities, agentsV2:true}}))
  return {...homeExtra, '/api/v2/terminal/machines':{machines}, '/api/v2/folder-projects':{projects:[first, second], savedWaiting:0}, '/api/v2/folder-projects/runs':run, '/api/v2/folder-projects/runs/run-long':run}

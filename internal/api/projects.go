@@ -271,7 +271,7 @@ var runMemberSentences = func() map[string]string {
 		"worktree_unsupported": "Update reet on that machine to start agents with worktrees.",
 		"git_failed":           "Git couldn't make a worktree there.",
 		"worktree_mismatch":    "That machine's answer did not match the request. Check again.",
-		"session_limit":        "The terminal session limit has been reached. End a session and try again.",
+		"session_limit":        "That machine is at its limit of live terminals and chats. End one and try again.",
 		"machine_unavailable":  "That machine is reconnecting. Try again in a moment.",
 		"machine_locked":       terminalproto.LockedSentence,
 		"unknown_machine":      "That machine isn't enrolled on this account.",

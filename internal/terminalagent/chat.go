@@ -255,6 +255,9 @@ func (s *chatSupervisor) closeOnce() {
 type chatHost struct {
 	sup  *chatSupervisor
 	link *chatLink
+	// shells counts the connection's live terminal sessions for the machine's
+	// one cap; nil (no terminal manager) counts none.
+	shells func() int
 }
 
 // chatFeatures is one control connection's negotiated chat delivery. Named
@@ -475,6 +478,8 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 	h.sup.sessions[sessionID] = cs
 	h.sup.requests[requestID] = sessionID
 	h.sup.starting[requestID] = sessionID
+	_, swapping := h.sup.swapping[sessionID]
+	live := h.sup.quotaLocked()
 	h.sup.mu.Unlock()
 	succeeded := false
 	defer func() {
@@ -486,6 +491,16 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 		}
 		h.sup.mu.Unlock()
 	}()
+	// The machine's cap is one number for terminals and chats. This chat is
+	// counted in live already, so a terminal create racing it sees it; the
+	// terminals are read without s.mu, which a terminal create takes under the
+	// manager's lock. A session changing kind keeps the slot it had.
+	if h.shells != nil && !swapping {
+		live += h.shells()
+	}
+	if !swapping && live > terminalhost.MaxLiveSessions {
+		return terminalproto.SessionChanged{}, terminalhost.ErrSessionCapacity
+	}
 
 	dir, err := terminalhost.ResolveDir(h.sup.opts.Home, in.Dir)
 	if err != nil {
@@ -690,6 +705,15 @@ func (s *chatSupervisor) quotaLocked() int {
 		}
 	}
 	return n
+}
+
+// liveFor is what a terminal create asks (ManagerOptions.OtherLive): the chats
+// holding a live slot, and whether sessionID is a session a swap is moving.
+func (s *chatSupervisor) liveFor(sessionID string) (int, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, swapping := s.swapping[sessionID]
+	return s.quotaLocked(), swapping
 }
 
 // liveTool counts this process's live sessions for one tool, across every

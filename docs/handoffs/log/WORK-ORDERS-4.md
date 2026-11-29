@@ -76,10 +76,7 @@ Send back that parse; `TestIntegrationSkillEntryIsShort` keeps `SKILL.md` under 
   and the outcome row at 390 px dark and 1440 px light were looked at.
 
 **Not checked.** A live controller with real machines and agents; a screen reader; Safari and iOS (the in-click copy is
-checked in Chromium with a stubbed clipboard). Two tests failed once each today and passed when run again, with their
-cause not found: `web/tests/gaffer-goal.e2e.mjs` on CI for #992, and
-`TestSkillBuddyFutureStagePinsReviewedGuidanceAndRefusesRunningStage` in one local full run of `internal/api`. Neither
-is on the list in `docs/handoffs/flaky-tests.md`.
+checked in Chromium with a stubbed clipboard).
 
 **Known limits.**
 
@@ -88,3 +85,21 @@ is on the list in `docs/handoffs/flaky-tests.md`.
 - The sheet's step-aside is one way: once the full review is open, approval happens there.
 - A work order pasted on an outcome whose `project:` names another project is not warned about; the pipelines join the
   outcome's project, as on any continuation.
+
+**Two failures that passed when run again, and their causes.** Both were first recorded here as unexplained, which
+the review of this pull request rightly refused. Each was then reproduced on purpose and fixed at its cause.
+
+- `web/tests/gaffer-goal.e2e.mjs` (CI for #992): the image block clicked **Chat options** before the session had
+  loaded, so on a slow run it opened a general chat's options, which the chat closes when it moves to the session.
+  Delaying `/api/v2/terminal/sessions` by 3 seconds failed it every time. The block now waits for the chat to be about
+  the session, as the suite's other blocks do. The product was right and is unchanged.
+- `TestSkillBuddyFutureStagePinsReviewedGuidanceAndRefusesRunningStage` (one local run): a real race in the product.
+  Choosing a skill for a stage wrote on the revision it had read, and the outcome supervisor writes the same record as
+  it launches a pipeline, so a choice made in that moment was refused with "The stage changed… Refresh and choose
+  again" though nothing the person chose had changed. 5 of 300 runs failed before; the route now reads again and judges
+  the stage on the record as it stands, and 300 of 300 pass. The test is unchanged.
+
+**Send back, from the same review.** A send back stopped the stage's goal before its last check, so one refused at
+that check (the pipeline moved on, or the outcome went to YOLO or was archived in between) left Gaffer no longer
+following the pipeline. The Factory page's own send back had the same fault. The goal is now stopped only once the
+send back is saved.

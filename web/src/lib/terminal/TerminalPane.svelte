@@ -51,7 +51,7 @@
   import {imageFiles,joinReferences,uploadInsertionAllowed,validateImage} from './upload'
   import {parseOsc52,formatCopySize} from './osc52'
   import {copyText} from '../clipboard'
-  import {paletteFor,terminalPalettes,searchDecorations,type CursorShape} from './themes'
+  import {paletteFor,terminalPalettes,searchDecorations,themeIsDark,type CursorShape} from './themes'
   import type {TerminalCommand} from './api'
   import {keepDraft,restoreDraft} from './drafts'
 
@@ -554,8 +554,8 @@
       if (!alive) return
       const choice = document.documentElement.dataset.theme
       const dark = choice === 'dark' || !choice && matchMedia('(prefers-color-scheme: dark)').matches
-      darkTheme=dark
       const colors:ITheme=paletteFor(palette,dark)
+      darkTheme=themeIsDark(colors)
       term.options.theme = colors
       terminalBackground=colors.background||'#101820'
       terminalForeground=colors.foreground||'#dce5ef'

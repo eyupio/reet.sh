@@ -14,6 +14,15 @@ export function paletteFor(id:string,dark:boolean):ITheme{
  return dark?terminalPalettes[2].colors:terminalPalettes[3].colors
 }
 
+// A palette can be light while the application theme is dark, and vice versa, so the highlight follows the
+// terminal's own background.
+export function themeIsDark(colors:ITheme):boolean{
+ const hex=(colors.background||'#000000').replace('#','')
+ const n=parseInt(hex.length===3?hex.split('').map(c=>c+c).join(''):hex,16)
+ const r=(n>>16)&255,g=(n>>8)&255,b=n&255
+ return (0.2126*r+0.7152*g+0.0722*b)/255<0.5
+}
+
 // Search highlights are backgrounds only: xterm keeps the text colour, so a dark theme needs a dark highlight to
 // stay readable, and the light Paper theme a light one.
 export function searchDecorations(dark:boolean){

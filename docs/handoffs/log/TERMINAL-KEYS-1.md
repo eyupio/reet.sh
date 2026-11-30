@@ -44,5 +44,5 @@ the Alt+Shift keymap, the nine-pane limit and split sizing.
 - `cd web && npm test` (138 files), `npx svelte-check` (0 errors), `npm run build`, and both e2e
   files above against a preview server all passed.
 
-**Not checked.** No full Termius/iTerm2/WezTerm comparison: the expected audit document is not on
-this branch, so this is the agreed keyboard slice rather than a gap analysis.
+**Not checked.** No full cross-product comparison: this is the agreed keyboard slice rather than a
+gap analysis.

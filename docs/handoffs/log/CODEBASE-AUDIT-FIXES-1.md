@@ -2,8 +2,7 @@
 
 A read of the whole repository (bugs, security, scale, risky code without a test, speed, and code that should not exist)
 found 19 things worth fixing. This entry covers them all. The Go fixes landed first, each with a test that fails without
-it; the dead-code removal and the web changes follow as their own commits in the same pull request, and this entry is
-extended with them.
+it; the dead-code removal and the web changes follow as their own commits in the same pull request.
 
 What changed.
 
@@ -28,6 +27,14 @@ What changed.
 4. **Off-site copies are trimmed after every run** (`internal/backup/service.go`). `pruneRemotes` returned at once when the
    count kept here was 0 ("every copy"), though each destination has its own count and the Apply retention button
    already ignored the local one.
+5. **A chat pane opens its stream again when the browser has given up on it** (`web/src/lib/terminal/chatStream.ts`,
+   `web/tests/chat-stream-reopen.e2e.mjs`). A chat pane held one `EventSource` and left recovery to the browser. The
+   browser retries only network errors: when its retry gets an HTTP error (a proxy's 502 while the controller restarts,
+   a 401) it closes the stream for good, so the pane stayed on "Reconnecting to reet…" with Send off until the page was
+   reloaded. A closed stream is now dropped and a new one opened after a jittered delay that starts near two seconds,
+   doubles with each failure up to about thirty seconds and starts again once a stream opens; `stop()` cancels a pending
+   reopen. The new browser suite answers the first read with a 502 and checks that the chat comes back; it runs in the
+   phone-chat group of `terminal-browser.yml`.
 6. **The sessions list reads the Factory sets once** (`internal/store/store_terminal.go`). The three sets that hide a
    Factory stage session no longer name a column of the session, so SQLite reads each once instead of per listed row.
    On a copy of the schema with 6,000 sessions, 30 outcomes and 20 goals one call went from 1,035 ms to 43 ms, with the
@@ -47,16 +54,6 @@ What changed.
 10. **Restore refuses while a server holds the database** (`internal/backup/restore.go`, `docs/backups.md`). After the
     command's own close, a `-wal` or `-shm` file still present means another process has the file; the command stops
     before changing anything.
-14. **No database text for strangers** (`internal/api/http_helpers.go` and seven handlers: setup, sign-up, sign-in, join,
-    reset, community, public list). A small `writeFault` logs the error and sends a fixed sentence. Signed-in handlers still
-    pass `err.Error()` on a 500 (about 170 sites); that is left alone on purpose.
-18. **Slow uploads** (`internal/api/terminal_upload.go`). The body gets two minutes of its own; a read that still runs out
-    answers 408 with `upload_slow` and a sentence the web client shows as it comes.
-19. **Three rare backup gaps** (`internal/objectstore/s3.go`, `internal/backup/config.go`, `internal/backup/restore.go`). The
-    multipart abort runs on its own thirty seconds; the backup key is written whole to a temporary file and linked into
-    place (with a plain write on a file system that has no hard links); a swap that fails at its last rename puts the old
-    database and its log back.
-
 11. **Dead Go code is gone** (60 files; the commits that start "Delete" and "Move" after the audit fixes). A scan that counts
     how often each declared name appears anywhere in the tree (tests, docs and config included) found 19 declarations
     nothing referenced and 93 production functions only tests called. All 19 are deleted, with the `Admin` and `Manager` flags on
@@ -74,16 +71,62 @@ What changed.
     of `web/src/lib/desks/tree.ts` (`docs/superpowers/plans/2026-11-16-desks.md`). A scan of the result lists only the
     four names called by the standard library or the `iota` zero as unreferenced, and 50 test-only names, each of which
     is in the kept list above.
+12. **Dead web code is gone** (`BulkBar.svelte`; `removeSkill`, `removeSkills` and `removeConfirmingNoCopy` in `api.ts`;
+    `setupBatchStateLabel`; `contextKeyWidth` and `CONTEXT_KEY_STEP`; and the tests that only called them). Nothing
+    imported or called them: `SkillsBulkBar.svelte` replaced the bulk bar, the Skills page deletes through
+    `deleteSkills`, the setup panel words a batch through `setupBatchSummary`, and the context panel's separator is the
+    shared `PanelResizer`, which already handles the arrow keys, Home and End. The server routes the removed client
+    functions called (`DELETE /api/skill` and `POST /api/skills/remove`) are left in place.
+13. **One favourite-model read for five screens** (`web/src/lib/favouriteModels.ts`, used by Start an agent, the Home
+    composer, the launch bar, Add a project and the Account page). Four of them carried their own copy of the read (a
+    sequence guard, a ten-second race, a queue for stars) and the copies had drifted: an expired sign-in in the Home
+    composer showed a model note instead of the sign-in screen, and the launch bar showed nothing when the read failed.
+    Now a 401 goes to the page's signed-out handler, any other failure leaves "Couldn’t read your favourite models just
+    now." in the picker's status line, an older answer never replaces a newer star, and a refused star or default puts
+    back only its own row and shows the server's sentence when it sent one. Add a project and the Account page had no
+    time limit on the read; they give up after ten seconds like the others. The launch bar's own sign-in check looked for
+    a `TerminalError`, but these calls throw `UnauthorizedError`, so it never matched. The Account page keeps its own
+    changes (one at a time, with the list's version) and shares only the read.
+14. **No database text for strangers** (`internal/api/http_helpers.go` and seven handlers: setup, sign-up, sign-in, join,
+    reset, community, public list). A small `writeFault` logs the error and sends a fixed sentence. Signed-in handlers still
+    pass `err.Error()` on a 500 (about 170 sites); that is left alone on purpose.
+15. **One prompt menu, one machine label, one day label** (`web/src/lib/prompts/promptMenu.svelte.ts`, `hostLabel` in
+    `web/src/lib/projects.ts`, `dayLabel` in `web/src/lib/clineUsage.ts`). The saved-prompts menu a backslash token opens
+    was copied into the launch bar, the Home composer, Start an agent and the chat pane, down to the error string of its
+    library read; its state and keys now live once, each page says when the menu may not open and puts a picked prompt into
+    its own field. `hostOf` was defined eight times with different fallbacks, so one machine could be named differently on
+    different screens; `hostLabel` is the one lookup and the caller says the fallback. Session lists fall back to the
+    machine's id (the Add a running session dialog said "a machine"); the launch sentence keeps "a machine", the project
+    strip keeps "machine not enrolled" and the run view keeps its own phrase. The OpenCode usage page's `dayLabel` was a
+    copy of the Cline page's and now uses it.
+17. **Polls stop on a hidden tab, and the Desks page keeps its newest list** (`web/src/lib/visiblePoll.ts`,
+    `web/src/lib/desks/DesksPage.svelte`). Five polls ran on a hidden tab: the goal read in Gaffer's goal panel and chat
+    widget, the machine list while a move is fenced, a desk pane's log status, and the machine list in the outcome plan.
+    `visiblePoll` runs a poll on its interval only while the tab is visible, and once when it becomes visible again. The
+    Desks page numbered none of its list reads, so a poll's older answer that landed after a rename, delete or create had
+    refreshed the list put the changed desk back until the next poll; only the newest read may show its answer now, as on
+    Home and the session board.
+18. **Slow uploads** (`internal/api/terminal_upload.go`). The body gets two minutes of its own; a read that still runs out
+    answers 408 with `upload_slow` and a sentence the web client shows as it comes.
+19. **Three rare backup gaps** (`internal/objectstore/s3.go`, `internal/backup/config.go`, `internal/backup/restore.go`). The
+    multipart abort runs on its own thirty seconds; the backup key is written whole to a temporary file and linked into
+    place (with a plain write on a file system that has no hard links); a swap that fails at its last rename puts the old
+    database and its log back.
 
 What was checked.
 
-- Every fix above has a test that fails without it, and each was seen to fail first: the settings test lists the missing
+- Every Go fix above has a test that fails without it, and each was seen to fail first: the settings test lists the missing
   names; the slow-tmux test was also run against the old condition; the others fail on the old code with the symptom named
   here. `go vet ./...` and `gofmt` are clean.
 - The sessions query was compared with the old one on a copy of the migrated schema holding 6,000 generated sessions, for
   five direct links and for the whole visible set, as well as by the store's own listing test.
 - Tests for the packages touched ran without `-race`: `internal/api`, `backup`, `gaffer`, `lifecycle`, `netguard`,
-  `objectstore`, `oidc`, `skillfetch`, `store`, `terminalhost`, `cmd/...` and `web`.
+  `objectstore`, `oidc`, `skillfetch`, `store`, `terminalhost`, `cmd/...` and `web`. After the web changes landed, the
+  packages whose tests read the web sources (`internal/desk`, `gaffer`, `terminalproto`, `terminalagent`, `web` and
+  `scripts`) ran again and passed.
+- The web tree: `npm run check` (142 test files and `svelte-check`, no errors). The chat stream's unit test fails two of
+  its 18 cases on the old `chatStream.ts` and passes on the new one. The browser suites `chat-stream-reopen`,
+  `start-agent`, `launch` and `desks` pass against a built UI (`desks` takes about four minutes on its own).
 
 What was not checked.
 
@@ -91,3 +134,4 @@ What was not checked.
   `reet install` on Docker (neither is available here); the test reads the Compose file as text.
 - The NAT64 and 6to4 cases of finding 8 are tested as address checks. No NAT64 network was available.
 - The 408 answer of finding 18 is tested with a body that fails as a read deadline does, not with a real slow client.
+- The full terminal browser run (`terminal.e2e.mjs`, started by `REET_BROWSER_TESTS=1`) was not run here; CI runs it.

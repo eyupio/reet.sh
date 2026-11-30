@@ -82,13 +82,6 @@ func (c *repoClones) clock() time.Time {
 	return time.Now()
 }
 
-// setClock replaces the clock the jobs are timed by (tests).
-func (c *repoClones) setClock(now func() time.Time) {
-	c.mu.Lock()
-	c.now = now
-	c.mu.Unlock()
-}
-
 // forgetEnded drops jobs that ended more than cloneKept ago. Callers hold mu.
 func (c *repoClones) forgetEnded() {
 	now := c.clock()

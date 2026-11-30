@@ -70,7 +70,7 @@ func TestPlanOutcomeReturnsAnEditablePlanFromTheTypedObjectiveOnly(t *testing.T)
 	if len(bodies) != 1 {
 		t.Fatalf("provider requests: %d", len(bodies))
 	}
-	for _, want := range []string{"Ship CSV export for billing.", "Project: billing", "propose_sessions", "at most 3 sessions", "Do not merge."} {
+	for _, want := range []string{"Ship CSV export for billing.", "Project: billing", "propose_sessions", "at most 3 sessions", "another's input", "Do not merge."} {
 		if !strings.Contains(bodies[0], want) {
 			t.Fatalf("provider request lacks %q: %s", want, bodies[0])
 		}

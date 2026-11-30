@@ -8,6 +8,7 @@
   // whether the copy it took really was taken fenced rather than assuming so.
   import { backupDownloadUrl, getFenceMachines, liftFence, raiseFence, runBackupNow, setFenceAddress, type BackupItem } from './api'
   import ConfirmDialog from './ConfirmDialog.svelte'
+  import { visiblePoll } from './visiblePoll'
   import PasswordInput from './PasswordInput.svelte'
   import {
     COPY_PASSWORD_MIN, addressProblem, cleanAddress, copyPasswordProblem, copySource, finalCopy, followProblem, machineMoveState,
@@ -73,10 +74,10 @@
       }
     }
     void load()
-    const timer = setInterval(load, 10_000)
+    const stopPoll = visiblePoll(load, 10_000)
     return () => {
       stopped = true
-      clearInterval(timer)
+      stopPoll()
     }
   })
 

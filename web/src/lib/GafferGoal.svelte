@@ -2,6 +2,7 @@
  import {onMount,tick} from 'svelte'
  import {getGafferGoal,setupGafferGoal,controlGafferGoal,type GafferGoalView} from './api'
  import {formatWhen} from './time'
+ import {visiblePoll} from './visiblePoll'
  import ConfirmDialog from './ConfirmDialog.svelte'
  import GafferProse from './GafferProse.svelte'
  import ImageAttachment from './ImageAttachment.svelte'
@@ -40,7 +41,7 @@
    const usual=readFloorDefaults(userId,BUILT_IN_GOAL_PROMPTS[0].text)
    text=usual.text;maxReviews=usual.maxReviews;hours=usual.hours
    void save()
-  });const timer=setInterval(()=>{if(!busy&&view?.goal?.state==='active')void load()},4000);return()=>{epoch++;controller?.abort();clearInterval(timer)}})
+  });const stopPoll=visiblePoll(()=>{if(!busy&&view?.goal?.state==='active')void load()},4000);return()=>{epoch++;controller?.abort();stopPoll()}})
  function usePrompt(value:string){
   const prompt=BUILT_IN_GOAL_PROMPTS.find(item=>`builtin:${item.id}`===value)
   const saved=userPrompts.find(item=>`user:${item.id}`===value)

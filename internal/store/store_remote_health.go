@@ -29,9 +29,6 @@ func (s *Store) SaveRemoteHealthMinuteFor(uid int64, in RemoteHealthMinute) erro
 func (s *Store) SaveRemoteHealthMinuteForContext(ctx context.Context, uid int64, in RemoteHealthMinute) error {
 	return s.saveRemoteHealthMinuteContext(ctx, uid, in, time.Now())
 }
-func (s *Store) saveRemoteHealthMinuteAt(uid int64, in RemoteHealthMinute, at time.Time) error {
-	return s.saveRemoteHealthMinuteContext(context.Background(), uid, in, at)
-}
 func (s *Store) saveRemoteHealthMinuteContext(ctx context.Context, uid int64, in RemoteHealthMinute, at time.Time) error {
 	validIdentity := terminalproto.ValidID(in.AgentID) &&
 		terminalproto.ValidCounter(in.Generation) && terminalproto.ValidCounter(in.Revision)

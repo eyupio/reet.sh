@@ -101,6 +101,7 @@ exclude_docs: |
   research/
   handoffs/
   superpowers/
+  desk-terminal-ux-audit.md
   handoff-golang-code-style.md
   loading.md
   roadmap.md

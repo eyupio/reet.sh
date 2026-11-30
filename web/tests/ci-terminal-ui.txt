@@ -30,6 +30,7 @@ admin-notifications
 admin-backups
 admin-settings
 admin-activity
+admin-system-skills
 account-sessions
 account-tokens
 account-profile

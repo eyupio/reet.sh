@@ -151,14 +151,6 @@ func (o *Orchestrator) Resume() error {
 	return nil
 }
 
-// Driving reports whether the batch has a driver.
-func (o *Orchestrator) Driving(uid int64, batchID string) bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	_, ok := o.runs[batchKey{uid, batchID}]
-	return ok
-}
-
 // Done is closed when the orchestrator is closed.
 func (o *Orchestrator) Done() <-chan struct{} { return o.ctx.Done() }
 

@@ -75,7 +75,7 @@
   // size, once the drag ends (holdSize).
   let sizeSender: ResizeSender | undefined
   $effect(()=>{const held=holdSize;sizeSender?.hold(held)})
-  let query = $state(''), searching = $state(false), searchResults = $state({resultIndex:-1,resultCount:0}), searchStatus = $derived(!query?'':searchResults.resultCount>0?(searchResults.resultIndex>=0?`${searchResults.resultIndex+1} / ${searchResults.resultCount}`:`${searchResults.resultCount} matches`):'No matches'), fontSize = $state(14), maximised = $state(false)
+  let query = $state(''), searching = $state(false), searchResults = $state({resultIndex:-1,resultCount:0}), searchStatus = $derived(!query?'':searchResults.resultCount>0?(searchResults.resultIndex>=0?`${searchResults.resultIndex+1} / ${searchResults.resultCount}`:`${searchResults.resultCount} matches`):'No matches'), fontSize = $state(14), maximised = $state(false), darkTheme=$state(true)
   let contextMenu = $state<{x:number;y:number}|null>(null), menu = $state<HTMLElement>(), hasSelection = $state(false)
   const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform)
   let feedback = $state(''), terminalBackground=$state('#101820'),terminalForeground=$state('#dce5ef')
@@ -193,10 +193,18 @@
   }
   function find(next=true) {
     if(!query){searchResults={resultIndex:-1,resultCount:0};search?.clearDecorations();return}
-    const options={caseSensitive:false,regex:false,decorations:searchDecorations}
+    const options={caseSensitive:false,regex:false,decorations:searchDecorations(darkTheme)}
     if(next)search?.findNext(query,options);else search?.findPrevious(query,options)
   }
   function closeSearch(){searching=false;query='';searchResults={resultIndex:-1,resultCount:0};search?.clearDecorations();terminal?.focus()}
+  function escapeFrom(event:KeyboardEvent) {
+    if(event.key!=='Escape'||document.querySelector('dialog[open]'))return
+    const active=document.activeElement
+    if(searching&&pane?.contains(active)){event.preventDefault();closeSearch();return}
+    // A background pane keeps its snapshot: Escape there belongs to the terminal being typed in.
+    if(!scrollbackOpen||(active instanceof Element&&active.closest('.pane')&&!pane?.contains(active)))return
+    event.preventDefault();void closeScrollback()
+  }
   function changeFont(delta:number) { fontSize=Math.min(FONT_MAX,Math.max(FONT_MIN,fontSize+delta));if(terminal)terminal.options.fontSize=fontSize;try{localStorage.setItem('reet-terminal-font',String(fontSize))}catch{/* preferences are optional */}fitTerminal?.() }
   // A panel above the pane that holds the person's focus (the session screen's context panel, [data-keeps-focus]) keeps it:
   // the terminal never takes focus from it on its own.
@@ -479,7 +487,7 @@
       get live(){return live},get scrollback(){return scrollbackOpen},get searching(){return searching},
       get uploadsSupported(){return uploadsSupported},get uploadsOff(){return uploadsOff},get skills(){return !!session.tool},get skillsOff(){return skillsOff},
       earlierOutput:toggleScrollback,compose:openCompose,
-      search:()=>{if(scrollbackOpen)pane?.querySelector<HTMLInputElement>('[aria-label="Find in earlier output"]')?.focus();else searching=!searching},
+      search:()=>{if(scrollbackOpen)pane?.querySelector<HTMLInputElement>('[aria-label="Find in earlier output"]')?.focus();else if(searching)closeSearch();else searching=true},
       copy:()=>void copy(),copyScreen:()=>void copyBuffer('screen'),selectText:openSelect,paste:()=>void readClipboard(),attach:chooseImages,interrupt,
       commands:()=>commandsOpen=true,prompts:opener=>{promptButton=opener;promptsOpen=true},openSkills,
       appearance:()=>appearanceOpen=true,history:()=>historyOpen=true,focus:()=>terminal?.focus(),
@@ -520,7 +528,7 @@
       if(shortcut==='context-menu'){event.preventDefault();openKeyboardContext();return false}
       if(shortcut==='native-paste')return false
       if(shortcut==='copy'){event.preventDefault();void copy();return false}
-      if(shortcut==='search'){event.preventDefault();searching=!searching;return false}
+      if(shortcut==='search'){event.preventDefault();if(searching)closeSearch();else searching=true;return false}
       return true
     })
     const selection=term.onSelectionChange(()=>{
@@ -546,6 +554,7 @@
       if (!alive) return
       const choice = document.documentElement.dataset.theme
       const dark = choice === 'dark' || !choice && matchMedia('(prefers-color-scheme: dark)').matches
+      darkTheme=dark
       const colors:ITheme=paletteFor(palette,dark)
       term.options.theme = colors
       terminalBackground=colors.background||'#101820'
@@ -593,7 +602,7 @@
   })
 </script>
 
-<svelte:window onclick={event=>{if(contextMenu&&event.target instanceof Node&&!menu?.contains(event.target))contextMenu=null}} onblur={()=>contextMenu=null} onkeydown={event=>{if(event.key!=='Escape'||document.querySelector('dialog[open]'))return;if(searching&&pane?.contains(document.activeElement)){event.preventDefault();closeSearch()}else if(scrollbackOpen){event.preventDefault();void closeScrollback()}}} />
+<svelte:window onclick={event=>{if(contextMenu&&event.target instanceof Node&&!menu?.contains(event.target))contextMenu=null}} onblur={()=>contextMenu=null} onkeydown={escapeFrom} />
 <section class="pane" class:maximised class:keyboard class:bare={!chrome} bind:this={pane} onpointerdown={noteGesture} role={maximised?'dialog':'region'} aria-modal={maximised?true:undefined} tabindex="-1" aria-label={`${session.title} · Terminal on ${host}`} style={`--terminal-viewport:${viewportHeight}px;--terminal-top:${viewportTop}px;--terminal-font-size:${fontSize}px;--terminal-bg:${terminalBackground};--terminal-fg:${terminalForeground}`} data-connection-state={connectionState}>
   {#if chrome}<header><div class="identity"><span class="terminal-icon" aria-hidden="true">›_</span><strong>{session.title}</strong><span class="host" title={`${user ? user+'@' : ''}${host}`}>{user ? `${user}@` : ''}{host}</span></div><div class="controls"><span class="state" class:live><span aria-hidden="true">●</span> {stateLabel}</span>{#if live}<button type="button" onclick={()=>connection?.detach()}>Disconnect</button>{:else if connectionState==='taken_over'}<button type="button" class="continue" onclick={()=>void connection?.connect(true)}>Continue here</button>{:else if connectionState==='detached'}<button type="button" onclick={()=>void connection?.connect()}>Reconnect</button>{:else if connectionState==='reconnecting'}<button type="button" onclick={()=>connection?.recover()}>Retry now</button>{/if}{#if onrename||onend||onarchive&&terminalArchivable(session.state)}<details class="session-menu"><summary>Manage</summary><div>{#if onrename}<button disabled={actionDisabled} onclick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');onrename?.()}}>Rename</button>{/if}{#if onend}<button class="end" disabled={actionDisabled||!['creating','running','end_requested'].includes(session.state)} onclick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');onend?.()}}>{session.state==='end_requested'?'Retry end request':'End session'}</button>{/if}{#if onarchive&&terminalArchivable(session.state)}<button disabled={archiveDisabled} onclick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');onarchive?.()}}>Remove from history</button>{/if}</div></details>{/if}</div></header>{/if}
   {#if message&&(chrome||connectionState!=='taken_over')}<p class="connection-message" role="status">{message}</p>{/if}
@@ -603,7 +612,7 @@
       {#if onsessions&&(!sessionsVisible||maximised)}<button class="show-sessions" onclick={toggleSessions} aria-label="Show sessions" title="Show session sidebar"><span aria-hidden="true">›</span><span>Show sessions</span></button>{/if}
       <button onclick={()=>toggleScrollback()} aria-label="Earlier output" aria-pressed={scrollbackOpen} title={scrollbackOpen?"Back to live output":"Scroll earlier terminal output · Shift+PageUp"}><TerminalIcon name="history"/><span>Earlier output</span></button>
       <button bind:this={composeButton} onclick={openCompose} disabled={scrollbackOpen} aria-haspopup="dialog" aria-label={composeDraft?'Compose, unsent message kept':'Compose'} data-kept={composeDraft?'':undefined} title={composeDraft?'Your unsent message is kept. Open it to finish or send it.':'Write or dictate a message, then send it as one paste'}><TerminalIcon name="compose"/><span class="tool-label">Compose</span></button>
-      <button onclick={()=>{if(scrollbackOpen)pane?.querySelector<HTMLInputElement>('[aria-label="Find in earlier output"]')?.focus();else searching=!searching}} aria-expanded={searching} aria-label="Search" title="Search terminal output · Ctrl+Shift+F / Cmd+Shift+F"><TerminalIcon name="search"/><span class="tool-label">Search</span></button>
+      <button onclick={()=>{if(scrollbackOpen)pane?.querySelector<HTMLInputElement>('[aria-label="Find in earlier output"]')?.focus();else if(searching)closeSearch();else searching=true}} aria-expanded={searching} aria-label="Search" title="Search terminal output · Ctrl+Shift+F / Cmd+Shift+F"><TerminalIcon name="search"/><span class="tool-label">Search</span></button>
       <button onclick={()=>void copy()} aria-label="Copy selection" title="Copy selected output"><TerminalIcon name="copy"/><span class="tool-label">Copy</span></button>
       <button onclick={()=>void copyBuffer('screen')} disabled={scrollbackOpen} aria-label="Copy screen" title="Copy the visible screen"><TerminalIcon name="screen"/><span class="tool-label">Screen</span></button>
       <button onclick={openSelect} disabled={scrollbackOpen} aria-label="Select text" title="Select terminal text"><TerminalIcon name="select"/><span class="tool-label">Select text</span></button>

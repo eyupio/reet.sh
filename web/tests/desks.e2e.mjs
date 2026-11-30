@@ -1324,8 +1324,8 @@ try {
   {
     sockets.get('sess-a').socket.send(Buffer.from('\x1b[2J\x1b[Hneedle one needle two needle three\r\n'))
     await expect(pane('pane-a')).toContainText('needle one')
-    // Let xterm finish the write so its parse handler cannot re-find after the search opens.
-    await page.waitForTimeout(300)
+    // Let xterm finish the write and its 200 ms re-highlight so it cannot re-find after the search opens.
+    await page.waitForTimeout(800)
     const sentBefore = ['a', 'b', 'c'].map(x => sockets.get(`sess-${x}`).input.length)
     // Ctrl+Shift+F opens the search from the terminal, with its field focused.
     await page.keyboard.press('Control+Shift+F')
@@ -1337,6 +1337,13 @@ try {
     await expect(pane('pane-a').getByText('2 / 3', { exact: true })).toBeVisible()
     await find.press('Shift+Enter')
     await expect(pane('pane-a').getByText('1 / 3', { exact: true })).toBeVisible()
+    // The keyboard toggle closes search too, and drops the query and its highlights the way Escape does.
+    await pane('pane-a').locator('textarea').focus()
+    await page.keyboard.press('Control+Shift+F')
+    await expect(find).toHaveCount(0)
+    await page.keyboard.press('Control+Shift+F')
+    await expect(find).toBeFocused()
+    await expect(find).toHaveValue('')
     // An empty query clears the status and the decorations; no match says so and turns the arrows off.
     await find.fill('')
     await expect(pane('pane-a').getByText('1 / 3', { exact: true })).toHaveCount(0)
@@ -1353,7 +1360,7 @@ try {
     // Above xterm's highlight limit the status keeps the count and drops the position.
     sockets.get('sess-a').socket.send(Buffer.from('\x1b[2J\x1b[H' + 'needle\r\n'.repeat(1001) + 'end-of-many\r\n'))
     await expect(pane('pane-a')).toContainText('end-of-many')
-    await page.waitForTimeout(300)
+    await page.waitForTimeout(800)
     await page.keyboard.press('Control+Shift+F')
     await expect(find).toBeFocused()
     await find.fill('needle')
@@ -1399,6 +1406,16 @@ try {
     await expect(snapshot).toHaveCount(0)
     await expect(pane('pane-a').locator('textarea')).toBeFocused()
     expect(['a', 'b', 'c'].map(x => sockets.get(`sess-${x}`).input.length)).toEqual(sentBefore)
+    // A snapshot left open in another pane does not swallow Escape from the terminal being typed in.
+    await pane('pane-a').locator('.xterm').click()
+    await page.keyboard.press('Shift+PageUp')
+    await expect(snapshot).toBeVisible()
+    await pane('pane-b').locator('.xterm').click()
+    await page.keyboard.press('Escape')
+    await expect(snapshot).toBeVisible()
+    await pane('pane-a').getByRole('region', { name: 'Scrollable terminal output' }).focus()
+    await page.keyboard.press('Escape')
+    await expect(snapshot).toHaveCount(0)
   }
   console.log('ok - live search, the actions menu and earlier output all work from the keyboard')
 

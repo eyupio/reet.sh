@@ -14,5 +14,10 @@ export function paletteFor(id:string,dark:boolean):ITheme{
  return dark?terminalPalettes[2].colors:terminalPalettes[3].colors
 }
 
-// Search highlights sit over any palette; keep them readable in both themes.
-export const searchDecorations={matchBackground:'#e7c66e',matchBorder:'#b38a2a',matchOverviewRuler:'#b38a2a',activeMatchBackground:'#fc9c54',activeMatchBorder:'#211b17',activeMatchColorOverviewRuler:'#fc9c54'}
+// Search highlights are backgrounds only: xterm keeps the text colour, so a dark theme needs a dark highlight to
+// stay readable, and the light Paper theme a light one.
+export function searchDecorations(dark:boolean){
+ return dark
+  ? {matchBackground:'#5b4a12',matchBorder:'#e7c66e',matchOverviewRuler:'#e7c66e',activeMatchBackground:'#8a5a12',activeMatchBorder:'#ffd27a',activeMatchColorOverviewRuler:'#ffd27a'}
+  : {matchBackground:'#e7c66e',matchBorder:'#b38a2a',matchOverviewRuler:'#b38a2a',activeMatchBackground:'#fc9c54',activeMatchBorder:'#211b17',activeMatchColorOverviewRuler:'#fc9c54'}
+}

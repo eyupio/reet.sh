@@ -312,3 +312,10 @@ func (s *Store) attachHiddenTags(skills []Skill) error {
 	}
 	return rows.Err()
 }
+
+// CanResumeACPSessionFor reports whether acpSessionID is the stored handle of
+// one of this account's closed structured sessions on agentID. It stops a
+// crafted resumeAcp from loading another project's OpenCode history.
+func (s *Store) CanResumeACPSessionFor(uid int64, agentID, acpSessionID, dir string) (bool, error) {
+	return s.CanResumeACPToolSessionFor(uid, agentID, "opencode", acpSessionID, dir)
+}

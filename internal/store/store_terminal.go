@@ -1147,13 +1147,6 @@ func (s *Store) FailTerminalCreateWithResultFor(uid int64, agentID, requestID st
 	})
 }
 
-// CanResumeACPSessionFor reports whether acpSessionID is the stored handle of
-// one of this account's closed structured sessions on agentID. It stops a
-// crafted resumeAcp from loading another project's OpenCode history.
-func (s *Store) CanResumeACPSessionFor(uid int64, agentID, acpSessionID, dir string) (bool, error) {
-	return s.CanResumeACPToolSessionFor(uid, agentID, "opencode", acpSessionID, dir)
-}
-
 // CanResumeACPToolSessionFor binds a native history handle to the tool as well
 // as the account, machine, folder and closed structured session that owns it.
 func (s *Store) CanResumeACPToolSessionFor(uid int64, agentID, tool, acpSessionID, dir string) (bool, error) {

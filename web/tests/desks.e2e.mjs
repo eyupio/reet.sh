@@ -1324,6 +1324,8 @@ try {
   {
     sockets.get('sess-a').socket.send(Buffer.from('\x1b[2J\x1b[Hneedle one needle two needle three\r\n'))
     await expect(pane('pane-a')).toContainText('needle one')
+    // Let xterm finish the write so its parse handler cannot re-find after the search opens.
+    await page.waitForTimeout(300)
     const sentBefore = ['a', 'b', 'c'].map(x => sockets.get(`sess-${x}`).input.length)
     // Ctrl+Shift+F opens the search from the terminal, with its field focused.
     await page.keyboard.press('Control+Shift+F')
@@ -1347,6 +1349,21 @@ try {
     await expect(find).toHaveCount(0)
     await expect(pane('pane-a').locator('textarea')).toBeFocused()
     expect(['a', 'b', 'c'].map(x => sockets.get(`sess-${x}`).input.length)).toEqual(sentBefore)
+
+    // Above xterm's highlight limit the status keeps the count and drops the position.
+    sockets.get('sess-a').socket.send(Buffer.from('\x1b[2J\x1b[H' + 'needle\r\n'.repeat(1001) + 'end-of-many\r\n'))
+    await expect(pane('pane-a')).toContainText('end-of-many')
+    await page.waitForTimeout(300)
+    await page.keyboard.press('Control+Shift+F')
+    await expect(find).toBeFocused()
+    await find.fill('needle')
+    await expect(pane('pane-a').getByText('1 / 1000', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Previous match', exact: true }).click()
+    await expect(pane('pane-a').getByText('1000 matches', { exact: true })).toBeVisible()
+    // Escape works from the search controls, not only from its field.
+    await page.keyboard.press('Escape')
+    await expect(find).toHaveCount(0)
+    await expect(pane('pane-a').locator('textarea')).toBeFocused()
 
     // Shift+F10 and the ContextMenu key open the actions menu, with its first enabled item focused.
     await page.keyboard.press('Shift+F10')

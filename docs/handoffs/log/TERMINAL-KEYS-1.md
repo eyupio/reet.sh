@@ -34,10 +34,13 @@ the Alt+Shift keymap, the nine-pane limit and split sizing.
 - `web/tests/terminal.test.mjs`: `ContextMenu` / `Shift+F10` classify as `context-menu`, and
   Ctrl/Meta/Alt variants stay terminal input.
 - `web/tests/desks.e2e.mjs`: keyboard search with match position, Enter, Shift+Enter, empty query,
-  no matches, Escape; the actions menu by both keys including viewport clamping; Escape from both
-  earlier-output states; and focus following tab chords.
+  no matches, the `N matches` count above xterm's highlight limit, and Escape from the field and the
+  search controls; the actions menu by both keys including viewport clamping and first-item focus;
+  Escape from both earlier-output states; and focus following tab chords.
 - `web/tests/terminal-workspace.e2e.mjs`: the same keyboard search, actions menu and earlier-output
-  Escape through the normal, non-shared toolbar.
+  Escape through the normal, non-shared toolbar; search of the local buffer while disconnected
+  sending no input; and Escape while earlier output is loading, empty, showing a previous snapshot
+  after a failed refresh, and loaded.
 - `cd web && npm test` (138 files), `npx svelte-check` (0 errors), `npm run build`, and both e2e
   files above against a preview server all passed.
 

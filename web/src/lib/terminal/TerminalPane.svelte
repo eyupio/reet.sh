@@ -209,7 +209,7 @@
   // A panel above the pane that holds the person's focus (the session screen's context panel, [data-keeps-focus]) keeps it:
   // the terminal never takes focus from it on its own.
   const focusHeldElsewhere=()=>!!document.activeElement?.closest('[data-keeps-focus]')
-  function restoreFocus() { if(visible&&alive&&!scrollbackOpen&&!pendingPaste&&!document.querySelector('dialog[open]')&&!focusHeldElsewhere())terminal?.focus() }
+  function restoreFocus() { if(visible&&alive&&!scrollbackOpen&&!pendingPaste&&!contextMenu&&!document.querySelector('dialog[open]')&&!focusHeldElsewhere())terminal?.focus() }
   async function copy() { const text=scrollbackOpen?window.getSelection()?.toString():terminal?.getSelection();if(!text){feedback='Select terminal text first.';return}try{await navigator.clipboard.writeText(text);feedback='Selection copied.'}catch{feedback='Clipboard access was denied. Use your browser’s copy command.'}finally{restoreFocus()} }
   async function copyBuffer(kind:'screen'|'50'|'200'|'all') {
     if(scrollbackOpen){feedback='Return to live output before copying.';return}

@@ -254,7 +254,11 @@ func TestPaneLogCopierRefusesAnythingButThePrivateFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	shared := filepath.Join(dir, "shared.log")
-	if err := os.WriteFile(shared, nil, 0o644); err != nil {
+	if err := os.WriteFile(shared, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Chmod, not the create mode: a umask of 077 would otherwise leave it 0600, which the copier rightly accepts.
+	if err := os.Chmod(shared, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	fifo := filepath.Join(dir, "fifo.log")

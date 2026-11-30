@@ -1387,9 +1387,10 @@ try {
     await expect(find).toBeFocused()
     await find.fill('needle')
     await expect(pane('pane-a').getByText('1 / 3', { exact: true })).toBeVisible()
-    // The search form changes the pane's size, so xterm runs its 200 ms re-highlight. Let it settle, or it
-    // re-finds the active match after Enter and undoes the move to the next one.
-    await page.waitForTimeout(300)
+    // The search form changes the pane's size, so xterm runs its 200 ms re-highlight and reselects the match.
+    // Let it settle, or it re-finds the active match after Enter and undoes the move to the next one.
+    await page.waitForTimeout(800)
+    await expect(pane('pane-a').getByText('1 / 3', { exact: true })).toBeVisible()
     await find.press('Enter')
     await expect(pane('pane-a').getByText('2 / 3', { exact: true })).toBeVisible()
     await find.press('Shift+Enter')

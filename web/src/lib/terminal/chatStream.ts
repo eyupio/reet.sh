@@ -5,6 +5,9 @@ import { applyChatEvent, resetChat, type ChatEvent, type ChatState } from '../ch
 /** A stream's events wait this long, or until BATCH_MAX have arrived, before they are applied together. */
 export const BATCH_MS = 16
 export const BATCH_MAX = 1000
+/** A stream the browser has given up on is opened again after about this long, doubling with each failure up to the cap. */
+export const REOPEN_MS = 2000
+export const REOPEN_MAX_MS = 30000
 // The controller sends a ping event every 15 s. Once one is heard on a stream, this long with no event at all means the
 // stream is dead. A check that runs late means the page was asleep or throttled, so it waits one more ping before it judges.
 const pingEvery = 15_000, silenceLimit = 35_000, lateBy = 5_000
@@ -41,7 +44,10 @@ export function createChatStream(options: ChatStreamOptions) {
   let pendingEvents: ChatEvent[] = []
   let flushTimer: ReturnType<typeof setTimeout> | undefined
   let settleTimer: ReturnType<typeof setTimeout> | undefined
+  let reopenTimer: ReturnType<typeof setTimeout> | undefined
+  let reopenDelay = REOPEN_MS
   function stopSettle() { if (settleTimer !== undefined) { clearTimeout(settleTimer); settleTimer = undefined } }
+  function stopReopen() { if (reopenTimer !== undefined) { clearTimeout(reopenTimer); reopenTimer = undefined } }
   function stopFlush() {
     if (flushTimer !== undefined) { clearTimeout(flushTimer); flushTimer = undefined }
   }
@@ -102,13 +108,21 @@ export function createChatStream(options: ChatStreamOptions) {
     stream.addEventListener('reset', ((event: MessageEvent) => { if (pinged) heard(); readReset(event) }) as EventListener)
     stream.addEventListener('chat', ((event: MessageEvent) => { if (pinged) heard(); readEvent(event) }) as EventListener)
     stream.addEventListener('ping', () => { pinged = true; heard() })
-    stream.onopen = () => { setChat({ ...chat(), connection: 'open' }) }
+    stream.onopen = () => { stopReopen(); reopenDelay = REOPEN_MS; setChat({ ...chat(), connection: 'open' }) }
     // The browser reconnects a stream it reports dropped; the new connection is judged again after its first ping.
-    stream.onerror = () => { if (alive) dropped() }
+    stream.onerror = () => {
+      if (!alive) return
+      dropped()
+      // 2 is EventSource.CLOSED (the Node tests have no such global): after an HTTP error (a 502, a 401) the browser never retries.
+      if (stream.readyState !== 2) return
+      closeStream()
+      reopenTimer = setTimeout(() => { reopenTimer = undefined; open() }, reopenDelay * (0.75 + Math.random() / 2))
+      reopenDelay = Math.min(reopenDelay * 2, REOPEN_MAX_MS)
+    }
   }
   return {
     start: open,
     /** Drops what is waiting and closes the stream; nothing it holds fires afterwards. */
-    stop() { alive = false; pendingEvents = []; stopFlush(); stopSettle(); closeStream() },
+    stop() { alive = false; pendingEvents = []; stopFlush(); stopSettle(); stopReopen(); closeStream() },
   }
 }

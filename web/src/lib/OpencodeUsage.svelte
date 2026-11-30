@@ -3,8 +3,9 @@
   // messages added up per day and per model, with the cost opencode stored.
   import { onMount } from 'svelte'
   import { req, UnauthorizedError } from './api'
+  import { dayLabel } from './clineUsage'
   import {
-    dayLabel, modelName, money, summaryLine, tokenTotal,
+    modelName, money, summaryLine, tokenTotal,
     type OpencodeDay, type OpencodeModel, type OpencodeTokens, type OpencodeUsage,
   } from './opencodeUsage'
 

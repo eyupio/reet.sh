@@ -17,14 +17,13 @@
     type BranchesResult, type FolderProject, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { formatImageSize, imageFiles, imagePrompt, MAX_IMAGES, MAX_IMAGE_TOTAL_BYTES, validateImage } from '../terminal/upload'
   import { rememberUpload } from '../terminal/thumbs'
-  import { memberLine, runPending, STARTED_MEANS, type ProjectRun } from '../projects'
+  import { hostLabel, memberLine, runPending, STARTED_MEANS, type ProjectRun } from '../projects'
   import { keyboardLikelyOpen, PHONE_SCREEN, ViewportTracker, browserViewport } from '../terminal/sizing'
   import { chromeFocus } from '../shell/chrome.svelte'
   import SlotPicker, { type SlotOption } from './SlotPicker.svelte'
  import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
  import PromptPicker from '../prompts/PromptPicker.svelte'
- import { readPromptLibrary, type PromptLibrary } from '../prompts/library'
- import { promptTrigger, replacePromptTrigger } from '../terminal/prompts'
+ import { PromptMenu } from '../prompts/promptMenu.svelte'
  import { insertSkillPrompt } from '../skillPrompt'
   import YoloDialog from './YoloDialog.svelte'
   import LaunchRepoDialog from './LaunchRepoDialog.svelte'
@@ -138,28 +137,8 @@
   const life = new AbortController()
   let form = $state<HTMLFormElement>(), field = $state<HTMLTextAreaElement>(), startButton = $state<HTMLButtonElement>()
   // Your saved prompts: a backslash token opens them above the bar; the Prompts button opens the full picker.
-  let promptMenu = $state<{ start: number; query: string } | null>(null)
-  let promptLibrary = $state<PromptLibrary | null>(null), promptLoading = $state(false), promptError = $state('')
-  let promptSuppressed = false, promptLife: AbortController | undefined
-  let promptMenuEl = $state<InlinePromptMenu>(), promptButton = $state<HTMLButtonElement>(), promptPickerOpen = $state(false)
-  async function loadPromptLibrary() {
-    if (promptLibrary || promptLoading) return
-    promptLife?.abort()
-    const life = promptLife = new AbortController()
-    promptLoading = true; promptError = ''
-    try { promptLibrary = await readPromptLibrary(life.signal) }
-    catch (e) { if (!life.signal.aborted) promptError = e instanceof Error && e.message ? e.message : 'Prompts could not be read. Try again.' }
-    finally { if (!life.signal.aborted) promptLoading = false }
-  }
-  function openPromptMenu(trigger: { start: number; query: string }) {
-    if (locked || !choice) return
-    promptMenu = trigger
-    void loadPromptLibrary()
-  }
-  function closePromptMenu(dismissed = true) {
-    promptMenu = null
-    if (dismissed) promptSuppressed = true
-  }
+  const promptMenu = new PromptMenu(() => locked || !choice)
+  let promptButton = $state<HTMLButtonElement>(), promptPickerOpen = $state(false)
   function promptText(next: string, title: string, unresolved: string[], caret: number) {
     if (!choice) return
     choice = { ...choice, prompt: next }
@@ -168,10 +147,10 @@
     void tick().then(() => { field?.focus(); field?.setSelectionRange(caret, caret) })
   }
   function pickPrompt(result: { prompt: { title: string }; text: string; unresolved: string[] }) {
-    if (!choice || !promptMenu) return
-    const out = replacePromptTrigger(choice.prompt, promptMenu, result.text, MAX_PROMPT_BYTES)
+    if (!choice) return
+    const out = promptMenu.insert(choice.prompt, result.text, MAX_PROMPT_BYTES)
+    if (!out) return
     if ('error' in out) { failed = true; message = out.error; return }
-    promptSuppressed = true; promptMenu = null
     promptText(out.draft, result.prompt.title, result.unresolved, out.caret)
   }
   function usePromptFromPicker(result: { prompt: { title: string }; text: string; unresolved: string[] }) {
@@ -185,9 +164,7 @@
     if (!choice) return
     const input = event.currentTarget as HTMLTextAreaElement
     choice = { ...choice, prompt: input.value }; message = ''
-    const trigger = promptTrigger(input.value, input.selectionStart ?? input.value.length)
-    if (!trigger) { promptSuppressed = false; promptMenu = null; return }
-    if (!promptSuppressed) openPromptMenu(trigger)
+    promptMenu.typed(input.value, input.selectionStart ?? input.value.length)
   }
   // The Sessions page's New session arrives at /#launch: the prompt takes focus once the bar is ready, and the address forgets it.
   let launchFocus = location.hash === '#launch'
@@ -343,7 +320,8 @@
   const one = $derived(picked.length === 1 ? picked[0] : null)
   const targetId = $derived(one ? one.host : choice?.homeMachine ?? '')
   const target = $derived(machines?.find(m => m.agentId === targetId))
-  const hostOf = (agentId: string) => machines?.find(m => m.agentId === agentId)?.host ?? projects?.find(p => p.host === agentId)?.machine ?? agentId
+  // Before the machines are read, a project's saved machine name stands in for the host.
+  const hostOf = (agentId: string) => hostLabel(agentId, machines, projects?.find(p => p.host === agentId)?.machine || agentId)
 
   // --- the machine's model list (D5) -------------------------------------------------------------------------------------
   // Favourites come from the account once; the machine list is read whenever the single target machine or agent changes. A read
@@ -734,13 +712,7 @@
     }
   }
   function keydown(event: KeyboardEvent) {
-    if (promptMenu) {
-      if (event.key === 'ArrowDown') { event.preventDefault(); promptMenuEl?.move(1); return }
-      if (event.key === 'ArrowUp') { event.preventDefault(); promptMenuEl?.move(-1); return }
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closePromptMenu(true); return }
-      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); promptMenuEl?.choose(); return }
-      if (event.key === 'Tab') closePromptMenu(false)
-    }
+    if (promptMenu.keys(event)) return
     if (!sendKey(event, touch)) return
     event.preventDefault()
     void start()
@@ -1142,11 +1114,11 @@
       <label class="vh" for={`${id}-prompt`}>Describe the job</label>
       <textarea id={`${id}-prompt`} bind:this={field} rows="1" placeholder={phone ? 'Describe the job…' : 'Describe the job. Say what done looks like.'}
         value={choice?.prompt ?? ''} oninput={typedPrompt}
-        onkeydown={keydown} onpaste={pasted} onfocus={() => { focused = true }} onblur={() => { focused = false; closePromptMenu(false) }}
+        onkeydown={keydown} onpaste={pasted} onfocus={() => { focused = true }} onblur={() => { focused = false; promptMenu.close(false) }}
         aria-describedby={[choice?.prompt ? `${id}-secrets` : '', shownStatus ? `${id}-status` : ''].filter(Boolean).join(' ') || undefined}
         autocomplete="off" spellcheck="true"></textarea>
-      {#if promptMenu}
-        <InlinePromptMenu bind:this={promptMenuEl} prompts={promptLibrary?.prompts ?? []} skills={promptLibrary?.skills ?? {}} query={promptMenu.query} context={promptContext} loading={promptLoading} error={promptError} oninsert={pickPrompt} onclose={() => closePromptMenu(false)} />
+      {#if promptMenu.trigger}
+        <InlinePromptMenu bind:this={promptMenu.el} prompts={promptMenu.library?.prompts ?? []} skills={promptMenu.library?.skills ?? {}} query={promptMenu.trigger.query} context={promptContext} loading={promptMenu.loading} error={promptMenu.error} oninsert={pickPrompt} onclose={() => promptMenu.close(false)} />
       {/if}
     </div>
     {#if choice?.chat && chatNeedsTrust(choice.agent)}

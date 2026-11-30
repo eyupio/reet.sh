@@ -1,6 +1,7 @@
 import { chatNeedsTrust, isChatTool, structuredAgent, terminalClosed, type Capabilities, type FolderProject, type LaunchRequest, type TerminalMachine, type TerminalSession } from './terminal/api'
 import { groupSessions, sessionOwners, type Group, type GroupBy } from './home'
 import { toolName } from './agentLaunch'
+import { hostLabel } from './projects'
 import { CATALOGUE } from './catalogue'
 import { projectColour, type ProjectColour } from './projectColour'
 
@@ -25,8 +26,6 @@ export type SessionGroup = Group & {
   offline: string[]
 }
 
-const hostOf = (agentId: string, machines: MachineName[]): string => machines.find(m => m.agentId === agentId)?.host || agentId
-
 /** Which state filter a session falls in: live ones (starting, running, ending) are running; one that exited by itself or
  *  whose connection was lost is finished; one the person ended is ended. */
 export function stateBucket(s: Pick<TerminalSession, 'state'>): Exclude<StateFilter, 'needs'> {
@@ -38,7 +37,7 @@ export function stateBucket(s: Pick<TerminalSession, 'state'>): Exclude<StateFil
 /** The words a search looks in: title, agent (its name and id), model, branch, project and machine. */
 function haystack(s: TerminalSession, projects: Pick<FolderProject, 'id' | 'name'>[], machines: MachineName[]): string {
   const project = s.projectId ? projects.find(p => p.id === s.projectId)?.name : ''
-  return [s.title, s.tool ? toolName(s.tool) : '', s.tool, s.model, s.worktreeBranch, project, hostOf(s.agentId, machines)].filter(Boolean).join('\n').toLowerCase()
+  return [s.title, s.tool ? toolName(s.tool) : '', s.tool, s.model, s.worktreeBranch, project, hostLabel(s.agentId, machines)].filter(Boolean).join('\n').toLowerCase()
 }
 
 /** Sessions matching every word of the query in any of their words; an empty query matches all. */
@@ -111,8 +110,8 @@ export function sessionGroups(sessions: TerminalSession[], projects: FolderProje
   const owners = sessionOwners(sessions, projects)
   return groupSessions(sessions, owners, machines, groupBy).map(g => {
     const project = g.key.startsWith('project:') ? projects.find(p => `project:${p.id}` === g.key) : undefined
-    const label = groupBy === 'project' && g.key.startsWith('machine:') ? `Other on ${hostOf(g.key.slice('machine:'.length), machines)}` : g.label
-    const hosts = [...new Set(g.sessions.filter(s => offline.has(s.agentId)).map(s => s.agentId))].map(id => hostOf(id, machines))
+    const label = groupBy === 'project' && g.key.startsWith('machine:') ? `Other on ${hostLabel(g.key.slice('machine:'.length), machines)}` : g.label
+    const hosts = [...new Set(g.sessions.filter(s => offline.has(s.agentId)).map(s => s.agentId))].map(id => hostLabel(id, machines))
     return { ...g, label, project, machine: project ? project.machine || 'machine not enrolled' : undefined, offline: hosts, sessions: sortSessions(g.sessions, sort, order) }
   })
 }

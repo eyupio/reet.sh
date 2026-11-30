@@ -32,7 +32,8 @@
  // A newer copy from the page (after a start or a reload) replaces this one.
  $effect(() => { const next = run; untrack(() => { if (next !== current && next.id === current.id) { current = next; schedule() } }) })
 
- const hostOf = (agentId: string) => hostLabel(agentId, machines)
+ // Until the machines are read a machine is its id; once they are, one they leave out says so.
+ const hostOf = (agentId: string) => hostLabel(agentId, machines, machines ? 'A machine no longer on this account' : agentId)
  const started = $derived(current.members.filter(m => m.state === 'started' && m.sessionId))
  const pending = $derived(runPending(current))
  const openURL = (m: RunMember) => `/sessions?agent=${encodeURIComponent(m.host)}&session=${encodeURIComponent(m.sessionId)}`

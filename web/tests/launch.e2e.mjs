@@ -986,6 +986,24 @@ try {
   await context.close()
  }
 
+ // A backslash token in the bar's prompt opens the saved prompts above it: Escape shuts the menu until the token is gone, Enter inserts.
+ if (run('a backslash token opens the saved prompts')) {
+  const {context,page,errors} = await launch({routes:{'/api/v2/terminal/prompts': () => ({prompts:[{id:'p1',title:'Review carefully',description:'',body:'Review this change carefully.',category:'',tool:'',model:'',effort:'',revision:1,createdAt:now,updatedAt:now}]})}})
+  await page.goto(base); await openQuick(page)
+  const menu = page.getByRole('dialog',{name:'Saved prompts'})
+  await prompt(page).pressSequentially('\\Rev')
+  await expect(menu.getByRole('option',{name:/Review carefully/})).toBeVisible()
+  await prompt(page).press('Escape')
+  await expect(menu).toHaveCount(0)
+  await prompt(page).fill('')
+  await prompt(page).pressSequentially('\\Rev')
+  await prompt(page).press('Enter')
+  await expect(menu).toHaveCount(0)
+  await expect(prompt(page)).toHaveValue('Review this change carefully.')
+  expect(errors).toEqual([])
+  await context.close()
+ }
+
  // A sign-in the favourites read finds lost goes back to sign in, as it does from the Start an agent dialog.
  if (run('a lost sign-in on the favourites read goes back to sign in')) {
   const {context,page} = await launch({routes:{'/api/v2/profile/model-favourites': () => ({status:401, json:{error:'missing or wrong token'}})}})

@@ -32,6 +32,7 @@ const { context, page, state, errors } = await openWorkspace(browser, {
       return { sessions: [session] }
     },
     '/api/v2/folder-projects': { projects: [], savedWaiting: 0 },
+    '/api/v2/terminal/prompts': { prompts: [{ id: 'prompt-review', title: 'Review carefully', description: '', body: 'Review this change carefully.', category: '', tool: '', model: '', effort: '', revision: 1, createdAt: now, updatedAt: now }] },
     [`/api/v2/machines/${A}/models`]: { tool: 'opencode', state: 'listed', models: [{ id: 'anthropic/claude-sonnet-4-5', provider: 'anthropic' }], more: false, source: 'opencode models', version: '', fetchedAt: now, checkedAt: now, reason: '', sentence: '' },
     '/api/v2/profile/model-favourites': req => {
       if (req.method() === 'POST') {
@@ -217,6 +218,23 @@ try {
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect.poll(() => state.upload).toBe('image/png')
   await expect.poll(() => state.prompt).toEqual({ text: 'look at this shot', images: ['/home/dev/launch-uploads/shot.png'] })
+  // A backslash token in the message opens the saved prompts above the composer: Escape shuts the menu until the token is gone,
+  // and Enter inserts the prompt instead of sending it.
+  {
+    const box = page.getByRole('textbox', { name: 'Message OpenCode' }), menu = page.getByRole('dialog', { name: 'Saved prompts' })
+    await box.fill('')
+    await box.pressSequentially('\\Rev')
+    await expect(menu.getByRole('option', { name: /Review carefully/ })).toBeVisible()
+    await box.press('Escape')
+    await expect(menu).toHaveCount(0)
+    await box.fill('')
+    await box.pressSequentially('\\Rev')
+    await box.press('Enter')
+    await expect(menu).toHaveCount(0)
+    await expect(box).toHaveValue('Review this change carefully.')
+    expect(state.prompt.text).toBe('look at this shot')
+    await box.fill('')
+  }
   await page.evaluate(() => window.__chatStream.emit('chat', { seq: 7, kind: 'status', state: 'working' }))
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Stop', exact: true }).click()

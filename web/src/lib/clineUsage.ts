@@ -23,6 +23,7 @@ export function modelLabel(model: string | undefined): string {
   return model && model.trim() ? model : UNKNOWN_MODEL
 }
 
+/** A YYYY-MM-DD day as "27 Nov 2026". The Opencode page uses it too. */
 export function dayLabel(date: string): string {
   const [year, month, day] = date.split('-').map(Number)
   if (!year || !month || !day) return date

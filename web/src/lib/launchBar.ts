@@ -5,6 +5,7 @@ import { CATALOGUE, agentChoices } from './catalogue'
 import { launchEfforts } from './terminal/launchOptions'
 import { effortChoices, resolveLaunchDefaults, type ModelFavourite } from './models'
 import { MAX_PROMPT_BYTES, cleanModel, codeSentence, promptTitle, refusalText, titleFor, titleOriginFor, toolName, validateModel, validatePrompt } from './agentLaunch'
+import { hostLabel } from './projects'
 
 // The launch bar's logic: what the sentence says, what it starts from, whether Start may be pressed, and the one create
 // request per session. Pure: no DOM, no fetch, no storage. The controller and the machine check everything again.
@@ -256,7 +257,8 @@ export function afterLaunch(choice: LaunchChoice): LaunchChoice {
 export function sentence(choice: LaunchChoice, projects: LaunchProject[], machines: LaunchMachine[], current = ''): SentencePart[] {
   const picked = chosen(choice, projects)
   const word = (text: string): SentencePart => ({ slot: '', text })
-  const hostOf = (agentId: string | undefined, fallback = ''): string => machines.find(m => m.agentId === agentId)?.host || fallback || 'a machine'
+  // The sentence says "a machine" where the machine has no name yet, not its id.
+  const hostOf = (agentId: string | undefined, saved = ''): string => hostLabel(agentId ?? '', machines, saved || 'a machine')
   let project: string, machine: string
   if (picked.length > 1) {
     project = `${picked.length} projects`

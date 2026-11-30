@@ -216,6 +216,23 @@ try{
   expect(posts).toEqual([])
   await fields.close.click()
  }
+ // A backslash token in the opening prompt opens the same prompts inline: Escape shuts the menu until the token is gone, Enter inserts.
+ {
+  await page.goto(`${base}/sessions?agent=${A}`)
+  await expect(sidebarEntry()).toBeEnabled()
+  const inline=await openFromSidebar(),field=parts(inline).prompt,menu=inline.getByRole('dialog',{name:'Saved prompts'})
+  await field.pressSequentially('\\Cod')
+  await expect(menu.getByRole('option',{name:/Codex review/})).toBeVisible()
+  await field.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(inline).toBeVisible()
+  await field.fill('')
+  await field.pressSequentially('\\Cod')
+  await field.press('Enter')
+  await expect(menu).toHaveCount(0)
+  await expect(field).toHaveValue('Review the current change.')
+  await parts(inline).close.click()
+ }
  // ── From the Terminals workspace: the machine you came from is preselected, the project is still a deliberate choice. ──
  await page.goto(`${base}/sessions?agent=${A}`)
  await expect(sidebarEntry()).toBeEnabled()

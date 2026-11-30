@@ -8,8 +8,7 @@
  import SkillPromptPicker from './home/SkillPromptPicker.svelte'
  import PromptPicker from './prompts/PromptPicker.svelte'
  import InlinePromptMenu from './prompts/InlinePromptMenu.svelte'
- import { readPromptLibrary, type PromptLibrary } from './prompts/library'
- import { promptTrigger, replacePromptTrigger } from './terminal/prompts'
+ import { PromptMenu } from './prompts/promptMenu.svelte'
  import type { TerminalPrompt } from './terminal/api'
  import { CATALOGUE } from './catalogue'
  import { launchEfforts, effortHelp } from './terminal/launchOptions'
@@ -499,10 +498,7 @@
   void tick().then(() => { promptInput?.focus(); promptInput?.setSelectionRange(inserted.caret, inserted.caret) })
  }
  // Typing a backslash token in the opening prompt opens the same prompts inline.
- let promptMenu = $state<{ start: number; query: string } | null>(null)
- let promptLibrary = $state<PromptLibrary | null>(null), promptLoading = $state(false), promptReadError = $state('')
- let promptSuppressed = false, promptLife: AbortController | undefined
- let promptMenuEl = $state<InlinePromptMenu>()
+ const promptMenu = new PromptMenu(() => locked || !chosenTool)
  // A start that will get its own worktree in a saved repository: the only one a "latest code" choice means anything for.
  // The controller isolates every agent start whose folder is a saved repository, whatever the project's worktree
  // setting says, so the choice must be offered for any repository on a machine that can make a worktree.
@@ -514,46 +510,18 @@
  })
  const latestChoice = $derived<LatestChoice>(latestOverride === null ? (startsFromLatest(pickedProject, accountDefaults ?? {}) ? 'github' : 'machine') : latestOverride ? 'github' : 'machine')
  const promptContext = $derived({ project: pickedProject?.name, branch: pickedProject?.baseBranch || '', folder: pickedProject?.dir || typedDir || '', sessionTitle: promptTitle(prompt) })
- async function loadPromptLibrary() {
-  if (promptLibrary || promptLoading) return
-  promptLife?.abort()
-  const life = promptLife = new AbortController()
-  promptLoading = true; promptReadError = ''
-  try { promptLibrary = await readPromptLibrary(life.signal) }
-  catch (e) { if (!life.signal.aborted) promptReadError = e instanceof Error && e.message ? e.message : 'Prompts could not be read. Try again.' }
-  finally { if (!life.signal.aborted) promptLoading = false }
- }
- function openPromptMenu(trigger: { start: number; query: string }) {
-  if (locked || !chosenTool) return
-  promptMenu = trigger
-  void loadPromptLibrary()
- }
- function closePromptMenu(dismissed = true) {
-  promptMenu = null
-  if (dismissed) promptSuppressed = true
- }
  function typedPrompt(event: Event) {
   const input = event.currentTarget as HTMLTextAreaElement
   prompt = input.value
-  const trigger = promptTrigger(input.value, input.selectionStart ?? input.value.length)
-  if (!trigger) { promptSuppressed = false; promptMenu = null; return }
-  if (!promptSuppressed) openPromptMenu(trigger)
+  promptMenu.typed(input.value, input.selectionStart ?? input.value.length)
  }
  function pickPrompt(result: { prompt: TerminalPrompt; text: string; unresolved: string[] }) {
-  if (!promptMenu) return
-  const out = replacePromptTrigger(prompt, promptMenu, result.text, MAX_PROMPT_BYTES)
+  const out = promptMenu.insert(prompt, result.text, MAX_PROMPT_BYTES)
+  if (!out) return
   if ('error' in out) { failed = true; message = out.error; return }
-  prompt = out.draft; promptSuppressed = true; promptMenu = null
+  prompt = out.draft
   edited(); void applyPromptSuggestions(result.prompt, result.unresolved)
   void tick().then(() => { promptInput?.focus(); promptInput?.setSelectionRange(out.caret, out.caret) })
- }
- function promptKeys(event: KeyboardEvent) {
-  if (!promptMenu) return
-  if (event.key === 'ArrowDown') { event.preventDefault(); promptMenuEl?.move(1); return }
-  if (event.key === 'ArrowUp') { event.preventDefault(); promptMenuEl?.move(-1); return }
-  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closePromptMenu(true); return }
-  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); promptMenuEl?.choose(); return }
-  if (event.key === 'Tab') closePromptMenu(false)
  }
  function selectTool(next: string) { if (locked) return; explicitTool = next; tool = next; edited() }
 
@@ -975,13 +943,13 @@
     <div class="label-row">
      <label for={`${id}-prompt`}>Opening prompt <span class="optional">optional</span></label>
      <span class="prompt-links">
-      <button type="button" class="linklike skill-add" bind:this={promptButton} disabled={!chosenTool || locked} aria-haspopup="dialog" aria-expanded={promptOpen} onclick={() => { closePromptMenu(false); promptOpen = true }}>Use a prompt</button>
+      <button type="button" class="linklike skill-add" bind:this={promptButton} disabled={!chosenTool || locked} aria-haspopup="dialog" aria-expanded={promptOpen} onclick={() => { promptMenu.close(false); promptOpen = true }}>Use a prompt</button>
       <button type="button" class="linklike skill-add" bind:this={skillButton} disabled={!chosenTool} aria-haspopup="listbox" aria-expanded={skillOpen} onclick={() => skillOpen = !skillOpen}>Use a skill</button>
      </span>
     </div>
-    <textarea id={`${id}-prompt`} bind:this={promptInput} bind:value={prompt} rows="3" disabled={!chosenTool} oninput={typedPrompt} onkeydown={promptKeys} onpaste={pasted} onblur={() => closePromptMenu(false)} aria-invalid={promptError ? 'true' : undefined} aria-describedby={`${id}-prompt-count${promptError ? ` ${id}-prompt-error` : ''}`}></textarea>
-    {#if promptMenu}
-     <InlinePromptMenu inline bind:this={promptMenuEl} prompts={promptLibrary?.prompts ?? []} skills={promptLibrary?.skills ?? {}} query={promptMenu.query} context={promptContext} loading={promptLoading} error={promptReadError} oninsert={pickPrompt} onclose={() => closePromptMenu(false)} />
+    <textarea id={`${id}-prompt`} bind:this={promptInput} bind:value={prompt} rows="3" disabled={!chosenTool} oninput={typedPrompt} onkeydown={event => promptMenu.keys(event)} onpaste={pasted} onblur={() => promptMenu.close(false)} aria-invalid={promptError ? 'true' : undefined} aria-describedby={`${id}-prompt-count${promptError ? ` ${id}-prompt-error` : ''}`}></textarea>
+    {#if promptMenu.trigger}
+     <InlinePromptMenu inline bind:this={promptMenu.el} prompts={promptMenu.library?.prompts ?? []} skills={promptMenu.library?.skills ?? {}} query={promptMenu.trigger.query} context={promptContext} loading={promptMenu.loading} error={promptMenu.error} oninsert={pickPrompt} onclose={() => promptMenu.close(false)} />
     {/if}
     <div class="prompt-tools">
      <label class="attach">Attach images<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple disabled={locked || !chosenTool} onchange={(event) => { addImages(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = '' }} /></label>

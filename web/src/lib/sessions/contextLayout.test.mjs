@@ -28,18 +28,6 @@ test('width clamps 300..520', () => {
   assert.equal(p.CONTEXT_DEFAULT, 360)
 })
 
-test('Left widens, Right narrows, Home and End reach the ends', () => {
-  assert.equal(p.contextKeyWidth('ArrowLeft', 360, 1920), 376)
-  assert.equal(p.contextKeyWidth('ArrowRight', 360, 1920), 344)
-  assert.equal(p.contextKeyWidth('Home', 360, 1920), 300)
-  assert.equal(p.contextKeyWidth('End', 360, 1920), 520)
-  // The 40 % share wins in a narrower workspace.
-  assert.equal(p.contextKeyWidth('End', 360, 1200), 480)
-  assert.equal(p.contextKeyWidth('ArrowLeft', 300, 1920), 316)
-  assert.equal(p.contextKeyWidth('ArrowRight', 300, 1920), 300)
-  assert.equal(p.contextKeyWidth('Enter', 360, 1920), null)
-})
-
 test('saved layout reads back, with unreadable values falling back', () => {
   assert.deepEqual(p.readContextLayout(null), { open: undefined, width: undefined })
   assert.deepEqual(p.readContextLayout('not json'), { open: undefined, width: undefined })

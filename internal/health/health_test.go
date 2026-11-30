@@ -20,6 +20,9 @@ func TestCheckOKAndFailure(t *testing.T) {
 	if err == nil || result.OK || result.Status != 500 {
 		t.Fatalf("unhealthy server: %+v %v", result, err)
 	}
+	if result, err = Check(context.Background(), "http://127.0.0.1:1/healthz"); err == nil || result.OK {
+		t.Fatal("a refused connection should fail")
+	}
 }
 
 func TestEndpointAndURLFromAddr(t *testing.T) {

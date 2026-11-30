@@ -74,9 +74,3 @@ func runHealthcheck(args []string, out io.Writer) error {
 
 // healthURL turns a listen address such as ":8080" into the local /healthz URL.
 func healthURL(addr string) string { return health.URLFromAddr(addr) }
-
-// healthcheck returns nil when the server at url answers 200; used by the container HEALTHCHECK.
-func healthcheck(url string) error {
-	_, err := health.Check(context.Background(), url)
-	return err
-}

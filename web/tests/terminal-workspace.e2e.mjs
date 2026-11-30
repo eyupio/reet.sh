@@ -8,7 +8,7 @@ page.on('pageerror',error=>errors.push(error.message))
 // This file's phone steps are about the workspace toolbar and the drawer, so focus mode starts off, as Exit focus leaves it.
 await page.addInitScript(()=>{if(localStorage.getItem('reet-terminal-layout:1:context:focus')===null)localStorage.setItem('reet-terminal-layout:1:context:focus','0')})
 const now=Date.now(),agentA='connector-laptop000000001',agentB='connector-builder00000001',sessionA='session-build00000000001',sessionB='session-deploy0000000001'
-let failHistory=false,historyReads=0,failSessions=false,denied=false,viewer=false,websockets=0
+let failHistory=false,historyReads=0,historyDelay=0,emptyHistory=false,failSessions=false,denied=false,viewer=false,websockets=0
 let desks=[]
 const sessions=[{id:sessionA,agentId:agentA,title:'Build workspace',state:'running',createdAt:now,updatedAt:now,exitCode:null,tool:'claude'},{id:sessionB,agentId:agentB,title:'Deployment checks',state:'running',createdAt:now,updatedAt:now,exitCode:null,tool:'claude'}]
 const machines=[{agentId:agentA,host:'dev-laptop',ready:true,serverEnabled:true,capabilities:{osUser:'developer',terminalEnabled:true,terminalControl:true,readiness:'ready'}},{agentId:agentB,host:'build-server',ready:true,serverEnabled:true,capabilities:{osUser:'builder',terminalEnabled:true,terminalControl:true,readiness:'ready'}}]
@@ -41,7 +41,7 @@ await page.route('**/api/**',async route=>{
   data={sessions}
  }
  else if(path.endsWith('/attachments')){tickets.push(path.split('/').at(-2));ticketSizes.push(request.postDataJSON());data={ticket:'fixture-ticket00000000000'}}
- else if(path.endsWith('/history')){historyReads++;return route.fulfill(failHistory?{status:503,json:{error:'History temporarily unavailable'}}:{body:Array.from({length:400},(_,i)=>`earlier output ${i}`).join('\n')})}
+ else if(path.endsWith('/history')){historyReads++;if(historyDelay)await new Promise(r=>setTimeout(r,historyDelay));return route.fulfill(failHistory?{status:503,json:{error:'History temporarily unavailable'}}:{body:emptyHistory?'':Array.from({length:400},(_,i)=>`earlier output ${i}`).join('\n')})}
  else return route.fulfill({status:404,json:{error:`Unmocked ${path}`}})
  await route.fulfill({json:data})
 })
@@ -404,6 +404,59 @@ try{
  await page.getByRole('button',{name:'Focus terminal',exact:true}).click();await page.keyboard.press('Shift+PageUp')
  await expect(output).toBeVisible();await page.getByRole('button',{name:'Back to live ↓',exact:true}).click()
  expect(inputs.length).toBe(beforeScroll)
+ // Keyboard search, the actions menu and Escape from earlier output all work from the terminal itself.
+ await page.getByRole('button',{name:'Focus terminal',exact:true}).click()
+ const beforeKeys=inputs.length
+ await page.keyboard.press('Control+Shift+F')
+ const find=page.getByLabel('Find in terminal')
+ await expect(find).toBeFocused()
+ await find.fill('Existing persistent shell')
+ await expect(page.getByText('1 / 1',{exact:true})).toBeVisible()
+ await find.press('Enter');await find.press('Shift+Enter')
+ await find.fill('this text is absent')
+ await expect(page.getByText('No matches',{exact:true})).toBeVisible()
+ await expect(page.getByRole('button',{name:'Next match',exact:true})).toBeDisabled()
+ await find.press('Escape')
+ await expect(find).toHaveCount(0)
+ await expect(screen.locator('textarea')).toBeFocused()
+ expect(inputs.length).toBe(beforeKeys)
+ await page.keyboard.press('Shift+F10')
+ const actionsMenu=page.getByRole('menu',{name:'Terminal actions'})
+ await expect(actionsMenu).toBeVisible()
+ await expect(actionsMenu.locator('button:not(:disabled)').first()).toBeFocused()
+ await page.keyboard.press('Escape')
+ await expect(actionsMenu).toHaveCount(0)
+ await expect(screen.locator('textarea')).toBeFocused()
+ await page.getByRole('button',{name:'Earlier output',exact:true}).click()
+ const keyboardSnapshot=page.getByRole('region',{name:'Earlier terminal output',exact:true})
+ await expect(keyboardSnapshot).toBeVisible()
+ await page.getByLabel('Find in earlier output').focus()
+ await page.keyboard.press('Escape')
+ await expect(keyboardSnapshot).toHaveCount(0)
+ await expect(screen.locator('textarea')).toBeFocused()
+ // Escape closes earlier output while it loads, when it is empty, and after a failed refresh.
+ historyDelay=800
+ await page.getByRole('button',{name:'Earlier output',exact:true}).click()
+ await expect(page.getByText('Reading saved output from this machine…',{exact:true})).toBeVisible()
+ await page.keyboard.press('Escape')
+ await expect(keyboardSnapshot).toHaveCount(0)
+ historyDelay=0
+ emptyHistory=true
+ await page.getByRole('button',{name:'Earlier output',exact:true}).click()
+ await expect(keyboardSnapshot).toContainText('No saved output is available yet.')
+ await page.keyboard.press('Escape')
+ await expect(keyboardSnapshot).toHaveCount(0)
+ emptyHistory=false
+ await page.getByRole('button',{name:'Earlier output',exact:true}).click()
+ await expect(keyboardSnapshot).toContainText('earlier output 399')
+ failHistory=true
+ await keyboardSnapshot.getByRole('button',{name:'Refresh',exact:true}).click()
+ await expect(page.getByRole('alert')).toContainText('Showing the previous snapshot')
+ await page.keyboard.press('Escape')
+ await expect(keyboardSnapshot).toHaveCount(0)
+ failHistory=false
+ await expect(screen.locator('textarea')).toBeFocused()
+ expect(inputs.length).toBe(beforeKeys)
  await page.getByRole('button',{name:'Session actions',exact:true}).click()
  await page.getByRole('dialog',{name:'Session actions',exact:true}).getByRole('button',{name:'Theatre view',exact:true}).click()
  await expect(page.locator('.workspace')).toHaveClass(/theatre/)
@@ -427,6 +480,16 @@ try{
  await page.evaluate(()=>{dispatchEvent(new Event('online'));document.dispatchEvent(new Event('visibilitychange'))})
  await expect(pane).toHaveAttribute('data-connection-state','detached')
  expect(websockets).toBe(detached)
+ // Search reads the local buffer while disconnected and never sends input.
+ await screen.click()
+ await page.keyboard.press('Control+Shift+F')
+ const offlineFind=page.getByLabel('Find in terminal')
+ await expect(offlineFind).toBeFocused()
+ await offlineFind.fill('Existing persistent shell')
+ await expect(page.getByText('1 / 1',{exact:true})).toBeVisible()
+ await offlineFind.press('Escape')
+ await expect(offlineFind).toHaveCount(0)
+ expect(inputs.length).toBe(beforeScroll)
  await page.getByRole('button',{name:'Reconnect',exact:true}).click()
  await live();expect(tickets.at(-1)).toBe(sessionA);expect(writes).toHaveLength(0)
  for(const [width,height] of [[390,844],[768,900],[1360,900],[390,420]]){

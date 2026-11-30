@@ -146,7 +146,7 @@
       </div>
     {/each}
   </div>
-  {#if adding}<button type="button" class="add" aria-label="New tab" aria-haspopup="menu" aria-expanded={menuOpen} title={full ? 'A desk holds at most 20 tabs.' : 'New tab'} disabled={full} onclick={event => onnew(event.currentTarget as HTMLElement)}>+</button>{/if}
+  {#if adding}<button type="button" class="add" aria-label="New tab" aria-haspopup="menu" aria-expanded={menuOpen} title={full ? 'A desk holds at most 20 tabs.' : 'New tab · Alt+Shift+T'} disabled={full} onclick={event => onnew(event.currentTarget as HTMLElement)}>+</button>{/if}
 </div>
 
 {#if menu && menuTab}

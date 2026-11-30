@@ -177,22 +177,6 @@ type planRequest struct {
 	pathways []store.GafferPathway
 }
 
-// PlanOutcome asks the chosen provider for a session plan. The provider
-// receives the typed objective and project name; a reply to an earlier
-// proposal also carries that reply and a compact copy of what it answered.
-func (s *Service) PlanOutcome(parent context.Context, p Principal, id string, in OutcomePlanInput) (OutcomePlan, error) {
-	request, err := s.preparePlan(p, id, in)
-	if err != nil {
-		return OutcomePlan{}, err
-	}
-	ctx, done, err := s.begin(parent, p, id, 90*time.Second)
-	if err != nil {
-		return OutcomePlan{}, err
-	}
-	defer done()
-	return s.executePlan(ctx, parent, p, request, func(string) {})
-}
-
 func (s *Service) preparePlan(p Principal, id string, in OutcomePlanInput) (planRequest, error) {
 	objective, project := strings.TrimSpace(in.Objective), strings.TrimSpace(in.Project)
 	if objective == "" || len(objective) > MaxOutcomeObjectiveBytes || !store.ValidWorkerText(objective) {

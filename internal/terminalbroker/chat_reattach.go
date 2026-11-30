@@ -55,17 +55,6 @@ type reattachCall struct {
 	joined int
 }
 
-// reattachJoined reports how many callers wait on a session's in-flight
-// reattach with that trust besides the one running it.
-func (b *Broker) reattachJoined(uid int64, session string, trust bool) int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if c := b.reattaching[reattachKey{chatKey{uid, session}, trust}]; c != nil {
-		return c.joined
-	}
-	return 0
-}
-
 // ReattachChat reconnects a lost or exited chat in place: the machine starts
 // it again with session/load under the same reet session id, and the row
 // returns to running with its transcript. No row is created, and the row is

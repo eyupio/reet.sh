@@ -413,7 +413,7 @@ func (s *server) resetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	u, ok, err := s.st.ResetPasswordWithToken(auth.HashToken(token), hash, time.Now().UnixMilli())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not set the new password", err)
 		return
 	}
 	if !ok {

@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 )
 
@@ -21,6 +22,14 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+// writeFault answers a failure the caller can do nothing about. The error goes
+// to the log and never to the client: a database error names tables and columns,
+// and reads "database is locked" at the worst moment.
+func writeFault(w http.ResponseWriter, what string, err error) {
+	log.Printf("%s: %v", what, err)
+	writeErr(w, http.StatusInternalServerError, what)
 }
 
 // writeErrCode keeps the legacy error string and adds machine-readable fields

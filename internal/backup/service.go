@@ -1229,12 +1229,6 @@ func (s *Service) DeleteRemoteCopy(ctx context.Context, ownerID int64, name, id 
 	return store.ErrNotFound
 }
 
-// Download opens one copy, from disk or from a destination that still has
-// it. A copy protected with a password uses the one stored for its owner.
-func (s *Service) Download(ctx context.Context, ownerID int64, id string) (Manifest, []byte, error) {
-	return s.download(ctx, ownerID, id, "")
-}
-
 // DownloadWithPassword opens a copy with a password typed by a person,
 // which is what a machine rebuilt from nothing has and a stored setting it
 // does not.
@@ -1367,11 +1361,6 @@ func verifyContent(ctx context.Context, m Manifest, payload []byte) error {
 		return errors.New("the library backup has no skills")
 	}
 	return nil
-}
-
-// RestoreUser puts one person's shelf back. It never touches another person's.
-func (s *Service) RestoreUser(ctx context.Context, userID int64, id string) (int, error) {
-	return s.RestoreUserWithPassword(ctx, userID, id, "")
 }
 
 // RestoreUserWithPassword restores a shelf from a copy whose password is

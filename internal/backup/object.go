@@ -172,26 +172,6 @@ func DecodeObject(data []byte) (ObjectManifest, []byte, error) {
 	return head, payload, nil
 }
 
-// HeaderLength is the number of header bytes at the front of data, or 0 when
-// there is not yet a whole header.
-func HeaderLength(data []byte) int {
-	if len(data) < len(ObjectMagic)+4 {
-		return 0
-	}
-	if string(data[:len(ObjectMagic)]) != ObjectMagic {
-		return 0
-	}
-	n := binary.BigEndian.Uint32(data[len(ObjectMagic):])
-	if n == 0 || n > MaxManifestBytes {
-		return 0
-	}
-	total := headerFixed + int(n)
-	if total > len(data) {
-		return 0
-	}
-	return total
-}
-
 // ObjectKey builds PREFIX/TARGET/NAME.gz.enc or PREFIX/TARGET/NAME.enc.
 func ObjectKey(prefix, target, name, compression string) string {
 	if compression == "gzip" {

@@ -821,7 +821,7 @@ func (s *Service) runLocked(ctx context.Context, ownerID int64, trigger string, 
 	s.finish(ownerID, started, state, problem)
 	if settings, err := s.settingsFor(ownerID); err == nil {
 		_, _ = s.pruneLocal(ownerID, settings.Keep)
-		_ = s.pruneRemotes(ctx, ownerID, settings.Keep)
+		_ = s.pruneRemotes(ctx, ownerID)
 	}
 	_ = s.st.PruneBackupRuns(ownerID, 200)
 	return item, nil
@@ -966,10 +966,8 @@ func (s *Service) pruneLocal(ownerID int64, keep int) ([]string, error) {
 	return removed, nil
 }
 
-func (s *Service) pruneRemotes(ctx context.Context, ownerID int64, keep int) error {
-	if keep <= 0 {
-		return nil
-	}
+// pruneRemotes trims every destination to its own count, whatever is kept here.
+func (s *Service) pruneRemotes(ctx context.Context, ownerID int64) error {
 	remotes, err := s.loadRemotes(ownerID)
 	if err != nil {
 		return err

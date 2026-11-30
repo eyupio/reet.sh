@@ -404,6 +404,36 @@ func TestRemoteOnlyKeepsNothingHereWhenShipped(t *testing.T) {
 	}
 }
 
+// A keep of 0 here means every copy stays on this machine; a destination has its
+// own count. Each run must trim the destination to it, not wait for the Apply
+// retention button.
+func TestARunTrimsADestinationEvenWhenEveryCopyIsKeptHere(t *testing.T) {
+	fake := newFakeS3(t)
+	svc, st, user := testService(t, nil)
+	if _, err := svc.CreateRemote(user.ID, RemoteInput{
+		Name: ptr("mine"), Endpoint: ptr(fake.server.URL), Bucket: ptr("bucket"), AccessKey: ptr("key"),
+		SecretKey: ptr("secret"), PathStyle: rawBool(true), Keep: ptrInt(1),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SaveSettings(user.ID, SettingsInput{EverySeconds: 0, Keep: 0, Destination: store.DestinationBoth}); err != nil {
+		t.Fatal(err)
+	}
+	addSkill(t, st, user.ID, "owner/repo/trim")
+	for i := 0; i < 3; i++ {
+		if _, err := svc.RunUser(context.Background(), user.ID, "test"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if local, err := svc.LocalItems(user.ID); err != nil || len(local) != 3 {
+		t.Fatalf("a keep of 0 should leave every copy here: %d %v", len(local), err)
+	}
+	if keys := fake.keys(); len(keys) != 1 {
+		t.Fatalf("the destination keeps 1 copy but holds %d objects: %v", len(keys), keys)
+	}
+}
+
 func TestRemoteOnlyWithoutADestinationFails(t *testing.T) {
 	svc, _, user := testService(t, nil)
 	if _, err := svc.SaveSettings(user.ID, SettingsInput{EverySeconds: 0, Keep: 5, Destination: store.DestinationRemote}); err != nil {

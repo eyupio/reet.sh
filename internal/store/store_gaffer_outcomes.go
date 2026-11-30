@@ -252,6 +252,9 @@ type GafferOutcomeSession struct {
 	Evidence         []GafferEvidence         `json:"evidence,omitempty"`
 	Deliveries       []GafferDeliveryDecision `json:"deliveries,omitempty"`
 	DeliveryAccepted bool                     `json:"deliveryAccepted,omitempty"`
+	// ArchivedAt is when the person put this finished pipeline away; zero
+	// means it is on the Factory floor. The pipeline's record is kept.
+	ArchivedAt int64 `json:"archivedAt,omitempty"`
 	// SessionState is whether the session in hand is still there: "running",
 	// "ended" (closed, history kept) or "gone" (removed). Live only, never saved.
 	SessionState string `json:"sessionState,omitempty"`
@@ -341,7 +344,11 @@ type GafferOutcome struct {
 	MaxReviews int                    `json:"maxReviews"`
 	Hours      int                    `json:"hours"`
 	Sessions   []GafferOutcomeSession `json:"sessions"`
-	Report     *GafferOutcomeReport   `json:"report,omitempty"`
+	// UsedKeys are the pipeline keys this outcome has handed out, kept after
+	// a pipeline is deleted so new work never reuses an identity the page,
+	// its links and its history may still name.
+	UsedKeys []string             `json:"usedKeys,omitempty"`
+	Report   *GafferOutcomeReport `json:"report,omitempty"`
 	// AutoReport is the person's choice, made when they approved the plan,
 	// that Gaffer reports across the outcome by itself when a pipeline
 	// finishes or stops. AutoReportedFor is what it last reported on, and
@@ -418,6 +425,16 @@ func (p *GafferOutcomeSession) Retire(conversations ...string) {
 	if len(p.Retired) > 20 {
 		p.Retired = p.Retired[len(p.Retired)-20:]
 	}
+}
+
+// Finished reports whether nothing is moving in this pipeline any more: it is
+// done, stopped or failed, so it may be put away on its own.
+func (p GafferOutcomeSession) Finished() bool {
+	switch p.State {
+	case "following", "starting", "advancing", "waiting", "delivery_review", "ready_to_merge":
+		return false
+	}
+	return true
 }
 
 // Finished reports whether nothing in the outcome is still moving: it is not

@@ -106,3 +106,9 @@ test('a storage that refuses falls back to this visit only', () => {
   watch.observe([outcome('o1', [['a', 'following']])])
   assert.equal(watch.observe([done('a')]).finished.length, 1)
 })
+
+test('a pipeline put away on its own is not finished', () => {
+  const record = outcome('o1', [['a', 'done'], ['b', 'done']])
+  record.sessions[0].archivedAt = 1
+  assert.deepEqual(f.finishedItems([record]).map(item => item.id), ['o1.b'])
+})

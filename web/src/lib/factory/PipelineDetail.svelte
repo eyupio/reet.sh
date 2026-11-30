@@ -16,10 +16,14 @@
     loadHistory: (record: Outcome) => void
     stop: (record: Outcome) => void
     putAway: (record: Outcome, mode: 'archive' | 'delete' | 'restore') => void
+    /** Puts one finished pipeline away on its own, or brings it back, leaving the outcome as it is. */
+    putPipelineAway: (record: Outcome, piece: GafferOutcomeSession, mode: 'archive' | 'delete' | 'restore') => void
     retry: (record: Outcome, piece: GafferOutcomeSession) => void
     pick: (record: Outcome, title: string, on: boolean) => void
     releasing: (record: Outcome) => void
     deleting: (record: Outcome) => void
+    /** Opens the confirmation that deletes one finished pipeline from its outcome. */
+    deletingPipeline: (pair: Pair) => void
     adding: (record: Outcome) => void
     /** Copies the outcome's work report, the Markdown an outside agent reads, to the clipboard. */
     copyReport: (record: Outcome, opener?: HTMLElement) => void
@@ -55,7 +59,7 @@
 <script lang="ts">
   // One pipeline, all of it: where it stands, what waits on the person, the facts of the stage they pick, the rest in
   // rows that open, and one bar of what can be done. Every action is the page's own; this only draws and asks.
-  import { changedAfterAccept, DEFAULT_STAGES, GOAL_ACCESS_NOTE, MAX_STAGE_DECISIONS, agentActivity, agentTokensText, ago, contextLeft, decisionText, outcomeAgentUsage, outcomeFinished, outcomeUsage, pipelineAgentUsage, pipelineStatus, pipelineUsage, sessionLost, stageChoice, stageKey, stageLabel, timeLeft, tokensText } from '../gafferOutcome'
+  import { changedAfterAccept, DEFAULT_STAGES, GOAL_ACCESS_NOTE, MAX_STAGE_DECISIONS, agentActivity, agentTokensText, ago, contextLeft, decisionText, outcomeAgentUsage, outcomeFinished, outcomeUsage, pipelineAgentUsage, pipelineFinished, pipelineStatus, pipelineUsage, sessionLost, stageChoice, stageKey, stageLabel, timeLeft, tokensText } from '../gafferOutcome'
   import { chatToolName } from '../terminal/api'
   import { sourceLabel } from '../clineSource'
   import { eventLabel } from '../events'
@@ -112,10 +116,13 @@
   const lost = $derived(sessionLost(piece))
   const alive = $derived(piece.sessionState !== 'ended' && piece.sessionState !== 'gone')
   const finished = $derived(outcomeFinished(record))
-  // An archived outcome's pipelines are kept to be read: their only action is Restore, in the menu.
+  // An archived outcome's pipelines are kept to be read: their only action is Restore, in the menu. A pipeline put
+  // away on its own is read the same way, and restored from the bar or the menu.
   const archived = $derived(!!record.archivedAt)
+  const pipelineArchived = $derived(!!piece.archivedAt)
+  const locked = $derived(archived || pipelineArchived)
   // Allow once and Deny, when the item is an approval and the session holds one on record.
-  const asking = $derived(!archived && item.kind === 'approval' && !!permission && !!piece.sessionId)
+  const asking = $derived(!locked && item.kind === 'approval' && !!permission && !!piece.sessionId)
   const taken = $derived(record.decisions ?? [])
   const inHand = $derived(piece.stages?.[piece.stage ?? 0])
   const last = $derived((piece.stage ?? 0) >= nodes.length - 1)
@@ -153,7 +160,7 @@
   // A decision Gaffer could not take, or chose to leave, keeps this stop with the person; saying it is deciding would be
   // a promise nothing is going to keep.
   const leftToYou = $derived(used > 0 && taken.some(d => d.failed && d.key === piece.key && !!inHand && d.stage === stageKey(inHand)))
-  const gafferNote = $derived(record.archivedAt || !record.automation || item.kind === 'merge' || item.kind === 'delivery' || usageLimited ? '' : goal?.goal.note === GOAL_ACCESS_NOTE ? 'Only you can allow this again. Have Gaffer look again asks first.' : leftToYou ? 'Gaffer left this one to you. See what it decided, below.' : goal?.goal.waitingOnWorker ? (used >= MAX_STAGE_DECISIONS ? '' : 'If the agent is asking a multiple-choice question and nothing else, Gaffer answers it. You can still answer first.') : used >= MAX_STAGE_DECISIONS ? `Gaffer has taken its ${MAX_STAGE_DECISIONS} decisions on this stage, so this one is yours.` : 'Gaffer is deciding this. You can still choose first.')
+  const gafferNote = $derived(locked || !record.automation || item.kind === 'merge' || item.kind === 'delivery' || usageLimited ? '' : goal?.goal.note === GOAL_ACCESS_NOTE ? 'Only you can allow this again. Have Gaffer look again asks first.' : leftToYou ? 'Gaffer left this one to you. See what it decided, below.' : goal?.goal.waitingOnWorker ? (used >= MAX_STAGE_DECISIONS ? '' : 'If the agent is asking a multiple-choice question and nothing else, Gaffer answers it. You can still answer first.') : used >= MAX_STAGE_DECISIONS ? `Gaffer has taken its ${MAX_STAGE_DECISIONS} decisions on this stage, so this one is yours.` : 'Gaffer is deciding this. You can still choose first.')
 
   // One bar: the choices of what waits, then the buttons a pipeline has today, each only once. A choice and a button
   // that do the same thing share a key. Opening the session is a link (`href`).
@@ -161,6 +168,10 @@
   const bar = $derived.by(() => {
     const out: Entry[] = [], does = new Set<string>()
     if (archived) return out
+    if (pipelineArchived) {
+      out.push({ key: 'pipeline-restore', label: 'Restore pipeline', primary: true, run: () => actions.putPipelineAway(record, piece, 'restore') })
+      return out
+    }
     if (item.section === 'waiting' && item.need) for (const choice of item.need.choices) {
       // Stopping the outcome is in its menu. Opening the session is in the head, and in the bar too only when it is the
       // choice to take (Gaffer advised it, or it is the only one); with an approval on record, Allow and Deny answer instead.
@@ -184,13 +195,18 @@
       const archive = { key: 'putaway-archive', label: 'Archive outcome', primary: true, run: () => actions.putAway(record, 'archive') }
       const remove = { key: 'putaway-delete', label: 'Delete outcome…', run: () => actions.deleting(record) }
       if (removeMode === 'delete') { add(remove); add(archive) } else { add(archive); add(remove) }
+    } else if (pipelineFinished(piece)) {
+      // Its outcome is still on the line, so this pipeline is put away on its own.
+      const archive = { key: 'pipeline-archive', label: 'Archive pipeline', primary: true, run: () => actions.putPipelineAway(record, piece, 'archive') }
+      const remove = { key: 'pipeline-delete', label: 'Delete pipeline…', run: () => actions.deletingPipeline({ record, piece }) }
+      if (removeMode === 'delete') { add(remove); add(archive) } else { add(archive); add(remove) }
     }
     return out
   })
   // The way out of a session that is still open but stuck, offered where the card says why the stage waits.
-  const stuckRestart = $derived(archived || item.section !== 'waiting' ? undefined : item.need?.choices.find(choice => choice.id === 'restart' && !choice.primary))
+  const stuckRestart = $derived(locked || item.section !== 'waiting' ? undefined : item.need?.choices.find(choice => choice.id === 'restart' && !choice.primary))
   // A goal's limits are opened from Usage and budget, unless the bar already offers a new budget.
-  const goalButton = $derived(!!goal && !archived && !bar.some(entry => entry.key === 'budget'))
+  const goalButton = $derived(!!goal && !locked && !bar.some(entry => entry.key === 'budget'))
 
   // The headlines the closed rows show.
   const proposals = $derived(record.report?.proposals ?? [])
@@ -222,7 +238,7 @@
   // The round trip with an outside agent: its report out, its work order back in. A work order adds to a running
   // outcome only, as the add request allows; the report of a finished one can still be copied.
   let copyButton = $state<HTMLButtonElement>(), pasteButton = $state<HTMLButtonElement>()
-  const canPaste = $derived(!archived && !finished && record.state !== 'stopped')
+  const canPaste = $derived(!locked && !finished && record.state !== 'stopped')
   // The objective is a sentence; before " · pipeline n of m" its closing full stop goes.
   const objective = $derived(record.objective.trim().replace(/\.+$/, ''))
 </script>
@@ -243,7 +259,7 @@
     <div class="title">
       <p class="eyebrow">{objective} · pipeline {item.index} of {item.of}</p>
       <div class="name"><h2 id={`${uid}-title`} tabindex="-1">{piece.title}</h2><span class="chip {tone}">{item.chip}</span></div>
-      <p class="meta">{record.projectName || 'Project'} · started {helpers.when(record.createdAt)}{#if record.state === 'starting'} · <span class="live">the controller is starting sessions</span>{:else if record.state === 'stopped'} · stopped{/if}{#if record.archivedAt} · archived {helpers.when(record.archivedAt)}{/if}</p>
+      <p class="meta">{record.projectName || 'Project'} · started {helpers.when(record.createdAt)}{#if record.state === 'starting'} · <span class="live">the controller is starting sessions</span>{:else if record.state === 'stopped'} · stopped{/if}{#if record.archivedAt} · archived {helpers.when(record.archivedAt)}{:else if piece.archivedAt} · archived {helpers.when(piece.archivedAt)}{/if}</p>
       {#if record.templateId && record.templateVersion}{#key record.templateId + record.templateVersion}<TemplateLine id={record.templateId} version={record.templateVersion} name={record.templateName} onopen={actions.openTemplate}/>{/key}{/if}
     </div>
     <div class="head-actions">
@@ -254,6 +270,7 @@
         <summary class="btn quiet" role="button" aria-label="More for this outcome" bind:this={menuButton}>⋯</summary>
         <ul>
           {#if record.archivedAt}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.putAway(record, 'restore'))}>Restore</button></li>
+          {:else if pipelineArchived}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.putPipelineAway(record, piece, 'restore'))}>Restore pipeline</button></li>
           {:else}
             <li><button type="button" aria-busy={copying === record.id} onclick={() => { closeMenu(true); actions.copyReport(record, menuButton) }}>{copying === record.id ? 'Copying…' : 'Copy for your agent'}</button></li>
             {#if record.state === 'starting'}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.stop(record))}>Stop starting sessions</button></li>{/if}
@@ -270,7 +287,7 @@
   <StagePipeline {nodes} at={item.at} size="labelled" waiting={item.section === 'waiting'} {selected} onselect={index => (chosen = { id: item.id, index })} label={`Choose a stage of ${piece.title}`}/>
 
   <!-- What waits for the person comes first: on a phone the skill suggestions would push it off the screen. -->
-  {#snippet skills()}{#if node && selected >= 0}<SkillBuddy context={{outcomeId: record.id, pipeline: piece.key, stage: selected}} disabled={archived} sessionHref={piece.stages?.[selected]?.sessionId ? helpers.sessionHref(record, piece.stages[selected].sessionId!) : ''}/>{/if}{/snippet}
+  {#snippet skills()}{#if node && selected >= 0}<SkillBuddy context={{outcomeId: record.id, pipeline: piece.key, stage: selected}} disabled={locked} sessionHref={piece.stages?.[selected]?.sessionId ? helpers.sessionHref(record, piece.stages[selected].sessionId!) : ''}/>{/if}{/snippet}
   {#if item.section !== 'waiting'}{@render skills()}{/if}
 
   {#if item.section !== 'waiting' && item.why}<p class="note">{item.why}</p>{/if}
@@ -288,7 +305,7 @@
     {#if lost}<p class="hint">A new session works in the same folder and branch. Moving on starts the next stage in a session of its own.</p>{/if}
   </section>{@render skills()}{/if}
 
-  {#if piece.criteria?.length || hadCriteria}<DeliveryReview {record} {piece} {archived} {reviewShown} when={helpers.when} onchanged={actions.changed}/>{/if}
+  {#if piece.criteria?.length || hadCriteria}<DeliveryReview {record} {piece} archived={locked} {reviewShown} when={helpers.when} onchanged={actions.changed}/>{/if}
 
   <section class="stage" aria-label={node ? `${node.label} stage` : 'This pipeline'}>
     <p class="stage-head"><strong>{node ? `${node.label} stage` : 'This pipeline'}</strong>{#if nodes.length > 1}<span class="hint">Pick another stage above to see that one.</span>{/if}</p>
@@ -345,7 +362,7 @@
   {/if}
 
   <div class="rows">
-    {#if !archived}<div class="row agent" role="group" aria-labelledby={`${uid}-agent`}>
+    {#if !locked}<div class="row agent" role="group" aria-labelledby={`${uid}-agent`}>
       <span class="label" id={`${uid}-agent`}>Work with your agent</span>
       <div class="agent-actions">
         <button class="btn" type="button" bind:this={copyButton} aria-busy={copying === record.id} onclick={() => actions.copyReport(record, copyButton)}>{copying === record.id ? 'Copying…' : 'Copy for your agent'}</button>
@@ -373,7 +390,7 @@
           {/if}
         {/if}
         {#if !record.report && archived}<p class="hint">No report was asked for.</p>{/if}
-        {#if !archived}<div class="actions"><button class="btn" type="button" disabled={busy || !!reporting} onclick={() => actions.report(record)}>{reporting === record.id ? 'Gaffer is reporting…' : record.report ? 'Ask Gaffer again' : 'Ask Gaffer for a report'}</button></div>{/if}
+        {#if !locked}<div class="actions"><button class="btn" type="button" disabled={busy || !!reporting} onclick={() => actions.report(record)}>{reporting === record.id ? 'Gaffer is reporting…' : record.report ? 'Ask Gaffer again' : 'Ask Gaffer for a report'}</button></div>{/if}
       </div>
     </details>
 
@@ -429,15 +446,15 @@
       <summary><span class="label">Settings for this outcome</span><span class="headline">{settingsLine}</span></summary>
       <div class="body settings">
         <div class="setting"><p class="setting-name">Who decides when a stage stops</p>
-          {#if !finished && !archived}<div class="who" role="radiogroup" aria-label="Who decides when a stage stops">
+          {#if !finished && !locked}<div class="who" role="radiogroup" aria-label="Who decides when a stage stops">
             <label class:on={!record.automation}><input type="radio" name={`who-${record.id}`} checked={!record.automation} disabled={busy} onchange={() => actions.setDecisions(record, false)}/>You decide</label>
             <label class:on={!!record.automation}><input type="radio" name={`who-${record.id}`} checked={!!record.automation} disabled={busy} onchange={() => actions.setDecisions(record, true)}/>Gaffer decides</label>
           </div>{:else}<p>{record.automation ? 'Gaffer decides' : 'You decide'}</p>{/if}
           {#if record.automation}<p class="hint">When a stage stops, Gaffer chooses what happens next and records what it chose and why, at most {MAX_STAGE_DECISIONS} times for a stage. It also answers an agent’s multiple-choice question. Each decision is one request to Gaffer’s model. Merges, approvals and questions that need your own words still come to you.</p>{/if}
         </div>
         <dl class="facts">
-          <div><dt>Approvals</dt><dd><span class:yolo={record.yolo}>{record.yolo ? 'YOLO' : 'Ask me'}</span>{#if !record.archivedAt && !finished}{' '}<button class="inline" type="button" disabled={busy} aria-label={record.yolo ? 'Make this outcome’s agents ask me' : 'Put this outcome on YOLO'} onclick={() => actions.setYolo(record, !record.yolo)}>{record.yolo ? 'Make them ask me' : 'Switch to YOLO…'}</button>{/if}</dd></div>
-          {#if hasMerge}<div><dt>Merge</dt><dd>{auto ? 'By itself when green' : piece.mergeApproved ? 'You approved it' : record.yolo && piece.autoMerge ? 'Waits for you (YOLO)' : 'Waits for you'}{#if !archived && !['done', 'ready_to_merge', 'unfollowed', 'cancelled', 'failed'].includes(piece.state) && !piece.mergeApproved}{' '}<button class="inline" type="button" disabled={busy} aria-label={`${auto ? 'Make' : 'Let'} ${piece.title} ${auto ? 'wait for you before merging' : 'merge by itself'}`} onclick={() => actions.mergeMode(record, piece, !auto)}>{auto ? 'Make it wait for me' : 'Let it merge by itself'}</button>{/if}</dd></div>{/if}
+          <div><dt>Approvals</dt><dd><span class:yolo={record.yolo}>{record.yolo ? 'YOLO' : 'Ask me'}</span>{#if !locked && !finished}{' '}<button class="inline" type="button" disabled={busy} aria-label={record.yolo ? 'Make this outcome’s agents ask me' : 'Put this outcome on YOLO'} onclick={() => actions.setYolo(record, !record.yolo)}>{record.yolo ? 'Make them ask me' : 'Switch to YOLO…'}</button>{/if}</dd></div>
+          {#if hasMerge}<div><dt>Merge</dt><dd>{auto ? 'By itself when green' : piece.mergeApproved ? 'You approved it' : record.yolo && piece.autoMerge ? 'Waits for you (YOLO)' : 'Waits for you'}{#if !locked && !['done', 'ready_to_merge', 'unfollowed', 'cancelled', 'failed'].includes(piece.state) && !piece.mergeApproved}{' '}<button class="inline" type="button" disabled={busy} aria-label={`${auto ? 'Make' : 'Let'} ${piece.title} ${auto ? 'wait for you before merging' : 'merge by itself'}`} onclick={() => actions.mergeMode(record, piece, !auto)}>{auto ? 'Make it wait for me' : 'Let it merge by itself'}</button>{/if}</dd></div>{/if}
           {#if piece.pathwayName}<div><dt>Pathway</dt><dd>{piece.pathwayName}</dd></div>{/if}
           <div><dt>Reports</dt><dd>{record.autoReport ? 'By itself and on request' : 'On request'}</dd></div>
         </dl>

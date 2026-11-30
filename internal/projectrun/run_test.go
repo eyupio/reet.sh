@@ -408,9 +408,6 @@ func TestDerivedRequestIDsAndTokens(t *testing.T) {
 	if got, want := WorktreeToken("run", 0), sha("worktree|run|0")[:24]; got != want {
 		t.Fatal(got, want)
 	}
-	if RetryAttempt(store.RunMember{Attempt: 3, Sent: true}) != 3 || RetryAttempt(store.RunMember{Attempt: 3}) != 4 {
-		t.Fatal("retry attempt rule")
-	}
 }
 
 func TestRunStartsEveryMemberWithItsOwnRequestAndWorktree(t *testing.T) {

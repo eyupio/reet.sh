@@ -107,17 +107,6 @@ var worktreeCodes = map[terminalproto.WorktreeReason]string{
 	terminalproto.WorktreeBaseMissing: "base_missing",
 }
 
-// RetryAttempt is the attempt a retry of the failed member m uses: the same
-// one (the same request id) while its create may have been sent, the next
-// one only when that create is known to have started nothing. The store
-// applies the same rule in RetryRunMember.
-func RetryAttempt(m store.RunMember) int {
-	if m.Sent {
-		return m.Attempt
-	}
-	return m.Attempt + 1
-}
-
 // RequestID is the create request id of a member's attempt: the first 48 hex
 // characters of SHA-256 of "run|position|attempt".
 func RequestID(run string, position, attempt int) string {
@@ -319,7 +308,7 @@ var (
 )
 
 // Retry moves a failed member back to pending and starts it. The store picks
-// the attempt (see RetryAttempt) in the same transaction, so of two racing
+// the attempt (see RetryRunMember) in the same transaction, so of two racing
 // retries exactly one proceeds and the other gets ErrNotFailed. During
 // shutdown the member is moved to pending but not started; Resume on the next
 // start picks it up with that attempt.

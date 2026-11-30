@@ -891,7 +891,7 @@ try {
   await quiet(); patches = []
   await page.getByRole('button', { name: 'New tab' }).click()
   await page.getByRole('menu', { name: 'New tab' }).getByRole('menuitem', { name: 'New shell…' }).click()
-  const newTab = page.getByRole('dialog', { name: 'New tab' })
+  const newTab = page.getByRole('dialog', { name: 'New shell' })
   await expect(newTab.getByLabel('Machine')).toHaveValue(agent)
   await expect(newTab.getByLabel('Folder')).toHaveValue('/home/dev/PROD_reet')
   await newTab.getByLabel('Folder').fill('/home/dev/site')
@@ -906,6 +906,60 @@ try {
   expect(Object.values(added.panes)[0]).toMatchObject({ session: 'sess-new-1', host: agent, kind: 'shell', dir: '/home/dev/site' })
   expect(lastDoc().active).toBe(added.id)
   console.log('ok - New tab starts a plain shell and adds a tab for it')
+
+  // ── New shell: a bad folder is a field error, and a failed start keeps the values for Try again ──
+  {
+    reset()
+    await openDesk()
+    await quiet(); creates = []
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: 'New shell…' }).click()
+    const dialog = page.getByRole('dialog', { name: 'New shell' })
+    const folder = dialog.getByLabel('Folder')
+    await folder.fill('docs')
+    await dialog.getByRole('button', { name: 'Open tab' }).click()
+    await expect(folder).toBeFocused()
+    await expect(folder).toHaveAttribute('aria-invalid', 'true')
+    const describedBy = await folder.getAttribute('aria-describedby')
+    await expect(dialog.locator(`#${describedBy}`)).toHaveText('Use a full path that starts with /.')
+    expect(creates).toEqual([])
+    await folder.fill('/home/dev/site')
+    createFail.push({ status: 503, json: { error: 'terminal machine is reconnecting; retry after it reconnects' } })
+    await dialog.getByRole('button', { name: 'Open tab' }).click()
+    await expect(dialog.getByRole('alert')).toHaveText('studio is not reporting. Try again once it is back.')
+    await expect(folder).toHaveValue('/home/dev/site')
+    await expect(dialog.getByLabel('Machine')).toHaveValue(agent)
+    await expect(dialog.getByRole('button', { name: 'Try again' })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    // An answer that never came back is not a refusal: the same details would start only one shell.
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: 'New shell…' }).click()
+    createFail.push({ status: 500, json: { error: 'The terminal connection is unavailable.' } })
+    await dialog.getByRole('button', { name: 'Open tab' }).click()
+    await expect(dialog.getByRole('alert')).toHaveText('No answer came back. Try again with the same details; reet will not start a second shell.')
+    await expect(dialog.getByRole('button', { name: 'Try again' })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    console.log('ok - New shell checks the folder locally and keeps a failed start for Try again')
+  }
+
+  // ── New shell with no machine that can open a terminal sends nothing and points at Connect a machine ──
+  {
+    reset()
+    machines[0].capabilities.terminalEnabled = false
+    try {
+      await openDesk()
+      await quiet(); creates = []
+      await page.getByRole('button', { name: 'New tab' }).click()
+      await page.getByRole('menuitem', { name: 'New shell…' }).click()
+      const dialog = page.getByRole('dialog', { name: 'New shell' })
+      await expect(dialog.getByRole('alert')).toHaveText('No machine can open a terminal yet.')
+      await expect(dialog.getByRole('link', { name: 'Connect a machine' })).toHaveAttribute('href', '/machines#connect-machine')
+      await expect(dialog.getByRole('button', { name: 'Open tab' })).toHaveCount(0)
+      expect(creates).toEqual([])
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+    } finally { machines[0].capabilities.terminalEnabled = true }
+    console.log('ok - New shell with no machine offers Connect a machine and starts nothing')
+  }
 
   // ── switching desk at once still saves the change on the first desk ──
   reset()
@@ -1394,7 +1448,7 @@ try {
   await openSplit()
   await expect.poll(() => sockets.get('sess-b')?.closed).toBe(true)
   await expect(pane('pane-b')).toHaveAttribute('data-state', 'reconnecting')
-  await expect(pane('pane-b')).toContainText('studio is not reporting.')
+  await expect(pane('pane-b')).toContainText('The connection to this shell was interrupted.')
   await expect(pane('pane-a')).toHaveAttribute('data-state', 'live')
   await expect(pane('pane-c')).toHaveAttribute('data-state', 'live')
   await expect(pane('pane-a').locator('.word')).toHaveText('Running')
@@ -1404,6 +1458,23 @@ try {
   await page.getByRole('button', { name: 'Interrupt shell' }).click()
   await expect.poll(() => sockets.get('sess-c').input).toContain('\x03')
   console.log("ok - a pane's failure leaves its neighbours live")
+
+  // ── a pane whose machine is not reporting keeps its terminal and says so ──
+  {
+    reset()
+    machines[0].ready = false
+    try {
+      await page.goto(`${base}/desks/desk-prod`)
+      await expect(pane('pane-deploy')).toHaveAttribute('data-state', 'machineOffline')
+      await expect(pane('pane-deploy').locator('.tag')).toHaveText('Machine offline')
+      await expect(pane('pane-deploy').getByRole('heading', { name: 'studio is not reporting.' })).toBeVisible()
+      await expect(pane('pane-deploy')).toContainText('The shell may still be running there. Nothing you typed is resent.')
+      await expect(pane('pane-deploy').locator('.xterm')).toBeVisible()
+      await expect(pane('pane-deploy').getByRole('button', { name: 'Retry now' })).toBeVisible()
+      expect(creates).toEqual([])
+    } finally { machines[0].ready = true }
+    console.log('ok - a pane whose machine is not reporting keeps its terminal and says so')
+  }
 
   // ── a pane whose agent ended its turn with work still running ──
   reset()
@@ -1537,7 +1608,7 @@ try {
       ['pane-empty', 'empty', 'Not started', 'studio · ~/PROD_reet', 'Start'],
       ['pane-removed', 'machineGone', 'Machine removed', 'This machine was removed from reet.', 'Choose a machine'],
       ['pane-elsewhere', 'elsewhere', 'Open elsewhere', 'This terminal is open in another window.', 'Use it here'],
-      ['pane-offline', 'reconnecting', 'Machine offline', 'studio is not reporting.', 'Retry now'],
+      ['pane-offline', 'reconnecting', 'Reconnecting', 'The connection to this shell was interrupted.', 'Retry now'],
     ]
     for (const [id, state, tag, heading, primary] of cases) await expectCard(id, state, tag, heading, primary)
     await expect(pane('pane-lost')).toContainText("It was in ~/PROD_reet. A new shell opens there with this pane's command history.")
@@ -1693,7 +1764,7 @@ try {
     await quiet(); patches = []
     await page.getByRole('button', { name: 'New tab' }).click()
     await page.getByRole('menuitem', { name: 'New shell…' }).click()
-    await page.getByRole('dialog', { name: 'New tab' }).getByRole('button', { name: 'Open tab' }).click()
+    await page.getByRole('dialog', { name: 'New shell' }).getByRole('button', { name: 'Open tab' }).click()
     await expect.poll(() => creates.length).toBe(1)
     await quiet()
     const added = lastDoc().tabs.at(-1)
@@ -2678,6 +2749,35 @@ try {
     expect(desks.get('desk-split').doc.tabs[0].root).toEqual({ split: 'down', ratio: 0.5, a: leaf('pane-b'), b: leaf('pane-c') })
     expect(creates).toEqual([])
     console.log('ok - Add a running session puts one in a new tab, and moves one from another desk')
+
+  // ── Add a running session: Find narrows by title, machine and desk, and recovers from no match ──
+  {
+    reset()
+    sessions = [running('sess-search-free', 'free'), ...sessions]
+    await openDesk()
+    await quiet()
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: 'Add a running session…' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add a running session' })
+    const find = dialog.getByLabel('Find a running session')
+    await expect(find).toBeVisible()
+    await expect(dialog.getByRole('radio')).toHaveCount(8)
+    // A search that hides the chosen session picks the first one still shown.
+    await find.fill('SPLIT DESK')
+    await expect(dialog.getByRole('radio')).toHaveCount(7)
+    await expect(dialog.getByRole('radio', { name: /^a studio · on “split desk”/ })).toBeChecked()
+    await find.fill('free')
+    await expect(dialog.getByRole('radio')).toHaveCount(1)
+    await expect(dialog.getByRole('radio', { name: /^free/ })).toBeChecked()
+    await find.fill('nothing here')
+    await expect(dialog.getByRole('status')).toHaveText('No running session matches “nothing here”.')
+    await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeDisabled()
+    await dialog.getByRole('button', { name: 'Clear search' }).click()
+    await expect(dialog.getByRole('radio')).toHaveCount(8)
+    await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeEnabled()
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    console.log('ok - Add a running session: Find narrows by title, machine and desk')
+  }
   }
 
   // ── Start an agent from a desk fills the new pane ──
@@ -3001,7 +3101,7 @@ try {
       const before = creates.length, tabsBefore = (await page.getByRole('tab').count())
       await page.getByRole('button', { name: 'New tab' }).click()
       await page.getByRole('menuitem', { name: 'New shell…' }).click()
-      const dialog = page.getByRole('dialog', { name: 'New tab' })
+      const dialog = page.getByRole('dialog', { name: 'New shell' })
       await expect(dialog.getByRole('radio', { name: 'In a new tab' })).toBeChecked()
       await dialog.getByLabel('Machine').selectOption({ label: 'db-prod' })
       await dialog.getByRole('radio', { name: 'Beside the focused pane' }).check()
@@ -3035,14 +3135,14 @@ try {
     await quiet(); patches = []
     await page.getByRole('button', { name: 'New tab' }).click()
     await page.getByRole('menuitem', { name: 'New shell…' }).click()
-    const dialog = page.getByRole('dialog', { name: 'New tab' })
+    const dialog = page.getByRole('dialog', { name: 'New shell' })
     // The folder the focused pane's shell is in now.
     await expect(dialog.getByLabel('Folder')).toHaveValue('/home/dev/PROD_reet/web')
     // The first create gets no answer it can trust: the second press asks about the same start.
     createFail.push({ status: 503, json: { error: 'terminal machine is reconnecting; retry after it reconnects' } })
     await dialog.getByRole('button', { name: 'Open tab' }).click()
     await expect(dialog.getByRole('alert')).toHaveText('studio is not reporting. Try again once it is back.')
-    await dialog.getByRole('button', { name: 'Open tab' }).click()
+    await dialog.getByRole('button', { name: 'Try again' }).click()
     await expect(dialog).toHaveCount(0)
     expect(creates).toHaveLength(2)
     expect(creates[1].requestId).toBe(creates[0].requestId)

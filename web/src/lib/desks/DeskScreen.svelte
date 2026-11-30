@@ -365,6 +365,7 @@
     const where = machineById.get(host)?.host || 'That machine'
     if (e instanceof TerminalError && atLimit(e)) return limitSentence(limitKind(host), host)
     if (e instanceof TerminalError && e.status === 503) return `${where} is not reporting. Try again once it is back.`
+    if (!(e instanceof TerminalError) || e.status >= 500) return 'No answer came back. Try again with the same details; reet will not start a second shell.'
     return e instanceof Error && e.message ? e.message : 'A new shell could not be started just now. Try again.'
   }
   function limitSentence(kind: PaneFailure, host: string): string {
@@ -1041,8 +1042,8 @@
       {:else}
         <div class="empty">
           <h2>{tabs.length ? 'This tab is empty.' : 'Nowt on this desk yet.'}</h2>
-          <p>A tab holds a shell on one of your machines, in the folder you choose.</p>
-          {#if !template}<button type="button" class="btn primary" disabled={tabs.length >= MAX_TABS} onclick={event => (adding = event.currentTarget as HTMLElement)}>New tab</button>{/if}
+          <p>{tabs.length ? 'A tab holds a shell on one of your machines, in the folder you choose.' : 'A desk is saved to your account, so it shows in another browser.'}</p>
+          {#if !template}<button type="button" class="btn primary" disabled={tabs.length >= MAX_TABS} onclick={event => (adding = event.currentTarget as HTMLElement)}>New shell…</button>{/if}
         </div>
       {/if}
     </div>

@@ -8,7 +8,7 @@
   // New tab: a plain shell on a machine, in a folder (typed, or found with the machine's folder browser). It starts on the
   // focused pane's machine and folder. Opening it is the press that starts the shell; nothing starts before. A pane's
   // Choose a folder and Choose a machine use the same fields under their own title (`fixed` keeps the pane's machine).
-  let { machines, agentId: startAgent = '', dir: startDir = '', title = 'New tab', aside = 'A plain shell, in the folder you choose.', submit: submitLabel = 'Open tab', busyLabel = 'Opening…', fixed = false, browsing = false, beside: canBeside = false, oncreate, onclose }: {
+  let { machines, agentId: startAgent = '', dir: startDir = '', title = 'New shell', aside = 'A plain shell, in the folder you choose. Desks are saved to your account, and opening one never starts a shell.', submit: submitLabel = 'Open tab', busyLabel = 'Opening…', fixed = false, browsing = false, beside: canBeside = false, oncreate, onclose }: {
     machines: TerminalMachine[]
     agentId?: string
     dir?: string
@@ -28,7 +28,7 @@
   } = $props()
 
   let dialog = $state<HTMLDialogElement>()
-  const titleId = $props.id(), browseId = crypto.randomUUID()
+  const titleId = $props.id(), browseId = crypto.randomUUID(), folderErrorId = `${titleId}-folder-error`
   const usable = $derived(machines.filter(m => m.capabilities?.terminalEnabled !== false))
   // A fixed machine that cannot open a terminal is never swapped for another one: the dialog says so instead.
   const unavailable = $derived(fixed && !usable.some(m => m.agentId === startAgent))
@@ -37,7 +37,8 @@
   // svelte-ignore state_referenced_locally
   let dir = $state(agentId === startAgent ? startDir : '')
   // svelte-ignore state_referenced_locally
-  let browse = $state(browsing), busy = $state(false), error = $state(''), where = $state<'tab' | 'beside'>('tab')
+  let browse = $state(browsing), busy = $state(false), error = $state(''), folderBad = $state(false), failed = $state(false), where = $state<'tab' | 'beside'>('tab')
+  let folderInput = $state<HTMLInputElement>()
   const machine = $derived(usable.find(m => m.agentId === agentId))
   const canBrowse = $derived(!!machine?.ready && !!machine.capabilities?.browse && !machine.capabilities.browseOff)
 
@@ -51,13 +52,19 @@
     if (busy || !machine || unavailable) return
     const folder = dir.trim()
     const problem = folder ? validateFolderInput(folder) : null
-    if (problem) { error = problem; return }
+    if (problem) {
+      folderBad = true; failed = false; error = problem
+      folderInput?.focus()
+      return
+    }
+    folderBad = false
     busy = true; error = ''
     try {
       await oncreate(machine.agentId, folder, canBeside && where === 'beside')
       dialog?.close()
       onclose()
     } catch (e) {
+      failed = true
       error = e instanceof Error && e.message ? e.message : 'That shell could not be started. Try again.'
     } finally { busy = false }
   }
@@ -70,7 +77,7 @@
     {#if unavailable}
       <p class="bad" role="alert">This pane’s machine can’t open a terminal just now.</p>
     {:else if usable.length === 0}
-      <p class="bad" role="alert">No machine can open a terminal yet. Add one on Machines.</p>
+      <p class="bad" role="alert">No machine can open a terminal yet.</p>
     {:else}
       <label class="field"><span>Machine</span>
         <select aria-label="Machine" disabled={fixed} bind:value={agentId} onchange={() => { dir = ''; browse = false }}>
@@ -78,7 +85,8 @@
         </select>
       </label>
       <label class="field"><span>Folder <small>Leave empty for the machine’s home folder</small></span>
-        <div class="folder"><input aria-label="Folder" bind:value={dir} placeholder="~/project" autocomplete="off" spellcheck="false" /><button type="button" class="btn" disabled={!canBrowse} title={canBrowse ? '' : 'This machine cannot list its folders just now.'} onclick={() => (browse = !browse)}>Browse</button></div>
+        <div class="folder"><input bind:this={folderInput} aria-label="Folder" bind:value={dir} aria-invalid={folderBad} aria-describedby={folderBad ? folderErrorId : undefined} placeholder="~/project" autocomplete="off" spellcheck="false" /><button type="button" class="btn" disabled={!canBrowse} title={canBrowse ? '' : 'This machine cannot list its folders just now.'} onclick={() => (browse = !browse)}>Browse</button></div>
+        {#if folderBad}<p id={folderErrorId} class="bad" role="alert">{error}</p>{/if}
       </label>
       {#if canBeside}<fieldset class="where"><legend>Open it</legend>
         <label><input type="radio" name={`${titleId}-where`} value="tab" bind:group={where} /> In a new tab</label>
@@ -86,10 +94,14 @@
       </fieldset>{/if}
       {#if browse && machine}<FolderBrowser agentId={machine.agentId} host={machine.host} session={browseId} start={dir} chosen={dir} serial={job => job()} onuse={picked => { dir = picked.path; browse = false }} />{/if}
     {/if}
-    {#if error}<p class="bad" role="alert">{error}</p>{/if}
+    {#if error && !folderBad}<p class="bad" role="alert">{error}</p>{/if}
     <div class="actions" data-shell-foot>
       <button type="button" class="btn quiet" onclick={close}>Cancel</button>
-      <button type="submit" class="btn primary" disabled={!machine || unavailable || busy} aria-busy={busy}>{busy ? busyLabel : canBeside && where === 'beside' ? 'Open pane' : submitLabel}</button>
+      {#if usable.length === 0}
+        <a class="btn primary" href="/machines#connect-machine">Connect a machine</a>
+      {:else}
+        <button type="submit" class="btn primary" disabled={!machine || unavailable || busy} aria-busy={busy}>{busy ? busyLabel : failed ? 'Try again' : canBeside && where === 'beside' ? 'Open pane' : submitLabel}</button>
+      {/if}
     </div>
   </form>
 </dialog>

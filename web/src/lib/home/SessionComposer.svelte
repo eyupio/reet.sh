@@ -1,14 +1,15 @@
 <script lang="ts">
   import { gafferTooltip } from '../gafferTooltip'
   import { onMount, tick, untrack } from 'svelte'
-  import { addModelFavourite, listModelFavourites, removeModelFavourite, type Skill } from '../api'
+  import type { Skill } from '../api'
   import { launchEfforts, effortHelp } from '../terminal/launchOptions'
   import { MAX_PROMPT_BYTES, cleanModel, modelSuggestions, toolName, validateDir, validateModel, validatePrompt } from '../agentLaunch'
   import { CATALOGUE } from '../catalogue'
   import { shell } from '../dialogShell'
   import { useSkillPrompt } from '../install'
   import { defaultTitle } from '../launchBar'
-  import { favouriteKey, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from '../models'
+  import { createFavouriteModels } from '../favouriteModels'
+  import { modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from '../models'
   import { saveDraft } from '../sessionBacklog'
   import { insertSkillPrompt } from '../skillPrompt'
   import { chatTrustText, machineModels, refreshMachineModels, structuredAgent, type FolderProject, type TerminalMachine } from '../terminal/api'
@@ -24,11 +25,13 @@
   import { promptTrigger, replacePromptTrigger } from '../terminal/prompts'
   import type { TerminalPrompt } from '../terminal/api'
 
-  let { draft = null, startNow = false, startCheck, projects, machines, profile, initialProject = '', onsaved, onclose, onerror }: {
+  let { draft = null, startNow = false, startCheck, projects, machines, profile, initialProject = '', onsaved, onclose, onerror, onsignedout }: {
     draft?: SessionDraft | null; projects: FolderProject[]; machines: TerminalMachine[]; profile: LaunchDefaults
     /** Refine an idea to start it: it leaves Idea behind, and saving hands it straight on to be started. */
     startNow?: boolean; startCheck?: (place: StartPlace) => string | null
     initialProject?: string; onsaved: (draft: SessionDraft) => void; onclose: () => void; onerror: (e: unknown) => void
+    /** The sign-in has gone, as a read of the favourite models found out. */
+    onsignedout?: (e: unknown) => void
   } = $props()
   const id = $props.id()
   let dialog: HTMLDialogElement, promptInput = $state<HTMLTextAreaElement>()
@@ -41,8 +44,8 @@
   let modelOpen = $state(false), effortOpen = $state(false), skillOpen = $state(false), promptOpen = $state(false), touch = $state(false)
   let modelKey = $state(''), modelRead = $state<MachineModels | null>(null), modelLoading = $state(false), modelReadError = $state('')
   let favourites = $state<ModelFavourite[]>([]), favouriteNote = $state('')
-  let favouriteQueue: Promise<void> = Promise.resolve(), favouriteMutationSeq = 0, favouritesLoadSeq = 0
   const life = new AbortController()
+  const favs = createFavouriteModels({ signal: life.signal, list: () => favourites, setList: next => { favourites = next }, setNote: note => { favouriteNote = note }, onsignedout: e => onsignedout?.(e) })
   const enabled = CATALOGUE.filter(a => a.enabled)
   const machine = $derived(machines.find(m => m.agentId === agentId))
   const bytes = $derived(new TextEncoder().encode(prompt).length)
@@ -108,7 +111,7 @@
   })
   onMount(() => {
     touch = matchMedia('(pointer: coarse)').matches
-    void loadFavourites()
+    void favs.load()
     if (draft) {
       title = draft.title; prompt = draft.prompt; projectId = draft.projectId; agentId = draft.agentId; dir = draft.dir
       tool = draft.tool; model = draft.model; effort = draft.effort; images = [...(draft.images ?? [])]
@@ -171,51 +174,13 @@
       if (!life.signal.aborted && modelTargetKey === key) modelLoading = false
     }
   }
-  async function loadFavourites() {
-    const seq = ++favouritesLoadSeq
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      const answer = await Promise.race([
-        listModelFavourites(life.signal),
-        new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('timeout')), 10_000) }),
-      ])
-      if (!life.signal.aborted && seq === favouritesLoadSeq) { favourites = answer.favourites ?? []; favouriteNote = '' }
-    } catch {
-      if (!life.signal.aborted && seq === favouritesLoadSeq) favouriteNote = 'Couldn’t read your favourite models just now.'
-    } finally { clearTimeout(timer) }
-  }
-  async function toggleStar(value: string, starred: boolean) {
-    const agent = tool
-    if (!agent || !value) return
-    const key = favouriteKey(agent, value)
-    const beforeEntry = favourites.find(f => favouriteKey(f.tool, f.model) === key) ?? null
-    const mutation = ++favouriteMutationSeq
-    favouritesLoadSeq++
-    favouriteNote = ''
-    favourites = starred ? favourites.filter(f => favouriteKey(f.tool, f.model) !== key) : beforeEntry ? favourites : [...favourites, { tool: agent, model: value, agentDefault: false }]
-    favouriteQueue = favouriteQueue.then(async () => {
-      try {
-        if (starred) await removeModelFavourite(agent, value)
-        else {
-          const answer = await addModelFavourite(agent, value)
-          if (!life.signal.aborted && mutation === favouriteMutationSeq && answer?.favourites) favourites = answer.favourites
-        }
-      } catch (e) {
-        if (life.signal.aborted) return
-        favourites = favourites.filter(f => favouriteKey(f.tool, f.model) !== key)
-        if (beforeEntry) favourites = [...favourites, beforeEntry]
-        favouriteNote = (e as { message?: string })?.message ? (e as Error).message : 'Couldn’t update your favourites just now. Try again.'
-      }
-    })
-    await favouriteQueue
-  }
   function modelOptionsFor(): SlotOption[] {
     if (!tool) return []
     return modelOptions({
       tool, current: cleanModel(model), machine: modelMachine, favourites, recent: [], suggestions: modelSuggestions(tool),
       selectedModel: cleanModel(model), host: machine?.host ?? '', agentName: toolName(tool),
     }).map(option => option.value === '' ? option : {
-      ...option, starLabel: starLabel(tool, option.value, !!option.starred), onstar: () => { void toggleStar(option.value, !!option.starred) },
+      ...option, starLabel: starLabel(tool, option.value, !!option.starred), onstar: () => { void favs.star(tool, option.value, !!option.starred) },
     })
   }
   function effortOptionsFor(): SlotOption[] {

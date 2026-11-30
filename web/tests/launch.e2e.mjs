@@ -976,11 +976,23 @@ try {
   await slot(page,'Model').click()
   const list = page.getByRole('listbox',{name:'Model'})
   await expect(list.getByRole('group',{name:'reet’s suggestions'}).getByRole('option',{name:/^sonnet/})).toBeVisible()
+  // The picker says so, as every model picker does when the favourites cannot be read.
+  await expect(page.getByRole('status').filter({hasText:'Couldn’t read your favourite models just now.'})).toBeVisible()
   await page.keyboard.press('Escape')
   await startButton(page).click()
   await expect(page).toHaveURL(/\/sessions\?/)
   expect(box.posts).toHaveLength(1)
   expect(errors).toEqual([])
+  await context.close()
+ }
+
+ // A sign-in the favourites read finds lost goes back to sign in, as it does from the Start an agent dialog.
+ if (run('a lost sign-in on the favourites read goes back to sign in')) {
+  const {context,page} = await launch({routes:{'/api/v2/profile/model-favourites': () => ({status:401, json:{error:'missing or wrong token'}})}})
+  await page.goto(base)
+  await page.evaluate(() => { location.hash = 'launch' })
+  await expect(page).toHaveTitle('Sign in · reet.sh')
+  await expect(page.getByRole('dialog',{name:'Start a session'})).toHaveCount(0)
   await context.close()
  }
 

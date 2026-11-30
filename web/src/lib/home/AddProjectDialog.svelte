@@ -5,8 +5,8 @@
   import { shell } from '../dialogShell'
   import { canAutoFocus } from '../focus'
   import { MAX_PROMPT_BYTES, cleanModel, modelSuggestions, toolChoices, toolName, validateModel, validatePrompt } from '../agentLaunch'
-  import { UnauthorizedError, addModelFavourite, listModelFavourites, removeModelFavourite, setModelFavouriteDefault } from '../api'
-  import { defaultLabel, effortChoices, favouriteKey, modelOptions, modelStatus, starLabel, type MachineModels, type ModelFavourite } from '../models'
+  import { createFavouriteModels } from '../favouriteModels'
+  import { defaultLabel, effortChoices, modelOptions, modelStatus, starLabel, type MachineModels, type ModelFavourite } from '../models'
   import SlotPicker, { type SlotOption } from '../launch/SlotPicker.svelte'
   import { repoMessage, topFolder, validateFolderInput } from '../folderBrowser'
   import { browseFolder, createFolderProject, getFolderProject, listBranches, machineModels, readiness, refusalSentence, updateFolderProject, TerminalError,
@@ -113,7 +113,7 @@
   // The project's model list and this account's favourites are suggestions only: a failed read changes the status line,
   // never Save, and Other… still takes any name the agent accepts.
   let favourites = $state<ModelFavourite[]>([]), favouriteNote = $state('')
-  let favouritesLoadSeq = 0
+  const favs = createFavouriteModels({ signal: life.signal, list: () => favourites, setList: next => { favourites = next }, setNote: note => { favouriteNote = note }, onsignedout: e => onsignedout?.(e) })
   type ModelRead = { key: string; loading: boolean; machine: MachineModels | null; error: string }
   let modelList = $state<ModelRead>({ key: '', loading: false, machine: null, error: '' })
   let pickerOpen = $state(false), touch = $state(false)
@@ -270,42 +270,6 @@
     if (untrack(() => modelList.key === key && (modelList.loading || modelList.machine))) return
     untrack(() => { void readModels(agentId, tool, key) })
   })
-  async function loadFavourites() {
-    const seq = ++favouritesLoadSeq
-    try {
-      const answer = await listModelFavourites(life.signal)
-      if (!life.signal.aborted && seq === favouritesLoadSeq) { favourites = answer.favourites ?? []; favouriteNote = '' }
-    } catch (e) {
-      if (life.signal.aborted || seq !== favouritesLoadSeq) return
-      if (e instanceof UnauthorizedError) onsignedout?.(e)
-      else favouriteNote = 'Couldn’t read your favourite models just now.'
-    }
-  }
-  async function toggleDefault(value: string, isDefault: boolean) {
-    const tool = defaultTool
-    if (!tool || !value) return
-    const key = favouriteKey(tool, value)
-    const before = favourites.find(f => favouriteKey(f.tool, f.model) === key) ?? null
-    const mutation = ++favouriteMutationSeq
-    favouritesLoadSeq++
-    favouriteNote = ''
-    favourites = [...favourites.filter(f => !(isDefault && f.tool === tool && f.agentDefault)), { tool, model: value, agentDefault: !isDefault }]
-      .filter((f, i, all) => all.findIndex(x => favouriteKey(x.tool, x.model) === favouriteKey(f.tool, f.model)) === i)
-    favouriteQueue = favouriteQueue.then(async () => {
-      try {
-        if (!isDefault && !before) await addModelFavourite(tool, value)
-        const answer = await setModelFavouriteDefault(tool, isDefault ? '' : value)
-        if (!life.signal.aborted && mutation === favouriteMutationSeq && answer?.favourites) favourites = answer.favourites
-      } catch (e) {
-        if (life.signal.aborted) return
-        if (e instanceof TerminalError && e.status === 401) { onsignedout?.(new UnauthorizedError()); return }
-        if (before) favourites = [...favourites.filter(f => favouriteKey(f.tool, f.model) !== key), before]
-        else favourites = favourites.filter(f => favouriteKey(f.tool, f.model) !== key)
-        favouriteNote = e instanceof TerminalError && e.message ? e.message : 'Couldn’t update the agent default just now. Try again.'
-      }
-    })
-    await favouriteQueue
-  }
   function modelOptionsFor(): SlotOption[] {
     if (!defaultTool) return []
     return modelOptions({
@@ -314,37 +278,9 @@
       host: machine?.host ?? '', agentName: toolName(defaultTool),
     }).map(o => o.value === '' ? o : {
       ...o, starLabel: starLabel(defaultTool, o.value, !!o.starred),
-      onstar: () => { void toggleStar(o.value, !!o.starred) },
-      defaultLabel: defaultLabel(defaultTool, o.value, !!o.isDefault), ondefault: () => { void toggleDefault(o.value, !!o.isDefault) },
+      onstar: () => { if (!busy) void favs.star(defaultTool, o.value, !!o.starred) },
+      defaultLabel: defaultLabel(defaultTool, o.value, !!o.isDefault), ondefault: () => { void favs.setDefault(defaultTool, o.value, !!o.isDefault) },
     })
-  }
-  let favouriteQueue: Promise<void> = Promise.resolve()
-  let favouriteMutationSeq = 0
-  async function toggleStar(value: string, starred: boolean) {
-    const tool = defaultTool
-    if (!tool || !value || busy) return
-    const key = favouriteKey(tool, value)
-    const before = favourites.find(f => favouriteKey(f.tool, f.model) === key) ?? null
-    const mutation = ++favouriteMutationSeq
-    favouritesLoadSeq++
-    favouriteNote = ''
-    favourites = starred ? favourites.filter(f => favouriteKey(f.tool, f.model) !== key) : before ? favourites : [...favourites, { tool, model: value, agentDefault: false }]
-    favouriteQueue = favouriteQueue.then(async () => {
-      try {
-        if (starred) await removeModelFavourite(tool, value)
-        else {
-          const answer = await addModelFavourite(tool, value)
-          if (!life.signal.aborted && mutation === favouriteMutationSeq && answer?.favourites) favourites = answer.favourites
-        }
-      } catch (e) {
-        if (life.signal.aborted) return
-        if (e instanceof UnauthorizedError || e instanceof TerminalError && e.status === 401) { onsignedout?.(new UnauthorizedError()); return }
-        favourites = favourites.filter(f => favouriteKey(f.tool, f.model) !== key)
-        if (before) favourites = [...favourites, before]
-        favouriteNote = (e as { message?: string })?.message ? (e as Error).message : 'Couldn’t update your favourites just now. Try again.'
-      }
-    })
-    await favouriteQueue
   }
   function openPicker() { if (busy || !defaultTool) return; pickerOpen = true }
   function pickModel(value: string) { defaultModel = value; edited() }
@@ -612,7 +548,7 @@
     const readPointer = () => { touch = coarse.matches }
     readPointer()
     coarse.addEventListener?.('change', readPointer)
-    void loadFavourites()
+    void favs.load()
     return () => {
       shut = true
       life.abort(); starterPrompt = ''

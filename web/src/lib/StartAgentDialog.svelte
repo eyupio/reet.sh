@@ -2,7 +2,7 @@
   import { gafferTooltip } from './gafferTooltip'
  import { onMount, tick, untrack } from 'svelte'
  import { shell } from './dialogShell'
- import { UnauthorizedError, addModelFavourite, getProfile, getYoloSetting, listModelFavourites, removeModelFavourite, setModelFavouriteDefault, type Machine, type Skill, type YoloSetting } from './api'
+ import { UnauthorizedError, getProfile, getYoloSetting, type Machine, type Skill, type YoloSetting } from './api'
  import { useSkillPrompt } from './install'
  import { insertSkillPrompt } from './skillPrompt'
  import SkillPromptPicker from './home/SkillPromptPicker.svelte'
@@ -19,7 +19,8 @@
  import { resolveStartSource, sourceOptions } from './clineSource'
  import Sentence from './Sentence.svelte'
  import ClineSourceSelect from './ClineSourceSelect.svelte'
- import { defaultLabel, favouriteKey, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from './models'
+ import { createFavouriteModels } from './favouriteModels'
+ import { defaultLabel, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from './models'
  import { createTerminal, getFolderProject, launchUpload, machineModels, readiness, refreshMachineModels, refusalSentence, TerminalError, type FolderProject, type LaunchRequest, type TerminalMachine, type TerminalSession } from './terminal/api'
  import { formatImageSize, imageFiles, imagePrompt, MAX_IMAGES, MAX_IMAGE_TOTAL_BYTES, validateImage } from './terminal/upload'
  import { rememberUpload } from './terminal/thumbs'
@@ -135,10 +136,8 @@
  let latestState = $state<BaseState | null>(null), latestStateKey = $state('')
  // Favourites and the chosen machine's list are helpers only: a failed read changes the status line and nothing else.
  let favourites = $state<ModelFavourite[]>([])
- let favouritesLoadSeq = 0
- let favouriteMutationSeq = 0
- let favouriteQueue: Promise<void> = Promise.resolve()
  let favouriteNote = $state('')
+ const favs = createFavouriteModels({ signal: life.signal, list: () => favourites, setList: next => { favourites = next }, setNote: note => { favouriteNote = note }, onsignedout: e => onsignedout?.(e) })
  type ModelRead = { key: string; loading: boolean; machine: MachineModels | null; error: string }
  let modelList = $state<ModelRead>({ key: '', loading: false, machine: null, error: '' })
  let touch = $state(false), pickerOpen = $state(false)
@@ -399,80 +398,14 @@
    modelList = { key, loading: false, machine: before, error: sentence }
   }
  }
- // Favourites are read once; a star changes the local list first and the API in order, restoring only its own row on failure.
- async function loadFavourites() {
-  const seq = ++favouritesLoadSeq
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-   const answer = await Promise.race([
-    listModelFavourites(life.signal),
-    new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('timeout')), 10_000) }),
-   ])
-   if (!life.signal.aborted && seq === favouritesLoadSeq) { favourites = answer.favourites ?? []; favouriteNote = '' }
-  } catch (e) {
-   if (!life.signal.aborted && (e instanceof UnauthorizedError || e instanceof TerminalError && e.status === 401)) onsignedout?.(new UnauthorizedError())
-   else if (!life.signal.aborted && seq === favouritesLoadSeq) favouriteNote = 'Couldn’t read your favourite models just now.'
-  } finally { clearTimeout(timer) }
- }
- async function toggleStar(value: string, starred: boolean) {
-  const agent = chosenTool
-  if (!agent || !value) return
-  const key = favouriteKey(agent, value)
-  const beforeEntry = favourites.find(f => favouriteKey(f.tool, f.model) === key) ?? null
-  const mutation = ++favouriteMutationSeq
-  favouritesLoadSeq++
-  favouriteNote = ''
-  favourites = starred ? favourites.filter(f => favouriteKey(f.tool, f.model) !== key) : beforeEntry ? favourites : [...favourites, { tool: agent, model: value, agentDefault: false }]
-  favouriteQueue = favouriteQueue.then(async () => {
-   try {
-    if (starred) await removeModelFavourite(agent, value)
-    else {
-      const answer = await addModelFavourite(agent, value)
-      if (!life.signal.aborted && mutation === favouriteMutationSeq && answer?.favourites) favourites = answer.favourites
-    }
-   } catch (e) {
-    if (life.signal.aborted) return
-    if (e instanceof UnauthorizedError || e instanceof TerminalError && e.status === 401) { onsignedout?.(new UnauthorizedError()); return }
-    favourites = favourites.filter(f => favouriteKey(f.tool, f.model) !== key)
-    if (beforeEntry) favourites = [...favourites, beforeEntry]
-    favouriteNote = (e as { message?: string })?.message ? (e as Error).message : 'Couldn’t update your favourites just now. Try again.'
-   }
-  })
-  await favouriteQueue
- }
- async function toggleDefault(value: string, isDefault: boolean) {
-  const agent = chosenTool
-  if (!agent || !value) return
-  const key = favouriteKey(agent, value)
-  const beforeEntry = favourites.find(f => favouriteKey(f.tool, f.model) === key) ?? null
-  const mutation = ++favouriteMutationSeq
-  favouritesLoadSeq++
-  favouriteNote = ''
-  favourites = [...favourites.filter(f => !(isDefault && f.tool === agent && f.agentDefault)), { tool: agent, model: value, agentDefault: !isDefault }]
-   .filter((f, i, all) => all.findIndex(x => favouriteKey(x.tool, x.model) === favouriteKey(f.tool, f.model)) === i)
-  favouriteQueue = favouriteQueue.then(async () => {
-   try {
-    if (!isDefault && !beforeEntry) await addModelFavourite(agent, value)
-    const answer = await setModelFavouriteDefault(agent, isDefault ? '' : value)
-    if (!life.signal.aborted && mutation === favouriteMutationSeq && answer?.favourites) favourites = answer.favourites
-   } catch (e) {
-    if (life.signal.aborted) return
-    if (e instanceof UnauthorizedError || e instanceof TerminalError && e.status === 401) { onsignedout?.(new UnauthorizedError()); return }
-    if (beforeEntry) favourites = [...favourites.filter(f => favouriteKey(f.tool, f.model) !== key), beforeEntry]
-    else favourites = favourites.filter(f => favouriteKey(f.tool, f.model) !== key)
-    favouriteNote = (e as { message?: string })?.message ? (e as Error).message : 'Couldn’t update the agent default just now. Try again.'
-   }
-  })
-  await favouriteQueue
- }
  function modelOptionsFor(): SlotOption[] {
   if (!chosenTool) return []
   return modelOptions({
    tool: chosenTool, current: model, machine: modelMachine, favourites, recent: [], suggestions: modelSuggestions(chosenTool),
    selectedModel: model, host: machine?.host ?? '', agentName: toolName(chosenTool),
   }).map(o => o.value === '' ? o : {
-   ...o, starLabel: starLabel(chosenTool, o.value, !!o.starred), onstar: () => { void toggleStar(o.value, !!o.starred) },
-   defaultLabel: defaultLabel(chosenTool, o.value, !!o.isDefault), ondefault: () => { void toggleDefault(o.value, !!o.isDefault) },
+   ...o, starLabel: starLabel(chosenTool, o.value, !!o.starred), onstar: () => { void favs.star(chosenTool, o.value, !!o.starred) },
+   defaultLabel: defaultLabel(chosenTool, o.value, !!o.isDefault), ondefault: () => { void favs.setDefault(chosenTool, o.value, !!o.isDefault) },
   })
  }
  function openPicker() { if (locked || !chosenTool) return; pickerOpen = true }
@@ -873,7 +806,7 @@
   readPointer()
   coarse.addEventListener?.('change', readPointer)
   // The profile is read even without a project, so a machine card or the workspace gets the account defaults.
-  void loadFavourites()
+  void favs.load()
   void loadAccount()
   void loadYolo()
   if (projectId) void loadProject(projectId)

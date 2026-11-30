@@ -2749,6 +2749,7 @@ try {
     expect(desks.get('desk-split').doc.tabs[0].root).toEqual({ split: 'down', ratio: 0.5, a: leaf('pane-b'), b: leaf('pane-c') })
     expect(creates).toEqual([])
     console.log('ok - Add a running session puts one in a new tab, and moves one from another desk')
+  }
 
   // ── Add a running session: Find narrows by title, machine and desk, and recovers from no match ──
   {
@@ -2777,7 +2778,6 @@ try {
     await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeEnabled()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     console.log('ok - Add a running session: Find narrows by title, machine and desk')
-  }
   }
 
   // ── Start an agent from a desk fills the new pane ──

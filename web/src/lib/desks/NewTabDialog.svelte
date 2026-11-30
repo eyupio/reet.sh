@@ -80,7 +80,7 @@
       <p class="bad" role="alert">No machine can open a terminal yet.</p>
     {:else}
       <label class="field"><span>Machine</span>
-        <select aria-label="Machine" disabled={fixed} bind:value={agentId} onchange={() => { dir = ''; browse = false }}>
+        <select aria-label="Machine" disabled={fixed} bind:value={agentId} onchange={() => { dir = ''; browse = false; folderBad = false; error = '' }}>
           {#each usable as m (m.agentId)}<option value={m.agentId}>{m.host}{m.ready ? '' : ' · offline'}</option>{/each}
         </select>
       </label>

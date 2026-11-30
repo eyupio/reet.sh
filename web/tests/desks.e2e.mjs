@@ -1385,11 +1385,11 @@ try {
     await page.keyboard.press('Control+Shift+F')
     const find = page.getByLabel('Find in terminal')
     await expect(find).toBeFocused()
+    // The search form makes the pane shorter, and xterm's deferred resize re-highlights and moves the
+    // selected match. Let that settle before the first search, or it fires after the query and resets the
+    // position while Enter is trying to advance it.
+    await page.waitForTimeout(400)
     await find.fill('needle')
-    await expect(pane('pane-a').getByText('1 / 3', { exact: true })).toBeVisible()
-    // The search form changes the pane's size, so xterm runs its 200 ms re-highlight and reselects the match.
-    // Let it settle, or it re-finds the active match after Enter and undoes the move to the next one.
-    await page.waitForTimeout(800)
     await expect(pane('pane-a').getByText('1 / 3', { exact: true })).toBeVisible()
     await find.press('Enter')
     await expect(pane('pane-a').getByText('2 / 3', { exact: true })).toBeVisible()
@@ -1421,6 +1421,7 @@ try {
     await page.waitForTimeout(800)
     await page.keyboard.press('Control+Shift+F')
     await expect(find).toBeFocused()
+    await page.waitForTimeout(400)
     await find.fill('needle')
     await expect(pane('pane-a').getByText('1 / 1000', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Previous match', exact: true }).click()
@@ -1445,6 +1446,7 @@ try {
     await expect(pane('pane-a').locator('textarea')).toBeFocused()
     await page.keyboard.press('ContextMenu')
     await expect(menu).toBeVisible()
+    await expect(menu.locator('button:not(:disabled)').first()).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(menu).toHaveCount(0)
 

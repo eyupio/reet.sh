@@ -13,3 +13,6 @@ export function paletteFor(id:string,dark:boolean):ITheme{
  if(palette)return palette.colors
  return dark?terminalPalettes[2].colors:terminalPalettes[3].colors
 }
+
+// Search highlights sit over any palette; keep them readable in both themes.
+export const searchDecorations={matchBackground:'#e7c66e',matchBorder:'#b38a2a',matchOverviewRuler:'#b38a2a',activeMatchBackground:'#fc9c54',activeMatchBorder:'#211b17',activeMatchColorOverviewRuler:'#fc9c54'}

@@ -17,7 +17,7 @@
   import { browserViewport, fittedHeight, pageViewport, resizeForKeyboard } from '../terminal/sizing'
   import { shell } from '../dialogShell'
   import { layout as treeLayout, leaves, MAX_PANES, MAX_TABS, neighbour, newId, type Pane, type Split, type Tab } from './tree'
-  import { DESK_KEYS, deskKey } from './keys'
+  import { DESK_KEYS, TERMINAL_KEYS, deskKey } from './keys'
   import { pasteNeedsReview } from '../terminal/paste'
   import { sendToAll, stopReason, STOP_CHANGED, type Mode, type Now } from './typeInAll'
   import ClosePaneDialog from './ClosePaneDialog.svelte'
@@ -260,6 +260,16 @@
 
   // Tabs.
   function select(tabId: string) { if (tabId !== activeTab?.id && tabs.some(t => t.id === tabId)) showTab(tabId) }
+  /** A tab chord picks its tab and leaves focus in that tab's active terminal, or its pane menu when it has none. */
+  async function selectTabAndFocus(tabId: string) {
+    select(tabId)
+    await tick()
+    const t = tabs.find(x => x.id === tabId)
+    if (!t) return
+    const pid = t.active && t.panes[t.active] ? t.active : leaves(t.root)[0] ?? ''
+    if (pid) await focusPane(pid)
+    else section?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(tabId)}"] [role=tab]`)?.focus()
+  }
   function duplicateTab(tabId: string) {
     const t = tabs.find(x => x.id === tabId)
     if (!t || tabs.length >= MAX_TABS) return
@@ -906,7 +916,7 @@
     if (closing || adding || keysOpen || document.querySelector('dialog[open]')) return
     event.preventDefault()
     event.stopPropagation()
-    if (typeof k === 'object') { const t = tabs[k.tab - 1]; if (t) select(t.id); return }
+    if (typeof k === 'object') { const t = tabs[k.tab - 1]; if (t) void selectTabAndFocus(t.id); return }
     const at = activeTab ? tabs.indexOf(activeTab) : -1
     switch (k) {
       case 'splitRight': void splitPane('right'); break
@@ -914,8 +924,8 @@
       case 'zoom': zoom(); break
       case 'closePane': if (activeTab && activePaneId) askClose(activeTab.id, activePaneId); break
       case 'newTab': if (tabs.length < MAX_TABS && !template) adding = section?.querySelector<HTMLElement>('[aria-label="New tab"]') ?? section ?? null; break
-      case 'prevTab': if (tabs.length > 1) select(tabs[(at - 1 + tabs.length) % tabs.length].id); break
-      case 'nextTab': if (tabs.length > 1) select(tabs[(at + 1) % tabs.length].id); break
+      case 'prevTab': if (tabs.length > 1) void selectTabAndFocus(tabs[(at - 1 + tabs.length) % tabs.length].id); break
+      case 'nextTab': if (tabs.length > 1) void selectTabAndFocus(tabs[(at + 1) % tabs.length].id); break
       case 'commandBar': commandBar?.focus(); break
       default: {
         if (!activeTab?.root || !activePaneId || zoomed) return
@@ -1042,7 +1052,7 @@
         <div class="empty">
           <h2>{tabs.length ? 'This tab is empty.' : 'Nowt on this desk yet.'}</h2>
           <p>A tab holds a shell on one of your machines, in the folder you choose.</p>
-          {#if !template}<button type="button" class="btn primary" disabled={tabs.length >= MAX_TABS} onclick={event => (adding = event.currentTarget as HTMLElement)}>New tab</button>{/if}
+          {#if !template}<button type="button" class="btn primary" disabled={tabs.length >= MAX_TABS} title="New tab · Alt+Shift+T" onclick={event => (adding = event.currentTarget as HTMLElement)}>New tab</button>{/if}
         </div>
       {/if}
     </div>
@@ -1102,6 +1112,8 @@
       <h2 id={`${panelId}-keys`}>Keys</h2>
       <p>They work anywhere on a desk, in a terminal too. None of them is a key your shell uses.</p>
       <dl>{#each DESK_KEYS as item (item.keys)}<dt><kbd>{item.keys}</kbd></dt><dd>{item.label}</dd>{/each}</dl>
+      <h3>Terminal</h3>
+      <dl>{#each TERMINAL_KEYS as item (item.keys)}<dt><kbd>{item.keys}</kbd></dt><dd>{item.label}</dd>{/each}</dl>
       <p>Type in all panes sends what you type, paste or send from Compose to every live pane on the tab. Run, Commands, Prompts, Attach and Interrupt stay with the focused pane.</p>
       <div class="actions" data-shell-foot><button type="button" class="btn primary" onclick={() => keysDialog?.close()}>Done</button></div>
     </div>
@@ -1183,6 +1195,7 @@
   .keys::backdrop { background: var(--scrim); }
   .keys .box { padding: 24px; background: var(--card-raised); border: 1px solid var(--line-strong); border-radius: 16px; box-shadow: var(--shadow); }
   .keys h2 { margin: 0; font: 600 1.5rem/1.15 var(--serif); }
+  .keys h3 { margin: 20px 0 0; font: 600 1rem/1.15 var(--serif); }
   .keys p { margin: 8px 0 0; color: var(--muted); }
   .keys dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 16px 0 0; }
   .keys dt, .keys dd { margin: 0; }

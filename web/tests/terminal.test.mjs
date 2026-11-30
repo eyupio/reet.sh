@@ -220,6 +220,15 @@ test('terminal shortcuts preserve interrupts and editor keys while using native 
   assert.equal(terminalShortcut(key('v',{type:'keyup'}),false,false),'terminal')
   assert.equal(terminalShortcut(key('v',{altKey:true}),false,false),'terminal')
 })
+test('the context menu opens from its own key and Shift+F10, never with a command modifier', () => {
+  const key = (name, changes = {}) => ({ type:'keydown',key:name,ctrlKey:false,metaKey:false,shiftKey:false,altKey:false,...changes })
+  assert.equal(terminalShortcut(key('ContextMenu'),false,false),'context-menu')
+  assert.equal(terminalShortcut(key('F10',{shiftKey:true}),false,false),'context-menu')
+  for (const changes of [{ctrlKey:true},{metaKey:true},{altKey:true},{shiftKey:true}]) assert.equal(terminalShortcut(key('ContextMenu',changes),false,false),'terminal',JSON.stringify(changes))
+  for (const changes of [{ctrlKey:true},{metaKey:true},{altKey:true}]) assert.equal(terminalShortcut(key('F10',{shiftKey:true,...changes}),false,false),'terminal',JSON.stringify(changes))
+  assert.equal(terminalShortcut(key('F10'),false,false),'terminal')
+  assert.equal(terminalShortcut(key('ContextMenu',{type:'keyup'}),false,false),'terminal')
+})
 test('manual disconnect survives online/visibility recovery until explicitly reconnecting', async () => {
   const f=fixture()
   try {

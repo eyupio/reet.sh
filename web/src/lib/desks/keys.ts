@@ -32,3 +32,14 @@ export const DESK_KEYS: { keys: string; label: string }[] = [
   { keys: 'Alt+Shift+1…9', label: 'Tab by number' },
   { keys: 'Alt+Shift+K', label: 'Command bar' },
 ]
+
+/** The terminal's own keys, listed after the desk's in the Keys dialog. */
+export const TERMINAL_KEYS: { keys: string; label: string }[] = [
+  { keys: 'Ctrl+Shift+F / Cmd+Shift+F', label: 'Search the terminal' },
+  { keys: 'Enter / Shift+Enter', label: 'Next and previous search match' },
+  { keys: 'Escape', label: 'Close search, or earlier output' },
+  { keys: 'Shift+PageUp', label: 'Open earlier output' },
+  { keys: 'ContextMenu / Shift+F10', label: 'Open the terminal actions menu' },
+  { keys: 'Ctrl+Shift+C / Cmd+C', label: 'Copy the selection; Ctrl+C without one interrupts' },
+  { keys: 'Ctrl+V / Cmd+V', label: 'Paste into the terminal' },
+]

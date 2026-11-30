@@ -289,10 +289,10 @@
     <button type="button" role="menuitem" onclick={() => { closeMenu(false); void startRename() }}>Rename</button>
     {#if layout}
       {#if !template}
-        <button type="button" role="menuitem" onclick={() => { closeMenu(false); onsplit?.('right') }}>Split right</button>
-        <button type="button" role="menuitem" onclick={() => { closeMenu(false); onsplit?.('down') }}>Split down</button>
+        <button type="button" role="menuitem" title="Split right · Alt+Shift+D" onclick={() => { closeMenu(false); onsplit?.('right') }}>Split right</button>
+        <button type="button" role="menuitem" title="Split down · Alt+Shift+E" onclick={() => { closeMenu(false); onsplit?.('down') }}>Split down</button>
       {/if}
-      <button type="button" role="menuitem" disabled={swappable.length === 0} onclick={() => { closeMenu(true); onzoom?.() }}>{zoomed ? 'Show all panes' : 'Zoom'}</button>
+      <button type="button" role="menuitem" title={zoomed ? 'Show all panes · Alt+Shift+Z' : 'Zoom this pane · Alt+Shift+Z'} disabled={swappable.length === 0} onclick={() => { closeMenu(true); onzoom?.() }}>{zoomed ? 'Show all panes' : 'Zoom'}</button>
       <button type="button" role="menuitem" aria-haspopup="menu" disabled={swappable.length === 0} onclick={() => openList('swap')}>Swap with…</button>
       <button type="button" role="menuitem" aria-haspopup="menu" disabled={movable.length === 0 && !canOwnTab} onclick={() => openList('move')}>Move to tab…</button>
     {/if}
@@ -302,7 +302,7 @@
       {#if logHint}<p class="menu-hint" id={`${startId}-loghint`}>{logHint}</p>{/if}
     {/if}
     {#if session}<a role="menuitem" href={sessionHref(session)}>Open in Sessions</a>{/if}
-    <button type="button" role="menuitem" class="danger" onclick={() => { closeMenu(false); onclose() }}>Close</button>
+    <button type="button" role="menuitem" class="danger" title="Close · Alt+Shift+W" onclick={() => { closeMenu(false); onclose() }}>Close</button>
   </DeskMenu>
 {/if}
 

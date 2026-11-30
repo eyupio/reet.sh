@@ -36,3 +36,10 @@ test('the Keys list names every chord once', () => {
   assert.equal(new Set(labels).size, labels.length)
   assert.ok(k.DESK_KEYS.some(item => item.keys === 'Alt+Shift+D' && item.label === 'Split right'))
 })
+
+test('the Terminal list names each keyboard route once', () => {
+  const keys = k.TERMINAL_KEYS.map(item => item.keys)
+  assert.equal(new Set(keys).size, keys.length)
+  const all = k.TERMINAL_KEYS.map(item => `${item.keys} ${item.label}`).join('\n')
+  for (const route of ['Ctrl+Shift+F / Cmd+Shift+F', 'Enter / Shift+Enter', 'Escape', 'Shift+PageUp', 'ContextMenu / Shift+F10', 'Ctrl+Shift+C / Cmd+C', 'Ctrl+V / Cmd+V']) assert.ok(all.includes(route), route)
+})

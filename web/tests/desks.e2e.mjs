@@ -1316,6 +1316,75 @@ try {
   }
   console.log('ok - Earlier output toggles on the focused pane only')
 
+  // ── live search from the keyboard, the actions menu from the keyboard, and Escape from earlier output ──
+  reset()
+  await openSplit()
+  await attached(['sess-a', 'sess-b', 'sess-c'])
+  await pane('pane-a').locator('.xterm').click()
+  {
+    sockets.get('sess-a').socket.send(Buffer.from('\x1b[2J\x1b[Hneedle one needle two needle three\r\n'))
+    await expect(pane('pane-a')).toContainText('needle one')
+    const sentBefore = ['a', 'b', 'c'].map(x => sockets.get(`sess-${x}`).input.length)
+    // Ctrl+Shift+F opens the search from the terminal, with its field focused.
+    await page.keyboard.press('Control+Shift+F')
+    const find = page.getByLabel('Find in terminal')
+    await expect(find).toBeFocused()
+    await find.fill('needle')
+    await expect(pane('pane-a').getByText('1 / 3', { exact: true })).toBeVisible()
+    await find.press('Enter')
+    await expect(pane('pane-a').getByText('2 / 3', { exact: true })).toBeVisible()
+    await find.press('Shift+Enter')
+    await expect(pane('pane-a').getByText('1 / 3', { exact: true })).toBeVisible()
+    // An empty query clears the status and the decorations; no match says so and turns the arrows off.
+    await find.fill('')
+    await expect(pane('pane-a').getByText('1 / 3', { exact: true })).toHaveCount(0)
+    await find.fill('absent')
+    await expect(pane('pane-a').getByText('No matches', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Next match', exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Previous match', exact: true })).toBeDisabled()
+    // Escape closes the search and puts the keyboard back in the terminal; no search key reached a shell.
+    await find.press('Escape')
+    await expect(find).toHaveCount(0)
+    await expect(pane('pane-a').locator('textarea')).toBeFocused()
+    expect(['a', 'b', 'c'].map(x => sockets.get(`sess-${x}`).input.length)).toEqual(sentBefore)
+
+    // Shift+F10 and the ContextMenu key open the actions menu, with its first enabled item focused.
+    await page.keyboard.press('Shift+F10')
+    const menu = page.getByRole('menu', { name: 'Terminal actions' })
+    await expect(menu).toBeVisible()
+    await expect(menu.locator('button:not(:disabled)').first()).toBeFocused()
+    const box = await menu.boundingBox()
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(await page.evaluate(() => innerWidth) + 1)
+    expect(box.y).toBeGreaterThanOrEqual(0)
+    expect(box.y + box.height).toBeLessThanOrEqual(await page.evaluate(() => innerHeight) + 1)
+    await page.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+    await expect(pane('pane-a').locator('textarea')).toBeFocused()
+    await page.keyboard.press('ContextMenu')
+    await expect(menu).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+
+    // Earlier output closes on Escape from its search field and from the output region.
+    const earlier = page.getByRole('toolbar', { name: 'Terminal tools for alpha' }).getByRole('button', { name: 'Earlier output' })
+    const snapshot = pane('pane-a').getByRole('region', { name: 'Earlier terminal output', exact: true })
+    await earlier.click()
+    await expect(snapshot).toBeVisible()
+    await page.getByLabel('Find in earlier output').focus()
+    await page.keyboard.press('Escape')
+    await expect(snapshot).toHaveCount(0)
+    await expect(pane('pane-a').locator('textarea')).toBeFocused()
+    await page.keyboard.press('Shift+PageUp')
+    await expect(snapshot).toBeVisible()
+    await pane('pane-a').getByRole('region', { name: 'Scrollable terminal output' }).focus()
+    await page.keyboard.press('Escape')
+    await expect(snapshot).toHaveCount(0)
+    await expect(pane('pane-a').locator('textarea')).toBeFocused()
+    expect(['a', 'b', 'c'].map(x => sockets.get(`sess-${x}`).input.length)).toEqual(sentBefore)
+  }
+  console.log('ok - live search, the actions menu and earlier output all work from the keyboard')
+
   // ── Alt+Shift+arrow moves focus ──
   reset()
   await openSplit()
@@ -1337,21 +1406,28 @@ try {
     await chord('ArrowRight')
     await quiet()
     expect(tabDoc('tab-three').active).toBe('pane-b')
-    // Alt+Shift+] and [ change tab; Alt+Shift+2 picks the second.
+    // Alt+Shift+] and [ change tab; Alt+Shift+2 picks the second. Focus follows into the chosen tab.
     await chord('BracketRight')
     await expect(tab('four')).toHaveAttribute('aria-selected', 'true')
+    await expect(pane('pane-d1').locator('textarea')).toBeFocused()
     await chord('BracketLeft')
     await expect(tab('deploy')).toHaveAttribute('aria-selected', 'true')
+    await expect(pane('pane-b').locator('textarea')).toBeFocused()
     await chord('Digit3')
     await expect(tab('nine')).toHaveAttribute('aria-selected', 'true')
+    await expect(pane('pane-n1').getByRole('button', { name: 'Actions for n1' })).toBeFocused()
   }
-  // The desk menu's Keys lists them.
+  // The desk menu's Keys lists them, and the terminal's own keys after them.
   await page.getByRole('button', { name: 'Desk menu' }).click()
   await page.getByRole('menuitem', { name: 'Keys' }).click()
   {
     const keys = page.getByRole('dialog', { name: 'Keys' })
     await expect(keys).toContainText('Alt+Shift+D')
     await expect(keys).toContainText('Split right')
+    await expect(keys.getByRole('heading', { name: 'Terminal' })).toBeVisible()
+    await expect(keys).toContainText('Ctrl+Shift+F')
+    await expect(keys).toContainText('Shift+PageUp')
+    await expect(keys).toContainText('ContextMenu')
     await keys.getByRole('button', { name: 'Done' }).click()
     await expect(keys).toHaveCount(0)
   }

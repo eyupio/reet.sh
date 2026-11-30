@@ -1063,49 +1063,9 @@ func (s *Store) Patch(id string, p Patch) (Skill, error) {
 	return k, err
 }
 
-// PatchMany applies the same flag changes to many skills in one statement.
-func (s *Store) PatchMany(ids []string, p Patch) (int, error) {
-	if len(ids) == 0 {
-		return 0, nil
-	}
-	if p.Notes != nil {
-		return 0, errors.New("bulk notes are not supported")
-	}
-	q := `UPDATE skills SET liked=COALESCE(?,liked), bookmarked=COALESCE(?,bookmarked), used=COALESCE(?,used), updated_at=?
-		WHERE id IN (` + placeholders(len(ids)) + `)`
-	args := []any{nullBool(p.Liked), nullBool(p.Bookmarked), nullBool(p.Used), now()}
-	for _, id := range ids {
-		args = append(args, id)
-	}
-	res, err := s.db.Exec(q, args...)
-	if err != nil {
-		return 0, err
-	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
-}
-
 // TagMany adds and removes tags across many skills in one transaction.
 func (s *Store) TagMany(ids []string, add []string, remove []int64) (int, error) {
 	return s.TagManyFor(0, ids, add, remove)
-}
-
-// RemoveMany deletes many skills.
-func (s *Store) RemoveMany(ids []string) (int, error) {
-	n := 0
-	err := s.withTx(func(tx *sql.Tx) error {
-		for _, id := range ids {
-			res, err := tx.Exec(`DELETE FROM skills WHERE id=?`, id)
-			if err != nil {
-				return err
-			}
-			if rows, _ := res.RowsAffected(); rows > 0 {
-				n += int(rows)
-			}
-		}
-		return nil
-	})
-	return n, err
 }
 
 // SetMeta stores fetched metadata; empty values leave the stored value alone.

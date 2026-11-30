@@ -7,13 +7,10 @@ import (
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
-// Controller-side chat transcript bounds. They match the live ring so a
+// Controller-side chat transcript bound. It matches the live ring so a
 // reconnect after a controller restart sees the same bounded conversation the
 // running controller holds.
-const (
-	maxStoredChatEvents = 1000
-	maxStoredChatBytes  = 256 << 10
-)
+const maxStoredChatBytes = 256 << 10
 
 // StoredChatEvent is one bounded event of a structured chat's transcript.
 type StoredChatEvent struct {

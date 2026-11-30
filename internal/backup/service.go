@@ -1805,14 +1805,6 @@ func (s *Service) runDue(ctx context.Context) {
 // destination.
 func (s *Service) LocalItems(ownerID int64) ([]Item, error) { return s.localItems(ownerID) }
 
-// RunNow is the page's button: it picks the scope from the owner id.
-func (s *Service) RunNow(ctx context.Context, ownerID int64, trigger string) (Item, error) {
-	if ownerID == 0 {
-		return s.RunInstance(ctx, trigger)
-	}
-	return s.RunUser(ctx, ownerID, trigger)
-}
-
 // fileWrite is a variable so a test can make a write fail part way.
 var fileWrite = (*os.File).Write
 

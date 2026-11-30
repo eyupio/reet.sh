@@ -9,7 +9,6 @@ package softwaremirror
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,10 +22,6 @@ import (
 
 // DownloadTimeout bounds one ingest of the reviewed archive.
 const DownloadTimeout = 10 * time.Minute
-
-// ErrDisabled means the artifact is not cached and the caller did not ask to
-// cache it.
-var ErrDisabled = errors.New("the artifact mirror is off")
 
 // Cached describes the one reviewed artifact as it is on disk now.
 type Cached struct {

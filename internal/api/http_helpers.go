@@ -55,9 +55,7 @@ const (
 	errListNotFound         = "list_not_found"
 	errTagNotFound          = "tag_not_found"
 	errInvalidArgument      = "invalid_argument"
-	errReadOnly             = "read_only"
 	errConflict             = "conflict"
-	errNoMatchingSkills     = "no_matching_skills"
 	errInvalidField         = "invalid_field"
 )
 

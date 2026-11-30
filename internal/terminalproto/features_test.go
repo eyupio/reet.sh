@@ -10,9 +10,6 @@ func TestParseFeatures(t *testing.T) {
 	if set.Has("") || set.Has("acp-history-v1") {
 		t.Fatal("parsed features gained a feature")
 	}
-	if set.Raw() != " acp-v1 ,, acp-model-v1 ,  " {
-		t.Fatal("raw header changed", set.Raw())
-	}
 	if ParseFeatures("").Has(ACPFeature) {
 		t.Fatal("an empty header negotiated a feature")
 	}

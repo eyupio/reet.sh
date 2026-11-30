@@ -296,7 +296,8 @@ home. See [CLI home](cli-home.md).
 ## Restoring the instance
 
 The server cannot swap the database it is serving from. Stop reet, then on its
-machine:
+machine (with `--yes` the command checks that nothing else has the database open,
+and stops without changing anything if reet is still running):
 
 ```sh
 reet backup restore --yes <id>

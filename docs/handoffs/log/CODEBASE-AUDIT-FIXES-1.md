@@ -1,0 +1,75 @@
+## CODEBASE-AUDIT-FIXES-1: the findings of a whole-repository audit are fixed (30 November 2026)
+
+A read of the whole repository (bugs, security, scale, risky code without a test, speed, and code that should not exist)
+found 19 things worth fixing. This entry covers them all. The Go fixes landed first, each with a test that fails without
+it; the dead-code removal and the web changes follow as their own commits in the same pull request, and this entry is
+extended with them.
+
+What changed.
+
+1. **Settings reach the server** (`docker-compose.yml`, `.env.example`, `internal/lifecycle/config.go`,
+   `internal/backup/restore_public_url_test.go`). The Compose file handed the container a fixed list of settings, and
+   `reet install` saved another, shorter one. A setting in neither was read from `.env` and ignored: `REET_TRUSTED_PROXIES`
+   (so behind a proxy every visitor shared the proxy's address, and five wrong passwords a minute for one email kept that
+   account out of sign-in, the owner's included), `REET_SIGNUP`, `REET_SUPPORT_DESK`, `REET_CONTACT_EMAIL`,
+   `REET_MAINTENANCE`, `REET_RELAY_MAP_URL`, `REET_REMOTE_TERMINALS` and three backup settings, plus `REET_PUBLIC_URL` and
+   every `REET_OIDC_*` for `reet install`. All are added. `TestEverySettingTheServerReadsReachesAnInstalledOrComposedServer`
+   reads what `serve` reads and fails for a setting either route leaves out; a short list says which are left out on
+   purpose (the data folder and address, the profiler address, and the mail outbox for an installed service). AGENTS.md
+   now names both tests. `REET_OIDC_CLIENT_SECRET_FILE` is a path on the installing machine: a native service can use it,
+   a Compose one cannot unless the file is mounted, and the server then stops at start-up with its usual message.
+2. **A slow tmux no longer closes the terminal manager** (`internal/terminalhost/manager.go`). `Manager.Run` treated a
+   look at tmux that ran out of its five seconds as a real failure, closed the manager and returned; the caller dropped the
+   result and nothing restarted it, while the machine kept reporting itself healthy. A look that ran out of time is now
+   tried again on the next tick. The probe time is a field, so the test takes 1.5 s, not five.
+3. **The fence stops worker messages over MCP** (`internal/api/fence.go`, `gaffer_worker.go`, `mcp_server.go`,
+   `gaffer_factory_mcp.go`). `/mcp` is exempt from the fence gate because each tool asks for itself; sending a worker
+   message did not. One `fenceRefusal()` replaces two copies of the same seven lines, and the send tool asks it too.
+4. **Off-site copies are trimmed after every run** (`internal/backup/service.go`). `pruneRemotes` returned at once when the
+   count kept here was 0 ("every copy"), though each destination has its own count and the Apply retention button
+   already ignored the local one.
+6. **The sessions list reads the Factory sets once** (`internal/store/store_terminal.go`). The three sets that hide a
+   Factory stage session no longer name a column of the session, so SQLite reads each once instead of per listed row.
+   On a copy of the schema with 6,000 sessions, 30 outcomes and 20 goals one call went from 1,035 ms to 43 ms, with the
+   same 5,820 rows in the same order and the same result for a direct link. Null ids are left out of the sets (one in a
+   `NOT IN` set hides every row); the existing listing test fails without that. Nothing prunes sessions: archiving finished
+   ones after some days would be the next step, and it is a product decision, so it is not done here.
+7. **The Skills page's public-page check reads on the read pool** (`internal/store/store.go`, `store_skill_publish.go`). It
+   loaded and hashed whole bundles in a write transaction, once per published skill. A new `withReadTx` serves it, and the
+   statement counter the Skills page test uses now counts the read pool too.
+8. **One rule for what is a public address** (`internal/netguard`, used by `internal/skillfetch`, `internal/objectstore`,
+   `internal/backup` and `internal/gaffer`). The skill fetcher's rule and an identical copy in the object store moved to
+   one small package. The AI provider check, which let NAT64, 6to4, site-local and reserved addresses through in hosted
+   mode, asks it too; local-network mode keeps its own rules.
+9. **A list holding a local skill is not shared** (`internal/store/store_groups.go`). `SaveAudienceList` refuses to move a
+   list out of personal while it holds a skill found only on a machine (`ErrLocalSkillsStayPersonal`). A list shared before
+   this rule can still be edited as long as its visibility does not change.
+10. **Restore refuses while a server holds the database** (`internal/backup/restore.go`, `docs/backups.md`). After the
+    command's own close, a `-wal` or `-shm` file still present means another process has the file; the command stops
+    before changing anything.
+14. **No database text for strangers** (`internal/api/http_helpers.go` and seven handlers: setup, sign-up, sign-in, join,
+    reset, community, public list). A small `writeFault` logs the error and sends a fixed sentence. Signed-in handlers still
+    pass `err.Error()` on a 500 (about 170 sites); that is left alone on purpose.
+18. **Slow uploads** (`internal/api/terminal_upload.go`). The body gets two minutes of its own; a read that still runs out
+    answers 408 with `upload_slow` and a sentence the web client shows as it comes.
+19. **Three rare backup gaps** (`internal/objectstore/s3.go`, `internal/backup/config.go`, `internal/backup/restore.go`). The
+    multipart abort runs on its own thirty seconds; the backup key is written whole to a temporary file and linked into
+    place (with a plain write on a file system that has no hard links); a swap that fails at its last rename puts the old
+    database and its log back.
+
+What was checked.
+
+- Every fix above has a test that fails without it, and each was seen to fail first: the settings test lists the missing
+  names; the slow-tmux test was also run against the old condition; the others fail on the old code with the symptom named
+  here. `go vet ./...` and `gofmt` are clean.
+- The sessions query was compared with the old one on a copy of the migrated schema holding 6,000 generated sessions, for
+  five direct links and for the whole visible set, as well as by the store's own listing test.
+- Tests for the packages touched ran without `-race`: `internal/api`, `backup`, `gaffer`, `lifecycle`, `netguard`,
+  `objectstore`, `oidc`, `skillfetch`, `store`, `terminalhost`, `cmd/...` and `web`.
+
+What was not checked.
+
+- Nothing ran under `-race`; CI does. The finding 1 change was not run through `docker compose config` or a real
+  `reet install` on Docker (neither is available here); the test reads the Compose file as text.
+- The NAT64 and 6to4 cases of finding 8 are tested as address checks. No NAT64 network was available.
+- The 408 answer of finding 18 is tested with a body that fails as a read deadline does, not with a real slow client.

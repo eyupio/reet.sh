@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,8 +24,11 @@ const (
 	// uploadInFlightLimit bounds the images one account may upload at once.
 	uploadInFlightLimit = 2
 	uploadRateWindow    = time.Minute
-	// uploadRequestTimeout bounds one image from the controller's side.
+	// uploadRequestTimeout bounds one image from the controller's side, on its way to the machine.
 	uploadRequestTimeout = 30 * time.Second
+	// uploadBodyTimeout is how long a person's own connection gets to send one image: 5 MiB takes about 40 s at
+	// 1 Mbit/s, a common phone upload speed.
+	uploadBodyTimeout = 2 * time.Minute
 )
 
 // uploadLimits holds the per-account rate and concurrency limits. Its zero
@@ -216,13 +220,17 @@ func (s *server) terminalLaunchUpload(w http.ResponseWriter, r *http.Request) {
 // readUploadImage reads, bounds and sniffs one image body. It writes the
 // refusal itself and reports false when it did.
 func (s *server) readUploadImage(w http.ResponseWriter, r *http.Request, declared string) ([]byte, string, bool) {
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(uploadRequestTimeout))
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(uploadBodyTimeout))
 	r.Body = http.MaxBytesReader(w, r.Body, terminalproto.MaxUploadBytes+1)
 	data, err := io.ReadAll(r.Body)
 	if err != nil {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) {
 			uploadError(w, terminalbroker.ErrUploadTooLarge)
+			return nil, "", false
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			writeErrCode(w, http.StatusRequestTimeout, "upload_slow", "", "The image took too long to send. Try a smaller image or a better connection.", "")
 			return nil, "", false
 		}
 		terminalError(w, terminalproto.ErrInvalid)

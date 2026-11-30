@@ -17,8 +17,9 @@ const ctx = (over = {}) => ({ host: 'studio', dir: '~/PROD_reet', agent: 'Claude
 test('the state of each kind of pane', () => {
   const cases = [
     ['a running shell on a machine that reports', [pane(), session(), online, fine], 'live'],
-    ['the machine is offline', [pane(), session(), { online: false, deskShell: true }, fine], 'reconnecting'],
+    ['the machine is offline', [pane(), session(), { online: false, deskShell: true }, fine], 'machineOffline'],
     ['the attachment dropped', [pane(), session(), online, { conflict: false, down: true }], 'reconnecting'],
+    ['the machine is offline and the attachment dropped', [pane(), session(), { online: false, deskShell: true }, { conflict: false, down: true }], 'machineOffline'],
     ['open in another window', [pane(), session(), online, { conflict: true, down: false }], 'elsewhere'],
     ['an ended shell', [pane(), session({ state: 'exited', exitCode: 0 }), online, fine], 'ended'],
     ['a session no longer listed', [pane(), undefined, online, fine], 'ended'],
@@ -32,7 +33,7 @@ test('the state of each kind of pane', () => {
     ['a reopen could not open a shell in the folder', [pane(), session({ state: 'lost' }), online, fine, 'folderUnavailable'], 'folderUnavailable'],
     ['the machine is at its limit', [pane(), session({ state: 'exited' }), online, fine, 'machineLimit'], 'limit'],
     ['the account is at its limit', [pane(), session({ state: 'exited' }), online, fine, 'accountLimit'], 'limit'],
-    ['a reopen found the machine offline', [pane(), session({ state: 'lost' }), online, fine, 'offline'], 'reconnecting'],
+    ['a reopen found the machine offline', [pane(), session({ state: 'lost' }), online, fine, 'offline'], 'machineOffline'],
     ['the machine was removed', [pane(), session(), undefined, fine], 'machineGone'],
     ['a reopen found the machine removed', [pane(), session({ state: 'lost' }), online, fine, 'machineGone'], 'machineGone'],
     ['a pane never started', [pane({ session: '' }), undefined, online, fine], 'empty'],
@@ -52,7 +53,8 @@ test('each card has its tag, heading and main action', () => {
     ['limit', ctx(), 'At the limit', 'studio already has 24 sessions running.', '', ['Try again']],
     ['limit', ctx({ accountLimit: true }), 'At the limit', 'You already have 64 sessions running.', '', ['Try again']],
     ['machineGone', ctx(), 'Machine removed', 'This machine was removed from reet.', '', ['Choose a machine', 'Close pane']],
-    ['reconnecting', ctx(), 'Machine offline', 'studio is not reporting.', 'The shell may still be running there. reet keeps trying; nothing you typed is resent.', ['Retry now']],
+    ['reconnecting', ctx(), 'Reconnecting', 'The connection to this shell was interrupted.', 'reet keeps trying; nothing you typed is resent.', ['Retry now']],
+    ['machineOffline', ctx(), 'Machine offline', 'studio is not reporting.', 'The shell may still be running there. Nothing you typed is resent.', ['Retry now']],
     ['elsewhere', ctx(), 'Open elsewhere', 'This terminal is open in another window.', 'A terminal has one keyboard at a time.', ['Use it here']],
     ['agentEnded', ctx({ canContinue: true, dir: '~/app' }), 'Agent ended', 'Claude Code finished in this pane.', 'Continue the same conversation, or start a plain shell in ~/app.', ['Continue', 'Start a shell here']],
     ['agentEnded', ctx({ dir: '~/app' }), 'Agent ended', 'Claude Code finished in this pane.', 'Start a plain shell in ~/app.', ['Start a shell here']],
@@ -90,6 +92,8 @@ test('the actions say what they do', () => {
   assert.deepEqual(p.paneCard('folderGone', ctx()).actions.map(a => a.kind), ['chooseFolder', 'reopenHome'])
   assert.deepEqual(p.paneCard('lost', ctx()).actions.map(a => a.kind), ['reopen', 'close'])
   assert.deepEqual(p.paneCard('limit', ctx()).actions.map(a => a.kind), ['again'])
+  assert.deepEqual(p.paneCard('reconnecting', ctx()).actions.map(a => a.kind), ['retry'])
+  assert.deepEqual(p.paneCard('machineOffline', ctx()).actions.map(a => a.kind), ['retry'])
   assert.deepEqual(p.paneCard('empty', ctx()).actions.map(a => a.kind), ['start'])
 })
 
@@ -107,7 +111,7 @@ test('an older machine gets a note under a live shell, not a card', () => {
 })
 
 test('only lost and ended shells are reopened together', () => {
-  assert.deepEqual(['live', 'reconnecting', 'elsewhere', 'ended', 'lost', 'agentEnded', 'folderGone', 'folderUnavailable', 'limit', 'machineGone', 'empty'].filter(p.reopenable), ['ended', 'lost'])
+  assert.deepEqual(['live', 'reconnecting', 'machineOffline', 'elsewhere', 'ended', 'lost', 'agentEnded', 'folderGone', 'folderUnavailable', 'limit', 'machineGone', 'empty'].filter(p.reopenable), ['ended', 'lost'])
 })
 
 test('a folder is shown from home', () => {

@@ -12,6 +12,14 @@ export function paneName(title: string): string {
   return [...stripHiddenChars(title).trim()].slice(0, 80).join('') || 'Shell'
 }
 
+/** Whether a running session matches what was typed into Find a running session: its title, its machine's name or the
+ *  desk it is on now. An empty or blank search matches every session. */
+export function matchesSession(session: Pick<TerminalSession, 'title'>, host: string, desk: string | undefined, query: string): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  return [session.title, host, desk ?? ''].some(text => text.toLowerCase().includes(q))
+}
+
 /** The pane that holds a running session: its machine, its live folder and its name. */
 export function paneFor(s: Pick<TerminalSession, 'id' | 'agentId' | 'title' | 'tool' | 'dir' | 'liveDir'>, id = newId()): Pane {
   return { id, name: paneName(s.title), colour: '', host: s.agentId, session: s.id, kind: s.tool ? 'agent' : 'shell', dir: s.liveDir || s.dir || '', dirAt: Date.now(), start: '' }

@@ -43,3 +43,21 @@ test('a session on no pane leaves the desk as it is', () => {
   const d = desk()
   assert.equal(a.withoutSession(d, 'nope'), d)
 })
+
+test('Find a running session matches title, machine and desk, ignoring case', () => {
+  const s = { title: 'Build the docs' }
+  assert.equal(a.matchesSession(s, 'studio', 'prod deploy', ''), true)
+  assert.equal(a.matchesSession(s, 'studio', 'prod deploy', '   '), true)
+  assert.equal(a.matchesSession(s, 'studio', 'prod deploy', 'BUILD'), true)
+  assert.equal(a.matchesSession(s, 'studio', 'prod deploy', 'STUDIO'), true)
+  assert.equal(a.matchesSession(s, 'studio', 'prod deploy', 'Prod'), true)
+  assert.equal(a.matchesSession(s, 'studio', 'prod deploy', '  docs  '), true)
+  assert.equal(a.matchesSession(s, 'studio', undefined, 'build'), true)
+})
+
+test('Find a running session rejects a session with no match, and no desk', () => {
+  const s = { title: 'Build the docs' }
+  assert.equal(a.matchesSession(s, 'studio', 'prod deploy', 'logs'), false)
+  assert.equal(a.matchesSession(s, 'studio', undefined, 'deploy'), false)
+  assert.equal(a.matchesSession({ title: '' }, '', undefined, 'anything'), false)
+})

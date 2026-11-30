@@ -5,7 +5,7 @@
 import { hasHiddenChars, type TerminalSession } from '../terminal/api'
 import type { Pane } from './tree'
 
-export type PaneState = 'live' | 'reconnecting' | 'elsewhere' | 'ended' | 'lost' | 'agentEnded' | 'agentLost' | 'folderGone' | 'folderUnavailable' | 'limit' | 'machineGone' | 'projectsUnread' | 'empty'
+export type PaneState = 'live' | 'reconnecting' | 'machineOffline' | 'elsewhere' | 'ended' | 'lost' | 'agentEnded' | 'agentLost' | 'folderGone' | 'folderUnavailable' | 'limit' | 'machineGone' | 'projectsUnread' | 'empty'
 export type PaneActionKind = 'reopen' | 'reopenHome' | 'continue' | 'start' | 'again' | 'takeover' | 'retry' | 'chooseFolder' | 'chooseMachine' | 'close'
 export type PaneAction = { label: string; kind: PaneActionKind }
 /** Why the last reopen of this pane was refused, kept by the screen until the next try. `offline`: the machine did not
@@ -24,11 +24,12 @@ export function paneState(pane: Pane, session: TerminalSession | undefined, mach
   // A running session wins over a failure kept from an earlier try: the pane has a shell again.
   if (pane.session && isRunning(session)) {
     if (attach.conflict) return 'elsewhere'
-    if (attach.down || !machine.online) return 'reconnecting'
+    if (!machine.online) return 'machineOffline'
+    if (attach.down) return 'reconnecting'
     return 'live'
   }
   if (failure === 'machineGone') return 'machineGone'
-  if (failure === 'offline') return 'reconnecting'
+  if (failure === 'offline') return 'machineOffline'
   if (failure === 'machineLimit' || failure === 'accountLimit') return 'limit'
   if (failure) return failure
   if (!pane.session) return 'empty'
@@ -78,7 +79,8 @@ export const PANE_CARDS: Record<Exclude<PaneState, 'live'>, CardRow> = {
     actions: () => [{ label: 'Try again', kind: 'again' }],
   },
   machineGone: { tag: 'Machine removed', heading: () => 'This machine was removed from reet.', body: () => '', actions: () => [{ label: 'Choose a machine', kind: 'chooseMachine' }, { label: 'Close pane', kind: 'close' }] },
-  reconnecting: { tag: 'Machine offline', heading: c => `${where(c)} is not reporting.`, body: () => 'The shell may still be running there. reet keeps trying; nothing you typed is resent.', actions: () => [{ label: 'Retry now', kind: 'retry' }] },
+  reconnecting: { tag: 'Reconnecting', heading: () => 'The connection to this shell was interrupted.', body: () => 'reet keeps trying; nothing you typed is resent.', actions: () => [{ label: 'Retry now', kind: 'retry' }] },
+  machineOffline: { tag: 'Machine offline', heading: c => `${where(c)} is not reporting.`, body: () => 'The shell may still be running there. Nothing you typed is resent.', actions: () => [{ label: 'Retry now', kind: 'retry' }] },
   elsewhere: { tag: 'Open elsewhere', heading: () => 'This terminal is open in another window.', body: () => 'A terminal has one keyboard at a time.', actions: () => [{ label: 'Use it here', kind: 'takeover' }] },
   agentEnded: { tag: 'Agent ended', heading: c => `${c.agent} finished in this pane.`, body: agentBody, actions: agentActions },
   agentLost: { tag: 'Lost', heading: c => `${where(c)} restarted, so this shell was lost.`, body: agentBody, actions: agentActions },

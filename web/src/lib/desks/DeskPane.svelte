@@ -89,7 +89,7 @@
   const attach = $derived({ conflict: connection === 'taken_over', down: connection === 'reconnecting' })
   const deskShell = $derived((machine?.capabilities as { deskShell?: boolean } | undefined)?.deskShell)
   const shown = $derived<PaneState>(paneState(pane, session, machine ? { online: machine.ready, deskShell } : undefined, attach, failure))
-  const mounted = $derived(!!pane.session && isRunning(session) && (shown === 'live' || shown === 'reconnecting' || shown === 'elsewhere'))
+  const mounted = $derived(!!pane.session && isRunning(session) && (shown === 'live' || shown === 'reconnecting' || shown === 'machineOffline' || shown === 'elsewhere'))
   const attaching = $derived(mounted && admitted)
   let actions = $state<TerminalActions>()
   $effect(() => { onactions?.(attaching ? actions : undefined) })
@@ -122,7 +122,7 @@
   const card = $derived(drawn && template ? { ...drawn, actions: drawn.actions.filter(a => !STARTS.has(a.kind)) } : drawn)
   const note = $derived(paneNote(pane, shown, machine ? { deskShell } : undefined))
   const status = $derived(session && mounted ? sessionStatus(session) : undefined)
-  const WORDS: Record<PaneState, string> = { live: 'Running', reconnecting: 'Reconnecting', elsewhere: 'Elsewhere', ended: 'Ended', lost: 'Lost', agentEnded: 'Ended', agentLost: 'Lost', folderGone: 'Folder gone', folderUnavailable: 'Folder unavailable', limit: 'At the limit', machineGone: 'Machine removed', projectsUnread: 'Not continued', empty: 'Not started' }
+  const WORDS: Record<PaneState, string> = { live: 'Running', reconnecting: 'Reconnecting', machineOffline: 'Machine offline', elsewhere: 'Elsewhere', ended: 'Ended', lost: 'Lost', agentEnded: 'Ended', agentLost: 'Lost', folderGone: 'Folder gone', folderUnavailable: 'Folder unavailable', limit: 'At the limit', machineGone: 'Machine removed', projectsUnread: 'Not continued', empty: 'Not started' }
   const held = $derived(!!session && shown === 'live' && heldWork(session))
   const stopped = $derived(!!session && shown === 'live' && stoppedWaiting(session))
   const word = $derived(shown === 'live' && status && !(status === 'working' && !session?.tool) ? statusLabel(status, held, stopped) : WORDS[shown])

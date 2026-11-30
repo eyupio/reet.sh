@@ -435,14 +435,24 @@ func swapIn(dataDir, src string) (string, error) {
 			return "", err
 		}
 	}
+	var moved []string
 	for _, suffix := range []string{"-wal", "-shm"} {
 		if previous != "" && os.Rename(live+suffix, previous+suffix) == nil {
+			moved = append(moved, suffix)
 			continue
 		}
 		// Left beside the restored database it would be read as its own.
 		_ = os.Remove(live + suffix)
 	}
 	if err := os.Rename(src, live); err != nil {
+		// Put the old database back, log and all. Left aside, the next start would find nothing at the live path
+		// and make an empty database there, as if the controller had never been set up.
+		if previous != "" {
+			_ = os.Rename(previous, live)
+			for _, suffix := range moved {
+				_ = os.Rename(previous+suffix, live+suffix)
+			}
+		}
 		return "", err
 	}
 	return previous, os.Chmod(live, 0o600)

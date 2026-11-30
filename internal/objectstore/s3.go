@@ -361,6 +361,10 @@ func (c *Client) completeMultipart(ctx context.Context, key, uploadID string, pa
 }
 
 func (c *Client) abortMultipart(ctx context.Context, key, uploadID string) {
+	// The upload's own context is usually why it failed (its time ran out). An abort sent on it fails at once and
+	// leaves the parts in the bucket, billed and out of sight of every listing.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	u := c.url(key)
 	q := u.Query()
 	q.Set("uploadId", uploadID)

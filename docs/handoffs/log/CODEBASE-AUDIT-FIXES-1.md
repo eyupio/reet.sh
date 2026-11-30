@@ -99,6 +99,25 @@ What changed.
     machine's id (the Add a running session dialog said "a machine"); the launch sentence keeps "a machine", the project
     strip keeps "machine not enrolled" and the run view keeps its own phrase. The OpenCode usage page's `dayLabel` was a
     copy of the Cline page's and now uses it.
+16. **`Admin.svelte` is split by section** (`web/src/lib/Admin.svelte`: 1,247 lines before, 133 after; new `AdminActivity`,
+    `AdminOverview`, `AdminEnvironments`, `AdminSso`, `AdminTeam`, `AdminUsers` and `AdminSettings`, 1,240 lines in all).
+    One file held the state, reads, forms and styles of eight sections. Each is now a component, moved and not rewritten,
+    one commit each so any one can be dropped; `Admin.svelte` keeps the section list, the header and the one status read.
+    Differences on purpose: Users, Team and Single sign-on read their data when their section is drawn, as Email already
+    does, not at mount beside the status read, so each shows its own loading state for one round trip, and when single
+    sign-on is on its panel appears a round trip after the rest of the page and moves the invite form down once. The three
+    toggles of Instance settings (Approvals, repository maintenance, the software mirror) are read only on that page, so
+    the other Admin pages no longer wait for three reads in a row before they draw. Dropped as unused: the team rollup read
+    after saving settings (that page never shows it), the copy written back into `status.settings` (nothing read it) and
+    `accounts` checks inside components that are only drawn for accounts. Each component carries its own copy of the
+    shared styles it uses (Svelte scopes them), so the Admin styles grow a little. One old bug is kept: the phone rule for
+    scanned-machine rows (`.machine-group li`, up to 560 px) sits above the rule it overrides and has never applied;
+    moving it would change the phone layout, so it stays, with a comment. `App.svelte` is not split: the logic that can
+    stand alone is already in `home/whatWaits.ts`, `homeWaiting.ts`, `deskSessions.ts`, `attention.ts` and
+    `factory/finished.ts`, with tests, and what is left in `loadAttention` is a chain of reads (sessions, outcomes, goals,
+    desks, new skills, then projects and machines, then desk panes) under one generation guard that writes three pieces of
+    state; taking it out needs about eight readers passed in, and no test pins its timing, so it would move the tangle and
+    not remove it.
 17. **Polls stop on a hidden tab, and the Desks page keeps its newest list** (`web/src/lib/visiblePoll.ts`,
     `web/src/lib/desks/DesksPage.svelte`). Five polls ran on a hidden tab: the goal read in Gaffer's goal panel and chat
     widget, the machine list while a move is fenced, a desk pane's log status, and the machine list in the outcome plan.

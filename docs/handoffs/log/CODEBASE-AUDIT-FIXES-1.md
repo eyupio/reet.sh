@@ -57,6 +57,24 @@ What changed.
     place (with a plain write on a file system that has no hard links); a swap that fails at its last rename puts the old
     database and its log back.
 
+11. **Dead Go code is gone** (60 files; the commits that start "Delete" and "Move" after the audit fixes). A scan that counts
+    how often each declared name appears anywhere in the tree (tests, docs and config included) found 19 declarations
+    nothing referenced and 93 production functions only tests called. All 19 are deleted, with the `Admin` and `Manager` flags on
+    `store.MailRecipient` that nothing set or read once `AdminRecipients` was gone, and the comments that named deleted
+    code. Of the 93, 43 are now out of production code: moved into `testsupport_test.go` files when every user is a test in
+    the same package (store, backup, clientconfig, gaffer, lifecycle, scan, setup, softwarerun, terminalbroker,
+    terminalhost, api), or deleted with the one test that existed only to call them (`cmd/reet` `healthcheck`, whose
+    refused-connection case moved into `internal/health`'s test; `projectrun.RetryAttempt`; `terminalproto.FeatureSet.Raw`;
+    the `terminalagent` shell-listing wrapper). Kept on purpose: methods that standard-library or framework code calls by
+    name (`Init` for bubbletea, `GoString`, `UnmarshalJSON`, `MarshalText`, `LogValue`); everything another package's tests
+    use (confirmed by moving each out and letting `go vet ./...` fail: `lifecycle.ServerEnv` and 22 store methods among
+    them); the `oidctest` and `smtptest` helpers; `mail.Fake.SetFail`, which belongs to a double the api tests use;
+    `bootWelcome`, the zero of an `iota` block; `internal/agytranscript` (no package imports it yet: it is the first stage
+    of `docs/superpowers/plans/2026-11-22-agy-transcript-chat.md`); and the test-only `desk.Tab` operations, the Go twin
+    of `web/src/lib/desks/tree.ts` (`docs/superpowers/plans/2026-11-16-desks.md`). A scan of the result lists only the
+    four names called by the standard library or the `iota` zero as unreferenced, and 50 test-only names, each of which
+    is in the kept list above.
+
 What was checked.
 
 - Every fix above has a test that fails without it, and each was seen to fail first: the settings test lists the missing

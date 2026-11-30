@@ -66,8 +66,10 @@ func (c countingConn) Prepare(query string) (driver.Stmt, error) {
 	return c.Conn.Prepare(query)
 }
 
-// countStatements makes s's write handle count the statements it prepares,
-// from now on.
+// countStatements makes s's write handle and its read pool count the
+// statements they prepare, from now on. A read that goes through the pool's
+// prepared-statement cache (readStmts) keeps the handle it was bound to and is
+// not counted.
 func countStatements(t *testing.T, s *Store) *statementCounter {
 	t.Helper()
 	probe, err := sql.Open("sqlite", "")
@@ -86,5 +88,14 @@ func countStatements(t *testing.T, s *Store) *statementCounter {
 	was := s.db
 	s.db = db
 	t.Cleanup(func() { s.db = was; db.Close() })
+	read := sql.OpenDB(countingConnector{
+		dsn:     filepath.Join(s.dir, "reet.db") + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=query_only(1)",
+		inner:   inner,
+		counter: counter,
+	})
+	read.SetMaxOpenConns(8)
+	wasRead := s.read
+	s.read = read
+	t.Cleanup(func() { s.read = wasRead; read.Close() })
 	return counter
 }

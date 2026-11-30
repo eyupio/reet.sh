@@ -1578,6 +1578,18 @@ func (s *Store) withTx(fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
+// withReadTx is withTx on the read pool, for a read that does a lot of work
+// (hashing a skill bundle) and would otherwise keep the single writer
+// connection from every other request.
+func (s *Store) withReadTx(fn func(*sql.Tx) error) error {
+	tx, err := s.read.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	return fn(tx)
+}
+
 func upsertTagTx(tx *sql.Tx, name string) (int64, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {

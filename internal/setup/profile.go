@@ -292,14 +292,6 @@ func LoadProfile(name, dir string, revision int) (SetupProfile, SetupProfileRevi
 	return profile, profile.Revisions[revision-1], nil
 }
 
-func ResolveProfileSnapshot(name, dir string) (string, error) {
-	_, revision, err := LoadProfile(name, dir, 0)
-	if err != nil {
-		return "", err
-	}
-	return revision.SnapshotID, nil
-}
-
 func ListSetupProfiles(dir string) (SetupProfileList, error) {
 	profilesDir, err := profileDir(dir)
 	if err != nil {

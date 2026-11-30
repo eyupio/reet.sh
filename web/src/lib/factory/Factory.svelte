@@ -3,7 +3,7 @@
   // and what is finished, beside the detail of the one chosen (on a narrow screen, the detail is a screen of its own).
   // Reading the page starts nothing; the only things that act are the buttons, and each says what it does.
   import { onMount, tick } from 'svelte'
-  import { addGafferPipelines, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, listGafferGoals, listGafferOutcomes, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession } from '../api'
+  import { addGafferPipelines, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, archiveGafferPipeline, restoreGafferPipeline, deleteGafferPipeline, listGafferGoals, listGafferOutcomes, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession } from '../api'
   import { chatToolName, folderProjectList, listFolderProjects, listProjectGroups, machineHealth, terminalMachines, terminalSessions, TerminalError, type FolderProject, type ProjectGroup, type TerminalSession } from '../terminal/api'
   import { UnauthorizedError } from '../api'
   import { projectRunning, projectWorktrees } from '../home'
@@ -11,7 +11,7 @@
   import ProjectRailHost from '../home/ProjectRailHost.svelte'
   import { GAFFER_GOALS_CHANGED } from '../gafferContext'
   import { onAttentionChanged, signalAttentionChanged } from '../attentionSignal'
-  import { deliveryAnchor, pipelineAnchor, stageInSentence, stageKey, stageName, outcomeFinished, type NeedChoice } from '../gafferOutcome'
+  import { deliveryAnchor, pipelineAnchor, stageInSentence, stageKey, stageName, outcomeFinished, pipelineFinished, strayStageGoal, type NeedChoice } from '../gafferOutcome'
   import { sourceLabel } from '../clineSource'
   import { planEntries, type MachineAccounts } from '../agentAccounts'
   import { machinePlans, PLAN_REFRESH } from '../planLimits'
@@ -70,7 +70,10 @@
   // Outcomes put away leave the floor and the tallies; they stay in the record and can be shown and restored.
   const floor = $derived(records.filter(record => !record.archivedAt))
   const shelved = $derived(records.filter(record => record.archivedAt))
-  let showArchived = $state(false), removeMode = $state<'archive' | 'delete'>('archive'), deleting = $state<Outcome | null>(null)
+  // Finished pipelines put away on their own, in outcomes still on the floor.
+  const shelvedPipelines = $derived(floor.reduce((n, record) => n + record.sessions.filter(piece => piece.archivedAt).length, 0))
+  const archivedCount = $derived(shelved.length + shelvedPipelines)
+  let showArchived = $state(false), removeMode = $state<'archive' | 'delete'>('archive'), deleting = $state<Outcome | null>(null), deletingPipeline = $state<{ record: Outcome; piece: GafferOutcomeSession } | null>(null)
   // The project rail, as on Home: the same projects and groups, the same fold and width (kept in this browser). Choosing a
   // project or group narrows the page to its outcomes, and a project is also where the next outcome starts.
   let projects = $state<FolderProject[] | undefined>(), groups = $state<ProjectGroup[] | undefined>(), sessions = $state<TerminalSession[] | undefined>()
@@ -229,6 +232,25 @@
       else { chosenId = ''; address({ pipeline: null }, ''); void tick().then(focusFirst) }
     }
   }
+  // One finished pipeline put away on its own, leaving the rest of its outcome on the floor.
+  async function putPipelineAway(record: Outcome, piece: GafferOutcomeSession, mode: 'archive' | 'delete' | 'restore') {
+    if (busy) return
+    const leaving = mode === 'delete' && narrow && chosenId === `${record.id}.${piece.key}`
+    busy = true; notice = ''; bad = false; deletingPipeline = null
+    try {
+      const current = latest(record)
+      if (mode === 'delete') { await deleteGafferPipeline(current, piece.key); notice = `Deleted “${short(piece.title)}”. Its session and pull request were not touched.` }
+      else if (mode === 'archive') { await archiveGafferPipeline(current, piece.key); notice = `Archived “${short(piece.title)}”. Show archived pipelines to bring it back.` }
+      else { await restoreGafferPipeline(current, piece.key); notice = `Restored “${short(piece.title)}”.` }
+      signalAttentionChanged()
+    } catch (e) { fail(e, 'That pipeline was not changed.') }
+    busy = false
+    await load()
+    if (leaving && !byId.has(chosenId)) {
+      if (pushed) { addEventListener('popstate', () => void tick().then(focusFirst), { once: true }); history.back() }
+      else { chosenId = ''; address({ pipeline: null }, ''); void tick().then(focusFirst) }
+    }
+  }
   // Every finished outcome in view, archived in turn: there is no request that takes several.
   const clearable = $derived(listed.filter(record => !record.archivedAt && outcomeFinished(record)))
   async function archiveFinished() {
@@ -243,18 +265,16 @@
     busy = false
     await load()
   }
-  // What a card in the list offers for its outcome: the account's way of putting a finished one away. An archived
-  // outcome's card keeps to its Details.
-  const putawayFor = (record: Outcome) => {
-    if (record.archivedAt || !outcomeFinished(record)) return undefined
-    const many = record.sessions.length > 1 ? ` (${record.sessions.length} pipelines)` : ''
-    return removeMode === 'delete' ? { label: `Delete outcome${many}…`, run: () => { deleting = record } } : { label: `Archive outcome${many}`, run: () => void putAway(record, 'archive') }
-  }
-  // A finished pipeline whose outcome still has others on the line cannot be put away yet; its card says so.
-  const heldBy = (record: Outcome, item: FactoryItem) => {
-    if (item.section !== 'finished' || record.archivedAt || outcomeFinished(record)) return ''
-    const n = items.filter(other => other.id.startsWith(`${record.id}.`) && other.section !== 'finished').length
-    return n ? `It can be archived with its outcome once the other ${n === 1 ? 'pipeline is' : `${n} pipelines are`} finished or stopped.` : ''
+  // What a card in the list offers: the account's way of putting a finished outcome away, or a finished pipeline of
+  // an outcome still on the line. An archived card keeps to its Details.
+  const putawayFor = (record: Outcome, piece: GafferOutcomeSession) => {
+    if (record.archivedAt || piece.archivedAt) return undefined
+    if (outcomeFinished(record)) {
+      const many = record.sessions.length > 1 ? ` (${record.sessions.length} pipelines)` : ''
+      return removeMode === 'delete' ? { label: `Delete outcome${many}…`, run: () => { deleting = record } } : { label: `Archive outcome${many}`, run: () => void putAway(record, 'archive') }
+    }
+    if (!pipelineFinished(piece)) return undefined
+    return removeMode === 'delete' ? { label: 'Delete pipeline…', run: () => { deletingPipeline = { record, piece } } } : { label: 'Archive pipeline', run: () => void putPipelineAway(record, piece, 'archive') }
   }
   const sessionWord = (piece: GafferOutcomeSession) => !piece.sessionId || piece.sessionState === 'gone' ? '' : piece.sessionState === 'ended' ? 'Read the ended session' : 'Open the session'
   const latest = (record: Outcome) => records.find(item => item.id === record.id) ?? record
@@ -301,7 +321,8 @@
     if (sought || loading || !records.length) return
     sought = true
     const named = records.find(item => chosenId.startsWith(`${item.id}.`))
-    if (named?.archivedAt && named.sessions.some(piece => `${named.id}.${piece.key}` === chosenId)) {
+    const chosenPiece = named?.sessions.find(piece => `${named.id}.${piece.key}` === chosenId)
+    if (chosenPiece && (named?.archivedAt || chosenPiece.archivedAt)) {
       showArchived = true
       void tick().then(() => { const item = byId.get(chosenId); if (item && !opened[item.section]) opened = { ...opened, [item.section]: true } })
     }
@@ -310,7 +331,7 @@
     const record = records.find(item => id.startsWith(`pipeline-${item.id}-`))
     const piece = record?.sessions.find(item => pipelineAnchor(record.id, item.key) === id)
     if (!record || !piece) return
-    if (record.archivedAt) showArchived = true
+    if (record.archivedAt || piece.archivedAt) showArchived = true
     select(`${record.id}.${piece.key}`)
     // Its section opens so the item can be seen in the list, and the detail's title takes the focus.
     void tick().then(() => {
@@ -435,7 +456,7 @@
     return counts
   })
   const railDetail = $derived(new Map((projects ?? []).map(p => [p.id, `${projectCounts.get(p.id)?.waiting ?? 0} waiting · ${projectCounts.get(p.id)?.working ?? 0} working`] as const)))
-  const items = $derived(factoryItems(listed, byConversation, new Set(held.keys())).map((item): FactoryItem => item.archived ? { ...item, section: 'finished' } : item))
+  const items = $derived(factoryItems(listed, byConversation, new Set(held.keys())).map((item): FactoryItem => item.archived ? { ...item, section: 'finished' } : item).filter(item => showArchived || !item.archived))
   const pairs = $derived(new Map<string, { record: Outcome; piece: GafferOutcomeSession }>(listed.flatMap(record => record.sessions.map(piece => [`${record.id}.${piece.key}`, { record, piece }] as const))))
   const byId = $derived(new Map(items.map(item => [item.id, item])))
   const waitingItems = $derived(inSection(items, 'waiting'))
@@ -547,7 +568,10 @@
   // Other sessions: Gaffer's goals that are not a pipeline's, and running chats it does not look after yet, in the scope.
   const inScopeSession = (id: string) => scopedIds === undefined || scopedIds.includes((sessions ?? []).find(session => session.id === id)?.projectId ?? '')
   const others = $derived.by(() => {
-    const rows = goals.filter(row => !drawn.includes(row.goal.conversationId) && inScopeSession(row.goal.sessionId))
+    // A stage's goal whose outcome is no longer in the list (deleted, or older than the page reads) is still kept to
+    // hide its session from the lists. It is not a session the person started, so it is not drawn here unless it needs
+    // them. Its saved chat and goal are cleared with the session as the controller sweeps.
+    const rows = goals.filter(row => !drawn.includes(row.goal.conversationId) && !strayStageGoal(row) && inScopeSession(row.goal.sessionId))
     const chats = floorCandidates(sessions ?? [], goals.map(row => row.goal)).filter(session => !drawnSessions.includes(session.id) && inScopeSession(session.id))
     // The floor's own words: a row that needs the person is not also counted as followed (GafferFollowedSessions).
     const needs = rows.filter(row => row.attention).length, following = rows.filter(row => row.goal.state === 'active' && !row.attention).length
@@ -575,7 +599,7 @@
   }
   const choose = (choice: NeedChoice, record: Outcome, piece: GafferOutcomeSession) => choice.id === 'review' ? reviewDelivery(record, piece) : choices?.choose(choice, record, piece)
   const actions: DetailActions = {
-    choose, setDecisions, setYolo, mergeMode, report, loadHistory, stop, putAway, pick,
+    choose, setDecisions, setYolo, mergeMode, report, loadHistory, stop, putAway, putPipelineAway, deletingPipeline: pair => { deletingPipeline = pair }, pick,
     retry: (record, piece) => choose({ id: 'restart', label: 'Try again' }, record, piece),
     releasing: record => choices?.release(record), copyReport: (record, opener) => void copyReport(record, opener), pasting: pasteOrder, deleting: record => { deleting = record }, adding: record => { adding = record }, savingTemplate: record => { savingTemplate = record }, openTemplate: id => { templateWanted = id; templatesOpen = true },
     moving: ({ record, piece }) => choose({ id: 'move', label: 'Move on' }, record, piece),
@@ -588,7 +612,7 @@
 
 {#snippet entry(item: FactoryItem)}{@const pair = pairs.get(item.id)}{#if pair}{@const record = pair.record}{@const piece = pair.piece}
   <WaitingItem {item} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (item.section === 'finished' ? 'dots' : phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
-    permission={approvalFor(piece.sessionId)} sessionId={piece.sessionId ?? ''} sessionHref={piece.sessionId ? sessionHref(record, piece.sessionId) : ''} sessionLabel={sessionWord(piece)} putaway={putawayFor(record)} note={heldBy(record, item)} usable={choice => usable(choice, piece)} onchoose={choice => choose(choice, record, piece)}
+    permission={approvalFor(piece.sessionId)} sessionId={piece.sessionId ?? ''} sessionHref={piece.sessionId ? sessionHref(record, piece.sessionId) : ''} sessionLabel={sessionWord(piece)} putaway={putawayFor(record, piece)} usable={choice => usable(choice, piece)} onchoose={choice => choose(choice, record, piece)}
     ondetails={() => open(item.id)} onanswered={answered} id={pipelineAnchor(record.id, piece.key)}/>
 {/if}{/snippet}
 
@@ -624,7 +648,7 @@
     <header class="top">
       <div class="identity"><h1>Factory</h1><p class="factory-purpose">Track the work Gaffer plans and follows for you.</p>{#if records.length}<p class="counts">{count('waiting')} waiting for you · {count('working')} working · {count('finished')} finished</p>{/if}</div>
       <div class="top-actions">
-        {#if shelved.length}<button class="btn quiet" type="button" aria-pressed={showArchived} onclick={() => showArchived = !showArchived}>{showArchived ? 'Hide archived' : `Show archived (${shelved.length})`}</button>{/if}
+        {#if archivedCount}<button class="btn quiet" type="button" aria-pressed={showArchived} onclick={() => showArchived = !showArchived}>{showArchived ? 'Hide archived' : `Show archived (${archivedCount})`}</button>{/if}
         <button class="btn quiet" type="button" bind:this={templatesButton} onclick={() => { templateWanted = ''; templatesOpen = true }}>Templates</button>
         <a class="btn quiet" href="/factory/pathways">Pathways</a>
         <a class="btn quiet" href="/account/gaffer">Your Gaffer settings</a>
@@ -685,6 +709,7 @@
 <PipelineChoices bind:this={choices} bind:busy {userId} {timeZone} {dateFormat} goals={byConversation} {latest} onchanged={load} onnotice={(text, failed = false) => { notice = text; bad = failed }} {onsignedout}/>
 {#if reportShown}<CopyByHand title="Work report" text={reportShown} opener={reportOpener} onclose={() => (reportShown = '')}/>{/if}
 {#if deleting}<ConfirmDialog title={`Delete “${short(deleting.objective)}”?`} body="This erases the outcome, its report and its totals from reet for good. The sessions and pull requests it started are not touched. To keep the record out of sight instead, archive it." confirmLabel="Delete outcome" danger oncancel={() => deleting = null} onconfirm={() => deleting && void putAway(deleting, 'delete')}/>{/if}
+{#if deletingPipeline}<ConfirmDialog title={`Delete “${short(deletingPipeline.piece.title)}”?`} body="This erases this pipeline from its outcome for good. Its session and pull request are not touched. To keep the record out of sight instead, archive it." confirmLabel="Delete pipeline" danger oncancel={() => deletingPipeline = null} onconfirm={() => deletingPipeline && void putPipelineAway(deletingPipeline.record, deletingPipeline.piece, 'delete')}/>{/if}
 {#if adding}<AddPipelines record={adding} proposals={chosenProposals(adding)} {busy} error={dialogError} oncancel={() => adding = null} onconfirm={(pipelines, pathway) => void add(pipelines, pathway)}/>{/if}
 {#if sending}{@const upTo = Math.min(sending.piece.stage ?? 0, (sending.piece.stages?.length ?? 1) - 1)}<PipelineNote title={`Send “${sending.piece.title}” back`} intro="The stage you choose, and every stage after it, is done again in a fresh agent session in the same folder and branch. The agent is told your reason. Nothing already committed is undone." label="Why it is going back" placeholder="The review found the export leaks other tenants’ rows." confirmLabel="Send back" stages={[...new Map((sending.piece.stages ?? []).slice(0, upTo + 1).map(item => [stageKey(item), stageName(item)]))].map(([kind, label]) => ({ kind, label }))} {busy} error={dialogError} oncancel={() => sending = null} onconfirm={(text, stage) => void sendBack(text, stage)}/>{/if}
 {#if yoloAsk}<ConfirmDialog title="Put this outcome on YOLO?" body="Its agents will act without asking you: in the session each pipeline has in hand now, and in every stage still to start. Commands run and files change with no approval from you. Each pipeline still stops at Ready to merge unless you have separately let it merge by itself on YOLO. You can switch back at any time." confirmLabel="Switch to YOLO" oncancel={() => yoloAsk = null} onconfirm={() => { const record = yoloAsk!; void setYolo(record, true, true) }}/>{/if}

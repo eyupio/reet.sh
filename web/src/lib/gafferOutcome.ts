@@ -36,6 +36,12 @@ export function outcomePart(goalText: string): string {
   return at >= 0 && second.startsWith('This session') ? second.slice(at + 2).trim() : ''
 }
 
+/** A stage's goal that the Factory no longer draws: kept only to hide its session from the other lists. It is not a
+ *  session the person started, so Other sessions leaves it out unless it needs them. */
+export function strayStageGoal(row: { attention?: boolean; goal: { text: string } }): boolean {
+  return !!outcomeOf(row.goal.text) && !row.attention
+}
+
 /** Followed sessions grouped by the outcome their goal names, in first-seen order. Ordinary goals are left out. */
 export function outcomeGroups<T extends OutcomeRow>(rows: T[]): OutcomeGroup<T>[] {
   const groups = new Map<string, OutcomeGroup<T>>()
@@ -470,6 +476,11 @@ export const SESSION_ENDED_WHY = 'This stage’s session was ended, so nothing i
 /** An outcome is finished when it is not starting sessions and no pipeline is moving. Only a finished one can be put away. */
 export function outcomeFinished(record: { state: string; sessions: { state: string }[] }): boolean {
   return record.state !== 'starting' && !record.sessions.some(piece => ['following', 'starting', 'advancing', 'waiting', 'delivery_review', 'ready_to_merge'].includes(piece.state))
+}
+
+/** A pipeline is finished when nothing is moving in it: it is done, stopped or failed, so it may be put away on its own. */
+export function pipelineFinished(piece: { state: string }): boolean {
+  return !['following', 'starting', 'advancing', 'waiting', 'delivery_review', 'ready_to_merge'].includes(piece.state)
 }
 
 // Usage. reet knows what Gaffer's own model used: each finished stage keeps its count, and the stage in hand reads its

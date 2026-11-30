@@ -26,7 +26,7 @@ export type ListRecord = {
   id: string; objective: string; projectId: string; archivedAt?: number
   sessions: {
     key: string; title: string; state: string; sessionState?: string; sessionId?: string; conversationId?: string
-    stage?: number; updatedAt: number; note?: string
+    stage?: number; updatedAt: number; note?: string; archivedAt?: number
     /** What the outcome list carries of a pipeline's delivery review, enough to say its status without reading the machine. */
     criteria?: readonly unknown[]; deliveries?: readonly { decision: string }[]
     stages?: { kind: string; part?: string; tool: string; model?: string; effort?: string; effortNotOffered?: string; provider?: string; tier?: string; tierWhy?: string; balanced?: string; nextUsageBackup?: string; appliedModel?: string; agentState?: string; appliedEffort?: string; agentActiveAt?: number; agentHeldSince?: number; choiceCheck?: string; choiceNote?: string; state: string; summary?: string; closedBy?: string }[]
@@ -73,7 +73,7 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
         ...(kind === 'decision' && (inHand?.agentState || inHand?.agentActiveAt) ? { agent: { agentState: inHand.agentState, agentActiveAt: inHand.agentActiveAt, agentHeldSince: inHand.agentHeldSince } } : {}),
         since: goal?.goal.updatedAt || piece.updatedAt,
         nodes: track(piece), at: stages.length ? Math.min(piece.stage ?? 0, stages.length - 1) : -1,
-        archived: !!record.archivedAt,
+        archived: !!record.archivedAt || !!piece.archivedAt,
       })
     })
   }

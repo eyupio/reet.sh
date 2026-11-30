@@ -24,6 +24,8 @@ const outcomes=[{id:'e'.repeat(32),revision:5,objective:'Ship CSV export for bil
  {key:'a',title:'Importer retry',prompt:'p',state:'done',note:'Every stage is done. Check the result; only you mark the work complete.',sessionId:'s4',conversationId:'4'.repeat(32),updatedAt:now,stage:3,autoMerge:true,stages:['code','test','pr','merge'].map(k=>st(k,'claude','','done',{summary:'ok'}))},
 ]}]
 const goals=[goal('1'.repeat(32),'s1','Export API','active',false,'The endpoint and its tests are committed. The review found one missing error case and is fixing it.'),goal('2'.repeat(32),'s2','Export button','needs_user',true,'The button is in, but the design leaves the empty state open. Which of the two do you want?'),goal('5'.repeat(32),'s5','Login tokens','active',false,'Checks are green.')]
+// A session the person started and asked Gaffer to look after names no outcome.
+goals[2].goal.text='Ensure the checks stay green. Do not merge.'
 // Gaffer's review of the button stage said what it would do about its own question, and why.
 goals[1].goal.advice={choice:'tell',why:'The design already names the empty state; the agent only needs telling which.',text:'Use the illustrated empty state from the design.'}
 const sessions=['s1','s2','s3','s4','s5','s6'].map((id,n)=>({id,agentId:'a1',title:['Export API','Export button','Export docs','Importer retry','Login tokens','Docs refresh'][n],state:'running',structured:true,tool:'claude',dir:'/work/x',createdAt:now,updatedAt:now,exitCode:null,...(id==='s5'?{projectId:'p1'}:{})}))

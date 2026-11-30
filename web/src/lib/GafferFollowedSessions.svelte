@@ -7,7 +7,7 @@
   import GafferGoal from './GafferGoal.svelte'
   import GafferFloorReview from './GafferFloorReview.svelte'
   import GafferOutcome from './GafferOutcome.svelte'
-  import { floorOutcomeLine, floorOutcomes, outcomeOf, outcomePart } from './gafferOutcome'
+  import { floorOutcomeLine, floorOutcomes, outcomeOf, outcomePart, strayStageGoal } from './gafferOutcome'
   import GafferCompanionAvatar from './GafferCompanionAvatar.svelte'
   import { gafferStanding } from './gafferMotion'
   import { sessionHref, terminalSessions, type TerminalSession } from './terminal/api'
@@ -56,7 +56,10 @@
   let refreshButton=$state<HTMLButtonElement>()
   let controller:AbortController|undefined, epoch=0, returnFocus:HTMLElement|undefined
   const inProjects=(sessionId:string)=>!projectIds||projectIds.includes(sessions.find(item=>item.id===sessionId)?.projectId??'')
-  const allRows=$derived((view?.goals??[]).filter(row=>!hidden.includes(row.goal.conversationId)))
+  // On the Factory page a stage's goal whose outcome the page no longer draws (deleted, or older than it reads) is kept
+  // only to hide its session from the lists: it is not one of the sessions the person started, so it is not shown here
+  // unless it needs them. The controller clears it as the session ends.
+  const allRows=$derived((view?.goals??[]).filter(row=>!hidden.includes(row.goal.conversationId)&&!(inline&&strayStageGoal(row))))
   const rows=$derived(allRows.filter(row=>inProjects(row.goal.sessionId)))
   const needsYou=$derived(rows.filter(row=>row.attention).length)
   const following=$derived(rows.filter(row=>row.goal.state==='active'&&!row.attention).length)

@@ -1963,3 +1963,60 @@ func TestAPipelineWithNoRoomWaitsInsteadOfStartingAnAgentNobodyFollows(t *testin
 	r.control(t, goals[0], "pause")
 	r.piece(t, o.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
 }
+
+func TestAFinishedPipelineCanBePutAwayWhileItsOutcomeStillWorks(t *testing.T) {
+	r := outcomeFixture(t)
+	uid := r.p.UserID
+	o, err := r.st.CreateGafferOutcomeFor(uid, store.GafferOutcome{ID: strings.Repeat("7", 32), Objective: "Ship it.", Sessions: []store.GafferOutcomeSession{
+		{Key: "a", Title: "Done part", Prompt: "Do it. Do not merge.", RequestID: strings.Repeat("8", 32)},
+		{Key: "b", Title: "Working part", Prompt: "Do it. Do not merge.", RequestID: strings.Repeat("9", 32)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err = r.st.UpdateGafferOutcomeFor(uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool {
+		o.State, o.Sessions[0].State, o.Sessions[1].State = "settled", "done", "following"
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.s.ArchivePipeline(uid, o.ID, "b", o.Revision, true); !errors.Is(err, store.ErrGafferOutcomeActive) {
+		t.Fatalf("archive of a moving pipeline: %v", err)
+	}
+	archived, err := r.s.ArchivePipeline(uid, o.ID, "a", o.Revision, true)
+	if err != nil || archived.Sessions[0].ArchivedAt == 0 || archived.Sessions[1].ArchivedAt != 0 {
+		t.Fatalf("archive: %+v %v", archived, err)
+	}
+	restored, err := r.s.ArchivePipeline(uid, o.ID, "a", archived.Revision, false)
+	if err != nil || restored.Sessions[0].ArchivedAt != 0 {
+		t.Fatalf("restore: %+v %v", restored, err)
+	}
+	if err := r.s.DeletePipeline(uid, o.ID, "b", restored.Revision); !errors.Is(err, store.ErrGafferOutcomeActive) {
+		t.Fatalf("delete of a moving pipeline: %v", err)
+	}
+	if err := r.s.DeletePipeline(uid, o.ID, "a", restored.Revision); err != nil {
+		t.Fatal(err)
+	}
+	gone, err := r.s.Outcome(uid, o.ID)
+	if err != nil || len(gone.Sessions) != 1 || gone.Sessions[0].Key != "b" {
+		t.Fatalf("after deleting one pipeline: %+v %v", gone, err)
+	}
+	// Deleting the last pipeline takes the now-empty outcome with it.
+	if _, err := r.st.UpdateGafferOutcomeFor(uid, o.ID, gone.Revision, func(o *store.GafferOutcome) bool {
+		o.Sessions[0].State = "done"
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	last, err := r.s.Outcome(uid, o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.DeletePipeline(uid, o.ID, "b", last.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.s.Outcome(uid, o.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("empty outcome was kept: %v", err)
+	}
+}

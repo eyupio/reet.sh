@@ -252,6 +252,9 @@ type GafferOutcomeSession struct {
 	Evidence         []GafferEvidence         `json:"evidence,omitempty"`
 	Deliveries       []GafferDeliveryDecision `json:"deliveries,omitempty"`
 	DeliveryAccepted bool                     `json:"deliveryAccepted,omitempty"`
+	// ArchivedAt is when the person put this finished pipeline away; zero
+	// means it is on the Factory floor. The pipeline's record is kept.
+	ArchivedAt int64 `json:"archivedAt,omitempty"`
 	// SessionState is whether the session in hand is still there: "running",
 	// "ended" (closed, history kept) or "gone" (removed). Live only, never saved.
 	SessionState string `json:"sessionState,omitempty"`
@@ -418,6 +421,16 @@ func (p *GafferOutcomeSession) Retire(conversations ...string) {
 	if len(p.Retired) > 20 {
 		p.Retired = p.Retired[len(p.Retired)-20:]
 	}
+}
+
+// Finished reports whether nothing is moving in this pipeline any more: it is
+// done, stopped or failed, so it may be put away on its own.
+func (p GafferOutcomeSession) Finished() bool {
+	switch p.State {
+	case "following", "starting", "advancing", "waiting", "delivery_review", "ready_to_merge":
+		return false
+	}
+	return true
 }
 
 // Finished reports whether nothing in the outcome is still moving: it is not

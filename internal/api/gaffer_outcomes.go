@@ -38,6 +38,9 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/stop-following", access(s.gafferOutcomeStopFollowing))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/archive", access(s.gafferOutcomeArchive(true)))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/restore", access(s.gafferOutcomeArchive(false)))
+	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/archive", access(s.gafferPipelineArchive(true)))
+	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/restore", access(s.gafferPipelineArchive(false)))
+	mux.HandleFunc("DELETE /api/v2/gaffer/outcomes/{id}/sessions/{key}", access(s.gafferPipelineDelete))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/automation", access(s.gafferOutcomeAutomation))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/yolo", access(s.gafferOutcomeYolo))
 	mux.HandleFunc("DELETE /api/v2/gaffer/outcomes/{id}", access(s.gafferOutcomeDelete))
@@ -291,6 +294,45 @@ func (s *server) gafferOutcomeArchive(archive bool) http.HandlerFunc {
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, 200, o)
 	}
+}
+
+// gafferPipelineArchive puts one finished pipeline away, or brings it back.
+func (s *server) gafferPipelineArchive(archive bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		revision, ok := outcomeRevision(w, r, "That pipeline request is invalid.", "Reload this outcome before changing it.")
+		if !ok {
+			return
+		}
+		o, err := s.gafferProviders.ArchivePipeline(s.uid(r), r.PathValue("id"), r.PathValue("key"), revision, archive)
+		if err != nil {
+			gafferOutcomeError(w, err)
+			return
+		}
+		name := "gaffer-pipeline-archived"
+		if !archive {
+			name = "gaffer-pipeline-restored"
+		}
+		s.eventRequest(r, name, "", map[string]any{"outcome": o.ID, "pipeline": r.PathValue("key")})
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, o)
+	}
+}
+
+// gafferPipelineDelete removes one finished pipeline from its outcome. Its
+// sessions and pull requests are left alone.
+func (s *server) gafferPipelineDelete(w http.ResponseWriter, r *http.Request) {
+	revision, _ := strconv.ParseInt(r.URL.Query().Get("revision"), 10, 64)
+	if revision < 1 {
+		writeErr(w, 400, "Reload this outcome before deleting the pipeline.")
+		return
+	}
+	id, key := r.PathValue("id"), r.PathValue("key")
+	if err := s.gafferProviders.DeletePipeline(s.uid(r), id, key, revision); err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
+	s.eventRequest(r, "gaffer-pipeline-deleted", "", map[string]any{"outcome": id, "pipeline": key})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // gafferOutcomeDelete removes a finished outcome's record for good. Its

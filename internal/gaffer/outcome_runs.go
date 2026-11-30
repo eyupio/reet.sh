@@ -956,6 +956,103 @@ func (s *Service) ArchiveOutcome(uid int64, id string, revision int64, archive b
 	return outcomeView(o), err
 }
 
+// ArchivePipeline puts one finished pipeline away, or brings it back. The
+// rest of the outcome carries on, and the pipeline's record is kept.
+func (s *Service) ArchivePipeline(uid int64, id, key string, revision int64, archive bool) (store.GafferOutcome, error) {
+	if _, err := s.chatPrincipal(uid); err != nil {
+		return store.GafferOutcome{}, err
+	}
+	var active, found bool
+	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
+		if o.ArchivedAt > 0 {
+			return false
+		}
+		// Judged as the page shows it: what a stopped outcome never started is not still moving.
+		settleStoppedOutcome(o)
+		for i := range o.Sessions {
+			row := &o.Sessions[i]
+			if row.Key != key {
+				continue
+			}
+			found = true
+			if archive && !row.Finished() {
+				active = true
+				return false
+			}
+			if archive == (row.ArchivedAt > 0) {
+				return false
+			}
+			if archive {
+				row.ArchivedAt = time.Now().UnixMilli()
+			} else {
+				row.ArchivedAt = 0
+			}
+			row.UpdatedAt = time.Now().UnixMilli()
+			return true
+		}
+		return false
+	})
+	if err == nil && o.ArchivedAt > 0 {
+		err = errOutcomeArchived
+	}
+	if err == nil && active {
+		err = store.ErrGafferOutcomeActive
+	}
+	if err == nil && !found {
+		err = invalid("pipeline", "That pipeline is not part of this outcome.")
+	}
+	return outcomeView(o), err
+}
+
+// DeletePipeline removes one finished pipeline from its outcome. Its sessions
+// and pull requests are not touched. Deleting the last pipeline deletes the
+// outcome's record too.
+func (s *Service) DeletePipeline(uid int64, id, key string, revision int64) error {
+	if _, err := s.chatPrincipal(uid); err != nil {
+		return err
+	}
+	var active, found bool
+	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
+		if o.ArchivedAt > 0 {
+			return false
+		}
+		settleStoppedOutcome(o)
+		for i := range o.Sessions {
+			row := o.Sessions[i]
+			if row.Key != key {
+				continue
+			}
+			found = true
+			if !row.Finished() {
+				active = true
+				return false
+			}
+			o.Sessions = append(o.Sessions[:i], o.Sessions[i+1:]...)
+			if len(o.Sessions) == 0 {
+				o.State = "stopped"
+			}
+			return true
+		}
+		return false
+	})
+	if err == nil && o.ArchivedAt > 0 {
+		err = errOutcomeArchived
+	}
+	if err == nil && active {
+		err = store.ErrGafferOutcomeActive
+	}
+	if err == nil && !found {
+		err = invalid("pipeline", "That pipeline is not part of this outcome.")
+	}
+	if err != nil {
+		return err
+	}
+	if len(o.Sessions) == 0 {
+		return s.store.DeleteGafferOutcomeFor(uid, id, o.Revision)
+	}
+	return nil
+}
+
 // DeleteOutcome removes a finished outcome's record for good.
 func (s *Service) DeleteOutcome(uid int64, id string, revision int64) error {
 	if _, err := s.chatPrincipal(uid); err != nil {

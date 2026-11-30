@@ -21,6 +21,13 @@ test('only a goal that starts with the outcome line belongs to an outcome', () =
   assert.equal(o.outcomePart('Ordinary goal\nThis session’s part: no'), '')
 })
 
+test('a stray stage goal is left out of Other sessions unless it needs the person', () => {
+  assert.equal(o.strayStageGoal(row(outcomeGoal('Ship it', 'Export API'), 'stopped')), true)
+  assert.equal(o.strayStageGoal(row(outcomeGoal('Ship it', 'Export API'), 'stopped', true)), false)
+  assert.equal(o.strayStageGoal(row('Outcome: Ship it', 'stopped')), true)
+  assert.equal(o.strayStageGoal(row('Ensure the PR is raised.', 'stopped')), false)
+})
+
 test('followed sessions group by outcome with honest counts', () => {
   const a = outcomeGoal('Ship export', 'API'), b = outcomeGoal('Ship export', 'UI'), c = outcomeGoal('Fix login', 'Tokens')
   const groups = o.outcomeGroups([row(a), row('Ordinary goal. Do not merge.'), row(b, 'needs_user', true), row(c, 'completed'), row(outcomeGoal('Ship export', 'Docs'), 'paused')])

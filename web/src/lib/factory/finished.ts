@@ -6,7 +6,7 @@ export type FinishedItem = { id: string; outcomeId: string; key: string; title: 
 /** The parts of an outcome record this reads. A `GafferOutcome` is one. */
 export type OutcomeRecord = {
   id: string; objective: string; archivedAt?: number
-  sessions: { key: string; title: string; state: string; sessionId?: string; updatedAt: number }[]
+  sessions: { key: string; title: string; state: string; sessionId?: string; updatedAt: number; archivedAt?: number }[]
 }
 
 type StorageLike = { getItem(key: string): string | null; setItem(key: string, value: string): void }
@@ -14,7 +14,7 @@ type StorageLike = { getItem(key: string): string | null; setItem(key: string, v
 /** Every pipeline of an unarchived outcome whose state is exactly done. */
 export function finishedItems(outcomes: readonly OutcomeRecord[]): FinishedItem[] {
   return outcomes.flatMap(outcome => outcome.archivedAt ? [] : outcome.sessions
-    .filter(piece => piece.state === 'done')
+    .filter(piece => piece.state === 'done' && !piece.archivedAt)
     .map(piece => ({
       id: `${outcome.id}.${piece.key}`, outcomeId: outcome.id, key: piece.key, title: piece.title,
       objective: outcome.objective, sessionId: piece.sessionId ?? '', at: piece.updatedAt,

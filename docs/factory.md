@@ -284,7 +284,8 @@ what is **waiting for you**, **working** and **finished**. The list has four sec
 - **Working**: pipelines that run by themselves or wait their turn.
 - **Finished or stopped**: pipelines that finished or were stopped.
 - **Other sessions**: sessions you started yourself, the ones Gaffer looks after and the running chats it does not
-  yet.
+  yet. A stage session's own goal is drawn with its pipeline, never here; the goals left when an outcome is deleted or
+  older than this page reads stay hidden as markers and are not listed unless they need you.
 
 A section opens and closes, and your browser remembers which are open. The first time only **Waiting for you** is
 open. **Other sessions** also opens by itself when a session in it needs you, and then stays open for the visit
@@ -317,7 +318,8 @@ pipeline: the pull request's number, state and link, what its CI checks are doin
 many of Gaffer's decisions put a stage right. **CI stages** opens the list of checks with each state and a link to it.
 The figures come from the session in hand, whose folder and branch the pipeline shares, and are silent when GitHub
 cannot be read. A finished outcome's bar offers **Archive outcome** and **Delete outcome…**; **Delete** still asks
-first, and the outcome's menu keeps both choices.
+first, and the outcome's menu keeps both choices. A finished pipeline whose outcome is still on the line offers
+**Archive pipeline** and **Delete pipeline…** instead, so it can be put away on its own.
 
 On a tablet or phone **Details** opens the pipeline as a screen of its own. **‹ Factory** goes back to the list, and so
 does the browser's Back button. A pipeline opened from Waiting for you says where it is, such as "2 of 3 waiting for
@@ -621,6 +623,9 @@ outcome** says which.
   archived outcomes under Finished or stopped, and their menu has **Restore**. Neither touches the sessions or pull
   requests the outcome started. An archived outcome has to be restored before a pipeline in it is tried again, sent back
   or added to.
+- A finished pipeline may be put away on its own, leaving the rest of its outcome on the floor. Its detail offers
+  **Archive pipeline** and **Delete pipeline…**, and an archived one offers **Restore pipeline**. Deleting the last
+  pipeline deletes the now-empty outcome. Its session and pull request are not touched.
 - The controller ends the sessions a pipeline has finished with and keeps their history. Worktrees are not touched,
   and a worktree a pipeline still works in is kept by every kind of cleaning.
 

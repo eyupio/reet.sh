@@ -157,3 +157,9 @@ test('a pipeline in delivery review is in Waiting for you, named Delivery review
   // Ready to merge stays its own thing: accepting the delivery is not approving the merge.
   assert.equal(f.factoryItems([{ ...record, sessions: [piece('c', 'ready_to_merge')] }], new Map())[0].kind, 'merge')
 })
+
+test('a pipeline put away on its own reads as archived, the rest of its outcome does not', () => {
+  const record = { id: 'o1', objective: 'x', projectId: 'p', sessions: [piece('a', 'done', { archivedAt: 5 }), piece('b', 'done')] }
+  const items = f.factoryItems([record], new Map())
+  assert.deepEqual(items.map(item => item.archived), [true, false])
+})

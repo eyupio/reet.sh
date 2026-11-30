@@ -14,7 +14,8 @@ Pull request: #1015 (`reet/reet-62bca9043fd597561f78fe9bb5094bc4`).
   Restore repo default) is pinned to the editor's foot. Save is visible without scrolling the page.
 - Save is now the primary button, matching the save dock on the Skills page.
 - Selecting a skill (or New) resets the editor's scroll to the top so a new skill never opens
-  mid-form.
+  mid-form, and brings the editor to the sticky line when it starts below the fold, so its pinned
+  actions are on screen without a separate page scroll.
 - Below 800px the layout falls back to one column with the page scrolling as before, since the
   editor is the whole page there.
 

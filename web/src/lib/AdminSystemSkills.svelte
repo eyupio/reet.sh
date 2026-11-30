@@ -9,7 +9,16 @@
   const stages = ['plan','design','code','review','test','pr','babysit','merge']
   const shown = $derived((answer?.skills ?? []).filter(s => `${s.name} ${s.description} ${s.keywords ?? ''} ${s.matchPhrases ?? ''}`.toLowerCase().includes(query.toLowerCase())))
   async function load() { busy = true; error = ''; try { answer = await (await terminalRequest('/api/v2/admin/system-skills')).json() } catch(e) { error = e instanceof Error ? e.message : 'System skills could not be read.' } finally { busy = false } }
-  async function edit(skill?: SystemSkill) { chosen = skill ? { ...skill } : { id: 'builtin:', name:'',description:'',source:'builtin',revision:'',reason:'',stage:'code',instructions:'',keywords:'',attribution:'',disabled:false }; error = ''; note = ''; await tick(); editor?.querySelector<HTMLElement>('.editor-scroll')?.scrollTo({ top: 0 }); if (matchMedia('(max-width: 800px)').matches) { editor?.scrollIntoView({block:'start'}); editor?.querySelector<HTMLElement>('h2')?.focus({preventScroll:true}) } }
+  async function edit(skill?: SystemSkill) {
+    chosen = skill ? { ...skill } : { id: 'builtin:', name:'',description:'',source:'builtin',revision:'',reason:'',stage:'code',instructions:'',keywords:'',attribution:'',disabled:false }
+    error = ''; note = ''
+    await tick()
+    editor?.querySelector<HTMLElement>('.editor-scroll')?.scrollTo({ top: 0 })
+    if (matchMedia('(max-width: 800px)').matches) { editor?.scrollIntoView({block:'start'}); editor?.querySelector<HTMLElement>('h2')?.focus({preventScroll:true}); return }
+    // The editor is taller than the space below the page header, so bring it to the sticky line: its foot, and Save, would otherwise sit below the screen.
+    const box = editor?.getBoundingClientRect()
+    if (box && (box.top < 16 || box.bottom > innerHeight)) window.scrollTo({ top: window.scrollY + box.top - 16, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  }
   async function save(reset = false) {
     if (!chosen || !answer) return
     busy = true; error = ''; note = ''

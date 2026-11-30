@@ -33,15 +33,13 @@ const routes = {
   '/api/v2/admin/system-skills': { skills, defaults: skills.slice(0, 2), version: 1 },
 }
 const open = options => openWorkspace(browser, { width: 1440, height: 720, routes, ...options })
-// Bring the two panes to the top of the viewport, where they stick and scroll on their own.
-const pin = page => page.evaluate(() => window.scrollTo(0, (document.querySelector('.layout')?.getBoundingClientRect().top ?? 0) + window.scrollY - 8))
 
 try {
   if (run('save stays in reach')) {
     const { context, page, errors } = await open()
     await page.goto(`${base}/admin/system-skills`)
     await page.getByRole('button', { name: /Focused implementation/ }).click()
-    await pin(page)
+    // Choosing a skill brings the editor to the sticky line, so its foot is on screen without a separate page scroll.
     const save = page.getByRole('button', { name: 'Save skill' })
     await expect(save).toBeInViewport()
     // The form scrolls inside the editor; the actions stay where they are.
@@ -59,7 +57,6 @@ try {
     const { context, page, errors } = await open()
     await page.goto(`${base}/admin/system-skills`)
     await page.getByRole('button', { name: /Focused implementation/ }).click()
-    await pin(page)
     const catalogue = page.locator('.catalogue')
     const editorScroll = page.locator('.editor-scroll')
     // The long catalogue overflows its own column instead of the page.

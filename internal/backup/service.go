@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/netguard"
 	"github.com/eyupio/reet.sh/internal/objectstore"
 	"github.com/eyupio/reet.sh/internal/store"
 )
@@ -1525,7 +1526,7 @@ func (s *Service) mergeRemote(in RemoteInput, r store.BackupRemote, creating, ch
 	if s.publicOnly(r.OwnerID) {
 		// A name is checked again, by its address, each time it is dialled.
 		ip := net.ParseIP(u.Hostname())
-		inward := strings.EqualFold(u.Hostname(), "localhost") || (ip != nil && !objectstore.PublicAddress(ip))
+		inward := strings.EqualFold(u.Hostname(), "localhost") || (ip != nil && !netguard.Public(ip))
 		if inward {
 			return r, objectstore.ErrAddress
 		}

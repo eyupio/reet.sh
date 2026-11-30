@@ -264,11 +264,8 @@ func (s *server) mcpDo(ctx context.Context, api http.Handler, access mcpAccess, 
 	// An MCP call is a POST whatever it does, so the fence is checked here, on
 	// the request it makes: reads go through and writes are refused.
 	if method != "GET" {
-		if f, err := s.st.Fence(); err != nil || f.Fenced {
-			if err != nil {
-				return nil, errors.New("this controller cannot tell whether it has moved, so it is not accepting changes")
-			}
-			return nil, errors.New(fenceMessage(f))
+		if err := s.fenceRefusal(); err != nil {
+			return nil, err
 		}
 	}
 	raw, _ := json.Marshal(body)

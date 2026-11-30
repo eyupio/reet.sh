@@ -553,11 +553,8 @@ func (s *server) executeMCPFactory(ctx context.Context, access mcpAccess, name s
 	// tools arrive as a POST to /mcp, which the fence lets through to be
 	// checked per tool, so the check is made here.
 	if mcpFactoryWrites[name] {
-		if f, err := s.st.Fence(); err != nil || f.Fenced {
-			if err != nil {
-				return nil, errors.New("this controller cannot tell whether it has moved, so it is not accepting changes")
-			}
-			return nil, errors.New(fenceMessage(f))
+		if err := s.fenceRefusal(); err != nil {
+			return nil, err
 		}
 	}
 	out, err := s.runMCPFactory(ctx, access, name, args)

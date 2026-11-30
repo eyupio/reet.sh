@@ -120,6 +120,9 @@ func TestAuditCapabilityIDsAreContiguous(t *testing.T) {
 			t.Fatalf("capability %d is C-%s, want C-%s", i+1, row[1], want)
 		}
 	}
+	if len(rows) != 36 {
+		t.Fatalf("capability inventory has %d rows, want 36 (C-001..C-036)", len(rows))
+	}
 }
 
 func TestAuditInventoryStatusesAreKnown(t *testing.T) {
@@ -188,12 +191,19 @@ func TestAuditGapsAndWorkItemsAreTraceable(t *testing.T) {
 		}
 		gapIDs["G-"+row[1]] = true
 	}
+	if len(gaps) != 10 {
+		t.Fatalf("gap register has %d rows, want 10 (G-001..G-010)", len(gaps))
+	}
 
 	work := auditWorkItems(doc)
 	if len(work) == 0 {
 		t.Fatal("no work items")
 	}
+	if len(work) != 10 {
+		t.Fatalf("work plan has %d items, want 10 (W-001..W-010)", len(work))
+	}
 	workIDs := map[string]bool{}
+	gapClaim := map[string]string{}
 	for i, item := range work {
 		want := fmt.Sprintf("W-%03d", i+1)
 		if item.id != want {
@@ -227,6 +237,10 @@ func TestAuditGapsAndWorkItemsAreTraceable(t *testing.T) {
 			if !gapIDs[id] {
 				t.Errorf("%s links missing gap %s", item.id, id)
 			}
+			if prev, ok := gapClaim[id]; ok && prev != item.id {
+				t.Errorf("%s claims %s, already claimed by %s", item.id, id, prev)
+			}
+			gapClaim[id] = item.id
 		}
 	}
 
@@ -254,6 +268,11 @@ func TestAuditGapsAndWorkItemsAreTraceable(t *testing.T) {
 		linked := strings.TrimSpace(cells[8])
 		if !workIDs[linked] {
 			t.Errorf("%s links missing work item %q", id, linked)
+		}
+		if claim, ok := gapClaim[id]; !ok {
+			t.Errorf("%s is claimed by no work item", id)
+		} else if claim != linked {
+			t.Errorf("%s links %s but is claimed by %s", id, linked, claim)
 		}
 		seen[id]++
 	}

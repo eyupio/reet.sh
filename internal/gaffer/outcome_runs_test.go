@@ -2020,3 +2020,41 @@ func TestAFinishedPipelineCanBePutAwayWhileItsOutcomeStillWorks(t *testing.T) {
 		t.Fatalf("empty outcome was kept: %v", err)
 	}
 }
+
+func TestAnAddedPipelineGetsAKeyNoPipelineHasUsed(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, r.in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created = r.settle(t, created.ID)
+	o, err := r.st.UpdateGafferOutcomeFor(r.p.UserID, created.ID, created.Revision, func(o *store.GafferOutcome) bool {
+		o.State = "settled"
+		for i := range o.Sessions {
+			o.Sessions[i].State = "done"
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(o.UsedKeys) != 2 || o.UsedKeys[0] != "a" || o.UsedKeys[1] != "b" {
+		t.Fatalf("keys handed out by creation: %v", o.UsedKeys)
+	}
+	if err := r.s.DeletePipeline(r.p.UserID, o.ID, "a", o.Revision); err != nil {
+		t.Fatal(err)
+	}
+	after := mustOutcome(t, r, o.ID)
+	added, err := r.s.AddPipelines(r.p.UserID, o.ID, AddPipelinesInput{Revision: after.Revision, Confirmed: true, Sessions: []OutcomeSession{{Title: "Third part", Prompt: "Do it. Do not merge."}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := outcomeSessionKeys(added.Sessions)
+	if len(keys) != 2 || keys[0] != "b" || keys[1] != "c" {
+		t.Fatalf("a key was reused: %v (used %v)", keys, added.UsedKeys)
+	}
+	if len(added.UsedKeys) != 3 || added.UsedKeys[0] != "a" || added.UsedKeys[1] != "b" || added.UsedKeys[2] != "c" {
+		t.Fatalf("used keys after add: %v", added.UsedKeys)
+	}
+}

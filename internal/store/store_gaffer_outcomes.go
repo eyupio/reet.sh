@@ -344,7 +344,11 @@ type GafferOutcome struct {
 	MaxReviews int                    `json:"maxReviews"`
 	Hours      int                    `json:"hours"`
 	Sessions   []GafferOutcomeSession `json:"sessions"`
-	Report     *GafferOutcomeReport   `json:"report,omitempty"`
+	// UsedKeys are the pipeline keys this outcome has handed out, kept after
+	// a pipeline is deleted so new work never reuses an identity the page,
+	// its links and its history may still name.
+	UsedKeys []string             `json:"usedKeys,omitempty"`
+	Report   *GafferOutcomeReport `json:"report,omitempty"`
 	// AutoReport is the person's choice, made when they approved the plan,
 	// that Gaffer reports across the outcome by itself when a pipeline
 	// finishes or stops. AutoReportedFor is what it last reported on, and

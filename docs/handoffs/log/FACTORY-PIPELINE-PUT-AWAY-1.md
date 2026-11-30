@@ -9,6 +9,9 @@ stage goals whose outcome was deleted or older than the page reads, with no easy
 - `store.GafferOutcomeSession` has `ArchivedAt`. `ArchivePipeline` and `DeletePipeline` in
   `internal/gaffer/outcome_runs.go` put one finished pipeline away, bring it back, or remove it. Deleting the last
   pipeline removes the now-empty outcome. Sessions and pull requests are not touched.
+- The outcome keeps `UsedKeys`, the pipeline keys it has handed out. Adding pipelines takes keys no pipeline has used,
+  deleted ones included, so removing one pipeline cannot give new work an identity its page, links or history still
+  name.
 - New routes: `POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/archive`, `.../restore` and
   `DELETE /api/v2/gaffer/outcomes/{id}/sessions/{key}`.
 - The pipeline detail's bar and menu offer **Archive pipeline**, **Delete pipeline…** and **Restore pipeline** while
@@ -17,8 +20,8 @@ stage goals whose outcome was deleted or older than the page reads, with no easy
 - `Factory.svelte` and the inline `GafferFollowedSessions` leave a stray stage goal (its goal names an outcome, but
   the page no longer draws that outcome) out of Other sessions unless it needs the person. The goal is only the marker
   that hides its session from the other lists, and the controller clears it as the session ends.
-- Tests: a service test for archiving, restoring and deleting pipelines while the outcome works; list-model and
-  finished-watch tests for per-pipeline archive; a `strayStageGoal` unit test. The Factory browser fixture now writes
+- Tests: service tests for archiving, restoring and deleting pipelines while the outcome works and for collision-free
+  keys after a delete; list-model and finished-watch tests for per-pipeline archive; a `strayStageGoal` unit test. The Factory browser fixture now writes
   an ordinary followed session's goal without an outcome line.
 
 **Checked.** `go build ./...`, `go vet` on the touched packages, focused `go test ./internal/gaffer/`, the web unit

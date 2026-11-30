@@ -241,6 +241,19 @@ func (s *Service) addPipelinesOnce(uid int64, id string, in AddPipelinesInput) (
 	if err != nil {
 		return current, err
 	}
+	// Keys no pipeline of the outcome has used, deleted ones included: the page, its links and its history use a key
+	// as the pipeline's identity, and a deleted one must not name new work.
+	used := append([]string(nil), current.UsedKeys...)
+	for _, row := range current.Sessions {
+		used = append(used, row.Key)
+	}
+	keys := nextOutcomeKeys(used, len(pieces))
+	if len(keys) != len(pieces) {
+		return current, invalid("sessions", "An outcome holds at most "+strconv.Itoa(store.MaxGafferOutcomePipelines)+" pipelines. Give Gaffer a new outcome for more.")
+	}
+	for i := range pieces {
+		pieces[i].Key = keys[i]
+	}
 	if err = s.goalRoom(uid, len(pieces)); err != nil {
 		return current, err
 	}
@@ -289,6 +302,9 @@ func (s *Service) addPipelinesOnce(uid int64, id string, in AddPipelinesInput) (
 			}
 		}
 		o.Sessions = append(o.Sessions, pieces...)
+		for _, key := range keys {
+			o.UsedKeys = rememberOutcomeKey(o.UsedKeys, key)
+		}
 		o.State, o.Note = "starting", ""
 		if o.Report != nil {
 			// What was proposed has been decided on; the report itself stays.

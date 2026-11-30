@@ -606,7 +606,7 @@ func (s *Service) CreateOutcome(uid int64, in OutcomeInput) (store.GafferOutcome
 	if in.PullLatest != "" && in.PullLatest != "yes" && in.PullLatest != "no" {
 		return o, invalid("pullLatest", "Choose GitHub's latest code, this machine's copy, or the project's default.")
 	}
-	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions}
+	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
 	if in.Template != nil {
 		o.TemplateID, o.TemplateVersion, o.TemplateName = in.Template.ID, in.Template.Version, in.Template.Name
 	}
@@ -635,6 +635,44 @@ func (s *Service) goalRoom(uid int64, n int) error {
 // outcomePieces turns approved sessions into pipeline records. taken holds
 // the titles already used in the outcome and from is how many pieces it has,
 // so added pipelines get titles and keys of their own.
+// outcomeSessionKeys lists the keys a set of pipelines holds.
+func outcomeSessionKeys(sessions []store.GafferOutcomeSession) []string {
+	out := make([]string, 0, len(sessions))
+	for _, piece := range sessions {
+		out = append(out, piece.Key)
+	}
+	return out
+}
+
+// rememberOutcomeKey keeps a key the outcome has handed out, once, so it is
+// never given to another pipeline.
+func rememberOutcomeKey(keys []string, key string) []string {
+	for _, have := range keys {
+		if have == key {
+			return keys
+		}
+	}
+	return append(keys, key)
+}
+
+// nextOutcomeKeys gives n pipeline keys no pipeline of the outcome has used,
+// in alphabetical order. An outcome holds at most ten pipelines, so single
+// letters always suffice.
+func nextOutcomeKeys(used []string, n int) []string {
+	taken := map[string]bool{}
+	for _, key := range used {
+		taken[key] = true
+	}
+	out := make([]string, 0, n)
+	for c := 'a'; len(out) < n && c <= 'z'; c++ {
+		if key := string(c); !taken[key] {
+			out = append(out, key)
+			taken[key] = true
+		}
+	}
+	return out
+}
+
 func outcomePieces(items []OutcomeSession, tool, model, provider string, crew store.GafferCrew, autoMerge bool, taken map[string]bool, from int) ([]store.GafferOutcomeSession, error) {
 	out := make([]store.GafferOutcomeSession, 0, len(items))
 	for i, item := range items {
@@ -1027,6 +1065,7 @@ func (s *Service) DeletePipeline(uid int64, id, key string, revision int64) erro
 				active = true
 				return false
 			}
+			o.UsedKeys = rememberOutcomeKey(o.UsedKeys, row.Key)
 			o.Sessions = append(o.Sessions[:i], o.Sessions[i+1:]...)
 			if len(o.Sessions) == 0 {
 				o.State = "stopped"

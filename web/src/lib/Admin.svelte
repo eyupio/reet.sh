@@ -2,11 +2,10 @@
   import Skeleton from './Skeleton.svelte'
   import { onMount } from 'svelte'
   import CollectionPanel from './CollectionPanel.svelte'
-  import { ADMIN_USER_SCOPES, adminUserCountLabel, adminUserMatchesSearch, adminUserRoleCounts } from './adminUsers'
   import PageHeader from './PageHeader.svelte'
   import {
-    cacheSoftwareMirror, createInvite, deleteAdminUser, getAdminStatus, getBranchPruneSetting, getSoftwareMirror, getYoloSetting, listAdminUsers, resetUserPassword, revokeUserTokens,
-    saveAdminSettings, setBranchPruneSetting, setSoftwareMirror, setYoloSetting, transferOwner, updateAdminUser, type AdminStatus, type BranchPruneSetting, type SoftwareMirrorStatus, type UserMeta, type YoloSetting,
+    cacheSoftwareMirror, getAdminStatus, getBranchPruneSetting, getSoftwareMirror, getYoloSetting,
+    saveAdminSettings, setBranchPruneSetting, setSoftwareMirror, setYoloSetting, type AdminStatus, type BranchPruneSetting, type SoftwareMirrorStatus, type YoloSetting,
   } from './api'
   import AdminActivity from './AdminActivity.svelte'
   import AdminEmail from './AdminEmail.svelte'
@@ -17,11 +16,9 @@
   import AdminSso from './AdminSso.svelte'
   import AdminTeam from './AdminTeam.svelte'
   import AdminTickets from './AdminTickets.svelte'
+  import AdminUsers from './AdminUsers.svelte'
   import Backups from './Backups.svelte'
   import ControllerMove from './ControllerMove.svelte'
-  import ConfirmDialog from './ConfirmDialog.svelte'
-  import CopyButton from './CopyButton.svelte'
-  import { elapsed } from './time'
   import { bytes } from './terminal/health'
 
   let {
@@ -71,25 +68,6 @@
   let mirrorSaving = $state(false)
   let mirrorCaching = $state(false)
   let mirrorNotice = $state('')
-  let users = $state<UserMeta[]>([])
-  let usersError = $state('')
-  let usersLoading = $state(true)
-  let userQuery = $state('')
-  let userScope = $state<'all' | 'owner' | 'admin' | 'member' | 'viewer'>('all')
-  const searchedUsers = $derived(users.filter(user => adminUserMatchesSearch(user, userQuery)))
-  const userCounts = $derived(adminUserRoleCounts(searchedUsers))
-  const shownUsers = $derived(searchedUsers.filter(user => userScope === 'all' || user.role === userScope))
-  const userCountLabel = $derived(usersLoading ? 'Reading people…' : adminUserCountLabel(shownUsers.length, users.length))
-  let inviteEmail = $state('')
-  let inviteRole = $state('member')
-  let inviteLink = $state('')
-  let inviteExpires = $state(0)
-  let inviteEmailed = $state(false)
-  let resetPassword = $state('')
-  let resetNotice = $state('')
-  let resetName = $state('')
-  let busyID = $state(0)
-  let confirmAction = $state<{ kind: 'delete' | 'transfer'; user: UserMeta } | null>(null)
 
   async function load() {
     loading = true
@@ -109,150 +87,14 @@
     }
   }
 
-  async function loadUsers() {
-    if (!accounts) return
-    usersLoading = true
-    try {
-      users = (await listAdminUsers()).users
-      usersError = ''
-    } catch (e) {
-      usersError = e instanceof Error ? e.message : String(e)
-      onerror?.(e)
-    } finally {
-      usersLoading = false
-    }
-  }
-
   onMount(() => {
     history.replaceState(null, '', `/admin/${section}`)
     document.title = `${sectionTitle} · Admin · reet.sh`
     void load()
-    if (section === 'users') void loadUsers()
     return () => {
       document.title = 'reet.sh – your whole AI setup, on every machine'
     }
   })
-
-  function lastActiveLabel(user: UserMeta): string {
-    if (!user.lastActive) return 'Never active'
-    const age = elapsed(user.lastActive)
-    return age === 'just now' ? 'Active just now' : `Active ${age} ago`
-  }
-
-  function canManage(user: UserMeta): boolean {
-    if (!accounts || user.email === currentEmail || user.role === 'owner') return false
-    if (role === 'admin' && user.role === 'admin') return false
-    return true
-  }
-
-  function roleOptions(user: UserMeta): string[] {
-    const options = ['member', 'viewer']
-    if (role === 'owner' && user.role !== 'owner') options.push('admin')
-    return options
-  }
-
-  async function saveRole(user: UserMeta, newRole: string) {
-    if (newRole === user.role) return
-    busyID = user.id
-    try {
-      users = (await updateAdminUser({ id: user.id, role: newRole })).users
-      usersError = ''
-    } catch (e) {
-      usersError = e instanceof Error ? e.message : String(e)
-      onerror?.(e)
-    } finally {
-      busyID = 0
-    }
-  }
-
-  async function toggleDisabled(user: UserMeta) {
-    busyID = user.id
-    try {
-      users = (await updateAdminUser({ id: user.id, disabled: user.disabledAt === undefined || user.disabledAt === 0 })).users
-      usersError = ''
-    } catch (e) {
-      usersError = e instanceof Error ? e.message : String(e)
-      onerror?.(e)
-    } finally {
-      busyID = 0
-    }
-  }
-
-  async function resetPasswordFor(user: UserMeta) {
-    busyID = user.id
-    resetPassword = ''
-    resetNotice = ''
-    try {
-      const r = await resetUserPassword(user.id)
-      if (r.emailed) {
-        resetNotice = `A reset link is on its way to ${r.email || user.email}.`
-      } else {
-        resetPassword = r.password || ''
-        resetName = user.name
-      }
-      usersError = ''
-    } catch (e) {
-      usersError = e instanceof Error ? e.message : String(e)
-      onerror?.(e)
-    } finally {
-      busyID = 0
-    }
-  }
-
-  async function revokeTokensFor(user: UserMeta) {
-    busyID = user.id
-    try {
-      await revokeUserTokens(user.id)
-      await loadUsers()
-    } catch (e) {
-      usersError = e instanceof Error ? e.message : String(e)
-      onerror?.(e)
-    } finally {
-      busyID = 0
-    }
-  }
-
-  async function invite() {
-    if (!inviteEmail.trim()) return
-    busyID = -1
-    inviteLink = ''
-    try {
-      const r = await createInvite(inviteEmail.trim(), inviteRole)
-      inviteLink = location.origin + r.url
-      inviteExpires = r.expiresAt
-      inviteEmailed = Boolean(r.emailed)
-      inviteEmail = ''
-      usersError = ''
-    } catch (e) {
-      usersError = e instanceof Error ? e.message : String(e)
-      onerror?.(e)
-    } finally {
-      busyID = 0
-    }
-  }
-
-  async function runConfirmed() {
-    const action = confirmAction
-    confirmAction = null
-    if (!action) return
-    busyID = action.user.id
-    try {
-      if (action.kind === 'delete') {
-        await deleteAdminUser(action.user.id)
-        await loadUsers()
-      } else {
-        users = (await transferOwner(action.user.id)).users
-        location.reload()
-        return
-      }
-      usersError = ''
-    } catch (e) {
-      usersError = e instanceof Error ? e.message : String(e)
-      onerror?.(e)
-    } finally {
-      busyID = 0
-    }
-  }
 
   async function save(e: SubmitEvent) {
     e.preventDefault()
@@ -365,114 +207,7 @@
 
     {#if accounts && section === 'users'}
       <AdminSso {role} />
-      <section class="block" aria-labelledby="admin-invite">
-        <h2 id="admin-invite">Invite someone</h2>
-        <p class="muted">Send a link yourself, or let the instance email it when a mail server is set.</p>
-        <div class="invite">
-          <label for="invite-email">Invite by email</label>
-          <div class="invite-row">
-            <input id="invite-email" bind:value={inviteEmail} type="email" placeholder="sam@example.com" />
-            <label class="vh" for="invite-role">Invite role</label>
-            <select id="invite-role" bind:value={inviteRole}>
-              <option value="member">Member</option>
-              <option value="viewer">Viewer</option>
-              {#if role === 'owner'}<option value="admin">Admin</option>{/if}
-            </select>
-            <button type="button" class="btn" onclick={invite} disabled={busyID !== 0 || !inviteEmail.trim()}>Create invite</button>
-          </div>
-          {#if inviteLink}
-            <div class="fresh">
-              <p>{inviteEmailed ? `Invitation queued for email. You can also send this link.` : `Send this link.`} It expires {new Date(inviteExpires).toLocaleString()}.</p>
-              <div class="tokenline">
-                <code>{inviteLink}</code>
-                <CopyButton text={inviteLink} />
-              </div>
-            </div>
-          {/if}
-        </div>
-
-        {#if resetNotice}
-          <div class="fresh"><p>{resetNotice}</p></div>
-        {/if}
-        {#if resetPassword}
-          <div class="fresh">
-            <p>Temporary password for {resetName}. Copy it now.</p>
-            <div class="tokenline">
-              <code>{resetPassword}</code>
-              <CopyButton text={resetPassword} />
-            </div>
-          </div>
-        {/if}
-      </section>
-
-      {#if usersError}<p class="error" role="alert">{usersError} <button type="button" class="btn quiet" onclick={loadUsers}>Try again</button></p>{/if}
-      <CollectionPanel label="Users" count={userCountLabel}>
-        {#snippet actions()}
-          <button type="button" class="btn quiet" onclick={loadUsers} disabled={usersLoading}>Refresh</button>
-        {/snippet}
-        {#snippet toolbar()}
-          <div class="user-toolbar">
-            <label class="user-search">Search people
-              <input type="search" bind:value={userQuery} placeholder="Name, email or role" />
-            </label>
-            <div class="user-scopes" role="group" aria-label="Show people">
-              {#each ADMIN_USER_SCOPES as item (item.id)}
-                <button type="button" class="scope" aria-pressed={userScope === item.id} onclick={() => (userScope = item.id)}>{item.label}<small>{userCounts[item.id]}</small></button>
-              {/each}
-            </div>
-          </div>
-        {/snippet}
-
-        {#if usersLoading}
-          <Skeleton label="Reading people…" shape="lines" count={4} />
-        {:else if shownUsers.length === 0}
-          <div class="state-block">
-            <h2>{users.length === 0 ? 'No people yet.' : 'No person matches that search or role.'}</h2>
-            <p>{users.length === 0 ? 'Invite someone above and they appear here.' : 'Try another search or show everyone.'}</p>
-            {#if users.length > 0}<button type="button" class="btn" onclick={() => { userQuery = ''; userScope = 'all' }}>Clear filters</button>{/if}
-          </div>
-        {:else}
-          <div class="user-list">
-            {#each shownUsers as user (user.id)}
-              <div class="user-row" class:disabled={user.disabledAt}>
-                <div class="user-identity">
-                  <strong>{user.name}{#if user.email === currentEmail} <span class="you">you</span>{/if}</strong>
-                  <small>{user.email}</small>
-                </div>
-                <div class="user-meta">
-                  {#if !(canManage(user) && role === 'owner')}<span class="role-badge">{user.role}</span>{/if}
-                  <span>{user.tokens} {user.tokens === 1 ? 'token' : 'tokens'}</span>
-                  <span title={user.lastActive ? new Date(user.lastActive).toLocaleString() : undefined}>{lastActiveLabel(user)}</span>
-                  {#if user.disabledAt}<span class="disabled-badge">Disabled</span>{/if}
-                </div>
-                <div class="user-tools">
-                  {#if canManage(user) && role === 'owner'}
-                    <select aria-label={`Instance role for ${user.name}`} value={user.role} onchange={(e) => saveRole(user, e.currentTarget.value)} disabled={busyID === user.id}>
-                      {#each roleOptions(user) as option}
-                        <option value={option} selected={option === user.role}>{option}</option>
-                      {/each}
-                    </select>
-                  {/if}
-                  {#if canManage(user)}
-                    <details class="user-actions"><summary>Manage {user.name}</summary><div>
-                      <button type="button" class="btn quiet" onclick={() => toggleDisabled(user)} disabled={busyID === user.id}>
-                        {user.disabledAt ? 'Enable' : 'Disable'}
-                      </button>
-                      <button type="button" class="btn quiet" onclick={() => resetPasswordFor(user)} disabled={busyID === user.id}>Reset password</button>
-                      <button type="button" class="btn quiet" onclick={() => revokeTokensFor(user)} disabled={busyID === user.id}>Revoke tokens</button>
-                      {#if role === 'owner'}
-                        <button type="button" class="btn quiet" onclick={() => (confirmAction = { kind: 'transfer', user })} disabled={busyID === user.id}>Make owner</button>
-                        <button type="button" class="btn quiet danger" onclick={() => (confirmAction = { kind: 'delete', user })} disabled={busyID === user.id}>Delete</button>
-                      {/if}
-                    </div></details>
-                  {/if}
-                </div>
-              </div>
-            {/each}
-          </div>
-        {/if}
-      </CollectionPanel>
-
+      <AdminUsers {role} {currentEmail} {onerror} />
     {/if}
 
     {#if section === 'team'}<AdminTeam {currentEmail} {onerror} />{/if}
@@ -581,18 +316,6 @@
     </section>
     {/if}
     {/if}
-    {#if confirmAction}
-      <ConfirmDialog
-        title={confirmAction.kind === 'delete' ? `Delete ${confirmAction.user.name}?` : `Make ${confirmAction.user.name} the owner?`}
-        body={confirmAction.kind === 'delete'
-          ? 'Their library, tokens and sessions are deleted. Transfer ownership first if this is the owner.'
-          : 'You become an admin and they become the owner. You can transfer it back later.'}
-        confirmLabel={confirmAction.kind === 'delete' ? 'Delete' : 'Transfer'}
-        danger={confirmAction.kind === 'delete'}
-        onconfirm={runConfirmed}
-        oncancel={() => (confirmAction = null)}
-      />
-    {/if}
   {/if}
 </div>
 
@@ -626,44 +349,6 @@
   .readonly-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px 24px; margin: 16px 0 0; }
   .readonly-settings dt { color: var(--muted); font-size: 0.875rem; font-weight: 600; }
   .readonly-settings dd { margin: 2px 0 0; overflow-wrap: anywhere; }
-  .error { margin: 8px 0 0; color: var(--bad); font-size: 0.875rem; }
-  .invite { margin-top: 12px; }
-  .invite > label { display: block; margin-bottom: 4px; color: var(--muted); font-size: 0.875rem; }
-  .invite-row { display: flex; gap: 8px; flex-wrap: wrap; }
-  .invite-row input { flex: 1; min-width: 180px; }
-  .fresh { margin-top: 12px; padding: 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--tint); }
-  .fresh p { margin: 0 0 8px; font-size: 0.875rem; }
-  .tokenline { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
-  .tokenline code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 0.875rem; }
-  .you { margin-left: 4px; color: var(--muted); font-size: 0.875rem; font-weight: 500; }
-  .user-toolbar { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px 16px; }
-  .user-search { flex: 1 1 240px; display: grid; gap: 6px; color: var(--muted); font-size: 0.875rem; }
-  .user-search input { width: 100%; }
-  .user-scopes { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-  .scope { min-height: 36px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 0.875rem; cursor: pointer; }
-  .scope:hover { border-color: var(--muted); color: var(--ink); }
-  .scope[aria-pressed='true'] { background: var(--tint); border-color: var(--accent); color: var(--ink); font-weight: 600; }
-  .scope small { margin-left: 5px; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
-  .user-list { display: grid; }
-  .user-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: start; padding: 16px 2px; border-top: 1px solid var(--line-soft); }
-  .user-row:first-child { border-top: 0; }
-  .user-row.disabled { opacity: 0.65; }
-  .user-identity { min-width: 0; }
-  .user-identity strong { display: block; overflow-wrap: anywhere; }
-  .user-identity small { display: block; color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
-  .user-meta { grid-column: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
-  .role-badge, .disabled-badge { border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; color: var(--ink); font-size: 0.875rem; }
-  .disabled-badge { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
-  .user-tools { grid-column: 2; grid-row: 1 / span 2; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-  .user-tools select { width: auto; }
-  .user-actions { min-width: 140px; }
-  .user-actions > summary { cursor: pointer; min-height: 44px; padding: 8px 0; font-size: 0.875rem; }
-  .user-actions > div { display: grid; gap: 6px; padding-top: 8px; }
-  .state-block { padding: 24px 0 16px; max-width: 58ch; }
-  .state-block h2 { font: 500 1.25rem/1.2 var(--serif); letter-spacing: -0.02em; margin: 0; }
-  .state-block p { margin: 6px 0 12px; color: var(--muted); }
-  @media (max-width: 650px) { .user-row { grid-template-columns: 1fr; } .user-tools { grid-column: 1; grid-row: auto; align-items: flex-start; } .user-search { flex-basis: 100%; } }
-  @media (pointer: coarse) { .scope, .user-search input, .instance-settings .check, .mirror .check { min-height: 44px; } }
+  @media (pointer: coarse) { .instance-settings .check, .mirror .check { min-height: 44px; } }
   @media (min-width: 900px) { .instance-settings { grid-template-columns: 1fr 1fr; align-items: start; } .instance-settings .saved { grid-column: 1 / -1; } }
-  @media (prefers-reduced-motion: no-preference) { .scope, .user-row { transition: background-color 0.15s, border-color 0.15s, color 0.15s; } }
 </style>

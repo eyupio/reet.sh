@@ -3,6 +3,8 @@
 The System skills page put the catalogue and editor in one page scroll. The editor was a sticky
 element taller than the viewport, so its lower fields and Save could not be brought into view.
 
+Pull request: #1015 (`reet/reet-62bca9043fd597561f78fe9bb5094bc4`).
+
 **What changed (`web/src/lib/AdminSystemSkills.svelte`)**
 
 - The catalogue and editor are now two independent scroll panes on a desktop-sized viewport

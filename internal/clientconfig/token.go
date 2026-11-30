@@ -199,14 +199,9 @@ func ForgetToken() (string, error) {
 	return path, nil
 }
 
-// ResolveToken returns the token to use, looking at the explicit value,
-// REET_TOKEN, an env file, the saved token and finally a terminal prompt.
-func ResolveToken(explicit, envFile string, in io.Reader, out io.Writer) (string, error) {
-	token, _, err := ResolveTokenSource(explicit, envFile, in, out)
-	return token, err
-}
-
-// ResolveTokenSource is ResolveToken that also says where the token came from.
+// ResolveTokenSource returns the token to use, looking at the explicit value,
+// REET_TOKEN, an env file, the saved token and finally a terminal prompt. It
+// also says where the token came from.
 func ResolveTokenSource(explicit, envFile string, in io.Reader, out io.Writer) (string, Source, error) {
 	return resolveTokenSource(explicit, envFile, in, out, true)
 }

@@ -2,7 +2,7 @@
 
 A read of the whole repository (bugs, security, scale, risky code without a test, speed, and code that should not exist)
 found 19 things worth fixing. This entry covers them all. The Go fixes landed first, each with a test that fails without
-it; the dead-code removal and the web changes follow as their own commits in the same pull request.
+it; the dead-code removal and the web changes landed after them as their own commits in the same pull request.
 
 What changed.
 
@@ -143,9 +143,18 @@ What was checked.
   `objectstore`, `oidc`, `skillfetch`, `store`, `terminalhost`, `cmd/...` and `web`. After the web changes landed, the
   packages whose tests read the web sources (`internal/desk`, `gaffer`, `terminalproto`, `terminalagent`, `web` and
   `scripts`) ran again and passed.
-- The web tree: `npm run check` (142 test files and `svelte-check`, no errors). The chat stream's unit test fails two of
-  its 18 cases on the old `chatStream.ts` and passes on the new one. The browser suites `chat-stream-reopen`,
-  `start-agent`, `launch` and `desks` pass against a built UI (`desks` takes about four minutes on its own).
+- The web tree: `npm run check` (142 test files and `svelte-check`, no errors or warnings) and `npm run build` pass. The
+  chat stream's unit test fails two of its 18 cases on the old `chatStream.ts` and passes on the new one. These browser
+  suites pass against the built UI, run one at a time: `chat-stream-reopen`, `start-agent`, `launch`, `desks` (about four
+  minutes on its own), `chat`, `session-board`, `admin-activity`, `admin-backups`, `admin-email`, `admin-notifications`,
+  `admin-settings`, `admin-system-skills`, `admin-team`, `admin-tickets`, `admin-users`, `single-sign-on`,
+  `supporting-nav`, `navigation`, `inbox`, `attention-contract`, `phone-zoom` and `skill-buddy`.
+- The Admin split: every non-blank line of the old `Admin.svelte` stands in the eight new files except 34, which are
+  import lists, `status?.` becoming `status.`, the section wrappers, the dropped leftovers and style rules split between
+  files. The agent that wrote the split also compared the DOM, computed style and box of every element in 36 Admin
+  scenarios (owner and admin, desktop light and phone dark, error and empty states, 21 steps on Users) before and after
+  each commit with a scratch harness that is not in the repository, and found them identical. That harness was not run
+  again for this entry.
 
 What was not checked.
 
@@ -154,3 +163,8 @@ What was not checked.
 - The NAT64 and 6to4 cases of finding 8 are tested as address checks. No NAT64 network was available.
 - The 408 answer of finding 18 is tested with a body that fails as a read deadline does, not with a real slow client.
 - The full terminal browser run (`terminal.e2e.mjs`, started by `REET_BROWSER_TESTS=1`) was not run here; CI runs it.
+- The browser checks added for the Desks list (an older read must not bring back a deleted desk), the launch bar and the
+  Home composer (sign-in and failed favourite reads) were not run against the old pages, so they are not known to fail
+  without the changes. The unit tests of the new modules (`favouriteModels`, `promptMenu`, `visiblePoll`) cannot be run
+  against code that did not exist.
+- The single sign-on panel's late appearance (finding 16) was not timed on a slow link.

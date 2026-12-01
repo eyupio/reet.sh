@@ -1,27 +1,20 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
-  import { ApiError, getAdminSso, saveAdminSso } from './api'
+  import { ApiError, saveAdminSso } from './api'
   import { adminRows, ssoBodyFrom, ssoFormFrom, ssoHelp, ssoRefusalField, type AdminSso, type SsoField, type SsoForm } from './sso'
 
-  let { role = 'owner' }: { role?: string } = $props()
+  // `initial` is the status the page read beside its own, so the panel is there when the page first shows. Null (not read,
+  // or off) leaves the panel out.
+  let { role = 'owner', initial = null }: { role?: string; initial?: AdminSso | null } = $props()
   const isOwner = $derived(role === 'owner')
 
-  let ssoStatus = $state<AdminSso | null>(null)
+  // svelte-ignore state_referenced_locally (The panel starts from the status the page read and owns it from then on.)
+  let ssoStatus = $state<AdminSso | null>(initial)
   // The owner's form. A refused save keeps what was typed and puts the server's sentence beside its field.
-  let ssoForm = $state<SsoForm | null>(null)
+  // svelte-ignore state_referenced_locally (As above.)
+  let ssoForm = $state<SsoForm | null>(role === 'owner' && initial?.enabled ? ssoFormFrom(initial) : null)
   let ssoFieldError = $state<{ field: SsoField | ''; message: string } | null>(null)
   let ssoSaving = $state(false)
   let ssoSaved = $state('')
-
-  // Read-only, and an addition: if it cannot be read the panel is simply not shown.
-  async function loadSso() {
-    try {
-      ssoStatus = await getAdminSso()
-      if (isOwner && ssoStatus?.enabled) ssoForm = ssoFormFrom(ssoStatus)
-    } catch {
-      ssoStatus = null
-    }
-  }
 
   async function saveSso(e: Event) {
     e.preventDefault()
@@ -42,8 +35,6 @@
       ssoSaving = false
     }
   }
-
-  onMount(() => { void loadSso() })
 </script>
 
 {#if ssoStatus?.enabled}

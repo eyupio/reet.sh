@@ -2,7 +2,8 @@
   import Skeleton from './Skeleton.svelte'
   import { onMount } from 'svelte'
   import PageHeader from './PageHeader.svelte'
-  import { getAdminStatus, type AdminStatus } from './api'
+  import { getAdminSso, getAdminStatus, type AdminStatus } from './api'
+  import type { AdminSso as SsoStatus } from './sso'
   import AdminActivity from './AdminActivity.svelte'
   import AdminEmail from './AdminEmail.svelte'
   import AdminEnvironments from './AdminEnvironments.svelte'
@@ -47,6 +48,7 @@
   }
 
   let status = $state<AdminStatus | null>(null)
+  let sso = $state<SsoStatus | null>(null)
 
   let error = $state('')
   let loading = $state(true)
@@ -54,8 +56,11 @@
   async function load() {
     loading = true
     try {
-      const r = await getAdminStatus()
+      // The single sign-on status is read beside the page's own, so its panel is there when the page first shows. It is
+      // read-only and an addition: if it cannot be read the panel is simply not shown.
+      const [r, s] = await Promise.all([getAdminStatus(), accounts && section === 'users' ? getAdminSso().catch(() => null) : null])
       status = r
+      sso = s
       error = ''
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
@@ -91,7 +96,7 @@
     {#if section === 'environments'}<AdminEnvironments {status} />{/if}
 
     {#if accounts && section === 'users'}
-      <AdminSso {role} />
+      <AdminSso {role} initial={sso} />
       <AdminUsers {role} {currentEmail} {onerror} />
     {/if}
 

@@ -102,11 +102,12 @@ What changed.
 16. **`Admin.svelte` is split by section** (`web/src/lib/Admin.svelte`: 1,247 lines before, 133 after; new `AdminActivity`,
     `AdminOverview`, `AdminEnvironments`, `AdminSso`, `AdminTeam`, `AdminUsers` and `AdminSettings`, 1,240 lines in all).
     One file held the state, reads, forms and styles of eight sections. Each is now a component, moved and not rewritten,
-    one commit each so any one can be dropped; `Admin.svelte` keeps the section list, the header and the one status read.
-    Differences on purpose: Users, Team and Single sign-on read their data when their section is drawn, as Email already
-    does, not at mount beside the status read, so each shows its own loading state for one round trip, and when single
-    sign-on is on its panel appears a round trip after the rest of the page and moves the invite form down once. The three
-    toggles of Instance settings (Approvals, repository maintenance, the software mirror) are read only on that page, so
+    one commit each so any one can be dropped; `Admin.svelte` keeps the section list, the header and the status read.
+    Differences on purpose: Users and Team read their data when their section is drawn, as Email already does, not at
+    mount beside the status read, so each shows its own loading state for one round trip. The single sign-on status is
+    still read beside the status read and handed to its panel, so the panel is there when the page first shows; a browser
+    check holds that answer back for 600 ms and fails if the invite form is drawn without the panel. The three toggles of
+    Instance settings (Approvals, repository maintenance, the software mirror) are read only on that page, so
     the other Admin pages no longer wait for three reads in a row before they draw. Dropped as unused: the team rollup read
     after saving settings (that page never shows it), the copy written back into `status.settings` (nothing read it) and
     `accounts` checks inside components that are only drawn for accounts. Each component carries its own copy of the
@@ -154,7 +155,8 @@ What was checked.
   files. The agent that wrote the split also compared the DOM, computed style and box of every element in 36 Admin
   scenarios (owner and admin, desktop light and phone dark, error and empty states, 21 steps on Users) before and after
   each commit with a scratch harness that is not in the repository, and found them identical. That harness was not run
-  again for this entry.
+  again for this entry. The panel's timing was changed afterwards, and its browser check was seen to fail on the build
+  before the change (the invite form was drawn first and the panel was missing) and to pass after it.
 
 What was not checked.
 
@@ -167,4 +169,3 @@ What was not checked.
   Home composer (sign-in and failed favourite reads) were not run against the old pages, so they are not known to fail
   without the changes. The unit tests of the new modules (`favouriteModels`, `promptMenu`, `visiblePoll`) cannot be run
   against code that did not exist.
-- The single sign-on panel's late appearance (finding 16) was not timed on a slow link.

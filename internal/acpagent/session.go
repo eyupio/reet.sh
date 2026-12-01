@@ -850,6 +850,11 @@ func (s *Session) handleUpdate(raw json.RawMessage) {
 					durationMs = now.Sub(start).Milliseconds()
 				}
 				delete(s.toolStart, u.ToolCallID)
+				// The turn stops waiting on this command here, so its silence counts from here.
+				// Until the event below is sent, the clock would still read the command's last
+				// word, perhaps an hour old, and the watchdog would see a provider that had gone
+				// quiet with nothing running.
+				s.lastEvent = now
 			}
 			s.tools[u.ToolCallID] = status
 			s.mu.Unlock()

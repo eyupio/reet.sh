@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestExclusiveLockReleasedByProcessDeath(t *testing.T) {
@@ -21,7 +22,11 @@ func TestExclusiveLockReleasedByProcessDeath(t *testing.T) {
 		}
 		defer f.Close()
 		fmt.Fprintln(os.Stdout, "locked")
-		select {}
+		// Not `select {}`: with nothing else running the runtime calls that a deadlock and ends the process, which let go of the lock
+		// at once, and the parent's second Acquire below only failed if it ran before that happened. A sleep keeps the process, and
+		// so the lock, until the parent kills it.
+		time.Sleep(time.Minute)
+		os.Exit(3)
 	}
 	path := filepath.Join(t.TempDir(), "agent.lock")
 	executable, err := os.Executable()

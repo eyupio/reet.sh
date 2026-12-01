@@ -44,7 +44,7 @@ A client can ask whether a controller has this: `GET /api/version` lists `operat
 | `POST /api/v2/admin/backups/run` | Takes an instance copy. A body of `{"password": "…"}` seals that copy alone, as [Backups](backups.md#a-password-for-one-copy) describes | the owner's role |
 | `GET /api/v2/admin/backups/items/{id}/download` | Fetches a copy (`?format=zip` for the zip form) | the owner's role |
 | `PATCH /api/v2/admin/backups` | Sets how copies are kept: schedule, how many to keep, destination, compression, copy password | the owner's role |
-| `PATCH /api/v2/admin/sso` | Sets how [single sign-on](single-sign-on.md#changing-them-over-the-api) treats people | the owner's role |
+| `PATCH /api/v2/admin/sso` | Sets how [single sign-on](single-sign-on.md#changing-them-over-the-api) looks and works: the button's `label`, `passwordLogin`, `defaultRole` (member or viewer), `nameClaim` and `scopes`. It cannot change who is made what; see below | the owner's role |
 | `PATCH /api/v2/admin/users` | Changes a person's role to `viewer` or `member`, or disables or enables them | an admin's role |
 | `POST /api/v2/admin/users/revoke` | Revokes a person's API tokens and MCP connections | an admin's role |
 
@@ -54,6 +54,13 @@ account:
 - It cannot make anyone an admin or an owner, and it cannot change an admin or the owner: the people routes apply
   an admin's limits, and the rule that the owner cannot be changed there by anyone still holds.
 - Its entries in the activity log are the instance's own, not the owner's.
+- It cannot change who single sign-on makes an admin, or whose account a sign-in reaches. Through the group mappings,
+  the claims they and the address are read from, and the switches that create or link an account, someone with an
+  account at the identity provider could sign in as an admin, demote one, or take over an account. So `adminGroups`,
+  `memberGroups`, `viewerGroups`, `groupsClaim`, `emailClaim`, `linkByEmail` and `autoCreate` stay the owner's, from a
+  signed-in browser. A request that changes any of them is refused with `403` and "an operator token cannot change
+  adminGroups; do this from a signed-in browser" (naming each), and nothing is stored. A whole set sent back with
+  those fields as they are is fine.
 
 A copy run returns the new copy's `id`, which is what the download takes. The token cannot list copies; a personal
 token still reads `GET /api/v2/admin/backups` and verifies a copy with `POST /api/v2/admin/backups/items/{id}/verify`.
@@ -82,6 +89,7 @@ any other setting, and every read. Reads that a personal token already makes kee
 | --- | --- |
 | `401` "operator token is revoked, expired or invalid" | The token has ended, or was never made here |
 | `403` "an operator token cannot do this; do this from a signed-in browser" | The route is not one of the six |
+| `403` "an operator token cannot change adminGroups; do this from a signed-in browser" | A sign-in setting that decides who is made what (listed above) |
 | `403` "do this from a signed-in browser" | A personal token on one of the six, as before |
 | the route's own answers | A request the route refuses, for example `403` "only the owner can make an admin" |
 

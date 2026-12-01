@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/eyupio/reet.sh/internal/oidc"
 )
@@ -122,6 +123,12 @@ func (s *server) ssoSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 	s.ssoSaveMu.Lock()
 	defer s.ssoSaveMu.Unlock()
 	before := s.sso.Behaviour()
+	if _, operator := operatorFrom(r); operator {
+		if held := operatorHeldSSO(before.Changed(b)); len(held) > 0 {
+			writeErr(w, http.StatusForbidden, "an operator token cannot change "+strings.Join(held, ", ")+"; do this from a signed-in browser")
+			return
+		}
+	}
 	enc, err := oidc.EncodeBehaviour(b)
 	if err == nil {
 		err = s.st.SetSetting(oidc.SettingKey, enc)

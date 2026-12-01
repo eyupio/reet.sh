@@ -29,6 +29,11 @@ What changed.
   role: those routes ask for it), `PATCH .../users` and `POST .../users/revoke` (an admin's role). The wrapper takes the
   role from `r.Pattern`, the route the router matched, and gives the call a user with that role, the token's name and no
   id: it is never the owner's account, so `adminTarget`'s rules (no admin made, no admin or owner changed) all hold.
+  `PATCH .../sso` is only partly open to it: `operatorHeldSSO` refuses a change to `adminGroups`, `memberGroups`,
+  `viewerGroups`, `groupsClaim`, `emailClaim`, `linkByEmail` or `autoCreate` (`403`, naming each, nothing stored),
+  because through them someone with an account at the provider could sign in as an admin, demote one or take over an
+  account. A review caught this; the owner's browser is not held to it, and a whole set sent back with those fields
+  as they are is accepted (`TestAnOperatorTokenCannotChangeWhoSingleSignOnMakesWhat`).
   `TestTheRoutesThatTakeAnOperatorTokenAreExactlyTheOperatorList` reads the route table and fails if the wrapper and the
   list disagree, or a route runs with a role other than the one it asks for.
 - **Audit.** Every call, refused ones included, writes `operator-call` (source `operator`, user the owner's) with the
@@ -52,4 +57,4 @@ token still reads `GET /api/v2/admin/backups`. Nothing in `cmd/reet` sends an op
 
 Where the brief was loose. Its commit `808cfd56` is not in the shallow clone this was built from, so the behaviour was
 read from the source. `PATCH /api/v2/admin/sso` asks for the owner, as the copy routes do, so it runs with the owner's
-role too, though it is not a copy route.
+role too, though it is not a copy route, which is why it needed the limit above.

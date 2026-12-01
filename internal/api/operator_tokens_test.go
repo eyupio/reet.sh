@@ -625,3 +625,75 @@ func TestTheRoutesThatTakeAnOperatorTokenAreExactlyTheOperatorList(t *testing.T)
 		}
 	}
 }
+
+// Who is made what by single sign-on is the owner's to decide: through the
+// group mappings, the claims it reads and the switches that create or link an
+// account, an operator could become an admin, or demote one, by signing in at
+// the provider. So its sign-in changes stop short of those, and anything else
+// in the set it may still change.
+func TestAnOperatorTokenCannotChangeWhoSingleSignOnMakesWhat(t *testing.T) {
+	e := newOperatorEnv(t)
+	opToken, _ := e.make("nightly", 0)
+	baseline := map[string]any{
+		"autoCreate": true, "linkByEmail": true, "groupsClaim": "roles", "emailClaim": "mail",
+		"adminGroups": []string{"it-admins"}, "memberGroups": []string{"staff"}, "viewerGroups": []string{"guests"},
+	}
+	if code, text := do(t, e.ts, "PATCH", "/api/v2/admin/sso", settingsBody(t, baseline), e.ownerSes...); code != 200 {
+		t.Fatalf("the owner's baseline: %d %s", code, text)
+	}
+	stored := func() string {
+		t.Helper()
+		_, text := do(t, e.ts, "GET", "/api/v2/admin/sso", "", e.ownerSes...)
+		return text
+	}
+	with := func(change map[string]any) string {
+		set := map[string]any{}
+		for k, v := range baseline {
+			set[k] = v
+		}
+		for k, v := range change {
+			set[k] = v
+		}
+		return settingsBody(t, set)
+	}
+	before := stored()
+
+	// What it may change, with the rest of the set sent back as it is.
+	code, text := do(t, e.ts, "PATCH", "/api/v2/admin/sso", with(map[string]any{
+		"label": "Sign in with the office account", "passwordLogin": false, "nameClaim": "display_name",
+		"defaultRole": "member", "scopes": []string{"openid", "email", "groups"},
+	}), bearer(opToken)...)
+	if code != 200 || !strings.Contains(text, "Sign in with the office account") || !strings.Contains(text, `"passwordLogin":false`) {
+		t.Fatalf("its own settings: %d %s", code, text)
+	}
+	if after := stored(); !strings.Contains(after, `"adminGroups":["it-admins"]`) || !strings.Contains(after, `"linkByEmail":true`) {
+		t.Fatalf("a change to its own settings moved the rest: %s", after)
+	}
+
+	// What it may not, one at a time: refused, named, and nothing stored.
+	settled := stored()
+	for field, change := range map[string]any{
+		"adminGroups": []string{"it-admins", "operators"}, "memberGroups": []string{}, "viewerGroups": []string{"guests", "all"},
+		"groupsClaim": "groups", "emailClaim": "email", "linkByEmail": false, "autoCreate": false,
+	} {
+		code, text := do(t, e.ts, "PATCH", "/api/v2/admin/sso", with(map[string]any{field: change}), bearer(opToken)...)
+		if code != 403 || !strings.Contains(text, field) || !strings.Contains(text, refusedBrowser) {
+			t.Errorf("%s: %d %s", field, code, text)
+		}
+		if stored() != settled {
+			t.Fatalf("%s: a refused change was stored", field)
+		}
+	}
+	// Several at once name each.
+	code, text = do(t, e.ts, "PATCH", "/api/v2/admin/sso", with(map[string]any{"adminGroups": []string{"ops"}, "linkByEmail": false}), bearer(opToken)...)
+	if code != 403 || !strings.Contains(text, "adminGroups") || !strings.Contains(text, "linkByEmail") {
+		t.Errorf("two at once: %d %s", code, text)
+	}
+	if before == settled {
+		t.Fatal("fixture: the operator's own change did not change anything")
+	}
+	// The owner's browser is not held to it.
+	if code, text := do(t, e.ts, "PATCH", "/api/v2/admin/sso", with(map[string]any{"adminGroups": []string{"ops"}, "linkByEmail": false}), e.ownerSes...); code != 200 {
+		t.Fatalf("the owner's change: %d %s", code, text)
+	}
+}

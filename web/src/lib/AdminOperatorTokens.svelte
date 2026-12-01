@@ -85,7 +85,7 @@
 
 <section class="block" aria-labelledby="operator-make">
   <h2 id="operator-make">Make an operator token</h2>
-  <p class="muted">For whoever looks after this controller for you, or a script they run. It can take and download instance copies, set how copies are kept and how people sign in, and change or cut off a person's access. It cannot do anything else: it cannot make an admin, touch the owner, or make or end tokens. A token is shown once, then only its name remains.</p>
+  <p class="muted">For whoever looks after this controller for you, or a script they run. It can take and download instance copies, set how copies are kept and single sign-on's button and password setting, and change or cut off a person's access. It cannot do anything else: it cannot make an admin, touch the owner, or make or end tokens. A token is shown once, then only its name remains.</p>
   <form onsubmit={make} aria-busy={busy === 'make'}>
     <div class="fields">
       <label class="field" for="operator-name">Token name

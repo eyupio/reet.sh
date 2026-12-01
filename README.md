@@ -340,8 +340,8 @@ password, nor do the owner's and admins' changes (backups and their destinations
 fence, importing a copy); those are done from a signed-in browser, except the few an
 [operator token](docs/operator-tokens.md) can do: the owner makes one under **Admin → Operator
 tokens** for whoever looks after the controller, and it reaches taking and downloading an instance
-copy, how copies are kept, how single sign-on works, and changing or cutting off a person's access, and
-nothing else. See [SECURITY.md](SECURITY.md) for the full list.
+copy, how copies are kept, single sign-on's button and password setting (not who it makes an admin), and
+changing or cutting off a person's access, and nothing else. See [SECURITY.md](SECURITY.md) for the full list.
 
 `reet agent enroll` takes an enrolment code instead: make one under **Machines →
 Add a machine** (it works once and lasts 15 minutes), then type it at the hidden

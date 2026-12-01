@@ -41,6 +41,23 @@ var operatorRoutes = map[string]string{
 	"POST /api/v2/admin/users/revoke":               "admin",
 }
 
+// operatorHeldSSO picks, from the single sign-on settings a request changes,
+// those that decide who is made what: the group mappings, the claims they and
+// the address are read from, and the switches that create or link an account.
+// An operator who could change them could sign in at the provider as an
+// admin, demote one, or take over an account, so they stay the owner's, from a
+// signed-in browser; the rest of the set an operator may still change.
+func operatorHeldSSO(changed []string) []string {
+	var held []string
+	for _, field := range changed {
+		switch field {
+		case "adminGroups", "memberGroups", "viewerGroups", "groupsClaim", "emailClaim", "linkByEmail", "autoCreate":
+			held = append(held, field)
+		}
+	}
+	return held
+}
+
 var operatorMux = func() *http.ServeMux {
 	mux := http.NewServeMux()
 	for pattern := range operatorRoutes {

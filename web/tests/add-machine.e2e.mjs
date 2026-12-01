@@ -670,9 +670,11 @@ try{
   await d.getByRole('button',{name:/check again/}).click()
   await expect(d.locator('.join-status')).toContainText('Waiting for it')
   await expect(d.locator('.join-status')).not.toContainText('now uses its own key')
-  // It enrols with the code: the flag clears.
+  // It enrols with the code: the flag clears. The dialog also reads on its own timer, so on a slow machine its read can see this
+  // before the click does and swap the button for Done. Either read ends in the same place, so the click is made in one step
+  // with the look for the button, and a button that is already gone is not waited for.
   agents=agents.map(a=>a.id==='agent-ws'?{...a,legacyToken:false}:a)
-  await d.getByRole('button',{name:/check again/}).click()
+  await d.evaluate(dialog=>[...dialog.querySelectorAll('button')].find(b=>/check again/.test(b.textContent||''))?.click())
   await expect(d.locator('.join-status')).toContainText('workstation now uses its own key.')
   await expect(d.locator('.join-status')).toContainText('Revoke the old token under Account.')
   await expect(d.getByRole('link',{name:'Open API tokens'})).toHaveAttribute('href','/account/tokens')

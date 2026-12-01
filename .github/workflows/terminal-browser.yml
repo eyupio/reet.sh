@@ -188,12 +188,17 @@ jobs:
       - name: Add project dialog, later fixes
         run: node web/tests/add-project-edit.e2e.mjs
 
-  # The phone browser scripts that need the preview server, split into four jobs that run side by side. They used to be one
+  # The phone browser scripts that need the preview server, split into five jobs that run side by side. They used to be one
   # job of 28 scripts: on the Zoomies pool that took more than the job's 20 minutes (phone-dialogs.e2e alone is about 5, the
-  # launch bar 2, sessions.e2e 3), so a push to main was cancelled at its timeout before session-workspace.e2e.mjs ran. Each
-  # group below is about a quarter of the time; the times in the log, not this comment, are the budget. A script added to
-  # web/tests that needs the preview server goes into the group whose subject it shares; the job that runs it is named in
-  # the matrix below (the first keeps the name phone-dialogs, which docs and branch rules refer to).
+  # launch bar 2, sessions.e2e 3), so a push to main was cancelled at its timeout before session-workspace.e2e.mjs ran. Four
+  # groups were still too big for a slow day: phone-dialogs took 15 to 20 of its 20 minutes on main (19.1, 17.8, 20.3 and
+  # 14.8 on four runs) and was cancelled at the limit once, with every script in it slower than the time before and the ones
+  # nobody had touched among them. phone-sessions took 10 to 19 minutes. The Home scripts (the launch bar, and adding a
+  # project from GitHub: about 9 minutes together) are their own job now, and the Sessions page script moved to a group with
+  # room, so each group is about 10 to 14 minutes there at the slowest. The times in the log, not this comment, are the
+  # budget, and the limit is not the thing to raise: when a group nears it, move a script. A script
+  # added to web/tests that needs the preview server goes into the group whose subject it shares; the job that runs it is
+  # named in the matrix below (the first keeps the name phone-dialogs, which docs and branch rules refer to).
   phone-dialogs:
     name: ${{ matrix.job }}
     # Keep PR validation available when the self-hosted pool is offline.
@@ -204,21 +209,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The dialog contract, the launch bar on Home (with the question it asks about where a session starts), the phone
-          # cases of the Sessions page and the terminal's clipboard and upload. The Add project dialog's folder browser (about 15-20 s) runs here too: it serves its own component
-          # fixture with Vite and needs no preview server. Its From GitHub choice (about 90 s) runs on Home, so it is one of the scripts.
+          # The dialog contract, the phone cases of the Sessions page and the terminal's clipboard and upload. Browsing a
+          # machine's folders for a project (add-project) runs here after the scripts: it serves its own component fixture with
+          # Vite and needs no preview server.
           - job: phone-dialogs
-            scripts: phone-dialogs launch launch-base add-project-github agent-accounts sessions-phone terminal-clipboard terminal-upload
+            scripts: phone-dialogs agent-accounts sessions-phone terminal-clipboard terminal-upload
+          # Home: the launch bar (with the question it asks about where a session starts) and adding a project from GitHub (the
+          # From GitHub choice alone is about 90 s on a hosted runner and five minutes on the Zoomies pool).
+          - job: phone-home
+            scripts: launch launch-base add-project-github
           # Chat sessions for each agent: controls, the usage line, previews, recovery, launch options and the question card,
-          # and the Usage page that gathers every agent's plan and tokens.
+          # the Usage page that gathers every agent's plan and tokens, and the Sessions page that lists the sessions.
           - job: phone-chat
-            scripts: chat chat-controls chat-default-effort chat-usage plan-meters usage chat-previews launch-options chat-recovery chat-stream-reopen chat-claude chat-codex chat-cline chat-cline-source chat-antigravity question-card phone-drafts
-          # Home and Factory's Workbench, then Gaffer's artwork, theme, variety, return, interaction, minimise, progress and layout, and the Account page.
+            scripts: chat chat-controls chat-default-effort chat-usage plan-meters usage chat-previews launch-options chat-recovery chat-stream-reopen chat-claude chat-codex chat-cline chat-cline-source chat-antigravity question-card phone-drafts sessions
+          # Home and Factory's Workbench, then Gaffer's artwork, theme, variety, return, interaction, minimise, progress and layout, the end of a session
+          # with Gaffer, and the Account page.
           - job: phone-gaffer
-            scripts: workbench gaffer-artwork gaffer-theme gaffer-variety gaffer-return gaffer-interaction gaffer-minimise gaffer-progress gaffer-layout account
-          # The Sessions page and the session screen.
+            scripts: workbench gaffer-artwork gaffer-theme gaffer-variety gaffer-return gaffer-interaction gaffer-minimise gaffer-progress gaffer-layout session-end-gaffer account
+          # The session screen: the workspace around a session and its calm view.
           - job: phone-sessions
-            scripts: sessions session-workspace calm-session session-end-gaffer
+            scripts: session-workspace calm-session
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

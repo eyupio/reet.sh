@@ -513,10 +513,18 @@ func (s *Store) TerminalSessionsFor(uid int64) ([]TerminalSession, error) {
 	return s.terminalSessionsFor(uid, "")
 }
 
-// listingOutcomeRefsSession is true when the outcome aliased o names the session
-// in one of its pipelines or stages.
-const listingOutcomeRefsSession = `(EXISTS(SELECT 1 FROM json_each(o.data,'$.sessions') s WHERE json_extract(s.value,'$.sessionId')=terminal_sessions.id)
-	OR EXISTS(SELECT 1 FROM json_each(o.data,'$.sessions') s, json_each(s.value,'$.stages') st WHERE json_extract(st.value,'$.sessionId')=terminal_sessions.id))`
+// listingOutcomeRefs selects the ids of the sessions the account's outcomes name
+// in their pipelines or stages, each with whether its outcome is archived. It is
+// written to be read once for the whole list: a test per listed session read
+// every goal and every outcome for every session ever started, about a second
+// at 6,000 sessions. ?1 is the account, as the first placeholder of the query.
+const listingOutcomeRefs = `SELECT sid FROM (
+	SELECT json_extract(s.value,'$.sessionId') AS sid, COALESCE(json_extract(o.data,'$.archivedAt'),0)<>0 AS archived
+		FROM gaffer_outcomes o, json_each(o.data,'$.sessions') s WHERE o.user_id=?1
+	UNION ALL
+	SELECT json_extract(st.value,'$.sessionId'), COALESCE(json_extract(o.data,'$.archivedAt'),0)<>0
+		FROM gaffer_outcomes o, json_each(o.data,'$.sessions') s, json_each(s.value,'$.stages') st WHERE o.user_id=?1
+	) WHERE sid IS NOT NULL AND `
 
 // listingHideFactorySessions drops a Factory stage session once no unarchived
 // outcome still works in it: either an archived outcome names it, or its goal
@@ -527,10 +535,12 @@ const listingOutcomeRefsSession = `(EXISTS(SELECT 1 FROM json_each(o.data,'$.ses
 // A deleted outcome leaves its sessions' goals as the marker, until
 // pruneFactoryGoals archives the ended ones and removes their goals. A session
 // still running, or holding a worktree, keeps its goal and so stays hidden.
+// The sets are sub-selects that name no column of the session, so SQLite reads
+// them once. They leave out null ids: one in a NOT IN set would hide every row.
 const listingHideFactorySessions = ` AND (terminal_sessions.id=? OR NOT (
-	(EXISTS(SELECT 1 FROM gaffer_goals g WHERE g.user_id=terminal_sessions.user_id AND json_extract(g.data,'$.sessionId')=terminal_sessions.id AND substr(json_extract(g.data,'$.text'),1,9)='Outcome: ')
-		OR EXISTS(SELECT 1 FROM gaffer_outcomes o WHERE o.user_id=terminal_sessions.user_id AND COALESCE(json_extract(o.data,'$.archivedAt'),0)<>0 AND ` + listingOutcomeRefsSession + `))
-	AND NOT EXISTS(SELECT 1 FROM gaffer_outcomes o WHERE o.user_id=terminal_sessions.user_id AND COALESCE(json_extract(o.data,'$.archivedAt'),0)=0 AND ` + listingOutcomeRefsSession + `)))`
+	(terminal_sessions.id IN (SELECT json_extract(g.data,'$.sessionId') FROM gaffer_goals g WHERE g.user_id=?1 AND substr(json_extract(g.data,'$.text'),1,9)='Outcome: ' AND json_extract(g.data,'$.sessionId') IS NOT NULL)
+		OR terminal_sessions.id IN (` + listingOutcomeRefs + `archived))
+	AND terminal_sessions.id NOT IN (` + listingOutcomeRefs + `NOT archived)))`
 
 // TerminalSessionsForListing is the list the Home and Sessions pages read. It
 // applies the Factory filter before LIMIT so stale rows cannot crowd out live ones.
@@ -1135,13 +1145,6 @@ func (s *Store) FailTerminalCreateWithResultFor(uid int64, agentID, requestID st
 		}
 		return err
 	})
-}
-
-// CanResumeACPSessionFor reports whether acpSessionID is the stored handle of
-// one of this account's closed structured sessions on agentID. It stops a
-// crafted resumeAcp from loading another project's OpenCode history.
-func (s *Store) CanResumeACPSessionFor(uid int64, agentID, acpSessionID, dir string) (bool, error) {
-	return s.CanResumeACPToolSessionFor(uid, agentID, "opencode", acpSessionID, dir)
 }
 
 // CanResumeACPToolSessionFor binds a native history handle to the tool as well

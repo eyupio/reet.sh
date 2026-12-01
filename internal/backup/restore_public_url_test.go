@@ -73,15 +73,13 @@ func TestAnImportWithAPublicURLReportsItAndAppliesIt(t *testing.T) {
 	}
 }
 
-// The checklist is derived from the code: a setting added to what the server
-// reads, and not to the checklist, fails here.
-func TestTheChecklistNamesEverySettingTheServerReads(t *testing.T) {
-	named := map[string]bool{}
-	for _, it := range Checklist() {
-		for _, n := range it.Names {
-			named[n] = true
-		}
-	}
+// settingsTheServerReads names every setting `serve` and its helpers read, and
+// where: the serve function, single sign-on, the backup reader and the mail
+// outbox. A name ending in _ is a prefix the code builds names from, and
+// REET_ENV_FILE is a pointer only a client reads; neither is a setting of a
+// controller.
+func settingsTheServerReads(t *testing.T) map[string]string {
+	t.Helper()
 	pattern := regexp.MustCompile(`REET_[A-Z0-9_]+|SKILLS_SH_TOKEN|OLLAMA_API_KEY`)
 	found := map[string]string{}
 	read := func(path, from, to string) {
@@ -104,27 +102,68 @@ func TestTheChecklistNamesEverySettingTheServerReads(t *testing.T) {
 			found[name] = path
 		}
 	}
-	// What `serve` and its helpers read, what single sign-on reads, what the
-	// backup reader and the mail outbox read, and what `reet install` saves.
 	read("../../cmd/reet/main.go", "func serve() error", "// Server identity belongs")
 	read("../oidc/config.go", "", "")
 	read("config.go", "", "")
 	read("../mail/config.go", "", "")
+	delete(found, "REET_ENV_FILE")
+	for name := range found {
+		if strings.HasSuffix(name, "_") {
+			delete(found, name)
+		}
+	}
+	return found
+}
+
+// The checklist is derived from the code: a setting added to what the server
+// reads, and not to the checklist, fails here.
+func TestTheChecklistNamesEverySettingTheServerReads(t *testing.T) {
+	named := map[string]bool{}
+	for _, it := range Checklist() {
+		for _, n := range it.Names {
+			named[n] = true
+		}
+	}
+	found := settingsTheServerReads(t)
+	// What `reet install` saves is checked against the checklist too.
 	for _, name := range lifecycle.ServerEnv() {
 		found[name] = "lifecycle.ServerEnv"
 	}
-	// Not settings of a controller: a prefix used to build names, and the
-	// environment-file pointer only a client reads.
-	skip := map[string]bool{"REET_OIDC_": true, "REET_ENV_FILE": true, "REET_BACKUP_S3_": true, "REET_SETUP_S3_": true}
 	for name, where := range found {
-		if skip[name] || strings.HasSuffix(name, "_") {
-			continue
-		}
 		if !named[name] {
 			t.Errorf("%s (read in %s) is not in the checklist; add it to Checklist()", name, where)
 		}
 	}
 	if len(found) < 30 {
 		t.Fatalf("only %d settings found; the source patterns have drifted", len(found))
+	}
+}
+
+// A setting the server reads, but `reet install` does not save and the supplied
+// Compose file does not hand to the container, cannot be set by anyone who
+// deploys that way: REET_TRUSTED_PROXIES in .env would change nothing, and every
+// visitor behind a proxy would share the proxy's address.
+func TestEverySettingTheServerReadsReachesAnInstalledOrComposedServer(t *testing.T) {
+	compose, err := os.ReadFile("../../docker-compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := map[string]bool{}
+	for _, name := range lifecycle.ServerEnv() {
+		saved[name] = true
+	}
+	// Handed on by neither route on purpose: the image and the installer set the
+	// data folder and the address themselves, and the profiler is for local
+	// debugging. The mail outbox folder writes sign-in links in the clear, so an
+	// installed service never saves it.
+	notComposed := map[string]bool{"REET_DATA_DIR": true, "REET_ADDR": true, "REET_PPROF_ADDR": true}
+	notSaved := map[string]bool{"REET_DATA_DIR": true, "REET_ADDR": true, "REET_PPROF_ADDR": true, "REET_MAIL_OUTBOX_DIR": true}
+	for name, where := range settingsTheServerReads(t) {
+		if !saved[name] && !notSaved[name] {
+			t.Errorf("%s (read in %s) is not saved by `reet install`; add it to serverEnv in internal/lifecycle/config.go", name, where)
+		}
+		if !notComposed[name] && !regexp.MustCompile(`(?m)^\s+`+name+`:`).Match(compose) {
+			t.Errorf("%s (read in %s) is not passed to the container; add it under environment in docker-compose.yml", name, where)
+		}
 	}
 }

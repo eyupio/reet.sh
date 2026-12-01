@@ -11,21 +11,18 @@ import (
 	"time"
 )
 
-// ReadAttention reads a tmux session's window_activity and window_bell_flag
-// without capturing any terminal output. When window_bell_flag is set on a
-// window, the current time is returned as bellAt and the flag is cleared on
-// that window so a subsequent bell can be observed independently.
-//
-// tmux may be either a tmux socket path (when socket is omitted and tmux names
-// a unix socket) or the tmux binary path (with socket[0] naming the socket).
-func ReadAttention(ctx context.Context, tmux, session string, socket ...string) (activityAt, bellAt int64, err error) {
-	return readAttentionWithEnv(ctx, tmux, session, nil, "", socket...)
-}
-
 func (m *Manager) readAttention(ctx context.Context, sessionID string) (activityAt, bellAt int64, err error) {
 	return readAttentionWithEnv(ctx, m.tmux.Path, m.name(sessionID), m.environment(), m.home, m.layout.Socket)
 }
 
+// readAttentionWithEnv reads a tmux session's window_activity and
+// window_bell_flag without capturing any terminal output. When
+// window_bell_flag is set on a window, the current time is returned as bellAt
+// and the flag is cleared on that window so a subsequent bell can be observed
+// independently.
+//
+// tmux may be either a tmux socket path (when socket is omitted and tmux names
+// a unix socket) or the tmux binary path (with socket[0] naming the socket).
 func readAttentionWithEnv(ctx context.Context, tmux, session string, env []string, dir string, socket ...string) (activityAt, bellAt int64, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

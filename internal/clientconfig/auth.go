@@ -115,7 +115,7 @@ type Credential struct {
 	originSet bool
 }
 
-// NewCredential resolves a token as ResolveToken does and remembers its source.
+// NewCredential resolves a token with ResolveTokenSource and remembers its source.
 func NewCredential(explicit, envFile, server string, in io.Reader, out io.Writer) (*Credential, error) {
 	token, source, err := ResolveTokenSource(explicit, envFile, in, out)
 	if err != nil {

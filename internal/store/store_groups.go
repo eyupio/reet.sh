@@ -303,6 +303,11 @@ func writeAudience(tx *sql.Tx, id, ownerID int64, visibility string, a Audience,
 	}
 	return nil
 }
+
+// ErrLocalSkillsStayPersonal is a list that holds a skill found only on a
+// machine being moved out of personal.
+var ErrLocalSkillsStayPersonal = errors.New("local skills can only be in a personal list: take them out of this list, or link them to their source, before sharing it")
+
 func (s *Store) SaveAudienceList(userID int64, userRole string, id int64, name, description, visibility string, a Audience) (SharedList, error) {
 	name = strings.TrimSpace(name)
 	description = strings.TrimSpace(description)
@@ -314,7 +319,7 @@ func (s *Store) SaveAudienceList(userID int64, userRole string, id int64, name, 
 	if err != nil {
 		return SharedList{}, err
 	}
-	ownerID := userID
+	ownerID, was := userID, visibility
 	if id != 0 {
 		access, e := s.ListAccessFor(userID, userRole, id)
 		if e != nil {
@@ -323,7 +328,7 @@ func (s *Store) SaveAudienceList(userID int64, userRole string, id int64, name, 
 		if !access.CanManage {
 			return SharedList{}, errors.New("only the list owner or an admin can change its audience")
 		}
-		ownerID = access.List.OwnerID
+		ownerID, was = access.List.OwnerID, access.List.Visibility
 	}
 	people, excluded, err := s.validateAudience(userID, userRole, visibility, a)
 	if err != nil {
@@ -344,6 +349,17 @@ func (s *Store) SaveAudienceList(userID int64, userRole string, id int64, name, 
 				return e
 			}
 		} else {
+			// The API refuses a local skill in a list that is not personal; a list is not moved out of personal with one
+			// in it. A list already shared before this rule can still be edited, as long as it stays where it is.
+			if visibility != was && visibility != "personal" {
+				var local bool
+				if e := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM list_skills ls JOIN skills s ON s.id=ls.skill_id WHERE ls.list_id=? AND s.source_type='local')`, id).Scan(&local); e != nil {
+					return e
+				}
+				if local {
+					return ErrLocalSkillsStayPersonal
+				}
+			}
 			if _, e := tx.Exec(`UPDATE lists SET name=?,description=?,visibility=?,updated_at=? WHERE id=?`, name, description, visibility, now(), id); e != nil {
 				return e
 			}

@@ -1505,11 +1505,6 @@ func (s *Store) InviteByHash(hash string, at int64) (Invite, bool, error) {
 	return i, err == nil, err
 }
 
-func (s *Store) DeleteInvite(hash string) error {
-	_, err := s.db.Exec(`DELETE FROM invites WHERE token_hash=?`, hash)
-	return err
-}
-
 func (s *Store) PruneInvites(at int64) error {
 	_, err := s.db.Exec(`DELETE FROM invites WHERE expires_at<=?`, at)
 	return err

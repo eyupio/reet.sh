@@ -12,6 +12,7 @@
   import { PLAN_LIMITS_HELP } from './agentAccounts'
   import { AGENT_ACCOUNTS_DOC_URL } from './links'
   import { cleanModel, modelSuggestions, toolName, validateModel } from './agentLaunch'
+  import { createFavouriteModels } from './favouriteModels'
   import {
     dedupeModels, defaultLabel, effortChoices, favouriteKey, modelOptions, starLabel,
     type MachineModels, type ModelFavourite,
@@ -41,6 +42,8 @@
   let favouritesVersion = $state(0)
   let favouritesLoading = $state(true)
   let favBusy = $state(''), favMessage = $state(''), favNotice = $state('')
+  // Only the read is shared: a change here is one at a time under favBusy, and carries the list's version.
+  const favs = createFavouriteModels({ signal: life.signal, list: () => favourites, setList: next => { favourites = next }, setNote: note => { favMessage = note }, onsignedout: fail, apply: applyFavourites })
 
   let addTool = $state(agents[0]?.id ?? '')
   let addMachines = $state<AllModels['machines']>([])
@@ -131,19 +134,6 @@
   async function reloadFavourites() {
     const answer = await listModelFavourites(life.signal)
     if (!life.signal.aborted) applyFavourites(answer)
-  }
-
-  async function loadFavourites() {
-    try {
-      await reloadFavourites()
-      if (!life.signal.aborted) favMessage = ''
-    } catch (e) {
-      if (life.signal.aborted) return
-      fail(e)
-      favMessage = "Couldn't read your favourite models just now."
-    } finally {
-      if (!life.signal.aborted) favouritesLoading = false
-    }
   }
 
   function snapshotFavourites() {
@@ -437,7 +427,7 @@
     readPointer()
     coarse.addEventListener?.('change', readPointer)
     void loadProfile()
-    void loadFavourites()
+    void favs.load().then(() => { if (!life.signal.aborted) favouritesLoading = false })
     return () => { life.abort(); coarse.removeEventListener?.('change', readPointer) }
   })
 </script>

@@ -3,6 +3,7 @@
   import { shell } from '../dialogShell'
   import type { TerminalMachine, TerminalSession } from '../terminal/api'
   import type { DeskSummary } from './api'
+  import { hostLabel } from '../projects'
   import { deskHolding, matchesSession } from './addSession'
 
   // Add a running session… (the desk's + menu): a session that is already running, put in a new tab on this desk. One on
@@ -26,7 +27,7 @@
   const titleId = $props.id()
   // svelte-ignore state_referenced_locally
   let chosen = $state(sessions[0]?.id ?? ''), busy = $state(false), error = $state(''), query = $state('')
-  const hostOf = (s: TerminalSession) => machines.find(m => m.agentId === s.agentId)?.host ?? 'a machine'
+  const hostOf = (s: TerminalSession) => hostLabel(s.agentId, machines)
   const onOther = (s: TerminalSession) => { const d = deskHolding(desks, s.id); return d && d.id !== here ? d : undefined }
   const shown = $derived(sessions.filter(s => matchesSession(s, hostOf(s), onOther(s)?.name, query)))
   const pick = $derived(shown.find(s => s.id === chosen))

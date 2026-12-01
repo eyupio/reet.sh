@@ -1,6 +1,7 @@
 // The opencode store's usage, as the controller reads it. opencode stores one
 // cost and five token buckets per assistant message; this page adds them up per
-// UTC day and per provider/model. Pure on purpose: the unit test loads it alone.
+// UTC day and per provider/model. Pure on purpose: its one import is pure too.
+import { dayLabel } from './clineUsage'
 
 export type OpencodeTokens = { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number }
 export type OpencodeDay = { date: string; tokens: OpencodeTokens; cost: number; messages: number }
@@ -31,13 +32,6 @@ export function compactTokens(n: number): string {
 /** A stored cost, with enough decimals for small per-message figures. */
 export function money(n: number): string {
   return `$${(Number.isFinite(n) && n > 0 ? n : 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`
-}
-
-/** A YYYY-MM-DD day as "27 Nov 2026". */
-export function dayLabel(date: string): string {
-  const [y, m, d] = date.split('-').map(Number)
-  if (!y || !m || !d) return date
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 }
 
 /** The range the counted messages cover, in words; '' when nothing was counted. */

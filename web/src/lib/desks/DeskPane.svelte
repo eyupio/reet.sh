@@ -6,6 +6,7 @@
   import { projectColourHex, type ProjectColour } from '../projectColour'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
   import { middleEllipsis } from '../sessions/middleEllipsis'
+  import { visiblePoll } from '../visiblePoll'
   import DeskMenu from './DeskMenu.svelte'
   import { agentName, dirLabel, isRunning, paneCard, paneNote, paneState, startupInput, type PaneActionKind, type PaneFailure, type PaneState } from './paneState'
   import PaneStateCard from './PaneStateCard.svelte'
@@ -189,8 +190,8 @@
     const stop = new AbortController()
     const read = () => paneLog(id, 'status', stop.signal).then(state => { log = state }, () => { /* asked again at the next turn */ })
     void read()
-    const timer = setInterval(() => { if (log?.on) void read() }, 30000)
-    return () => { stop.abort(); clearInterval(timer) }
+    const stopPoll = visiblePoll(() => { if (log?.on) void read() }, 30000)
+    return () => { stop.abort(); stopPoll() }
   })
   // The switch can always stop a log this page knows of, a locked machine's included; it starts one only where the
   // machine can and is not locked.

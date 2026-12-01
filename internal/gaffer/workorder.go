@@ -135,12 +135,6 @@ func workOrderBlock(text string) (block []string, offset, stray int, found bool)
 	return nil, 0, -1, false
 }
 
-// IsWorkOrder is the cheap test both routes use to decide the text is meant as one.
-func IsWorkOrder(text string) bool {
-	_, _, _, found := workOrderBlock(text)
-	return found
-}
-
 type woLine struct {
 	n int
 	s string

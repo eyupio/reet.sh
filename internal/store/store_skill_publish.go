@@ -225,7 +225,8 @@ func (s *Store) HostedSkillImportedFrom(username, slug string) (string, error) {
 // so the page keeps the version before. "" when it follows, or is not public.
 func (s *Store) SkillPublicProblemFor(uid int64, item string) (string, error) {
 	out := ""
-	err := s.withTx(func(tx *sql.Tx) error {
+	// It only reads, but it loads and hashes the whole bundle, and the Skills page asks once per published skill.
+	err := s.withReadTx(func(tx *sql.Tx) error {
 		slug, hosted, err := itemHostedSlugTx(tx, uid, item)
 		if err != nil || !hosted {
 			return err

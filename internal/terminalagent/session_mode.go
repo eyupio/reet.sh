@@ -450,15 +450,11 @@ func (s *chatSupervisor) swapView() (uint64, map[string]string) {
 	return s.swapEpoch, hidden
 }
 
-// observedShells lists the terminal sessions without those a swap is moving.
-// The listing is retried until no swap started or finished while it ran, so a
+// listShells lists the terminal sessions without those a swap is moving, and
+// returns the ones it left out with the title each is reported under. The
+// listing is retried until no swap started or finished while it ran, so a
 // terminal ended by a swap is never reported, and the id a finished swap left
 // behind is.
-func observedShells(ctx context.Context, shells shellLister, sup *chatSupervisor) ([]terminalhost.ManagedSession, error) {
-	sessions, _, err := listShells(ctx, shells, sup)
-	return sessions, err
-}
-
 func listShells(ctx context.Context, shells shellLister, sup *chatSupervisor) ([]terminalhost.ManagedSession, map[string]string, error) {
 	for {
 		epoch, hidden := sup.swapView()

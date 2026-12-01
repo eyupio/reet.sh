@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -88,6 +89,20 @@ func TestWorkerMessagingHTTPAndMCPRequireSeparateGrants(t *testing.T) {
 		t.Fatal("duplicate dispatch", first, second, fake.enqueues.Load())
 	}
 	denied("reet_send_worker_message", map[string]any{"session_id": session.ID, "request_id": id, "text": "Changed body"})
+	// A controller that has moved takes no new instruction for a worker, or it would be lost in the move. A receipt
+	// already given can still be read.
+	if _, err := st.SetFence("https://new.example"); err != nil {
+		t.Fatal(err)
+	}
+	late := strings.Repeat("c", 32)
+	denied("reet_send_worker_message", map[string]any{"session_id": session.ID, "request_id": late, "text": "Sent after the move."})
+	if _, err := st.WorkerMessageFor(user.ID, "mcp", fmt.Sprint(clientID), session.ID, late); !errors.Is(err, store.ErrNotFound) || fake.enqueues.Load() != 1 {
+		t.Fatal("a fenced controller stored or queued a worker message", err, fake.enqueues.Load())
+	}
+	mcpData(t, client, "reet_get_worker_message", map[string]any{"session_id": session.ID, "request_id": id})
+	if _, err := st.LiftFence(); err != nil {
+		t.Fatal(err)
+	}
 	otherToken, _ := mcpManual(t, browser, ts, "write")
 	other := mcpSession(t, ts, otherToken)
 	out, err := other.CallTool(context.Background(), &mcp.CallToolParams{Name: "reet_get_worker_message", Arguments: map[string]any{"session_id": session.ID, "request_id": id}})

@@ -43,23 +43,6 @@ var (
 // link to the copy there, and Claude's own copies last.
 var reconcileOrder = []int{0, 2, 3, 1}
 
-// reconcileSkills makes the managed folders under home match d and reports
-// what it found and did, one entry per skill and folder. installed maps
-// "<folder>/<lower-case name>" to the digest reet last installed there; the
-// map returned replaces it.
-//
-// ~/.agents/skills is created when an Active skill must go there. The other
-// folders are used only when they exist when the pass starts: Cursor and
-// OpenCode get links to the ~/.agents/skills copy, Claude gets its own. A
-// folder that is a link to another managed folder is handled once, under the
-// first of them, and one that leads into Codex's skills folder is left alone
-// and says so. Anything removed or replaced is moved into a dated backup
-// first. Names are matched ignoring case. A failure stops only that skill in
-// that folder.
-func reconcileSkills(ctx context.Context, home string, d store.DesiredState, installed map[string]string, fetch bundleFetcher, now time.Time) (store.SkillReport, map[string]string) {
-	return reconcileWith(ctx, home, d, installed, fetch, now, reconcileOptions{})
-}
-
 // reconcileOptions are what the agent adds to a pass.
 type reconcileOptions struct {
 	// unmanaged are folders, such as enrolled projects, that no managed
@@ -77,7 +60,19 @@ type reconcileOptions struct {
 // backups have not reached the controller.
 const waitingToReport = "Waiting to report earlier changes first"
 
-// reconcileWith is reconcileSkills with what the agent adds.
+// reconcileWith makes the managed folders under home match d and reports
+// what it found and did, one entry per skill and folder. installed maps
+// "<folder>/<lower-case name>" to the digest reet last installed there; the
+// map returned replaces it.
+//
+// ~/.agents/skills is created when an Active skill must go there. The other
+// folders are used only when they exist when the pass starts: Cursor and
+// OpenCode get links to the ~/.agents/skills copy, Claude gets its own. A
+// folder that is a link to another managed folder is handled once, under the
+// first of them, and one that leads into Codex's skills folder is left alone
+// and says so. Anything removed or replaced is moved into a dated backup
+// first. Names are matched ignoring case. A failure stops only that skill in
+// that folder.
 func reconcileWith(ctx context.Context, home string, d store.DesiredState, installed map[string]string, fetch bundleFetcher, now time.Time, opts reconcileOptions) (store.SkillReport, map[string]string) {
 	r := &reconciler{ctx: ctx, home: home, now: now, fetch: fetch, installed: installed, news: opts.news, retract: opts.retract, room: opts.room,
 		next: map[string]string{}, bundles: map[string]fetchedBundle{}, digests: map[string]copyDigest{}, shared: map[string]string{}, allowed: map[string]bool{}}

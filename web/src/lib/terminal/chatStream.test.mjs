@@ -6,15 +6,15 @@ import ts from 'typescript'
 const compile = name => ts.transpileModule(readFileSync(new URL(name, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const asURL = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
 const chatModule = asURL(compile('../chat.ts'))
-const { BATCH_MAX, createChatStream, parseChatEvent, resetTruncated } = await import(asURL(compile('./chatStream.ts').replace("from '../chat'", `from '${chatModule}'`)))
+const { BATCH_MAX, REOPEN_MAX_MS, REOPEN_MS, createChatStream, parseChatEvent, resetTruncated } = await import(asURL(compile('./chatStream.ts').replace("from '../chat'", `from '${chatModule}'`)))
 const { initialChat } = await import(chatModule)
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 class FakeEventSource {
-  constructor(url) { this.url = url; this.listeners = {}; this.closed = false; this.onopen = null; this.onerror = null }
+  constructor(url) { this.url = url; this.listeners = {}; this.closed = false; this.readyState = 0; this.onopen = null; this.onerror = null }
   addEventListener(type, listener) { this.listeners[type] = listener }
-  close() { this.closed = true }
+  close() { this.closed = true; this.readyState = 2 }
   emit(type, data) { this.listeners[type]?.({ data: typeof data === 'string' ? data : JSON.stringify(data) }) }
 }
 
@@ -247,4 +247,65 @@ test('a stopped chat stops counting the silence', () => {
     assert.equal(f.log.sources.length, 1)
     assert.equal(f.log.chat, chat)
   } finally { f.cleanup() }
+})
+
+// A stream the browser closed for good (readyState 2, as after an HTTP error on its retry) is opened again by hand.
+test('a stream the browser closed for good is opened again after a delay, and one still retrying is left alone', () => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  const { log, stream } = pane()
+  try {
+    stream.start()
+    const first = log.source
+    first.onerror()
+    mock.timers.tick(REOPEN_MAX_MS * 2)
+    assert.equal(log.sources.length, 1, 'a stream the browser is retrying itself is left to it')
+    first.readyState = 2
+    first.onerror()
+    assert.equal(log.chat.connection, 'reconnecting')
+    assert.equal(first.closed, true)
+    mock.timers.tick(REOPEN_MS * 0.75 - 1)
+    assert.equal(log.sources.length, 1, 'not before the delay')
+    mock.timers.tick(REOPEN_MS * 0.5 + 1)
+    assert.equal(log.sources.length, 2)
+    assert.equal(log.source.url, '/chat')
+    log.source.emit('reset', {})
+    assert.equal(log.chat.connection, 'open')
+  } finally { stream.stop(); mock.timers.reset() }
+})
+
+test('the delay doubles with each failed attempt up to a cap, and starts again once a stream opens', () => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  const { log, stream } = pane()
+  try {
+    stream.start()
+    // How long the next stream took to appear, to within the 100 ms it is measured in.
+    const reopenAfter = () => {
+      const before = log.source
+      before.readyState = 2
+      before.onerror()
+      let waited = 0
+      while (log.source === before && waited < REOPEN_MAX_MS * 2) { mock.timers.tick(100); waited += 100 }
+      return waited
+    }
+    for (let attempt = 0; attempt < 7; attempt++) {
+      const base = Math.min(REOPEN_MS * 2 ** attempt, REOPEN_MAX_MS), waited = reopenAfter()
+      assert.ok(waited >= base * 0.75 && waited <= base * 1.25 + 100, `attempt ${attempt} waited ${waited} ms, expected about ${base}`)
+    }
+    log.source.onopen()
+    const waited = reopenAfter()
+    assert.ok(waited <= REOPEN_MS * 1.25 + 100, `an open stream starts the delay again, waited ${waited} ms`)
+  } finally { stream.stop(); mock.timers.reset() }
+})
+
+test('stop cancels a reopen that is waiting', () => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  const { log, stream } = pane()
+  try {
+    stream.start()
+    log.source.readyState = 2
+    log.source.onerror()
+    stream.stop()
+    mock.timers.tick(REOPEN_MAX_MS * 2)
+    assert.equal(log.sources.length, 1, 'no second stream was opened')
+  } finally { stream.stop(); mock.timers.reset() }
 })

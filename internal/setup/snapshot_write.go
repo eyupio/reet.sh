@@ -206,12 +206,6 @@ func WriteSetupSnapshot(selection SnapshotSelection, opts SetupWriteOptions) (Se
 	}, nil
 }
 
-// OpenSetupSnapshot opens and verifies a sealed setup snapshot payload.
-func OpenSetupSnapshot(data []byte, password string) (SetupSnapshot, error) {
-	snapshot, _, err := openSetupSnapshot(data, password)
-	return snapshot, err
-}
-
 func openSetupSnapshot(data []byte, password string) (SetupSnapshot, sealed.Manifest, error) {
 	manifest, payload, err := sealed.OpenArchive(data, password, "")
 	if err != nil {

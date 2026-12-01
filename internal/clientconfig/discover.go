@@ -17,9 +17,6 @@ type Connection struct {
 	EnvFilePath string // the env file that was read, if any
 }
 
-// HasToken reports whether a token was found without prompting.
-func (c Connection) HasToken() bool { return c.TokenFrom != "" }
-
 // EnvFileCandidates lists env files in lookup order: REET_ENV_FILE, then .env
 // in the current directory.
 func envFileCandidates() []string {

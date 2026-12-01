@@ -227,6 +227,20 @@ func fenceMessage(f store.Fence) string {
 	return msg + "; use the controller it moved to instead."
 }
 
+// fenceRefusal is why an MCP tool that changes something must not run now: the
+// controller has moved, or cannot tell whether it has. /mcp is exempt from the
+// gate below (every tool call is a POST), so each tool that writes asks here.
+func (s *server) fenceRefusal() error {
+	f, err := s.st.Fence()
+	if err != nil {
+		return errors.New("this controller cannot tell whether it has moved, so it is not accepting changes")
+	}
+	if f.Fenced {
+		return errors.New(fenceMessage(f))
+	}
+	return nil
+}
+
 // fenceWrite is whether a request would change something. Reads, including the
 // private-connection upgrade, are not writes; /quick saves only through its
 // POST. /mcp carries every tool call as a POST and is checked per tool.

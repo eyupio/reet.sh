@@ -31,8 +31,7 @@ import ChatQueue from './ChatQueue.svelte'
 import { keepDraft, restoreDraft } from './drafts'
 import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
 import PromptPicker from '../prompts/PromptPicker.svelte'
-import { readPromptLibrary, type PromptLibrary } from '../prompts/library'
-import { promptTrigger, replacePromptTrigger } from './prompts'
+import { PromptMenu } from '../prompts/promptMenu.svelte'
 import { insertSkillPrompt, skillPromptFits } from '../skillPrompt'
 import { chatControls, chatSetting, chatEnqueue, chatUsage, type ChatControls } from './api'
 import { chatUsageView, type ChatUsage } from '../chatUsage'
@@ -309,38 +308,16 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
  }
  // The prompt palette: typing a backslash token opens the person's own prompts above the composer.
  // It inserts editable text and never sends; the same list is also reachable from the Prompts button.
- let promptMenu = $state<{ start: number; query: string } | null>(null)
- let promptLibrary = $state<PromptLibrary | null>(null), promptLoading = $state(false), promptError = $state('')
- let promptSuppressed = false, promptLife: AbortController | undefined
- let promptMenuEl = $state<InlinePromptMenu>(), promptButton = $state<HTMLButtonElement>(), promptPickerOpen = $state(false)
+ const promptMenu = new PromptMenu(() => promptBlocked)
+ let promptButton = $state<HTMLButtonElement>(), promptPickerOpen = $state(false)
  const promptContext = $derived({ project: project?.name, branch: session.worktreeBranch || project?.baseBranch || '', folder: session.worktreePath || session.dir || project?.dir || '', sessionTitle: session.title })
- async function loadPromptLibrary() {
-  if (promptLibrary || promptLoading) return
-  promptLife?.abort()
-  const life = promptLife = new AbortController()
-  promptLoading = true; promptError = ''
-  try { promptLibrary = await readPromptLibrary(life.signal) }
-  catch (e) { if (!life.signal.aborted) promptError = e instanceof Error && e.message ? e.message : 'Prompts could not be read. Try again.' }
-  finally { if (!life.signal.aborted) promptLoading = false }
- }
- function openPromptMenu(trigger: { start: number; query: string }) {
-  if (promptBlocked) return
-  promptMenu = trigger
-  void loadPromptLibrary()
- }
- function closePromptMenu(dismissed = true) {
-  promptMenu = null
-  if (dismissed) promptSuppressed = true
- }
  function skillFits(text: string): boolean { return skillPromptFits(draft, text, MAX_CHAT_BYTES) }
  function pickPrompt(result: { prompt: { title: string }; text: string; unresolved: string[] }) {
-  if (!promptMenu) return
-  const out = replacePromptTrigger(draft, promptMenu, result.text, MAX_CHAT_BYTES)
+  const out = promptMenu.insert(draft, result.text, MAX_CHAT_BYTES)
+  if (!out) return
   if ('error' in out) { feedback = out.error; return }
   draft = out.draft
   feedback = result.unresolved.length ? `Inserted “${result.prompt.title}”. ${result.unresolved.join(', ')} ${result.unresolved.length === 1 ? 'was' : 'were'} not known here, so ${result.unresolved.length === 1 ? 'it stays' : 'they stay'} as written.` : ''
-  promptSuppressed = true
-  promptMenu = null
   void tick().then(() => { composerInput?.focus(); composerInput?.setSelectionRange(out.caret, out.caret) })
  }
  function usePromptFromPicker(result: { prompt: { title: string }; text: string; unresolved: string[] }) {
@@ -357,14 +334,12 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
   const query = slashQuery(value)
   sentNote = null; noteSeq++; restoredDraft = false
   if (query !== null) {
-   promptMenu = null
+   promptMenu.close(false)
    if (!slashDismissed) openSkills(query)
    return
   }
   slashDismissed = false
-  const trigger = promptTrigger(value, input.selectionStart ?? value.length)
-  if (!trigger) { promptSuppressed = false; promptMenu = null; return }
-  if (!promptSuppressed) openPromptMenu(trigger)
+  promptMenu.typed(value, input.selectionStart ?? value.length)
  }
  function insertInvocation(invocation: string) {
   if (skillsOff) { feedback = ended ? `${skillsOff} Nothing was inserted.` : chat.connection !== 'open' ? 'Connection changed. Nothing was inserted.' : 'The message box is busy. Nothing was inserted.'; void closeSkills(); return }
@@ -704,13 +679,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   return item.reason === 'timeout' ? 'Closed: the question timed out.' : 'Closed without an answer.'
  }
  function keydown(event: KeyboardEvent) {
-  if (promptMenu) {
-   if (event.key === 'ArrowDown') { event.preventDefault(); promptMenuEl?.move(1); return }
-   if (event.key === 'ArrowUp') { event.preventDefault(); promptMenuEl?.move(-1); return }
-   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closePromptMenu(true); return }
-   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); promptMenuEl?.choose(); return }
-   if (event.key === 'Tab') closePromptMenu(false)
-  }
+  if (promptMenu.keys(event)) return
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
   event.preventDefault(); void send()
  }
@@ -1040,8 +1009,8 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
     draft = insertSkillPrompt(draft, text).text; void tick().then(() => composerInput?.focus()); return true
   }}/></div>
   <div class="composer" data-floating-clearance onpaste={pasted} class:dropping={dropping}>
-   {#if promptMenu}
-    <InlinePromptMenu bind:this={promptMenuEl} prompts={promptLibrary?.prompts ?? []} skills={promptLibrary?.skills ?? {}} query={promptMenu.query} context={promptContext} loading={promptLoading} error={promptError} oninsert={pickPrompt} onclose={() => closePromptMenu(false)} />
+   {#if promptMenu.trigger}
+    <InlinePromptMenu bind:this={promptMenu.el} prompts={promptMenu.library?.prompts ?? []} skills={promptMenu.library?.skills ?? {}} query={promptMenu.trigger.query} context={promptContext} loading={promptMenu.loading} error={promptMenu.error} oninsert={pickPrompt} onclose={() => promptMenu.close(false)} />
    {/if}
    {#if liveControls}<ChatQueue sessionId={session.id} controls={runtime} active={!ended} reloadKey={queuePulse} />{/if}
    {#if runtimeNote}<p class="notice" role="status">{runtimeNote}</p>{/if}
@@ -1087,7 +1056,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
    <label class="vh" for={`${session.id}-chat-prompt`}>Message {toolName}</label>
    <div class="field" class:busy={working}>
     <span class="field-prompt" aria-hidden="true">›</span>
-    <textarea id={`${session.id}-chat-prompt`} class="composer-input" bind:this={composerInput} bind:value={draft} oninput={typed} rows="1" maxlength="2000" placeholder={reattaching ? pendingCopy.status : working || queued.length ? 'Queue a message to steer the next turn…' : `Ask ${toolName} to change this project…`} title={reattaching ? pendingCopy.status : undefined} onkeydown={keydown} onblur={() => closePromptMenu(false)} aria-describedby={[locked ? `${session.id}-locked` : '', reconnecting ? `${session.id}-kept` : ''].filter(Boolean).join(' ') || undefined} disabled={!!locked || reattaching || sending || uploading || changingModel}></textarea>
+    <textarea id={`${session.id}-chat-prompt`} class="composer-input" bind:this={composerInput} bind:value={draft} oninput={typed} rows="1" maxlength="2000" placeholder={reattaching ? pendingCopy.status : working || queued.length ? 'Queue a message to steer the next turn…' : `Ask ${toolName} to change this project…`} title={reattaching ? pendingCopy.status : undefined} onkeydown={keydown} onblur={() => promptMenu.close(false)} aria-describedby={[locked ? `${session.id}-locked` : '', reconnecting ? `${session.id}-kept` : ''].filter(Boolean).join(' ') || undefined} disabled={!!locked || reattaching || sending || uploading || changingModel}></textarea>
     <div class="field-actions">
      {#if working && !reattaching}<button type="button" class="btn stop" onclick={() => void stop()}><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>Stop</button>{/if}
      <button type="button" class="btn primary send" title={locked || undefined} aria-describedby={reconnecting ? `${session.id}-kept` : undefined} disabled={!!locked || reattaching || sending || uploading || changingModel || modeUnknown || (!draft.trim() && !images.length) || reconnecting} onclick={() => void send()}>{uploading ? 'Uploading…' : sending ? 'Sending…' : working || queued.length ? 'Queue' : 'Send'}{#if working || queued.length}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg>{:else}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>{/if}</button>

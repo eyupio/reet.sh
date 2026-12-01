@@ -92,7 +92,7 @@ func (s *server) groupMember(w http.ResponseWriter, r *http.Request) {
 func (s *server) community(w http.ResponseWriter, r *http.Request) {
 	lists, skills, err := s.st.Community()
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the community", err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

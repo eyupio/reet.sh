@@ -540,10 +540,3 @@ func (m *Manager) stopDeskForgets() {
 		delete(m.deskForget, pane)
 	}
 }
-
-// pendingDeskForgets is how many second removals are still waiting.
-func (m *Manager) pendingDeskForgets() int {
-	m.deskMu.Lock()
-	defer m.deskMu.Unlock()
-	return len(m.deskForget)
-}

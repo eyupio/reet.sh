@@ -3,9 +3,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import ts from 'typescript'
 
-const source = readFileSync(new URL('./opencodeUsage.ts', import.meta.url), 'utf8')
-const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const u = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+const compile = file => ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+const url = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
+// opencodeUsage.ts shares the day wording with the Cline page, whose module has no imports.
+const u = await import(url(compile('./opencodeUsage.ts').replace("'./clineUsage'", JSON.stringify(url(compile('./clineUsage.ts'))))))
+const { dayLabel } = await import(url(compile('./clineUsage.ts')))
 
 const tokens = (over = {}) => ({ input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, ...over })
 
@@ -22,7 +24,7 @@ test('small costs keep their decimals and empty costs are zero', () => {
 })
 
 test('a day is written in UTC and a range names its first and last day', () => {
-  assert.equal(u.dayLabel('2026-11-27'), '27 Nov 2026')
+  assert.equal(dayLabel('2026-11-27'), '27 Nov 2026')
   assert.equal(u.rangeLabel(Date.UTC(2026, 10, 27), Date.UTC(2026, 10, 28)), '27 Nov 2026 to 28 Nov 2026')
   assert.equal(u.rangeLabel(Date.UTC(2026, 10, 27), Date.UTC(2026, 10, 27, 23)), '27 Nov 2026')
   assert.equal(u.rangeLabel(0, 0), '')

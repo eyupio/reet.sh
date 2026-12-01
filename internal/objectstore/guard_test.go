@@ -11,29 +11,6 @@ import (
 	"testing"
 )
 
-func TestPublicAddress(t *testing.T) {
-	for addr, want := range map[string]bool{
-		"127.0.0.1":         false, // loopback
-		"::1":               false,
-		"169.254.169.254":   false, // link-local, where cloud metadata lives
-		"fe80::1":           false,
-		"10.1.2.3":          false, // private
-		"172.16.0.1":        false,
-		"192.168.1.1":       false,
-		"100.64.0.1":        false, // carrier-grade NAT
-		"fd00::1":           false, // unique-local
-		"0.0.0.0":           false,
-		"::ffff:10.0.0.1":   false, // a private address in IPv6 dress
-		"64:ff9b::7f00:1":   false,
-		"8.8.8.8":           true,
-		"2606:4700:4700::1": true,
-	} {
-		if got := PublicAddress(net.ParseIP(addr)); got != want {
-			t.Errorf("PublicAddress(%s) = %v, want %v", addr, got, want)
-		}
-	}
-}
-
 func TestPublicOnlyClientRefusesThisMachine(t *testing.T) {
 	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))

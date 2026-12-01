@@ -5,9 +5,10 @@
   import { onMount, tick, untrack } from 'svelte'
   import { SvelteMap } from 'svelte/reactivity'
   import { shell } from '../dialogShell'
-  import { UnauthorizedError, addModelFavourite, getYoloSetting, listModelFavourites, removeModelFavourite, setModelFavouriteDefault, type YoloSetting } from '../api'
+  import { UnauthorizedError, getYoloSetting, type YoloSetting } from '../api'
   import { CATALOGUE, agentChoices } from '../catalogue'
-  import { defaultLabel, favouriteKey, modelOptions, modelStatus, recentModels, starLabel, type MachineModels, type ModelFavourite } from '../models'
+  import { createFavouriteModels } from '../favouriteModels'
+  import { defaultLabel, modelOptions, modelStatus, recentModels, starLabel, type MachineModels, type ModelFavourite } from '../models'
   import { MAX_PROMPT_BYTES, cleanModel, modelSuggestions, notStartedText, refusalText, toolName, validateModel } from '../agentLaunch'
   import { baseKey, baseQuestion, type BaseLaunch } from '../baseGate'
   import { afterLaunch, baseFor, chatEffort, defaultTitle, effortsFor, initialChoice, runRefusalText, sentence, startable, startedLine, summary, toCreate, toSelectionRun, withAgent, withHome, withProject, withSelection, sendKey, yoloCanStart, yoloGates,
@@ -16,14 +17,13 @@
     type BranchesResult, type FolderProject, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { formatImageSize, imageFiles, imagePrompt, MAX_IMAGES, MAX_IMAGE_TOTAL_BYTES, validateImage } from '../terminal/upload'
   import { rememberUpload } from '../terminal/thumbs'
-  import { memberLine, runPending, STARTED_MEANS, type ProjectRun } from '../projects'
+  import { hostLabel, memberLine, runPending, STARTED_MEANS, type ProjectRun } from '../projects'
   import { keyboardLikelyOpen, PHONE_SCREEN, ViewportTracker, browserViewport } from '../terminal/sizing'
   import { chromeFocus } from '../shell/chrome.svelte'
   import SlotPicker, { type SlotOption } from './SlotPicker.svelte'
  import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
  import PromptPicker from '../prompts/PromptPicker.svelte'
- import { readPromptLibrary, type PromptLibrary } from '../prompts/library'
- import { promptTrigger, replacePromptTrigger } from '../terminal/prompts'
+ import { PromptMenu } from '../prompts/promptMenu.svelte'
  import { insertSkillPrompt } from '../skillPrompt'
   import YoloDialog from './YoloDialog.svelte'
   import LaunchRepoDialog from './LaunchRepoDialog.svelte'
@@ -137,28 +137,8 @@
   const life = new AbortController()
   let form = $state<HTMLFormElement>(), field = $state<HTMLTextAreaElement>(), startButton = $state<HTMLButtonElement>()
   // Your saved prompts: a backslash token opens them above the bar; the Prompts button opens the full picker.
-  let promptMenu = $state<{ start: number; query: string } | null>(null)
-  let promptLibrary = $state<PromptLibrary | null>(null), promptLoading = $state(false), promptError = $state('')
-  let promptSuppressed = false, promptLife: AbortController | undefined
-  let promptMenuEl = $state<InlinePromptMenu>(), promptButton = $state<HTMLButtonElement>(), promptPickerOpen = $state(false)
-  async function loadPromptLibrary() {
-    if (promptLibrary || promptLoading) return
-    promptLife?.abort()
-    const life = promptLife = new AbortController()
-    promptLoading = true; promptError = ''
-    try { promptLibrary = await readPromptLibrary(life.signal) }
-    catch (e) { if (!life.signal.aborted) promptError = e instanceof Error && e.message ? e.message : 'Prompts could not be read. Try again.' }
-    finally { if (!life.signal.aborted) promptLoading = false }
-  }
-  function openPromptMenu(trigger: { start: number; query: string }) {
-    if (locked || !choice) return
-    promptMenu = trigger
-    void loadPromptLibrary()
-  }
-  function closePromptMenu(dismissed = true) {
-    promptMenu = null
-    if (dismissed) promptSuppressed = true
-  }
+  const promptMenu = new PromptMenu(() => locked || !choice)
+  let promptButton = $state<HTMLButtonElement>(), promptPickerOpen = $state(false)
   function promptText(next: string, title: string, unresolved: string[], caret: number) {
     if (!choice) return
     choice = { ...choice, prompt: next }
@@ -167,10 +147,10 @@
     void tick().then(() => { field?.focus(); field?.setSelectionRange(caret, caret) })
   }
   function pickPrompt(result: { prompt: { title: string }; text: string; unresolved: string[] }) {
-    if (!choice || !promptMenu) return
-    const out = replacePromptTrigger(choice.prompt, promptMenu, result.text, MAX_PROMPT_BYTES)
+    if (!choice) return
+    const out = promptMenu.insert(choice.prompt, result.text, MAX_PROMPT_BYTES)
+    if (!out) return
     if ('error' in out) { failed = true; message = out.error; return }
-    promptSuppressed = true; promptMenu = null
     promptText(out.draft, result.prompt.title, result.unresolved, out.caret)
   }
   function usePromptFromPicker(result: { prompt: { title: string }; text: string; unresolved: string[] }) {
@@ -184,9 +164,7 @@
     if (!choice) return
     const input = event.currentTarget as HTMLTextAreaElement
     choice = { ...choice, prompt: input.value }; message = ''
-    const trigger = promptTrigger(input.value, input.selectionStart ?? input.value.length)
-    if (!trigger) { promptSuppressed = false; promptMenu = null; return }
-    if (!promptSuppressed) openPromptMenu(trigger)
+    promptMenu.typed(input.value, input.selectionStart ?? input.value.length)
   }
   // The Sessions page's New session arrives at /#launch: the prompt takes focus once the bar is ready, and the address forgets it.
   let launchFocus = location.hash === '#launch'
@@ -342,16 +320,16 @@
   const one = $derived(picked.length === 1 ? picked[0] : null)
   const targetId = $derived(one ? one.host : choice?.homeMachine ?? '')
   const target = $derived(machines?.find(m => m.agentId === targetId))
-  const hostOf = (agentId: string) => machines?.find(m => m.agentId === agentId)?.host ?? projects?.find(p => p.host === agentId)?.machine ?? agentId
+  // Before the machines are read, a project's saved machine name stands in for the host.
+  const hostOf = (agentId: string) => hostLabel(agentId, machines, projects?.find(p => p.host === agentId)?.machine || agentId)
 
   // --- the machine's model list (D5) -------------------------------------------------------------------------------------
   // Favourites come from the account once; the machine list is read whenever the single target machine or agent changes. A read
   // failure only changes the picker's status line: Start and `startable` never look at a list.
   let favourites = $state<ModelFavourite[]>([])
   let favouritesRead = $state(false)
-  let favouritesLoadSeq = 0
-  let favouriteQueue: Promise<void> = Promise.resolve()
   let favouriteNote = $state('')
+  const favs = createFavouriteModels({ signal: life.signal, list: () => favourites, setList: next => { favourites = next }, setNote: note => { favouriteNote = note }, onsignedout: e => onsignedout?.(e) })
   type ModelRead = { key: string; loading: boolean; machine: MachineModels | null; error: string }
   let modelList = $state<ModelRead>({ key: '', loading: false, machine: null, error: '' })
   const pickedHosts = $derived([...new Set(picked.map(p => p.host))])
@@ -447,69 +425,6 @@
       modelList = { key, loading: false, machine: before, error: sentence }
     }
   }
-  async function loadFavourites() {
-    const seq = ++favouritesLoadSeq
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      const answer = await Promise.race([
-        listModelFavourites(life.signal),
-        new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('timeout')), 10_000) }),
-      ])
-      // A star pressed while this read was out wins over the older list.
-      if (!life.signal.aborted && seq === favouritesLoadSeq) favourites = answer.favourites ?? []
-    } catch (e) {
-      if (!life.signal.aborted && e instanceof TerminalError && e.status === 401) onsignedout?.(new UnauthorizedError())
-    } finally { clearTimeout(timer); if (!life.signal.aborted && seq === favouritesLoadSeq) favouritesRead = true }
-  }
-  async function toggleStar(model: string, starred: boolean) {
-    const tool = choice?.agent
-    if (!tool || !model) return
-    const key = favouriteKey(tool, model)
-    const beforeEntry = favourites.find(f => favouriteKey(f.tool, f.model) === key) ?? null
-    favouritesLoadSeq++
-    favouriteNote = ''
-    // The local list is the picker's source. Mutations run in order and a failure restores only its own row, so
-    // two quick stars cannot overwrite each other with an older server snapshot.
-    favourites = starred ? favourites.filter(f => favouriteKey(f.tool, f.model) !== key) : beforeEntry ? favourites : [...favourites, { tool, model, agentDefault: false }]
-    favouriteQueue = favouriteQueue.then(async () => {
-      try {
-        if (starred) await removeModelFavourite(tool, model)
-        else await addModelFavourite(tool, model)
-      } catch (e) {
-        if (life.signal.aborted) return
-        if (e instanceof TerminalError && e.status === 401) { onsignedout?.(new UnauthorizedError()); return }
-        favourites = favourites.filter(f => favouriteKey(f.tool, f.model) !== key)
-        if (beforeEntry) favourites = [...favourites, beforeEntry]
-        favouriteNote = e instanceof TerminalError && e.message ? e.message : 'Couldn’t update your favourites just now. Try again.'
-      }
-    })
-    await favouriteQueue
-  }
-  async function toggleDefault(model: string, isDefault: boolean) {
-    const tool = choice?.agent
-    if (!tool || !model) return
-    const key = favouriteKey(tool, model)
-    const before = favourites.find(f => favouriteKey(f.tool, f.model) === key) ?? null
-    favouritesLoadSeq++
-    favouriteNote = ''
-    // Setting a default keeps the model starred; clearing leaves the favourite in place.
-    favourites = [...favourites.filter(f => !(isDefault && f.tool === tool && f.agentDefault)), { tool, model, agentDefault: !isDefault }]
-      .filter((f, i, all) => all.findIndex(x => favouriteKey(x.tool, x.model) === favouriteKey(f.tool, f.model)) === i)
-    favouriteQueue = favouriteQueue.then(async () => {
-      try {
-        if (!isDefault && !before) await addModelFavourite(tool, model)
-        const answer = await setModelFavouriteDefault(tool, isDefault ? '' : model)
-        if (!life.signal.aborted && answer?.favourites) favourites = answer.favourites
-      } catch (e) {
-        if (life.signal.aborted) return
-        if (e instanceof TerminalError && e.status === 401) { onsignedout?.(new UnauthorizedError()); return }
-        if (before) favourites = [...favourites.filter(f => favouriteKey(f.tool, f.model) !== key), before]
-        else favourites = favourites.filter(f => favouriteKey(f.tool, f.model) !== key)
-        favouriteNote = e instanceof TerminalError && e.message ? e.message : 'Couldn’t update the agent default just now. Try again.'
-      }
-    })
-    await favouriteQueue
-  }
   function modelOptionsFor(): SlotOption[] {
     if (!choice) return []
     const tool = choice.agent
@@ -519,8 +434,8 @@
       selectedModel: multiMachine ? '' : choice.model,
       host: multiMachine ? '' : modelHost, agentName: toolName(tool),
     }).map(o => o.value === '' ? o : {
-      ...o, starLabel: starLabel(tool, o.value, !!o.starred), onstar: () => { void toggleStar(o.value, !!o.starred) },
-      defaultLabel: defaultLabel(tool, o.value, !!o.isDefault), ondefault: () => { void toggleDefault(o.value, !!o.isDefault) },
+      ...o, starLabel: starLabel(tool, o.value, !!o.starred), onstar: () => { void favs.star(tool, o.value, !!o.starred) },
+      defaultLabel: defaultLabel(tool, o.value, !!o.isDefault), ondefault: () => { void favs.setDefault(tool, o.value, !!o.isDefault) },
     })
   }
 
@@ -797,13 +712,7 @@
     }
   }
   function keydown(event: KeyboardEvent) {
-    if (promptMenu) {
-      if (event.key === 'ArrowDown') { event.preventDefault(); promptMenuEl?.move(1); return }
-      if (event.key === 'ArrowUp') { event.preventDefault(); promptMenuEl?.move(-1); return }
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closePromptMenu(true); return }
-      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); promptMenuEl?.choose(); return }
-      if (event.key === 'Tab') closePromptMenu(false)
-    }
+    if (promptMenu.keys(event)) return
     if (!sendKey(event, touch)) return
     event.preventDefault()
     void start()
@@ -1163,7 +1072,7 @@
   }
 
   onMount(() => {
-    void loadFavourites()
+    void favs.load().then(read => { if (read) favouritesRead = true })
     void loadYolo()
     const coarse = matchMedia('(pointer: coarse)'), narrow = matchMedia(PHONE_SCREEN)
     const read = () => { touch = coarse.matches; phone = narrow.matches; measureKeyboard() }
@@ -1205,11 +1114,11 @@
       <label class="vh" for={`${id}-prompt`}>Describe the job</label>
       <textarea id={`${id}-prompt`} bind:this={field} rows="1" placeholder={phone ? 'Describe the job…' : 'Describe the job. Say what done looks like.'}
         value={choice?.prompt ?? ''} oninput={typedPrompt}
-        onkeydown={keydown} onpaste={pasted} onfocus={() => { focused = true }} onblur={() => { focused = false; closePromptMenu(false) }}
+        onkeydown={keydown} onpaste={pasted} onfocus={() => { focused = true }} onblur={() => { focused = false; promptMenu.close(false) }}
         aria-describedby={[choice?.prompt ? `${id}-secrets` : '', shownStatus ? `${id}-status` : ''].filter(Boolean).join(' ') || undefined}
         autocomplete="off" spellcheck="true"></textarea>
-      {#if promptMenu}
-        <InlinePromptMenu bind:this={promptMenuEl} prompts={promptLibrary?.prompts ?? []} skills={promptLibrary?.skills ?? {}} query={promptMenu.query} context={promptContext} loading={promptLoading} error={promptError} oninsert={pickPrompt} onclose={() => closePromptMenu(false)} />
+      {#if promptMenu.trigger}
+        <InlinePromptMenu bind:this={promptMenu.el} prompts={promptMenu.library?.prompts ?? []} skills={promptMenu.library?.skills ?? {}} query={promptMenu.trigger.query} context={promptContext} loading={promptMenu.loading} error={promptMenu.error} oninsert={pickPrompt} onclose={() => promptMenu.close(false)} />
       {/if}
     </div>
     {#if choice?.chat && chatNeedsTrust(choice.agent)}

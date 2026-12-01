@@ -172,10 +172,10 @@ export function removeOffer(m: RunMember, sessions: Pick<TerminalSession, 'id' |
 export const runPending = (run: Pick<ProjectRun, 'members'>): boolean => run.members.some(m => m.state === 'pending')
 
 /**
- * A machine's name for the words: its host once the machines have been read, its id until then (the names are only a
- * label, so a slow or failed machines read never holds a page back), and a plain phrase for one no longer enrolled.
+ * A machine's name for the words: its host, the one name every screen gives it. A machine the list does not hold (or no list
+ * yet: the names are only a label, so a slow or failed machines read never holds a page back) is `fallback`, its id unless
+ * the caller has a word of its own.
  */
-export function hostLabel(agentId: string, machines: Pick<TerminalMachine, 'agentId' | 'host'>[] | undefined): string {
-  if (!machines) return agentId
-  return machines.find(m => m.agentId === agentId)?.host ?? 'A machine no longer on this account'
+export function hostLabel(agentId: string, machines: Pick<TerminalMachine, 'agentId' | 'host'>[] | undefined, fallback = agentId): string {
+  return machines?.find(m => m.agentId === agentId)?.host || fallback
 }

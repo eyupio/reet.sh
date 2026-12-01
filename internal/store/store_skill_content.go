@@ -224,18 +224,10 @@ func (s *Store) SkillsNeedingCopyFor(uid int64) ([]SkillCopyNeed, error) {
 	return needs, err
 }
 
-// MarkUnsourcedSkillsFor records, on each Active skill with no content that
-// nothing can supply, why it will not get any. It returns how many it marked.
-func (s *Store) MarkUnsourcedSkillsFor(uid int64) (int, error) {
-	_, unsourced, err := s.SkillCopyPlanFor(uid)
-	if err != nil {
-		return 0, err
-	}
-	return s.MarkSkillsUnsourcedFor(uid, unsourced)
-}
-
-// MarkSkillsUnsourcedFor marks the unsourced skills of a plan (SkillCopyPlanFor)
-// as MarkUnsourcedSkillsFor does, so a run that holds the plan makes no second.
+// MarkSkillsUnsourcedFor records, on each Active skill of a plan
+// (SkillCopyPlanFor) with no content that nothing can supply, why it will not
+// get any, so a run that holds the plan makes no second. It returns how many it
+// marked.
 func (s *Store) MarkSkillsUnsourcedFor(uid int64, unsourced []string) (int, error) {
 	for _, id := range unsourced {
 		if err := s.SetSkillCopyProblemFor(uid, id, SkillNoSourceProblem); err != nil {

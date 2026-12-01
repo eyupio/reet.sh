@@ -32,10 +32,6 @@ type Report struct {
 	Checks  []Diagnostic `json:"checks"`
 }
 
-// Keep the original unexported names for tests and for the package's own use.
-type diagnostic = Diagnostic
-type report = Report
-
 // DoctorOptions selects what doctor inspects. Interactive allows the CLI to
 // prompt for a missing controller URL or token.
 type DoctorOptions struct {

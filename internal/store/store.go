@@ -768,11 +768,6 @@ func (s *Store) Upsert(r ref.Ref, f Patch) (Skill, error) {
 	return s.upsert(r.ID, r.Source, r.Slug, r.SourceType, r.URL, r.Slug, f)
 }
 
-// UpsertLocal records an installed skill whose skills.sh source is unknown.
-func (s *Store) UpsertLocal(name string, f Patch) (Skill, error) {
-	return s.upsert("local/"+name, "local", name, "local", "", name, f)
-}
-
 func (s *Store) upsert(id, source, slug, typ, url, name string, f Patch) (Skill, error) {
 	t := now()
 	notes := ""
@@ -929,39 +924,6 @@ func (s *Store) List(f Filter) ([]Skill, Counts, error) {
 	return out, c, nil
 }
 
-func (s *Store) attachHiddenTags(skills []Skill) error {
-	if len(skills) == 0 {
-		return nil
-	}
-	index := make(map[string]int, len(skills))
-	for i := range skills {
-		index[skills[i].ID] = i
-	}
-	args := make([]any, 0, len(skills))
-	for _, skill := range skills {
-		args = append(args, skill.ID)
-	}
-	rows, err := s.read.Query(`SELECT st.skill_id,t.id,t.name,st.source
-		FROM skill_tags st JOIN tags t ON t.id=st.tag_id
-		WHERE st.hidden=1 AND st.skill_id IN (`+placeholders(len(skills))+`) ORDER BY lower(t.name)`, args...)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var skillID string
-		var tag Tag
-		if err := rows.Scan(&skillID, &tag.ID, &tag.Name, &tag.Source); err != nil {
-			return err
-		}
-		tag.Hidden = true
-		if i, ok := index[skillID]; ok {
-			skills[i].HiddenTags = append(skills[i].HiddenTags, tag)
-		}
-	}
-	return rows.Err()
-}
-
 // SplitQuery splits a search as ListFor reads it: the words, joined by single
 // spaces, apart from tag:x and tag:"x y", lowercased.
 func SplitQuery(q string) (string, []string) { return splitQuery(q) }
@@ -1073,51 +1035,6 @@ func (s *Store) Patch(id string, p Patch) (Skill, error) {
 	return k, err
 }
 
-// PatchMany applies the same flag changes to many skills in one statement.
-func (s *Store) PatchMany(ids []string, p Patch) (int, error) {
-	if len(ids) == 0 {
-		return 0, nil
-	}
-	if p.Notes != nil {
-		return 0, errors.New("bulk notes are not supported")
-	}
-	q := `UPDATE skills SET liked=COALESCE(?,liked), bookmarked=COALESCE(?,bookmarked), used=COALESCE(?,used), updated_at=?
-		WHERE id IN (` + placeholders(len(ids)) + `)`
-	args := []any{nullBool(p.Liked), nullBool(p.Bookmarked), nullBool(p.Used), now()}
-	for _, id := range ids {
-		args = append(args, id)
-	}
-	res, err := s.db.Exec(q, args...)
-	if err != nil {
-		return 0, err
-	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
-}
-
-// TagMany adds and removes tags across many skills in one transaction.
-func (s *Store) TagMany(ids []string, add []string, remove []int64) (int, error) {
-	return s.TagManyFor(0, ids, add, remove)
-}
-
-// RemoveMany deletes many skills.
-func (s *Store) RemoveMany(ids []string) (int, error) {
-	n := 0
-	err := s.withTx(func(tx *sql.Tx) error {
-		for _, id := range ids {
-			res, err := tx.Exec(`DELETE FROM skills WHERE id=?`, id)
-			if err != nil {
-				return err
-			}
-			if rows, _ := res.RowsAffected(); rows > 0 {
-				n += int(rows)
-			}
-		}
-		return nil
-	})
-	return n, err
-}
-
 // SetMeta stores fetched metadata; empty values leave the stored value alone.
 func (s *Store) SetMeta(id, name, description string, installs, installsWeek int64, trend []int64) error {
 	trendJSON := ""
@@ -1203,90 +1120,6 @@ func (s *Store) Resolve(oldID string, r ref.Ref) (Skill, error) {
 	return nk, nil
 }
 
-func (s *Store) Export() ([]Skill, error) {
-	rows, err := s.db.Query(`SELECT ` + cols + ` FROM skills WHERE hidden=0 ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	out := []Skill{}
-	for rows.Next() {
-		k, err := scan(rows)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		out = append(out, k)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	if err := s.attachMeta(out); err != nil {
-		return nil, err
-	}
-	if err := s.attachHiddenTags(out); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// ExportSnapshot returns skills and optionally the local event history.
-func (s *Store) ExportSnapshot(includeEvents bool) (Snapshot, error) {
-	skills, err := s.Export()
-	if err != nil {
-		return Snapshot{}, err
-	}
-	snap := Snapshot{Version: 2, ExportedAt: now(), Skills: skills}
-	if includeEvents {
-		events, err := s.ListEvents(0, "")
-		if err != nil {
-			return Snapshot{}, err
-		}
-		snap.Events = events
-	}
-	return snap, nil
-}
-
-func (s *Store) RecordEnvironment(skillID, host, agent, project, path, sourcePath string) error {
-	if strings.TrimSpace(host) == "" || strings.TrimSpace(agent) == "" {
-		return nil
-	}
-	t := now()
-	id := EnvironmentID(host, agent, project)
-	if err := s.TouchEnvironment(host, agent, project, path); err != nil {
-		return err
-	}
-	if sourcePath == "" {
-		sourcePath = path
-	}
-	_, err := s.db.Exec(`INSERT INTO skill_envs(skill_id,env_id,installed_at,last_seen,source_path)
-		VALUES(?,?,?,?,?)
-		ON CONFLICT(skill_id,env_id) DO UPDATE SET last_seen=excluded.last_seen, source_path=excluded.source_path`,
-		skillID, id, t, t, sourcePath)
-	return err
-}
-
-func (s *Store) TouchEnvironment(host, agent, project, path string) error {
-	if strings.TrimSpace(host) == "" || strings.TrimSpace(agent) == "" {
-		return nil
-	}
-	t := now()
-	id := EnvironmentID(host, agent, project)
-	name := EnvironmentName(host, agent, project)
-	kind := "machine"
-	if strings.TrimSpace(project) != "" {
-		kind = "project"
-	}
-	_, err := s.db.Exec(`INSERT INTO environments(id,name,kind,agent,host,path,first_seen,last_seen)
-		VALUES(?,?,?,?,?,?,?,?)
-		ON CONFLICT(id) DO UPDATE SET
-			name=excluded.name, last_seen=excluded.last_seen,
-			path=CASE WHEN environments.path='' THEN excluded.path ELSE environments.path END`,
-		id, name, kind, agent, host, path, t, t)
-	return err
-}
-
 // EnvironmentID is stable for a host, agent and optional project.
 func EnvironmentID(host, agent, project string) string {
 	host = strings.ToLower(strings.TrimSpace(host))
@@ -1329,90 +1162,6 @@ func AgentLabel(agent string) string {
 		return "Other"
 	}
 	return agent
-}
-
-func (s *Store) ListEnvironments() ([]Environment, error) {
-	rows, err := s.db.Query(`SELECT e.id,e.name,e.kind,e.agent,e.host,e.path,e.first_seen,e.last_seen,COUNT(se.skill_id)
-		FROM environments e LEFT JOIN skill_envs se ON se.env_id=e.id
-		GROUP BY e.id ORDER BY lower(e.name)`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Environment{}
-	for rows.Next() {
-		var e Environment
-		if err := rows.Scan(&e.ID, &e.Name, &e.Kind, &e.Agent, &e.Host, &e.Path, &e.FirstSeen, &e.LastSeen, &e.SkillCount); err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) PruneEnvironment(envID string, keep []string) (int64, error) {
-	if len(keep) == 0 {
-		res, err := s.db.Exec(`DELETE FROM skill_envs WHERE env_id=?`, envID)
-		if err != nil {
-			return 0, err
-		}
-		return res.RowsAffected()
-	}
-	args := []any{envID}
-	for _, id := range keep {
-		args = append(args, id)
-	}
-	res, err := s.db.Exec(`DELETE FROM skill_envs WHERE env_id=? AND skill_id NOT IN (`+placeholders(len(keep))+`)`, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-func (s *Store) ListTags() ([]Tag, error) {
-	rows, err := s.db.Query(`SELECT t.id,t.name,COUNT(st.skill_id)
-		FROM tags t LEFT JOIN skill_tags st ON st.tag_id=t.id AND st.hidden=0
-		GROUP BY t.id ORDER BY lower(t.name)`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Tag{}
-	for rows.Next() {
-		var t Tag
-		if err := rows.Scan(&t.ID, &t.Name, &t.Count); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) AddSkillTags(skillID string, names []string) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, name := range names {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		tagID, err := upsertTagTx(tx, name)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO skill_tags(user_id,skill_id,tag_id,source,hidden) VALUES(0,?,?,'user',0)
-			ON CONFLICT(user_id,skill_id,tag_id) DO UPDATE SET source='user', hidden=0`, skillID, tagID); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
-func (s *Store) RemoveSkillTag(skillID string, tagID int64) error {
-	return s.RemoveSkillTagFor(0, skillID, tagID)
 }
 
 func (s *Store) RenameTag(id int64, name string) error {
@@ -1586,6 +1335,18 @@ func (s *Store) withTx(fn func(*sql.Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// withReadTx is withTx on the read pool, for a read that does a lot of work
+// (hashing a skill bundle) and would otherwise keep the single writer
+// connection from every other request.
+func (s *Store) withReadTx(fn func(*sql.Tx) error) error {
+	tx, err := s.read.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	return fn(tx)
 }
 
 func upsertTagTx(tx *sql.Tx, name string) (int64, error) {
@@ -1838,12 +1599,6 @@ func rederive(k *Skill) error {
 // Restore inserts or replaces every skill given, in one transaction.
 func (s *Store) Restore(all []Skill) error {
 	return s.withTx(func(tx *sql.Tx) error { return restoreSkills(tx, all) })
-}
-
-// RestoreSnapshot restores skills; local history is not rewritten. An older
-// export's ignore list is not restored: the list is gone.
-func (s *Store) RestoreSnapshot(snapshot Snapshot) error {
-	return s.withTx(func(tx *sql.Tx) error { return restoreSkills(tx, snapshot.Skills) })
 }
 
 // restoreSkills writes the shared skills catalog only. It adds no shelf row, so

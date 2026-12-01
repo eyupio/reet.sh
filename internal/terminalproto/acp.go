@@ -148,16 +148,6 @@ func SupportsACP(features string) bool {
 	return false
 }
 
-// SupportsACPToolDetails reports whether the peer negotiated acp-tool-details-v1.
-func SupportsACPToolDetails(features string) bool {
-	for _, feature := range strings.Split(features, ",") {
-		if strings.TrimSpace(feature) == ACPToolDetailsFeature {
-			return true
-		}
-	}
-	return false
-}
-
 // SupportsACPApproval reports whether the peer negotiated acp-approval-v1.
 func SupportsACPApproval(features string) bool {
 	for _, feature := range strings.Split(features, ",") {
@@ -586,10 +576,8 @@ func ACPEventSize(e ACPEvent) bool {
 	return err == nil && len(data) <= MaxControlBytes-512
 }
 
-// ValidChatPrompt exposes the exact prompt rule to controller handlers.
-func ValidChatPrompt(text string) bool { return (ACPPrompt{Text: text}).valid() }
-
-// ValidACPPrompt is ValidChatPrompt with the image paths a prompt may carry.
+// ValidACPPrompt exposes the exact prompt rule to controller handlers, with the
+// image paths a prompt may carry.
 func ValidACPPrompt(text string, images []string) bool {
 	return (ACPPrompt{Text: text, Images: images}).valid()
 }

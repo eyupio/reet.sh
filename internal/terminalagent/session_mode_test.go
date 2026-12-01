@@ -451,7 +451,7 @@ func TestSwapHidesTerminalFromObserver(t *testing.T) {
 	if raw, _ := shells.List(t.Context()); len(raw) != 1 || raw[0].State != terminalproto.Ended {
 		t.Fatalf("fixture: %+v", raw)
 	}
-	sessions, err := observedShells(t.Context(), shells, h.sup)
+	sessions, _, err := listShells(t.Context(), shells, h.sup)
 	if err != nil {
 		t.Fatal(err)
 	}

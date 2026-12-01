@@ -12,7 +12,7 @@ const draft = (id, title, prompt, over = {}) => ({ id, title, prompt, agentId: '
 const session = (id, title, over = {}) => ({ id, title, agentId: 'm1', projectId: 'p1', dir: '/home/sam/reet', state: 'running', tool: 'codex', model: 'gpt-5-codex', attention: 'working', createdAt: now - 80 * minute, updatedAt: now - 5 * minute, exitCode: null, ...over })
 const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
 const referenceImages = [{ name: 'layout-reference.png', data: pixel }, { name: 'spacing-notes.png', data: pixel }]
-async function workspace(width = 1440, theme = 'light', touch = false, entry = '/') {
+async function workspace(width = 1440, theme = 'light', touch = false, entry = '/', more = {}) {
   const box = {
     drafts: [draft('draft-design', 'Give the settings page a proper polish', 'Refine the account settings layout. Focus on spacing, clear labels and a calmer visual hierarchy.', { imageCount: referenceImages.length, images: referenceImages }), draft('draft-tests', 'Cover the session recovery edge cases', 'Add focused coverage for a reconnect after the browser goes offline.', { tool: 'cline', model: 'anthropic/claude-sonnet', effort: 'high', projectId: 'p2', dir: '/home/sam/storefront' }), draft('draft-site', 'Bring the case studies up to date', 'Refresh the project stories and add the new screenshots.', { agentId: 'm2', projectId: 'p3', dir: '/Users/sam/site', tool: 'opencode', model: 'anthropic/claude-sonnet' })],
     sessions: [session('s1', 'Build a faster project picker'), session('s2', 'Review the checkout changes', { attention: 'waiting', tool: 'claude', model: 'opus', projectId: 'p2', dir: '/home/sam/storefront' }), session('s3', 'Tidy up the keyboard shortcuts', { state: 'exited', attention: 'finished', exitCode: 0, updatedAt: now - 35 * minute }), session('s4', 'Document the new launch options', { state: 'ended', attention: 'finished', tool: 'claude', model: 'sonnet', updatedAt: now - 90 * minute })],
@@ -39,6 +39,7 @@ async function workspace(width = 1440, theme = 'light', touch = false, entry = '
       return box.failList ? { status: 500, json: { error: 'unavailable' } } : { drafts: box.drafts.map(d => ({ ...d, images: undefined })) }
     },
   }
+  Object.assign(routes, more)
   let register = id => {
     routes[`/api/v2/session-backlog/${id}`] = request => {
       const found = box.drafts.find(d => d.id === id)
@@ -84,9 +85,38 @@ try {
     await picker.getByRole('button', { name: 'Insert prompt', exact: true }).click()
     await expect(picker).toHaveCount(0)
     await expect(composer.getByRole('textbox', { name: /^Prompt/ })).toHaveValue('Review this change carefully.')
+    // A backslash token in the field opens the same prompts inline: Escape shuts the menu until the token is gone, Enter inserts.
+    const field = composer.getByRole('textbox', { name: /^Prompt/ }), inline = composer.getByRole('dialog', { name: 'Saved prompts' })
+    await field.fill('')
+    await field.pressSequentially('\\Rev')
+    await expect(inline.getByRole('option', { name: /Review carefully/ })).toBeVisible()
+    await field.press('Escape')
+    await expect(inline).toHaveCount(0)
+    await expect(composer).toBeVisible()
+    await field.fill('')
+    await field.pressSequentially('\\Rev')
+    await field.press('Enter')
+    await expect(inline).toHaveCount(0)
+    await expect(field).toHaveValue('Review this change carefully.')
     expect(box.starts).toEqual([])
     expect(box.saves).toEqual([])
     expect(errors).toEqual([])
+    await context.close()
+  }
+  // A sign-in the composer finds lost, when it reads the favourite models, goes back to sign in like every other read.
+  {
+    const { page, context } = await workspace(1440, 'light', false, '/', { '/api/v2/profile/model-favourites': () => ({ status: 401, json: { error: 'missing or wrong token' } }) })
+    await openComposer(page)
+    await expect(page).toHaveTitle('Sign in · reet.sh')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await context.close()
+  }
+  // Any other failure of that read is a note in the model picker's status line, and nothing more.
+  {
+    const { page, context } = await workspace(1440, 'light', false, '/', { '/api/v2/profile/model-favourites': () => ({ status: 500, json: { error: 'down' } }) })
+    await openComposer(page)
+    await page.getByRole('dialog').getByRole('button', { name: /^Model:/ }).click()
+    await expect(page.getByRole('status').filter({ hasText: 'Couldn’t read your favourite models just now.' })).toBeVisible()
     await context.close()
   }
   // Existing Sessions links and project handoffs open the launch modal, while a normal Home visit keeps the board as the

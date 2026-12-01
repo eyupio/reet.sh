@@ -196,6 +196,55 @@ func TestPublicListsRequireLinkedSourcesAndKeepAudienceOnFailure(t *testing.T) {
 		t.Fatal("added local-only skill to public list")
 	}
 }
+
+// A skill found only on a machine ("local") may sit only in a personal list: the
+// API refuses to add one anywhere else. Moving a personal list that holds one out
+// of personal must be refused too, or sharing the list shares the skill.
+func TestAListHoldingALocalSkillCannotBeSharedAfterwards(t *testing.T) {
+	s := newStore(t)
+	owner, _ := s.DefaultOwner()
+	local, err := s.UpsertLocalFor(owner, "internal-deploy", Patch{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.SaveAudienceList(owner, "owner", 0, "Mine", "", "personal", Audience{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.AddListSkill(list.ID, local.ID, "", owner); err != nil {
+		t.Fatal(err)
+	}
+	for _, visibility := range []string{"link", "private", "members"} {
+		if _, err = s.SaveAudienceList(owner, "owner", list.ID, list.Name, "", visibility, Audience{}); !errors.Is(err, ErrLocalSkillsStayPersonal) {
+			t.Fatalf("a list holding a local skill was shared as %s: %v", visibility, err)
+		}
+	}
+	if got, _ := s.SharedListByID(list.ID); got.Visibility != "personal" {
+		t.Fatalf("a refused change moved the list to %s", got.Visibility)
+	}
+	// Renaming it while it stays personal is fine, and so is sharing it once the skill is out.
+	if _, err = s.SaveAudienceList(owner, "owner", list.ID, "Renamed", "", "personal", Audience{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RemoveListSkill(list.ID, local.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.SaveAudienceList(owner, "owner", list.ID, "Renamed", "", "link", Audience{}); err != nil {
+		t.Fatalf("a list with no local skill could not be shared: %v", err)
+	}
+	// A list shared before this rule, holding one, can still be edited without being moved.
+	old, err := s.SaveAudienceList(owner, "owner", 0, "Shared long ago", "", "private", Audience{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.AddListSkill(old.ID, local.ID, "", owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.SaveAudienceList(owner, "owner", old.ID, "Renamed too", "", "private", Audience{}); err != nil {
+		t.Fatalf("a list already shared could not be renamed: %v", err)
+	}
+}
+
 func TestDeletingGroupRevokesInheritedAccessButKeepsLists(t *testing.T) {
 	s := newStore(t)
 	creator, _ := s.CreateUser("group-owner@example.com", "Owner", "member", "hash")

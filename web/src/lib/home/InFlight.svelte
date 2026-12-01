@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import { toolName } from '../agentLaunch'
+  import { hostLabel } from '../projects'
   import { sessionHref, type MachineHealth, type TerminalMachine } from '../terminal/api'
   import { GROUP_CHOICES, shortAge, stateWord, type GroupBy, type Group, type HomeSession, type SessionOwner } from '../home'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
@@ -61,7 +62,7 @@
   }
   const id = $props.id()
   const choices = GROUP_CHOICES
-  const hostOf = (agentId: string) => machines.find(m => m.agentId === agentId)?.host || agentId
+  const hostOf = (agentId: string) => hostLabel(agentId, machines)
   const lastKnown = (s: HomeSession) => offline.some(m => m.agentId === s.agentId)
   // The row's card on hover or keyboard focus, with the machine's last readings and the way in. The row stays the link.
   let card = $state<{ item: HomeSession; x: number; y: number } | null>(null)

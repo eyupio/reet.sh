@@ -451,7 +451,7 @@ func (s *server) publicList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read that list", err)
 		return
 	}
 	if d.Visibility == "link" && !s.linkListsEnabled() {

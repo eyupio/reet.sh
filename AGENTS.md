@@ -21,8 +21,11 @@ Only what the code does not show. How to build, test and open a pull request is 
   transpile the web client's TypeScript and need it too.
 - **Tests that transpile `web/src/lib/api.ts` or `web/src/lib/terminal/api.ts` allow one import only (`./inflight`).**
   A new import there fails those tests; put the helper in the file instead.
-- **Every `REET_*` setting the server reads must be in the backup checklist** (`internal/backup/checklist.go`) and
-  `serverEnv` in `internal/lifecycle/config.go`, or `TestTheChecklistNamesEverySettingTheServerReads` fails.
+- **Every `REET_*` setting the server reads must be in the backup checklist** (`internal/backup/checklist.go`), in
+  `serverEnv` in `internal/lifecycle/config.go` and under `environment` in `docker-compose.yml` (and in
+  `.env.example`), or `TestTheChecklistNamesEverySettingTheServerReads` or
+  `TestEverySettingTheServerReadsReachesAnInstalledOrComposedServer` fails. A setting left out of either list never
+  reaches a server deployed that way, and nothing says so.
 - **A feature added to the terminal protocol is stripped for older peers** by its negotiated feature name. Add the name
   to the feature lists in `internal/api/private_control.go` and the worktree test that lists them.
 - **Browser suites** run against a built UI: `cd web && npm run build`, then

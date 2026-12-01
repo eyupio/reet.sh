@@ -126,7 +126,7 @@ func (s *server) join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not create the account", err)
 		return
 	}
 	// Every invite for the address goes, not only the one used: an older one

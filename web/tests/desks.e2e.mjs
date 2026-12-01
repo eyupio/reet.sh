@@ -81,6 +81,8 @@ function reset({ empty = false } = {}) {
   logs = new Map(); logCalls = []
 }
 let posts = []
+// A read of the desk list waits on this until the test lets its answer go: it carries the desks as they were when it left.
+let holdList = null
 // Each session's output log as its machine would report it (by session id), and every log request as sent.
 let logs = new Map(), logCalls = []
 // The sessions whose shell turns bracketed paste on.
@@ -181,6 +183,7 @@ const api = async route => {
   }
   else if (path === '/api/v2/desks' && method === 'GET') {
     data = { desks: [...desks.values()].map(summary) }
+    if (holdList) { const gate = holdList; holdList = null; await gate }
     // A desk from a newer reet: the controller never lists one, and the browser does not show one either.
     if (hidden) data.desks.push({ ...summary(deskOf('desk-new', 'from the future', [])), schema: 2 })
   }
@@ -2970,6 +2973,32 @@ try {
     await expect(group).toHaveCount(0)
     expect(deletes).toEqual([{ id: 'desk-tpl', expect: 2, endSessions: false }])
     console.log('ok - templates are listed under their own heading, with Open, Rename and Delete')
+  }
+
+  // ── an older read of the list that lands after a delete does not list the deleted desk again ──
+  {
+    reset()
+    await page.goto(`${base}/desks`)
+    await page.evaluate(() => localStorage.removeItem('reet.desks.last.1'))
+    await page.goto(`${base}/desks`)
+    await expect(page.getByRole('link', { name: 'zoomies dev' })).toBeVisible()
+    // A poll's read leaves with the desks as they are, and its answer is held.
+    let release
+    holdList = new Promise(resolve => { release = resolve })
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect.poll(() => holdList === null).toBe(true)
+    await page.getByRole('button', { name: 'Actions for zoomies dev' }).click()
+    await page.getByRole('menuitem', { name: 'Delete' }).click()
+    await page.getByRole('dialog', { name: 'Delete “zoomies dev”?' }).getByRole('button', { name: 'Delete' }).click()
+    await expect(page.getByRole('link', { name: 'zoomies dev' })).toHaveCount(0)
+    // The older answer, which still has the desk, lands last and is not shown.
+    const landed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v2/desks' && response.request().method() === 'GET')
+    release()
+    await landed
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await expect(page.getByRole('link', { name: 'zoomies dev' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'prod deploy' })).toBeVisible()
+    console.log('ok - an older read of the list that lands after a delete does not list the deleted desk again')
   }
 
   // ── a pane whose shell already ended closes at once, and its machine forgets the pane's history ──

@@ -150,6 +150,14 @@ try {
   await expect(panel.locator('input, textarea, select, button')).toHaveCount(0)
   expect(errors).toEqual([])
   await context.close()
+  // The panel is read beside the page's own status, so it is on the page when the page first shows: the invite form is
+  // never drawn first and pushed down a round trip later.
+  const late = await open({width:1440,status:{user:{...owner,role:'admin'}},routes:{...routes,'/api/v2/admin/sso':async()=>{await new Promise(done=>setTimeout(done,600));return status}}})
+  await late.page.goto(`${base}/admin/users`)
+  await late.page.locator('#admin-invite').waitFor()
+  await expect(late.page.locator('section[aria-labelledby="sso-title"]')).toBeVisible({timeout:100})
+  expect(late.errors).toEqual([])
+  await late.context.close()
  }
  // The owner changes the switches: the whole set goes in one request, and a refusal keeps what was typed and speaks beside its field.
  if (run('owner')) {

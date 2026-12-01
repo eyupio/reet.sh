@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -61,14 +60,6 @@ type ObjectManifest struct {
 	PassphraseSealed bool   `json:"passphrase_sealed,omitempty"`
 	OuterSize        int64  `json:"outer_size,omitempty"`
 	OuterSHA256      string `json:"outer_sha256,omitempty"`
-}
-
-// Extension is the key suffix a copy with this manifest takes.
-func (m ObjectManifest) Extension() string {
-	if m.Compression == "gzip" {
-		return ".gz.enc"
-	}
-	return ".enc"
 }
 
 // EncodeObject writes the header and payload. It fills the payload size and
@@ -179,38 +170,6 @@ func DecodeObject(data []byte) (ObjectManifest, []byte, error) {
 		return head, nil, errors.New("the object's payload does not match its manifest")
 	}
 	return head, payload, nil
-}
-
-// HeaderLength is the number of header bytes at the front of data, or 0 when
-// there is not yet a whole header.
-func HeaderLength(data []byte) int {
-	if len(data) < len(ObjectMagic)+4 {
-		return 0
-	}
-	if string(data[:len(ObjectMagic)]) != ObjectMagic {
-		return 0
-	}
-	n := binary.BigEndian.Uint32(data[len(ObjectMagic):])
-	if n == 0 || n > MaxManifestBytes {
-		return 0
-	}
-	total := headerFixed + int(n)
-	if total > len(data) {
-		return 0
-	}
-	return total
-}
-
-// ObjectName strips a local file's own suffix and gives the name the object
-// carries for a target and time.
-func ObjectName(local string) string {
-	base := path.Base(local)
-	for _, suffix := range []string{".reetbackup", ".db", ".gz.enc", ".enc", ".sealed", ".json"} {
-		if strings.HasSuffix(base, suffix) {
-			return strings.TrimSuffix(base, suffix)
-		}
-	}
-	return base
 }
 
 // ObjectKey builds PREFIX/TARGET/NAME.gz.enc or PREFIX/TARGET/NAME.enc.

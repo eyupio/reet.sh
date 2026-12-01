@@ -418,6 +418,29 @@ try {
     await context.close()
   }
 
+  // While the controller is fenced its machines are read again every ten seconds, but not on a hidden tab, and once more
+  // when the tab is shown again.
+  if (run('move-machines-poll')) {
+    const { seen, routes: moved } = moving({ fenced: true })
+    const { context, page, errors } = await open({ routes: moved })
+    await page.clock.install()
+    await page.goto(`${base}/admin/backups`)
+    await openTab(page, /^Move/)
+    await expect.poll(() => seen.machineReads).toBeGreaterThanOrEqual(1)
+    const show = state => page.evaluate(state => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state }); document.dispatchEvent(new Event('visibilitychange')) }, state)
+    const visible = seen.machineReads
+    await page.clock.runFor(10_000)
+    await expect.poll(() => seen.machineReads).toBeGreaterThan(visible)
+    await show('hidden')
+    const hidden = seen.machineReads
+    await page.clock.runFor(30_000)
+    expect(seen.machineReads).toBe(hidden)
+    await show('visible')
+    await expect.poll(() => seen.machineReads).toBeGreaterThan(hidden)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
   if (run('tabs')) {
     const { context, page, errors } = await open({})
     await page.goto(`${base}/admin/backups`)

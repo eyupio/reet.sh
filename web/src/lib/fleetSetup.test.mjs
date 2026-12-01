@@ -144,7 +144,6 @@ test('the batch reads as one sentence', () => {
   assert.equal(f.setupBatchCanAbandon({ state: 'running', members: [m(0, 'A', 'running')] }), false)
   assert.equal(f.setupBatchCanAbandon({ state: 'done', members: [] }), false)
   assert.equal(f.setupFailedMember({ members: [m(0, 'A', 'applied'), m(1, 'B', 'failed')] }).host, 'B')
-  assert.equal(f.setupBatchStateLabel('stopped'), 'Stopped on a failure')
 })
 
 test('every error code in the reference becomes a plain sentence', () => {

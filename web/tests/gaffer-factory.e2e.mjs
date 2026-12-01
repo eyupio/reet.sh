@@ -453,7 +453,7 @@ try {
       const planPanel=page.getByRole('dialog',{name:'Plan limits',exact:true})
       await expect(planPanel).toContainText('Claude Code');await expect(planPanel).toContainText('Max');await expect(planPanel).toContainText('sam@example.test')
       await expect(planPanel.getByRole('meter',{name:'Week left',exact:true})).toHaveAttribute('aria-valuenow','12')
-      await expect(planPanel).toContainText('Read on workshop')
+      await expect(planPanel).toContainText('Provider reading via workshop just now.')
       await page.keyboard.press('Escape');await expect(planPanel).toBeHidden()
       // …and the outcome's history is read from the activity log only when asked for, in its own row.
       const history=await row(line,'History')

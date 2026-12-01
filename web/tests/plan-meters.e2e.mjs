@@ -42,10 +42,10 @@ try {
     await expect(chips).toHaveCount(2)
     await expect(chips.nth(0).locator('.value')).toHaveText('12%')
     await expect(chips.nth(0)).toHaveClass(/low/)
-    await expect(chips.nth(1).locator('.value')).toHaveText('58%')
-    // Figures kept from a failed read dim and are no alarm.
+    await expect(chips.nth(1).locator('.value')).toHaveText('—')
+    // Figures kept from a failed or old read are last known, not a current percentage or alarm.
     await expect(chips.nth(1)).toHaveClass(/stale/)
-    await expect(strip).toHaveAccessibleName(/^Plan limits\. Claude Code: Session 81% left · Week 12% left\. Codex: Session 58% left · Week 69% left \(read 3 h ago\)\. Open for every limit/)
+    await expect(strip).toHaveAccessibleName(/^Plan limits\. Claude Code: Session 81% left · Week 12% left\. Codex: Last known\. Session 58% left · Week 69% left\. Open for every limit/)
     // A machine that does not read sign-ins is never asked.
     expect(reads).not.toContain('a3'); expect(reads).toContain('a1'); expect(reads).toContain('a2')
 
@@ -54,7 +54,7 @@ try {
     await expect(tip).toBeHidden()
     await strip.hover()
     await expect(tip).toBeVisible()
-    await expect(tip).toContainText('Claude Code'); await expect(tip).toContainText('Session 81% left · Week 12% left'); await expect(tip).toContainText('Codex')
+    await expect(tip).toContainText('Claude Code'); await expect(tip).toContainText('Session 81% left · Week 12% left'); await expect(tip).toContainText('Codex'); await expect(tip).toContainText('Last known · Session 58% left · Week 69% left')
     expect(await tip.evaluate(inside)).toBe(true)
     await page.screenshot({ path: `${shots}/plan-meters-${place.toLowerCase()}-1440-hover.png` })
     await page.mouse.move(700, 600)
@@ -69,11 +69,11 @@ try {
     await expect(strip).toHaveAttribute('aria-expanded', 'true')
     await expect(panel.getByRole('button', { name: 'Close plan limits', exact: true })).toBeFocused()
     const own = panel.getByRole('region', { name: 'Claude Code, sam@example.test', exact: true }), kept = panel.getByRole('region', { name: 'Codex, sam@example.test', exact: true })
-    await expect(own).toContainText('Max'); await expect(own).toContainText('Read on studio just now.')
+    await expect(own).toContainText('Max'); await expect(own).toContainText('Provider reading via studio just now.')
     await expect(own.getByRole('meter', { name: 'Session left', exact: true })).toHaveAttribute('aria-valuenow', '81')
     await expect(own.getByRole('meter', { name: 'Week left', exact: true })).toHaveAttribute('aria-valuenow', '12')
     await expect(own).toContainText(/Resets in 2 h \d+ min/); await expect(own).toContainText('Resets in 3 days')
-    await expect(kept).toContainText('Plus'); await expect(kept).toContainText('Read on laptop 3 h ago.')
+    await expect(kept).toContainText('Plus'); await expect(kept).toContainText('Last known · Provider reading via laptop 3 h ago.')
     await expect(kept).toContainText("This machine couldn't read Codex's limits just now. Showing the figures read 3 h ago.")
     await expect(panel.getByRole('link', { name: 'Machines', exact: true })).toHaveAttribute('href', '/machines')
     expect(await panel.evaluate(inside)).toBe(true)

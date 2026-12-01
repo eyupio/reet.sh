@@ -176,6 +176,7 @@ nav:
   - Operations:
     - Backups: backups.md
     - Single sign-on: single-sign-on.md
+    - Operator tokens: operator-tokens.md
     - Email: email.md
     - Notifications: notifications.md
     - Notifications on a device: push-notifications.md

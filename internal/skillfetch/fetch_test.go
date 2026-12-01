@@ -149,6 +149,19 @@ func TestFetchRefusesOverLimits(t *testing.T) {
 	}
 }
 
+// countingConn counts what the client reads off the wire. What the server has sent says nothing about that: it can write far
+// ahead into the socket buffers before the client's close reaches it, and under load it did, past half the stream.
+type countingConn struct {
+	net.Conn
+	read *atomic.Int64
+}
+
+func (c countingConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.read.Add(int64(n))
+	return n, err
+}
+
 func TestFetchStopsReadingStream(t *testing.T) {
 	// The oversized entry is refused from its header: its 9 MiB of
 	// incompressible data must not be pulled off the wire.
@@ -159,7 +172,6 @@ func TestFetchStopsReadingStream(t *testing.T) {
 		{name: "r-abc/skills/pdf/big.bin", body: string(junk)},
 	})
 	total := len(body)
-	var sent atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for rest := body; len(rest) > 0; {
 			n := min(len(rest), 4096)
@@ -168,15 +180,25 @@ func TestFetchStopsReadingStream(t *testing.T) {
 			}
 			w.(http.Flusher).Flush()
 			rest = rest[n:]
-			sent.Add(int64(n))
 		}
 	}))
-	f := Fetcher{Client: srv.Client(), GitHub: srv.URL}
+	var read atomic.Int64
+	transport := srv.Client().Transport.(*http.Transport).Clone()
+	dial := (&net.Dialer{}).DialContext
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return countingConn{conn, &read}, nil
+	}
+	f := Fetcher{Client: &http.Client{Transport: transport}, GitHub: srv.URL}
 	if _, err := f.Fetch(context.Background(), ghRef("pdf")); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("err = %v", err)
 	}
+	// Close returns once the handler has, which it does only when the client has closed the connection.
 	srv.Close()
-	if got := sent.Load(); got > int64(total)/2 {
+	if got := read.Load(); got > int64(total)/2 {
 		t.Fatalf("stream read to %d of %d bytes", got, total)
 	}
 }

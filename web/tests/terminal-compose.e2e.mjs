@@ -2,7 +2,7 @@
 // paste with Enter (Send) or without (Insert); the draft kept until it is sent; the warning for several lines in a
 // terminal that runs each as it arrives; dictation through a stand-in for the browser's speech recognition.
 import { chromium, expect } from '@playwright/test'
-import { active, attached, openWorkspace } from './helpers/workspace.mjs'
+import { active, openWorkspace } from './helpers/workspace.mjs'
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
 const only = process.env.REET_E2E_ONLY, run = name => !only || only === name
@@ -43,7 +43,7 @@ async function open({ width, height, touch, session = 't1', bracketed = false, d
     if (data.ticket) { ws.send('{"type":"ready"}'); ws.send(Buffer.from((bracketed ? '\x1b[?2004h' : '') + 'ready> ')) }
   }) })
   await page.goto(`${base}/sessions?agent=a1&session=${session}`)
-  await attached(page.locator('.pane'))
+  await expect(page.locator('.pane')).toHaveAttribute('data-connection-state', 'live')
   return { ...opened, inputs, drop: () => socket.close() }
 }
 const sheet = page => page.getByRole('dialog', { name: 'Compose' })

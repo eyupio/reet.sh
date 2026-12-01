@@ -1,5 +1,3 @@
-import { expect } from '@playwright/test'
-
 // A browser page with the workspace API answered from fixtures, for UI contract tests. Unmocked private paths answer 404 and are recorded.
 export const owner = {id:1,name:'Sam',email:'sam@example.test',role:'owner'}
 
@@ -107,9 +105,6 @@ export async function openWorkspace(browser, {width, height=812, theme='light', 
 // `consented` is the machine's own local consent and set-up; `ready` is the server's overall verdict, which also needs the server's terminal access on.
 export const terminalMachine = (id, host, ready, consented = ready) => ({agentId:id,host,ready,serverEnabled:true,capabilities:{protocolVersion:1,terminalControl:true,os:'linux',osUser:'dev',terminalEnabled:consented,healthEnabled:false,readiness:consented?'ready':'terminal_disabled'}})
 export const active = {configured:true,available:true,reason:''}
-// The first attach of a terminal pane: the page boots, asks for the shell and draws its first frame, which takes as long as the host
-// needs. It gets 20 s, as it does in terminal.e2e.mjs, and not the 5 s every other assertion gets.
-export const attached = (pane, state = 'live') => expect(pane).toHaveAttribute('data-connection-state', state, {timeout: 20000})
 
 // A machine's model list as /api/v2/machines/{id}/models answers it; `models` defaults to two providers so a picker has a
 // group to draw. `state` drives the status line: listed, unsupported, failed, off, offline or update.

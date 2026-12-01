@@ -3,8 +3,8 @@
 `docs/handoffs/flaky-tests.md` listed eight tests and jobs that fail at random, and the push to main that merged the audit fixes
 failed three more jobs. Each was made to fail on purpose before it was changed, and shown to hold afterwards: the Go tests under
 CPU load (8 busy loops on 4 CPUs, 4 copies at once), and the browser suites with Chromium's CPU throttling, which slows the
-page's JavaScript 4 to 12 times while the test driver keeps its own speed. Four lines are deleted from the list. Two more have a
-failure found and fixed but stay until it has not come back, and two stay as they were with what was tried.
+page's JavaScript 4 to 12 times while the test driver keeps its own speed. Four lines are deleted from the list; the other four
+stay, with what was tried.
 
 What changed.
 
@@ -18,10 +18,10 @@ What changed.
    dialog's read land first every time, the old test timed out and the new one passes; as committed it passes too.
 2. **`terminal.e2e.mjs`, the take-over step** (not on the list). On main the pane of a second page was still `connecting` when
    its 5 s ran out: the second page needs a few seconds to boot and ask for the shell, and the whole test takes about 135 s on the
-   self-hosted pool against 65 s on hosted runners and here. The test now waits for the 409 on that page's attach and then looks
-   at the pane, and the `live` check after Continue here gets the 20 s that every other attach in that file has. With the second
-   page's first attach held back 6 s, the old assertions failed exactly as on main (expected `taken_over`, received
-   `connecting`, 5000 ms) and the new ones pass; without the hold they pass too.
+   self-hosted pool against 65 s on hosted runners and here. The test now waits for the 409 on that page's attach, which is the
+   event the pane's state follows, and then looks at the pane with the same 5 s as before; the attach after Continue here keeps
+   its 5 s too. With the second page's first attach held back 6 s, the old assertions failed exactly as on main (expected
+   `taken_over`, received `connecting`, 5000 ms) and the new ones pass; without the hold they pass too.
 3. **The phone browser groups** (`.github/workflows/terminal-browser.yml`). On main's pool `phone-dialogs` took 19.1, 17.8, 20.3
    and 14.8 minutes of its 20 on four runs, and was cancelled at the limit once, with every script in it slower than the run
    before, the untouched ones included; `phone-sessions` took 10 to 19. `launch`, `launch-base` and `add-project-github` (about
@@ -41,17 +41,15 @@ What changed.
    itself with `fatal error: all goroutines are asleep`, releasing the lock. The parent's second `Acquire` was refused only if it
    ran before that, so on a loaded machine it was accepted ("simultaneous owner accepted: <nil>", 6 of 300 runs). The child now
    sleeps, and the parent kills it as the test says; 0 of 300 under the same load. The lock was never wrong.
-7. **The first attach wait in `terminal-phone` and `terminal-compose`** (`web/tests/helpers/workspace.mjs`, `attached()`). Both
-   waited 5 s for a pane to reach `live`, which includes the page booting and drawing its first frame. With the page slowed 12
-   times `terminal-compose` failed 3 of 3 at that wait and with it slowed 8 times `terminal-phone` failed (expected `live`,
-   received `resynchronising`); both passed at 4 times slower. `attached()` gives the wait 20 s, as in `terminal.e2e.mjs`, and
-   `terminal-compose` passed 3 of 3 at 12 times slower, `terminal-phone` at 8 times slower.
 
 What stays on `flaky-tests.md`.
 
-- `terminal-phone` and `terminal-compose`: a failure of the same kind was found and fixed (item 7), but it is not known that it
-  is the one seen before (a resize after attach; a line near 86), so the lines stay, with what was found, until they have not come
-  back.
+- `terminal-phone` and `terminal-compose`: with the page slowed 8 times `terminal-phone` failed, and with it slowed 12 times
+  `terminal-compose` failed 3 of 3, both at their first wait for the pane to reach `live`, which allows 5 s (expected `live`,
+  received `resynchronising`); both pass at 4 times slower. That wait was not lengthened. The pool is about 2 times slower than a
+  hosted runner, so a wait that fails only above 6 to 8 times slower is not what failed there, and the rule in AGENTS.md is to
+  find the cause and not to give a wait more time (a review of this change made the same point after a first version did). The
+  failures seen before, a resize after attach and a line near 86, are still unexplained.
 - `navigation` ("Browser has been closed"): not reproduced in 4 runs with the page slowed 4 and 8 times or in 6 runs at once. A
   browser killed for memory on a loaded runner would give that message; that is a guess and not something a test can fix.
 - `phone-dialogs` job setup: a runner or network fault in `npm ci`, not a test. The docs workflow had a one-off
@@ -60,7 +58,8 @@ What stays on `flaky-tests.md`.
 Left alone, on purpose.
 
 - 52 other places in 15 suites wait 5 s for a pane to reach `live` (`desks` 19, `sessions` 13, `sessions-phone` 3, and 12 more
-  suites with 1 or 2 each). None of them has failed on CI. If one does, give it `attached()`.
+  suites with 1 or 2 each). None of them has failed on CI. If one does, find out what made the page slow before giving the wait
+  more time.
 - The `select {}` in the child of `TestManagerProcessDeathRecoversSameShell` (`internal/terminalhost`). The parent kills that
   child itself and needs only the shell it started, so it does not depend on the child staying alive. Read, not run.
 
@@ -70,7 +69,7 @@ What was checked.
   browser ones with the throttling or a pause that makes the slow case happen every time.
 - `go test` of `internal/filelock`, `skillfetch` and `scan`; `scan` with `-count=3 -shuffle=on` and under `-race`.
 - `terminal.e2e.mjs` through its Go test (`TestTerminalPrivateLifecyclePreservesActualShell`, with `REET_BROWSER_TESTS=1`) passed
-  in 66 s, and in 72 s with the 6 s hold; `add-machine`, `terminal-compose` and `terminal-phone` pass as committed.
+  in about 66 s, and with the 6 s hold; `add-machine` passes as committed.
 - The regrouped workflow parses, and the same 39 scripts are in it, each once, each an existing file.
 
 What was not checked.
@@ -78,5 +77,5 @@ What was not checked.
 - Nothing here ran on the self-hosted pool. The throttling slows the page and not the server, the host or the driver, so it is a
   model of a slow host. The groups' times are estimates from the per-script times of two runs there: read the real ones from the
   first runs on main and move a script if a group is near its limit, which is the thing to do, and not raising the limit.
-- Items 1, 2 and 7 were run against the built UI with the page's own timers; the 4.5 s and 6 s pauses stand in for a slow host
-  and are not a measurement of one.
+- Items 1 and 2 were run against the built UI with the page's own timers; the 4.5 s and 6 s pauses stand in for a slow host and
+  are not a measurement of one.

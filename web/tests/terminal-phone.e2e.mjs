@@ -4,7 +4,6 @@
 // is replaced so its height can shrink while the layout viewport stays (Android's
 // default), or the layout viewport itself shrinks (interactive-widget=resizes-content).
 import { chromium, expect } from '@playwright/test'
-import { attached } from './helpers/workspace.mjs'
 const base=process.env.REET_UI_URL||'http://127.0.0.1:4173'
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']})
 const now=Date.now(),agentA='connector-laptop000000001',sessionA='session-build00000000001'
@@ -72,7 +71,7 @@ async function open({width,height,touch,query='',layout=null,motion='no-preferen
  })
  await page.goto(`${base}/sessions?agent=${agentA}&session=${sessionA}${query}`)
  const pane=page.locator('.pane')
- await attached(pane)
+ await expect(pane).toHaveAttribute('data-connection-state','live')
  return {context,page,errors,tickets,frames,pane,inputs,sockets:()=>sockets}
 }
 const box=async(page,selector)=>page.evaluate(selector=>{const element=document.querySelector(selector);if(!element||!element.getClientRects().length)return null;const r=element.getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:r.height}},selector)
@@ -147,7 +146,7 @@ try{
   await expect(output).toContainText('saved output 399')
   await earlier.click()
   await expect(p.getByRole('region',{name:'Earlier terminal output',exact:true})).toHaveCount(0)
-  await p.reload();await attached(f.pane)
+  await p.reload();await expect(f.pane).toHaveAttribute('data-connection-state','live')
   expect(f.sockets()).toBe(2)
   await earlier.click()
   await expect(output).toContainText('saved output 0')
@@ -404,7 +403,7 @@ try{
  // A reattach repaints once too.
  await page.getByRole('button',{name:'Disconnect',exact:true}).click()
  await page.getByRole('button',{name:'Reconnect',exact:true}).click()
- await attached(pane)
+ await expect(pane).toHaveAttribute('data-connection-state','live')
  const beforeReattach=tickets.length
  await settle(page,frames)
  expect(tickets.length).toBe(beforeReattach)
@@ -413,7 +412,7 @@ try{
  expect(frames.slice(-2)).toEqual([{cols:reattached.cols,rows:reattached.rows-1},{cols:settled.cols,rows:settled.rows}])
  // A stored font size still wins on a phone.
  await page.evaluate(()=>localStorage.setItem('reet-terminal-font','16'))
- await page.reload();await attached(pane)
+ await page.reload();await expect(pane).toHaveAttribute('data-connection-state','live')
  await expect(page.locator('.xterm-rows')).toHaveCSS('font-size','16px')
  expect(phone.errors).toEqual([])
  // Other pages keep the default viewport meta, so their fixed bars and dialogs are unaffected.

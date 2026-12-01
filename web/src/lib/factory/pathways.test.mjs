@@ -141,10 +141,10 @@ test('a stage that names its own agent runs on it before any saved crew', () => 
 })
 
 test('the saved crew for a stage’s tier wins, with its backups flattened in tried order', () => {
-  const crew = { standard: { tool: 'claude', model: 'opus', effort: 'high', backup: { tool: 'codex', model: 'gpt' }, moreBackups: [{ tool: 'opencode', model: '', effort: 'low' }, { tool: '' }] } }
+  const crew = { standard: { tool: 'cline', model: '', effort: 'high', provider: 'cline-pass', backup: { tool: 'cline', model: '', provider: 'own' }, moreBackups: [{ tool: 'opencode', model: '', effort: 'low' }, { tool: '' }] } }
   const runs = p.resolvePathwayRuns({ ...p.blankPathway(), stages: [{ kind: 'code' }] }, crew, { tool: 'cline', model: 'own' })
-  assert.deepEqual(runs.map(run => [run.tier, run.origin, run.member]), [['standard', 'saved-crew', { tool: 'claude', model: 'opus', effort: 'high' }]])
-  assert.deepEqual(runs[0].spares, [{ tool: 'codex', model: 'gpt', effort: '' }, { tool: 'opencode', model: '', effort: 'low' }])
+  assert.deepEqual(runs.map(run => [run.tier, run.origin, run.member]), [['standard', 'saved-crew', { tool: 'cline', model: '', effort: 'high', provider: 'cline-pass' }]])
+  assert.deepEqual(runs[0].spares, [{ tool: 'cline', model: '', effort: '', provider: 'own' }, { tool: 'opencode', model: '', effort: 'low' }])
 })
 
 test('a tier with no saved crew uses the outcome’s agent, even when another tier is saved', () => {

@@ -88,10 +88,23 @@ export type PlanEntry = { key: string; tool: string; host: string; account: Agen
  *  not read yet) is left out. `stale` marks figures kept from a read that has since failed. */
 export function planEntries(machines: { host: string; answer: Pick<MachineAccounts, 'accounts'> & Partial<Pick<MachineAccounts, 'state' | 'sentence'>> | null | undefined }[], now: number): PlanEntry[] {
   const out = new Map<string, PlanEntry>()
+  // During a rolling connector upgrade, an older connector has only the provider's display name while a newer one also
+  // has the opaque account key. Join the old reading to that key only when the name identifies exactly one keyed account.
+  // Two workspaces can deliberately have the same display name, in which case the legacy reading stays separate.
+  const keyedByLegacy = new Map<string, Set<string>>()
+  for (const machine of machines) for (const account of machine.answer?.accounts ?? []) {
+    if (!account.accountKey || !account.account) continue
+    const legacy = `${account.tool}:${account.account}`
+    const keys = keyedByLegacy.get(legacy) ?? new Set<string>()
+    keys.add(`${account.tool}:${account.accountKey}`)
+    keyedByLegacy.set(legacy, keys)
+  }
   for (const machine of machines) for (const account of machine.answer?.accounts ?? []) {
     const plan = planLeft(account, now)
     if (!plan) continue
-    const key = account.accountKey ? `${account.tool}:${account.accountKey}` : account.account ? `${account.tool}:${account.account}` : `${account.tool}@${machine.host}`
+    const legacy = account.account ? `${account.tool}:${account.account}` : ''
+    const matches = legacy ? keyedByLegacy.get(legacy) : undefined
+    const key = account.accountKey ? `${account.tool}:${account.accountKey}` : matches?.size === 1 ? [...matches][0] : legacy || `${account.tool}@${machine.host}`
     const machineStale = !!machine.answer?.state && machine.answer.state !== 'read'
     const expired = limitLines(account, now).every(line => line.expired)
     const old = !account.limitsAt || now - account.limitsAt > PLAN_SNAPSHOT_MAX_AGE

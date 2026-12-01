@@ -63,6 +63,16 @@ test('identified accounts prefer a current reading and never treat a passed rese
   assert.equal(a.planLeft({ ...expired, limits: [...expired.limits, limits[1]] }, now).left, 40)
 })
 
+test('a legacy reading joins one identified account but not ambiguous workspaces', () => {
+  const read = over => signedIn({ limitsState: 'read', limits, limitsAt: now, ...over })
+  const legacy = { host: 'old', answer: { state: 'read', accounts: [read({ limitsAt: now - minute })] } }
+  const keyed = { host: 'new', answer: { state: 'read', accounts: [read({ accountKey: 'one' })] } }
+  assert.deepEqual(a.planEntries([legacy, keyed], now).map(row => [row.key, row.host]), [['claude:one', 'new']])
+
+  const otherWorkspace = { host: 'work', answer: { state: 'read', accounts: [read({ accountKey: 'two' })] } }
+  assert.deepEqual(a.planEntries([legacy, keyed, otherWorkspace], now).map(row => row.key), ['claude:person@example.com', 'claude:one', 'claude:two'])
+})
+
 test('the sign-in line says who is signed in and on which plan', () => {
   assert.equal(a.signInLine(signedIn()), 'Signed in as person@example.com · Max plan')
   assert.equal(a.signInLine(signedIn({ plan: '' })), 'Signed in as person@example.com')

@@ -69,19 +69,22 @@ function quiet(f){
  f.routes['/api/v2/gaffer/goals']=()=>({goals:[],readAt:Date.now()})
  f.box.sessions=f.box.sessions.filter(s=>s.id===sid).map(s=>({...s,projectId:'p1'}))
 }
-// A desk holding three sessions: an idle one, one asking for an approval and a finished one not yet seen. A template desk
-// lists a session too, which marks nothing. `fail` answers the desk list with 503.
+// A desk holding four sessions: an idle one, one asking for an approval, a finished one not yet seen, and a working
+// Factory stage session (Export button, its review stage running). A template desk lists a session too, which marks
+// nothing. `fail` answers the desk list with 503.
 function onDesk(f,{only=false,fail=false}={}){
  const base={agentId:'a1',tool:'claude',model:'m',structured:true,createdAt:now-3*3600000,exitCode:null,dir:'/work',projectId:'p2'}
  const idle={...base,id:'desk-idle',title:'Desk idle shell',state:'running',updatedAt:now-2*MIN,attention:'working'}
  const ask={...base,id:'desk-ask',title:'Desk deploy check',state:'running',updatedAt:now,attention:'waiting',attentionSource:'chat',changedSinceSeen:true,bellAt:now-5*MIN,pendingPermission:{permissionId:'perm-desk0000001',title:'Run a command',command:'make deploy',path:'',truncated:false,queued:0}}
  const done={...base,id:'desk-done',title:'Desk finished run',state:'running',updatedAt:now-3*MIN,attention:'finished',attentionSource:'chat',changedSinceSeen:true}
- if(only){quiet(f);f.box.sessions=[idle,{...done,changedSinceSeen:false}]}else f.box.sessions.push(idle,ask,done)
+ const working={...base,id:'s-b',title:'Export button',state:'running',updatedAt:now,projectId:'p1'}
+ if(only){quiet(f);f.box.sessions=[idle,{...done,changedSinceSeen:false}]}else f.box.sessions.push(idle,ask,done,working)
  const summary=(id,name,template,sessions)=>({id,name,colour:'',template,position:0,version:3,tabs:1,panes:sessions.length,sessions,hosts:['a1']})
  f.desks={read:0}
- f.routes['/api/v2/desks']=()=>{f.desks.read++;return fail?{status:503,json:{error:'unavailable'}}:{desks:[summary('desk1','Front',false,['desk-idle','desk-ask','desk-done']),summary('tpl','Starter',true,['ask-session'])]}}
- const pane=(id,session)=>({id,name:id,colour:'',host:'a1',session,kind:'shell',dir:'/work',dirAt:now,start:''})
- f.routes['/api/v2/desks/desk1']={id:'desk1',name:'Front',colour:'',template:false,position:0,version:3,schema:1,doc:{tabs:[{id:'t1',name:'Main',colour:'',root:{split:'row',ratio:0.5,a:{pane:'pa'},b:{pane:'pb'}},zoomed:'',active:'pa',panes:{pa:pane('pa','desk-idle'),pb:pane('pb','desk-ask')}}]}}
+ f.routes['/api/v2/terminal/commands']={commands:[]}
+ f.routes['/api/v2/desks']=()=>{f.desks.read++;return fail?{status:503,json:{error:'unavailable'}}:{desks:[summary('desk1','Front',false,['desk-idle','desk-ask','desk-done','s-b']),summary('tpl','Starter',true,['ask-session'])]}}
+ const pane=(id,name,session)=>({id,name:name??id,colour:'',host:'a1',session,kind:'shell',dir:'/work',dirAt:now,start:''})
+ f.routes['/api/v2/desks/desk1']={id:'desk1',name:'Front',colour:'',template:false,position:0,version:3,schema:1,doc:{tabs:[{id:'t1',name:'Main',colour:'',root:{split:'right',ratio:0.5,a:{split:'row',ratio:0.5,a:{pane:'pa'},b:{pane:'pb'}},b:{pane:'pc'}},zoomed:'',active:'pa',panes:{pa:pane('pa',undefined,'desk-idle'),pb:pane('pb',undefined,'desk-ask'),pc:pane('pc','Export button','s-b')}}]}}
 }
 async function open(width,theme='light',change=()=>{},height){
  const f=fixture();change(f)
@@ -394,17 +397,21 @@ try{
    // The Projects panel's running count leaves the desk sessions out too, so it matches what Home lists.
    await expect(page.locator('aside.rail')).toContainText('portal')
    await expect(page.locator('aside.rail')).not.toContainText('5 running')
-   // Neither Continue working nor the board lists a desk session.
-   const views=page.getByRole('group',{name:'Home view',exact:true})
-   await views.getByRole('button',{name:'Continue working',exact:true}).click()
-   const resume=page.getByRole('region',{name:'Continue working',exact:true})
-   await expect(resume.locator('li',{hasText:'Rename tunlx hosts'})).toBeVisible()
-   for(const title of ['Desk idle shell','Desk deploy check','Desk finished run'])await expect(resume).not.toContainText(title)
-   await views.getByRole('button',{name:'Planning board',exact:true}).click()
-   await expect(page.locator('.session-card',{hasText:'Rename tunlx hosts'})).toBeVisible()
-   for(const title of ['Desk idle shell','Desk deploy check','Desk finished run'])await expect(page.locator('.session-card',{hasText:title})).toHaveCount(0)
-   await page.screenshot({path:`${shots}/home-desk-1440.png`,fullPage:true})
-   expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
+    // Neither Continue working nor the board lists a desk session, even one whose Factory pipeline is working.
+    const views=page.getByRole('group',{name:'Home view',exact:true})
+    await views.getByRole('button',{name:'Continue working',exact:true}).click()
+    const resume=page.getByRole('region',{name:'Continue working',exact:true})
+    await expect(resume.locator('li',{hasText:'Rename tunlx hosts'})).toBeVisible()
+    for(const title of ['Desk idle shell','Desk deploy check','Desk finished run','Export button'])await expect(resume).not.toContainText(title)
+    await views.getByRole('button',{name:'Planning board',exact:true}).click()
+    await expect(page.locator('.session-card',{hasText:'Rename tunlx hosts'})).toBeVisible()
+    for(const title of ['Desk idle shell','Desk deploy check','Desk finished run','Export button'])await expect(page.locator('.session-card',{hasText:title})).toHaveCount(0)
+    // The working Factory pipeline still shows as a Factory item, and the desk still holds its session.
+    await expect(head(page,'Factory, working without you')).toContainText('Export button')
+    await page.screenshot({path:`${shots}/home-desk-1440.png`,fullPage:true})
+    await page.goto(`${base}/desks/desk1`)
+    await expect(page.getByText('Export button',{exact:true}).first()).toBeVisible()
+    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  }
  // On a phone the waiting desk session is a card that names its desk and opens on it.
@@ -437,7 +444,7 @@ try{
   try{
    await expect(entries(page)).toHaveCount(6)
    await expect(entries(page).filter({hasText:'Desk deploy check'}).locator('.where')).not.toContainText('Desk Front')
-   await expect(page.locator('.workspace-heading')).toContainText('6 waiting for you · 1 pipeline working · 7 sessions open')
+   await expect(page.locator('.workspace-heading')).toContainText('6 waiting for you · 1 pipeline working · 8 sessions open')
    await expect(page.locator('aside.rail')).toContainText('5 running')
    await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Continue working',exact:true}).click()
    await expect(page.getByRole('region',{name:'Continue working',exact:true})).toContainText('Desk idle shell')

@@ -13,6 +13,7 @@
   import AdminEmail from './AdminEmail.svelte'
   import AdminSystemSkills from './AdminSystemSkills.svelte'
   import AdminNotifications from './AdminNotifications.svelte'
+  import AdminOperatorTokens from './AdminOperatorTokens.svelte'
   import AdminTickets from './AdminTickets.svelte'
   import Backups from './Backups.svelte'
   import ControllerMove from './ControllerMove.svelte'
@@ -32,7 +33,7 @@
   const sections = [
     { key: 'overview', label: 'Overview' }, { key: 'environments', label: 'Environments' }, { key: 'system-skills', label: 'System skills' },
     ...(accounts ? [{ key: 'users', label: 'Users' }, { key: 'team', label: 'Team usage' }] : []),
-    ...(supportDesk ? [{ key: 'support', label: 'Support' }] : []), { key: 'email', label: 'Email' }, { key: 'notifications', label: 'Notifications' }, { key: 'backups', label: 'Backups' }, ...(role === 'owner' ? [{ key: 'move', label: 'Move' }] : []), { key: 'settings', label: 'Instance settings' }, { key: 'activity', label: 'Activity' },
+    ...(supportDesk ? [{ key: 'support', label: 'Support' }] : []), { key: 'email', label: 'Email' }, { key: 'notifications', label: 'Notifications' }, { key: 'backups', label: 'Backups' }, ...(role === 'owner' ? [{ key: 'move', label: 'Move' }] : []), ...(accounts && role === 'owner' ? [{ key: 'operator', label: 'Operator tokens' }] : []), { key: 'settings', label: 'Instance settings' }, { key: 'activity', label: 'Activity' },
   ]
   const legacy: Record<string, string> = { 'admin-overview': 'overview', 'admin-envs': 'environments', 'admin-users': 'users', 'admin-team': 'team', 'admin-backups': 'backups', 'admin-settings': 'settings', 'admin-events': 'activity' }
   const requested = legacy[location.hash.slice(1)] || location.pathname.split('/')[2] || 'overview'
@@ -49,6 +50,7 @@
     email: 'Set the one mail server every message goes through, and watch the outbox.',
     backups: 'Protect the whole instance with encrypted backups.',
     move: 'Move this controller to another machine or bring an existing controller here.',
+    operator: 'Give whoever looks after this controller a token that does their upkeep and nothing more.',
     settings: 'Set background jobs, sharing rules and usage privacy for this instance.',
     activity: 'Recent changes across the instance.',
   }
@@ -923,6 +925,9 @@
     {/if}
     {#if section === 'move'}
       <ControllerMove {onerror} {role} />
+    {/if}
+    {#if section === 'operator'}
+      <AdminOperatorTokens {onerror} />
     {/if}
     {#if section === 'settings'}
       {#if isOwner}

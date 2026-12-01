@@ -69,6 +69,9 @@ type Detail = {
   folder?: string
   folderProjects?: unknown[]
   path?: string
+  /** The operator token a call was made with, by its name. */
+  token?: string
+  method?: string
   pages?: number
   mode?: string
   allow?: number
@@ -298,6 +301,25 @@ export function eventLabel(e: Event): string {
     }
     case 'mcp-call':
       return `Made a change through ${d.connection || 'an MCP client'}`
+    case 'operator-token-create':
+      return `Made the operator token ${d.name || ''}`.trim()
+    case 'operator-token-revoke':
+      return 'Revoked an operator token'
+    case 'operator-call': {
+      const did: Record<string, string> = {
+        'POST /api/v2/admin/backups/run': 'took an instance copy',
+        'GET /api/v2/admin/backups/items/{id}/download': 'downloaded an instance copy',
+        'PATCH /api/v2/admin/backups': 'changed how instance copies are kept',
+        'PATCH /api/v2/admin/users': 'changed a person’s access',
+        'POST /api/v2/admin/users/revoke': 'took away a person’s tokens',
+        'PATCH /api/v2/admin/sso': 'changed how sign-in works',
+      }
+      const route = `${d.method ?? ''} ${(d.path ?? '').replace(/\/items\/[^/]+\/download$/, '/items/{id}/download')}`
+      const status = Number(d.status)
+      const name = d.token ? `The operator token ${d.token}` : 'An operator token'
+      if (status === 401 || status === 403) return `${name} was refused (${d.method ?? ''} ${d.path ?? ''})`
+      return `${name} ${did[route] ?? `called ${d.method ?? ''} ${d.path ?? ''}`}${status >= 400 ? `, but it failed (${status})` : ''}`
+    }
     case 'user-role':
       return `Changed ${d.name || 'a user'}'s role to ${d.role}`
     case 'user-disable':
@@ -450,6 +472,9 @@ const CATEGORY_ACTIONS: Record<string, EventCategory> = {
   'session-end-others': 'account',
   'token-create': 'account',
   'token-revoke': 'account',
+  'operator-token-create': 'admin',
+  'operator-token-revoke': 'admin',
+  'operator-call': 'admin',
   setup: 'account',
   join: 'account',
   invite: 'account',

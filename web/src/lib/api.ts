@@ -103,6 +103,7 @@ export type AuthStatus = {
   user: User | null
 }
 export type APIToken = { id: number; name: string; createdAt: number; lastUsedAt?: number }
+export type OperatorToken = { id: number; name: string; createdAt: number; expiresAt?: number; lastUsedAt?: number }
 export type MCPConnection = { id: number; name: string; scope: 'read' | 'write'; enabled: boolean; kind: 'bearer' | 'oauth'; createdAt: number; expiresAt: number; lastUsedAt: number; approveMerges: boolean; /** reet_start_outcome may apply the crew a work order names, within what the project's machine can run. */ chooseCrew: boolean; factoryDecisions: boolean }
 export type MCPAccess = { enabled: boolean; browserEnabled: boolean; browserScope: 'read' | 'write'; canWrite: boolean; endpoint: string; connections: MCPConnection[] }
 export type MCPTool = { name: string; title?: string; description: string; inputSchema: Record<string, unknown>; annotations: { readOnlyHint: boolean; destructiveHint?: boolean } }
@@ -825,6 +826,15 @@ export async function createToken(name: string): Promise<{ id: number; name: str
 }
 export async function revokeToken(id: number): Promise<void> {
   await req(`/api/v2/tokens?id=${id}`, { method: 'DELETE' })
+}
+export async function listOperatorTokens(): Promise<{ tokens: OperatorToken[] }> {
+  return (await req('/api/v2/admin/operator-tokens')).json()
+}
+export async function createOperatorToken(name: string, expiresInDays: number): Promise<OperatorToken & { token: string }> {
+  return (await req('/api/v2/admin/operator-tokens', { method: 'POST', body: json({ name, expiresInDays }) })).json()
+}
+export async function revokeOperatorToken(id: number): Promise<void> {
+  await req(`/api/v2/admin/operator-tokens?id=${id}`, { method: 'DELETE' })
 }
 export async function listAdminUsers(): Promise<{ users: UserMeta[] }> {
   return (await req('/api/v2/admin/users')).json()

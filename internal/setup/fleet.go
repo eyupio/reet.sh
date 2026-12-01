@@ -69,23 +69,6 @@ func fleetSettingsPolicy(agent, base string) ComponentExportPolicy {
 	return policy
 }
 
-// FleetSettingsFields lists the top-level fields a fleet copy carries for one
-// settings file, sorted.
-func FleetSettingsFields(agent, base string) []string {
-	policy := fleetSettingsPolicy(agent, base)
-	var out []string
-	if policy.Selection != "include" {
-		return out
-	}
-	for _, field := range policy.Fields {
-		if field.State == "include" {
-			out = append(out, field.Path)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
 // ValidateFleetSettings is ValidatePortableSettings with the fleet allowlist:
 // every field must be one a fleet copy carries.
 func ValidateFleetSettings(agent, format, base string, data []byte) error {

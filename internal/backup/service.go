@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/netguard"
 	"github.com/eyupio/reet.sh/internal/objectstore"
 	"github.com/eyupio/reet.sh/internal/store"
 )
@@ -821,7 +822,7 @@ func (s *Service) runLocked(ctx context.Context, ownerID int64, trigger string, 
 	s.finish(ownerID, started, state, problem)
 	if settings, err := s.settingsFor(ownerID); err == nil {
 		_, _ = s.pruneLocal(ownerID, settings.Keep)
-		_ = s.pruneRemotes(ctx, ownerID, settings.Keep)
+		_ = s.pruneRemotes(ctx, ownerID)
 	}
 	_ = s.st.PruneBackupRuns(ownerID, 200)
 	return item, nil
@@ -966,10 +967,8 @@ func (s *Service) pruneLocal(ownerID int64, keep int) ([]string, error) {
 	return removed, nil
 }
 
-func (s *Service) pruneRemotes(ctx context.Context, ownerID int64, keep int) error {
-	if keep <= 0 {
-		return nil
-	}
+// pruneRemotes trims every destination to its own count, whatever is kept here.
+func (s *Service) pruneRemotes(ctx context.Context, ownerID int64) error {
 	remotes, err := s.loadRemotes(ownerID)
 	if err != nil {
 		return err
@@ -1230,12 +1229,6 @@ func (s *Service) DeleteRemoteCopy(ctx context.Context, ownerID int64, name, id 
 	return store.ErrNotFound
 }
 
-// Download opens one copy, from disk or from a destination that still has
-// it. A copy protected with a password uses the one stored for its owner.
-func (s *Service) Download(ctx context.Context, ownerID int64, id string) (Manifest, []byte, error) {
-	return s.download(ctx, ownerID, id, "")
-}
-
 // DownloadWithPassword opens a copy with a password typed by a person,
 // which is what a machine rebuilt from nothing has and a stored setting it
 // does not.
@@ -1368,11 +1361,6 @@ func verifyContent(ctx context.Context, m Manifest, payload []byte) error {
 		return errors.New("the library backup has no skills")
 	}
 	return nil
-}
-
-// RestoreUser puts one person's shelf back. It never touches another person's.
-func (s *Service) RestoreUser(ctx context.Context, userID int64, id string) (int, error) {
-	return s.RestoreUserWithPassword(ctx, userID, id, "")
 }
 
 // RestoreUserWithPassword restores a shelf from a copy whose password is
@@ -1527,7 +1515,7 @@ func (s *Service) mergeRemote(in RemoteInput, r store.BackupRemote, creating, ch
 	if s.publicOnly(r.OwnerID) {
 		// A name is checked again, by its address, each time it is dialled.
 		ip := net.ParseIP(u.Hostname())
-		inward := strings.EqualFold(u.Hostname(), "localhost") || (ip != nil && !objectstore.PublicAddress(ip))
+		inward := strings.EqualFold(u.Hostname(), "localhost") || (ip != nil && !netguard.Public(ip))
 		if inward {
 			return r, objectstore.ErrAddress
 		}
@@ -1805,14 +1793,6 @@ func (s *Service) runDue(ctx context.Context) {
 // LocalItems lists only the copies on this machine, without touching a
 // destination.
 func (s *Service) LocalItems(ownerID int64) ([]Item, error) { return s.localItems(ownerID) }
-
-// RunNow is the page's button: it picks the scope from the owner id.
-func (s *Service) RunNow(ctx context.Context, ownerID int64, trigger string) (Item, error) {
-	if ownerID == 0 {
-		return s.RunInstance(ctx, trigger)
-	}
-	return s.RunUser(ctx, ownerID, trigger)
-}
 
 // fileWrite is a variable so a test can make a write fail part way.
 var fileWrite = (*os.File).Write

@@ -193,16 +193,6 @@ export function setupMemberNote(member: Pick<FleetSetupMember, 'state' | 'code' 
   return member.reason || ''
 }
 
-export function setupBatchStateLabel(state: FleetSetupBatch['state']): string {
-  switch (state) {
-    case 'pending': return 'Waiting to start'
-    case 'running': return 'Copying'
-    case 'stopped': return 'Stopped on a failure'
-    case 'done': return 'Finished'
-    case 'abandoned': return 'Abandoned'
-  }
-}
-
 /** True when the batch can be abandoned now: it has not ended and nothing is applying. */
 export function setupBatchCanAbandon(batch: Pick<FleetSetupBatch, 'state' | 'members'>): boolean {
   return batch.state !== 'done' && batch.state !== 'abandoned' && !batch.members.some(member => member.state === 'running')

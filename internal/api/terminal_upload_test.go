@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -275,6 +276,42 @@ func TestUploadRejectsQueryAndBadBodies(t *testing.T) {
 	}
 	if got := f.sent(); len(got) != 0 {
 		t.Fatal("an invalid body reached the machine", got)
+	}
+}
+
+// failingBody sends what it was given, then fails as a server's read deadline does.
+type failingBody struct {
+	data []byte
+	err  error
+}
+
+func (b *failingBody) Read(p []byte) (int, error) {
+	if len(b.data) == 0 {
+		return 0, b.err
+	}
+	n := copy(p, b.data)
+	b.data = b.data[n:]
+	return n, nil
+}
+
+// A phone on a slow link can run out of time part-way through a photo. The
+// answer says the image was slow, not that the request was invalid, so the person
+// knows to try a smaller image or a better connection.
+func TestASlowUploadIsToldItWasSlow(t *testing.T) {
+	f := newUploadAPIFixture(t, uploadAPICaps(true, false))
+	r := httptest.NewRequest("POST", f.uploadTarget(), &failingBody{data: uploadAPIData(64), err: os.ErrDeadlineExceeded})
+	r.Header.Set("Content-Type", "image/png")
+	r.Header.Set("Origin", "https://reet.example")
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: f.cookie})
+	w := httptest.NewRecorder()
+	f.srv.ServeHTTP(w, r)
+	out := map[string]any{}
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	if w.Code != http.StatusRequestTimeout || out["code"] != "upload_slow" {
+		t.Fatalf("a read that ran out of time answered %d: %s", w.Code, w.Body.String())
+	}
+	if got := f.sent(); len(got) != 0 {
+		t.Fatal("half an image reached the machine", got)
 	}
 }
 

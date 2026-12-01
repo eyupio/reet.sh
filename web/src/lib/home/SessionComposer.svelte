@@ -1,14 +1,15 @@
 <script lang="ts">
   import { gafferTooltip } from '../gafferTooltip'
   import { onMount, tick, untrack } from 'svelte'
-  import { addModelFavourite, listModelFavourites, removeModelFavourite, type Skill } from '../api'
+  import type { Skill } from '../api'
   import { launchEfforts, effortHelp } from '../terminal/launchOptions'
   import { MAX_PROMPT_BYTES, cleanModel, modelSuggestions, toolName, validateDir, validateModel, validatePrompt } from '../agentLaunch'
   import { CATALOGUE } from '../catalogue'
   import { shell } from '../dialogShell'
   import { useSkillPrompt } from '../install'
   import { defaultTitle } from '../launchBar'
-  import { favouriteKey, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from '../models'
+  import { createFavouriteModels } from '../favouriteModels'
+  import { modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from '../models'
   import { saveDraft } from '../sessionBacklog'
   import { insertSkillPrompt } from '../skillPrompt'
   import { chatTrustText, machineModels, refreshMachineModels, structuredAgent, type FolderProject, type TerminalMachine } from '../terminal/api'
@@ -20,15 +21,16 @@
   import SkillPromptPicker from './SkillPromptPicker.svelte'
   import PromptPicker from '../prompts/PromptPicker.svelte'
   import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
-  import { readPromptLibrary, type PromptLibrary } from '../prompts/library'
-  import { promptTrigger, replacePromptTrigger } from '../terminal/prompts'
+  import { PromptMenu } from '../prompts/promptMenu.svelte'
   import type { TerminalPrompt } from '../terminal/api'
 
-  let { draft = null, startNow = false, startCheck, projects, machines, profile, initialProject = '', onsaved, onclose, onerror }: {
+  let { draft = null, startNow = false, startCheck, projects, machines, profile, initialProject = '', onsaved, onclose, onerror, onsignedout }: {
     draft?: SessionDraft | null; projects: FolderProject[]; machines: TerminalMachine[]; profile: LaunchDefaults
     /** Refine an idea to start it: it leaves Idea behind, and saving hands it straight on to be started. */
     startNow?: boolean; startCheck?: (place: StartPlace) => string | null
     initialProject?: string; onsaved: (draft: SessionDraft) => void; onclose: () => void; onerror: (e: unknown) => void
+    /** The sign-in has gone, as a read of the favourite models found out. */
+    onsignedout?: (e: unknown) => void
   } = $props()
   const id = $props.id()
   let dialog: HTMLDialogElement, promptInput = $state<HTMLTextAreaElement>()
@@ -41,8 +43,8 @@
   let modelOpen = $state(false), effortOpen = $state(false), skillOpen = $state(false), promptOpen = $state(false), touch = $state(false)
   let modelKey = $state(''), modelRead = $state<MachineModels | null>(null), modelLoading = $state(false), modelReadError = $state('')
   let favourites = $state<ModelFavourite[]>([]), favouriteNote = $state('')
-  let favouriteQueue: Promise<void> = Promise.resolve(), favouriteMutationSeq = 0, favouritesLoadSeq = 0
   const life = new AbortController()
+  const favs = createFavouriteModels({ signal: life.signal, list: () => favourites, setList: next => { favourites = next }, setNote: note => { favouriteNote = note }, onsignedout: e => onsignedout?.(e) })
   const enabled = CATALOGUE.filter(a => a.enabled)
   const machine = $derived(machines.find(m => m.agentId === agentId))
   const bytes = $derived(new TextEncoder().encode(prompt).length)
@@ -108,7 +110,7 @@
   })
   onMount(() => {
     touch = matchMedia('(pointer: coarse)').matches
-    void loadFavourites()
+    void favs.load()
     if (draft) {
       title = draft.title; prompt = draft.prompt; projectId = draft.projectId; agentId = draft.agentId; dir = draft.dir
       tool = draft.tool; model = draft.model; effort = draft.effort; images = [...(draft.images ?? [])]
@@ -171,51 +173,13 @@
       if (!life.signal.aborted && modelTargetKey === key) modelLoading = false
     }
   }
-  async function loadFavourites() {
-    const seq = ++favouritesLoadSeq
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      const answer = await Promise.race([
-        listModelFavourites(life.signal),
-        new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('timeout')), 10_000) }),
-      ])
-      if (!life.signal.aborted && seq === favouritesLoadSeq) { favourites = answer.favourites ?? []; favouriteNote = '' }
-    } catch {
-      if (!life.signal.aborted && seq === favouritesLoadSeq) favouriteNote = 'Couldn’t read your favourite models just now.'
-    } finally { clearTimeout(timer) }
-  }
-  async function toggleStar(value: string, starred: boolean) {
-    const agent = tool
-    if (!agent || !value) return
-    const key = favouriteKey(agent, value)
-    const beforeEntry = favourites.find(f => favouriteKey(f.tool, f.model) === key) ?? null
-    const mutation = ++favouriteMutationSeq
-    favouritesLoadSeq++
-    favouriteNote = ''
-    favourites = starred ? favourites.filter(f => favouriteKey(f.tool, f.model) !== key) : beforeEntry ? favourites : [...favourites, { tool: agent, model: value, agentDefault: false }]
-    favouriteQueue = favouriteQueue.then(async () => {
-      try {
-        if (starred) await removeModelFavourite(agent, value)
-        else {
-          const answer = await addModelFavourite(agent, value)
-          if (!life.signal.aborted && mutation === favouriteMutationSeq && answer?.favourites) favourites = answer.favourites
-        }
-      } catch (e) {
-        if (life.signal.aborted) return
-        favourites = favourites.filter(f => favouriteKey(f.tool, f.model) !== key)
-        if (beforeEntry) favourites = [...favourites, beforeEntry]
-        favouriteNote = (e as { message?: string })?.message ? (e as Error).message : 'Couldn’t update your favourites just now. Try again.'
-      }
-    })
-    await favouriteQueue
-  }
   function modelOptionsFor(): SlotOption[] {
     if (!tool) return []
     return modelOptions({
       tool, current: cleanModel(model), machine: modelMachine, favourites, recent: [], suggestions: modelSuggestions(tool),
       selectedModel: cleanModel(model), host: machine?.host ?? '', agentName: toolName(tool),
     }).map(option => option.value === '' ? option : {
-      ...option, starLabel: starLabel(tool, option.value, !!option.starred), onstar: () => { void toggleStar(option.value, !!option.starred) },
+      ...option, starLabel: starLabel(tool, option.value, !!option.starred), onstar: () => { void favs.star(tool, option.value, !!option.starred) },
     })
   }
   function effortOptionsFor(): SlotOption[] {
@@ -253,53 +217,22 @@
     })
   }
   // The same prompts are reachable with a backslash token in the prompt field.
-  let promptMenu = $state<{ start: number; query: string } | null>(null)
-  let promptLibrary = $state<PromptLibrary | null>(null), promptLoading = $state(false), promptError = $state('')
-  let promptSuppressed = false, promptLife: AbortController | undefined
-  let promptMenuEl = $state<InlinePromptMenu>()
+  const promptMenu = new PromptMenu(() => busy || reading)
   const promptContext = $derived({ project: project?.name, branch: project?.baseBranch || base || '', folder: project?.dir || dir || '', sessionTitle: title })
-  async function loadPromptLibrary() {
-    if (promptLibrary || promptLoading) return
-    promptLife?.abort()
-    const life = promptLife = new AbortController()
-    promptLoading = true; promptError = ''
-    try { promptLibrary = await readPromptLibrary(life.signal) }
-    catch (e) { if (!life.signal.aborted) promptError = e instanceof Error && e.message ? e.message : 'Prompts could not be read. Try again.' }
-    finally { if (!life.signal.aborted) promptLoading = false }
-  }
-  function openPromptMenu(trigger: { start: number; query: string }) {
-    if (busy || reading) return
-    promptMenu = trigger
-    void loadPromptLibrary()
-  }
-  function closePromptMenu(dismissed = true) {
-    promptMenu = null
-    if (dismissed) promptSuppressed = true
-  }
   function typedPrompt(event: Event) {
     const input = event.currentTarget as HTMLTextAreaElement
     prompt = input.value
-    const trigger = promptTrigger(input.value, input.selectionStart ?? input.value.length)
-    if (!trigger) { promptSuppressed = false; promptMenu = null; return }
-    if (!promptSuppressed) openPromptMenu(trigger)
+    promptMenu.typed(input.value, input.selectionStart ?? input.value.length)
   }
   function pickPrompt(result: { prompt: TerminalPrompt; text: string; unresolved: string[] }) {
-    if (!promptMenu) return
-    const out = replacePromptTrigger(prompt, promptMenu, result.text, MAX_PROMPT_BYTES)
+    const out = promptMenu.insert(prompt, result.text, MAX_PROMPT_BYTES)
+    if (!out) return
     if ('error' in out) { message = out.error; return }
     const firstPrompt = prompt.trim() === '' && !titleTouched
-    prompt = out.draft; promptSuppressed = true; promptMenu = null
+    prompt = out.draft
     if (firstPrompt) { title = result.prompt.title; titleTouched = true }
     message = result.unresolved.length ? `${result.unresolved.join(', ')} ${result.unresolved.length === 1 ? 'was' : 'were'} not known here; ${result.unresolved.length === 1 ? 'it stays' : 'they stay'} as written.` : ''
     void tick().then(() => { promptInput?.focus(); promptInput?.setSelectionRange(out.caret, out.caret) })
-  }
-  function promptKeys(event: KeyboardEvent) {
-    if (!promptMenu) return
-    if (event.key === 'ArrowDown') { event.preventDefault(); promptMenuEl?.move(1); return }
-    if (event.key === 'ArrowUp') { event.preventDefault(); promptMenuEl?.move(-1); return }
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closePromptMenu(true); return }
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); promptMenuEl?.choose(); return }
-    if (event.key === 'Tab') closePromptMenu(false)
   }
   function close() {
     if (busy || reading) return
@@ -354,9 +287,9 @@
       <fieldset disabled={busy || reading}>
         {#if !startNow}<label class="idea-toggle"><input type="checkbox" bind:checked={idea} /> <span><strong>Just capture an idea</strong><small>A placeholder so you don’t forget. Choose Start on it later and you’ll add the prompt then.</small></span></label>{/if}
         <label class="field"><span>Session title <small>{idea ? 'Required if there’s no note' : 'Optional · suggested from your prompt'}</small></span><input aria-label="Session title" bind:value={title} oninput={() => titleTouched = true} maxlength="80" placeholder="A short name for this piece of work" /></label>
-        <label class="field"><span>{idea ? 'Note' : 'Prompt'} <em>{idea ? 'Optional' : 'Required'}</em></span><textarea bind:this={promptInput} aria-label="Prompt" bind:value={prompt} rows="6" required={!idea} placeholder={idea ? 'A rough note is plenty. You can turn it into a full prompt later.' : 'What should the agent do? Include the context, the outcome you want, and anything it should keep in mind.'} oninput={typedPrompt} onkeydown={promptKeys} onblur={() => closePromptMenu(false)} onpaste={e => { const files = Array.from(e.clipboardData?.files ?? []); if (files.length) { e.preventDefault(); void attach(files) } }}></textarea></label>
-        {#if promptMenu}<InlinePromptMenu inline bind:this={promptMenuEl} prompts={promptLibrary?.prompts ?? []} skills={promptLibrary?.skills ?? {}} query={promptMenu.query} context={promptContext} loading={promptLoading} error={promptError} oninsert={pickPrompt} onclose={() => closePromptMenu(false)} />{/if}
-        <div class="prompt-foot"><div class="prompt-actions"><label class="attach"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Attach images<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple disabled={reading} onchange={e => { void attach(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = '' }} /></label><button type="button" class="skill-add" bind:this={promptButton} aria-haspopup="dialog" aria-expanded={promptOpen} onclick={() => { closePromptMenu(false); promptOpen = true }}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Use a prompt</button><button type="button" class="skill-add" bind:this={skillButton} aria-haspopup="listbox" aria-expanded={skillOpen} onclick={() => skillOpen = !skillOpen}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Use a skill</button></div><span class="count" class:over={bytes > MAX_PROMPT_BYTES}>{bytes.toLocaleString()} / {MAX_PROMPT_BYTES.toLocaleString('en-GB')} bytes</span></div>
+        <label class="field"><span>{idea ? 'Note' : 'Prompt'} <em>{idea ? 'Optional' : 'Required'}</em></span><textarea bind:this={promptInput} aria-label="Prompt" bind:value={prompt} rows="6" required={!idea} placeholder={idea ? 'A rough note is plenty. You can turn it into a full prompt later.' : 'What should the agent do? Include the context, the outcome you want, and anything it should keep in mind.'} oninput={typedPrompt} onkeydown={event => promptMenu.keys(event)} onblur={() => promptMenu.close(false)} onpaste={e => { const files = Array.from(e.clipboardData?.files ?? []); if (files.length) { e.preventDefault(); void attach(files) } }}></textarea></label>
+        {#if promptMenu.trigger}<InlinePromptMenu inline bind:this={promptMenu.el} prompts={promptMenu.library?.prompts ?? []} skills={promptMenu.library?.skills ?? {}} query={promptMenu.trigger.query} context={promptContext} loading={promptMenu.loading} error={promptMenu.error} oninsert={pickPrompt} onclose={() => promptMenu.close(false)} />{/if}
+        <div class="prompt-foot"><div class="prompt-actions"><label class="attach"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Attach images<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple disabled={reading} onchange={e => { void attach(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = '' }} /></label><button type="button" class="skill-add" bind:this={promptButton} aria-haspopup="dialog" aria-expanded={promptOpen} onclick={() => { promptMenu.close(false); promptOpen = true }}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Use a prompt</button><button type="button" class="skill-add" bind:this={skillButton} aria-haspopup="listbox" aria-expanded={skillOpen} onclick={() => skillOpen = !skillOpen}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Use a skill</button></div><span class="count" class:over={bytes > MAX_PROMPT_BYTES}>{bytes.toLocaleString()} / {MAX_PROMPT_BYTES.toLocaleString('en-GB')} bytes</span></div>
         {#if images.length}<div class="images">{#each images as image, i}<div class="image"><img src={image.data} alt={image.name} /><span>{image.name}</span><button type="button" aria-label={`Remove ${image.name}`} onclick={() => images = images.filter((_, index) => index !== i)}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div>{/each}</div>{/if}
         <div class="section-title">Where should it work?</div>
         <div class="mode" role="group" aria-label="Session location"><button type="button" class:on={mode === 'project'} onclick={() => changeMode('project')}>In a project</button><button type="button" class:on={mode === 'folder'} onclick={() => changeMode('folder')}>Machine & folder</button></div>

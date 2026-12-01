@@ -14,8 +14,9 @@ const agentLaunch = asURL(compile('./agentLaunch.ts')
 const attention = asURL(compile('./attention.ts'))
 const home = asURL(compile('./home.ts').replace("from './attention'", `from '${attention}'`).replace("from './time'", `from '${asURL(compile('./time.ts'))}'`))
 const colour = asURL(compile('./projectColour.ts'))
+const projectsModule = asURL(compile('./projects.ts').replace("from './agentLaunch'", `from '${agentLaunch}'`))
 const api = asURL(compile('./terminal/api.ts'))
-const source = compile('./sessions.ts').replace("from './home'", `from '${home}'`).replace("from './agentLaunch'", `from '${agentLaunch}'`).replace("from './catalogue'", `from '${catalogue}'`).replace("from './projectColour'", `from '${colour}'`).replaceAll("from './terminal/api'", `from '${api}'`)
+const source = compile('./sessions.ts').replace("from './home'", `from '${home}'`).replace("from './agentLaunch'", `from '${agentLaunch}'`).replace("from './catalogue'", `from '${catalogue}'`).replace("from './projectColour'", `from '${colour}'`).replace("from './projects'", `from '${projectsModule}'`).replaceAll("from './terminal/api'", `from '${api}'`)
 const { sessionColourOf, deskPlaces, searchSessions, filterSessions, filtersOn, agentChoicesOf, sessionGroups, offlineSentence, rowMeta, sortSessions, stateBucket, worktreeTargetOf, continueLaunch, canContinue, continueChatLaunch, canContinueChat, canReattachChat, MAX_TABS, openTab, closeTab, startedAgo, headerMeta, decisionsLine, changedList, switchModeState, switchWhy, terminalWay, chatWay } = await import(asURL(source))
 
 const NOW = 1_800_000_000_000

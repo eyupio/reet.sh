@@ -533,7 +533,7 @@ func outcomeReport(raw json.RawMessage, taken map[string]bool) (string, []store.
 	return summary, out, nil
 }
 
-// MovePipelineOn is the person deciding that the stage in hand is done, or
+// MovePipelinePartOn is the person deciding that the stage in hand is done, or
 // done enough, and that the pipeline goes to its next stage. It needs no
 // judgement from Gaffer's model: the person's word is the authority. The
 // stage's goal is closed and the controller starts the next stage as it would
@@ -541,15 +541,9 @@ func outcomeReport(raw json.RawMessage, taken map[string]bool) (string, []store.
 //
 // stage, when given, is the stage the person was looking at: if the pipeline
 // has left it meanwhile, nothing is moved, so a stage they never saw is not
-// closed on a decision made about another.
-func (s *Service) MovePipelineOn(uid int64, id, key, stage string) (store.GafferOutcome, error) {
-	return s.MovePipelinePartOn(uid, id, key, stage, "")
-}
-
-// MovePipelinePartOn is MovePipelineOn for a caller that may ask twice. The
-// parts of a split stage share its name, so part, when given, is the part
-// that was in hand: asked again once that part is closed, the next part is
-// not closed with it.
+// closed on a decision made about another. The parts of a split stage share
+// its name, so part, when given, is the part that was in hand: asked again
+// once that part is closed, the next part is not closed with it.
 func (s *Service) MovePipelinePartOn(uid int64, id, key, stage, part string) (store.GafferOutcome, error) {
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, err

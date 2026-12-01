@@ -45,9 +45,6 @@ const (
 	// so the machine may have done it. CodeOffline is the opposite: the machine
 	// was not connected when its turn came and nothing reached it.
 	CodeConnectionLost = "connection_lost"
-	// CodeInternal is used only when a member's outcome cannot be stored; the
-	// member stays running and a resume tries it again.
-	CodeInternal = "internal_error"
 )
 
 // Store is what the orchestrator reads and writes: store.Store satisfies it.
@@ -152,14 +149,6 @@ func (o *Orchestrator) Resume() error {
 		o.Start(p.UID, p.BatchID)
 	}
 	return nil
-}
-
-// Driving reports whether the batch has a driver.
-func (o *Orchestrator) Driving(uid int64, batchID string) bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	_, ok := o.runs[batchKey{uid, batchID}]
-	return ok
 }
 
 // Done is closed when the orchestrator is closed.

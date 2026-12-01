@@ -361,6 +361,10 @@ func (c *Client) completeMultipart(ctx context.Context, key, uploadID string, pa
 }
 
 func (c *Client) abortMultipart(ctx context.Context, key, uploadID string) {
+	// The upload's own context is usually why it failed (its time ran out). An abort sent on it fails at once and
+	// leaves the parts in the bucket, billed and out of sight of every listing.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	u := c.url(key)
 	q := u.Query()
 	q.Set("uploadId", uploadID)
@@ -396,21 +400,6 @@ func (c *Client) objectExists(ctx context.Context, key string) (bool, error) {
 		}
 	}
 	return false, nil
-}
-
-// GetPrefix reads only the start of an object, for a manifest.
-func (c *Client) GetPrefix(ctx context.Context, key string, max int64) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url(key).String(), nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Range", fmt.Sprintf("bytes=0-%d", max-1))
-	resp, err := c.do(req, emptyPayloadSHA256)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	return io.ReadAll(io.LimitReader(resp.Body, max))
 }
 
 func retryableS3(err error) bool {

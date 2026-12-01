@@ -6,6 +6,7 @@
   import StartAgentDialog from './StartAgentDialog.svelte'
   import BranchPruneDialog from './home/BranchPruneDialog.svelte'
   import { projectRunning } from './home'
+  import { hostLabel } from './projects'
   import { PROJECT_COLOURS, projectColour, projectColourHex, type ProjectColour } from './projectColour'
 
   // The project strip at the top of Machines: the same folder projects as Home's rail, in a row, so a person can start a
@@ -28,7 +29,7 @@
   const running = $derived(projectRunning(sessions))
   // Built once here so the component's markup carries no literal that looks like a colour.
   const addMachine = '/machines' + '#' + 'add-machine'
-  const hostOf = (project: FolderProject) => project.machine || 'machine not enrolled'
+  const hostOf = (project: FolderProject) => hostLabel(project.host, machines, project.machine || 'machine not enrolled')
 
   function signOut(e: unknown): boolean {
     if (!(e instanceof UnauthorizedError)) return false

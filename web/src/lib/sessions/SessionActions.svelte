@@ -6,6 +6,7 @@
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import WorktreeDialog from '../WorktreeDialog.svelte'
   import AddToDeskDialog from '../desks/AddToDeskDialog.svelte'
+  import { hostLabel } from '../projects'
   import { offlineSentence, tabFromMenu, worktreeTargetOf } from '../sessions'
   import { terminalArchivable, terminalArchiveBody, archiveTerminal, confirmDiscardWorktree, endTerminal, renameTerminal, sessionHref, terminalClosed, TerminalError, validTerminalTitle,
     type TerminalMachine, type TerminalSession } from '../terminal/api'
@@ -37,7 +38,7 @@
     onclose?: () => void
   } = $props()
 
-  const hostOf = (agentId: string) => machines.find(m => m.agentId === agentId)?.host || agentId
+  const hostOf = (agentId: string) => hostLabel(agentId, machines)
   const live = (s: TerminalSession) => !terminalClosed(s.state)
   const serverOff = (s: TerminalSession) => terminals.find(m => m.agentId === s.agentId)?.serverEnabled === false
 

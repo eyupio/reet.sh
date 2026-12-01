@@ -397,6 +397,13 @@ func RestoreInstance(ctx context.Context, svc *Service, dataDir, id, password st
 	if err := closeStore(); err != nil {
 		return RestoreResult{}, err
 	}
+	// The last connection to close removes the write-ahead log files, so ones still there mean another process, a
+	// running server, has the database open. Swapping the files under it would send its later writes to the old copy.
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(filepath.Join(dataDir, "reet.db"+suffix)); err == nil {
+			return RestoreResult{}, fmt.Errorf("reet.db%s is still there after this command closed the database, so reet is probably running: stop reet, then run this again", suffix)
+		}
+	}
 	previous, err := swapIn(dataDir, tempName)
 	if err != nil {
 		return RestoreResult{}, err
@@ -428,14 +435,24 @@ func swapIn(dataDir, src string) (string, error) {
 			return "", err
 		}
 	}
+	var moved []string
 	for _, suffix := range []string{"-wal", "-shm"} {
 		if previous != "" && os.Rename(live+suffix, previous+suffix) == nil {
+			moved = append(moved, suffix)
 			continue
 		}
 		// Left beside the restored database it would be read as its own.
 		_ = os.Remove(live + suffix)
 	}
 	if err := os.Rename(src, live); err != nil {
+		// Put the old database back, log and all. Left aside, the next start would find nothing at the live path
+		// and make an empty database there, as if the controller had never been set up.
+		if previous != "" {
+			_ = os.Rename(previous, live)
+			for _, suffix := range moved {
+				_ = os.Rename(previous+suffix, live+suffix)
+			}
+		}
 		return "", err
 	}
 	return previous, os.Chmod(live, 0o600)

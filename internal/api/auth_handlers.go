@@ -101,7 +101,7 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 	}
 	user, created, err := s.st.CreateFirstOwner(email, name, "owner", hash)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not create the account", err)
 		return
 	}
 	if !created {
@@ -182,7 +182,7 @@ func (s *server) signUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not create the account", err)
 		return
 	}
 	if _, err := s.newSession(w, r, user); err != nil {
@@ -261,7 +261,7 @@ func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 	user, ok, err := s.st.UserByEmail(email)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not check the sign-in", err)
 		return
 	}
 	if !ok {

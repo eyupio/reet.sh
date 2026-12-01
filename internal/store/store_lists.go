@@ -432,31 +432,6 @@ func (s *Store) listMembers(listID int64) ([]ListMember, error) {
 	return out, nil
 }
 
-// UpdateList changes a list's name, description and visibility.
-func (s *Store) UpdateList(id int64, name, description, visibility string) (SharedList, error) {
-	name = strings.TrimSpace(name)
-	description = strings.TrimSpace(description)
-	if name == "" || len(name) > 80 {
-		return SharedList{}, errors.New("list name must be 1 to 80 characters")
-	}
-	if len(description) > 240 {
-		return SharedList{}, errors.New("description is too long")
-	}
-	vis, err := normalVisibility(visibility)
-	if err != nil {
-		return SharedList{}, err
-	}
-	res, err := s.db.Exec(`UPDATE lists SET name=?,description=?,visibility=?,updated_at=? WHERE id=?`,
-		name, description, vis, now(), id)
-	if err != nil {
-		return SharedList{}, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return SharedList{}, ErrNotFound
-	}
-	return s.SharedListByID(id)
-}
-
 func (s *Store) DeleteList(id int64) error {
 	res, err := s.db.Exec(`DELETE FROM lists WHERE id=?`, id)
 	if err != nil {

@@ -62,6 +62,28 @@ func noAsideCopy(t *testing.T, dir string) {
 	}
 }
 
+// The command swaps the database files in place, so it must be sure no server
+// has them open. One that does leaves its write-ahead log files behind when the
+// command's own handle closes (the last connection out removes them). Swapping
+// under it would send its later writes to the old copy, lost at the next start.
+func TestARestoreIsRefusedWhileAServerHoldsTheDatabase(t *testing.T) {
+	svc, server, dir, id := liveController(t) // server is the running controller's open store
+	defer server.Close()
+	command, err := store.Open(dir) // the command's own handle
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := liveBytes(t, dir)
+	_, err = RestoreInstance(context.Background(), svc, dir, id, "", RestoreOptions{AllowLiveSource: true}, command.Close)
+	if err == nil || !strings.Contains(err.Error(), "stop reet") {
+		t.Fatalf("a restore swapped the database under a running server: %v", err)
+	}
+	if !bytes.Equal(liveBytes(t, dir), before) {
+		t.Fatal("a refused restore changed the live database")
+	}
+	noAsideCopy(t, dir)
+}
+
 func TestARestoreForAnOwnerTheCopyLacksIsRefusedBeforeTheSwap(t *testing.T) {
 	svc, st, dir, id := liveController(t)
 	before := liveBytes(t, dir)

@@ -8,6 +8,7 @@
   import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalMachines, type FolderProject, type TerminalMachine } from './terminal/api'
   import { imageFiles } from './terminal/upload'
   import ImageAttachment from './ImageAttachment.svelte'
+  import { visiblePoll } from './visiblePoll'
   import { MAX_ATTACHMENTS, attachmentMessage, attachmentsFromPaste, type AttachmentReason } from './imageAttachment'
   import GafferModelSelect from './GafferModelSelect.svelte'
   import ClineSourceSelect from './ClineSourceSelect.svelte'
@@ -422,8 +423,7 @@
   $effect(() => { if (step === 'plan') readMachines() })
   $effect(() => {
     if (step !== 'plan' || !launch.blocked) return
-    const timer = setInterval(readMachines, 10_000)
-    return () => clearInterval(timer)
+    return visiblePoll(readMachines, 10_000)
   })
   let accounts = $state<Record<string, MachineAccounts | null>>({})
   const askedAccounts = new Set<string>()

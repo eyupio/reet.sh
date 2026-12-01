@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/eyupio/reet.sh/internal/netguard"
 )
 
 var tailnet = netip.MustParsePrefix("100.64.0.0/10")
@@ -20,7 +22,10 @@ func checkAddresses(ips []netip.Addr, local bool) error {
 		ip = ip.Unmap()
 		private := ip.IsLoopback() || ip.IsPrivate() || tailnet.Contains(ip)
 		metadata := ip.String() == "100.100.100.200" || ip.String() == "fd00:ec2::254"
-		if metadata || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() || (!ip.IsGlobalUnicast() && !ip.IsLoopback()) || (local && !private) || (!local && private) {
+		// A hosted provider must be on the public internet: the shared rule also sees an internal IPv4 address inside
+		// a NAT64, 6to4 or Teredo one, and the reserved ranges.
+		hosted := !local && (private || !netguard.Public(net.IP(ip.AsSlice())))
+		if metadata || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() || (!ip.IsGlobalUnicast() && !ip.IsLoopback()) || (local && !private) || hosted {
 			return errors.New("the provider address is outside its allowed network; check the address and Local network only setting")
 		}
 	}

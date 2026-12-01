@@ -83,10 +83,6 @@ type rankedCommand struct {
 	order int
 }
 
-func readShellHistory(ctx context.Context, home string) terminalproto.CommandHistorySnapshot {
-	return readShellHistoryWithPane(ctx, home, nil)
-}
-
 // rankNewestFirst orders commands newest first, as the drawer lists them.
 func rankNewestFirst(all []rankedCommand) {
 	sort.SliceStable(all, func(i, j int) bool {

@@ -225,12 +225,15 @@ test('Remove worktree is never offered while the sessions are unknown: not read 
   assert.equal(removeOffer({ ...m, state: 'failed' }, undefined).reason, '')
 })
 
-test('a machine is named by its host once the machines are read, by its id until then, and plainly when it has left', () => {
+test('a machine is named by its host, and by the caller\'s fallback, its id unless it says otherwise, when the list has no name for it', () => {
   const { hostLabel } = p
-  const machines = [machine('a1')]
+  const machines = [machine('a1'), machine('nameless', { host: '' })]
   assert.equal(hostLabel('a1', machines), 'a1-host')
-  assert.equal(hostLabel('a1', undefined), 'a1')
-  assert.equal(hostLabel('gone', machines), 'A machine no longer on this account')
+  assert.equal(hostLabel('a1', machines, 'a machine'), 'a1-host')
+  assert.equal(hostLabel('a1', undefined), 'a1', 'the id until the machines are read')
+  assert.equal(hostLabel('gone', machines), 'gone')
+  assert.equal(hostLabel('gone', machines, 'a machine'), 'a machine')
+  assert.equal(hostLabel('nameless', machines, 'machine not enrolled'), 'machine not enrolled')
 })
 
 test("a saved folder is cleaned as the server cleans it, so a run's folder matches its project", () => {

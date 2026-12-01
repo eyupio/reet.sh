@@ -611,18 +611,6 @@ func saveDeskDoc(tx *sql.Tx, uid int64, d Desk, bump bool) (Desk, error) {
 	return d, writeDeskSessions(tx, uid, d.ID, d.Doc)
 }
 
-// DeskPaneForSession says which desk and pane hold a session.
-func (s *Store) DeskPaneForSession(uid int64, session string) (deskID, pane string, ok bool, err error) {
-	err = s.db.QueryRow(`SELECT ds.desk_id,ds.pane_id FROM desk_sessions ds JOIN desks d ON d.id=ds.desk_id AND d.user_id=ds.user_id WHERE ds.user_id=? AND ds.session_id=? AND d.schema<=?`, uid, session, desk.Schema).Scan(&deskID, &pane)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", false, nil
-	}
-	if err != nil {
-		return "", "", false, err
-	}
-	return deskID, pane, true, nil
-}
-
 // noteDeskPaneDirTx records the folder a machine reported for the pane that
 // holds session, if at is newer than what is stored. It does not change the
 // desk's version: a folder change never makes a browser's write stale. A

@@ -19,14 +19,11 @@ import (
 	"strings"
 )
 
-// Environment variables. Only EnvOutboxDir is read in normal running, and it
+// EnvOutboxDir is the one environment variable read in normal running, and it
 // is for a developer's machine: the mail server itself is set by the instance
-// owner on the Admin, Email page. EnvBaseURL falls back to REET_PUBLIC_URL,
-// which reet already uses for links elsewhere.
-const (
-	EnvOutboxDir = "REET_MAIL_OUTBOX_DIR"
-	EnvBaseURL   = "REET_PUBLIC_URL"
-)
+// owner on the Admin, Email page. A link's address falls back to
+// REET_PUBLIC_URL, which reet already uses for links elsewhere.
+const EnvOutboxDir = "REET_MAIL_OUTBOX_DIR"
 
 // TLS modes. starttls is the default and upgrades a plain connection before
 // anything is said that matters, refusing a server that cannot; implicit is

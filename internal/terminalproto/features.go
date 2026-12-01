@@ -6,14 +6,13 @@ import "strings"
 // the header on every control message and session change, so keeping the set
 // avoids splitting the same string for each gate.
 type FeatureSet struct {
-	raw string
 	set map[string]struct{}
 }
 
 // ParseFeatures parses a comma-separated feature header. Names are trimmed and
 // empty names are dropped, matching the Supports helpers.
 func ParseFeatures(raw string) FeatureSet {
-	f := FeatureSet{raw: raw}
+	var f FeatureSet
 	for _, name := range strings.Split(raw, ",") {
 		name = strings.TrimSpace(name)
 		if name == "" {
@@ -32,6 +31,3 @@ func (f FeatureSet) Has(feature string) bool {
 	_, ok := f.set[feature]
 	return ok
 }
-
-// Raw is the header as received, for helpers that still take the string.
-func (f FeatureSet) Raw() string { return f.raw }

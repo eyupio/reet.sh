@@ -106,6 +106,9 @@ type Manager struct {
 	// promptEvery and promptAgain replace promptReadEvery and promptReadAgain
 	// when set, so a test need not wait out the real gaps.
 	promptEvery, promptAgain time.Duration
+	// probeTimeout replaces the five seconds Run gives each look at tmux when
+	// set, so a test need not wait them out.
+	probeTimeout time.Duration
 	// answered holds, per agent session, the question an option was last
 	// chosen for, until that question leaves the screen or is drawn anew;
 	// rounds counts the times a session's same question was asked again.
@@ -892,10 +895,17 @@ func (m *Manager) Run(ctx context.Context) error {
 			}
 		}
 		m.mu.Unlock()
-		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		timeout := m.probeTimeout
+		if timeout == 0 {
+			timeout = 5 * time.Second
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, timeout)
 		err := m.Reconcile(probeCtx)
+		// A look that ran out of time says tmux was slow, not that it is gone (a busy machine, a flooded pane):
+		// closing the manager here would leave every terminal unavailable until the agent reconnects.
+		slow := probeCtx.Err() != nil
 		cancel()
-		unexpected := err != nil && !errors.Is(err, ErrNotRunning)
+		unexpected := err != nil && !errors.Is(err, ErrNotRunning) && !slow
 		if unexpected && ctx.Err() == nil {
 			_ = m.Close()
 			return err

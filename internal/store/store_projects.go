@@ -601,25 +601,6 @@ func (s *Store) DeleteProjectAtFor(uid int64, id string, expect int64) error {
 	})
 }
 
-// ProjectMayHaveWorktrees reports whether any run of uid's Project, however
-// old, recorded a worktree for a member. It cannot say whether the worktree is
-// still on the machine.
-func (s *Store) ProjectMayHaveWorktrees(uid int64, id string) (bool, error) {
-	var has bool
-	err := s.withTx(func(tx *sql.Tx) error {
-		var one int
-		if err := tx.QueryRow(`SELECT 1 FROM projects WHERE id=? AND user_id=?`, id, uid).Scan(&one); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrProjectNotFound
-			}
-			return err
-		}
-		return tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM project_runs r JOIN project_run_members m ON m.run_id=r.id AND m.user_id=r.user_id
-			WHERE r.user_id=? AND r.project_id=? AND m.worktree_path<>'')`, uid, id).Scan(&has)
-	})
-	return has, err
-}
-
 const projectCols = `id,name,default_tool,default_model,shared_prompt,use_worktrees,created_at,updated_at,version`
 
 func scanProject(row interface{ Scan(...any) error }) (p Project, err error) {
@@ -727,16 +708,6 @@ func resolvedLaunch(p Project, m ProjectMember) (tool, model string) {
 func (s *Store) CreateRunFor(uid int64, projectID string, positions ...int) (Run, error) {
 	run, _, err := s.startRun(uid, projectID, "", 0, positions)
 	return run, err
-}
-
-// StartRunFor is how a person starts a run. requestID (a terminal id: 16 to
-// 128 letters, digits, - and _) makes it idempotent: the same id with the
-// same members answers with the run it made (created false), the same id with
-// other members is ErrRunRequestChanged. A new run is refused with
-// ErrRunInProgress while any member of an earlier run of the Project is still
-// pending, so two runs never race for the same folders.
-func (s *Store) StartRunFor(uid int64, projectID, requestID string, positions []int) (Run, bool, error) {
-	return s.StartRunAtFor(uid, projectID, requestID, 0, positions)
 }
 
 // StartRunAtFor starts a run only while the Project's stored version is still
@@ -930,11 +901,11 @@ func (s *Store) SelectionRunForRequest(uid int64, requestID string) (bool, error
 // one member per project: its machine, folder and name and, with a worktree,
 // its base branch (the project's own, else the account's default, else none).
 // A folder that is not a repository works in its folder. requestID makes it
-// idempotent as for StartRunFor: the same id with the same projects and launch
-// answers with its run (created false), with anything else
-// ErrRunRequestChanged. A new run is refused with ErrRunInProgress while a
-// member of any run in one of these folders is still pending. The
-// orchestrator drives it with the same rules as a set run.
+// idempotent: the same id with the same projects and launch answers with its
+// run (created false), with anything else ErrRunRequestChanged. A new run is
+// refused with ErrRunInProgress while a member of any run in one of these
+// folders is still pending. The orchestrator drives it with the same rules as
+// a set run.
 func (s *Store) StartSelectionRunFor(uid int64, requestID string, projectIDs []string, launch RunLaunch) (Run, bool, error) {
 	if !terminalproto.ValidID(requestID) {
 		return Run{}, false, invalid("a start needs a request id of 16 to 128 letters, digits, - or _")

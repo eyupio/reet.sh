@@ -7,6 +7,7 @@ package backup
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -308,8 +309,34 @@ func ensureKeyFile(path string) (key, actual string, created bool, err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", path, false, err
 	}
-	if err := os.WriteFile(path, []byte(k+"\n"), 0o600); err != nil {
+	// Written whole to a file of its own, then linked into place: the link fails if another start got there first,
+	// and the file it finds is complete. A plain write would let the second start replace the first's key, and
+	// everything sealed with the first (copies, stored secrets) would not open.
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".reet-key-*")
+	if err != nil {
 		return "", path, false, err
+	}
+	defer os.Remove(tmp.Name())
+	_, werr := tmp.WriteString(k + "\n")
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		return "", path, false, werr
+	}
+	switch lerr := os.Link(tmp.Name(), path); {
+	case lerr == nil:
+	case errors.Is(lerr, fs.ErrExist):
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return "", path, false, err
+		}
+		return strings.TrimSpace(string(b)), path, false, nil
+	default:
+		// A file system with no hard links: the plain write, rather than no key.
+		if err := os.WriteFile(path, []byte(k+"\n"), 0o600); err != nil {
+			return "", path, false, err
+		}
 	}
 	return k, path, true, nil
 }

@@ -135,6 +135,10 @@ func (s *server) executeMCPWorker(ctx context.Context, access mcpAccess, name st
 		m.Text = ""
 		return map[string]any{"message": m}, err
 	}
+	// Sending is the one tool here that writes, and /mcp is not stopped by the fence gate.
+	if err := s.fenceRefusal(); err != nil {
+		return nil, err
+	}
 	text, _ := args["text"].(string)
 	m, err := s.gafferProviders.WorkerMessage(ctx, access.User.ID, kind, subject, session, id, "", text)
 	if err == nil {

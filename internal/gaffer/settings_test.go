@@ -227,6 +227,10 @@ func TestProviderAddressPolicyRejectsUnapprovedAndMixedDestinations(t *testing.T
 		{true, []string{"127.0.0.1", "::1"}, true}, {true, []string{"10.0.0.2"}, true},
 		{true, []string{"100.80.0.2"}, true}, {true, []string{"1.1.1.1"}, false},
 		{true, []string{"169.254.169.254"}, false}, {true, []string{"100.100.100.200"}, false},
+		// An address that carries a private IPv4 one (NAT64, 6to4, site-local) or a reserved range is not public either.
+		{false, []string{"64:ff9b::a00:1"}, false}, {false, []string{"64:ff9b::a9fe:a9fe"}, false}, {false, []string{"2002:a00:1::1"}, false},
+		{false, []string{"fec0::1"}, false}, {false, []string{"0.1.2.3"}, false}, {false, []string{"240.0.0.1"}, false}, {false, []string{"198.18.0.1"}, false},
+		{false, []string{"64:ff9b::101:101"}, true}, {false, []string{"2606:4700:4700::1111"}, true},
 	} {
 		ips := []netip.Addr{}
 		for _, ip := range tc.ips {

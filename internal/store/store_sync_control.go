@@ -203,19 +203,6 @@ func (s *Store) SetAgentSkillsProtocolFor(uid int64, agentID string, protocol in
 	return err
 }
 
-// HostOnSkillsProtocolFor reports whether the machine named host, or a machine
-// it is an alias of (compared without case), has an agent on
-// CurrentSkillsProtocol or a newer one, as last recorded.
-func (s *Store) HostOnSkillsProtocolFor(uid int64, host string) (bool, error) {
-	host, err := s.ResolveMachineHostFor(uid, host)
-	if err != nil {
-		return false, err
-	}
-	var on bool
-	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sync_agents WHERE user_id=? AND host=? COLLATE NOCASE AND skills_protocol>=?)`, uid, host, CurrentSkillsProtocol).Scan(&on)
-	return on, err
-}
-
 func (s *Store) SyncAgentsFor(uid int64) ([]SyncAgent, error) {
 	rows, err := s.db.Query(`SELECT `+agentCols+` FROM sync_agents WHERE user_id=? ORDER BY host`, uid)
 	if err != nil {
@@ -231,10 +218,6 @@ func (s *Store) SyncAgentsFor(uid int64) ([]SyncAgent, error) {
 		out = append(out, a)
 	}
 	return out, rows.Err()
-}
-
-func (s *Store) AuthenticateSyncAgent(uid int64, id, secret, version string) (SyncAgent, error) {
-	return s.AuthenticateSyncAgentBuild(uid, id, secret, version, "")
 }
 
 // AuthenticateSyncAgentBuild updates the reported build alongside last-seen.

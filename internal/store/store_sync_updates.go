@@ -28,19 +28,6 @@ const (
 	UpdateStageRollback = "rollback"
 )
 
-// UpdateStageKeys is the order the agent reports an update in. The controller
-// refuses a stage it does not know, so a newer agent cannot write words an
-// older controller would show as blank.
-var UpdateStageKeys = []string{
-	UpdateStageQueued,
-	UpdateStageDownload,
-	UpdateStageVerify,
-	UpdateStagePreserve,
-	UpdateStageReplace,
-	UpdateStageRestart,
-	UpdateStageCheck,
-}
-
 // NewUpdateStages is the timeline a queued update starts with.
 func NewUpdateStages() []UpdateStage {
 	return []UpdateStage{

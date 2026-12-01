@@ -53,13 +53,19 @@
   }
   const bounded = () => AbortSignal.any([life.signal, AbortSignal.timeout(15_000)])
 
+  // Reads are numbered as they start, and only the newest may show its answer: an older read that lands after a rename,
+  // delete or create has refreshed the list would put the desk it changed back.
+  let generation = 0
   async function loadDesks() {
+    const mine = ++generation
     try {
       // A desk written by a newer reet is never listed (the controller leaves it out; this is the browser's own check).
-      desks = (await listDesks()).filter(d => !((d as { schema?: number }).schema! > 1))
+      const found = (await listDesks()).filter(d => !((d as { schema?: number }).schema! > 1))
+      if (mine !== generation) return
+      desks = found
       listed = true; listFailed = false
     } catch (e) {
-      if (signedOut(e)) return
+      if (mine !== generation || signedOut(e)) return
       listFailed = true
     }
   }

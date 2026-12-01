@@ -21,6 +21,8 @@ type multipartFake struct {
 	uploads  map[string]map[int][]byte
 	lostOnce bool
 	failPart int
+	// cancel, when set, is called as the failing part arrives: the upload's own time running out.
+	cancel context.CancelFunc
 }
 
 func (f *multipartFake) handle(w http.ResponseWriter, r *http.Request) {
@@ -35,6 +37,9 @@ func (f *multipartFake) handle(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPut && q.Get("uploadId") != "":
 		n, _ := strconv.Atoi(q.Get("partNumber"))
 		if f.failPart == n {
+			if f.cancel != nil {
+				f.cancel()
+			}
 			http.Error(w, "<Error><Code>InternalError</Code></Error>", http.StatusInternalServerError)
 			return
 		}
@@ -148,5 +153,26 @@ func TestAFailedMultipartUploadLeavesNoCopyAdvertised(t *testing.T) {
 	}
 	if len(f.uploads) != 0 {
 		t.Fatal("a failed upload was not aborted")
+	}
+}
+
+// A copy too slow to send is usually cut off by its own time running out. The
+// abort that cleans up after it must not use that spent context, or the parts
+// stay in the bucket, billed and out of sight of every listing.
+func TestAMultipartUploadWhoseTimeRanOutIsStillAborted(t *testing.T) {
+	oldLimit, oldPart := SinglePutLimit, MultipartPartSize
+	SinglePutLimit, MultipartPartSize = 8, 4
+	t.Cleanup(func() { SinglePutLimit, MultipartPartSize = oldLimit, oldPart })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f := &multipartFake{failPart: 2, cancel: cancel}
+	c := newMultipartClient(t, f)
+	if err := c.PutObject(ctx, "p/instance/copy.gz.enc", []byte("a whole object split across parts")); err == nil {
+		t.Fatal("a failed part was reported as a copy")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.uploads) != 0 {
+		t.Fatal("the parts of an upload whose time ran out were left in the bucket")
 	}
 }

@@ -152,8 +152,9 @@
   // together, oldest first. The bell and the title count all of it; the page shows what is in the chosen project or group.
   const waits = $derived(whatWaits(sessions ?? [], now, owners, health ?? [], factoryRecords, followups?.goals, { desks, panes: deskPanes }, newSkills))
   // Home's session lists leave desk sessions out, and the stages the Factory has finished with: their pipeline is the item
-  // that says what became of them. A pipeline's session in hand stays.
-  const listed = $derived(sessions && offFinishedFactory(offDesks(sessions, desks, new Set(factory.keys())), factory))
+  // that says what became of them. A desk session leaves the lists even while its Factory pipeline is working; the
+  // pipeline itself still shows as a Factory item.
+  const listed = $derived(sessions && offFinishedFactory(offDesks(sessions, desks), factory))
   // The Projects panel counts what Home lists: a session on a desk is left out, as it is from the lists (`listed`).
   const running = $derived(projectRunning(listed ?? []))
   const needs = $derived(waits.cards)

@@ -20,8 +20,8 @@ export function deskOf(desks: readonly DeskRef[] | undefined, sessionId: string,
   return desk && { id: desk.id, name: desk.name, href: deskHref(desk.id, panes?.get(sessionId)) }
 }
 
-/** The sessions that are on no desk. `keep` are sessions shown as something else (a Factory pipeline's), which stay.
- *  With no desks read (undefined), no session counts as a desk session. */
+/** The sessions that are on no desk. `keep` are sessions that stay listed anyway (ones that need the person), so they
+ *  are not taken out. With no desks read (undefined), no session counts as a desk session. */
 export function offDesks<T extends { id: string }>(sessions: readonly T[], desks: readonly DeskRef[] | undefined, keep: ReadonlySet<string> = new Set()): T[] {
   const held = new Set((desks ?? []).flatMap(d => d.template ? [] : d.sessions))
   return held.size ? sessions.filter(s => keep.has(s.id) || !held.has(s.id)) : [...sessions]

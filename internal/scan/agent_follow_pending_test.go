@@ -13,24 +13,39 @@ import (
 	"time"
 )
 
-// toldOld records what machines said to the controller they were leaving. The
-// addresses in these tests do not exist, so nothing is sent for real; each
-// test uses its own old address and reads only what was said to it.
-var toldOld struct {
+// toldOld is what the machines in one test said to the controllers they were leaving. The addresses in these tests do not
+// exist, so nothing is sent for real.
+type toldOld struct {
 	sync.Mutex
 	said map[string][]map[string]string
 }
 
 func init() {
+	// A test that does not record still must not send anything to an address that does not exist.
+	tellOldFn = func(context.Context, agentConfig, map[string]string, string) error { return nil }
+}
+
+// recordTold records, for this test alone, what machines say to the controller they are leaving, and puts back what was there
+// when the test ends. A record shared by the package would still hold what an earlier run of the same test said (-count above 1),
+// and the same address in two tests would read each other's words.
+func recordTold(t *testing.T) *toldOld {
+	t.Helper()
+	r := &toldOld{said: map[string][]map[string]string{}}
+	saved := tellOldFn
 	tellOldFn = func(_ context.Context, c agentConfig, body map[string]string, _ string) error {
-		toldOld.Lock()
-		defer toldOld.Unlock()
-		if toldOld.said == nil {
-			toldOld.said = map[string][]map[string]string{}
-		}
-		toldOld.said[c.Server] = append(toldOld.said[c.Server], body)
+		r.Lock()
+		defer r.Unlock()
+		r.said[c.Server] = append(r.said[c.Server], body)
 		return nil
 	}
+	t.Cleanup(func() { tellOldFn = saved })
+	return r
+}
+
+func (r *toldOld) to(server string) []map[string]string {
+	r.Lock()
+	defer r.Unlock()
+	return append([]map[string]string(nil), r.said[server]...)
 }
 
 // unreachable is what a cycle returns when the controller does not answer at
@@ -39,16 +54,11 @@ func unreachable() error {
 	return &url.Error{Op: "Post", URL: "https://old.example.com/api/v2/sync/poll", Err: errors.New("dial tcp: connection refused")}
 }
 
-func saidTo(server string) []map[string]string {
-	toldOld.Lock()
-	defer toldOld.Unlock()
-	return append([]map[string]string(nil), toldOld.said[server]...)
-}
-
 // The old controller can be switched off before the new one answers, or the
 // agent restarted in between. The address the fence named is kept, so the
 // machine still gets there with nobody visiting it.
 func TestAMachineFinishesTheMoveAfterTheOldControllerHasGone(t *testing.T) {
+	told := recordTold(t)
 	const old = "https://old-gone.example.com"
 	config := enrolledMachine(t, old)
 	next := newController(t, func(_ *controller, w http.ResponseWriter, _ *http.Request, _ []byte) {
@@ -79,7 +89,7 @@ func TestAMachineFinishesTheMoveAfterTheOldControllerHasGone(t *testing.T) {
 	if now.Server != ready.URL || now.MovingTo != "" {
 		t.Fatalf("saved %+v", now)
 	}
-	if got := saidTo(old); len(got) != 1 || got[0]["to"] != ready.URL {
+	if got := told.to(old); len(got) != 1 || got[0]["to"] != ready.URL {
 		t.Fatalf("the old controller was told %v", got)
 	}
 }
@@ -129,6 +139,7 @@ func TestALiftedFenceForgetsTheKeptAddress(t *testing.T) {
 // A machine that will not follow on its own says so to the fenced controller,
 // once, so its owner sees which machines need a hand.
 func TestAMachineThatWillNotFollowTellsTheOldControllerOnce(t *testing.T) {
+	told := recordTold(t)
 	const old = "https://old-held.example.com"
 	config := enrolledMachine(t, old)
 	c := loaded(t, config)
@@ -138,7 +149,7 @@ func TestAMachineThatWillNotFollowTellsTheOldControllerOnce(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		f.follow(context.Background(), movedRefusal("https://new-held.example.com"), c, config, &out, "test")
 	}
-	if got := saidTo(old); len(got) != 1 || got[0]["held"] != "follow-off" {
+	if got := told.to(old); len(got) != 1 || got[0]["held"] != "follow-off" {
 		t.Fatalf("the old controller was told %v", got)
 	}
 }
@@ -161,6 +172,7 @@ func TestTellingTheOldControllerUsesItsOwnAddressAndRoute(t *testing.T) {
 
 // set-server by hand ends a pending move too, and the old controller hears of it.
 func TestSetServerClearsAPendingMoveAndTellsTheOldController(t *testing.T) {
+	told := recordTold(t)
 	const old = "https://old-by-hand.example.com"
 	config := enrolledMachine(t, old)
 	c := loaded(t, config)
@@ -177,7 +189,7 @@ func TestSetServerClearsAPendingMoveAndTellsTheOldController(t *testing.T) {
 	if now := loaded(t, config); now.Server != next.URL || now.MovingTo != "" {
 		t.Fatalf("saved %+v", now)
 	}
-	if got := saidTo(old); len(got) != 1 || got[0]["to"] != next.URL {
+	if got := told.to(old); len(got) != 1 || got[0]["to"] != next.URL {
 		t.Fatalf("the old controller was told %v", got)
 	}
 }
@@ -278,6 +290,7 @@ func TestARefusedReplacementAddressDropsTheKeptOne(t *testing.T) {
 // What a machine holds back for is said again for a new address, and again
 // after the fence has been lifted and raised anew.
 func TestAMachineHoldingBackSaysSoForEachAddressAndEachFence(t *testing.T) {
+	told := recordTold(t)
 	const old = "https://old-held-again.example.com"
 	config := enrolledMachine(t, old)
 	c := loaded(t, config)
@@ -287,12 +300,12 @@ func TestAMachineHoldingBackSaysSoForEachAddressAndEachFence(t *testing.T) {
 	f.follow(context.Background(), movedRefusal("https://a.example.com"), c, config, &out, "test")
 	f.follow(context.Background(), movedRefusal("https://a.example.com"), c, config, &out, "test")
 	f.follow(context.Background(), movedRefusal("https://b.example.com"), c, config, &out, "test")
-	if n := len(saidTo(old)); n != 2 {
+	if n := len(told.to(old)); n != 2 {
 		t.Fatalf("told %d times for two addresses, want 2", n)
 	}
 	f.settled(config, c, &out) // the fence was lifted: a good cycle
 	f.follow(context.Background(), movedRefusal("https://b.example.com"), c, config, &out, "test")
-	if n := len(saidTo(old)); n != 3 {
+	if n := len(told.to(old)); n != 3 {
 		t.Fatalf("a new fence was not told: %d", n)
 	}
 }
@@ -300,6 +313,7 @@ func TestAMachineHoldingBackSaysSoForEachAddressAndEachFence(t *testing.T) {
 // A departure report the old controller did not take is kept and sent again
 // until it lands; any answer from the old controller ends it.
 func TestADepartureReportIsSentAgainUntilTheOldControllerTakesIt(t *testing.T) {
+	told := recordTold(t)
 	const old = "https://old-departure.example.com"
 	config := enrolledMachine(t, "https://new-departure.example.com")
 	c := loaded(t, config)
@@ -323,10 +337,10 @@ func TestADepartureReportIsSentAgainUntilTheOldControllerTakesIt(t *testing.T) {
 	d := &departureReport{}
 	d.report(context.Background(), config, "test")
 	d.report(context.Background(), config, "test")
-	if n := len(saidTo(old)); n != 2 {
+	if n := len(told.to(old)); n != 2 {
 		t.Fatalf("sent %d times, want 2", n)
 	}
-	if got := saidTo(old)[0]; got["to"] != "https://new-departure.example.com" {
+	if got := told.to(old)[0]; got["to"] != "https://new-departure.example.com" {
 		t.Fatalf("said %v", got)
 	}
 	// The old controller answers (here: it is no longer fenced), which ends it.
@@ -339,6 +353,7 @@ func TestADepartureReportIsSentAgainUntilTheOldControllerTakesIt(t *testing.T) {
 
 // A week on, the old controller is retired; the machine stops asking.
 func TestADepartureReportIsDroppedAfterAWeek(t *testing.T) {
+	told := recordTold(t)
 	const old = "https://old-retired.example.com"
 	config := enrolledMachine(t, "https://new-retired.example.com")
 	c := loaded(t, config)
@@ -347,7 +362,7 @@ func TestADepartureReportIsDroppedAfterAWeek(t *testing.T) {
 		t.Fatal(err)
 	}
 	(&departureReport{}).report(context.Background(), config, "test")
-	if loaded(t, config).LeftFrom != "" || len(saidTo(old)) != 0 {
+	if loaded(t, config).LeftFrom != "" || len(told.to(old)) != 0 {
 		t.Fatal("a week-old report was still sent or kept")
 	}
 }

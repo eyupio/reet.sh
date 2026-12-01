@@ -5,7 +5,9 @@
 #   scripts/run-browser-suites.sh --list FILE --shard N --of M     run shard N of M of the names in FILE (one a line)
 #
 # A suite that fails does not stop the rest. Its output is printed again after its group so it is not folded away, and
-# the run ends by naming every suite that failed. The exit status is 1 if any did. The preview server and
+# the run ends by naming every suite that failed. The exit status is 1 if any did. A run that is cancelled while a suite is
+# going (the job's time limit, or a person) names it and prints the end of what it had written, which is otherwise only
+# printed when a suite ends, so a hung suite used to leave nothing in the log. The preview server and
 # REET_UI_URL are the caller's to set up, as they are for running a suite by hand.
 set -u
 
@@ -29,16 +31,31 @@ fi
 [ -n "$names" ] || { echo "no suites to run" >&2; exit 2; }
 
 out=$(mktemp)
+current="" child=""
 trap 'rm -f "$out"' EXIT
+cancelled() {
+	[ -n "$child" ] && kill "$child" 2>/dev/null
+	echo "::endgroup::"
+	echo "::error title=$current cancelled::cancelled while running web/tests/$current.e2e.mjs; the end of what it had written follows."
+	tail -n 60 "$out"
+	exit 143
+}
+trap cancelled INT TERM
 failed=""
 total=0
 for name in $names; do
 	total=$((total + 1))
+	current=$name
 	echo "::group::$name"
-	if node "web/tests/$name.e2e.mjs" >"$out" 2>&1; then
+	# In the background and waited for, so that a signal is handled at once and not after the suite ends.
+	node "web/tests/$name.e2e.mjs" >"$out" 2>&1 &
+	child=$!
+	if wait "$child"; then
+		child=""
 		cat "$out"
 		echo "::endgroup::"
 	else
+		child=""
 		cat "$out"
 		echo "::endgroup::"
 		echo "::error title=$name failed::web/tests/$name.e2e.mjs failed; the end of its output follows."

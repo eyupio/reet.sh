@@ -36,7 +36,9 @@ async function fixture(width,crossMachine=false,plain=false,withFollowed=false){
  // The 15-second polls still run; this also lets the test run them now, so an attention count is read after a fresh list.
  await w.page.addInitScript(()=>{const set=window.setInterval.bind(window),clear=window.clearInterval.bind(window),polls=new Map();window.setInterval=(f,d,...a)=>{const id=set(f,d,...a);if(d===15000)polls.set(id,()=>f(...a));return id};window.clearInterval=id=>{polls.delete(id);clear(id)};window.__poll=()=>{for(const f of [...polls.values()])f()}})
  if(plain)await w.page.routeWebSocket('**/api/v2/terminal/socket',socket=>{socket.onMessage(message=>{if(typeof message==='string'&&JSON.parse(message).ticket){socket.send('{"type":"ready"}');socket.send(Buffer.from('plain shell\r\nready> '))}})})
- w.page.on('request',r=>{if(r.method()!=='GET'&&!r.url().endsWith('/end')&&!r.url().endsWith('/seen'))box.writes.push({path:new URL(r.url()).pathname})})
+ // The composer asks for suggested skills 650 ms after it opens: a read, sent as a POST. When it lands depends on how long the page took
+ // to get there, so it is not counted among the writes, as in the other suites that watch for them.
+ w.page.on('request',r=>{if(r.method()!=='GET'&&!r.url().endsWith('/end')&&!r.url().endsWith('/seen')&&!r.url().endsWith('/skill-buddy/recommendations'))box.writes.push({path:new URL(r.url()).pathname})})
  return{...w,box}
 }
 // The attention count every surface shows, read after the bell's and the workspace's lists are read again: the tab title's

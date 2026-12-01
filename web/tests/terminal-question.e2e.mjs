@@ -27,7 +27,7 @@ const machine={agentId:'a1',host:'studio',ready:true,serverEnabled:true,capabili
 const answered=(r,b,key)=>{b.sessions=b.sessions.map(s=>s.id===idOf(key)?{...s,terminalQuestion:undefined,attention:'working',changedSinceSeen:false}:s);return{json:{answered:true}}}
 
 // `box.answer` is the server's reply to the next answer; `box.sessions` is what the list says now; `box.offline` makes the machine stop reporting.
-async function open(keys,{width=1280,theme='light',where='screen',height,answer,hold,offline=false,locked=false}={}){
+async function open(keys,{width=1280,theme='light',where='screen',height,answer,hold,liveGate,offline=false,locked=false}={}){
  keys=[].concat(keys);const key=keys[0]
  const box={sessions:keys.map(k=>sessionOf(k)),posts:[],reads:0,offline,locked}
  box.answer=answer||((r,b)=>answered(r,b,key))
@@ -45,7 +45,8 @@ async function open(keys,{width=1280,theme='light',where='screen',height,answer,
   routes[`/api/v2/terminal/sessions/${idOf(k)}/answer`]=async request=>{box.posts.push(request.postDataJSON());if(hold)await hold;return box.answer(request,box)}
  }
  const w=await openWorkspace(browser,{width,height:height||(where==='home'?1100:900),touch:width<700,theme,scale:2,sessionFocus:false,routes})
- await w.page.routeWebSocket('**/api/v2/terminal/socket',socket=>socket.onMessage(m=>{if(typeof m==='string'&&JSON.parse(m).ticket){socket.send('{"type":"ready"}');socket.send(Buffer.from('\x1b[2J\x1b[Hready> '))}}))
+ // `liveGate` holds the terminal's ready back, so the pane goes live after whatever the test does first.
+ await w.page.routeWebSocket('**/api/v2/terminal/socket',socket=>socket.onMessage(async m=>{if(typeof m==='string'&&JSON.parse(m).ticket){if(liveGate)await liveGate;socket.send('{"type":"ready"}');socket.send(Buffer.from('\x1b[2J\x1b[Hready> '))}}))
  await w.page.goto(where==='home'?`${base}/`:`${base}/sessions?agent=a1&session=${idOf(key)}`)
  const card=w.page.locator('[data-terminal-question]')
  // On Home a big question shows its sentence and Open instead of the card.
@@ -172,6 +173,26 @@ try{
    w.box.sessions=[{...w.box.sessions[0],terminalQuestion:undefined,attention:'working',changedSinceSeen:false}]
    await w.page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
    await expect(w.card).toHaveCount(0)
+   errorsOf(w)
+  }finally{await w.context.close()}
+ }
+
+ // The terminal takes focus when it goes live, but not from the card: a tap made while it was still connecting keeps its focus, so
+ // Escape still cancels the question's confirmation and does not go to the shell.
+ {
+  let connect;const gate=new Promise(r=>{connect=r})
+  const w=await open('claude',{liveGate:gate,answer:()=>({json:{answered:true}})})
+  try{
+   const standing=opt(w,2)
+   await standing.click()
+   await expect(standing).toContainText('Tap again to confirm')
+   await expect(standing).toBeFocused()
+   connect()
+   await expect(w.page.locator('.pane')).toHaveAttribute('data-connection-state','live')
+   await expect(standing).toBeFocused()
+   await w.page.keyboard.press('Escape')
+   await expect(standing).not.toContainText('Tap again to confirm')
+   expect(w.box.posts).toEqual([])
    errorsOf(w)
   }finally{await w.context.close()}
  }

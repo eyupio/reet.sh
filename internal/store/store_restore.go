@@ -70,6 +70,9 @@ type Adaptation struct {
 	SessionsEnded         int
 	TokensRevoked         int
 	MCPConnectionsRevoked int
+	// OperatorTokensRevoked are the owner's grants to whoever looks after the
+	// controller, ended with the other tokens.
+	OperatorTokensRevoked int
 	IdentityDropped       bool
 	GafferGoalsPaused     int
 	// MailBaseRewritten and SyncOriginsRewritten say which saved addresses
@@ -295,6 +298,9 @@ func AdaptDatabaseFile(ctx context.Context, path string, opts AdaptOptions) (Ada
 			return out, err
 		}
 		if out.MCPConnectionsRevoked, err = exec("mcp_connections", `UPDATE mcp_connections SET revoked_at=? WHERE revoked_at=0`, at); err != nil {
+			return out, err
+		}
+		if out.OperatorTokensRevoked, err = exec("operator_tokens", `UPDATE operator_tokens SET revoked_at=? WHERE revoked_at=0`, at); err != nil {
 			return out, err
 		}
 		for _, t := range []string{"mcp_oauth_codes", "mcp_oauth_access", "mcp_oauth_refresh"} {

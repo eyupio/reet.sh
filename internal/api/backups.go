@@ -21,8 +21,8 @@ import (
 func (s *server) registerBackupRoutes(mux *http.ServeMux) {
 	// The instance's copies and destinations: the owner configures, admins read.
 	mux.HandleFunc("GET /api/v2/admin/backups", s.requireAdmin(s.adminBackups))
-	mux.HandleFunc("PATCH /api/v2/admin/backups", s.adminBrowser(s.requireOwner(s.adminBackupSettings)))
-	mux.HandleFunc("POST /api/v2/admin/backups/run", s.adminBrowser(s.requireOwner(s.adminBackupRun)))
+	mux.HandleFunc("PATCH /api/v2/admin/backups", s.adminOrOperator(s.requireOwner(s.adminBackupSettings)))
+	mux.HandleFunc("POST /api/v2/admin/backups/run", s.adminOrOperator(s.requireOwner(s.adminBackupRun)))
 	mux.HandleFunc("GET /api/v2/admin/backups/remotes", s.requireAdmin(s.adminBackupRemotes))
 	mux.HandleFunc("POST /api/v2/admin/backups/remotes", s.adminBrowser(s.requireOwner(s.adminBackupRemoteCreate)))
 	mux.HandleFunc("POST /api/v2/admin/backups/remotes/test", s.adminBrowser(s.requireOwner(s.adminBackupRemoteTestDraft)))
@@ -33,7 +33,7 @@ func (s *server) registerBackupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v2/admin/backups/remotes/{name}/copies/{id}", s.adminBrowser(s.requireOwner(s.adminBackupRemoteCopyDelete)))
 	mux.HandleFunc("POST /api/v2/admin/backups/offsite", s.adminBrowser(s.requireOwner(s.adminBackupOffsite)))
 	mux.HandleFunc("POST /api/v2/admin/backups/prune", s.adminBrowser(s.requireOwner(s.adminBackupPrune)))
-	mux.HandleFunc("GET /api/v2/admin/backups/items/{id}/download", s.adminBrowser(s.requireOwner(s.adminBackupDownload)))
+	mux.HandleFunc("GET /api/v2/admin/backups/items/{id}/download", s.adminOrOperator(s.requireOwner(s.adminBackupDownload)))
 	mux.HandleFunc("POST /api/v2/admin/backups/items/{id}/verify", s.requireAdmin(s.adminBackupVerify))
 	mux.HandleFunc("DELETE /api/v2/admin/backups/items/{id}", s.adminBrowser(s.requireOwner(s.adminBackupDelete)))
 	// A staged import replaces the database at the next start; its report names

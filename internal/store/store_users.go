@@ -1434,7 +1434,7 @@ func (s *Store) RevokeUserTokens(userID int64) error {
 }
 
 func revokeUserTokensTx(tx *sql.Tx, userID int64) error {
-	for _, table := range []string{"api_tokens", "mcp_connections"} {
+	for _, table := range []string{"api_tokens", "mcp_connections", "operator_tokens"} {
 		if _, err := tx.Exec(`UPDATE `+table+` SET revoked_at=? WHERE user_id=? AND revoked_at=0`, now(), userID); err != nil {
 			return err
 		}
@@ -1600,6 +1600,11 @@ func (s *Store) TransferOwner(currentOwnerID, targetID int64) error {
 			return errors.New("the target account has no password; the owner signs in with one")
 		}
 		if _, err := tx.Exec(`UPDATE users SET role='admin' WHERE id=?`, currentOwnerID); err != nil {
+			return err
+		}
+		// What the old owner granted an operator is not the new owner's grant,
+		// and must not come back if the role does.
+		if _, err := tx.Exec(`UPDATE operator_tokens SET revoked_at=? WHERE user_id=? AND revoked_at=0`, now(), currentOwnerID); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`UPDATE users SET role='owner' WHERE id=?`, targetID)

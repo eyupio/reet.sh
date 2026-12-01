@@ -75,7 +75,10 @@ From the controller's machine that is the command above. Over the API it is
 `POST /api/v2/admin/backups/run` with `{"password": "a password the team
 chose"}`, from the owner's signed-in browser: like every change to instance
 backups, it refuses a personal API token with `403` and "do this from a
-signed-in browser", so a leaked token cannot take a copy of the database.
+signed-in browser", so a leaked token cannot take a copy of the database. A
+script that does this on a schedule uses an [operator token](operator-tokens.md),
+which the owner makes on purpose and which reaches this route, the download of a
+copy and the settings of the copies, and nothing else.
 
 - **It seals that copy alone.** Same format and manifest as a copy sealed with
   the stored copy password (`protection` is `password`), so it opens with

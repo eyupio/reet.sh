@@ -391,10 +391,11 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/v2/tokens", s.tokenManagement(s.requireWriter(s.createToken)))
 	mux.HandleFunc("DELETE /api/v2/tokens", s.tokenManagement(s.requireWriter(s.revokeToken)))
 	mux.HandleFunc("GET /api/v2/admin/users", s.requireAdmin(s.adminUsers))
-	mux.HandleFunc("PATCH /api/v2/admin/users", s.adminBrowser(s.requireAdmin(s.adminUserUpdate)))
+	s.registerOperatorTokenRoutes(mux)
+	mux.HandleFunc("PATCH /api/v2/admin/users", s.adminOrOperator(s.requireAdmin(s.adminUserUpdate)))
 	mux.HandleFunc("DELETE /api/v2/admin/users", s.adminBrowser(s.requireOwner(s.adminUserDelete)))
 	mux.HandleFunc("POST /api/v2/admin/users/reset", s.adminBrowser(s.requireAdmin(s.adminUserReset)))
-	mux.HandleFunc("POST /api/v2/admin/users/revoke", s.adminBrowser(s.requireAdmin(s.adminUserRevoke)))
+	mux.HandleFunc("POST /api/v2/admin/users/revoke", s.adminOrOperator(s.requireAdmin(s.adminUserRevoke)))
 	mux.HandleFunc("POST /api/v2/admin/users/transfer", s.adminBrowser(s.requireOwner(s.adminUserTransfer)))
 	mux.HandleFunc("POST /api/v2/admin/invites", s.adminBrowser(s.requireAdmin(s.adminInvite)))
 	mux.HandleFunc("GET /api/v2/lists", s.listLists)
@@ -679,6 +680,10 @@ func (s *server) auth(next http.Handler) http.Handler {
 			}
 			if openAuthPath(r.URL.Path) || !guardedPath(r.URL.Path) {
 				next.ServeHTTP(w, r)
+				return
+			}
+			if tok := requestToken(r); strings.HasPrefix(tok, operatorTokenPrefix) {
+				s.operatorAuth(w, r, next, tok)
 				return
 			}
 			if tok := requestToken(r); tok != "" {

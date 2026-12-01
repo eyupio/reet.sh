@@ -23,10 +23,14 @@ type mcpClientKey struct{}
 
 // eventSource says where a change came from by how its request signed in,
 // never by a header the caller chose: "mcp" for a call the MCP endpoint
-// made, "token" for a personal API token, and "ui" for the rest.
+// made, "token" for a personal API token, "operator" for an operator token,
+// and "ui" for the rest.
 func eventSource(r *http.Request) string {
 	if _, ok := r.Context().Value(mcpClientKey{}).(string); ok {
 		return "mcp"
+	}
+	if _, ok := operatorFrom(r); ok {
+		return "operator"
 	}
 	if usedAPIToken(r) {
 		return "token"

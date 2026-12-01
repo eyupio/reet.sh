@@ -82,6 +82,7 @@ type RestoreReport struct {
 	SessionsEnded         int  `json:"sessionsEnded"`
 	TokensRevoked         int  `json:"tokensRevoked"`
 	MCPConnectionsRevoked int  `json:"mcpConnectionsRevoked"`
+	OperatorTokensRevoked int  `json:"operatorTokensRevoked,omitempty"`
 	TokensKept            bool `json:"tokensKept"`
 	IdentityDropped       bool `json:"identityDropped"`
 
@@ -158,6 +159,9 @@ func (r RestoreReport) Outcome() []string {
 		l = append(l, "Kept personal API tokens and MCP connections; the old controller's tokens open this one. Use --drop-tokens to revoke them.")
 	} else {
 		l = append(l, fmt.Sprintf("Revoked %d personal API token(s) and %d MCP connection(s), as asked; make new ones here.", r.TokensRevoked, r.MCPConnectionsRevoked))
+		if r.OperatorTokensRevoked > 0 {
+			l = append(l, fmt.Sprintf("Revoked %d operator token(s), as asked; make new ones under Admin.", r.OperatorTokensRevoked))
+		}
 	}
 	if r.OwnerMade != "" {
 		line := "Made " + r.OwnerMade + " the owner, with the password you gave; its earlier sign-ins and reset links were ended."
@@ -344,6 +348,7 @@ func (s *Service) prepare(ctx context.Context, path string, m Manifest, payload 
 	rep.TokensKept = !opts.DropTokens
 	rep.SessionsEnded, rep.TokensRevoked, rep.MCPConnectionsRevoked, rep.IdentityDropped =
 		ad.SessionsEnded, ad.TokensRevoked, ad.MCPConnectionsRevoked, ad.IdentityDropped
+	rep.OperatorTokensRevoked = ad.OperatorTokensRevoked
 	rep.Unreadable = ad.Cleared
 	rep.PublicURL, rep.MailBaseRewritten, rep.SyncOriginsRewritten, rep.MCPGrantsStale = opts.PublicURL, ad.MailBaseRewritten, ad.SyncOriginsRewritten, ad.MCPGrantsStale
 	rep.Paused = ad.Paused

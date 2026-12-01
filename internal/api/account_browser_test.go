@@ -176,7 +176,7 @@ func TestEveryOwnerAndAdminWriteNeedsABrowser(t *testing.T) {
 			}
 			key := m[1] + " " + path
 			seen++
-			gated := strings.Contains(wrappers, "adminBrowser(") || strings.Contains(wrappers, "browserOnly(") || strings.Contains(wrappers, "terminalAccess(")
+			gated := strings.Contains(wrappers, "adminBrowser(") || strings.Contains(wrappers, "adminOrOperator(") || strings.Contains(wrappers, "browserOnly(") || strings.Contains(wrappers, "terminalAccess(")
 			if _, ok := open[key]; ok == gated {
 				if gated {
 					t.Errorf("%s:%d: %s is gated but listed as deliberately open", name, i+1, key)

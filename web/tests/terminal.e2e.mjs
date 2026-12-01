@@ -410,10 +410,14 @@ try {
   await expect(screen).toContainText('__builder_ready__')
   // A second browser must explicitly transfer the existing attachment lease.
   const other=await context.newPage();other.on('pageerror',error=>errors.push(error.message))
+  // How long the second page takes to boot and ask for the shell depends on the host, so the wait is for the refusal itself and the
+  // pane is looked at once it has come. The attach after Continue here gets the same bound as every other attach in this file.
+  const refused=other.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname.endsWith('/attachments')&&response.status()===409)
   await other.goto(`${base}/sessions?agent=${builder}&session=${builderSession}`)
+  await refused
   await expect(other.locator('.pane')).toHaveAttribute('data-connection-state','taken_over')
   await other.getByRole('button',{name:'Continue here',exact:true}).click()
-  await expect(other.locator('.pane')).toHaveAttribute('data-connection-state','live')
+  await expect(other.locator('.pane')).toHaveAttribute('data-connection-state','live',{timeout:20000})
   await expect(pane).toHaveAttribute('data-connection-state','taken_over',{timeout:20000})
   await page.getByRole('button',{name:'Continue here',exact:true}).click();await live()
   await other.close()

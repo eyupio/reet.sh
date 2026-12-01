@@ -106,7 +106,8 @@
 
 {#snippet way()}{#if href}<a class="way" href={href}>Open the terminal</a>{:else if onopen}<button type="button" class="go way" onclick={onopen}>Go to the terminal</button>{/if}{/snippet}
 
-<div class="card" class:bare role="group" aria-label="{name} {done ? 'was asked' : 'is asking'}{where}" data-terminal-question>
+<!-- It sits above the terminal and the person is using it: the terminal must not take the focus when it connects (data-keeps-focus). -->
+<div class="card" class:bare role="group" aria-label="{name} {done ? 'was asked' : 'is asking'}{where}" data-terminal-question data-keeps-focus>
   <h3>{heading}</h3>
   <div class="said">
     {#if lines.length > 1}<div class="subjects">{#each lines.slice(0, -1) as line, i (i)}<p class="line subject">{line}</p>{/each}</div>{/if}

@@ -94,16 +94,17 @@ type fixture struct {
 	// antigravityStable stands in for Antigravity's second endpoint.
 	antigravityStable *provider
 	copilot           *provider
+	cline             *provider
 	now               time.Time
 	reader            *Reader
 }
 
 // tools is every agent a machine answers for, in its order.
-var tools = []string{"claude", "codex", "opencode", "antigravity", "copilot"}
+var tools = []string{"claude", "codex", "opencode", "antigravity", "copilot", "cline"}
 
 func newFixture(t *testing.T, env ...string) *fixture {
 	f := &fixture{t: t, home: t.TempDir(), claude: newProvider(t), codex: newProvider(t), openCode: newProvider(t),
-		antigravity: newProvider(t), antigravityStable: newProvider(t), copilot: newProvider(t), now: testNow}
+		antigravity: newProvider(t), antigravityStable: newProvider(t), copilot: newProvider(t), cline: newProvider(t), now: testNow}
 	f.reader = New(Options{
 		Home: f.home, Env: env, GOOS: "linux",
 		ClaudeUsageURL: f.claude.server.URL + "/api/oauth/usage", CodexUsageURL: f.codex.server.URL + "/backend-api/wham/usage",
@@ -111,6 +112,7 @@ func newFixture(t *testing.T, env ...string) *fixture {
 		AntigravityUsageURL:         f.antigravity.server.URL + "/v1internal:retrieveUserQuotaSummary",
 		AntigravityFallbackUsageURL: f.antigravityStable.server.URL + "/v1internal:retrieveUserQuotaSummary",
 		CopilotUserURL:              f.copilot.server.URL + "/copilot_internal/user",
+		ClineUsageURL:               f.cline.server.URL + "/api/v1/users/me/plan/usage-limits",
 		Run:                         func([]string, time.Duration) (string, bool) { return "", false },
 		Now:                         func() time.Time { return f.now },
 	})
@@ -119,7 +121,7 @@ func newFixture(t *testing.T, env ...string) *fixture {
 
 // asked is how many requests every stand-in provider had.
 func (f *fixture) asked() int {
-	return f.claude.count() + f.codex.count() + f.openCode.count() + f.antigravity.count() + f.antigravityStable.count() + f.copilot.count()
+	return f.claude.count() + f.codex.count() + f.openCode.count() + f.antigravity.count() + f.antigravityStable.count() + f.copilot.count() + f.cline.count()
 }
 
 func (f *fixture) write(rel, body string) {
@@ -206,17 +208,33 @@ func TestNoSignInIsNoneAndAsksNobody(t *testing.T) {
 	}
 }
 
+func TestCodexIncludesModelAllowanceAndReadsAgainAfterReset(t *testing.T) {
+	f := newFixture(t)
+	f.write(".codex/auth.json", codexAuth(f.now.Add(time.Hour)))
+	f.codex.answer(200, `{"rate_limit":{"primary_window":{"used_percent":99,"limit_window_seconds":18000,"reset_after_seconds":60}},"additional_rate_limits":[{"normal_model_slug":"example-model","rate_limit":{"secondary_window":{"used_percent":10,"limit_window_seconds":604800}}}]}`)
+	first := f.one("codex", true, false)
+	if len(first.Limits) != 2 || first.Limits[1].Kind != terminalproto.AccountLimitWeek || first.Limits[1].Label != "example-model" {
+		t.Fatalf("model limits: %+v", first)
+	}
+	f.now = f.now.Add(time.Minute)
+	f.codex.answer(200, codexUsage)
+	next := f.one("codex", true, false)
+	if f.codex.count() != 2 || next.LimitsAt != f.now.UnixMilli() || len(next.Limits) == 0 || next.Limits[0].UsedPercent != 7 {
+		t.Fatalf("refresh after reset: %+v", next)
+	}
+}
+
 func TestSignInIsReadFromFilesWithoutTheNetwork(t *testing.T) {
 	f := newFixture(t)
 	f.write(".claude/.credentials.json", claudeCredentials(f.now.Add(time.Hour)))
 	f.write(".claude.json", claudeProfile)
 	f.write(".codex/auth.json", codexAuth(f.now.Add(time.Hour)))
 	claude, codex := f.read(false, false)
-	want := terminalproto.AgentAccount{Tool: "claude", State: terminalproto.AccountSignedIn, Method: terminalproto.AccountSubscription, Account: "person@example.com", Plan: "max", LimitsState: terminalproto.AccountLimitsNotAsked}
+	want := terminalproto.AgentAccount{Tool: "claude", State: terminalproto.AccountSignedIn, Method: terminalproto.AccountSubscription, Account: "person@example.com", AccountKey: providerAccountKey("claude", "11111111-2222-3333-4444-555555555555"), Plan: "max", LimitsState: terminalproto.AccountLimitsNotAsked}
 	if fmt.Sprint(claude) != fmt.Sprint(want) {
 		t.Fatalf("claude = %+v, want %+v", claude, want)
 	}
-	want = terminalproto.AgentAccount{Tool: "codex", State: terminalproto.AccountSignedIn, Method: terminalproto.AccountSubscription, Account: "person@example.com", Plan: "plus", LimitsState: terminalproto.AccountLimitsNotAsked}
+	want = terminalproto.AgentAccount{Tool: "codex", State: terminalproto.AccountSignedIn, Method: terminalproto.AccountSubscription, Account: "person@example.com", AccountKey: providerAccountKey("codex", "acct-1\x00person@example.com"), Plan: "plus", LimitsState: terminalproto.AccountLimitsNotAsked}
 	if fmt.Sprint(codex) != fmt.Sprint(want) {
 		t.Fatalf("codex = %+v, want %+v", codex, want)
 	}

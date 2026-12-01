@@ -163,8 +163,10 @@ export async function machineAccounts(agentId: string, signal?: AbortSignal): Pr
   return (await terminalRequest(`/api/v2/machines/${encodeURIComponent(agentId)}/accounts`, { signal })).json()
 }
 /** What the agents reported using in [from, to), for the Usage page. The controller answers from its own record. */
-export async function usageFor(from: number, to: number, signal?: AbortSignal): Promise<UsageAnswer> {
-  return (await terminalRequest(`/api/v2/usage?${new URLSearchParams({ from: String(from), to: String(to) })}`, { signal })).json()
+export async function usageFor(from: number, to: number, signal?: AbortSignal, tz?: string): Promise<UsageAnswer> {
+  const params = new URLSearchParams({ from: String(from), to: String(to) })
+  if (tz) params.set('tz', tz)
+  return (await terminalRequest(`/api/v2/usage?${params}`, { signal })).json()
 }
 /** A person asking now: the machine reads its agents' sign-ins and fresh plan limits again. */
 export async function refreshMachineAccounts(agentId: string, signal?: AbortSignal): Promise<MachineAccounts> {

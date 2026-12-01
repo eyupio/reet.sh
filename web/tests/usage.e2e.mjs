@@ -18,6 +18,7 @@ const accounts = list => ({ state: 'read', sentence: '', planLimits: true, check
 const claudePlan = { tool: 'claude', state: 'signed_in', method: 'subscription', account: 'sam@example.test', plan: 'max', limitsState: 'read', limitsAt: now - 3 * minute, limits: [{ kind: 'session', usedPercent: 19, resetsAt: now + 2 * hour + 10 * minute }, { kind: 'week', usedPercent: 90, resetsAt: now + 3 * day }] }
 const codexKey = { tool: 'codex', state: 'signed_in', method: 'api_key', limitsState: 'unsupported' }
 // Any agent a machine reads can carry windows: the blocks draw whatever arrives, scoped and monthly windows included.
+const clinePlan = { tool: 'cline', state: 'signed_in', method: 'subscription', plan: 'ClinePass', limitsState: 'read', limitsAt: now, limits: [{ kind: 'week', usedPercent: 20 }] }
 const opencodePlan = { tool: 'opencode', state: 'signed_in', method: 'subscription', account: 'sam-go', plan: 'go', limitsState: 'read', limitsAt: now - minute, limits: [{ kind: 'session', usedPercent: 10, resetsAt: now + 3 * hour }, { kind: 'week', usedPercent: 50 }, { kind: 'month', usedPercent: 25, resetsAt: now + 12 * day }] }
 const copilotPlan = { tool: 'copilot', state: 'signed_in', method: 'subscription', account: 'sam-gh', plan: 'pro', limitsState: 'read', limitsAt: now - minute, limits: [{ kind: 'month', label: 'Premium', usedPercent: 30 }, { kind: 'month', label: 'Chat', usedPercent: 0 }, { kind: 'month', label: 'Completions', usedPercent: 95 }] }
 const agyPlan = { tool: 'antigravity', state: 'signed_in', method: 'subscription', account: 'sam@example.test', plan: 'pro', limitsState: 'rate_limited', limitsAt: now - 12 * minute, limits: [{ kind: 'week', label: 'Other models', usedPercent: 40 }] }
@@ -39,6 +40,7 @@ function figures(from, to, { since = now - 20 * day, more = false } = {}) {
   return {
     from, to, since, more,
     agents,
+    days: long ? [{ date: '2026-11-27', input: 0, output: 0, reports: 0 }, { date: '2026-11-28', input: 1_400_000, output: 200_000, reports: 5 }] : [],
     gaffer: [{ provider: 'Made-up provider', model: 'made-up-chat', input: 30_000, output: 4_000, replies: 12 }],
     sessions: [
       session('s1', { title: 'Export the billing API', factory: true, lastAt: now - 5 * minute, input: 80_000, output: 9_000, contextUsed: 90_000, contextSize: 200_000 }),
@@ -48,17 +50,29 @@ function figures(from, to, { since = now - 20 * day, more = false } = {}) {
   }
 }
 
-async function open({ width = 1440, height = 900, touch = false, theme = 'light', machines = [machine('a1', 'studio'), machine('a2', 'laptop')], plans = { a1: accounts([claudePlan, codexKey, opencodePlan, copilotPlan, agyPlan]), a2: accounts([]) }, usage = (from, to) => figures(from, to), scale } = {}) {
-  const asked = [], reads = []
+async function open({ width = 1440, height = 900, touch = false, theme = 'light', machines = [machine('a1', 'studio'), machine('a2', 'laptop')], plans = { a1: accounts([claudePlan, codexKey, opencodePlan, copilotPlan, agyPlan, clinePlan]), a2: accounts([]) }, usage = (from, to) => figures(from, to), scale } = {}) {
+  const asked = [], reads = [], sourceReads = [], balanceReads = []
   const opened = await openWorkspace(browser, { width, height, touch, theme, scale, terminalStatus: active, terminalMachines: machines, sessionFocus: false, routes: {
     '/api/v2/usage': request => { const q = new URL(request.url()).searchParams, from = Number(q.get('from')), to = Number(q.get('to')); asked.push({ from, to }); return usage(from, to, asked.length) },
     '/api/v2/ollama/usage': request => ollama(new URL(request.url()).searchParams.get('range')),
-    '/api/v2/usage/opencode': () => opencodeUsage,
-    ...Object.fromEntries(Object.entries(plans).map(([id, answer]) => [`/api/v2/machines/${id}/accounts`, () => { reads.push(id); return answer }])),
+    '/api/v2/ollama/balance': request => {
+      balanceReads.push(new URL(request.url()).search)
+      return { state: 'ok', lastGoodAt: now, credits: { includedUsd: 0, allowanceUsd: 60, purchasedUsd: 25, renewsAt: new Date(now + day).toISOString() } }
+    },
+    '/api/v2/usage/opencode': request => { sourceReads.push({ tool: 'opencode', query: new URL(request.url()).search }); return opencodeUsage },
+    '/api/v2/usage/cline': request => {
+      sourceReads.push({ tool: 'cline', query: new URL(request.url()).search })
+      return { directories: ['/home/sam/.cline/data'], from: '2026-11-27', to: '2026-11-27', skipped: 0, tasks: 1, totals: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, total: 110 }, days: [], models: [] }
+    },
+    ...Object.fromEntries(Object.entries(plans).flatMap(([id, answer]) => [
+      [`/api/v2/machines/${id}/accounts`, () => { reads.push(id); return answer }],
+      [`/api/v2/machines/${id}/accounts/refresh`, request => { expect(request.method()).toBe('POST'); reads.push(`${id}:refresh`); return answer }],
+    ])),
   } })
   await opened.page.addInitScript(() => { window.EventSource = class { addEventListener() {} close() {} } })
-  return { ...opened, asked, reads }
+  return { ...opened, asked, reads, sourceReads, balanceReads }
 }
+const plan = (page, tool) => page.locator(`[data-usage-plan-agent=${tool}]`)
 const block = (page, tool) => page.locator(`[data-usage-agent=${tool}]`)
 const noSideways = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
 
@@ -82,53 +96,71 @@ try {
   }
 
   if (run('every agent')) {
-    const { page, context, errors, state, reads } = await open()
+    const { page, context, errors, state, reads, asked, sourceReads, balanceReads } = await open()
     await page.goto(`${base}/usage`)
-    // Blocks in the catalogue's order, each always present.
-    await expect(page.locator('[data-usage-agent]')).toHaveCount(AGENTS.length)
-    expect(await page.locator('[data-usage-agent] h3 span:not(.agent-mark)').allInnerTexts()).toEqual(AGENTS.map(([, name]) => name))
+    // Provider allowances load independently of whether any agent has recorded activity.
+    await expect(page.locator('[data-usage-plan-agent]')).toHaveCount(AGENTS.length)
+    await expect(page.getByRole('button', { name: 'Plan limits', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    expect(asked).toEqual([])
     // A plan: the account, the plan and each window, with when it was read and where.
-    const claude = block(page, 'claude')
+    const claude = plan(page, 'claude')
     await expect(claude.locator('.account')).toHaveText('sam@example.test')
     await expect(claude.locator('.pill')).toHaveText('Max plan')
     await expect(claude.locator('.windows li .words').nth(0)).toHaveText(/^Session 81% left · resets in 2 h \d+ min$/)
     await expect(claude.locator('.windows li .words').nth(1)).toHaveText(/^Week 10% left · resets in (2|3) days$/)
     await expect(claude.locator('.windows li').nth(1)).toHaveClass(/low/)
     await expect(claude.getByRole('meter', { name: 'Session left' })).toHaveAttribute('aria-valuenow', '81')
-    await expect(claude.locator('.source').first()).toHaveText('Read on studio 3 min ago.')
+    await expect(claude.locator('.source').first()).toHaveText('Provider reading via studio 3 min ago.')
     // An API key, an agent whose plan reet cannot read, and one that runs only in a terminal.
-    await expect(block(page, 'codex').locator('[data-plan-why]')).toHaveText('Signed in with an API key on studio: there is no plan allowance to read.')
+    await expect(plan(page, 'codex').locator('[data-plan-why]')).toHaveText('Signed in with an API key on studio: there is no plan allowance to read.')
     // OpenCode, Copilot and Antigravity plans are drawn like any other: session, week and month; scoped monthly windows;
     // a scoped window kept from a read the provider slowed down, dimmed, with that line.
-    await expect(block(page, 'opencode').locator('.windows .words')).toHaveText([/^Session 90% left · resets in 3 h$/, 'Week 50% left', /^Month 75% left · resets in 1[12] days$/])
-    await expect(block(page, 'copilot').locator('.windows .words')).toHaveText(['Premium this month 70% left', 'Chat this month 100% left', 'Completions this month 5% left'])
-    await expect(block(page, 'copilot').locator('.windows li').nth(2)).toHaveClass(/low/)
-    await expect(block(page, 'antigravity').locator('.windows .words')).toHaveText(['Other models this week 60% left'])
-    await expect(block(page, 'antigravity').locator('.plan')).toHaveClass(/stale/)
-    await expect(block(page, 'antigravity').locator('[data-plan-note]')).toHaveText("Google Antigravity (AGY)'s provider asked reet to slow down. Showing the figures read 12 min ago.")
-    // Cline: no machine answers for it, so reet cannot read its plan.
-    await expect(block(page, 'cline').locator('[data-plan-why]')).toHaveText("reet can't read this agent's plan.")
+    await expect(plan(page, 'opencode').locator('.windows .words')).toHaveText([/^Session 90% left · resets in 3 h$/, 'Week 50% left', /^Month 75% left · resets in 1[12] days$/])
+    await expect(plan(page, 'copilot').locator('.windows .words')).toHaveText(['Premium this month 70% left', 'Chat this month 100% left', 'Completions this month 5% left'])
+    await expect(plan(page, 'copilot').locator('.windows li').nth(2)).toHaveClass(/low/)
+    await expect(plan(page, 'antigravity').locator('.windows .words')).toHaveText(['Other models this week 60% left'])
+    await expect(plan(page, 'antigravity').locator('.plan')).toHaveClass(/stale/)
+    await expect(plan(page, 'antigravity').locator('[data-plan-note]')).toHaveText("Google Antigravity (AGY)'s provider asked reet to slow down. Showing the figures read 12 min ago.")
+    await expect(plan(page, 'cline').locator('.windows .words')).toHaveText(['Week 80% left'])
+    const balance = page.locator('[data-ollama-balance]')
+    await expect(balance).toContainText('US$0.00 left of US$60.00')
+    await expect(balance).toContainText('US$25.00 left')
+    await page.getByRole('button', { name: 'Check plan limits' }).click()
+    await expect.poll(() => reads.toSorted()).toEqual(['a1', 'a1:refresh', 'a2', 'a2:refresh'])
+    await page.getByRole('button', { name: 'Activity', exact: true }).click()
+    await expect(block(page, 'claude').locator('[data-tokens] [data-figure]')).toHaveText('100k tokens')
+    await expect(block(page, 'claude').locator('[data-tokens] .line')).toHaveText('2 sessions · 1 Factory stage')
+    await expect(block(page, 'claude').locator('[data-tokens] .detail')).toHaveText('Input 90k · Output 10k')
+    await page.getByText('Agents with no reported activity').click()
     await expect(block(page, 'copilot').locator('[data-tokens]')).toHaveText('GitHub Copilot runs only in a terminal here, which reports no token counts.')
-    // Tokens for the period, and an agent that reported nothing in it.
-    await expect(claude.locator('[data-tokens] [data-figure]')).toHaveText('100k tokens')
-    await expect(claude.locator('[data-tokens] .line')).toHaveText('2 sessions · 1 Factory stage')
-    await expect(claude.locator('[data-tokens] .detail')).toHaveText('Input 90k · Output 10k')
     await expect(block(page, 'cline').locator('[data-tokens]')).toHaveText('No tokens reported in this period.')
     // Gaffer, per provider and model.
     await expect(page.locator('[data-usage-gaffer]')).toContainText('Made-up provider · made-up-chat')
     await expect(page.locator('[data-usage-gaffer]')).toContainText('34k tokens')
     await expect(page.locator('[data-usage-gaffer]')).toContainText('12 replies · Input 30k · Output 4,000')
     // Ollama Cloud's instance-account totals, drawn in their own card.
+    await page.getByRole('button', { name: 'Sources', exact: true }).click()
     const cloud = page.locator('[data-ollama-cloud]')
     await expect(cloud.locator('[data-ollama-sentence]')).toHaveText('Ollama Cloud usage for the instance account.')
     await expect(cloud.locator('.figures dd')).toHaveText(['42', 'US$0.42', '90k (0 cached)', '10k'])
     // opencode's own local store, beside the agents' reports.
     const local = page.locator('[data-opencode-usage]')
     await expect(local).toContainText('1,560 tokens · $0.12 across one day, 27 Nov 2026')
-    await expect(local).toContainText('/home/sam/.local/share/opencode')
+    await expect(local).toContainText('Days use Europe/London.')
     await expect(local).toContainText('1 entry was unreadable and left out.')
     await expect(local).toContainText('anthropic · claude-sonnet-4-5')
-    expect(reads.sort()).toEqual(['a1', 'a2'])
+    await expect(page.getByRole('heading', { name: 'Cline on the controller' })).toBeVisible()
+    await expect.poll(() => sourceReads.length).toBe(2)
+    expect(sourceReads.map(x => x.tool).toSorted()).toEqual(['cline', 'opencode'])
+    for (const row of sourceReads) {
+      const params = new URLSearchParams(row.query)
+      expect(params.get('tz')).toBe('Europe/London')
+      expect(Number(params.get('from'))).toBe(asked[0].from)
+      expect(Number(params.get('to'))).toBe(asked[0].to)
+    }
+    await page.getByRole('button', { name: '7 days' }).click()
+    await expect.poll(() => sourceReads.length).toBe(4)
+    expect(balanceReads).toEqual([''])
     expect(state.unexpected).toEqual([])
     expect(errors).toEqual([])
     await context.close()
@@ -138,26 +170,26 @@ try {
     // No sign-in, and a read that failed: each said in one sentence, from what the machines answered.
     const { page, context } = await open({ machines: [machine('a1', 'studio')], plans: { a1: accounts([{ ...claudePlan, limitsState: 'failed', limits: undefined, limitsAt: undefined }, { tool: 'codex', state: 'none', limitsState: 'not_asked' }, { ...opencodePlan, limitsState: 'renew', limits: undefined, limitsAt: undefined }]) } })
     await page.goto(`${base}/usage`)
-    await expect(block(page, 'claude').locator('[data-plan-why]')).toHaveText("Claude Code's provider could not be reached from studio just now.")
-    await expect(block(page, 'codex').locator('[data-plan-why]')).toHaveText('No sign-in found on studio.')
+    await expect(plan(page, 'claude').locator('[data-plan-why]')).toHaveText("Claude Code's provider could not be reached from studio just now.")
+    await expect(plan(page, 'codex').locator('[data-plan-why]')).toHaveText('No sign-in found on studio.')
     // A sign-in that has run out, with no figures kept: say that the agent renews it when it next runs.
-    await expect(block(page, 'opencode').locator('[data-plan-why]')).toHaveText("OpenCode's sign-in on studio has run out; it renews itself the next time OpenCode runs there.")
+    await expect(plan(page, 'opencode').locator('[data-plan-why]')).toHaveText("OpenCode's sign-in on studio has run out; it renews itself the next time OpenCode runs there.")
     await context.close()
     // A machine with terminal access off, and an older reet.
     const off = await open({ machines: [machine('a1', 'studio', false, { terminalEnabled: false })], plans: {} })
     await off.page.goto(`${base}/usage`)
-    await expect(block(off.page, 'claude').locator('[data-plan-why]')).toHaveText("Terminal access is off on studio, so reet doesn't read its agents' sign-ins.")
+    await expect(plan(off.page, 'claude').locator('[data-plan-why]')).toHaveText("Terminal access is off on studio, so reet doesn't read its agents' sign-ins.")
     expect(off.reads).toEqual([])
     await off.context.close()
     const none = await open({ machines: [], plans: {} })
     await none.page.goto(`${base}/usage`)
-    await expect(block(none.page, 'codex').locator('[data-plan-why]')).toHaveText('No connected machine reports sign-ins.')
+    await expect(plan(none.page, 'codex').locator('[data-plan-why]')).toHaveText('No connected machine reports sign-ins.')
     await none.context.close()
   }
 
   if (run('period')) {
     const { page, context, asked } = await open()
-    await page.goto(`${base}/usage`)
+    await page.goto(`${base}/usage?view=activity`)
     const totals = page.locator('[data-usage-totals]')
     await expect(totals).toHaveText('100k tokens across 2 sessions')
     await expect(totals).toHaveAttribute('aria-live', 'polite')
@@ -172,6 +204,8 @@ try {
     await expect(group.getByRole('button', { name: '7 days' })).toHaveAttribute('aria-pressed', 'true')
     await expect(group.getByRole('button', { name: 'Today' })).toHaveAttribute('aria-pressed', 'false')
     await expect(totals).toHaveText('1.6M tokens across 21 sessions')
+    await page.getByText('Reported tokens by day').click()
+    await expect(page.getByRole('row').filter({ hasText: '27 Nov 2026' })).toContainText('No reports')
     expect(asked).toHaveLength(2)
     expect(asked[1].to).toBe(today.to)
     expect(asked[1].to - asked[1].from).toBeGreaterThanOrEqual(7 * day - hour); expect(asked[1].to - asked[1].from).toBeLessThanOrEqual(7 * day + hour)
@@ -193,11 +227,11 @@ try {
 
   if (run('sessions')) {
     const { page, context } = await open({ usage: (from, to) => figures(from, to, { more: true }) })
-    await page.goto(`${base}/usage`)
+    await page.goto(`${base}/usage?view=activity`)
     const section = page.locator('[data-usage-sessions]')
     await expect(section.getByRole('heading', { level: 2, name: 'Sessions in this period' })).toBeVisible()
     const table = section.getByRole('table')
-    await expect(table.getByRole('columnheader')).toHaveText(['Session', 'Agent', 'Model', 'Machine', 'Tokens', 'Context left', 'Last activity'])
+    await expect(table.getByRole('columnheader')).toHaveText(['Session', 'Latest agent', 'Latest model', 'Machine', 'Tokens', 'Context left', 'Last activity'])
     const first = table.locator('tr[data-session=s1]')
     await expect(first.getByRole('link', { name: 'Export the billing API' })).toHaveAttribute('href', '/sessions?session=s1')
     await expect(first).toContainText('Factory')
@@ -214,7 +248,7 @@ try {
     await context.close()
     // On a phone, the same sessions are cards.
     const phone = await open({ width: 390, height: 844, touch: true })
-    await phone.page.goto(`${base}/usage`)
+    await phone.page.goto(`${base}/usage?view=activity`)
     const cards = phone.page.locator('[data-usage-sessions] li[data-session]')
     await expect(cards).toHaveCount(3)
     await expect(phone.page.locator('[data-usage-sessions] table')).toHaveCount(0)
@@ -230,13 +264,13 @@ try {
 
   if (run('empty account')) {
     const { page, context } = await open({ machines: [], plans: {}, usage: (from, to) => ({ from, to, since: 0, agents: zero(), gaffer: [], sessions: [], more: false }) })
-    await page.goto(`${base}/usage`)
+    await page.goto(`${base}/usage?view=activity`)
     await expect(page.locator('[data-usage-totals]')).toHaveText('Nothing has been counted yet. reet counts what your agents report from now on.')
     await expect(page.locator('[data-usage-agent]')).toHaveCount(AGENTS.length)
     for (const [tool] of AGENTS.filter(([, , reports]) => reports === 'chat')) await expect(block(page, tool).locator('[data-tokens]')).toHaveText('No tokens reported in this period.')
     await expect(page.locator('[data-usage-gaffer]')).toContainText('Gaffer made no model requests in this period.')
     await expect(page.locator('[data-usage-sessions]')).toContainText('No session reported tokens in this period.')
-    await expect(page.locator('.closing')).toContainText('reet attaches no price')
+    await expect(page.locator('.closing')).toContainText('Activity covers reports received from reet sessions.')
     expect(await page.locator('.closing').evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14)
     await context.close()
   }
@@ -245,7 +279,7 @@ try {
     let down = false
     const { page, context, asked } = await open({ usage: (from, to) => down ? { status: 503, json: { error: 'down' } } : figures(from, to) })
     await page.clock.install({ time: now })
-    await page.goto(`${base}/usage`)
+    await page.goto(`${base}/usage?view=activity`)
     const totals = page.locator('[data-usage-totals]')
     await expect(totals).toHaveText('100k tokens across 2 sessions')
     // The minute's quiet refresh fails: the figures stay and the page says so, with a way to try again.
@@ -262,13 +296,13 @@ try {
     await context.close()
     // A first read that fails has nothing to keep: the sentence and the button.
     const first = await open({ usage: () => ({ status: 500, json: { error: 'down' } }) })
-    await first.page.goto(`${base}/usage`)
+    await first.page.goto(`${base}/usage?view=activity`)
     await expect(first.page.getByRole('alert')).toContainText('Usage could not be read.')
     await expect(first.page.getByRole('button', { name: 'Try again' })).toBeVisible()
     await first.context.close()
     // A refused session signs out.
     const signedOut = await open({ usage: () => ({ status: 401, json: { error: 'sign in' } }) })
-    await signedOut.page.goto(`${base}/usage`)
+    await signedOut.page.goto(`${base}/usage?view=activity`)
     await expect(signedOut.page.getByRole('heading', { name: /sign in/i }).first()).toBeVisible()
     await signedOut.context.close()
   }
@@ -302,7 +336,7 @@ try {
     for (const [width, touch] of [[320, true], [390, true], [834, true], [1440, false]]) {
       for (const theme of ['light', 'dark']) {
         const { page, context, errors } = await open({ width, height: 900, touch, theme, scale: 2 })
-        await page.goto(`${base}/usage`)
+        await page.goto(`${base}/usage?view=activity`)
         await expect(page.locator('[data-usage-agent]')).toHaveCount(AGENTS.length)
         await expect(page.locator('[data-usage-sessions] [data-session]').first()).toBeVisible()
         expect(await noSideways(page), `${width} ${theme}`).toBe(true)
@@ -317,6 +351,11 @@ try {
         await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab')
         expect(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle)).not.toBe('none')
         await page.screenshot({ path: `${shots}/usage-${width}-${theme}.png`, fullPage: true })
+        for (const [view, ready] of [['Plan limits', '[data-ollama-balance]'], ['Sources', '[data-opencode-usage]']]) {
+          await page.getByRole('button', { name: view, exact: true }).click()
+          await expect(page.locator(ready)).toBeVisible()
+          expect(await noSideways(page), `${view} ${width} ${theme}`).toBe(true)
+        }
         expect(errors).toEqual([])
         await context.close()
       }

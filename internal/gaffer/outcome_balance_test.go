@@ -73,7 +73,7 @@ func TestAWindowThatHasResetSinceItWasReadDoesNotMoveAStage(t *testing.T) {
 	if use, _ := balanceChoice([]terminalproto.AgentAccount{planAccount("claude", read, reset(95, now.Add(time.Minute)), window("week", 40, "")), codex}, first, backup, 0, now); !use {
 		t.Error("a low window that has not reset yet did not move the stage")
 	}
-	if use, why := balanceChoice([]terminalproto.AgentAccount{planAccount("claude", read, window("week", 88, "")), planAccount("codex", read, reset(100, now.Add(-time.Minute)))}, first, backup, 0, now); !use || !strings.HasSuffix(why, "which had 100% left.") {
+	if use, why := balanceChoice([]terminalproto.AgentAccount{planAccount("claude", read, window("week", 88, "")), planAccount("codex", read, reset(100, now.Add(-time.Minute)))}, first, backup, 0, now); !use || !strings.HasSuffix(why, "whose plan figures are too old to go by.") {
 		t.Errorf("a backup whose only window has reset: %v %q", use, why)
 	}
 }

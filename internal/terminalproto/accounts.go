@@ -11,6 +11,9 @@ import (
 // the answer carries a name, a plan word and numbers.
 const AgentAccountsFeature = "agent-accounts-v1"
 
+// AgentAccountIdentityFeature adds an optional opaque provider account key.
+const AgentAccountIdentityFeature = "agent-account-identity-v1"
+
 // SupportsAgentAccounts reports whether the peer advertised agent-accounts-v1.
 func SupportsAgentAccounts(features string) bool {
 	for _, feature := range strings.Split(features, ",") {
@@ -158,11 +161,12 @@ func (l AccountLimit) valid() bool {
 // AgentAccount is what the machine found for one agent. It never carries a
 // token, a key or any part of one.
 type AgentAccount struct {
-	Tool    string        `json:"tool"`
-	State   AccountState  `json:"state"`
-	Method  AccountMethod `json:"method,omitempty"`
-	Account string        `json:"account,omitempty"`
-	Plan    string        `json:"plan,omitempty"`
+	Tool       string        `json:"tool"`
+	State      AccountState  `json:"state"`
+	Method     AccountMethod `json:"method,omitempty"`
+	Account    string        `json:"account,omitempty"`
+	AccountKey string        `json:"accountKey,omitempty"`
+	Plan       string        `json:"plan,omitempty"`
 	// LimitsState is always set. LimitsAt is when Limits were read, in
 	// milliseconds; both are absent when no figures were ever read.
 	LimitsState AccountLimitsState `json:"limitsState"`
@@ -174,12 +178,12 @@ func (a AgentAccount) valid() bool {
 	if !ValidToolV2(a.Tool) || !a.State.Valid() || !a.Method.Valid() || !a.LimitsState.Valid() {
 		return false
 	}
-	if !plainText(a.Account, 128) || !plainText(a.Plan, 32) || a.LimitsAt < 0 || len(a.Limits) > MaxAccountLimits {
+	if !plainText(a.Account, 128) || !plainText(a.AccountKey, 64) || !plainText(a.Plan, 32) || a.LimitsAt < 0 || len(a.Limits) > MaxAccountLimits {
 		return false
 	}
 	// Only a sign-in that was found has a method, a name, a plan or figures.
 	if a.State != AccountSignedIn {
-		bare := a.Method == "" && a.Account == "" && a.Plan == "" && len(a.Limits) == 0 && a.LimitsAt == 0
+		bare := a.Method == "" && a.Account == "" && a.AccountKey == "" && a.Plan == "" && len(a.Limits) == 0 && a.LimitsAt == 0
 		quiet := a.LimitsState == AccountLimitsNotAsked || a.LimitsState == AccountLimitsUnsupported
 		return bare && quiet
 	}
@@ -203,6 +207,16 @@ func (a AgentAccount) valid() bool {
 		}
 	}
 	return true
+}
+
+// ResetSinceRead reports whether a window reset after the provider snapshot.
+func (a AgentAccount) ResetSinceRead(now int64) bool {
+	for _, limit := range a.Limits {
+		if limit.ResetsAt > a.LimitsAt && limit.ResetsAt <= now {
+			return true
+		}
+	}
+	return false
 }
 
 // AccountsReason is a closed reason the connector could not answer at all.

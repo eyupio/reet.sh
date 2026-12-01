@@ -1246,7 +1246,7 @@ func terminalFeatures(cfg AgentConfig) string {
 		features = append(features, terminalproto.RepoListFeature)
 	}
 	if cfg.agentAccounts {
-		features = append(features, terminalproto.AgentAccountsFeature)
+		features = append(features, terminalproto.AgentAccountsFeature, terminalproto.AgentAccountIdentityFeature)
 	}
 	if cfg.clipboard {
 		features = append(features, terminalproto.ClipboardFeature)

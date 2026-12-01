@@ -1,12 +1,14 @@
 package api
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestClineUsageReadsConfiguredHistory(t *testing.T) {
@@ -39,6 +41,11 @@ func TestClineUsageReadsConfiguredHistory(t *testing.T) {
 	models, _ := out["models"].([]any)
 	if len(models) != 2 || models[0].(map[string]any)["model"] != "root-model" || models[1].(map[string]any)["model"] != "root-ext" {
 		t.Fatalf("models: %s", body)
+	}
+	end := time.Date(2026, 11, 6, 0, 0, 0, 0, time.UTC)
+	path := fmt.Sprintf("/api/v2/usage/cline?from=%d&to=%d&tz=Europe%%2FLondon", end.Add(-24*time.Hour).UnixMilli(), end.UnixMilli())
+	if status, bounded, raw := f.do(t, f.cookie, "GET", path, nil); status != http.StatusOK || bounded["tasks"] != float64(0) {
+		t.Fatalf("range outside history: %d %s", status, raw)
 	}
 }
 

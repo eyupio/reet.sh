@@ -29,6 +29,28 @@ func usageEventCount(t *testing.T, s *Store, uid int64) int {
 	return n
 }
 
+func TestUsageDaysUseTheShortUKDayAndKeepZeroReportDays(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	session := usageSession(t, s, uid, a, c, "opencode", "example-model", "Daily report")
+	zone, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := time.Date(2026, 3, 28, 0, 0, 0, 0, zone)
+	shortDay := from.AddDate(0, 0, 1)
+	to := shortDay.AddDate(0, 0, 1)
+	for _, at := range []time.Time{shortDay, to.Add(-time.Millisecond), to} {
+		if err := s.addTerminalSessionUsageAt(uid, session.ID, 3, 2, 0, 0, 0, at.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	days, err := s.UsageDays(uid, from.UnixMilli(), to.UnixMilli(), zone)
+	want := UsageDay{Date: "2026-03-29", Input: 6, Output: 4, Reports: 2}
+	if err != nil || len(days) != 2 || days[0] != (UsageDay{Date: "2026-03-28"}) || days[1] != want {
+		t.Fatalf("daily usage: %+v, %v", days, err)
+	}
+}
+
 func TestUsageEventsAreDatedAndOutliveTheSessionAndItsMachine(t *testing.T) {
 	s, uid, a, c := terminalFixture(t)
 	session := usageSession(t, s, uid, a, c, "opencode", "made-up-large", "Fix the login")

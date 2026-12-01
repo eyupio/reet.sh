@@ -79,6 +79,7 @@ func (r *Reader) claude() signIn {
 			out.account.Account, uuid = label(doc.Account.Email, 128), doc.Account.UUID
 		}
 	}
+	out.account.AccountKey = providerAccountKey("claude", uuid)
 	out.identity = "claude\x00" + uuid + "\x00" + out.account.Account + "\x00" + out.account.Plan
 	return out
 }

@@ -124,7 +124,12 @@ func dedupe(paths []string) []string {
 // quietly; a malformed file beside a healthy task still leaves the task
 // counted and adds one to Skipped.
 func Collect(roots []string) Report {
-	c := &collector{days: map[string]*Totals{}, models: map[string]*Totals{}}
+	return CollectRange(roots, 0, 0, time.UTC)
+}
+
+// CollectRange applies the selected calendar interval before adding events.
+func CollectRange(roots []string, from, to int64, zone *time.Location) Report {
+	c := &collector{from: from, to: to, zone: zone, days: map[string]*Totals{}, models: map[string]*Totals{}}
 	for _, root := range roots {
 		info, err := os.Stat(root)
 		if err != nil || !info.IsDir() {
@@ -139,15 +144,18 @@ func Collect(roots []string) Report {
 }
 
 type collector struct {
-	report Report
-	days   map[string]*Totals
-	models map[string]*Totals
+	from, to int64
+	zone     *time.Location
+	report   Report
+	days     map[string]*Totals
+	models   map[string]*Totals
 }
 
-func (c *collector) add(day, model string, input, output, cacheWrite, cacheRead int64) {
-	if day == "" {
-		return
+func (c *collector) add(at int64, model string, input, output, cacheWrite, cacheRead int64) bool {
+	if at <= 0 || (c.to > 0 && (at < c.from || at >= c.to)) {
+		return false
 	}
+	day := time.UnixMilli(at).In(c.zone).Format("2006-01-02")
 	if model == "" {
 		model = UnknownModel
 	}
@@ -164,6 +172,7 @@ func (c *collector) add(day, model string, input, output, cacheWrite, cacheRead 
 	}
 	m.add(input, output, cacheWrite, cacheRead)
 	c.report.Totals.add(input, output, cacheWrite, cacheRead)
+	return true
 }
 
 func (c *collector) skip() { c.report.Skipped++ }
@@ -194,19 +203,12 @@ func (c *collector) finish() {
 	})
 }
 
-func dayFromMillis(ms int64) string {
-	if ms <= 0 {
-		return ""
-	}
-	return time.UnixMilli(ms).UTC().Format("2006-01-02")
-}
-
-func dayFromISO(value string) string {
+func millisFromISO(value string) int64 {
 	at, err := time.Parse(time.RFC3339Nano, value)
 	if err != nil {
-		return ""
+		return 0
 	}
-	return at.UTC().Format("2006-01-02")
+	return at.UnixMilli()
 }
 
 func intCounter(p *float64) int64 {

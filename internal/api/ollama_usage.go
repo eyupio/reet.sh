@@ -15,10 +15,20 @@ import (
 
 type ollamaUsageReader interface {
 	Usage(ctx context.Context, r ollamacloud.Range) ollamacloud.Result
+	Balance(ctx context.Context) ollamacloud.BalanceResult
 }
 
 func (s *server) registerOllamaUsageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/ollama/usage", s.terminalAccess(s.sameOriginRead(s.ollamaUsage), true))
+	mux.HandleFunc("GET /api/v2/ollama/balance", s.terminalAccess(s.sameOriginRead(s.ollamaBalance), true))
+}
+
+func (s *server) ollamaBalance(w http.ResponseWriter, r *http.Request) {
+	if s.ollama == nil {
+		writeJSON(w, http.StatusOK, ollamacloud.BalanceResult{State: ollamacloud.StateNoKey, CheckedAt: time.Now().UnixMilli()})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.ollama.Balance(r.Context()))
 }
 
 type ollamaUsageTotals struct {

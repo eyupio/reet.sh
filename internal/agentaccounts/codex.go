@@ -52,7 +52,8 @@ func (r *Reader) codex() signIn {
 	var identity struct {
 		Email string `json:"email"`
 		Auth  struct {
-			Plan string `json:"chatgpt_plan_type"`
+			Plan   string `json:"chatgpt_plan_type"`
+			UserID string `json:"chatgpt_user_id"`
 		} `json:"https://api.openai.com/auth"`
 	}
 	if jwtClaims(file.IDToken, &identity) {
@@ -63,6 +64,13 @@ func (r *Reader) codex() signIn {
 		out.expires = time.Unix(file.ExpiresAt, 0)
 	}
 	out.accountID = file.AccountID
+	if file.AccountID != "" {
+		user := identity.Auth.UserID
+		if user == "" {
+			user = out.account.Account
+		}
+		out.account.AccountKey = providerAccountKey("codex", file.AccountID+"\x00"+user)
+	}
 	out.identity = "codex\x00" + file.AccountID + "\x00" + out.account.Account + "\x00" + out.account.Plan
 	return out
 }
@@ -123,29 +131,50 @@ func askCodex(ctx context.Context, r *Reader, s signIn) allowance {
 		ResetAt     float64  `json:"reset_at"`
 		ResetAfter  float64  `json:"reset_after_seconds"`
 	}
-	var doc struct {
-		RateLimit *struct {
-			Primary   *window `json:"primary_window"`
-			Secondary *window `json:"secondary_window"`
-		} `json:"rate_limit"`
+	type windowPair struct {
+		Primary   *window `json:"primary_window"`
+		Secondary *window `json:"secondary_window"`
 	}
-	if json.Unmarshal(body, &doc) != nil || doc.RateLimit == nil {
+	var doc struct {
+		RateLimit  *windowPair `json:"rate_limit"`
+		Additional []struct {
+			Name  string      `json:"limit_name"`
+			Model string      `json:"normal_model_slug"`
+			Limit *windowPair `json:"rate_limit"`
+		} `json:"additional_rate_limits"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
 		return allowance{state: terminalproto.AccountLimitsFailed}
 	}
 	now := r.opts.Now()
 	var limits []terminalproto.AccountLimit
-	for _, w := range []*window{doc.RateLimit.Primary, doc.RateLimit.Secondary} {
-		if w == nil || w.UsedPercent == nil {
-			continue
+	add := func(pair *windowPair, name string) {
+		if pair == nil {
+			return
 		}
-		limit := terminalproto.AccountLimit{Kind: windowKind(w.Seconds), UsedPercent: percent(*w.UsedPercent)}
-		switch {
-		case w.ResetAt > 0 && w.ResetAt < 1e12:
-			limit.ResetsAt = int64(w.ResetAt) * 1000
-		case w.ResetAfter > 0 && w.ResetAfter < 1e9:
-			limit.ResetsAt = now.Add(time.Duration(w.ResetAfter) * time.Second).UnixMilli()
+		for _, w := range []*window{pair.Primary, pair.Secondary} {
+			if w == nil || w.UsedPercent == nil || len(limits) == terminalproto.MaxAccountLimits {
+				continue
+			}
+			limit := terminalproto.AccountLimit{Kind: windowKind(w.Seconds), Label: name, UsedPercent: percent(*w.UsedPercent)}
+			switch {
+			case w.ResetAt > 0 && w.ResetAt < 1e12:
+				limit.ResetsAt = int64(w.ResetAt) * 1000
+			case w.ResetAfter > 0 && w.ResetAfter < 1e9:
+				limit.ResetsAt = now.Add(time.Duration(w.ResetAfter) * time.Second).UnixMilli()
+			}
+			limits = append(limits, limit)
 		}
-		limits = append(limits, limit)
+	}
+	add(doc.RateLimit, "")
+	for _, meter := range doc.Additional {
+		name := label(meter.Model, 32)
+		if name == "" {
+			name = label(meter.Name, 32)
+		}
+		if name != "" {
+			add(meter.Limit, name)
+		}
 	}
 	if len(limits) == 0 {
 		return allowance{state: terminalproto.AccountLimitsFailed}

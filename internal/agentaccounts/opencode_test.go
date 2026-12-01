@@ -119,6 +119,32 @@ func TestOpenCodeKeyIsReadFromItsStoreWithoutChangingIt(t *testing.T) {
 	}
 }
 
+func TestOpenCodeConsoleReadsTheSignedInWorkspace(t *testing.T) {
+	f := newFixture(t)
+	path := filepath.Join(f.home, ".local/share/opencode/opencode.db")
+	openCodeStore(t, path, false, [4]any{"opencode-go", openCodeKey("older"), 1, 1},
+		[4]any{"opencode", rawValue(fmt.Sprintf(`{"type":"oauth","access":%q,"expires":%d,"metadata":{"server":"https://opencode.ai/console","accountID":"user-1","orgID":"workspace-1","orgName":"Studio"}}`, secret, f.now.Add(time.Hour).UnixMilli())), 1, 2})
+	f.openCode.answer(200, openCodeUsage)
+	got := f.one("opencode", true, false)
+	request := f.openCode.last()
+	if request.Header.Get("Authorization") != "Bearer "+secret || request.Header.Get("X-OpenCode-Org-Id") != "workspace-1" {
+		t.Fatal("the OpenCode read did not use the signed-in workspace")
+	}
+	if got.LimitsState != terminalproto.AccountLimitsRead || got.Account != "Studio" || got.AccountKey != providerAccountKey("opencode", "user-1\x00workspace-1") || len(got.Limits) != 3 {
+		t.Fatalf("workspace allowance: %+v", got)
+	}
+}
+
+func TestOpenCodeDoesNotSendCustomConsoleCredentialsToThePublicService(t *testing.T) {
+	f := newFixture(t)
+	openCodeStore(t, filepath.Join(f.home, ".local/share/opencode/opencode.db"), false,
+		[4]any{"opencode", rawValue(`{"type":"oauth","access":"example","metadata":{"server":"https://other.example/console","orgID":"workspace-1"}}`), 1, 1})
+	got := f.one("opencode", true, false)
+	if got.State != terminalproto.AccountUnreadable || f.openCode.count() != 0 {
+		t.Fatalf("custom Console sign-in: %+v", got)
+	}
+}
+
 func TestOpenCodeStoreInUseIsReadBesideOpenCode(t *testing.T) {
 	f := newFixture(t)
 	path := filepath.Join(f.home, ".local/share/opencode/opencode.db")

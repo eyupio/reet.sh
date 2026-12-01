@@ -34,7 +34,7 @@ func TestAntigravitySignInAndLimits(t *testing.T) {
 		f := newFixture(t)
 		f.write(antigravityFile, file(antigravityToken(f.now.Add(time.Hour))))
 		a := f.one("antigravity", false, false)
-		want := terminalproto.AgentAccount{Tool: "antigravity", State: terminalproto.AccountSignedIn, Method: terminalproto.AccountSubscription, Account: "person@example.com", LimitsState: terminalproto.AccountLimitsNotAsked}
+		want := terminalproto.AgentAccount{Tool: "antigravity", State: terminalproto.AccountSignedIn, Method: terminalproto.AccountSubscription, Account: "person@example.com", AccountKey: providerAccountKey("antigravity", "1234567890"), LimitsState: terminalproto.AccountLimitsNotAsked}
 		if fmt.Sprint(a) != fmt.Sprint(want) {
 			t.Fatalf("%s: antigravity = %+v, want %+v", name, a, want)
 		}

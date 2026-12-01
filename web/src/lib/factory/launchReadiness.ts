@@ -21,7 +21,7 @@ export type Fact = {
 /** Where the agent came from: the saved crew's tier, the outcome's own agent, the person's change in this dialog, the
  *  outcome's agent because the saved crew's is not on this machine, a pathway stage's own agent, or a crew not read. */
 export type AgentSource = 'saved' | 'outcome' | 'chosen' | 'order' | 'fallback' | 'pathway' | 'unknown'
-export type Choice = { tool: string; model: string; effort?: string }
+export type Choice = { tool: string; model: string; effort?: string; provider?: string }
 export type SpareReadiness = {
   agent: string; model: string; effort: string
   /** Balancing can use it: on this machine and signed in. After a usage limit the next backup is tried whatever this says. */
@@ -93,6 +93,7 @@ const fact = (state: FactState, label: string, text = label, flags: Pick<Fact, '
 const capital = (word: string) => word ? word[0].toUpperCase() + word.slice(1) : ''
 /** The accounts the controller holds for the machine, whether or not the latest read succeeded. */
 const kept = (accounts: MachineAccounts | null | undefined): AgentAccount[] => accounts?.accounts ?? []
+const usesPlan = (choice: Choice) => choice.tool !== 'cline' || ['cline-pass', 'clinepass'].includes(choice.provider || choice.model.split('/')[0])
 
 export function agentSource(input: Pick<ReadinessInput, 'saved' | 'edited' | 'member' | 'tools' | 'origin' | 'suggested'>): AgentSource {
   const { saved, edited, member, tools, origin } = input
@@ -119,7 +120,7 @@ function sourceFact(source: AgentSource, input: ReadinessInput): Fact {
 /** Plan figures of one agent, as the server judges them: read over six hours ago, they decide nothing. */
 function figures(account: AgentAccount | undefined, now: number): 'fresh' | 'stale' | 'absent' {
   if (!account || account.state !== 'signed_in' || !planLeft(account, now)) return 'absent'
-  return !account.limitsAt || now - account.limitsAt > BALANCE_FRESH_MS ? 'stale' : 'fresh'
+  return account.limitsState !== 'read' || !account.limitsAt || now - account.limitsAt > BALANCE_FRESH_MS || account.limits?.every(limit => limit.resetsAt && limit.resetsAt <= now) ? 'stale' : 'fresh'
 }
 
 function signInFact(input: ReadinessInput): Fact {
@@ -127,9 +128,11 @@ function signInFact(input: ReadinessInput): Fact {
   if (accounts === undefined) return fact('unavailable', 'Sign-in', 'Reading the machine’s sign-ins…', { pending: true })
   const account = accountFor({ accounts: kept(accounts) }, member.tool)
   if (accounts === null || (!account && accounts.state !== 'read' && !kept(accounts).length)) return fact('unavailable', 'Sign-in not read', accounts?.sentence || 'reet could not read the sign-ins on this machine.')
-  // The machine's read covers only the agents it has a reader for (not Cline). Nothing to look at, nothing to fix.
+  // The machine's read covers the agents this connector version recognises.
   if (!account) return fact('unavailable', 'Sign-in not reported', `${host} does not report ${agent}’s sign-in, so reet cannot tell. It is not needed to start.`, { quiet: true })
-  if (account.state === 'none') return fact('missing', 'No sign-in found', startHint(account, agent, host))
+  if (account.state === 'none') return account.tool === 'cline'
+    ? fact('unavailable', 'ClinePass sign-in not reported', signInLine(account), { quiet: true })
+    : fact('missing', 'No sign-in found', startHint(account, agent, host))
   if (account.state === 'unreadable') return fact('unavailable', 'Sign-in unreadable', signInLine(account))
   const line = [signInLine(account), limitsNote(account, agent, now)].filter(Boolean).join('. ')
   // Only the read itself is not current: what the controller kept is still what balancing goes by.
@@ -176,6 +179,7 @@ function spareReadiness(spare: Choice, first: AgentAccount | undefined, input: R
   const no = (reason: string): SpareReadiness => ({ ...out, eligible: false, balances: false, pending: false, verdict: 'balancing will not use it', reason: `${reason} It is still tried after a usage limit, and is likely to be refused there.` })
   const yes = (balances: boolean, reason: string, verdict = balances ? 'can take over' : 'takes over only after a usage limit'): SpareReadiness => ({ ...out, eligible: true, balances, pending: false, verdict, reason })
   if (!input.tools.includes(spare.tool)) return no(`${agent} is not on ${host}.`)
+  if (!usesPlan(spare) || !usesPlan(input.member)) return yes(false, 'ClinePass plan figures apply to stages using the ClinePass provider.')
   if (accounts === undefined) return { ...yes(false, 'Reading plan figures…'), pending: true }
   const account = accountFor({ accounts: kept(accounts) }, spare.tool)
   if (account && account.state !== 'signed_in') return no(`${signInLine(account)}.`)

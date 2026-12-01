@@ -10,6 +10,10 @@ name: Cleanup Old Artifacts
 # cannot be read, or whose run is still going, is kept: a later job in a running
 # run may still download it.
 #
+# The pool's connection to api.github.com drops now and then ("dial tcp ...: i/o
+# timeout", or a 502). .github/scripts/gh-retry.sh makes the script try such a
+# call again a few times before the job fails; any other failure still stops it.
+#
 # A manual run is a dry run unless asked otherwise. The scheduled run deletes
 # for real.
 
@@ -47,6 +51,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+      - name: Test the retry
+        run: .github/scripts/gh-retry-test.sh
       - name: Test the prune
         run: .github/scripts/artifacts-prune-test.sh
       - name: Delete old unreferenced artifacts

@@ -8,6 +8,8 @@
 # is tagged, younger than KEEP_DAYS, or a child of a kept index. Deletes nothing
 # if any manifest cannot be read.
 set -euo pipefail
+# shellcheck source-path=SCRIPTDIR source=gh-retry.sh
+source "$(dirname "${BASH_SOURCE[0]}")/gh-retry.sh"
 
 # Overridable by the test script.
 list_versions() { # prints a JSON array of {id,name,created_at,tags}

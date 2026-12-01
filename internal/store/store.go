@@ -299,6 +299,16 @@ var schemaV12 = []string{
 		token_hash TEXT PRIMARY KEY, email TEXT NOT NULL, role TEXT NOT NULL,
 		created_by INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)`,
 	`CREATE INDEX IF NOT EXISTS idx_api_tokens_user ON api_tokens(user_id)`,
+	// The owner's grant to the person or script that looks after the
+	// controller. user_id is the owner who made it; it is not an account's own
+	// token, so it has its own table and a personal token's hash never matches.
+	`CREATE TABLE IF NOT EXISTS operator_tokens (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL,
+		expires_at INTEGER NOT NULL DEFAULT 0,
+		last_used_at INTEGER NOT NULL DEFAULT 0, revoked_at INTEGER NOT NULL DEFAULT 0)`,
+	`CREATE INDEX IF NOT EXISTS idx_operator_tokens_user ON operator_tokens(user_id)`,
 	`CREATE INDEX IF NOT EXISTS idx_invites_expires ON invites(expires_at)`,
 	`CREATE TABLE IF NOT EXISTS enrol_codes (
 		hash TEXT PRIMARY KEY,

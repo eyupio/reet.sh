@@ -397,21 +397,21 @@ try{
    // The Projects panel's running count leaves the desk sessions out too, so it matches what Home lists.
    await expect(page.locator('aside.rail')).toContainText('portal')
    await expect(page.locator('aside.rail')).not.toContainText('5 running')
-    // Neither Continue working nor the board lists a desk session, even one whose Factory pipeline is working.
-    const views=page.getByRole('group',{name:'Home view',exact:true})
-    await views.getByRole('button',{name:'Continue working',exact:true}).click()
-    const resume=page.getByRole('region',{name:'Continue working',exact:true})
-    await expect(resume.locator('li',{hasText:'Rename tunlx hosts'})).toBeVisible()
-    for(const title of ['Desk idle shell','Desk deploy check','Desk finished run','Export button'])await expect(resume).not.toContainText(title)
-    await views.getByRole('button',{name:'Planning board',exact:true}).click()
-    await expect(page.locator('.session-card',{hasText:'Rename tunlx hosts'})).toBeVisible()
-    for(const title of ['Desk idle shell','Desk deploy check','Desk finished run','Export button'])await expect(page.locator('.session-card',{hasText:title})).toHaveCount(0)
-    // The working Factory pipeline still shows as a Factory item, and the desk still holds its session.
-    await expect(head(page,'Factory, working without you')).toContainText('Export button')
-    await page.screenshot({path:`${shots}/home-desk-1440.png`,fullPage:true})
-    await page.goto(`${base}/desks/desk1`)
-    await expect(page.getByText('Export button',{exact:true}).first()).toBeVisible()
-    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
+   // Neither Continue working nor the board lists a desk session, even one whose Factory pipeline is working.
+   const views=page.getByRole('group',{name:'Home view',exact:true})
+   await views.getByRole('button',{name:'Continue working',exact:true}).click()
+   const resume=page.getByRole('region',{name:'Continue working',exact:true})
+   await expect(resume.locator('li',{hasText:'Rename tunlx hosts'})).toBeVisible()
+   for(const title of ['Desk idle shell','Desk deploy check','Desk finished run','Export button'])await expect(resume).not.toContainText(title)
+   await views.getByRole('button',{name:'Planning board',exact:true}).click()
+   await expect(page.locator('.session-card',{hasText:'Rename tunlx hosts'})).toBeVisible()
+   for(const title of ['Desk idle shell','Desk deploy check','Desk finished run','Export button'])await expect(page.locator('.session-card',{hasText:title})).toHaveCount(0)
+   // The working Factory pipeline still shows as a Factory item, and the desk still holds its session.
+   await expect(head(page,'Factory, working without you')).toContainText('Export button')
+   await page.screenshot({path:`${shots}/home-desk-1440.png`,fullPage:true})
+   await page.goto(`${base}/desks/desk1`)
+   await expect(page.getByText('Export button',{exact:true}).first()).toBeVisible()
+   expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  }
  // On a phone the waiting desk session is a card that names its desk and opens on it.

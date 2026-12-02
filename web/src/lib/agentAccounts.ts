@@ -12,7 +12,7 @@ export type MachineAccounts = { state: 'read' | 'offline' | 'update' | 'off' | '
 export type LimitLine = { key: string; name: string; left: number; low: boolean; text: string; resets: string; expired?: boolean }
 
 /** What reet reads of each agent's plan, said once for Settings > Agents and the Usage page. */
-export const PLAN_LIMITS_HELP = "Each of your machines with terminal access on uses an agent's own sign-in to ask that agent's provider how much of your plan is left. The sign-in stays on the machine and is never renewed by reet; the controller is sent the account's name, the plan and percentages. This is done for the agents reet can read a plan for."
+export const PLAN_LIMITS_HELP = "Each of your machines with terminal access on uses an agent's own sign-in to ask that agent's provider how much of your plan is left. The sign-in stays on the machine; the controller is sent the account's name, the plan and percentages. This is done for the agents reet can read a plan for."
 
 /** At or under this share of a window left, the figure is marked low. */
 export const LOW_LIMIT_PERCENT = 15
@@ -132,7 +132,7 @@ export function readAgo(at: number | null | undefined, now: number): string {
 export function limitsNote(account: AgentAccount | undefined, agent: string, now: number): string {
   if (!account) return ''
   const why: Record<string, string> = {
-    renew: `${agent}'s sign-in needs renewing before its limits can be read. Start ${agent} on this machine once; reet never renews a sign-in itself.`,
+    renew: `${agent}'s sign-in needs renewing before its limits can be read. Start ${agent} on this machine once.`,
     refused: `${agent}'s provider refused the sign-in when asked for its limits.`,
     rate_limited: `${agent}'s provider asked reet to slow down.`,
     failed: `This machine couldn't read ${agent}'s limits just now.`,

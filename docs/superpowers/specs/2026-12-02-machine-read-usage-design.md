@@ -72,7 +72,7 @@ What each agent's own client does was read from its published client (versions: 
 | --- | --- | --- |
 | Codex | `POST https://auth.openai.com/oauth/token`, JSON `{client_id, grant_type: refresh_token, refresh_token}` | Answer may carry new `id_token`, `access_token`, `refresh_token`; written into `auth.json` (0600) with `last_refresh`. A running Codex reloads `auth.json` from disk on a refused request before renewing itself. |
 | Claude Code | `POST https://platform.claude.com/v1/oauth/token`, JSON `{grant_type: refresh_token, refresh_token, client_id, scope}` | Renewal token rotates. Claude Code takes a lock in its folder, reads the file again, and treats a changed token as "another process renewed". reet takes the same lock. |
-| Cline | `POST https://api.cline.bot/api/v1/auth/refresh`, JSON `{refreshToken, grantType: refresh_token}` | Written back to `providers.json`. |
+| Cline | not built | The request is `POST https://api.cline.bot/api/v1/auth/refresh`, JSON `{refreshToken, grantType: refresh_token}`, but how its client saves the answer in `providers.json` could not be confirmed, and a sign-in file is no place to guess. |
 | Google Antigravity | not built | Its renewal needs the client's own Google credentials, which I could not confirm. It keeps saying the sign-in has run out. |
 | OpenCode, Copilot | not needed | Their credentials read here do not expire this way. |
 

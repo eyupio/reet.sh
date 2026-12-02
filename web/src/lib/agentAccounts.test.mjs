@@ -132,8 +132,8 @@ test('why there are no new figures is said, with the age of the last ones', () =
   const kept = { limits, limitsAt: now - 12 * minute }
   assert.equal(a.limitsNote(signedIn({ limitsState: 'read', ...kept }), 'Claude Code', now), '')
   assert.equal(a.limitsNote(signedIn(), 'Claude Code', now), '')
-  assert.equal(a.limitsNote(signedIn({ limitsState: 'renew' }), 'Claude Code', now), "Claude Code's sign-in needs renewing before its limits can be read. Start Claude Code on this machine once; reet never renews a sign-in itself.")
-  assert.equal(a.limitsNote(signedIn({ limitsState: 'renew', ...kept }), 'Claude Code', now), "Claude Code's sign-in needs renewing before its limits can be read. Start Claude Code on this machine once; reet never renews a sign-in itself. Showing the figures read 12 min ago.")
+  assert.equal(a.limitsNote(signedIn({ limitsState: 'renew' }), 'Claude Code', now), "Claude Code's sign-in needs renewing before its limits can be read. Start Claude Code on this machine once.")
+  assert.equal(a.limitsNote(signedIn({ limitsState: 'renew', ...kept }), 'Claude Code', now), "Claude Code's sign-in needs renewing before its limits can be read. Start Claude Code on this machine once. Showing the figures read 12 min ago.")
   assert.equal(a.limitsNote(signedIn({ limitsState: 'refused' }), 'Codex', now), "Codex's provider refused the sign-in when asked for its limits.")
   assert.equal(a.limitsNote(signedIn({ limitsState: 'rate_limited', ...kept }), 'Codex', now), "Codex's provider asked reet to slow down. Showing the figures read 12 min ago.")
   assert.equal(a.limitsNote(signedIn({ limitsState: 'failed' }), 'Codex', now), "This machine couldn't read Codex's limits just now.")

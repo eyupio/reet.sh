@@ -91,15 +91,26 @@ not published interfaces and can change or close without notice; when an answer 
 reports a failure and keeps the last figures it read. The Copilot request presents itself as an editor's Copilot Chat
 (its `User-Agent`, `Editor-Version`, `Editor-Plugin-Version` and `X-GitHub-Api-Version` headers), because the endpoint
 answers nothing else. The Antigravity request likewise names itself as the agent's own client (`User-Agent:
-antigravity`). A token is only ever sent to its own provider, and reet never refreshes one.
+antigravity`). A token is only ever sent to its own provider.
 
 ## The rules the machine keeps
 
 - **The sign-in stays on the machine.** It is put in the `Authorization` header of that one request and nowhere else:
   it is never returned, logged or put in an error, and the protocol's answer has no field it could travel in.
-- **A sign-in is never renewed or rewritten.** Agents rotate their renewal tokens, so renewing one from outside can
-  sign the agent out. A token that has run out is reported as needing renewal, which the agent does itself the next
-  time it runs: start it on the machine once. Nothing is sent with a token that expires within 30 seconds.
+- **A sign-in that has run out is renewed on the machine, for Claude Code and Codex.** An agent's access token lasts
+  hours and the agent renews it only when it runs, so an idle machine would have nothing to ask with. reet renews it
+  as the agent's own client does (`POST https://platform.claude.com/v1/oauth/token` for Claude Code,
+  `POST https://auth.openai.com/oauth/token` for Codex, each with the agent's own client id and its renewal token)
+  and saves the answer in the agent's own file, replaced whole by rename at mode 0600 with every other field kept.
+  Before renewing, reet reads the file again and uses a token that changed meanwhile; for Claude Code it holds the
+  locks Claude Code itself holds while renewing (`.oauth_refresh.lock` in its folder and the folder's name with
+  `.lock`) and renews nothing while they are held. The place to save is made ready before the provider is asked. A
+  renewal the provider refuses is never tried again with that token; a failed one waits five minutes. A sign-in
+  held only in the macOS keychain is not renewed. Both agents read their file again when it changes or a request is
+  refused, so a running agent takes up the renewed sign-in.
+- **Cline, Google Antigravity and OpenCode sign-ins are not renewed.** One that has run out is reported as needing
+  renewal, which the agent does itself the next time it runs: start it on the machine once. Nothing is sent with a
+  token that expires within 30 seconds.
 - **No redirect is followed**, so a sign-in is never sent on to another host.
 - **Providers are asked sparingly.** Figures answer for five minutes; a provider is asked at most once in 30 seconds
   for an agent, a pressed **Check sign-ins** included; a failure stands for a minute before an unprompted retry, and a
@@ -169,4 +180,4 @@ install of those agents at all.
 `unsupported` means an API key, which has no plan, or a plan sign-in whose provider said it has no plan with limits
 to read (an OpenCode key without Go, a GitHub account without Copilot, a plan with every window unlimited).
 
-Each connector reads the active sign-in it can discover. Sign-in and renewal remain in the agent's own client.
+Each connector reads the active sign-in it can discover. Signing in remains in the agent's own client.

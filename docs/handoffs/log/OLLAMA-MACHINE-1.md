@@ -16,6 +16,9 @@ What changed.
 - `terminalproto.OllamaAccountFeature` (`ollama-account-v1`): the tool id `ollama` is not an agent reet starts, so
   `AgentAccount.valid` admits it by name, and the connector leaves the entry out for a controller that did not
   advertise the feature (`internal/terminalagent/conn_accounts.go`), whose decoder would refuse the whole answer.
+- `internal/agenthealth/agent.go` carries the feature from what the controller advertised to the terminal
+  dispatcher (`cfg.ollamaAccount`), as it does the account identity feature. The first push left this out, so the
+  entry was stripped on every real connection; a review caught it.
 - Controller: `GET /api/v2/ollama/balance`, `ollamacloud` balance code and `OllamaCloudBalance.svelte` are gone. The
   Usage page lists `ollama` among its plan cards. The Sources activity card stays for a controller with its own key
   and is hidden when it has none (`OllamaCloudUsage.svelte`).

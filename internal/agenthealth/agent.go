@@ -78,6 +78,7 @@ type AgentConfig struct {
 	repoList           bool
 	agentAccounts      bool
 	accountIdentity    bool
+	ollamaAccount      bool
 	browseAllowed      bool
 	clipboard          bool
 	clipboardAllowed   bool
@@ -1116,6 +1117,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.repoList = terminalproto.SupportsRepoList(advertised)
 	cfg.agentAccounts = terminalproto.SupportsAgentAccounts(advertised)
 	cfg.accountIdentity = cfg.agentAccounts && terminalproto.ParseFeatures(advertised).Has(terminalproto.AgentAccountIdentityFeature)
+	cfg.ollamaAccount = cfg.agentAccounts && terminalproto.ParseFeatures(advertised).Has(terminalproto.OllamaAccountFeature)
 	cfg.clipboard = terminalproto.SupportsClipboard(advertised)
 	cfg.uploads = terminalproto.SupportsUpload(advertised)
 	cfg.models = terminalproto.SupportsModels(advertised)
@@ -1252,6 +1254,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.accountIdentity {
 		features = append(features, terminalproto.AgentAccountIdentityFeature)
+	}
+	if cfg.ollamaAccount {
+		features = append(features, terminalproto.OllamaAccountFeature)
 	}
 	if cfg.clipboard {
 		features = append(features, terminalproto.ClipboardFeature)

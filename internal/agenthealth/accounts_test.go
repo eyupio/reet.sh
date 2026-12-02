@@ -82,6 +82,20 @@ func TestAccountIdentityIsSentOnlyToControllersThatAdvertiseIt(t *testing.T) {
 	}
 }
 
+// The Ollama Cloud entry is an id an older controller refuses, so the
+// connector's dispatcher is told to send it only when the controller said it
+// takes it. Without this the entry is stripped on every connection.
+func TestOllamaAccountIsSentOnlyToControllersThatAdvertiseIt(t *testing.T) {
+	base, ollama := terminalproto.AgentAccountsFeature, terminalproto.OllamaAccountFeature
+	for advertised, want := range map[string]bool{base: false, ollama: false, base + "," + ollama: true} {
+		var cfg AgentConfig
+		negotiateFeatures(&cfg, advertised)
+		if got := terminalproto.ParseFeatures(terminalFeatures(cfg)).Has(ollama); got != want {
+			t.Fatalf("%q: Ollama account negotiated = %v, want %v", advertised, got, want)
+		}
+	}
+}
+
 // A sign-in request the connector would not advertise now is answered off
 // here, from the terminal opt-in read again; one it would, or one that was
 // never negotiated (a protocol error there), goes to the terminal handler.

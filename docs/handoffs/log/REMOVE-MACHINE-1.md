@@ -18,5 +18,6 @@ What changed.
 What was checked. `go test ./internal/store ./internal/api -run 'Forget|Revoke|Machine|Sync'`, `npm test`,
 `npx svelte-check`. `TestForgetMachineKeepsDeskPanes` became `TestForgetMachineEndsItsEnrolment`.
 
-What was not checked. No browser suite was run; `control.e2e.mjs` and `phone-dialogs.e2e.mjs` had their button names
-updated by hand. The route and the audit action keep their old names (`DELETE /api/v2/machines`, `forget-machine`).
+`control.e2e.mjs` and `phone-dialogs.e2e.mjs` pass against a built UI with the new button names.
+
+What was not checked. No browser test presses the new button on a Sync row. The route and the audit action keep their old names (`DELETE /api/v2/machines`, `forget-machine`).

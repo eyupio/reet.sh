@@ -31,5 +31,5 @@ reported on the page (no protocol state for it).
 
 Not built. Cline (its request is known, how its client saves the answer is not), Google Antigravity (needs the
 client's own Google credentials), a sign-in held only in the macOS keychain, and Windows (the connector's accounts
-handler is `linux || darwin`). `agent-accounts.e2e.mjs` and `account.e2e.mjs` had a sentence updated by hand and
-were not run.
+handler is `linux || darwin`). `agent-accounts.e2e.mjs` and `account.e2e.mjs` had a sentence updated and pass
+against a built UI.

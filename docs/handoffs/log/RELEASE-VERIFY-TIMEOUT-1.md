@@ -40,9 +40,9 @@ What stays.
 - The growth itself. 120 minutes is a margin, not a ceiling for ever. If `internal/api` passes about 90 minutes in `verify`, the
   other two ways are the next step.
 - `verify` still repeats the suite that `image` runs on every main push (the repeat on pull requests was removed earlier).
-- `image`'s shards are thin in the same way and were not changed. `scripts/ci-go-shard.sh` gives the `api` and `gaffer` halves 40
-  minutes each, and on the main run for the merge of #1023 the `go (api-1)` and `go (api-2)` jobs took 33 and 38 minutes with their
-  setup. No shard has failed on its limit. The script's header (`api` about 26 minutes, `gaffer` 21, `store` 10) is out of date.
+- `image`'s shards were not changed. This entry first called them thin, comparing job times with a per-package limit; their
+  package test times are at most 73% of it (see RELEASE-VERIFY-TIMEOUT-2). The header of `scripts/ci-go-shard.sh` (`api` about
+  26 minutes, `gaffer` 21, `store` 10) is out of date.
 
 What was checked.
 

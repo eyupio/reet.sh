@@ -61,16 +61,17 @@
   // so only typed messages and the terminal tools beneath it are offered.
   const terminalOnly = $derived(!!scope && !$gafferSessionContext?.structured)
   let terminalPermission = $state<TerminalPermission | null>(null), terminalPermissionBusy = $state(false), terminalPermissionError = $state('')
-  let allowCommandForSession = $state(false)
+  let allowCommandForSession = $state<Record<string, boolean>>({})
+  const allowForSession = (tool: string) => allowCommandForSession[tool] === true
   const current = $derived(loadedScope === scope ? view : null)
   // Which stage follow-up the running goal came from, if any: the chat names it so the person can see what Gaffer is doing.
   const following = $derived(activeFollow(current))
   // A reet tool Gaffer asked to use waits on its turn for the person's answer.
   let answering = $state('')
   const toolArgs = (raw: string) => { try { return JSON.stringify(JSON.parse(raw), null, 2) } catch { return raw } }
-  async function answerTool(turn: string, tool: string, approve: boolean, forSession = false) {
+  async function answerTool(turn: string, tool: string, approve: boolean) {
     if (!view || answering) return
-    const conversation = view.conversation.id
+    const conversation = view.conversation.id, forSession = approve && allowForSession(tool)
     answering = tool; error = ''; said = ''
     try {
       const next = await answerGafferTool(conversation, turn, tool, approve, forSession)
@@ -80,7 +81,8 @@
       error = e instanceof Error ? e.message : 'That answer was not saved.'
       if (e instanceof ApiError && e.status === 409) void refreshTerminalPermission()
     }
-    answering = ''; allowCommandForSession = false
+    delete allowCommandForSession[tool]
+    answering = ''
   }
   async function refreshTerminalPermission() {
     if (!terminalOnly || !scope) { terminalPermission = null; return }
@@ -188,7 +190,7 @@
       ])
       if (mine !== epoch || controller.signal.aborted) return
       settings = configuration; view = conversation; loadedScope = key
-      terminalPermission = null; terminalPermissionError = ''; allowCommandForSession = false
+      terminalPermission = null; terminalPermissionError = ''; allowCommandForSession = {}
       if (terminalOnly) { try { terminalPermission = await getTerminalPermission(key, controller.signal) } catch (e) { if (!(e instanceof ApiError && e.status === 401)) terminalPermissionError = e instanceof Error ? e.message : 'The terminal permission could not be read.' } }
       if (mine !== epoch || controller.signal.aborted) return
       providerId = conversation?.conversation.providerId ?? configuration.providers.find(p => p.isDefault)?.id ?? ''
@@ -452,8 +454,8 @@
                 {#if tool.terminalAction?.kind === 'command'}<pre class="terminal-command">{tool.terminalAction.command}</pre>{/if}
                 {#if tool.args && tool.args !== '{}'}<pre class="tool-args" aria-label={`Arguments for ${tool.name}`}>{toolArgs(tool.args)}</pre>{/if}
                 {#if tool.state === 'pending'}<p class="note">Nothing has run. Approve runs exactly this {tool.terminalAction?.kind === 'command' ? 'command' : 'call'} once.</p>
-                  {#if tool.terminalAction?.kind === 'command'}<label class="allow-session"><input type="checkbox" bind:checked={allowCommandForSession} /> Allow commands in this session from now on</label>{/if}
-                  <div class="tool-actions"><button class="btn primary" type="button" disabled={!!answering} onclick={() => void answerTool(turn.id, tool.id, true, allowCommandForSession)}>{answering === tool.id ? 'Running…' : 'Approve'}</button><button class="btn" type="button" disabled={!!answering} onclick={() => void answerTool(turn.id, tool.id, false)}>Decline</button></div>
+                  {#if tool.terminalAction?.kind === 'command'}<label class="allow-session"><input type="checkbox" bind:checked={allowCommandForSession[tool.id]} /> Allow commands in this session from now on</label>{/if}
+                  <div class="tool-actions"><button class="btn primary" type="button" disabled={!!answering} onclick={() => void answerTool(turn.id, tool.id, true)}>{answering === tool.id ? 'Running…' : 'Approve'}</button><button class="btn" type="button" disabled={!!answering} onclick={() => void answerTool(turn.id, tool.id, false)}>Decline</button></div>
                 {:else if tool.result}<details class="tool-result"><summary>{tool.state === 'failed' ? 'Why it failed' : 'Result'}</summary><pre>{tool.result}</pre></details>{/if}
               </div>{/each}
               {#if turn.workerGrantRevision&&turn.state!=='running'&&!updating&&!loading&&!streamError&&!current?.messages?.some(m=>m.turnId===turn.id)}<p class="note">No worker instruction was queued for this request.</p>{/if}

@@ -58,6 +58,8 @@ try{
   await expect(design).toBeVisible();await design.click()
   const buddy=w.page.locator('[data-skill-buddy]')
   await expect(buddy.getByRole('heading',{name:'Skills for design'})).toBeVisible()
+  // While nothing waits for the person the suggestions are one folded line, opened to read them.
+  await buddy.getByRole('button',{name:'See skills',exact:true}).click()
   await expect(buddy.getByText('The pin for library:archived-skill was skipped: that skill is not available here.')).toBeVisible()
   await buddy.getByRole('button',{name:'Review skill',exact:true}).click()
   await expect(buddy.locator('pre')).toContainText('CC BY 4.0')

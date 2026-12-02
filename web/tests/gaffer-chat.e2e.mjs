@@ -210,6 +210,7 @@ try{
  await scoped.page.getByRole('button',{name:'Ask Gaffer',exact:true}).click()
  const terminal=panel(scoped.page),permission=terminal.getByLabel('Terminal command permission')
  await expect(permission).toHaveValue('read')
+ await expect(terminal.getByRole('button',{name:'Context',exact:true})).toHaveCount(0)
  await expect(permission.locator('option')).toHaveText(['Off','Ask first','Allow'])
  await permission.selectOption('propose');await expect(permission).toHaveValue('propose')
  await permission.selectOption('update');await expect(permission).toHaveValue('update')

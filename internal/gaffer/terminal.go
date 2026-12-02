@@ -241,7 +241,7 @@ func terminalAction(conversation store.GafferConversation, name, args string) (T
 		}
 		action.Kind, action.View, action.Path = "inspect", in.View, in.Path
 	case "reet_terminal_run":
-		if strings.TrimSpace(in.Command) == "" || len(in.Command) > 8000 || !utf8.ValidString(in.Command) || strings.ContainsRune(in.Command, 0) {
+		if strings.TrimSpace(in.Command) == "" || len(in.Command) > terminalproto.MaxTerminalCommandBytes || !utf8.ValidString(in.Command) || strings.ContainsRune(in.Command, 0) {
 			return TerminalAction{}, invalid("tool", "Write one command of up to 8,000 UTF-8 bytes without NUL characters.")
 		}
 		action.Kind, action.Command = "command", in.Command

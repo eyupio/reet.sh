@@ -43,11 +43,6 @@ func terminalCommandPeer(t *testing.T, caps terminalproto.Capabilities) (*Broker
 			*asked = append(*asked, op)
 			mu.Unlock()
 			reply.Body = terminalproto.Result{Code: terminalproto.OK}
-		case *terminalproto.TerminalCommand:
-			mu.Lock()
-			*asked = append(*asked, *op)
-			mu.Unlock()
-			reply.Body = terminalproto.Result{Code: terminalproto.OK}
 		default:
 			reply.Body = terminalproto.Result{Code: terminalproto.OK}
 		}

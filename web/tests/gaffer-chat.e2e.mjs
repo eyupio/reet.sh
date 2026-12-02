@@ -14,7 +14,7 @@ const sessions=[session('session-gaffer-alpha','First session'),session('session
 const caps={protocolVersion:1,os:'linux',osUser:'test',terminalEnabled:true,terminalControl:true,readiness:'ready',acp:true,acpHistory:true,acpLiveControls:true,acpStartOptions:true}
 const machine={agentId:'a1',host:'Workshop',ready:true,serverEnabled:true,capabilities:caps}
 function fixture({seed=false,noProviders=false}={}){
- const box={conversations:new Map(),posts:[],creates:[],patches:[],deletes:[],cancel:[],models:[],providerReads:0,failModels:false,failSend:false,dropAck:false,lateScope:null,releaseScope:null}
+ const box={conversations:new Map(),posts:[],creates:[],patches:[],deletes:[],cancel:[],models:[],providerReads:0,failModels:false,failSend:false,dropAck:false,lateScope:null,releaseScope:null,toolAnswers:[],closedTools:new Set()}
  let next=1
  function create(scope='',providerId=pid,model=''){
   const view={conversation:{id:(next++).toString(16).padStart(32,'0'),sessionId:scope,providerId,model,revision:1,createdAt:now,updatedAt:now},turns:[]};box.conversations.set(scope,view);return view
@@ -60,6 +60,13 @@ async function open(options={}){
    if(!turn){turn={id:input.id,conversationId:id,requestRevision:input.revision,prompt:input.text,answer:'',state:'running',providerId:view.conversation.providerId,providerName:providers.find(p=>p.id===view.conversation.providerId).name,model:view.conversation.model||providers.find(p=>p.id===view.conversation.providerId).model,inputTokens:0,outputTokens:0,usageReported:false,cut:false,startedAt:now,updatedAt:now,finishedAt:0};view.turns.push(turn);view.conversation.revision++}
    if(f.box.dropAck){const code=f.box.dropAck;f.box.dropAck=false;return code===503?route.fulfill({status:503,json:{error:'Gateway service unavailable'}}):route.abort('failed')}
    return route.fulfill({status:202,json:turn})
+  }
+  if(parts[8]==='tools'){
+   const input=r.postDataJSON(),turn=view.turns.find(t=>t.id===parts[7]),tool=turn?.tools?.find(t=>t.id===parts[9])
+   f.box.toolAnswers.push({...input,conversation:id,turn:parts[7],tool:parts[9]})
+   if(!tool||tool.state!=='pending'||f.box.closedTools.has(tool.id))return route.fulfill({status:409,json:{error:'That request is not waiting for an answer any more.'}})
+   if(!input.approve){tool.state='declined';return route.fulfill({json:turn})}
+   tool.state='ran';tool.result='The command was typed into the terminal.';return route.fulfill({json:turn})
   }
   if(parts[8]==='cancel'){f.box.cancel.push(parts[7]);return route.fulfill({json:{requested:true}})}
   if(r.method()==='PATCH'){const input=r.postDataJSON();f.box.patches.push(input);view.conversation={...view.conversation,providerId:input.providerId,model:input.model,revision:view.conversation.revision+1};return route.fulfill({json:view})}
@@ -195,10 +202,30 @@ try{
  await expect(panel(scoped.page).locator('.scope-title')).toHaveText('Second session')
  await expect(panel(scoped.page).getByLabel('Message Gaffer')).toHaveValue('Second session draft')
  await panel(scoped.page).getByRole('button',{name:'Close Gaffer',exact:true}).click()
+ // A plain terminal has its own Gaffer chat, with a per-session command permission and the exact command on a card.
+ const plain=scoped.create(sessions[2].id)
+ const turnId='e'.repeat(32), commands=['git status --short','npm test','git push origin main'].map((command,n)=>({id:String(n+1).repeat(32),name:'reet_terminal_run',args:JSON.stringify({kind:'command',sessionId:sessions[2].id,command}),mode:'ask',state:'pending',at:now,terminalAction:{kind:'command',sessionId:sessions[2].id,command},grantRevision:1}))
+ plain.turns.push({id:turnId,conversationId:plain.conversation.id,requestRevision:1,prompt:'Check the tree, run the tests, then push.',answer:'I have asked to run three commands.',state:'completed',providerId:pid,providerName:'My OpenCode',model:'glm-5',inputTokens:1,outputTokens:1,usageReported:true,cut:false,startedAt:now-1000,updatedAt:now,finishedAt:now,tools:commands})
  await scoped.page.goto(`${base}/sessions?agent=a1&session=${sessions[2].id}`)
  await scoped.page.getByRole('button',{name:'Ask Gaffer',exact:true}).click()
- await expect(panel(scoped.page).getByLabel('Terminal command permission')).toHaveValue('read')
- await expect(panel(scoped.page).getByLabel('Message Gaffer')).toBeVisible()
+ const terminal=panel(scoped.page),permission=terminal.getByLabel('Terminal command permission')
+ await expect(permission).toHaveValue('read')
+ await expect(permission.locator('option')).toHaveText(['Off','Ask first','Allow'])
+ await permission.selectOption('propose');await expect(permission).toHaveValue('propose')
+ await permission.selectOption('update');await expect(permission).toHaveValue('update')
+ await expect(terminal.getByText('git status --short',{exact:true})).toBeVisible()
+ await expect(terminal.getByText('npm test',{exact:true})).toBeVisible()
+ await terminal.getByRole('button',{name:'Decline',exact:true}).first().click()
+ await expect(terminal.getByText('You declined',{exact:true})).toBeVisible()
+ const nextCard=terminal.locator('.tool-call.pending').first()
+ await nextCard.getByRole('checkbox',{name:'Allow commands in this session from now on'}).check()
+ await nextCard.getByRole('button',{name:'Approve',exact:true}).click()
+ await expect(terminal.locator('.tool-call').nth(1)).toContainText('Gaffer used')
+ expect(scoped.box.toolAnswers.map(a=>({approve:a.approve,forSession:a.forSession}))).toEqual([{approve:false,forSession:false},{approve:true,forSession:true}])
+ expect(scoped.box.toolAnswers.map(a=>a.tool)).toEqual([commands[0].id,commands[1].id])
+ scoped.box.closedTools.add(commands[2].id)
+ await terminal.getByRole('button',{name:'Approve',exact:true}).first().click()
+ await expect(terminal.getByText('That request is not waiting for an answer any more.',{exact:true})).toBeVisible()
  expect(scoped.errors).toEqual([]);await scoped.context.close()
 
  // Stop on the follow bar is answered after the person has moved to another chat: the goal is stopped, and nothing of

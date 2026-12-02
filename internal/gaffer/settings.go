@@ -187,6 +187,10 @@ type Service struct {
 	// rebalancing is held for a pass of rebalanceStopped.
 	rebalancing   sync.Mutex
 	workerEnabled func() bool
+	// terminalPermissions are the in-memory grants for raw terminal sessions. A restart forgets them and fails closed to read.
+	terminalMu          sync.Mutex
+	terminalPermissions map[terminalPermissionKey]TerminalPermission
+	terminalAccess      TerminalAccess
 	// beforeBackWrite, set only by tests, runs between a send-back's first
 	// read and its write, where a pipeline may move.
 	beforeBackWrite func()
@@ -209,7 +213,7 @@ type Service struct {
 }
 
 func New(st *store.Store, s *sealed.Sealer) *Service {
-	return &Service{workerLimiter: auth.NewLimiter(12, time.Minute), store: st, sealer: s, limiter: auth.NewLimiter(12, time.Minute), writes: auth.NewLimiter(30, time.Minute), sealSlots: make(chan struct{}, 2), active: map[uint64]activeProbe{}, plans: map[string]*planJob{}, chatJobs: map[string]*chatJob{}, chatLimiter: auth.NewLimiter(12, time.Minute), contextLimiter: auth.NewLimiter(60, time.Minute), chatRecoveryErr: st.RecoverGafferTurns()}
+	return &Service{workerLimiter: auth.NewLimiter(12, time.Minute), store: st, sealer: s, limiter: auth.NewLimiter(12, time.Minute), writes: auth.NewLimiter(30, time.Minute), sealSlots: make(chan struct{}, 2), active: map[uint64]activeProbe{}, plans: map[string]*planJob{}, chatJobs: map[string]*chatJob{}, chatLimiter: auth.NewLimiter(12, time.Minute), contextLimiter: auth.NewLimiter(60, time.Minute), chatRecoveryErr: st.RecoverGafferTurns(), terminalPermissions: map[terminalPermissionKey]TerminalPermission{}}
 }
 func (s *Service) Available() bool { return s != nil && s.sealer != nil }
 

@@ -43,6 +43,7 @@ function fixture({seed=false,noProviders=false}={}){
   routes[`/api/v2/terminal/sessions/${s.id}/skills`]={skills:[],machineSeen:now,host:'Workshop'}
   routes[`/api/v2/terminal/sessions/${s.id}/chat/controls`]={controls:{working:false,waiting:false,compacting:false,model:'worker-model',options:[]}}
   routes[`/api/v2/terminal/sessions/${s.id}/chat/queue`]={queue:[]}
+  routes[`/api/v2/gaffer/terminal/sessions/${s.id}/permission`]=request=>request.method()==='PUT'?{sessionId:s.id,mode:request.postDataJSON().mode,revision:1,updatedAt:now}:{sessionId:s.id,mode:'read',revision:0}
  }
  if(seed){const view=create();view.conversation.revision=3;view.turns.push({id:'c'.repeat(32),conversationId:view.conversation.id,requestRevision:1,prompt:'Help me pressure-test the plan before I start.',answer:'Reet, let’s give it a proper look.\n\nStart with the smallest change you can verify. What result would tell you it worked, and which assumption needs testing first?',state:'completed',providerId:pid,providerName:'My OpenCode',model:'glm-5',inputTokens:82,outputTokens:54,usageReported:true,cut:false,startedAt:now-12000,updatedAt:now,finishedAt:now})}
  return {box,routes,create,find,settings}
@@ -196,7 +197,8 @@ try{
  await panel(scoped.page).getByRole('button',{name:'Close Gaffer',exact:true}).click()
  await scoped.page.goto(`${base}/sessions?agent=a1&session=${sessions[2].id}`)
  await scoped.page.getByRole('button',{name:'Ask Gaffer',exact:true}).click()
- await expect(panel(scoped.page).getByRole('heading',{name:'This session uses a terminal.'})).toBeVisible()
+ await expect(panel(scoped.page).getByLabel('Terminal command permission')).toHaveValue('read')
+ await expect(panel(scoped.page).getByLabel('Message Gaffer')).toBeVisible()
  expect(scoped.errors).toEqual([]);await scoped.context.close()
 
  // Stop on the follow bar is answered after the person has moved to another chat: the goal is stopped, and nothing of

@@ -78,6 +78,15 @@ func (r *agentReq) handleShellCreate(op *terminalproto.Create) error {
 	return nil
 }
 
+func (r *agentReq) handleTerminalCommand(op *terminalproto.TerminalCommand) error {
+	if r.m == nil {
+		return r.respond(terminalhost.ErrTerminalDisabled)
+	}
+	err := r.m.RunCommand(r.callCtx, r.msg.SessionID, op.Command)
+	r.reply.Body = terminalproto.Result{Code: terminalproto.OK}
+	return r.respond(err)
+}
+
 func (r *agentReq) handleShellEnd(op *terminalproto.End) error {
 	msg, callCtx, m := r.msg, r.callCtx, r.m
 	s, err := m.End(callCtx, msg.RequestID, msg.SessionID)

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
-  import { ApiError, UnauthorizedError, answerGafferTool, cancelGafferAnswer, configureGafferConversation, controlGafferGoal, createGafferConversation, gafferTurnEventsURL, getGafferConversation, getGafferModels, getGafferSettings, removeGafferConversation, sendGafferMessage,getWorkerSettings,getGafferGoal,
-    type GafferConversationView, type GafferSettings, type GafferTurn } from './api'
+  import { ApiError, UnauthorizedError, answerGafferTool, cancelGafferAnswer, configureGafferConversation, controlGafferGoal, createGafferConversation, gafferTurnEventsURL, getGafferConversation, getGafferModels, getGafferSettings, getTerminalPermission, removeGafferConversation, saveTerminalPermission, sendGafferMessage,getWorkerSettings,getGafferGoal,
+    type GafferConversationView, type GafferSettings, type GafferTurn, type TerminalPermission, type TerminalPermissionMode } from './api'
   import { gafferSessionContext, gafferChatEntry, GAFFER_GOALS_CHANGED } from './gafferContext'
   import { gafferMessageBytes, gafferMessageId, gafferSendKey, gafferTurnLabel, newerGafferTurn, parseGafferTurn, readGafferReceipt, writeGafferReceipt, type PendingGafferSend } from './gafferChat'
   import GafferCompanionAvatar from './GafferCompanionAvatar.svelte'
@@ -57,22 +57,46 @@
   let request: AbortController | undefined, modelRequest: AbortController | undefined, stream: EventSource | undefined, epoch = 0, modelEpoch = 0, stickToBottom = true
   const scope = $derived(mode === 'session' && $gafferSessionContext ? $gafferSessionContext.id : '')
   const scopeTitle = $derived(scope ? $gafferSessionContext?.title || 'This session' : 'General Gaffer chat')
-  const unavailable = $derived(!!scope && !$gafferSessionContext?.structured)
+  // A raw terminal session has its own Gaffer chat now. It has no worker history or follow goal,
+  // so only typed messages and the terminal tools beneath it are offered.
+  const terminalOnly = $derived(!!scope && !$gafferSessionContext?.structured)
+  const unavailable = $derived(false)
+  let terminalPermission = $state<TerminalPermission | null>(null), terminalPermissionBusy = $state(false), terminalPermissionError = $state('')
+  let allowCommandForSession = $state(false)
   const current = $derived(loadedScope === scope ? view : null)
   // Which stage follow-up the running goal came from, if any: the chat names it so the person can see what Gaffer is doing.
   const following = $derived(activeFollow(current))
   // A reet tool Gaffer asked to use waits on its turn for the person's answer.
   let answering = $state('')
   const toolArgs = (raw: string) => { try { return JSON.stringify(JSON.parse(raw), null, 2) } catch { return raw } }
-  async function answerTool(turn: string, tool: string, approve: boolean) {
+  async function answerTool(turn: string, tool: string, approve: boolean, forSession = false) {
     if (!view || answering) return
     const conversation = view.conversation.id
     answering = tool; error = ''; said = ''
     try {
-      const next = await answerGafferTool(conversation, turn, tool, approve)
+      const next = await answerGafferTool(conversation, turn, tool, approve, forSession)
       if (view?.conversation.id === conversation) view = { ...view, turns: view.turns.map(t => t.id === next.id ? next : t) }
-    } catch (e) { error = e instanceof Error ? e.message : 'That answer was not saved.' }
-    answering = ''
+      if (forSession) void refreshTerminalPermission()
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'That answer was not saved.'
+      if (e instanceof ApiError && e.status === 409) void refreshTerminalPermission()
+    }
+    answering = ''; allowCommandForSession = false
+  }
+  async function refreshTerminalPermission() {
+    if (!terminalOnly || !scope) { terminalPermission = null; return }
+    try { terminalPermission = await getTerminalPermission(scope) }
+    catch (e) { terminalPermissionError = e instanceof Error ? e.message : 'The terminal permission could not be read.' }
+  }
+  async function setTerminalMode(mode: TerminalPermissionMode) {
+    if (!terminalOnly || !scope || !terminalPermission || terminalPermissionBusy) return
+    terminalPermissionBusy = true; terminalPermissionError = ''
+    try { terminalPermission = await saveTerminalPermission(scope, mode, terminalPermission.revision) }
+    catch (e) {
+      terminalPermissionError = e instanceof Error ? e.message : 'The terminal permission could not be saved.'
+      if (e instanceof ApiError && e.status === 409) await refreshTerminalPermission()
+    }
+    terminalPermissionBusy = false
   }
   const running = $derived(current?.turns.find(t => t.state === 'running'))
   const provider = $derived(settings?.providers.find(p => p.id === providerId))
@@ -166,6 +190,9 @@
       ])
       if (mine !== epoch || controller.signal.aborted) return
       settings = configuration; view = conversation; loadedScope = key
+      terminalPermission = null; terminalPermissionError = ''; allowCommandForSession = false
+      if (terminalOnly) { try { terminalPermission = await getTerminalPermission(key, controller.signal) } catch (e) { if (!(e instanceof ApiError && e.status === 401)) terminalPermissionError = e instanceof Error ? e.message : 'The terminal permission could not be read.' } }
+      if (mine !== epoch || controller.signal.aborted) return
       providerId = conversation?.conversation.providerId ?? configuration.providers.find(p => p.isDefault)?.id ?? ''
       model = conversation?.conversation.model ?? ''; choicesOpen = false
       if (pending) {
@@ -426,10 +453,12 @@
               {#if turn.state==='failed'&&!turn.goalId&&turn.id===current?.turns.at(-1)?.id}<button class="btn" type="button" disabled={blocked} onclick={() => void send(undefined, turn.prompt)}>Try again</button>{/if}
               {#if turn.cut}<p class="turn-error">This reply reached its output limit and may be incomplete.</p>{/if}
               {#each turn.tools ?? [] as tool (tool.id)}<div class="tool-call" class:pending={tool.state === 'pending'}>
-                <p class="tool-head"><strong>{tool.state === 'pending' ? 'Gaffer asks to use' : tool.state === 'declined' ? 'You declined' : tool.state === 'failed' ? 'Tool failed' : tool.state === 'approved' ? 'Running' : 'Gaffer used'}</strong> <code>{tool.name}</code></p>
+                <p class="tool-head"><strong>{tool.state === 'pending' ? 'Gaffer asks to use' : tool.state === 'denied' ? 'Not allowed' : tool.state === 'declined' ? 'You declined' : tool.state === 'failed' ? 'Tool failed' : tool.state === 'approved' ? 'Running' : 'Gaffer used'}</strong> <code>{tool.name}</code></p>
+                {#if tool.terminalAction?.kind === 'command'}<pre class="terminal-command">{tool.terminalAction.command}</pre>{/if}
                 {#if tool.args && tool.args !== '{}'}<pre class="tool-args" aria-label={`Arguments for ${tool.name}`}>{toolArgs(tool.args)}</pre>{/if}
-                {#if tool.state === 'pending'}<p class="note">Nothing has run. Approve runs exactly this call once.</p>
-                  <div class="tool-actions"><button class="btn primary" type="button" disabled={!!answering} onclick={() => void answerTool(turn.id, tool.id, true)}>{answering === tool.id ? 'Running…' : 'Approve'}</button><button class="btn" type="button" disabled={!!answering} onclick={() => void answerTool(turn.id, tool.id, false)}>Decline</button></div>
+                {#if tool.state === 'pending'}<p class="note">Nothing has run. Approve runs exactly this {tool.terminalAction?.kind === 'command' ? 'command' : 'call'} once.</p>
+                  {#if tool.terminalAction?.kind === 'command'}<label class="allow-session"><input type="checkbox" bind:checked={allowCommandForSession} /> Allow commands in this session from now on</label>{/if}
+                  <div class="tool-actions"><button class="btn primary" type="button" disabled={!!answering} onclick={() => void answerTool(turn.id, tool.id, true, allowCommandForSession)}>{answering === tool.id ? 'Running…' : 'Approve'}</button><button class="btn" type="button" disabled={!!answering} onclick={() => void answerTool(turn.id, tool.id, false)}>Decline</button></div>
                 {:else if tool.result}<details class="tool-result"><summary>{tool.state === 'failed' ? 'Why it failed' : 'Result'}</summary><pre>{tool.result}</pre></details>{/if}
               </div>{/each}
               {#if turn.workerGrantRevision&&turn.state!=='running'&&!updating&&!loading&&!streamError&&!current?.messages?.some(m=>m.turnId===turn.id)}<p class="note">No worker instruction was queued for this request.</p>{/if}
@@ -451,6 +480,7 @@
       {#if pending && !sending}<div class="feedback uncertain" role="alert"><strong>Message delivery is unconfirmed.</strong><p>Check the saved conversation before sending another message. Gaffer will not resend it automatically.</p><button class="btn" onclick={() => void load()}>Check delivery</button>{#if pending.text}<button class="quiet" onclick={() => void send(pending!)}>Send same message safely</button>{/if}</div>{/if}
       {#if settings && !settings.providers.length}<div class="setup"><p>Nowt configured yet. Choose Gaffer’s brains first.</p><a class="btn" href="/account/gaffer">Set up Gaffer</a></div>
       {:else if settings && (!settings.available || !provider?.enabled)}<p class="feedback" role="status">{!settings.available ? 'Provider-key storage is unavailable. Check Gaffer settings.' : 'Choose an enabled Gaffer provider to continue.'} <a href="/account/gaffer">Gaffer settings →</a></p>{/if}
+      {#if terminalPermissionError}<p class="feedback" role="alert">{terminalPermissionError}</p>{/if}
       </div>
       <form class="composer" data-shell-foot onsubmit={event => {event.preventDefault(); void send()}}>
         {#if relay}<p class="request-mode" role="status">One worker message enabled for this request.<button class="quiet" type="button" onclick={()=>relay=false}>Cancel</button></p>{/if}
@@ -459,6 +489,7 @@
         <textarea id="gaffer-message" bind:this={composer} value={drafts[scope] ?? ''} oninput={event => drafts[scope] = event.currentTarget.value} disabled={sending || loading} rows="2" placeholder="Talk it through with Gaffer…" aria-describedby={composeHelpId} title="Enter to send · Shift + Enter for a new line" onkeydown={composeKey}></textarea>
         <div class="compose-actions">
           <div class="compose-tools"><button class="model-control" bind:this={modelButton} type="button" aria-label="Model" aria-haspopup="dialog" title={`Gaffer: ${provider?.name || 'Choose a provider'} · ${model || provider?.model || 'Choose a model'}`} disabled={loading||sending||updating} onclick={openChoices}><span>{model || provider?.model || 'Choose model'}</span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></button>
+            {#if terminalOnly && terminalPermission}<label class="terminal-permission"><span>Commands</span><select aria-label="Terminal command permission" disabled={terminalPermissionBusy||loading||sending||updating||!!running} value={terminalPermission.mode} onchange={e=>void setTerminalMode((e.currentTarget as HTMLSelectElement).value as TerminalPermissionMode)}><option value="read">Off</option><option value="propose">Ask first</option><option value="update">Allow</option></select></label>{/if}
           {#if scope&&!unavailable}<button class="context-control" class:shared={current?.goal?.state==='active'} type="button" aria-label={current?.goal?`${current.goal.state==='active'?'Gaffer following':current.goal.state==='needs_user'?'Goal needs you':current.goal.state==='limit'?'Goal limit reached':`Goal ${current.goal.state}`} · ${current.goal.usedReviews}/${current.goal.maxReviews} reviews`:'Look after this session'} title="Look after this session" aria-haspopup="dialog" disabled={loading||sending||updating||dirty} onclick={()=>void goalChoices('',$gafferStanding)}><span class="context-dot" aria-hidden="true"></span><span>{current?.goal?(current.goal.state==='active'?'Following':current.goal.state==='needs_user'?'Needs you':current.goal.state==='limit'?'Limit reached':current.goal.state):'Look after'}</span></button>{:else}          <button class="context-control" bind:this={contextButton} class:attention={current?.context?.needsReview} class:shared={contextLabel==='Selected context shared'} type="button" aria-label="Context" aria-describedby={contextDescriptionId} aria-haspopup="dialog" title={contextLabel} disabled={loading||sending||updating||dirty} onclick={()=>void contextChoices()}><span class="context-dot" aria-hidden="true"></span><span>{current?.context?.needsReview?'Review context':contextLabel==='Selected context shared'?'Context on':'Context off'}</span></button>{/if}<span id={contextDescriptionId} class="sr-only">{contextLabel}</span></div>
           {#if running}<button class="send-control stop" type="button" aria-label="Cancel answer" title="Cancel Gaffer’s answer" disabled={cancelling || sending} onclick={() => void cancelAnswer()}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button>{:else}<button class="send-control" aria-label="Send message" title="Send message · Enter" disabled={blocked || !drafts[scope]?.trim() || bytes > 8000}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>{/if}
         </div>
@@ -581,6 +612,9 @@
   .reply-details summary { cursor:pointer;min-height:32px;align-content:center; }
   .reply-details p { overflow-wrap:anywhere;line-height:1.5;margin:4px 0; }
   .tool-call { margin:10px 0;padding:10px;border:1px solid var(--line);border-radius:8px;display:grid;gap:8px;min-width:0; }.tool-call.pending { border-color:var(--accent-text); }.tool-head { margin:0;font-size:14px; }.tool-head code { font:14px var(--mono);overflow-wrap:anywhere; }
+  .terminal-command { margin:0;padding:8px;border:1px solid var(--line);border-radius:6px;font:13px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere; }
+  .allow-session,.terminal-permission { display:flex;align-items:center;gap:6px;font-size:13px;min-width:0; }
+  .terminal-permission select { max-width:9rem; }
   .tool-args,.tool-result pre { margin:0;padding:8px;border-radius:6px;background:var(--bg);font:14px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto; }.tool-actions { display:flex;gap:8px;flex-wrap:wrap; }.tool-actions button { min-height:44px; }.tool-result summary { cursor:pointer;font-size:14px;min-height:32px; }
   .turn-error { display:flex;gap:8px;font-size:14px;color:var(--ink-soft);line-height:1.5; }.turn-error::before { content:"!";flex:none;font-weight:700;color:var(--bad); }
   .thinking { font-size:14px;color:var(--muted); }

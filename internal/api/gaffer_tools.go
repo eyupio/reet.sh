@@ -235,7 +235,8 @@ func (s *server) gafferToolsPut(w http.ResponseWriter, r *http.Request) {
 // gafferToolAnswer is the person approving or declining one call Gaffer asked to make.
 func (s *server) gafferToolAnswer(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Approve *bool `json:"approve"`
+		Approve    *bool `json:"approve"`
+		ForSession bool  `json:"forSession"`
 	}
 	if !decodeStrictJSON(w, r, 1024, &in, "That answer is invalid.") {
 		return
@@ -244,7 +245,7 @@ func (s *server) gafferToolAnswer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "Say whether Gaffer may run it.")
 		return
 	}
-	turn, err := s.gafferProviders.AnswerTool(r.Context(), s.uid(r), r.PathValue("id"), r.PathValue("turnId"), r.PathValue("toolId"), *in.Approve)
+	turn, err := s.gafferProviders.AnswerTool(r.Context(), s.uid(r), r.PathValue("id"), r.PathValue("turnId"), r.PathValue("toolId"), *in.Approve, in.ForSession)
 	if err != nil {
 		gafferError(w, err)
 		return

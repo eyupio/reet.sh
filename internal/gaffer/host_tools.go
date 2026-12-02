@@ -107,19 +107,28 @@ const maxHostToolRounds = 6
 // always asks first, even where the person chose Allow: text from a working
 // model can then propose a change but never make one.
 func (s *Service) hostTools(job *chatJob, c store.GafferConversation) map[string]HostTool {
-	host := s.toolHost.Load()
-	if host == nil || job.goalID != "" {
+	if job.goalID != "" {
 		return nil
 	}
 	out := map[string]HostTool{}
-	for _, tool := range (*host).GafferTools(job.uid) {
-		if tool.Mode != "ask" && tool.Mode != "allow" {
-			continue
+	if host := s.toolHost.Load(); host != nil {
+		for _, tool := range (*host).GafferTools(job.uid) {
+			if tool.Mode != "ask" && tool.Mode != "allow" {
+				continue
+			}
+			if c.SessionID != "" && !tool.ReadOnly {
+				tool.Mode = "ask"
+			}
+			out[tool.Name] = tool
 		}
-		if c.SessionID != "" && !tool.ReadOnly {
-			tool.Mode = "ask"
+	}
+	if c.SessionID != "" {
+		for name, tool := range s.terminalToolsFor(job.uid, c.SessionID) {
+			out[name] = tool
 		}
-		out[tool.Name] = tool
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -177,6 +186,9 @@ func (s *Service) runHostTool(ctx context.Context, job *chatJob, c store.GafferC
 	if err != nil {
 		return "", false, err
 	}
+	if result, asked, handled, terr := s.runTerminalTool(ctx, job, c, turn, tool, id, args); handled {
+		return result, asked, terr
+	}
 	record := store.GafferTurnTool{ID: id, Name: tool.Name, Args: args, Mode: tool.Mode, At: time.Now().UnixMilli(), SessionText: tool.SessionText, OthersText: tool.OthersText}
 	if tool.Mode == "ask" {
 		record.State = "pending"
@@ -206,9 +218,10 @@ func (s *Service) runHostTool(ctx context.Context, job *chatJob, c store.GafferC
 }
 
 // AnswerTool is the person's answer to a tool call Gaffer asked to make:
-// approve runs exactly the saved call, once; decline runs nothing. The tool
-// must still be switched on. The result is kept on the turn.
-func (s *Service) AnswerTool(ctx context.Context, uid int64, conversation, turn, tool string, approve bool) (store.GafferTurn, error) {
+// approve runs exactly the saved call, once; decline runs nothing. For a
+// terminal command, forSession also raises the session grant from propose to
+// update. The result is kept on the turn.
+func (s *Service) AnswerTool(ctx context.Context, uid int64, conversation, turn, tool string, approve, forSession bool) (store.GafferTurn, error) {
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferTurn{}, err
 	}
@@ -220,6 +233,9 @@ func (s *Service) AnswerTool(ctx context.Context, uid int64, conversation, turn,
 		return store.GafferTurn{}, err
 	}
 	if !approve {
+		if forSession {
+			return store.GafferTurn{}, invalid("forSession", "Only an approval can be granted for the session.")
+		}
 		if err = s.store.ResolveGafferTurnToolFor(uid, conversation, turn, tool, "pending", "declined", ""); err != nil {
 			return store.GafferTurn{}, err
 		}
@@ -234,6 +250,12 @@ func (s *Service) AnswerTool(ctx context.Context, uid int64, conversation, turn,
 		_ = s.store.ResolveGafferTurnToolFor(uid, conversation, turn, tool, "pending", "declined", pendingToolExpired)
 		s.audit(uid, "gaffer-tool-declined", map[string]any{"tool": pending.Name, "conversation": conversation, "turn": turn, "expired": true})
 		return store.GafferTurn{}, invalid("tool", "That request waited more than a day, so it was not run: what it would act on may have changed. Ask Gaffer again.")
+	}
+	if pending.TerminalAction != nil {
+		return s.answerTerminalTool(ctx, uid, conversation, turn, tool, pending, asked, forSession)
+	}
+	if forSession {
+		return store.GafferTurn{}, invalid("forSession", "Only a terminal command can be approved for the session.")
 	}
 	host := s.toolHost.Load()
 	on := false
@@ -256,6 +278,57 @@ func (s *Service) AnswerTool(ctx context.Context, uid int64, conversation, turn,
 	}
 	if len(result) > store.MaxGafferToolResultBytes {
 		result = strings.ToValidUTF8(result[:store.MaxGafferToolResultBytes], "") + "…"
+	}
+	_ = s.store.ResolveGafferTurnToolFor(uid, conversation, turn, tool, "approved", state, result)
+	s.audit(uid, "gaffer-tool-call", map[string]any{"tool": pending.Name, "mode": "ask", "ok": callErr == nil, "conversation": conversation, "turn": turn})
+	return s.store.GafferTurnFor(uid, conversation, turn)
+}
+
+// answerTerminalTool revalidates a saved terminal action against the current
+// grant, claims it once, then sends the exact command to the immutable chat
+// session.
+func (s *Service) answerTerminalTool(ctx context.Context, uid int64, conversation, turn, tool string, pending store.GafferTurnTool, asked store.GafferTurn, forSession bool) (store.GafferTurn, error) {
+	c, err := s.store.GafferConversationFor(uid, conversation)
+	if err != nil {
+		return store.GafferTurn{}, err
+	}
+	if _, err := s.terminalSession(uid, c.SessionID); err != nil {
+		return store.GafferTurn{}, invalid("tool", ErrTerminalNoSession.Error())
+	}
+	saved := *pending.TerminalAction
+	action := TerminalAction(saved)
+	if action.SessionID != c.SessionID {
+		return store.GafferTurn{}, invalid("tool", "The saved command is for another session. Nothing was run.")
+	}
+	var parsed TerminalAction
+	if err := json.Unmarshal([]byte(pending.Args), &parsed); err != nil || !sameTerminalAction(parsed, action) {
+		return store.GafferTurn{}, invalid("tool", "The saved terminal request no longer matches what was shown. Nothing was run.")
+	}
+	s.terminalMu.Lock()
+	current := s.terminalPermissionLocked(uid, c.SessionID)
+	if pending.GrantRevision != current.Revision {
+		s.terminalMu.Unlock()
+		return store.GafferTurn{}, ErrTerminalPermissionChanged
+	}
+	if current.Mode == TerminalRead {
+		s.terminalMu.Unlock()
+		return store.GafferTurn{}, ErrTerminalPermissionChanged
+	}
+	if forSession && current.Mode == TerminalPropose {
+		current.Mode, current.Revision, current.UpdatedAt = TerminalUpdate, current.Revision+1, time.Now().UnixMilli()
+		s.terminalPermissions[terminalPermissionKey{uid, c.SessionID}] = current
+	}
+	// The permission lock is held across the claim, so a grant cannot change
+	// between the revalidation above and the one allowed execution.
+	if err := s.store.ResolveGafferTurnToolFor(uid, conversation, turn, tool, "pending", "approved", ""); err != nil {
+		s.terminalMu.Unlock()
+		return store.GafferTurn{}, invalid("tool", "That request is not waiting for an answer any more.")
+	}
+	s.terminalMu.Unlock()
+	callErr := s.runTerminalCommand(ctx, uid, action)
+	state, result := "ran", "The command was typed into the terminal."
+	if callErr != nil {
+		state, result = "failed", callErr.Error()
 	}
 	_ = s.store.ResolveGafferTurnToolFor(uid, conversation, turn, tool, "approved", state, result)
 	s.audit(uid, "gaffer-tool-call", map[string]any{"tool": pending.Name, "mode": "ask", "ok": callErr == nil, "conversation": conversation, "turn": turn})

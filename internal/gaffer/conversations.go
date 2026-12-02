@@ -102,6 +102,18 @@ func (s *Service) chatPrincipal(uid int64) (Principal, error) {
 	}
 	return Principal{UserID: uid, CanUseLocal: u.Role == "owner" || u.Role == "admin"}, nil
 }
+
+// conversationHasWorker reports whether a conversation's scope has a worker
+// session: general chat (no session) and structured chats do; a raw terminal
+// does not.
+func (s *Service) conversationHasWorker(uid int64, session string) bool {
+	if session == "" {
+		return true
+	}
+	row, err := s.store.TerminalSessionFor(uid, session)
+	return err == nil && row.Structured
+}
+
 func (s *Service) conversationScope(uid int64, session string) error {
 	if session == "" {
 		return nil
@@ -109,8 +121,7 @@ func (s *Service) conversationScope(uid int64, session string) error {
 	if !terminalproto.ValidID(session) {
 		return store.ErrNotFound
 	}
-	row, err := s.store.TerminalSessionFor(uid, session)
-	if err != nil || !row.Structured {
+	if _, err := s.store.TerminalSessionFor(uid, session); err != nil {
 		return store.ErrNotFound
 	}
 	archived, err := s.store.TerminalArchivedFor(uid, session)
@@ -175,13 +186,18 @@ func (s *Service) Conversation(uid int64, id string) (ConversationView, error) {
 	if err != nil {
 		return ConversationView{}, err
 	}
-	sharing, err := s.ContextSettings(uid, "gaffer", id, c.SessionID)
-	if err != nil {
-		return ConversationView{}, err
-	}
+	var sharing ContextState
 	messages := []store.WorkerMessage{}
-	if c.SessionID != "" {
-		messages, err = s.WorkerMessagesForReview(uid, "gaffer", id, c.SessionID)
+	// A raw terminal session has no worker conversation or session history:
+	// its chat keeps the same view shape with context off and no messages.
+	if s.conversationHasWorker(uid, c.SessionID) {
+		sharing, err = s.ContextSettings(uid, "gaffer", id, c.SessionID)
+		if err != nil {
+			return ConversationView{}, err
+		}
+		if c.SessionID != "" {
+			messages, err = s.WorkerMessagesForReview(uid, "gaffer", id, c.SessionID)
+		}
 	}
 	var goal *store.GafferGoal
 	if g, e := s.store.GafferGoalFor(uid, id); e == nil {
@@ -374,12 +390,15 @@ func (s *Service) startTurn(uid int64, id string, in TurnInput, goal *store.Gaff
 	if err != nil {
 		return store.GafferTurn{}, err
 	}
-	sharing, err := s.ContextSettings(uid, "gaffer", id, c.SessionID)
-	if err != nil {
-		return store.GafferTurn{}, err
-	}
-	if sharing.NeedsReview {
-		return store.GafferTurn{}, invalid("context", sharing.Reason)
+	var sharing ContextState
+	if s.conversationHasWorker(uid, c.SessionID) {
+		sharing, err = s.ContextSettings(uid, "gaffer", id, c.SessionID)
+		if err != nil {
+			return store.GafferTurn{}, err
+		}
+		if sharing.NeedsReview {
+			return store.GafferTurn{}, invalid("context", sharing.Reason)
+		}
 	}
 	var workerRevision int64
 	if in.Relay {
@@ -623,16 +642,20 @@ func (s *Service) answer(ctx context.Context, job *chatJob, c store.GafferConver
 		historyBudget -= 20 << 10
 	}
 	bytes := len(turn.Prompt) + len(contextMessage)
-	sharing, err := s.ContextSettings(uid, "gaffer", c.ID, c.SessionID)
-	if err != nil {
-		return err
+	var sharing ContextState
+	structured := s.conversationHasWorker(uid, c.SessionID)
+	if structured {
+		sharing, err = s.ContextSettings(uid, "gaffer", c.ID, c.SessionID)
+		if err != nil {
+			return err
+		}
 	}
 	allowed := sharing.Grant.ContextFlags
 	if sharing.NeedsReview {
 		allowed = store.ContextFlags{}
 	}
 	workerHistoryAllowed := false
-	if c.SessionID != "" {
+	if structured && c.SessionID != "" {
 		if w, err := s.WorkerSettings(uid, "gaffer", c.ID, c.SessionID); err == nil {
 			workerHistoryAllowed = w.Grant.Enabled && w.Allowed && !w.NeedsReview
 		}

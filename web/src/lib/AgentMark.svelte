@@ -6,6 +6,7 @@
   const MARKS: Record<string, [string, string, string]> = {
     claude: ['C', 'var(--accent)', 'var(--accent-ink)'], codex: ['X', 'var(--ink)', 'var(--bg)'], opencode: ['O', 'var(--muted)', 'var(--bg)'],
     cline: ['L', 'var(--info)', 'var(--bg)'], antigravity: ['A', 'var(--repo)', 'var(--bg)'], copilot: ['P', 'var(--good)', 'var(--bg)'],
+    ollama: ['O', 'var(--warn)', 'var(--bg)'],
   }
   const mark = $derived(MARKS[tool] ?? [(tool || '?').slice(0, 1).toUpperCase(), 'var(--line-strong)', 'var(--ink)'])
 </script>

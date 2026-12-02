@@ -20,7 +20,7 @@ import (
 // can then hold an older token, so the later of the two is used. The
 // account's address comes from .claude.json.
 func (r *Reader) claude() signIn {
-	out := signIn{account: terminalproto.AgentAccount{Tool: "claude", State: terminalproto.AccountNone}, ask: askClaude}
+	out := signIn{account: terminalproto.AgentAccount{Tool: "claude", State: terminalproto.AccountNone}, ask: askClaude, renew: renewClaude}
 	dir, moved, ok := r.folder("CLAUDE_CONFIG_DIR", ".claude")
 	if !ok {
 		out.account.State = terminalproto.AccountUnreadable

@@ -15,12 +15,11 @@ import (
 )
 
 const (
-	cacheTTL          = 60 * time.Second
-	failureTTL        = 30 * time.Second
-	requestTimeout    = 10 * time.Second
-	maxResponseBytes  = 1 << 20
-	defaultBaseURL    = "https://ollama.com/api/usage"
-	defaultBalanceURL = "https://ollama.com/api/balance"
+	cacheTTL         = 60 * time.Second
+	failureTTL       = 30 * time.Second
+	requestTimeout   = 10 * time.Second
+	maxResponseBytes = 1 << 20
+	defaultBaseURL   = "https://ollama.com/api/usage"
 )
 
 // State is the outcome of a read, as the Usage page names it.
@@ -84,26 +83,21 @@ type failureEntry struct {
 // cacheTTL and failures for failureTTL (or longer when the provider sends a
 // Retry-After).
 type Client struct {
-	apiKey       string
-	baseURL      string
-	balanceURL   string
-	http         *http.Client
-	now          func() time.Time
-	mu           sync.Mutex
-	success      map[Range]Result
-	failure      map[Range]failureEntry
-	balanceMu    sync.Mutex
-	balance      BalanceResult
-	balanceUntil time.Time
+	apiKey  string
+	baseURL string
+	http    *http.Client
+	now     func() time.Time
+	mu      sync.Mutex
+	success map[Range]Result
+	failure map[Range]failureEntry
 }
 
 // New returns a client for the key. A blank key makes every read no_key
 // without a request; the key is never logged or returned.
 func New(apiKey string) *Client {
 	return &Client{
-		apiKey:     strings.TrimSpace(apiKey),
-		baseURL:    defaultBaseURL,
-		balanceURL: defaultBalanceURL,
+		apiKey:  strings.TrimSpace(apiKey),
+		baseURL: defaultBaseURL,
 		http: &http.Client{
 			Timeout: requestTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error {

@@ -5,8 +5,8 @@ each plan's allowance is left: the session window, the week or the month, and an
 itself (one model, other models, Copilot's premium requests). This is read for every account; there is no switch. Both
 are read on the machine. No credential reaches the reet controller: an answer is a state, a name, a plan word, an optional opaque account identifier and whole percentages.
 
-Claude Code, Codex, OpenCode Go, ClinePass, Google Antigravity and GitHub Copilot are read, by a machine
-running a reet that reads them; a machine with an older reet reads Claude Code and Codex only, and the controller shows
+Claude Code, Codex, OpenCode Go, ClinePass, Google Antigravity, GitHub Copilot and Ollama Cloud are read, by a
+machine running a reet that reads them; a machine with an older reet reads Claude Code and Codex only, and the controller shows
 whatever each machine reports. Every other agent has no plan figure: reet cannot tell, and does not guess. The
 [Usage page](usage.md) lists every agent and says, for each one with no figure, why.
 
@@ -58,6 +58,7 @@ started; the only commands run are those read-only tools and `gh auth`.
 | Cline | `CLINE_API_KEY` or `CLINEPASS_API_KEY` in the connector's environment, or Cline's own browser sign-in or key in `~/.cline/data/settings/providers.json`. The usual `CLINE_DIR`, `CLINE_DATA_DIR` and `CLINE_PROVIDER_SETTINGS_PATH` overrides apply. | ClinePass when the provider confirms allowance windows. |
 | Google Antigravity | `antigravity-oauth-token` in `~/.gemini/antigravity-cli`, or in the folder `ANTIGRAVITY_APP_DATA_DIR` names, plain or in its keyring library's `go-keyring-base64:` form; also the Linux Secret Service item `service gemini, username antigravity` through `secret-tool`, or the macOS login keychain's `gemini`/`antigravity` item, the later token winning | the address claim of the identity token; no plan word |
 | GitHub Copilot | `apps.json` and `hosts.json` in `$XDG_CONFIG_HOME/github-copilot` or `~/.config/github-copilot`, entries for `github.com` only (a key named `github.com` or `github.com:` and an app id; another host's key, even one whose name starts the same way, is never read); and the GitHub CLI's own sign-in for `github.com`, through `gh auth status` or, on an older CLI, `gh auth token`: its token for the login those files name, or for every account it holds when they name none; the tokens are tried in turn | the login; the plan word comes from the provider's answer (*Free*, or the Copilot plan) |
+| Ollama Cloud | The Ollama app's own key file `~/.ollama/id_ed25519` (only checked to be there; the app uses it, reet never opens it), or `OLLAMA_API_KEY` in the connector's environment | the address and plan the app gives for its sign-in; none with a key alone |
 
 What this cannot see is said plainly rather than guessed:
 
@@ -83,21 +84,33 @@ sign-in, from the machine:
 | Cline | `GET https://api.cline.bot/api/v1/users/me/plan/usage-limits` with Cline's own bearer credential | Five-hour, weekly and monthly ClinePass windows when reported. Local task usage cannot determine subscription allowance. |
 | Google Antigravity | `POST https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` with `{}`; when that fails (no answer, a server error or not found), once `https://cloudcode-pa.googleapis.com/…` instead. A refused sign-in or a rate limit is not tried again elsewhere | five hours (session) and the week for the plan's own models, and the same two labelled *Other models*. An answer with no buckets is *no plan with limits to read* |
 | GitHub Copilot | `GET https://api.github.com/copilot_internal/user`, with the token as `Authorization: token …` | the month's premium requests, chats and completions (*Premium*, *Chat*, *Completions*); a window without a limit is left out. A free plan's are worked out from its monthly quotas and what is left of them. An account without Copilot (404 for every token) or with no limited window is *no plan with limits to read* |
+| Ollama Cloud | `GET /api/balance` of the Ollama app on this machine (`127.0.0.1:11434`, or the loopback address `OLLAMA_HOST` names), with no credential: the app signs the request to Ollama Cloud itself. `POST /api/me` there for the name. When the app does not answer with figures and a key is set, `GET https://ollama.com/api/balance` with the key | the session and the week on a plan with windows; *Included credits* for the month on a plan with credits. Purchased credits are money and are left out. An app from before it answered for the balance (404) is *no plan with limits to read* |
 
 These are the providers' own internal endpoints, the ones the agents' own clients use for the same figures. They are
 not published interfaces and can change or close without notice; when an answer is not in the shape above the machine
 reports a failure and keeps the last figures it read. The Copilot request presents itself as an editor's Copilot Chat
 (its `User-Agent`, `Editor-Version`, `Editor-Plugin-Version` and `X-GitHub-Api-Version` headers), because the endpoint
 answers nothing else. The Antigravity request likewise names itself as the agent's own client (`User-Agent:
-antigravity`). A token is only ever sent to its own provider, and reet never refreshes one.
+antigravity`). A token is only ever sent to its own provider.
 
 ## The rules the machine keeps
 
 - **The sign-in stays on the machine.** It is put in the `Authorization` header of that one request and nowhere else:
   it is never returned, logged or put in an error, and the protocol's answer has no field it could travel in.
-- **A sign-in is never renewed or rewritten.** Agents rotate their renewal tokens, so renewing one from outside can
-  sign the agent out. A token that has run out is reported as needing renewal, which the agent does itself the next
-  time it runs: start it on the machine once. Nothing is sent with a token that expires within 30 seconds.
+- **A sign-in that has run out is renewed on the machine, for Claude Code and Codex.** An agent's access token lasts
+  hours and the agent renews it only when it runs, so an idle machine would have nothing to ask with. reet renews it
+  as the agent's own client does (`POST https://platform.claude.com/v1/oauth/token` for Claude Code,
+  `POST https://auth.openai.com/oauth/token` for Codex, each with the agent's own client id and its renewal token)
+  and saves the answer in the agent's own file, replaced whole by rename at mode 0600 with every other field kept.
+  Before renewing, reet reads the file again and uses a token that changed meanwhile; for Claude Code it holds the
+  locks Claude Code itself holds while renewing (`.oauth_refresh.lock` in its folder and the folder's name with
+  `.lock`) and renews nothing while they are held. The place to save is made ready before the provider is asked. A
+  renewal the provider refuses is never tried again with that token; a failed one waits five minutes. A sign-in
+  held only in the macOS keychain is not renewed. Both agents read their file again when it changes or a request is
+  refused, so a running agent takes up the renewed sign-in.
+- **Cline, Google Antigravity and OpenCode sign-ins are not renewed.** One that has run out is reported as needing
+  renewal, which the agent does itself the next time it runs: start it on the machine once. Nothing is sent with a
+  token that expires within 30 seconds.
 - **No redirect is followed**, so a sign-in is never sent on to another host.
 - **Providers are asked sparingly.** Figures answer for five minutes; a provider is asked at most once in 30 seconds
   for an agent, a pressed **Check sign-ins** included; a failure stands for a minute before an unprompted retry, and a
@@ -123,7 +136,8 @@ antigravity`). A token is only ever sent to its own provider, and reet never ref
 `agent-accounts-v1` is advertised with the other private control features. A connector reports `agentAccounts` only
 when the feature was negotiated, terminal control is available and terminal access is on. The request is
 `Accounts{limits, refresh}` (`refresh` asks for figures newer than the machine's five-minute memory and is valid only
-with `limits`); the reply is `AccountsResult{accounts, reason}` with one entry per agent the machine can read:
+with `limits`); the reply is `AccountsResult{accounts, reason}` with one entry per agent the machine can read. Ollama Cloud's entry (`tool: ollama`) is
+sent only to a controller that advertised `ollama-account-v1`; an older one would refuse the whole answer for an id it does not know:
 
 ```
 {tool, state: signed_in | none | unreadable, method: subscription | api_key, account, plan,
@@ -166,4 +180,4 @@ install of those agents at all.
 `unsupported` means an API key, which has no plan, or a plan sign-in whose provider said it has no plan with limits
 to read (an OpenCode key without Go, a GitHub account without Copilot, a plan with every window unlimited).
 
-Each connector reads the active sign-in it can discover. Sign-in and renewal remain in the agent's own client.
+Each connector reads the active sign-in it can discover. Signing in remains in the agent's own client.

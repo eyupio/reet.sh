@@ -6,10 +6,10 @@
 //
 //   - A credential is read only to be used, from this machine, against the
 //     agent's own provider. It is never returned, logged or put in an error.
-//   - A sign-in is never renewed or rewritten. Agents rotate their renewal
-//     tokens, so renewing one here could sign the agent out. A token that has
-//     run out is reported as needing renewal, which the agent does itself the
-//     next time it runs.
+//   - A sign-in that has run out is renewed as its agent would renew it, and
+//     saved where the agent keeps it, for the agents renew.go covers. For the
+//     others it is reported as needing renewal, which the agent does itself
+//     the next time it runs.
 //   - A sign-in is read from where its own agent keeps it: its file, the
 //     system keychain or keyring through the platform's read-only tool, or
 //     the GitHub CLI's own token for Copilot. No agent is started.
@@ -104,6 +104,11 @@ type Options struct {
 	ClineUsageURL                                    string
 	AntigravityUsageURL, AntigravityFallbackUsageURL string
 	CopilotUserURL                                   string
+	// OllamaLocalURL replaces the Ollama app's address and OllamaCloudURL
+	// Ollama Cloud's, both without a path.
+	OllamaLocalURL, OllamaCloudURL string
+	// ClaudeTokenURL and CodexTokenURL are where a sign-in is renewed.
+	ClaudeTokenURL, CodexTokenURL string
 	// Run runs a read-only tool that holds or names a sign-in (the keychain,
 	// the keyring, the GitHub CLI), returning its trimmed standard output.
 	// false when it is missing, fails or takes longer than the timeout. Nil
@@ -116,9 +121,10 @@ type Options struct {
 // Reader reads the agents' sign-ins and remembers the last allowance figures
 // it read for each, for as long as the process lives.
 type Reader struct {
-	opts Options
-	mu   sync.Mutex
-	last map[string]remembered
+	opts     Options
+	mu       sync.Mutex
+	last     map[string]remembered
+	renewals map[string]renewal
 }
 
 // remembered is the last allowance read for one agent and account.
@@ -163,13 +169,22 @@ func New(opts Options) *Reader {
 	if opts.CopilotUserURL == "" {
 		opts.CopilotUserURL = copilotUserURL
 	}
+	if opts.ClaudeTokenURL == "" {
+		opts.ClaudeTokenURL = claudeTokenURL
+	}
+	if opts.CodexTokenURL == "" {
+		opts.CodexTokenURL = codexTokenURL
+	}
+	if opts.OllamaCloudURL == "" {
+		opts.OllamaCloudURL = ollamaCloudURL
+	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
 	if opts.Run == nil {
 		opts.Run = runTool
 	}
-	return &Reader{opts: opts, last: map[string]remembered{}}
+	return &Reader{opts: opts, last: map[string]remembered{}, renewals: map[string]renewal{}}
 }
 
 // runTool runs one read-only tool (the keychain, the keyring, the GitHub CLI)
@@ -246,6 +261,9 @@ type signIn struct {
 	// accountID is the provider's own id for the account, sent with the
 	// request where the provider wants it.
 	accountID string
+	// renew, where the agent's sign-in can be renewed here, renews one that
+	// has run out and returns the sign-in as it then stands.
+	renew func(ctx context.Context, r *Reader, s signIn) (signIn, bool)
 	// ask reads the allowance with token.
 	ask func(ctx context.Context, r *Reader, s signIn) allowance
 }
@@ -266,7 +284,7 @@ type allowance struct {
 // read in the last few minutes. It never returns an error: what could not be
 // read is a state.
 func (r *Reader) Read(ctx context.Context, limits, refresh bool) []terminalproto.AgentAccount {
-	readers := []func() signIn{r.claude, r.codex, r.openCode, r.antigravity, r.copilot, r.cline}
+	readers := []func() signIn{r.claude, r.codex, r.openCode, r.antigravity, r.copilot, r.cline, r.ollama}
 	signIns := make([]signIn, len(readers))
 	var found sync.WaitGroup
 	for i, read := range readers {
@@ -340,13 +358,22 @@ func (r *Reader) withLimits(ctx context.Context, s signIn, refresh bool) termina
 	// Until a new answer says otherwise, what the last one said of the plan
 	// stands with its figures.
 	next := remembered{identity: s.identity, plan: kept.plan, account: kept.account, limits: kept.limits, limitsAt: kept.limitsAt, askedAt: now}
-	if !s.expires.IsZero() && !s.expires.After(now.Add(tokenMargin)) {
-		// Nothing is sent with a token that has run out, and it is not renewed.
+	ranOut := func() bool { return !s.expires.IsZero() && !s.expires.After(now.Add(tokenMargin)) }
+	// One limit for a renewal and the question after it, so the whole read
+	// stays inside ReadTakesAtMost.
+	askCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	if ranOut() && s.renew != nil {
+		// The same account's sign-in, renewed: its figures and name stand.
+		if renewed, ok := s.renew(askCtx, r, s); ok && renewed.identity == s.identity {
+			s = renewed
+		}
+	}
+	if ranOut() {
+		// Nothing is sent with a token that has run out.
 		next.state = terminalproto.AccountLimitsRenew
 	} else {
-		askCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 		got := s.ask(askCtx, r, s)
-		cancel()
 		next.state = got.state
 		switch got.state {
 		case terminalproto.AccountLimitsRead:
@@ -384,8 +411,8 @@ type sent struct {
 	wait   time.Duration
 }
 
-// send makes one request to a provider, with authorization as its
-// Authorization header and body, when there is one, as JSON. The sign-in goes
+// send makes one request to a provider, with authorization (when there is
+// one) as its Authorization header and body, when there is one, as JSON. The sign-in goes
 // in that header of this one request and nowhere else.
 func (r *Reader) send(ctx context.Context, method, url, authorization string, body []byte, headers map[string]string) sent {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
@@ -398,7 +425,9 @@ func (r *Reader) send(ctx context.Context, method, url, authorization string, bo
 	if err != nil {
 		return sent{state: terminalproto.AccountLimitsFailed}
 	}
-	req.Header.Set("Authorization", authorization)
+	if authorization != "" {
+		req.Header.Set("Authorization", authorization)
+	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "reet")
 	if body != nil {

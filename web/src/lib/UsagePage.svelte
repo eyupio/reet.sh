@@ -5,7 +5,6 @@
   import AgentMark from './AgentMark.svelte'
   import OpencodeUsage from './OpencodeUsage.svelte'
   import ClineUsagePage from './ClineUsagePage.svelte'
-  import OllamaCloudBalance from './OllamaCloudBalance.svelte'
   import OllamaCloudUsage from './OllamaCloudUsage.svelte'
   import { UnauthorizedError } from './api'
   import { readAgo } from './agentAccounts'
@@ -23,7 +22,7 @@
   } = $props()
 
   const REFRESH = 60_000
-  const planTools = ['claude', 'codex', 'opencode', 'cline', 'antigravity', 'copilot']
+  const planTools = ['claude', 'codex', 'opencode', 'cline', 'antigravity', 'copilot', 'ollama']
   const currentView = () => typeof location === 'undefined' ? 'plans' : usageView(new URL(location.href).searchParams.get('view'))
   const store = () => { try { return localStorage } catch { return undefined } }
 
@@ -194,10 +193,9 @@
         {/each}
       </section>
     {/each}
-    <OllamaCloudBalance {onsignedout} />
   </div>
 {:else if selected === 'sources'}
-  <p class="source-intro">Controller history may include work outside reet. Ollama Cloud reports usage for its configured account.</p>
+  <p class="source-intro">Controller history may include work outside reet.</p>
   <OllamaCloudUsage {period} {onsignedout} />
   {#key range.from + ':' + range.to + ':' + range.tz}
     <OpencodeUsage {range} {onsignedout} />

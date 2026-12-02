@@ -418,10 +418,10 @@
       {/if}
       <div class="row">
         <div class="copy">
-          <strong>Forget this machine</strong>
-          <small>Remove its inventory reports and machine reports here. Enrolment stays, and a future scan can report it again.</small>
+          <strong>Remove this machine</strong>
+          <small>Remove its inventory reports and its enrolment, and end its sessions here. Files on the machine stay. Enrol it again to bring it back.</small>
         </div>
-        <button class="btn danger" type="button" disabled={busy} onclick={onforget}>Forget machine…</button>
+        <button class="btn danger" type="button" disabled={busy} onclick={onforget}>Remove machine…</button>
       </div>
       {#if agentGroups(machine).length}
         <div class="row">

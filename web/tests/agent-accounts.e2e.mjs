@@ -95,7 +95,7 @@ try {
     // A sign-in that needs renewing keeps the last figures and says what to do; nothing claims they are current.
     refreshed = {...answer, checkedAt:Date.now(), accounts:[{...signIn, limitsState:'renew', limits:figures, limitsAt:now - 12 * minute}, none]}
     await dialog.getByRole('button', {name:'Check sign-ins', exact:true}).click()
-    await expect(claude.locator('.limits-note')).toHaveText("Claude Code's sign-in needs renewing before its limits can be read. Start Claude Code on this machine once; reet never renews a sign-in itself. Showing the figures read 12 min ago.")
+    await expect(claude.locator('.limits-note')).toHaveText("Claude Code's sign-in needs renewing before its limits can be read. Start Claude Code on this machine once. Showing the figures read 12 min ago.")
     await expect(list.getByRole('listitem')).toHaveCount(3)
     // No figures at all: only the reason.
     refreshed = {...answer, checkedAt:Date.now(), accounts:[{...signIn, limitsState:'failed'}, none]}

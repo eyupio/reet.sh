@@ -22,6 +22,7 @@ const clinePlan = { tool: 'cline', state: 'signed_in', method: 'subscription', p
 const opencodePlan = { tool: 'opencode', state: 'signed_in', method: 'subscription', account: 'sam-go', plan: 'go', limitsState: 'read', limitsAt: now - minute, limits: [{ kind: 'session', usedPercent: 10, resetsAt: now + 3 * hour }, { kind: 'week', usedPercent: 50 }, { kind: 'month', usedPercent: 25, resetsAt: now + 12 * day }] }
 const copilotPlan = { tool: 'copilot', state: 'signed_in', method: 'subscription', account: 'sam-gh', plan: 'pro', limitsState: 'read', limitsAt: now - minute, limits: [{ kind: 'month', label: 'Premium', usedPercent: 30 }, { kind: 'month', label: 'Chat', usedPercent: 0 }, { kind: 'month', label: 'Completions', usedPercent: 95 }] }
 const agyPlan = { tool: 'antigravity', state: 'signed_in', method: 'subscription', account: 'sam@example.test', plan: 'pro', limitsState: 'rate_limited', limitsAt: now - 12 * minute, limits: [{ kind: 'week', label: 'Other models', usedPercent: 40 }] }
+const ollamaPlan = { tool: 'ollama', state: 'signed_in', method: 'subscription', account: 'sam@example.com', plan: 'pro', limitsState: 'read', limitsAt: now - minute, limits: [{ kind: 'month', label: 'Included credits', usedPercent: 100 }] }
 const AGENTS = [['claude', 'Claude Code', 'chat'], ['codex', 'Codex', 'chat'], ['opencode', 'OpenCode', 'chat'], ['cline', 'Cline', 'chat'], ['antigravity', 'Google Antigravity (AGY)', 'chat'], ['copilot', 'GitHub Copilot', 'terminal_only']]
 const zero = () => AGENTS.map(([tool, name, reports]) => ({ tool, name, reports, input: 0, output: 0, cached: 0, sessions: 0, factoryStages: 0 }))
 const session = (id, over = {}) => ({ id, title: `Session ${id}`, tool: 'claude', model: 'made-up-large', agentId: 'a1', host: 'studio', projectId: null, structured: true, state: 'ended', archived: false, factory: false, input: 1000, output: 200, cached: 0, lastAt: now - 10 * minute, contextUsed: 0, contextSize: 0, ...over })
@@ -50,15 +51,11 @@ function figures(from, to, { since = now - 20 * day, more = false } = {}) {
   }
 }
 
-async function open({ width = 1440, height = 900, touch = false, theme = 'light', machines = [machine('a1', 'studio'), machine('a2', 'laptop')], plans = { a1: accounts([claudePlan, codexKey, opencodePlan, copilotPlan, agyPlan, clinePlan]), a2: accounts([]) }, usage = (from, to) => figures(from, to), scale } = {}) {
-  const asked = [], reads = [], sourceReads = [], balanceReads = []
+async function open({ width = 1440, height = 900, touch = false, theme = 'light', machines = [machine('a1', 'studio'), machine('a2', 'laptop')], plans = { a1: accounts([claudePlan, codexKey, opencodePlan, copilotPlan, agyPlan, clinePlan, ollamaPlan]), a2: accounts([]) }, usage = (from, to) => figures(from, to), scale } = {}) {
+  const asked = [], reads = [], sourceReads = []
   const opened = await openWorkspace(browser, { width, height, touch, theme, scale, terminalStatus: active, terminalMachines: machines, sessionFocus: false, routes: {
     '/api/v2/usage': request => { const q = new URL(request.url()).searchParams, from = Number(q.get('from')), to = Number(q.get('to')); asked.push({ from, to }); return usage(from, to, asked.length) },
     '/api/v2/ollama/usage': request => ollama(new URL(request.url()).searchParams.get('range')),
-    '/api/v2/ollama/balance': request => {
-      balanceReads.push(new URL(request.url()).search)
-      return { state: 'ok', lastGoodAt: now, credits: { includedUsd: 0, allowanceUsd: 60, purchasedUsd: 25, renewsAt: new Date(now + day).toISOString() } }
-    },
     '/api/v2/usage/opencode': request => { sourceReads.push({ tool: 'opencode', query: new URL(request.url()).search }); return opencodeUsage },
     '/api/v2/usage/cline': request => {
       sourceReads.push({ tool: 'cline', query: new URL(request.url()).search })
@@ -70,7 +67,7 @@ async function open({ width = 1440, height = 900, touch = false, theme = 'light'
     ])),
   } })
   await opened.page.addInitScript(() => { window.EventSource = class { addEventListener() {} close() {} } })
-  return { ...opened, asked, reads, sourceReads, balanceReads }
+  return { ...opened, asked, reads, sourceReads }
 }
 const plan = (page, tool) => page.locator(`[data-usage-plan-agent=${tool}]`)
 const block = (page, tool) => page.locator(`[data-usage-agent=${tool}]`)
@@ -96,10 +93,10 @@ try {
   }
 
   if (run('every agent')) {
-    const { page, context, errors, state, reads, asked, sourceReads, balanceReads } = await open()
+    const { page, context, errors, state, reads, asked, sourceReads } = await open()
     await page.goto(`${base}/usage`)
     // Provider allowances load independently of whether any agent has recorded activity.
-    await expect(page.locator('[data-usage-plan-agent]')).toHaveCount(AGENTS.length)
+    await expect(page.locator('[data-usage-plan-agent]')).toHaveCount(AGENTS.length + 1) // and Ollama Cloud, an account that is not an agent
     await expect(page.getByRole('button', { name: 'Plan limits', exact: true })).toHaveAttribute('aria-pressed', 'true')
     expect(asked).toEqual([])
     // A plan: the account, the plan and each window, with when it was read and where.
@@ -122,9 +119,10 @@ try {
     await expect(plan(page, 'antigravity').locator('.plan')).toHaveClass(/stale/)
     await expect(plan(page, 'antigravity').locator('[data-plan-note]')).toHaveText("Google Antigravity (AGY)'s provider asked reet to slow down. Showing the figures read 12 min ago.")
     await expect(plan(page, 'cline').locator('.windows .words')).toHaveText(['Week 80% left'])
-    const balance = page.locator('[data-ollama-balance]')
-    await expect(balance).toContainText('US$0.00 left of US$60.00')
-    await expect(balance).toContainText('US$25.00 left')
+    // Ollama Cloud is read on the machine like the rest: a plan card, no server key.
+    await expect(plan(page, 'ollama').getByRole('heading')).toHaveText('OOllama Cloud')
+    await expect(plan(page, 'ollama').locator('.windows .words')).toHaveText(['Included credits this month 0% left'])
+    await expect(plan(page, 'ollama').locator('.source').first()).toContainText('Provider reading via studio')
     await page.getByRole('button', { name: 'Check plan limits' }).click()
     await expect.poll(() => reads.toSorted()).toEqual(['a1', 'a1:refresh', 'a2', 'a2:refresh'])
     await page.getByRole('button', { name: 'Activity', exact: true }).click()
@@ -160,7 +158,6 @@ try {
     }
     await page.getByRole('button', { name: '7 days' }).click()
     await expect.poll(() => sourceReads.length).toBe(4)
-    expect(balanceReads).toEqual([''])
     expect(state.unexpected).toEqual([])
     expect(errors).toEqual([])
     await context.close()
@@ -351,7 +348,7 @@ try {
         await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab')
         expect(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle)).not.toBe('none')
         await page.screenshot({ path: `${shots}/usage-${width}-${theme}.png`, fullPage: true })
-        for (const [view, ready] of [['Plan limits', '[data-ollama-balance]'], ['Sources', '[data-opencode-usage]']]) {
+        for (const [view, ready] of [['Plan limits', '[data-usage-plan-agent=ollama]'], ['Sources', '[data-opencode-usage]']]) {
           await page.getByRole('button', { name: view, exact: true }).click()
           await expect(page.locator(ready)).toBeVisible()
           expect(await noSideways(page), `${view} ${width} ${theme}`).toBe(true)

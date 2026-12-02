@@ -300,11 +300,11 @@
   }
   function askForgetMachine(machine: Machine) {
     confirm = {
-      title: `Forget ${machine.host}?`,
-      body: 'This removes inventory reports. It does not revoke enrolment or terminal access. Installed files and running shells stay; a future scan can report it again.',
-      confirmLabel: 'Forget machine',
+      title: `Remove ${machine.host}?`,
+      body: 'This removes its inventory reports and its enrolment, and ends its sessions and desk panes here. Files on the machine stay. Enrol it again to bring it back.',
+      confirmLabel: 'Remove machine',
       danger: true,
-      action: async () => { if (await run(`forget-${machine.host}`, () => forgetMachine(machine.host))) onnotice(`Forgot ${machine.host}. Installed files are unchanged.`) },
+      action: async () => { if (await run(`forget-${machine.host}`, () => forgetMachine(machine.host))) onnotice(`Removed ${machine.host}. Files on the machine are unchanged.`) },
     }
   }
   function askForgetGroup(group: SyncEnvironment, machine: Machine) {

@@ -201,28 +201,23 @@ func noteDir(s *Store, uid int64, session, dir string, at int64) error {
 	return s.withTx(func(tx *sql.Tx) error { return noteDeskPaneDirTx(tx, uid, session, dir, at) })
 }
 
-// Forgetting a machine removes what it listed, not its enrolment: its shells
-// keep running, so the desk panes holding them keep them, with the session
-// index, the version and what the machine reported for them.
-func TestForgetMachineKeepsDeskPanes(t *testing.T) {
+// Removing a machine removes it everywhere: its enrolment goes with what it
+// listed, so its desk panes are emptied as a revoke empties them and it is no
+// longer among the machines Sync and Usage list.
+func TestForgetMachineEndsItsEnrolment(t *testing.T) {
 	s, uid, a, c := terminalFixture(t)
 	sess := createTerminal(t, s, uid, a, c)
 	d := mustDesk(t, s, uid, Desk{Name: "A", Doc: deskDoc(a.ID, sess.ID)})
-	if err := s.RecordTerminalLiveDirFor(uid, a.ID, sess.ID, "/srv/app", 100); err != nil {
-		t.Fatal(err)
-	}
 	if err := s.ForgetMachineFor(uid, "laptop"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.DeskFor(uid, d.ID)
-	if got.Doc.Tabs[0].Panes["p1"].Session != sess.ID || got.Version != d.Version {
-		t.Fatalf("a forget changed the desk: %+v", got)
+	if got.Doc.Tabs[0].Panes["p1"].Session != "" || got.Version == d.Version {
+		t.Fatalf("a removed machine's pane kept its session: %+v", got)
 	}
-	if _, _, ok, _ := s.DeskPaneForSession(uid, sess.ID); !ok {
-		t.Fatal("session index lost")
-	}
-	if _, dir, ok, _ := s.DeskPaneReportedDirFor(uid, d.ID, "p1"); !ok || dir != "/srv/app" {
-		t.Fatalf("the pane's reported folder lost: %q %v", dir, ok)
+	agents, err := s.SyncAgentsFor(uid)
+	if err != nil || len(agents) != 0 {
+		t.Fatalf("a removed machine is still enrolled: %+v %v", agents, err)
 	}
 }
 

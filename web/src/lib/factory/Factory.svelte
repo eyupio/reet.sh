@@ -627,7 +627,7 @@
 {#snippet floorSection()}
   <ListSection name="Other sessions" count={others.count} summary={others.summary} open={othersOpen} ontoggle={toggleOthers}>
     <div class="floor">
-      <p class="hint">Sessions you started yourself: the ones Gaffer looks after, and the running chats it does not yet.{#if scope}{' '}Only those in {scopeName} are listed.{/if}</p>
+      {#if others.count || scope}<p class="hint">Sessions you started yourself: the ones Gaffer looks after, and the running chats it does not yet.{#if scope}{' '}Only those in {scopeName} are listed.{/if}</p>{/if}
       {#key floorKey}<GafferFollowedSessions inline hidden={drawn} hiddenSessions={drawnSessions} projectIds={scopedIds} {userId} {timeZone} {dateFormat} onerror={e => e instanceof Error ? e.message : 'The sessions could not be read.'} onchanged={load} onselect={() => {}} onhistory={() => {}} onclose={() => {}}/>{/key}
     </div>
   </ListSection>

@@ -241,6 +241,11 @@
   const canPaste = $derived(!locked && !finished && record.state !== 'stopped')
   // The objective is a sentence; before " · pipeline n of m" its closing full stop goes.
   const objective = $derived(record.objective.trim().replace(/\.+$/, ''))
+  // A long objective would push the pipeline's own name down the pane: it is cut at a word until asked for.
+  const OBJECTIVE_SHOWN = 160
+  const objectiveLong = $derived(objective.length > OBJECTIVE_SHOWN + 40)
+  const objectiveWhole = $derived(!!expanded[`objective-${record.id}`])
+  const objectiveText = $derived(objectiveLong && !objectiveWhole ? `${objective.slice(0, OBJECTIVE_SHOWN).replace(/\s+\S*$/, '')}…` : objective)
 </script>
 
 {#snippet review(text: string, key: string)}{@const whole = expanded[key]}
@@ -257,7 +262,7 @@
 
   <header class="head">
     <div class="title">
-      <p class="eyebrow">{objective} · pipeline {item.index} of {item.of}</p>
+      <p class="eyebrow">{objectiveText}{item.of > 1 ? ` · pipeline ${item.index} of ${item.of}` : ''}{#if objectiveLong}{' '}<button class="inline" type="button" aria-expanded={objectiveWhole} onclick={() => expanded = { ...expanded, [`objective-${record.id}`]: !objectiveWhole }}>{objectiveWhole ? 'Show less' : 'Read all of it'}</button>{/if}</p>
       <div class="name"><h2 id={`${uid}-title`} tabindex="-1">{piece.title}</h2><span class="chip {tone}">{item.chip}</span></div>
       <p class="meta">{record.projectName || 'Project'} · started {helpers.when(record.createdAt)}{#if record.state === 'starting'} · <span class="live">the controller is starting sessions</span>{:else if record.state === 'stopped'} · stopped{/if}{#if record.archivedAt} · archived {helpers.when(record.archivedAt)}{:else if piece.archivedAt} · archived {helpers.when(piece.archivedAt)}{/if}</p>
       {#if record.templateId && record.templateVersion}{#key record.templateId + record.templateVersion}<TemplateLine id={record.templateId} version={record.templateVersion} name={record.templateName} onopen={actions.openTemplate}/>{/key}{/if}
@@ -287,10 +292,8 @@
   <StagePipeline {nodes} at={item.at} size="labelled" waiting={item.section === 'waiting'} {selected} onselect={index => (chosen = { id: item.id, index })} label={`Choose a stage of ${piece.title}`}/>
 
   <!-- What waits for the person comes first: on a phone the skill suggestions would push it off the screen. -->
-  {#snippet skills()}{#if node && selected >= 0}<SkillBuddy context={{outcomeId: record.id, pipeline: piece.key, stage: selected}} disabled={locked} sessionHref={piece.stages?.[selected]?.sessionId ? helpers.sessionHref(record, piece.stages[selected].sessionId!) : ''}/>{/if}{/snippet}
-  {#if item.section !== 'waiting'}{@render skills()}{/if}
-
-  {#if item.section !== 'waiting' && item.why}<p class="note">{item.why}</p>{/if}
+  {#snippet skills()}{#if node && selected >= 0}<SkillBuddy compact={item.section !== 'waiting'} context={{outcomeId: record.id, pipeline: piece.key, stage: selected}} disabled={locked} sessionHref={piece.stages?.[selected]?.sessionId ? helpers.sessionHref(record, piece.stages[selected].sessionId!) : ''}/>{/if}{/snippet}
+  {#if item.section !== 'waiting' && item.why}<p class="note">{#if item.section === 'working'}<strong>Nothing is needed from you.</strong>{' '}{/if}{item.why}</p>{/if}
 
   {#if item.section === 'waiting'}<section class="waits" aria-label="What is waiting">
     <p class="waits-head">{usageLimited ? 'Worker usage limit reached' : 'Waiting for you'}</p>
@@ -337,6 +340,7 @@
       {#if node.tierWhy}<p class="handover">{node.tierWhyFrom === 'work-order' ? 'The work order’s reason' : 'Gaffer’s assessment'}: {node.tierWhy}</p>{/if}
     {/if}
   </section>
+  {#if item.section !== 'waiting'}{@render skills()}{/if}
 
   {#if pull}
     <section class="github" aria-label="GitHub">
@@ -487,7 +491,7 @@
   .head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
   .title{display:grid;gap:2px;min-width:0;flex:1 1 280px}
   .name{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;min-width:0}
-  .live{color:var(--accent-text);font-weight:600}
+  .live{font-weight:600}
   .chip{padding:2px 10px;border-radius:999px;border:1px solid var(--line-strong);font-size:0.875rem;font-weight:600;white-space:nowrap}
   .chip.you{border-color:var(--accent);color:var(--accent-text)}.chip.good{border-color:var(--good);color:var(--good)}
   .head-actions{display:flex;align-items:center;gap:8px}

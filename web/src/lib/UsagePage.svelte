@@ -1,21 +1,21 @@
 <script lang="ts">
-  // Usage: for each agent, how much of each signed-in plan is left and what its sessions reported using in a period;
-  // Gaffer's own model requests; and the sessions behind the figures. Every agent always has a block, and one that has
-  // nothing to show says why in a sentence, so the page is never a silent blank.
   import { onMount, untrack } from 'svelte'
   import PageHeader from './PageHeader.svelte'
   import Skeleton from './Skeleton.svelte'
   import AgentMark from './AgentMark.svelte'
   import OpencodeUsage from './OpencodeUsage.svelte'
+  import ClineUsagePage from './ClineUsagePage.svelte'
+  import OllamaCloudBalance from './OllamaCloudBalance.svelte'
   import OllamaCloudUsage from './OllamaCloudUsage.svelte'
   import { UnauthorizedError } from './api'
   import { readAgo } from './agentAccounts'
+  import { dayLabel as sourceDayLabel } from './clineUsage'
   import { machinePlans } from './planLimits'
   import { formatWhen } from './time'
-  import { terminalMachines, TerminalError, usageFor } from './terminal/api'
+  import { chatToolName, terminalMachines, TerminalError, usageFor } from './terminal/api'
   import {
-    PERIODS, agentPlans, agentTokens, contextLeftText, keepPeriod, periodRange, planLines, planNote, planSentence, readPeriod,
-    sessionHref, sessionTitle, tokens, totalsLine, type MachinePlanRead, type UsageAnswer, type UsagePeriod,
+    PERIODS, USAGE_VIEWS, agentPlans, agentTokens, contextLeftText, dayLabel, keepPeriod, periodRange, planLines, planNote, planSentence, readPeriod, usageView,
+    sessionHref, sessionTitle, tokens, totalsLine, type MachinePlanRead, type UsageAnswer, type UsagePeriod, type UsageView,
   } from './usage'
 
   let { userId = 0, timeZone = '', dateFormat = 'locale', onsignedout }: {
@@ -23,12 +23,15 @@
   } = $props()
 
   const REFRESH = 60_000
+  const planTools = ['claude', 'codex', 'opencode', 'cline', 'antigravity', 'copilot']
+  const currentView = () => typeof location === 'undefined' ? 'plans' : usageView(new URL(location.href).searchParams.get('view'))
   const store = () => { try { return localStorage } catch { return undefined } }
 
   let period = $state<UsagePeriod>(untrack(() => readPeriod(store(), userId)))
+  let selected = $state<UsageView>(untrack(currentView))
   let answer = $state<UsageAnswer | null>(null), answerPeriod = $state<UsagePeriod | null>(null)
   let loading = $state(true), failed = $state(false)
-  let machines = $state<MachinePlanRead[] | null>(null), machinesFailed = $state(false)
+  let machines = $state<MachinePlanRead[] | null>(null), machinesFailed = $state(false), plansLoading = $state(false)
   let now = $state(Date.now()), readAt = 0
   let narrow = $state(typeof matchMedia === 'function' && matchMedia('(max-width: 699px)').matches)
 
@@ -37,6 +40,13 @@
   const refused = (e: unknown) => e instanceof TerminalError && e.status === 401
   const signOut = () => { life.abort(); onsignedout?.(new UnauthorizedError()) }
 
+  const range = $derived({ ...periodRange(period, timeZone, now), tz: timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' })
+  const dates = $derived(`${dayLabel(range.from, range.tz, dateFormat)}${period === 'today' ? '' : ` to ${dayLabel(range.to - 1, range.tz, dateFormat)}`} · ${range.tz}`)
+  const ranked = $derived([...(answer?.agents ?? [])].sort((a, b) => (b.input + b.output) - (a.input + a.output)))
+  const active = $derived(ranked.filter(agent => agent.sessions || agent.cached || agent.input || agent.output))
+  const inactive = $derived(ranked.filter(agent => !active.includes(agent)))
+  const planRows = $derived(planTools.map(tool => ({ tool, name: chatToolName(tool), entries: machines ? agentPlans(tool, machines, now) : [] })))
+  const peak = $derived(Math.max(1, ...(answer?.days ?? []).map(day => day.input + day.output)))
   const stale = $derived(answer !== null && answerPeriod !== period)
   const totals = $derived(answer ? totalsLine(answer, timeZone, dateFormat) : '')
   const periodName = $derived(PERIODS.find(p => p.id === period)?.label ?? 'Today')
@@ -49,7 +59,7 @@
     if (!quiet) loading = true
     const asked = period, range = periodRange(asked, timeZone, Date.now())
     try {
-      const next = await usageFor(range.from, range.to, AbortSignal.any([life.signal, mine.signal]))
+      const next = await usageFor(range.from, range.to, AbortSignal.any([life.signal, mine.signal]), timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
       if (turn !== sequence) return
       answer = next; answerPeriod = asked; failed = false; readAt = Date.now()
     } catch (e) {
@@ -63,13 +73,16 @@
   }
 
   /** Reads which machines report sign-ins and each one's last answer, as the plan chips do. */
-  async function loadPlans() {
+  async function loadPlans(refresh = false) {
+    if (plansLoading) return
+    plansLoading = true
     try {
       const list = await terminalMachines(life.signal)
       const reads = await Promise.all(list.map(async machine => {
         const readsSignIns = machine.capabilities?.agentAccounts === true
-        const kept = readsSignIns ? await machinePlans(machine.agentId) : null
-        return { host: machine.host, reads: readsSignIns, terminalOff: machine.capabilities?.terminalEnabled === false, answer: kept, error: readsSignIns && kept === null }
+        const kept = readsSignIns ? await machinePlans(machine.agentId, refresh && machine.ready) : null
+        const previous = readsSignIns && !kept ? machines?.find(row => row.agentId === machine.agentId)?.answer : null
+        return { agentId: machine.agentId, host: machine.host, reads: readsSignIns, terminalOff: machine.capabilities?.terminalEnabled === false, answer: kept ?? (previous ? { ...previous, state: 'failed' as const, sentence: 'The connector could not refresh this reading.' } : null), error: readsSignIns && kept === null }
       }))
       if (life.signal.aborted) return
       machines = reads; machinesFailed = false; now = Date.now()
@@ -77,6 +90,9 @@
       if (life.signal.aborted) return
       if (refused(e)) { signOut(); return }
       machinesFailed = true
+      if (machines) machines = machines.map(row => ({ ...row, answer: row.answer ? { ...row.answer, state: 'failed', sentence: 'reet could not check the connector.' } : null }))
+    } finally {
+      plansLoading = false
     }
   }
 
@@ -84,16 +100,35 @@
     if (next === period) return
     period = next
     keepPeriod(store(), userId, next)
-    void load()
+    now = Date.now()
+    if (selected === 'activity') void load()
+  }
+
+  function show(next: UsageView) {
+    if (next === selected) return
+    selected = next
+    const url = new URL(location.href)
+    if (next === 'plans') url.searchParams.delete('view')
+    else url.searchParams.set('view', next)
+    history.replaceState(history.state, '', url)
+    now = Date.now()
+    if (next === 'activity') void load()
+    if (next === 'plans') void loadPlans()
   }
 
   onMount(() => {
-    void load(); void loadPlans()
+    if (selected === 'activity') void load()
+    if (selected === 'plans') void loadPlans()
     const media = typeof matchMedia === 'function' ? matchMedia('(max-width: 699px)') : null
     const width = () => { narrow = media?.matches ?? false }
     media?.addEventListener?.('change', width)
     // A quiet refresh each minute while the page is in view, and on coming back to it after a minute or more away.
-    const tick = () => { if (document.visibilityState === 'visible' && !loading) { void load(true); void loadPlans() } }
+    const tick = () => {
+      if (document.visibilityState !== 'visible') return
+      now = Date.now()
+      if (selected === 'activity' && !loading) void load(true)
+      if (selected === 'plans') void loadPlans()
+    }
     const timer = setInterval(tick, REFRESH)
     const visible = () => { if (document.visibilityState === 'visible' && Date.now() - readAt >= REFRESH) tick() }
     document.addEventListener('visibilitychange', visible)
@@ -101,16 +136,74 @@
   })
 </script>
 
-<PageHeader title="Usage" lede="What each agent has left of its plan, and the tokens your sessions and Gaffer reported.">
+<PageHeader title="Usage">
   {#snippet actions()}
-    <div class="periods" role="group" aria-label="Period">
-      {#each PERIODS as choice (choice.id)}
-        <button type="button" class="period" aria-pressed={period === choice.id} onclick={() => choose(choice.id)}>{choice.label}</button>
+    <div class="periods" role="group" aria-label="Usage view">
+      {#each USAGE_VIEWS as view (view.id)}
+        <button type="button" class="period" aria-pressed={selected === view.id} onclick={() => show(view.id)}>{view.label}</button>
       {/each}
     </div>
   {/snippet}
 </PageHeader>
 
+{#if selected !== 'plans'}
+  <div class="range-tools">
+    <div class="periods" role="group" aria-label="Period">
+      {#each PERIODS as choice (choice.id)}
+        <button type="button" class="period" aria-pressed={period === choice.id} onclick={() => choose(choice.id)}>{choice.label}</button>
+      {/each}
+    </div>
+    <p>{dates}</p>
+  </div>
+{/if}
+
+{#if selected === 'plans'}
+  <div class="plan-heading">
+    <p>Allowances apply to each provider account. The machine shown is where reet read it.</p>
+    <button type="button" class="btn quiet" disabled={plansLoading} onclick={() => void loadPlans(true)}>{plansLoading ? 'Checking…' : 'Check plan limits'}</button>
+  </div>
+  <div class="plan-grid">
+    {#each planRows as row (row.tool)}
+      <section class="card plan-card" data-usage-plan-agent={row.tool} aria-labelledby={`usage-plan-${row.tool}`}>
+        <h2 id={`usage-plan-${row.tool}`}><AgentMark tool={row.tool} size={20} />{row.name}</h2>
+        {#each row.entries as entry (entry.key)}
+          {@const note = planNote(entry, row.name, now)}
+          <div class="plan" class:stale={entry.stale} data-plan={entry.account.account ?? entry.host}>
+            {#if entry.account.account || entry.account.plan || entry.stale}
+              <p class="who">
+                {#if entry.account.account}<span class="account">{entry.account.account}</span>{/if}
+                {#if entry.account.plan}<span class="pill">{entry.account.plan[0].toUpperCase() + entry.account.plan.slice(1)} plan</span>{/if}
+                {#if entry.stale}<span class="pill">Last known</span>{/if}
+              </p>
+            {/if}
+            <ul class="windows" aria-label={`${row.name} plan left`}>
+              {#each planLines(entry, now) as line (line.key)}
+                <li class:low={line.low && !entry.stale} class:expired={line.expired}>
+                  <span class="words">{line.words}</span>
+                  <span class="meter" role="meter" aria-label={`${line.name} left`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={line.left} aria-valuetext={`${entry.stale || line.expired ? 'Last known ' : ''}${line.left}% left`}><span style:width={line.left > 0 ? `max(4px, ${line.left}%)` : '0'}></span></span>
+                </li>
+              {/each}
+            </ul>
+            <p class="source">Provider reading via {entry.host}{readAgo(entry.account.limitsAt, now) ? ` ${readAgo(entry.account.limitsAt, now)}` : ''}.</p>
+            {#if note}<p class="source" data-plan-note>{note}</p>{/if}
+          </div>
+        {:else}
+          {#if machines}<p class="why" data-plan-why>{planSentence(row.tool, row.name, machines, now)}</p>
+          {:else if machinesFailed}<p class="why" data-plan-why>reet could not read your machines’ sign-ins.</p>
+          {:else}<p class="why muted">Reading sign-ins…</p>{/if}
+        {/each}
+      </section>
+    {/each}
+    <OllamaCloudBalance {onsignedout} />
+  </div>
+{:else if selected === 'sources'}
+  <p class="source-intro">Controller history may include work outside reet. Ollama Cloud reports usage for its configured account.</p>
+  <OllamaCloudUsage {period} {onsignedout} />
+  {#key range.from + ':' + range.to + ':' + range.tz}
+    <OpencodeUsage {range} {onsignedout} />
+    <ClineUsagePage embedded {range} {onsignedout} />
+  {/key}
+{:else}
 <p class="totals" data-usage-totals aria-live="polite">{#if answer && !stale}{totals}{:else if loading}Reading usage for {periodName.toLowerCase() === 'today' ? 'today' : `the last ${periodName}`}…{/if}</p>
 
 {#if failed}
@@ -120,64 +213,43 @@
   </div>
 {/if}
 
-<OllamaCloudUsage {period} {onsignedout} />
-
 {#if !answer && loading}
   <Skeleton label="Reading usage…" shape="cards" count={3} height="160px" />
 {:else if answer}
   {@const view = answer}
   <div class="body" class:dim={stale} aria-busy={loading}>
+    {#if view.days && view.days.length > 1 && view.days.some(day => day.reports)}
+      <details class="trend">
+        <summary>Reported tokens by day</summary>
+        <table>
+          <thead><tr><th scope="col">Day</th><th scope="col" class="num">Reported tokens</th><th scope="col"><span class="sr-only">Relative volume</span></th></tr></thead>
+          <tbody>
+            {#each view.days as day (day.date)}
+              <tr>
+                <th scope="row">{sourceDayLabel(day.date)}</th>
+                <td class="num">{day.reports ? tokens(day.input + day.output) : 'No reports'}</td>
+                <td class="bar-cell"><span class="day-bar" aria-hidden="true" style:width={`${100 * (day.input + day.output) / peak}%`}></span></td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </details>
+    {/if}
     <section class="agents" aria-labelledby="usage-agents">
-      <h2 id="usage-agents">Agents</h2>
-      <div class="grid">
-        {#each view.agents as agent (agent.tool)}
-          {@const plans = machines ? agentPlans(agent.tool, machines, now) : []}
-          {@const used = agentTokens(agent)}
-          <section class="card agent" data-usage-agent={agent.tool} aria-labelledby={`usage-agent-${agent.tool}`}>
-            <h3 id={`usage-agent-${agent.tool}`}><AgentMark tool={agent.tool} size={20} /><span>{agent.name}</span></h3>
-            <div class="spent" data-tokens>
-              {#if used.figure}<p class="figure" data-figure>{used.figure}</p>{/if}
-              <p class="line">{used.line}</p>
-              {#if used.detail}<p class="detail">{used.detail}</p>{/if}
-              {#if used.note}<p class="detail" data-retired>{used.note}</p>{/if}
-            </div>
-            <div class="plans" data-plans>
-              <h4>Plan left</h4>
-              {#if plans.length}
-                {#each plans as entry (entry.key)}
-                  {@const note = planNote(entry, agent.name, now)}
-                  <div class="plan" class:stale={entry.stale} data-plan={entry.account.account ?? entry.host}>
-                    <p class="who">
-                      {#if entry.account.account}<span class="account">{entry.account.account}</span>{/if}
-                      {#if entry.account.plan}<span class="pill">{entry.account.plan[0].toUpperCase() + entry.account.plan.slice(1)} plan</span>{/if}
-                    </p>
-                    <ul class="windows" aria-label={`${agent.name} plan left`}>
-                      {#each planLines(entry, now) as line (line.key)}
-                        <li class:low={line.low}>
-                          <span class="words">{line.words}</span>
-                          <span class="meter" role="meter" aria-label={`${line.name} left`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={line.left} aria-valuetext={`${line.left}% left`}><span style:width={line.left > 0 ? `max(4px, ${line.left}%)` : '0'}></span></span>
-                        </li>
-                      {/each}
-                    </ul>
-                    <p class="source">Read on {entry.host}{readAgo(entry.account.limitsAt, now) ? ` ${readAgo(entry.account.limitsAt, now)}` : ''}.</p>
-                    {#if note}<p class="source note" data-plan-note>{note}</p>{/if}
-                  </div>
-                {/each}
-              {:else if machines}
-                <p class="why" data-plan-why>{planSentence(agent.tool, agent.name, machines, now)}</p>
-              {:else if machinesFailed}
-                <p class="why" data-plan-why>Your machines could not be read just now, so neither could their sign-ins.</p>
-              {:else}
-                <p class="why muted">Reading sign-ins…</p>
-              {/if}
-            </div>
-          </section>
-        {/each}
-      </div>
+      <h2 id="usage-agents">Agent activity in reet</h2>
+      {#if active.length}
+        <ul class="agent-rows">{#each active as agent (agent.tool)}{@render activity(agent)}{/each}</ul>
+      {/if}
+      {#if inactive.length}
+        <details class="inactive" open={!active.length}>
+          <summary>Agents with no reported activity</summary>
+          <ul class="agent-rows">{#each inactive as agent (agent.tool)}{@render activity(agent)}{/each}</ul>
+        </details>
+      {/if}
     </section>
 
     <section class="card gaffer" data-usage-gaffer aria-labelledby="usage-gaffer">
-      <h2 id="usage-gaffer">Gaffer</h2>
+      <h2 id="usage-gaffer">Gaffer’s model requests</h2>
       {#if view.gaffer.length}
         <ul class="models">
           {#each view.gaffer as row (`${row.provider}/${row.model}`)}
@@ -192,8 +264,6 @@
         <p class="line">Gaffer made no model requests in this period.</p>
       {/if}
     </section>
-
-    <OpencodeUsage {onsignedout} />
 
     <section class="sessions" data-usage-sessions aria-labelledby="usage-sessions">
       <h2 id="usage-sessions">Sessions in this period</h2>
@@ -223,7 +293,7 @@
         <div class="table-wrap">
           <table aria-labelledby="usage-sessions">
             <thead>
-              <tr><th scope="col">Session</th><th scope="col">Agent</th><th scope="col">Model</th><th scope="col">Machine</th><th scope="col" class="num">Tokens</th><th scope="col" class="num">Context left</th><th scope="col">Last activity</th></tr>
+              <tr><th scope="col">Session</th><th scope="col">Latest agent</th><th scope="col">Latest model</th><th scope="col">Machine</th><th scope="col" class="num">Tokens</th><th scope="col" class="num">Context left</th><th scope="col">Last activity</th></tr>
             </thead>
             <tbody>
               {#each view.sessions as row (row.id)}
@@ -251,7 +321,21 @@
   </div>
 {/if}
 
-<p class="closing">These are the agents’ own counts, passed on as numbers; reet attaches no price. Plain terminals and agents that report nothing are not counted, and nor is a report made while a machine was disconnected. Counting started on the day this version of reet was installed, and each count is kept for 90 days.</p>
+<p class="closing">Activity covers reports received from reet sessions. Counts are kept for 90 days. Plain terminals and usage while disconnected can leave gaps.</p>
+{/if}
+
+{#snippet activity(agent: UsageAnswer['agents'][number])}
+  {@const used = agentTokens(agent)}
+  <li data-usage-agent={agent.tool}>
+    <h3><AgentMark tool={agent.tool} size={18} /><span>{agent.name}</span></h3>
+    <div data-tokens>
+      {#if used.figure}<strong data-figure>{used.figure}</strong>{/if}
+      <p class="line">{used.line}</p>
+      {#if used.detail}<p class="detail">{used.detail}</p>{/if}
+      {#if used.note}<p class="detail" data-retired>{used.note}</p>{/if}
+    </div>
+  </li>
+{/snippet}
 
 <style>
   .periods { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
@@ -268,10 +352,10 @@
   h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font: 600 1.05rem/1.3 var(--sans); }
   h3 { display: flex; align-items: center; gap: 8px; margin: 0; font: 600 1rem/1.3 var(--sans); }
   .agents, .gaffer, .sessions { margin-bottom: 28px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+  .plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 12px; }
   .card { min-width: 0; padding: 14px 16px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--card); }
-  .agent { display: flex; flex-direction: column; gap: 12px; }
-  .plans { display: grid; gap: 12px; }
+  .plan-card { display: grid; align-content: start; gap: 12px; }
+  .plan-card h2 { margin: 0; }
   .plan { display: grid; gap: 6px; }
   .who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; min-width: 0; }
   .account { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
@@ -283,17 +367,12 @@
   .meter > span { display: block; height: 100%; border-radius: 4px; background: var(--good); }
   .windows li.low .words { color: var(--warn); font-weight: 600; }
   .windows li.low .meter > span { background: var(--warn); }
-  .plan.stale .words { color: var(--muted); font-weight: 500; }
-  .plan.stale .meter > span { background: var(--muted); }
+  .plan.stale .words, .windows li.expired .words { color: var(--muted); font-weight: 500; }
+  .plan.stale .meter > span, .windows li.expired .meter > span { background: var(--muted); }
   .source, .why, .detail, .more, .removed { margin: 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
   .why { color: var(--ink); }
   .why.muted { color: var(--muted); }
-  .spent { display: grid; gap: 2px; }
-  .figure { margin: 0; font: 600 1.5rem/1.2 var(--sans); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-  .plans { padding-top: 10px; border-top: 1px solid var(--line-soft); }
-  h4 { margin: 0; color: var(--muted); font: 600 14px/1.3 var(--sans); }
   .line { margin: 0; font-variant-numeric: tabular-nums; }
-  .spent .detail { font-variant-numeric: tabular-nums; }
   .muted { color: var(--muted); }
 
   .models { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
@@ -327,6 +406,20 @@
   .row dt { color: var(--muted); font-size: 14px; }
   .row dd { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; text-align: left; white-space: normal; }
 
+  .range-tools, .plan-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 0 0 16px; }
+  .range-tools p, .plan-heading p, .source-intro { margin: 0; color: var(--muted); font-size: 14px; }
+  .source-intro { margin-bottom: 16px; }
+  .plan-heading button, .inactive summary, .trend summary { min-height: 44px; }
+  .agent-rows { list-style: none; padding: 0; margin: 0; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--card); }
+  .agent-rows li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 8px 14px; align-items: start; padding: 10px 14px; }
+  .agent-rows li + li { border-top: 1px solid var(--line-soft); }
+  .agent-rows strong { font-variant-numeric: tabular-nums; }
+  .inactive { margin: 6px 0 0; }
+  .inactive summary, .trend summary { align-content: center; cursor: pointer; }
+  .trend { margin: 0 0 12px; }
+  .trend table { max-width: 640px; }
+  .bar-cell { width: 40%; }
+  .day-bar { display: block; height: 8px; border-radius: 4px; background: var(--accent); }
   .closing { max-width: 72ch; margin: 8px 0 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
   @media (max-width: 420px) { .row dl { grid-template-columns: 1fr 1fr; } }
 </style>

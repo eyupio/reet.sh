@@ -16,7 +16,11 @@ func (s *server) registerOpencodeUsageRoutes(mux *http.ServeMux) {
 }
 
 func (s *server) opencodeUsage(w http.ResponseWriter, r *http.Request) {
-	summary, err := opencodeusage.Collect(os.Getenv)
+	from, to, zone, ok := readUsageRange(w, r, true)
+	if !ok {
+		return
+	}
+	summary, err := opencodeusage.CollectRange(os.Getenv, from, to, zone)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "opencode usage could not be read")
 		return

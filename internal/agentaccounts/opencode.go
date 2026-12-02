@@ -28,9 +28,33 @@ const (
 	openCodeStoreWait = time.Second
 )
 
-// openCodeIntegrations are the sign-ins that can carry an OpenCode Go plan,
-// the Go one first.
+// OpenCode Console uses the opencode integration for a workspace sign-in.
+// Older OpenCode installs have a separate Go key and a Console key.
 var openCodeIntegrations = []string{"opencode-go", "opencode"}
+
+type openCodeCredential struct {
+	Type     string `json:"type"`
+	Key      string `json:"key"`
+	Access   string `json:"access"`
+	Expires  int64  `json:"expires"`
+	Metadata struct {
+		Server    string `json:"server"`
+		AccountID string `json:"accountID"`
+		Email     string `json:"email"`
+		OrgID     string `json:"orgID"`
+		OrgName   string `json:"orgName"`
+	} `json:"metadata"`
+}
+
+func (c openCodeCredential) token() string {
+	switch c.Type {
+	case "oauth":
+		return c.Access
+	case "api", "key":
+		return c.Key
+	}
+	return ""
+}
 
 // openCode reads OpenCode's key for its own models (OpenCode Zen, and the Go
 // plan on top of it). Its folder is opencode in $XDG_DATA_HOME, or in
@@ -61,43 +85,63 @@ func (r *Reader) openCode() signIn {
 		}
 		db = filepath.Clean(named)
 	}
-	key, store, err := openCodeStoreKey(db)
+	credential, store, err := openCodeStoreCredential(db)
 	if err != nil {
 		out.account.State = terminalproto.AccountUnreadable
 		return out
 	}
 	if !store {
-		key, err = openCodeAuthKey(filepath.Join(dir, "auth.json"))
+		credential, err = openCodeAuthCredential(filepath.Join(dir, "auth.json"))
 		if err != nil {
 			out.account.State = terminalproto.AccountUnreadable
 			return out
 		}
 	}
-	if key == "" {
-		key = strings.TrimSpace(r.env("OPENCODE_API_KEY"))
+	if credential.token() == "" {
+		credential = openCodeCredential{Type: "key", Key: strings.TrimSpace(r.env("OPENCODE_API_KEY"))}
 	}
+	key := credential.token()
 	if key == "" || len(key) > maxCredentialBytes {
 		return out
 	}
+	metadata := credential.Metadata
+	if !supportedOpenCodeOrigin(metadata.Server) || (metadata.OrgID != "" && !validHeaderValue(metadata.OrgID)) {
+		out.account.State = terminalproto.AccountUnreadable
+		return out
+	}
 	out.account.State, out.account.Method = terminalproto.AccountSignedIn, terminalproto.AccountSubscription
-	out.token = key
-	// There is no account name to tell keys apart by, so a mark of the key
-	// does, in memory only: figures read with one key are not shown for the next.
-	out.identity = "opencode\x00" + keyMark(key)
+	out.token, out.accountID = key, metadata.OrgID
+	out.account.Account = label(strings.Trim(strings.Join([]string{metadata.Email, metadata.OrgName}, " · "), " ·"), 128)
+	if credential.Expires > 0 {
+		out.expires = time.UnixMilli(credential.Expires)
+	}
+	if metadata.AccountID != "" && metadata.OrgID != "" {
+		out.account.AccountKey = providerAccountKey("opencode", metadata.AccountID+"\x00"+metadata.OrgID)
+	}
+	out.identity = "opencode\x00" + metadata.OrgID + "\x00" + keyMark(key)
 	return out
 }
 
-// openCodeStoreKey reads the key from OpenCode 2's store at path. store is
+// Credentials for a custom Console server stay with that server.
+func supportedOpenCodeOrigin(server string) bool {
+	if server == "" {
+		return true
+	}
+	u, err := url.Parse(server)
+	return err == nil && u.Scheme == "https" && u.User == nil && (u.Host == "opencode.ai" || u.Host == "console.opencode.ai")
+}
+
+// openCodeStoreCredential reads a credential from OpenCode 2's store. store is
 // false when there is no such store there: no file, or a database without
 // OpenCode 2's tables (an older OpenCode's). An error is a store that is
 // there but cannot be read.
-func openCodeStoreKey(path string) (key string, store bool, err error) {
+func openCodeStoreCredential(path string) (credential openCodeCredential, store bool, err error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", false, nil
+		return credential, false, nil
 	}
 	if err != nil || !info.Mode().IsRegular() {
-		return "", false, errUnreadable
+		return credential, false, errUnreadable
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), openCodeStoreWait)
 	defer cancel()
@@ -112,17 +156,20 @@ func openCodeStoreKey(path string) (key string, store bool, err error) {
 	dsn := url.URL{Scheme: "file", Path: path, RawQuery: query.Encode()}
 	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
-		return "", false, errUnreadable
+		return credential, false, errUnreadable
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	var tables int
 	if err := db.QueryRowContext(ctx, `select count(*) from sqlite_master where type = 'table' and name in ('session_v2', 'credential')`).Scan(&tables); err != nil {
-		return "", false, errUnreadable
+		return credential, false, errUnreadable
 	}
 	if tables != 2 {
-		return "", false, nil
+		return credential, false, nil
 	}
+	// Prefer a Console sign-in with an explicit workspace over an older
+	// unscoped Go key. Preserve the old Go-first ordering for plain keys.
+	var first openCodeCredential
 	for _, integration := range openCodeIntegrations {
 		var value sql.NullString
 		err := db.QueryRowContext(ctx, `select value from credential where integration_id = ? order by active desc, time_created desc, id desc limit 1`, integration).Scan(&value)
@@ -130,43 +177,45 @@ func openCodeStoreKey(path string) (key string, store bool, err error) {
 			continue
 		}
 		if err != nil || len(value.String) > maxCredentialBytes {
-			return "", true, errUnreadable
+			return openCodeCredential{}, true, errUnreadable
 		}
-		var credential struct {
-			Type string `json:"type"`
-			Key  string `json:"key"`
+		var candidate openCodeCredential
+		if json.Unmarshal([]byte(value.String), &candidate) != nil {
+			if first.token() != "" {
+				return first, true, nil
+			}
+			return openCodeCredential{}, true, errUnreadable
 		}
-		if json.Unmarshal([]byte(value.String), &credential) != nil {
-			return "", true, errUnreadable
+		if candidate.token() == "" {
+			continue
 		}
-		if credential.Type == "key" && credential.Key != "" {
-			return credential.Key, true, nil
+		if candidate.Metadata.OrgID != "" && supportedOpenCodeOrigin(candidate.Metadata.Server) {
+			return candidate, true, nil
+		}
+		if first.token() == "" {
+			first = candidate
 		}
 	}
-	return "", true, nil
+	return first, true, nil
 }
 
-// openCodeAuthKey reads the key from OpenCode's auth.json. A missing file, or
-// one without an OpenCode key, is no key.
-func openCodeAuthKey(path string) (string, error) {
+// openCodeAuthCredential reads the older OpenCode auth.json.
+func openCodeAuthCredential(path string) (openCodeCredential, error) {
 	data, err := readFile(path, maxCredentialBytes)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
+		return openCodeCredential{}, nil
 	}
 	var file map[string]json.RawMessage
 	if err != nil || json.Unmarshal(data, &file) != nil {
-		return "", errUnreadable
+		return openCodeCredential{}, errUnreadable
 	}
 	for _, integration := range openCodeIntegrations {
-		var entry struct {
-			Type string `json:"type"`
-			Key  string `json:"key"`
-		}
-		if raw, ok := file[integration]; ok && json.Unmarshal(raw, &entry) == nil && entry.Type == "api" && entry.Key != "" {
-			return entry.Key, nil
+		var entry openCodeCredential
+		if raw, ok := file[integration]; ok && json.Unmarshal(raw, &entry) == nil && entry.token() != "" {
+			return entry, nil
 		}
 	}
-	return "", nil
+	return openCodeCredential{}, nil
 }
 
 // askOpenCode reads the allowance of an OpenCode Go plan: its rolling
@@ -174,7 +223,11 @@ func openCodeAuthKey(path string) (string, error) {
 // starts again. A key without a Go plan is refused with 403, which says there
 // is no plan to read rather than that the key is bad.
 func askOpenCode(ctx context.Context, r *Reader, s signIn) allowance {
-	got := r.send(ctx, http.MethodGet, r.opts.OpenCodeUsageURL, "Bearer "+s.token, nil, nil)
+	headers := map[string]string{}
+	if s.accountID != "" {
+		headers["x-opencode-org-id"] = s.accountID
+	}
+	got := r.send(ctx, http.MethodGet, r.opts.OpenCodeUsageURL, "Bearer "+s.token, nil, headers)
 	if got.status == http.StatusForbidden {
 		return allowance{state: terminalproto.AccountLimitsUnsupported}
 	}

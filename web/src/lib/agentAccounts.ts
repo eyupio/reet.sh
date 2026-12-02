@@ -3,13 +3,13 @@
 // These helpers only word the answer. Self-contained on purpose: the unit test loads this file alone.
 export type AccountLimit = { kind: 'session' | 'day' | 'week' | 'month'; label?: string; usedPercent: number; resetsAt?: number }
 export type AgentAccount = {
-  tool: string; state: 'signed_in' | 'none' | 'unreadable'; method?: 'subscription' | 'api_key'; account?: string; plan?: string
+  tool: string; state: 'signed_in' | 'none' | 'unreadable'; method?: 'subscription' | 'api_key'; account?: string; accountKey?: string; plan?: string
   limitsState: 'read' | 'not_asked' | 'unsupported' | 'renew' | 'refused' | 'rate_limited' | 'failed'; limits?: AccountLimit[]; limitsAt?: number
 }
 /** A machine's answer as the controller serves it. `state` is "read", or why there is nothing newer. `planLimits` is
  *  always true now that plan limits are read for every account; it is kept for the shape of older answers. */
 export type MachineAccounts = { state: 'read' | 'offline' | 'update' | 'off' | 'busy' | 'failed'; sentence: string; planLimits: boolean; checkedAt: number | null; accounts: AgentAccount[] }
-export type LimitLine = { key: string; name: string; left: number; low: boolean; text: string; resets: string }
+export type LimitLine = { key: string; name: string; left: number; low: boolean; text: string; resets: string; expired?: boolean }
 
 /** What reet reads of each agent's plan, said once for Settings > Agents and the Usage page. */
 export const PLAN_LIMITS_HELP = "Each of your machines with terminal access on uses an agent's own sign-in to ask that agent's provider how much of your plan is left. The sign-in stays on the machine and is never renewed by reet; the controller is sent the account's name, the plan and percentages. This is done for the agents reet can read a plan for."
@@ -18,6 +18,7 @@ export const PLAN_LIMITS_HELP = "Each of your machines with terminal access on u
 export const LOW_LIMIT_PERCENT = 15
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
+const PLAN_SNAPSHOT_MAX_AGE = 10 * MINUTE
 const WINDOWS: Record<AccountLimit['kind'], [string, string]> = { session: ['Session', 'this session'], day: ['Day', 'today'], week: ['Week', 'this week'], month: ['Month', 'this month'] }
 const capital = (word: string) => word ? word[0].toUpperCase() + word.slice(1) : ''
 
@@ -29,7 +30,7 @@ export function accountFor(answer: Pick<MachineAccounts, 'accounts'> | null | un
 /** Who is signed in, or that no sign-in was found, or that it could not be read. '' for an agent with no entry. */
 export function signInLine(account: AgentAccount | undefined): string {
   if (!account) return ''
-  if (account.state === 'none') return 'No sign-in found on this machine'
+  if (account.state === 'none') return account.tool === 'cline' ? 'No ClinePass sign-in found on this machine' : 'No sign-in found on this machine'
   if (account.state === 'unreadable') return "reet can't read this agent's sign-in on this machine"
   if (account.method === 'api_key') return 'Signed in with an API key'
   return `Signed in${account.account ? ` as ${account.account}` : ''}${account.plan ? ` · ${capital(account.plan)} plan` : ''}`
@@ -56,7 +57,8 @@ export function limitLines(account: AgentAccount | undefined, now: number): Limi
     const [name, phrase] = WINDOWS[limit.kind] ?? ['Limit', '']
     const left = 100 - Math.max(0, Math.min(100, Math.round(limit.usedPercent)))
     const title = limit.label ? `${limit.label} ${phrase}`.trim() : name
-    return { key: `${limit.label ? `${limit.kind}:${limit.label}` : limit.kind}#${at}`, name: title, left, low: left <= LOW_LIMIT_PERCENT, text: `${title} ${left}% left`, resets: resetsIn(limit.resetsAt, now) }
+    const expired = !!limit.resetsAt && limit.resetsAt <= now
+    return { key: `${limit.label ? `${limit.kind}:${limit.label}` : limit.kind}#${at}`, name: title, left, low: !expired && left <= LOW_LIMIT_PERCENT, text: `${title} ${left}% left`, resets: expired ? 'reset time passed' : resetsIn(limit.resetsAt, now), ...(expired ? { expired: true } : {}) }
   })
 }
 
@@ -68,30 +70,49 @@ export type PlanLeft = { label: string; left: number; summary: string; detail: s
 export function planLeft(account: AgentAccount | undefined, now: number): PlanLeft | null {
   const lines = limitLines(account, now)
   if (!lines.length) return null
-  const tight = lines.reduce((least, line) => line.left < least.left ? line : least)
+  const current = lines.filter(line => !line.expired), eligible = current.length ? current : lines
+  const tight = eligible.reduce((least, line) => line.left < least.left ? line : least)
   const stale = account!.limitsState !== 'read' && account!.limitsAt ? ` Read ${readAgo(account!.limitsAt, now)}.` : ''
   return {
     label: `Plan ${tight.left}% left${lines.length > 1 ? ` (${tight.name.toLowerCase()})` : ''}`, left: tight.left,
-    summary: lines.map(line => line.text).join(' · '),
+    summary: eligible.map(line => line.text).join(' · '),
     detail: lines.map(line => `${line.text}${line.resets ? `, ${line.resets}` : ''}.`).join(' ') + stale,
     low: tight.low,
   }
 }
 
 /** One plan to draw: an agent's account on a machine that has figures for it. */
-export type PlanEntry = { key: string; tool: string; host: string; account: AgentAccount; plan: PlanLeft; stale: boolean }
+export type PlanEntry = { key: string; tool: string; host: string; account: AgentAccount; plan: PlanLeft; stale: boolean; sourceNote?: string }
 /** The plans across a set of machines, one per account. The same account signed in on two machines is one allowance,
  *  so it is listed once, from whichever machine read it last. An account with no figures (an API key, no sign-in, a plan
  *  not read yet) is left out. `stale` marks figures kept from a read that has since failed. */
-export function planEntries(machines: { host: string; answer: Pick<MachineAccounts, 'accounts'> | null | undefined }[], now: number): PlanEntry[] {
+export function planEntries(machines: { host: string; answer: Pick<MachineAccounts, 'accounts'> & Partial<Pick<MachineAccounts, 'state' | 'sentence'>> | null | undefined }[], now: number): PlanEntry[] {
   const out = new Map<string, PlanEntry>()
+  // During a rolling connector upgrade, an older connector has only the provider's display name while a newer one also
+  // has the opaque account key. Join the old reading to that key only when the name identifies exactly one keyed account.
+  // Two workspaces can deliberately have the same display name, in which case the legacy reading stays separate.
+  const keyedByLegacy = new Map<string, Set<string>>()
+  for (const machine of machines) for (const account of machine.answer?.accounts ?? []) {
+    if (!account.accountKey || !account.account) continue
+    const legacy = `${account.tool}:${account.account}`
+    const keys = keyedByLegacy.get(legacy) ?? new Set<string>()
+    keys.add(`${account.tool}:${account.accountKey}`)
+    keyedByLegacy.set(legacy, keys)
+  }
   for (const machine of machines) for (const account of machine.answer?.accounts ?? []) {
     const plan = planLeft(account, now)
     if (!plan) continue
-    const key = account.account ? `${account.tool}:${account.account}` : `${account.tool}@${machine.host}`
+    const legacy = account.account ? `${account.tool}:${account.account}` : ''
+    const matches = legacy ? keyedByLegacy.get(legacy) : undefined
+    const key = account.accountKey ? `${account.tool}:${account.accountKey}` : matches?.size === 1 ? [...matches][0] : legacy || `${account.tool}@${machine.host}`
+    const machineStale = !!machine.answer?.state && machine.answer.state !== 'read'
+    const expired = limitLines(account, now).every(line => line.expired)
+    const old = !account.limitsAt || now - account.limitsAt > PLAN_SNAPSHOT_MAX_AGE
+    const stale = machineStale || account.limitsState !== 'read' || expired || old
+    const sourceNote = machineStale ? machine.answer?.sentence || 'The connector could not refresh this reading.' : expired ? 'The reset time passed. Waiting for the provider to confirm the new allowance.' : old && account.limitsState === 'read' ? 'Waiting for a fresh provider reading.' : undefined
     const have = out.get(key)
-    if (have && (have.account.limitsAt ?? 0) >= (account.limitsAt ?? 0)) continue
-    out.set(key, { key, tool: account.tool, host: machine.host, account, plan, stale: account.limitsState !== 'read' })
+    if (have && ((!have.stale && stale) || (have.stale === stale && (have.account.limitsAt ?? 0) >= (account.limitsAt ?? 0)))) continue
+    out.set(key, { key, tool: account.tool, host: machine.host, account, plan, stale, sourceNote })
   }
   return [...out.values()]
 }
@@ -125,5 +146,5 @@ export function limitsNote(account: AgentAccount | undefined, agent: string, now
 
 /** What the Start dialog says before a start that will likely be refused. '' unless the machine looked and found no sign-in. */
 export function startHint(account: AgentAccount | undefined, agent: string, host: string): string {
-  return account?.state === 'none' ? `No ${agent} sign-in was found on ${host}. Sign in to ${agent} there first, or its first message may be refused.` : ''
+  return account?.state === 'none' && account.tool !== 'cline' ? `No ${agent} sign-in was found on ${host}. Sign in to ${agent} there first, or its first message may be refused.` : ''
 }

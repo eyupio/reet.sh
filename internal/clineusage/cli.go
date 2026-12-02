@@ -81,26 +81,25 @@ func (c *collector) collectCLISession(dir string) {
 	}
 
 	messages := c.cliMessages(dir, manifest)
-	messageTotals, messageDays, messageModels := cliMessageTotals(messages, manifest)
+	messageTotals := cliMessageTotals(messages)
 	manifestCounts, hasManifest := cliManifestCounts(manifest)
-	manifestDay := dayFromISO(manifest.StartedAt)
+	manifestAt := millisFromISO(manifest.StartedAt)
 
 	switch {
 	case hasManifest && len(messages) > 0 && !manifestCounts.allZero() && equalCounts(manifestCounts, messageTotals):
 		// The message detail is intact: keep its per-day and per-model split.
-		if c.addMessages(messages, messageDays, messageModels, manifest, manifestDay) {
+		if c.addMessages(messages, manifest.Model, manifestAt) {
 			c.report.Tasks++
 		}
 	case hasManifest && !(manifestCounts.allZero() && !messageTotals.allZero()):
 		if !manifestCounts.allZero() {
-			if day := manifestDay; day != "" {
-				input, output, cacheWrite, cacheRead := manifestCounts.values()
-				c.add(day, manifest.Model, input, output, cacheWrite, cacheRead)
+			input, output, cacheWrite, cacheRead := manifestCounts.values()
+			if c.add(manifestAt, manifest.Model, input, output, cacheWrite, cacheRead) {
 				c.report.Tasks++
 			}
 		}
 	case len(messages) > 0:
-		if c.addMessages(messages, messageDays, messageModels, manifest, manifestDay) {
+		if c.addMessages(messages, manifest.Model, manifestAt) {
 			c.report.Tasks++
 		}
 	}
@@ -108,26 +107,22 @@ func (c *collector) collectCLISession(dir string) {
 
 // addMessages counts each message that carries metrics, reporting whether any
 // was counted so a session with no readable usage is not counted as a task.
-func (c *collector) addMessages(messages []cliMessage, days, models []string, manifest cliManifest, manifestDay string) bool {
+func (c *collector) addMessages(messages []cliMessage, manifestModel string, manifestAt int64) bool {
 	counted := false
-	for i, message := range messages {
+	for _, message := range messages {
 		if message.Metrics == nil {
 			continue
 		}
-		day := days[i]
-		if day == "" {
-			day = manifestDay
+		at := value(message.Ts)
+		if at <= 0 {
+			at = manifestAt
 		}
-		if day == "" {
-			continue
-		}
-		model := models[i]
+		model := modelID(message.ModelInfo)
 		if model == "" {
-			model = manifest.Model
+			model = manifestModel
 		}
 		input, output, cacheWrite, cacheRead := message.Metrics.values()
-		c.add(day, model, input, output, cacheWrite, cacheRead)
-		counted = true
+		counted = c.add(at, model, input, output, cacheWrite, cacheRead) || counted
 	}
 	return counted
 }
@@ -143,20 +138,15 @@ func cliManifestCounts(m cliManifest) (cliCounts, bool) {
 	return cliCounts{}, false
 }
 
-// cliMessageTotals sums the metrics that carry usage, recording each one's UTC
-// day and model so an intact session can be split by both.
-func cliMessageTotals(messages []cliMessage, manifest cliManifest) (total cliCounts, days, models []string) {
+// cliMessageTotals checks completeness against the manifest across all days.
+func cliMessageTotals(messages []cliMessage) cliCounts {
 	var input, output, cacheWrite, cacheRead int64
 	present := false
-	days = make([]string, len(messages))
-	models = make([]string, len(messages))
-	for i, message := range messages {
+	for _, message := range messages {
 		if message.Metrics == nil {
 			continue
 		}
 		present = true
-		days[i] = dayFromMillis(value(message.Ts))
-		models[i] = modelID(message.ModelInfo)
 		in, out, cw, cr := message.Metrics.values()
 		input += in
 		output += out
@@ -164,14 +154,14 @@ func cliMessageTotals(messages []cliMessage, manifest cliManifest) (total cliCou
 		cacheRead += cr
 	}
 	if !present {
-		return cliCounts{}, days, models
+		return cliCounts{}
 	}
 	return cliCounts{
 		Input:      floatPtr(input),
 		Output:     floatPtr(output),
 		CacheWrite: floatPtr(cacheWrite),
 		CacheRead:  floatPtr(cacheRead),
-	}, days, models
+	}
 }
 
 // cliMessages reads the session's message file, tolerating a truncated or

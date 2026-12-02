@@ -46,6 +46,33 @@ test('plans across machines list each account once, from the machine that read i
   assert.deepEqual(a.planEntries([], now), [])
 })
 
+test('identified accounts prefer a current reading and never treat a passed reset as live', () => {
+  const first = signedIn({ accountKey: 'one', limitsState: 'read', limitsAt: now - minute, limits })
+  const offline = { host: 'offline', answer: { state: 'offline', sentence: 'Machine offline', accounts: [{ ...first, limitsAt: now }] } }
+  const live = { host: 'studio', answer: { state: 'read', accounts: [first] } }
+  const other = { host: 'laptop', answer: { state: 'read', accounts: [{ ...first, accountKey: 'two' }] } }
+  assert.deepEqual(a.planEntries([offline, live, other], now).map(row => [row.host, row.stale]), [['studio', false], ['laptop', false]])
+  const [cached] = a.planEntries([offline], now)
+  assert.equal(cached.stale, true)
+  assert.equal(cached.sourceNote, 'Machine offline')
+
+  const expired = { ...first, limits: [{ kind: 'session', usedPercent: 99, resetsAt: now }] }
+  const atReset = { ...live, answer: { state: 'read', accounts: [expired] } }
+  assert.equal(a.planEntries([atReset], now)[0].stale, true)
+  assert.equal(a.planLeft(expired, now).low, false)
+  assert.equal(a.planLeft({ ...expired, limits: [...expired.limits, limits[1]] }, now).left, 40)
+})
+
+test('a legacy reading joins one identified account but not ambiguous workspaces', () => {
+  const read = over => signedIn({ limitsState: 'read', limits, limitsAt: now, ...over })
+  const legacy = { host: 'old', answer: { state: 'read', accounts: [read({ limitsAt: now - minute })] } }
+  const keyed = { host: 'new', answer: { state: 'read', accounts: [read({ accountKey: 'one' })] } }
+  assert.deepEqual(a.planEntries([legacy, keyed], now).map(row => [row.key, row.host]), [['claude:one', 'new']])
+
+  const otherWorkspace = { host: 'work', answer: { state: 'read', accounts: [read({ accountKey: 'two' })] } }
+  assert.deepEqual(a.planEntries([legacy, keyed, otherWorkspace], now).map(row => row.key), ['claude:person@example.com', 'claude:one', 'claude:two'])
+})
+
 test('the sign-in line says who is signed in and on which plan', () => {
   assert.equal(a.signInLine(signedIn()), 'Signed in as person@example.com · Max plan')
   assert.equal(a.signInLine(signedIn({ plan: '' })), 'Signed in as person@example.com')

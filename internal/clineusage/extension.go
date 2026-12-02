@@ -107,14 +107,13 @@ func (c *collector) collectExtensionTask(dir string) {
 			c.skip()
 			continue
 		}
-		day := dayFromMillis(value(message.Ts))
-		if day == "" {
+		at := value(message.Ts)
+		if at <= 0 {
 			c.skip()
 			continue
 		}
 		model := requestModel(message, request, models)
-		c.add(day, model, intCounter(request.TokensIn), intCounter(request.TokensOut), intCounter(request.CacheWrites), intCounter(request.CacheReads))
-		counted = true
+		counted = c.add(at, model, intCounter(request.TokensIn), intCounter(request.TokensOut), intCounter(request.CacheWrites), intCounter(request.CacheReads)) || counted
 	}
 	if counted {
 		c.report.Tasks++

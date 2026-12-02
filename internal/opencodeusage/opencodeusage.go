@@ -127,6 +127,12 @@ func Discover(getenv func(string) string) (dir, db string, ok bool) {
 // Collect finds and reads the store. A missing directory or store is an empty
 // summary, not an error; a store that is there but unreadable is an error.
 func Collect(getenv func(string) string) (Summary, error) {
+	return CollectRange(getenv, 0, 0, time.UTC)
+}
+
+// CollectRange reports activity in [from, to) in milliseconds. A zero end
+// preserves the whole-store report used by earlier clients.
+func CollectRange(getenv func(string) string, from, to int64, zone *time.Location) (Summary, error) {
 	dir, db, ok := Discover(getenv)
 	if !ok {
 		return Summary{}, nil
@@ -144,7 +150,7 @@ func Collect(getenv func(string) string) (Summary, error) {
 		}
 		summary.Directory = filepath.Dir(db)
 	}
-	read, err := Read(db)
+	read, err := readRange(db, from, to, zone)
 	if err != nil {
 		return Summary{Directory: summary.Directory}, err
 	}
@@ -181,6 +187,10 @@ func newestStore(dir string) string {
 // appear more than once, and only the first is counted. The daily buckets are
 // UTC days.
 func Read(path string) (Summary, error) {
+	return readRange(path, 0, 0, time.UTC)
+}
+
+func readRange(path string, from, to int64, zone *time.Location) (Summary, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 	defer cancel()
 	query := url.Values{"_pragma": {"busy_timeout(" + busyTimeout + ")"}}
@@ -207,7 +217,19 @@ func Read(path string) (Summary, error) {
 	if statement == "" {
 		return summary, nil
 	}
-	rows, err := db.QueryContext(ctx, statement)
+	var args []any
+	if to > 0 {
+		// Prefer the assistant message timestamp, as the full-store reader
+		// does, and admit only matching rows before reading their JSON.
+		statement = `select id, time_created, data from (
+			select id, time_created, data, case when json_valid(data) then
+				case when cast(json_extract(data, '$.time.created') as integer) > 0
+				then cast(json_extract(data, '$.time.created') as integer) else time_created end
+			else time_created end as occurred_at from (` + statement + `)
+		) where occurred_at >= ? and occurred_at < ?`
+		args = []any{from, to}
+	}
+	rows, err := db.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -273,7 +295,7 @@ func Read(path string) (Summary, error) {
 		if at > summary.To {
 			summary.To = at
 		}
-		date := time.UnixMilli(at).UTC().Format("2006-01-02")
+		date := time.UnixMilli(at).In(zone).Format("2006-01-02")
 		day := days[date]
 		if day == nil {
 			day = &Day{Date: date}

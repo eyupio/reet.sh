@@ -70,6 +70,7 @@ func (r *Reader) antigravity() signIn {
 	}
 	if jwtClaims(file.IDToken, &identity) {
 		out.account.Account = label(identity.Email, 128)
+		out.account.AccountKey = providerAccountKey("antigravity", identity.Subject)
 	}
 	if identity.Subject != "" || out.account.Account != "" {
 		out.identity = "antigravity\x00" + identity.Subject + "\x00" + out.account.Account

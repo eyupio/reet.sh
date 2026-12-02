@@ -46,6 +46,7 @@ const (
 	claudeUsageURL   = "https://api.anthropic.com/api/oauth/usage"
 	codexUsageURL    = "https://chatgpt.com/backend-api/wham/usage"
 	openCodeUsageURL = "https://opencode.ai/zen/go/v1/usage"
+	clineUsageURL    = "https://api.cline.bot/api/v1/users/me/plan/usage-limits"
 	// Antigravity's allowance is asked of the daily endpoint first and, when
 	// that fails for a reason other than the sign-in, once of the stable one.
 	antigravityUsageURL         = "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"
@@ -100,6 +101,7 @@ type Options struct {
 	Client *http.Client
 	// The URL fields replace the providers' endpoints in tests.
 	ClaudeUsageURL, CodexUsageURL, OpenCodeUsageURL  string
+	ClineUsageURL                                    string
 	AntigravityUsageURL, AntigravityFallbackUsageURL string
 	CopilotUserURL                                   string
 	// Run runs a read-only tool that holds or names a sign-in (the keychain,
@@ -148,6 +150,9 @@ func New(opts Options) *Reader {
 	}
 	if opts.OpenCodeUsageURL == "" {
 		opts.OpenCodeUsageURL = openCodeUsageURL
+	}
+	if opts.ClineUsageURL == "" {
+		opts.ClineUsageURL = clineUsageURL
 	}
 	if opts.AntigravityUsageURL == "" {
 		opts.AntigravityUsageURL = antigravityUsageURL
@@ -261,7 +266,7 @@ type allowance struct {
 // read in the last few minutes. It never returns an error: what could not be
 // read is a state.
 func (r *Reader) Read(ctx context.Context, limits, refresh bool) []terminalproto.AgentAccount {
-	readers := []func() signIn{r.claude, r.codex, r.openCode, r.antigravity, r.copilot}
+	readers := []func() signIn{r.claude, r.codex, r.openCode, r.antigravity, r.copilot, r.cline}
 	signIns := make([]signIn, len(readers))
 	var found sync.WaitGroup
 	for i, read := range readers {
@@ -325,7 +330,7 @@ func (r *Reader) withLimits(ctx context.Context, s signIn, refresh bool) termina
 		sinceAsk := now.Sub(kept.askedAt)
 		// An answer that the account has no plan stands as long as figures do.
 		settled := kept.state == terminalproto.AccountLimitsRead || kept.state == terminalproto.AccountLimitsUnsupported
-		fresh := settled && sinceAsk < freshFor && !refresh
+		fresh := settled && sinceAsk < freshFor && !refresh && !answer(kept).ResetSinceRead(now.UnixMilli())
 		tooSoon := sinceAsk < askFloor || now.Before(kept.retryFrom)
 		waiting := !settled && sinceAsk < retryAfter && !refresh
 		if fresh || tooSoon || waiting {
@@ -531,6 +536,19 @@ var (
 	markOnce   sync.Once
 	markSecret [32]byte
 )
+
+// providerAccountKey is stable across connectors. Its input is an account
+// identifier from the provider, never an access token or API key.
+func providerAccountKey(provider, id string) string {
+	if id == "" {
+		return ""
+	}
+	// This is an opaque, stable label rather than a password hash. HMAC also keeps
+	// security scanners from mistaking a provider-supplied account ID for a password.
+	mac := hmac.New(sha256.New, []byte("reet provider account identity v1"))
+	mac.Write([]byte(provider + "\x00" + id))
+	return hex.EncodeToString(mac.Sum(nil))
+}
 
 // label makes a provider's word safe to show: no control or invisible
 // characters, trimmed, at most max characters. Anything else is dropped whole

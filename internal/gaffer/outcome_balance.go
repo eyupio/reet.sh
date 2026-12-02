@@ -53,17 +53,19 @@ func planLeft(accounts []terminalproto.AgentAccount, tool, model string, now tim
 		if len(account.Limits) == 0 {
 			return out
 		}
-		if account.LimitsAt <= 0 || now.Sub(time.UnixMilli(account.LimitsAt)) > balanceFreshFor {
+		if account.LimitsState != terminalproto.AccountLimitsRead || account.LimitsAt <= 0 || now.Sub(time.UnixMilli(account.LimitsAt)) > balanceFreshFor {
 			out.stale = true
 			return out
 		}
 		name := strings.ToLower(model)
 		tightest := 100
+		current := false
 		for _, limit := range account.Limits {
-			// A window that has started again since it was read has all of itself left, whatever it said then.
+			// A reset invalidates the reading for that window.
 			if limit.ResetsAt > 0 && !time.UnixMilli(limit.ResetsAt).After(now) {
 				continue
 			}
+			current = true
 			left := 100 - limit.UsedPercent
 			tightest = min(tightest, left)
 			if label := strings.ToLower(limit.Label); label != "" && (name == "" || !strings.Contains(name, label)) {
@@ -73,7 +75,9 @@ func planLeft(accounts []terminalproto.AgentAccount, tool, model string, now tim
 				out.known, out.left = true, left
 			}
 		}
-		if !out.known {
+		if !current {
+			out.stale = true
+		} else if !out.known {
 			out.known, out.left = true, tightest
 		}
 		return out
@@ -104,11 +108,11 @@ func balanceChoice(accounts []terminalproto.AgentAccount, first, backup store.Ga
 	if below == 0 {
 		below = DefaultBalanceBelow
 	}
-	one := planLeft(accounts, first.Tool, first.Model, now)
+	one := planForWorker(accounts, first, now)
 	if !one.known || one.left >= below {
 		return false, ""
 	}
-	two := planLeft(accounts, backup.Tool, backup.Model, now)
+	two := planForWorker(accounts, backup, now)
 	if !two.signedIn || two.known && two.left <= one.left {
 		return false, ""
 	}
@@ -123,6 +127,21 @@ func balanceChoice(accounts []terminalproto.AgentAccount, first, backup store.Ga
 	// Signed in with a key, or on a plan reet reads no figures for: the
 	// person chose it as the backup knowing that.
 	return true, why + ", which has no plan figures to run low."
+}
+
+func planForWorker(accounts []terminalproto.AgentAccount, choice store.GafferStageAgent, now time.Time) planFigure {
+	if choice.Tool == "cline" {
+		// A ClinePass reading only describes requests billed to ClinePass.
+		// A Cline default or third-party model uses its own provider.
+		provider := choice.Provider
+		if provider == "" {
+			provider, _, _ = strings.Cut(choice.Model, "/")
+		}
+		if provider != "cline-pass" && provider != "clinepass" {
+			return planFigure{}
+		}
+	}
+	return planLeft(accounts, choice.Tool, choice.Model, now)
 }
 
 // balanceStage returns the stage as it should start: on its backup when the

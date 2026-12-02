@@ -139,7 +139,7 @@ try {
  await expect(account.getByRole('meter', { name: 'Session left', exact: true })).toHaveAttribute('aria-valuenow', '81')
  await expect(account.getByRole('meter', { name: 'Week left', exact: true })).toHaveAttribute('aria-valuenow', '40')
  await expect(account).toContainText(/Resets in 2 h \d+ min/);await expect(account).toContainText('Resets in 3 days')
- await expect(account).toContainText('Read on usage-machine just now.')
+ await expect(account).toContainText('Provider reading via usage-machine just now.')
  // The panel is inside the window whatever is around the chip.
  expect(await panel.evaluate(node => { const box = node.getBoundingClientRect(); return box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight })).toBe(true)
  await page.keyboard.press('Escape')

@@ -45,6 +45,17 @@ func assistant(id, provider, model string, created int64, input, output, reasoni
 		`}},"time":{"created":` + strconv.FormatInt(created, 10) + `}}`
 }
 
+func TestReadSelectedRangeUsesProfileCalendarDayAndExclusiveEnd(t *testing.T) {
+	first := time.Date(2026, 7, 1, 23, 15, 0, 0, time.UTC)
+	last := first.Add(time.Hour)
+	path := fixture(t, assistant("first", "p", "alpha", first.UnixMilli(), 10, 5, 0, 0, 0, 0),
+		assistant("last", "p", "beta", last.UnixMilli(), 80, 50, 0, 0, 0, 0))
+	got, err := readRange(path, first.UnixMilli(), last.UnixMilli(), time.FixedZone("BST", 3600))
+	if err != nil || got.Messages != 1 || len(got.Days) != 1 || got.Days[0].Date != "2026-07-02" || got.Tokens.Total() != 15 {
+		t.Fatalf("bounded history: %+v, %v", got, err)
+	}
+}
+
 func TestReadSumsAssistantMessagesByDayAndModel(t *testing.T) {
 	first := int64(time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC).UnixMilli())
 	second := int64(time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC).UnixMilli())

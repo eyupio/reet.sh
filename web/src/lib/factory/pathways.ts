@@ -140,7 +140,7 @@ export function stageWho(stage: PathwayStage): string {
 
 /** Why a stage runs on the agent it does: named by the stage, a tier's saved crew, the outcome's agent, or not known. */
 export type PathwayRunOrigin = 'pathway' | 'saved-crew' | 'outcome' | 'unknown-crew'
-export type PathwayRunMember = { tool: string; model: string; effort: string }
+export type PathwayRunMember = { tool: string; model: string; effort: string; provider?: string }
 export type PathwayRun = {
   stage: PathwayStage
   /** null when the stage names its own agent. */
@@ -150,8 +150,8 @@ export type PathwayRun = {
   /** Backups of the saved crew member, in tried order. A stage own agent has none. */
   spares: PathwayRunMember[]
 }
-const memberOf = (one: { tool?: string; model?: string; effort?: string }): PathwayRunMember =>
-  ({ tool: one.tool ?? '', model: one.model ?? '', effort: one.effort ?? '' })
+const memberOf = (one: { tool?: string; model?: string; effort?: string; provider?: string }): PathwayRunMember =>
+  ({ tool: one.tool ?? '', model: one.model ?? '', effort: one.effort ?? '', ...(one.provider ? { provider: one.provider } : {}) })
 
 /** What each stage runs on as the controller resolves it (outcomePieces): the stage's own agent, else its tier's saved
  *  crew member with that member's backups, else the outcome's agent. A crew that was not read is not guessed. */

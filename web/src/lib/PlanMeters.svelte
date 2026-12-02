@@ -18,7 +18,7 @@
   const shown = $derived(entries.slice(0, max)), folded = $derived(entries.length - shown.length)
   const name = (entry: PlanEntry) => chatToolName(entry.tool)
   const capital = (word: string) => word ? word[0].toUpperCase() + word.slice(1) : ''
-  const line = (entry: PlanEntry) => `${name(entry)}: ${entry.plan.summary}${entry.stale ? ` (read ${readAgo(entry.account.limitsAt, now)})` : ''}`
+  const line = (entry: PlanEntry) => `${name(entry)}: ${entry.stale ? 'Last known. ' : ''}${entry.plan.summary}`
   const spoken = $derived(`${label}. ${entries.map(line).join('. ')}. Open for every limit and when it resets.`)
 
   let strip = $state<HTMLButtonElement>(), tip = $state<HTMLDivElement>(), panel = $state<HTMLDivElement>()
@@ -74,10 +74,10 @@
     onfocus={event => { if (event.currentTarget.matches(':focus-visible')) showTip() }} onblur={hideTip} onkeydown={event => { if (event.key === 'Escape') hideTip() }}>
     {#if caption}<span class="caption">{caption}</span>{/if}
     {#each shown as entry (entry.key)}
-      <span class="chip" class:low={entry.plan.low} class:stale={entry.stale}>
+      <span class="chip" class:low={entry.plan.low && !entry.stale} class:stale={entry.stale}>
         <AgentMark tool={entry.tool} size={wide ? 16 : 14} />
-        {#if wide}<span class="words">{entry.plan.summary}</span>
-        {:else}<span class="value">{entry.plan.left}%</span><span class="bar" style={`--fill:${entry.plan.left}%`} aria-hidden="true"></span>{/if}
+        {#if wide}<span class="words">{entry.stale ? 'Last known · ' : ''}{entry.plan.summary}</span>
+        {:else}<span class="value">{entry.stale ? '—' : `${entry.plan.left}%`}</span><span class="bar" style={`--fill:${entry.stale ? 0 : entry.plan.left}%`} aria-hidden="true"></span>{/if}
       </span>
     {/each}
     {#if folded > 0}<span class="more">+{folded}</span>{/if}
@@ -86,7 +86,7 @@
   <div class="tip" popover="manual" role="tooltip" bind:this={tip}>
     <strong>{label}</strong>
     <ul>{#each entries as entry (entry.key)}
-      <li class:low={entry.plan.low}><AgentMark tool={entry.tool} size={14} /><span class="who">{name(entry)}</span><span class="what">{entry.plan.summary}</span></li>
+      <li class:low={entry.plan.low && !entry.stale}><AgentMark tool={entry.tool} size={14} /><span class="who">{name(entry)}</span><span class="what">{entry.stale ? 'Last known · ' : ''}{entry.plan.summary}</span></li>
     {/each}</ul>
     <p>Click for every limit and when it resets.</p>
   </div>
@@ -94,7 +94,7 @@
   <div class="panel" popover="auto" role="dialog" aria-label={label} id={`${uid}-panel`} bind:this={panel} ontoggle={toggled}>
     <header><h3>{label}</h3><button type="button" class="close" data-plan-close aria-label={`Close ${label.toLowerCase()}`} onclick={() => panel?.hidePopover()}>×</button></header>
     {#each entries as entry (entry.key)}
-      {@const note = limitsNote(entry.account, name(entry), now)}
+      {@const note = entry.sourceNote || limitsNote(entry.account, name(entry), now)}
       <section class:stale={entry.stale} aria-label={`${name(entry)}${entry.account.account ? `, ${entry.account.account}` : ''}`}>
         <div class="head">
           <AgentMark tool={entry.tool} size={18} /><span class="agent">{name(entry)}</span>
@@ -102,18 +102,18 @@
           {#if entry.account.account}<span class="account" title={entry.account.account}>{entry.account.account}</span>{/if}
         </div>
         {#each limitLines(entry.account, now) as limit (limit.key)}
-          <div class="row" class:low={limit.low}>
+          <div class="row" class:low={limit.low && !entry.stale} class:expired={limit.expired}>
             <span class="window">{limit.name}</span>
             {#if limit.resets}<span class="resets">{capital(limit.resets)}</span>{/if}
-            <span class="left">{limit.left}% left</span>
+            <span class="left">{limit.expired ? 'Last known ' : ''}{limit.left}% left</span>
             <span class="meter" role="meter" aria-label={`${limit.name} left`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={limit.left} aria-valuetext={`${limit.left}% left`}><span style={`width:${limit.left > 0 ? `max(4px, ${limit.left}%)` : '0'}`}></span></span>
           </div>
         {/each}
-        <p class="source">Read on {entry.host}{readAgo(entry.account.limitsAt, now) ? ` ${readAgo(entry.account.limitsAt, now)}` : ''}.</p>
+        <p class="source">{entry.stale ? 'Last known · ' : ''}Provider reading via {entry.host}{readAgo(entry.account.limitsAt, now) ? ` ${readAgo(entry.account.limitsAt, now)}` : ''}.</p>
         {#if note}<p class="note" class:bad={entry.account.limitsState === 'renew' || entry.account.limitsState === 'refused'}>{note}</p>{/if}
       </section>
     {/each}
-    <footer><span>The provider’s own figures, as each machine last read them.</span><span class="links"><a href="/usage" data-see-usage>See all usage</a><a href="/machines">Machines</a></span></footer>
+    <footer><span>Allowances apply to each provider account.</span><span class="links"><a href="/usage" data-see-usage>See all usage</a><a href="/machines">Machines</a></span></footer>
   </div>
 </span>
 {/if}
@@ -168,8 +168,8 @@
   .meter > span { display: block; height: 100%; border-radius: 4px; background: var(--good); }
   .row.low .left { color: var(--warn); font-weight: 600; }
   .row.low .meter > span { background: var(--warn); }
-  section.stale .left { color: var(--muted); font-weight: 500; }
-  section.stale .meter > span { background: var(--muted); }
+  section.stale .left, .row.expired .left { color: var(--muted); font-weight: 500; }
+  section.stale .meter > span, .row.expired .meter > span { background: var(--muted); }
   .source, .note { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
   .note.bad { color: var(--bad); }
   .panel footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; font-size: 14px; color: var(--muted); }

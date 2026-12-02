@@ -223,7 +223,7 @@ func TestNewReadersKeepTheLastFiguresThroughAFailure(t *testing.T) {
 
 // Every agent signed in, with every window read, still fits one answer.
 func TestEveryAgentReadFitsOneAnswer(t *testing.T) {
-	f := newFixture(t, "OPENCODE_API_KEY="+openCodeKey("zen"))
+	f := newFixture(t, "OPENCODE_API_KEY="+openCodeKey("zen"), "CLINE_API_KEY="+secret)
 	f.write(".claude/.credentials.json", claudeCredentials(f.now.Add(time.Hour)))
 	f.write(".claude.json", claudeProfile)
 	f.write(".codex/auth.json", codexAuth(f.now.Add(time.Hour)))
@@ -233,6 +233,7 @@ func TestEveryAgentReadFitsOneAnswer(t *testing.T) {
 	f.codex.answer(200, codexUsage)
 	f.openCode.answer(200, openCodeUsage)
 	f.antigravity.answer(200, antigravityUsage)
+	f.cline.answer(200, clineUsage)
 	f.copilot.answer(200, `{"login":"person","copilot_plan":"business","quota_reset_date":"2026-12-01","quota_snapshots":{`+
 		`"premium_interactions":{"entitlement":300,"percent_remaining":40},"chat":{"entitlement":500,"percent_remaining":90},"completions":{"entitlement":2000,"percent_remaining":75}}}`)
 	accounts := f.all(true, false)

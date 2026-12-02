@@ -3,10 +3,9 @@
 A machine can say which of its AI agents are signed in, whose account it is and which plan it is on, and how much of
 each plan's allowance is left: the session window, the week or the month, and any window a plan keeps for part of
 itself (one model, other models, Copilot's premium requests). This is read for every account; there is no switch. Both
-are read on the machine. No credential reaches the reet controller: an answer is a state, a name, a plan word and whole
-percentages.
+are read on the machine. No credential reaches the reet controller: an answer is a state, a name, a plan word, an optional opaque account identifier and whole percentages.
 
-Claude Code, Codex, OpenCode (an OpenCode Go plan), Google Antigravity and GitHub Copilot are read, by a machine
+Claude Code, Codex, OpenCode Go, ClinePass, Google Antigravity and GitHub Copilot are read, by a machine
 running a reet that reads them; a machine with an older reet reads Claude Code and Codex only, and the controller shows
 whatever each machine reports. Every other agent has no plan figure: reet cannot tell, and does not guess. The
 [Usage page](usage.md) lists every agent and says, for each one with no figure, why.
@@ -55,7 +54,8 @@ started; the only commands run are those read-only tools and `gh auth`.
 | --- | --- | --- |
 | Claude Code | `.credentials.json` in `~/.claude`, or in the folder `CLAUDE_CONFIG_DIR` names; on macOS also the login keychain's `Claude Code-credentials` item, the later token winning | `oauthAccount` in `~/.claude.json` (inside the folder when it was moved); the plan is the sign-in's `subscriptionType` |
 | Codex | `auth.json` in `~/.codex`, or in the folder `CODEX_HOME` names; on macOS also the login keychain's `Codex Auth` item when the file holds none, the later token winning | the address and plan claims of the identity token; an `OPENAI_API_KEY` there is a sign-in with no plan |
-| OpenCode | its key for OpenCode's own models (`opencode-go`, else `opencode`), from the first of: OpenCode 2's store `opencode.db` in `$XDG_DATA_HOME/opencode` or `~/.local/share/opencode` (or the file `OPENCODE_DB` names), opened read-only and only when it has OpenCode 2's tables; `auth.json` in that folder, not read when that store is there; `OPENCODE_API_KEY` in the environment reet's connector runs with | no name: the account shows as *Signed in*, on its machine; the plan word comes from the provider's answer (*Go*) |
+| OpenCode | OpenCode Console workspace sign-in or Go key from the local OpenCode 2 SQLite store. Earlier clients use `auth.json`. The reader also accepts `OPENCODE_API_KEY` in the connector environment. | The Console workspace and its account when the credential includes their metadata. Older keys may have no account name. |
+| Cline | `CLINE_API_KEY` or `CLINEPASS_API_KEY` in the connector's environment, or Cline's own browser sign-in or key in `~/.cline/data/settings/providers.json`. The usual `CLINE_DIR`, `CLINE_DATA_DIR` and `CLINE_PROVIDER_SETTINGS_PATH` overrides apply. | ClinePass when the provider confirms allowance windows. |
 | Google Antigravity | `antigravity-oauth-token` in `~/.gemini/antigravity-cli`, or in the folder `ANTIGRAVITY_APP_DATA_DIR` names, plain or in its keyring library's `go-keyring-base64:` form; also the Linux Secret Service item `service gemini, username antigravity` through `secret-tool`, or the macOS login keychain's `gemini`/`antigravity` item, the later token winning | the address claim of the identity token; no plan word |
 | GitHub Copilot | `apps.json` and `hosts.json` in `$XDG_CONFIG_HOME/github-copilot` or `~/.config/github-copilot`, entries for `github.com` only (a key named `github.com` or `github.com:` and an app id; another host's key, even one whose name starts the same way, is never read); and the GitHub CLI's own sign-in for `github.com`, through `gh auth status` or, on an older CLI, `gh auth token`: its token for the login those files name, or for every account it holds when they name none; the tokens are tried in turn | the login; the plan word comes from the provider's answer (*Free*, or the Copilot plan) |
 
@@ -68,8 +68,7 @@ What this cannot see is said plainly rather than guessed:
   `secret-tool` is not installed, a machine with no sign-in file reads as *No sign-in found*.
 - GitHub Copilot can be used with only the GitHub CLI's sign-in, which reet reads through `gh`. Where `gh` is not
   installed, only the files above are read.
-- An agent signed in only through an environment variable is not seen, except OpenCode's `OPENCODE_API_KEY` when it is
-  set for reet's connector itself.
+- An agent signed in only through an environment variable is not seen, except the OpenCode and Cline credentials above when set for reet's connector itself.
 - A folder variable that is not an absolute path, a file that is not a plain file, one over 256 KiB or one that does
   not parse reads as unreadable; so does an OpenCode store that cannot be opened or holds a key that does not parse.
 
@@ -80,7 +79,8 @@ sign-in, from the machine:
 | --- | --- | --- |
 | Claude Code | `GET https://api.anthropic.com/api/oauth/usage` | five hours (session), seven days (week), and the week's share for Opus and for Sonnet when the plan limits them separately |
 | Codex | `GET https://chatgpt.com/backend-api/wham/usage` | the plan's one or two windows, named by their length: up to six hours a session, up to a day and a half a day, up to eight days a week, longer a month |
-| OpenCode | `GET https://opencode.ai/zen/go/v1/usage`, with the key as a bearer token | the Go plan's rolling (session), weekly and monthly windows. A key with no Go plan is answered 403, shown as *no plan with limits to read*, not as an error |
+| OpenCode | `GET https://opencode.ai/zen/go/v1/usage` with the bearer credential and the selected workspace when available | Rolling session, weekly and monthly Go windows. A key with no Go plan is answered 403 and has no Go allowance to display. |
+| Cline | `GET https://api.cline.bot/api/v1/users/me/plan/usage-limits` with Cline's own bearer credential | Five-hour, weekly and monthly ClinePass windows when reported. Local task usage cannot determine subscription allowance. |
 | Google Antigravity | `POST https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` with `{}`; when that fails (no answer, a server error or not found), once `https://cloudcode-pa.googleapis.com/…` instead. A refused sign-in or a rate limit is not tried again elsewhere | five hours (session) and the week for the plan's own models, and the same two labelled *Other models*. An answer with no buckets is *no plan with limits to read* |
 | GitHub Copilot | `GET https://api.github.com/copilot_internal/user`, with the token as `Authorization: token …` | the month's premium requests, chats and completions (*Premium*, *Chat*, *Completions*); a window without a limit is left out. A free plan's are worked out from its monthly quotas and what is left of them. An account without Copilot (404 for every token) or with no limited window is *no plan with limits to read* |
 
@@ -166,5 +166,4 @@ install of those agents at all.
 `unsupported` means an API key, which has no plan, or a plan sign-in whose provider said it has no plan with limits
 to read (an OpenCode key without Go, a GitHub account without Copilot, a plan with every window unlimited).
 
-Not done: Cline; several accounts for one agent; signing in from the browser; limits beside a session or in the
-sessions list.
+Each connector reads the active sign-in it can discover. Sign-in and renewal remain in the agent's own client.

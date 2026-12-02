@@ -167,7 +167,8 @@ func (s *server) machineAccounts(w http.ResponseWriter, r *http.Request) {
 		terminalError(w, err)
 		return
 	}
-	if found && time.Since(time.UnixMilli(kept.CheckedAt)) < accountsStaleAfter && answeredLimits(kept.Accounts) {
+	now := time.Now()
+	if found && now.Sub(time.UnixMilli(kept.CheckedAt)) < accountsStaleAfter && answeredLimits(kept.Accounts, now) {
 		writeJSON(w, http.StatusOK, s.accountsAnswer(uid, agent, "read"))
 		return
 	}
@@ -188,9 +189,9 @@ func (s *server) machineAccounts(w http.ResponseWriter, r *http.Request) {
 // answeredLimits reports whether a kept answer was made with the allowance
 // asked for. An answer kept before plan limits were read for every account
 // says not_asked for each signed-in plan, and is read again at once.
-func answeredLimits(accounts []terminalproto.AgentAccount) bool {
+func answeredLimits(accounts []terminalproto.AgentAccount, now time.Time) bool {
 	for _, a := range accounts {
-		if a.State == terminalproto.AccountSignedIn && a.LimitsState == terminalproto.AccountLimitsNotAsked {
+		if a.State == terminalproto.AccountSignedIn && (a.LimitsState == terminalproto.AccountLimitsNotAsked || a.ResetSinceRead(now.UnixMilli())) {
 			return false
 		}
 	}

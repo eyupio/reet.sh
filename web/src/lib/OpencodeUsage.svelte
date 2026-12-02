@@ -4,12 +4,13 @@
   import { onMount } from 'svelte'
   import { req, UnauthorizedError } from './api'
   import { dayLabel } from './clineUsage'
+  import { sourceRangeQuery, type UsageRange } from './usage'
   import {
-    modelName, money, summaryLine, tokenTotal,
+    modelName, money, summaryLine,
     type OpencodeDay, type OpencodeModel, type OpencodeTokens, type OpencodeUsage,
   } from './opencodeUsage'
 
-  let { onsignedout }: { onsignedout?: (e: unknown) => void } = $props()
+  let { range, onsignedout }: { range?: UsageRange; onsignedout?: (e: unknown) => void } = $props()
 
   let usage = $state<OpencodeUsage | null>(null)
   let loading = $state(true), failed = $state(false)
@@ -20,7 +21,7 @@
     loading = true
     failed = false
     try {
-      const res = await req('/api/v2/usage/opencode', { signal: life.signal, cache: 'no-store' })
+      const res = await req(`/api/v2/usage/opencode${sourceRangeQuery(range)}`, { signal: life.signal, cache: 'no-store' })
       usage = await res.json()
     } catch (e) {
       if (life.signal.aborted) return
@@ -64,7 +65,7 @@
 {/snippet}
 
 <section class="card" data-opencode-usage aria-labelledby="opencode-usage">
-  <h2 id="opencode-usage">opencode on this machine</h2>
+  <h2 id="opencode-usage">OpenCode on the controller</h2>
 
   {#if loading && !usage}
     <p class="line">Reading opencode's local data…</p>
@@ -74,10 +75,10 @@
       <button type="button" class="btn" onclick={() => void load()} disabled={loading}>{loading ? 'Trying…' : 'Try again'}</button>
     </div>
   {:else if !usage?.messages}
-    <p class="line">No opencode usage was found{#if usage?.directory} in <span class="path">{usage.directory}</span>{:else} on this machine{/if}.</p>
+    <p class="line">No OpenCode usage was found{range ? ' in this period' : ''} on the reet controller.</p>
   {:else}
-    <p class="line"><strong>{summaryLine(usage)}</strong>.</p>
-    <p class="detail">Read from <span class="path">{usage.directory}</span>. Days are UTC; the cost is the figure opencode stored.</p>
+    <p class="line"><strong>{summaryLine(usage, range?.tz)}</strong>.</p>
+    <p class="detail">Days use {range?.tz || 'UTC'}. Cost is the figure OpenCode stored.</p>
     {#if usage.skipped}
       <p class="detail">{number(usage.skipped)} {usage.skipped === 1 ? 'entry was' : 'entries were'} unreadable and left out.</p>
     {/if}
@@ -118,7 +119,6 @@
   h3 { margin: 20px 0 8px; font: 600 1rem/1.3 var(--sans); }
   .line { margin: 0 0 4px; font-variant-numeric: tabular-nums; }
   .detail { margin: 0 0 4px; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
-  .path { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--bad); border-radius: 8px; }
   .notice p { margin: 0; color: var(--bad); font-size: 14px; }
   .table-wrap { overflow-x: auto; border: 1px solid var(--line-soft); border-radius: 12px; }

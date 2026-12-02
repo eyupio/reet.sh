@@ -70,6 +70,18 @@ func TestAgentAccountsFeatureFollowsTheControllerAdvertisement(t *testing.T) {
 	}
 }
 
+func TestAccountIdentityIsSentOnlyToControllersThatAdvertiseIt(t *testing.T) {
+	base := terminalproto.AgentAccountsFeature
+	identity := terminalproto.AgentAccountIdentityFeature
+	for advertised, want := range map[string]bool{base: false, identity: false, base + "," + identity: true} {
+		var cfg AgentConfig
+		negotiateFeatures(&cfg, advertised)
+		if got := terminalproto.ParseFeatures(terminalFeatures(cfg)).Has(identity); got != want {
+			t.Fatalf("%q: account identity negotiated = %v, want %v", advertised, got, want)
+		}
+	}
+}
+
 // A sign-in request the connector would not advertise now is answered off
 // here, from the terminal opt-in read again; one it would, or one that was
 // never negotiated (a protocol error there), goes to the terminal handler.

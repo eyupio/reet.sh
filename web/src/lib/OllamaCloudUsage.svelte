@@ -48,7 +48,7 @@
 </script>
 
 <section class="ollama" aria-labelledby="ollama-cloud" data-ollama-cloud>
-  <h2 id="ollama-cloud">Ollama Cloud</h2>
+  <h2 id="ollama-cloud">Ollama Cloud activity</h2>
   {#if answer}
     <p class="sentence" data-ollama-sentence>{answer.sentence}{#if answer.state === 'rate_limited' && answer.retryAfter} {retryText(answer.retryAfter)}{/if}</p>
     {#if answer.state === 'ok' && answer.totals && answer.totals.requestCount > 0}
@@ -58,8 +58,8 @@
         <div><dt>Input tokens</dt><dd>{inputText}</dd></div>
         <div><dt>Output tokens</dt><dd>{answer.totals.outputTokens === undefined ? 'Not reported' : tokenText(answer.totals.outputTokens)}</dd></div>
       </dl>
-      {#if windowLabel(answer)}<p class="window">{windowLabel(answer)}</p>{/if}
     {/if}
+    {#if windowLabel(answer)}<p class="window">Provider window · {windowLabel(answer)}</p>{/if}
   {:else if loading}
     <p class="sentence">Reading Ollama Cloud usage…</p>
   {/if}

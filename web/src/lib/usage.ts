@@ -5,6 +5,15 @@ import { compactTokens } from './gafferOutcome'
 import { limitLines, planEntries, readAgo, type AgentAccount, type MachineAccounts, type PlanEntry } from './agentAccounts'
 
 export type UsagePeriod = 'today' | 'week' | 'month'
+export type UsageView = 'plans' | 'activity' | 'sources'
+export type UsageRange = { from: number; to: number; tz: string }
+export const USAGE_VIEWS: { id: UsageView; label: string }[] = [
+  { id: 'plans', label: 'Plan limits' }, { id: 'activity', label: 'Activity' }, { id: 'sources', label: 'Sources' },
+]
+
+export function usageView(value: string | null): UsageView {
+  return value === 'activity' || value === 'sources' ? value : 'plans'
+}
 export const PERIODS: { id: UsagePeriod; label: string; days: number }[] = [
   { id: 'today', label: 'Today', days: 1 }, { id: 'week', label: '7 days', days: 7 }, { id: 'month', label: '30 days', days: 30 },
 ]
@@ -13,11 +22,12 @@ export const PERIODS: { id: UsagePeriod; label: string; days: number }[] = [
  *  agent reet no longer starts whose earlier figures still count. The controller decides, from its own catalogue. */
 export type UsageAgent = { tool: string; name: string; reports: 'chat' | 'terminal_only' | 'retired'; input: number; output: number; cached: number; sessions: number; factoryStages: number; firstAt?: number }
 export type UsageGaffer = { provider: string; model: string; input: number; output: number; replies: number }
+export type UsageDay = { date: string; input: number; output: number; reports: number }
 export type UsageSession = { id: string; title: string; tool: string; model: string; agentId: string; host: string; projectId: string | null; structured: boolean; state: string; archived: boolean; factory: boolean; input: number; output: number; cached: number; lastAt: number; contextUsed: number; contextSize: number }
-export type UsageAnswer = { from: number; to: number; since: number; /** Each session that reported in the range, once (a session whose agent changed is under each agent in `agents`). */ sessionCount?: number; agents: UsageAgent[]; gaffer: UsageGaffer[]; sessions: UsageSession[]; more: boolean }
+export type UsageAnswer = { from: number; to: number; since: number; /** Each session that reported in the range, once (a session whose agent changed is under each agent in `agents`). */ sessionCount?: number; agents: UsageAgent[]; gaffer: UsageGaffer[]; sessions: UsageSession[]; days?: UsageDay[]; more: boolean }
 
 /** One machine as the page knows it: whether it reads sign-ins, whether terminal access is off, and its last answer. */
-export type MachinePlanRead = { host: string; reads: boolean; terminalOff: boolean; answer: MachineAccounts | null; error?: boolean }
+export type MachinePlanRead = { agentId?: string; host: string; reads: boolean; terminalOff: boolean; answer: MachineAccounts | null; error?: boolean }
 
 export const tokens = compactTokens
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`
@@ -55,6 +65,11 @@ export function periodRange(period: string, timeZone: string, now: number): { fr
     from: localMidnight(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate(), timeZone),
     to: localMidnight(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), timeZone),
   }
+}
+
+export function sourceRangeQuery(range?: UsageRange): string {
+  if (!range) return ''
+  return `?${new URLSearchParams({ from: String(range.from), to: String(range.to), tz: range.tz })}`
 }
 
 /** A day in the person's own order and zone, short: "18 Nov". */
@@ -97,8 +112,8 @@ export function agentPlans(tool: string, machines: MachinePlanRead[], now: numbe
 }
 
 /** Each window of a plan in words: "Session 81% left · resets in 2 h 10 min". */
-export function planLines(entry: PlanEntry, now: number): { key: string; name: string; left: number; low: boolean; resets: string; words: string }[] {
-  return limitLines(entry.account, now).map(line => ({ ...line, words: `${line.text}${line.resets ? ` · ${line.resets}` : ''}` }))
+export function planLines(entry: PlanEntry, now: number) {
+  return limitLines(entry.account, now).map(line => ({ ...line, words: `${line.expired && !entry.stale ? 'Last known · ' : ''}${line.text}${line.resets ? ` · ${line.resets}` : ''}` }))
 }
 
 const orList = (hosts: string[]) => hosts.length <= 1 ? hosts.join('') : `${hosts.slice(0, -1).join(', ')} or ${hosts[hosts.length - 1]}`
@@ -119,7 +134,7 @@ function readProblem(account: AgentAccount, name: string, host: string): string 
 /** The line under a plan whose latest read failed, with how old the figures shown are; '' when they are current. */
 export function planNote(entry: PlanEntry, name: string, now: number): string {
   const problem = readProblem(entry.account, name, entry.host)
-  if (!problem) return ''
+  if (!problem) return entry.sourceNote || ''
   const age = readAgo(entry.account.limitsAt, now)
   return age ? `${problem} Showing the figures read ${age}.` : problem
 }
@@ -152,7 +167,7 @@ export function planSentence(tool: string, name: string, machines: MachinePlanRe
   const waiting = signedIn[0]
   if (waiting) return `${waiting.machine.host} has not read the plan yet. It reads it the next time it is asked.`
   const none = found.filter(f => f.account?.state === 'none')
-  if (none.length) return `No sign-in found on ${orList(none.map(f => f.machine.host))}.`
+  if (none.length) return `No ${tool === 'cline' ? 'ClinePass ' : ''}sign-in found on ${orList(none.map(f => f.machine.host))}.`
   const failed = found.find(f => f.machine.error)
   if (failed) return `reet couldn't ask ${failed.machine.host} for its sign-ins just now.`
   const said = found.find(f => f.machine.answer && f.machine.answer.state !== 'read' && f.machine.answer.sentence && !f.machine.answer.accounts?.length)

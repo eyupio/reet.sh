@@ -3,6 +3,8 @@ package api
 import (
 	"net/http"
 	"strconv"
+	"time"
+	_ "time/tzdata"
 
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -81,15 +83,8 @@ func usageReports(tool string) string {
 }
 
 func (s *server) usage(w http.ResponseWriter, r *http.Request) {
-	q, ok := machineQuery(r, "from", "to")
-	if !ok || !q.Has("from") || !q.Has("to") {
-		writeErr(w, http.StatusBadRequest, "usage needs a from and a to, in milliseconds")
-		return
-	}
-	from, errFrom := strconv.ParseInt(q.Get("from"), 10, 64)
-	to, errTo := strconv.ParseInt(q.Get("to"), 10, 64)
-	if errFrom != nil || errTo != nil || from < 0 || to <= from || to-from > usageMaxRange {
-		writeErr(w, http.StatusBadRequest, "usage covers a range of up to 92 days that ends after it starts")
+	from, to, zone, ok := readUsageRange(w, r, false)
+	if !ok {
 		return
 	}
 	report, err := s.st.UsageFor(s.uid(r), from, to, usageSessionsMax)
@@ -127,5 +122,47 @@ func (s *server) usage(w http.ResponseWriter, r *http.Request) {
 	}
 	// sessionCount is each session that reported in the range once; the
 	// agents' own counts add a session whose agent changed under each.
-	writeJSON(w, http.StatusOK, map[string]any{"from": from, "to": to, "since": report.Since, "sessionCount": report.SessionCount, "agents": agents, "gaffer": gaffer, "sessions": sessions, "more": report.More})
+	answer := map[string]any{"from": from, "to": to, "since": report.Since, "sessionCount": report.SessionCount, "agents": agents, "gaffer": gaffer, "sessions": sessions, "more": report.More}
+	if r.URL.Query().Has("tz") {
+		days, err := s.st.UsageDays(s.uid(r), from, to, zone)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "usage could not be read")
+			return
+		}
+		answer["days"] = days
+	}
+	writeJSON(w, http.StatusOK, answer)
+}
+
+// readUsageRange also accepts the old unbounded source URLs. Bounds on a
+// new request are the profile's calendar interval, with daily buckets in tz.
+func readUsageRange(w http.ResponseWriter, r *http.Request, allowUnbounded bool) (from, to int64, zone *time.Location, ok bool) {
+	q, valid := machineQuery(r, "from", "to", "tz")
+	if !valid {
+		writeErr(w, http.StatusBadRequest, "invalid usage range")
+		return 0, 0, nil, false
+	}
+	if allowUnbounded && !q.Has("from") && !q.Has("to") && !q.Has("tz") {
+		return 0, 0, time.UTC, true
+	}
+	if !q.Has("from") || !q.Has("to") {
+		writeErr(w, http.StatusBadRequest, "usage needs a from and a to, in milliseconds")
+		return 0, 0, nil, false
+	}
+	from, fromErr := strconv.ParseInt(q.Get("from"), 10, 64)
+	to, toErr := strconv.ParseInt(q.Get("to"), 10, 64)
+	if fromErr != nil || toErr != nil || from < 0 || to <= from || to > 253402300799999 || to-from > usageMaxRange {
+		writeErr(w, http.StatusBadRequest, "usage covers a range of up to 92 days that ends after it starts")
+		return 0, 0, nil, false
+	}
+	zone = time.UTC
+	if q.Get("tz") != "" {
+		var err error
+		zone, err = time.LoadLocation(q.Get("tz"))
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "unknown usage time zone")
+			return 0, 0, nil, false
+		}
+	}
+	return from, to, zone, true
 }

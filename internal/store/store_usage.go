@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"time"
 )
 
@@ -66,6 +67,55 @@ type UsageGaffer struct {
 	Input    int64
 	Output   int64
 	Replies  int
+}
+
+type UsageDay struct {
+	Date    string `json:"date"`
+	Input   int64  `json:"input"`
+	Output  int64  `json:"output"`
+	Reports int    `json:"reports"`
+}
+
+// UsageDays groups dated agent reports at the person's calendar boundaries.
+// Each bucket uses the same account, timestamps and totals as UsageFor.
+func (s *Store) UsageDays(uid, from, to int64, zone *time.Location) ([]UsageDay, error) {
+	type dayRange struct {
+		Date string `json:"date"`
+		From int64  `json:"from"`
+		To   int64  `json:"to"`
+	}
+	ranges := []dayRange{}
+	for at := from; at < to; {
+		t := time.UnixMilli(at).In(zone)
+		next := time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, zone).UnixMilli()
+		if next <= at {
+			// A transition at midnight can normalise to the previous day.
+			next = t.Truncate(time.Hour).Add(time.Hour).UnixMilli()
+		}
+		ranges = append(ranges, dayRange{Date: t.Format("2006-01-02"), From: at, To: min(next, to)})
+		at = next
+	}
+	bounds, err := json.Marshal(ranges)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT json_extract(b.value,'$.date'), COALESCE(SUM(e.input_tokens),0),
+		COALESCE(SUM(e.output_tokens),0), COUNT(e.at) FROM json_each(?) b
+		LEFT JOIN terminal_usage_events e ON e.user_id=? AND e.at>=json_extract(b.value,'$.from') AND e.at<json_extract(b.value,'$.to')
+		GROUP BY 1 ORDER BY 1`, string(bounds), uid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []UsageDay{}
+	for rows.Next() {
+		var day UsageDay
+		if err := rows.Scan(&day.Date, &day.Input, &day.Output, &day.Reports); err != nil {
+			return nil, err
+		}
+		out = append(out, day)
+	}
+	return out, rows.Err()
 }
 
 // UsageReport is an account's usage in a range. Since is the time of its

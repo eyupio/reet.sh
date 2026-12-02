@@ -77,6 +77,7 @@ type AgentConfig struct {
 	repoCloneFetch     bool
 	repoList           bool
 	agentAccounts      bool
+	accountIdentity    bool
 	browseAllowed      bool
 	clipboard          bool
 	clipboardAllowed   bool
@@ -1114,6 +1115,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.repoCloneFetch = terminalproto.SupportsRepoCloneFetch(advertised)
 	cfg.repoList = terminalproto.SupportsRepoList(advertised)
 	cfg.agentAccounts = terminalproto.SupportsAgentAccounts(advertised)
+	cfg.accountIdentity = cfg.agentAccounts && terminalproto.ParseFeatures(advertised).Has(terminalproto.AgentAccountIdentityFeature)
 	cfg.clipboard = terminalproto.SupportsClipboard(advertised)
 	cfg.uploads = terminalproto.SupportsUpload(advertised)
 	cfg.models = terminalproto.SupportsModels(advertised)
@@ -1247,6 +1249,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.agentAccounts {
 		features = append(features, terminalproto.AgentAccountsFeature)
+	}
+	if cfg.accountIdentity {
+		features = append(features, terminalproto.AgentAccountIdentityFeature)
 	}
 	if cfg.clipboard {
 		features = append(features, terminalproto.ClipboardFeature)

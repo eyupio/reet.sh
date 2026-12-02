@@ -45,7 +45,9 @@ jobs:
   cleanup:
     name: Cleanup Actions artifacts
     runs-on: zoomies-linux-x64
-    timeout-minutes: 15
+    # An artifact costs about 1.6 s (the lookup of its run, then the delete): a normal day's
+    # 435 took 12 minutes, and a backlog of 785 takes about 21.
+    timeout-minutes: 30
     permissions:
       actions: write
       contents: read

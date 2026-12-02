@@ -6,6 +6,11 @@ runs the whole Go suite under `-race` on one runner (`go test -race -timeout=60m
 running when the alarm went off had run 11 to 13 s (`TestFactoryMCPListFiltersByOutcomeAndState`, `TestPlanSuggestsAPathway`);
 the packages ran out of time. The job took 1 h 52 min, and `publish` was skipped, so that commit has no dev binaries.
 
+The next push to main, 08eeb30f (the merge of #1023, 2 December), failed the same way: `internal/api` 3600.5 s and
+`internal/gaffer` 3600.1 s, the job ended after 1 h 17 min and `publish` was skipped again. So two main commits in a row have
+no dev binaries, and the limit is not a one-off: both packages now need more than the 60 minutes. (The run of the push in
+between, 70a9d05e, was cancelled by that push.)
+
 What the logs of the earlier runs say. The limit applies to each test binary, not to the job. In the five earlier successful
 `verify` runs on main (4d95beef, 0bd01ff, f0ec47b8, edff2a07, 7822cdde, oldest first):
 
@@ -41,9 +46,12 @@ What stays.
 
 What was checked.
 
-- The figures are read from the logs of the six `verify` runs named, and the job times from the Actions API.
+- The figures are read from the logs of the five successful `verify` runs named and of the two that failed, and the job times
+  from the Actions API.
 - The workflow file parses and has the new limit.
 
 What was not checked.
 
-- A limit cannot be tested short of a real run: the first main push after this lands, and its `verify` job, are the test.
+- A limit cannot be tested short of a real run: the first main push after this lands, and its `verify` job, are the test. How
+  long `internal/api` and `internal/gaffer` really need is not known, since both stopped at 3600 s; 120 minutes is twice the
+  slowest run that finished.

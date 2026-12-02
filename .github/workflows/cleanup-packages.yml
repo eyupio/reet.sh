@@ -13,6 +13,10 @@ name: Cleanup Old Container Images
 # versions that nothing refers to. Both fail closed: nothing is deleted when a
 # manifest or run cannot be read.
 #
+# The pool's connection to api.github.com drops now and then ("dial tcp ...: i/o
+# timeout", or a 502). .github/scripts/gh-retry.sh makes both scripts try such a
+# call again a few times before the job fails; any other failure still stops them.
+#
 # A manual run is a dry run unless asked otherwise. Check the dry run output
 # before relying on the scheduled run, which deletes for real.
 
@@ -55,6 +59,8 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+      - name: Test the retry
+        run: .github/scripts/gh-retry-test.sh
       - name: Test the prune
         run: .github/scripts/ghcr-prune-test.sh
       - name: Test the tag prune

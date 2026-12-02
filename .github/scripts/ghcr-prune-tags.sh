@@ -18,6 +18,8 @@
 # follows removes them. It fails closed: a manifest that cannot be read for a
 # reason other than being gone means nothing is deleted.
 set -eu
+# shellcheck source-path=SCRIPTDIR source=gh-retry.sh
+. "$(dirname "$0")/gh-retry.sh"
 
 owner=${GHCR_OWNER:-${GITHUB_REPOSITORY_OWNER:-eyupio}}
 pkg=$1

@@ -1382,10 +1382,54 @@ func TestQuietCommandOutlivesTheIdleTimeout(t *testing.T) {
 	}
 	got.mu.Lock()
 	defer got.mu.Unlock()
+	// Only what is said while the command runs counts. Before it starts and after it ends the
+	// provider is simply quiet, and a host that is busy can leave it so for longer than 20 ms.
+	running := false
 	for _, event := range got.all {
-		if event.Kind == "notice" || (event.Kind == "status" && event.State == "cancelled") {
+		if event.Kind == "tool" {
+			running = event.Status == "in_progress"
+		} else if running && (event.Kind == "notice" || (event.Kind == "status" && event.State == "cancelled")) {
 			t.Fatalf("a running command was mistaken for a silent provider: %+v", event)
 		}
+	}
+}
+
+// The turn stops waiting on a finished command and starts counting its silence from then, in one
+// step. The watchdog reads both together: between the two it would find a provider that had said
+// nothing since the command began, with nothing running, and stop a long build the moment it
+// finished. Reading a big result is what makes that gap wide enough to be seen here.
+func TestSilenceIsCountedFromTheEndOfAQuietCommand(t *testing.T) {
+	s, _ := heldSession(t)
+	began := time.Now().Add(-time.Hour)
+	s.lastEvent = began
+	s.toolStart["call_run"] = began
+	s.tools["call_run"] = "in_progress"
+	output, _ := json.Marshal(map[string]string{"output": strings.Repeat("x", 4<<20)})
+	raw, _ := json.Marshal(map[string]any{"sessionId": "x", "update": map[string]any{
+		"sessionUpdate": "tool_call_update", "toolCallId": "call_run", "status": "completed", "rawOutput": json.RawMessage(output)}})
+	var stranded atomic.Bool
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			s.mu.Lock()
+			waiting, quiet := len(s.pending) > 0 || len(s.toolStart) > 0, time.Since(s.lastEvent)
+			s.mu.Unlock()
+			if !waiting && quiet > time.Minute {
+				stranded.Store(true)
+			}
+			select {
+			case <-stop:
+				return
+			case <-time.After(time.Millisecond):
+			}
+		}
+	}()
+	s.handleUpdate(raw)
+	close(stop)
+	<-stopped
+	if stranded.Load() {
+		t.Fatal("a finished command was no longer waited on while the silence clock still ran from before it began")
 	}
 }
 

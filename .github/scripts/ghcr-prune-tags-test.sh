@@ -58,6 +58,11 @@ while [ ! -s "$work/port" ]; do sleep 0.1; done
 mkdir -p "$work/bin"
 cat > "$work/bin/gh" <<SH
 #!/bin/sh
+if [ -e "$work/flaky" ] && ! grep -qxF -- "\$*" "$work/seen" 2>/dev/null; then
+  echo "\$*" >> "$work/seen"
+  echo 'Get "https://api.github.com/x": dial tcp 20.26.156.210:443: i/o timeout' >&2
+  exit 1
+fi
 case "\$*" in
   *DELETE*) echo "\$*" >> "$work/deleted" ;;
   */users/eyupio*) echo Organization ;;
@@ -70,7 +75,7 @@ chmod +x "$work/bin/gh"
 run() {
   : > "$work/deleted"
   GITHUB_REPOSITORY=eyupio/reet.sh GITHUB_REPOSITORY_OWNER=eyupio PATH="$work/bin:$PATH" GHCR_REGISTRY="http://127.0.0.1:$(cat "$work/port")" GHCR_PULL_TOKEN=x \
-    DRY_RUN=${1:-false} TAG_KEEP_DAYS=30 TAG_KEEP_COMMITS=20 "$here/ghcr-prune-tags.sh" reet.sh > "$work/out" 2>&1
+    GH_PAUSE=0 DRY_RUN=${1:-false} TAG_KEEP_DAYS=30 TAG_KEEP_COMMITS=20 "$here/ghcr-prune-tags.sh" reet.sh > "$work/out" 2>&1
 }
 
 run
@@ -79,6 +84,22 @@ want="140 141 142 143 144 145 146 147 148 149 151 "
 if [ "$got" != "$want" ]; then
   cat "$work/out"
   echo "FAIL: deleted [$got], want [$want]"
+  exit 1
+fi
+
+# Every call to GitHub timing out the first time, as on the pool now and then, changes nothing.
+: > "$work/seen"
+touch "$work/flaky"
+if ! run; then
+  cat "$work/out"
+  echo "FAIL: the prune stopped at a call that timed out the first time"
+  exit 1
+fi
+rm -f "$work/flaky"
+got=$(sed 's|.*/versions/||' "$work/deleted" | sort -n | tr '\n' ' ')
+if [ "$got" != "$want" ]; then
+  cat "$work/out"
+  echo "FAIL: with every call timing out once, deleted [$got], want [$want]"
   exit 1
 fi
 

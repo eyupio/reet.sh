@@ -15,6 +15,8 @@
 # run. A run that is still going may download its artifact in a later job, and
 # the newest artifacts are the ones somebody is likely still looking at.
 set -euo pipefail
+# shellcheck source-path=SCRIPTDIR source=gh-retry.sh
+source "$(dirname "${BASH_SOURCE[0]}")/gh-retry.sh"
 
 DRY_RUN=${DRY_RUN:-true}
 KEEP_DAYS=${KEEP_DAYS:-14}

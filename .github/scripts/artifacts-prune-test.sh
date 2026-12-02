@@ -6,6 +6,26 @@ set -euo pipefail
 # shellcheck source-path=SCRIPTDIR source=artifacts-prune.sh
 source "$(dirname "$0")/artifacts-prune.sh"
 
+# A call that times out the first time, as on the pool now and then, is tried again. This uses the script's own
+# delete_artifact and fetch_run, so it comes before the fakes below take their place.
+bin=$(mktemp -d)
+trap 'rm -rf "$bin"' EXIT
+cat > "$bin/gh" <<'SH'
+#!/bin/sh
+if ! grep -qxF -- "$*" "$GH_SEEN" 2>/dev/null; then
+  echo "$*" >> "$GH_SEEN"
+  echo 'Delete "https://api.github.com/x": dial tcp 20.26.156.210:443: i/o timeout' >&2
+  exit 1
+fi
+echo '{"status":"completed"}'
+SH
+chmod +x "$bin/gh"
+export GH_SEEN="$bin/seen" GH_PAUSE=0 GITHUB_REPOSITORY=eyupio/reet.sh
+if ! PATH="$bin:$PATH" delete_artifact 7 || [ "$(PATH="$bin:$PATH" fetch_run 9)" != '{"status":"completed"}' ]; then
+  echo "FAIL: a call that timed out the first time was not tried again"
+  exit 1
+fi
+
 old=2020-01-01T00:00:00Z
 new=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 

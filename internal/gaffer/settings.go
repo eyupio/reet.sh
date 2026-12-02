@@ -30,6 +30,8 @@ var (
 	ErrForbidden   = errors.New("only an owner or administrator can use providers on the controller's local network")
 	ErrUnavailable = errors.New("the controller cannot unlock provider keys; check its instance key configuration")
 	ErrBusy        = errors.New("Gaffer has enough provider requests on just now; try again shortly")
+	// ErrToolClosed means the request was already answered, declined or expired.
+	ErrToolClosed = errors.New("That request is not waiting for an answer any more.")
 )
 
 type Invalid struct {

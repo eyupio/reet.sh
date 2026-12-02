@@ -228,7 +228,7 @@ func (s *Service) AnswerTool(ctx context.Context, uid int64, conversation, turn,
 	pending, err := s.store.PendingGafferTurnToolFor(uid, conversation, turn, tool)
 	if err != nil {
 		if errors.Is(err, store.ErrGafferConflict) {
-			return store.GafferTurn{}, invalid("tool", "That request is not waiting for an answer any more.")
+			return store.GafferTurn{}, ErrToolClosed
 		}
 		return store.GafferTurn{}, err
 	}
@@ -269,7 +269,7 @@ func (s *Service) AnswerTool(ctx context.Context, uid int64, conversation, turn,
 	}
 	// Taken from pending before the call, so a second approval cannot run it again.
 	if err = s.store.ResolveGafferTurnToolFor(uid, conversation, turn, tool, "pending", "approved", ""); err != nil {
-		return store.GafferTurn{}, invalid("tool", "That request is not waiting for an answer any more.")
+		return store.GafferTurn{}, ErrToolClosed
 	}
 	result, callErr := (*host).CallGafferTool(s.forProvider(ctx, uid, asked.ProviderID), uid, pending.Name, json.RawMessage(pending.Args))
 	state := "ran"
@@ -322,7 +322,7 @@ func (s *Service) answerTerminalTool(ctx context.Context, uid int64, conversatio
 	// between the revalidation above and the one allowed execution.
 	if err := s.store.ResolveGafferTurnToolFor(uid, conversation, turn, tool, "pending", "approved", ""); err != nil {
 		s.terminalMu.Unlock()
-		return store.GafferTurn{}, invalid("tool", "That request is not waiting for an answer any more.")
+		return store.GafferTurn{}, ErrToolClosed
 	}
 	s.terminalMu.Unlock()
 	callErr := s.runTerminalCommand(ctx, uid, action)

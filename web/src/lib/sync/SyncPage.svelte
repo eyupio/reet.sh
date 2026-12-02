@@ -5,8 +5,9 @@
   import { LOCKED_SENTENCE } from '../terminal/api'
   import type { SectionItem } from '../SectionNav.svelte'
   import UpdateReview from '../UpdateReview.svelte'
+  import ConfirmDialog from '../ConfirmDialog.svelte'
   import FleetSoftware from '../FleetSoftware.svelte'
-  import { controlSyncAgent, getSyncState, loadSyncSkills, retryMachineSkills, UnauthorizedError, updateSyncAgent, type ReleaseInfo, type SyncAgent, type SyncMachine, type SyncSkills } from '../api'
+  import { controlSyncAgent, forgetMachine, getSyncState, loadSyncSkills, retryMachineSkills, UnauthorizedError, updateSyncAgent, type ReleaseInfo, type SyncAgent, type SyncMachine, type SyncSkills } from '../api'
   import { describeError } from '../contentReview'
   import { formatWhen } from '../time'
   import { activityText, ago, andList, groupActivity, ledeText, machineLine, pageSentence } from './syncPage'
@@ -32,6 +33,7 @@
   // Reads on their way. The poll skips its tick while one is, so a slow controller is never asked twice.
   let reading = 0
   let softwareOpen = $state(false)
+  let removing = $state<SyncMachine | null>(null)
 
   const sections: SectionItem[] = [
     { label: 'Inventory & connection', href: '/machines', current: false },
@@ -95,6 +97,11 @@
   const retry = (m: SyncMachine) => act(m, 'retry', async () => {
     const names = await retryMachineSkills(m.agentId, m.failed.map(f => f.name))
     return `Trying ${andList(names)} again on ${m.host}.`
+  })
+
+  const remove = (m: SyncMachine) => act(m, 'remove', async () => {
+    await forgetMachine(m.host)
+    return `Removed ${m.host}. Files on the machine are unchanged.`
   })
 
   // The update is the one Machines offers: its review chooses the build, then the update is queued.
@@ -177,6 +184,10 @@
                 {:else if canWrite && m.state === 'needs-update'}
                   <div><button type="button" class="btn" aria-label={`Update reet on ${m.host}`} disabled={!!busy[`update:${m.agentId}`]} onclick={() => void askUpdate(m)}>Update reet</button></div>
                 {/if}
+                {#if canWrite && m.listed === false}
+                  <!-- Enrolled with no inventory, so no card on Machines: this is the one place it can be removed. -->
+                  <div><button type="button" class="btn quiet danger" aria-label={`Remove ${m.host}`} disabled={!!busy[`remove:${m.agentId}`]} onclick={() => (removing = m)}>Remove machine…</button></div>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -206,6 +217,10 @@
 
   {/if}
 </div>
+
+{#if removing}
+  <ConfirmDialog title={`Remove ${removing.host}?`} body="This removes its inventory reports and its enrolment, and ends its sessions and desk panes here. Files on the machine stay. Enrol it again to bring it back." confirmLabel="Remove machine" danger onconfirm={() => { const m = removing; removing = null; if (m) void remove(m) }} oncancel={() => (removing = null)} />
+{/if}
 
 {#if softwareOpen}<FleetSoftware onclose={() => (softwareOpen = false)} />{/if}
 {#if review}

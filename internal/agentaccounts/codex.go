@@ -19,7 +19,7 @@ import (
 // plan. The later of the file and the keychain is used: a CLI that cannot
 // write the keychain refreshes the file alone.
 func (r *Reader) codex() signIn {
-	out := signIn{account: terminalproto.AgentAccount{Tool: "codex", State: terminalproto.AccountNone}, ask: askCodex}
+	out := signIn{account: terminalproto.AgentAccount{Tool: "codex", State: terminalproto.AccountNone}, ask: askCodex, renew: renewCodex}
 	dir, _, ok := r.folder("CODEX_HOME", ".codex")
 	if !ok {
 		out.account.State = terminalproto.AccountUnreadable

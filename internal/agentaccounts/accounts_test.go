@@ -95,16 +95,22 @@ type fixture struct {
 	antigravityStable *provider
 	copilot           *provider
 	cline             *provider
+	ollama            *provider
+	claudeToken       *provider
+	codexToken        *provider
 	now               time.Time
 	reader            *Reader
 }
 
 // tools is every agent a machine answers for, in its order.
-var tools = []string{"claude", "codex", "opencode", "antigravity", "copilot", "cline"}
+var tools = []string{"claude", "codex", "opencode", "antigravity", "copilot", "cline", "ollama"}
 
 func newFixture(t *testing.T, env ...string) *fixture {
 	f := &fixture{t: t, home: t.TempDir(), claude: newProvider(t), codex: newProvider(t), openCode: newProvider(t),
-		antigravity: newProvider(t), antigravityStable: newProvider(t), copilot: newProvider(t), cline: newProvider(t), now: testNow}
+		antigravity: newProvider(t), antigravityStable: newProvider(t), copilot: newProvider(t), cline: newProvider(t), ollama: newProvider(t), claudeToken: newProvider(t), codexToken: newProvider(t), now: testNow}
+	// A renewal is refused for now unless a test says otherwise.
+	f.claudeToken.answer(503, "")
+	f.codexToken.answer(503, "")
 	f.reader = New(Options{
 		Home: f.home, Env: env, GOOS: "linux",
 		ClaudeUsageURL: f.claude.server.URL + "/api/oauth/usage", CodexUsageURL: f.codex.server.URL + "/backend-api/wham/usage",
@@ -113,6 +119,10 @@ func newFixture(t *testing.T, env ...string) *fixture {
 		AntigravityFallbackUsageURL: f.antigravityStable.server.URL + "/v1internal:retrieveUserQuotaSummary",
 		CopilotUserURL:              f.copilot.server.URL + "/copilot_internal/user",
 		ClineUsageURL:               f.cline.server.URL + "/api/v1/users/me/plan/usage-limits",
+		OllamaLocalURL:              f.ollama.server.URL,
+		ClaudeTokenURL:              f.claudeToken.server.URL + "/v1/oauth/token",
+		CodexTokenURL:               f.codexToken.server.URL + "/oauth/token",
+		OllamaCloudURL:              f.ollama.server.URL,
 		Run:                         func([]string, time.Duration) (string, bool) { return "", false },
 		Now:                         func() time.Time { return f.now },
 	})
@@ -121,7 +131,7 @@ func newFixture(t *testing.T, env ...string) *fixture {
 
 // asked is how many requests every stand-in provider had.
 func (f *fixture) asked() int {
-	return f.claude.count() + f.codex.count() + f.openCode.count() + f.antigravity.count() + f.antigravityStable.count() + f.copilot.count() + f.cline.count()
+	return f.claude.count() + f.codex.count() + f.openCode.count() + f.antigravity.count() + f.antigravityStable.count() + f.copilot.count() + f.cline.count() + f.ollama.count()
 }
 
 func (f *fixture) write(rel, body string) {

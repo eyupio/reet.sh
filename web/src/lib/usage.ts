@@ -122,7 +122,7 @@ const orList = (hosts: string[]) => hosts.length <= 1 ? hosts.join('') : `${host
  *  before are still shown, dimmed, under this line. */
 function readProblem(account: AgentAccount, name: string, host: string): string {
   switch (account.limitsState) {
-    // The agent renews its own sign-in when it next runs; reet never does (as the machine's settings say).
+    // reet could not renew it, or does not renew this agent's; the agent renews its own when it next runs.
     case 'renew': return `${name}'s sign-in on ${host} has run out; it renews itself the next time ${name} runs there.`
     case 'refused': return `${name}'s provider refused the sign-in on ${host} when asked for the plan.`
     case 'rate_limited': return `${name}'s provider asked reet to slow down.`

@@ -50,7 +50,7 @@ The rule of thumb: **standard text carries the meaning; Yorkshire carries the wa
 | `action.delete` | Delete | — | Destructive. No accent. |
 | `action.revoke` | Revoke access | — | Destructive. No accent. |
 | `action.terminate` | Terminate session | — | Destructive. No accent. |
-| `action.forget` | Forget machine | — | Destructive. No accent. |
+| `action.forget` | Remove machine | — | Destructive. No accent. |
 | `action.restore` | Restore | — | |
 | `form.required` | This field is required. | Support: Give us summat to work with. | Precision first; warmth second. |
 | `form.invalidEmail` | Enter a valid email address. | — | |

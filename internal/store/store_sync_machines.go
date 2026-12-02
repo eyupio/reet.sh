@@ -32,6 +32,9 @@ type SyncMachine struct {
 	Failed   []SyncFailure `json:"failed"`
 	Waiting  []string      `json:"waiting"`
 	LastSeen int64         `json:"lastSeen"`
+	// Listed is false for a machine that is enrolled but has no inventory
+	// here, so no card on Machines: Sync is then where it can be removed.
+	Listed bool `json:"listed"`
 }
 
 // skillRetrying is the state a failed row takes when someone asks for it to be
@@ -80,7 +83,7 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(`SELECT a.id,a.host,a.paused,a.skills_protocol,a.last_seen,COALESCE(r.blocked,'') FROM sync_agents a LEFT JOIN machine_skill_reports r ON r.agent_id=a.id WHERE a.user_id=? ORDER BY a.host,a.id`, uid)
+	rows, err := tx.Query(`SELECT a.id,a.host,a.paused,a.skills_protocol,a.last_seen,COALESCE(r.blocked,''),EXISTS(SELECT 1 FROM environments e WHERE e.user_id=a.user_id AND e.host=a.host COLLATE NOCASE) FROM sync_agents a LEFT JOIN machine_skill_reports r ON r.agent_id=a.id WHERE a.user_id=? ORDER BY a.host,a.id`, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +92,7 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 	for rows.Next() {
 		m := SyncMachine{Failed: []SyncFailure{}, Waiting: []string{}}
 		var b string
-		if err = rows.Scan(&m.AgentID, &m.Host, &m.Paused, &m.Protocol, &m.LastSeen, &b); err != nil {
+		if err = rows.Scan(&m.AgentID, &m.Host, &m.Paused, &m.Protocol, &m.LastSeen, &b, &m.Listed); err != nil {
 			break
 		}
 		m.Online = now.UnixMilli()-m.LastSeen <= skillOfflineAfter.Milliseconds()

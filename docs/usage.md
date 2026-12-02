@@ -15,10 +15,11 @@ provider, or refresh a past reset, the page explains the state. It labels saved 
 account or workspace identifier is available, the same account on two machines appears once. When it is not available,
 a reading may be listed by its source. See [agent sign-ins and plan limits](agent-accounts.md).
 
-**Ollama Cloud** shows the balance for the provider account configured with `OLLAMA_API_KEY` on the controller.
-This can be included credits with their renewal date, purchased credits, or the session and weekly windows on a
-legacy plan. All writers on the instance see the same configured account. The date selector for activity does not
-change the balance.
+**Ollama Cloud** is read on the machine like the agents' plans: reet asks the Ollama app running there, which
+answers for the account it is signed in to, or uses an `OLLAMA_API_KEY` in the connector's environment. It shows
+what is left of the included credits with their renewal date, or the session and weekly windows on a legacy plan.
+Purchased credits are a sum of money, not a share of an allowance, and are not shown. Nothing is set on the
+controller for this.
 
 The plan chips on Home, Sessions, chat and Factory link back here. **Settings → Agents → Usage** also links here.
 
@@ -40,7 +41,7 @@ latest model. A stage's session is marked **Factory**. A removed session keeps i
 These figures come from those agents’ local history, which can include work already counted in **Activity** or
 work done outside reet. OpenCode shows the cost it recorded. Cline shows its token counts.
 
-**Ollama Cloud activity** shows the configured account’s spend, requests and token totals for the provider’s own
+**Ollama Cloud activity** appears only when the controller has its own `OLLAMA_API_KEY`. It shows that account’s spend, requests and token totals for the provider’s own
 rolling window. The card shows the exact interval in UTC. That scope can include work outside this reet instance.
 
 ## What the figures are, and their limits
@@ -87,6 +88,6 @@ database (`terminal_usage_events`, with the session's latest title, machine name
 next report is written. Pass `tz` as an IANA time zone to include daily buckets.
 
 `/api/v2/usage/opencode` and `/api/v2/usage/cline` accept the same optional `from`, `to` and `tz` for controller
-history. Call them without a range for their legacy whole-history UTC reports. `/api/v2/ollama/balance` is the current
-account balance and `/api/v2/ollama/usage` is the rolling provider history. These source routes use the same account
+history. Call them without a range for their legacy whole-history UTC reports. `/api/v2/ollama/usage` is the rolling provider history
+for a controller with its own key. These source routes use the same account
 browser access as the Usage page.

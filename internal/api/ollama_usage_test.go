@@ -16,15 +16,8 @@ import (
 )
 
 type fakeOllama struct {
-	result       ollamacloud.Result
-	ranges       []ollamacloud.Range
-	balance      ollamacloud.BalanceResult
-	balanceCalls int
-}
-
-func (f *fakeOllama) Balance(context.Context) ollamacloud.BalanceResult {
-	f.balanceCalls++
-	return f.balance
+	result ollamacloud.Result
+	ranges []ollamacloud.Range
 }
 
 func (f *fakeOllama) Usage(_ context.Context, r ollamacloud.Range) ollamacloud.Result {
@@ -170,28 +163,6 @@ func TestOllamaUsageDefaultsAnUnknownRangeTo24h(t *testing.T) {
 	}
 	if len(reader.ranges) != 2 || reader.ranges[0] != ollamacloud.Range24h || reader.ranges[1] != ollamacloud.Range24h {
 		t.Fatalf("ranges %v", reader.ranges)
-	}
-}
-
-func TestOllamaBalanceNeedsANonViewerAndReadsNoHistory(t *testing.T) {
-	reader := &fakeOllama{balance: ollamacloud.BalanceResult{State: ollamacloud.StateOK,
-		Credits: &ollamacloud.Balance{PurchasedUSD: 25, Weekly: &ollamacloud.BalanceWindow{RemainingPercent: 40, ResetsAt: "2026-12-05T18:00:00Z"}}}}
-	srv, st, _, cookie := ollamaFixture(t, reader)
-	const path = "/api/v2/ollama/balance"
-	if code, _, body := ollamaDo(t, srv, "", path); code != http.StatusUnauthorized {
-		t.Fatalf("anonymous balance: %d %s", code, body)
-	}
-	viewer, err := st.CreateUser("ollama-balance-viewer@example.test", "Viewer", "viewer", auth.HashToken("unused"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code, _, body := ollamaDo(t, srv, terminalLogin(t, st, viewer.ID), path); code != http.StatusForbidden || reader.balanceCalls != 0 {
-		t.Fatalf("viewer balance: %d %s", code, body)
-	}
-	code, out, body := ollamaDo(t, srv, cookie, path)
-	credits, _ := out["credits"].(map[string]any)
-	if code != http.StatusOK || credits["purchasedUsd"] != float64(25) || reader.balanceCalls != 1 || len(reader.ranges) != 0 {
-		t.Fatalf("plan balance: %d %s", code, body)
 	}
 }
 

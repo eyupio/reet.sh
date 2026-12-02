@@ -51,7 +51,7 @@ export const copy = {
   'action.remove': { standard: 'Remove', surface: 'critical' },
   'action.revoke': { standard: 'Revoke access', surface: 'critical' },
   'action.terminate': { standard: 'Terminate session', surface: 'critical' },
-  'action.forget': { standard: 'Forget machine', surface: 'critical' },
+  'action.forget': { standard: 'Remove machine', surface: 'critical' },
   'action.restore': { standard: 'Restore', surface: 'critical' },
   'action.save': { standard: 'Save changes', surface: 'form' },
   'action.cancel': { standard: 'Cancel', surface: 'navigation' },

@@ -106,9 +106,10 @@ jobs:
         with:
           name: release-web
           path: web/dist
-      # internal/store alone runs close to 20 minutes under -race, and a host under pressure can
-      # double that. Keep a margin well over the slowest observed run.
-      - run: go vet ./... && go test -race -timeout=60m ./...
+      # internal/api is the slowest package under -race: 41 to 54 minutes in the five runs before 2 December, and it and
+      # internal/gaffer both ran past 60 on the run of 1 December that failed on the limit. The limit applies to each
+      # package. Keep a margin well over the slowest observed run.
+      - run: go vet ./... && go test -race -timeout=120m ./...
 
   build:
     # Only web is needed to package: the Go sources come from the checkout, not from verify. Waiting for verify made

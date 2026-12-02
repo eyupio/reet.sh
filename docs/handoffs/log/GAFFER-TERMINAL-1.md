@@ -22,6 +22,7 @@ is per account and terminal session, kept in controller memory only, and fails c
 
 Checked with Go tests for the record, fail-closed restart, stale revisions, read denial, propose approval once,
 `forSession`, update execution, untrusted read results, the protocol round trip, the broker gate and the literal
-`send-keys` arguments. The browser suite was updated for the new raw-terminal chat, but `web/node_modules` was absent here
-so `npm run check` and the browser fixtures were not run. The machine-side connector was not exercised against a real
+`send-keys` arguments. After installing the web workspace, `npm run check` passed (142 unit test files, svelte-check zero
+errors and warnings) and `gaffer-chat.e2e.mjs` passed: it now covers the read/propose/update choice, declining a command,
+approving one with `forSession`, and a `409` closed request. The machine-side connector was not exercised against a real
 terminal.

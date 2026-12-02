@@ -487,15 +487,27 @@ export async function deleteGafferPathway(id: string, signal?: AbortSignal): Pro
 export async function listGafferPathwaySkills(signal?: AbortSignal): Promise<PathwaySkill[]> { return (await (await req('/api/v2/gaffer/pathways/skills', { signal, cache: 'no-store' })).json()).skills }
 export type GafferConversation = { id: string; sessionId: string; providerId: string; model: string; revision: number; createdAt: number; updatedAt: number }
 /** One call of a reet tool by Gaffer in a chat turn. `pending` waits for the person's approval. */
-export type GafferTurnTool = { id: string; name: string; args: string; mode: 'ask' | 'allow'; state: 'ran' | 'failed' | 'pending' | 'approved' | 'declined'; result?: string; at: number }
+export type TerminalPermissionMode = 'read' | 'propose' | 'update'
+/** The in-memory grant for one terminal session. A restart makes every session read again. */
+export type TerminalPermission = { sessionId: string; mode: TerminalPermissionMode; revision: number; updatedAt?: number }
+export type TerminalAction =
+  | { kind: 'output'; sessionId: string; lines: number }
+  | { kind: 'inspect'; sessionId: string; view: 'status' | 'files' | 'file' | 'diff'; path?: string }
+  | { kind: 'command'; sessionId: string; command: string }
+export type TerminalPolicyDecision = { allowed: boolean; requiresConfirmation: boolean; code?: string }
+export type GafferTurnTool = { id: string; name: string; args: string; mode: 'ask' | 'allow'; state: 'ran' | 'failed' | 'pending' | 'approved' | 'declined' | 'denied'; result?: string; at: number; terminalAction?: TerminalAction; grantRevision?: number; code?: string }
 export type GafferToolMode = 'off' | 'ask' | 'allow'
 /** A reet tool Gaffer can be given, with the account's choice for it. */
 export type GafferToolChoice = { name: string; title: string; description: string; readOnly: boolean; destructive: boolean; group: string; mode: GafferToolMode }
 export async function getGafferTools(signal?: AbortSignal): Promise<GafferToolChoice[]> { return (await (await req('/api/v2/gaffer/tools', { signal, cache: 'no-store' })).json()).tools }
 /** Replaces the whole choice: a tool left out is off. */
 export async function saveGafferTools(modes: Record<string, string>, signal?: AbortSignal): Promise<GafferToolChoice[]> { return (await (await req('/api/v2/gaffer/tools', { method: 'PUT', body: JSON.stringify({ modes }), signal })).json()).tools }
-/** The person's answer to a call Gaffer asked to make: approve runs exactly that call once; decline runs nothing. */
-export async function answerGafferTool(conversation: string, turn: string, tool: string, approve: boolean, signal?: AbortSignal): Promise<GafferTurn> { return (await req(`/api/v2/gaffer/conversations/${encodeURIComponent(conversation)}/turns/${encodeURIComponent(turn)}/tools/${encodeURIComponent(tool)}`, { method: 'POST', body: JSON.stringify({ approve }), signal })).json() }
+/** The person's answer to a call Gaffer asked to make: approve runs exactly that call once; decline runs nothing. `forSession` raises a terminal grant from propose to update. */
+export async function answerGafferTool(conversation: string, turn: string, tool: string, approve: boolean, forSession = false, signal?: AbortSignal): Promise<GafferTurn> { return (await req(`/api/v2/gaffer/conversations/${encodeURIComponent(conversation)}/turns/${encodeURIComponent(turn)}/tools/${encodeURIComponent(tool)}`, { method: 'POST', body: JSON.stringify({ approve, forSession }), signal })).json() }
+const terminalPermissionPath = (session: string) => `/api/v2/gaffer/terminal/sessions/${encodeURIComponent(session)}/permission`
+export async function getTerminalPermission(session: string, signal?: AbortSignal): Promise<TerminalPermission> { return (await req(terminalPermissionPath(session), { signal, cache: 'no-store' })).json() }
+/** Save a new mode on the revision shown; a stale revision answers `permission_changed`. */
+export async function saveTerminalPermission(session: string, mode: TerminalPermissionMode, revision: number, signal?: AbortSignal): Promise<TerminalPermission> { return (await req(terminalPermissionPath(session), { method: 'PUT', body: JSON.stringify({ mode, revision }), signal })).json() }
 export type GafferTurn = {
  tools?: GafferTurnTool[]
  goalId?:string;goalRevision?:number;goalNeedsUser?:boolean

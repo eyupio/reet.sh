@@ -242,6 +242,8 @@ func (c *agentConn) dispatch(callCtx context.Context, msg terminalproto.Message)
 	switch op := msg.Body.(type) {
 	case *terminalproto.WorktreeStatus, *terminalproto.WorktreeRemove:
 		return r.handleWorktree()
+	case *terminalproto.TerminalCommand:
+		return r.handleTerminalCommand(op)
 	case *terminalproto.Inspect:
 		return r.handleInspect(op)
 	case *terminalproto.Browse:
@@ -480,6 +482,10 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 		}
 	case *terminalproto.CommandHistory:
 		if !has(terminalproto.CommandHistoryFeature) {
+			return terminalproto.ErrInvalid
+		}
+	case *terminalproto.TerminalCommand:
+		if !has(terminalproto.TerminalCommandFeature) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.Inspect:

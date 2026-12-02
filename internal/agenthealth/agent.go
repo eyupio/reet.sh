@@ -118,6 +118,7 @@ type AgentConfig struct {
 	chatGate           bool
 	acpQuestion        bool
 	inspect            bool
+	terminalCommand    bool
 	shellDir           bool
 	deskShell          bool
 	paneLog            bool
@@ -1159,6 +1160,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.chatReattachDetail = terminalproto.SupportsChatReattachDetail(advertised) && cfg.chatReattach
 	cfg.acpQuestion = terminalproto.SupportsACPQuestion(advertised)
 	cfg.inspect = terminalproto.SupportsInspect(advertised)
+	cfg.terminalCommand = terminalproto.SupportsTerminalCommand(advertised)
 	cfg.shellDir = terminalproto.SupportsShellDir(advertised)
 	cfg.deskShell = terminalproto.SupportsDeskShell(advertised)
 	cfg.paneLog = terminalproto.SupportsPaneLog(advertised)
@@ -1338,6 +1340,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.inspect {
 		features = append(features, terminalproto.InspectFeature)
+	}
+	if cfg.terminalCommand {
+		features = append(features, terminalproto.TerminalCommandFeature)
 	}
 	if cfg.shellDir {
 		features = append(features, terminalproto.ShellDirFeature)
@@ -1590,10 +1595,11 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		// Only on a connection that negotiated chat-reattach-v1, with chats and
 		// their history, and for an agent that can reopen its stored
 		// conversation: OpenCode, or one whose descriptor claims it.
-		ChatReattach: acp && cfg.acpHistory && cfg.chatReattach && reattachable,
-		ACPQuestions: acp && cfg.acpQuestion,
-		Inspect:      cfg.inspect && control && enabled,
-		ShellDir:     cfg.shellDir && control && enabled,
+		ChatReattach:    acp && cfg.acpHistory && cfg.chatReattach && reattachable,
+		ACPQuestions:    acp && cfg.acpQuestion,
+		Inspect:         cfg.inspect && control && enabled,
+		TerminalCommand: cfg.terminalCommand && control && enabled,
+		ShellDir:        cfg.shellDir && control && enabled,
 		// The live folder is read for every running session, as attention
 		// is, so it follows terminal control alone.
 		DeskShell: cfg.deskShell && control,

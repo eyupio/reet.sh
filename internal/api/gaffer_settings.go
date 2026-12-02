@@ -245,12 +245,18 @@ func gafferError(w http.ResponseWriter, err error) {
 	var invalid *gaffer.Invalid
 	var probe *gaffer.ProbeError
 	switch {
+	case errors.Is(err, gaffer.ErrTerminalPermissionChanged):
+		writeErrCode(w, 409, "permission_changed", "revision", err.Error(), "")
+	case errors.Is(err, gaffer.ErrToolClosed):
+		writeErr(w, 409, err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, "That Gaffer provider is not available.")
 	case errors.Is(err, store.ErrGafferConflict), errors.Is(err, store.ErrGafferLimit), errors.Is(err, store.ErrGafferChatBusy), errors.Is(err, store.ErrGafferGoalLimit), errors.Is(err, store.ErrGafferChatFull), errors.Is(err, store.ErrWorkerGrantFull), errors.Is(err, store.ErrWorkerMessageFull), errors.Is(err, store.ErrChatQueueConflict), errors.Is(err, store.ErrChatQueueFull):
 		writeErr(w, 409, err.Error())
 	case errors.Is(err, store.ErrGafferName):
 		writeErrCode(w, 422, "invalid_provider", "name", err.Error(), "")
+	case errors.As(err, &invalid) && (invalid.Field == "sessionId" || invalid.Field == "mode" || invalid.Field == "revision" || invalid.Field == "forSession"):
+		writeErrCode(w, 400, "invalid_permission", invalid.Field, invalid.Message, "")
 	case errors.As(err, &invalid):
 		code := "invalid_provider"
 		if invalid.Field == "worker" {

@@ -83,6 +83,26 @@ type GafferTurnTool struct {
 	// OthersText marks a tool whose result can carry words someone other than
 	// the person wrote, such as a skill's text.
 	OthersText bool `json:"othersText,omitempty"`
+	// TerminalAction is the typed review of a terminal command Gaffer asked
+	// to run. Args is the canonical execution form of the same action, and
+	// approval revalidates that the two still agree.
+	TerminalAction *GafferTerminalAction `json:"terminalAction,omitempty"`
+	// GrantRevision is the terminal permission revision the request was made
+	// under. A later grant change makes the request stale.
+	GrantRevision int64 `json:"grantRevision,omitempty"`
+	// Code is a short policy reason for a denied call.
+	Code string `json:"code,omitempty"`
+}
+
+// GafferTerminalAction is stored on a terminal tool request. Its own type
+// keeps the chat record independent of the typed tool arguments.
+type GafferTerminalAction struct {
+	Kind      string `json:"kind"`
+	SessionID string `json:"sessionId"`
+	Lines     int    `json:"lines,omitempty"`
+	View      string `json:"view,omitempty"`
+	Path      string `json:"path,omitempty"`
+	Command   string `json:"command,omitempty"`
 }
 
 func validGafferID(id string) bool {

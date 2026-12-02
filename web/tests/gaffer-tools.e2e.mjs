@@ -101,7 +101,7 @@ try {
   expect(f.box.answers).toEqual([])
   await panel.getByRole('button',{name:'Approve',exact:true}).click()
   await expect(panel.getByRole('button',{name:'Approve',exact:true})).toHaveCount(0)
-  expect(f.box.answers).toEqual([{approve:true}])
+  expect(f.box.answers).toEqual([{approve:true,forSession:false}])
   await expect(panel).not.toContainText('Gaffer asks to use')
   await w.page.screenshot({path:`${captures}/chat-${width}-${theme}.png`})
   expect(w.errors).toEqual([])
@@ -114,7 +114,7 @@ try {
   await d.page.getByRole('button',{name:'Ask Gaffer',exact:true}).click()
   const second=d.page.getByRole('complementary',{name:/Gaffer/}).or(d.page.getByRole('dialog',{name:/Gaffer/})).first()
   await second.getByRole('button',{name:'Decline',exact:true}).click()
-  await expect(second).toContainText('You declined');expect(g.box.answers).toEqual([{approve:false}])
+  await expect(second).toContainText('You declined');expect(g.box.answers).toEqual([{approve:false,forSession:false}])
   expect(d.errors).toEqual([])
   await d.context.close()
  }

@@ -308,6 +308,7 @@ func newServer(st *store.Store, f meta.Fetcher, token string, opts ...Option) *s
 	s.gafferProviders.SetSessionStarter(outcomeStarter{s})
 	// What Gaffer and the controller do by themselves is in the activity log too, under its own source.
 	s.gafferProviders.SetToolHost(gafferToolHost{s})
+	s.gafferProviders.SetTerminalAccess(gafferTerminalAccess{s})
 	s.gafferProviders.SetAudit(func(uid int64, action string, detail map[string]any) {
 		s.event(uid, "gaffer", action, "", detail)
 	})

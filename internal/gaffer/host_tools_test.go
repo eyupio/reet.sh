@@ -179,22 +179,22 @@ func TestAToolSetToAskWaitsForThePersonAndRunsOnce(t *testing.T) {
 		t.Fatalf("the model was not told it waits, or kept its tools: %v %s", after, report)
 	}
 	c := v.Conversation.ID
-	if _, err := s.AnswerTool(context.Background(), p.UserID, c, turn.ID, "nope", true); err == nil {
+	if _, err := s.AnswerTool(context.Background(), p.UserID, c, turn.ID, "nope", true, false); err == nil {
 		t.Fatal("an unknown request was approved")
 	}
-	done, err := s.AnswerTool(context.Background(), p.UserID, c, turn.ID, turn.Tools[0].ID, true)
+	done, err := s.AnswerTool(context.Background(), p.UserID, c, turn.ID, turn.Tools[0].ID, true, false)
 	if err != nil || done.Tools[0].State != "ran" || !strings.Contains(done.Tools[0].Result, "RESULT_OF_reet_stop_outcome") {
 		t.Fatalf("approved: %+v %v", done.Tools, err)
 	}
 	if got := host.made(); len(got) != 1 || got[0] != `reet_stop_outcome {"outcome_id":"abc"}` {
 		t.Fatalf("the saved call was not the one run: %v", got)
 	}
-	if _, err = s.AnswerTool(context.Background(), p.UserID, c, turn.ID, turn.Tools[0].ID, true); err == nil || len(host.made()) != 1 {
+	if _, err = s.AnswerTool(context.Background(), p.UserID, c, turn.ID, turn.Tools[0].ID, true, false); err == nil || len(host.made()) != 1 {
 		t.Fatalf("a second approval ran it again: %v %v", err, host.made())
 	}
 	// Declined: nothing runs.
 	second := ask(t, s, p, v, "b", "Stop def.")
-	declined, err := s.AnswerTool(context.Background(), p.UserID, c, second.ID, second.Tools[0].ID, false)
+	declined, err := s.AnswerTool(context.Background(), p.UserID, c, second.ID, second.Tools[0].ID, false, false)
 	if err != nil || declined.Tools[0].State != "declined" || len(host.made()) != 1 {
 		t.Fatalf("declined: %+v %v %v", declined.Tools, err, host.made())
 	}
@@ -203,7 +203,7 @@ func TestAToolSetToAskWaitsForThePersonAndRunsOnce(t *testing.T) {
 	host.mu.Lock()
 	host.tools = nil
 	host.mu.Unlock()
-	if _, err = s.AnswerTool(context.Background(), p.UserID, c, third.ID, third.Tools[0].ID, true); err == nil || len(host.made()) != 1 {
+	if _, err = s.AnswerTool(context.Background(), p.UserID, c, third.ID, third.Tools[0].ID, true, false); err == nil || len(host.made()) != 1 {
 		t.Fatalf("a tool that is off was run: %v", err)
 	}
 	if kept, _ := st.GafferTurnFor(p.UserID, c, third.ID); kept.Tools[0].State != "pending" {
@@ -259,7 +259,7 @@ func TestAToolRequestLeftTooLongIsNotRunOnApproval(t *testing.T) {
 	t.Cleanup(func() { pendingToolLife = life })
 	time.Sleep(5 * time.Millisecond)
 	c := v.Conversation.ID
-	if _, err := s.AnswerTool(context.Background(), p.UserID, c, turn.ID, turn.Tools[0].ID, true); err == nil || !strings.Contains(err.Error(), "more than a day") || len(host.made()) != 0 {
+	if _, err := s.AnswerTool(context.Background(), p.UserID, c, turn.ID, turn.Tools[0].ID, true, false); err == nil || !strings.Contains(err.Error(), "more than a day") || len(host.made()) != 0 {
 		t.Fatalf("an old request was run: %v %v", err, host.made())
 	}
 	if kept, _ := st.GafferTurnFor(p.UserID, c, turn.ID); kept.Tools[0].State != "declined" || !strings.Contains(kept.Tools[0].Result, "more than a day") {

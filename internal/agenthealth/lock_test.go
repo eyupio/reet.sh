@@ -38,6 +38,7 @@ var lockDecisions = map[string]struct {
 	"renew_attachment":    {false, &terminalproto.RenewAttachment{}},
 	"history":             {false, &terminalproto.History{}},
 	"command_history":     {false, &terminalproto.CommandHistory{}},
+	"terminal_command":    {false, &terminalproto.TerminalCommand{}},
 	"worktree_status":     {false, &terminalproto.WorktreeStatus{}},
 	"worktree_remove":     {false, &terminalproto.WorktreeRemove{}},
 	"inspect":             {false, &terminalproto.Inspect{}},

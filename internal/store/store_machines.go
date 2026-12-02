@@ -177,10 +177,9 @@ func (s *Store) ForgetMachineFor(userID int64, host string) error {
 		return ErrMachineName
 	}
 	// Retain aliases so a future scan cannot resurrect duplicate names.
-	// Forgetting removes what the machine listed, not its enrolment: its
-	// terminal sessions and what it reported for desk panes stay, so desk
-	// panes keep their shells. Revoking the enrolment is what removes those
-	// (ControlSyncAgent).
+	// Removing a machine removes it everywhere: what it listed and its
+	// enrolment, so it leaves Sync and Usage too and cannot come back
+	// without being enrolled again.
 	return s.withTx(func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`DELETE FROM environments WHERE user_id=? AND host=? COLLATE NOCASE`, userID, host); err != nil {
 			return fmt.Errorf("forget machine: %w", err)
@@ -190,7 +189,32 @@ func (s *Store) ForgetMachineFor(userID int64, host string) error {
 			return err
 		}
 		// So does what it last said of its agents' sign-ins.
-		return deleteMachineAccountsTx(tx, userID, host)
+		if err := deleteMachineAccountsTx(tx, userID, host); err != nil {
+			return err
+		}
+		// An enrolment may still carry a name since merged into this one.
+		rows, err := tx.Query(`SELECT id FROM sync_agents WHERE user_id=?1 AND (host=?2 COLLATE NOCASE OR lower(host) IN (SELECT alias FROM machine_aliases WHERE user_id=?1 AND host=?2 COLLATE NOCASE))`, userID, host)
+		if err != nil {
+			return err
+		}
+		var ids []string
+		for rows.Next() {
+			var id string
+			if err = rows.Scan(&id); err != nil {
+				break
+			}
+			ids = append(ids, id)
+		}
+		if err == nil {
+			err = rows.Err()
+		}
+		rows.Close()
+		for _, id := range ids {
+			if err == nil {
+				err = revokeSyncAgentTx(tx, userID, id)
+			}
+		}
+		return err
 	})
 }
 

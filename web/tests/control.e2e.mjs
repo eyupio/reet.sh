@@ -115,9 +115,9 @@ try {
  await page.getByRole('button',{name:'Cancel',exact:true}).click()
  await expect(page.getByRole('dialog')).toHaveCount(0)
  await openSettings(laptop)
- await settings.getByRole('button',{name:'Forget machine…'}).click()
+ await settings.getByRole('button',{name:'Remove machine…'}).click()
  // The settings close first, so the machine must be read before the confirmation opens.
- await expect(page.getByRole('dialog',{name:'Forget dev-laptop?'})).toBeVisible()
+ await expect(page.getByRole('dialog',{name:'Remove dev-laptop?'})).toBeVisible()
  await page.getByRole('button',{name:'Cancel',exact:true}).click()
  await expect(page.getByRole('dialog')).toHaveCount(0)
  await openSettings(laptop)

@@ -296,22 +296,24 @@ func (s *Store) ControlSyncAgent(uid int64, id, action string) error {
 		_, err := s.db.Exec(`UPDATE sync_agents SET auto_update=? WHERE id=? AND user_id=?`, action == "auto-update-on", id, uid)
 		return err
 	case "revoke":
-		// Revoking deletes the machine's jobs; an install waiting among them
-		// is cancelled first so its skill leaves the saved set.
-		return s.withTx(func(tx *sql.Tx) error {
-			if err := endSyncJobsTx(tx, "cancelled", "Machine enrollment revoked.", `j.agent_id=? AND j.user_id=? AND j.status IN ('queued','running','awaiting-approval')`, id, uid); err != nil {
-				return err
-			}
-			// Its terminal sessions go with it (by cascade), so no desk pane
-			// may name one, and what it reported for desk panes goes too.
-			if err := clearDeskSessionsForAgentTx(tx, uid, id); err != nil {
-				return err
-			}
-			_, err := tx.Exec(`DELETE FROM sync_agents WHERE id=? AND user_id=?`, id, uid)
-			return err
-		})
+		return s.withTx(func(tx *sql.Tx) error { return revokeSyncAgentTx(tx, uid, id) })
 	}
 	return errors.New("unknown machine action")
+}
+
+// revokeSyncAgentTx ends one machine's enrolment. Revoking deletes the
+// machine's jobs; an install waiting among them is cancelled first so its
+// skill leaves the saved set. Its terminal sessions go with it (by cascade),
+// so no desk pane may name one, and what it reported for desk panes goes too.
+func revokeSyncAgentTx(tx *sql.Tx, uid int64, id string) error {
+	if err := endSyncJobsTx(tx, "cancelled", "Machine enrollment revoked.", `j.agent_id=? AND j.user_id=? AND j.status IN ('queued','running','awaiting-approval')`, id, uid); err != nil {
+		return err
+	}
+	if err := clearDeskSessionsForAgentTx(tx, uid, id); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`DELETE FROM sync_agents WHERE id=? AND user_id=?`, id, uid)
+	return err
 }
 
 // AgentSecretHash is the stored hash of an enrolled machine's secret, read so a

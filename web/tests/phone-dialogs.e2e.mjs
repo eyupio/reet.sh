@@ -61,7 +61,7 @@ const DIALOGS = [
  {name:'add machine', path:'/machines#add-machine', field:TEXT, sheet:'full'},
  {name:'skill imports', path:'/machines', open:press('Import a machine skill…'), sheet:'full'},
  {name:'machine commands', path:'/machines', open:cardMenu('Commands…'), primary:'Open compare & sync', sheet:'full'},
- {name:'machine settings', path:'/machines', open:cardMenu('Settings…'), primary:'Forget machine…', sheet:'full', check:async page => {
+ {name:'machine settings', path:'/machines', open:cardMenu('Settings…'), primary:'Remove machine…', sheet:'full', check:async page => {
   const d=page.locator('dialog[open]').last()
   await expect(d.getByRole('heading',{name:'Agents',exact:true})).toBeVisible()
   const claude=d.locator('[data-agent="claude"]')
@@ -69,7 +69,7 @@ const DIALOGS = [
   await expect(claude.getByRole('button',{name:'Refresh Claude Code models'})).toBeEnabled()
   await expect(d).not.toContainText(/not connected for terminals|is offline/)
  }},
- {name:'confirmation', path:'/machines', open:async p => { await cardMenu('Settings…')(p); await p.getByRole('button', {name:'Forget machine…'}).click() }, sheet:'bottom'},
+ {name:'confirmation', path:'/machines', open:async p => { await cardMenu('Settings…')(p); await p.getByRole('button', {name:'Remove machine…'}).click() }, sheet:'bottom'},
  // Folder projects in the project rail, on the Sessions screen on a phone (PR H): Add, a card's Edit, Worktrees and Remove from reet.
  {name:'add project', path:'/sessions?view=list', open:press('Add a project', {exact:true}), field:TEXT, sheet:'full'},
  // The same dialog on its From GitHub tab, typing the repository.

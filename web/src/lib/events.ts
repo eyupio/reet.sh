@@ -107,7 +107,7 @@ export function eventLabel(e: Event): string {
   const name = subject(e, d)
   switch (e.action) {
     case 'merge-machines': return `Consolidated machine ${d.from || ''} as ${d.to || ''}`
-    case 'forget-machine': return `Forgot machine ${d.host || ''}`
+    case 'forget-machine': return `Removed machine ${d.host || ''}`
     case 'terminal-launch': return launchActivity(d)
     case 'yolo-launch': return `Started ${toolName(d.tool || '')} on YOLO${d.host || d.machine ? ` on ${d.host || d.machine}` : ''}`
     case 'yolo-allow': {

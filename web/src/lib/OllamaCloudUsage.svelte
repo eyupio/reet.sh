@@ -47,6 +47,8 @@
   })
 </script>
 
+<!-- An instance with no Ollama key of its own shows nothing here: the account is read on the machines, under Plan limits. -->
+{#if answer?.state !== 'no_key'}
 <section class="ollama" aria-labelledby="ollama-cloud" data-ollama-cloud>
   <h2 id="ollama-cloud">Ollama Cloud activity</h2>
   {#if answer}
@@ -64,6 +66,7 @@
     <p class="sentence">Reading Ollama Cloud usage…</p>
   {/if}
 </section>
+{/if}
 
 <style>
   .ollama { min-width: 0; margin-bottom: 28px; padding: 14px 16px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--card); }

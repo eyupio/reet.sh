@@ -14,6 +14,15 @@ const AgentAccountsFeature = "agent-accounts-v1"
 // AgentAccountIdentityFeature adds an optional opaque provider account key.
 const AgentAccountIdentityFeature = "agent-account-identity-v1"
 
+// OllamaAccountFeature lets a connector answer for Ollama Cloud, which is an
+// account with an allowance and not an agent reet starts. A controller from
+// before it refuses the whole answer for an id it does not know, so a
+// connector leaves the entry out unless the controller advertised this.
+const OllamaAccountFeature = "ollama-account-v1"
+
+// OllamaAccountTool is the id an Ollama Cloud account answers under.
+const OllamaAccountTool = "ollama"
+
 // SupportsAgentAccounts reports whether the peer advertised agent-accounts-v1.
 func SupportsAgentAccounts(features string) bool {
 	for _, feature := range strings.Split(features, ",") {
@@ -175,7 +184,7 @@ type AgentAccount struct {
 }
 
 func (a AgentAccount) valid() bool {
-	if !ValidToolV2(a.Tool) || !a.State.Valid() || !a.Method.Valid() || !a.LimitsState.Valid() {
+	if (!ValidToolV2(a.Tool) && a.Tool != OllamaAccountTool) || !a.State.Valid() || !a.Method.Valid() || !a.LimitsState.Valid() {
 		return false
 	}
 	if !plainText(a.Account, 128) || !plainText(a.AccountKey, 64) || !plainText(a.Plan, 32) || a.LimitsAt < 0 || len(a.Limits) > MaxAccountLimits {

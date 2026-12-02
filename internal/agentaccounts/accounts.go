@@ -104,6 +104,9 @@ type Options struct {
 	ClineUsageURL                                    string
 	AntigravityUsageURL, AntigravityFallbackUsageURL string
 	CopilotUserURL                                   string
+	// OllamaLocalURL replaces the Ollama app's address and OllamaCloudURL
+	// Ollama Cloud's, both without a path.
+	OllamaLocalURL, OllamaCloudURL string
 	// Run runs a read-only tool that holds or names a sign-in (the keychain,
 	// the keyring, the GitHub CLI), returning its trimmed standard output.
 	// false when it is missing, fails or takes longer than the timeout. Nil
@@ -162,6 +165,9 @@ func New(opts Options) *Reader {
 	}
 	if opts.CopilotUserURL == "" {
 		opts.CopilotUserURL = copilotUserURL
+	}
+	if opts.OllamaCloudURL == "" {
+		opts.OllamaCloudURL = ollamaCloudURL
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -266,7 +272,7 @@ type allowance struct {
 // read in the last few minutes. It never returns an error: what could not be
 // read is a state.
 func (r *Reader) Read(ctx context.Context, limits, refresh bool) []terminalproto.AgentAccount {
-	readers := []func() signIn{r.claude, r.codex, r.openCode, r.antigravity, r.copilot, r.cline}
+	readers := []func() signIn{r.claude, r.codex, r.openCode, r.antigravity, r.copilot, r.cline, r.ollama}
 	signIns := make([]signIn, len(readers))
 	var found sync.WaitGroup
 	for i, read := range readers {
@@ -384,8 +390,8 @@ type sent struct {
 	wait   time.Duration
 }
 
-// send makes one request to a provider, with authorization as its
-// Authorization header and body, when there is one, as JSON. The sign-in goes
+// send makes one request to a provider, with authorization (when there is
+// one) as its Authorization header and body, when there is one, as JSON. The sign-in goes
 // in that header of this one request and nowhere else.
 func (r *Reader) send(ctx context.Context, method, url, authorization string, body []byte, headers map[string]string) sent {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
@@ -398,7 +404,9 @@ func (r *Reader) send(ctx context.Context, method, url, authorization string, bo
 	if err != nil {
 		return sent{state: terminalproto.AccountLimitsFailed}
 	}
-	req.Header.Set("Authorization", authorization)
+	if authorization != "" {
+		req.Header.Set("Authorization", authorization)
+	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "reet")
 	if body != nil {

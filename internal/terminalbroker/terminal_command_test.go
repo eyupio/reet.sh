@@ -42,6 +42,9 @@ func terminalCommandPeer(t *testing.T, caps terminalproto.Capabilities) (*Broker
 			mu.Lock()
 			*asked = append(*asked, op)
 			mu.Unlock()
+			if !terminalproto.ValidID(m.SessionID) {
+				return errors.New("terminal command sent without a session id")
+			}
 			reply.Body = terminalproto.Result{Code: terminalproto.OK}
 		default:
 			reply.Body = terminalproto.Result{Code: terminalproto.OK}

@@ -314,15 +314,17 @@ func (s *Service) answerTerminalTool(ctx context.Context, uid int64, conversatio
 		s.terminalMu.Unlock()
 		return store.GafferTurn{}, ErrTerminalPermissionChanged
 	}
-	if forSession && current.Mode == TerminalPropose {
-		current.Mode, current.Revision, current.UpdatedAt = TerminalUpdate, current.Revision+1, time.Now().UnixMilli()
-		s.terminalPermissions[terminalPermissionKey{uid, c.SessionID}] = current
-	}
 	// The permission lock is held across the claim, so a grant cannot change
-	// between the revalidation above and the one allowed execution.
+	// between the revalidation above and the one allowed execution. The
+	// widened grant is published only once the claim succeeds, so a rejected
+	// approval cannot raise the permission.
 	if err := s.store.ResolveGafferTurnToolFor(uid, conversation, turn, tool, "pending", "approved", ""); err != nil {
 		s.terminalMu.Unlock()
 		return store.GafferTurn{}, ErrToolClosed
+	}
+	if forSession && current.Mode == TerminalPropose {
+		current.Mode, current.Revision, current.UpdatedAt = TerminalUpdate, current.Revision+1, time.Now().UnixMilli()
+		s.terminalPermissions[terminalPermissionKey{uid, c.SessionID}] = current
 	}
 	s.terminalMu.Unlock()
 	callErr := s.runTerminalCommand(ctx, uid, action)

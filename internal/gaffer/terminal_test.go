@@ -219,6 +219,24 @@ func TestUpdateModeRunsCommandsAndAChangedGrantInvalidatesAPendingOne(t *testing
 	}
 }
 
+func TestForSessionApprovalThatLosesTheClaimDoesNotWidenTheGrant(t *testing.T) {
+	s, _, p, v, _, provider, session := rawTerminalFixture(t, TerminalPropose)
+	provider.script = []string{`reet_terminal_run {"command":"true"}`, "Asked."}
+	turn := ask(t, s, p, v, "a", "Run true.")
+	pending := turn.Tools[0]
+	// Another request claims the call after this approval read it as pending.
+	if err := s.store.ResolveGafferTurnToolFor(p.UserID, v.Conversation.ID, turn.ID, pending.ID, "pending", "declined", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.answerTerminalTool(context.Background(), p.UserID, v.Conversation.ID, turn.ID, pending.ID, pending, turn, true); !errors.Is(err, ErrToolClosed) {
+		t.Fatalf("stale approval: %v", err)
+	}
+	perm, err := s.TerminalPermissionFor(p.UserID, session.ID)
+	if err != nil || perm.Mode != TerminalPropose || perm.Revision != 1 {
+		t.Fatalf("grant widened by a rejected approval: %+v %v", perm, err)
+	}
+}
+
 func TestTerminalReadsReturnLiveTextButKeepNoRawResult(t *testing.T) {
 	s, _, p, v, access, provider, _ := rawTerminalFixture(t, TerminalRead)
 	provider.script = []string{`reet_terminal_output {"lines":20}`, `reet_terminal_inspect {"view":"files"}`, "Listed."}

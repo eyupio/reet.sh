@@ -46,7 +46,8 @@ func (b *Broker) RunTerminalCommand(ctx context.Context, uid int64, sessionID, c
 	if !caps.Capabilities.TerminalCommand {
 		return ErrTerminalCommandUnsupported
 	}
-	body, err := p.ask(ctx, req, TerminalCommandCallTimeout)
+	reply, err := p.callWithin(ctx, terminalproto.Message{RequestID: ID(), SessionID: sessionID, Body: req}, TerminalCommandCallTimeout)
+	body, err := p.answer(ctx, reply, err)
 	if err != nil {
 		return err
 	}

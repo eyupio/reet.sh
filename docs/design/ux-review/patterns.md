@@ -92,3 +92,57 @@ change made in this pass.
 ## Additions from later parts
 
 Append rows here, one line each, naming the part that saw them.
+
+## Additions from the Machines, Sync, Skills, Library and Backups part
+
+The rows below were met while walking Machines, adding a machine, Sync, Skills, Library and Backups. They extend the
+lists above rather than replacing them.
+
+### Terms
+
+| Term or variant | Where seen | What it means or conflicts with | One name to keep |
+| --- | --- | --- | --- |
+| machine / host / fleet | Machines heading, card title, Add a machine, Sync rows | A connected computer; `host` is the machine's name | machine (the host is its name) |
+| install location / agent report / group | machine card "Agents on this machine", Settings, Advanced maintenance | One agent's reported skill folder on one machine | install location |
+| report / scan / last report | machine card meta, Sync activity, Advanced maintenance | What a machine last told the controller about its files | report (and "last report") |
+| Add a machine / Connect a machine | Machines primary, legacy token-mode button | Same idea; Add a machine opens the guided dialog, Connect a machine is the old manual path | Add a machine |
+| set up a machine by hand / step-by-step setup | Machines empty state, dialog link | The manual four-step alternative to Add a machine | Set up a machine by hand |
+| enrolment code / enrol / Enrol again | Add a machine step 3, legacy-token note, Commands | The one-use code that gives a machine its own key | enrolment code; enrol (British spelling) |
+| needs attention / needs a look | fleet status filter and count, Sync heading, Backups findings | The same "a person is needed" state | Needs attention |
+| offline / Sync agent offline / Machine offline | card meta, card status, Sync row | A machine that is not reporting just now | Offline |
+| in sync / Skills in sync / Everything is in sync | card status, Sync row, Sync heading | A machine follows the library | In sync |
+| Skill sync not confirmed | card status with no reconcile report | Unknown, not healthy | Skill sync not confirmed |
+| Active / Archived / Parked | Skills tabs, Library statuses, Skills upgrade notice | The library selection states; Parked is legacy and is being folded into Archived | Active and Archived (Parked only in the upgrade notice) |
+| Library / Skills | top nav, More, page titles | Library is every owned item including prompts; Skills is the skill list with what the machines keep | keep both, and define Library as the wider list |
+| Import a machine skill / private copies | Machines import button, import dialog | Bringing one machine's skill into reet as a private copy | Import a machine skill |
+| copy / backup / run / destination / retention | Backups overview, Copies, Destinations, Runs | A copy is one archive; a run is one attempt at making one; a destination is an off-site place; retention is how many are kept | copy, run, destination, retention |
+| back up / take a copy | Backups primary, status copy | The action and the result | Back up (verb); copy (noun) |
+
+### Patterns
+
+| Pattern | Where seen | Notes for later parts |
+| --- | --- | --- |
+| Fleet card with one status line and a "View sync status" link | Machines | Colour appears only when a person is needed; healthy cards stay calm. |
+| Card actions with an overflow menu | Machines | Open terminal and Start an agent stay visible; Commands, Settings and Manage library skills live in the ⋮ menu, which also opens on right-click. |
+| Add a machine dialog with three numbered steps and a live status block | Machines, `#add-machine` | The watch backs off and caps, the footer keeps "I've run it, check again", and the step-by-step path is a link inside the dialog. |
+| Page toolbar that wraps to a second and third row | Machines at 390 | Add a machine and Import share a row; Refresh status stretches alone below (MACH-01). |
+| One sentence heading per fleet | Sync | The H1 says the state ("1 machine needs a look."), the lede says the rule, the rows carry the detail. |
+| Per-machine switch with a visible word | Sync | Each row has a `role="switch"` labelled "Sync on" or "Paused", 44 px on coarse pointers. |
+| Attention first, then host | Machines fleet, Sync rows | The machine that needs something is first, healthy machines follow in host order. |
+| Skills phone row | Skills at 390 | Name, heart and two 44 px icon actions on one line; source and description hidden (SKILL-02 records the lost rule). |
+| Status as a select per item | Library | One select per item, with a version sent on change and a conflict message that refreshes the list; the chips above are filters, not actions. |
+| Collections with counted tabs | Backups | Overview/Copies/Destinations/Schedule/Runs carry counts; the tabs wrap to two rows at 390 without a scroller. |
+| Findings block with one action | Backups | The block's action must match the finding; today it is always Check destinations (BACKUP-02). |
+| Raw severity chips | Backups | Lower-case `warning` and `error` are printed as chips rather than the product's marks (BACKUP-04). |
+| Failed first read with no retry | Sync, Skills, Backups | Library and Machines offer a retry; these three do not (SYNC-01, SKILL-01, BACKUP-03). |
+| Account-formatted dates, with one exception | Machines, Sync, Skills, Backups | Visible absolute timestamps use `formatWhen`; relative labels use `agoLabel` / `ago`. The private-copy revision list still prints a locale date and time (MACH-03). |
+| Enrolment watch stages | Add a machine | Idle, waiting, connected, first scan, syncing, ready, already here and sync issue each have a dot, a label and a detail; nothing is claimed before the machines have been read. |
+
+### Conflicts to settle in the vocabulary table, from this part
+
+6. Attention on machines: "needs attention" (fleet filter, count and Backups) and "needs a look" (Sync heading) are
+   the same state. Keep **Needs attention**.
+7. A machine's state: "Offline", "Sync agent offline" and "Machine offline" describe the same fact. Keep **Offline**
+   as the state word, with "sync agent" only when the agent itself is the subject.
+8. The old sync name: "Compare & sync" survives on two commands links while the page is Sync everywhere else. Keep
+   **Sync** (MACH-02).

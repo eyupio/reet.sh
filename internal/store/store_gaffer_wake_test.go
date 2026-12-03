@@ -45,9 +45,13 @@ func TestAWorkersChangeMakesOnlyItsFollowingGoalsDueAtOnce(t *testing.T) {
 	if after, _ := s.GafferGoalFor(uid, other.ConversationID); after.NextAt != later {
 		t.Fatal("another session's goal was woken", after.NextAt)
 	}
-	// Already due: nothing to change, nothing counted.
-	if n, err := s.QuickenGafferGoals(uid, active.SessionID, at+1, true); err != nil || n != 0 {
-		t.Fatal("a due goal was counted again", n, err)
+	// Already due: still counted, so the supervisor is woken to take it at once and not at its next tick, and its look
+	// is not put later than it was.
+	if n, err := s.QuickenGafferGoals(uid, active.SessionID, at+1000, true); err != nil || n != 1 {
+		t.Fatal("a due goal was not counted", n, err)
+	}
+	if after, _ := s.GafferGoalFor(uid, active.ConversationID); after.NextAt != at {
+		t.Fatal("a due goal's look was moved", after.NextAt, at)
 	}
 	// The supervisor's own query now finds exactly the two that were woken.
 	due, err := s.DueGafferGoals(at)

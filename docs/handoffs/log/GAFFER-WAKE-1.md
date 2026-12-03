@@ -9,10 +9,12 @@ outcome supervisor at once; this was the gap before it.
 
 What changed.
 
-- `store.QuickenGafferGoals(uid, session, at, active)`: one `UPDATE` that makes the goals following that session due at
-  `at`, as `setGoalNextLook` does (next look only: no revision, note or updated time moves). A goal held for the
-  person's answer (`needs_user` with `waitingOnWorker`) is always taken; an `active` goal only when `active` is set.
-  A goal in the middle of a review, one that needs the person for another reason, and one that is over are left alone.
+- `store.QuickenGafferGoals(uid, session, at, active)`: one `UPDATE` that makes the goals following that session due by
+  `at`, as `setGoalNextLook` does (next look only, and never later than it was: no revision, note or updated time
+  moves). A goal held for the person's answer (`needs_user` with `waitingOnWorker`) is always taken; an `active` goal
+  only when `active` is set. A goal in the middle of a review, one that needs the person for another reason, and one
+  that is over are left alone. It counts a goal that was already due, so Gaffer wakes the supervisor for it and it does
+  not wait for the next 10 second tick.
 - `Broker.OnChatChange(fn)`: told from `saveChatAttention` once the chat's state is stored, with the new state, and only
   when the state differs from the last one told (`chatLog.told`). So a status change, and an approval or question
   asked, answered or cancelled, are told; streamed text and a state stored again unchanged are not.
@@ -30,23 +32,27 @@ Why the two parts that review found.
 - The broker sends a message queued for the person a second after a turn ends (the queue worker's ticker), and Gaffer's
   review does not read that queue. A look in the same instant would review the pause between two turns and spend one
   of the goal's reviews. The 2 second settle lets the queued message start first; the goal then reads the worker as
-  busy and looks again at the next turn's end. Several changes inside the settle make one wake, since a goal already
-  due within it is not moved again.
+  busy and looks again at the next turn's end. Each change that finds a goal to take sets one wake.
 
 Checked.
 
 - New tests: `TestAWorkersChangeMakesOnlyItsFollowingGoalsDueAtOnce` (store, including held-only),
   `TestAChatsStateChangeIsToldToWhoWatchesIt` (broker), `TestAWorkersChangeBringsItsGoalsNextLookForward` (gaffer:
-  settle, turn-not-ended and other-session changes leave the goal alone). They also pass under `-race`.
+  settle, turn-not-ended and other-session changes leave the goal alone, a goal already due still wakes the supervisor)
+  and `TestTheEndOfAFollowedSessionsTurnBringsItsGoalsLookForward` (api: a chat event through the real server, the one
+  test that fails if the line in `newServer` that connects the broker to Gaffer is removed; checked by removing it).
+  The first three also pass under `-race`.
 - `go test` for `internal/store`, `internal/gaffer`, `internal/terminalbroker` and `internal/api`, all passing.
 
 Not checked, and left alone on purpose.
 
 - The delay was read from the code, not timed on a running controller, so the gain is not measured. The Gaffer review
   itself (a model turn) is unchanged, and a change now takes up to 2 seconds more than an instant look.
-- A goal whose look was already due when the change landed is not moved, so it waits for the supervisor's next tick (up
-  to 10 seconds). A review already running when the change lands also puts its next look 15 seconds out over the top.
-- Nothing tests that `api.go` connects the broker to Gaffer: remove the line and the three tests still pass.
+- A review already running when the change lands reads the worker as it was, finds nothing new and puts its own next
+  look 15 seconds out over the quickened one (`ObserveGafferGoal`). Keeping the earlier look needs a stamp on the goal
+  that every writer of the next look compares, so it is left; the cost is the old wait, never a longer one. Likewise a
+  change that lands while Gaffer's own review turn runs is not taken (the goal is mid-review) and the goal waits the
+  60 seconds that follow a review.
 - The screens still poll: the Factory page every 5 seconds, the bell and rail every 15, notifications about 13 seconds
   after a change (5 second sweep, 8 second settle). A shown notification is never closed once the thing is answered
   (`web/public/sw.js` only shows; it never closes one), so a stale one stays until tapped or replaced by tag. The person

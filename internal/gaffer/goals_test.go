@@ -821,4 +821,11 @@ func TestAWorkersChangeBringsItsGoalsNextLookForward(t *testing.T) {
 	if due, err := st.DueGafferGoals(time.Now().UnixMilli()); err != nil || len(due) != 1 || due[0].ID != g.ID {
 		t.Fatal("the goal was not due when the supervisor woke", due, err)
 	}
+	// A goal that is already due is woken too, and not left for the supervisor's next tick.
+	s.WorkerChanged(p.UserID, g.SessionID, "finished")
+	select {
+	case <-s.goalWake:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a goal that was already due did not wake the supervisor")
+	}
 }

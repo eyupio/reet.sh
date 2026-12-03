@@ -460,6 +460,29 @@ func (s *Store) DeferGafferGoal(g GafferGoal, next int64) error {
 	})
 }
 
+// QuickenGafferGoals makes the goals that are following one session due by
+// at, so a change in that session is looked at then and not at the look the
+// goal last chose. Only the next look moves, as in setGoalNextLook, and never
+// later than it was. A goal held for the person's answer is always taken; an
+// active goal only when active is set, as when the worker's turn has ended. A
+// goal in the middle of a review, one that needs the person for any other
+// reason, and one that is over are left as they are. It reports how many goals
+// follow the session in that way, a goal already due among them: the caller
+// wakes the supervisor for it rather than leave it to the next tick.
+func (s *Store) QuickenGafferGoals(uid int64, session string, at int64, active bool) (int, error) {
+	which := `(json_extract(data,'$.state')='needs_user' AND json_extract(data,'$.waitingOnWorker')=1)`
+	if active {
+		which = `(json_extract(data,'$.state')='active' OR ` + which + `)`
+	}
+	res, err := s.db.Exec(`UPDATE gaffer_goals SET data=json_set(data,'$.nextAt',min(?,json_extract(data,'$.nextAt'))) WHERE user_id=? AND json_extract(data,'$.sessionId')=? AND `+which+`
+ AND coalesce(json_extract(data,'$.activeTurnId'),'')=''`, at, uid, session)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 // setGoalNextLook changes when a goal is looked at next and nothing else, not even its updated time.
 func setGoalNextLook(tx *sql.Tx, cur GafferGoal, next int64) error {
 	cur.NextAt = next

@@ -64,6 +64,9 @@ type Broker struct {
 	// sessionClosed hears that a row reached a closed state, so the server can
 	// release what the end asked to remove (a worktree that is no longer in use).
 	sessionClosed func(uid int64, agent, session string)
+	// chatChanged hears that a chat's state changed, and what it is now: a turn began or ended, or an approval or question
+	// was asked or answered.
+	chatChanged func(uid int64, session, state string)
 	// peerReady hears that a connection finished synchronizing, so the server
 	// can resume cleanups that were waiting for the machine, restart included.
 	peerReady func(uid int64, agent string)
@@ -1421,6 +1424,16 @@ func (b *Broker) dropForgetDesk(k endKey) {
 func (b *Broker) OnSessionClosed(fn func(uid int64, agent, session string)) {
 	b.mu.Lock()
 	b.sessionClosed = fn
+	b.mu.Unlock()
+}
+
+// OnChatChange sets fn to hear that a chat's state changed and what it is now
+// (a state that was stored again unchanged is not told). fn runs on the
+// goroutine that stored it and must not block; Gaffer uses it to look at a
+// working chat soon instead of at its next timed look.
+func (b *Broker) OnChatChange(fn func(uid int64, session, state string)) {
+	b.mu.Lock()
+	b.chatChanged = fn
 	b.mu.Unlock()
 }
 

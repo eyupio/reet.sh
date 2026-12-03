@@ -327,3 +327,17 @@ test('the stopped-waiting mark and word take the warning tone and keep their con
     }
   }
 })
+
+// The published skill page (web/public/skill-page.css) is written by the server without the app, so it repeats reet's
+// tokens; each one must still be the value app.css gives it, in both palettes.
+test('the published skill page repeats the app tokens exactly', () => {
+  const page = readFileSync(join(web, 'public/skill-page.css'), 'utf8')
+  const block = (start) => { const at = page.indexOf(start); assert.ok(at >= 0, start); return page.slice(at, page.indexOf('}', at)) }
+  const read = (text) => Object.fromEntries([...text.matchAll(/(--[\w-]+):\s*(#[0-9a-f]{6})/g)].map((m) => [m[1], m[2]]))
+  const palettes = { dark: read(block(':root {')), light: read(block(":root[data-theme='light']")) }
+  for (const p of PALETTES) {
+    assert.ok(Object.keys(palettes[p]).length >= 14, `${p} palette read`)
+    for (const [name, value] of Object.entries(palettes[p])) assert.equal(value, TOKENS[p][name], `${p} ${name}`)
+  }
+  assert.deepEqual(read(block("@media (prefers-color-scheme: light)")), palettes.light)
+})

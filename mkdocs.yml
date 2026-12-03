@@ -189,6 +189,7 @@ nav:
     - Controller terminal commands: terminal-controller-commands.md
   - Reference:
     - Command reference: cli-reference.md
+- Skills: skills/index.md
 - Guides:
   - Field guide: guides/index.md
   - Set up Gaffer AI: gaffer-ai.md

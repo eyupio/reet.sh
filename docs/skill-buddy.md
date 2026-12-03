@@ -76,7 +76,11 @@ Two tools provide progressive loading:
    several ranks above one that shares a single word. Words a task is written
    with that name no topic ("find", "check", "write") are not matched, and a
    skill your library holds twice, from its source and as a machine's copy,
-   is offered once.
+   is offered once. `usedDefault: true` means none of your pins or tagged
+   favourites matched, so these are plain recommendations: a Factory stage
+   is given none of them. Only pinned or tag-matched personal skills (two at
+   most) are attached to a stage, and `reet_get_factory_outcome` and
+   `reet_check_work_order` show which, by name and revision.
 2. `reet_load_skill`: fetch one selected system or Active personal skill's exact
    current instructions and revision.
 

@@ -201,6 +201,10 @@ Seven tools read the Factory for any connection on a writer account. Two are des
 - `reet_get_factory_outcome` reads one outcome in full: each pipeline's state,
   the stage in hand, every stage's state and agent, how its merge is decided,
   and the state of the goal Gaffer follows it with.
+  A stage's `skills` are the personal skills its agent was given, each with `id`, `name` and `revision`: the
+  skills of its pathway, else those chosen from your pins and tagged favourites, at most two. They are named and
+  never quoted. The same list is in each stage of `reet_check_work_order`'s plan when it is given an agent, so a
+  harness can assert on skills before it starts anything.
   A stage that was split appears once for each part, with the part's name in
   `part`; the entries share a `kind` and run in order.
   A stage's `tier` (`light`, `standard` or `heavy`) is how demanding it was
@@ -247,7 +251,7 @@ Seven tools read the Factory for any connection on a writer account. Two are des
   Each stage has a `name`: the built-in stage's name, or the name of a stage of the person's own pathway. A pipeline that
   was started on a pathway has `pathway`, its name.
 
-Twelve more are the person's own controls and need management scope:
+Thirteen more are the person's own controls and need management scope:
 
 | Tool | What it does |
 | --- | --- |
@@ -256,6 +260,7 @@ Twelve more are the person's own controls and need management scope:
 | `reet_set_pipeline_merge` | Makes a pipeline wait for your approval before merging. It cannot switch one to merge by itself; that is set on the Factory page. |
 | `reet_approve_pipeline_merge` | Records approval for a pipeline that is Ready to merge; its agent merges once checks pass. Needs `confirm: true` and `seen_updated_at`, the pipeline's `updated_at` from the read the approval is made on: a pipeline that has changed since is not approved. The same approval asked again answers `applied: false`, and a `pipeline` the outcome does not have is refused with the keys it has. The connection also needs **May approve Factory merges** switched on under Account → MCP access; without it the call is refused. |
 | `reet_stop_outcome` | Stops an outcome. Needs `confirm: true`. An outcome that had already finished answers `applied: false`. |
+| `reet_archive_outcome` | Puts a finished outcome away, or brings it back with `archive: false`. Needs `confirm: true`. An outcome still moving is refused: stop it first, which finishes it as far as reet is concerned (sessions already running keep running). Archived outcomes are left out of `reet_list_factory` unless `include_archived` is true. It starts nothing, so it works with remote sessions off, and answers `applied: false` when nothing changed. |
 | `reet_report_outcome` | One request to the Gaffer provider for a report; may use its credits. |
 | `reet_tell_pipeline_agent` | Queues your instruction for the working agent of a pipeline's stage in hand. Takes a stable `request_id`. `applied` is false when nothing was queued (the agent is waiting on an approval, say); trying again takes a new `request_id`. A bearer-token or OAuth connection is refused while the pipeline waits at Ready to merge or for its delivery review, so the work shown for that decision is not changed under it. |
 | `reet_send_pipeline_back` | Has the stage in hand, or an earlier one, done again with your reason. Needs `confirm: true` and `seen_updated_at`, the pipeline's `updated_at` from the read it is made on: asked again once the stage has started over, it is refused. `stage` is the stage's name as the outcome lists it; a name the pipeline does not have is refused with the names it does. |
@@ -278,7 +283,16 @@ pathway lists the pathway's stages by name) and, when the order suggests a crew,
 may have it applied. With `project_id` it also answers `crew`: `allowed` (whether this connection may choose the crew) and
 `problems` (each agent, model or effort the project's machine cannot take, with what to choose from). When a pipeline
 has criteria, the `note` also says it will stop for a delivery review, and that `reet_decide_delivery` decides one for a
-connection allowed to. It also gives
+connection allowed to. With `project_id`
+and `agent` (and `model`), the two a start takes, it does what a start does short of saving anything: each stage in `plan`
+then says its `agent`, `model`, `effort` and `backup_agent`, as `reet_get_factory_outcome` names them after a start, and
+`would_start` says whether a start would go ahead. When it would not, `start_refusal` is the sentence the start would give.
+It is the start's own code, so it catches what a start catches: an agent the machine cannot run, a crew it cannot take
+(for a connection allowed to choose the crew; for any other the work order's crew is ignored, as a start ignores it), a
+saved crew that puts a stage on Antigravity, which an MCP start cannot give folder trust, no room for the
+pipelines, and what stops a start before it is planned: a connection without management access, a fenced controller
+and remote sessions switched off. `ok` stays about whether the order reads. A work order that continues an outcome is for `reet_add_pipelines`
+and gets no `would_start`. It also gives
 `project_id` and `pathway_id` where it finds the project and pathway the order names. `## Tell:` and `## Send back:`
 sections are listed under `steering`, each with its `line`, and the `note` says they apply only when the work order is
 pasted in reet: `reet_start_outcome` and `reet_add_pipelines` refuse a work order that has them, and nothing starts.

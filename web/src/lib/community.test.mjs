@@ -34,3 +34,35 @@ test('the count says N or N of M, and names the noun', () => {
   assert.equal(communityCountLabel(1, 3, 'lists'), '1 of 3 lists')
   assert.equal(communityCountLabel(1, 1, 'skills'), '1 skill')
 })
+
+const { rackMeasures, rankSkills, ribbonLength, measureFigure, measureWords } = await import(`data:text/javascript;base64,${Buffer.from(compile('./community.ts')).toString('base64')}`)
+
+test('the rack offers only the measures some skill has a figure for', () => {
+  assert.deepEqual(rackMeasures([skill()]), ['lists'])
+  assert.deepEqual(rackMeasures([skill(), skill({ installs: 4 })]), ['installs', 'lists'])
+  assert.deepEqual(rackMeasures([skill({ installs: 4, installsWeek: 1 })]), ['installs', 'week', 'lists'])
+})
+
+test('skills rank highest first and a tie keeps the API order', () => {
+  const skills = [skill({ id: 'a', installs: 5, listCount: 1 }), skill({ id: 'b', installs: 9, listCount: 1 }), skill({ id: 'c', installs: 5, listCount: 3 })]
+  assert.deepEqual(rankSkills(skills, 'installs').map((s) => s.id), ['b', 'a', 'c'])
+  assert.deepEqual(rankSkills(skills, 'lists').map((s) => s.id), ['c', 'a', 'b'])
+  assert.deepEqual(skills.map((s) => s.id), ['a', 'b', 'c'], 'ranking leaves the API order alone')
+})
+
+test('a ribbon is as long as its figure, and an even rack hangs long', () => {
+  assert.equal(ribbonLength(0, 0, 100, 200, 400), 200)
+  assert.equal(ribbonLength(100, 0, 100, 200, 400), 400)
+  assert.equal(ribbonLength(50, 0, 100, 200, 400), 300)
+  assert.equal(ribbonLength(7, 7, 7, 200, 400), 400)
+})
+
+test('figures are short on the ribbon and whole when read aloud', () => {
+  assert.equal(measureFigure(skill({ installs: 18420 }), 'installs'), '18.4k')
+  assert.equal(measureFigure(skill({ installs: 2000 }), 'installs'), '2k')
+  assert.equal(measureFigure(skill({ installsWeek: 1312 }), 'week'), '1,312')
+  assert.equal(measureFigure(skill({ listCount: 1 }), 'lists'), '1 list')
+  assert.equal(measureWords(skill({ installs: 18420 }), 'installs'), '18,420 installs')
+  assert.equal(measureWords(skill({ installsWeek: 1 }), 'week'), '1 install this week')
+  assert.equal(measureWords(skill({ listCount: 3 }), 'lists'), 'in 3 public lists')
+})

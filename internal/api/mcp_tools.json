@@ -253,7 +253,7 @@
   {
     "name": "reet_recommend_skills",
     "title": "Find skills for this task",
-    "description": "Dynamically find a small set of relevant system, personal and public community skill descriptions. Pass the actual task and Factory stage if known. Does not install or execute skills. Load only useful instructions with reet_load_skill. Returns {data: object} as structured content and text.",
+    "description": "Dynamically find a small set of relevant system, personal and public community skill descriptions. Pass the actual task and Factory stage if known. usedDefault: true means none of the user’s pins or tagged favourites matched, and a Factory stage would then be given no skill from this: the Factory attaches only pinned or tag-matched personal skills (at most two a stage), shown as skills on each stage of reet_get_factory_outcome and in the plan of reet_check_work_order. Does not install or execute skills. Load only useful instructions with reet_load_skill. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -437,7 +437,7 @@
   {
     "name": "reet_get_factory_outcome",
     "title": "Read one Factory outcome",
-    "description": "Read one outcome and its pipelines in full: each pipeline’s state, the stage in hand, every stage’s state and agent, how its merge is decided and the state of the goal Gaffer follows it with. Each stage also says when it started, who closed it (closed_by: gaffer, person or chat) and, for the stage in hand, what its agent last reported doing and when. A connection with management scope also receives each finished stage’s handover note, clipped to 600 characters, and Gaffer’s latest report, which are derived from session text; other connections receive states only. That connection is also shown what a pipeline waits on the user for. waiting has the approval (id, title, command clipped to 240 characters, truncated) and the question (id, message, fields with their keys and options) its stage agent has first in line, to answer with reet_answer_pipeline_agent. delivery_review, on a pipeline in that state, has each criterion’s id, text (clipped to 300 characters) and status, with the commit, criteria_revision and review_revision a decision is bound to and the stages it can be sent back to, to decide with reet_decide_delivery; reading it asks the project’s machine for the commit. An outcome with many pipelines can be too long to read whole: pass pipeline to read one. A pipeline that waits for the user has needs, a few words saying why (a merge approval, a delivery review, its agent waiting for an approval or an answer, a goal that needs the user, a decision Gaffer left to them, a pipeline that failed and is theirs to try again or leave), and its outcome then has needs_you: true; a stage whose session has ended is not named in needs. progress says where the outcome stands, from its pipelines: waiting_for_you when any pipeline has needs, a failed one included, else working, finished or stopped. state is the controller’s own record: settled means it has no more sessions to start, while pipelines may still be running, so it does not mean finished. read_at is the controller’s clock at this read, in epoch milliseconds like the other times. The objective is clipped to 200 characters unless full_objective is true. Pass handover_stage with pipeline to read that one stage’s whole handover note instead of the outcome: handovers has the note of the stage, or of each part of a split stage, with truncated: true if a response cannot hold all of it; it needs management scope, as the clipped notes do. The cheap way to watch for changes is reet_list_events with source=gaffer and the after cursor, reading this again only when an event names the outcome. Does not change anything. Returns {data: object} as structured content and text.",
+    "description": "Read one outcome and its pipelines in full: each pipeline’s state, the stage in hand, every stage’s state, agent, model, effort, backup agent and skills (each skill’s id, name and revision, never its instructions), how its merge is decided and the state of the goal Gaffer follows it with. Each stage also says when it started, who closed it (closed_by: gaffer, person or chat) and, for the stage in hand, what its agent last reported doing and when. A connection with management scope also receives each finished stage’s handover note, clipped to 600 characters, and Gaffer’s latest report, which are derived from session text; other connections receive states only. That connection is also shown what a pipeline waits on the user for. waiting has the approval (id, title, command clipped to 240 characters, truncated) and the question (id, message, fields with their keys and options) its stage agent has first in line, to answer with reet_answer_pipeline_agent. delivery_review, on a pipeline in that state, has each criterion’s id, text (clipped to 300 characters) and status, with the commit, criteria_revision and review_revision a decision is bound to and the stages it can be sent back to, to decide with reet_decide_delivery; reading it asks the project’s machine for the commit. An outcome with many pipelines can be too long to read whole: pass pipeline to read one. A pipeline that waits for the user has needs, a few words saying why (a merge approval, a delivery review, its agent waiting for an approval or an answer, a goal that needs the user, a decision Gaffer left to them, a pipeline that failed and is theirs to try again or leave), and its outcome then has needs_you: true; a stage whose session has ended is not named in needs. progress says where the outcome stands, from its pipelines: waiting_for_you when any pipeline has needs, a failed one included, else working, finished or stopped. state is the controller’s own record: settled means it has no more sessions to start, while pipelines may still be running, so it does not mean finished. read_at is the controller’s clock at this read, in epoch milliseconds like the other times. The objective is clipped to 200 characters unless full_objective is true. Pass handover_stage with pipeline to read that one stage’s whole handover note instead of the outcome: handovers has the note of the stage, or of each part of a split stage, with truncated: true if a response cannot hold all of it; it needs management scope, as the clipped notes do. The cheap way to watch for changes is reet_list_events with source=gaffer and the after cursor, reading this again only when an event names the outcome. Does not change anything. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -821,6 +821,66 @@
     }
   },
   {
+    "name": "reet_archive_outcome",
+    "title": "Archive or restore an outcome",
+    "description": "Requires management scope and a writer account. Put a finished outcome away, or bring it back with archive=false. An outcome that is still moving is refused: stop it with reet_stop_outcome first, which finishes it as far as reet is concerned (sessions already running keep running and nothing is closed). Archived outcomes are left out of reet_list_factory unless include_archived is true. Starts nothing, so it works with remote sessions off. Answers applied=false when nothing changed. Returns {data: object} as structured content and text.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "outcome_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$",
+          "description": "Exact outcome id from reet_list_factory."
+        },
+        "archive": {
+          "default": true,
+          "description": "true puts the outcome away; false brings it back.",
+          "type": "boolean"
+        },
+        "confirm": {
+          "type": "boolean",
+          "description": "Must be true, and only when the user asked for exactly this change."
+        },
+        "response_format": {
+          "default": "json",
+          "description": "JSON or a Markdown JSON code block.",
+          "type": "string",
+          "enum": [
+            "json",
+            "markdown"
+          ]
+        }
+      },
+      "required": [
+        "outcome_id",
+        "confirm"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "reet_report_outcome",
     "title": "Ask Gaffer for a report on an outcome",
     "description": "Requires management scope and a writer account. Ask Gaffer’s model for one report across the outcome’s pipelines, which may propose pipelines to add. This is one request to the user’s Gaffer provider and may use its credits. It starts nothing; proposals wait for the user’s approval on the Factory page. Returns {data: object} as structured content and text.",
@@ -929,7 +989,7 @@
   {
     "name": "reet_check_work_order",
     "title": "Check a work order",
-    "description": "Read a work order and say what it would start, without starting anything: ok, problems (each with the line it is about, always an array), plan (each pipeline with its stages, tiers and how many criteria it has) and, when the order suggests a crew, a note saying whether this connection may have it applied. When a pipeline has criteria, the note also says it will stop for a delivery review, and which tool and permission decide one. With project_id it also answers crew: allowed (whether this connection may choose the crew) and problems (each agent, model or effort the project’s machine cannot take, with what to choose from). It also names the project and pathway the order asks for, where it finds them. Tell and Send back sections are listed under steering, each with its line, and are not applied over MCP: use reet_tell_pipeline_agent and reet_send_pipeline_back. Not available to a read-only account. Does not change anything. The format is in the factory-contract skill, served at /eyupio/factory-contract on this controller. Returns {data: object} as structured content and text.",
+    "description": "Read a work order and say what it would start, without starting anything: ok, problems (each with the line it is about, always an array), plan (each pipeline with its stages, tiers and how many criteria it has) and, when the order suggests a crew, a note saying whether this connection may have it applied. When a pipeline has criteria, the note also says it will stop for a delivery review, and which tool and permission decide one. With project_id it also answers crew: allowed (whether this connection may choose the crew) and problems (each agent, model or effort the project’s machine cannot take, with what to choose from). It also names the project and pathway the order asks for, where it finds them. With project_id and agent (and model, as reet_start_outcome takes them), it does what a start does short of saving anything: each stage in plan then says which agent, model and effort would run it, its backup and the skills it would be given, as reet_get_factory_outcome names them after a start, and would_start says whether a start would go ahead. When it would not, start_refusal is the sentence a start would give: the agent cannot run on that machine, a crew it cannot take, no folder trust for Antigravity, no room for the pipelines, a connection without management access, a fenced controller, remote sessions switched off. A crew this connection may not choose is ignored here as it is by a start, so it does not make would_start false. ok is still only about whether the order reads. Tell and Send back sections are listed under steering, each with its line, and are not applied over MCP: use reet_tell_pipeline_agent and reet_send_pipeline_back. Not available to a read-only account. Does not change anything. The format is in the factory-contract skill, served at /eyupio/factory-contract on this controller. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -944,6 +1004,21 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "agent": {
+          "description": "The agent you would pass to reet_start_outcome. With project_id, it makes the check answer would_start and say who would run each stage.",
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex",
+            "opencode",
+            "cline"
+          ]
+        },
+        "model": {
+          "description": "The model you would pass to reet_start_outcome, with agent.",
+          "type": "string",
+          "maxLength": 200
         },
         "response_format": {
           "default": "json",

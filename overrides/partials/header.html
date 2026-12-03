@@ -5,6 +5,7 @@
     <nav class="main-nav" aria-label="Main navigation">
       <a href="{{ nav.homepage.url | url }}#product" {% if page and page.is_homepage %}aria-current="page"{% endif %}>Product</a>
       <a href="{{ 'documentation/' | url }}" {% if page and not page.is_homepage and page.meta.section == 'docs' %}aria-current="page"{% endif %}>Docs</a>
+      <a href="{{ 'skills/' | url }}" {% if page and page.meta.section == 'skills' %}aria-current="page"{% endif %}>Skills</a>
       <a href="{{ 'guides/' | url }}" {% if page and page.meta.section == 'guides' %}aria-current="page"{% endif %}>Guides</a>
       <a href="{{ 'compare/' | url }}" {% if page and page.meta.section == 'compare' %}aria-current="page"{% endif %}>Compare</a>
     </nav>

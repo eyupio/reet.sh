@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "fraunces",
+        "createdAt": "2026-12-03T08:14:06.216Z",
+        "reason": "Claude: Fraunces is reet's existing brand serif in web/src/app.css; the skill page repeats the app's type to match it"
+      }
+    ]
+  }
+}

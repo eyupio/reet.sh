@@ -182,7 +182,7 @@
     justAddedTimer = setTimeout(() => { justAdded = '' }, 8000)
     await tick()
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    document.getElementById(`machine-${machine.host}`)?.closest('article')?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+    document.getElementById(`machine-${encodeURIComponent(machine.host)}`)?.closest('article')?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
   }
   function notify(message: string, href = '', action?: { label: string; run: () => void | Promise<void> }) {
     noticeId++

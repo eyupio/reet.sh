@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { shell } from './dialogShell'
+  import ConfirmDialog from './ConfirmDialog.svelte'
   import { listTags, mergeTags, renameTag, type Tag } from './api'
 
   let { onclose, onchanged, onerror }: { onclose: () => void; onchanged: () => Promise<void>; onerror?: (e: unknown) => void } = $props()
@@ -14,12 +15,15 @@
   let renameInput = $state<HTMLInputElement>()
   let mergeFrom = $state<number | null>(null)
   let mergeInto = $state<number | null>(null)
+  let loaded = $state(false), confirmMerge = $state(false)
+  const tagName = (id: number | null) => tags.find((t) => t.id === id)?.name ?? ''
 
   async function load() {
     try {
       const r = await listTags()
       tags = r.tags
       error = ''
+      loaded = true
       if (!tags.some((t) => t.id === mergeFrom)) mergeFrom = tags[0]?.id ?? null
       if (!tags.some((t) => t.id === mergeInto) || mergeInto === mergeFrom) {
         mergeInto = tags.find((t) => t.id !== mergeFrom)?.id ?? null
@@ -68,6 +72,7 @@
   }
 
   async function merge() {
+    confirmMerge = false
     if (mergeFrom === null || mergeInto === null || mergeFrom === mergeInto) return
     busy = true
     try {
@@ -93,10 +98,12 @@
         </svg>
       </button>
     </header>
-    <p class="lede" data-shell-aside>Rename a tag everywhere, or merge one tag into another.</p>
+    <p class="lede" data-shell-aside>Tags are shared by everyone on this reet. Rename one, or merge one into another, for every account.</p>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-    {#if tags.length === 0}
+    {#if !loaded}
+      {#if !error}<p class="empty" role="status">Reading tags…</p>{/if}
+    {:else if tags.length === 0}
       <p class="empty">No tags yet. Add one from a skill card.</p>
     {:else}
       <ul class="taglist">
@@ -137,13 +144,24 @@
                 {#each tags as tag}<option value={tag.id}>{tag.name}</option>{/each}
               </select>
             </label>
-            <button type="button" class="btn" onclick={merge} disabled={busy || mergeFrom === null || mergeInto === null || mergeFrom === mergeInto}>Merge</button>
+            <button type="button" class="btn" onclick={() => (confirmMerge = true)} disabled={busy || mergeFrom === null || mergeInto === null || mergeFrom === mergeInto}>Merge</button>
           </div>
         </div>
       {/if}
     {/if}
   </div>
 </dialog>
+
+{#if confirmMerge}
+  <ConfirmDialog
+    title={`Merge “${tagName(mergeFrom)}” into “${tagName(mergeInto)}”?`}
+    body={`Every skill tagged “${tagName(mergeFrom)}” is tagged “${tagName(mergeInto)}” instead, for everyone on this reet, and “${tagName(mergeFrom)}” is removed. This cannot be undone.`}
+    confirmLabel="Merge tags"
+    danger
+    onconfirm={() => void merge()}
+    oncancel={() => (confirmMerge = false)}
+  />
+{/if}
 
 <style>
   dialog {

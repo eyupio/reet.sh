@@ -19,7 +19,7 @@ export function ago(ts: number, now = Date.now()): string {
 }
 
 /** The same, inside a sentence: just now, 2 min ago, yesterday, on 12 Nov. */
-function agoInText(ts: number, now: number): string {
+export function agoInText(ts: number, now: number): string {
   const short = ago(ts, now)
   if (short === 'Now') return 'just now'
   if (short === 'Yesterday') return 'yesterday'

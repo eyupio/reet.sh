@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FeedbackToast from './FeedbackToast.svelte'
   import Skeleton from './Skeleton.svelte'
   import { onMount } from 'svelte'
   import { getCommunity, addSkill, listSkills, type ListSkill, type SharedList } from './api'
@@ -86,8 +87,9 @@
 
 <PageHeader title="Community" lede="Publicly published lists and their skills. Explore without an account; your library, teams and selected-people lists stay separate." />
 
-{#if actionError}<p class="notice bad" role="alert">{actionError}</p>{/if}
-{#if notice}<p class="notice good" role="status">{notice}</p>{/if}
+<!-- Said where it can be seen: the Save that caused it can be far down the page. -->
+<FeedbackToast message={actionError} tone="bad" ondismiss={() => (actionError = '')} />
+<FeedbackToast message={notice} ondismiss={() => (notice = '')} />
 
 <CollectionPanel label="Community" count={countText}>
   {#snippet toolbar()}

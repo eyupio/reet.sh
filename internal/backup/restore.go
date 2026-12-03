@@ -363,6 +363,17 @@ func RestoreInstance(ctx context.Context, svc *Service, dataDir, id, password st
 	if closeStore == nil {
 		closeStore = func() error { return nil }
 	}
+	// A staged import is put in place at the next start, over whatever this
+	// restore leaves, so the two are not allowed to meet.
+	if !opts.CheckOnly {
+		staged, err := PendingImport(dataDir)
+		if err != nil {
+			return RestoreResult{}, err
+		}
+		if staged != nil {
+			return RestoreResult{}, fmt.Errorf("an import of %s is staged and would replace this restore when reet next starts: start reet and apply or cancel it under Admin, Move, or remove %s to discard it, then run this again", staged.ID, filepath.Join(dataDir, pendingDir))
+		}
+	}
 	// An address that is not a plain origin is refused before the copy is
 	// even fetched.
 	var err error
@@ -436,6 +447,10 @@ func swapIn(dataDir, src string) (string, error) {
 	var previous string
 	if _, err := os.Stat(live); err == nil {
 		previous = live + ".before-restore-" + time.Now().UTC().Format("20060102T150405Z")
+		// The name has one-second resolution and a rename replaces: never put a copy over an earlier one.
+		if _, err := os.Lstat(previous); err == nil {
+			return "", fmt.Errorf("%s is already there, so the live database was left as it is; try again in a second", previous)
+		}
 		if err := os.Rename(live, previous); err != nil {
 			return "", err
 		}

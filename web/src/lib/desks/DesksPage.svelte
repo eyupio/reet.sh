@@ -255,7 +255,7 @@
       <p class="end-note"><b>End its shells:</b> Its shells are ended and leave Sessions, and their panes' command history is removed.</p>
     </ConfirmDialog>
   {:else}
-    <ConfirmDialog title={`Delete “${deleting.name}”?`} body="Its tabs and panes are removed. Nothing is running in it." confirmLabel="Delete" danger onconfirm={() => void remove(false)} oncancel={() => { deleting = null; opener?.focus() }} />
+    <ConfirmDialog title={`Delete “${deleting.name}”?`} body={!ready && deleting.sessions.length ? 'Its tabs and panes are removed. Its shells could not be checked just now; any still running stay in Sessions.' : 'Its tabs and panes are removed. Nothing is running in it.'} confirmLabel="Delete" danger onconfirm={() => void remove(false)} oncancel={() => { deleting = null; opener?.focus() }} />
   {/if}
 {/if}
 

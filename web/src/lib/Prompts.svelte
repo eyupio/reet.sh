@@ -85,7 +85,7 @@
     formErrors = validatePrompt(form)
     if (Object.keys(formErrors).length) { void tick().then(() => titleInput?.focus()); return }
     const current = form.id ? prompts.find(prompt => prompt.id === form.id) : undefined
-    if (form.id && !current) { editorError = 'This prompt is no longer in your library. Reload the list before saving it again.'; return }
+    if (form.id && !current) { editorError = 'This prompt is no longer in your library. The list has been reloaded.'; void load(); return }
     saving = true; editorError = ''
     try {
       const saved = await savePrompt({
@@ -96,9 +96,11 @@
       closeEditor(true)
       notify(`Saved “${saved.title}”.`)
     } catch (e) {
-      editorError = e instanceof TerminalError && e.status === 409
-        ? 'This prompt changed in another browser. Reload the list, then make your change again.'
+      const changed = e instanceof TerminalError && e.status === 409
+      editorError = changed
+        ? 'This prompt changed in another browser. The list has been reloaded; saving again replaces that change.'
         : e instanceof Error && e.message ? e.message : 'The prompt was not saved. Try again.'
+      if (changed) void load()
     } finally {
       saving = false
     }
@@ -113,7 +115,9 @@
       prompts = prompts.filter(prompt => prompt.id !== item.id)
       notify(`Removed “${item.title}”.`)
     } catch (e) {
-      notify(e instanceof TerminalError && e.status === 409 ? 'That prompt changed in another browser. Refresh to see the latest version.' : e instanceof Error && e.message ? e.message : 'The prompt was not removed.', true)
+      const changed = e instanceof TerminalError && e.status === 409
+      notify(changed ? 'That prompt changed in another browser. The list has been reloaded.' : e instanceof Error && e.message ? e.message : 'The prompt was not removed.', true)
+      if (changed) void load()
     } finally {
       deleting = false; confirmDelete = null
     }
@@ -180,7 +184,9 @@
         try { await savePrompt(prompt) }
         catch (e) {
           const why = e instanceof TerminalError && e.status === 409 ? 'Your library is full.' : e instanceof Error ? e.message : 'A prompt could not be saved.'
-          notify(`Imported ${imported}. Stopped: ${why}`, true)
+          const left = valid.length - imported
+          await load()
+          notify(`Imported ${imported}. ${left} ${left === 1 ? 'was' : 'were'} not imported: ${why}`, true)
           return
         }
         imported++

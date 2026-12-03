@@ -13,11 +13,17 @@
     ariaLabel?: string
   } = $props()
 
-  let copied = $state(false)
+  let copied = $state(false), failed = $state(false)
   let timer: ReturnType<typeof setTimeout> | undefined
 
   async function copy() {
-    if (!(await copyText(text))) return
+    clearTimeout(timer)
+    if (!(await copyText(text))) {
+      failed = true
+      timer = setTimeout(() => (failed = false), 4000)
+      return
+    }
+    failed = false
     oncopy?.()
     copied = true
     clearTimeout(timer)
@@ -36,8 +42,8 @@
       <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path>
     {/if}
   </svg>
-  <span>{copied ? copiedLabel : label}</span>
-  <span class="vh" role="status">{copied ? 'Copied to clipboard' : ''}</span>
+  <span>{copied ? copiedLabel : failed ? 'Not copied' : label}</span>
+  <span class="vh" role="status">{copied ? 'Copied to clipboard' : failed ? 'Could not copy. Select the text and copy it yourself.' : ''}</span>
 </button>
 
 <style>

@@ -101,7 +101,7 @@
   let managing = $state<{ opener: HTMLElement | null } | null>(null)
   let removing = $state<{ opener: HTMLElement | null; project: FolderProject } | null>(null)
   let listing = $state<{ opener: HTMLElement | null; project: FolderProject } | null>(null)
-  let groupDialog = $state<{ opener: HTMLElement | null; group?: ProjectGroup } | null>(null)
+  let groupDialog = $state<{ opener: HTMLElement | null; group?: ProjectGroup; error?: string } | null>(null)
   let groupRemoving = $state<{ opener: HTMLElement | null; group: ProjectGroup } | null>(null)
   let groupBusy = $state(false), arranging = $state(false), groupMoving = $state(false)
 
@@ -332,7 +332,7 @@
   async function saveGroup(name: string, colour: string) {
     if (!groupDialog || groupBusy) return
     const target = groupDialog.group, opener = groupDialog.opener
-    groupBusy = true
+    groupBusy = true; groupDialog = { ...groupDialog, error: '' }
     try {
       if (target) {
         const saved = await updateProjectGroup(target.id, { name, colour }, target.version, signal())
@@ -348,7 +348,8 @@
       opener?.focus()
     } catch (e) {
       if (refused(e)) { signOut(); return }
-      onnotice({ text: refusalSentence(e), bad: true })
+      // The dialog stays open, so the reason is said in it, not on the page behind it.
+      if (groupDialog) groupDialog = { ...groupDialog, error: refusalSentence(e) }
       if (e instanceof TerminalError && e.status === 404) onreload()
     } finally { groupBusy = false }
   }
@@ -465,7 +466,7 @@
     onclose={() => (managing = null)} />
 {/if}
 {#if groupDialog}
-  <ProjectGroupDialog group={groupDialog.group} busy={groupBusy} onsave={(name, colour) => void saveGroup(name, colour)}
+  <ProjectGroupDialog group={groupDialog.group} busy={groupBusy} failed={groupDialog.error} onsave={(name, colour) => void saveGroup(name, colour)}
     onclose={() => { const opener = groupDialog?.opener; groupDialog = null; opener?.focus() }} />
 {/if}
 {#if groupRemoving}

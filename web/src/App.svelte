@@ -289,6 +289,7 @@
       gafferAnimations.set(true); gafferCompact.set(true)
       needsAuth = true
       toast = null
+      waitingEntries = []
       return
     }
     error = e instanceof Error ? e.message : String(e)
@@ -565,6 +566,7 @@
 
   async function signOut() {
     unreadNotifications = 0
+    waitingEntries = []
     clearDrafts()
     // This device's notifications go first, while the session can still delete its record.
     await disablePushOnSignOut()
@@ -955,7 +957,7 @@
     {#await pages.Admin()}
       <RouteSkeleton variant="cards" />
     {:then { default: Page }}
-      <Page onerror={fail} {role} accounts={authMode === 'accounts'} {supportDesk} currentEmail={currentUser?.email ?? ''} />
+      <Page onerror={fail} {role} accounts={authMode === 'accounts'} {supportDesk} currentEmail={currentUser?.email ?? ''} {timeZone} {dateFormat} />
     {:catch}
       <PageLoadError />
     {/await}

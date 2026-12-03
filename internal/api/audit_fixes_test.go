@@ -422,3 +422,23 @@ func TestOAuthRegistrationStillRegisters(t *testing.T) {
 		t.Fatalf("register: %d %s", code, body)
 	}
 }
+
+func TestJoiningKeepsTheSignUpLimitsOnNameAndPassword(t *testing.T) {
+	_, st, srv, owner := auditServer(t, "", WithAuthMode(AuthAccounts))
+	if err := st.CreateInvite(auth.HashToken("join-limits"), "limits@example.com", "member", owner.ID, time.Now().Add(time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("n", 101)
+	if code, body := do(t, srv, "POST", "/api/v2/auth/join", `{"token":"join-limits","name":"`+long+`","password":"a long password"}`); code != 400 || !strings.Contains(body, "name is too long") {
+		t.Fatalf("long name: %d %s", code, body)
+	}
+	if code, body := do(t, srv, "POST", "/api/v2/auth/join", `{"token":"join-limits","name":"N","password":"`+strings.Repeat("p", 1025)+`"}`); code != 400 || !strings.Contains(body, "password is too long") {
+		t.Fatalf("long password: %d %s", code, body)
+	}
+	if _, ok, _ := st.UserByEmail("limits@example.com"); ok {
+		t.Fatal("an account was made past the limits")
+	}
+	if code, body := do(t, srv, "POST", "/api/v2/auth/join", `{"token":"join-limits","name":"N","password":"a long password"}`); code != 200 {
+		t.Fatalf("join within the limits: %d %s", code, body)
+	}
+}

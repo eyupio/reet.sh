@@ -8,7 +8,7 @@
   import { FACTORY_SESSION_END_DEFAULT, factoryMembers, factorySessionEndModeOf, offFinishedFactory, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
   import { gafferChatEntry, GAFFER_GOALS_CHANGED } from '../gafferContext'
   import { createTerminal, folderProjectList, listProjectGroups, machineHealth, markSessionSeen, readiness, terminalMachines, folderProjectForLegacy, sessionHref, terminalSessions, TerminalError,
-    type FolderProject, type MachineHealth, type ProjectGroup, type TerminalMachine, type TerminalSession } from '../terminal/api'
+    refusalSentence, type FolderProject, type MachineHealth, type ProjectGroup, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { notStartedText, refusalText, titleFor } from '../agentLaunch'
   import { hasPending } from '../attention'
   import { announceWaiting, fleetCards, handedProjects, reporting, inFlight, projectRunning, projectWorktrees, sessionOwners, type FleetCard, type GroupBy, type HomeSession } from '../home'
@@ -242,7 +242,11 @@
       await load(true)
       await keepWaitingFocus()
     } catch (e) {
-      if (refused(e, true)) { life.abort(); onsignedout(new UnauthorizedError()) }
+      if (refused(e, true)) { life.abort(); onsignedout(new UnauthorizedError()); return }
+      if (life.signal.aborted) return
+      // The entry comes back with the reason, rather than reappearing at the next poll unexplained.
+      notice = { text: refusalSentence(e), bad: true }
+      await load(true)
     }
   }
 

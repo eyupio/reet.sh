@@ -19,6 +19,7 @@
     terminal,
     releases,
     busy,
+    line,
     onautoupdate,
     onpause,
     onswitch,
@@ -32,6 +33,7 @@
     terminal?: TerminalMachine
     releases?: ReleaseInfo
     busy: boolean
+    line?: { text: string; bad: boolean } | null
     onautoupdate: (enabled: boolean) => void
     onpause: () => void
     onswitch: () => void
@@ -257,6 +259,7 @@
         <p class="eyebrow" data-shell-aside>Machine settings</p>
         <h2 id={`${id}-title`}>{machine.host}</h2>
         <p class="lede" data-shell-aside>How this machine keeps itself current, and what the controller may ask of it. A change applies straight away.</p>
+        {#if line}<p class="line" class:bad={line.bad} role={line.bad ? 'alert' : 'status'}>{line.text}</p>{/if}
       </div>
       <button class="icon" type="button" onclick={() => dialog?.close()} aria-label="Close settings" data-shell-close><Icon name="x" size={18} /></button>
     </header>
@@ -476,6 +479,8 @@
   .eyebrow { margin: 0; color: var(--accent-text); font-size: 0.875rem; font-weight: 600; }
   h2 { margin: 5px 0 0; font: 500 clamp(1.5rem, 3vw, 2rem)/1.1 var(--serif); letter-spacing: -0.025em; overflow-wrap: anywhere; }
   .lede { margin: 8px 0 0; max-width: 54ch; color: var(--muted); font-size: 0.875rem; line-height: 1.55; }
+  .line { margin: 8px 0 0; max-width: 54ch; font-size: 0.875rem; line-height: 1.55; overflow-wrap: anywhere; }
+  .line.bad { color: var(--bad); }
   .icon { width: 38px; height: 38px; flex: none; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 1.25rem; cursor: pointer; }
   .icon:hover { color: var(--ink); border-color: var(--muted); }
   section { display: grid; gap: 0; padding-top: 14px; border-top: 1px solid var(--line); }

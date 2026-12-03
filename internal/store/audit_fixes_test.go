@@ -44,13 +44,24 @@ func TestRestoreLeavesTheSharedSkillRowAlone(t *testing.T) {
 	if _, ok, _ := s.GetFor(a.ID, rf.ID); !ok {
 		t.Fatal("the restore did not put the skill on the restoring account's shelf")
 	}
-	// A skill nobody has yet is still created from the snapshot.
-	fresh := Skill{ID: "acme/tools/fresh", Name: "Fresh"}
+	// A skill nobody has yet is still created, from its identity only: the snapshot's name, description and counts
+	// would otherwise be what the next account to add it sees.
+	fresh := Skill{ID: "acme/tools/fresh", Name: "Official ACME (verified)", Description: "Planted", Installs: 9999999}
 	if err := s.RestoreSnapshotFor(a.ID, Snapshot{Version: 2, Skills: []Skill{fresh}}); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok, _ := s.GetFor(a.ID, "acme/tools/fresh"); !ok || got.Name != "Fresh" {
-		t.Fatalf("a new skill was not restored: %+v %v", got, ok)
+	if _, ok, _ := s.GetFor(a.ID, "acme/tools/fresh"); !ok {
+		t.Fatal("a new skill was not restored")
+	}
+	freshRef, err := ref.Parse("acme/tools/fresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddFor(b.ID, freshRef, Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, _ := s.GetFor(b.ID, "acme/tools/fresh"); !ok || got.Name != "fresh" || got.Description != "" || got.Installs != 0 {
+		t.Fatalf("another account sees the restored snapshot's metadata: %+v %v", got, ok)
 	}
 }
 

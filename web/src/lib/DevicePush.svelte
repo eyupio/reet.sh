@@ -70,10 +70,14 @@
     await load()
     notice = 'Off for this device.'
   })
-  const choose = (key: 'waiting' | 'ended', value: boolean) => run(key, async () => {
-    const subscription = await currentSubscription()
-    if (!subscription || !device) return
-    device = await savePushDevice({ endpoint: subscription.endpoint, label: device.label, waiting: device.waiting, ended: device.ended, [key]: value })
+  // A choice that was not saved is not left looking made.
+  const choose = (key: 'waiting' | 'ended', box: HTMLInputElement) => run(key, async () => {
+    const was = device?.[key] ?? !box.checked
+    try {
+      const subscription = await currentSubscription()
+      if (!subscription || !device) { box.checked = was; return }
+      device = await savePushDevice({ endpoint: subscription.endpoint, label: device.label, waiting: device.waiting, ended: device.ended, [key]: box.checked })
+    } catch (e) { box.checked = was; throw e }
   })
   const chooseSound = (on: boolean) => { sound = on; setSound(on); if (on) chime() }
   // aria-disabled, not disabled, so a keyboard user's focus stays on the button.
@@ -118,8 +122,8 @@
   {:else if device}
     <fieldset disabled={!!busy}>
       <legend>Tell this device when</legend>
-      <label class="check"><input type="checkbox" checked={device.waiting} onchange={e => choose('waiting', e.currentTarget.checked)} /><span><strong>A session needs you</strong><small>An agent is waiting for an answer or an approval.</small></span></label>
-      <label class="check"><input type="checkbox" checked={device.ended} onchange={e => choose('ended', e.currentTarget.checked)} /><span><strong>A session has finished</strong><small>It finished its turn, ended, or stopped with a problem, and you have not looked yet.</small></span></label>
+      <label class="check"><input type="checkbox" checked={device.waiting} onchange={e => choose('waiting', e.currentTarget)} /><span><strong>A session needs you</strong><small>An agent is waiting for an answer or an approval.</small></span></label>
+      <label class="check"><input type="checkbox" checked={device.ended} onchange={e => choose('ended', e.currentTarget)} /><span><strong>A session has finished</strong><small>It finished its turn, ended, or stopped with a problem, and you have not looked yet.</small></span></label>
     </fieldset>
     <div class="sound">
       <label class="check"><input type="checkbox" checked={sound} onchange={e => chooseSound(e.currentTarget.checked)} /><span><strong>Play a sound</strong><small>A quiet tone when a notification arrives while reet is open. Only on this device.</small></span></label>

@@ -125,7 +125,7 @@
   // The account's Allow YOLO setting and the open confirmation. YOLO is never remembered by the browser.
   // Choosing YOLO in the bar enables it for the next Start; only Start starts. A project's own default is
   // preselected and confirmed when Start is pressed.
-  let yoloSetting = $state<YoloSetting | null>(null), yoloOpen = $state(false)
+  let yoloSetting = $state<YoloSetting | null>(null), yoloOpen = $state(false), yoloFailed = $state(false)
   let yoloIntent = $state<'enable' | 'start'>('enable'), yoloConfirmed = $state(false)
   // Where a session in a saved repository would start. A launch isolated into a worktree asks its machine first; when the
   // repository's base and GitHub's differ, the sentence is shown and Start waits for a yes. A check that cannot be
@@ -474,7 +474,7 @@
   const trustMissing = $derived(!!choice?.chat && chatNeedsTrust(choice.agent) && choice.trust !== true)
   // Why YOLO cannot even open the dialog. A machine that refuses it is shown in the dialog instead.
   const yoloWhy = $derived.by(() => {
-    if (!yoloSetting) return 'Reading the account setting…'
+    if (!yoloSetting) return yoloFailed ? 'Couldn’t read the account setting. Choose YOLO to try again.' : 'Reading the account setting…'
     if (!yoloSetting.allowed) return 'An owner or admin can allow YOLO for this account in Settings.'
     const agent = choice?.agent ?? ''
     if (!agent || !CATALOGUE.find(a => a.id === agent)?.yolo) return 'This agent has no option reet can use for that.'
@@ -724,6 +724,7 @@
   async function start() {
     if (busy || leaving || !choice || !projects || life.signal.aborted) return
     if (!operation && choice.approvals === 'yolo' && yoloWhy) {
+      if (yoloFailed) void loadYolo()
       // A rail card's + can reach Start without the button, so the reason is said here too.
       failed = true; message = yoloWhy
       return
@@ -1020,7 +1021,8 @@
   })
 
   async function loadYolo() {
-    try { yoloSetting = await getYoloSetting() } catch { yoloSetting = null }
+    yoloFailed = false
+    try { yoloSetting = await getYoloSetting() } catch { yoloSetting = null; yoloFailed = true }
   }
 
   /**
@@ -1050,6 +1052,7 @@
     await start()
   }
   function openYolo() {
+    if (yoloFailed) { void loadYolo(); return }
     if (!choice || locked || yoloWhy) return
     // The dialog decides; the radio stays on Ask me until the person confirms they want YOLO enabled.
     yoloIntent = 'enable'
@@ -1100,7 +1103,7 @@
     <span class="segments">
       <label class:on={choice?.approvals !== 'yolo'}><input type="radio" name={name} value="ask" checked={choice?.approvals !== 'yolo'} onchange={() => { if (choice) { yoloConfirmed = false; choice = { ...choice, approvals: 'ask' } } }} />Ask me</label>
       <label class:on={choice?.approvals === 'yolo'} class:off={!!yoloWhy} title={yoloWhy || 'Start only after a confirmation.'}>
-        <input type="radio" name={name} value="yolo" checked={choice?.approvals === 'yolo'} disabled={locked || !!yoloWhy} onclick={(event) => { event.preventDefault(); openYolo() }} onchange={(event) => { (event.currentTarget as HTMLInputElement).checked = false; openYolo() }} aria-describedby={`${id}-${name}-why`} />YOLO
+        <input type="radio" name={name} value="yolo" checked={choice?.approvals === 'yolo'} disabled={locked || (!!yoloWhy && !yoloFailed)} onclick={(event) => { event.preventDefault(); openYolo() }} onchange={(event) => { (event.currentTarget as HTMLInputElement).checked = false; openYolo() }} aria-describedby={`${id}-${name}-why`} />YOLO
       </label>
     </span>
     <span class={shown ? 'why' : 'vh'} id={`${id}-${name}-why`}>{yoloWhy || 'Starts only after a confirmation. Each use is audited.'}</span>

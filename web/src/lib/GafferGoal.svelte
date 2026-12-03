@@ -103,6 +103,7 @@
      {#if ['paused','needs_user'].includes(view.goal.state)}<button class="btn primary" disabled={busy||!canSetup||view.goal.usedReviews>=view.goal.maxReviews||view.goal.expiresAt<=Date.now()} onclick={()=>confirming='resume'}>Resume after review</button>{/if}
      {#if !['completed','stopped'].includes(view.goal.state)}<button class="btn" disabled={busy} onclick={()=>confirming='complete'}>Mark goal complete</button><button class="btn quiet" disabled={busy} onclick={()=>confirming='stop'}>Stop goal</button>{/if}
     </div>
+    {#if ['paused','needs_user'].includes(view.goal.state)&&(view.goal.usedReviews>=view.goal.maxReviews||view.goal.expiresAt<=Date.now())}<p class="hint">{view.goal.usedReviews>=view.goal.maxReviews?'The review budget is used up':'The time limit has passed'}, so this goal cannot resume. Use Edit goal or start a new budget below.</p>{/if}
    </section>
   {/if}
   {#if view.goal}<button class="edit-goal btn quiet" type="button" aria-expanded={editOpen} onclick={toggleEdit}>{editOpen?'Close goal editor':'Edit goal or start a new budget'}</button>{/if}

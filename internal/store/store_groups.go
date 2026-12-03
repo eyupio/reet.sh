@@ -123,7 +123,8 @@ func (s *Store) SetGroupMember(userID int64, userRole string, id int64, email, r
 	if err != nil {
 		return err
 	}
-	if !ok || u.DisabledAt != 0 {
+	// A disabled account can still be taken out of a group; only adding needs an active one.
+	if !ok || (u.DisabledAt != 0 && !remove) {
 		return errors.New("that person needs an active account first")
 	}
 	if u.ID == g.OwnerID {

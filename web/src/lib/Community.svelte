@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FeedbackToast from './FeedbackToast.svelte'
   import Skeleton from './Skeleton.svelte'
   import PageHeader from './PageHeader.svelte'
   import { onMount, tick } from 'svelte'
@@ -185,8 +186,9 @@
   {/if}
 </section>
 
-{#if actionError}<p class="notice bad" role="alert">{actionError}</p>{/if}
-{#if notice}<p class="notice good" role="status">{notice}</p>{/if}
+<!-- Said where it can be seen: the Save that caused it can be far down the page. -->
+<FeedbackToast message={actionError} tone="bad" ondismiss={() => (actionError = '')} />
+<FeedbackToast message={notice} ondismiss={() => (notice = '')} />
 
 <CollectionPanel label="Community" count={countText}>
   {#snippet toolbar()}

@@ -213,7 +213,9 @@
       detail: structuredAgent(machineCaps, session.tool)?.approval ? 'update reet on the machine if this is ever refused' : SWITCH_LIVE_CHAT_HINT(session.tool ?? '') },
   ])
   $effect(() => {
-    if (session.id !== modeFor) { modeFor = session.id; approvalMode = session.yolo ? 'yolo' : 'ask' }
+    // Follows the server's record as it changes too: a lost reply records YOLO as on, and another tab can change it.
+    const key = `${session.id}:${!!session.yolo}`
+    if (key !== modeFor) { modeFor = key; approvalMode = session.yolo ? 'yolo' : 'ask' }
   })
   // Read once the screen shows a chat (when it opens as one, or when the session switches to Gaffer); an answer that
   // arrives after the screen has gone is dropped.
@@ -265,7 +267,7 @@
         switchAsk = { to: target.to, trust: { detail: e.detail || e.message } }
         return
       }
-      notice = { text: e instanceof Error && e.message ? e.message : 'The session could not be switched. Try again in a moment.', bad: true }
+      notice = { text: e instanceof TerminalError && e.message ? e.message : 'The session could not be switched. Try again in a moment.', bad: true }
       onrefresh()
     } finally { delete switching[target.id] }
   }
@@ -382,7 +384,7 @@
       approvalMode = next
       onrefresh()
     } catch (e) {
-      notice = { text: e instanceof Error && e.message ? e.message : 'That approval mode was not changed.', bad: true }
+      notice = { text: e instanceof TerminalError && e.message ? e.message : 'That approval mode was not changed.', bad: true }
     } finally { modeBusy = false }
   }
   function askMode() { if (approvalMode === 'yolo') { leaveActions(); void setMode('ask') } }

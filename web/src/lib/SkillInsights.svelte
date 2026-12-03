@@ -23,12 +23,15 @@
 
 <PageHeader group="Workspace" title="Skill insights" lede="The know-how behind your work. See what helped, where it was chosen, and what reet can actually verify."/>
 <div class="insights">
+  {#if !error || records.length}
   <section class="hero"><div><p class="eyebrow">Gaffer’s notebook</p><h2>{totals.chosen ? `${totals.chosen} skill choices across your work` : 'Start with the next piece of work'}</h2><p>{totals.chosen ? 'Follow a choice from its recommendation to the session where it was prepared.' : 'Open an agent session or select a Factory stage. Gaffer suggests relevant skills there, and records the choices you make.'}</p></div><a class="btn quiet" href="/factory">Open Factory</a></section>
   <div class="stats" aria-label="Skill activity">
     {#each [{n:totals.suggested,label:'Suggestions recorded'},{n:totals.chosen,label:'Chosen for work'},{n:totals.prepared,label:'Stage prompts prepared'},{n:totals.sessions,label:'Linked sessions'}] as stat}<article><strong>{stat.n}</strong><span>{stat.label}</span></article>{/each}
   </div>
+  {/if}
   <div class="toolbar"><div role="group" aria-label="Work type">{#each [{id:'all',label:'All work'},{id:'session',label:'Agent sessions'},{id:'factory',label:'Factory stages'}] as tab}<button class:active={filter===tab.id} aria-pressed={filter===tab.id} onclick={()=>filter=tab.id}>{tab.label}</button>{/each}</div><button class="btn quiet" disabled={loading} onclick={() => void load()}>{loading ? 'Reading…' : 'Refresh'}</button></div>
-  {#if error}<p class="notice bad" role="alert">{error}</p>{/if}
+  {#if error}<p class="notice bad" role="alert">{error} <button class="btn quiet" type="button" onclick={() => void load()} disabled={loading}>Try again</button></p>{/if}
+  {#if !error || records.length}
   <div class="columns">
     <section class="panel"><h2>Skills you reach for</h2><p class="sub">Choices made in the work shown here.</p>
       {#each ranked as row}<div class="rank"><div><strong>{row.name}</strong><small>{sourceName(row.source)}</small></div><span>{row.count}</span><meter min="0" max={ranked[0]?.count || 1} value={row.count} aria-label={`${row.name}: ${row.count} choices`}></meter></div>{:else}<p class="empty">No choices yet. Reet will suggest relevant skills as you work.</p><a href="/sessions">Open agent sessions →</a>{/each}
@@ -38,6 +41,7 @@
   <section class="panel"><div class="activity-head"><h2>Recent skill activity</h2><span>Up to 500 receipts · kept for 90 days</span></div>
     <div class="activity">{#each shown.slice(0,50) as rec (`${rec.scope}:${rec.skill.id}`)}<a class="receipt" href={href(rec)}><span class="dot" class:chosen={rec.skill.state !== 'suggested' && rec.skill.state !== 'dismissed'}></span><div><strong>{rec.skill.name}</strong><small>{sourceName(rec.skill.source)} · {rec.stage || 'Agent session'} · revision {rec.skill.revision || 'not loaded'}</small></div><span class="receipt-state">{receiptName(rec.skill.state)}<small>{new Date(rec.at).toLocaleString()}</small></span></a>{:else}<p class="empty">{loading ? 'Reading your skill activity…' : 'Nothing recorded for this view yet.'}</p>{/each}</div>
   </section>
+  {/if}
 </div>
 
 <style>

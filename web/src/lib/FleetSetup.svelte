@@ -65,6 +65,7 @@
   let batch = $state<FleetSetupBatch | null>(null)
   let busy = $state(false)
   let batchError = $state('')
+  let pollError = ''
   let typedWord = $state('')
   let confirming = $state<string[]>([])
   let undoing = $state<FleetSetupMember | null>(null)
@@ -197,8 +198,11 @@
       const next = await fleetSetupBatch(batchId)
       if (batch?.id !== batchId) return
       batch = next
+      // A good read clears a failed read's line, never an action's.
+      if (batchError === pollError) batchError = ''
+      pollError = ''
     } catch (caught) {
-      batchError = setupErrorMessage(caught, "Couldn't read the copy.")
+      batchError = pollError = setupErrorMessage(caught, "Couldn't read the copy.")
     }
     queuePoll()
   }

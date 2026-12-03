@@ -44,7 +44,8 @@ func readLocalEnv(explicit string) (map[string]string, error) {
 		line = strings.TrimPrefix(line, "export ")
 		key, value, ok := strings.Cut(line, "=")
 		key = strings.TrimSpace(key)
-		if !ok || !strings.HasPrefix(key, "REET_") {
+		// The two keys .env.example offers without the prefix are read by the server too.
+		if !ok || !strings.HasPrefix(key, "REET_") && key != "SKILLS_SH_TOKEN" && key != "OLLAMA_API_KEY" {
 			continue
 		}
 		for _, c := range key {

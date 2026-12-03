@@ -10,6 +10,7 @@
     type ListDetail, type ListMember, type ListSkill, type Skill,
   } from './api'
   import ConfirmDialog from './ConfirmDialog.svelte'
+  import FeedbackToast from './FeedbackToast.svelte'
   import CopyButton from './CopyButton.svelte'
   import { copyText } from './clipboard'
   import { copyPrompt, hostedPrompt, installCommand } from './install'
@@ -75,8 +76,9 @@
   function apply(d: ListDetail) {
     detail = d
     document.title = `${d.name} · reet.sh`
-    resetSettings()
-    noteDrafts = Object.fromEntries(d.skills.map((s) => [s.id, s.note ?? '']))
+    // Another action re-reads the list; a note being typed and settings being changed are kept, not snapped back.
+    if (!settingsOpen) resetSettings()
+    noteDrafts = Object.fromEntries(d.skills.map((s) => [s.id, s.id === editingNote ? noteDrafts[s.id] ?? s.note ?? '' : s.note ?? '']))
     if (!d.members?.some((m) => m.id === transferTo)) transferTo = d.members?.find((m) => m.role !== 'owner')?.id ?? 0
   }
 
@@ -361,12 +363,9 @@
       {/if}
     </div>
 
-    {#if status}
-      <p class="status" role="status">
-        {status}
-        {#if removed}<button type="button" class="inline" onclick={undoRemove} disabled={busy}>Undo</button>{/if}
-      </p>
-    {/if}
+    {#if status && !removed}<p class="status" role="status">{status}</p>{/if}
+    <!-- A removal can be far down the list, so its Undo is offered where it can be seen. -->
+    <FeedbackToast message={removed ? status : ''} actionLabel="Undo" onaction={undoRemove} ondismiss={() => { removed = null; status = '' }} />
     {#if error}<p class="error" role="alert">{error}</p>{/if}
 
     {#if settingsOpen && detail.canManage}
@@ -585,7 +584,6 @@
   .lede { margin: 10px 0 0; color: var(--muted); max-width: 58ch; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
   .status { margin: 14px 0 0; color: var(--good); font-size: 0.88rem; }
-  .inline { background: none; border: 0; padding: 0 2px; color: var(--accent-text); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
   .error { margin: 14px 0 0; color: var(--bad); font-size: 0.88rem; }
   .empty { text-align: center; color: var(--muted); font: 400 1.1rem/1.5 var(--serif); padding: 44px 0; }
   .start { margin-top: 28px; padding: 24px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
@@ -652,8 +650,7 @@
     .actions .btn, .row .btn { flex: 1 1 100%; }
   }
   @media (pointer: coarse) {
-    .btn, .inline, .back { min-height: 44px; }
-    .inline { display: inline-flex; align-items: center; }
+    .btn, .back { min-height: 44px; }
   }
   @media (prefers-reduced-motion: no-preference) {
     .entry { animation: rise 220ms var(--ease-out) both; }

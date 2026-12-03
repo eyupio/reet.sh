@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -292,4 +293,56 @@ func TestLibraryOnlyDataCannotBeReplacedAsAnEmptyController(t *testing.T) {
 		t.Fatal("refused import changed library data")
 	}
 	noAsideCopy(t, dir)
+}
+
+// A staged import is put in place at the next start, so a restore beside it
+// would be quietly replaced by it.
+func TestARestoreIsRefusedWhileAnImportIsStaged(t *testing.T) {
+	svc, st, dir, id := liveController(t)
+	if err := os.MkdirAll(filepath.Join(dir, pendingDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, pendingDir, pendingState), []byte(`{"id":"staged-1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := liveBytes(t, dir)
+	_, err := RestoreInstance(context.Background(), svc, dir, id, "", RestoreOptions{AllowLiveSource: true}, st.Close)
+	if err == nil || !strings.Contains(err.Error(), "staged-1") {
+		t.Fatalf("a restore went ahead beside a staged import: %v", err)
+	}
+	if !bytes.Equal(liveBytes(t, dir), before) {
+		t.Fatal("a refused restore changed the live database")
+	}
+	noAsideCopy(t, dir)
+}
+
+// The set-aside name has one-second resolution; a second swap in the same
+// second must not put its copy over the first one.
+func TestASwapNeverOverwritesAnEarlierSetAsideCopy(t *testing.T) {
+	dir := t.TempDir()
+	live := filepath.Join(dir, "reet.db")
+	src := filepath.Join(dir, "new.db")
+	for name, body := range map[string]string{live: "live", src: "new"} {
+		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC()
+	for _, at := range []time.Time{now, now.Add(time.Second)} {
+		if err := os.WriteFile(live+".before-restore-"+at.Format("20060102T150405Z"), []byte("earlier"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := swapIn(dir, src); err == nil {
+		t.Fatal("a swap put its copy over an earlier set-aside one")
+	}
+	if got, _ := os.ReadFile(live); string(got) != "live" {
+		t.Fatalf("a refused swap changed the live database: %q", got)
+	}
+	m, _ := filepath.Glob(live + ".before-restore-*")
+	for _, name := range m {
+		if got, _ := os.ReadFile(name); string(got) != "earlier" {
+			t.Fatalf("%s was overwritten: %q", name, got)
+		}
+	}
 }

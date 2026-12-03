@@ -8,7 +8,8 @@ one script, and to ship the app first and the docs site's built-in skill pages n
 
 - `Community()` (`internal/store/store_groups.go`) counts how many public lists hold each skill (`ListSkill.ListCount`,
   only set there). An instance with no install counts still has an honest order.
-- `web/src/lib/Community.svelte` opens on a rack: up to 14 ribbons hung from a rail, longest for the most installs,
+- `web/src/lib/Community.svelte` keeps its page header (the h1 is still "Community", as `supporting-nav.e2e.mjs`
+  needs) and puts a rack under it: up to 14 ribbons hung from a rail, longest for the most installs,
   installs this week or public lists (`rackMeasures`, `rankSkills`, `ribbonLength` and friends in `community.ts`). The
   first gets the accent and the rose. "Hang by" only shows when more than one measure has data. A ribbon for a skill
   published here opens its page; any other jumps to its row in the list below, which now shows its rank and figure.

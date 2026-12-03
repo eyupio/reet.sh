@@ -1,5 +1,6 @@
 <script lang="ts">
   import Skeleton from './Skeleton.svelte'
+  import PageHeader from './PageHeader.svelte'
   import { onMount, tick } from 'svelte'
   import { flip } from 'svelte/animate'
   import { cubicOut } from 'svelte/easing'
@@ -135,11 +136,13 @@
   {@html '<style>@view-transition { navigation: auto; }</style>'}
 </svelte:head>
 
+<PageHeader title="Community" lede="Publicly published lists and their skills. Explore without an account; your library, teams and selected-people lists stay separate." />
+
 <section class="rack-band" aria-labelledby="rack-title">
   <div class="band-top">
     <div class="band-copy">
-      <h1 id="rack-title">Pick a skill off the rack.</h1>
-      <p>The longer the ribbon, the {measure === 'lists' ? 'more public lists hold it' : 'more agents run it'}. Everything here was published on purpose; look round without an account. Your library, teams and private lists stay separate.</p>
+      <h2 id="rack-title">Pick a skill off the rack.</h2>
+      <p>The longer the ribbon, the {measure === 'lists' ? 'more public lists hold it' : 'more agents run it'}.</p>
     </div>
     {#if !loading && measures.length > 1}
       <div class="hang">
@@ -276,7 +279,7 @@
   .rack-band { margin: 0 0 24px; padding: 32px 28px 0; border: 1px solid var(--line); border-radius: 16px; background: var(--bg-sunk); overflow: hidden; }
   .band-top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 20px 40px; margin-bottom: 28px; }
   .band-copy { min-width: 0; }
-  .band-copy h1 { margin: 0 0 12px; max-width: 14ch; font: 600 clamp(2.25rem, 5vw, 3.75rem)/1 var(--serif); letter-spacing: -0.028em; text-wrap: balance; }
+  .band-copy h2 { margin: 0 0 8px; font: 600 clamp(1.5rem, 2.4vw, 1.75rem)/1.15 var(--serif); letter-spacing: -0.02em; text-wrap: balance; }
   .band-copy p { margin: 0; max-width: 54ch; color: var(--muted); font-size: 1rem; line-height: 1.55; }
   .hang { display: grid; justify-items: end; gap: 8px; color: var(--muted); font-size: 0.875rem; }
   .rail { height: 4px; background: var(--line-deep); border-radius: 2px; }

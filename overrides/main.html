@@ -2,8 +2,9 @@
 {% from "partials/icons-reet.html" import icon %}
 {% set layout = page.meta.layout if page else "notfound" %}
 {% set seo_title = page.meta.title if page and page.meta.title else page.title ~ ' · reet.sh' if page else 'Page not found · reet.sh' %}
-{% set social_image = config.site_url ~ 'assets/brand/social.png' %}
-{% set social_alt = 'reet.sh — Your agents. Your machines. All reet. A self-hosted AI agent control room.' %}
+{# A page may bring its own sharing card (the skill pages do, from hooks/docs.py); every other page shares the site's. #}
+{% set social_image = config.site_url ~ (page.meta.og_image if page and page.meta.og_image else 'assets/brand/social.png') %}
+{% set social_alt = page.meta.og_image_alt if page and page.meta.og_image_alt else 'reet.sh — Your agents. Your machines. All reet. A self-hosted AI agent control room.' %}
 
 {% block htmltitle %}<title>{{ seo_title }}</title>{% endblock %}
 {% block extrahead %}
@@ -42,7 +43,7 @@
   <div id="reet-navigation" class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation">
     <div class="md-sidebar__scrollwrap"><div class="md-sidebar__inner">{% include "partials/nav.html" %}</div></div>
   </div>
-  {% if layout not in ['home', 'hub', 'guides', 'compare', 'article', 'skill'] %}
+  {% if layout not in ['home', 'hub', 'guides', 'compare', 'article', 'skill', 'skills'] %}
   <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc"><div class="md-sidebar__scrollwrap"><div class="md-sidebar__inner">{% include "partials/toc.html" %}</div></div></div>
   {% endif %}
 {% endblock %}
@@ -58,6 +59,8 @@
     <div class="site-compare" data-md-component="content" id="main">{% include "partials/compare-hub.html" %}</div>
   {% elif layout == 'article' %}
     <div class="site-article" data-md-component="content" id="main">{% include "partials/field-article.html" %}</div>
+  {% elif layout == 'skills' %}
+    <div class="site-skill site-skills" data-md-component="content" id="main"><div class="wrap skills-index md-typeset">{% include "partials/breadcrumbs.html" %}{{ page.content }}</div></div>
   {% elif layout == 'skill' %}
     <div class="site-skill" data-md-component="content" id="main">{% include "partials/skill-page.html" %}</div>
   {% else %}

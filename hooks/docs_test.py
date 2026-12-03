@@ -6,6 +6,7 @@ Run with: python -m unittest discover -s hooks -p '*_test.py'
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -171,6 +172,33 @@ class BuiltinSkills(unittest.TestCase):
             "## Supporting files\n\n- [work.md](https://reet.sh/eyupio/factory-demo/.well-known/agent-skills/factory-demo/work.md)\n",
             topics,
         )
+
+    def test_the_skills_index_links_every_skill_and_shares_its_own_card(self):
+        skills = [("reet-demo", "Shows: a thing.", "", {}), ("reet-other", "Does <b>another</b>.", "", {})]
+        index = docs.skills_index(skills)
+        self.assertIn("\nlayout: skills\n", index)
+        self.assertIn('og_image: "assets/og/skills.png"', index)
+        self.assertIn('href="../eyupio/reet-demo/"', index)
+        # Descriptions are text, never markup.
+        self.assertIn("Does &lt;b&gt;another&lt;/b&gt;.", index)
+        self.assertEqual(index.count('class="skill-card"'), 2)
+
+    def test_a_skill_page_shares_its_own_card_and_a_snippet_sized_description(self):
+        page = docs.skill_page("https://reet.sh/", "reet-demo", "word " * 60, "body")
+        self.assertIn('og_image: "assets/og/skills/reet-demo.png"', page)
+        description = json.loads(next(line for line in page.splitlines() if line.startswith("description: "))[13:])
+        self.assertLessEqual(len(description), 155)
+        self.assertTrue(description.endswith("…"))
+
+    def test_every_built_in_skill_has_a_sharing_card(self):
+        # Run `node scripts/capture-skill-cards.mjs` after adding a built-in skill or changing its description.
+        repo = Path(__file__).resolve().parent.parent
+        cards = repo / "docs" / docs.SKILL_CARDS
+        for slug in sorted(os.listdir(repo / "internal/api/builtin_skills")):
+            with self.subTest(slug=slug):
+                card = (cards / (slug + ".png")).read_bytes()
+                self.assertEqual(struct.unpack(">II", card[16:24]), (1200, 630))
+        self.assertTrue((repo / "docs" / docs.SKILLS_CARD).is_file())
 
 
 if __name__ == "__main__":

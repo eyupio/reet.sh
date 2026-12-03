@@ -107,9 +107,9 @@ reference can replace explicitly supplied fields.
 
 ## Context sharing
 
-In **Account → MCP access**, choose **Context access** on the client connection.
-Select account counts or an owned structured session, choose categories, preview
-and enable. Shelf read/write scope alone gives no context access. Browser WebMCP
+In **Account → MCP access**, choose **Session access** on the client connection.
+Select account counts or an owned structured session, then under **Read it**
+choose categories, preview and enable. Shelf read/write scope alone gives no context access. Browser WebMCP
 has its own grants; Gaffer's provider/conversation permissions remain separate.
 
 Use `reet_list_context_access` to find the exact granted `sessionId`, then
@@ -125,8 +125,8 @@ cannot be recalled. Pause/revoke, role changes and archive are rechecked server-
 
 ## Worker messaging
 
-A management connection can separately use **Worker access** in Account → MCP
-access to grant one owned structured session. Browser tools have their own grant.
+A management connection can separately use **Session access** in Account → MCP
+access, under **Send it messages**, to grant one owned running structured session. Browser tools have their own grant.
 `reet_list_worker_access` lists exact granted sessions. Use
 `reet_send_worker_message` with `session_id`, a stable 32-character lowercase hex
 `request_id` and `text` of at most 8,000 UTF-8 bytes. The worker receives it on its

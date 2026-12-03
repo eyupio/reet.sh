@@ -219,8 +219,11 @@ test('hosted HTTP and stdio forwarding preserve user scope across SDK languages'
     await remote.connect(new StreamableHTTPClientTransport(new URL(`${accounts.url}/mcp`), { requestInit: { headers: { Authorization: 'Bearer reet_mcp_fixture_write' } } }));
     assert.equal((await remote.listTools()).tools.length, 57);
     assert.equal((await bridge.listTools()).tools.length, 22);
-    assert.deepEqual(await call(remote, 'list_context_access', {}), { scopes: [] });
-    assert.deepEqual(await call(bridge, 'list_context_access', {}), { scopes: [] });
+    // An empty list says where a person grants access, and the bridge forwards it unchanged.
+    const none = await call(remote, 'list_context_access', {});
+    assert.deepEqual(none.scopes, []);
+    assert.match(none.note, /Session access/);
+    assert.deepEqual(await call(bridge, 'list_context_access', {}), none);
     await assert.rejects(call(remote, 'get_context', {}), /not allowed|forbidden|access/i);
     await assert.rejects(call(bridge, 'get_context', {}), /not allowed|forbidden|access/i);
     const hosted = await call(remote, 'list_skills', { limit: 2, sort: 'name' });

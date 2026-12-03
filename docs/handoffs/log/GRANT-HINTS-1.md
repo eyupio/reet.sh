@@ -18,6 +18,9 @@ Checked.
 - `TestContextMCPAndBrowserGrantsRemainSeparateAndRecheckAccess` and `TestWorkerMessagingHTTPAndMCPRequireSeparateGrants`
   failed before the change (no note; the refusal did not name Worker access) and pass after it.
 - The Go packages `gaffer`, `api` and `store` pass.
+- The MCP protocol test (`mcp/test/protocol.test.mjs`) asserted that an empty `reet_list_context_access` is exactly
+  `{scopes: []}`; CI caught it, and it now asserts the scopes and that the note names Session access, over the hosted
+  server and the stdio bridge alike. `npm test` in `mcp/` passes (18 of 18).
 
 Not checked. Not tried against dev.reet.sh, which runs the controller from before this change.
 

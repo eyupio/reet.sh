@@ -18,7 +18,8 @@ const gafferName = "Gaffer"
 
 // verifyDecides takes the delivery decision a verify stage's evidence allows,
 // for a pipeline that has just arrived at its review from that stage, on the
-// review revision it arrived with. Every criterion passed and GitHub's checks
+// review revision it arrived with, but only on an outcome set to Gaffer decides:
+// otherwise the delivery is the person's, and its note says so. Every criterion passed and GitHub's checks
 // green (or no pull request): Gaffer accepts. A criterion needs work and
 // rounds are left: Gaffer sends it back to the work, saying which. A person
 // whose crew says they accept deliveries themselves is never accepted for. Anything
@@ -27,6 +28,29 @@ const gafferName = "Gaffer"
 func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) {
 	_, o, item, err := s.deliveryPipeline(uid, id, key)
 	if err != nil || o.ArchivedAt > 0 || o.State == "stopped" || item.State != "delivery_review" {
+		return
+	}
+	check := func(row store.GafferOutcomeSession) error {
+		if row.State != "delivery_review" || row.ReviewRevision != item.ReviewRevision || row.CriteriaRevision != item.CriteriaRevision {
+			return errDeliveryReplay // Someone decided, or the review changed: theirs stands.
+		}
+		return nil
+	}
+	// leave tells the person why the delivery is theirs, unless the pipeline has moved on.
+	leave := func(note string) {
+		_, _ = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
+			for i := range o.Sessions {
+				row := &o.Sessions[i]
+				if row.Key == key && check(*row) == nil && row.Note != note {
+					row.Note = note
+					return true
+				}
+			}
+			return false
+		})
+	}
+	if !o.Automation {
+		leave("Delivery review. The verify stage has finished, but this outcome is set to You decide, so the delivery waits for you. Nothing merges until you accept it.")
 		return
 	}
 	head := s.readDeliveryHead(ctx, o, item, true)
@@ -60,12 +84,6 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 		return
 	}
 	decision := store.GafferDeliveryDecision{RequestID: request, Commit: head.commit, CriteriaRevision: item.CriteriaRevision, ByName: gafferName, At: time.Now().UnixMilli(), Statuses: view.statuses(), Failed: failedIDs}
-	check := func(row store.GafferOutcomeSession) error {
-		if row.State != "delivery_review" || row.ReviewRevision != item.ReviewRevision || row.CriteriaRevision != item.CriteriaRevision {
-			return errDeliveryReplay // Someone decided, or the review changed: theirs stands.
-		}
-		return nil
-	}
 	record := func(row *store.GafferOutcomeSession) {
 		row.Deliveries = append(row.Deliveries, decision)
 		if extra := len(row.Deliveries) - store.MaxGafferDeliveries; extra > 0 {
@@ -135,17 +153,7 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 		default:
 			note += "Every criterion passed in the verify stage, but GitHub's checks of this commit are not all green yet."
 		}
-		note += " Nothing merges until you accept it."
-		_, _ = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
-			for i := range o.Sessions {
-				row := &o.Sessions[i]
-				if row.Key == key && check(*row) == nil && row.Note != note {
-					row.Note = note
-					return true
-				}
-			}
-			return false
-		})
+		leave(note + " Nothing merges until you accept it.")
 	}
 }
 

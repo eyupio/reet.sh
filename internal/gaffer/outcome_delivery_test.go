@@ -1104,6 +1104,7 @@ func TestAVerifyStagesVerdictsAreRecordedAsEvidence(t *testing.T) {
 	r.s.StartGoalSupervisor()
 	in := deliveryInput(r, false)
 	in.Sessions[0].Stages = []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "merge", Tool: "opencode"}}
+	in.Automation = true // Gaffer decides a delivery only on an outcome it decides for.
 	created, err := r.s.CreateOutcome(r.p.UserID, in)
 	if err != nil {
 		t.Fatal(err)
@@ -1186,10 +1187,36 @@ func driveStages(t *testing.T, r *outcomeRig, id string, done func(store.GafferO
 	}
 }
 
+// verifyInput gives Gaffer the outcome's decisions, since it decides a delivery only then.
 func verifyInput(r *outcomeRig) OutcomeInput {
 	in := deliveryInput(r, false)
+	in.Automation = true
 	in.Sessions[0].Stages = []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "merge", Tool: "opencode"}}
 	return in
+}
+
+// An outcome set to You decide gets no delivery decision from Gaffer, even with
+// every criterion passed: the delivery waits for the person, and says why.
+func TestGafferTakesNoDeliveryDecisionWhenYouDecide(t *testing.T) {
+	r := outcomeFixture(t)
+	passed := `[{"criterion":1,"verdict":"passed","note":"Opened export.csv."},{"criterion":2,"verdict":"passed","note":"Amounts read 12.50."}]`
+	verdictModel(r, func() string { return passed })
+	r.s.StartGoalSupervisor()
+	in := verifyInput(r)
+	in.Automation = false
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	driveStages(t, r, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "ready_to_merge" || p.State == "delivery_review"
+	})
+	p := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "ready_to_merge" || strings.Contains(p.Note, "set to You decide")
+	})
+	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "The verify stage has finished") || !strings.Contains(p.Note, "Nothing merges until you accept it.") {
+		t.Fatalf("Gaffer decided or the note is wrong: state %s note %q deliveries %+v", p.State, p.Note, p.Deliveries)
+	}
 }
 
 // Every criterion passed in the verify stage and there is no pull request to

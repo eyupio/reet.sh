@@ -41,6 +41,7 @@ function fixture(){
   [`/api/v2/terminal/sessions/${sid}/seen`]:{},
   [`/api/v2/terminal/sessions/${sid}/chat/controls`]:{controls:{working:false,waiting:false,model:'worker-model',options:[]}},
   [`/api/v2/terminal/sessions/${sid}/chat/queue`]:request=>{if(request.method()!=='GET')box.workerWrites++;return {queue:[]}},
+  '/api/v2/mcp/connections/7/worker':request=>({worker:{grant:{sessionId:new URL(request.url()).searchParams.get('sessionId')||'',enabled:false,revision:0},allowed:true,needsReview:false},messages:[],sessions:[],scopes:[]}),
   '/api/v2/mcp':{enabled:true,browserEnabled:true,browserScope:'read',canWrite:true,endpoint:'https://example.test/mcp',connections:[{id:7,name:'Desktop client',kind:'bearer',scope:'read',enabled:true,createdAt:now,expiresAt:now+86400000,lastUsedAt:0}]},
  }
  for(const kind of ['mcp','browser']){const prefix=kind==='mcp'?'/api/v2/mcp/connections/7/context':'/api/v2/mcp/browser/context';routes[prefix]=request=>contextRoute(kind,new URL(request.url()).searchParams.get('sessionId')||'')(request);routes[prefix+'/preview']=request=>contextRoute(kind,new URL(request.url()).searchParams.get('sessionId')||'',true)(request)}
@@ -85,9 +86,9 @@ try{
    // Each MCP client and browser subject has separate, explicit grants.
    await chat.getByRole('button',{name:'Close Gaffer',exact:true}).click()
    await w.page.goto(`${base}/account#mcp`)
-   await w.page.getByRole('button',{name:'Context access',exact:true}).click()
-   const mcp=w.page.getByRole('dialog',{name:'Context shared with Desktop client',exact:true})
-   await mcp.getByRole('combobox',{name:'Context scope',exact:true}).selectOption(sid)
+   await w.page.getByRole('button',{name:'Session access',exact:true}).click()
+   const mcp=w.page.getByRole('dialog',{name:'Session access for Desktop client',exact:true})
+   await mcp.getByRole('combobox',{name:'Session',exact:true}).selectOption(sid)
    await mcp.getByLabel('Share event summaries',{exact:true}).check();await mcp.getByLabel('Share message text and code',{exact:true}).check()
    await mcp.getByRole('button',{name:'Preview shared data',exact:true}).click()
    await expect(mcp.getByText('WORKER PRIVATE TITLE',{exact:true})).toBeVisible()

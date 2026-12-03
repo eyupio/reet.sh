@@ -245,11 +245,12 @@ type ContextFleet struct {
 type ContextSessionChoice struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
+	State string `json:"state"`
 }
 
 func (s *Store) ContextSessionChoicesFor(uid int64) ([]ContextSessionChoice, error) {
-	rows, err := s.db.Query(`SELECT id,substr(title,1,160) FROM terminal_sessions t WHERE user_id=? AND structured=1
- AND NOT EXISTS(SELECT 1 FROM terminal_session_archives a WHERE a.session_id=t.id AND a.user_id=t.user_id) ORDER BY updated_at DESC,id LIMIT 100`, uid)
+	rows, err := s.db.Query(`SELECT id,substr(title,1,160),state FROM terminal_sessions t WHERE user_id=? AND structured=1
+ AND NOT EXISTS(SELECT 1 FROM terminal_session_archives a WHERE a.session_id=t.id AND a.user_id=t.user_id) ORDER BY state='running' DESC,updated_at DESC,id LIMIT 100`, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +258,7 @@ func (s *Store) ContextSessionChoicesFor(uid int64) ([]ContextSessionChoice, err
 	out := []ContextSessionChoice{}
 	for rows.Next() {
 		var c ContextSessionChoice
-		if err := rows.Scan(&c.ID, &c.Title); err != nil {
+		if err := rows.Scan(&c.ID, &c.Title, &c.State); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

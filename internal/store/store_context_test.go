@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 func TestContextGrantOwnershipRevisionAndConversationRemoval(t *testing.T) {
@@ -95,5 +97,44 @@ func TestContextGrantCannotEnableGlobalHistoryOrPlainTextWithoutHistory(t *testi
 	}
 	if err := s.CheckContextSubject(uid, "gaffer", c.ID, "", false); !errors.Is(err, ErrNotFound) {
 		t.Fatal("demoted account retained access", err)
+	}
+}
+
+func TestContextSessionChoicesListRunningSessionsFirstWithTheirState(t *testing.T) {
+	s := newStore(t)
+	u, err := s.CreateUser("choices@example.test", "Choices", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _, err := s.EnrollSyncAgent(u.ID, "choices-machine", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps, err := s.BeginRemoteConnectionFor(u.ID, a.ID, strings.Repeat("1", 32), terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "test", TerminalEnabled: true, TerminalControl: true, Readiness: terminalproto.Ready, ACP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := func(id, title string) TerminalSession {
+		row, _, err := s.ReserveTerminalCreateFor(u.ID, a.ID, strings.Repeat(id, 32), caps.Generation, terminalproto.Create{Title: title, Tool: "opencode", Model: "worker", Dir: "/work", Structured: true, Cols: 80, Rows: 24})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.ObserveTerminalStateFor(u.ID, a.ID, row.ID, caps.Generation, terminalproto.Running, nil); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	running := session("2", "Still going")
+	ended := session("3", "Finished later")
+	// The ended session is the more recently updated, so only the ordering by state puts the running one first.
+	if err = s.ObserveTerminalStateFor(u.ID, a.ID, ended.ID, caps.Generation, terminalproto.Exited, new(int)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ContextSessionChoicesFor(u.ID)
+	if err != nil || len(got) != 2 {
+		t.Fatal(got, err)
+	}
+	if got[0].ID != running.ID || got[0].State != "running" || got[1].ID != ended.ID || got[1].State != "exited" {
+		t.Fatal("running session not first, or states not reported", got)
 	}
 }

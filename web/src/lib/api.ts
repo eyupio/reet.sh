@@ -547,11 +547,14 @@ export type ContextSnapshot = {
   session?:{id:string;state?:string;worker?:string;updatedAt?:number;title?:string;goalExcerpt?:string;goalTruncated?:boolean}
   history?:{events:{seq:number;at:number;kind:string;state?:string;toolKind?:string;status?:string;text?:string;truncated?:boolean}[];firstRetainedSeq:number;lastRetainedSeq:number;retainedCount:number;unavailable:boolean;truncated:boolean}
 }
-export type ContextSettingsResponse = { context:ContextState;scopes?:ContextGrant[];sessions?:{id:string;title:string}[] }
+export type SessionChoice = { id:string;title:string;state?:string }
+/** A session in a grant dialog: its title, and its state once it is not running (an ended session cannot take a message). */
+export const sessionChoiceLabel = (s:SessionChoice) => (s.title||s.id)+(s.state&&s.state!=='running'?` (${s.state==='exited'?'ended':s.state})`:'')
+export type ContextSettingsResponse = { context:ContextState;scopes?:ContextGrant[];sessions?:SessionChoice[] }
 export type WorkerGrant = {sessionId:string;enabled:boolean;revision:number;providerId?:string;providerRevision?:number;model?:string}
 export type WorkerMessage = {id:string;sessionId:string;queueId:string;turnId?:string;text:string;state:string;note?:string;revision:number;grantRevision:number;createdAt:number}
 export type WorkerSettings = {grant:WorkerGrant;allowed:boolean;needsReview:boolean;reason?:string;providerId?:string;providerRevision?:number;model?:string}
-export type WorkerSettingsResponse = {worker:WorkerSettings;messages:WorkerMessage[];sessions?:{id:string;title:string}[];scopes?:WorkerGrant[]}
+export type WorkerSettingsResponse = {worker:WorkerSettings;messages:WorkerMessage[];sessions?:SessionChoice[];scopes?:WorkerGrant[]}
 export async function getWorkerSettings(path:string,signal?:AbortSignal):Promise<WorkerSettingsResponse>{return(await req(path,{signal,cache:'no-store'})).json()}
 export async function saveWorkerSettings(path:string,view:WorkerSettings,enabled:boolean,signal?:AbortSignal):Promise<{worker:WorkerSettings}>{return(await req(path,{method:'PUT',body:JSON.stringify({sessionId:view.grant.sessionId,revision:view.grant.revision,enabled,providerId:view.providerId??'',providerRevision:view.providerRevision??0,model:view.model??''}),signal})).json()}
 export async function interruptWorkerMessage(path:string,message:WorkerMessage,signal?:AbortSignal):Promise<{message:WorkerMessage}>{const url=new URL(path,location.origin);url.pathname+=`/messages/${encodeURIComponent(message.id)}/interrupt`;return(await req(url.pathname+url.search,{method:'POST',body:JSON.stringify({revision:message.revision,confirm:true}),signal})).json()}

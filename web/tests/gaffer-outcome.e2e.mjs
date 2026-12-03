@@ -471,10 +471,10 @@ try {
     } finally { await w.context.close() }
   }
   // A crew saved with a Cline provider id reet has no label for still shows that source selected, and saving the crew
-  // from the outcome keeps the same id untouched.
+  // from the outcome keeps the same id untouched, and the verify skills and who accepts deliveries, which it does not show.
   {
     const clineMachines=[{...machines[0],capabilities:{...machines[0].capabilities,acpProvider:true,acpAgents:[...machines[0].capabilities.acpAgents,{tool:'cline',adapter:'cline',state:'available'}]}},machines[1]]
-    const savedCrew={light:{},standard:{},heavy:{tool:'cline',model:'',effort:'',provider:'legacy-provider'}}
+    const savedCrew={light:{},standard:{},heavy:{tool:'cline',model:'',effort:'',provider:'legacy-provider'},verifySkills:['library:check'],acceptDeliveriesMyself:true}
     const f=fixture({crew:savedCrew}),w=await openWorkspace(browser,{width:1280,height:1000,terminalMachines:clineMachines,routes:f.routes})
     watch(w,f.box)
     try {
@@ -489,6 +489,7 @@ try {
       await outcome.getByRole('button',{name:'Save as my crew',exact:true}).click()
       await expect(outcome.getByText('Saved. New outcomes start from this crew.',{exact:true})).toBeVisible()
       expect(f.box.crewSaves[0].heavy).toEqual({tool:'cline',model:'',effort:'',provider:'legacy-provider'})
+      expect(f.box.crewSaves[0].verifySkills).toEqual(['library:check']);expect(f.box.crewSaves[0].acceptDeliveriesMyself).toBe(true)
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }

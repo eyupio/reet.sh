@@ -18,4 +18,9 @@ Tests. Fourth case in `TestGafferAcceptsADeliveryEveryCriterionOfWhichPassed`; t
 `TestTheVerifyStageSendsWorkBackTwiceThenStopsForThePerson`, which still sends back twice; the choice and its save in
 `web/tests/gaffer-settings.e2e.mjs`.
 
+Review follow-up. **Save as my crew** in the outcome dialog (`rememberCrew` in `GafferOutcome.svelte`) sent only what
+the dialog shows, and the crew PUT replaces the whole crew, so it turned **I accept** off and dropped the verify skills
+(the latter already on main since DELIVERY-VERIFY-5). It now carries both from the saved crew; the Cline saved-crew
+scenario in `web/tests/gaffer-outcome.e2e.mjs` checks it, and fails without the fix.
+
 Not done. No per-pipeline or per-outcome switch: the crew is per person, as the design proposed.

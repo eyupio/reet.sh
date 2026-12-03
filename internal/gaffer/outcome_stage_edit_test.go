@@ -324,6 +324,10 @@ func TestAddPipelineStageRefusesWhatItCannotAdd(t *testing.T) {
 			stages: []store.GafferOutcomeStage{{Kind: "code", Tool: "opencode", State: "pending"}},
 			state:  "waiting", at: 0, kind: "code", want: "already has",
 		},
+		"verify without criteria": {
+			stages: []store.GafferOutcomeStage{{Kind: "code", Tool: "opencode", State: "pending"}},
+			state:  "waiting", at: 0, kind: "verify", want: "has none",
+		},
 		"done pipeline": {
 			stages: []store.GafferOutcomeStage{{Kind: "code", Tool: "opencode", State: "done"}},
 			state:  "done", at: 1, kind: "pr", want: "done",

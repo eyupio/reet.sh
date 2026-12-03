@@ -22,3 +22,8 @@ verify skill and checks the saved crew.
 
 Not done. Piece 5 (notification, review banner, disabled Accept). A pipeline launched from a template does not pass
 through `resolveStageSkills`, so its verify stage gets no crew skills (nor pins, as before).
+
+Merged with main's stage editing (STAGE-EDIT-1), which offers every kind in `STAGES`: Verify is offered and accepted
+only for a pipeline with acceptance criteria (`addableStages` in `web/src/lib/factory/stageEdit.ts`,
+`addableStageRefusal` in `internal/gaffer/outcome_stage_edit.go`). A verify stage can still be removed by hand while
+pending; the delivery then waits for the person, as before verify.

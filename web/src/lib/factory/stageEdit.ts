@@ -5,7 +5,7 @@ import { STAGES } from '../gafferOutcome'
 /** The parts of a stage the panel reads. A `GafferOutcomeStage` is one. */
 export type EditableStage = { kind: string; part?: string; state: string; name?: string; sessionId?: string; conversationId?: string }
 /** The parts of a pipeline the panel reads. A `GafferOutcomeSession` is one. */
-export type EditablePipeline = { state: string; stage?: number; stages?: readonly EditableStage[]; pathwayId?: string; archivedAt?: number }
+export type EditablePipeline = { state: string; stage?: number; stages?: readonly EditableStage[]; pathwayId?: string; archivedAt?: number; criteria?: readonly unknown[] }
 
 const order = (kind: string): number => STAGES.findIndex(stage => stage.kind === kind)
 
@@ -43,7 +43,8 @@ export function stageRemoveBlocker(pipeline: EditablePipeline, index: number, ar
 }
 
 /** The stages the pipeline does not have, in pipeline order. Nothing is offered for a pathway, a done pipeline, or one
- *  holding a custom stage; once a stage has started, only stages that run after the stage in hand. */
+ *  holding a custom stage; once a stage has started, only stages that run after the stage in hand. Verify only for a
+ *  pipeline with acceptance criteria, which it checks. */
 export function addableStages(pipeline: EditablePipeline, archived = false): { kind: string; label: string }[] {
   const stages = pipeline.stages ?? []
   if (archived || pipeline.archivedAt || pipeline.state === 'done' || pipeline.pathwayId) return []
@@ -52,5 +53,5 @@ export function addableStages(pipeline: EditablePipeline, archived = false): { k
   const at = Math.min(pipeline.stage ?? 0, stages.length - 1)
   const started = (pipeline.stage ?? 0) > 0 || stages[at]?.state !== 'pending'
   const after = started ? order(stages[at].kind) : -1
-  return STAGES.filter(stage => !have.has(stage.kind) && order(stage.kind) > after).map(stage => ({ kind: stage.kind, label: stage.label }))
+  return STAGES.filter(stage => !have.has(stage.kind) && order(stage.kind) > after && (stage.kind !== 'verify' || !!pipeline.criteria?.length)).map(stage => ({ kind: stage.kind, label: stage.label }))
 }

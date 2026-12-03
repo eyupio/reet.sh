@@ -2,6 +2,7 @@ package terminalproto
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -30,7 +31,9 @@ type TerminalCommand struct {
 
 func (TerminalCommand) kind() string { return "terminal_command" }
 func (r TerminalCommand) valid() bool {
-	return strings.TrimSpace(r.Command) != "" && len(r.Command) <= MaxTerminalCommandBytes && utf8.ValidString(r.Command) && !strings.ContainsRune(r.Command, 0)
+	// tmux types the command literally, so a carriage return, newline or escape would make one approved command several.
+	return strings.TrimSpace(r.Command) != "" && len(r.Command) <= MaxTerminalCommandBytes && utf8.ValidString(r.Command) &&
+		!strings.ContainsFunc(r.Command, func(c rune) bool { return c != '\t' && unicode.IsControl(c) })
 }
 
 // Validate applies the protocol's own rules to a command.

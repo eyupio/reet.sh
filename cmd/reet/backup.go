@@ -136,6 +136,10 @@ func backupRun(args []string, out io.Writer) error {
 	if given {
 		fmt.Fprintln(out, "It is sealed with the password you gave, which is not stored here; the stored copy password was not used or changed.")
 	}
+	if item.Problem != "" {
+		// Recorded as a failed run, so a script calling this must see a failure too.
+		return errors.New(item.Problem)
+	}
 	if len(item.Remotes) == 0 {
 		fmt.Fprintln(out, "It is on this machine; no destination confirmed a copy.")
 	}
@@ -146,12 +150,12 @@ func backupRun(args []string, out io.Writer) error {
 // password. The file form accepts - for standard input.
 func passwordFlags(f *flag.FlagSet) (file, literal *string) {
 	return f.String("password-file", "", "read the copy password from this file, or - for standard input"),
-		f.String("password", "", "the copy password, for a copy protected with one")
+		f.String("password", "", "deprecated, use --password-file: the copy password, for a copy protected with one")
 }
 
 func passphraseFlags(f *flag.FlagSet) (file, literal *string) {
 	return f.String("passphrase-file", "", "read the escrow passphrase from this file, or - for standard input"),
-		f.String("passphrase", "", "the escrow passphrase")
+		f.String("passphrase", "", "deprecated, use --passphrase-file: the escrow passphrase")
 }
 
 func readPassword(file, literal string) (string, error) {
@@ -159,6 +163,8 @@ func readPassword(file, literal string) (string, error) {
 		return "", errors.New("give either --password or --password-file, not both")
 	}
 	if literal != "" {
+		// Kept working for scripts that use it; run and import never took one.
+		fmt.Fprintln(os.Stderr, "A secret given as an argument shows in the process list and shell history; give it with --password-file or --passphrase-file instead.")
 		return literal, nil
 	}
 	if file == "" {

@@ -129,6 +129,12 @@ func TestBranchesPruneYesDeletesOnlyTheSafe(t *testing.T) {
 	if err := branchesGitErr(repo, "rev-parse", "--verify", "--quiet", "refs/heads/wip"); err != nil {
 		t.Fatal("wip was deleted")
 	}
+	// Nothing left to prune: a caller of --yes --json still gets a result it can read.
+	code, out = branchesRun(t, "prune", "--dir", repo, "--yes", "--json")
+	result = terminalproto.BranchPruneResult{}
+	if err := json.Unmarshal([]byte(out), &result); code != branchesOK || err != nil || len(result.Deleted) != 0 {
+		t.Fatalf("a second prune: exit %d, %v, %q", code, err, out)
+	}
 }
 
 func TestBranchesPruneWithoutYesChangesNothing(t *testing.T) {

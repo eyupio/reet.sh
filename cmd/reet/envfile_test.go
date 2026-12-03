@@ -65,13 +65,20 @@ func TestTerminalStartReusesEnvConfiguration(t *testing.T) {
 }
 func TestServerEnvLoadingPreservesExplicitOverrides(t *testing.T) {
 	file := filepath.Join(t.TempDir(), ".env")
-	if err := os.WriteFile(file, []byte("REET_PUBLIC_URL='https://from-file.example' # comment\nREET_AUTH=accounts\nIGNORED_KEY=value\n"), 0600); err != nil {
+	if err := os.WriteFile(file, []byte("REET_PUBLIC_URL='https://from-file.example' # comment\nREET_AUTH=accounts\nIGNORED_KEY=value\nSKILLS_SH_TOKEN=skills\nOLLAMA_API_KEY=ollama\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("REET_PUBLIC_URL", "https://explicit.example")
 	t.Setenv("REET_AUTH", "accounts")
+	t.Setenv("SKILLS_SH_TOKEN", "")
+	os.Unsetenv("SKILLS_SH_TOKEN")
+	t.Setenv("OLLAMA_API_KEY", "")
+	os.Unsetenv("OLLAMA_API_KEY")
 	if err := applyServerEnvFile(file); err != nil {
 		t.Fatal(err)
+	}
+	if os.Getenv("SKILLS_SH_TOKEN") != "skills" || os.Getenv("OLLAMA_API_KEY") != "ollama" {
+		t.Fatal("the two unprefixed keys .env.example offers did not reach the server")
 	}
 	if os.Getenv("REET_PUBLIC_URL") != "https://explicit.example" {
 		t.Fatal("exported origin overwritten")

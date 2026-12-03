@@ -779,3 +779,36 @@ func TestAStoppedWaitNeedsALookNotAReview(t *testing.T) {
 		t.Fatalf("stopped wait: calls=%d %q %q", calls.Load(), row.State, row.Note)
 	}
 }
+
+// A goal that found nothing new put its next look 15 seconds off. The worker's own change (its turn ending, an
+// approval answered) brings that look forward at once, and wakes the supervisor to take it.
+func TestAWorkersChangeBringsItsGoalsNextLookForward(t *testing.T) {
+	s, st, p := settingsFixture(t)
+	s.SetWorker(&goalWorker{fakeWorker: fakeWorker{st: st}, accept: true})
+	var calls atomic.Int32
+	fake := fakeGoalProvider(&calls)
+	defer fake.Close()
+	_, g := goalFixture(t, s, st, p, fake.URL, 2)
+	s.reviewDueGoals(context.Background())
+	waiting, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
+	if waiting.NextAt <= time.Now().UnixMilli()+5000 {
+		t.Fatal("the idle goal was not put off", waiting.NextAt)
+	}
+	s.goalWake = make(chan struct{}, 1)
+	s.WorkerChanged(p.UserID, g.SessionID)
+	if due, err := st.DueGafferGoals(time.Now().UnixMilli()); err != nil || len(due) != 1 || due[0].ID != g.ID {
+		t.Fatal("the goal was not made due", due, err)
+	}
+	select {
+	case <-s.goalWake:
+	default:
+		t.Fatal("the supervisor was not woken")
+	}
+	// Another session's change moves nothing.
+	other, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
+	s.reviewDueGoals(context.Background())
+	s.WorkerChanged(p.UserID, "no-such-session")
+	if again, _ := st.GafferGoalFor(p.UserID, g.ConversationID); again.NextAt < other.NextAt || len(s.goalWake) != 0 {
+		t.Fatal("a change in another session woke this goal", again.NextAt, other.NextAt)
+	}
+}

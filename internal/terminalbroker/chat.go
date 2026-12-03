@@ -957,6 +957,13 @@ func (b *Broker) saveChatAttention(uid int64, session string, l *chatLog) {
 	st, compAt, held := l.lastState, l.completedAt, l.heldSinceLocked()
 	l.mu.Unlock()
 	_ = b.st.SetTerminalChatStateFor(uid, session, actAt, waitAt, st, compAt, held)
+	// Told after the state is stored, so whoever looks finds it.
+	b.mu.Lock()
+	changed := b.chatChanged
+	b.mu.Unlock()
+	if changed != nil {
+		changed(uid, session)
+	}
 }
 
 // heldSinceLocked is when the chat began holding work, while it holds any.

@@ -212,6 +212,17 @@ func (s *Service) ControlGoal(uid int64, cid string, revision int64, action stri
 	s.wakeGoals()
 	return s.Goal(uid, cid)
 }
+
+// WorkerChanged is told that a working chat's state was stored: a turn began or
+// ended, or an approval or question was asked or answered. The goals following
+// that session are looked at now. Without it a goal waits out the look it last
+// chose (15 seconds) and then the next supervisor tick. The look makes no model
+// request unless the worker has made progress that Gaffer has not reviewed.
+func (s *Service) WorkerChanged(uid int64, session string) {
+	if n, err := s.store.QuickenGafferGoals(uid, session, time.Now().UnixMilli()); err == nil && n > 0 {
+		s.wakeGoals()
+	}
+}
 func (s *Service) wakeGoals() {
 	if s.goalWake != nil {
 		select {

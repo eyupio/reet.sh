@@ -2,7 +2,7 @@
   import Skeleton from './Skeleton.svelte'
   import { onMount } from 'svelte'
   import { getSyncState, UnauthorizedError, type Machine } from './api'
-  import { folderProjectList, terminalMachines, terminalSessions, updateFolderProject, type FolderProject, type TerminalMachine, type TerminalSession } from './terminal/api'
+  import { folderProjectList, terminalMachines, terminalSessions, TerminalError, updateFolderProject, type FolderProject, type TerminalMachine, type TerminalSession } from './terminal/api'
   import StartAgentDialog from './StartAgentDialog.svelte'
   import BranchPruneDialog from './home/BranchPruneDialog.svelte'
   import { projectRunning } from './home'
@@ -81,7 +81,7 @@
       projects = before
       if (menu?.project.id === project.id) menu = { ...menu, project }
       if (signOut(e)) return
-      notice = { text: e instanceof Error ? e.message : 'That colour could not be saved. Try again.' }
+      notice = { text: e instanceof TerminalError ? e.message : 'That colour could not be saved. Try again.' }
     }
   }
 

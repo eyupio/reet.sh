@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ApiError, saveAdminSso } from './api'
+  import { ApiError, saveAdminSso, signInEnded } from './api'
   import { adminRows, ssoBodyFrom, ssoFormFrom, ssoHelp, ssoRefusalField, type AdminSso, type SsoField, type SsoForm } from './sso'
 
   // `initial` is the status the page read beside its own, so the panel is there when the page first shows. Null (not read,
@@ -29,6 +29,7 @@
       ssoForm = ssoFormFrom(ssoStatus)
       ssoSaved = 'Saved. The next sign-in follows these settings.'
     } catch (err) {
+      if (signInEnded(err)) return
       const field = err instanceof ApiError ? ssoRefusalField(err.field) : ''
       ssoFieldError = { field, message: err instanceof Error ? err.message : 'Could not save.' }
     } finally {

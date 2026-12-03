@@ -3,7 +3,7 @@
 
 export type FixKind = 'conflicts' | 'checks' | 'threads'
 
-// The composer's textarea has maxlength="2000"; a longer paste is silently cut.
+// The composer refuses a message over 2,000 bytes, so a prefill stays under it.
 const LIMIT = 2000
 const NAME_LIMIT = 60
 const NAMES_SHOWN = 3

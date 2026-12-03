@@ -317,20 +317,23 @@
     formMessage = ''
   }
 
+  // A slower answer for an agent no longer chosen is dropped, so the picker only lists the chosen agent's models.
+  let addRead = 0
   async function readAddModels(tool: string) {
     if (!tool) return
+    const mine = ++addRead
     addLoading = true; addError = ''
     try {
       const answer = await allModels(tool, life.signal)
-      if (life.signal.aborted) return
+      if (life.signal.aborted || mine !== addRead) return
       addMachines = answer.machines ?? []
     } catch (e) {
-      if (life.signal.aborted) return
+      if (life.signal.aborted || mine !== addRead) return
       addMachines = []
       addError = "Couldn't read your machines' saved models just now. Favourites, suggestions and Other still work."
       fail(e)
     } finally {
-      if (!life.signal.aborted) addLoading = false
+      if (!life.signal.aborted && mine === addRead) addLoading = false
     }
   }
 
@@ -340,6 +343,7 @@
     await readAddModels(addTool)
   }
   function addToolChanged() {
+    addRead++; addLoading = false
     addPickerOpen = false
     addMachines = []
     addError = ''

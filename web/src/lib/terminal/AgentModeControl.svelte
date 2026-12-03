@@ -3,6 +3,7 @@
   // means for the person, because "agent" never asks and a refused request is silent. The mode is shown only as the machine last
   // confirmed it; after a switch the machine did not confirm, no mode is shown as active and the person is told to choose one.
   import { yoloModeMeaning } from '../launch/yoloWording'
+  import { TerminalError } from './api'
   let { tool, modes, current, disabled = false, yolo = false, onchoose }: {
     tool: string
     modes: string[]
@@ -29,7 +30,7 @@
     if (busy || disabled || mode === current) return
     busy = mode; problem = ''
     try { await onchoose(mode) }
-    catch (e) { problem = e instanceof Error ? e.message : 'The mode could not be changed. Try again.' }
+    catch (e) { problem = e instanceof TerminalError ? e.message : 'The mode could not be changed. Try again.' }
     finally { busy = '' }
   }
 </script>

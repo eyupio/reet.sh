@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatWhen } from './time'
   import Skeleton from './Skeleton.svelte'
   import { onMount, tick } from 'svelte'
   import {
@@ -56,6 +57,9 @@
   // shortcut: the server names no code for "this copy needs a password", so the sentence is read; branch on ApiError.code once it sends one.
   const needsPassword = (text: string) => text.toLowerCase().includes('password')
   let restoreFor = $state<BackupItem | null>(null)
+  let restoreBanner = $state<HTMLElement>()
+  // Restore is pressed on a row that can be far down the list; bring its question to the person.
+  $effect(() => { if (restoreFor && restoreBanner) restoreBanner.focus() })
   let fence = $state<Fence>(fenceWatch.get())
   const isOwner = $derived(admin && role === 'owner')
   let copySearch = $state('')
@@ -106,7 +110,9 @@
     return fenceWatch.subscribe((next) => (fence = next))
   })
 
-  async function load(quiet = false) {
+  // A quiet read keeps the page in place after an action; the schedule form is refilled only on a full read and after
+  // it is saved, so what the person is typing there survives the others.
+  async function load(quiet = false, reseed = !quiet) {
     if (!quiet) loading = true
     try {
       status = await getBackupStatus(admin)
@@ -116,7 +122,7 @@
         if (features.fence) await getFence().then((f) => fenceWatch.set(f)).catch(() => {})
       }
       const every = status.settings.everySeconds
-      form = {
+      if (reseed) form = {
         every: everyText(every), keep: String(status.settings.keep), destination: status.settings.destination || 'both',
         compression: status.settings.compression || 'gzip', password: '', removePassword: false,
       }
@@ -169,7 +175,7 @@
       const password = form.removePassword ? '' : form.password.trim() ? form.password : undefined
       await saveBackupSettings(admin, everySeconds(form.every), Number(form.keep), form.destination, form.compression, password)
       saved = 'Saved. It applies to the next copy.'
-      await load()
+      await load(true, true)
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
       onerror?.(e)
@@ -195,7 +201,7 @@
     try {
       const item = await runBackupNow(admin)
       saved = `Took ${item.id}. ${item.local ? (item.remotes.length ? 'Stored on this machine and off-site.' : 'Stored on this machine.') : 'Stored off-site; no local copy retained.'}`
-      await load()
+      await load(true)
       if (status?.settings.destination === 'remote' && item.local && !item.remotes.length) {
         saved = ''
         error = 'The off-site upload failed. A recovery copy was kept on this machine. Check Destinations and retry the upload.'
@@ -230,7 +236,7 @@
     busy = `delete:${item.id}`
     try {
       await deleteBackup(admin, item.id)
-      await load()
+      await load(true)
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
       onerror?.(e)
@@ -320,7 +326,7 @@
       editing = null
       remoteCheck = null
       saved = 'Destination saved.'
-      await load()
+      await load(true)
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       remoteError = message
@@ -336,7 +342,7 @@
     busy = `remote:${r.name}`
     try {
       await deleteBackupRemote(admin, r.name)
-      await load()
+      await load(true)
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
       onerror?.(e)
@@ -368,7 +374,7 @@
         : failed
           ? `Nothing was copied. ${Object.values(out.errors).join('; ')}`
           : 'Every destination already holds every copy.'
-      await load()
+      await load(true)
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
       onerror?.(e)
@@ -388,7 +394,7 @@
       const total = (out.removed?.length ?? 0) + remote
       const failed = remotes.filter((r) => r.error)
       saved = `Removed ${total} ${total === 1 ? 'copy' : 'copies'}.${failed.length ? ` ${failed.map((r) => `${r.name}: ${r.error}`).join('; ')}` : ''}`
-      await load()
+      await load(true)
       if (openCopies) await loadCopies(openCopies, true)
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
@@ -404,7 +410,7 @@
     try {
       await deleteBackupRemoteCopy(admin, name, item.id)
       await loadCopies(name, true)
-      await load()
+      await load(true)
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
       onerror?.(e)
@@ -455,20 +461,7 @@
     return `${v.toFixed(i === 0 ? 0 : 1)} ${units[i]}`
   }
 
-  function when(ms?: number): string {
-    if (!ms) return 'never'
-    const opts: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
-    if (timeZone) opts.timeZone = timeZone
-    try {
-      const d = new Date(ms)
-      if (dateFormat === 'dmy') return d.toLocaleString('en-GB', opts)
-      if (dateFormat === 'mdy') return d.toLocaleString('en-US', opts)
-      if (dateFormat === 'ymd') return d.toLocaleString('sv-SE', opts)
-      return d.toLocaleString(undefined, opts)
-    } catch {
-      return new Date(ms).toLocaleString()
-    }
-  }
+  const when = (ms?: number): string => ms ? formatWhen(ms, timeZone, dateFormat) : 'never'
 
   const copyItems = $derived(status?.items ?? [])
   const locations = $derived(backupCopyScopeCounts(copyItems))
@@ -518,7 +511,7 @@
   {#if loading}
     <Skeleton label="Loading backups…" shape="rows" count={4} />
   {:else if !status}
-    <p class="notice bad" role="alert">{error || 'Could not load the backups.'}</p>
+    <p class="notice bad" role="alert">{error || 'Could not load the backups.'} <button type="button" class="btn quiet" onclick={() => void load()}>Try again</button></p>
   {:else}
     {#if error}<p class="notice bad" role="alert">{error}</p>{/if}
     {#if saved}<p class="notice good" role="status">{saved}</p>{/if}
@@ -628,7 +621,7 @@
     {:else if current === 'copies'}
       {#if status.unreachable?.length}<p class="notice bad" role="alert">Could not list {status.unreachable.join(', ')}. Off-site counts may be incomplete.</p>{/if}
       {#if restoreFor}
-        <div class="banner" role="note">
+        <div class="banner" role="note" tabindex="-1" bind:this={restoreBanner}>
           {#if admin}
             <strong>Restore {restoreFor.id}?</strong> Stop reet, then on its machine run:
             <div class="cmdline"><code>reet backup restore --yes {restoreFor.id}</code><CopyButton text={`reet backup restore --yes ${restoreFor.id}`} compact /></div>
@@ -654,7 +647,7 @@
                   }
                   saved = `Restored ${r.restored} skills from ${restoreFor!.id}.`
                   restoreFor = null
-                  await load()
+                  await load(true)
                 } catch (e) {
                   error = e instanceof Error ? e.message : String(e)
                   onerror?.(e)

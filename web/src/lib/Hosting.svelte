@@ -1,7 +1,7 @@
 <script lang="ts">
   import Skeleton from './Skeleton.svelte'
   import { onMount } from 'svelte'
-  import { getHosting, claimPublishingUsername, saveHostedSkill, renameHostedSkill, deleteHostedSkill, getSkillContent, saveSkillContent, type HostedSkill, type SkillContent } from './api'
+  import { getHosting, claimPublishingUsername, signInEnded, saveHostedSkill, renameHostedSkill, deleteHostedSkill, getSkillContent, saveSkillContent, type HostedSkill, type SkillContent } from './api'
   import { MAX_BUNDLE_BYTES, addPrefix, parseFrontmatter, prepareImports, renameSkillContent, sanitizeSkillName, uniqueSkillName, type ImportInput, type PreparedImport } from './skillImport'
   import PageHeader from './PageHeader.svelte'
   import CopyButton from './CopyButton.svelte'
@@ -23,6 +23,7 @@
   let loading = $state(true)
   let busy = $state(false)
   let error = $state('')
+  let loadFailed = $state(false)
   let notice = $state('')
   let deleting = $state<HostedSkill | null>(null)
   let discardPrompt = $state<{ title: string; body: string; label: string; run: () => void } | null>(null)
@@ -71,7 +72,13 @@
       else if (params.has('import') && username && canWrite) openImport()
     })
   })
-  function fail(e: unknown) { error = e instanceof Error ? e.message : String(e) }
+  function fail(e: unknown) { if (!signInEnded(e)) error = e instanceof Error ? e.message : String(e) }
+  // Leaving the page, by a link or a reload, would drop unsaved writing without a word; moving inside it already asks.
+  $effect(() => {
+    const unload = (event: BeforeUnloadEvent) => { if (dirty || itemDirty) { event.preventDefault(); event.returnValue = '' } }
+    addEventListener('beforeunload', unload)
+    return () => removeEventListener('beforeunload', unload)
+  })
 
   // A library skill edited by its item (imported, or kept from a machine): its SKILL.md as reet holds it, saved as the
   // skill's next revision against the revision it was read at. Its other files are kept as they are.
@@ -102,7 +109,7 @@
       const md = item.files.find(f => f.path === 'SKILL.md')
       itemText = itemBase = md ? fromBase64(md.data) : `---\nname: ${item.name}\ndescription: Describe what this skill does and when to use it.\n---\n\n`
     } catch (e) {
-      itemError = e instanceof Error ? e.message : String(e)
+      if (!signInEnded(e)) itemError = e instanceof Error ? e.message : String(e)
     } finally {
       loading = false
     }
@@ -135,8 +142,9 @@
   }
   function track(skill: HostedSkill) { baseline = fingerprint(skill) }
   async function load() {
-    try { const data = await getHosting(); username = data.username; prefix = data.prefix ?? ''; skills = data.skills }
-    catch (e) { fail(e) } finally { loading = false }
+    loadFailed = false
+    try { const data = await getHosting(); username = data.username; prefix = data.prefix ?? ''; skills = data.skills; error = '' }
+    catch (e) { fail(e); loadFailed = true } finally { loading = false }
   }
   async function claim(event: SubmitEvent) {
     event.preventDefault(); busy = true; error = ''; notice = ''
@@ -404,7 +412,7 @@
   async function remove() {
     if (!deleting) return
     const slug = deleting.slug; deleting = null; busy = true; error = ''
-    try { await deleteHostedSkill(slug); skills = skills.filter(s => s.slug !== slug); if (editor?.slug === slug) editor = null; notice = 'Skill deleted. Its public page and install files are no longer available.' }
+    try { await deleteHostedSkill(slug); skills = skills.filter(s => s.slug !== slug); if (originalSlug === slug) { editor = null; originalSlug = '' } notice = 'Skill deleted. Its public page and install files are no longer available.' }
     catch (e) { fail(e) } finally { busy = false }
   }
 </script>
@@ -446,6 +454,8 @@
       </form>
     {/if}
   </section>
+{:else if loadFailed}
+  <p class="notice">Your skills could not be read, so nothing is shown. <button type="button" class="btn quiet" onclick={() => { loading = true; void load() }}>Try again</button></p>
 {:else if !username}
   <section class="panel">
     <h2>What publishing gives you</h2>

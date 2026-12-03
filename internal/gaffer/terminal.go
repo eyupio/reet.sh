@@ -6,7 +6,6 @@ import (
 	"errors"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -196,7 +195,7 @@ func (s *Service) terminalToolsFor(uid int64, session string) map[string]HostToo
 	mode := s.terminalMode(uid, session)
 	run := HostTool{
 		Name: "reet_terminal_run", Title: "Run a terminal command",
-		Description: "Type one command into this terminal session and press Enter. The command is exact; nothing is expanded or rewritten.",
+		Description: "Type one command, on one line, into this terminal session and press Enter. The command is exact; nothing is expanded or rewritten. Newlines, carriage returns and other control characters except tab are refused.",
 		Parameters:  json.RawMessage(`{"type":"object","properties":{"command":{"type":"string","minLength":1,"maxLength":8000}},"required":["command"],"additionalProperties":false}`),
 		Mode:        "allow",
 	}
@@ -241,8 +240,8 @@ func terminalAction(conversation store.GafferConversation, name, args string) (T
 		}
 		action.Kind, action.View, action.Path = "inspect", in.View, in.Path
 	case "reet_terminal_run":
-		if strings.TrimSpace(in.Command) == "" || len(in.Command) > terminalproto.MaxTerminalCommandBytes || !utf8.ValidString(in.Command) || strings.ContainsRune(in.Command, 0) {
-			return TerminalAction{}, invalid("tool", "Write one command of up to 8,000 UTF-8 bytes without NUL characters.")
+		if (terminalproto.TerminalCommand{Command: in.Command}).Validate() != nil {
+			return TerminalAction{}, invalid("tool", "Write one command on one line, of up to 8,000 UTF-8 bytes, with no control characters other than tab.")
 		}
 		action.Kind, action.Command = "command", in.Command
 	default:

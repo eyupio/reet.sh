@@ -143,7 +143,7 @@
       {#if canManageTags}
         <section class="tool-card organise" aria-labelledby="organise-title">
           <h3 id="organise-title">A little order</h3>
-          <p>Rename or merge tags across your whole library.</p>
+          <p>Rename or merge tags for everyone on this reet.</p>
           <button type="button" class="btn" onclick={() => (showTags = true)}>Manage tags</button>
         </section>
       {/if}

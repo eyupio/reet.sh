@@ -167,7 +167,7 @@ test('the queue sends its first message, drops it and says how many wait', async
 test('a message that was not sent halts the queue and keeps it', async () => {
   const { state, dispatch } = drain([entry('q1')], async () => false)
   await dispatch()
-  assert.deepEqual(state.halted, ['The queued message was not sent. Retry, edit or remove it.'])
+  assert.deepEqual(state.halted, ['The queued message may not have been sent. Check the chat, then retry, edit or remove it.'])
   assert.deepEqual(state.queue.map(i => i.id), ['q1'])
   assert.equal(state.sent.length, 0)
   assert.equal(state.busy, false)

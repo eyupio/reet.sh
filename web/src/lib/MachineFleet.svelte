@@ -80,6 +80,8 @@
   // The settings dialog and the review read the live snapshot by host and id,
   // so a change made inside them shows there at once instead of in a stale copy.
   let settingsHost = $state('')
+  // What a change made from the settings dialog came to, said inside it: the page's toasts sit behind the modal.
+  let settingsLine = $state<{ text: string; bad: boolean } | null>(null)
   let review = $state<{ agentId: string; initial: 'dev' | 'latest' } | null>(null)
   const settingsMachine = $derived(machines.find((machine) => machine.host === settingsHost))
   const toneRank: Record<string, number> = { action: 0, review: 1, working: 2, attention: 3, setup: 4, synced: 5 }
@@ -211,10 +213,12 @@
   async function run(key: string, fn: () => Promise<SyncState>): Promise<boolean> {
     if (busy) return false
     busy = key
+    settingsLine = null
     try {
       onupdate(await fn())
       return true
     } catch (error) {
+      if (settingsHost) settingsLine = { text: error instanceof Error ? error.message : String(error), bad: true }
       onerror(error)
       return false
     } finally {
@@ -293,9 +297,11 @@
   }
   async function toggleAutoUpdate(agent: SyncAgent, enabled: boolean) {
     if (await run(`auto-update-${agent.id}`, () => controlSyncAgent(agent.id, enabled ? 'auto-update-on' : 'auto-update-off'))) {
-      onnotice(enabled
+      const text = enabled
         ? `Automatic updates enabled for ${agent.host}. The controller will move it to the latest ${agentUpdateTarget(agent) === 'dev' ? 'dev' : 'release'} build and verify it before reporting back.`
-        : `Automatic updates disabled for ${agent.host}. Manual updates still work.`)
+        : `Automatic updates disabled for ${agent.host}. Manual updates still work.`
+      if (settingsHost) settingsLine = { text, bad: false }
+      onnotice(text)
     }
   }
   function askForgetMachine(machine: Machine) {
@@ -335,7 +341,7 @@
       <label class="fleet-search"><span class="vh">Search machines</span>
         <input type="search" bind:value={fleetQuery} placeholder="Search machines or skills" aria-label="Search machines" />
       </label>
-      {#if machines.length > 6}
+      {#if machines.length > 6 || fleetFilter !== 'all'}
         <label class="fleet-status">Status
           <select bind:value={fleetFilter}>
             <option value="all">All machines</option>
@@ -527,13 +533,14 @@
     terminal={terminals?.find((item) => item.host === settingsMachine.host)}
     releases={snapshot.releases}
     busy={!!busy}
+    line={settingsLine}
     onautoupdate={(enabled) => { if (enrolled) void toggleAutoUpdate(enrolled, enabled) }}
     onpause={() => { if (enrolled) void pause(enrolled) }}
     onswitch={() => { if (enrolled) openReview(enrolled, enrolled.version === 'dev' ? 'latest' : 'dev') }}
     onrevoke={revokeFromSettings}
     onforget={forgetFromSettings}
     onforgetscope={forgetScopeFromSettings}
-    onclose={() => (settingsHost = '')}
+    onclose={() => { settingsHost = ''; settingsLine = null }}
   />
 {/if}
 

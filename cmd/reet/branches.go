@@ -166,6 +166,9 @@ func branchesPrune(args []string, in io.Reader, out io.Writer) int {
 	if len(safe) == 0 {
 		if !*asJSON {
 			fmt.Fprintln(out, "\nNothing is safe to prune.")
+		} else if !nonApply {
+			// A caller of --yes --json reads one result object, empty or not.
+			_ = json.NewEncoder(out).Encode(terminalproto.BranchPruneResult{})
 		}
 		return branchesOK
 	}

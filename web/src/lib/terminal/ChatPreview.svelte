@@ -1,7 +1,7 @@
 <script lang="ts">
  import { onMount } from 'svelte'
  import type { ChatPreviewRef } from '../chat'
- import { chatPreview } from './api'
+ import { chatPreview, TerminalError } from './api'
  import ImageLightbox from './ImageLightbox.svelte'
  let { session, preview, onresize }: { session: string; preview: ChatPreviewRef; onresize?: () => void } = $props()
  let element: HTMLElement
@@ -20,7 +20,7 @@
    if (blob.size !== preview.size || blob.type !== preview.mime) throw new Error('This image preview could not be verified.')
    url = URL.createObjectURL(blob)
   } catch (e) {
-   if (alive && own === revision && !request?.signal.aborted) problem = e instanceof Error ? e.message : 'Couldn’t load this preview. Try again.'
+   if (alive && own === revision && !request?.signal.aborted) problem = e instanceof TerminalError ? e.message : 'Couldn’t load this preview. Try again.'
   } finally { if (alive && own === revision) loading = false }
  }
  function retire() { if (url && element) reserved = element.getBoundingClientRect().height; ++revision; request?.abort(); loading = false; if (!expanded) release() }

@@ -111,8 +111,16 @@ func (s *server) join(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "invite not found or expired")
 		return
 	}
+	if len(strings.TrimSpace(in.Name)) > 100 {
+		writeErr(w, 400, "name is too long")
+		return
+	}
 	if len(in.Password) < 8 {
 		writeErr(w, 400, "password must be at least 8 characters")
+		return
+	}
+	if len(in.Password) > 1024 {
+		writeErr(w, 400, "password is too long")
 		return
 	}
 	hash, err := auth.HashPassword(in.Password)

@@ -10,7 +10,7 @@
   import { controlSyncAgent, forgetMachine, getSyncState, loadSyncSkills, retryMachineSkills, UnauthorizedError, updateSyncAgent, type ReleaseInfo, type SyncAgent, type SyncMachine, type SyncSkills } from '../api'
   import { describeError } from '../contentReview'
   import { formatWhen } from '../time'
-  import { activityText, ago, andList, groupActivity, ledeText, machineLine, pageSentence } from './syncPage'
+  import { activityText, ago, agoInText, andList, groupActivity, ledeText, machineLine, pageSentence } from './syncPage'
 
   // Sync: one sentence for every machine, a row per machine and what the machines did lately. Each machine follows the
   // library unless it is paused; the switch is the only choice a machine has. A machine that failed a skill offers Retry,
@@ -53,7 +53,7 @@
     error = describeError(e)
   }
 
-  async function read(quiet = false) {
+  async function read() {
     reading++
     try {
       // A blocked machine is either not allowed to write skills or locked by its owner; only the agent list says which.
@@ -66,7 +66,8 @@
       loadError = ''
     } catch (e) {
       if (e instanceof UnauthorizedError) return fail(e)
-      if (!quiet || !data) loadError = describeError(e)
+      // A failed refresh keeps the last read on screen, and says how old it is.
+      loadError = describeError(e)
     } finally {
       reading--
     }
@@ -80,7 +81,7 @@
     error = ''
     try {
       message = await fn()
-      await read(true)
+      await read()
     } catch (e) {
       fail(e)
     } finally {
@@ -126,7 +127,7 @@
   onMount(() => {
     void read()
     const poll = setInterval(() => {
-      if (document.visibilityState === 'visible' && !review && !reading) void read(true)
+      if (document.visibilityState === 'visible' && !review && !reading) void read()
     }, POLL_MS)
     return () => {
       destroyed = true
@@ -146,7 +147,10 @@
 
   {#if loadError && !data}
     <p class="notice bad" role="alert">Couldn't read your machines: {loadError}</p>
-  {:else if data}
+  {:else if !data}
+    <p class="notice" role="status">Reading your machines…</p>
+  {:else}
+    {#if loadError}<p class="notice bad" role="alert">Couldn't refresh: {loadError} Showing what was read {agoInText(now, Date.now())}.</p>{/if}
     <div class="grid">
       <section aria-labelledby="sync-machines-title">
         <h2 id="sync-machines-title" class="label">Machines</h2>

@@ -278,3 +278,91 @@ func TestDeletingGroupRevokesInheritedAccessButKeepsLists(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSkillCardsNameOnlyListsThePersonCanOpen(t *testing.T) {
+	s := newStore(t)
+	owner, _ := s.DefaultOwner()
+	creator, _ := s.CreateUser("creator@example.com", "Creator", "member", "hash")
+	alice, _ := s.CreateUser("alice@example.com", "Alice", "member", "hash")
+	teammate, _ := s.CreateUser("teammate@example.com", "Teammate", "member", "hash")
+	mallory, _ := s.CreateUser("mallory@example.com", "Mallory", "member", "hash")
+	viewer, _ := s.CreateUser("viewer@example.com", "Read only", "viewer", "hash")
+	group, err := s.CreateGroup(creator.ID, "member", "Engineering", "team", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetGroupMember(creator.ID, "member", group.ID, teammate.Email, "member", false); err != nil {
+		t.Fatal(err)
+	}
+	r := mustRef(t, "a/b/alpha")
+	s.UpsertFor(creator.ID, r, Patch{})
+	audiences := map[string]Audience{
+		"private": {People: []AudiencePerson{{alice.Email, "viewer"}}},
+		"team":    {GroupID: group.ID, GroupRole: "viewer"},
+		"link":    {},
+		"members": {},
+		"public":  {},
+	}
+	for visibility, audience := range audiences {
+		list, e := s.SaveAudienceList(creator.ID, "member", 0, "List "+visibility, "", visibility, audience)
+		if e != nil {
+			t.Fatal(visibility, e)
+		}
+		if e = s.AddListSkill(list.ID, r.ID, "", creator.ID); e != nil {
+			t.Fatal(e)
+		}
+	}
+	people := []User{creator, alice, teammate, mallory, viewer}
+	ownerUser, _, _ := s.UserByID(owner)
+	people = append(people, ownerUser)
+	for _, u := range people {
+		s.UpsertFor(u.ID, r, Patch{})
+		skill, ok, e := s.GetFor(u.ID, r.ID)
+		if e != nil || !ok {
+			t.Fatal(u.Email, e)
+		}
+		for _, item := range skill.Lists {
+			if _, e := s.ListAccessFor(u.ID, u.Role, item.ID); e != nil {
+				t.Errorf("%s sees %q on a skill card but cannot open it: %v", u.Email, item.Name, e)
+			}
+		}
+		lists, e := s.ListListsFor(u.ID, u.Role)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if len(skill.Lists) != len(lists) {
+			t.Errorf("%s: skill card names %d lists, toolbar shows %d", u.Email, len(skill.Lists), len(lists))
+		}
+	}
+}
+
+func TestADisabledAccountCanBeTakenOutOfAGroupButNotAdded(t *testing.T) {
+	s := newStore(t)
+	creator, _ := s.CreateUser("creator@example.com", "Creator", "member", "hash")
+	bob, _ := s.CreateUser("bob@example.com", "Bob", "member", "hash")
+	group, err := s.CreateGroup(creator.ID, "member", "Engineering", "team", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetGroupMember(creator.ID, "member", group.ID, bob.Email, "member", false); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetUserDisabled(bob.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetGroupMember(creator.ID, "member", group.ID, bob.Email, "member", false); err == nil {
+		t.Fatal("a disabled account was added to a group")
+	}
+	if err = s.SetGroupMember(creator.ID, "member", group.ID, bob.Email, "member", true); err != nil {
+		t.Fatalf("a disabled account could not be removed: %v", err)
+	}
+	members, err := s.groupMembers(group.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range members {
+		if m.ID == bob.ID {
+			t.Fatal("the disabled account is still in the group")
+		}
+	}
+}

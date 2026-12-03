@@ -89,6 +89,11 @@ try {
     for (const name of ['Disable', 'Reset password', 'Revoke tokens', 'Make owner', 'Delete']) {
       await expect(page.getByRole('button', { name, exact: true })).toBeVisible()
     }
+    // Reset, revoke and disable act on another person, so each asks first.
+    await page.getByRole('button', { name: 'Reset password', exact: true }).click()
+    await expect(page.getByRole('dialog', { name: 'Reset Alex Morgan’s password?' })).toBeVisible()
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
     expect(errors).toEqual([])
     await context.close()
   }

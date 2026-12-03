@@ -126,7 +126,8 @@
   const needing = $derived(needingIds(cards))
   // A session on a (non-template) desk belongs to the desk, not this page: it is listed here only when it needs the person.
   // With no desks read (a failed read, or before the first one) every session is listed, as it was before desks.
-  const listed = $derived(offFinishedFactory(offDesks(sessions ?? [], desks, needing), factory))
+  const deskless = $derived(offDesks(sessions ?? [], desks, needing))
+  const listed = $derived(offFinishedFactory(deskless, factory))
 
   const shown = $derived(filterSessions(searchSessions(listed, projects ?? [], machines, query), filter, needing, colourOf))
   const groups = $derived(sessionGroups(shown, projects ?? [], machines, groupBy, offline, sort, order))
@@ -366,7 +367,7 @@
   {:else if sessions !== undefined}
     {#if listed.length === 0}
       {#if (sessions ?? []).length === 0}<div class="first-machine"><h2>No sessions yet</h2><p>Start an agent or a terminal on one of your machines and it will be listed here.</p><a class="btn primary" href="/#launch" aria-label="New session">Start a session</a></div>
-      {:else}<p class="none">All your sessions are on desks. Open Desks to see them; any that need you will be listed here too.</p>{/if}
+      {:else}<p class="none">{deskless.length === 0 ? 'All your sessions are on desks. Open Desks to see them' : deskless.length === (sessions ?? []).length ? 'All your sessions are finished Factory stages. Open the Factory to see them' : 'All your sessions are on desks or are finished Factory stages. Open Desks or the Factory to see them'}; any that need you will be listed here too.</p>{/if}
     {:else if groups.length === 0}
       <p class="none">{filter.state === 'needs' ? 'No session needs you right now.' : on > 0 && !query.trim() ? 'No sessions match these filters.' : 'No sessions match.'}</p>
     {:else}

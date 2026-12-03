@@ -5,20 +5,21 @@
  import ConfirmDialog from './ConfirmDialog.svelte'
  let {path,gaffer=false,onchanged,onrequest,timeZone='',dateFormat='locale'}:{path:string;gaffer?:boolean;onchanged?:()=>void|Promise<void>;onrequest?:()=>void;timeZone?:string;dateFormat?:string}=$props()
  let data=$state<WorkerSettingsResponse|null>(null),selected=$state(''),enabled=$state(false),loading=$state(true),busy=$state(false),error=$state(''),notice=$state(''),stopping=$state<WorkerMessage|null>(null)
- let request:AbortController|undefined,epoch=0
+ // The session whose permission was last read: after a failed switch the previous session's grant is not shown or saved.
+ let request:AbortController|undefined,epoch=0,readFor=$state('')
  const url=$derived(gaffer?path:`${path}?sessionId=${encodeURIComponent(selected)}`)
  const failure=(e:unknown)=>e instanceof Error?e.message:'Worker messaging is unavailable.'
  async function load(reset=false){
-  request?.abort();request=new AbortController();const controller=request,mine=++epoch
+  request?.abort();request=new AbortController();const controller=request,mine=++epoch,reading=url
   if(reset)loading=true
   try{const next=await getWorkerSettings(url,controller.signal);if(mine!==epoch)return
    if(reset||!data||data.worker.grant.revision!==next.worker.grant.revision||data.worker.providerRevision!==next.worker.providerRevision||data.worker.providerId!==next.worker.providerId||data.worker.model!==next.worker.model)enabled=next.worker.grant.enabled
-   data=next;error=''
+   data=next;readFor=reading;error=''
   }catch(e){if(mine===epoch&&!controller.signal.aborted)error=failure(e)}finally{if(mine===epoch)loading=false}
  }
  onMount(()=>{void load(true);const timer=setInterval(()=>{if(!busy&&!loading&&data?.messages.some(m=>m.state==='queued'||m.state==='sending'))void load()},3000);return()=>{epoch++;request?.abort();clearInterval(timer)}})
  async function save(){
-  if(!data)return;busy=true;error='';const mine=epoch
+  if(!data||readFor!==url)return;busy=true;error='';const mine=epoch
   try{await saveWorkerSettings(url,data.worker,enabled,request?.signal);if(mine!==epoch)return;await load(true);notice=enabled?'Worker permission saved. No instruction has been sent.':'Worker messaging stopped. Already claimed or delivered work cannot be recalled.';await onchanged?.()}catch(e){if(mine===epoch)error=failure(e)}finally{busy=false}
  }
  async function interrupt(){
@@ -29,7 +30,7 @@
 <section class="worker-messaging" aria-label="Worker messaging">
  <p>{gaffer?'Gaffer relays your instructions; the session’s existing model does the work.':'Grant this client permission to queue instructions for one selected session. Library and context permissions stay separate.'}</p>
  {#if !gaffer}<label>Session<select aria-label="Worker session" value={selected} disabled={busy||loading} onchange={event=>{selected=event.currentTarget.value;notice='';void load(true)}}><option value="">Choose a structured session</option>{#each data?.sessions??[] as session}<option value={session.id}>{session.title||session.id}</option>{/each}{#each data?.scopes?.filter(g=>!data?.sessions?.some(s=>s.id===g.sessionId))??[] as grant}<option value={grant.sessionId}>Session {grant.sessionId}</option>{/each}</select></label>{/if}
- {#if loading}<p role="status">Reading worker permission…</p>{:else if data}
+ {#if loading}<p role="status">Reading worker permission…</p>{:else if data&&readFor===url}
   {#if data.worker.providerId}<p class="hint">Gaffer model: {data.worker.model||'Unavailable'}. A provider/model or policy change needs review.</p>{/if}
   {#if data.worker.reason}<p class="hint" role="status">{data.worker.reason}</p>{/if}
   <label class="grant"><input type="checkbox" aria-label="Allow worker messages" checked={enabled} disabled={busy||(!data.worker.allowed&&!enabled)} onchange={event=>enabled=event.currentTarget.checked}/><span>Allow {gaffer?'Gaffer':'this client'} to queue worker messages for this session</span></label>

@@ -99,7 +99,7 @@
       {/each}
     </div>
     {#if matches.length === 0}
-      <p class="note" role="status">{loading && rows.length === 0 ? 'Looking…' : failed && rows.length === 0 ? 'Could not read the sessions, desks, Projects, skills and machines. Try again in a moment.' : 'Nothing matches.'}</p>
+      <p class="note" role="status">{loading && items.length === 0 ? 'Looking…' : failed && items.length === 0 ? 'Could not read the sessions, desks, Projects, skills and machines. Try again in a moment.' : 'Nothing matches.'}</p>
     {/if}
   </div>
 </div>

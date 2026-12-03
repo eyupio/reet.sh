@@ -51,6 +51,7 @@
   let batch = $state<SoftwareBatch | null>(null)
   let batchBusy = $state(false)
   let batchError = $state('')
+  let pollError = ''
   let pollTimer: ReturnType<typeof setTimeout> | undefined
   let mirror = $state<SoftwareMirrorStatus | null>(null)
 
@@ -173,8 +174,11 @@
       const next = await softwareBatch(batchId)
       if (!batch || batch.id !== batchId) return
       batch = next
+      // A good read clears a failed read's line, never an action's.
+      if (batchError === pollError) batchError = ''
+      pollError = ''
     } catch (caught) {
-      batchError = caught instanceof Error ? caught.message : "Couldn't read the batch."
+      batchError = pollError = caught instanceof Error ? caught.message : "Couldn't read the batch."
     }
     if (batch && (batch.state === 'pending' || batch.state === 'running')) queuePoll()
     else if (batch && (batch.state === 'done' || batch.state === 'abandoned')) await load()

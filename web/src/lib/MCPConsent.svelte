@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { answerMCPConsent, getMCPConsent, type MCPConsent } from './api'
+  import { answerMCPConsent, getMCPConsent, signInEnded, type MCPConsent } from './api'
   const query = location.search.slice(1)
   let info = $state<MCPConsent | null>(null)
   let scope = $state<'read' | 'write'>('read')
@@ -8,13 +8,13 @@
   let busy = $state(false)
   async function load() {
     try { info = await getMCPConsent(query); scope = info.canWrite ? info.scope : 'read'; error = '' }
-    catch (e) { error = e instanceof Error ? e.message : 'This connection request is no longer available.' }
+    catch (e) { if (signInEnded(e)) return; error = e instanceof Error ? e.message : 'This connection request is no longer available.' }
   }
   onMount(() => { void load() })
   async function answer(approve: boolean) {
     busy = true; error = ''
     try { const result = await answerMCPConsent(query, approve, scope); location.assign(result.redirect) }
-    catch (e) { error = e instanceof Error ? e.message : 'Could not complete the connection.'; busy = false }
+    catch (e) { busy = false; if (signInEnded(e)) return; error = e instanceof Error ? e.message : 'Could not complete the connection.'; busy = false }
   }
 </script>
 

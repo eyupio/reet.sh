@@ -122,7 +122,7 @@
             {#each filtered as prompt, i (prompt.id)}
               <button type="button" class="option" role="option" aria-selected={i === Math.min(active, filtered.length - 1)}
                 onclick={() => (active = i)} ondblclick={() => insert(prompt)}
-                onkeydown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); insert() } else keys(event) }}>
+                onkeydown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); insert(prompt) } else keys(event) }}>
                 <span class="option-title">{prompt.title}</span>
                 {#if prompt.description}<span class="option-description">{prompt.description}</span>{/if}
                 <span class="option-meta">

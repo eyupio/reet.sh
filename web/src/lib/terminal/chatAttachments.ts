@@ -13,7 +13,7 @@ export type Preview = { url: string; name: string }
 
 export const QUEUE_NOTES = {
   queued: 'Queued. It sends when the agent finishes this turn.',
-  halted: 'The queued message was not sent. Retry, edit or remove it.',
+  halted: 'The queued message may not have been sent. Check the chat, then retry, edit or remove it.',
   retry: 'Trying that message again…',
   full: 'The queue is full. Send or remove one of the messages first.',
 }

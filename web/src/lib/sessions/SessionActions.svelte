@@ -8,7 +8,7 @@
   import AddToDeskDialog from '../desks/AddToDeskDialog.svelte'
   import { hostLabel } from '../projects'
   import { offlineSentence, tabFromMenu, worktreeTargetOf } from '../sessions'
-  import { terminalArchivable, terminalArchiveBody, archiveTerminal, confirmDiscardWorktree, endTerminal, renameTerminal, sessionHref, terminalClosed, TerminalError, validTerminalTitle,
+  import { terminalArchivable, terminalArchiveBody, archiveTerminal, discardWorktreeBody, endTerminal, type UnsavedWorktree, renameTerminal, sessionHref, terminalClosed, TerminalError, validTerminalTitle,
     type TerminalMachine, type TerminalSession } from '../terminal/api'
 
   // The actions menu a session offers wherever its row is drawn (Home's In flight and the Sessions page): right-click,
@@ -107,16 +107,19 @@
   }
   function deleteOutcome(on: boolean) { factoryMode = on ? 'delete' : 'archive' }
   function cancel() { action = null; returnFocus?.focus() }
+  // Removing a session whose worktree holds uncommitted work asks here, and the removal waits for the answer.
+  let discarding = $state<{ w: UnsavedWorktree; answer: (yes: boolean) => void } | null>(null)
+  const askDiscard = (w: UnsavedWorktree) => new Promise<boolean>(answer => { discarding = { w, answer } })
   async function perform() {
     if (!action || busy) return
     const { kind, item } = action
-    if (kind === 'rename' && !validTerminalTitle(rename.trim())) { onnotice({ text: 'Use a session name of 1–80 characters without control characters.', bad: true }); return }
+    if (kind === 'rename' && !validTerminalTitle(rename.trim())) { action = null; onnotice({ text: 'Use a session name of 1–80 characters without control characters.', bad: true }); return }
     action = null; busy = true; onnotice(null)
     try {
       if (kind === 'rename') await renameTerminal(item.id, rename.trim())
       else if (kind === 'archive') {
         // The session's worktree is removed with it; uncommitted changes ask first, and a worktree that can't go keeps the session.
-        await archiveTerminal(item.id, confirmDiscardWorktree)
+        await archiveTerminal(item.id, askDiscard)
       }
       else {
         let op = endKeys.get(item.id)
@@ -126,7 +129,7 @@
       await onchanged()
     } catch (e) {
       if (e instanceof TerminalError && e.status === 401) return onsignedout(new UnauthorizedError())
-      onnotice({ text: e instanceof Error ? e.message : 'The action is unconfirmed. Retry checks the same session.', bad: true })
+      onnotice({ text: e instanceof TerminalError ? e.message : 'The action is unconfirmed. Retry checks the same session.', bad: true })
     } finally { busy = false }
   }
   async function copyBranch() {
@@ -181,7 +184,7 @@
   <ConfirmDialog title={`End ${action.item.title}?`} body={`${warning ? `${warning} ` : ''}This stops the shell and its running jobs. If the machine is offline, the request stays pending until it reconnects.`} confirmLabel="End session" danger onconfirm={() => void perform()} oncancel={cancel}>
     <label class="option"><input type="checkbox" bind:checked={removeOnEnd} disabled={endKeys.has(action.item.id) || action.item.state === 'end_requested'} /><span>Remove from history when this session ends</span></label>
     {#if factoryMember}
-      <fieldset class="factory-end">
+      <fieldset class="factory-end" disabled={endKeys.has(action.item.id)}>
         <legend>Factory outcome “{factoryMember.objective}”</legend>
         <label class="option"><input type="checkbox" checked={factoryMode !== 'leave'} onchange={event => stopFollowing(event.currentTarget.checked)} /><span>Stop following the outcome</span></label>
         {#if factoryMode !== 'leave'}
@@ -195,6 +198,11 @@
   <ConfirmDialog title={`Remove ${action.item.title} from history?`} body={`${warning ? `${warning} ` : ''}${terminalArchiveBody(action.item.state)}`} confirmLabel="Remove from history" onconfirm={() => void perform()} oncancel={cancel}>
   </ConfirmDialog>
 {/if}
+{#if discarding}
+  <ConfirmDialog title="Delete uncommitted changes?" body={discardWorktreeBody(discarding.w)} confirmLabel="Delete changes" danger onconfirm={() => { discarding?.answer(true); discarding = null }} oncancel={() => { discarding?.answer(false); discarding = null }}>
+    <ul class="discard-paths">{#each discarding.w.paths.slice(0, 5) as path (path)}<li><code>{path}</code></li>{/each}{#if discarding.w.paths.length > 5}<li>…</li>{/if}</ul>
+  </ConfirmDialog>
+{/if}
 {#if adding}
   <AddToDeskDialog session={adding} onclose={() => { adding = null; returnFocus?.focus() }} ondone={text => { onnotice({ text }); ondesks?.(); void onchanged() }} ondesks={() => ondesks?.()} onsignedout={() => onsignedout(new UnauthorizedError())} />
 {/if}
@@ -203,6 +211,7 @@
 {/if}
 
 <style>
+  .discard-paths { margin: 0 0 12px; padding-left: 18px; font-size: 0.8125rem; overflow-wrap: anywhere; }
   .menu { position: fixed; z-index: 110; width: 240px; max-height: calc(100dvh - 16px); overflow: auto; display: grid; gap: 2px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--card-raised); box-shadow: var(--shadow); }
   .menu p { margin: 5px 8px 8px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
   .menu small { display: block; margin-top: 3px; font-size: 14px; font-weight: 400; color: var(--muted); }

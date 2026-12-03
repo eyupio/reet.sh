@@ -7,8 +7,8 @@
  import { composerPrefill } from '../sessions/composerPrefill'
  import { prefillText } from '../sessions/fixMessages'
  import { alreadyThere } from '../sessions/fixDelivery'
- import { chatToolName, setAgentMode, chatAnswer, chatCancel, chatQuestionAnswer, chatModel, machineModels, chatPrompt, chatURL, getSessionSkills, chatCommands, launchUpload, terminalClosed, type TerminalSession } from './api'
- import { addModelFavourite, getProfile, listModelFavourites, saveProfile, setModelFavouriteDefault, setModelFavouriteDefaultEffort } from '../api'
+ import { chatToolName, TerminalError, setAgentMode, chatAnswer, chatCancel, chatQuestionAnswer, chatModel, machineModels, chatPrompt, chatURL, getSessionSkills, chatCommands, launchUpload, terminalClosed, type TerminalSession } from './api'
+ import { addModelFavourite, ApiError, getProfile, listModelFavourites, saveProfile, setModelFavouriteDefault, setModelFavouriteDefaultEffort } from '../api'
  import { creditGuidance, sourceChoices, sourceLabel } from '../clineSource'
  import { defaultLabel, effortChoices, modelOptions, modelStatus, type MachineModels, type ModelFavourite } from '../models'
  import { modelSuggestions, validateModel } from '../agentLaunch'
@@ -28,6 +28,7 @@ import SkillPicker from './SkillPicker.svelte'
 import SkillBuddy from '../SkillBuddy.svelte'
 import AgentModeControl from './AgentModeControl.svelte'
 import ChatQueue from './ChatQueue.svelte'
+import CopyButton from '../CopyButton.svelte'
 import { keepDraft, restoreDraft } from './drafts'
 import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
 import PromptPicker from '../prompts/PromptPicker.svelte'
@@ -124,17 +125,18 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
  })
  async function changeSetting(id: string, value: string) {
   changingModel = true; feedback = ''; settingSerial++
+  const previous = currentModel
   try {
-   const previous = currentModel
    const answer = await chatSetting(session.id, id, value)
    runtime = answer.controls; currentModel = answer.controls.model
    // A source switch moves the model underneath the picker: it follows the session unless the person had picked another.
    if (selectedModel === previous) selectedModel = currentModel
-   if (answer.error) feedback = answer.error
+   // A refused change leaves the picker on the model the session is really on.
+   if (answer.error) { feedback = answer.error; selectedModel = currentModel }
    else flash('Session setting updated.')
   } catch (e) {
-   runtime = null; currentModel = ''
-   feedback = e instanceof Error ? e.message : 'The agent did not confirm that setting.'
+   runtime = null; currentModel = ''; selectedModel = previous
+   feedback = e instanceof TerminalError ? e.message : 'The agent did not confirm that setting.'
   } finally { changingModel = false; settingSerial++ }
  }
  let modelMachine = $state<MachineModels | null>(null), modelNote = $state('')
@@ -201,7 +203,7 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
   if (liveControls && liveModel) { await changeSetting(liveModel.id, selectedModel); return }
   changingModel = true; feedback = ''; modelNote = ''; if (toast && !toast.bad) toast = null
   try { await chatModel(session.id, selectedModel); currentModel = selectedModel; flash(`Model changed to ${selectedModel}.`) }
-  catch (e) { feedback = e instanceof Error ? e.message : 'The model could not be changed. Try again.' }
+  catch (e) { selectedModel = currentModel; feedback = e instanceof TerminalError ? e.message : 'The model could not be changed. Try again.' }
   finally { changingModel = false }
  }
  async function toggleSourceDefault() {
@@ -213,7 +215,7 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
    defaultSource = answer.profile.defaultClineSource ?? ''
    flash(wasDefault ? 'Cleared the default source.' : `New Cline sessions start on ${sourceLabel(currentSource)}.`)
   } catch (e) {
-   flash(e instanceof Error ? e.message : 'Couldn’t save the default source just now. Try again.', true)
+   flash(e instanceof ApiError ? e.message : 'Couldn’t save the default source just now. Try again.', true)
   } finally { sourceBusy = false }
  }
  async function toggleDefault() {
@@ -230,7 +232,7 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
    if (answer?.favourites) favourites = answer.favourites
    flash(wasDefault ? `Cleared the default for ${tool}.` : `New ${tool} sessions use ${model}${effort ? ` at ${effort} effort` : ''}.`)
   } catch (e) {
-   flash(e instanceof Error ? e.message : 'Couldn’t update the agent default just now. Try again.', true)
+   flash(e instanceof ApiError ? e.message : 'Couldn’t update the agent default just now. Try again.', true)
   } finally { favouriteBusy = false }
  }
  let dropping = $state(false)
@@ -267,7 +269,8 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
  // The skills the person could mean by a slash word, read once for the unlisted-command line (the sheet reads its own).
  let knownSkills = $state<SessionSkill[] | null>(null), knownRead: Promise<void> | undefined
  function ensureSkills(): Promise<void> {
-  knownRead ??= getSessionSkills(session.id, AbortSignal.timeout(5000)).then(data => { knownSkills = data.skills }, () => { knownSkills = [] })
+  // A failed read leaves the skills unknown (nothing is said) and lets the next slash word read again.
+  knownRead ??= getSessionSkills(session.id, AbortSignal.timeout(5000)).then(data => { knownSkills = data.skills }, () => { knownRead = undefined })
   return knownRead
  }
  // The line about a slash command the agent did not list. Typed: once the name is followed by a space, or after a pause, and
@@ -290,7 +293,7 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
   const life = skillsLife = new AbortController()
   skillsLoading = true; skillsError = ''; skillData = null
   try { const data = await getSessionSkills(session.id, life.signal); if (!life.signal.aborted) skillData = data }
-  catch (e) { if (!life.signal.aborted) skillsError = e instanceof Error && e.message ? e.message : 'Skills could not be read. Try again.' }
+  catch (e) { if (!life.signal.aborted) skillsError = e instanceof TerminalError && e.message ? e.message : 'Skills could not be read. Try again.' }
   finally { if (!life.signal.aborted) skillsLoading = false }
  }
  function openSkills(query = '') {
@@ -388,6 +391,8 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
   }
   keepDraft(id, { chat: text, queue: controlled ? [] : list.map(item => item.text) })
  })
+ // Shown when the chat has ended: the queued texts and what was being typed, so nothing is lost with the composer.
+ const unsent = $derived([...queued.map(item => item.text), ...(draft.trim() ? [draft] : [])])
  const awaiting = createExpiry(4000, () => { awaitingWork = false })
  let log: HTMLElement | undefined = $state()
  let nearBottom = true
@@ -529,7 +534,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   if (!text.startsWith('/')) return
   // The agent may have announced since the last read, so read again before deciding.
   await Promise.all([loadCommands(), ensureSkills()])
-  const name = seq === noteSeq ? unknownCommand(text, commands, knownSkills ?? []) : null
+  const name = seq === noteSeq && knownSkills ? unknownCommand(text, commands, knownSkills) : null
   if (name) sentNote = { name, kind }
  }
  /** Put what is in the composer at the end of the queue, pictures and all. */
@@ -572,7 +577,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
    nearBottom = true
    return true
   }
-  catch (e) { feedback = e instanceof Error ? e.message : 'That message was not sent.'; return false }
+  catch (e) { feedback = e instanceof TerminalError ? e.message : 'That message was not sent.'; return false }
   finally { uploading = false; sending = false; attachNote = '' }
  }
  /** Send the first queued message once the agent is free; each turn takes one, so a steer lands between turns. */
@@ -630,13 +635,13 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  async function stop() {
   feedback = ''
   try { await chatCancel(session.id) }
-  catch (e) { feedback = e instanceof Error ? e.message : 'That reet session could not be stopped.' }
+  catch (e) { feedback = e instanceof TerminalError ? e.message : 'That reet session could not be stopped.' }
  }
  async function answer(permissionId: string, allow: boolean, forSession = false) {
   if (answering) return
   answering = permissionId; feedback = ''
   try { await chatAnswer(session.id, permissionId, allow, forSession); signalAttentionChanged() }
-  catch (e) { feedback = e instanceof Error ? e.message : 'That answer was not sent.' }
+  catch (e) { feedback = e instanceof TerminalError ? e.message : 'That answer was not sent.' }
   finally { answering = '' }
  }
  // A typed question. The draft is what the person has typed so far; the machine checks every answer again and is the
@@ -670,7 +675,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   }
   asking = item.questionId
   try { await chatQuestionAnswer(session.id, item.questionId, action, answers); signalAttentionChanged(); if (answers) sentAnswers[item.questionId] = answers }
-  catch (e) { questionNote[item.questionId] = e instanceof Error ? e.message : 'That answer was not sent.' }
+  catch (e) { questionNote[item.questionId] = e instanceof TerminalError ? e.message : 'That answer was not sent.' }
   finally { asking = '' }
  }
  function questionDecision(item: QuestionItem): string {
@@ -930,9 +935,10 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
         <button type="button" class="btn" disabled={!!locked || !!answering} title={locked || undefined} onclick={() => void answer(item.permissionId, false)}>{rejectLabel(tool)}</button>
         <button type="button" class="btn primary" disabled={!!locked || !!answering || item.truncated} title={locked || undefined} onclick={() => void answer(item.permissionId, true)}>Allow once</button>
         {#if (item.command || item.path) && !item.truncated}
-         <button type="button" class="btn" disabled={!!locked || !!answering} title={locked || undefined} onclick={() => void answer(item.permissionId, true, true)}>{item.command ? 'Allow this command for this session' : 'Allow this file for this session'}</button>
+         <button type="button" class="btn" disabled={!!locked || !!answering} title={locked || undefined} aria-describedby={`${session.id}-${item.permissionId}-standing`} onclick={() => void answer(item.permissionId, true, true)}>{item.command ? 'Allow this command for this session' : 'Allow this file for this session'}</button>
         {/if}
        </div>
+       {#if (item.command || item.path) && !item.truncated}<p class="standing" id={`${session.id}-${item.permissionId}-standing`}>Allowing it for this session keeps applying after this answer.</p>{/if}
       {/if}
      {/if}
     </div>
@@ -1002,7 +1008,12 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  <ChatStatus {chat} dir={session.dir} agent={toolName} usage={usageView} plan={planView} planNow={planClock} heldSince={session.heldSince} {...progressState} />
  {#if ended && !reattaching}
   {#if liveControls}<ChatQueue sessionId={session.id} controls={null} active={false} />{/if}
-  {#if queued.length}<p class="composer-note">{queued.length} queued {queued.length === 1 ? 'message was' : 'messages were'} not sent.</p>{/if}
+  {#if unsent.length}
+   <div class="composer-note unsent">
+    <p>{unsent.length === 1 ? 'One message was' : `${unsent.length} messages were`} not sent. Copy what you need.</p>
+    {#each unsent as text, i (i)}<div class="unsent-row"><p>{text}</p><CopyButton {text} compact ariaLabel="Copy this message" /></div>{/each}
+   </div>
+  {/if}
  {:else}
   <div class="skill-buddy-slot"><SkillBuddy compact context={{sessionId: session.id, task: draft}} disabled={!!locked || ended || sending || uploading} fits={skillFits} oninsert={text => {
     if (!skillFits(text)) return false
@@ -1056,7 +1067,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
    <label class="vh" for={`${session.id}-chat-prompt`}>Message {toolName}</label>
    <div class="field" class:busy={working}>
     <span class="field-prompt" aria-hidden="true">›</span>
-    <textarea id={`${session.id}-chat-prompt`} class="composer-input" bind:this={composerInput} bind:value={draft} oninput={typed} rows="1" maxlength="2000" placeholder={reattaching ? pendingCopy.status : working || queued.length ? 'Queue a message to steer the next turn…' : `Ask ${toolName} to change this project…`} title={reattaching ? pendingCopy.status : undefined} onkeydown={keydown} onblur={() => promptMenu.close(false)} aria-describedby={[locked ? `${session.id}-locked` : '', reconnecting ? `${session.id}-kept` : ''].filter(Boolean).join(' ') || undefined} disabled={!!locked || reattaching || sending || uploading || changingModel}></textarea>
+    <textarea id={`${session.id}-chat-prompt`} class="composer-input" bind:this={composerInput} bind:value={draft} oninput={typed} rows="1" placeholder={reattaching ? pendingCopy.status : working || queued.length ? 'Queue a message to steer the next turn…' : `Ask ${toolName} to change this project…`} title={reattaching ? pendingCopy.status : undefined} onkeydown={keydown} onblur={() => promptMenu.close(false)} aria-describedby={[locked ? `${session.id}-locked` : '', reconnecting ? `${session.id}-kept` : ''].filter(Boolean).join(' ') || undefined} disabled={!!locked || reattaching || sending || uploading || changingModel}></textarea>
     <div class="field-actions">
      {#if working && !reattaching}<button type="button" class="btn stop" onclick={() => void stop()}><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>Stop</button>{/if}
      <button type="button" class="btn primary send" title={locked || undefined} aria-describedby={reconnecting ? `${session.id}-kept` : undefined} disabled={!!locked || reattaching || sending || uploading || changingModel || modeUnknown || (!draft.trim() && !images.length) || reconnecting} onclick={() => void send()}>{uploading ? 'Uploading…' : sending ? 'Sending…' : working || queued.length ? 'Queue' : 'Send'}{#if working || queued.length}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg>{:else}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>{/if}</button>
@@ -1071,7 +1082,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
      <button type="button" class="skills-btn" bind:this={promptButton} aria-label="Prompts" aria-haspopup="dialog" title={locked || 'Insert one of your saved prompts · or type \\ in the message'} disabled={promptBlocked} onclick={() => (promptPickerOpen = true)}>Prompts</button>
      <button type="button" class="skills-btn" aria-label={sheetName} aria-haspopup="dialog" title={skillsOff || (commands.length ? 'Insert a command or skill into your message' : 'Insert a skill into your message')} disabled={!!skillsOff} onclick={() => openSkills()}>+ {sheetName}</button>
      {#if canAttach}<button type="button" class="icon-btn" aria-label="Attach image" title={locked || 'Attach image · or paste or drop one'} disabled={!!locked || sending || uploading || changingModel || working || images.length >= imageLimit} onclick={() => fileInput?.click()}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.4 11.6l-8.5 8.5a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" /></svg></button>{/if}
-     <Dictate icon bind:this={dictate} bind:listening={dictating} bind:interim={dictationInterim} bind:problem={dictationProblemText} disabled={!!locked || reattaching || sending || uploading || changingModel} onphrase={phrase => { draft = appendDictation(draft, phrase).slice(0, 2000) }} />
+     <Dictate icon bind:this={dictate} bind:listening={dictating} bind:interim={dictationInterim} bind:problem={dictationProblemText} disabled={!!locked || reattaching || sending || uploading || changingModel} onphrase={phrase => { draft = appendDictation(draft, phrase) }} />
      {#if liveEffort}<div class="effort-controls" data-keeps-focus>
       <label for={`${session.id}-effort`}>Effort</label>
       <select id={`${session.id}-effort`} value={liveEffort.current} disabled={changingModel || runtime?.configuring || chat.connection !== 'open'} onchange={event => void changeSetting(liveEffort!.id, event.currentTarget.value)}>
@@ -1257,6 +1268,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .approval.decided .approval-head .state { color: var(--muted); }
  .approval-path { margin: 0; font: 14px var(--mono); color: var(--ink-soft); overflow-wrap: anywhere; }
  .approval-reason { margin: 0; font: 14px/1.5 var(--sans); color: var(--ink-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+ .standing { margin: 0; text-align: right; font: 13px/1.5 var(--sans); color: var(--ink-soft); }
  .approval-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
  .approval-actions .btn { min-height: 36px; padding: 0 12px; font-size: 14px; }
  .decision { margin: 0; font-size: 14px; color: var(--muted); }
@@ -1351,6 +1363,10 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .thumb.ghost span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
  @media (prefers-reduced-motion: reduce) { .tile, .thumb { transition: none; } .tile:hover, .thumb:hover { transform: none; } }
  .composer-note { margin: 0 14px 12px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--muted); font-size: 14px; }
+ .unsent { display: grid; gap: 8px; }
+ .unsent p { margin: 0; }
+ .unsent-row { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; }
+ .unsent-row p { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
  .ended-note { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 0 14px 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font-size: 14px; line-height: 1.5; }
  .ended-note p { margin: 0; flex: 1 1 320px; }
  .ended-actions { display: flex; flex-wrap: wrap; gap: 8px; }

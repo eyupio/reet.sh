@@ -275,10 +275,9 @@ export function terminalArchiveBody(state: SessionState): string {
     ? 'This hides the session from your history without confirming that it has stopped. The end request stays queued until the machine reconnects, and the session still counts towards its limit until closure is confirmed. Files on the machine are kept. You cannot restore it from the web interface.'
     : 'This removes the closed session from your history. Files on the machine are kept. You cannot restore it from the web interface.'
 }
-/** Ask before deleting uncommitted work: the session's worktree goes with it, and only the person's yes removes unsaved changes. */
-export function confirmDiscardWorktree(w: UnsavedWorktree): boolean {
-  const shown = w.paths.slice(0, 5).join('\n')
-  return window.confirm(`This session's worktree has ${w.changed} uncommitted change${w.changed === 1 ? '' : 's'}${w.unpushed ? ` and ${w.unpushed} unpushed commit${w.unpushed === 1 ? '' : 's'} (the branch is kept)` : ''}.\n${shown}${w.paths.length > 5 ? '\n…' : ''}\n\nRemoving the session deletes those uncommitted changes. Delete them?`)
+/** The question asked before deleting uncommitted work: the session's worktree goes with it, and only the person's yes removes unsaved changes. */
+export function discardWorktreeBody(w: UnsavedWorktree): string {
+  return `This session's worktree has ${w.changed} uncommitted change${w.changed === 1 ? '' : 's'}${w.unpushed ? ` and ${w.unpushed} unpushed commit${w.unpushed === 1 ? '' : 's'} (the branch is kept)` : ''}. Removing the session deletes those uncommitted changes.`
 }
 /** Remove a session from history. Its worktree is removed with it; uncommitted changes need `confirmUnsaved` to say yes, and the session is never removed while its worktree stays behind. */
 export async function archiveTerminal(id: string, confirmUnsaved?: (w: UnsavedWorktree) => boolean | Promise<boolean>): Promise<void> {
@@ -658,19 +657,22 @@ export function checkBaseShared(agentId: string, dir: string, base?: string): Pr
 }
 
 export function chatURL(id: string): string { return `/api/v2/terminal/sessions/${encodeURIComponent(id)}/chat` }
-export async function chatPrompt(id: string, text: string, images: string[] = []): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/chat/prompt`, { method: 'POST', body: JSON.stringify(images.length ? { text, images } : { text }) }) }
+// A chat action the person waits on gives up after this, so a stalled connection never leaves Send or Allow disabled.
+// The server's own wait on the machine is shorter (chatCallTimeout), so a live answer always arrives first.
+const CHAT_CALL_MS = 30000
+export async function chatPrompt(id: string, text: string, images: string[] = []): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/chat/prompt`, { method: 'POST', signal: AbortSignal.timeout(CHAT_CALL_MS), body: JSON.stringify(images.length ? { text, images } : { text }) }) }
 /** Reconnects a lost chat in place. `trust` confirms the person trusts the chat's folder (it has OpenCode plugins) and is
  *  sent only when it is exactly true, from the person's explicit Trust this folder and reconnect; otherwise the request
  *  is the earlier one, with no trust. */
 export async function reattachChat(sessionId: string, opts: { trust?: boolean } = {}, signal?: AbortSignal): Promise<void> {
   await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/reattach`, { method: 'POST', body: opts?.trust === true ? '{"trust":true}' : '{}', signal })
 }
-export async function chatCancel(id: string): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/chat/cancel`, { method: 'POST', body: '{}' }) }
-export async function chatAnswer(id: string, permissionId: string, allow: boolean, forSession = false): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/chat/permissions/${encodeURIComponent(permissionId)}`, { method: 'POST', body: JSON.stringify(forSession ? { allow, forSession: true } : { allow }) }) }
+export async function chatCancel(id: string): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/chat/cancel`, { method: 'POST', signal: AbortSignal.timeout(CHAT_CALL_MS), body: '{}' }) }
+export async function chatAnswer(id: string, permissionId: string, allow: boolean, forSession = false): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/chat/permissions/${encodeURIComponent(permissionId)}`, { method: 'POST', signal: AbortSignal.timeout(CHAT_CALL_MS), body: JSON.stringify(forSession ? { allow, forSession: true } : { allow }) }) }
 /** accept sends answers; decline skips the question and lets the agent continue; cancel stops the agent's tool call. */
 export type QuestionAction = 'accept' | 'decline' | 'cancel'
 export async function chatQuestionAnswer(id: string, questionId: string, action: QuestionAction, answers?: Record<string, string | string[]>): Promise<void> {
-  await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/chat/questions/${encodeURIComponent(questionId)}`, { method: 'POST', body: JSON.stringify(action === 'accept' ? { action, answers: answers ?? {} } : { action }) })
+  await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/chat/questions/${encodeURIComponent(questionId)}`, { method: 'POST', signal: AbortSignal.timeout(CHAT_CALL_MS), body: JSON.stringify(action === 'accept' ? { action, answers: answers ?? {} } : { action }) })
 }
 export type ApprovalMode = 'ask' | 'yolo'
 export async function setApprovalMode(id: string, mode: ApprovalMode): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/chat/approval-mode`, { method: 'POST', body: JSON.stringify({ mode }) }) }
@@ -681,8 +683,8 @@ export async function setApprovalMode(id: string, mode: ApprovalMode): Promise<v
 export async function setSessionMode(id: string, mode: 'terminal' | 'chat', trust = false): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/mode`, { method: 'POST', body: JSON.stringify({ mode, trust }) }) }
 
 /** Moves a live chat to one of the modes its agent offers; resolves only once the machine has confirmed the mode with the agent. */
-export async function setAgentMode(id: string, mode: string): Promise<string> { return (await (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/chat/agent-mode`, { method: 'POST', body: JSON.stringify({ mode }) })).json()).mode }
-export async function chatModel(id: string, model: string): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/chat/model`, { method: 'POST', body: JSON.stringify({ model }) }) }
+export async function setAgentMode(id: string, mode: string): Promise<string> { return (await (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/chat/agent-mode`, { method: 'POST', signal: AbortSignal.timeout(CHAT_CALL_MS), body: JSON.stringify({ mode }) })).json()).mode }
+export async function chatModel(id: string, model: string): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/chat/model`, { method: 'POST', signal: AbortSignal.timeout(CHAT_CALL_MS), body: JSON.stringify({ model }) }) }
 
 /** Local adapter evidence; available still checks --version and identity at launch. */
 export type StructuredAgentOption = { id: string; category: 'thought_level' | 'model_config' | 'collaboration_mode'; values: string[] }
@@ -737,17 +739,17 @@ export async function chatCommands(id: string, signal?: AbortSignal): Promise<{ 
  return { commands, unsupported: body?.code ? text(body.error) || 'Update reet on this machine to see the agent\'s commands.' : '' }
 }
 export async function chatSetting(id: string, configId: string, value: string): Promise<ChatControlAnswer> {
- return (await terminalRequest(`${chatURL(id)}/controls`, { method: 'POST', body: JSON.stringify({ action: 'set', configId, value }) })).json()
+ return (await terminalRequest(`${chatURL(id)}/controls`, { method: 'POST', signal: AbortSignal.timeout(CHAT_CALL_MS), body: JSON.stringify({ action: 'set', configId, value }) })).json()
 }
 export type ServerQueuedMessage = { origin?:string;id: string; text: string; images: string[]; state: 'queued' | 'sending' | 'uncertain' | 'failed'; intent: string; note: string; revision: number }
 export async function chatQueue(id: string, signal?: AbortSignal): Promise<ServerQueuedMessage[]> {
  return (await (await terminalRequest(`${chatURL(id)}/queue`, { signal })).json()).queue
 }
 export async function chatEnqueue(id: string, requestId: string, text: string, images: string[]): Promise<void> {
- await terminalRequest(`${chatURL(id)}/queue`, { method: 'POST', body: JSON.stringify({ id: requestId, text, images }) })
+ await terminalRequest(`${chatURL(id)}/queue`, { method: 'POST', signal: AbortSignal.timeout(CHAT_CALL_MS), body: JSON.stringify({ id: requestId, text, images }) })
 }
 export async function chatQueueChange(id: string, item: ServerQueuedMessage, action: string, text = '', acknowledge = false): Promise<ServerQueuedMessage[]> {
- return (await (await terminalRequest(`${chatURL(id)}/queue`, { method: 'PATCH', body: JSON.stringify({ id: item.id, revision: item.revision, action, text, acknowledge }) })).json()).queue
+ return (await (await terminalRequest(`${chatURL(id)}/queue`, { method: 'PATCH', signal: AbortSignal.timeout(CHAT_CALL_MS), body: JSON.stringify({ id: item.id, revision: item.revision, action, text, acknowledge }) })).json()).queue
 }
 
 export async function chatPreview(session: string, id: string, signal?: AbortSignal): Promise<Blob> {

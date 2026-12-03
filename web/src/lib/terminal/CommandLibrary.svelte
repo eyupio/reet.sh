@@ -14,7 +14,7 @@
  const valid=$derived(name.trim().length>0&&Array.from(name.trim()).length<=80&&command.trim().length>0&&new TextEncoder().encode(command).length<=16384&&Array.from(description).length<=500)
  $effect(()=>{if(view==='list')search?.focus()})
  $effect(()=>{if(menu&&menuEl)menuEl.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()})
- function failed(e:unknown){error=e instanceof Error?e.message:'The command library is unavailable.';if(e instanceof TerminalError&&[401,403].includes(e.status)){items=[];editing=null;name='';command='';description='';view='list'}conflict=e instanceof TerminalError&&e.status===409}
+ function failed(e:unknown){error=e instanceof TerminalError?e.message:'The command library is unavailable.';if(e instanceof TerminalError&&[401,403].includes(e.status)){items=[];editing=null;name='';command='';description='';view='list'}conflict=e instanceof TerminalError&&e.status===409}
  async function refresh(){loading=true;error='';try{const result=await savedCommands(abort.signal);if(alive)items=result}catch(e){if(alive&&!abort.signal.aborted)failed(e)}finally{if(alive)loading=false}}
  onMount(()=>{void refresh();return()=>{alive=false;abort.abort()}})
  function edit(item:TerminalCommand|null){closeMenu(false);editing=item;name=item?.name||'';command=item?.command||'';description=item?.description||'';error='';notice='';conflict=false;view='edit'}

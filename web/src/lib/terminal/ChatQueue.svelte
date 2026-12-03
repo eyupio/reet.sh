@@ -1,6 +1,6 @@
 <script lang="ts">
  import { untrack } from 'svelte'
- import { chatQueue, chatQueueChange, type ChatControls, type ServerQueuedMessage } from './api'
+ import { chatQueue, TerminalError, chatQueueChange, type ChatControls, type ServerQueuedMessage } from './api'
 
  let { sessionId, controls, active, reloadKey = 0 }: { sessionId: string; controls: ChatControls | null; active: boolean; reloadKey?: number } = $props()
  let queue = $state<ServerQueuedMessage[]>([]), problem = $state(''), busy = $state(false)
@@ -13,7 +13,7 @@
   let timer: ReturnType<typeof setTimeout>
   async function refresh() {
    try { const items = await chatQueue(id, life.signal); if (!life.signal.aborted) { queue = items; problem = '' } }
-   catch (e) { if (!life.signal.aborted) problem = e instanceof Error ? e.message : 'The queue could not be loaded.' }
+   catch (e) { if (!life.signal.aborted) problem = e instanceof TerminalError ? e.message : 'The queue could not be loaded.' }
    if (!life.signal.aborted) timer = setTimeout(refresh, 1500)
   }
   untrack(() => { void refresh() })
@@ -31,7 +31,7 @@
   try {
    queue = await chatQueueChange(sessionId, item, action, action === 'edit' ? editText : '', confirmed[item.id] === true)
    editing = ''; confirmed = {}
-  } catch (e) { problem = e instanceof Error ? e.message : 'That queued message could not be changed.' }
+  } catch (e) { problem = e instanceof TerminalError ? e.message : 'That queued message could not be changed.' }
   finally { busy = false }
  }
 </script>
@@ -53,7 +53,7 @@
     {#if item.origin}<p class="origin">Gaffer/MCP instruction · Manage through Worker messages</p>{/if}
     {#if !item.origin&&item.state === 'uncertain'}<label class="confirm"><input type="checkbox" bind:checked={confirmed[item.id]} /> I checked the chat. Retrying may send this twice.</label>{/if}
     {#if editing === item.id}
-     <label>Edit message<textarea aria-label="Edit queued message" maxlength="2000" bind:value={editText}></textarea></label>
+     <label>Edit message<textarea aria-label="Edit queued message" bind:value={editText}></textarea></label>
      <button disabled={busy} onclick={() => void change(item, 'edit')}>Save message</button>
      <button disabled={busy} onclick={() => { editing = '' }}>Cancel edit</button>
     {:else if item.state !== 'sending'}

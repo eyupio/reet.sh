@@ -1,10 +1,10 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { formatWhen } from './time'
-  import { getContextSettings,previewContext,saveContext,type ContextFlags,type ContextGrant,type ContextState,type ContextSnapshot } from './api'
+  import { getContextSettings,previewContext,saveContext,sessionChoiceLabel,type SessionChoice,type ContextFlags,type ContextGrant,type ContextState,type ContextSnapshot } from './api'
   let { path,gaffer=false,onchanged,timeZone='',dateFormat='locale' }: {path:string;gaffer?:boolean;onchanged?:()=>void|Promise<void>;timeZone?:string;dateFormat?:string}=$props()
   let view=$state<ContextState|null>(null),flags=$state<ContextFlags>({status:false,history:false,text:false})
-  let sessions=$state<{id:string;title:string}[]>([]),scopes=$state<ContextGrant[]>([]),selected=$state('')
+  let sessions=$state<SessionChoice[]>([]),scopes=$state<ContextGrant[]>([]),selected=$state('')
   let loading=$state(false),busy=$state(false),error=$state(''),notice=$state(''),preview=$state<ContextSnapshot|null>(null)
   let request:AbortController|undefined,epoch=0
   const any=$derived(flags.status||flags.history||flags.text)
@@ -45,7 +45,7 @@
   {#if !gaffer}
     <label class="scope-label">Scope<select aria-label="Context scope" value={selected} disabled={loading||busy} onchange={e=>{selected=e.currentTarget.value;void load()}}>
       <option value="">Account activity counts</option>
-      {#each sessions as session}<option value={session.id}>{session.title||session.id}</option>{/each}
+      {#each sessions as session}<option value={session.id}>{sessionChoiceLabel(session)}</option>{/each}
       {#each scopes.filter(g=>g.sessionId&&!sessions.some(s=>s.id===g.sessionId)) as grant}<option value={grant.sessionId}>Session {grant.sessionId}</option>{/each}
     </select></label>
     {#if scopes.length}<details class="saved"><summary>{scopes.length} shared {scopes.length===1?'scope':'scopes'}</summary><ul>{#each scopes as grant}<li><button class="scope-link" type="button" disabled={busy||loading} onclick={()=>{selected=grant.sessionId;void load()}}>{grant.sessionId?(sessions.find(s=>s.id===grant.sessionId)?.title||grant.sessionId):'Account activity counts'}</button></li>{/each}</ul></details>{/if}

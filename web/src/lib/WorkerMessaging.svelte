@@ -1,6 +1,6 @@
 <script lang="ts">
  import {onMount} from 'svelte'
- import {getWorkerSettings,saveWorkerSettings,interruptWorkerMessage,type WorkerSettingsResponse,type WorkerMessage} from './api'
+ import {getWorkerSettings,saveWorkerSettings,interruptWorkerMessage,sessionChoiceLabel,type WorkerSettingsResponse,type WorkerMessage} from './api'
  import {formatWhen} from './time'
  import ConfirmDialog from './ConfirmDialog.svelte'
  let {path,gaffer=false,onchanged,onrequest,timeZone='',dateFormat='locale'}:{path:string;gaffer?:boolean;onchanged?:()=>void|Promise<void>;onrequest?:()=>void;timeZone?:string;dateFormat?:string}=$props()
@@ -28,8 +28,8 @@
  }
 </script>
 <section class="worker-messaging" aria-label="Worker messaging">
- <p>{gaffer?'Gaffer relays your instructions; the session’s existing model does the work.':'Grant this client permission to queue instructions for one selected session. Library and context permissions stay separate.'}</p>
- {#if !gaffer}<label>Session<select aria-label="Worker session" value={selected} disabled={busy||loading} onchange={event=>{selected=event.currentTarget.value;notice='';void load(true)}}><option value="">Choose a structured session</option>{#each data?.sessions??[] as session}<option value={session.id}>{session.title||session.id}</option>{/each}{#each data?.scopes?.filter(g=>!data?.sessions?.some(s=>s.id===g.sessionId))??[] as grant}<option value={grant.sessionId}>Session {grant.sessionId}</option>{/each}</select></label>{/if}
+ <p>{gaffer?'Gaffer relays your instructions; the session’s existing model does the work.':'Grant this client permission to queue instructions for one selected session. Library and context permissions stay separate. Only a running session can take a message.'}</p>
+ {#if !gaffer}<label>Session<select aria-label="Worker session" value={selected} disabled={busy||loading} onchange={event=>{selected=event.currentTarget.value;notice='';void load(true)}}><option value="">Choose a structured session</option>{#each data?.sessions??[] as session}<option value={session.id} disabled={!!session.state&&session.state!=='running'&&!data?.scopes?.some(g=>g.sessionId===session.id)}>{sessionChoiceLabel(session)}</option>{/each}{#each data?.scopes?.filter(g=>!data?.sessions?.some(s=>s.id===g.sessionId))??[] as grant}<option value={grant.sessionId}>Session {grant.sessionId}</option>{/each}</select></label>{/if}
  {#if loading}<p role="status">Reading worker permission…</p>{:else if data&&readFor===url}
   {#if data.worker.providerId}<p class="hint">Gaffer model: {data.worker.model||'Unavailable'}. A provider/model or policy change needs review.</p>{/if}
   {#if data.worker.reason}<p class="hint" role="status">{data.worker.reason}</p>{/if}

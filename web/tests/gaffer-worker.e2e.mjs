@@ -78,7 +78,7 @@ try{
    const session=new URL(request.url()).searchParams.get('sessionId')||'',key=`${kind}:${session}`
    let grant=grants.get(key)||{sessionId:session,enabled:false,revision:0}
    if(request.method()==='PUT'){const body=request.postDataJSON();expect(body.revision).toBe(grant.revision);grant={sessionId:session,enabled:body.enabled,revision:grant.revision+1};grants.set(key,grant);saves.push(key)}
-   return {worker:{grant,allowed:!!session,needsReview:false},messages:[],sessions:[{id:sid,title:'Release session'}],scopes:[]}
+   return {worker:{grant,allowed:!!session,needsReview:false},messages:[],sessions:[{id:sid,title:'Release session',state:'running'},{id:'worker-session-old',title:'Old release',state:'exited'}],scopes:[]}
   }
   const w=await openWorkspace(browser,{width,height:900,touch:width<1000,routes:{
    '/api/v2/mcp':{enabled:true,browserEnabled:true,browserScope:'write',canWrite:true,endpoint:'https://example.test/mcp',connections:[{id:1,name:'Desktop client',scope:'write',enabled:true,kind:'bearer',createdAt:now,expiresAt:now+86400000,lastUsedAt:0}]},
@@ -88,6 +88,10 @@ try{
   try{
    await w.page.goto(`${base}/account#mcp`);await w.page.getByRole('button',{name:'Worker access',exact:true}).click()
    const client=w.page.getByRole('dialog',{name:'Worker access for Desktop client',exact:true})
+   const choices=client.getByRole('combobox',{name:'Worker session',exact:true})
+   // The running session is listed first; an ended one is marked and cannot be chosen to receive a message.
+   expect(await choices.locator('option').allTextContents()).toEqual(['Choose a structured session','Release session','Old release (ended)'])
+   expect(await choices.locator('option').evaluateAll(options=>options.map(option=>option.disabled))).toEqual([false,false,true])
    await client.getByRole('combobox',{name:'Worker session',exact:true}).selectOption(sid)
    await expect(client.getByLabel('Allow worker messages',{exact:true})).not.toBeChecked();await client.getByLabel('Allow worker messages',{exact:true}).check();await client.getByRole('button',{name:'Save worker permission',exact:true}).click()
    await expect(client.getByText('Worker permission saved. No instruction has been sent.',{exact:true})).toBeVisible()

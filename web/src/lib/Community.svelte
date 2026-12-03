@@ -157,7 +157,7 @@
     <div class="rail" aria-hidden="true"></div>
     <ol class="rack" aria-label={`Top skills by ${measure === 'lists' ? 'public lists' : RACK_MEASURES[measure].toLowerCase()}`} use:sway={measure}>
       {#each rack as skill, i (skill.id)}
-        <li animate:flip={{ duration: 650, easing: cubicOut }}>
+        <li animate:flip={{ duration: () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 650), easing: cubicOut }}>
           <a class="ribbon" class:lead={i === 0} href={ribbonHref(skill)} onclick={(e) => openRibbon(e, skill)}
             aria-label={`${skill.name}, number ${i + 1}, ${measureWords(skill, measure)}`}>
             <span class="loop" aria-hidden="true"></span>

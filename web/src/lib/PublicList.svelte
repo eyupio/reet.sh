@@ -123,9 +123,10 @@
   @media (prefers-reduced-motion: no-preference) { .mark { transition: filter 0.2s; } }
   .mark:hover { filter: brightness(1.12); }
   .mark h2 { margin: 0; min-width: 0; overflow: hidden; font: 600 1.05rem/1.2 var(--sans); white-space: nowrap; text-overflow: ellipsis; }
-  .mark h2 a { color: inherit; text-decoration: none; }
+  /* The whole ribbon's height is the tap target. */
+  .mark h2 a { display: block; overflow: hidden; text-overflow: ellipsis; line-height: 48px; color: inherit; text-decoration: none; }
   .mark h2 a:hover { text-decoration: underline; text-underline-offset: 3px; }
-  .mark h2 a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 4px; }
+  .mark h2 a:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; border-radius: 4px; }
   .detail { display: grid; gap: 8px; padding-left: 18px; min-width: 0; }
   .source { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
   .source code { overflow-wrap: anywhere; }

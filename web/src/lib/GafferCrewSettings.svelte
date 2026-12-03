@@ -27,7 +27,7 @@
   let spare = $state<Record<Tier, Row>>({ heavy: blank(), standard: blank(), light: blank() })
   // Further backups of a tier, tried in order after the first.
   let others = $state<Record<Tier, Row[]>>({ heavy: [], standard: [], light: [] })
-  let below = $state<number | string>(BALANCE_LOW_PERCENT), decides = $state(false)
+  let below = $state<number | string>(BALANCE_LOW_PERCENT), decides = $state(false), acceptMyself = $state(false)
   // The verify skills, by id, and the person's skills to choose from: null until read.
   let verify = $state<string[]>([]), shelf = $state.raw<PathwaySkill[] | null>(null), shelfFailed = $state(false)
   let loading = $state(true), busy = $state(false), error = $state(''), notice = $state(''), savedAt = $state(0)
@@ -48,7 +48,7 @@
       spare[item.tier] = { tool: member.backup?.tool ?? '', model: member.backup?.model ?? '', effort: member.backup?.effort ?? '', source: member.backup?.provider ?? '' }
       others[item.tier] = (member.moreBackups ?? []).map(one => ({ tool: one.tool, model: one.model ?? '', effort: one.effort ?? '', source: one.provider ?? '', key: nextKey++ }))
     }
-    below = balancePercent(crew.balanceBelow); decides = !!crew.gafferDecides; verify = [...(crew.verifySkills ?? [])]; savedAt = crew.updatedAt ?? 0
+    below = balancePercent(crew.balanceBelow); decides = !!crew.gafferDecides; acceptMyself = !!crew.acceptDeliveriesMyself; verify = [...(crew.verifySkills ?? [])]; savedAt = crew.updatedAt ?? 0
   }
   // The form is shown only once the saved crew has been read: a blank form saved over a failed read would replace it.
   let read = $state(false), readError = $state('')
@@ -102,7 +102,7 @@
     if (busy) return
     busy = true; error = ''; notice = ''
     try {
-      show((await saveGafferCrew({ heavy: tier('heavy'), standard: tier('standard'), light: tier('light'), balanceBelow: balancePercent(below), gafferDecides: decides, ...(verify.length ? { verifySkills: verify } : {}) })).crew)
+      show((await saveGafferCrew({ heavy: tier('heavy'), standard: tier('standard'), light: tier('light'), balanceBelow: balancePercent(below), gafferDecides: decides, ...(verify.length ? { verifySkills: verify } : {}), ...(acceptMyself ? { acceptDeliveriesMyself: true } : {}) })).crew)
       notice = 'Saved. New outcomes start from this crew.'
     } catch (e) { error = e instanceof Error ? e.message : 'Your crew was not saved.' }
     busy = false
@@ -166,6 +166,13 @@
       </div>
     </div>
     <p class="hint">This is only where the outcome dialog starts. You still choose for each outcome when you approve it, and an outcome started any other way, such as over MCP, is never given to Gaffer by this.</p>
+    <div class="row who" role="group" aria-label="Deliveries that pass the verify stage"><span class="who-name">Deliveries that pass the verify stage</span>
+      <div class="choice" role="radiogroup" aria-label="Who accepts a delivery">
+        <label class:on={!acceptMyself}><input type="radio" name={`${formId}-accept`} checked={!acceptMyself} disabled={busy} onchange={() => acceptMyself = false}/>Gaffer accepts</label>
+        <label class:on={acceptMyself}><input type="radio" name={`${formId}-accept`} checked={acceptMyself} disabled={busy} onchange={() => acceptMyself = true}/>I accept</label>
+      </div>
+    </div>
+    <p class="hint">With every criterion passed and GitHub’s checks green, Gaffer accepts the delivery and tells you. Choose I accept and it waits for you instead. Either way Gaffer sends work the verify stage found wanting back, twice at most.</p>
     <div class="row who" role="group" aria-label="Verify skills"><span class="who-name">Verify skills</span>
       {#if verify.length}<ul class="skills">{#each verify as id (id)}<li><span>{skillName(id)}</span><button class="link" type="button" disabled={busy} aria-label={`Remove ${skillName(id)}`} onclick={() => verify = verify.filter(one => one !== id)}>Remove</button></li>{/each}</ul>{/if}
       {#if shelf === null && shelfFailed}<p class="hint">Your skills could not be read. <button class="link" type="button" onclick={readShelf}>Retry</button></p>

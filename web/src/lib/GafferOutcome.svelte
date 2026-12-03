@@ -354,8 +354,10 @@
     crewSaving = true; crewNote = ''
     try {
       const member = (tier: 'light' | 'standard' | 'heavy') => ({ tool: crew[tier].tool, model: crew[tier].model.trim(), effort: crew[tier].effort ?? '', ...(crew[tier].tool === 'cline' && crew[tier].source ? { provider: crew[tier].source } : {}), ...spareFields(tier) })
-      // What was just saved is what is on screen: there is nothing to apply again.
-      savedCrew = (await saveGafferCrew({ light: member('light'), standard: member('standard'), heavy: member('heavy'), balanceBelow: balancePercent(balanceBelow), gafferDecides: !!savedCrew?.gafferDecides })).crew
+      // What was just saved is what is on screen: there is nothing to apply again. The save replaces the whole
+      // crew, so what this dialog does not show is carried over as it was saved.
+      const kept = savedCrew
+      savedCrew = (await saveGafferCrew({ light: member('light'), standard: member('standard'), heavy: member('heavy'), balanceBelow: balancePercent(balanceBelow), gafferDecides: !!kept?.gafferDecides, ...(kept?.verifySkills?.length ? { verifySkills: kept.verifySkills } : {}), ...(kept?.acceptDeliveriesMyself ? { acceptDeliveriesMyself: true } : {}) })).crew
       crewNote = 'Saved. New outcomes start from this crew.'
     } catch (e) { crewNote = e instanceof Error ? e.message : 'The crew could not be saved.' }
     finally { crewSaving = false }

@@ -235,10 +235,14 @@ try {
       await field('Add a verify skill').selectOption({label:'Careful checker'})
       await expect(crew.getByRole('group',{name:'Verify skills',exact:true})).toContainText('Careful checker')
       await expect(field('Add a verify skill').getByRole('option')).toHaveText(['Add another skill…','Test reader'])
+      // Deliveries that pass the verify stage: Gaffer accepts until the person takes it.
+      const accepts=crew.getByRole('radiogroup',{name:'Who accepts a delivery',exact:true})
+      await expect(accepts.getByRole('radio',{name:'Gaffer accepts',exact:true})).toBeChecked()
+      await accepts.getByRole('radio',{name:'I accept',exact:true}).check()
       await crew.getByRole('button',{name:'Save crew',exact:true}).click()
       await expect(crew.getByRole('status').filter({hasText:'Saved.'})).toHaveText('Saved. New outcomes start from this crew.')
       // What is sent is exactly what was chosen, the kept model and effort included.
-      expect(box.saves).toEqual([{heavy:{tool:'claude',model:'model-strong',effort:'max',backup:{tool:'opencode',model:'',effort:''},moreBackups:[{tool:'claude',model:'retired-model',effort:'ultra'}]},standard:{tool:'claude',model:'model-quick',effort:'low'},light:{tool:'codex',model:'model-typed',effort:''},balanceBelow:20,gafferDecides:false,verifySkills:['library:check']}])
+      expect(box.saves).toEqual([{heavy:{tool:'claude',model:'model-strong',effort:'max',backup:{tool:'opencode',model:'',effort:''},moreBackups:[{tool:'claude',model:'retired-model',effort:'ultra'}]},standard:{tool:'claude',model:'model-quick',effort:'low'},light:{tool:'codex',model:'model-typed',effort:''},balanceBelow:20,gafferDecides:false,verifySkills:['library:check'],acceptDeliveriesMyself:true}])
       expect([...new Set(box.modelReads)].sort()).toEqual(['claude','codex','opencode']);expect(box.modelReads.length).toBe(3)
       expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
     } finally { await w.context.close() }

@@ -577,7 +577,8 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
    nearBottom = true
    return true
   }
-  catch (e) { feedback = e instanceof TerminalError ? e.message : 'That message was not sent.'; return false }
+  // No answer (a timeout or a dropped connection) can still mean the machine took it, so do not say it was not sent.
+  catch (e) { feedback = e instanceof TerminalError ? e.message : 'That message may not have been sent. Check the chat before you send it again.'; return false }
   finally { uploading = false; sending = false; attachNote = '' }
  }
  /** Send the first queued message once the agent is free; each turn takes one, so a steer lands between turns. */

@@ -213,8 +213,8 @@ jobs:
   # named in the matrix below (the first keeps the name phone-dialogs, which docs and branch rules refer to).
   phone-dialogs:
     name: ${{ matrix.job }}
-    # Keep PR validation available when the self-hosted pool is offline.
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'zoomies-linux-x64' }}
+    # TEMPORARY, to be reverted before merging: phone-home runs on the pool from this pull request to catch a hang there.
+    runs-on: ${{ (github.event_name == 'pull_request' && !startsWith(matrix.job, 'phone-home')) && 'ubuntu-latest' || 'zoomies-linux-x64' }}
     timeout-minutes: 30
     strategy:
       # One failing group must not hide the others' results.
@@ -229,6 +229,12 @@ jobs:
           # Home: the launch bar (with the question it asks about where a session starts) and adding a project from GitHub (the
           # From GitHub choice alone is about 90 s on a hosted runner and five minutes on the Zoomies pool).
           - job: phone-home
+            scripts: launch launch-base add-project-github
+          - job: phone-home-2
+            scripts: launch launch-base add-project-github
+          - job: phone-home-3
+            scripts: launch launch-base add-project-github
+          - job: phone-home-4
             scripts: launch launch-base add-project-github
           # Chat sessions for each agent: controls, the usage line, previews, recovery, launch options and the question card,
           # the Usage page that gathers every agent's plan and tokens, and the Sessions page that lists the sessions.

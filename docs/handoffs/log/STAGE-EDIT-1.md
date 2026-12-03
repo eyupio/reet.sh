@@ -55,3 +55,16 @@ Left for a decision.
   window is a transition state and was not changed.
 - Changing a stage's worker leaves its configured backup and any earlier balancing history alone. Those describe the
   stage's own second choice, not the crew that chose the worker, so they were kept.
+
+## Test (same day)
+
+Filled the test gaps the review left open. `web/tests/stage-edit.e2e.mjs` now removes a stage that has not started and
+adds one back in pipeline order through the panel, each checked against the request it sends. On a desktop it also
+opens the inline panel in the pipeline detail, closes it with Escape while leaving the detail open, saves the stage in
+hand, then presses Restart and checks the retry carries the revision the save returned rather than the one the page was
+read at.
+
+Checks. `go test ./...` passes except `internal/clientconfig` and `internal/lifecycle`, which fail only because this
+machine's `~/.config/reet/client.env` already names a server and token; both pass with an empty `HOME`, and neither
+package is touched by this change. `go test ./internal/gaffer -count=1` passes. The web unit suite, `svelte-check` and
+the build pass. The `stage-edit` and `gaffer-factory` browser suites pass against the built UI.

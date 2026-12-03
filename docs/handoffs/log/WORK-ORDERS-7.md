@@ -12,8 +12,10 @@ plan**. The Gaffer route offered all of them on its plan step. They are now one 
   `open={!limitsOk}` closed it again whenever YOLO or Decisions changed). `sheetHeld` no longer counts the limits,
   since the sheet can fix them: Approve stays the primary button and the line says where to change them. Adding to a
   running outcome (`adding`) keeps the read-only line: those choices belong to the outcome.
-- The hint "A work order cannot switch on YOLO, folder trust or a merge by itself." stays true and stays: it is about
-  the work order's text (the check route still refuses a `yolo:` key), not about the person.
+- The sheet's hint used to say "A work order cannot switch on YOLO, folder trust or a merge by itself.", which read
+  backwards once the person can choose them there. It now says "YOLO, folder trust and merging by itself are yours to
+  choose. A work order cannot turn them on." (the check route still refuses a `yolo:` key). The full review's summary
+  line keeps its older wording, which already ends "those stay as you set them here".
 
 **Checked**
 

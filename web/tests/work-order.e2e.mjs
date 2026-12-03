@@ -816,7 +816,7 @@ try{
       await expect(dialog.locator('p.launch')).toContainText('On workshop: 6 of 6 stages ready.')
       await expect(dialog.locator('details.sheet-launch > summary')).toHaveText('Approvals: Ask me · Decisions: Ask me Change')
       await expect(dialog.getByRole('radiogroup',{name:'Approvals',exact:true})).not.toBeVisible()
-      await expect(dialog.getByText('A work order cannot switch on YOLO, folder trust or a merge by itself.',{exact:true})).toBeVisible()
+      await expect(dialog.getByText('YOLO, folder trust and merging by itself are yours to choose. A work order cannot turn them on.',{exact:true})).toBeVisible()
       // Nothing of the full review is here: no rows to edit, no crew editor.
       await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toHaveCount(0)
       await expect(dialog.locator('details.crew')).toHaveCount(0)

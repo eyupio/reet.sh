@@ -1168,7 +1168,7 @@
         {:else}<details class="limit-editor sheet-launch" bind:open={launchOpen}><summary>Approvals: {yolo ? 'YOLO' : 'Ask me'} · Decisions: {automation ? 'Gaffer decides' : 'Ask me'}{#if autoMerge && hasMerge} · Merges by itself when green{/if} <span>Change</span></summary>
           {@render launchChoices()}
         </details>{/if}
-        <p class="hint">A work order cannot switch on YOLO, folder trust or a merge by itself.</p>{/if}
+        <p class="hint">YOLO, folder trust and merging by itself are yours to choose. A work order cannot turn them on.</p>{/if}
       <p class="status" class:warning={sheetHeld || (!adding && !limitsOk)} class:hint={!sheetHeld && (adding || limitsOk)} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (!adding && !limitsOk ? 'Choose a whole number of reviews from 1 to 48 and hours from 1 to 168, under Approvals above.' : '')} /></p>
       {#if closed || startError}<p class="warning" role="alert" tabindex="-1" bind:this={errorLine}>{closed || startError}</p>{/if}
       <div class="actions">

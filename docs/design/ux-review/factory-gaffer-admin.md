@@ -290,11 +290,12 @@ roving) remain open and belong to the Machines work, not here.
 
 ### `docs/ux-review.md`
 
-- Findings 1-5 remain present on the current tree. Finding 5 (two settings pages ignored the account date format) is
-  fixed where it was reported, but ADM-01 shows the same class still lives on every Admin tab, and ACT-01 shows it
-  in Activity's kept runs. This continues the finding rather than repeating it.
-- Finding 6 (several sync entry points) is moot: the old sync controls are gone. Finding 7 (bell and Home waiting
-  list) and finding 8 (Home fleet cards) remain deliberate and are not re-reported.
+- Findings 1, 2 and 4 (dead components, Sign-ins, Setups name) are fixed on the current tree. Finding 3 (Sync name)
+  is fixed except for the two Commands links (MACH-02). Finding 5 (two settings pages ignored the account date
+  format) is fixed where it was reported, but ADM-01 shows the same class still lives on every Admin tab, and ACT-01
+  shows it in Activity's kept runs. This continues the finding rather than repeating it.
+- Finding 6 (several sync entry points) is fixed because it is moot: the old sync controls are gone. Finding 7 (bell
+  and Home waiting list) and finding 8 (Home fleet cards) remain deliberate and are not re-reported.
 - Finding 9 (Skills and Library both list skills) remains open as a product question. Notifications does not take a
   side on it.
 

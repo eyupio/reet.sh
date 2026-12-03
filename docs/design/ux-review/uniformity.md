@@ -176,7 +176,11 @@ These are the findings that only exist when two areas are compared. They are ran
   - a raw admin error line under a tab row that suggests every tab still works (ADM-02);
   - an unavailable backup that still shows a next run (BACKUP-01).
   Each page also chooses a different word for recovery: Reload, Try again, Retry now, Refresh status.
-- Evidence: the source lines and shots are in the cited findings; representative shots are
+- Evidence: `web/src/lib/PageLoadError.svelte:5`, `web/src/lib/sync/SyncPage.svelte:147`,
+  `web/src/lib/skills/SkillsPage.svelte:604`, `web/src/lib/Backups.svelte:519`,
+  `web/src/lib/Account.svelte:132`, `web/src/lib/Hosting.svelte:414`,
+  `web/src/lib/Notifications.svelte:192`, `web/src/lib/Admin.svelte:93`; the source lines and shots for each variant
+  are in the cited findings; representative shots are
   `shots/home-error-light-1440-error.png`, `shots/sync-error-light-390-error.png`,
   `shots/skills-error-light-390-error.png`, `shots/backups-error-light-1440-error.png`,
   `shots/account-profile-light-1440-error.png`, `shots/hosting-light-1440-error.png`,

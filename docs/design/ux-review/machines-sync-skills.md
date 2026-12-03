@@ -294,12 +294,12 @@ fixed. H3 and N6, listed there as fixed and partly fixed, remain fixed.
 
 ### `docs/ux-review.md`
 
-- Findings 1-5 (dead components, Sign-ins, Sync name, Setups name, date formats) remain present on the current
-  tree. MACH-02 shows that finding 3 did not reach the two commands links; MACH-03 continues finding 5 into the
-  private-copy history.
-- Finding 6 (several Sync entry points) is now moot: the old sync controls, `FleetActions`, `SyncControl` and
-  `SyncSetup`, are gone, and no "Sync all machines" control remains.
-- Finding 7 (bell and Home waiting list) and finding 8 (Home fleet cards) remain deliberate duplicates.
+- Findings 1, 2 and 4 (dead components, Sign-ins, Setups name) are fixed on the current tree. MACH-02 shows that
+  finding 3 did not reach the two commands links; MACH-03 continues finding 5 (date formats) into the private-copy
+  history.
+- Finding 6 (several Sync entry points) is fixed because it is moot: the old sync controls, `FleetActions`,
+  `SyncControl` and `SyncSetup`, are gone, and no "Sync all machines" control remains.
+- Finding 7 (bell and Home waiting list) and finding 8 (Home fleet cards) remain deliberate duplicate state.
 - Finding 9 (Skills and Library both list skills) remains open as a product question. Library was reviewed with no
   new finding; its lede does explain that Active is what every machine keeps.
 

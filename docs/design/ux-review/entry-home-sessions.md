@@ -314,10 +314,12 @@ you and the docked launcher, so most of its Home-specific rows no longer describ
 ### `UI_AUDIT.md` and `docs/ux-review.md`
 
 - `UI_AUDIT.md` is the Machines audit. Machines belongs to another part and is not reconciled here.
-- From `docs/ux-review.md`, the dead components (1), the "Sessions" browser sign-in rename (2), the Sync name (3), the
-  Setups name (4) and the date-format fixes (5) are present in the current tree. The many sync entry points (6)
-  remain a product question. The bell and Home waiting list (7) and the Home fleet strip (8) remain deliberate
-  duplicates of state.
+- From `docs/ux-review.md`, the dead components are gone (1), the account section is Sign-ins (2), the Setups name is
+  fixed (4) and the date-format fixes are present where they were made (5). The Sync name (3) still misses the two
+  Commands links (MACH-02); the same date-format class remains on Admin (ADM-01), the import history (MACH-03) and
+  Activity (ACT-01). The many sync entry points (6) are fixed because the old sync controls are gone. The bell and
+  Home waiting list (7) and the Home fleet strip (8) remain deliberate duplicates of state; finding 9 remains an open
+  product question.
 
 ## Overdrive ideas, not recommended for this pass
 

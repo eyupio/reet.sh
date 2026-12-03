@@ -11,7 +11,9 @@ all of it.
 - **What was reviewed.** Every page in the product: the signed-out entry pages, Home, Sessions and the chat and
   terminal views, Desks, Machines and adding a machine, Sync, Skills, Library, Factory and Pathways, Gaffer, Activity,
   Notifications, every Account section, all thirteen Admin tabs, Backups, Write a skill, Community, the account menu,
-  the global navigation, dialogs, toasts and the not-found page.
+  the global navigation, dialogs, toasts and the not-found page. The review stage also swept the supporting surfaces
+  the three parts did not list: Prompts, Setups, Lists (including a shared list and a public link), Usage and Cline
+  usage, Skill insights, Teams & organisations, Support and a support ticket, and the MCP access consent page.
 - **How.** The product was built and served from `web/`, then driven with Playwright and the existing
   `web/tests/helpers/workspace.mjs` fixtures. Every page was seen at 1440 px and 390 px, in light and dark, with
   realistic data, with empty or first-run data where it exists, and with a forced failed read where the page has one.
@@ -36,6 +38,21 @@ The report set:
 | [factory-gaffer-admin.md](factory-gaffer-admin.md) | Factory, Pathways, Gaffer, Activity, Notifications, Account, Admin, Hosting, Community and not found; use cases 4, 8 and 9. |
 | [uniformity.md](uniformity.md) | Cross-page decisions, use cases 1 to 9 across boundaries, cross-page findings and the overdrive ideas. |
 | `shots/` | Only the screenshots a finding cites, at deviceScaleFactor 1. |
+
+## Delivery check
+
+How the delivery-review criteria are met. The commands and the re-sweep are recorded in
+[UX-REVIEW-5](../../handoffs/log/UX-REVIEW-5.md).
+
+| Criterion | Where it is met |
+| --- | --- |
+| 1. Only this folder and a handoff entry change | The staged work touches `docs/design/ux-review/` and the staged parts' entries in `docs/handoffs/log/` only. No product, test or changelog file is changed by the review. |
+| 2. Every page in scope is a finding or reviewed | The [Coverage register](#coverage-register) names every surface, with a finding id or "Reviewed, no findings". The supporting surfaces the first pass did not list are in the register and were swept in the review stage. |
+| 3. Nine use cases with a step count and where they break | Each part walks the use cases it owns (1-3 in [entry-home-sessions.md](entry-home-sessions.md), 5-7 in [machines-sync-skills.md](machines-sync-skills.md), 4, 8 and 9 in [factory-gaffer-admin.md](factory-gaffer-admin.md)), and [uniformity.md](uniformity.md#use-cases-across-page-boundaries) re-walks all nine across the hand-offs. Every walk states **Steps** and **Where it breaks**. |
+| 4. Every finding has the six fields | All 35 finding records carry a severity, a size, a page or pages, evidence with `file:line` and a screenshot where the finding is visual, and a fix brief. The review stage checked the 35 records by script. |
+| 5. Top ten, vocabulary and index | [Top ten](#top-ten), [Vocabulary](#vocabulary) (one term to keep per concept) and the [Index of all findings](#index-of-all-findings) are in this file. |
+| 6. Earlier audits marked open or fixed | [Prior audits](#prior-audits) settles every earlier id as fixed, still open, partly fixed or superseded; none is repeated as a new finding. |
+| 7. Light and dark at 390 and 1440 | Each part's **Matrix walked** table records both themes at both widths. The review stage rebuilt the client and re-swept every routed page at the four cells; no page overflowed and no page raised an uncaught error. |
 
 ## Top ten
 
@@ -194,15 +211,15 @@ named below and owned where the part report says.
 
 | Finding | Status in this review |
 | --- | --- |
-| 1. Dead components | Still present on the current tree; not a UX finding here. |
-| 2. Sessions renamed to browser sign-in | Present. |
-| 3. Sync named consistently | Present, except the two Commands links (MACH-02). |
-| 4. Setups name | Present. |
-| 5. Two settings pages ignored the account date format | Present where it was reported; the same class remains on Admin (ADM-01) and Activity (ACT-01), now joined as UNI-02. |
-| 6. Several Sync entry points | Moot: the old sync controls are gone. |
-| 7. Bell and Home waiting list duplicate state | Deliberate; not re-reported. |
-| 8. Home fleet cards duplicate state | Deliberate; not re-reported. |
-| 9. Skills and Library both list skills | Open product question; not a new finding. |
+| 1. Dead components | **Fixed.** `ControlRoom`, `MachineComparison`, `TrendSparkline` and `LoadingBoundary` are not in the current tree. |
+| 2. Sessions renamed to browser sign-in | **Fixed.** Account → Sign-ins is the label and `/account/sessions` is the unchanged route. |
+| 3. Sync named consistently | **Partly fixed.** The page says Sync, but the two Commands links still say "Compare & sync" (MACH-02). |
+| 4. Setups name | **Fixed.** The page and its panel say Setups. |
+| 5. Two settings pages ignored the account date format | **Partly fixed.** The pages it named use `formatWhen`; the same class remains on Admin (ADM-01), the import history (MACH-03) and Activity (ACT-01), now joined as UNI-02. |
+| 6. Several Sync entry points | **Fixed (moot).** The old sync controls are gone. |
+| 7. Bell and Home waiting list duplicate state | Kept by decision; not re-reported as a finding. |
+| 8. Home fleet cards duplicate state | Kept by decision; not re-reported as a finding. |
+| 9. Skills and Library both list skills | **Still open** product question; not a new finding. |
 
 ### `UI_AUDIT.md` (Machines)
 
@@ -239,7 +256,9 @@ on the current tree.
 ## Coverage register
 
 Every surface in scope is either a finding above or reviewed with no findings. The evidence for each row's walk is in
-the part report named at the top of this file.
+the part report named at the top of this file, except the supporting-page rows at the foot, which were swept in the
+review stage (see [UX-REVIEW-5](../../handoffs/log/UX-REVIEW-5.md)); their populated states were also exercised by the
+existing `lists`, `setups`, `spaces`, `usage`, `inbox` and `skill-buddy` browser suites.
 
 | Surface | Disposition |
 | --- | --- |
@@ -324,4 +343,13 @@ the part report named at the top of this file.
 | Write a skill, failed read | HOST-01, UNI-01. |
 | Community, lists and skills | Reviewed, no findings. |
 | Community, empty and failed read | Reviewed, no findings. |
+| Prompt library | Reviewed, no findings. Empty, search and insert-into-a-session states. |
+| Setups | Reviewed, no findings. List, count, search, selection and phone layout. |
+| Your lists | Reviewed, no findings. Scope chips, search, empty result and saved layout. |
+| A shared list and a public link | Reviewed, no findings. Rows, counts, missing-list and phone layout. |
+| Usage and Cline usage | Reviewed, no findings. Agent blocks, plan windows, period switch, empty and failed read. |
+| Skill insights | Reviewed, no findings. Recommendations, empty and phone layout. |
+| Teams & organisations | Reviewed, no findings. Scope counts, folded management and create form. |
+| Support and a support ticket | Reviewed, no findings. Queue, filters, conversation and notes. |
+| MCP access consent | Reviewed, no findings. Consent details and the allow/deny choice. |
 | Not found | Reviewed, no findings. |

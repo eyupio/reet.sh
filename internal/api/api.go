@@ -313,6 +313,7 @@ func newServer(st *store.Store, f meta.Fetcher, token string, opts ...Option) *s
 		s.event(uid, "gaffer", action, "", detail)
 	})
 	s.gafferProviders.StartGoalSupervisor()
+	s.terminals.OnChatChange(s.gafferProviders.WorkerChanged)
 	s.terminals.OnLateWorktreeRemoval(s.auditLateWorktreeRemoval)
 	// Temporary projects (a repository cloned for one start) go, with their
 	// clone, once nothing uses them and nothing would be lost.

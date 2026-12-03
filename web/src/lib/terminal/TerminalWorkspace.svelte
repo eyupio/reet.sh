@@ -913,7 +913,7 @@ reet agent service install</pre><CopyButton text={'reet agent stop\nreet agent s
 {/if}
 
 <style>
-  .discard-paths { margin: 0 0 12px; padding-left: 18px; font-size: 0.8125rem; overflow-wrap: anywhere; }
+  .discard-paths { margin: 0 0 12px; padding-left: 18px; font-size: 0.875rem; overflow-wrap: anywhere; }
   .ended{position:relative;overflow:hidden}.ended>*{position:relative}.ended-glow{display:none}
   .ended-icon{font-size:2.8rem}
   .ended h2{font-size:2rem}.ended-actions{display:flex;flex-direction:column;align-items:center;gap:12px;margin:0 0 16px;max-width:100%}.ended-cta{font-size:1rem;padding:12px 24px;min-height:48px;max-width:100%;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}

@@ -1268,7 +1268,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .approval.decided .approval-head .state { color: var(--muted); }
  .approval-path { margin: 0; font: 14px var(--mono); color: var(--ink-soft); overflow-wrap: anywhere; }
  .approval-reason { margin: 0; font: 14px/1.5 var(--sans); color: var(--ink-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
- .standing { margin: 0; text-align: right; font: 13px/1.5 var(--sans); color: var(--ink-soft); }
+ .standing { margin: 0; text-align: right; font: 14px/1.5 var(--sans); color: var(--ink-soft); }
  .approval-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
  .approval-actions .btn { min-height: 36px; padding: 0 12px; font-size: 14px; }
  .decision { margin: 0; font-size: 14px; color: var(--muted); }

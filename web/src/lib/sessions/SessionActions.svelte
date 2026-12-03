@@ -211,7 +211,7 @@
 {/if}
 
 <style>
-  .discard-paths { margin: 0 0 12px; padding-left: 18px; font-size: 0.8125rem; overflow-wrap: anywhere; }
+  .discard-paths { margin: 0 0 12px; padding-left: 18px; font-size: 0.875rem; overflow-wrap: anywhere; }
   .menu { position: fixed; z-index: 110; width: 240px; max-height: calc(100dvh - 16px); overflow: auto; display: grid; gap: 2px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--card-raised); box-shadow: var(--shadow); }
   .menu p { margin: 5px 8px 8px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
   .menu small { display: block; margin-top: 3px; font-size: 14px; font-weight: 400; color: var(--muted); }

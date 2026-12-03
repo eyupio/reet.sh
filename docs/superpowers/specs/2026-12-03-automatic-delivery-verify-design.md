@@ -47,15 +47,15 @@ goal, hand-over, usage, send-back, and per-stage skills (`SkillGuidance`).
 
 ### Recording verdicts
 
-Gaffer's reviewing model already reads a stage's session and calls `hand_over{summary}`. For a verify stage it gets
-one more worker tool, `record_verdict{criterion_id, verdict, note, check?}`, called once per criterion before
-`hand_over`. Each becomes `GafferEvidence` at the commit the machine reports, with `By: 0`, `ByName: "Gaffer verify"`.
-A `check` is read from GitHub as `AddDeliveryEvidence` does, never taken from the model. A hand-over from a verify
-stage that left a criterion with no verdict records it `unverified` with the note "The verify agent did not report on
-this criterion."
-
-The evidence path is split out of `AddDeliveryEvidence` into a shared `recordEvidence` so both the person and the
-verify stage write through the same validation.
+Gaffer's reviewing model already reads a stage's session and calls `hand_over{summary}`, one tool call per review.
+For a verify stage its `hand_over` also takes `verdicts: [{criterion, verdict, note}]`, by criterion number, with
+`verdict` one of passed, needs_work or unverified, and its system prompt lists the numbered criteria. (Built this way
+rather than as a `record_verdict` tool called once per criterion: a review makes one call, and the verdicts belong to
+the handover.) Each becomes a note `GafferEvidence` at the commit the machine reports, with `By: 0`,
+`ByName: "Gaffer verify"`, written in the same record write that closes the stage. A criterion with no verdict is
+recorded `unverified` with the note "The verify agent did not report on this criterion." Nothing is recorded while
+the commit cannot be read. The person's evidence and the verify stage's share `addEvidence`, which makes room the same
+way. Naming a GitHub check as evidence stays the person's: piece 3 reads checks for itself.
 
 ### What happens after verify hands over
 

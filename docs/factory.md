@@ -357,8 +357,8 @@ A pipeline runs through the stages you ticked, in this order: **Plan**, **Design
 - A pipeline with acceptance criteria always has a **Verify** stage, after its work and before its merge, added when
   you did not tick it. A fresh agent checks the finished work against each criterion and says, by number, whether it
   passed, needs work or cannot be checked, and what it looked at. It is told to change nothing. A delivery is never
-  sent back to it. Its verdicts are in its handover; for now the [delivery review](#delivery-review) still starts
-  with no evidence recorded.
+  sent back to it. When Gaffer hands the stage over, each verdict becomes evidence in the
+  [delivery review](#delivery-review), by **Gaffer verify**, at the commit the machine reports then.
 
 - Every stage runs in an agent session of its own, in the pipeline's folder and branch. It starts from that stage's
   instruction and the handover of the stage before. The earlier stage's session is ended and its history kept.
@@ -538,7 +538,10 @@ which can take up to about 15 seconds; **Retry** tries again if the read fails. 
   head is not the reviewed commit.
 - each criterion with its status, in words and a shape: **Passed**, **Needs work** or **Unverified**, and the evidence
   for it. Evidence is a **Reviewer note** (yours, labelled as such), an **Artefact** link inside the pipeline's
-  repository, or a **GitHub check** read from the machine. Evidence added for an earlier commit, or before the
+  repository, or a **GitHub check** read from the machine. The [verify stage](#stages-and-what-runs-in-each) adds a
+  note on every criterion, by **Gaffer verify**: **Passed**, **Needs work**, or **Could not check** (which leaves it
+  **Unverified**) when its agent could not check it or did not say. Its notes are not recorded while the machine
+  cannot say which commit the work is at. Evidence added for an earlier commit, or before the
   criterion's words last changed, is shown dimmed as **Earlier commit** or **Earlier criteria** and never counts.
   A criterion with no counting evidence, a check still running or missing, or a pull request on another commit is
   **Unverified**.

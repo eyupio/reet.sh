@@ -63,6 +63,10 @@ type chatJob struct {
 	// summary such a review gave when it called hand_over.
 	stage    bool
 	handover string
+	// verify holds the criteria when the stage reviewed is a verify stage,
+	// and verdicts what its hand_over said of each.
+	verify   []store.GafferCriterion
+	verdicts []stageVerdict
 	// noStep marks a goal review that answered in prose and chose no next step.
 	noStep bool
 	// advice is what a stage's review recommended when it asked the person.
@@ -457,6 +461,7 @@ func (s *Service) startTurn(uid int64, id string, in TurnInput, goal *store.Gaff
 		job.goalRevision = goal.Revision
 		job.goalText = goal.Text
 		job.stage = s.pipelineStage(uid, id)
+		job.verify = s.verifyCriteria(uid, id)
 	}
 	s.chatJobs[id] = job
 	s.wg.Add(1)
@@ -557,7 +562,7 @@ func (s *Service) runTurn(parent context.Context, job *chatJob, c store.GafferCo
 			}
 		}
 	}
-	handover := ""
+	handover, verdicts := "", job.verdicts
 	if job.stage && turn.State == "completed" {
 		handover = job.handover
 	}
@@ -572,7 +577,7 @@ func (s *Service) runTurn(parent context.Context, job *chatJob, c store.GafferCo
 		handover = ""
 	}
 	if handover != "" {
-		s.stageHandedOver(job.uid, c.ID, handover, "gaffer")
+		s.handOverStage(job.uid, c.ID, handover, "gaffer", verdicts)
 	}
 	stop()
 	job.cancel(nil)

@@ -1395,24 +1395,47 @@ func (s *Service) runOutcome(ctx context.Context, uid int64, id string) {
 // pipelineStage reports whether this conversation's goal is the stage in hand
 // of a pipeline. It reads the store only.
 func (s *Service) pipelineStage(uid int64, conversation string) bool {
+	_, ok := s.followedStage(uid, conversation)
+	return ok
+}
+
+// verifyCriteria are the criteria a verify stage in hand reports on, or nil
+// when the conversation's stage is not one.
+func (s *Service) verifyCriteria(uid int64, conversation string) []store.GafferCriterion {
+	piece, ok := s.followedStage(uid, conversation)
+	if !ok || piece.Stage >= len(piece.Stages) || piece.Stages[piece.Stage].Kind != "verify" || len(piece.Criteria) == 0 {
+		return nil
+	}
+	return piece.Criteria
+}
+
+// followedStage is the pipeline whose stage in hand the conversation follows.
+func (s *Service) followedStage(uid int64, conversation string) (store.GafferOutcomeSession, bool) {
 	rows, err := s.store.GafferOutcomesFor(uid)
 	if err != nil {
-		return false
+		return store.GafferOutcomeSession{}, false
 	}
 	for _, o := range rows {
 		for _, piece := range o.Sessions {
 			if piece.State == "following" && len(piece.Stages) > 0 && piece.ConversationID == conversation {
-				return true
+				return piece, true
 			}
 		}
 	}
-	return false
+	return store.GafferOutcomeSession{}, false
 }
 
 // stageHandedOver records that Gaffer's review found the stage in hand
 // finished, closes that stage's goal and asks the controller for the next
 // stage. Gaffer's model chose none of what follows.
 func (s *Service) stageHandedOver(uid int64, conversation, summary, by string) {
+	s.handOverStage(uid, conversation, summary, by, nil)
+}
+
+// handOverStage is stageHandedOver with what a verify stage's review said of
+// each criterion, which is recorded as evidence as the stage closes. Nil
+// verdicts, as from the person moving a pipeline on, record nothing.
+func (s *Service) handOverStage(uid int64, conversation, summary, by string, verdicts []stageVerdict) {
 	rows, err := s.store.GafferOutcomesFor(uid)
 	if err != nil {
 		return
@@ -1429,6 +1452,11 @@ func (s *Service) stageHandedOver(uid int64, conversation, summary, by string) {
 			used, _ := s.store.GafferGoalFor(uid, conversation)
 			// What the stage's agent reported using is kept with the stage, like Gaffer's own figures.
 			agent, agentReported := s.stageAgentUsage(uid, piece, piece.Stage)
+			var evidence []store.GafferEvidence
+			if verdicts != nil && piece.Stage < len(piece.Stages) && piece.Stages[piece.Stage].Kind == "verify" {
+				// Read before the write, which must not wait on the machine.
+				evidence = s.verifyEvidence(o, piece, verdicts)
+			}
 			handed := false
 			_, err = s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
 				handed = false
@@ -1436,6 +1464,18 @@ func (s *Service) stageHandedOver(uid int64, conversation, summary, by string) {
 					row := &o.Sessions[i]
 					if row.Key != key || row.State != "following" || row.ConversationID != conversation || row.Stage >= len(row.Stages) {
 						continue
+					}
+					// Verdicts on criteria reworded meanwhile are not kept: they
+					// would be shown against words they were not given for.
+					if len(evidence) > 0 && row.Stage == piece.Stage && row.CriteriaRevision == evidence[0].CriteriaRevision {
+						kept := *row
+						for _, ev := range evidence {
+							if !addEvidence(&kept, ev) {
+								kept.Evidence = row.Evidence
+								break
+							}
+						}
+						row.Evidence = kept.Evidence
 					}
 					row.Stages[row.Stage].State, row.Stages[row.Stage].Summary, row.Stages[row.Stage].EndedAt = "done", clipBytes(summary, maxHandoverBytes), time.Now().UnixMilli()
 					row.Stages[row.Stage].ClosedBy = by

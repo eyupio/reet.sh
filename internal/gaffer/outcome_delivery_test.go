@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/elicore"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -1029,5 +1033,91 @@ func TestAPipelineWithCriteriaGetsOneVerifyStageBeforeItsMerge(t *testing.T) {
 	}
 	if v := r.review(t, created.ID); strings.Join(v.Stages, ",") != "code,test" || v.DefaultStage != "code" {
 		t.Fatalf("send-back stages: %v default %q", v.Stages, v.DefaultStage)
+	}
+}
+
+// A verify stage's verdicts are kept only when each names one criterion, once,
+// with a verdict and a note; the handover never fails over the rest.
+func TestVerifyVerdictsAreReadOnePerCriterion(t *testing.T) {
+	call := func(args string) elicore.ToolCall {
+		return elicore.ToolCall{ID: "h", Name: "hand_over", Arguments: json.RawMessage(args)}
+	}
+	got := handOverVerdicts(call(`{"summary":"x","verdicts":[
+		{"criterion":1,"verdict":"passed","note":"  Ran   the export. "},
+		{"criterion":1,"verdict":"needs_work","note":"again"},
+		{"criterion":3,"verdict":"passed","note":"no such criterion"},
+		{"criterion":2,"verdict":"great","note":"not a verdict"},
+		{"criterion":2,"verdict":"unverified","note":""},
+		{"criterion":2,"verdict":"unverified","note":"No CSV reader on the machine."}]}`), 2)
+	if len(got) != 2 || got[0] != (stageVerdict{1, "passed", "Ran the export."}) || got[1] != (stageVerdict{2, "unverified", "No CSV reader on the machine."}) {
+		t.Fatalf("verdicts: %+v", got)
+	}
+	if got := handOverVerdicts(call(`not json`), 2); got == nil || len(got) != 0 {
+		t.Fatalf("malformed: %+v", got)
+	}
+	// The strict handover reader takes the verdicts with the summary.
+	if summary, _, err := goalQuestion(call(`{"summary":"Checked.","verdicts":[]}`)); err != nil || summary != "Checked." {
+		t.Fatalf("a verify handover: %q %v", summary, err)
+	}
+}
+
+// Gaffer's review of a verify stage is given the criteria and a hand_over that
+// takes verdicts, and the verdicts become evidence at the reviewed commit, by
+// "Gaffer verify". A criterion it did not report on reads as not reported.
+func TestAVerifyStagesVerdictsAreRecordedAsEvidence(t *testing.T) {
+	r := outcomeFixture(t)
+	var mu sync.Mutex
+	var sent []string
+	r.reply = func(w http.ResponseWriter, req *http.Request) {
+		raw, _ := io.ReadAll(req.Body)
+		mu.Lock()
+		sent = append(sent, string(raw))
+		mu.Unlock()
+		args := `{"summary":"Criterion 1 passed; criterion 2 was not looked at.","verdicts":[{"criterion":1,"verdict":"passed","note":"Downloaded export.csv and opened it as CSV."},{"criterion":7,"verdict":"passed","note":"No such criterion."}]}`
+		call, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "h1", "type": "function", "function": map[string]any{"name": "hand_over", "arguments": args}}}}, "finish_reason": "tool_calls"}}})
+		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", call)
+	}
+	r.s.StartGoalSupervisor()
+	in := deliveryInput(r, false)
+	in.Sessions[0].Stages = []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "merge", Tool: "opencode"}}
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each stage reports, and Gaffer's review hands it over, until the review.
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		p := mustOutcome(t, r, created.ID).Sessions[0]
+		if p.State == "delivery_review" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("never reached the review: %+v", p)
+		}
+		if p.State == "following" && p.ConversationID != "" {
+			_ = r.st.AppendTerminalChatEventFor(r.p.UserID, p.SessionID, int64(p.Stage+1), time.Now().UnixMilli(), []byte(`{"kind":"agent","text":"Done."}`))
+			if g, err := r.st.GafferGoalFor(r.p.UserID, p.ConversationID); err == nil && g.State == "active" && g.ActiveTurnID == "" {
+				_ = r.st.ObserveGafferGoal(g, "active", "", 0)
+			}
+			r.s.wakeGoals()
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	mu.Lock()
+	requests := append([]string(nil), sent...)
+	mu.Unlock()
+	if len(requests) < 2 || strings.Contains(requests[0], `"verdicts"`) || !strings.Contains(requests[len(requests)-1], `"verdicts"`) || !strings.Contains(requests[len(requests)-1], `1. The export downloads as CSV.`) {
+		t.Fatalf("the verify review was not given its criteria and verdicts, or the code review was: %d requests", len(requests))
+	}
+	v := r.review(t, created.ID)
+	first, second := v.Criteria[0], v.Criteria[1]
+	if first.Status != CriterionPassed || len(first.Evidence) != 1 || first.Evidence[0].ByName != verifyAuthor || first.Evidence[0].Commit != fixedHead || first.Evidence[0].Text != "Downloaded export.csv and opened it as CSV." {
+		t.Fatalf("criterion 1: %+v", first)
+	}
+	if second.Status != CriterionUnverified || len(second.Evidence) != 1 || second.Evidence[0].Verdict != CriterionUnverified || !strings.Contains(second.Evidence[0].Text, "did not report") {
+		t.Fatalf("criterion 2: %+v", second)
+	}
+	if p := mustOutcome(t, r, created.ID).Sessions[0]; p.Stages[1].Kind != "verify" || p.Stages[1].Summary != "Criterion 1 passed; criterion 2 was not looked at." {
+		t.Fatalf("verify stage: %+v", p.Stages[1])
 	}
 }

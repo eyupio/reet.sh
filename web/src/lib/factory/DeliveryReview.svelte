@@ -182,7 +182,7 @@
   }
   const link = (url?: string) => safeInsightURL(url)
   const evidenceWho = (item: DeliveryEvidence) => [item.byName ? (item.kind === 'check' ? `added by ${item.byName}` : item.byName) : '', item.at ? when(item.at) : ''].filter(Boolean).join(' · ')
-  const verdict = (item: DeliveryEvidence) => item.verdict === 'passed' ? 'Passed' : item.verdict === 'needs_work' ? 'Needs work' : ''
+  const verdict = (item: DeliveryEvidence) => item.verdict === 'passed' ? 'Passed' : item.verdict === 'needs_work' ? 'Needs work' : item.verdict === 'unverified' ? 'Could not check' : ''
   const pullURL = $derived(link(review?.pull?.url))
   const recorded = $derived([...(review?.decisions ?? [])].reverse())
 </script>

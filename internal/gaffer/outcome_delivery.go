@@ -165,7 +165,12 @@ func criteriaPrompt(criteria []store.GafferCriterion) string {
 	if len(criteria) == 0 {
 		return ""
 	}
-	text := "\n\nAcceptance criteria the person agreed for this work, and will review the delivery against:"
+	return "\n\nAcceptance criteria the person agreed for this work, and will review the delivery against:" + criteriaList(criteria)
+}
+
+// criteriaList is the criteria one to a line, numbered from 1.
+func criteriaList(criteria []store.GafferCriterion) string {
+	text := ""
 	for i, c := range criteria {
 		text += "\n" + strconv.Itoa(i+1) + ". " + c.Text
 	}
@@ -783,18 +788,7 @@ func (s *Service) AddDeliveryEvidence(ctx context.Context, uid int64, id, key st
 				refused = deliveryConflict("delivery_changed", "This review changed since you looked. Look at it again before adding to it.")
 				return false
 			}
-			row.Evidence = append(row.Evidence, ev)
-			// The oldest evidence of other commits makes room. Evidence of the
-			// commit under review is never dropped: losing one could turn a
-			// criterion that needs work into one that passed.
-			for j := 0; len(row.Evidence) > store.MaxGafferEvidence && j < len(row.Evidence); {
-				if row.Evidence[j].Commit != ev.Commit {
-					row.Evidence = append(row.Evidence[:j], row.Evidence[j+1:]...)
-					continue
-				}
-				j++
-			}
-			if len(row.Evidence) > store.MaxGafferEvidence {
+			if !addEvidence(row, ev) {
 				refused = invalid("evidence", "This review holds as much evidence for this commit as it can. Decide on what is recorded.")
 				return false
 			}
@@ -813,6 +807,57 @@ func (s *Service) AddDeliveryEvidence(ctx context.Context, uid int64, id, key st
 	_, view, err := s.deliveryAfter(uid, id, key, head)
 	return view, err
 }
+
+// addEvidence adds ev to a pipeline's evidence. The oldest evidence of other
+// commits makes room. Evidence of ev's commit is never dropped, since losing
+// one could turn a criterion that needs work into one that passed: false,
+// with row unchanged, when there is no room left.
+func addEvidence(row *store.GafferOutcomeSession, ev store.GafferEvidence) bool {
+	kept := append(slices.Clone(row.Evidence), ev)
+	for j := 0; len(kept) > store.MaxGafferEvidence && j < len(kept); {
+		if kept[j].Commit != ev.Commit {
+			kept = append(kept[:j], kept[j+1:]...)
+			continue
+		}
+		j++
+	}
+	if len(kept) > store.MaxGafferEvidence {
+		return false
+	}
+	row.Evidence = kept
+	return true
+}
+
+// verifyEvidence is a verify stage's verdicts as evidence, one per criterion,
+// at the commit the machine reports now. A criterion with no verdict is
+// recorded as not reported. None is made while the commit cannot be read:
+// evidence of an unknown commit would never count.
+func (s *Service) verifyEvidence(o store.GafferOutcome, item store.GafferOutcomeSession, verdicts []stageVerdict) []store.GafferEvidence {
+	head := s.readDeliveryHead(context.Background(), o, item, false)
+	if !head.decidable() {
+		return nil
+	}
+	given := map[int]stageVerdict{}
+	for _, v := range verdicts {
+		given[v.Criterion] = v
+	}
+	out, now := []store.GafferEvidence{}, time.Now().UnixMilli()
+	for i, c := range item.Criteria {
+		v, ok := given[i+1]
+		if !ok {
+			v = stageVerdict{Verdict: CriterionUnverified, Note: "The verify agent did not report on this criterion."}
+		}
+		id, err := newChatID()
+		if err != nil {
+			return nil
+		}
+		out = append(out, store.GafferEvidence{ID: id, CriterionID: c.ID, Kind: "note", Verdict: v.Verdict, Text: v.Note, Commit: head.commit, CriteriaRevision: item.CriteriaRevision, ByName: verifyAuthor, At: now})
+	}
+	return out
+}
+
+// verifyAuthor names a verify stage's evidence in the review.
+const verifyAuthor = "Gaffer verify"
 
 // DeliveryDecisionInput is the person's decision on a delivery, with what
 // they were shown when they made it: the criteria revision, the review

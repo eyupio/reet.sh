@@ -67,11 +67,11 @@ func TestWorkerMessagingHTTPAndMCPRequireSeparateGrants(t *testing.T) {
 	}
 	denied("reet_send_worker_message", args)
 	// The refusal names the grant that is missing, and does not call a worker message a context read.
-	if out, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "reet_send_worker_message", Arguments: args}); err != nil || !out.IsError || !strings.Contains(fmt.Sprint(out.Content[0].(*mcp.TextContent).Text), "Worker access") {
-		t.Fatal("the refusal does not name the Worker access grant", err, out)
+	if out, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "reet_send_worker_message", Arguments: args}); err != nil || !out.IsError || !strings.Contains(fmt.Sprint(out.Content[0].(*mcp.TextContent).Text), "Session access") {
+		t.Fatal("the refusal does not name the Session access dialog", err, out)
 	}
 	access := mcpData(t, client, "reet_list_worker_access", map[string]any{})
-	if len(access["scopes"].([]any)) != 0 || !strings.Contains(fmt.Sprint(access["note"]), "Worker access") {
+	if len(access["scopes"].([]any)) != 0 || !strings.Contains(fmt.Sprint(access["note"]), "Session access") {
 		t.Fatal(access)
 	}
 	path := fmt.Sprintf("/api/v2/mcp/connections/%d/worker?sessionId=%s", clientID, session.ID)

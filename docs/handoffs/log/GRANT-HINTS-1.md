@@ -7,9 +7,8 @@ grant took several round trips with the person, who had to guess which dialog, w
 
 What changed.
 
-- `ErrContextForbidden` (`internal/gaffer/context.go`) says access is granted per connection and per session, names the two
-  dialogs (Context access to read, Worker access to message) under Account → MCP access, and says to choose a running
-  session. It is the same error for both, so the web dialogs and the MCP tools read the same.
+- `ErrContextForbidden` (`internal/gaffer/context.go`) says access is granted per connection and per session, names the
+  Session access dialog under Account → MCP access, and says to choose a running session. It is the same error for both, so the web dialogs and the MCP tools read the same.
 - An empty `reet_list_context_access` or `reet_list_worker_access` result carries a `note` with the exact clicks. A list
   with a grant has no note.
 - `docs/mcp.md` says so.
@@ -22,5 +21,4 @@ Checked.
 
 Not checked. Not tried against dev.reet.sh, which runs the controller from before this change.
 
-Left for later. The grant dialogs themselves: two dialogs per connection, a session list that includes ended sessions
-(which cannot take a message), and no single place to grant both. That is the next change.
+Left for later. Nothing: the dialogs are one (GRANT-DIALOG-1).

@@ -50,8 +50,7 @@ Every account, including viewers, has its own **MCP access** section:
 | Pause / resume a client | Blocks or restores that connection without changing its credential. |
 | Manage | Rename a connection, reduce its permissions, or change a manual token's expiry. Manual bearer permissions can also be increased within the account's role; reconnect OAuth clients to renew authorization. |
 | Replace token | Invalidates a manual bearer's old secret immediately and shows one replacement. OAuth clients reconnect through their own sign-in flow. |
-| Context access | Preview and grant retained account counts or selected-session context, separately from shelf permissions. Requires an account with write access. |
-| Worker access | Separately allow a management connection to queue instructions for one selected structured session and inspect delivery receipts. |
+| Session access | Choose one session, then separately grant this connection a read of its retained context (**Read it**) and permission to queue instructions for it (**Send it messages**, management connections only). With no session chosen it grants account activity counts. Running sessions are listed first; an ended session cannot take a message. Requires an account with write access. |
 | May approve Factory merges | Lets a management connection approve a Factory pipeline's merge. Off until you turn it on. An agent using the connection could then approve its own work, so turn it on only for a client you trust. |
 | May choose the crew for Factory work | Lets a management connection's work order choose the crew when it starts Factory work, only with agents, models and efforts the project's machine can run, for that outcome only. Off until you turn it on. Your saved crew is never changed. |
 | Revoke | Permanently blocks that connection and its OAuth refresh family. |
@@ -102,10 +101,10 @@ does not start a remote server or require a bearer token.
 
 ## Share retained reet context
 
-Signed-in accounts with write access can choose **Context access** beside a
-connection, or **Browser context access** for WebMCP. Choose account activity
-counts or one owned structured session, select categories, preview, then enable
-sharing. Existing connections start with no context grants. Read and management
+Signed-in accounts with write access can choose **Session access** beside a
+connection, or **Browser session access** for WebMCP. Choose account activity
+counts or one owned structured session, then under **Read it** select categories,
+preview and enable sharing. Existing connections start with no context grants. Read and management
 shelf scopes do not grant transcript access. Viewers cannot grant or read this data.
 
 `reet_list_context_access` returns only scopes explicitly granted to that client. An empty list carries a `note` saying
@@ -137,9 +136,9 @@ and cannot read context; connect through scoped MCP access instead.
 
 ## Send a worker instruction
 
-Choose **Worker access** beside a management connection, or **Browser worker
-access** for WebMCP. Select an owned structured session, enable its permission and
-save. Each client and browser tools have separate grants, off by default; context
+Choose **Session access** beside a management connection, or **Browser session
+access** for WebMCP. Select an owned running structured session, then under **Send it
+messages** enable its permission and save. Each client and browser tools have separate grants, off by default; context
 and shelf permissions grant no messaging authority. You can enable at most 100
 session scopes per client.
 

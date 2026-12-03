@@ -89,7 +89,7 @@ func TestContextMCPAndBrowserGrantsRemainSeparateAndRecheckAccess(t *testing.T) 
 	denied("reet_get_context", map[string]any{})
 	if data := mcpData(t, client, "reet_list_context_access", map[string]any{}); len(data["scopes"].([]any)) != 0 {
 		t.Fatal("shelf scope implied context", data)
-	} else if !strings.Contains(fmt.Sprint(data["note"]), "Context access") {
+	} else if !strings.Contains(fmt.Sprint(data["note"]), "Session access") {
 		t.Fatal("an empty list does not say how to grant access", data)
 	}
 	path := fmt.Sprintf("/api/v2/mcp/connections/%d/context", id)

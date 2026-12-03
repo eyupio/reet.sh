@@ -128,7 +128,7 @@ func (s *server) executeMCPWorker(ctx context.Context, access mcpAccess, name st
 		scopes, err := s.st.WorkerScopesFor(access.User.ID, kind, subject)
 		out := map[string]any{"scopes": scopes}
 		if err == nil && len(scopes) == 0 {
-			out["note"] = "No session may be messaged by this connection. A person grants it in Account → MCP access: open Worker access on this connection, choose a running session, tick Allow this client to queue worker messages for this session and press Save worker permission."
+			out["note"] = "No session may be messaged by this connection. A person grants it in Account → MCP access: open Session access on this connection, choose a running session, tick Allow this client to queue worker messages for this session under Send it messages and press Save worker permission."
 		}
 		return out, err
 	}

@@ -74,31 +74,38 @@ try{
   }finally{await w.context.close()}
  }
  for(const width of [1440,390,320]){
-  const grants=new Map(),saves=[],settings=(kind,request)=>{
+  const grants=new Map(),saves=[],sessionList=[{id:sid,title:'Release session',state:'running'},{id:'worker-session-old',title:'Old release',state:'exited'}],
+  context=request=>{const session=new URL(request.url()).searchParams.get('sessionId')||'';return {context:{grant:{sessionId:session,revision:0,status:false,history:false,text:false,updatedAt:0},allowed:{status:true,history:!!session,text:!!session},needsReview:false},sessions:sessionList,scopes:[]}},settings=(kind,request)=>{
    const session=new URL(request.url()).searchParams.get('sessionId')||'',key=`${kind}:${session}`
    let grant=grants.get(key)||{sessionId:session,enabled:false,revision:0}
    if(request.method()==='PUT'){const body=request.postDataJSON();expect(body.revision).toBe(grant.revision);grant={sessionId:session,enabled:body.enabled,revision:grant.revision+1};grants.set(key,grant);saves.push(key)}
-   return {worker:{grant,allowed:!!session,needsReview:false},messages:[],sessions:[{id:sid,title:'Release session',state:'running'},{id:'worker-session-old',title:'Old release',state:'exited'}],scopes:[]}
+   return {worker:{grant,allowed:!!session,needsReview:false},messages:[],sessions:sessionList,scopes:[]}
   }
   const w=await openWorkspace(browser,{width,height:900,touch:width<1000,routes:{
    '/api/v2/mcp':{enabled:true,browserEnabled:true,browserScope:'write',canWrite:true,endpoint:'https://example.test/mcp',connections:[{id:1,name:'Desktop client',scope:'write',enabled:true,kind:'bearer',createdAt:now,expiresAt:now+86400000,lastUsedAt:0}]},
    '/api/v2/mcp/connections/1/worker':request=>settings('client',request),
+   '/api/v2/mcp/connections/1/context':context,'/api/v2/mcp/browser/context':context,
    '/api/v2/mcp/browser/worker':request=>settings('browser',request),
   }})
   try{
-   await w.page.goto(`${base}/account#mcp`);await w.page.getByRole('button',{name:'Worker access',exact:true}).click()
-   const client=w.page.getByRole('dialog',{name:'Worker access for Desktop client',exact:true})
-   const choices=client.getByRole('combobox',{name:'Worker session',exact:true})
-   // The running session is listed first; an ended one is marked and cannot be chosen to receive a message.
-   expect(await choices.locator('option').allTextContents()).toEqual(['Choose a structured session','Release session','Old release (ended)'])
-   expect(await choices.locator('option').evaluateAll(options=>options.map(option=>option.disabled))).toEqual([false,false,true])
-   await client.getByRole('combobox',{name:'Worker session',exact:true}).selectOption(sid)
+   await w.page.goto(`${base}/account#mcp`);await w.page.getByRole('button',{name:'Session access',exact:true}).click()
+   const client=w.page.getByRole('dialog',{name:'Session access for Desktop client',exact:true})
+   const choices=client.getByRole('combobox',{name:'Session',exact:true})
+   // The running session is listed first and already chosen; an ended one is marked and cannot take a message.
+   expect(await choices.locator('option').allTextContents()).toEqual(['No session: account activity counts only','Release session','Old release (ended)'])
+   await expect(choices).toHaveValue(sid)
    await expect(client.getByLabel('Allow worker messages',{exact:true})).not.toBeChecked();await client.getByLabel('Allow worker messages',{exact:true}).check();await client.getByRole('button',{name:'Save worker permission',exact:true}).click()
    await expect(client.getByText('Worker permission saved. No instruction has been sent.',{exact:true})).toBeVisible()
+   await choices.selectOption('worker-session-old')
+   await expect(client.getByText('This session has ended, so it cannot take a message.',{exact:true})).toBeVisible();await expect(client.getByLabel('Allow worker messages',{exact:true})).toBeDisabled()
+   await choices.selectOption('')
+   await expect(client.getByText('Choose a session to allow messages. A message goes to one session, not to the account.',{exact:true})).toBeVisible();await expect(client.getByLabel('Allow worker messages',{exact:true})).toHaveCount(0)
+   await choices.selectOption(sid)
+   await expect(client.getByLabel('Allow worker messages',{exact:true})).toBeChecked()
    expect(await client.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
-   await w.page.keyboard.press('Escape');await w.page.getByRole('button',{name:'Browser worker access',exact:true}).click()
-   const browserGrant=w.page.getByRole('dialog',{name:'Worker access for Browser WebMCP',exact:true})
-   await browserGrant.getByRole('combobox',{name:'Worker session',exact:true}).selectOption(sid)
+   await w.page.keyboard.press('Escape');await w.page.getByRole('button',{name:'Browser session access',exact:true}).click()
+   const browserGrant=w.page.getByRole('dialog',{name:'Session access for Browser WebMCP',exact:true})
+   await browserGrant.getByRole('combobox',{name:'Session',exact:true}).selectOption(sid)
    await expect(browserGrant.getByLabel('Allow worker messages',{exact:true})).not.toBeChecked();expect(saves).toEqual([`client:${sid}`])
    await browserGrant.getByLabel('Allow worker messages',{exact:true}).check();await browserGrant.getByRole('button',{name:'Save worker permission',exact:true}).click()
    await expect(browserGrant.getByText('Worker permission saved. No instruction has been sent.',{exact:true})).toBeVisible();expect(saves).toEqual([`client:${sid}`,`browser:${sid}`]);expect(w.errors).toEqual([])

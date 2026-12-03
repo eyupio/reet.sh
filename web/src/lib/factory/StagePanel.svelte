@@ -38,7 +38,7 @@ let selected = $state(at)
 const piece = $derived(outcome.sessions.find(row => row.key === pipelineKey))
 const stages = $derived(piece?.stages ?? [])
 const stage = $derived(stages[selected])
-const here = $derived(!!piece && !piece.pathwayId && selected === (piece.stage ?? 0) && stage?.state !== 'done')
+const here = $derived(!!piece && !piece.pathwayId && selected === (piece.stage ?? 0) && stage?.state === 'running')
 
 // The supporting lists: the person's favourite models, the machines and each agent's models and efforts.
 let favourites = $state.raw<ModelFavourite[]>([])
@@ -85,11 +85,17 @@ $effect(() => {
   void allModels(wanted, life.signal).then(answer => { models[wanted] = mergeMachineModels(wanted, answer.machines); modelsRead[wanted] = true }).catch(() => { if (!life.signal.aborted) modelsFailed[wanted] = true })
 })
 
+// The inline panel is part of the page, not a dialog, so Escape is handled here.
+let onKey: ((event: KeyboardEvent) => void) | undefined
 onMount(() => {
-  if (!inline) dialog?.showModal()
+  if (inline) {
+    // Leave Escape to a dialog or popover opened above the panel; only close the panel when it is the top thing.
+    onKey = event => { if (event.key === 'Escape' && !document.querySelector(':popover-open, dialog[open]')) { event.preventDefault(); close() } }
+    window.addEventListener('keydown', onKey)
+  } else dialog?.showModal()
   void listModelFavourites(life.signal).then(answer => { favourites = answer.favourites }).catch(() => { /* a helper only */ })
   void terminalMachines(life.signal).then(list => { machines = list }).catch(() => { if (!life.signal.aborted) machinesFailed = true })
-  return () => { dialog?.close(); life.abort() }
+  return () => { if (onKey) window.removeEventListener('keydown', onKey); dialog?.close(); life.abort() }
 })
 
 const say = (text: string, failed = false) => { notice = text; bad = failed }

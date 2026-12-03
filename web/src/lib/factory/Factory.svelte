@@ -608,7 +608,7 @@
     moving: ({ record, piece }) => choose({ id: 'move', label: 'Move on' }, record, piece),
     telling: ({ record, piece }) => choose({ id: 'tell', label: 'Tell the agent…' }, record, piece), sending: pair => { sending = pair },
     merging: ({ record, piece }) => choose({ id: 'merge', label: 'Approve merge' }, record, piece), managing: goal => choices?.manage(goal),
-    changed: () => load(),
+    changed: next => { if (next) records = records.map(item => item.id === next.id ? next : item); return load() },
   }
   const helpers: DetailHelpers = { crew, planFor, sessionHref, when, usable, mergesByItself, pipelineOf }
 </script>
@@ -706,7 +706,7 @@
 
 </div>
 
-{#if stagePanel}<StagePanel record={stagePanel.record} pipelineKey={stagePanel.piece.key} at={stagePanel.at} onchanged={() => void load()} onclose={() => (stagePanel = null)} onrestart={() => { const pair = stagePanel; stagePanel = null; if (pair) choose({ id: 'restart', label: 'Try again' }, pair.record, pair.piece) }} />{/if}
+{#if stagePanel}<StagePanel record={stagePanel.record} pipelineKey={stagePanel.piece.key} at={stagePanel.at} onchanged={next => actions.changed(next)} onclose={() => (stagePanel = null)} onrestart={() => { const pair = stagePanel; stagePanel = null; if (pair) choose({ id: 'restart', label: 'Try again' }, pair.record, pair.piece) }} />{/if}
 {#if templatesOpen}<Templates openId={templateWanted} {timeZone} {dateFormat} onuse={(id, version) => { templatesOpen = false; address({ template: null }); outcomeTemplate = { id, version }; openOutcome() }} onclose={() => { templatesOpen = false; address({ template: null }); void tick().then(() => templatesButton?.focus({ preventScroll: true })) }}/>{/if}
 {#if savingTemplate}<TemplateSave record={savingTemplate} onclose={() => (savingTemplate = null)} onsaved={saved => { savingTemplate = null; notice = `Saved as template “${saved.content.name}”, version ${saved.version}.`; savedTemplate = { id: saved.id, notice }; bad = false }}/>{/if}
 {#if outcomeOpen}<GafferOutcome template={outcomeTemplate} addTo={outcomeAddTo} {timeZone} {dateFormat} projectId={outcomeProject} initialObjective={outcomeObjective} room={floorRoom(goals.map(row => row.goal))} {userId} onstarted={load} onclose={() => void closeOutcome()}/>{/if}

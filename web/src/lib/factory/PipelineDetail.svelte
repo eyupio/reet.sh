@@ -39,8 +39,9 @@
     sending: (pair: Pair) => void
     merging: (pair: Pair) => void
     managing: (goal: GafferGoalOverview) => void
-    /** A delivery decision, evidence or criteria were recorded: the page reads the outcomes again. */
-    changed: () => void | Promise<void>
+    /** A delivery decision, evidence, criteria or stage was recorded: the page reads the outcomes again, and takes a
+     *  fresh outcome it is handed without waiting for that read. */
+    changed: (outcome?: Outcome) => void | Promise<void>
   }
   /** The page's pure helpers, under their own names. */
   export type DetailHelpers = {
@@ -470,7 +471,7 @@
   </div>
 
   {#if stagePanel && selected >= 0}
-    <StagePanel {record} pipelineKey={piece.key} at={selected} inline={!narrow} onchanged={() => actions.changed()} onclose={() => (stagePanel = false)} onrestart={() => { stagePanel = false; actions.retry(record, piece) }} />
+    <StagePanel {record} pipelineKey={piece.key} at={selected} inline={!narrow} onchanged={next => actions.changed(next)} onclose={() => (stagePanel = false)} onrestart={() => { stagePanel = false; actions.retry(record, piece) }} />
   {/if}
 
   {#if bar.length || asking}<div class="bar" role="group" data-floating-clearance="controls" aria-labelledby={`${uid}-ask`}>

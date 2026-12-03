@@ -157,6 +157,44 @@ func TestMCPCheckSaysAnAntigravityCrewWouldBeRefused(t *testing.T) {
 	}
 }
 
+// Three things stop a start before anything is planned: a connection without
+// management access, a fenced controller and remote sessions switched off. The
+// dry run says the same sentence, so would_start is never true for a start that
+// cannot happen.
+func TestMCPCheckSaysWhatStopsAStartBeforeItIsPlanned(t *testing.T) {
+	t.Parallel()
+	for name, arrange := range map[string]func(t *testing.T, m crewMachine, access *mcpAccess){
+		"a connection without management access": func(t *testing.T, m crewMachine, access *mcpAccess) { access.Connection.Scope = "read" },
+		"remote sessions switched off": func(t *testing.T, m crewMachine, access *mcpAccess) {
+			off := false
+			m.s.terminalOverride.Store(&off)
+		},
+		"a fenced controller": func(t *testing.T, m crewMachine, access *mcpAccess) {
+			if _, err := m.s.st.SetFence("https://elsewhere.example"); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newCrewMachine(t)
+			access := m.write
+			arrange(t, m, &access)
+			ctx := context.Background()
+			args := map[string]any{"work_order": crewOrder(""), "project_id": m.project, "agent": "opencode"}
+			check, err := m.s.executeMCPFactory(ctx, access, "reet_check_work_order", args)
+			if err != nil || check["ok"] != true || check["would_start"] != false {
+				t.Fatalf("check: %v %v", check, err)
+			}
+			args["confirm"], args["request_id"] = true, startRequest()
+			_, refused := m.s.executeMCPFactory(ctx, access, "reet_start_outcome", args)
+			if refused == nil || check["start_refusal"] != refused.Error() {
+				t.Fatalf("the dry run said %q, the start said %v", check["start_refusal"], refused)
+			}
+		})
+	}
+}
+
 // Without an agent a check cannot mirror a start, so it says nothing about
 // who would run a stage and nothing about whether a start would be refused.
 func TestMCPCheckWithoutAnAgentResolvesNothing(t *testing.T) {

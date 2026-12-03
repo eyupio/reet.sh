@@ -511,6 +511,8 @@ func mcpPipelineSeen(o store.GafferOutcome, key string, args map[string]any, don
 	return store.GafferOutcomeSession{}, errors.New("That outcome has no pipeline \"" + key + "\". Its pipelines are: " + strings.Join(keys, ", ") + ". Nothing was " + done + ".")
 }
 
+var errRemoteSessionsOff = errors.New("Remote sessions are disabled on this controller, so the Factory cannot start or steer any.")
+
 var errFactoryForbidden = errors.New("The Factory needs a writer account, and changing it needs a connection with management access.")
 
 func (s *server) executeMCPFactory(ctx context.Context, access mcpAccess, name string, args map[string]any) (map[string]any, error) {
@@ -735,7 +737,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		}
 	}
 	if !s.terminalEnabled() && name != "reet_stop_outcome" && name != "reet_archive_outcome" && name != "reet_set_pipeline_merge" {
-		return nil, errors.New("Remote sessions are disabled on this controller, so the Factory cannot start or steer any.")
+		return nil, errRemoteSessionsOff
 	}
 	// The record moves while pipelines run, so a control that checks the
 	// revision is applied to the record as it now stands and tried again if
@@ -1005,6 +1007,23 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		note = mcpDeliveryNote + " " + note
 	}
 	return map[string]any{"outcome": mcpOutcomeRow(o, s.mcpGoals(uid)), "applied": true, "note": note}, nil
+}
+
+// mcpStartGate is what stops a start before anything is planned, in the order
+// a start meets it: a connection without management access, a fenced
+// controller, and remote sessions switched off. The dry run asks it first, so
+// it never says a start would go ahead when one of these would refuse it.
+func (s *server) mcpStartGate(access mcpAccess) error {
+	if !access.canWrite() {
+		return errFactoryForbidden
+	}
+	if err := s.fenceRefusal(); err != nil {
+		return err
+	}
+	if !s.terminalEnabled() {
+		return errRemoteSessionsOff
+	}
+	return nil
 }
 
 // mcpStageWho is who a stage runs on, as the outcome read and the dry run both
@@ -1293,7 +1312,11 @@ func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, args map[string]
 	// saving, so each stage says who would run it and a refusal is the start's
 	// own. A work order that continues an outcome is for reet_add_pipelines.
 	if agent != "" && projectID != "" && order.Continues == "" {
-		in, _, _, _, err := s.mcpStartInput(uid, access, args)
+		err := s.mcpStartGate(access)
+		var in gaffer.OutcomeInput
+		if err == nil {
+			in, _, _, _, err = s.mcpStartInput(uid, access, args)
+		}
 		var planned store.GafferOutcome
 		if err == nil {
 			planned, err = s.gafferProviders.DryRunOutcome(uid, in)

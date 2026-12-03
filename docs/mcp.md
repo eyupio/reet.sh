@@ -289,8 +289,9 @@ then says its `agent`, `model`, `effort` and `backup_agent`, as `reet_get_factor
 `would_start` says whether a start would go ahead. When it would not, `start_refusal` is the sentence the start would give.
 It is the start's own code, so it catches what a start catches: an agent the machine cannot run, a crew it cannot take
 (for a connection allowed to choose the crew; for any other the work order's crew is ignored, as a start ignores it), a
-saved crew that puts a stage on Antigravity, which an MCP start cannot give folder trust, and no room for the
-pipelines. `ok` stays about whether the order reads. A work order that continues an outcome is for `reet_add_pipelines`
+saved crew that puts a stage on Antigravity, which an MCP start cannot give folder trust, no room for the
+pipelines, and what stops a start before it is planned: a connection without management access, a fenced controller
+and remote sessions switched off. `ok` stays about whether the order reads. A work order that continues an outcome is for `reet_add_pipelines`
 and gets no `would_start`. It also gives
 `project_id` and `pathway_id` where it finds the project and pathway the order names. `## Tell:` and `## Send back:`
 sections are listed under `steering`, each with its `line`, and the `note` says they apply only when the work order is

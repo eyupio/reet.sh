@@ -20,7 +20,10 @@ What changed.
   `gaffer.Service.DryRunOutcome`. `CreateOutcome` is now `planOutcome` (judges and builds) plus the store step, so the
   check and a start cannot drift. Each planned stage says `agent`, `model`, `effort`, `backup_agent`; the answer adds
   `would_start` and, when false, `start_refusal` in the start's own words. `ok` still means only that the order reads. A
-  work order that continues an outcome gets no `would_start` (it is for `reet_add_pipelines`).
+  work order that continues an outcome gets no `would_start` (it is for `reet_add_pipelines`). `mcpStartGate` runs first
+  and gives the sentence for what stops a start before it is planned: a connection without management access, a fenced
+  controller, remote sessions off. A review found the check returned before those gates, so it said `would_start: true`
+  for a start that would be refused.
 - **A stage's skills are visible.** `mcpStageWho` is the one function that builds a stage's who-runs-it fields for the
   outcome read and the dry run; it now also gives `skills` (`id`, `name`, `revision`, never the text). The
   `reet_recommend_skills` description says `usedDefault: true` means a Factory stage would be given none.

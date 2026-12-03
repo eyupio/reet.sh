@@ -39,7 +39,12 @@ jobs:
       - name: Prepare Chromium
         working-directory: web
         run: |
-          npx playwright install --with-deps chromium
+          # Three tries: a missing Ubuntu mirror failed every browser job at once on 29 November.
+          for attempt in 1 2 3; do
+            if npx playwright install --with-deps chromium; then break; fi
+            if [ "$attempt" = 3 ]; then echo "::error::could not install Chromium after $attempt attempts"; exit 1; fi
+            sleep $((attempt * 20))
+          done
           chromium_path="$(node -e "console.log(require('@playwright/test').chromium.executablePath())")"
           test -x "$chromium_path"
           echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$chromium_path" >> "$GITHUB_ENV"

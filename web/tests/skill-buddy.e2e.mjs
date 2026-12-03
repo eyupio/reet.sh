@@ -56,6 +56,8 @@ try{
   await w.page.goto(`${base}/factory?pipeline=${outcome.id}.a`)
   const design=w.page.locator('.detail .stages button').nth(1)
   await expect(design).toBeVisible();await design.click()
+  // Picking a stage opens its panel; close it so the stage's skills line underneath can be used.
+  await w.page.keyboard.press('Escape')
   const buddy=w.page.locator('[data-skill-buddy]')
   await expect(buddy.getByRole('heading',{name:'Skills for design'})).toBeVisible()
   // While nothing waits for the person the suggestions are one folded line, opened to read them.

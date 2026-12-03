@@ -1,0 +1,67 @@
+package scripts
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A suite that hangs is stopped at its own limit and named, a failing one is named as failed, and the rest still run.
+func TestAHungBrowserSuiteIsStoppedByNameAndTheRestStillRun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the shell script targets Linux and macOS")
+	}
+	for _, dependency := range []string{"sh", "node", "timeout"} {
+		if _, err := exec.LookPath(dependency); err != nil {
+			t.Skipf("%s unavailable", dependency)
+		}
+	}
+	root := t.TempDir()
+	tests := filepath.Join(root, "web", "tests")
+	if err := os.MkdirAll(tests, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"hangs":  "console.log('started'); setInterval(() => {}, 1000)\n",
+		"fails":  "console.log('broke'); process.exit(1)\n",
+		"passes": "console.log('passes ran')\n",
+	} {
+		if err := os.WriteFile(filepath.Join(tests, name+".e2e.mjs"), []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script, err := filepath.Abs("run-browser-suites.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", script, "hangs", "fails", "passes")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "REET_SUITE_SECONDS=1")
+	began := time.Now()
+	out, err := cmd.CombinedOutput()
+	text := string(out)
+	if err == nil {
+		t.Fatalf("the run passed with a hung and a failing suite:\n%s", text)
+	}
+	if time.Since(began) > 30*time.Second {
+		t.Fatalf("the hung suite was not stopped at its limit (took %s)", time.Since(began))
+	}
+	for _, want := range []string{
+		"::error title=hangs timed out::web/tests/hangs.e2e.mjs ran for more than 1 s",
+		"started",
+		"::error title=fails failed::",
+		"passes ran",
+		"Failed: hangs fails",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("output lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "title=fails timed out") {
+		t.Errorf("an ordinary failure was reported as a time-out:\n%s", text)
+	}
+}

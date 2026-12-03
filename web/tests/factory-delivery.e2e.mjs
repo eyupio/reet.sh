@@ -692,7 +692,7 @@ try{
         await expect(item).toContainText('Delivery review')
         // A wide screen has the item as one button beside the open detail, whose own bar has the filled Review delivery;
         // a phone's item is a card with it.
-        if(wide){await expect(item).toHaveAttribute('aria-label','Delivery review: Export API');await page.getByRole('button',{name:/^Review delivery/}).click()}
+        if(wide){await expect(item.getByRole('button').first()).toHaveAttribute('aria-label','Delivery review: Export API');await page.getByRole('button',{name:/^Review delivery/}).click()}
         else await item.getByRole('button',{name:'Review delivery',exact:true}).click()
         const card=cardOf(page)
         await expect(card.getByRole('heading',{name:'Delivery review',level:3})).toBeFocused()

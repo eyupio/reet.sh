@@ -26,7 +26,8 @@ func TestAHungBrowserSuiteIsStoppedByNameAndTheRestStillRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, body := range map[string]string{
-		"hangs":  "console.log('started'); setInterval(() => {}, 1000)\n",
+		// Stands in for Playwright, which writes its record of each browser call to DEBUG_FILE when DEBUG names pw:api.
+		"hangs":  "import fs from 'node:fs'; if (process.env.DEBUG.split(',').includes('pw:api')) fs.writeFileSync(process.env.DEBUG_FILE, 'pw:api => page.click started\\n'); console.log('started'); setInterval(() => {}, 1000)\n",
 		"fails":  "console.log('broke'); process.exit(1)\n",
 		"passes": "console.log('passes ran')\n",
 	} {
@@ -53,6 +54,8 @@ func TestAHungBrowserSuiteIsStoppedByNameAndTheRestStillRun(t *testing.T) {
 	for _, want := range []string{
 		"::error title=hangs timed out::web/tests/hangs.e2e.mjs ran for more than 1 s",
 		"started",
+		"The last browser calls web/tests/hangs.e2e.mjs made",
+		"pw:api => page.click started",
 		"::error title=fails failed::",
 		"passes ran",
 		"Failed: hangs fails",

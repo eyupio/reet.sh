@@ -99,6 +99,15 @@ export async function openWorkspace(browser, {width, height=812, theme='light', 
   state.unexpected.push(path)
   return route.fulfill({status:404,json:{error:`Unmocked ${path}`}})
  })
+ // Chrome for Testing 156, the browser the self-hosted pool installs, can wait for ever in context.close() when the page is
+ // still navigating to a document a route answers (Home's start opens a stubbed /sessions): 10 of 68 local runs of one
+ // section hung there, and none of 50 once the routes were removed first. See docs/handoffs/log/SUITE-HANG-1.md.
+ const close = context.close.bind(context)
+ context.close = async options => {
+  // A page a test already closed has no routes left to remove.
+  await page.unrouteAll({behavior:'ignoreErrors'}).catch(() => {})
+  return close(options)
+ }
  return {context, page, state, errors}
 }
 

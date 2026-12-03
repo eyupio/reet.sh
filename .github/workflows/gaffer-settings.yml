@@ -18,10 +18,11 @@ jobs:
   # The 21 scripts (web/tests/ci-gaffer-settings.txt) used to run one after another in one job and took about 11 minutes, the
   # longest of the browser jobs. They run as three shards side by side through scripts/run-browser-suites.sh, which runs every
   # script and names every one that failed. The job named gaffer-settings, below, is the one result that waits for them.
+  # A shard has taken up to 21 minutes on the pool, so the limit is one and a half times that.
   gaffer-ui:
     name: gaffer-settings (${{ matrix.shard }})
     runs-on: zoomies-linux-x64
-    timeout-minutes: 30
+    timeout-minutes: 35
     strategy:
       # One failing shard must not hide the others' results.
       fail-fast: false

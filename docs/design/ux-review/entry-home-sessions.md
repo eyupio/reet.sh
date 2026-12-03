@@ -93,7 +93,7 @@ Steps: 8. Waits: 1 (reading the invitation, then joining).
 
 Dead ends: an invalid, used or missing token is explained and offers "Go to your workspace" instead of a dead form.
 Where it breaks: the role is printed raw in lower case ("Role: member"), against the capitalised role names used
-elsewhere (see `patterns.md`).
+elsewhere (see the vocabulary in [README.md](README.md#vocabulary)).
 
 The sign-in page is the other door: 6 steps (email, password, sign in, wait, Home, open the account menu). A wrong
 password leaves the typed email selected with an alert, which is the right recovery. When the instance allows
@@ -184,7 +184,7 @@ Severity is one of critical, major, minor, polish, overdrive. Size is S, M or L.
   Sessions filter and bell label to "Waiting for you", the desk chips to "1 shell waiting for you", and keep
   "Exited 0" only as the exit detail under a Finished row. Check that a screen reader hears one term per concept on
   Home, Sessions and Desks.
-- Note: this is also recorded as a vocabulary decision in `patterns.md`.
+- Note: this is also recorded as a vocabulary decision in [README.md](README.md#vocabulary).
 
 ### HOME-01: horizontal control strips hide their last option at 390
 
@@ -329,7 +329,7 @@ Every page in this part is either a finding above or reviewed with no findings.
 | Request invite | Reviewed, no findings. Falls back to advice when no operator address is known. |
 | Create account | ENTRY-01 (shared heading with owner setup). |
 | Owner setup | ENTRY-01. |
-| Join | Reviewed, no findings beyond the raw role term recorded in `patterns.md`. |
+| Join | Reviewed, no findings beyond the raw role term recorded in the [vocabulary](README.md#vocabulary). |
 | Reset | Reviewed, no findings. A missing token leaves the submit disabled, and the help line explains the next step. |
 | Welcome redirect | Reviewed, no findings. A signed-in person is sent to Home. |
 | Token sign in | Reviewed, no findings. |
@@ -344,6 +344,6 @@ Every page in this part is either a finding above or reviewed with no findings.
 | Desks list | DESK-03, SHELL-03. Waiting and other desks, templates and row menus were reviewed with no further findings. |
 | Open desk | DESK-01, DESK-02. Tabs, panes, layout, the command bar, the on-screen keys and the reconnect card were reviewed with no further findings. |
 | Account menu | Reviewed, no findings. Personal settings, instance administration, theme, notifications and sign out are all present at both widths. |
-| Top tabs, bottom tabs and More | Reviewed, no findings beyond the terms in `patterns.md`. |
+| Top tabs, bottom tabs and More | Reviewed, no findings beyond the terms in the [vocabulary](README.md#vocabulary). |
 | FenceStrip and page headers | Reviewed, no findings on the pages in scope. |
 | Load-error frame | SHELL-01. |

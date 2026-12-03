@@ -340,7 +340,7 @@ Every page or surface in this part is either a finding above or reviewed with no
 | Account Single sign-on | Reviewed, no findings. Linked, unlinked and no-password states; the linked date uses a raw locale call, part of the ADM-01 sweep. |
 | Account Sign-ins | Reviewed, no findings. Counts, search, this/other chips, sign out and sign out the others; dates use the account format. |
 | Account API tokens | Reviewed, no findings. Create card, count, search, used/never chips and revoke. |
-| Account MCP access | Reviewed, no findings. Connections, kind chips, pause/resume and the Factory permissions; the page label says MCP access and the panel says AI tool connections, recorded in `patterns.md`. |
+| Account MCP access | Reviewed, no findings. Connections, kind chips, pause/resume and the Factory permissions; the page label says MCP access and the panel says AI tool connections, recorded in the [vocabulary](README.md#vocabulary). |
 | Account Maintenance | Reviewed, no findings. Worktree scan and scheduled clean-up. |
 | Account Backups, Machines and Sync | Reviewed by the earlier part; referenced, not re-reported. |
 | Admin Overview | ADM-01; ADM-02 on a failed read. Otherwise reviewed: four cards and the stage line. |

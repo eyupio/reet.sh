@@ -89,7 +89,7 @@ Steps: 7. Waits: 2 (the first Sync read, and the poll after an action).
 
 Dead ends: none while the read succeeds. Where it breaks: when the first read fails, the page is a heading and one
 error line with no Retry (SYNC-01). The page also calls the same state "needs a look" here and "Needs attention" in
-the fleet filter and Backups (see `patterns.md`).
+the fleet filter and Backups (see the [uniformity decisions](uniformity.md#where-the-same-job-is-solved-differently) and the [vocabulary](README.md#vocabulary)).
 
 ### Use case 6: add a skill and manage what the machines keep
 

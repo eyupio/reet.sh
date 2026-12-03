@@ -581,14 +581,17 @@ every criterion removed.
 Gaffer decides a delivery only as its pipeline arrives from a [verify stage](#stages-and-what-runs-in-each), on that
 stage's evidence and GitHub's checks, read from the machine:
 
-- **Every criterion passed** and the pull request's checks of the reviewed commit are green, or there is no pull
-  request: Gaffer accepts it, recorded as **Accepted by Gaffer**, and the pipeline carries on. The merge still waits
+- **Every criterion passed** and the pull request's checks of the reviewed commit are green, or GitHub says there is
+  no pull request (or the folder has no GitHub remote): Gaffer accepts it, recorded as **Accepted by Gaffer**, and the pipeline carries on. The merge still waits
   for its own approval unless the pipeline merges by itself.
+  A verdict counts only for the criteria as the verify stage read them: a criterion edited while it ran is left
+  without one.
 - **A criterion needs work**: Gaffer sends it back to the work (the code stage, or the last stage of work), saying
   which criteria and what the verify agent found, recorded as **Sent back by Gaffer**. It does this at most twice for
   a delivery.
 - **Anything else**: a criterion still needing work after two rounds, one the verify agent could not check, checks
-  not yet green, or a commit that cannot be read. The delivery waits for you, and its note says why.
+  not yet green, GitHub not answering about the pull request (no `gh` on the machine, signed out, or offline), or a
+  commit that cannot be read. The delivery waits for you, and its note says why.
 
 When Gaffer accepts a delivery you are told, in the notification centre and by email unless you turned
 **Gaffer accepted a delivery** off in [Notifications](notifications.md); the review shows what the verify agent found

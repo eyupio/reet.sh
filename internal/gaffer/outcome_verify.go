@@ -43,7 +43,8 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 			unsure = append(unsure, strconv.Itoa(i+1))
 		}
 	}
-	green := head.pull == nil || head.atHead()
+	// Green needs GitHub to have said there is no pull request, or that its checks of this commit passed.
+	green := head.pull == nil && !head.githubUnread || head.atHead()
 	for _, c := range view.Checks {
 		green = green && c.Tone == "good"
 	}
@@ -120,6 +121,8 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 			note += "The verify stage still finds " + criteriaNamed(failed) + " needing work after " + strconv.Itoa(maxVerifyRounds) + " rounds sent back by itself."
 		case len(unsure) > 0:
 			note += "The verify stage could not check " + criteriaNamed(unsure) + "."
+		case head.githubUnread:
+			note += "Every criterion passed in the verify stage, but GitHub could not be asked about this branch's pull request and its checks."
 		default:
 			note += "Every criterion passed in the verify stage, but GitHub's checks of this commit are not all green yet."
 		}

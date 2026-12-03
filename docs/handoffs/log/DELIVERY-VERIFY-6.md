@@ -26,3 +26,11 @@ Tests. `TestGafferAcceptingADeliveryTellsThePersonOnce` (API); the refusal in
 Not done. No notification when Gaffer stops for the person: the pipeline already waits on Home and in the bell. Send
 back after Gaffer's accept is the plain **Send back** from Ready to merge, as for a person's accept. `verifyStopped`
 matches the note's words, as `changedAfterAccept` does.
+
+Review follow-up. Two gaps let Gaffer accept on too little, both fixed with a test that fails without the fix:
+- `handOverStage` now takes the criteria the verify review was given (`chatJob.verify`) and records verdicts only when
+  the pipeline's criteria are still exactly those; before, numbered verdicts were mapped onto criteria edited during
+  the review and stamped with the new revision (`TestVerdictsOnCriteriaEditedDuringTheReviewAreNotKept`).
+- `deliveryHead.githubUnread` marks `github_unavailable` from a GitHub remote. `verifyDecides` treats it as not green
+  and leaves the delivery to the person, saying GitHub could not be asked; before, a missing pull request read as
+  green whatever the reason (third case in `TestGafferAcceptsADeliveryEveryCriterionOfWhichPassed`).

@@ -213,6 +213,9 @@ type deliveryHead struct {
 	state, note, commit string
 	branch, remote      string
 	pull                *terminalproto.InspectPull
+	// githubUnread marks a GitHub repository whose pull request could not be
+	// looked up, which is not the same as there being none.
+	githubUnread bool
 }
 
 // atHead reports whether GitHub's pull request is at the reviewed commit, so
@@ -242,7 +245,7 @@ func (s *Service) readDeliveryHead(ctx context.Context, o store.GafferOutcome, i
 	if err != nil {
 		return deliveryHead{state: commitUnreachable, note: "The machine could not be asked for the commit this work is at. Try again when it is online."}
 	}
-	head := deliveryHead{branch: got.Branch, remote: got.Remote, pull: got.Pull}
+	head := deliveryHead{branch: got.Branch, remote: got.Remote, pull: got.Pull, githubUnread: github && got.Reason == "github_unavailable" && got.Remote != ""}
 	switch {
 	case got.Reason == "not_repo":
 		// "Not a repository" is also what a machine says of a folder whose Git

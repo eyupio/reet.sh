@@ -1232,6 +1232,66 @@ func TestGafferAcceptsADeliveryEveryCriterionOfWhichPassed(t *testing.T) {
 	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "GitHub's checks of this commit are not all green") {
 		t.Fatalf("accepted with a red check: state %s note %q", p.State, p.Note)
 	}
+
+	// The same, with a GitHub repository whose pull request could not be
+	// looked up: that is not "no pull request", so nothing is accepted.
+	unread := outcomeFixture(t)
+	verdictModel(unread, func() string { return passed })
+	unread.starter.work = func(string, bool) (terminalproto.InspectResult, error) {
+		return terminalproto.InspectResult{Repo: true, Head: fixedHead, Remote: "acme/billing", Reason: "github_unavailable"}, nil
+	}
+	unread.s.StartGoalSupervisor()
+	created, err = unread.s.CreateOutcome(unread.p.UserID, verifyInput(unread))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = driveStages(t, unread, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "GitHub")
+	})
+	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "GitHub could not be asked") {
+		t.Fatalf("accepted without GitHub's answer: state %s note %q", p.State, p.Note)
+	}
+}
+
+// Verdicts are given against the criteria as the verify review read them. A
+// criterion reworded while that review runs is not credited with a verdict
+// given for its old words, so Gaffer accepts nothing on it.
+func TestVerdictsOnCriteriaEditedDuringTheReviewAreNotKept(t *testing.T) {
+	r := outcomeFixture(t)
+	var mu sync.Mutex
+	outcome, edited := "", false
+	r.reply = func(w http.ResponseWriter, req *http.Request) {
+		raw, _ := io.ReadAll(req.Body)
+		mu.Lock()
+		id := outcome
+		edit := !edited && strings.Contains(string(raw), "Acceptance criteria:")
+		edited = edited || edit
+		mu.Unlock()
+		if edit {
+			v := r.review(t, id)
+			in := DeliveryCriteriaInput{CriteriaRevision: v.CriteriaRevision, Criteria: []CriterionInput{{ID: v.Criteria[0].ID, Text: v.Criteria[0].Text}, {ID: v.Criteria[1].ID, Text: "Amounts keep two decimal places, also for refunds."}}}
+			if _, err := r.s.SetDeliveryCriteria(context.Background(), r.p.UserID, id, "a", in); err != nil {
+				t.Errorf("edit during the review: %v", err)
+			}
+		}
+		args := `{"summary":"Done.","verdicts":[{"criterion":1,"verdict":"passed","note":"Opened export.csv."},{"criterion":2,"verdict":"passed","note":"Amounts read 12.50."}]}`
+		call, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "h1", "type": "function", "function": map[string]any{"name": "hand_over", "arguments": args}}}}, "finish_reason": "tool_calls"}}})
+		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", call)
+	}
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, verifyInput(r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	outcome = created.ID
+	mu.Unlock()
+	p := driveStages(t, r, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "could not check")
+	})
+	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || len(p.Evidence) != 0 {
+		t.Fatalf("verdicts given for the old words were kept: state %s note %q evidence %+v", p.State, p.Note, p.Evidence)
+	}
 }
 
 // A criterion that needs work is sent back to the work by the verify stage,

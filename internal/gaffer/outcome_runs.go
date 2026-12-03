@@ -1429,13 +1429,15 @@ func (s *Service) followedStage(uid int64, conversation string) (store.GafferOut
 // finished, closes that stage's goal and asks the controller for the next
 // stage. Gaffer's model chose none of what follows.
 func (s *Service) stageHandedOver(uid int64, conversation, summary, by string) {
-	s.handOverStage(uid, conversation, summary, by, nil)
+	s.handOverStage(uid, conversation, summary, by, nil, nil)
 }
 
 // handOverStage is stageHandedOver with what a verify stage's review said of
 // each criterion, which is recorded as evidence as the stage closes. Nil
-// verdicts, as from the person moving a pipeline on, record nothing.
-func (s *Service) handOverStage(uid int64, conversation, summary, by string, verdicts []stageVerdict) {
+// verdicts, as from the person moving a pipeline on, record nothing. reviewed
+// is the criteria the verdicts were given against, by number: verdicts on
+// criteria edited since are not kept.
+func (s *Service) handOverStage(uid int64, conversation, summary, by string, reviewed []store.GafferCriterion, verdicts []stageVerdict) {
 	rows, err := s.store.GafferOutcomesFor(uid)
 	if err != nil {
 		return
@@ -1453,7 +1455,7 @@ func (s *Service) handOverStage(uid int64, conversation, summary, by string, ver
 			// What the stage's agent reported using is kept with the stage, like Gaffer's own figures.
 			agent, agentReported := s.stageAgentUsage(uid, piece, piece.Stage)
 			var evidence []store.GafferEvidence
-			if verdicts != nil && piece.Stage < len(piece.Stages) && piece.Stages[piece.Stage].Kind == "verify" {
+			if verdicts != nil && piece.Stage < len(piece.Stages) && piece.Stages[piece.Stage].Kind == "verify" && slices.Equal(reviewed, piece.Criteria) {
 				// Read before the write, which must not wait on the machine.
 				evidence = s.verifyEvidence(o, piece, verdicts)
 			}

@@ -562,7 +562,7 @@ func (s *Service) runTurn(parent context.Context, job *chatJob, c store.GafferCo
 			}
 		}
 	}
-	handover, verdicts := "", job.verdicts
+	handover, reviewed, verdicts := "", job.verify, job.verdicts
 	if job.stage && turn.State == "completed" {
 		handover = job.handover
 	}
@@ -577,7 +577,7 @@ func (s *Service) runTurn(parent context.Context, job *chatJob, c store.GafferCo
 		handover = ""
 	}
 	if handover != "" {
-		s.handOverStage(job.uid, c.ID, handover, "gaffer", verdicts)
+		s.handOverStage(job.uid, c.ID, handover, "gaffer", reviewed, verdicts)
 	}
 	stop()
 	job.cancel(nil)

@@ -35,7 +35,7 @@ when the person asked for exactly that.
   has no crew.
 - With `project_id` and `agent` (and `model`, as `reet_start_outcome` takes them) the check does what a start does short
   of saving anything. Each stage in `plan` then says its `agent`, `model`, `effort` and `backup_agent`, and
-  `would_start` says whether a start would go ahead. When it would not, `start_refusal` is the sentence a start would
+  `skills` (each skill's `id`, `name` and `revision`; never its text) and `would_start` says whether a start would go ahead. When it would not, `start_refusal` is the sentence a start would
   give: an agent the machine cannot run, a crew it cannot take, Antigravity without folder trust (an MCP start cannot
   give it), no room for the pipelines. `ok` is still only about whether the order reads.
 - Besides the format, the check refuses a pathway that is not switched on, and a `continues` that is not a running

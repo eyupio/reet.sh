@@ -119,18 +119,19 @@ attaches nothing (`internal/skillbuddy/resolve.go:153-156`).
 
 **Change.**
 
-1. `reet_get_factory_outcome`: each stage item gains `skills`, a list of `{id, name, revision}` from `SkillGuidance`, in
-   the block that builds the stage row (`internal/api/gaffer_factory_mcp.go:296-330`). Ids, names and revisions only. Never a
-   skill's text. Shown to any connection that can read the outcome, as `agent` and `model` are.
-2. `reet_check_work_order`: each plan stage gains the same `skills`, produced by running `resolveStageSkills` on a copy
-   of the pipelines. It reads the account's preferences and library; it writes nothing. Pathway stages show the skills
-   the pathway holds.
+1. `mcpStageWho`, the one function that builds a stage's `agent`, `model`, `effort`, `tier` and `backup_agent` for both the
+   outcome read and the dry run, also gives `skills`: a list of `{id, name, revision}` from `SkillGuidance` (always
+   present, empty when none). Ids, names and revisions only. Never a skill's text. Shown to any connection that can
+   read the outcome, as `agent` and `model` are.
+2. The dry run needs nothing more: `mcpStartInput` already runs `resolveStageSkills` on the pipelines the check plans,
+   so the plan's stages carry what a start would attach, pathway stages included.
 3. The `reet_recommend_skills` description says that `usedDefault: true` means no pin or tagged favourite matched, so a
    Factory stage would get none from it.
 
 **Tests.** A stage started with a matching pin shows its skill on the outcome read and in the dry run, and the two agree;
-no preference gives `skills: []` in both; an archived or missing skill is absent; a read shows no skill text; a pathway
-stage with two skills shows both.
+no preference gives `skills: []` in both; a read shows no skill text; a pathway stage shows the skill the pathway gave
+it. An archived skill's absence is not tested separately: a skill that cannot be loaded is skipped by
+`resolveStageSkills`, which is its existing behaviour.
 
 **Docs.** `docs/mcp.md` (outcome read fields), `factory-contract/mcp.md`, and the tool descriptions.
 

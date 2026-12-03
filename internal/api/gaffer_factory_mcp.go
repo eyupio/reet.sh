@@ -1030,6 +1030,13 @@ func mcpStageWho(stage store.GafferOutcomeStage) map[string]any {
 	if stage.Backup != nil {
 		item["backup_agent"] = stage.Backup.Tool
 	}
+	// The skills the stage's agent is given, by id, name and revision. Never
+	// their instructions: load_skill is how those are read.
+	skills := []map[string]any{}
+	for _, sk := range stage.SkillGuidance {
+		skills = append(skills, map[string]any{"id": sk.ID, "name": sk.Name, "revision": sk.Revision})
+	}
+	item["skills"] = skills
 	return item
 }
 

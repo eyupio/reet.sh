@@ -201,6 +201,10 @@ Seven tools read the Factory for any connection on a writer account. Two are des
 - `reet_get_factory_outcome` reads one outcome in full: each pipeline's state,
   the stage in hand, every stage's state and agent, how its merge is decided,
   and the state of the goal Gaffer follows it with.
+  A stage's `skills` are the personal skills its agent was given, each with `id`, `name` and `revision`: the
+  skills of its pathway, else those chosen from your pins and tagged favourites, at most two. They are named and
+  never quoted. The same list is in each stage of `reet_check_work_order`'s plan when it is given an agent, so a
+  harness can assert on skills before it starts anything.
   A stage that was split appears once for each part, with the part's name in
   `part`; the entries share a `kind` and run in order.
   A stage's `tier` (`light`, `standard` or `heavy`) is how demanding it was

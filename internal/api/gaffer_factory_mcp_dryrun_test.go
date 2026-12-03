@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/eyupio/reet.sh/internal/skillbuddy"
+	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/store"
 )
 
@@ -13,7 +16,7 @@ import (
 // and the outcome read give under the same names.
 func stageWho(row map[string]any) map[string]any {
 	out := map[string]any{}
-	for _, key := range []string{"kind", "name", "part", "tier", "agent", "model", "effort", "backup_agent"} {
+	for _, key := range []string{"kind", "name", "part", "tier", "agent", "model", "effort", "backup_agent", "skills"} {
 		if v, ok := row[key]; ok {
 			out[key] = v
 		}
@@ -168,5 +171,81 @@ func TestMCPCheckWithoutAnAgentResolvesNothing(t *testing.T) {
 	}
 	if _, given := check["plan"].([]map[string]any)[0]["stages"].([]map[string]any)[0]["agent"]; given {
 		t.Fatalf("an agent was resolved without one being asked: %v", check["plan"])
+	}
+}
+
+// pinSkill puts a personal skill in the library and pins it to a stage, and
+// returns its id. Its instructions hold a marker no read may show.
+func pinSkill(t *testing.T, m crewMachine, stage string) string {
+	t.Helper()
+	base := ""
+	text := "---\nname: pinned\ndescription: about pinned\n---\nSECRET_SKILL_TEXT\n"
+	if _, err := m.s.st.SaveLibraryContentFor(m.user.ID, "", storeWrite("pinned", skillbundle.ContentFile{Path: "SKILL.md", Data: []byte(text)}, &base)); err != nil {
+		t.Fatal(err)
+	}
+	items, err := m.s.st.LibraryFor(m.user.ID)
+	if err != nil || len(items) == 0 {
+		t.Fatal(items, err)
+	}
+	id := "library:" + items[0].ID
+	if _, err = m.s.st.SaveSkillPreferencesFor(m.user.ID, skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{{SkillID: id, Stage: stage}}}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func skillsOf(row map[string]any) []map[string]any {
+	skills, _ := row["skills"].([]map[string]any)
+	return skills
+}
+
+// A stage's skills are chosen for it from the person's pins, which nothing
+// showed. The dry run and the outcome read now both name them, and agree, and
+// neither carries a word of a skill's instructions.
+func TestMCPShowsAStagesSkillsBeforeAndAfterAStart(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	id := pinSkill(t, m, "code")
+	dry, started := checkThenStart(t, m, m.off, crewOrder(""))
+	sameWho(t, dry, started)
+	for name, rows := range map[string][]map[string]any{"the dry run": dry, "the read": started} {
+		skills := skillsOf(rows[0])
+		if len(skills) != 1 || skills[0]["id"] != id || skills[0]["name"] != "pinned" || skills[0]["revision"] == "" || skills[0]["revision"] == nil {
+			t.Fatalf("%s: the pinned stage's skills: %v", name, rows[0]["skills"])
+		}
+		if got, given := rows[1]["skills"]; !given || len(skillsOf(rows[1])) != 0 {
+			t.Fatalf("%s: an unpinned stage's skills: %v", name, got)
+		}
+		if strings.Contains(fmt.Sprint(rows), "SECRET_SKILL_TEXT") {
+			t.Fatalf("%s showed a skill's instructions: %v", name, rows)
+		}
+	}
+}
+
+// With nothing pinned a stage gets no skills, and both say so with an empty list.
+func TestMCPShowsNoSkillsWhenNothingIsPinned(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	dry, started := checkThenStart(t, m, m.off, crewOrder(""))
+	sameWho(t, dry, started)
+	for name, rows := range map[string][]map[string]any{"the dry run": dry, "the read": started} {
+		for _, row := range rows {
+			if got, given := row["skills"]; !given || len(skillsOf(row)) != 0 {
+				t.Fatalf("%s: %v", name, got)
+			}
+		}
+	}
+}
+
+// A pathway's stage holds the skills the pathway gave it.
+func TestMCPShowsTheSkillsAPathwayGivesAStage(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	dry, started := checkThenStart(t, m, m.off, mcpWorkOrder("objective: Tidy up.\npathway: Careful\n", "## Pipeline: On a pathway\n\nDo it.\n"))
+	sameWho(t, dry, started)
+	for name, rows := range map[string][]map[string]any{"the dry run": dry, "the read": started} {
+		if skills := skillsOf(rows[1]); len(skills) != 1 || skills[0]["id"] != "builtin:review" {
+			t.Fatalf("%s: the Audit stage's skills: %v", name, rows[1]["skills"])
+		}
 	}
 }

@@ -162,6 +162,15 @@ class BuiltinSkills(unittest.TestCase):
         self.assertIn("add https://reet.sh/eyupio/reet-demo\n", page)
         # The skill's own headings stay inside the fence, so the page keeps one h1.
         self.assertIn("~~~~~~~~text\n" + content.rstrip("\n") + "\n~~~~~~~~\n", page)
+        # It hangs from the skill layout, offers the prompt the controller's own page offers, and lists no files.
+        self.assertIn("\nlayout: skill\n", page)
+        self.assertIn('    Run `npx skills@1.7.4 use "https://reet.sh/eyupio/reet-demo" --skill "reet-demo"` and follow', page)
+        self.assertNotIn("## Supporting files", page)
+        topics = docs.skill_page("https://reet.sh/", *skills[0][:3], skills[0][3])
+        self.assertIn(
+            "## Supporting files\n\n- [work.md](https://reet.sh/eyupio/factory-demo/.well-known/agent-skills/factory-demo/work.md)\n",
+            topics,
+        )
 
 
 if __name__ == "__main__":

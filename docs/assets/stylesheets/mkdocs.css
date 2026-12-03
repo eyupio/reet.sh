@@ -461,7 +461,8 @@ body {
 .md-main__inner:has(> .site-hub),
 .md-main__inner:has(> .site-guides),
 .md-main__inner:has(> .site-compare),
-.md-main__inner:has(> .site-article) {
+.md-main__inner:has(> .site-article),
+.md-main__inner:has(> .site-skill) {
   max-width: none;
   width: 100%;
   margin: 0;
@@ -472,7 +473,8 @@ body {
 .site-hub,
 .site-guides,
 .site-compare,
-.site-article {
+.site-article,
+.site-skill {
   width: 100%;
   min-width: 0;
 }
@@ -681,7 +683,8 @@ body {
   .md-main__inner:has(> .site-hub) > .md-sidebar,
   .md-main__inner:has(> .site-guides) > .md-sidebar,
   .md-main__inner:has(> .site-compare) > .md-sidebar,
-  .md-main__inner:has(> .site-article) > .md-sidebar {
+  .md-main__inner:has(> .site-article) > .md-sidebar,
+  .md-main__inner:has(> .site-skill) > .md-sidebar {
     display: none;
   }
   .md-nav--primary .md-nav__title {
@@ -1394,5 +1397,145 @@ body .md-typeset .admonition .admonition-title:before {
     flex: none;
     margin-top: 0;
     padding-bottom: max(20px, env(safe-area-inset-bottom));
+  }
+}
+
+/* A built-in skill's page (overrides/partials/skill-page.html): the skill hangs from an accent ribbon down the left,
+   the same shape the controller's Community rack and published pages use. */
+.skill-layout {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 56px;
+  padding-bottom: 80px;
+}
+.skill-spine-col {
+  display: flex;
+  flex-direction: column;
+}
+.skill-spine {
+  position: sticky;
+  /* Below the sticky site header (86px), so the ribbon's foot stays on screen. */
+  top: 86px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 22px;
+  width: 112px;
+  height: min(100%, calc(100dvh - 86px));
+  min-height: 420px;
+  padding: 28px 0 60px;
+  background: var(--accent);
+  color: var(--paper);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 36px), 0 100%);
+}
+.skill-spine svg path,
+.skill-spine svg circle {
+  fill: var(--paper);
+  stroke: var(--paper);
+}
+.skill-spine svg .heart {
+  fill: var(--accent);
+  stroke: none;
+}
+.skill-spine-text {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  writing-mode: vertical-rl;
+  font: 600 24px/1 var(--serif);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.skill-spine-foot {
+  font: 400 14px var(--mono);
+}
+.skill-main {
+  min-width: 0;
+  max-width: 880px;
+  padding-top: 32px;
+}
+.site-skill .md-typeset h1 {
+  margin: 14px 0 12px;
+  font: 600 clamp(40px, 5.4vw, 64px) / 1.02 var(--serif);
+  letter-spacing: -0.028em;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.site-skill .md-typeset .skill-by {
+  margin: 0 0 18px;
+  color: var(--muted);
+}
+.site-skill .md-typeset .skill-desc {
+  max-width: 60ch;
+  margin: 0 0 32px;
+  color: var(--ink);
+  font-size: 18px;
+  line-height: 1.55;
+}
+.site-skill .md-typeset h2 {
+  margin: 40px 0 14px;
+  font: 600 22px / 1.2 var(--serif);
+  letter-spacing: -0.01em;
+}
+.site-skill .md-typeset h2:first-of-type {
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+.site-skill .md-typeset .tabbed-labels {
+  background: var(--soft);
+}
+.site-skill .md-typeset .tabbed-block p {
+  margin: 10px 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+/* The command and the prompt are read whole, not scrolled. */
+.site-skill .md-typeset .tabbed-block pre > code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.site-skill .md-typeset .skill-download {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  margin-bottom: 12px;
+  padding: 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+}
+.site-skill .md-typeset .skill-download:hover {
+  border-color: var(--muted);
+}
+@media (max-width: 760px) {
+  .skill-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .skill-spine {
+    position: relative;
+    flex-direction: row;
+    gap: 14px;
+    width: auto;
+    height: 60px;
+    min-height: 0;
+    margin-top: 20px;
+    padding: 0 44px 0 16px;
+    clip-path: polygon(0 0, 100% 0, calc(100% - 24px) 50%, 100% 100%, 0 100%);
+  }
+  .skill-spine-text {
+    writing-mode: horizontal-tb;
+    font-size: 19px;
+  }
+  .skill-spine-foot {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .site-skill .md-typeset .skill-download {
+    min-height: 44px;
   }
 }

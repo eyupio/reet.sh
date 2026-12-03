@@ -102,36 +102,70 @@ def builtin_skills(config):
     return skills
 
 
-def skill_page(base, slug, description, content):
-    """The Markdown for a skill's public page; the skill itself is shown, not rendered."""
+def skill_use_prompt(url, slug):
+    """The prompt that has an agent use a skill without installing it (hostedUsePrompt in internal/api/hosted.go)."""
+    return (
+        "Run `npx " + SKILLS_CLI + ' use "' + url + '" --skill "' + slug + '"` and follow the generated skill instructions '
+        "now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from "
+        "the supporting-files directory it provides."
+    )
+
+
+def skill_page(base, slug, description, content, files=()):
+    """The Markdown for a skill's public page; the skill itself is shown, not rendered.
+
+    The `skill` layout (overrides/main.html) hangs it from an accent ribbon, as the controller's own page does.
+    """
     url = base + SKILLS_OWNER + "/" + slug
     title = slug + " skill"
-    return "\n".join([
+    lines = [
         "---",
         "title: " + json.dumps(title),
         "description: " + json.dumps(description or title),
+        "layout: skill",
         "---",
         "",
         "# " + slug,
         "",
+        "Published by **" + SKILLS_OWNER + "** · built into every reet controller",
+        "{ .skill-by }",
+        "",
         description,
+        "{ .skill-desc }",
         "",
-        "## Install this skill",
+        "## Take it down",
         "",
-        "```",
-        "npx " + SKILLS_CLI + " add " + url,
-        "```",
+        '=== "Install it"',
         "",
-        "[Download SKILL.md](" + url + "/SKILL.md)",
+        "    Adds it to every agent the skills command finds on this machine.",
         "",
-        "## Skill contents",
+        "    ```text",
+        "    npx " + SKILLS_CLI + " add " + url,
+        "    ```",
+        "",
+        '=== "Use it without installing"',
+        "",
+        "    Paste this into your agent's prompt. It fetches the skill for this one session; nothing is installed.",
+        "",
+        "    ```text",
+        "    " + skill_use_prompt(url, slug),
+        "    ```",
+        "",
+        "## SKILL.md",
+        "",
+        "[Download SKILL.md](" + url + "/SKILL.md){ .skill-download }",
         "",
         # Longer than any fence a skill uses, so the skill's own code blocks stay text.
         "~~~~~~~~text",
         content.rstrip("\n"),
         "~~~~~~~~",
         "",
-    ])
+    ]
+    if files:
+        lines += ["## Supporting files", ""]
+        lines += ["- [" + name + "](" + url + "/.well-known/agent-skills/" + slug + "/" + name + ")" for name in sorted(files)]
+        lines += [""]
+    return "\n".join(lines)
 
 
 def write_skills(site_dir, skills):
@@ -167,9 +201,9 @@ def on_files(files, config):
         if dates.get(file.src_uri)
     }
     base = (config.get("site_url") or "").rstrip("/") + "/"
-    for slug, description, content, _ in builtin_skills(config):
+    for slug, description, content, extra in builtin_skills(config):
         files.append(File.generated(
-            config, SKILLS_OWNER + "/" + slug + ".md", content=skill_page(base, slug, description, content)
+            config, SKILLS_OWNER + "/" + slug + ".md", content=skill_page(base, slug, description, content, extra)
         ))
     return files
 

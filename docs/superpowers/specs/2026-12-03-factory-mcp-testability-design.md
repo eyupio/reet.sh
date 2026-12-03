@@ -140,16 +140,21 @@ stage with two skills shows both.
 Archive first because it makes any live test safe to run. The dry run second because it makes the free tier predict
 the live one. Skills last because they need the first two to be tested end to end.
 
-## Open decisions
+## Decisions
 
-1. **A scratch project: a convention or a tool.** Recommended: a convention. The owner creates one throwaway git
-   project in the browser, and the harness refuses to start unless a project of that name is chosen. A tool that creates
-   projects would let a client name a folder on the person's machine, which no MCP tool does today (`reet_list_machines`
-   deliberately includes "no file path").
-2. **`would_start` beside `ok`, or `ok` made false on a crew problem.** Recommended: beside. `ok` stays about the order
-   and existing clients keep working.
+Settled on 3 December 2026:
+
+1. **A scratch project is a convention, not a tool.** The owner creates one throwaway git project in the browser, and
+   the harness refuses to start unless a project of that name is chosen. No MCP tool creates projects: it would let a
+   client name a folder on the person's machine, which no MCP tool does today (`reet_list_machines` deliberately
+   includes "no file path").
+2. **`would_start` sits beside `ok`.** `ok` stays about the order and existing clients keep working. A refused start is
+   `would_start: false` with `start_refusal`.
+
+Still the owner's, and not code:
+
 3. **Whether the test connection may choose the crew** (Account → MCP access, **May choose the crew for Factory work**).
-   Owner's call, no code. Needed for any agent, model or effort matrix; without it only the saved crew is tested.
+   Needed for any agent, model or effort matrix; without it only the saved crew is tested.
 
 ## What is not decided here
 

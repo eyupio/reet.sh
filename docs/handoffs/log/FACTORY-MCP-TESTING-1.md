@@ -38,5 +38,6 @@ Not checked.
 
 Left for later.
 
-- The three changes in the spec, and the decisions it lists: a scratch project (convention or tool), `would_start` beside
-  `ok`, and whether the test connection may choose the crew.
+- The three changes in the spec. Two decisions are settled (3 December 2026): a scratch project is a convention, not an
+  MCP tool, and the dry run reports a refused start in `would_start` beside `ok`. Whether the test connection may choose
+  the crew is still the owner's, in Account → MCP access.

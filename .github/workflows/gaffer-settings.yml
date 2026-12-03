@@ -40,15 +40,19 @@ jobs:
       - name: Prepare Chromium
         working-directory: web
         run: |
-          # Three tries: a missing Ubuntu mirror failed every browser job at once on 29 November.
-          for attempt in 1 2 3; do
-            if npx playwright install --with-deps chromium; then break; fi
-            if [ "$attempt" = 3 ]; then echo "::error::could not install Chromium after $attempt attempts"; exit 1; fi
-            sleep $((attempt * 20))
-          done
-          chromium_path="$(node -e "console.log(require('@playwright/test').chromium.executablePath())")"
-          test -x "$chromium_path"
-          echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$chromium_path" >> "$GITHUB_ENV"
+          # The pool's runners have no Chrome of their own. Install Google Chrome stable, the browser GitHub's runners
+          # have, and not Playwright's Chrome for Testing, whose build 1248 hung context.close() (SUITE-HANG-1).
+          if ! command -v google-chrome >/dev/null; then
+            # Three tries: a missing Ubuntu mirror failed every browser job at once on 29 November.
+            for attempt in 1 2 3; do
+              if npx playwright install --with-deps chrome; then break; fi
+              if [ "$attempt" = 3 ]; then echo "::error::could not install Google Chrome after $attempt attempts"; exit 1; fi
+              sleep $((attempt * 20))
+            done
+          fi
+          browser_path="$(command -v google-chrome)"
+          echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$browser_path" >> "$GITHUB_ENV"
+          "$browser_path" --version
       - name: Exercise Gaffer settings and companion chat
         env:
           REET_UI_URL: http://127.0.0.1:4173

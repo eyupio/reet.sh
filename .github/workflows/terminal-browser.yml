@@ -82,25 +82,19 @@ jobs:
       - name: Prepare Chromium
         working-directory: web
         run: |
-          browser_path="$(command -v google-chrome || command -v chromium || true)"
-          if [ -n "$browser_path" ]; then
-            echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$browser_path" >> "$GITHUB_ENV"
-            "$browser_path" --version
-          else
+          # The pool's runners have no Chrome of their own. Install Google Chrome stable, the browser GitHub's runners
+          # have, and not Playwright's Chrome for Testing, whose build 1248 hung context.close() (SUITE-HANG-1).
+          if ! command -v google-chrome >/dev/null; then
             # Three tries: a missing Ubuntu mirror failed every browser job at once on 29 November.
             for attempt in 1 2 3; do
-              if npx playwright install --with-deps chromium; then break; fi
-              if [ "$attempt" = 3 ]; then echo "::error::could not install Chromium after $attempt attempts"; exit 1; fi
+              if npx playwright install --with-deps chrome; then break; fi
+              if [ "$attempt" = 3 ]; then echo "::error::could not install Google Chrome after $attempt attempts"; exit 1; fi
               sleep $((attempt * 20))
             done
-            # The tests default to /usr/bin/chromium; point them at the browser Playwright just installed.
-            chromium_path="$(node -e "console.log(require('@playwright/test').chromium.executablePath())")" || chromium_path=""
-            if [ -z "$chromium_path" ] || [ ! -x "$chromium_path" ]; then
-              echo "::error::Playwright installed Chromium but gave no usable executable path ('$chromium_path'); the browser tests can't start."
-              exit 1
-            fi
-            echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$chromium_path" >> "$GITHUB_ENV"
           fi
+          browser_path="$(command -v google-chrome)"
+          echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$browser_path" >> "$GITHUB_ENV"
+          "$browser_path" --version
       - name: Exercise dashboard and terminal workspace UI
         if: matrix.shard != 'real'
         env:
@@ -163,25 +157,19 @@ jobs:
       - name: Prepare Chromium
         working-directory: web
         run: |
-          browser_path="$(command -v google-chrome || command -v chromium || true)"
-          if [ -n "$browser_path" ]; then
-            echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$browser_path" >> "$GITHUB_ENV"
-            "$browser_path" --version
-          else
+          # The pool's runners have no Chrome of their own. Install Google Chrome stable, the browser GitHub's runners
+          # have, and not Playwright's Chrome for Testing, whose build 1248 hung context.close() (SUITE-HANG-1).
+          if ! command -v google-chrome >/dev/null; then
             # Three tries: a missing Ubuntu mirror failed every browser job at once on 29 November.
             for attempt in 1 2 3; do
-              if npx playwright install --with-deps chromium; then break; fi
-              if [ "$attempt" = 3 ]; then echo "::error::could not install Chromium after $attempt attempts"; exit 1; fi
+              if npx playwright install --with-deps chrome; then break; fi
+              if [ "$attempt" = 3 ]; then echo "::error::could not install Google Chrome after $attempt attempts"; exit 1; fi
               sleep $((attempt * 20))
             done
-            # The tests default to /usr/bin/chromium; point them at the browser Playwright just installed.
-            chromium_path="$(node -e "console.log(require('@playwright/test').chromium.executablePath())")" || chromium_path=""
-            if [ -z "$chromium_path" ] || [ ! -x "$chromium_path" ]; then
-              echo "::error::Playwright installed Chromium but gave no usable executable path ('$chromium_path'); the browser tests can't start."
-              exit 1
-            fi
-            echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$chromium_path" >> "$GITHUB_ENV"
           fi
+          browser_path="$(command -v google-chrome)"
+          echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$browser_path" >> "$GITHUB_ENV"
+          "$browser_path" --version
       - name: Long names never zoom a phone out, and Home across screens, themes and a fresh read
         env:
           REET_UI_URL: http://127.0.0.1:4173
@@ -253,25 +241,19 @@ jobs:
       - name: Prepare Chromium
         working-directory: web
         run: |
-          browser_path="$(command -v google-chrome || command -v chromium || true)"
-          if [ -n "$browser_path" ]; then
-            echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$browser_path" >> "$GITHUB_ENV"
-            "$browser_path" --version
-          else
+          # The pool's runners have no Chrome of their own. Install Google Chrome stable, the browser GitHub's runners
+          # have, and not Playwright's Chrome for Testing, whose build 1248 hung context.close() (SUITE-HANG-1).
+          if ! command -v google-chrome >/dev/null; then
             # Three tries: a missing Ubuntu mirror failed every browser job at once on 29 November.
             for attempt in 1 2 3; do
-              if npx playwright install --with-deps chromium; then break; fi
-              if [ "$attempt" = 3 ]; then echo "::error::could not install Chromium after $attempt attempts"; exit 1; fi
+              if npx playwright install --with-deps chrome; then break; fi
+              if [ "$attempt" = 3 ]; then echo "::error::could not install Google Chrome after $attempt attempts"; exit 1; fi
               sleep $((attempt * 20))
             done
-            # The tests default to /usr/bin/chromium; point them at the browser Playwright just installed.
-            chromium_path="$(node -e "console.log(require('@playwright/test').chromium.executablePath())")" || chromium_path=""
-            if [ -z "$chromium_path" ] || [ ! -x "$chromium_path" ]; then
-              echo "::error::Playwright installed Chromium but gave no usable executable path ('$chromium_path'); the browser tests can't start."
-              exit 1
-            fi
-            echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$chromium_path" >> "$GITHUB_ENV"
           fi
+          browser_path="$(command -v google-chrome)"
+          echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$browser_path" >> "$GITHUB_ENV"
+          "$browser_path" --version
       - name: Run this group's browser scripts
         env:
           REET_UI_URL: http://127.0.0.1:4173

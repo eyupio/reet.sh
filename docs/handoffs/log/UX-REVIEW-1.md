@@ -27,7 +27,8 @@ phone desk hides its save state (DESK-01) and its way back to the desk list (DES
 
 **Prior audits.** Rechecked the Home fidelity audit (`X4`, `F2`, `F3`, `F6`, `R1` fixed; `F1` and `F4` still open;
 Home-specific In-flight, Needs-you and launcher rows superseded by the session board). The desk terminal audit's
-`W-001` to `W-010` and `Q-1` to `Q-6` remain open and are referenced, not restated. `UI_AUDIT.md` is Machines and is
+`Q-1` to `Q-6` remain open, as do `W-001` to `W-004` and `W-006` to `W-010`; `W-005` is partly implemented (live
+match counting is present, regex is not). They are referenced, not restated. `UI_AUDIT.md` is Machines and is
 left to the Machines part; `docs/ux-review.md` findings 1-5 are present, 6 remains a product question, 7 and 8 remain
 deliberate.
 

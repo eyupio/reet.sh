@@ -305,8 +305,9 @@ fixed. H3 and N6, listed there as fixed and partly fixed, remain fixed.
 
 ### Older terminal and Home audits
 
-- `docs/desk-terminal-ux-audit.md`: W-001 to W-010 and Q-1 to Q-6 remain open and are owned by the Sessions and
-  Desks part. No terminal surface is re-reported here.
+- `docs/desk-terminal-ux-audit.md`: W-001 to W-004 and W-006 to W-010 and Q-1 to Q-6 remain open, and W-005 is partly
+  implemented (match counting, no regex); they are owned by the Sessions and Desks part. No terminal surface is
+  re-reported here.
 - `docs/design/agents-home/fidelity-audit-1.md`: F1 and F4 remain open and are owned by the cross-page uniformity
   part. Home itself is not re-reviewed here.
 

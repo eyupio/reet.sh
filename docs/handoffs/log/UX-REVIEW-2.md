@@ -33,8 +33,9 @@ import dialog (MACH-03), and the "needs a look" / "Needs attention" split record
 
 **Prior audits.** `UI_AUDIT.md` is settled above. `docs/ux-review.md` findings 1-5 remain present; finding 6 is now
 moot because the old sync controls were removed; findings 7-8 remain deliberate; finding 9 (Skills and Library both
-list skills) remains open as a product question. `docs/desk-terminal-ux-audit.md` W-001 to W-010 and Q-1 to Q-6 and
-the Home fidelity audit's F1 and F4 remain open and belong to other parts, so they are referenced, not restated.
+list skills) remains open as a product question. `docs/desk-terminal-ux-audit.md` W-001 to W-004 and W-006 to W-010
+and Q-1 to Q-6 remain open, W-005 is partly implemented (match counting, no regex), and the Home fidelity audit's F1
+and F4 remain open; they belong to other parts, so they are referenced, not restated.
 
 **Not checked.** The other eight areas. No real controller, machine or backup destination was contacted: the API was
 stubbed, so live enrolment timing, real machine traffic and real off-site uploads were not exercised. Screen-reader

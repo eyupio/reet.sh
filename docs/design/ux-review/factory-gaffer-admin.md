@@ -300,8 +300,9 @@ roving) remain open and belong to the Machines work, not here.
 
 ### The other earlier audits
 
-- `docs/desk-terminal-ux-audit.md`: W-001 to W-010 and Q-1 to Q-6 remain open and are owned by the Sessions and
-  Desks part. No terminal surface is re-reported here.
+- `docs/desk-terminal-ux-audit.md`: W-001 to W-004 and W-006 to W-010 and Q-1 to Q-6 remain open, and W-005 is partly
+  implemented (match counting, no regex); they are owned by the Sessions and Desks part. No terminal surface is
+  re-reported here.
 - `docs/design/agents-home/fidelity-audit-1.md`: F1 and F4 remain open and are owned by the cross-page uniformity
   part. Home is not re-reviewed here.
 - `docs/design/ux-review/machines-sync-skills.md`: BACKUP-01 to BACKUP-04 are still present. Admin → Backups uses

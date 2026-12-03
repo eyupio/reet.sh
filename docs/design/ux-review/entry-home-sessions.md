@@ -301,9 +301,11 @@ you and the docked launcher, so most of its Home-specific rows no longer describ
 
 ### `docs/desk-terminal-ux-audit.md`
 
-- W-001 to W-010 remain open. No hyperlink handling, restored tab strip, remappable keys, shell marks, match count,
-  multi-session search, command palette, per-session appearance, scrollback setting or readable pane log was found in
-  the current build.
+- W-001 to W-004 and W-006 to W-010 remain open. No hyperlink handling, restored tab strip, remappable keys, shell
+  marks, multi-session search, command palette, per-session appearance, scrollback setting or readable pane log was
+  found in the current build.
+- W-005 is partly implemented: the live search form counts matches and shows `n / total`, but it still has no regex
+  option.
 - Q-1 to Q-6 remain open product questions; none is settled in the UI under review.
 - Capability gaps C-017 to C-021, C-035 and C-036 remain "not found in repo".
 - The session and desk surfaces were re-walked for this review: the findings above add entry, Home, navigation and

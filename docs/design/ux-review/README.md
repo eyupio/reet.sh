@@ -219,7 +219,8 @@ on the current tree.
 
 ### `docs/desk-terminal-ux-audit.md`
 
-- W-001 to W-010 remain open.
+- W-001 to W-004 and W-006 to W-010 remain open. W-005 is partly implemented: live search counts matches and shows
+  `n / total`, but regex search is absent.
 - Q-1 to Q-6 remain open product questions.
 - C-017 to C-021, C-035 and C-036 remain "not found in repo".
 

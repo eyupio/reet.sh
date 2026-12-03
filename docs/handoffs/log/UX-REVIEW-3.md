@@ -34,8 +34,9 @@ reports" on Admin Environments (ADM-03), and em dashes in select options on Acco
 
 **Prior audits.** `UI_AUDIT.md` is settled elsewhere and H4/N4 stay open. `docs/ux-review.md` findings are recorded
 above. The earlier part's BACKUP-01 to BACKUP-04 still appear on Admin → Backups because it reuses the same
-component; they are referenced, not counted again. `docs/desk-terminal-ux-audit.md` W-001 to W-010 and Q-1 to Q-6 and
-the Home fidelity audit's F1 and F4 remain open and belong to other parts.
+component; they are referenced, not counted again. `docs/desk-terminal-ux-audit.md` W-001 to W-004 and W-006 to W-010
+and Q-1 to Q-6 remain open, W-005 is partly implemented (match counting, no regex), and the Home fidelity audit's F1
+and F4 remain open; they belong to other parts.
 
 **Not checked.** The other eight areas. No live controller, machine, provider, mail server or backup destination was
 contacted: the API was stubbed, so real Gaffer planning, real stage sessions and real mail or backup runs were not

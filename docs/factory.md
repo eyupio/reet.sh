@@ -503,6 +503,8 @@ switch at any time.
   its machine to reconnect before it gives the launch up.
 - Approving a plan allows the outcome's Gaffer provider session text and code. If you switch either off afterwards,
   the next stage is started but not followed, and its note says to allow both in Gaffer settings and try again.
+- Where you agreed criteria, it also accepts a delivery, or sends it back, on its verify stage's evidence (see
+  [Delivery review](#delivery-review)). On **You decide** it takes no delivery decision.
 - It never decides a merge, never answers an approval, never answers a question that needs your own words and never
   stops an outcome.
 - Each decision is one request to Gaffer's model. The detail's **What Gaffer decided** row lists each one with what it
@@ -577,8 +579,9 @@ to merge** (changing their words there withdraws your acceptance and the merge a
 the pipeline moves between stages, or once it has finished or failed, and a pipeline in delivery review cannot have
 every criterion removed.
 
-Gaffer decides a delivery only as its pipeline arrives from a [verify stage](#stages-and-what-runs-in-each), on that
-stage's evidence and GitHub's checks, read from the machine:
+Gaffer decides a delivery only on an outcome set to **Gaffer decides**, and only as its pipeline arrives from a
+[verify stage](#stages-and-what-runs-in-each), on that stage's evidence and GitHub's checks, read from the machine. On
+**You decide** every delivery waits for you, and its note says the outcome is set to You decide:
 
 - **Every criterion passed** and the pull request's checks of the reviewed commit are green, or GitHub says there is
   no pull request (or the folder has no GitHub remote): Gaffer accepts it, recorded as **Accepted by Gaffer**, and the

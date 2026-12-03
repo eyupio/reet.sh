@@ -557,8 +557,8 @@ reason in the controller's own words:
 | `gaffer-pipeline-waiting-delivery` | The work of a pipeline with acceptance criteria is done and waits for your delivery review. |
 | `gaffer-delivery-criteria` | You edited a pipeline's acceptance criteria. `criteriaRevision` is the revision the edit made. |
 | `gaffer-delivery-evidence` | You recorded evidence against a criterion: `kind` is `note`, `artefact` or `check`, `commit` the commit it is of. |
-| `gaffer-delivery-accepted` | You accepted a delivery, at `commit` and `criteriaRevision`. It approves no merge. |
-| `gaffer-delivery-sent-back` | You sent a delivery back to `stage`. `needsWork` counts the criteria that needed work. |
+| `gaffer-delivery-accepted` | You accepted a delivery, at `commit` and `criteriaRevision`. It approves no merge. With `by` `gaffer`, Gaffer accepted it after a verify stage in which every criterion passed. |
+| `gaffer-delivery-sent-back` | You sent a delivery back to `stage`. `needsWork` counts the criteria that needed work. With `by` `gaffer`, the verify stage sent it back by itself. |
 | `gaffer-pipeline-waiting-merge` | Every stage before the merge is done and the merge waits for you. |
 | `gaffer-pipeline-done` | Every stage is done. |
 | `gaffer-pipeline-stopped` | A stage could not be started or followed; the reason says why. |

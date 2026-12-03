@@ -1,4 +1,6 @@
-- **A verify stage checks a pipeline's acceptance criteria**: a pipeline with criteria now runs a **Verify** stage
-  after its work and before its merge, in which a fresh agent checks each criterion and reports what it looked at,
-  changing nothing. Its verdicts arrive in the delivery review as evidence by **Gaffer verify** (**Passed**, **Needs
-  work** or **Could not check**), so the review no longer starts empty. A delivery is never sent back to it.
+- **A verify stage checks a pipeline's acceptance criteria, and Gaffer acts on it**: a pipeline with criteria now
+  runs a **Verify** stage after its work and before its merge, in which a fresh agent checks each criterion and
+  reports what it looked at, changing nothing. Its verdicts arrive in the delivery review as evidence by **Gaffer
+  verify**. When every criterion passed and the pull request's checks are green, Gaffer accepts the delivery itself;
+  when one needs work, it sends the work back, at most twice. Anything else waits for you, with a note saying why.
+  The merge still waits for its own approval.

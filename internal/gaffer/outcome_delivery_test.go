@@ -1120,4 +1120,128 @@ func TestAVerifyStagesVerdictsAreRecordedAsEvidence(t *testing.T) {
 	if p := mustOutcome(t, r, created.ID).Sessions[0]; p.Stages[1].Kind != "verify" || p.Stages[1].Summary != "Criterion 1 passed; criterion 2 was not looked at." {
 		t.Fatalf("verify stage: %+v", p.Stages[1])
 	}
+	// A criterion that could not be checked leaves the decision to the person, saying which.
+	p := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return strings.Contains(p.Note, "could not check") })
+	if p.State != "delivery_review" || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "The verify stage could not check criterion 2.") {
+		t.Fatalf("not reported: state %s note %q", p.State, p.Note)
+	}
+}
+
+// verdictModel makes Gaffer's model hand over every stage it reviews, giving
+// verdicts() with each handover.
+func verdictModel(r *outcomeRig, verdicts func() string) {
+	r.reply = func(w http.ResponseWriter, req *http.Request) {
+		_, _ = io.ReadAll(req.Body)
+		args := `{"summary":"Done.","verdicts":` + verdicts() + `}`
+		call, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "h1", "type": "function", "function": map[string]any{"name": "hand_over", "arguments": args}}}}, "finish_reason": "tool_calls"}}})
+		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", call)
+	}
+}
+
+// driveStages has each stage the pipeline reaches report, so Gaffer's review
+// hands it over, until done says the pipeline is where the test wants it.
+func driveStages(t *testing.T, r *outcomeRig, id string, done func(store.GafferOutcomeSession) bool) store.GafferOutcomeSession {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		p := mustOutcome(t, r, id).Sessions[0]
+		if done(p) {
+			return p
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("never got there: state %s, stage %d, note %q", p.State, p.Stage, p.Note)
+		}
+		if p.State == "following" && p.ConversationID != "" {
+			_ = r.st.AppendTerminalChatEventFor(r.p.UserID, p.SessionID, 1, time.Now().UnixMilli(), []byte(`{"kind":"agent","text":"Done."}`))
+			if g, err := r.st.GafferGoalFor(r.p.UserID, p.ConversationID); err == nil && g.State == "active" && g.ActiveTurnID == "" {
+				_ = r.st.ObserveGafferGoal(g, "active", "", 0)
+			}
+			r.s.wakeGoals()
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func verifyInput(r *outcomeRig) OutcomeInput {
+	in := deliveryInput(r, false)
+	in.Sessions[0].Stages = []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "merge", Tool: "opencode"}}
+	return in
+}
+
+// Every criterion passed in the verify stage and there is no pull request to
+// be red: Gaffer accepts, records that it did, and the merge still waits for
+// its own approval. With a check failing on the reviewed commit it does not.
+func TestGafferAcceptsADeliveryEveryCriterionOfWhichPassed(t *testing.T) {
+	r := outcomeFixture(t)
+	passed := `[{"criterion":1,"verdict":"passed","note":"Opened export.csv."},{"criterion":2,"verdict":"passed","note":"Amounts read 12.50."}]`
+	verdictModel(r, func() string { return passed })
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, verifyInput(r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := driveStages(t, r, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "ready_to_merge" || p.State == "delivery_review"
+	})
+	if p.State != "ready_to_merge" || !p.DeliveryAccepted || p.MergeApproved || len(p.Deliveries) != 1 {
+		t.Fatalf("not accepted by Gaffer: state %s note %q deliveries %+v", p.State, p.Note, p.Deliveries)
+	}
+	if d := p.Deliveries[0]; d.Decision != "accept" || d.ByName != gafferName || d.By != 0 || d.Commit != fixedHead || d.Statuses[p.Criteria[0].ID] != CriterionPassed {
+		t.Fatalf("the decision: %+v", d)
+	}
+
+	// The same, with GitHub's check of the reviewed commit failing.
+	red := outcomeFixture(t)
+	verdictModel(red, func() string { return passed })
+	red.starter.work = func(string, bool) (terminalproto.InspectResult, error) {
+		pull := &terminalproto.InspectPull{Number: 3, URL: "https://github.com/acme/billing/pull/3", State: "OPEN", HeadOID: fixedHead, Checks: []terminalproto.InspectCheck{{Name: "test", State: "FAILURE"}}}
+		return terminalproto.InspectResult{Repo: true, Head: fixedHead, Remote: "acme/billing", Pull: pull}, nil
+	}
+	red.s.StartGoalSupervisor()
+	created, err = red.s.CreateOutcome(red.p.UserID, verifyInput(red))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = driveStages(t, red, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "checks")
+	})
+	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "GitHub's checks of this commit are not all green") {
+		t.Fatalf("accepted with a red check: state %s note %q", p.State, p.Note)
+	}
+}
+
+// A criterion that needs work is sent back to the work by the verify stage,
+// saying which, twice; then the delivery is the person's, with a note why.
+func TestTheVerifyStageSendsWorkBackTwiceThenStopsForThePerson(t *testing.T) {
+	r := outcomeFixture(t)
+	verdictModel(r, func() string {
+		return `[{"criterion":1,"verdict":"passed","note":"Opened export.csv."},{"criterion":2,"verdict":"needs_work","note":"Refunds show three decimal places."}]`
+	})
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, verifyInput(r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := driveStages(t, r, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "delivery_review" && strings.Contains(p.Note, "after 2 rounds")
+	})
+	if p.VerifyRounds != 2 || p.DeliveryAccepted || len(p.Deliveries) != 2 || p.Stage != 2 {
+		t.Fatalf("after two rounds: rounds %d deliveries %+v stage %d", p.VerifyRounds, p.Deliveries, p.Stage)
+	}
+	for i, d := range p.Deliveries {
+		if d.Decision != "send_back" || d.ByName != gafferName || d.Stage != "code" || len(d.Failed) != 1 || d.Failed[0] != p.Criteria[1].ID || !strings.Contains(d.Notes, "criterion 2") {
+			t.Fatalf("send-back %d: %+v", i, d)
+		}
+	}
+	if !strings.Contains(p.Note, "criterion 2 needing work") {
+		t.Fatalf("note: %q", p.Note)
+	}
+	// The code stage was told why, by the verify stage, with the verify agent's words.
+	launches := r.starter.asked()
+	if len(launches) != 6 {
+		t.Fatalf("launches: %d, want code, verify and two rounds of both", len(launches))
+	}
+	if prompt := launches[2].Prompt; !strings.Contains(prompt, "Sent back from the verify stage of commit "+fixedHead[:12]) || !strings.Contains(prompt, "2. Amounts keep two decimal places. (reviewer: Refunds show three decimal places.)") {
+		t.Fatalf("rework prompt: %q", prompt)
+	}
 }

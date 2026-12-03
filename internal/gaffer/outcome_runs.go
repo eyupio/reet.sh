@@ -1573,11 +1573,26 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 		// The merge stage was approved while its predecessor's handover was already recorded.
 		next = item.Stage
 	}
+	// review stops the pipeline for its delivery review. Arriving from a
+	// verify stage just handed over, Gaffer then decides what its evidence allows.
+	verified := item.Stage < len(item.Stages) && item.Stages[item.Stage].Kind == "verify" && item.Stages[item.Stage].State == "done"
+	review := func(more func(*store.GafferOutcomeSession)) bool {
+		ok := set("delivery_review", deliveryWaitNote, func(row *store.GafferOutcomeSession) {
+			row.ReviewRevision++
+			if more != nil {
+				more(row)
+			}
+		})
+		if ok && wrote && verified {
+			s.verifyDecides(ctx, uid, o.ID, item.Key)
+		}
+		return ok
+	}
 	if next >= len(item.Stages) {
-		// Work the person agreed criteria for is theirs to accept before it is
+		// Work the person agreed criteria for is accepted before it is
 		// called finished.
 		if awaitsDelivery(item) {
-			return set("delivery_review", deliveryWaitNote, func(row *store.GafferOutcomeSession) { row.ReviewRevision++ })
+			return review(nil)
 		}
 		if !set("done", "Every stage is done. Check the result; only you mark the work complete.", nil) {
 			return false
@@ -1591,7 +1606,7 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 	// The delivery is accepted before anything merges, whoever decides the
 	// merge: accepting it is not approving the merge, which is asked next.
 	if stage.Kind == "merge" && awaitsDelivery(item) {
-		return set("delivery_review", deliveryWaitNote, func(row *store.GafferOutcomeSession) { row.Stage = next; row.ReviewRevision++ })
+		return review(func(row *store.GafferOutcomeSession) { row.Stage = next })
 	}
 	if stage.Kind == "merge" && !item.MergeApproved && !MergesByItself(o, item) {
 		return set("ready_to_merge", mergeWaitNote(item), func(row *store.GafferOutcomeSession) { row.Stage = next })

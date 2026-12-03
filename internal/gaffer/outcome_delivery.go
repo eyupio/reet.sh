@@ -13,13 +13,14 @@ import (
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
-// A delivery review is the person's own decision on finished work, against
-// the acceptance criteria they agreed before it started. A pipeline with
-// criteria stops for it before it merges or is called done. The decision is
-// tied to the criteria revision and the Git commit that were looked at, and
-// it is never Gaffer's or a model's to take, nor an MCP connection's unless
-// the person allowed that connection to. Accepting a delivery is not
-// approving a merge: that stays its own action.
+// A delivery review is the decision on finished work, against the acceptance
+// criteria the person agreed before it started. A pipeline with criteria
+// stops for it before it merges or is called done. The decision is tied to
+// the criteria revision and the Git commit that were looked at. Gaffer takes
+// it only after a verify stage, on that stage's evidence and GitHub's checks
+// (see outcome_verify.go); a model's words alone never decide it, nor does an
+// MCP connection unless the person allowed that connection to. Accepting a
+// delivery is not approving a merge: that stays its own action.
 
 const (
 	deliveryWaitNote = "Delivery review. The work is ready for your decision against the criteria you agreed. Nothing merges until you accept it."
@@ -894,11 +895,16 @@ func recordedDecision(item store.GafferOutcomeSession, request string) (store.Ga
 // that need work with the reviewer's note on each, the criteria nobody
 // verified, and the reviewer's own notes.
 func sentBackWords(view DeliveryReviewView, notes string) string {
+	return sentBackFrom("the person's delivery review", view, notes)
+}
+
+// sentBackFrom is sentBackWords for a send-back that came from elsewhere.
+func sentBackFrom(from string, view DeliveryReviewView, notes string) string {
 	short := view.Commit
 	if len(short) > 12 {
 		short = short[:12]
 	}
-	text := "Sent back from the person's delivery review"
+	text := "Sent back from " + from
 	if short != "" {
 		text += " of commit " + short
 	}

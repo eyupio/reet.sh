@@ -252,6 +252,9 @@ type GafferOutcomeSession struct {
 	Evidence         []GafferEvidence         `json:"evidence,omitempty"`
 	Deliveries       []GafferDeliveryDecision `json:"deliveries,omitempty"`
 	DeliveryAccepted bool                     `json:"deliveryAccepted,omitempty"`
+	// VerifyRounds counts the times the verify stage sent this delivery back
+	// by itself; past a limit it stops for the person instead.
+	VerifyRounds int `json:"verifyRounds,omitempty"`
 	// ArchivedAt is when the person put this finished pipeline away; zero
 	// means it is on the Factory floor. The pipeline's record is kept.
 	ArchivedAt int64 `json:"archivedAt,omitempty"`

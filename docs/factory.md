@@ -739,7 +739,7 @@ reads need a writer account; the rest also need a management connection.
 - `reet_get_factory_outcome` reads one outcome in full, or one of its pipelines; a management connection also receives handovers (clipped, or one stage's whole with `handover_stage`), Gaffer's report, the approval or question a stage agent is waiting on, and a delivery review's criteria.
 - `reet_list_factory_projects` lists the projects an outcome can run in.
 - `reet_list_pathways` lists your pathways that are on, by name, description and stage names, never their prompts.
-- `reet_check_work_order` reads a work order and says what it would start, starting nothing.
+- `reet_check_work_order` reads a work order and says what it would start, starting nothing; given a project and an agent it also says who would run each stage and whether a start would be refused.
 - `reet_get_work_report` reads an outcome as a work report; a management connection also receives handovers.
 - `reet_start_outcome` starts an outcome in a project, with ordinary approvals; it can start every pipeline on a pathway you name, or from a work order. It needs a `request_id`, so a call sent twice starts one outcome.
 - `reet_add_pipelines` adds up to five pipelines to an outcome, on a pathway if you name one, or from a work order that continues the outcome.
@@ -753,6 +753,7 @@ reads need a writer account; the rest also need a management connection.
 - `reet_approve_pipeline_merge` records your approval for a pipeline that is Ready to merge. The connection needs your permission to approve merges; see below.
 - `reet_report_outcome` asks Gaffer's model for one report.
 - `reet_stop_outcome` stops an outcome. Sessions already running keep running.
+- `reet_archive_outcome` puts a finished outcome away, or brings it back. Stop an outcome that is still moving first.
 
 An outcome that runs on YOLO can only be read, made to wait before merging, asked for a report and stopped over MCP.
 No tool turns on YOLO, gives Gaffer an outcome's decisions or merges anything itself.

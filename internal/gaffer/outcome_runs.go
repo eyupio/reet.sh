@@ -489,51 +489,76 @@ func (s *Service) outcomesReady() error {
 // CreateOutcome saves the plan the person approved and wakes the controller
 // to start it. It starts nothing itself.
 func (s *Service) CreateOutcome(uid int64, in OutcomeInput) (store.GafferOutcome, error) {
-	var o store.GafferOutcome
+	o, replay, err := s.planOutcome(uid, in)
+	if err != nil || replay {
+		return o, err
+	}
+	o, err = s.store.CreateGafferOutcomeFor(uid, o)
+	if err != nil {
+		return o, err
+	}
+	s.wakeOutcomes()
+	return o, nil
+}
+
+// DryRunOutcome is the outcome CreateOutcome would save for the same input, with
+// every refusal it would make, and it saves nothing: no outcome, no request
+// ID, no wake. The outcome it returns is not stored, so its stages say what
+// each would run on and nothing has started.
+func (s *Service) DryRunOutcome(uid int64, in OutcomeInput) (store.GafferOutcome, error) {
+	in.RequestID = ""
+	o, _, err := s.planOutcome(uid, in)
+	return o, err
+}
+
+// planOutcome judges the plan and builds the outcome to save. replay is true
+// when the request ID already started one: that outcome is the answer and
+// nothing is to be saved.
+func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome, replay bool, err error) {
 	if !s.Available() {
-		return o, ErrUnavailable
+		return o, false, ErrUnavailable
 	}
 	if _, err := s.chatPrincipal(uid); err != nil {
-		return o, err
+		return o, false, err
 	}
 	if err := s.outcomesReady(); err != nil {
-		return o, err
+		return o, false, err
 	}
 	if !in.Confirmed {
-		return o, invalid("outcome", "Review the plan and approve it before any session starts.")
+		return o, false, invalid("outcome", "Review the plan and approve it before any session starts.")
 	}
 	objective := strings.TrimSpace(in.Objective)
 	if objective == "" || len(objective) > MaxOutcomeObjectiveBytes || !store.ValidWorkerText(objective) {
-		return o, invalid("objective", "Write the objective in up to 4,000 UTF-8 bytes of plain text.")
+		return o, false, invalid("objective", "Write the objective in up to 4,000 UTF-8 bytes of plain text.")
 	}
 	if !terminalproto.ReviewedChatTool(in.Tool) {
-		return o, invalid("tool", "Choose an agent that can run a Gaffer chat.")
+		return o, false, invalid("tool", "Choose an agent that can run a Gaffer chat.")
 	}
 	model := strings.TrimSpace(in.Model)
 	if model != "" && !terminalproto.ValidModel(model) {
-		return o, invalid("model", "Choose a model name this agent accepts, or leave it to the agent's default.")
+		return o, false, invalid("model", "Choose a model name this agent accepts, or leave it to the agent's default.")
 	}
 	providerSource := strings.TrimSpace(in.Provider)
 	if providerSource != "" && (!terminalproto.ToolTakesProvider(in.Tool) || !terminalproto.ValidProvider(providerSource)) {
-		return o, invalid("provider", "Choose a Cline billing source, or leave it to Cline’s own.")
+		return o, false, invalid("provider", "Choose a Cline billing source, or leave it to Cline’s own.")
 	}
 	if in.MaxReviews < 1 || in.MaxReviews > 48 || in.Hours < 1 || in.Hours > 168 {
-		return o, invalid("goal", "Choose 1 to 48 reviews over 1 to 168 hours for each session.")
+		return o, false, invalid("goal", "Choose 1 to 48 reviews over 1 to 168 hours for each session.")
 	}
 	if len(in.Sessions) < 1 || len(in.Sessions) > store.MaxGafferOutcomeSessions {
-		return o, invalid("sessions", "An outcome starts between 1 and 5 sessions.")
+		return o, false, invalid("sessions", "An outcome starts between 1 and 5 sessions.")
 	}
 	if !terminalproto.ValidACPPrompt("outcome", in.Images) {
-		return o, invalid("images", "Attach up to "+strconv.Itoa(MaxOutcomeImages)+" uploaded images to an outcome.")
+		return o, false, invalid("images", "Attach up to "+strconv.Itoa(MaxOutcomeImages)+" uploaded images to an outcome.")
 	}
 	project, err := s.store.FolderProjectFor(uid, in.ProjectID)
 	if err != nil {
-		return o, invalid("projectId", "Choose a project on this account.")
+		return o, false, invalid("projectId", "Choose a project on this account.")
 	}
 	var provider store.GafferProvider
 	rows, err := s.store.GafferProvidersFor(uid)
 	if err != nil {
-		return o, err
+		return o, false, err
 	}
 	for _, row := range rows {
 		if row.Default && row.Enabled {
@@ -541,32 +566,32 @@ func (s *Service) CreateOutcome(uid int64, in OutcomeInput) (store.GafferOutcome
 		}
 	}
 	if provider.ID == "" {
-		return o, invalid("provider", "Choose an enabled default Gaffer provider before giving Gaffer an outcome.")
+		return o, false, invalid("provider", "Choose an enabled default Gaffer provider before giving Gaffer an outcome.")
 	}
 	id, err := newChatID()
 	if err != nil {
-		return o, err
+		return o, false, err
 	}
 	if in.RequestID != "" {
 		if !store.ValidGafferOutcomeID(in.RequestID) {
-			return o, invalid("requestId", "A request ID is 32 lowercase hexadecimal characters.")
+			return o, false, invalid("requestId", "A request ID is 32 lowercase hexadecimal characters.")
 		}
 		// Asked for before under this request: that outcome is the answer.
 		if existing, err := s.store.GafferOutcomeFor(uid, in.RequestID); err == nil {
-			return outcomeView(existing), nil
+			return outcomeView(existing), true, nil
 		}
 		id = in.RequestID
 	}
 	crew, err := s.store.GafferCrewFor(uid)
 	if err != nil {
-		return o, err
+		return o, false, err
 	}
 	if in.Crew != nil {
 		crew.Light, crew.Standard, crew.Heavy = in.Crew.Light, in.Crew.Standard, in.Crew.Heavy
 	}
 	sessions, err := outcomePieces(in.Sessions, in.Tool, model, providerSource, crew, in.AutoMerge, map[string]bool{}, 0)
 	if err != nil {
-		return o, err
+		return o, false, err
 	}
 	if in.Crew != nil {
 		// Chosen by the outcome's own crew, not the account's: such stages keep their tier when sent back.
@@ -577,15 +602,15 @@ func (s *Service) CreateOutcome(uid int64, in OutcomeInput) (store.GafferOutcome
 		}
 	}
 	if err = s.goalRoom(uid, len(sessions)); err != nil {
-		return o, err
+		return o, false, err
 	}
 	for _, piece := range sessions {
 		if len(piece.Stages) == 0 && len(OutcomePromptImages(piece.Prompt, in.Images)) > MaxOutcomePromptBytes {
-			return o, invalid("images", "The brief and its attached images must fit in "+strconv.Itoa(MaxOutcomePromptBytes)+" bytes together. Shorten the brief or attach fewer images.")
+			return o, false, invalid("images", "The brief and its attached images must fit in "+strconv.Itoa(MaxOutcomePromptBytes)+" bytes together. Shorten the brief or attach fewer images.")
 		}
 	}
 	if !validBalanceBelow(in.BalanceBelow) {
-		return o, invalid("balance", "Choose between 5 and 90 percent for when a backup takes over.")
+		return o, false, invalid("balance", "Choose between 5 and 90 percent for when a backup takes over.")
 	}
 	balanceBelow := in.BalanceBelow
 	if balanceBelow == 0 {
@@ -595,27 +620,22 @@ func (s *Service) CreateOutcome(uid int64, in OutcomeInput) (store.GafferOutcome
 	// names none takes its tier's from the saved crew, and a stage may start
 	// on its backup.
 	if in.Trust && in.Tool != "opencode" && in.Tool != "antigravity" && !outcomeRunsOn(sessions, "opencode", "antigravity") {
-		return o, invalid("trust", "Only OpenCode and Google Antigravity ask you to trust a folder's plugins.")
+		return o, false, invalid("trust", "Only OpenCode and Google Antigravity ask you to trust a folder's plugins.")
 	}
 	if !in.Trust && (in.Tool == "antigravity" || outcomeRunsOn(sessions, "antigravity")) {
-		return o, invalid("trust", "Google Antigravity starts only in a folder whose hooks and customizations you have trusted. Approve this outcome on the Factory page with folder trust ticked, or choose another agent.")
+		return o, false, invalid("trust", "Google Antigravity starts only in a folder whose hooks and customizations you have trusted. Approve this outcome on the Factory page with folder trust ticked, or choose another agent.")
 	}
 	if in.Yolo && !outcomeTakesYolo(in.Tool, sessions) {
-		return o, invalid("yolo", "One of the chosen agents has no YOLO option reet can use.")
+		return o, false, invalid("yolo", "One of the chosen agents has no YOLO option reet can use.")
 	}
 	if in.PullLatest != "" && in.PullLatest != "yes" && in.PullLatest != "no" {
-		return o, invalid("pullLatest", "Choose GitHub's latest code, this machine's copy, or the project's default.")
+		return o, false, invalid("pullLatest", "Choose GitHub's latest code, this machine's copy, or the project's default.")
 	}
 	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
 	if in.Template != nil {
 		o.TemplateID, o.TemplateVersion, o.TemplateName = in.Template.ID, in.Template.Version, in.Template.Name
 	}
-	o, err = s.store.CreateGafferOutcomeFor(uid, o)
-	if err != nil {
-		return o, err
-	}
-	s.wakeOutcomes()
-	return o, nil
+	return o, false, nil
 }
 
 // goalRoom refuses a plan of n more pipelines when Gaffer could not follow them

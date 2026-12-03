@@ -232,9 +232,12 @@ func TestCrewOptionsRoute(t *testing.T) {
 	}
 }
 
+func crewOrder(header string) string {
+	return mcpWorkOrder("objective: Ship CSV export.\n"+header, "## Pipeline: Export API\nstages: code, review, test\ntiers: code=heavy (parses input), review=standard, test=light\n\nAdd the export.\n")
+}
+
 func crewStart(m crewMachine, access mcpAccess, header string) (map[string]any, error) {
-	order := mcpWorkOrder("objective: Ship CSV export.\n"+header, "## Pipeline: Export API\nstages: code, review, test\ntiers: code=heavy (parses input), review=standard, test=light\n\nAdd the export.\n")
-	return m.s.executeMCPFactory(context.Background(), access, "reet_start_outcome", map[string]any{"work_order": order, "project_id": m.project, "agent": "opencode", "confirm": true, "request_id": startRequest()})
+	return m.s.executeMCPFactory(context.Background(), access, "reet_start_outcome", map[string]any{"work_order": crewOrder(header), "project_id": m.project, "agent": "opencode", "confirm": true, "request_id": startRequest()})
 }
 
 func crewOutcomes(t *testing.T, m crewMachine) []store.GafferOutcome {

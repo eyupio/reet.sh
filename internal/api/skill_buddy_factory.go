@@ -9,7 +9,24 @@ import (
 // explicit preferences. A pin, favourite or matching tag is required: plain
 // recommendations never enter a Factory stage on their own, so an account
 // with no preferences keeps exactly the stages it approved.
+//
+// A pipeline with criteria is given its verify stage here, where skills can be
+// loaded, and a verify stage with none takes the person's verify skills from
+// their crew. Its pipeline's or pathway's own choice came first.
 func (s *server) resolveStageSkills(uid int64, objective string, sessions []gaffer.OutcomeSession) {
+	if crew, err := s.st.GafferCrewFor(uid); err == nil && len(crew.VerifySkills) > 0 {
+		for i := range sessions {
+			sessions[i].Stages = gaffer.WithVerifyStage(sessions[i].Stages, len(sessions[i].Criteria) > 0)
+			for j := range sessions[i].Stages {
+				if st := &sessions[i].Stages[j]; st.Kind == "verify" && len(st.Skills) == 0 {
+					size := 0
+					for _, id := range crew.VerifySkills {
+						s.addStageSkill(uid, st, id, &size)
+					}
+				}
+			}
+		}
+	}
 	prefs, err := s.st.SkillPreferencesFor(uid)
 	if err != nil {
 		return
@@ -35,21 +52,29 @@ func (s *server) resolveStageSkills(uid int64, objective string, sessions []gaff
 			}
 			size := 0
 			for _, picked := range res.Skills {
-				if picked.Source != "personal" || len(st.Skills) >= 2 {
-					continue
+				if picked.Source == "personal" {
+					s.addStageSkill(uid, st, picked.ID, &size)
 				}
-				sk, err := s.buddyLoad(uid, picked.ID)
-				if err != nil {
-					continue
-				}
-				n := len(skillbuddy.Prompt(sk))
-				if size+n > gaffer.MaxStageGuidanceBytes {
-					continue
-				}
-				sk.State = "selected"
-				size += n
-				st.Skills = append(st.Skills, sk)
 			}
 		}
 	}
+}
+
+// addStageSkill gives a stage a skill the person can load now, while it has
+// room for one more within the stage's skill and guidance limits.
+func (s *server) addStageSkill(uid int64, st *gaffer.OutcomeStageInput, id string, size *int) {
+	if len(st.Skills) >= gaffer.MaxStageSkills {
+		return
+	}
+	sk, err := s.buddyLoad(uid, id)
+	if err != nil {
+		return
+	}
+	n := len(skillbuddy.Prompt(sk))
+	if *size+n > gaffer.MaxStageGuidanceBytes {
+		return
+	}
+	sk.State = "selected"
+	*size += n
+	st.Skills = append(st.Skills, sk)
 }

@@ -185,3 +185,28 @@ func TestTerminalSetupRequiresCurrentNativeAgentVersion(t *testing.T) {
 		t.Fatal("version check interrupted the process", err)
 	}
 }
+
+// An agent locks its enrollment before it opens local control, so one still starting is read once its control
+// answers, not taken for an older foreground process that has none.
+func TestAStartingAgentIsNotTakenForAnOlderProcess(t *testing.T) {
+	config := filepath.Join(shortScanDir(t), "agent.json")
+	lock, err := filelock.Acquire(config + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	opened := make(chan func(), 1)
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		closeControl, err := serveAgentControl(config, &agentRuntime{started: time.Now().UnixMilli(), version: "test"}, func() {})
+		if err != nil {
+			t.Error(err)
+			closeControl = func() {}
+		}
+		opened <- closeControl
+	}()
+	if !agentControlStarted(config) {
+		t.Fatal("a starting agent was taken for one without local control")
+	}
+	(<-opened)()
+}

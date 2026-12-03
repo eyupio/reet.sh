@@ -352,7 +352,16 @@ unfinished. A finished outcome has **Archive** and **Delete** there instead, and
 ## Stages and what runs in each
 
 A pipeline runs through the stages you ticked, in this order: **Plan**, **Design**, **Code**, **Review**, **Test**,
-**PR**, **Babysit** and **Merge**.
+**PR**, **Babysit**, **Verify** and **Merge**.
+
+- A pipeline with acceptance criteria always has a **Verify** stage, after its work and before its merge, added when
+  you did not tick it. A fresh agent checks the finished work against each criterion and says, by number, whether it
+  passed, needs work or cannot be checked, and what it looked at. It is told to change nothing. A delivery is never
+  sent back to it. When Gaffer hands the stage over, each verdict becomes evidence in the
+  [delivery review](#delivery-review), by **Gaffer verify**, at the commit the machine reports then.
+- The verify agent runs with the skills chosen for it, the most specific first: the pipeline's own, then its
+  pathway's verify stage's, then **Verify skills** in [your Factory crew](#your-factory-crew) (up to 2). With none of
+  the three it runs on its instruction alone.
 
 - Every stage runs in an agent session of its own, in the pipeline's folder and branch. It starts from that stage's
   instruction and the handover of the stage before. The earlier stage's session is ended and its history kept.
@@ -415,7 +424,9 @@ Each tier can have a **Backup**: a second agent, model and effort.
   See [A worker reached its usage limit](#a-worker-reached-its-usage-limit).
 
 **Save as my crew** keeps the tiers, their backups and the figure for your account. **Your Factory crew** in Gaffer
-settings holds the same, and every later outcome starts from it, including one started over MCP.
+settings holds the same, and every later outcome starts from it, including one started over MCP. It also holds your
+**Verify skills**: the skills a [verify stage](#stages-and-what-runs-in-each) runs with when neither its pipeline nor
+its pathway chose any.
 
 ![Your Factory crew in Gaffer settings, with a backup on OpenCode and a saved model no machine lists](images/ui/crew-choices-1440-light.png)
 
@@ -532,7 +543,10 @@ which can take up to about 15 seconds; **Retry** tries again if the read fails. 
   head is not the reviewed commit.
 - each criterion with its status, in words and a shape: **Passed**, **Needs work** or **Unverified**, and the evidence
   for it. Evidence is a **Reviewer note** (yours, labelled as such), an **Artefact** link inside the pipeline's
-  repository, or a **GitHub check** read from the machine. Evidence added for an earlier commit, or before the
+  repository, or a **GitHub check** read from the machine. The [verify stage](#stages-and-what-runs-in-each) adds a
+  note on every criterion, by **Gaffer verify**: **Passed**, **Needs work**, or **Could not check** (which leaves it
+  **Unverified**) when its agent could not check it or did not say. Its notes are not recorded while the machine
+  cannot say which commit the work is at. Evidence added for an earlier commit, or before the
   criterion's words last changed, is shown dimmed as **Earlier commit** or **Earlier criteria** and never counts.
   A criterion with no counting evidence, a check still running or missing, or a pull request on another commit is
   **Unverified**.
@@ -564,7 +578,33 @@ to merge** (changing their words there withdraws your acceptance and the merge a
 the pipeline moves between stages, or once it has finished or failed, and a pipeline in delivery review cannot have
 every criterion removed.
 
-Gaffer never accepts a delivery for you. A read-only account and an API token cannot change a review. An MCP
+Gaffer decides a delivery only as its pipeline arrives from a [verify stage](#stages-and-what-runs-in-each), on that
+stage's evidence and GitHub's checks, read from the machine:
+
+- **Every criterion passed** and the pull request's checks of the reviewed commit are green, or GitHub says there is
+  no pull request (or the folder has no GitHub remote): Gaffer accepts it, recorded as **Accepted by Gaffer**, and the pipeline carries on. The merge still waits
+  for its own approval unless the pipeline merges by itself.
+  A verdict counts only for the criteria as the verify stage read them: a criterion edited while it ran is left
+  without one.
+- **A criterion needs work**: Gaffer sends it back to the work (the code stage, or the last stage of work), saying
+  which criteria and what the verify agent found, recorded as **Sent back by Gaffer**. It does this at most twice for
+  a delivery.
+- **Anything else**: a criterion still needing work after two rounds, one the verify agent could not check, checks
+  not yet green, GitHub not answering about the pull request (no `gh` on the machine, signed out, or offline), or a
+  commit that cannot be read. The delivery waits for you, and its note says why.
+
+When Gaffer accepts a delivery you are told, in the notification centre and by email unless you turned
+**Gaffer accepted a delivery** off in [Notifications](notifications.md); the review shows what the verify agent found
+for each criterion, and the decision **Accepted … by Gaffer** with its notes. When it leaves a delivery to you, the
+review opens with **Gaffer left this decision to you** and the reason.
+
+**Accept delivery** stays off while a criterion has no evidence for the reviewed commit, and says which: add a note on
+what you checked. Evidence of an earlier commit does not count. The verify stage records a verdict on every criterion,
+so after it has run this comes up only when the work has moved on since. An MCP connection, which cannot add evidence,
+is refused in the same case.
+
+A decision you take first stands, and Gaffer moves nothing in a stopped outcome. You can still send back a delivery
+Gaffer accepted, until it merges. A read-only account and an API token cannot change a review. An MCP
 connection can read one and decide it only when you have switched on **May answer stage agents and decide deliveries**
 for it; see [From an AI client](#from-an-ai-client). It cannot add evidence or edit criteria. Outcomes saved before criteria existed have no review and behave as before.
 
@@ -702,7 +742,8 @@ it, and every drag has a button too. On a phone, dragging reorders
 stages only; adding and applying are done by tapping.
 
 **Rules you will meet.** A built-in stage can appear once. **Merge** must be last. **Babysit** and **Merge** need a
-**PR** stage before them. A stage of your own needs a name (up to 40 characters, not a built-in name) and a prompt.
+**PR** stage before them. **Verify** comes after every stage of work, before **Merge**; only stages of your own may
+follow it. A stage of your own needs a name (up to 40 characters, not a built-in name) and a prompt.
 Where a rule would be broken, the drop is not offered, and a button says why in a sentence.
 
 ![The Pathways list in light mode](images/ui/pathways/list-light.png)

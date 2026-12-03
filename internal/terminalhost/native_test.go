@@ -117,7 +117,8 @@ func TestNativeAgentKillKeepsTmuxSession(t *testing.T) {
 	// (including launchd KeepAlive), and restart must preserve the same pane PID.
 	if !waitForNative(t, 10*time.Second, func() bool {
 		output, err := exec.Command(agentBinary, "agent", "status", "--config", config).CombinedOutput()
-		return err == nil && strings.Contains(string(output), "Agent: running")
+		// "Agent: running (PID …" only once local control answers; without it status says so in other words.
+		return err == nil && strings.Contains(string(output), "Agent: running (PID")
 	}) {
 		t.Fatal("agent local control did not become ready")
 	}

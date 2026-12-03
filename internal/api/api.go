@@ -311,6 +311,9 @@ func newServer(st *store.Store, f meta.Fetcher, token string, opts ...Option) *s
 	s.gafferProviders.SetTerminalAccess(gafferTerminalAccess{s})
 	s.gafferProviders.SetAudit(func(uid int64, action string, detail map[string]any) {
 		s.event(uid, "gaffer", action, "", detail)
+		if action == "gaffer-delivery-accepted" {
+			s.tellDeliveryAccepted(uid, detail)
+		}
 	})
 	s.gafferProviders.StartGoalSupervisor()
 	s.terminals.OnChatChange(s.gafferProviders.WorkerChanged)

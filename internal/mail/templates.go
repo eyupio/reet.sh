@@ -28,6 +28,8 @@ const (
 	TplStaffNewAccount = "staff_new_account"
 	TplBackupFailed    = "backup_failed"
 	TplMachineOffline  = "machine_offline"
+
+	TplDeliveryAccepted = "delivery_accepted"
 )
 
 // Data is what a message is written from.
@@ -45,7 +47,11 @@ type Data struct {
 	Instance string
 	// Machine is the machine a notice is about, by the name it enrolled with.
 	Machine string
-	Why     string
+	// Pipeline is the Factory pipeline a notice is about, by its title, and
+	// Detail what was found, in a sentence.
+	Pipeline string
+	Detail   string
+	Why      string
 	// Audience is managers or members, for a team notice's footer.
 	Audience string
 	When     time.Time
@@ -86,7 +92,7 @@ func Templates() []string {
 		TplPasswordReset, TplPasswordChanged, TplInvite, TplWelcome, TplTest,
 		TplTeamMemberJoined, TplTeamMemberLeft, TplTeamMemberRole, TplTeamListShared,
 		TplTicketOpened, TplTicketReply, TplTicketAssigned, TplStaffNewAccount, TplBackupFailed,
-		TplMachineOffline,
+		TplMachineOffline, TplDeliveryAccepted,
 	}
 }
 
@@ -287,6 +293,23 @@ var messages = map[string]func(Data) Content{
 			Button: &Link{Label: "Open Machines", URL: d.Link},
 			After:  []string{"A machine you paused or removed is not reported. If it was switched off on purpose, there is nothing to do."},
 			Why:    or(d.Why, "You were sent this because this machine is enrolled to your account."),
+		}
+	},
+	TplDeliveryAccepted: func(d Data) Content {
+		pipeline := or(d.Pipeline, "A Factory pipeline")
+		return Content{
+			Subject:   "Gaffer accepted: " + or(d.Pipeline, "a Factory pipeline"),
+			Preheader: d.Detail,
+			Heading:   "Gaffer accepted a delivery",
+			Intro: []string{
+				hello(d),
+				pipeline + " was checked against its acceptance criteria by a verify agent, and Gaffer accepted it on " + at(d.When) + ".",
+				d.Detail,
+			},
+			Facts:  []Fact{{"Pipeline", or(d.Pipeline, "not named")}, {"Accepted", at(d.When)}},
+			Button: &Link{Label: "Open the delivery review", URL: d.Link},
+			After:  []string{"The review shows what the verify agent checked for each criterion. Accepting approved no merge: one that waits for your approval still does."},
+			Why:    or(d.Why, "You were sent this because Gaffer accepted a delivery in your Factory."),
 		}
 	},
 	TplTicketOpened: func(d Data) Content {

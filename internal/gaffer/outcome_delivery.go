@@ -13,13 +13,14 @@ import (
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
-// A delivery review is the person's own decision on finished work, against
-// the acceptance criteria they agreed before it started. A pipeline with
-// criteria stops for it before it merges or is called done. The decision is
-// tied to the criteria revision and the Git commit that were looked at, and
-// it is never Gaffer's or a model's to take, nor an MCP connection's unless
-// the person allowed that connection to. Accepting a delivery is not
-// approving a merge: that stays its own action.
+// A delivery review is the decision on finished work, against the acceptance
+// criteria the person agreed before it started. A pipeline with criteria
+// stops for it before it merges or is called done. The decision is tied to
+// the criteria revision and the Git commit that were looked at. Gaffer takes
+// it only after a verify stage, on that stage's evidence and GitHub's checks
+// (see outcome_verify.go); a model's words alone never decide it, nor does an
+// MCP connection unless the person allowed that connection to. Accepting a
+// delivery is not approving a merge: that stays its own action.
 
 const (
 	deliveryWaitNote = "Delivery review. The work is ready for your decision against the criteria you agreed. Nothing merges until you accept it."
@@ -85,11 +86,11 @@ func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome
 	return false
 }
 
-// hasWorkStage reports whether a pipeline has a stage other than the merge:
-// work whose delivery can be reviewed and sent back to.
+// hasWorkStage reports whether a pipeline has a stage other than the merge
+// and the verify: work whose delivery can be reviewed and sent back to.
 func hasWorkStage(stages []store.GafferOutcomeStage) bool {
 	for _, stage := range stages {
-		if stage.Kind != "merge" {
+		if stage.Kind != "merge" && stage.Kind != "verify" {
 			return true
 		}
 	}
@@ -165,7 +166,12 @@ func criteriaPrompt(criteria []store.GafferCriterion) string {
 	if len(criteria) == 0 {
 		return ""
 	}
-	text := "\n\nAcceptance criteria the person agreed for this work, and will review the delivery against:"
+	return "\n\nAcceptance criteria the person agreed for this work, and will review the delivery against:" + criteriaList(criteria)
+}
+
+// criteriaList is the criteria one to a line, numbered from 1.
+func criteriaList(criteria []store.GafferCriterion) string {
+	text := ""
 	for i, c := range criteria {
 		text += "\n" + strconv.Itoa(i+1) + ". " + c.Text
 	}
@@ -207,6 +213,9 @@ type deliveryHead struct {
 	state, note, commit string
 	branch, remote      string
 	pull                *terminalproto.InspectPull
+	// githubUnread marks a GitHub repository whose pull request could not be
+	// looked up, which is not the same as there being none.
+	githubUnread bool
 }
 
 // atHead reports whether GitHub's pull request is at the reviewed commit, so
@@ -236,7 +245,7 @@ func (s *Service) readDeliveryHead(ctx context.Context, o store.GafferOutcome, i
 	if err != nil {
 		return deliveryHead{state: commitUnreachable, note: "The machine could not be asked for the commit this work is at. Try again when it is online."}
 	}
-	head := deliveryHead{branch: got.Branch, remote: got.Remote, pull: got.Pull}
+	head := deliveryHead{branch: got.Branch, remote: got.Remote, pull: got.Pull, githubUnread: github && got.Reason == "github_unavailable" && got.Remote != ""}
 	switch {
 	case got.Reason == "not_repo":
 		// "Not a repository" is also what a machine says of a folder whose Git
@@ -430,9 +439,9 @@ func deliveryView(o store.GafferOutcome, item store.GafferOutcomeSession, head d
 	}
 	for i := 0; i <= at; i++ {
 		kind, label := item.Stages[i].Kind, item.Stages[i].Label()
-		// The merge is not work to do again: sent back to it, a pipeline
-		// would come straight back for review with nothing changed.
-		if kind == "merge" {
+		// The merge and the verify are not work to do again: sent back to
+		// either, a pipeline would come straight back with nothing changed.
+		if kind == "merge" || kind == "verify" {
 			continue
 		}
 		// Parts of a split stage share its label and are offered once.
@@ -461,6 +470,18 @@ func deliveryView(o store.GafferOutcome, item store.GafferOutcomeSession, head d
 // that is not a repository has no branch to read them from.
 func (v DeliveryReviewView) LiveStatuses() (map[string]string, bool) {
 	return v.statuses(), v.CommitState == commitVerified
+}
+
+// withoutEvidenceNow is the numbers of the criteria with no evidence for the
+// commit in hand, which a delivery is not accepted without.
+func withoutEvidenceNow(v DeliveryReviewView) []string {
+	var out []string
+	for i, c := range v.Criteria {
+		if !slices.ContainsFunc(c.Evidence, func(e DeliveryEvidenceView) bool { return !e.Historical }) {
+			out = append(out, strconv.Itoa(i+1))
+		}
+	}
+	return out
 }
 
 func (v DeliveryReviewView) statuses() map[string]string {
@@ -783,18 +804,7 @@ func (s *Service) AddDeliveryEvidence(ctx context.Context, uid int64, id, key st
 				refused = deliveryConflict("delivery_changed", "This review changed since you looked. Look at it again before adding to it.")
 				return false
 			}
-			row.Evidence = append(row.Evidence, ev)
-			// The oldest evidence of other commits makes room. Evidence of the
-			// commit under review is never dropped: losing one could turn a
-			// criterion that needs work into one that passed.
-			for j := 0; len(row.Evidence) > store.MaxGafferEvidence && j < len(row.Evidence); {
-				if row.Evidence[j].Commit != ev.Commit {
-					row.Evidence = append(row.Evidence[:j], row.Evidence[j+1:]...)
-					continue
-				}
-				j++
-			}
-			if len(row.Evidence) > store.MaxGafferEvidence {
+			if !addEvidence(row, ev) {
 				refused = invalid("evidence", "This review holds as much evidence for this commit as it can. Decide on what is recorded.")
 				return false
 			}
@@ -813,6 +823,57 @@ func (s *Service) AddDeliveryEvidence(ctx context.Context, uid int64, id, key st
 	_, view, err := s.deliveryAfter(uid, id, key, head)
 	return view, err
 }
+
+// addEvidence adds ev to a pipeline's evidence. The oldest evidence of other
+// commits makes room. Evidence of ev's commit is never dropped, since losing
+// one could turn a criterion that needs work into one that passed: false,
+// with row unchanged, when there is no room left.
+func addEvidence(row *store.GafferOutcomeSession, ev store.GafferEvidence) bool {
+	kept := append(slices.Clone(row.Evidence), ev)
+	for j := 0; len(kept) > store.MaxGafferEvidence && j < len(kept); {
+		if kept[j].Commit != ev.Commit {
+			kept = append(kept[:j], kept[j+1:]...)
+			continue
+		}
+		j++
+	}
+	if len(kept) > store.MaxGafferEvidence {
+		return false
+	}
+	row.Evidence = kept
+	return true
+}
+
+// verifyEvidence is a verify stage's verdicts as evidence, one per criterion,
+// at the commit the machine reports now. A criterion with no verdict is
+// recorded as not reported. None is made while the commit cannot be read:
+// evidence of an unknown commit would never count.
+func (s *Service) verifyEvidence(o store.GafferOutcome, item store.GafferOutcomeSession, verdicts []stageVerdict) []store.GafferEvidence {
+	head := s.readDeliveryHead(context.Background(), o, item, false)
+	if !head.decidable() {
+		return nil
+	}
+	given := map[int]stageVerdict{}
+	for _, v := range verdicts {
+		given[v.Criterion] = v
+	}
+	out, now := []store.GafferEvidence{}, time.Now().UnixMilli()
+	for i, c := range item.Criteria {
+		v, ok := given[i+1]
+		if !ok {
+			v = stageVerdict{Verdict: CriterionUnverified, Note: "The verify agent did not report on this criterion."}
+		}
+		id, err := newChatID()
+		if err != nil {
+			return nil
+		}
+		out = append(out, store.GafferEvidence{ID: id, CriterionID: c.ID, Kind: "note", Verdict: v.Verdict, Text: v.Note, Commit: head.commit, CriteriaRevision: item.CriteriaRevision, ByName: verifyAuthor, At: now})
+	}
+	return out
+}
+
+// verifyAuthor names a verify stage's evidence in the review.
+const verifyAuthor = "Gaffer verify"
 
 // DeliveryDecisionInput is the person's decision on a delivery, with what
 // they were shown when they made it: the criteria revision, the review
@@ -849,11 +910,16 @@ func recordedDecision(item store.GafferOutcomeSession, request string) (store.Ga
 // that need work with the reviewer's note on each, the criteria nobody
 // verified, and the reviewer's own notes.
 func sentBackWords(view DeliveryReviewView, notes string) string {
+	return sentBackFrom("the person's delivery review", view, notes)
+}
+
+// sentBackFrom is sentBackWords for a send-back that came from elsewhere.
+func sentBackFrom(from string, view DeliveryReviewView, notes string) string {
 	short := view.Commit
 	if len(short) > 12 {
 		short = short[:12]
 	}
-	text := "Sent back from the person's delivery review"
+	text := "Sent back from " + from
 	if short != "" {
 		text += " of commit " + short
 	}
@@ -977,6 +1043,11 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 	for id, status := range statuses {
 		if in.Statuses[id] != status {
 			return o, DeliveryReviewView{}, none, false, changed
+		}
+	}
+	if in.Decision == "accept" {
+		if bare := withoutEvidenceNow(view); len(bare) > 0 {
+			return o, DeliveryReviewView{}, none, false, invalid("decision", "Add evidence for "+criteriaNamed(bare)+" before accepting: a note on what you checked is enough.")
 		}
 	}
 	decision := store.GafferDeliveryDecision{RequestID: in.RequestID, Decision: in.Decision, Commit: head.commit, CriteriaRevision: item.CriteriaRevision, By: uid, ByName: actorName(user), At: time.Now().UnixMilli(), Notes: notes, Statuses: statuses}

@@ -29,6 +29,14 @@ func printAgentStatus(config string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if s.Running && !s.LocalControl {
+		// An agent that is still starting has its lock but not yet its local control.
+		if agentControlStarted(config) {
+			if s, err = ReadAgentStatus(config); err != nil {
+				return err
+			}
+		}
+	}
 	if !s.Running {
 		fmt.Fprintln(out, "Agent: stopped\nPrivate connection: disconnected")
 		return nil

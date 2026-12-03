@@ -11,11 +11,12 @@ const (
 	StageTest    = "test"
 	StagePR      = "pr"
 	StageBabysit = "babysit"
+	StageVerify  = "verify"
 	StageMerge   = "merge"
 )
 
 // Stages is the order a Factory pipeline runs in.
-var Stages = []string{StagePlan, StageDesign, StageCode, StageReview, StageTest, StagePR, StageBabysit, StageMerge}
+var Stages = []string{StagePlan, StageDesign, StageCode, StageReview, StageTest, StagePR, StageBabysit, StageVerify, StageMerge}
 
 var (
 	Scenarios   = []string{"feature", "bugfix", "refactor", "documentation"}

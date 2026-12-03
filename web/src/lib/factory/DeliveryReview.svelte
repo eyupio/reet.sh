@@ -11,7 +11,7 @@
   import { checkLabel, checkTone, safeInsightURL } from '../sessionInsights'
   import CriteriaEditor from './CriteriaEditor.svelte'
   import { mergesByItself } from './PipelineChoices.svelte'
-  import { EDITABLE_STATES, KIND_WORD, STATUS_MARK, STATUS_WORD, acceptConfirm, attemptIds, commitBlocker, commitStateWord, conflictAdvice, conflictWords, decisionLine, earlierLabel, evidenceKinds, mayHaveArrived, nextNow, nextWords, noChecksWords, noCommitWords, notPassedThen, sendBackBlocker, shortCommit, statusCount, statusMap, summaryLine } from './delivery'
+  import { acceptBlocker, acceptConfirm, attemptIds, byGaffer, commitBlocker, commitStateWord, conflictAdvice, conflictWords, decisionLine, earlierLabel, EDITABLE_STATES, evidenceKinds, KIND_WORD, mayHaveArrived, nextNow, nextWords, noChecksWords, noCommitWords, notPassedThen, sendBackBlocker, shortCommit, STATUS_MARK, STATUS_WORD, statusCount, statusMap, summaryLine, verifyStopped } from './delivery'
 
   let { record, piece, archived = false, reviewShown = false, when, onchanged }: {
     record: GafferOutcome
@@ -182,9 +182,13 @@
   }
   const link = (url?: string) => safeInsightURL(url)
   const evidenceWho = (item: DeliveryEvidence) => [item.byName ? (item.kind === 'check' ? `added by ${item.byName}` : item.byName) : '', item.at ? when(item.at) : ''].filter(Boolean).join(' · ')
-  const verdict = (item: DeliveryEvidence) => item.verdict === 'passed' ? 'Passed' : item.verdict === 'needs_work' ? 'Needs work' : ''
+  const verdict = (item: DeliveryEvidence) => item.verdict === 'passed' ? 'Passed' : item.verdict === 'needs_work' ? 'Needs work' : item.verdict === 'unverified' ? 'Could not check' : ''
   const pullURL = $derived(link(review?.pull?.url))
   const recorded = $derived([...(review?.decisions ?? [])].reverse())
+  // Accepting needs evidence for every criterion at this commit; the verify stage records some for each.
+  const acceptWhy = $derived(review ? acceptBlocker(review) : '')
+  const stopped = $derived(verifyStopped(piece.note))
+  const lastAccept = $derived(recorded.find(d => d.decision === 'accept'))
 </script>
 
 <section class="delivery" id={anchor} aria-labelledby={`${uid}-title`}>
@@ -202,6 +206,7 @@
     <p role="alert" class="warning">The delivery review could not be read{readError ? `: ${readError}` : '.'}</p>
     <div class="actions"><button class="btn" type="button" onclick={() => void load()}>Retry</button></div>
   {:else}
+    {#if stopped && review.open}<p class="conflict" role="note"><strong>Gaffer left this decision to you.</strong> {stopped}</p>{/if}
     {#if changedAfterAccept(piece.note) && piece.state === 'delivery_review'}<p class="conflict" role="note">{piece.note} Your acceptance and any merge approval you gave were withdrawn.</p>{/if}
     <p class="lead">Accepting the delivery says the work meets the criteria below. It does <strong>not</strong> approve the GitHub merge: {next === 'merge' ? 'this pipeline merges by itself once its checks pass, as you set it to' : next === 'done' ? 'this pipeline has no merge stage' : 'Approve the merge stays its own action'}.</p>
 
@@ -277,9 +282,10 @@
     {#if decides}
       <div class="decide" role="group" aria-label="Your decision on this delivery">
         <div class="buttons">
-          <button class="btn primary" type="button" bind:this={acceptButton} aria-expanded={confirming} disabled={deciding || reading || !!blocker || saving || addingBusy} onclick={() => void askToAccept()}>Accept delivery</button>
+          <button class="btn primary" type="button" bind:this={acceptButton} aria-expanded={confirming} aria-describedby={acceptWhy ? `${uid}-accept-why` : undefined} disabled={deciding || reading || !!blocker || !!acceptWhy || saving || addingBusy} onclick={() => void askToAccept()}>Accept delivery</button>
           <button class="btn" type="button" bind:this={sendToggle} aria-expanded={sending} aria-controls={`${uid}-back`} disabled={deciding || reading || !!blocker || !(review.stages ?? []).length} onclick={() => { clear(); confirming = false; sending = !sending }}>Send back</button>
         </div>
+        {#if acceptWhy}<p class="hint" id={`${uid}-accept-why`}>{acceptWhy}</p>{/if}
         {#if !(review.stages ?? []).length}<p class="hint">Send back is not offered: this pipeline has no stage before its merge to do again.</p>{/if}
         <p class="hint">{nextWords(next)}</p>
         {#if confirming}{@const ask = acceptConfirm({ ...review, next })}
@@ -302,6 +308,7 @@
     {:else if review.open === false}
       <div class="closed">
         {#if review.accepted}<p>{review.acceptedCurrent ? `The delivery was accepted on the current commit${review.commit ? ` (${shortCommit(review.commit)})` : ''}.` : `The delivery was accepted on ${shortCommit(review.acceptedCommit) || 'an earlier commit'}, which is not the current commit${review.commit ? ` (${shortCommit(review.commit)})` : ''}.`}</p>
+          {#if lastAccept && byGaffer(lastAccept)}<p class="hint">Gaffer accepted it: its verify stage found every criterion passed{review.pull ? ' and GitHub’s checks were green' : ''}. What it checked is under each criterion.</p>{/if}
           {#if piece.state === 'ready_to_merge'}<p class="hint">Accepting the delivery did not approve the merge. This pipeline waits at Ready to merge: Approve the merge is its own action on this page.</p>{/if}
         {:else}<p class="hint">This pipeline is not waiting for a delivery decision now.</p>{/if}
       </div>

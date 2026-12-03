@@ -1,6 +1,7 @@
 package gaffer
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/store"
@@ -27,6 +28,14 @@ func (s *Service) SaveCrew(uid int64, crew store.GafferCrew) (store.GafferCrew, 
 	}
 	if !validBalanceBelow(crew.BalanceBelow) {
 		return store.GafferCrew{}, invalid("crew", "Choose between 5 and 90 percent for when a backup takes over.")
+	}
+	if len(crew.VerifySkills) > MaxStageSkills {
+		return store.GafferCrew{}, invalid("crew", "A verify stage can use up to 2 skills.")
+	}
+	for j, id := range crew.VerifySkills {
+		if crew.VerifySkills[j] = strings.TrimSpace(id); crew.VerifySkills[j] == "" || slices.Contains(crew.VerifySkills[:j], crew.VerifySkills[j]) {
+			return store.GafferCrew{}, invalid("crew", "Name each verify skill once.")
+		}
 	}
 	var err error
 	for _, tier := range []*store.GafferCrewTier{&crew.Light, &crew.Standard, &crew.Heavy} {

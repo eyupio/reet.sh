@@ -46,6 +46,7 @@ function orderBreak(kinds: string[]): { at: number; text: string } | null {
     if (seen.has(kind)) return { at, text: `${label} is already in this pathway.` }
     seen.add(kind)
     if (kind === 'merge' && at !== kinds.length - 1) return { at, text: 'Merge is always the last stage.' }
+    if (kind !== 'merge' && kind !== 'verify' && seen.has('verify')) return { at, text: 'Verify comes after every stage of work, before Merge.' }
     if ((kind === 'babysit' || kind === 'merge') && !kinds.slice(0, at).includes('pr')) return { at, text: `${label} needs a PR stage before it.` }
   }
   return null

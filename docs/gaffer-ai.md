@@ -238,7 +238,7 @@ with one pipeline's detail beside the list on a wide screen or as a screen of it
 own on a tablet or phone. A pipeline is one piece of the work, drawn as a
 production line ([the page](factory.md#the-page) describes the rest):
 
-- **Stages.** Plan, design, code, review, test, pull request, babysit and merge, or
+- **Stages.** Plan, design, code, review, test, pull request, babysit, verify and merge, or
   the ones you chose for it. Done stages are filled, the one in hand is ringed, the
   rest are to come.
 - **What is happening.** One line from the controller, Gaffer's latest review, and
@@ -557,8 +557,8 @@ reason in the controller's own words:
 | `gaffer-pipeline-waiting-delivery` | The work of a pipeline with acceptance criteria is done and waits for your delivery review. |
 | `gaffer-delivery-criteria` | You edited a pipeline's acceptance criteria. `criteriaRevision` is the revision the edit made. |
 | `gaffer-delivery-evidence` | You recorded evidence against a criterion: `kind` is `note`, `artefact` or `check`, `commit` the commit it is of. |
-| `gaffer-delivery-accepted` | You accepted a delivery, at `commit` and `criteriaRevision`. It approves no merge. |
-| `gaffer-delivery-sent-back` | You sent a delivery back to `stage`. `needsWork` counts the criteria that needed work. |
+| `gaffer-delivery-accepted` | You accepted a delivery, at `commit` and `criteriaRevision`. It approves no merge. With `by` `gaffer`, Gaffer accepted it after a verify stage in which every criterion passed. |
+| `gaffer-delivery-sent-back` | You sent a delivery back to `stage`. `needsWork` counts the criteria that needed work. With `by` `gaffer`, the verify stage sent it back by itself. |
 | `gaffer-pipeline-waiting-merge` | Every stage before the merge is done and the merge waits for you. |
 | `gaffer-pipeline-done` | Every stage is done. |
 | `gaffer-pipeline-stopped` | A stage could not be started or followed; the reason says why. |
@@ -715,7 +715,8 @@ not start says why, and its session is left for you to look after.
 **Your Factory crew**, in Gaffer settings, is the account's crew: who does a
 heavy, a standard and a light stage, each tier's backup, the share of a plan
 under which a backup takes over, and whether the outcome dialog starts on
-**Ask me** or **Gaffer decides**. Every outcome starts from it and can still
+**Ask me** or **Gaffer decides**, and the **Verify skills** a verify stage
+runs with when neither its pipeline nor its pathway chose any. Every outcome starts from it and can still
 be changed when you approve one. The default for who decides only sets where
 the dialog starts: an outcome started any other way, such as over MCP, is
 never given to Gaffer by it. No one machine is in view there, so its choices

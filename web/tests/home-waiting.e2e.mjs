@@ -85,6 +85,9 @@ function onDesk(f,{only=false,fail=false}={}){
  f.routes['/api/v2/desks']=()=>{f.desks.read++;return fail?{status:503,json:{error:'unavailable'}}:{desks:[summary('desk1','Front',false,['desk-idle','desk-ask','desk-done','s-b']),summary('tpl','Starter',true,['ask-session'])]}}
  const pane=(id,name,session)=>({id,name:name??id,colour:'',host:'a1',session,kind:'shell',dir:'/work',dirAt:now,start:''})
  f.routes['/api/v2/desks/desk1']={id:'desk1',name:'Front',colour:'',template:false,position:0,version:3,schema:1,doc:{tabs:[{id:'t1',name:'Main',colour:'',root:{split:'right',ratio:0.5,a:{split:'row',ratio:0.5,a:{pane:'pa'},b:{pane:'pb'}},b:{pane:'pc'}},zoomed:'',active:'pa',panes:{pa:pane('pa',undefined,'desk-idle'),pb:pane('pb',undefined,'desk-ask'),pc:pane('pc','Export button','s-b')}}]}}
+ // The desk's panes attach to their sessions once shown: answered with a ticket, as the desk suites do, so how soon
+ // they ask does not decide the run.
+ for(const id of ['desk-idle','desk-ask','s-b'])f.routes[`/api/v2/terminal/sessions/${id}/attachments`]={ticket:`ticket-${id}`}
 }
 async function open(width,theme='light',change=()=>{},height){
  const f=fixture();change(f)

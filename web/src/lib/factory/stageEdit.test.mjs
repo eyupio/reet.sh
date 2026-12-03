@@ -37,6 +37,9 @@ test('stages are added in pipeline order, only those that run after a stage alre
   assert.deepEqual(fresh.map(s => s.kind), ['plan', 'design', 'test', 'pr', 'babysit', 'merge'])
   const started = f.addableStages(pipeline([stage('code', 'done'), stage('review', 'running')], { stage: 1 }))
   assert.deepEqual(started.map(s => s.kind), ['test', 'pr', 'babysit', 'merge'])
+  // Verify checks acceptance criteria, so only a pipeline with some is offered it.
+  const checked = f.addableStages(pipeline([stage('code'), stage('merge')], { criteria: [{ id: 'c1', text: 'It works.', revision: 1 }] }))
+  assert.deepEqual(checked.map(s => s.kind), ['plan', 'design', 'review', 'test', 'pr', 'babysit', 'verify'])
   assert.deepEqual(f.addableStages(pipeline([stage('code')], { pathwayId: 'x' })), [])
   assert.deepEqual(f.addableStages(pipeline([])), [])
 })

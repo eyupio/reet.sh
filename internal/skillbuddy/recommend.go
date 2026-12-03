@@ -109,7 +109,7 @@ func Recommend(task, stage string, candidates []Skill) []Skill {
 	}
 	if !defaulted {
 		query[stage] = true
-		stageWords := map[string]string{"plan": "planning requirements architecture", "design": "design ux ui accessibility responsive", "code": "implementation coding fix", "review": "review security bugs", "test": "tests testing regression", "pr": "pull request documentation", "babysit": "ci checks conflicts", "merge": "merge readiness"}
+		stageWords := map[string]string{"plan": "planning requirements architecture", "design": "design ux ui accessibility responsive", "code": "implementation coding fix", "review": "review security bugs", "test": "tests testing regression", "pr": "pull request documentation", "babysit": "ci checks conflicts", "verify": "acceptance criteria verification evidence", "merge": "merge readiness"}
 		for word := range words(stageWords[stage]) {
 			query[word] = true
 		}

@@ -149,7 +149,7 @@ func (s *Service) AddPipelineStage(uid int64, id, key, kind string, worker Stage
 	kind = strings.TrimSpace(kind)
 	at := stageIndex(kind)
 	if at < 0 {
-		return store.GafferOutcome{}, invalid("stage", "Choose a stage reet knows: plan, design, code, review, test, pr, babysit or merge.")
+		return store.GafferOutcome{}, invalid("stage", "Choose a stage reet knows: plan, design, code, review, test, pr, babysit, verify or merge.")
 	}
 	worker, err := checkedStageWorker(worker)
 	if err != nil {
@@ -253,6 +253,8 @@ func addableStageRefusal(row store.GafferOutcomeSession, kind string) error {
 		return invalid("stage", "This pipeline's stages come from a pathway, so they cannot be changed.")
 	case len(row.Stages) >= MaxPipelineStages:
 		return invalid("stage", "A pipeline holds at most "+strconv.Itoa(MaxPipelineStages)+" stages and parts.")
+	case kind == "verify" && len(row.Criteria) == 0:
+		return invalid("stage", "A verify stage checks acceptance criteria, and this pipeline has none.")
 	}
 	for _, stage := range row.Stages {
 		if stage.Kind == "custom" {

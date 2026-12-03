@@ -75,7 +75,7 @@ func TestMCPStartsAWorkOrder(t *testing.T) {
 	if !strings.Contains(out["note"].(string), workOrderCrewNote) {
 		t.Fatalf("a start must say the crew was not applied: %v", out["note"])
 	}
-	if o.Objective != "Ship CSV export." || o.Yolo || o.Sessions[0].AutoMerge || stageLabels(o.Sessions[0]) != "code,review,test,pr,babysit,merge" || len(o.Sessions[0].Criteria) != 2 {
+	if o.Objective != "Ship CSV export." || o.Yolo || o.Sessions[0].AutoMerge || stageLabels(o.Sessions[0]) != "code,review,test,pr,babysit,verify,merge" || len(o.Sessions[0].Criteria) != 2 {
 		t.Fatalf("started: %+v", o)
 	}
 }

@@ -72,6 +72,7 @@ function crewRoutes(box,{failMachines=false,failModels=false,machines=crewMachin
     '/api/v2/gaffer/tools':{tools:[]},
     '/api/v2/auth/oidc/identity':{enabled:false},
     '/api/v2/gaffer/crew':request=>{if(request.method()==='PUT'){box.saves.push(request.postDataJSON());return {crew:{...box.saves.at(-1),updatedAt:now},saved:true,tiers:[],defaults:{}}}return {crew:box.crew,saved:true,tiers:[],defaults:{}}},
+    '/api/v2/gaffer/pathways/skills':{skills:[{id:'library:check',name:'Careful checker',description:'Checks work.',bytes:900},{id:'library:tests',name:'Test reader',description:'Reads tests.',bytes:700}]},
     '/api/v2/terminal/machines':()=>failMachines?{status:500,json:{error:'machines unavailable'}}:{machines},
     '/api/v2/models':request=>{const tool=new URL(request.url()).searchParams.get('tool');box.modelReads.push(tool);return failModels?{status:500,json:{error:'models unavailable'}}:{machines:crewModels[tool]??[]}},
   }
@@ -230,10 +231,14 @@ try {
       // Choose from the selects: Standard on Claude Code at low effort on a model one machine lists.
       await field('Standard agent').selectOption('claude');await field('Standard model').selectOption('model-quick');await field('Standard effort').selectOption('low')
       await field('Heavy effort').selectOption('max')
+      // A verify skill, chosen from the person's skills; one chosen is no longer offered.
+      await field('Add a verify skill').selectOption({label:'Careful checker'})
+      await expect(crew.getByRole('group',{name:'Verify skills',exact:true})).toContainText('Careful checker')
+      await expect(field('Add a verify skill').getByRole('option')).toHaveText(['Add another skill…','Test reader'])
       await crew.getByRole('button',{name:'Save crew',exact:true}).click()
       await expect(crew.getByRole('status').filter({hasText:'Saved.'})).toHaveText('Saved. New outcomes start from this crew.')
       // What is sent is exactly what was chosen, the kept model and effort included.
-      expect(box.saves).toEqual([{heavy:{tool:'claude',model:'model-strong',effort:'max',backup:{tool:'opencode',model:'',effort:''},moreBackups:[{tool:'claude',model:'retired-model',effort:'ultra'}]},standard:{tool:'claude',model:'model-quick',effort:'low'},light:{tool:'codex',model:'model-typed',effort:''},balanceBelow:20,gafferDecides:false}])
+      expect(box.saves).toEqual([{heavy:{tool:'claude',model:'model-strong',effort:'max',backup:{tool:'opencode',model:'',effort:''},moreBackups:[{tool:'claude',model:'retired-model',effort:'ultra'}]},standard:{tool:'claude',model:'model-quick',effort:'low'},light:{tool:'codex',model:'model-typed',effort:''},balanceBelow:20,gafferDecides:false,verifySkills:['library:check']}])
       expect([...new Set(box.modelReads)].sort()).toEqual(['claude','codex','opencode']);expect(box.modelReads.length).toBe(3)
       expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
     } finally { await w.context.close() }

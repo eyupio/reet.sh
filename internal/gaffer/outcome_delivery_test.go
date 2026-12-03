@@ -4,11 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/elicore"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -77,6 +82,23 @@ func (r *outcomeRig) review(t *testing.T, id string) DeliveryReviewView {
 	return v
 }
 
+// evidenced gives every criterion with no evidence for the commit in hand a
+// passing note, as a person does before accepting. Its request IDs start at
+// base, clear of the test's own.
+func (r *outcomeRig) evidenced(t *testing.T, id string, v DeliveryReviewView, base byte) DeliveryReviewView {
+	t.Helper()
+	for i, c := range v.Criteria {
+		if !slices.ContainsFunc(c.Evidence, func(e DeliveryEvidenceView) bool { return !e.Historical }) {
+			out, err := r.s.AddDeliveryEvidence(context.Background(), r.p.UserID, id, "a", DeliveryEvidenceInput{RequestID: strings.Repeat("e", 30) + fmt.Sprintf("%02x", base+byte(i)), ReviewRevision: v.ReviewRevision, CriterionID: c.ID, Kind: "note", Verdict: CriterionPassed, Text: "Checked by hand."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			v = out
+		}
+	}
+	return v
+}
+
 func (r *outcomeRig) note(t *testing.T, id string, v DeliveryReviewView, criterion int, verdict, text string, n byte) DeliveryReviewView {
 	t.Helper()
 	out, err := r.s.AddDeliveryEvidence(context.Background(), r.p.UserID, id, "a", DeliveryEvidenceInput{RequestID: request(n), ReviewRevision: v.ReviewRevision, CriterionID: v.Criteria[criterion].ID, Kind: "note", Verdict: verdict, Text: text})
@@ -102,7 +124,7 @@ func TestAPipelineWithCriteriaWaitsForItsDeliveryReviewAndTheMergeStaysSeparate(
 		t.Fatalf("approved criteria: %+v", plan)
 	}
 	waiting := toReview(t, r, created.ID)
-	if waiting.Stage != 2 || waiting.Stages[2].State != "pending" || waiting.DeliveryAccepted || len(r.starter.asked()) != 2 {
+	if waiting.Stage != 3 || waiting.Stages[3].State != "pending" || waiting.DeliveryAccepted || len(r.starter.asked()) != 3 {
 		t.Fatalf("waiting for review: %+v launches=%d", waiting, len(r.starter.asked()))
 	}
 	for _, launch := range r.starter.asked() {
@@ -139,11 +161,16 @@ func TestAPipelineWithCriteriaWaitsForItsDeliveryReviewAndTheMergeStaysSeparate(
 	if listed, err := r.s.Outcome(r.p.UserID, created.ID); err != nil || len(listed.Sessions[0].Criteria) != 2 || len(listed.Sessions[0].Evidence) != 0 || len(mustOutcome(t, r, created.ID).Sessions[0].Evidence) != 1 {
 		t.Fatalf("outcome as the page reads it: %+v %v", listed.Sessions[0], err)
 	}
+	// A criterion with no evidence is not accepted: the person says what they checked first.
+	if _, _, _, recorded, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(v, "accept", 2)); err == nil || recorded || !strings.Contains(err.Error(), "Add evidence for criterion 2 before accepting") {
+		t.Fatalf("accepted with criterion 2 bare: %v recorded=%v", err, recorded)
+	}
+	v = r.evidenced(t, created.ID, v, 200)
 	_, after, decision, recorded, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(v, "accept", 2))
 	if err != nil || !recorded {
 		t.Fatalf("accept: %v recorded=%v", err, recorded)
 	}
-	if decision.Decision != "accept" || decision.Commit != fixedHead || decision.CriteriaRevision != 1 || decision.By != r.p.UserID || decision.ByName != "Owner" || decision.At == 0 || decision.Statuses[v.Criteria[1].ID] != CriterionUnverified || len(decision.Failed) != 0 {
+	if decision.Decision != "accept" || decision.Commit != fixedHead || decision.CriteriaRevision != 1 || decision.By != r.p.UserID || decision.ByName != "Owner" || decision.At == 0 || decision.Statuses[v.Criteria[1].ID] != CriterionPassed || len(decision.Failed) != 0 {
 		t.Fatalf("recorded decision: %+v", decision)
 	}
 	if after.Open || len(after.Decisions) != 1 || !after.Accepted || !after.AcceptedCurrent || after.AcceptedCommit != fixedHead {
@@ -152,11 +179,11 @@ func TestAPipelineWithCriteriaWaitsForItsDeliveryReviewAndTheMergeStaysSeparate(
 	// Accepting the delivery approved no merge: the pipeline waits for that separately.
 	ready := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
 	time.Sleep(60 * time.Millisecond)
-	if ready.MergeApproved || !ready.DeliveryAccepted || len(r.starter.asked()) != 2 {
+	if ready.MergeApproved || !ready.DeliveryAccepted || len(r.starter.asked()) != 3 {
 		t.Fatalf("after acceptance: %+v launches=%d", ready, len(r.starter.asked()))
 	}
 	r.approveMerge(t, created.ID)
-	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 2 })
+	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
 	if !merge.MergeApproved {
 		t.Fatalf("merge stage: %+v", merge)
 	}
@@ -217,7 +244,7 @@ func TestARepeatedDeliveryDecisionIsRecordedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	toReview(t, r, created.ID)
-	v := r.review(t, created.ID)
+	v := r.evidenced(t, created.ID, r.review(t, created.ID), 200)
 	in := decisionFor(v, "accept", 1)
 	in.Notes = "Checked on staging."
 	_, _, first, recorded, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", in)
@@ -255,7 +282,7 @@ func TestTwoReviewersDecidingAtOnceLeaveOneDecision(t *testing.T) {
 		t.Fatal(err)
 	}
 	toReview(t, r, created.ID)
-	v := r.review(t, created.ID)
+	v := r.evidenced(t, created.ID, r.review(t, created.ID), 200)
 	inputs := []DeliveryDecisionInput{decisionFor(v, "accept", 1), decisionFor(v, "send_back", 2)}
 	inputs[1].Notes = "The totals are wrong."
 	errs := make([]error, len(inputs))
@@ -584,6 +611,7 @@ func TestSendingADeliveryBackCarriesTheFailedCriteriaAndNotesIntoRework(t *testi
 		t.Fatalf("second review: %+v", second)
 	}
 	// The person's plain send-back also clears an acceptance.
+	second = r.evidenced(t, created.ID, second, 200)
 	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(second, "accept", 4)); err != nil {
 		t.Fatal(err)
 	}
@@ -681,17 +709,17 @@ func TestTheDeliveryReviewHoldsWhateverDecidesTheMerge(t *testing.T) {
 	}
 	toReview(t, r, created.ID)
 	time.Sleep(80 * time.Millisecond)
-	if p := mustOutcome(t, r, created.ID).Sessions[0]; p.State != "delivery_review" || len(r.starter.asked()) != 2 {
+	if p := mustOutcome(t, r, created.ID).Sessions[0]; p.State != "delivery_review" || len(r.starter.asked()) != 3 {
 		t.Fatalf("an auto-merge pipeline did not wait for its review: %+v", p)
 	}
-	v := r.review(t, created.ID)
+	v := r.evidenced(t, created.ID, r.review(t, created.ID), 200)
 	if v.Next != "merge" {
 		t.Fatalf("what accepting leads to: %q", v.Next)
 	}
 	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(v, "accept", 1)); err != nil {
 		t.Fatal(err)
 	}
-	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 2 })
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
 
 	plain := deliveryInput(r, false)
 	plain.Sessions[0].Stages = plain.Sessions[0].Stages[:2]
@@ -700,14 +728,14 @@ func TestTheDeliveryReviewHoldsWhateverDecidesTheMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	waiting := toReview(t, r, second.ID)
-	if waiting.Stage != 1 || waiting.Stages[1].State != "done" {
+	if waiting.Stage != 2 || waiting.Stages[2].State != "done" || waiting.Stages[2].Kind != "verify" {
 		t.Fatalf("waiting at the end: %+v", waiting)
 	}
 	end := r.review(t, second.ID)
 	if end.Next != "done" || strings.Join(end.Stages, ",") != "code,test" {
 		t.Fatalf("review at the end: %+v", end)
 	}
-	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, second.ID, "a", decisionFor(end, "accept", 2)); err != nil {
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, second.ID, "a", decisionFor(r.evidenced(t, second.ID, end, 210), "accept", 2)); err != nil {
 		t.Fatal(err)
 	}
 	r.piece(t, second.ID, func(p store.GafferOutcomeSession) bool { return p.State == "done" })
@@ -836,7 +864,7 @@ func TestACommitAfterAcceptanceBringsTheDeliveryBackBeforeItMerges(t *testing.T)
 		t.Fatal(err)
 	}
 	toReview(t, r, created.ID)
-	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.review(t, created.ID), "accept", 1)); err != nil {
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 200), "accept", 1)); err != nil {
 		t.Fatal(err)
 	}
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
@@ -857,13 +885,14 @@ func TestACommitAfterAcceptanceBringsTheDeliveryBackBeforeItMerges(t *testing.T)
 	if !v.Open || v.Accepted || v.Commit != later || len(v.Decisions) != 1 {
 		t.Fatalf("the review of the new commit: %+v", v)
 	}
-	// Accepted again at the commit that is there, the merge waits for its own approval again, then starts.
-	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(v, "accept", 2)); err != nil {
+	// Accepted again at the commit that is there, the merge waits for its own approval again, then starts. The
+	// evidence of the earlier commit no longer counts, so it is noted again.
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, v, 210), "accept", 2)); err != nil {
 		t.Fatal(err)
 	}
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" && !p.MergeApproved })
 	r.approveMerge(t, created.ID)
-	merging := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 2 })
+	merging := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
 	// The merge has started: criteria reworded now could not be enforced, so they are refused.
 	edit := DeliveryCriteriaInput{CriteriaRevision: merging.CriteriaRevision, Criteria: []CriterionInput{{ID: merging.Criteria[0].ID, Text: "Something else entirely."}}}
 	if _, err := r.s.SetDeliveryCriteria(context.Background(), r.p.UserID, created.ID, "a", edit); err == nil {
@@ -939,7 +968,7 @@ func TestOnlyAProjectThatIsNotARepositoryIsDecidedWithoutACommit(t *testing.T) {
 	if n.Criteria[0].Status != CriterionPassed {
 		t.Fatalf("evidence with no commit: %+v", n.Criteria[0])
 	}
-	_, _, decision, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, second.ID, "a", decisionFor(n, "accept", 3))
+	_, _, decision, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, second.ID, "a", decisionFor(r.evidenced(t, second.ID, n, 200), "accept", 3))
 	if err != nil || decision.Commit != "" {
 		t.Fatalf("decision with no commit: %+v %v", decision, err)
 	}
@@ -967,5 +996,336 @@ func TestADeliveryIsSentBackToACustomStageByItsName(t *testing.T) {
 	_, _, decision, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", back)
 	if err != nil || decision.Stage != "Audit" {
 		t.Fatalf("send back to the custom stage: %+v %v", decision, err)
+	}
+}
+
+// A pipeline with criteria is checked by a verify stage of its own, after the
+// work and before the merge, once; one without criteria is not.
+func TestAPipelineWithCriteriaGetsOneVerifyStageBeforeItsMerge(t *testing.T) {
+	kinds := func(stages []OutcomeStageInput) string {
+		var out []string
+		for _, st := range stages {
+			out = append(out, st.Kind)
+		}
+		return strings.Join(out, ",")
+	}
+	of := func(list ...string) []OutcomeStageInput {
+		var out []OutcomeStageInput
+		for _, k := range list {
+			out = append(out, OutcomeStageInput{Kind: k})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		in       []OutcomeStageInput
+		criteria bool
+		want     string
+	}{
+		{of("code", "test", "merge"), true, "code,test,verify,merge"},
+		{of("code", "pr", "babysit"), true, "code,pr,babysit,verify"},
+		{of("code", "verify", "merge"), true, "code,verify,merge"},
+		{of("code", "test", "merge"), false, "code,test,merge"},
+		{of("merge"), true, "merge"},
+	} {
+		in := slices.Clone(c.in)
+		if got := kinds(WithVerifyStage(c.in, c.criteria)); got != c.want {
+			t.Errorf("%s with criteria %v: %s, want %s", kinds(c.in), c.criteria, got, c.want)
+		}
+		if kinds(in) != kinds(c.in) {
+			t.Errorf("the plan's own stages were changed: %s", kinds(c.in))
+		}
+	}
+	for order, ok := range map[string]bool{"code,pr,verify,merge": true, "code,pr,verify,custom,merge": true, "verify,code": false, "code,verify,pr,merge": false, "code,verify,verify": false} {
+		if why := validPathwayOrder(strings.Split(order, ",")); (why == "") != ok {
+			t.Errorf("%s: %q", order, why)
+		}
+	}
+	// A delivery is never sent back to its verify stage, nor offered it.
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := created.Sessions[0].Stages; len(got) != 4 || got[2].Kind != "verify" || got[2].Tier != "standard" {
+		t.Fatalf("stages approved: %+v", got)
+	}
+	toReview(t, r, created.ID)
+	launches := r.starter.asked()
+	if last := launches[len(launches)-1].Prompt; !strings.Contains(last, "the verify stage. Check the finished work against each acceptance criterion") || !strings.Contains(last, "1. The export downloads as CSV.") {
+		t.Fatalf("verify stage prompt: %q", last)
+	}
+	if v := r.review(t, created.ID); strings.Join(v.Stages, ",") != "code,test" || v.DefaultStage != "code" {
+		t.Fatalf("send-back stages: %v default %q", v.Stages, v.DefaultStage)
+	}
+}
+
+// A verify stage's verdicts are kept only when each names one criterion, once,
+// with a verdict and a note; the handover never fails over the rest.
+func TestVerifyVerdictsAreReadOnePerCriterion(t *testing.T) {
+	call := func(args string) elicore.ToolCall {
+		return elicore.ToolCall{ID: "h", Name: "hand_over", Arguments: json.RawMessage(args)}
+	}
+	got := handOverVerdicts(call(`{"summary":"x","verdicts":[
+		{"criterion":1,"verdict":"passed","note":"  Ran   the export. "},
+		{"criterion":1,"verdict":"needs_work","note":"again"},
+		{"criterion":3,"verdict":"passed","note":"no such criterion"},
+		{"criterion":2,"verdict":"great","note":"not a verdict"},
+		{"criterion":2,"verdict":"unverified","note":""},
+		{"criterion":2,"verdict":"unverified","note":"No CSV reader on the machine."}]}`), 2)
+	if len(got) != 2 || got[0] != (stageVerdict{1, "passed", "Ran the export."}) || got[1] != (stageVerdict{2, "unverified", "No CSV reader on the machine."}) {
+		t.Fatalf("verdicts: %+v", got)
+	}
+	if got := handOverVerdicts(call(`not json`), 2); got == nil || len(got) != 0 {
+		t.Fatalf("malformed: %+v", got)
+	}
+	// The strict handover reader takes the verdicts with the summary.
+	if summary, _, err := goalQuestion(call(`{"summary":"Checked.","verdicts":[]}`)); err != nil || summary != "Checked." {
+		t.Fatalf("a verify handover: %q %v", summary, err)
+	}
+}
+
+// Gaffer's review of a verify stage is given the criteria and a hand_over that
+// takes verdicts, and the verdicts become evidence at the reviewed commit, by
+// "Gaffer verify". A criterion it did not report on reads as not reported.
+func TestAVerifyStagesVerdictsAreRecordedAsEvidence(t *testing.T) {
+	r := outcomeFixture(t)
+	var mu sync.Mutex
+	var sent []string
+	r.reply = func(w http.ResponseWriter, req *http.Request) {
+		raw, _ := io.ReadAll(req.Body)
+		mu.Lock()
+		sent = append(sent, string(raw))
+		mu.Unlock()
+		args := `{"summary":"Criterion 1 passed; criterion 2 was not looked at.","verdicts":[{"criterion":1,"verdict":"passed","note":"Downloaded export.csv and opened it as CSV."},{"criterion":7,"verdict":"passed","note":"No such criterion."}]}`
+		call, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "h1", "type": "function", "function": map[string]any{"name": "hand_over", "arguments": args}}}}, "finish_reason": "tool_calls"}}})
+		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", call)
+	}
+	r.s.StartGoalSupervisor()
+	in := deliveryInput(r, false)
+	in.Sessions[0].Stages = []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "merge", Tool: "opencode"}}
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each stage reports, and Gaffer's review hands it over, until the review.
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		p := mustOutcome(t, r, created.ID).Sessions[0]
+		if p.State == "delivery_review" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("never reached the review: %+v", p)
+		}
+		if p.State == "following" && p.ConversationID != "" {
+			_ = r.st.AppendTerminalChatEventFor(r.p.UserID, p.SessionID, int64(p.Stage+1), time.Now().UnixMilli(), []byte(`{"kind":"agent","text":"Done."}`))
+			if g, err := r.st.GafferGoalFor(r.p.UserID, p.ConversationID); err == nil && g.State == "active" && g.ActiveTurnID == "" {
+				_ = r.st.ObserveGafferGoal(g, "active", "", 0)
+			}
+			r.s.wakeGoals()
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	mu.Lock()
+	requests := append([]string(nil), sent...)
+	mu.Unlock()
+	if len(requests) < 2 || strings.Contains(requests[0], `"verdicts"`) || !strings.Contains(requests[len(requests)-1], `"verdicts"`) || !strings.Contains(requests[len(requests)-1], `1. The export downloads as CSV.`) {
+		t.Fatalf("the verify review was not given its criteria and verdicts, or the code review was: %d requests", len(requests))
+	}
+	v := r.review(t, created.ID)
+	first, second := v.Criteria[0], v.Criteria[1]
+	if first.Status != CriterionPassed || len(first.Evidence) != 1 || first.Evidence[0].ByName != verifyAuthor || first.Evidence[0].Commit != fixedHead || first.Evidence[0].Text != "Downloaded export.csv and opened it as CSV." {
+		t.Fatalf("criterion 1: %+v", first)
+	}
+	if second.Status != CriterionUnverified || len(second.Evidence) != 1 || second.Evidence[0].Verdict != CriterionUnverified || !strings.Contains(second.Evidence[0].Text, "did not report") {
+		t.Fatalf("criterion 2: %+v", second)
+	}
+	if p := mustOutcome(t, r, created.ID).Sessions[0]; p.Stages[1].Kind != "verify" || p.Stages[1].Summary != "Criterion 1 passed; criterion 2 was not looked at." {
+		t.Fatalf("verify stage: %+v", p.Stages[1])
+	}
+	// A criterion that could not be checked leaves the decision to the person, saying which.
+	p := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return strings.Contains(p.Note, "could not check") })
+	if p.State != "delivery_review" || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "The verify stage could not check criterion 2.") {
+		t.Fatalf("not reported: state %s note %q", p.State, p.Note)
+	}
+}
+
+// verdictModel makes Gaffer's model hand over every stage it reviews, giving
+// verdicts() with each handover.
+func verdictModel(r *outcomeRig, verdicts func() string) {
+	r.reply = func(w http.ResponseWriter, req *http.Request) {
+		_, _ = io.ReadAll(req.Body)
+		args := `{"summary":"Done.","verdicts":` + verdicts() + `}`
+		call, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "h1", "type": "function", "function": map[string]any{"name": "hand_over", "arguments": args}}}}, "finish_reason": "tool_calls"}}})
+		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", call)
+	}
+}
+
+// driveStages has each stage the pipeline reaches report, so Gaffer's review
+// hands it over, until done says the pipeline is where the test wants it.
+func driveStages(t *testing.T, r *outcomeRig, id string, done func(store.GafferOutcomeSession) bool) store.GafferOutcomeSession {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		p := mustOutcome(t, r, id).Sessions[0]
+		if done(p) {
+			return p
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("never got there: state %s, stage %d, note %q", p.State, p.Stage, p.Note)
+		}
+		if p.State == "following" && p.ConversationID != "" {
+			_ = r.st.AppendTerminalChatEventFor(r.p.UserID, p.SessionID, 1, time.Now().UnixMilli(), []byte(`{"kind":"agent","text":"Done."}`))
+			if g, err := r.st.GafferGoalFor(r.p.UserID, p.ConversationID); err == nil && g.State == "active" && g.ActiveTurnID == "" {
+				_ = r.st.ObserveGafferGoal(g, "active", "", 0)
+			}
+			r.s.wakeGoals()
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func verifyInput(r *outcomeRig) OutcomeInput {
+	in := deliveryInput(r, false)
+	in.Sessions[0].Stages = []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "merge", Tool: "opencode"}}
+	return in
+}
+
+// Every criterion passed in the verify stage and there is no pull request to
+// be red: Gaffer accepts, records that it did, and the merge still waits for
+// its own approval. With a check failing on the reviewed commit it does not.
+func TestGafferAcceptsADeliveryEveryCriterionOfWhichPassed(t *testing.T) {
+	r := outcomeFixture(t)
+	passed := `[{"criterion":1,"verdict":"passed","note":"Opened export.csv."},{"criterion":2,"verdict":"passed","note":"Amounts read 12.50."}]`
+	verdictModel(r, func() string { return passed })
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, verifyInput(r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := driveStages(t, r, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "ready_to_merge" || p.State == "delivery_review"
+	})
+	if p.State != "ready_to_merge" || !p.DeliveryAccepted || p.MergeApproved || len(p.Deliveries) != 1 {
+		t.Fatalf("not accepted by Gaffer: state %s note %q deliveries %+v", p.State, p.Note, p.Deliveries)
+	}
+	if d := p.Deliveries[0]; d.Decision != "accept" || d.ByName != gafferName || d.By != 0 || d.Commit != fixedHead || d.Statuses[p.Criteria[0].ID] != CriterionPassed {
+		t.Fatalf("the decision: %+v", d)
+	}
+
+	// The same, with GitHub's check of the reviewed commit failing.
+	red := outcomeFixture(t)
+	verdictModel(red, func() string { return passed })
+	red.starter.work = func(string, bool) (terminalproto.InspectResult, error) {
+		pull := &terminalproto.InspectPull{Number: 3, URL: "https://github.com/acme/billing/pull/3", State: "OPEN", HeadOID: fixedHead, Checks: []terminalproto.InspectCheck{{Name: "test", State: "FAILURE"}}}
+		return terminalproto.InspectResult{Repo: true, Head: fixedHead, Remote: "acme/billing", Pull: pull}, nil
+	}
+	red.s.StartGoalSupervisor()
+	created, err = red.s.CreateOutcome(red.p.UserID, verifyInput(red))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = driveStages(t, red, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "checks")
+	})
+	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "GitHub's checks of this commit are not all green") {
+		t.Fatalf("accepted with a red check: state %s note %q", p.State, p.Note)
+	}
+
+	// The same, with a GitHub repository whose pull request could not be
+	// looked up: that is not "no pull request", so nothing is accepted.
+	unread := outcomeFixture(t)
+	verdictModel(unread, func() string { return passed })
+	unread.starter.work = func(string, bool) (terminalproto.InspectResult, error) {
+		return terminalproto.InspectResult{Repo: true, Head: fixedHead, Remote: "acme/billing", Reason: "github_unavailable"}, nil
+	}
+	unread.s.StartGoalSupervisor()
+	created, err = unread.s.CreateOutcome(unread.p.UserID, verifyInput(unread))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = driveStages(t, unread, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "GitHub")
+	})
+	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "GitHub could not be asked") {
+		t.Fatalf("accepted without GitHub's answer: state %s note %q", p.State, p.Note)
+	}
+}
+
+// Verdicts are given against the criteria as the verify review read them. A
+// criterion reworded while that review runs is not credited with a verdict
+// given for its old words, so Gaffer accepts nothing on it.
+func TestVerdictsOnCriteriaEditedDuringTheReviewAreNotKept(t *testing.T) {
+	r := outcomeFixture(t)
+	var mu sync.Mutex
+	outcome, edited := "", false
+	r.reply = func(w http.ResponseWriter, req *http.Request) {
+		raw, _ := io.ReadAll(req.Body)
+		mu.Lock()
+		id := outcome
+		edit := !edited && strings.Contains(string(raw), "Acceptance criteria:")
+		edited = edited || edit
+		mu.Unlock()
+		if edit {
+			v := r.review(t, id)
+			in := DeliveryCriteriaInput{CriteriaRevision: v.CriteriaRevision, Criteria: []CriterionInput{{ID: v.Criteria[0].ID, Text: v.Criteria[0].Text}, {ID: v.Criteria[1].ID, Text: "Amounts keep two decimal places, also for refunds."}}}
+			if _, err := r.s.SetDeliveryCriteria(context.Background(), r.p.UserID, id, "a", in); err != nil {
+				t.Errorf("edit during the review: %v", err)
+			}
+		}
+		args := `{"summary":"Done.","verdicts":[{"criterion":1,"verdict":"passed","note":"Opened export.csv."},{"criterion":2,"verdict":"passed","note":"Amounts read 12.50."}]}`
+		call, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "h1", "type": "function", "function": map[string]any{"name": "hand_over", "arguments": args}}}}, "finish_reason": "tool_calls"}}})
+		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", call)
+	}
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, verifyInput(r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	outcome = created.ID
+	mu.Unlock()
+	p := driveStages(t, r, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "could not check")
+	})
+	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || len(p.Evidence) != 0 {
+		t.Fatalf("verdicts given for the old words were kept: state %s note %q evidence %+v", p.State, p.Note, p.Evidence)
+	}
+}
+
+// A criterion that needs work is sent back to the work by the verify stage,
+// saying which, twice; then the delivery is the person's, with a note why.
+func TestTheVerifyStageSendsWorkBackTwiceThenStopsForThePerson(t *testing.T) {
+	r := outcomeFixture(t)
+	verdictModel(r, func() string {
+		return `[{"criterion":1,"verdict":"passed","note":"Opened export.csv."},{"criterion":2,"verdict":"needs_work","note":"Refunds show three decimal places."}]`
+	})
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, verifyInput(r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := driveStages(t, r, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "delivery_review" && strings.Contains(p.Note, "after 2 rounds")
+	})
+	if p.VerifyRounds != 2 || p.DeliveryAccepted || len(p.Deliveries) != 2 || p.Stage != 2 {
+		t.Fatalf("after two rounds: rounds %d deliveries %+v stage %d", p.VerifyRounds, p.Deliveries, p.Stage)
+	}
+	for i, d := range p.Deliveries {
+		if d.Decision != "send_back" || d.ByName != gafferName || d.Stage != "code" || len(d.Failed) != 1 || d.Failed[0] != p.Criteria[1].ID || !strings.Contains(d.Notes, "criterion 2") {
+			t.Fatalf("send-back %d: %+v", i, d)
+		}
+	}
+	if !strings.Contains(p.Note, "criterion 2 needing work") {
+		t.Fatalf("note: %q", p.Note)
+	}
+	// The code stage was told why, by the verify stage, with the verify agent's words.
+	launches := r.starter.asked()
+	if len(launches) != 6 {
+		t.Fatalf("launches: %d, want code, verify and two rounds of both", len(launches))
+	}
+	if prompt := launches[2].Prompt; !strings.Contains(prompt, "Sent back from the verify stage of commit "+fixedHead[:12]) || !strings.Contains(prompt, "2. Amounts keep two decimal places. (reviewer: Refunds show three decimal places.)") {
+		t.Fatalf("rework prompt: %q", prompt)
 	}
 }

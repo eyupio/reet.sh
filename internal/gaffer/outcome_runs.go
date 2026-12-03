@@ -3,6 +3,7 @@ package gaffer
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -259,6 +260,24 @@ func stageTakesParts(kind string) bool {
 	return false
 }
 
+// WithVerifyStage gives a pipeline with criteria its verify stage, after the
+// work and before a closing merge, unless its plan or pathway placed one. A
+// pipeline whose only stage is the merge gets none: it is refused for its
+// criteria instead.
+func WithVerifyStage(stages []OutcomeStageInput, criteria bool) []OutcomeStageInput {
+	if !criteria || slices.ContainsFunc(stages, func(st OutcomeStageInput) bool { return st.Kind == "verify" }) {
+		return stages
+	}
+	at := len(stages)
+	if at > 0 && stages[at-1].Kind == "merge" {
+		at--
+	}
+	if at == 0 {
+		return stages
+	}
+	return slices.Insert(slices.Clone(stages), at, OutcomeStageInput{Kind: "verify"})
+}
+
 // StageTiers are how demanding a stage can be judged to be, lightest first.
 var StageTiers = []string{"light", "standard", "heavy"}
 
@@ -272,7 +291,7 @@ func DefaultStageTier(kind string) string {
 	switch kind {
 	case "plan", "design", "review":
 		return "heavy"
-	case "code", "test", "custom":
+	case "code", "test", "verify", "custom":
 		return "standard"
 	}
 	return "light"
@@ -292,6 +311,7 @@ var stageWork = map[string]string{
 	"test":    "Run the project's full checks and tests for this branch. Fix failures this work caused, and report any that look unrelated.",
 	"pr":      "Raise a pull request for this branch with an accurate title and description of what changed and how it was checked.",
 	"babysit": "Look after the pull request until it is ready: fix failing checks, answer and address review comments, and resolve conflicts with the base branch.",
+	"verify":  "Check the finished work against each acceptance criterion below, as someone who did not write it. Change nothing: no edits, no commits. For each criterion, by its number, say passed, needs work or cannot check, and what you looked at: a file and line, a command and its output, or a check by name.",
 	"merge":   "Merge the pull request, but only once every check passes, no review thread is open and there are no conflicts. If any of those is not true, fix it first or bring it back to me.",
 }
 
@@ -333,6 +353,7 @@ var stageDeliverable = map[string]string{
 	"test":    "the checks and tests run, with their results reported",
 	"pr":      "the pull request raised, with its link",
 	"babysit": "a pull request with passing checks, no open review thread and no conflict",
+	"verify":  "a verdict for every acceptance criterion, each with what you looked at, as text in this session",
 	"merge":   "the pull request merged",
 	"custom":  "what this stage’s instructions ask for",
 }
@@ -713,6 +734,7 @@ func outcomePieces(items []OutcomeSession, tool, model, provider string, crew st
 			piece.AutoMerge = *item.AutoMerge
 		}
 		last, parts := -1, map[string]bool{}
+		item.Stages = WithVerifyStage(item.Stages, len(item.Criteria) > 0)
 		if len(item.Stages) > MaxPipelineStages {
 			return nil, invalid("sessions", "“"+title+"” has too many stages and parts. Keep it to "+strconv.Itoa(MaxPipelineStages)+".")
 		}
@@ -1373,24 +1395,49 @@ func (s *Service) runOutcome(ctx context.Context, uid int64, id string) {
 // pipelineStage reports whether this conversation's goal is the stage in hand
 // of a pipeline. It reads the store only.
 func (s *Service) pipelineStage(uid int64, conversation string) bool {
+	_, ok := s.followedStage(uid, conversation)
+	return ok
+}
+
+// verifyCriteria are the criteria a verify stage in hand reports on, or nil
+// when the conversation's stage is not one.
+func (s *Service) verifyCriteria(uid int64, conversation string) []store.GafferCriterion {
+	piece, ok := s.followedStage(uid, conversation)
+	if !ok || piece.Stage >= len(piece.Stages) || piece.Stages[piece.Stage].Kind != "verify" || len(piece.Criteria) == 0 {
+		return nil
+	}
+	return piece.Criteria
+}
+
+// followedStage is the pipeline whose stage in hand the conversation follows.
+func (s *Service) followedStage(uid int64, conversation string) (store.GafferOutcomeSession, bool) {
 	rows, err := s.store.GafferOutcomesFor(uid)
 	if err != nil {
-		return false
+		return store.GafferOutcomeSession{}, false
 	}
 	for _, o := range rows {
 		for _, piece := range o.Sessions {
 			if piece.State == "following" && len(piece.Stages) > 0 && piece.ConversationID == conversation {
-				return true
+				return piece, true
 			}
 		}
 	}
-	return false
+	return store.GafferOutcomeSession{}, false
 }
 
 // stageHandedOver records that Gaffer's review found the stage in hand
 // finished, closes that stage's goal and asks the controller for the next
 // stage. Gaffer's model chose none of what follows.
 func (s *Service) stageHandedOver(uid int64, conversation, summary, by string) {
+	s.handOverStage(uid, conversation, summary, by, nil, nil)
+}
+
+// handOverStage is stageHandedOver with what a verify stage's review said of
+// each criterion, which is recorded as evidence as the stage closes. Nil
+// verdicts, as from the person moving a pipeline on, record nothing. reviewed
+// is the criteria the verdicts were given against, by number: verdicts on
+// criteria edited since are not kept.
+func (s *Service) handOverStage(uid int64, conversation, summary, by string, reviewed []store.GafferCriterion, verdicts []stageVerdict) {
 	rows, err := s.store.GafferOutcomesFor(uid)
 	if err != nil {
 		return
@@ -1407,6 +1454,11 @@ func (s *Service) stageHandedOver(uid int64, conversation, summary, by string) {
 			used, _ := s.store.GafferGoalFor(uid, conversation)
 			// What the stage's agent reported using is kept with the stage, like Gaffer's own figures.
 			agent, agentReported := s.stageAgentUsage(uid, piece, piece.Stage)
+			var evidence []store.GafferEvidence
+			if verdicts != nil && piece.Stage < len(piece.Stages) && piece.Stages[piece.Stage].Kind == "verify" && slices.Equal(reviewed, piece.Criteria) {
+				// Read before the write, which must not wait on the machine.
+				evidence = s.verifyEvidence(o, piece, verdicts)
+			}
 			handed := false
 			_, err = s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
 				handed = false
@@ -1414,6 +1466,18 @@ func (s *Service) stageHandedOver(uid int64, conversation, summary, by string) {
 					row := &o.Sessions[i]
 					if row.Key != key || row.State != "following" || row.ConversationID != conversation || row.Stage >= len(row.Stages) {
 						continue
+					}
+					// Verdicts on criteria reworded meanwhile are not kept: they
+					// would be shown against words they were not given for.
+					if len(evidence) > 0 && row.Stage == piece.Stage && row.CriteriaRevision == evidence[0].CriteriaRevision {
+						kept := *row
+						for _, ev := range evidence {
+							if !addEvidence(&kept, ev) {
+								kept.Evidence = row.Evidence
+								break
+							}
+						}
+						row.Evidence = kept.Evidence
 					}
 					row.Stages[row.Stage].State, row.Stages[row.Stage].Summary, row.Stages[row.Stage].EndedAt = "done", clipBytes(summary, maxHandoverBytes), time.Now().UnixMilli()
 					row.Stages[row.Stage].ClosedBy = by
@@ -1511,11 +1575,26 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 		// The merge stage was approved while its predecessor's handover was already recorded.
 		next = item.Stage
 	}
+	// review stops the pipeline for its delivery review. Arriving from a
+	// verify stage just handed over, Gaffer then decides what its evidence allows.
+	verified := item.Stage < len(item.Stages) && item.Stages[item.Stage].Kind == "verify" && item.Stages[item.Stage].State == "done"
+	review := func(more func(*store.GafferOutcomeSession)) bool {
+		ok := set("delivery_review", deliveryWaitNote, func(row *store.GafferOutcomeSession) {
+			row.ReviewRevision++
+			if more != nil {
+				more(row)
+			}
+		})
+		if ok && wrote && verified {
+			s.verifyDecides(ctx, uid, o.ID, item.Key)
+		}
+		return ok
+	}
 	if next >= len(item.Stages) {
-		// Work the person agreed criteria for is theirs to accept before it is
+		// Work the person agreed criteria for is accepted before it is
 		// called finished.
 		if awaitsDelivery(item) {
-			return set("delivery_review", deliveryWaitNote, func(row *store.GafferOutcomeSession) { row.ReviewRevision++ })
+			return review(nil)
 		}
 		if !set("done", "Every stage is done. Check the result; only you mark the work complete.", nil) {
 			return false
@@ -1529,7 +1608,7 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 	// The delivery is accepted before anything merges, whoever decides the
 	// merge: accepting it is not approving the merge, which is asked next.
 	if stage.Kind == "merge" && awaitsDelivery(item) {
-		return set("delivery_review", deliveryWaitNote, func(row *store.GafferOutcomeSession) { row.Stage = next; row.ReviewRevision++ })
+		return review(func(row *store.GafferOutcomeSession) { row.Stage = next })
 	}
 	if stage.Kind == "merge" && !item.MergeApproved && !MergesByItself(o, item) {
 		return set("ready_to_merge", mergeWaitNote(item), func(row *store.GafferOutcomeSession) { row.Stage = next })

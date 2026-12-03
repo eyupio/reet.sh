@@ -814,7 +814,8 @@ try{
       const criteria=pipes.locator('details.sheet-criteria')
       await expect(criteria.locator('summary')).toHaveText('2 acceptance criteria')
       await expect(dialog.locator('p.launch')).toContainText('On workshop: 6 of 6 stages ready.')
-      await expect(dialog.locator('.sheet-start')).toHaveText('Approvals: Ask me · Decisions: Ask me')
+      await expect(dialog.locator('details.sheet-launch > summary')).toHaveText('Approvals: Ask me · Decisions: Ask me Change')
+      await expect(dialog.getByRole('radiogroup',{name:'Approvals',exact:true})).not.toBeVisible()
       await expect(dialog.getByText('A work order cannot switch on YOLO, folder trust or a merge by itself.',{exact:true})).toBeVisible()
       // Nothing of the full review is here: no rows to edit, no crew editor.
       await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toHaveCount(0)
@@ -871,6 +872,42 @@ try{
     expect(added[0]).toEqual(added[1])
   }
   console.log('ok - the sheet and the full review send the same request')
+
+  // A work order from an outside agent starts with the choices a Gaffer plan starts with: YOLO (after its confirmation),
+  // who decides, limits, reporting and merging are all on the sheet, and what is chosen there is what is sent.
+  {
+    const {f,w,page,dialog}=await open(1440,'light')
+    try{
+      await paste(dialog,example)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await dialog.locator('details.sheet-launch > summary').click()
+      const approvals=dialog.getByRole('radiogroup',{name:'Approvals',exact:true})
+      await expect(approvals.getByRole('radio',{name:'Ask me',exact:true})).toBeChecked()
+      await approvals.getByRole('radio',{name:'YOLO',exact:true}).click()
+      const confirm=page.getByRole('alertdialog',{name:'Turn on YOLO for this launch?',exact:true})
+      await confirm.getByRole('button',{name:'Turn on YOLO',exact:true}).click()
+      await expect(approvals.getByRole('radio',{name:'YOLO',exact:true})).toBeChecked()
+      await dialog.getByRole('radiogroup',{name:'Decisions',exact:true}).getByRole('radio',{name:'Gaffer decides',exact:true}).check()
+      // Choosing does not fold the section away again.
+      await expect(approvals).toBeVisible()
+      await expect(dialog.locator('details.sheet-launch > summary')).toHaveText('Approvals: YOLO · Decisions: Gaffer decides Change')
+      // A limit out of range holds Approve and says where to fix it; a good one is sent.
+      const approve=dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true})
+      await dialog.locator('details.limit-editor:not(.sheet-launch) > summary').click()
+      const reviews=dialog.getByRole('spinbutton',{name:'Review budget',exact:true})
+      await reviews.fill('0')
+      await expect(approve).toBeDisabled()
+      await expect(dialog.getByText('Choose a whole number of reviews from 1 to 48 and hours from 1 to 168, under Approvals above.',{exact:true})).toBeVisible()
+      await expect(dialog.getByRole('button',{name:'Edit the plan',exact:true})).not.toHaveClass(/primary/)
+      await reviews.fill('7')
+      await expect(approve).toBeEnabled()
+      await approve.click()
+      await expect.poll(()=>f.box.approved.length).toBe(1)
+      expect(f.box.approved[0]).toMatchObject({yolo:true,automation:true,trust:false,autoMerge:false,maxReviews:7})
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - YOLO and the other launch choices are on the sheet')
 
   // The sheet steps aside for the full review by itself, with one line saying why, when the plan needs a choice it does
   // not offer or what it would say could not be read. (A stage that cannot start is the noCodex case above.)

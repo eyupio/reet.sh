@@ -500,8 +500,11 @@
     : '')
   $effect(() => { const why = asideReason; if (why) untrack(() => { asideWhy = why; view = 'full'; void tick().then(() => asideLine?.focus()) }) })
   // Something the sheet cannot change holds Approve: the sheet says so, and Edit the plan is its primary action. A crew
-  // still being read, or a machine waiting to be unlocked, only waits.
-  const sheetHeld = $derived(!!approveBlocker && !waitOnly && crewRead !== 'reading' || (!adding && !limitsOk))
+  // still being read, or a machine waiting to be unlocked, only waits. The limits can be changed on the sheet, so they do not count.
+  const sheetHeld = $derived(!!approveBlocker && !waitOnly && crewRead !== 'reading')
+  // The sheet's launch choices are folded; limits that are not whole numbers in range open them, where they are fixed.
+  let launchOpen = $state(false)
+  $effect(() => { if (!limitsOk) launchOpen = true })
   // The status by Approve is one element for good, so that a blocker clearing is announced as well as one appearing.
   let blockerSeen = $state(false)
   $effect(() => { if (step !== 'plan') blockerSeen = false; else if (approveBlocker) blockerSeen = true })
@@ -1159,9 +1162,14 @@
       </li>{/each}</ul>{/if}
       {@render steeringRows()}
       {#if sessions.length && launch.ready + launch.look + launch.blocked + launch.reading}<p class="launch" class:look={launch.look > 0 || launch.waiting > 0} class:ok={!launch.look && !launch.waiting && !launch.reading}><span aria-hidden="true">{launch.waiting ? '!' : launch.look ? '!' : launch.reading ? '…' : '✓'}</span> On {machine?.host || 'the machine'}: {launch.text}{launch.look ? ' Edit the plan to read what to look at.' : ''}</p>{/if}
-      {#if sessions.length}<p class="sheet-start">Approvals: {(adding ? adding.yolo : yolo) ? 'YOLO' : 'Ask me'} · Decisions: {(adding ? adding.automation : automation) ? 'Gaffer decides' : 'Ask me'}{#if !adding && autoMerge && hasMerge} · Merges by itself when green{/if}</p>
+      {#if sessions.length}
+        <!-- A new outcome's access is the person's to choose, as when Gaffer plans: the same controls, folded under the line that says what they are. Adding to a running outcome keeps the outcome's own. -->
+        {#if adding}<p class="sheet-start">Approvals: {adding.yolo ? 'YOLO' : 'Ask me'} · Decisions: {adding.automation ? 'Gaffer decides' : 'Ask me'}</p>
+        {:else}<details class="limit-editor sheet-launch" bind:open={launchOpen}><summary>Approvals: {yolo ? 'YOLO' : 'Ask me'} · Decisions: {automation ? 'Gaffer decides' : 'Ask me'}{#if autoMerge && hasMerge} · Merges by itself when green{/if} <span>Change</span></summary>
+          {@render launchChoices()}
+        </details>{/if}
         <p class="hint">A work order cannot switch on YOLO, folder trust or a merge by itself.</p>{/if}
-      <p class="status" class:warning={sheetHeld} class:hint={!sheetHeld} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (!adding && !limitsOk ? 'Choose a whole number of reviews from 1 to 48 and hours from 1 to 168. Edit the plan to change them.' : '')} /></p>
+      <p class="status" class:warning={sheetHeld || (!adding && !limitsOk)} class:hint={!sheetHeld && (adding || limitsOk)} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (!adding && !limitsOk ? 'Choose a whole number of reviews from 1 to 48 and hours from 1 to 168, under Approvals above.' : '')} /></p>
       {#if closed || startError}<p class="warning" role="alert" tabindex="-1" bind:this={errorLine}>{closed || startError}</p>{/if}
       <div class="actions">
         <button class="btn" class:primary={!sheetHeld} type="button" disabled={busy || planning || !!approveBlocker || !!closed || (!adding && !limitsOk)} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void (adding ? addToOutcome() : approve())}>{adding ? addLabel : startLabel}</button>

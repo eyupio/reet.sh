@@ -59,6 +59,10 @@ $effect(() => {
   if (record.revision > outcome.revision) outcome = record
 })
 $effect(() => {
+  // The stages line can pick another stage while this panel stays open.
+  selected = at
+})
+$effect(() => {
   if (stages.length) selected = Math.min(selected, stages.length - 1)
 })
 $effect(() => {

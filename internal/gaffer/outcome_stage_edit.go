@@ -91,6 +91,10 @@ func (s *Service) SetPipelineStage(uid int64, id, key string, index int, worker 
 				stage.EffortNotOffered = ""
 			}
 			stage.Tool, stage.Model, stage.Effort, stage.Provider = worker.Tool, worker.Model, effort, worker.Provider
+			// The person's choice is now the stage's first choice, so drop the
+			// balance record made for the old one; otherwise the next start
+			// would restore it instead of what was chosen here.
+			stage.First, stage.Balanced = nil, ""
 			stage.FromCrew, stage.TierFrom, stage.TierWhy, stage.TierWhyFrom = false, "", "", ""
 			row.UpdatedAt = time.Now().UnixMilli()
 			return true
@@ -313,6 +317,8 @@ func removableStageRefusal(row store.GafferOutcomeSession, index int) error {
 		return invalid("stage", "This pipeline is done, so its stages cannot be changed.")
 	case index < 0 || index >= len(row.Stages):
 		return invalid("index", "That stage is not part of this pipeline.")
+	case row.PathwayID != "":
+		return invalid("stage", "This pipeline's stages come from a pathway, so they cannot be changed.")
 	case index == row.Stage:
 		return invalid("stage", "The stage in hand cannot be removed.")
 	case index < row.Stage || row.Stages[index].State == "done":

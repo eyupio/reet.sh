@@ -57,7 +57,7 @@ func stageAt(t *testing.T, o store.GafferOutcome, index int) store.GafferOutcome
 func TestSetPipelineStageChangesAStageStillToCome(t *testing.T) {
 	r, o := stageOutcome(t, []store.GafferOutcomeStage{
 		{Kind: "code", Tool: "opencode", Model: "cheap/coder", State: "running", SessionID: strings.Repeat("d", 48), ConversationID: "conv", RequestID: strings.Repeat("1", 32)},
-		{Kind: "review", Tool: "opencode", Model: "old/reviewer", SessionID: "kept", ConversationID: "kept-conv", RequestID: strings.Repeat("2", 32), Tier: "heavy", TierWhy: "deep", TierWhyFrom: "work-order", TierFrom: "standard", FromCrew: true, AppliedModel: "read/back", ChoiceCheck: "applied"},
+		{Kind: "review", Tool: "opencode", Model: "old/reviewer", SessionID: "kept", ConversationID: "kept-conv", RequestID: strings.Repeat("2", 32), Tier: "heavy", TierWhy: "deep", TierWhyFrom: "work-order", TierFrom: "standard", FromCrew: true, AppliedModel: "read/back", ChoiceCheck: "applied", First: &store.GafferStageAgent{Tool: "opencode", Model: "old/reviewer"}, Balanced: "old plan low"},
 	}, "following", 0)
 	got, err := r.s.SetPipelineStage(r.p.UserID, o.ID, "a", 1, StageWorker{Tool: "codex", Model: "new/model", Effort: "low"}, o.Revision)
 	if err != nil {
@@ -72,6 +72,9 @@ func TestSetPipelineStageChangesAStageStillToCome(t *testing.T) {
 	}
 	if stage.FromCrew || stage.TierFrom != "" || stage.TierWhy != "" || stage.TierWhyFrom != "" {
 		t.Fatalf("tier reason left behind: %+v", stage)
+	}
+	if stage.First != nil || stage.Balanced != "" {
+		t.Fatalf("old balance choice left behind: %+v", stage)
 	}
 	if before := stageAt(t, got, 0); before.Model != "cheap/coder" || before.SessionID != strings.Repeat("d", 48) {
 		t.Fatalf("another stage changed: %+v", before)
@@ -436,6 +439,11 @@ func TestRemovePipelineStageRefusesWhatItCannotRemove(t *testing.T) {
 		"done pipeline": {
 			stages: []store.GafferOutcomeStage{{Kind: "code", Tool: "opencode", State: "done"}},
 			state:  "done", at: 1, index: 0, want: "done",
+		},
+		"pathway pipeline": {
+			stages: []store.GafferOutcomeStage{{Kind: "code", Tool: "opencode", State: "running", SessionID: "s"}, {Kind: "pr", Tool: "opencode", State: "pending"}},
+			state:  "following", at: 0, index: 1, want: "pathway",
+			tweak: func(o *store.GafferOutcome) { o.Sessions[0].PathwayID, o.Sessions[0].PathwayName = "pw1", "Careful" },
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

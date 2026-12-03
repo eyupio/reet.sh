@@ -1,12 +1,15 @@
 package store
 
 import (
+	"database/sql"
 	"testing"
 	"time"
 )
 
 // A worker's turn ending, or a question being answered, must not wait out the 15 second look the goal last chose.
 // QuickenGafferGoals makes only the goals that are still following that one session due, and moves nothing else.
+// A change that is not the end of a turn (a wait ending, a turn starting) gives an active goal nothing to do, so it
+// moves only a goal held for the person.
 func TestAWorkersChangeMakesOnlyItsFollowingGoalsDueAtOnce(t *testing.T) {
 	s := newStore(t)
 	uid := limitUser(t, s, "wake@example.test")
@@ -21,7 +24,7 @@ func TestAWorkersChangeMakesOnlyItsFollowingGoalsDueAtOnce(t *testing.T) {
 
 	at := time.Now().UnixMilli()
 	for _, g := range []GafferGoal{active, held} {
-		n, err := s.QuickenGafferGoals(uid, g.SessionID, at)
+		n, err := s.QuickenGafferGoals(uid, g.SessionID, at, true)
 		if err != nil || n != 1 {
 			t.Fatal("goal not made due", g.SessionID, n, err)
 		}
@@ -32,7 +35,7 @@ func TestAWorkersChangeMakesOnlyItsFollowingGoalsDueAtOnce(t *testing.T) {
 		}
 	}
 	for _, g := range []GafferGoal{needsYou, reviewing, stopped} {
-		if n, err := s.QuickenGafferGoals(uid, g.SessionID, at); err != nil || n != 0 {
+		if n, err := s.QuickenGafferGoals(uid, g.SessionID, at, true); err != nil || n != 0 {
 			t.Fatal("a goal that is not following the worker was woken", g.State, n, err)
 		}
 		if after, _ := s.GafferGoalFor(uid, g.ConversationID); after.NextAt != later {
@@ -43,12 +46,25 @@ func TestAWorkersChangeMakesOnlyItsFollowingGoalsDueAtOnce(t *testing.T) {
 		t.Fatal("another session's goal was woken", after.NextAt)
 	}
 	// Already due: nothing to change, nothing counted.
-	if n, err := s.QuickenGafferGoals(uid, active.SessionID, at+1); err != nil || n != 0 {
+	if n, err := s.QuickenGafferGoals(uid, active.SessionID, at+1, true); err != nil || n != 0 {
 		t.Fatal("a due goal was counted again", n, err)
 	}
 	// The supervisor's own query now finds exactly the two that were woken.
 	due, err := s.DueGafferGoals(at)
 	if err != nil || len(due) != 2 {
 		t.Fatal("due goals", len(due), err)
+	}
+	// A change that does not end a turn leaves an active goal alone and still moves a held one.
+	again := time.Now().Add(time.Hour).UnixMilli()
+	for _, g := range []GafferGoal{active, held} {
+		if err := s.withTx(func(tx *sql.Tx) error { g.NextAt = again; return setGoalNextLook(tx, g, again) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := s.QuickenGafferGoals(uid, active.SessionID, at, false); err != nil || n != 0 {
+		t.Fatal("a turn that has not ended woke an active goal", n, err)
+	}
+	if n, err := s.QuickenGafferGoals(uid, held.SessionID, at, false); err != nil || n != 1 {
+		t.Fatal("a wait that ended did not wake the held goal", n, err)
 	}
 }

@@ -213,14 +213,23 @@ func (s *Service) ControlGoal(uid int64, cid string, revision int64, action stri
 	return s.Goal(uid, cid)
 }
 
-// WorkerChanged is told that a working chat's state was stored: a turn began or
-// ended, or an approval or question was asked or answered. The goals following
-// that session are looked at now. Without it a goal waits out the look it last
-// chose (15 seconds) and then the next supervisor tick. The look makes no model
-// request unless the worker has made progress that Gaffer has not reviewed.
-func (s *Service) WorkerChanged(uid int64, session string) {
-	if n, err := s.store.QuickenGafferGoals(uid, session, time.Now().UnixMilli()); err == nil && n > 0 {
-		s.wakeGoals()
+// workerSettle is how long after a worker's change Gaffer looks. A message queued
+// for the worker is sent a second after its turn ends, so a look any sooner
+// would review a pause between two turns. A variable so tests can shorten it.
+var workerSettle = 2 * time.Second
+
+// WorkerChanged is told that a working chat's state changed, and what it is
+// now: a turn began or ended, or an approval or question was asked or answered.
+// The goals following that session are looked at after workerSettle. Without it
+// a goal waits out the look it last chose (15 seconds) and then the next
+// supervisor tick. A turn that is over gives an active goal something to do; a
+// turn that began, or a wait that ended, matters only to a goal held for the
+// person's answer. A YOLO agent asks and answers an approval for every tool it
+// uses, so waking active goals on those would look at the worker each time.
+func (s *Service) WorkerChanged(uid int64, session, state string) {
+	over := state != "working" && state != "waiting" && state != "starting" && state != "background"
+	if n, err := s.store.QuickenGafferGoals(uid, session, time.Now().Add(workerSettle).UnixMilli(), over); err == nil && n > 0 {
+		time.AfterFunc(workerSettle, s.wakeGoals)
 	}
 }
 func (s *Service) wakeGoals() {

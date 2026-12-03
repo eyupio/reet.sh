@@ -163,6 +163,8 @@ type chatLog struct {
 	updatedAt   int64
 	completedAt int64
 	lastState   string
+	// told is the last state OnChatChange heard of, so one that is stored again unchanged is not told twice.
+	told string
 	// backgroundAt is when the chat began holding work its ended turn left
 	// running; heldTimer ends that hold at the limit if no word comes.
 	backgroundAt int64
@@ -955,14 +957,19 @@ func (b *Broker) saveChatAttention(uid int64, session string, l *chatLog) {
 	}
 	actAt, waitAt := l.updatedAt, l.waitingAt
 	st, compAt, held := l.lastState, l.completedAt, l.heldSinceLocked()
+	changed := st != l.told
+	l.told = st
 	l.mu.Unlock()
 	_ = b.st.SetTerminalChatStateFor(uid, session, actAt, waitAt, st, compAt, held)
+	if !changed {
+		return
+	}
 	// Told after the state is stored, so whoever looks finds it.
 	b.mu.Lock()
-	changed := b.chatChanged
+	hear := b.chatChanged
 	b.mu.Unlock()
-	if changed != nil {
-		changed(uid, session)
+	if hear != nil {
+		hear(uid, session, st)
 	}
 }
 

@@ -780,8 +780,9 @@ func TestAStoppedWaitNeedsALookNotAReview(t *testing.T) {
 	}
 }
 
-// A goal that found nothing new put its next look 15 seconds off. The worker's own change (its turn ending, an
-// approval answered) brings that look forward at once, and wakes the supervisor to take it.
+// A goal that found nothing new put its next look 15 seconds off. The end of the worker's turn brings that look
+// forward, after a short settle so a message queued for the worker starts its next turn first, and wakes the
+// supervisor to take it. A change that does not end a turn leaves the goal alone.
 func TestAWorkersChangeBringsItsGoalsNextLookForward(t *testing.T) {
 	s, st, p := settingsFixture(t)
 	s.SetWorker(&goalWorker{fakeWorker: fakeWorker{st: st}, accept: true})
@@ -789,26 +790,35 @@ func TestAWorkersChangeBringsItsGoalsNextLookForward(t *testing.T) {
 	fake := fakeGoalProvider(&calls)
 	defer fake.Close()
 	_, g := goalFixture(t, s, st, p, fake.URL, 2)
+	was := workerSettle
+	workerSettle = 100 * time.Millisecond
+	t.Cleanup(func() { workerSettle = was })
 	s.reviewDueGoals(context.Background())
 	waiting, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
 	if waiting.NextAt <= time.Now().UnixMilli()+5000 {
 		t.Fatal("the idle goal was not put off", waiting.NextAt)
 	}
 	s.goalWake = make(chan struct{}, 1)
-	s.WorkerChanged(p.UserID, g.SessionID)
-	if due, err := st.DueGafferGoals(time.Now().UnixMilli()); err != nil || len(due) != 1 || due[0].ID != g.ID {
-		t.Fatal("the goal was not made due", due, err)
+	// A turn starting, or a wait ending, is nothing for an active goal to act on.
+	s.WorkerChanged(p.UserID, g.SessionID, "working")
+	if again, _ := st.GafferGoalFor(p.UserID, g.ConversationID); again.NextAt != waiting.NextAt || len(s.goalWake) != 0 {
+		t.Fatal("a turn that had not ended moved the goal", again.NextAt, waiting.NextAt)
+	}
+	// Another session's change moves nothing.
+	s.WorkerChanged(p.UserID, "no-such-session", "finished")
+	if again, _ := st.GafferGoalFor(p.UserID, g.ConversationID); again.NextAt != waiting.NextAt || len(s.goalWake) != 0 {
+		t.Fatal("a change in another session moved this goal", again.NextAt, waiting.NextAt)
+	}
+	s.WorkerChanged(p.UserID, g.SessionID, "finished")
+	if due, _ := st.DueGafferGoals(time.Now().UnixMilli()); len(due) != 0 {
+		t.Fatal("the goal was looked at before the settle", due)
 	}
 	select {
 	case <-s.goalWake:
-	default:
+	case <-time.After(5 * time.Second):
 		t.Fatal("the supervisor was not woken")
 	}
-	// Another session's change moves nothing.
-	other, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
-	s.reviewDueGoals(context.Background())
-	s.WorkerChanged(p.UserID, "no-such-session")
-	if again, _ := st.GafferGoalFor(p.UserID, g.ConversationID); again.NextAt < other.NextAt || len(s.goalWake) != 0 {
-		t.Fatal("a change in another session woke this goal", again.NextAt, other.NextAt)
+	if due, err := st.DueGafferGoals(time.Now().UnixMilli()); err != nil || len(due) != 1 || due[0].ID != g.ID {
+		t.Fatal("the goal was not due when the supervisor woke", due, err)
 	}
 }

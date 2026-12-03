@@ -104,10 +104,14 @@ jobs:
       - name: Install browser smoke-test dependencies
         run: |
           pip install -r scripts/requirements-docs-browser.txt
-          python -m playwright install --with-deps chromium
+          # Google Chrome stable, the browser GitHub's runners have and the browser suites use (POOL-CHROME-1).
+          if ! command -v google-chrome >/dev/null; then
+            python -m playwright install --with-deps chrome
+          fi
+          google-chrome --version
 
       - name: Check search, navigation and responsive layouts in Chromium
-        run: python scripts/check-docs-browser.py
+        run: python scripts/check-docs-browser.py --browser-executable "$(command -v google-chrome)"
 
       - uses: actions/upload-pages-artifact@v5
         with:

@@ -224,7 +224,7 @@ func TestADeliveryIsNotAcceptedWhileItsMachineCannotBeReached(t *testing.T) {
 		t.Fatal(err)
 	}
 	toReview(t, r, created.ID)
-	v := r.review(t, created.ID)
+	v := r.evidenced(t, created.ID, r.review(t, created.ID), 200)
 	r.headUnreadable(true)
 	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(v, "accept", 1)); conflictCode(err) != "delivery_head_unverified" {
 		t.Fatalf("accept while unreachable: %v", err)
@@ -251,7 +251,7 @@ func TestAnApprovedMergeWhoseHeadCannotBeReadGoesBackToReviewAndStartsNothing(t 
 		t.Fatal(err)
 	}
 	toReview(t, r, created.ID)
-	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.review(t, created.ID), "accept", 1)); err != nil {
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 200), "accept", 1)); err != nil {
 		t.Fatal(err)
 	}
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
@@ -264,7 +264,7 @@ func TestAnApprovedMergeWhoseHeadCannotBeReadGoesBackToReviewAndStartsNothing(t 
 	}
 	r.startsNothingMore(t, launches)
 	r.headUnreadable(false)
-	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.review(t, created.ID), "accept", 2)); err != nil {
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 210), "accept", 2)); err != nil {
 		t.Fatal(err)
 	}
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
@@ -286,7 +286,7 @@ func TestDecisionsRecordedJustBeforeARestartStandAndTheMergeStartsOnce(t *testin
 		t.Fatal(err)
 	}
 	toReview(t, r, created.ID)
-	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.review(t, created.ID), "accept", 1)); err != nil {
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 200), "accept", 1)); err != nil {
 		t.Fatal(err)
 	}
 	r.restart(t)
@@ -318,7 +318,7 @@ func TestAMergeLaunchInFlightAtARestartIsTakenUpWhenTheHeadStands(t *testing.T) 
 		t.Fatal(err)
 	}
 	toReview(t, r, created.ID)
-	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.review(t, created.ID), "accept", 1)); err != nil {
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 200), "accept", 1)); err != nil {
 		t.Fatal(err)
 	}
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
@@ -508,7 +508,7 @@ func TestAMergeLaunchInFlightAtARestartIsNotForgottenWhenTheHeadCannotBeRead(t *
 		t.Fatal(err)
 	}
 	toReview(t, r, created.ID)
-	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.review(t, created.ID), "accept", 1)); err != nil {
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 200), "accept", 1)); err != nil {
 		t.Fatal(err)
 	}
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
@@ -618,7 +618,7 @@ func TestAMergeLaunchRecordedButNeverSentRunsTheMergeGateAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	toReview(t, r, created.ID)
-	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.review(t, created.ID), "accept", 1)); err != nil {
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 200), "accept", 1)); err != nil {
 		t.Fatal(err)
 	}
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
@@ -682,7 +682,7 @@ func TestAnUnansweredMergeLaunchFoundNotStartedRunsTheMergeGateAgain(t *testing.
 		t.Fatal(err)
 	}
 	toReview(t, r, created.ID)
-	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.review(t, created.ID), "accept", 1)); err != nil {
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 200), "accept", 1)); err != nil {
 		t.Fatal(err)
 	}
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })

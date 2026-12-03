@@ -82,6 +82,23 @@ func (r *outcomeRig) review(t *testing.T, id string) DeliveryReviewView {
 	return v
 }
 
+// evidenced gives every criterion with no evidence for the commit in hand a
+// passing note, as a person does before accepting. Its request IDs start at
+// base, clear of the test's own.
+func (r *outcomeRig) evidenced(t *testing.T, id string, v DeliveryReviewView, base byte) DeliveryReviewView {
+	t.Helper()
+	for i, c := range v.Criteria {
+		if !slices.ContainsFunc(c.Evidence, func(e DeliveryEvidenceView) bool { return !e.Historical }) {
+			out, err := r.s.AddDeliveryEvidence(context.Background(), r.p.UserID, id, "a", DeliveryEvidenceInput{RequestID: strings.Repeat("e", 30) + fmt.Sprintf("%02x", base+byte(i)), ReviewRevision: v.ReviewRevision, CriterionID: c.ID, Kind: "note", Verdict: CriterionPassed, Text: "Checked by hand."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			v = out
+		}
+	}
+	return v
+}
+
 func (r *outcomeRig) note(t *testing.T, id string, v DeliveryReviewView, criterion int, verdict, text string, n byte) DeliveryReviewView {
 	t.Helper()
 	out, err := r.s.AddDeliveryEvidence(context.Background(), r.p.UserID, id, "a", DeliveryEvidenceInput{RequestID: request(n), ReviewRevision: v.ReviewRevision, CriterionID: v.Criteria[criterion].ID, Kind: "note", Verdict: verdict, Text: text})
@@ -144,11 +161,16 @@ func TestAPipelineWithCriteriaWaitsForItsDeliveryReviewAndTheMergeStaysSeparate(
 	if listed, err := r.s.Outcome(r.p.UserID, created.ID); err != nil || len(listed.Sessions[0].Criteria) != 2 || len(listed.Sessions[0].Evidence) != 0 || len(mustOutcome(t, r, created.ID).Sessions[0].Evidence) != 1 {
 		t.Fatalf("outcome as the page reads it: %+v %v", listed.Sessions[0], err)
 	}
+	// A criterion with no evidence is not accepted: the person says what they checked first.
+	if _, _, _, recorded, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(v, "accept", 2)); err == nil || recorded || !strings.Contains(err.Error(), "Add evidence for criterion 2 before accepting") {
+		t.Fatalf("accepted with criterion 2 bare: %v recorded=%v", err, recorded)
+	}
+	v = r.evidenced(t, created.ID, v, 200)
 	_, after, decision, recorded, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(v, "accept", 2))
 	if err != nil || !recorded {
 		t.Fatalf("accept: %v recorded=%v", err, recorded)
 	}
-	if decision.Decision != "accept" || decision.Commit != fixedHead || decision.CriteriaRevision != 1 || decision.By != r.p.UserID || decision.ByName != "Owner" || decision.At == 0 || decision.Statuses[v.Criteria[1].ID] != CriterionUnverified || len(decision.Failed) != 0 {
+	if decision.Decision != "accept" || decision.Commit != fixedHead || decision.CriteriaRevision != 1 || decision.By != r.p.UserID || decision.ByName != "Owner" || decision.At == 0 || decision.Statuses[v.Criteria[1].ID] != CriterionPassed || len(decision.Failed) != 0 {
 		t.Fatalf("recorded decision: %+v", decision)
 	}
 	if after.Open || len(after.Decisions) != 1 || !after.Accepted || !after.AcceptedCurrent || after.AcceptedCommit != fixedHead {
@@ -222,7 +244,7 @@ func TestARepeatedDeliveryDecisionIsRecordedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	toReview(t, r, created.ID)
-	v := r.review(t, created.ID)
+	v := r.evidenced(t, created.ID, r.review(t, created.ID), 200)
 	in := decisionFor(v, "accept", 1)
 	in.Notes = "Checked on staging."
 	_, _, first, recorded, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", in)
@@ -260,7 +282,7 @@ func TestTwoReviewersDecidingAtOnceLeaveOneDecision(t *testing.T) {
 		t.Fatal(err)
 	}
 	toReview(t, r, created.ID)
-	v := r.review(t, created.ID)
+	v := r.evidenced(t, created.ID, r.review(t, created.ID), 200)
 	inputs := []DeliveryDecisionInput{decisionFor(v, "accept", 1), decisionFor(v, "send_back", 2)}
 	inputs[1].Notes = "The totals are wrong."
 	errs := make([]error, len(inputs))
@@ -589,6 +611,7 @@ func TestSendingADeliveryBackCarriesTheFailedCriteriaAndNotesIntoRework(t *testi
 		t.Fatalf("second review: %+v", second)
 	}
 	// The person's plain send-back also clears an acceptance.
+	second = r.evidenced(t, created.ID, second, 200)
 	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(second, "accept", 4)); err != nil {
 		t.Fatal(err)
 	}
@@ -689,7 +712,7 @@ func TestTheDeliveryReviewHoldsWhateverDecidesTheMerge(t *testing.T) {
 	if p := mustOutcome(t, r, created.ID).Sessions[0]; p.State != "delivery_review" || len(r.starter.asked()) != 3 {
 		t.Fatalf("an auto-merge pipeline did not wait for its review: %+v", p)
 	}
-	v := r.review(t, created.ID)
+	v := r.evidenced(t, created.ID, r.review(t, created.ID), 200)
 	if v.Next != "merge" {
 		t.Fatalf("what accepting leads to: %q", v.Next)
 	}
@@ -712,7 +735,7 @@ func TestTheDeliveryReviewHoldsWhateverDecidesTheMerge(t *testing.T) {
 	if end.Next != "done" || strings.Join(end.Stages, ",") != "code,test" {
 		t.Fatalf("review at the end: %+v", end)
 	}
-	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, second.ID, "a", decisionFor(end, "accept", 2)); err != nil {
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, second.ID, "a", decisionFor(r.evidenced(t, second.ID, end, 210), "accept", 2)); err != nil {
 		t.Fatal(err)
 	}
 	r.piece(t, second.ID, func(p store.GafferOutcomeSession) bool { return p.State == "done" })
@@ -841,7 +864,7 @@ func TestACommitAfterAcceptanceBringsTheDeliveryBackBeforeItMerges(t *testing.T)
 		t.Fatal(err)
 	}
 	toReview(t, r, created.ID)
-	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.review(t, created.ID), "accept", 1)); err != nil {
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 200), "accept", 1)); err != nil {
 		t.Fatal(err)
 	}
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
@@ -862,8 +885,9 @@ func TestACommitAfterAcceptanceBringsTheDeliveryBackBeforeItMerges(t *testing.T)
 	if !v.Open || v.Accepted || v.Commit != later || len(v.Decisions) != 1 {
 		t.Fatalf("the review of the new commit: %+v", v)
 	}
-	// Accepted again at the commit that is there, the merge waits for its own approval again, then starts.
-	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(v, "accept", 2)); err != nil {
+	// Accepted again at the commit that is there, the merge waits for its own approval again, then starts. The
+	// evidence of the earlier commit no longer counts, so it is noted again.
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, v, 210), "accept", 2)); err != nil {
 		t.Fatal(err)
 	}
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" && !p.MergeApproved })
@@ -944,7 +968,7 @@ func TestOnlyAProjectThatIsNotARepositoryIsDecidedWithoutACommit(t *testing.T) {
 	if n.Criteria[0].Status != CriterionPassed {
 		t.Fatalf("evidence with no commit: %+v", n.Criteria[0])
 	}
-	_, _, decision, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, second.ID, "a", decisionFor(n, "accept", 3))
+	_, _, decision, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, second.ID, "a", decisionFor(r.evidenced(t, second.ID, n, 200), "accept", 3))
 	if err != nil || decision.Commit != "" {
 		t.Fatalf("decision with no commit: %+v %v", decision, err)
 	}

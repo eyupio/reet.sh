@@ -590,6 +590,16 @@ stage's evidence and GitHub's checks, read from the machine:
 - **Anything else**: a criterion still needing work after two rounds, one the verify agent could not check, checks
   not yet green, or a commit that cannot be read. The delivery waits for you, and its note says why.
 
+When Gaffer accepts a delivery you are told, in the notification centre and by email unless you turned
+**Gaffer accepted a delivery** off in [Notifications](notifications.md); the review shows what the verify agent found
+for each criterion, and the decision **Accepted … by Gaffer** with its notes. When it leaves a delivery to you, the
+review opens with **Gaffer left this decision to you** and the reason.
+
+**Accept delivery** stays off while a criterion has no evidence for the reviewed commit, and says which: add a note on
+what you checked. Evidence of an earlier commit does not count. The verify stage records a verdict on every criterion,
+so after it has run this comes up only when the work has moved on since. An MCP connection, which cannot add evidence,
+is refused in the same case.
+
 A decision you take first stands, and Gaffer moves nothing in a stopped outcome. You can still send back a delivery
 Gaffer accepted, until it merges. A read-only account and an API token cannot change a review. An MCP
 connection can read one and decide it only when you have switched on **May answer stage agents and decide deliveries**

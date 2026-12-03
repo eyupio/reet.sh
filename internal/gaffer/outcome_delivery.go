@@ -469,6 +469,18 @@ func (v DeliveryReviewView) LiveStatuses() (map[string]string, bool) {
 	return v.statuses(), v.CommitState == commitVerified
 }
 
+// withoutEvidenceNow is the numbers of the criteria with no evidence for the
+// commit in hand, which a delivery is not accepted without.
+func withoutEvidenceNow(v DeliveryReviewView) []string {
+	var out []string
+	for i, c := range v.Criteria {
+		if !slices.ContainsFunc(c.Evidence, func(e DeliveryEvidenceView) bool { return !e.Historical }) {
+			out = append(out, strconv.Itoa(i+1))
+		}
+	}
+	return out
+}
+
 func (v DeliveryReviewView) statuses() map[string]string {
 	out := map[string]string{}
 	for _, c := range v.Criteria {
@@ -1028,6 +1040,11 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 	for id, status := range statuses {
 		if in.Statuses[id] != status {
 			return o, DeliveryReviewView{}, none, false, changed
+		}
+	}
+	if in.Decision == "accept" {
+		if bare := withoutEvidenceNow(view); len(bare) > 0 {
+			return o, DeliveryReviewView{}, none, false, invalid("decision", "Add evidence for "+criteriaNamed(bare)+" before accepting: a note on what you checked is enough.")
 		}
 	}
 	decision := store.GafferDeliveryDecision{RequestID: in.RequestID, Decision: in.Decision, Commit: head.commit, CriteriaRevision: item.CriteriaRevision, By: uid, ByName: actorName(user), At: time.Now().UnixMilli(), Notes: notes, Statuses: statuses}

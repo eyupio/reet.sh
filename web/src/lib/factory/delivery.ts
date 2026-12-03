@@ -1,7 +1,7 @@
 // The words and rules of a pipeline's delivery review, kept apart from the card that draws them so they can be tested.
 // Nothing here reads the network or the page. Types come from the API client; the server's contract is
 // docs/handoffs/factory-delivery-review-design.md.
-import type { DeliveryEvidence, DeliveryReview, DeliveryStatus } from '../api'
+import type { DeliveryDecision, DeliveryEvidence, DeliveryReview, DeliveryStatus } from '../api'
 
 export const STATUS_WORD: Record<DeliveryStatus, string> = { passed: 'Passed', needs_work: 'Needs work', unverified: 'Unverified' }
 /** A shape for each status, so it never rests on colour alone: a tick, a cross, a question mark. */
@@ -146,3 +146,25 @@ export function attemptIds(): { idFor: (signature: string) => string; clear: () 
     clear() { held = null },
   }
 }
+
+/** "criterion 2" or "criteria 1, 3 and 4", as the server writes them. */
+function criteriaNamed(numbers: number[]): string {
+  if (numbers.length === 1) return `criterion ${numbers[0]}`
+  return `criteria ${numbers.slice(0, -1).join(', ')} and ${numbers[numbers.length - 1]}`
+}
+
+/** Why the delivery cannot be accepted yet, or '': a criterion with no evidence for the commit in hand is not accepted,
+ *  as the server refuses it too. Evidence of an earlier commit does not count. */
+export function acceptBlocker(review: Pick<DeliveryReview, 'criteria'>): string {
+  const bare = review.criteria.flatMap((item, at) => (item.evidence ?? []).some(ev => !ev.historical) ? [] : [at + 1])
+  return bare.length ? `Add evidence for ${criteriaNamed(bare)} before accepting: a note on what you checked is enough.` : ''
+}
+
+/** Why Gaffer left the decision to the person after the verify stage, from the pipeline's note, or ''. */
+export function verifyStopped(note: string | undefined): string {
+  const text = (note ?? '').trim()
+  return text.startsWith('Delivery review. ') && /the verify stage/i.test(text) ? text.slice('Delivery review. '.length) : ''
+}
+
+/** Whether a recorded decision was Gaffer's own, taken on its verify stage's evidence. */
+export const byGaffer = (d: Pick<DeliveryDecision, 'by' | 'byName'>): boolean => !d.by && d.byName === 'Gaffer'

@@ -66,8 +66,10 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 		row.ReviewRevision++
 	}
 	// audit logs a decision Gaffer took under the person's own event names, saying who.
+	// An acceptance also says what the person is told: the pipeline, how many criteria passed, and the rounds it took.
 	audit := func(action string) {
-		s.audit(uid, action, map[string]any{"outcome": id, "pipeline": key, "commit": decision.Commit, "criteriaRevision": decision.CriteriaRevision, "stage": decision.Stage, "needsWork": len(decision.Failed), "by": "gaffer"})
+		s.audit(uid, action, map[string]any{"outcome": id, "pipeline": key, "commit": decision.Commit, "criteriaRevision": decision.CriteriaRevision, "stage": decision.Stage, "needsWork": len(decision.Failed), "by": "gaffer",
+			"title": item.Title, "criteria": len(view.Criteria), "rounds": item.VerifyRounds})
 	}
 	switch {
 	case len(failed) == 0 && len(unsure) == 0 && green:

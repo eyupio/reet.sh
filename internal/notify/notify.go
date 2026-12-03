@@ -58,6 +58,7 @@ var catalogue = []Type{
 	{Key: "ticket_opened", Audience: User, Group: "Support", Label: "New team ticket", Description: "A member opened a support ticket for a team you manage.", Template: mail.TplTicketOpened},
 	{Key: "ticket_replied", Audience: User, Group: "Support", Label: "Support ticket reply", Description: "Somebody replied to a support ticket you opened or manage.", Template: mail.TplTicketReply},
 	{Key: "machine_offline", Audience: User, Group: "Machines", Label: "Machine went offline", Description: "A machine with terminal access on has been disconnected for more than ten minutes.", Template: mail.TplMachineOffline, Tone: "warning"},
+	{Key: "factory_delivery_accepted", Audience: User, Group: "Factory", Label: "Gaffer accepted a delivery", Description: "A pipeline's verify stage found every acceptance criterion passed with green checks, and Gaffer accepted the delivery by itself.", Template: mail.TplDeliveryAccepted},
 	{Key: "security_password_changed", Audience: User, Group: "Security", Label: "Password changed", Description: "Your password was changed or reset.", Template: mail.TplPasswordChanged, Locked: securityLocked, Security: true, Tone: "warning"},
 }
 

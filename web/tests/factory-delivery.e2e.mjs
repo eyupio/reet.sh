@@ -28,7 +28,7 @@ function fixture(over={}){
     {id:'e3',criterionId:'c3',kind:'note',verdict:'passed',text:'Checked by hand on the old commit.',commit:HEAD0,criteriaRevision:1,byName:'Paul',at:now-3*3600000},
     {id:'e4',criterionId:'c3',kind:'check',name:'security',state:'EXPECTED',verdict:'',commit:HEAD1,criteriaRevision:1,unverified:true,byName:'Paul',at:now-10*60000},
   ]
-  box.evidence=evidence
+  box.evidence=over.bare?evidence.filter(e=>!over.bare.includes(e.criterionId)):evidence
   const piece={key:'a',title:'Export API',prompt:'p',state:'delivery_review',note:'Waiting for your delivery review.',sessionId:'s-a',conversationId:'1'.repeat(32),sessionState:'running',updatedAt:now-5*60000,stage:3,
     stages:[st('code','done'),st('review','done'),st('test','done'),st('merge','pending')],criteria:Object.keys(TEXTS).map(id=>({id,text:over.long&&id==='c1'?'x'.repeat(240):TEXTS[id],revision:1})),criteriaRevision:1,reviewRevision:3,deliveries:[]}
   if(over.note)piece.note=over.note
@@ -508,6 +508,30 @@ try{
         await expect(page.getByRole('region',{name:'What is waiting',exact:true})).toContainText('The work changed after you accepted it, so your acceptance and any merge approval were withdrawn.')
         await expect(card.getByRole('button',{name:'Accept delivery',exact:true})).toBeEnabled()
         await noOverflow(page,card)
+      }finally{await w.context.close()}
+    }
+
+    // 8d. Gaffer left the decision to the person after its verify stage: the card says why, and a criterion with no
+    //     evidence at this commit keeps Accept off, saying what to add, until a note is added for it.
+    {
+      const note='Delivery review. The verify stage could not check criterion 3. Nothing merges until you accept it.'
+      const {f,w,page}=await open(width,theme,{note,bare:['c3']})
+      try{
+        await page.goto(REVIEW)
+        const card=cardOf(page)
+        await expect(card.getByRole('note').filter({hasText:'Gaffer left this decision to you.'})).toContainText('The verify stage could not check criterion 3. Nothing merges until you accept it.')
+        const accept=card.getByRole('button',{name:'Accept delivery',exact:true})
+        await expect(accept).toBeDisabled()
+        await expect(accept).toHaveAccessibleDescription('Add evidence for criterion 3 before accepting: a note on what you checked is enough.')
+        await card.getByRole('button',{name:'Add evidence for criterion 3',exact:true}).click()
+        const form=card.getByRole('form',{name:'Add evidence for criterion 3',exact:true})
+        await form.getByRole('textbox',{name:'Note',exact:true}).fill('Ran the export against a second tenant.')
+        await form.getByRole('button',{name:'Add evidence',exact:true}).click()
+        await expect(card.getByRole('status').filter({hasText:'Evidence added.'})).toBeVisible()
+        await expect(accept).toBeEnabled()
+        await noOverflow(page,card)
+        await card.scrollIntoViewIfNeeded();await card.screenshot({path:`${shots}/card-verify-stopped-${width}-${theme}.png`})
+        expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
       }finally{await w.context.close()}
     }
 

@@ -1,7 +1,7 @@
 <script lang="ts">
   import Skeleton from './Skeleton.svelte'
   import { onMount, tick } from 'svelte'
-  import { getGroups, createGroup, getTeamNotifications, saveTeamNotifications, setGroupMember, updateGroup, type Group, type TeamNotifyView } from './api'
+  import { getGroups, createGroup, signInEnded, getTeamNotifications, saveTeamNotifications, setGroupMember, updateGroup, type Group, type TeamNotifyView } from './api'
   import {
     GROUP_SCOPES, groupCountLabel, groupKindLabel, groupRoleLabel, groupScopeCounts, matchesGroupScope,
     matchesGroupSearch, type GroupScope,
@@ -20,6 +20,7 @@
   let loading = $state(true)
   let error = $state('')
   let loadError = $state('')
+  let notifyFailed = $state<Record<number, boolean>>({})
   let notice = $state('')
   let creating = $state(false)
   let scope = $state<GroupScope>('all')
@@ -61,8 +62,9 @@
     try {
       groups = (await getGroups()).groups
       error = ''
-      await loadNotify(groups)
+      void loadNotify(groups)
     } catch (e) {
+      if (signInEnded(e)) return
       loadError = e instanceof Error ? e.message : String(e)
       error = loadError
     } finally {
@@ -70,20 +72,22 @@
     }
   }
 
+  // Read after the list is shown, side by side; a group whose read fails says so with its own Try again.
   async function loadNotify(list: Group[]) {
-    for (const group of list) {
-      if (!['owner', 'manager'].includes(group.role)) continue
+    await Promise.all(list.filter(group => ['owner', 'manager'].includes(group.role)).map(async group => {
+      notifyFailed[group.id] = false
       try {
         const view = await getTeamNotifications(group.id)
         notify[group.id] = view
         extraText[group.id] = view.notify.extraEmails.join('\n')
-      } catch {
-        /* A group that cannot be read here simply has no notification form. */
+      } catch (e) {
+        if (!signInEnded(e)) notifyFailed[group.id] = true
       }
-    }
+    }))
   }
 
   function fail(e: unknown) {
+    if (signInEnded(e)) return
     error = e instanceof Error ? e.message : String(e)
   }
 
@@ -108,7 +112,7 @@
     try {
       groups = (await createGroup({ name, kind, parentId: kind === 'team' ? parentId : 0 })).groups
       name = ''
-      await loadNotify(groups)
+      void loadNotify(groups)
       notice = 'Created. Add people below, then use this group as a list audience.'
       await closeCreate()
     } catch (e) {
@@ -125,10 +129,12 @@
     try {
       groups = (await setGroupMember(group.id, email, role, remove)).groups
       emails[group.id] = ''
-      await loadNotify(groups)
+      void loadNotify(groups)
       notice = remove ? 'Membership removed. Inherited list access has been revoked; separate personal invitations still apply.' : 'Membership saved. Access to lists shared with this group now follows its membership.'
+      return true
     } catch (e) {
       fail(e)
+      return false
     } finally {
       busy = false
     }
@@ -296,7 +302,7 @@
                     {#if person.id !== group.ownerId && (group.role === 'owner' || person.role !== 'manager')}
                       <div class="member-actions">
                         {#if group.role === 'owner'}
-                          <select aria-label={`Group role for ${person.email}`} value={person.role} disabled={busy} onchange={e => void member(group, person.email, e.currentTarget.value)}>
+                          <select aria-label={`Group role for ${person.email}`} value={person.role} disabled={busy} onchange={e => { const box = e.currentTarget; void member(group, person.email, box.value).then(saved => { if (!saved) box.value = person.role }) }}>
                             <option value="member">Member</option>
                             <option value="manager">Manager</option>
                           </select>
@@ -355,6 +361,8 @@
                     </div>
                     <button class="btn" type="submit" disabled={busy || savingNotify === group.id}>{savingNotify === group.id ? 'Saving…' : 'Save notifications'}</button>
                   </form>
+                {:else if notifyFailed[group.id]}
+                  <p class="hint" role="alert">This group’s notification settings could not be read. <button type="button" class="btn quiet" onclick={() => void loadNotify([group])}>Try again</button></p>
                 {:else}
                   <p class="hint">Loading this group’s notification settings…</p>
                 {/if}

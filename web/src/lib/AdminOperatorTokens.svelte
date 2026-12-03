@@ -4,9 +4,10 @@
   import ConfirmDialog from './ConfirmDialog.svelte'
   import CopyButton from './CopyButton.svelte'
   import Skeleton from './Skeleton.svelte'
+  import { formatWhen } from './time'
   import { createOperatorToken, listOperatorTokens, revokeOperatorToken, type OperatorToken } from './api'
 
-  let { onerror }: { onerror?: (e: unknown) => void } = $props()
+  let { onerror, timeZone = '', dateFormat = 'locale' }: { onerror?: (e: unknown) => void; timeZone?: string; dateFormat?: string } = $props()
 
   let tokens = $state<OperatorToken[]>([])
   let loading = $state(true)
@@ -22,12 +23,14 @@
 
   onMount(() => void load())
 
+  let failed = $state(false)
   async function load() {
-    loading = true
+    loading = true; failed = false
     try {
       tokens = (await listOperatorTokens()).tokens
       error = ''
     } catch (e) {
+      failed = true
       fail(e)
     } finally {
       loading = false
@@ -74,7 +77,7 @@
   }
 
   function when(ms?: number): string {
-    return ms ? new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'never'
+    return ms ? formatWhen(ms, timeZone, dateFormat) : 'never'
   }
 
   function ends(token: OperatorToken): string {
@@ -102,7 +105,7 @@
   {#if fresh}
     <div class="fresh" role="status">
       <p>Token created. Copy it now; it disappears when you leave this page.</p>
-      <div class="secret"><code>{fresh.token}</code><CopyButton text={fresh.token} label="Copy token" /></div>
+      <div class="secret"><code>{fresh.token}</code><CopyButton text={fresh.token} label="Copy token" /><button type="button" class="btn quiet" onclick={() => (fresh = null)}>Dismiss</button></div>
     </div>
   {/if}
 </section>
@@ -115,6 +118,11 @@
   {/snippet}
   {#if loading}
     <Skeleton label="Reading tokens…" shape="lines" count={3} />
+  {:else if failed}
+    <div class="state-block">
+      <h2>The operator tokens could not be read.</h2>
+      <button type="button" class="btn" onclick={load}>Try again</button>
+    </div>
   {:else if tokens.length === 0}
     <div class="state-block">
       <h2>No operator tokens yet.</h2>

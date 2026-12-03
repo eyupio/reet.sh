@@ -27,9 +27,10 @@
 
   // How Gaffer works for this account: whether looking after a session is pre-approved, and whether a new pipeline may
   // merge by itself. Each is a default a single session or pipeline can still be set differently.
-  let ways = $state<{ standing: boolean; autoMerge: boolean } | null>(null), waysBusy = $state(false), waysError = $state('')
+  let ways = $state<{ standing: boolean; autoMerge: boolean } | null>(null), waysBusy = $state(false), waysError = $state(''), waysFailed = $state(false)
   async function loadWays() {
-    try { const { profile } = await getProfile(); ways = { standing: profile.gafferStanding ?? true, autoMerge: profile.gafferAutoMerge ?? false } } catch { ways = null }
+    waysFailed = false
+    try { const { profile } = await getProfile(); ways = { standing: profile.gafferStanding ?? true, autoMerge: profile.gafferAutoMerge ?? false } } catch { ways = null; waysFailed = true }
   }
   async function setWay(key: 'standing' | 'autoMerge', value: boolean) {
     if (!ways || waysBusy) return
@@ -135,8 +136,9 @@
     <label class="way"><input type="checkbox" checked={ways.autoMerge} disabled={waysBusy} onchange={event => void setWay('autoMerge', event.currentTarget.checked)}/><span><strong>Let new pipelines merge by themselves</strong><span class="way-note">The starting choice for each new outcome: its agent merges once every check passes, no review thread is open and there are no conflicts. Left off, a pipeline stops at Ready to merge and waits for you. You can change it for any one outcome when you approve its plan.</span></span></label>
     {#if waysError}<p class="feedback bad" role="alert">{waysError}</p>{/if}
   </section>
+  {:else if waysFailed}<section class="ways" aria-label="How Gaffer works"><h3>How Gaffer works</h3><p class="feedback bad" role="alert">These settings could not be read.</p><button class="btn" type="button" onclick={() => void loadWays()}>Try again</button></section>{/if}
   <GafferCrewSettings/>
-  <GafferTools/>{/if}
+  <GafferTools/>
   {#if notice}<p class="feedback good" role="status">{notice}</p>{/if}
   {#if error}<div class="feedback bad" role="alert"><p>{error}</p><button class="btn quiet" onclick={() => void load()} disabled={!!busy}>Reload providers</button></div>{/if}
   {#if data && !data.available}<p class="feedback bad" role="alert">The controller’s provider-key storage is unavailable. Ask an administrator to check the instance key configuration.</p>{/if}

@@ -72,6 +72,9 @@ type Item struct {
 	// the copy does not say. A page reads it to tell a final copy, which a
 	// restore accepts as it is, from one taken while the controller was live.
 	Fenced *bool `json:"fenced,omitempty"`
+	// Problem is set on a copy just taken whose run was recorded as failed: it is only on this machine although a
+	// destination was asked for.
+	Problem string `json:"problem,omitempty"`
 }
 
 // RemoteView is one destination as a page draws it. A secret never leaves the
@@ -816,6 +819,7 @@ func (s *Service) runLocked(ctx context.Context, ownerID int64, trigger string, 
 		// backup that was asked for, so the run is not called a success.
 		s.log.Error("backup shipped nowhere", "owner", ownerID, "id", id, "error", shipErr)
 		state, problem = "failed", "The copy was taken but reached no destination, so it is only on this machine: "+shipErr.Error()
+		item.Problem = problem
 		tell(problem)
 	}
 	_ = s.st.FinishBackupRun(run.ID, state, finished, item.Bytes, path, offsite, problem)
@@ -1081,10 +1085,28 @@ func (s *Service) ShipMissing(ctx context.Context, ownerID int64) (Shipment, err
 		}
 		sources = append(sources, source{r: r, cl: cl, refs: refs})
 	}
+	// Newest first, as retention counts them: a destination keeps only its newest r.Keep, so an older copy sent to it
+	// would be deleted again by the prune below.
+	order := make([]string, 0, len(ids))
+	for id := range ids {
+		order = append(order, id)
+	}
+	sort.Slice(order, func(i, j int) bool {
+		a, b := CopyTime(order[i], time.Time{}), CopyTime(order[j], time.Time{})
+		if !a.Equal(b) {
+			return a.After(b)
+		}
+		return order[i] > order[j]
+	})
 	for _, src := range sources {
 		r := src.r
-		for id := range ids {
+		held := 0
+		for _, id := range order {
+			if r.Keep > 0 && held >= r.Keep {
+				break
+			}
 			if _, ok := src.refs[id]; ok {
+				held++
 				continue
 			}
 			var data []byte
@@ -1126,12 +1148,16 @@ func (s *Service) ShipMissing(ctx context.Context, ownerID int64) (Shipment, err
 				continue
 			}
 			key := ObjectKey(r.S3.Prefix, om.Target, om.CopyID, om.Compression)
-			if err := src.cl.PutObjectRetry(ctx, key, object); err != nil {
+			putCtx, cancel := context.WithTimeout(ctx, uploadTimeout(len(object)))
+			err = src.cl.PutObjectRetry(putCtx, key, object)
+			cancel()
+			if err != nil {
 				out.Errors[r.Name] = err.Error()
 				_ = s.st.SetBackupRemoteResult(ownerID, r.Name, time.Now().UnixMilli(), err.Error())
 				break
 			}
 			src.refs[id] = CopyRef{Key: key, Target: om.Target, Name: id}
+			held++
 			_ = s.st.SetBackupRemoteResult(ownerID, r.Name, time.Now().UnixMilli(), "")
 			out.Sent = append(out.Sent, SentCopy{Remote: r.Name, ID: id, Bytes: int64(len(object))})
 		}

@@ -9,7 +9,7 @@ import Sentence from './Sentence.svelte'
  let { snapshot, source, onclose }: { snapshot: SyncState; source?: { environmentId: string; name: string }; onclose: () => void } = $props()
  let dialog = $state<HTMLDialogElement>()
  let importState = $state<ImportState>({requests: [], capabilities: []}), bundles = $state<PrivateBundle[]>([])
- let selected = $state<ImportRequest | null>(null), selectedID = $state(''), error = $state(''), busy = $state(false), loading = $state(true)
+ let selected = $state<ImportRequest | null>(null), selectedID = $state(''), error = $state(''), actionError = $state(''), busy = $state(false), loading = $state(true)
  let environmentId = $state(''), name = $state(''), bundleId = $state(''), exclusions = $state<string[]>([])
  let historyID = $state(''), revisions = $state<PrivateRevision[]>([])
  let requestKey = crypto.randomUUID(), alive = true, generation = 0, syncing = false
@@ -27,6 +27,8 @@ import Sentence from './Sentence.svelte'
  const stateLabels: Record<string,string> = {queued:'Queued',previewing:'Reading files',reviewing:'Ready for review',approved:'Approved',uploading:'Saving private copy',completed:'Saved',cancelled:'Cancelled',expired:'Expired',failed:'Needs attention'}
  const messages: Record<string,string> = { reviewing: 'Ready for your review. No file contents have been uploaded.', queued: 'Waiting for the machine to prepare a preview.', previewing: 'Reading file metadata on the machine. No file contents have been uploaded.', approved: 'Approved. Waiting for the machine to recheck and transfer your selection.', uploading: 'Verifying and saving the approved files privately.', cancelled: 'Cancelled. No further transfer is authorised.', expired: 'This preview expired or the connector restarted. Request a fresh preview.', failed: 'The import could not complete. Review the reason and request a fresh preview.', completed: 'Saved privately in reet.' }
  const reasons: Record<string,string> = { capture_failed: 'The source contains unsafe, unavailable or changing files.', source_changed: 'Files changed after preview. Nothing from this attempt was saved.', scope_unavailable: 'The source is no longer enrolled locally.', transfer_failed: 'The transfer was rejected. Check the destination revision, content validation and private storage capacity.', preview_expired: 'The preview or connector generation expired.', machine_locked: 'Locked on the machine. Only someone there can unlock it, with `reet agent unlock`.', invalid_skill_manifest: 'SKILL.md needs valid matching metadata and instructions.' }
+ // A read failure clears on the next good poll; a failed action stays until the next action, so its reason is not lost.
+ const say = (e: unknown) => e instanceof Error && e.message ? e.message : String(e)
  async function refresh(force = false) {
   if (!alive || (!force && (syncing || busy))) return
   if (force) refreshAbort?.abort()
@@ -39,7 +41,7 @@ import Sentence from './Sentence.svelte'
    importState = next; bundles = library.bundles
    if (current) { const first = selected?.id !== current.id; selected = current; if (first) exclusions = [...current.excluded] }
    error = ''
-  } catch (e) { if (alive && token === generation) error = String(e) }
+  } catch (e) { if (alive && token === generation) error = say(e) }
   finally { if (refreshAbort === abort) { syncing = false; if (alive) loading = false } }
  }
  onMount(() => {
@@ -49,30 +51,30 @@ import Sentence from './Sentence.svelte'
  })
  async function preview() {
   if (!enrollment || !environment || !name || !ready) return
-  busy = true; error = ''; generation++
+  busy = true; actionError = ''; generation++
   try {
    const destination = bundles.find(b => b.id === bundleId)
    const created = await requestImport({ requestKey, agentId: enrollment.id, environmentId, name, bundleId, expectedBase: destination?.head ?? '' })
    if (!alive) return
    selectedID = created.id; selected = created; exclusions = [...created.excluded]
-  } catch (e) { if (alive) error = `${String(e)} You can retry this same preview request.` }
+  } catch (e) { if (alive) actionError = `${say(e)} You can retry this same preview request.` }
   finally { if (alive) busy = false }
  }
  async function approve() {
   if (!selected?.previewHash || blocked || !selected.preview?.skillValid) return
-  busy = true; error = ''; generation++
+  busy = true; actionError = ''; generation++
   try { const next = await approveImport(selected.id, selected.previewHash, [...exclusions]); if (alive) selected = next }
-  catch (e) { if (alive) error = `${String(e)} Refresh to reconcile the original request before starting another.` }
+  catch (e) { if (alive) actionError = `${say(e)} Refresh to reconcile the original request before starting another.` }
   finally { if (alive) busy = false }
  }
  async function remove(r: ImportRequest) {
-  busy = true; generation++
+  busy = true; actionError = ''; generation++
   try { if (active(r.state)) { const outcome = await stopImport(r.id); if (!alive) return; selectedID = outcome.id; selected = outcome } else { await cancelImport(r.id); if (!alive) return; if (r.id === selectedID) { selected = null; selectedID = ''; requestKey = crypto.randomUUID(); exclusions = [] } }; await refresh(true) }
-  catch (e) { if (alive) error = String(e) }
+  catch (e) { if (alive) actionError = say(e) }
   finally { if (alive) busy = false }
  }
- async function choose(r: ImportRequest) { generation++; selectedID = r.id; selected = null; error = ''; await refresh(true) }
- async function history(id: string) { historyID = id; revisions = []; try { const result = await getPrivateRevisions(id); if (alive && historyID === id) revisions = result.revisions } catch (e) { if (alive) error = String(e) } }
+ async function choose(r: ImportRequest) { generation++; selectedID = r.id; selected = null; error = ''; actionError = ''; await refresh(true) }
+ async function history(id: string) { historyID = id; revisions = []; try { const result = await getPrivateRevisions(id); if (alive && historyID === id) revisions = result.revisions } catch (e) { if (alive) actionError = say(e) } }
  function toggle(path: string) { exclusions = exclusions.includes(path) ? exclusions.filter(v => v !== path) : [...exclusions,path] }
 </script>
 
@@ -81,6 +83,7 @@ import Sentence from './Sentence.svelte'
  <div class="body" data-shell-body>
   <p class="intro">Review a skill’s files, choose what to keep, then save a private copy. Your machine files, library choices and published skills stay separate.</p>
   {#if error}<p role="alert" class="error">{error}</p>{/if}
+  {#if actionError}<p role="alert" class="error">{actionError}</p>{/if}
   {#if loading}<Skeleton label="Loading imports and private copies…" count={2} />{/if}
   {#if !selected && selectedID}<Skeleton label="Loading the selected import…" count={2} />
   {:else if !selected}

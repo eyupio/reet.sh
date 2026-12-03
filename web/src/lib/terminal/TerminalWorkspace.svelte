@@ -35,7 +35,8 @@
   import { continuationFailureInPane, offersContinueAfterReattach, quietReattachRefusal, reattachTrust, recoveryInFlight, shouldAutoReattach } from './reattachState'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import HealthHistory from './HealthHistory.svelte'
-  import { renameTerminal, endTerminal, terminalArchiveBody, archiveTerminal, confirmDiscardWorktree, terminalClosed } from './api'
+  import { renameTerminal, endTerminal, terminalArchiveBody, archiveTerminal, discardWorktreeBody, terminalClosed, type UnsavedWorktree } from './api'
+  import { keepDraft, restoreDraft } from './drafts'
   import { TerminalError, reattachChat, validTerminalTitle, SESSIONS_PER_MACHINE, SESSIONS_PER_ACCOUNT } from './api'
   import WorkspaceDialog from './WorkspaceDialog.svelte'
   import NewSessionChoice, { type NewSessionKind } from './NewSessionChoice.svelte'
@@ -387,7 +388,7 @@
       if(openingAgent)void openMachineTerminal(openingAgent)
     } catch(e){
       if(!signal?.aborted&&!disposed){
-        statusError=request.signal.aborted?'Status refresh timed out. Your existing shell is preserved.':e instanceof Error?e.message:'Could not refresh machines.'
+        statusError=request.signal.aborted?'Status refresh timed out. Your existing shell is preserved.':e instanceof TerminalError?e.message:'Could not refresh machines.'
         if(e instanceof TerminalError&&[401,403].includes(e.status)){accessDenied=true;machines=[];sessions=[]}
       }
     }
@@ -458,7 +459,7 @@
     } catch(e){
       if(disposed)return
       if(e instanceof TerminalError&&[400,422].includes(e.status)){const next={...creations};delete next[agent];creations=next;clearOpenTerminalRequestId(agent);if(e.status===422)terminalProjectId='';if(terminalAgent===agent)error=e.message}
-      else creations={...creations,[agent]:{...operation,error:e instanceof Error?e.message:'Creation could not be confirmed. Retry the same operation.'}}
+      else creations={...creations,[agent]:{...operation,error:e instanceof TerminalError?e.message:'Creation could not be confirmed. Retry the same operation.'}}
     } finally{clearTimeout(timeout);busy=false}
   }
   function openAgentStart(agent:string,opener:HTMLElement|null){
@@ -495,7 +496,7 @@
       projects=(projects??[]).map(p=>p.id===saved.id?saved:p)
     }catch(e){
       projects=before
-      error=e instanceof Error?e.message:'That colour could not be saved. Try again in a moment.'
+      error=e instanceof TerminalError?e.message:'That colour could not be saved. Try again in a moment.'
     }
   }
   // The machine switched a session between Gaffer and the OpenCode TUI (204, also when it was already there): the
@@ -573,13 +574,8 @@
       error=e instanceof TerminalError?(e.message||'That terminal could not be opened.'):'That terminal could not be opened.'
     }finally{actionBusy=false}
   }
-  async function closeSideTerminal(){
-    const target=sideSession
-    sideSession=null
-    if(!target||target.state!=='running')return
-    try{await endTerminal(target.id,crypto.randomUUID(),true);await refresh()}
-    catch{/* the shell stays listed; the panel is only a view */}
-  }
+  // Closing the panel closes the view only: the shell stays a listed session, ended from its own row like any other.
+  function closeSideTerminal(){sideSession=null}
   async function continueSession(target=session){
     if(!target||actionBusy||recoveryInFlight(target.id,reattach,continuing))return
     const existing=continuations[target.id]
@@ -596,6 +592,8 @@
     try{
       const created=await createTerminal(target.agentId,operation.requestId,operation.title,100,30,AbortSignal.timeout(operation.launch.structured?60000:15000),operation.launch)
       settle()
+      // What was typed, and the queue, carry over to the new session's composer.
+      const kept=restoreDraft(target.id);if(kept)keepDraft(created.id,kept)
       if(disposed)return
       quiet()
       inventoryVersion++
@@ -679,13 +677,16 @@
     })
   })
   function openAction(kind:'rename'|'end'|'archive',target=session) { if(!target)return;actionSession=target.id;actionTitle=target.title;actionState=target.state;rename=target.title;removeOnClose=endKeys.get(target.id)?.remove??(target.state==='end_requested'?(target.removeHistory??false):removeDefault);defaultOn=removeDefault;defaultEdited=false;preferenceError='';const member=factory.get(target.id);factoryEndMember=member?.working?member:undefined;factoryMode=endKeys.get(target.id)?.factory??factorySessionEndModeOf(factoryEndDefault);action=kind }
+  // Removing a session whose worktree holds uncommitted work asks here, and the removal waits for the answer.
+  let discarding = $state<{ w: UnsavedWorktree; answer: (yes: boolean) => void } | null>(null)
+  const askDiscard = (w: UnsavedWorktree) => new Promise<boolean>(answer => { discarding = { w, answer } })
   async function performAction() {
     const kind=action,id=actionSession;action=null;if(!kind||actionBusy)return
     actionBusy=true;error=''
     try {
       if(kind==='rename'){if(!validTerminalTitle(rename.trim())){error='Use a session name of 1–80 characters without control characters.';return}await renameTerminal(id,rename.trim())}
       else if(kind==='archive'){
-        await archiveTerminal(id,confirmDiscardWorktree)
+        await archiveTerminal(id,askDiscard)
         if(disposed)return
         sessions=sessions.filter(item=>item.id!==id)
         for(const [agent,selected] of rememberedSessions)if(selected===id)rememberedSessions.delete(agent)
@@ -696,7 +697,7 @@
       await refresh()
     } catch(e){
       if(kind==='end'&&e instanceof TerminalError&&e.status>=400&&e.status<500&&![408,429].includes(e.status))dismissAfterEnd.delete(id)
-      if(!disposed)error=e instanceof Error?e.message:'Action could not be confirmed. Retry the same action.'
+      if(!disposed)error=e instanceof TerminalError?e.message:'Action could not be confirmed. Retry the same action.'
     }
     finally{actionBusy=false}
   }
@@ -850,7 +851,7 @@
             {#if sideSession}
               {@const pane = sideSession}
               <div class="side-terminal">
-                <div class="side-terminal-head"><strong>{pane.title}</strong><button type="button" onclick={() => void closeSideTerminal()}>Close</button></div>
+                <div class="side-terminal-head"><strong>{pane.title}</strong><button type="button" onclick={closeSideTerminal}>Close</button></div>
                 <TerminalPane {keyboard} session={pane} historySupported={false} uploadsSupported={false} uploadsOff host={machines.find(item => item.agentId === pane.agentId)?.host || 'Unavailable machine'} user={machine?.capabilities?.osUser || ''} actionDisabled={actionBusy} />
               </div>
             {/if}
@@ -905,8 +906,14 @@ reet agent service install</pre><CopyButton text={'reet agent stop\nreet agent s
   <section class="shortcut-help"><h3>Keyboard &amp; clipboard</h3><p>Ctrl+C interrupts the shell. On Windows/Linux, Ctrl+C copies selected terminal output; use Interrupt to send Ctrl+C when text is selected. On Mac, Cmd+C copies.</p><p>Ctrl+V / Cmd+V pastes. Ctrl+Shift+C/V are alternatives. Right-click the terminal for Copy/Paste; Shift+right-click keeps the browser menu. Ctrl+X stays a shell/editor key; cut works normally in editable app fields.</p><p>Multiple lines, control characters and large pastes need review. Disconnect keeps the shell running. End session stops its running work.</p></section>
 </WorkspaceDialog>{/if}
 {#if action === 'rename'}<ConfirmDialog title="Rename session" body="Only the display name changes. The running shell stays the same." confirmLabel="Save name" onconfirm={() => void performAction()} oncancel={() => action = null}><label>Session name<input bind:value={rename} maxlength="80" required /></label></ConfirmDialog>{:else if action === 'end'}<ConfirmDialog title={`End ${actionTitle}?`} body={`${factoryEndWarning(factory.get(actionSession)) ? `${factoryEndWarning(factory.get(actionSession))} ` : ''}This stops the shell and its running jobs. Disconnecting keeps them running. If the machine is offline, the request stays pending until it reconnects.`} confirmLabel="End session" danger onconfirm={() => void performAction()} oncancel={() => action = null}><div class="end-options"><div class="option"><label><input type="checkbox" bind:checked={removeOnClose} disabled={endKeys.has(actionSession)||sessions.find(item=>item.id===actionSession)?.state==='end_requested'} /><span>Remove from history when this session ends</span></label><p>The worktree is removed when it can be; unsaved work stays listed for you to decide. Pending sessions remain visible until the machine confirms they have ended.</p></div><div class="option"><label><input type="checkbox" bind:checked={defaultOn} onchange={()=>defaultEdited=true} /><span>Remove from history by default</span></label><p>{defaultOn===removeDefault?(removeDefault?'This is your current default. Untick to change it.':'Not your current default. Tick to change it.'):(defaultOn?'Will become your default when you end this session.':'Your default will change to keeping history when you end this session.')}</p></div>{#if factoryEndMember}<fieldset class="factory-end"><legend>Factory outcome “{factoryEndMember.objective}”</legend><div class="option"><label><input type="checkbox" checked={factoryMode !== 'leave'} onchange={event=>factoryMode=event.currentTarget.checked?(factoryMode==='leave'?FACTORY_SESSION_END_DEFAULT:factoryMode):'leave'} /><span>Stop following the outcome</span></label></div>{#if factoryMode !== 'leave'}<div class="option"><label><input type="checkbox" checked={factoryMode === 'delete'} onchange={event=>factoryMode=event.currentTarget.checked?'delete':'archive'} /><span>Delete it for good, instead of archiving it</span></label><p>{factoryMode === 'delete' ? 'Its report and totals are erased. The session and pull requests it started are not touched.' : 'It leaves the Factory floor and can be restored later.'}</p></div>{/if}</fieldset>{/if}<a href="/account#profile">Manage terminal preferences →</a></div></ConfirmDialog>{:else if action === 'archive'}<ConfirmDialog title={`Remove ${actionTitle} from history?`} body={`${factoryEndWarning(factory.get(actionSession), true) ? `${factoryEndWarning(factory.get(actionSession), true)} ` : ''}${terminalArchiveBody(actionState)}`} confirmLabel="Remove from history" onconfirm={()=>void performAction()} oncancel={()=>action=null} />{/if}
+{#if discarding}
+  <ConfirmDialog title="Delete uncommitted changes?" body={discardWorktreeBody(discarding.w)} confirmLabel="Delete changes" danger onconfirm={() => { discarding?.answer(true); discarding = null }} oncancel={() => { discarding?.answer(false); discarding = null }}>
+    <ul class="discard-paths">{#each discarding.w.paths.slice(0, 5) as path (path)}<li><code>{path}</code></li>{/each}{#if discarding.w.paths.length > 5}<li>…</li>{/if}</ul>
+  </ConfirmDialog>
+{/if}
 
 <style>
+  .discard-paths { margin: 0 0 12px; padding-left: 18px; font-size: 0.875rem; overflow-wrap: anywhere; }
   .ended{position:relative;overflow:hidden}.ended>*{position:relative}.ended-glow{display:none}
   .ended-icon{font-size:2.8rem}
   .ended h2{font-size:2rem}.ended-actions{display:flex;flex-direction:column;align-items:center;gap:12px;margin:0 0 16px;max-width:100%}.ended-cta{font-size:1rem;padding:12px 24px;min-height:48px;max-width:100%;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}

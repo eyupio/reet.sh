@@ -48,6 +48,8 @@ const { context, page, state, errors } = await openWorkspace(browser, {
       return { version: 3, favourites: state.favourites }
     },
     [`/api/v2/terminal/sessions/${S}/chat/prompt`]: req => { state.prompt = req.postDataJSON(); return { sent: true } },
+    // The machine confirms a model change; a refused one would put the picker back on the session's model.
+    [`/api/v2/terminal/sessions/${S}/chat/model`]: req => { state.model = req.postDataJSON(); return {} },
     [`/api/v2/terminal/sessions/${S}/chat/cancel`]: () => { state.cancelled = true; return { cancelled: true } },
     [`/api/v2/terminal/sessions/${S}/chat/permissions/p1`]: req => { state.answer = req.postDataJSON(); return { answered: true } },
   },

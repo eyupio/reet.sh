@@ -1,7 +1,7 @@
 <script lang="ts">
   import Skeleton from './Skeleton.svelte'
   import { onMount } from 'svelte'
-  import { getGroups, listTickets, openTicket, type Group, type Ticket, type TicketStatus } from './api'
+  import { getGroups, listTickets, openTicket, signInEnded, type Group, type Ticket, type TicketStatus } from './api'
   import CollectionPanel from './CollectionPanel.svelte'
   import PageHeader from './PageHeader.svelte'
   import { elapsed } from './time'
@@ -39,6 +39,7 @@
       groups = g.groups
       error = ''
     } catch (e) {
+      if (signInEnded(e)) return
       loadError = e instanceof Error ? e.message : String(e)
     } finally {
       loading = false
@@ -56,6 +57,7 @@
       await load()
       location.href = `/support/${r.ticket.id}`
     } catch (e) {
+      if (signInEnded(e)) return
       error = e instanceof Error ? e.message : String(e)
     } finally {
       busy = false

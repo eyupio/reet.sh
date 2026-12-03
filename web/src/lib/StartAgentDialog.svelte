@@ -318,11 +318,11 @@
  }
  // YOLO: the account setting, the confirmation, and whether this start was confirmed. It is never remembered; changing the
  // machine or the agent drops it, because the confirmation named them.
- let yoloSetting = $state<YoloSetting | null>(null), yoloOpen = $state(false), yoloChosen = $state(false)
+ let yoloSetting = $state<YoloSetting | null>(null), yoloOpen = $state(false), yoloChosen = $state(false), yoloFailed = $state(false)
  let yoloRadio = $state<HTMLInputElement>()
  // Why YOLO cannot even be offered. A machine that refuses it is named here too, since this dialog has one machine in view.
  const yoloWhy = $derived.by(() => {
-  if (!yoloSetting) return 'Reading the account setting…'
+  if (!yoloSetting) return yoloFailed ? 'Couldn’t read the account setting. Choose YOLO to try again.' : 'Reading the account setting…'
   if (!yoloSetting.allowed) return 'An owner or admin can allow YOLO for this account in Settings.'
   if (!chosenTool || !CATALOGUE.find(a => a.id === chosenTool)?.yolo) return 'This agent has no option reet can use for that.'
   if (machine && !machine.capabilities?.yolo) return `${machine.host} doesn’t accept YOLO sessions.`
@@ -334,7 +334,7 @@
   const agentOk = !!CATALOGUE.find(a => a.id === chosenTool)?.yolo
   const machineOk = !!machine?.capabilities?.yolo
   return [
-   { label: 'Your account allows YOLO', ok: account, detail: account ? (yoloSetting?.changedBy ? `set by ${yoloSetting.changedBy}` : 'set by an owner') : yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading the account setting…' },
+   { label: 'Your account allows YOLO', ok: account, detail: account ? (yoloSetting?.changedBy ? `set by ${yoloSetting.changedBy}` : 'set by an owner') : yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : yoloFailed ? 'Couldn’t read the account setting.' : 'Reading the account setting…' },
    { label: `${name} accepts YOLO sessions`, ok: machineOk, detail: machineOk ? 'checked a moment ago' : `${name} doesn’t accept YOLO sessions.` },
    { label: 'This agent has an option reet can use', ok: agentOk, detail: agentOk ? 'the option is recorded with the launch' : 'This agent has no option reet can use for that.' },
    { label: 'Works in the folder you chose', ok: true, warning: true, detail: 'Secrets in that folder are readable to the agent. Use a throwaway worktree if unsure.' },
@@ -342,8 +342,8 @@
  })
  $effect(() => { agentId; chosenTool; structured; untrack(() => { yoloChosen = false }) })
  $effect(() => { if (yoloWhy) untrack(() => { yoloChosen = false }) })
- async function loadYolo() { try { yoloSetting = await getYoloSetting() } catch { yoloSetting = null } }
- function openYolo() { if (locked || yoloWhy || yoloChosen) return; yoloOpen = true }
+ async function loadYolo() { yoloFailed = false; try { yoloSetting = await getYoloSetting() } catch { yoloSetting = null; yoloFailed = true } }
+ function openYolo() { if (yoloFailed) { void loadYolo(); return } if (locked || yoloWhy || yoloChosen) return; yoloOpen = true }
  function cancelBase() { baseOpen = false; baseText = ''; baseAsked = ''; void focusAfter(() => startButton) }
  // The yes is for exactly what was asked about, and for the press that follows it.
  async function confirmBase() { baseOpen = false; baseText = ''; baseYes = baseAsked; baseAsked = ''; await tick(); await start() }
@@ -972,7 +972,7 @@
     <div class="approval-choices">
      <label class:on={!yoloChosen}><input type="radio" name={`${id}-approvals`} value="ask" checked={!yoloChosen} disabled={locked} onchange={() => { yoloChosen = false; edited() }} />Ask me</label>
      <label class:on={yoloChosen} class:off={!!yoloWhy} title={yoloWhy || 'Starts only after a confirmation.'}>
-      <input type="radio" name={`${id}-approvals`} value="yolo" bind:this={yoloRadio} checked={yoloChosen} disabled={locked || !!yoloWhy} onclick={(event) => { if (!yoloChosen) { event.preventDefault(); openYolo() } }} onchange={(event) => { if (!yoloChosen) { (event.currentTarget as HTMLInputElement).checked = false; openYolo() } }} />YOLO
+      <input type="radio" name={`${id}-approvals`} value="yolo" bind:this={yoloRadio} checked={yoloChosen} disabled={locked || (!!yoloWhy && !yoloFailed)} onclick={(event) => { if (!yoloChosen) { event.preventDefault(); openYolo() } }} onchange={(event) => { if (!yoloChosen) { (event.currentTarget as HTMLInputElement).checked = false; openYolo() } }} />YOLO
      </label>
     </div>
     <p class="hint" id={`${id}-approvals-why`}>{yoloWhy || (yoloChosen ? 'This session will not wait for you to approve commands or file changes.' : 'Starts only after a confirmation. Each use is audited.')}</p>

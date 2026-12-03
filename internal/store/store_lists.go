@@ -531,10 +531,31 @@ func (s *Store) AddListMember(listID, userID int64, role string) error {
 }
 
 func (s *Store) RemoveListMember(listID, userID int64) error {
-	if _, err := s.db.Exec(`DELETE FROM list_members WHERE list_id=? AND user_id=?`, listID, userID); err != nil {
+	res, err := s.db.Exec(`DELETE FROM list_members WHERE list_id=? AND user_id=?`, listID, userID)
+	if err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`UPDATE lists SET updated_at=? WHERE id=?`, now(), listID)
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	_, err = s.db.Exec(`UPDATE lists SET updated_at=? WHERE id=?`, now(), listID)
+	return err
+}
+
+// SetListMemberRole changes the role of someone already on the list; it never adds a person.
+func (s *Store) SetListMemberRole(listID, userID int64, role string) error {
+	role, err := normalMemberRole(role)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.Exec(`UPDATE list_members SET role=? WHERE list_id=? AND user_id=?`, role, listID, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	_, err = s.db.Exec(`UPDATE lists SET updated_at=? WHERE id=?`, now(), listID)
 	return err
 }
 
@@ -660,7 +681,7 @@ func (s *Store) attachListsFor(userID int64, skills []Skill) error {
 	if err := s.readStmts.queryRow(`SELECT role FROM users WHERE id=?`, userID).Scan(&role); err != nil {
 		return err
 	}
-	args := make([]any, 0, len(skills)+3)
+	args := make([]any, 0, len(skills)+6)
 	index := map[string][]int{}
 	for i, k := range skills {
 		args = append(args, k.ID)
@@ -672,10 +693,15 @@ func (s *Store) attachListsFor(userID int64, skills []Skill) error {
 	} else {
 		args = append(args, 0)
 	}
-	args = append(args, userID, userID)
+	args = append(args, userID, userID, userID, userID, userID)
+	// The read rule of ListAccessFor: a list is named only to someone who could open it.
 	rows, err := s.readStmts.query(`SELECT ls.skill_id,l.id,l.name FROM list_skills ls JOIN lists l ON l.id=ls.list_id
 		WHERE ls.skill_id IN (`+placeholders(len(skills))+`)
-		AND (?=1 OR l.owner_id=? OR (l.visibility<>'personal' AND NOT EXISTS(SELECT 1 FROM list_exclusions x WHERE x.list_id=l.id AND x.user_id=?)))
+		AND (?=1 OR l.owner_id=? OR (l.visibility<>'personal' AND NOT EXISTS(SELECT 1 FROM list_exclusions x WHERE x.list_id=l.id AND x.user_id=?)
+			AND (l.visibility IN ('members','public')
+				OR EXISTS(SELECT 1 FROM list_members m WHERE m.list_id=l.id AND m.user_id=?)
+				OR (l.visibility='team' AND EXISTS(SELECT 1 FROM list_group_access a JOIN audience_groups g ON g.id=a.group_id
+					WHERE a.list_id=l.id AND (g.owner_id=? OR EXISTS(SELECT 1 FROM audience_group_members gm WHERE gm.group_id=g.id AND gm.user_id=?)))))))
 		ORDER BY lower(l.name)`, args...)
 	if err != nil {
 		return err

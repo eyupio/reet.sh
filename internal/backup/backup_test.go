@@ -774,6 +774,35 @@ func TestShipMissingBackfillsANewDestination(t *testing.T) {
 	}
 }
 
+// A destination keeps only its newest copies, so a pass sends only those and
+// never uploads a copy for the prune after it to delete.
+func TestShipMissingSendsOnlyWhatTheDestinationKeeps(t *testing.T) {
+	a := newFakeS3(t)
+	svc, st, user := testService(t, nil)
+	if _, err := svc.CreateRemote(user.ID, RemoteInput{
+		Name: ptr("a"), Endpoint: ptr(a.server.URL), Bucket: ptr("bucket"), AccessKey: ptr("key"),
+		SecretKey: ptr("secret"), PathStyle: rawBool(true), Keep: ptrInt(1),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SaveSettings(user.ID, SettingsInput{Keep: 5, Destination: store.DestinationLocal}); err != nil {
+		t.Fatal(err)
+	}
+	addSkill(t, st, user.ID, "owner/repo/kept")
+	for range 3 {
+		if _, err := svc.RunUser(context.Background(), user.ID, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := svc.ShipMissing(context.Background(), user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Sent) != 1 || len(a.keys()) != 1 {
+		t.Fatalf("sent %d copies to a destination that keeps one: %+v %v", len(out.Sent), out, a.keys())
+	}
+}
+
 func (f *fakeS3) object(key string) []byte {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1017,8 +1046,8 @@ func TestAScheduledCopyThatReachesNoDestinationIsAFailureSomebodyIsToldOf(t *tes
 	})
 	addSkill(t, st, user.ID, "owner/repo/unshipped")
 	item, err := svc.RunUser(context.Background(), user.ID, "schedule")
-	if err != nil || !item.Local {
-		t.Fatalf("the copy should still be taken and kept here: %+v, %v", item, err)
+	if err != nil || !item.Local || !strings.Contains(item.Problem, "reached no destination") {
+		t.Fatalf("the copy should still be taken and kept here, and say it is a failure: %+v, %v", item, err)
 	}
 	settings, err := st.BackupSettingsFor(user.ID)
 	if err != nil {

@@ -134,6 +134,20 @@ func TestReadModeDeniesCommandsWithoutAConfirmationCard(t *testing.T) {
 	}
 }
 
+func TestACommandWithAControlCharacterIsNeverRun(t *testing.T) {
+	s, _, p, v, access, provider, _ := rawTerminalFixture(t, TerminalUpdate)
+	provider.script = []string{`reet_terminal_run {"command":"echo ok\rgit push --force"}`, "I could not run it."}
+	turn := ask(t, s, p, v, "a", "Run it.")
+	if !strings.Contains(turn.Error, "no control characters") {
+		t.Fatalf("turn: %+v", turn)
+	}
+	access.mu.Lock()
+	defer access.mu.Unlock()
+	if len(access.commands) != 0 {
+		t.Fatalf("a command with a carriage return ran: %q", access.commands)
+	}
+}
+
 func TestProposeModeWaitsAndApprovalRunsOnceWithForSession(t *testing.T) {
 	s, _, p, v, access, provider, session := rawTerminalFixture(t, TerminalPropose)
 	script := []string{`reet_terminal_run {"command":"printf 'hello'"}`, "Asked.", `reet_terminal_run {"command":"true"}`, "Asked again.", `reet_terminal_run {"command":"false"}`, "Asked third."}

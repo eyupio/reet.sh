@@ -248,6 +248,8 @@
 
 {#if loading}
   <Skeleton label="Loading setups…" shape="cards" count={3} />
+{:else if error && profiles.length === 0}
+  <!-- The read failed: the line above says so, with Reload. "No setups yet" would not be true. -->
 {:else if profiles.length === 0}
   <section class="empty-state">
     <h2>No setups yet.</h2>

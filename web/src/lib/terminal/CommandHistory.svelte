@@ -13,7 +13,7 @@
  function label(source:string){return source==='pane'?'This pane':source==='bash'?'Bash':'Zsh'}
  async function refresh(){
   if(loading||!supported)return;loading=true;error='';notice=''
-  try{const next=await commandHistory(session,abort.signal);if(alive)snapshot=next}catch(e){if(alive&&!abort.signal.aborted){error=e instanceof Error?e.message:'Command history is unavailable.';if(e instanceof TerminalError&&[401,403].includes(e.status))snapshot={entries:[],sources:[],truncated:false,skipped:0}}}finally{if(alive)loading=false}
+  try{const next=await commandHistory(session,abort.signal);if(alive)snapshot=next}catch(e){if(alive&&!abort.signal.aborted){error=e instanceof TerminalError?e.message:'Command history is unavailable.';if(e instanceof TerminalError&&[401,403].includes(e.status))snapshot={entries:[],sources:[],truncated:false,skipped:0}}}finally{if(alive)loading=false}
  }
  $effect(()=>{if(supported)untrack(()=>void refresh())})
  onMount(()=>()=>{alive=false;abort.abort()})

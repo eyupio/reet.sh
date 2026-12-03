@@ -22,7 +22,11 @@ func TestTerminalCommandIsLiteralBoundedAndFeatureGated(t *testing.T) {
 	if got := back.Body.(*TerminalCommand).Command; got != cmd.Command {
 		t.Fatalf("command changed: %q", got)
 	}
-	for _, bad := range []string{"", "line\x00two", strings.Repeat("a", MaxTerminalCommandBytes+1)} {
+	if (TerminalCommand{Command: "printf 'a\tb'"}).Validate() != nil {
+		t.Fatal("refused a tab")
+	}
+	// tmux types these literally, so each would turn one approved command into several.
+	for _, bad := range []string{"", "line\x00two", "echo ok\rgit push --force", "echo ok\ngit push", "a\x1b[Ab", "a\x03", "a\x85b", strings.Repeat("a", MaxTerminalCommandBytes+1)} {
 		if (TerminalCommand{Command: bad}).Validate() == nil {
 			t.Fatalf("accepted invalid command %q", bad)
 		}

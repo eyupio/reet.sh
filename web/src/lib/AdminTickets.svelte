@@ -99,8 +99,9 @@
     }
   }
 
-  async function changeStatus(next: TicketStatus) {
+  async function changeStatus(next: TicketStatus, box: HTMLSelectElement) {
     if (!selected || busy) return
+    const was = selected.status
     busy = true
     error = ''
     try {
@@ -109,14 +110,16 @@
       notice = `Ticket is ${labels[next].toLowerCase()}.`
       await loadQueue()
     } catch (e) {
+      box.value = was
       fail(e)
     } finally {
       busy = false
     }
   }
 
-  async function assign(next: number) {
+  async function assign(next: number, box: HTMLSelectElement) {
     if (!selected || busy) return
+    const was = String(selected.assigneeId ?? 0)
     busy = true
     error = ''
     try {
@@ -125,6 +128,7 @@
       notice = next ? `Assigned to ${r.ticket.assignee}.` : 'Ticket unassigned.'
       await loadQueue()
     } catch (e) {
+      box.value = was
       fail(e)
     } finally {
       busy = false
@@ -217,14 +221,14 @@
 
         <div class="controls">
           <label>Status
-            <select value={selected.status} disabled={busy} onchange={(e) => changeStatus(e.currentTarget.value as TicketStatus)}>
+            <select value={selected.status} disabled={busy} onchange={(e) => changeStatus(e.currentTarget.value as TicketStatus, e.currentTarget)}>
               <option value="open">Open — ours to answer</option>
               <option value="waiting">Waiting on requester</option>
               <option value="closed">Closed</option>
             </select>
           </label>
           <label>Assign to
-            <select value={selected.assigneeId ?? 0} disabled={busy} onchange={(e) => assign(Number(e.currentTarget.value))}>
+            <select value={selected.assigneeId ?? 0} disabled={busy} onchange={(e) => assign(Number(e.currentTarget.value), e.currentTarget)}>
               <option value={0}>Unassigned</option>
               {#each admins as a (a.id)}<option value={a.id}>{a.name || a.email}</option>{/each}
             </select>

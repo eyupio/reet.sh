@@ -4,9 +4,10 @@
   import { PROJECT_COLOURS, projectColour, projectColourHex, type ProjectColour } from '../projectColour'
   import type { ProjectGroup } from '../terminal/api'
 
-  let { group, busy = false, onsave, onclose }: {
+  let { group, busy = false, failed = '', onsave, onclose }: {
     group?: ProjectGroup
     busy?: boolean
+    failed?: string
     onsave: (name: string, colour: ProjectColour) => void
     onclose: () => void
   } = $props()
@@ -48,6 +49,7 @@
       <input bind:this={input} bind:value={name} maxlength="80" autocomplete="off" placeholder="e.g. Client work" aria-invalid={name.length > 0 && !valid} onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); save() } }} />
     </label>
     {#if error && name.length > 0}<p class="hint bad">{error}</p>{:else}<p class="hint">{Array.from(name.trim()).length}/80</p>{/if}
+    {#if failed}<p class="hint bad" role="alert">{failed}</p>{/if}
     <fieldset class="colours">
       <legend>Colour</legend>
       <div>

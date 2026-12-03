@@ -30,6 +30,14 @@ func (s *server) skillTags(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "id required")
 		return
 	}
+	// Tags go only on a skill in the person's own library; check before writing anything.
+	if _, ok, err := s.st.GetFor(s.uid(r), in.ID); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	} else if !ok {
+		writeErr(w, 404, "skill not found")
+		return
+	}
 	if len(in.Add) > 0 {
 		if err := s.st.AddSkillTagsFor(s.uid(r), in.ID, in.Add); err != nil {
 			writeErr(w, 500, err.Error())
@@ -43,7 +51,11 @@ func (s *server) skillTags(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sk, ok, err := s.st.GetFor(s.uid(r), in.ID)
-	if err != nil || !ok {
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if !ok {
 		writeErr(w, 404, "skill not found")
 		return
 	}

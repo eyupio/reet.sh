@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,5 +86,40 @@ func TestBackupRunRefusesABadPasswordFileBeforeTakingAnything(t *testing.T) {
 	}
 	if err := backupRun([]string{"a long enough password"}, &bytes.Buffer{}); err == nil {
 		t.Fatal("run accepted a password as a positional argument")
+	}
+}
+
+// A run that reaches no destination is recorded as failed, so a script calling
+// the command must see it fail too.
+func TestBackupRunThatReachesNoDestinationExitsWithAnError(t *testing.T) {
+	dir, _ := runEnv(t)
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "<Error><Code>AccessDenied</Code></Error>", http.StatusForbidden)
+	}))
+	defer broken.Close()
+	t.Setenv("REET_BACKUP_ALLOW_LOCAL", "1")
+	st, svc, err := openBackup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := func(v string) *string { return &v }
+	keep := 3
+	if _, err := svc.CreateRemote(0, backup.RemoteInput{Name: text("mine"), Endpoint: text(broken.URL), Bucket: text("bucket"),
+		AccessKey: text("key"), SecretKey: text("secret"), PathStyle: []byte("true"), Keep: &keep}); err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	if _, err := svc.SaveSettings(0, backup.SettingsInput{Keep: 5, Destination: "remote"}); err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	st.Close()
+	var out bytes.Buffer
+	err = backupRun(nil, &out)
+	if err == nil || !strings.Contains(err.Error(), "reached no destination") {
+		t.Fatalf("a run that reached no destination passed: %v\n%s", err, out.String())
+	}
+	if len(copiesOnDisk(dir)) != 1 || !strings.Contains(out.String(), "Took ") {
+		t.Fatalf("the copy should still be taken and said: %v\n%s", copiesOnDisk(dir), out.String())
 	}
 }

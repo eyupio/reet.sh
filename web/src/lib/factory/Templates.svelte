@@ -80,17 +80,18 @@
     } finally { saving = false }
   }
 
-  let deleting = $state(false)
+  let deleting = $state(false), removing = $state(false)
   async function remove() {
     const one = current
     deleting = false
-    if (!one) return
+    if (!one || removing) return
+    removing = true
     try { await deleteGafferTemplate(one.id, one.latest, life.signal); current = null; say(`Deleted “${one.content.name}”. Outcomes already started from it were not touched.`); await loadList(); await tick(); focusList() }
     catch (e) {
       if (life.signal.aborted) return
       const code = e instanceof ApiError ? e.code : ''
       if (code === 'template_changed') { await open(one.id, 0, false); say(conflictWords(code, '', current?.latest ?? 0, true), true) } else say(e instanceof Error ? e.message : 'The template was not deleted.', true)
-    }
+    } finally { removing = false }
   }
 </script>
 
@@ -109,9 +110,9 @@
       {#if one.versions.length > 1}<div class="field"><label for={`${uid}-version`}>Version</label>
         <select id={`${uid}-version`} value={one.version} onchange={event => void showVersion(one.id, Number(event.currentTarget.value))}>{#each [...one.versions].reverse() as n (n)}<option value={n}>Version {n}{n === one.latest ? ' (latest)' : ''}{n === one.lastUsedVersion ? ' (last used)' : ''}</option>{/each}</select></div>{/if}
       <div class="actions">
-        <button class="btn primary" type="button" onclick={() => onuse(one.id, one.version)}>Use version {one.version}</button>
-        {#if one.version === one.latest}<button class="btn" type="button" disabled={editing} onclick={startEdit}>Rename or change the description</button>{/if}
-        <button class="btn quiet" type="button" onclick={() => (deleting = true)}>Delete template…</button>
+        <button class="btn primary" type="button" disabled={removing} onclick={() => onuse(one.id, one.version)}>Use version {one.version}</button>
+        {#if one.version === one.latest}<button class="btn" type="button" disabled={editing || removing} onclick={startEdit}>Rename or change the description</button>{/if}
+        <button class="btn quiet" type="button" disabled={removing} onclick={() => (deleting = true)}>{removing ? 'Deleting…' : 'Delete template…'}</button>
       </div>
       <p class="hint">To change the plan, start from it, adjust, and save the finished outcome as a new version.</p>
       {#if editing}<form class="edit" aria-label="Rename or change the description" onsubmit={event => { event.preventDefault(); void saveEdit() }}>

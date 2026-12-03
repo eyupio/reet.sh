@@ -1,5 +1,6 @@
 <script lang="ts">
   import Skeleton from './Skeleton.svelte'
+  import { formatWhen } from './time'
   import { onMount } from 'svelte'
   import CollectionPanel from './CollectionPanel.svelte'
   import { ADMIN_MAIL_SCOPES, adminMailCountLabel, adminMailMatchesSearch, adminMailStateCounts, filterAdminMail, type AdminMailScope } from './adminMail'
@@ -8,7 +9,7 @@
     type MailCheck, type MailDNS, type MailOutbox, type MailSettingsView,
   } from './api'
 
-  let { role = 'owner', onerror }: { role?: string; onerror?: (e: unknown) => void } = $props()
+  let { role = 'owner', onerror, timeZone = '', dateFormat = 'locale' }: { role?: string; onerror?: (e: unknown) => void; timeZone?: string; dateFormat?: string } = $props()
   const isOwner = $derived(role === 'owner')
 
   type Form = {
@@ -25,6 +26,8 @@
   let refreshing = $state(false)
   let loading = $state(true)
   let saving = $state(false)
+  // Which button is at work, so only its own label changes.
+  let doing = $state<'' | 'save' | 'check' | 'test' | 'dns' | 'resend'>('')
   let notice = $state('')
   let error = $state('')
   let transcript = $state<string[]>([])
@@ -39,6 +42,9 @@
       baseUrl: s.baseUrl || s.baseUrlInUse, dkimSelector: s.dkimSelector,
     }
   }
+
+  // The test email goes through the saved settings, so it waits until the form is saved.
+  const unsaved = $derived(!!settings && (JSON.stringify(form) !== JSON.stringify(fromSettings(settings)) || passwordAction !== 'keep'))
 
   async function load() {
     loading = true
@@ -66,7 +72,7 @@
 
   async function save(e: SubmitEvent) {
     e.preventDefault()
-    saving = true
+    saving = true; doing = 'save'
     notice = ''
     error = ''
     try {
@@ -80,7 +86,7 @@
     } catch (e) {
       fail(e)
     } finally {
-      saving = false
+      saving = false; doing = ''
     }
   }
 
@@ -91,7 +97,7 @@
   }
 
   async function check() {
-    saving = true
+    saving = true; doing = 'check'
     notice = ''
     error = ''
     try {
@@ -99,12 +105,12 @@
     } catch (e) {
       fail(e)
     } finally {
-      saving = false
+      saving = false; doing = ''
     }
   }
 
   async function test() {
-    saving = true
+    saving = true; doing = 'test'
     notice = ''
     error = ''
     try {
@@ -112,24 +118,24 @@
     } catch (e) {
       fail(e)
     } finally {
-      saving = false
+      saving = false; doing = ''
     }
   }
 
   async function lookupDNS() {
-    saving = true
+    saving = true; doing = 'dns'
     error = ''
     try {
       dns = await getMailDNS(form.from, form.dkimSelector)
     } catch (e) {
       fail(e)
     } finally {
-      saving = false
+      saving = false; doing = ''
     }
   }
 
   async function resend(id: string) {
-    saving = true
+    saving = true; doing = 'resend'
     notice = ''
     error = ''
     try {
@@ -139,7 +145,7 @@
     } catch (e) {
       fail(e)
     } finally {
-      saving = false
+      saving = false; doing = ''
     }
   }
 
@@ -168,7 +174,7 @@
     scope = 'all'
   }
   function when(ms?: number) {
-    return ms ? new Date(ms).toLocaleString() : '—'
+    return ms ? formatWhen(ms, timeZone, dateFormat) : '—'
   }
   function dnsLine(label: string, rec: { state: string; record?: string; advice: string }) {
     return `${label}: ${rec.state}${rec.record ? ` — ${rec.record}` : ''}\n${rec.advice}`
@@ -184,6 +190,8 @@
   {#if notice}<p class="notice good" role="status">{notice}</p>{/if}
   {#if loading}
     <Skeleton label="Loading email settings…" count={4} />
+  {:else if !settings}
+    <p class="muted">The email settings could not be read. <button type="button" class="btn quiet" onclick={() => void load()}>Try again</button></p>
   {:else if settings}
     <div class="summary">
       <span class="badge">{settings.mode === 'smtp' ? 'Sending' : settings.mode === 'outbox' ? 'Local outbox' : 'Held'}</span>
@@ -230,11 +238,12 @@
           <label><span>DKIM selector</span><input bind:value={form.dkimSelector} placeholder="default" autocomplete="off" /></label>
         </div>
         <div class="actions">
-          <button type="submit" class="btn primary" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : 'Save settings'}</button>
-          <button type="button" class="btn" disabled={saving} onclick={check}>Check connection</button>
-          <button type="button" class="btn" disabled={saving} onclick={test}>Send test email</button>
-          <button type="button" class="btn" disabled={saving} onclick={lookupDNS}>Check DNS</button>
+          <button type="submit" class="btn primary" disabled={saving} aria-busy={doing === 'save'}>{doing === 'save' ? 'Saving…' : 'Save settings'}</button>
+          <button type="button" class="btn" disabled={saving} aria-busy={doing === 'check'} onclick={check}>{doing === 'check' ? 'Checking…' : 'Check connection'}</button>
+          <button type="button" class="btn" disabled={saving || unsaved} aria-busy={doing === 'test'} onclick={test}>{doing === 'test' ? 'Sending…' : 'Send test email'}</button>
+          <button type="button" class="btn" disabled={saving} aria-busy={doing === 'dns'} onclick={lookupDNS}>{doing === 'dns' ? 'Checking…' : 'Check DNS'}</button>
         </div>
+        {#if unsaved}<p class="muted">Send test email uses the saved settings. Save first, or use Check connection to try these.</p>{/if}
       </form>
     {:else}
       <p class="muted">Only the owner can change the mail server.</p>

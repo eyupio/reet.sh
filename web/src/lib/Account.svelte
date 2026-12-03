@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatWhen } from './time'
   import { gafferAnimations, gafferCompact } from './gafferMotion'
   import { onMount } from 'svelte'
   import CollectionPanel from './CollectionPanel.svelte'
@@ -145,12 +146,15 @@
     }
   }
 
+  // A list that could not be read says so, never "none yet".
+  let sessionsFailed = $state(false), tokensFailed = $state(false)
   async function loadSessions() {
-    sessionsLoading = true
+    sessionsLoading = true; sessionsFailed = false
     try {
       sessions = (await listProfileSessions()).sessions
       error = ''
     } catch (e) {
+      sessionsFailed = true
       fail(e)
     } finally {
       sessionsLoading = false
@@ -159,11 +163,12 @@
 
   async function loadTokens() {
     if (!canWrite) return
-    tokensLoading = true
+    tokensLoading = true; tokensFailed = false
     try {
       tokens = (await listTokens()).tokens
       error = ''
     } catch (e) {
+      tokensFailed = true
       fail(e)
     } finally {
       tokensLoading = false
@@ -280,21 +285,7 @@
     return ((words[0]?.[0] ?? '') + (words.length > 1 ? (words[words.length - 1]?.[0] ?? '') : '')).toUpperCase() || '?'
   }
 
-  function when(ms?: number): string {
-    if (!ms) return 'never'
-    const opts: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
-    const tz = profile.timezone || profileForm.timezone
-    if (tz) opts.timeZone = tz
-    try {
-      const d = new Date(ms)
-      if (profile.dateFormat === 'dmy' || profileForm.dateFormat === 'dmy') return d.toLocaleString('en-GB', opts)
-      if (profile.dateFormat === 'mdy' || profileForm.dateFormat === 'mdy') return d.toLocaleString('en-US', opts)
-      if (profile.dateFormat === 'ymd' || profileForm.dateFormat === 'ymd') return d.toLocaleString('sv-SE', opts)
-      return d.toLocaleString(undefined, opts)
-    } catch {
-      return new Date(ms).toLocaleString()
-    }
-  }
+  const when = (ms?: number): string => ms ? formatWhen(ms, profile.timezone || profileForm.timezone, profile.dateFormat || profileForm.dateFormat) : 'never'
 
   function device(ua: string): string {
     if (!ua) return 'A browser signed in before sessions were described'
@@ -377,7 +368,7 @@
       <label for="token-name">Token name</label>
       <div class="createrow"><input id="token-name" bind:value={tokenName} placeholder="e.g. scan script" autocomplete="off" required disabled={!!busy} /><button type="submit" class="btn primary" disabled={!!busy}>{busy === 'token' ? 'Creating…' : 'Create token'}</button></div>
     </form>
-    {#if freshToken}<div class="fresh" role="status"><p>Reet, token created. Copy it now; it disappears when you leave this page.</p><div class="token-secret"><code>{freshToken}</code><CopyButton text={freshToken} label="Copy token" /></div></div>{/if}
+    {#if freshToken}<div class="fresh" role="status"><p>Reet, token created. Copy it now; it disappears when you leave this page.</p><div class="token-secret"><code>{freshToken}</code><CopyButton text={freshToken} label="Copy token" /><button type="button" class="btn quiet" onclick={() => (freshToken = '')}>Dismiss</button></div></div>{/if}
   {/if}
 {/snippet}
 
@@ -549,6 +540,11 @@
 
       {#if sessionsLoading}
         <Skeleton label="Reading sign-ins…" shape="lines" count={3} />
+      {:else if sessionsFailed}
+        <div class="state-block">
+          <h2>Your sign-ins could not be read.</h2>
+          <button type="button" class="btn" onclick={loadSessions}>Try again</button>
+        </div>
       {:else if sessions.length === 0}
         <div class="state-block">
           <h2>No sign-ins listed.</h2>
@@ -616,6 +612,11 @@
 
         {#if tokensLoading}
           <Skeleton label="Reading tokens…" shape="lines" count={3} />
+        {:else if tokensFailed}
+          <div class="state-block">
+            <h2>Your API tokens could not be read.</h2>
+            <button type="button" class="btn" onclick={loadTokens}>Try again</button>
+          </div>
         {:else if tokens.length === 0}
           <div class="state-block">
             <h2>No API tokens yet.</h2>

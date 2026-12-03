@@ -886,7 +886,9 @@ func (s *Store) PatchManyFor(userID int64, ids []string, p Patch) (int, error) {
 	return int(n), err
 }
 
+// TagManyFor tags the skills of ids that are in the person's library and returns how many that was.
 func (s *Store) TagManyFor(userID int64, ids []string, add []string, remove []int64) (int, error) {
+	tagged := 0
 	err := s.withTx(func(tx *sql.Tx) error {
 		var addIDs []int64
 		for _, name := range add {
@@ -901,10 +903,18 @@ func (s *Store) TagManyFor(userID int64, ids []string, add []string, remove []in
 			addIDs = append(addIDs, tagID)
 		}
 		for _, skillID := range ids {
-			for _, tagID := range addIDs {
-				if _, err := tx.Exec(`INSERT INTO skill_tags(user_id,skill_id,tag_id,source,hidden) VALUES(?,?,?,'user',0)
-					ON CONFLICT(user_id,skill_id,tag_id) DO UPDATE SET source='user', hidden=0`, userID, skillID, tagID); err != nil {
-					return err
+			var mine bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM shelf WHERE user_id=? AND skill_id=?)`, userID, skillID).Scan(&mine); err != nil {
+				return err
+			}
+			// A new tag goes only on a skill in the person's library; hiding one touches only rows that exist.
+			if mine {
+				tagged++
+				for _, tagID := range addIDs {
+					if _, err := tx.Exec(`INSERT INTO skill_tags(user_id,skill_id,tag_id,source,hidden) VALUES(?,?,?,'user',0)
+						ON CONFLICT(user_id,skill_id,tag_id) DO UPDATE SET source='user', hidden=0`, userID, skillID, tagID); err != nil {
+						return err
+					}
 				}
 			}
 			for _, tagID := range remove {
@@ -917,7 +927,7 @@ func (s *Store) TagManyFor(userID int64, ids []string, add []string, remove []in
 		}
 		return nil
 	})
-	return len(ids), err
+	return tagged, err
 }
 
 func (s *Store) AddSkillTagsFor(userID int64, skillID string, names []string) error {
@@ -1267,18 +1277,12 @@ func (s *Store) RestoreSnapshotFor(userID int64, snapshot Snapshot) error {
 			if k.UpdatedAt == 0 {
 				k.UpdatedAt = t
 			}
-			trend := ""
-			if len(k.Trend) > 0 {
-				if b, err := json.Marshal(k.Trend); err == nil {
-					trend = string(b)
-				}
-			}
-			// The skills row is shared by every account, so a restore adds a
-			// missing one and never rewrites one that is there.
-			if _, err := tx.Exec(`INSERT INTO skills(`+cols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,0,0,?,?)
+			// The skills row is shared by every account, so a restore adds a missing one with its identity only, as
+			// EnsureSkill does, and never rewrites one that is there. Name, description and counts come from the
+			// metadata fetch, never from an uploaded snapshot another account would then see.
+			if _, err := tx.Exec(`INSERT INTO skills(`+cols+`) VALUES(?,?,?,?,?,?,'','',0,0,'',0,0,0,?,?)
 				ON CONFLICT(id) DO NOTHING`,
-				k.ID, k.Source, k.Slug, k.SourceType, k.URL, k.Name, k.Description, k.Notes, k.Installs, k.InstallsWeek, trend,
-				k.CreatedAt, k.UpdatedAt); err != nil {
+				k.ID, k.Source, k.Slug, k.SourceType, k.URL, k.Slug, k.CreatedAt, k.UpdatedAt); err != nil {
 				return err
 			}
 			// An upsert, not INSERT OR REPLACE: a REPLACE outer statement makes

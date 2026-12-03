@@ -10,7 +10,7 @@
  async function refresh(){
   if(loading)return;loading=true;error=''
   try{const next=await terminalHistory(session,abort.signal);if(!alive)return;text=next;loaded=true;match=0;await tick();if(viewport)viewport.scrollTop=viewport.scrollHeight;viewport?.focus({preventScroll:true})}
-  catch(e){if(alive&&!abort.signal.aborted){error=e instanceof Error?e.message:'Earlier output is unavailable.';if(e instanceof TerminalError&&[401,403].includes(e.status)){text='';loaded=false}}}
+  catch(e){if(alive&&!abort.signal.aborted){error=e instanceof TerminalError?e.message:'Earlier output is unavailable.';if(e instanceof TerminalError&&[401,403].includes(e.status)){text='';loaded=false}}}
   finally{if(alive)loading=false}
  }
  async function find(delta:number){if(!count)return;match=(match+delta+count)%count;await tick();const item=viewport?.querySelectorAll('mark')[match];if(item&&viewport){viewport.scrollTop=(item as HTMLElement).offsetTop-viewport.clientHeight/2}}

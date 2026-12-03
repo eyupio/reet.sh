@@ -2,7 +2,7 @@
   import PageHeader from './PageHeader.svelte'
   import Skeleton from './Skeleton.svelte'
   import { onMount } from 'svelte'
-  import { closeTicket, getTicket, replyTicket, type Ticket, type TicketMessage, type TicketStatus } from './api'
+  import { closeTicket, getTicket, replyTicket, signInEnded, type Ticket, type TicketMessage, type TicketStatus } from './api'
   import { elapsed } from './time'
 
   let { id }: { id: number } = $props()
@@ -23,6 +23,7 @@
       messages = r.messages
       error = ''
     } catch (e) {
+      if (signInEnded(e)) return
       error = e instanceof Error ? e.message : String(e)
     }
   }
@@ -40,6 +41,7 @@
       notice = 'Reply sent.'
       await load()
     } catch (e) {
+      if (signInEnded(e)) return
       error = e instanceof Error ? e.message : String(e)
     } finally {
       busy = false
@@ -55,6 +57,7 @@
       ticket = r.ticket
       notice = 'Ticket closed. A reply reopens it.'
     } catch (e) {
+      if (signInEnded(e)) return
       error = e instanceof Error ? e.message : String(e)
     } finally {
       busy = false
@@ -73,6 +76,8 @@
 
 {#if !ticket && !error}
   <Skeleton label="Loading the ticket…" count={4} />
+{:else if !ticket}
+  <p class="notice">The ticket could not be read. <button type="button" class="btn quiet" onclick={() => { error = ''; void load() }}>Try again</button></p>
 {:else if ticket}
   <PageHeader group="Support" groupHref="/support" title={ticket.subject}>
     {#snippet meta()}<span>Ticket #{ticket!.id} · {ticket!.opener}{ticket!.groupName ? ` · ${ticket!.groupName}` : ' · personal'} · opened {elapsed(ticket!.createdAt)}{ticket!.assignee ? ` · held by ${ticket!.assignee}` : ''}</span>{/snippet}

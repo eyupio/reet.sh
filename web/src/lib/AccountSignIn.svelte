@@ -56,8 +56,10 @@
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
       await tick()
-      emailInput?.focus()
-      emailInput?.select()
+      // A wrong password is the usual cause, so the password is what gets typed again.
+      const retry = document.getElementById('signin-password') as HTMLInputElement | null
+      retry?.focus()
+      retry?.select()
     } finally {
       busy = false
     }

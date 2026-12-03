@@ -46,8 +46,14 @@
     }
     below = balancePercent(crew.balanceBelow); decides = !!crew.gafferDecides; savedAt = crew.updatedAt ?? 0
   }
+  // The form is shown only once the saved crew has been read: a blank form saved over a failed read would replace it.
+  let read = $state(false), readError = $state('')
+  function readCrew() {
+    loading = true; readError = ''
+    void getGafferCrew(life.signal).then(answer => { show(answer.crew); read = true }).catch(e => { if (!life.signal.aborted) readError = e instanceof Error ? e.message : 'Your crew could not be read.' }).finally(() => { loading = false })
+  }
   onMount(() => {
-    void getGafferCrew(life.signal).then(answer => show(answer.crew)).catch(e => { if (!life.signal.aborted) error = e instanceof Error ? e.message : 'Your crew could not be read.' }).finally(() => { loading = false })
+    readCrew()
     void terminalMachines(life.signal).then(found => { machines = found }).catch(() => { if (!life.signal.aborted) machinesFailed = true })
     void listModelFavourites(life.signal).then(found => { favourites = found.favourites }).catch(() => { /* a helper only */ })
     return () => life.abort()
@@ -112,6 +118,7 @@
   <h3>Your Factory crew</h3>
   <p class="note">Who does each kind of Factory stage. Gaffer says how demanding a stage is; this is what that means for you. Every outcome starts from here and you can still change it when you approve one.</p>
   {#if loading}<p role="status">Reading your crew…</p>
+  {:else if !read}<p class="feedback bad" role="alert">{readError}</p><button class="btn" type="button" onclick={readCrew}>Try again</button>
   {:else}
   <form onsubmit={event => { event.preventDefault(); void save() }}>
     <div class="live" role="status">{#if failedLine}<p class="hint warn">{failedLine}</p>{/if}</div>

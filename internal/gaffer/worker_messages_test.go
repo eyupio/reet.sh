@@ -537,3 +537,17 @@ func TestBrowserWorkerReceiptViewsReconcileReopenedDeliveryWithoutWorkerCalls(t 
 		})
 	}
 }
+
+// A person's Tell, and Gaffer's own decision to tell, carry no model turn. They must still be delivered.
+func TestAnInstructionWithNoModelTurnIsDelivered(t *testing.T) {
+	s, st, p := settingsFixture(t)
+	s.SetWorker(&fakeWorker{st: st})
+	c := grantWorker(t, s, p.UserID, workerConversation(t, s, st, p, "http://127.0.0.1:1"), true)
+	m, err := s.WorkerMessage(context.Background(), p.UserID, "gaffer", c.Conversation.ID, c.Conversation.SessionID, strings.Repeat("c", 32), "", "Carry on.")
+	if err != nil || m.State != "queued" {
+		t.Fatal(m, err)
+	}
+	if err = st.CheckWorkerDelivery(p.UserID, c.Conversation.SessionID, m.QueueID); err != nil {
+		t.Fatal("an instruction with no model turn was refused delivery:", err)
+	}
+}

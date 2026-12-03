@@ -366,6 +366,10 @@ func workerDelivery(q contextQuerier, uid int64, session, id string) error {
 		if err = q.QueryRow(`SELECT turn_id FROM worker_message_receipts WHERE user_id=? AND queue_id=?`, uid, id).Scan(&turn); err != nil {
 			return err
 		}
+		// A person's Tell and Gaffer's own decision to tell have no model turn to check; the grant above already held.
+		if turn == "" {
+			return nil
+		}
 		return goalTurnAllowed(q, uid, subject, turn, false)
 	}
 	return nil

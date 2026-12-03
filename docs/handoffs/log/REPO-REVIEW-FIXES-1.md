@@ -26,14 +26,45 @@ no redesign. Each area was fixed separately and committed on its own.
   notes and open settings survive other actions, and Undo is a toast. A failed read is no longer an empty page
   (Setups, tags, skill activity). The Sync page says how old its data is when a refresh fails.
 
+- Account and admin: Disable, Reset password and Revoke tokens ask first. A new token or temporary password can be
+  dismissed. Hosting warns before leaving with unsaved changes and keeps the slug it read. Backups keep what the person
+  typed after an action and move focus to the restore notice. A refused change puts its control back (users, tickets,
+  spaces, MCP access, device push). Space notification settings are read in parallel, each with its own error. Test
+  email is off while the form differs from what is saved. An emptied prune field saves as 0. A copy that failed says
+  **Not copied**. A sign-in that ended mid-page goes to sign-in (`signInEnded` in `api.ts`).
+- A type floor slip in three new styles was caught by `typeScale.test.mjs` and raised to 14 px.
+
+**What changed (server, CLI)**
+
+- Backups: a restore is refused while an import is staged, and a swap never overwrites an earlier set-aside copy.
+  `ShipMissing` sends newest first, no more than each destination keeps, each upload under a timeout. `reet backup run`
+  exits with an error when an item reached no destination. `--password`/`--passphrase` print a deprecation line.
+- CLI: the env file also reads `SKILLS_SH_TOKEN` and `OLLAMA_API_KEY`; `branches --yes --json` prints `{}` when nothing
+  is pruned; usage lists agent, configure and help. A terminal command with a control character (other than tab) is
+  refused, and the Gaffer checks it the same way.
+- Lists and teams: a skill names only the lists the person could open (the rule of `ListAccessFor`). A disabled account
+  can be taken out of a team. A list cannot be handed to a disabled account. Changing the role of, or removing,
+  someone not on a list is 404 (`SetListMemberRole` never adds a person; it used to).
+- Tags: `POST /api/skill/tags` checks the skill is in the caller's library first (404, was a 500), and the bulk call
+  tags only the caller's own skills and reports that count as `tagged`. Removing still applies to every id.
+- `join` keeps the sign-up limits (name 100, password 1,024).
+- A restore that creates a shared catalogue row writes its identity only, with the slug as name, as `EnsureSkill` does;
+  the snapshot's name, description and counts no longer reach other accounts. `TestRestoreLeavesTheSharedSkillRowAlone`
+  was changed to say so.
+
 **Checked**
 
-- `npx svelte-check --threshold error`: 0 errors, 0 warnings, on each commit.
-- `node --test` on `terminal/chatAttachments.test.mjs`, `terminal/drafts.test.mjs`, `syncPage.test.mjs`,
-  `theme.test.mjs`.
+- `npx svelte-check --threshold error`: 0 errors, 0 warnings, on each commit. `npm run check` passes.
+- `go build ./...`, `go vet`; `go test -count=1` on `internal/api` (329 s), `internal/store`, `internal/backup`,
+  `internal/gaffer`, `internal/terminalproto`, `internal/terminalhost` and `cmd/...`: all pass. Each server fix has a
+  test; the list-name test was seen to fail before its fix.
+- Browser suites against a built UI: BROWSER_RESULTS
+- `chat.e2e.mjs` failed in CI after the model fix: it never answered `POST chat/model`, so the old code's kept-refused
+  model had hidden the gap. The test now answers it.
 
 **Not done, and why**
 
-- Account and admin pages, the API and store, and the CLI and backups are still being fixed on this branch; this entry
-  is updated when they land.
-- No browser suite has been run yet.
+- `-race` was not run locally; CI runs it.
+- Not seen to fail before its fix: the restore identity test.
+- Client-visible status changes (list member 404, transfer 400, tag 404, lower `tagged` count, join 400): the web client
+  shows the server's sentence, so nothing in `web/src` changed for them.

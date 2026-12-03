@@ -342,7 +342,10 @@ func (s *server) updateListMember(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "viewers are read-only; keep them as a viewer")
 		return
 	}
-	if err := s.st.AddListMember(access.List.ID, in.UserID, in.Role); err != nil {
+	if err := s.st.SetListMemberRole(access.List.ID, in.UserID, in.Role); errors.Is(err, store.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "that person is not on this list")
+		return
+	} else if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -364,7 +367,10 @@ func (s *server) removeListMember(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "choose a person")
 		return
 	}
-	if err := s.st.RemoveListMember(access.List.ID, userID); err != nil {
+	if err := s.st.RemoveListMember(access.List.ID, userID); errors.Is(err, store.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "that person is not on this list")
+		return
+	} else if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -394,6 +400,10 @@ func (s *server) transferList(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ok {
 		writeErr(w, http.StatusNotFound, "that person does not have an account here yet")
+		return
+	}
+	if user.DisabledAt != 0 {
+		writeErr(w, http.StatusBadRequest, "that account is disabled")
 		return
 	}
 	if user.Role == "viewer" {

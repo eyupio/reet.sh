@@ -74,6 +74,11 @@ no redesign. Each area was fixed separately and committed on its own.
 - `chat.e2e.mjs` failed in CI after the model fix: it never answered `POST chat/model`, so the old code's kept-refused
   model had hidden the gap. The test now answers it.
 
+- The automated review's one finding was taken: a chat send that gets no answer now says it may not have been sent,
+  so the person checks before sending again (`ChatPane.svelte`).
+- `desks` failed once in CI at the terminal actions menu, in code this branch did not touch; the cause was not found and
+  it is in `flaky-tests.md`.
+
 **Not done, and why**
 
 - `-race` was not run locally; CI runs it. `mcp/` tests pass locally (18 of 18).

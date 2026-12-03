@@ -1452,6 +1452,20 @@ try {
     await expect(menu.locator('button:not(:disabled)').first()).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(menu).toHaveCount(0)
+    // A selection that clears while the menu is open disables Copy selection under the focus; the keyboard stays in
+    // the menu, so Escape still closes it. (A double click selects a word; the alternate screen clears the selection.)
+    const word = await pane('pane-a').locator('.xterm-rows').getByText('end-of-many').boundingBox()
+    await page.mouse.dblclick(word.x + 12, word.y + word.height / 2)
+    await expect(pane('pane-a').locator('textarea')).toBeFocused()
+    await page.keyboard.press('Shift+F10')
+    const copySelection = menu.getByRole('menuitem', { name: 'Copy selection' })
+    await expect(copySelection).toBeFocused()
+    sockets.get('sess-a').socket.send(Buffer.from('\x1b[?1049h'))
+    await expect(copySelection).toBeDisabled()
+    await expect(menu.locator('button:not(:disabled)').first()).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+    sockets.get('sess-a').socket.send(Buffer.from('\x1b[?1049l'))
 
     // Earlier output closes on Escape from its search field and from the output region.
     const earlier = page.getByRole('toolbar', { name: 'Terminal tools for alpha' }).getByRole('button', { name: 'Earlier output' })

@@ -445,6 +445,8 @@
   $effect(()=>{const query=matchMedia(LANDSCAPE_PHONE),update=()=>landscape=query.matches;update();query.addEventListener('change',update);return()=>query.removeEventListener('change',update)})
   $effect(()=>{if(searching)searchInput?.focus()})
   function focusMenu(node:HTMLElement){requestAnimationFrame(()=>node.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus())}
+  // An item disabled under the focus (a selection that clears) would drop the keyboard out of the menu, leaving it deaf to Escape.
+  $effect(()=>{void hasSelection;void scrollbackOpen;void live;if(!menu)return;const at=document.activeElement;if(at===document.body||at instanceof HTMLButtonElement&&at.disabled&&menu.contains(at))menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()})
   function menuPosition(x:number,y:number) { return {x:Math.max(8,Math.min(x,innerWidth-190)),y:Math.max(8,Math.min(y,(window.visualViewport?.height||innerHeight)-330))} }
   function openContext(event: MouseEvent) { if(event.shiftKey){contextMenu=null;return}event.preventDefault();contextMenu=menuPosition(event.clientX,event.clientY) }
   function openKeyboardContext() { const box=element?.getBoundingClientRect();contextMenu=menuPosition(box?box.left+12:8,box?box.top+12:8) }

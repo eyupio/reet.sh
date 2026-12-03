@@ -71,11 +71,13 @@ func (s *server) gafferCrewPut(w http.ResponseWriter, r *http.Request) {
 		GafferDecides bool `json:"gafferDecides"`
 		// VerifySkills are what a verify stage runs with when nothing more specific chose.
 		VerifySkills []string `json:"verifySkills"`
+		// AcceptDeliveriesMyself stops Gaffer accepting a delivery for the person.
+		AcceptDeliveriesMyself bool `json:"acceptDeliveriesMyself"`
 	}
 	if !decodeStrictJSON(w, r, 8<<10, &in, "That crew is invalid.") {
 		return
 	}
-	crew, err := s.gafferProviders.SaveCrew(s.uid(r), store.GafferCrew{Light: in.Light, Standard: in.Standard, Heavy: in.Heavy, BalanceBelow: in.BalanceBelow, GafferDecides: in.GafferDecides, VerifySkills: in.VerifySkills})
+	crew, err := s.gafferProviders.SaveCrew(s.uid(r), store.GafferCrew{Light: in.Light, Standard: in.Standard, Heavy: in.Heavy, BalanceBelow: in.BalanceBelow, GafferDecides: in.GafferDecides, VerifySkills: in.VerifySkills, AcceptDeliveriesMyself: in.AcceptDeliveriesMyself})
 	if err != nil {
 		gafferError(w, err)
 		return

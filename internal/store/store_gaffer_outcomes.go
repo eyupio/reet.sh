@@ -712,7 +712,11 @@ type GafferCrew struct {
 	// VerifySkills are the skills a verify stage runs with when neither its
 	// pipeline nor its pathway chose any, by skill id.
 	VerifySkills []string `json:"verifySkills,omitempty"`
-	UpdatedAt    int64    `json:"updatedAt,omitempty"`
+	// AcceptDeliveriesMyself keeps every delivery's acceptance the person's:
+	// Gaffer still sends work its verify stage found wanting back, but never
+	// accepts a delivery for them.
+	AcceptDeliveriesMyself bool  `json:"acceptDeliveriesMyself,omitempty"`
+	UpdatedAt              int64 `json:"updatedAt,omitempty"`
 }
 
 // Saved reports whether the person has ever saved a crew.

@@ -425,7 +425,7 @@ Each tier can have a **Backup**: a second agent, model and effort.
 **Save as my crew** keeps the tiers, their backups and the figure for your account. **Your Factory crew** in Gaffer
 settings holds the same, and every later outcome starts from it, including one started over MCP. It also holds your
 **Verify skills**: the skills a [verify stage](#stages-and-what-runs-in-each) runs with when neither its pipeline nor
-its pathway chose any.
+its pathway chose any, and who accepts a delivery that passes it: **Gaffer accepts** (the default) or **I accept**.
 
 ![Your Factory crew in Gaffer settings, with a backup on OpenCode and a saved model no machine lists](images/ui/crew-choices-1440-light.png)
 
@@ -581,8 +581,9 @@ Gaffer decides a delivery only as its pipeline arrives from a [verify stage](#st
 stage's evidence and GitHub's checks, read from the machine:
 
 - **Every criterion passed** and the pull request's checks of the reviewed commit are green, or GitHub says there is
-  no pull request (or the folder has no GitHub remote): Gaffer accepts it, recorded as **Accepted by Gaffer**, and the pipeline carries on. The merge still waits
-  for its own approval unless the pipeline merges by itself.
+  no pull request (or the folder has no GitHub remote): Gaffer accepts it, recorded as **Accepted by Gaffer**, and the
+  pipeline carries on, unless your crew says **I accept**. The merge still waits for its own approval unless the
+  pipeline merges by itself.
   A verdict counts only for the criteria as the verify stage read them: a criterion edited while it ran is left
   without one.
 - **A criterion needs work**: Gaffer sends it back to the work (the code stage, or the last stage of work), saying

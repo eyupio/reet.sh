@@ -1251,6 +1251,24 @@ func TestGafferAcceptsADeliveryEveryCriterionOfWhichPassed(t *testing.T) {
 	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "GitHub could not be asked") {
 		t.Fatalf("accepted without GitHub's answer: state %s note %q", p.State, p.Note)
 	}
+
+	// The same, for a person whose crew says they accept deliveries themselves.
+	mine := outcomeFixture(t)
+	verdictModel(mine, func() string { return passed })
+	if _, err := mine.st.SetGafferCrewFor(mine.p.UserID, store.GafferCrew{AcceptDeliveriesMyself: true}); err != nil {
+		t.Fatal(err)
+	}
+	mine.s.StartGoalSupervisor()
+	created, err = mine.s.CreateOutcome(mine.p.UserID, verifyInput(mine))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = driveStages(t, mine, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "crew")
+	})
+	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "you accept deliveries yourself") {
+		t.Fatalf("accepted for a person who accepts themselves: state %s note %q", p.State, p.Note)
+	}
 }
 
 // Verdicts are given against the criteria as the verify review read them. A
@@ -1301,6 +1319,10 @@ func TestTheVerifyStageSendsWorkBackTwiceThenStopsForThePerson(t *testing.T) {
 	verdictModel(r, func() string {
 		return `[{"criterion":1,"verdict":"passed","note":"Opened export.csv."},{"criterion":2,"verdict":"needs_work","note":"Refunds show three decimal places."}]`
 	})
+	// Accepting deliveries themselves leaves the send-backs to Gaffer.
+	if _, err := r.st.SetGafferCrewFor(r.p.UserID, store.GafferCrew{AcceptDeliveriesMyself: true}); err != nil {
+		t.Fatal(err)
+	}
 	r.s.StartGoalSupervisor()
 	created, err := r.s.CreateOutcome(r.p.UserID, verifyInput(r))
 	if err != nil {

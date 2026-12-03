@@ -20,7 +20,8 @@ const gafferName = "Gaffer"
 // for a pipeline that has just arrived at its review from that stage, on the
 // review revision it arrived with. Every criterion passed and GitHub's checks
 // green (or no pull request): Gaffer accepts. A criterion needs work and
-// rounds are left: Gaffer sends it back to the work, saying which. Anything
+// rounds are left: Gaffer sends it back to the work, saying which. A person
+// whose crew says they accept deliveries themselves is never accepted for. Anything
 // else stays the person's, with a note saying why. A person who decides
 // first wins, and a stopped outcome is never moved on Gaffer's word.
 func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) {
@@ -48,6 +49,12 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 	for _, c := range view.Checks {
 		green = green && c.Tone == "good"
 	}
+	// A person who accepts deliveries themselves is left the acceptance; send-backs stay Gaffer's.
+	crew, err := s.store.GafferCrewFor(uid)
+	if err != nil {
+		return
+	}
+	mine := crew.AcceptDeliveriesMyself
 	request, err := newChatID()
 	if err != nil {
 		return
@@ -73,7 +80,7 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 			"title": item.Title, "criteria": len(view.Criteria), "rounds": item.VerifyRounds})
 	}
 	switch {
-	case len(failed) == 0 && len(unsure) == 0 && green:
+	case len(failed) == 0 && len(unsure) == 0 && green && !mine:
 		decision.Decision, decision.Notes = "accept", "Every criterion passed in the verify stage"+map[bool]string{true: " and GitHub's checks are green", false: ""}[head.pull != nil]+"."
 		accepted := false
 		_, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
@@ -121,6 +128,8 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 			note += "The verify stage still finds " + criteriaNamed(failed) + " needing work after " + strconv.Itoa(maxVerifyRounds) + " rounds sent back by itself."
 		case len(unsure) > 0:
 			note += "The verify stage could not check " + criteriaNamed(unsure) + "."
+		case green:
+			note += "Every criterion passed in the verify stage. Your Factory crew says you accept deliveries yourself."
 		case head.githubUnread:
 			note += "Every criterion passed in the verify stage, but GitHub could not be asked about this branch's pull request and its checks."
 		default:

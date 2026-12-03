@@ -25,7 +25,7 @@ import (
 var mcpFactoryReads = map[string]bool{"reet_list_factory": true, "reet_get_factory_outcome": true, "reet_list_factory_projects": true, "reet_list_pathways": true, "reet_check_work_order": true, "reet_get_work_report": true, "reet_list_crew_options": true}
 var mcpFactoryWrites = map[string]bool{
 	"reet_move_pipeline_on": true, "reet_retry_pipeline": true, "reet_set_pipeline_merge": true,
-	"reet_approve_pipeline_merge": true, "reet_stop_outcome": true, "reet_report_outcome": true,
+	"reet_approve_pipeline_merge": true, "reet_stop_outcome": true, "reet_archive_outcome": true, "reet_report_outcome": true,
 	"reet_start_outcome": true, "reet_add_pipelines": true, "reet_tell_pipeline_agent": true, "reet_send_pipeline_back": true,
 	"reet_answer_pipeline_agent": true, "reet_decide_delivery": true,
 }
@@ -701,7 +701,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		return map[string]any{"outcome": s.mcpOutcome(ctx, uid, o, full, args["full_objective"] == true)}, nil
 	}
 	confirmed := args["confirm"] == true
-	needsConfirm := name == "reet_tell_pipeline_agent" || name == "reet_start_outcome" || name == "reet_add_pipelines" || name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || name == "reet_stop_outcome" || mcpFactoryDecisions[name]
+	needsConfirm := name == "reet_tell_pipeline_agent" || name == "reet_start_outcome" || name == "reet_add_pipelines" || name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || name == "reet_stop_outcome" || name == "reet_archive_outcome" || mcpFactoryDecisions[name]
 	if needsConfirm && !confirmed {
 		return nil, errors.New("Pass confirm=true only when the user has asked for exactly this. Nothing was changed.")
 	}
@@ -752,7 +752,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 			}
 		}
 	}
-	if !s.terminalEnabled() && name != "reet_stop_outcome" && name != "reet_set_pipeline_merge" {
+	if !s.terminalEnabled() && name != "reet_stop_outcome" && name != "reet_archive_outcome" && name != "reet_set_pipeline_merge" {
 		return nil, errors.New("Remote sessions are disabled on this controller, so the Factory cannot start or steer any.")
 	}
 	// The record moves while pipelines run, so a control that checks the
@@ -944,6 +944,22 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		})
 		// An outcome that had already finished is left as it is.
 		applied = err == nil && o.Revision != before
+	case "reet_archive_outcome":
+		// Only a finished outcome goes: one still moving is stopped first, which
+		// is how a client finishes one. archive=false brings it back.
+		archive := args["archive"] != false
+		var before int64
+		o, err = latest(func(revision int64) (store.GafferOutcome, error) {
+			before = revision
+			return s.gafferProviders.ArchiveOutcome(uid, id, revision, archive)
+		})
+		if errors.Is(err, store.ErrGafferOutcomeActive) {
+			return nil, errors.New(err.Error() + " reet_stop_outcome stops it, and then it can be put away. Nothing was changed.")
+		}
+		applied, unchanged = err == nil && o.Revision != before, "it was already archived"
+		if !archive {
+			unchanged = "it was not archived"
+		}
 	case "reet_answer_pipeline_agent":
 		if o, err = s.gafferProviders.Outcome(uid, id); err != nil {
 			return nil, err

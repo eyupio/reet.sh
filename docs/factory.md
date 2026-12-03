@@ -751,6 +751,7 @@ reads need a writer account; the rest also need a management connection.
 - `reet_approve_pipeline_merge` records your approval for a pipeline that is Ready to merge. The connection needs your permission to approve merges; see below.
 - `reet_report_outcome` asks Gaffer's model for one report.
 - `reet_stop_outcome` stops an outcome. Sessions already running keep running.
+- `reet_archive_outcome` puts a finished outcome away, or brings it back. Stop an outcome that is still moving first.
 
 An outcome that runs on YOLO can only be read, made to wait before merging, asked for a report and stopped over MCP.
 No tool turns on YOLO, gives Gaffer an outcome's decisions or merges anything itself.

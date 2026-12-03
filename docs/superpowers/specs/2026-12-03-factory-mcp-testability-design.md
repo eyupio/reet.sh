@@ -35,12 +35,15 @@ has no way to call it, so test outcomes stay in `reet_list_factory` for good.
 **Change.** One new tool, `reet_archive_outcome`, in `mcp/src/server.ts` (then `npm run export-tools` in `mcp/` to
 regenerate `internal/api/mcp_tools.json`):
 
-- Arguments: `outcome_id`, `revision` (from the outcome read, which already returns it), `archive` (default true; false
-  brings it back) and `confirm: true`.
-- Needs management scope and a writer account, as `reet_stop_outcome` does. Not offered to Gaffer.
-- Calls `gafferProviders.ArchiveOutcome(uid, id, revision, archive)`, so the page's guards hold unchanged: only a
-  finished outcome, and a stale `revision` is refused. It answers the outcome's `archived_at` and `applied`, and a
-  repeat on an archived outcome answers `applied: false`.
+- Arguments: `outcome_id`, `archive` (default true; false brings it back) and `confirm: true`. There is no `revision`:
+  like `reet_stop_outcome` it acts on the outcome as it now stands, retrying if a pipeline stepped in between, because
+  putting a finished outcome away is safe to repeat and a stale revision would only make a harness read again.
+- Needs management scope and a writer account, as `reet_stop_outcome` does. Gaffer is offered it like the other Factory
+  controls, under "Factory: control", off until the person turns it on.
+- Calls `gafferProviders.ArchiveOutcome`, so the page's guards hold unchanged: only a finished outcome goes. It answers
+  the outcome's row (with `archived_at`) and `applied`; a repeat answers `applied: false`. An outcome still moving is
+  refused with the page's own sentence, plus where to stop it.
+- Works with remote sessions off, as stop does: it starts nothing.
 - Records an event with `source=mcp`, as the other write tools do.
 
 **Stop, then archive.** `reet_stop_outcome` sets running pipelines to `unfollowed`

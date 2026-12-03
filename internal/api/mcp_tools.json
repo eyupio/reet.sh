@@ -821,6 +821,66 @@
     }
   },
   {
+    "name": "reet_archive_outcome",
+    "title": "Archive or restore an outcome",
+    "description": "Requires management scope and a writer account. Put a finished outcome away, or bring it back with archive=false. An outcome that is still moving is refused: stop it with reet_stop_outcome first, which finishes it as far as reet is concerned (sessions already running keep running and nothing is closed). Archived outcomes are left out of reet_list_factory unless include_archived is true. Starts nothing, so it works with remote sessions off. Answers applied=false when nothing changed. Returns {data: object} as structured content and text.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "outcome_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$",
+          "description": "Exact outcome id from reet_list_factory."
+        },
+        "archive": {
+          "default": true,
+          "description": "true puts the outcome away; false brings it back.",
+          "type": "boolean"
+        },
+        "confirm": {
+          "type": "boolean",
+          "description": "Must be true, and only when the user asked for exactly this change."
+        },
+        "response_format": {
+          "default": "json",
+          "description": "JSON or a Markdown JSON code block.",
+          "type": "string",
+          "enum": [
+            "json",
+            "markdown"
+          ]
+        }
+      },
+      "required": [
+        "outcome_id",
+        "confirm"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "reet_report_outcome",
     "title": "Ask Gaffer for a report on an outcome",
     "description": "Requires management scope and a writer account. Ask Gaffer’s model for one report across the outcome’s pipelines, which may propose pipelines to add. This is one request to the user’s Gaffer provider and may use its credits. It starts nothing; proposals wait for the user’s approval on the Factory page. Returns {data: object} as structured content and text.",

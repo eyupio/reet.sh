@@ -15,7 +15,7 @@ only says which tool to use when.
 | `reet_list_pathways` | See which saved pathways are on, before naming one. |
 | `reet_list_factory`, `reet_get_factory_outcome` | Read an outcome's state in full. |
 
-The other Factory tools (stop, retry, send back, tell an agent, merge approval) are the person's controls. Use one only
+The other Factory tools (stop, archive, retry, send back, tell an agent, merge approval) are the person's controls. Use one only
 when the person asked for exactly that.
 
 ## What the check answers

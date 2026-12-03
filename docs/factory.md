@@ -131,7 +131,9 @@ A clean work order opens on a **short sheet**, one screen even on a phone: a lin
 and where it runs, then for each pipeline its title, its stages in one line (`Plan › Code (2 parts) › Review › Test ›
 PR`), the tiers the work order suggested a crew for and who (with how many backups it named), a tier's reason where it
 gives one, and its acceptance criteria to open and read. Under them are Launch readiness in one line and the approvals
-and decisions the outcome starts with. **Approve and start** on the sheet sends exactly what the full review would
+and decisions the outcome starts with; **Change** on that line opens the same choices as when Gaffer plans: YOLO (after
+its confirmation), who decides when a stage stops, the review limits, reporting, merging by itself and folder trust. A
+work order cannot set any of them itself. **Approve and start** on the sheet sends exactly what the full review would
 send. **Edit the plan** opens the full plan review with everything as read; from there you approve in the full review.
 
 The sheet steps aside by itself, and the full review opens with one line saying why, when the plan needs something the

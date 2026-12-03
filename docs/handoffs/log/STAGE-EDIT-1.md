@@ -28,3 +28,30 @@ The web suite, `svelte-check`, the build and the browser test pass. `go test ./i
 
 Not done. The whole `internal/api` suite was not run to completion here, as its own part reported; the merge stage
 should run it. Splitting a stage into parts is out of scope.
+
+## Review (same day)
+
+Fixed in `ff162647`.
+
+- The wide-screen panel is drawn in place, not as a dialog, so it had no Escape handler. It now listens for Escape
+  and closes, but leaves Escape to a dialog or popover opened above it, so closing Plan limits over the panel still
+  works. The browser suite caught that interaction while this review ran.
+- After a save the page only updated its outcome list on the next read, which arrives later. Pressing Restart in the
+  panel before that read was refused as stale. The panel's fresh outcome is now written into the page's list at once,
+  then the read follows.
+- The "this stage is in hand" note appeared for the first stage of a pipeline that had not started. It now needs a
+  running stage, so a stage still to come says its change starts with it.
+
+Checked in review. The whole `go test ./internal/gaffer` and `go test ./internal/api` suites, the web unit suite,
+`svelte-check`, the web build, and the `stage-edit` and `gaffer-factory` browser suites all pass. `go test ./...` was
+not run; no other package is touched by this change.
+
+Left for a decision.
+
+- A pipeline that has not started keeps its first stage: the server and the panel both treat stage 0 as the stage in
+  hand. Removing it would leave an empty pipeline, but if the person expects to swap it out they cannot.
+- A pipeline whose last stage is done but which is not yet marked done can still be offered an Add by the web helper,
+  while the server refuses it because the insert would not fall after the stage in hand. The refusal is shown. This
+  window is a transition state and was not changed.
+- Changing a stage's worker leaves its configured backup and any earlier balancing history alone. Those describe the
+  stage's own second choice, not the crew that chose the worker, so they were kept.

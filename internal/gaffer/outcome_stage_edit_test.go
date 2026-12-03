@@ -2,9 +2,11 @@ package gaffer
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/eyupio/reet.sh/internal/skillbuddy"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -228,9 +230,16 @@ func TestAddPipelineStageInsertsInPipelineOrder(t *testing.T) {
 		{Kind: "code", Tool: "opencode", State: "running", SessionID: "s"},
 		{Kind: "pr", Tool: "opencode", State: "pending"},
 	}, "following", 0)
+	scope := func(i int) string { return "factory:" + o.ID + ":a:" + strconv.Itoa(i) }
+	if err := r.st.RecordSkillBuddyFor(r.p.UserID, scope(1), "", "pr", skillbuddy.Skill{ID: "builtin:review", Name: "Review", Source: "builtin", State: "selected"}); err != nil {
+		t.Fatal(err)
+	}
 	got, err := r.s.AddPipelineStage(r.p.UserID, o.ID, "a", "review", StageWorker{Tool: "codex", Model: "reviewer/model"}, o.Revision)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if rows, e := r.st.SkillBuddyRecordsFor(r.p.UserID, scope(2)); e != nil || len(rows) != 1 || rows[0].Skill.ID != "builtin:review" {
+		t.Fatalf("skill receipt did not follow the pr stage: %+v %v", rows, e)
 	}
 	stages := got.Sessions[0].Stages
 	if len(stages) != 3 || stages[0].Kind != "code" || stages[1].Kind != "review" || stages[2].Kind != "pr" {
@@ -381,9 +390,22 @@ func TestRemovePipelineStageRemovesAStageStillToCome(t *testing.T) {
 		{Kind: "review", Tool: "opencode", State: "pending", RequestID: strings.Repeat("2", 32)},
 		{Kind: "pr", Tool: "opencode", State: "pending", RequestID: strings.Repeat("3", 32)},
 	}, "following", 0)
+	scope := func(i int) string { return "factory:" + o.ID + ":a:" + strconv.Itoa(i) }
+	if err := r.st.RecordSkillBuddyFor(r.p.UserID, scope(1), "", "review", skillbuddy.Skill{ID: "builtin:review", Name: "Review", Source: "builtin", State: "selected"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.st.RecordSkillBuddyFor(r.p.UserID, scope(2), "", "pr", skillbuddy.Skill{ID: "builtin:pr", Name: "PR", Source: "builtin", State: "selected"}); err != nil {
+		t.Fatal(err)
+	}
 	got, err := r.s.RemovePipelineStage(r.p.UserID, o.ID, "a", 1, o.Revision)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if rows, e := r.st.SkillBuddyRecordsFor(r.p.UserID, scope(1)); e != nil || len(rows) != 1 || rows[0].Skill.ID != "builtin:pr" {
+		t.Fatalf("skill receipt did not follow the pr stage: %+v %v", rows, e)
+	}
+	if rows, e := r.st.SkillBuddyRecordsFor(r.p.UserID, scope(2)); e != nil || len(rows) != 0 {
+		t.Fatalf("removed stage left receipts behind: %+v %v", rows, e)
 	}
 	row := got.Sessions[0]
 	if len(row.Stages) != 2 || row.Stages[0].Kind != "code" || row.Stages[1].Kind != "pr" || row.Stages[1].RequestID != strings.Repeat("3", 32) {

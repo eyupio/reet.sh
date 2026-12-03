@@ -172,11 +172,11 @@ func (s *Service) AddPipelineStage(uid int64, id, key, kind string, worker Stage
 		return current, err
 	}
 	found, refused, archived := false, error(nil), false
-	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
+	o, err := s.store.UpdateGafferOutcomeStagesFor(uid, id, revision, "factory:"+id+":"+key+":", func(o *store.GafferOutcome) (int, int, bool) {
 		found, refused, archived = false, nil, false
 		if o.ArchivedAt > 0 {
 			archived = true
-			return false
+			return 0, 0, false
 		}
 		for i := range o.Sessions {
 			row := &o.Sessions[i]
@@ -185,7 +185,7 @@ func (s *Service) AddPipelineStage(uid int64, id, key, kind string, worker Stage
 			}
 			found = true
 			if refused = addableStageRefusal(*row, kind); refused != nil {
-				return false
+				return 0, 0, false
 			}
 			insertAt := len(row.Stages)
 			for j, stage := range row.Stages {
@@ -198,7 +198,7 @@ func (s *Service) AddPipelineStage(uid int64, id, key, kind string, worker Stage
 				row.Stage < len(row.Stages) && row.Stages[row.Stage].State != "pending"
 			if started && insertAt <= row.Stage {
 				refused = invalid("stage", "A stage cannot be added before one that has already started.")
-				return false
+				return 0, 0, false
 			}
 			next := store.GafferOutcomeStage{Kind: kind, Tool: worker.Tool, Model: worker.Model, Effort: worker.Effort, Provider: worker.Provider, Tier: DefaultStageTier(kind), State: "pending", RequestID: first}
 			if dropEffort {
@@ -221,9 +221,9 @@ func (s *Service) AddPipelineStage(uid int64, id, key, kind string, worker Stage
 			copy(row.Stages[insertAt+1:], row.Stages[insertAt:])
 			row.Stages[insertAt] = next
 			row.UpdatedAt = time.Now().UnixMilli()
-			return true
+			return insertAt, 1, true
 		}
-		return false
+		return 0, 0, false
 	})
 	if err != nil {
 		return outcomeView(o), err
@@ -272,11 +272,11 @@ func (s *Service) RemovePipelineStage(uid int64, id, key string, index int, revi
 		return store.GafferOutcome{}, err
 	}
 	found, refused, archived := false, error(nil), false
-	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
+	o, err := s.store.UpdateGafferOutcomeStagesFor(uid, id, revision, "factory:"+id+":"+key+":", func(o *store.GafferOutcome) (int, int, bool) {
 		found, refused, archived = false, nil, false
 		if o.ArchivedAt > 0 {
 			archived = true
-			return false
+			return 0, 0, false
 		}
 		for i := range o.Sessions {
 			row := &o.Sessions[i]
@@ -285,13 +285,13 @@ func (s *Service) RemovePipelineStage(uid int64, id, key string, index int, revi
 			}
 			found = true
 			if refused = removableStageRefusal(*row, index); refused != nil {
-				return false
+				return 0, 0, false
 			}
 			row.Stages = append(row.Stages[:index], row.Stages[index+1:]...)
 			row.UpdatedAt = time.Now().UnixMilli()
-			return true
+			return index, -1, true
 		}
-		return false
+		return 0, 0, false
 	})
 	if err != nil {
 		return outcomeView(o), err

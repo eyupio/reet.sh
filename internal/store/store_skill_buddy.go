@@ -3,6 +3,9 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/eyupio/reet.sh/internal/skillbuddy"
 )
@@ -135,4 +138,80 @@ func (s *Store) SkillBuddyRecordsFor(uid int64, scope string) ([]SkillBuddyRecor
 func (s *Store) SkillBuddyPreparedFor(uid int64, scope, session string) error {
 	_, err := s.db.Exec(`UPDATE skill_buddy_choices SET session_id=?,state='prepared',at=? WHERE user_id=? AND scope=? AND state IN ('selected','prepared')`, session, now(), uid, scope)
 	return err
+}
+
+// UpdateGafferOutcomeStagesFor is UpdateGafferOutcomeFor for a change to a
+// pipeline's stage list: it shifts the skill receipts keyed by stage index in
+// the same transaction, so a receipt stays with its stage. change returns the
+// index the list was changed at and how many places the stages after it moved.
+func (s *Store) UpdateGafferOutcomeStagesFor(uid int64, id string, revision int64, prefix string, change func(*GafferOutcome) (from, delta int, ok bool)) (GafferOutcome, error) {
+	return s.updateGafferOutcomeFor(uid, id, revision, func(tx *sql.Tx, o *GafferOutcome) (bool, error) {
+		from, delta, ok := change(o)
+		if !ok {
+			return false, nil
+		}
+		if err := shiftSkillBuddyScopes(tx, uid, prefix, from, delta); err != nil {
+			return false, err
+		}
+		return true, nil
+	})
+}
+
+// shiftSkillBuddyScopes moves the receipts under prefix from index from by
+// delta. An insertion moves the stages at and after from up; a removal drops
+// the removed stage's receipts and moves the ones after it down.
+func shiftSkillBuddyScopes(tx *sql.Tx, uid int64, prefix string, from, delta int) error {
+	if delta == 0 || from < 0 {
+		return nil
+	}
+	if delta < 0 {
+		if _, err := tx.Exec(`DELETE FROM skill_buddy_choices WHERE user_id=? AND scope=?`, uid, prefix+strconv.Itoa(from)); err != nil {
+			return err
+		}
+	}
+	rows, err := tx.Query(`SELECT scope,skill_id FROM skill_buddy_choices WHERE user_id=?`, uid)
+	if err != nil {
+		return err
+	}
+	type receipt struct {
+		scope, skill string
+		index        int
+	}
+	var moves []receipt
+	for rows.Next() {
+		var r receipt
+		if err = rows.Scan(&r.scope, &r.skill); err != nil {
+			rows.Close()
+			return err
+		}
+		if !strings.HasPrefix(r.scope, prefix) {
+			continue
+		}
+		index, e := strconv.Atoi(strings.TrimPrefix(r.scope, prefix))
+		if e != nil {
+			continue
+		}
+		if delta > 0 && index >= from || delta < 0 && index > from {
+			r.index = index
+			moves = append(moves, r)
+		}
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	// Move outwards from the changed index so a shifted receipt never lands on
+	// one that has not moved yet.
+	sort.Slice(moves, func(i, j int) bool {
+		if delta > 0 {
+			return moves[i].index > moves[j].index
+		}
+		return moves[i].index < moves[j].index
+	})
+	for _, m := range moves {
+		if _, err = tx.Exec(`UPDATE OR REPLACE skill_buddy_choices SET scope=? WHERE user_id=? AND scope=? AND skill_id=?`, prefix+strconv.Itoa(m.index+delta), uid, m.scope, m.skill); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -111,7 +111,7 @@ func TestATemplateIsSavedFromASuccessfulPlanWithOnlyWhatIsReusable(t *testing.T)
 		t.Fatalf("saved: %+v", saved)
 	}
 	api := c.Pipelines[0]
-	if api.Title != "Export API" || api.Prompt != "Add the CSV export endpoint with tests." || !api.AutoMerge || c.Pipelines[1].AutoMerge || len(api.Stages) != 5 ||
+	if api.Title != "Export API" || api.Prompt != "Add the CSV export endpoint with tests." || !api.AutoMerge || c.Pipelines[1].AutoMerge || len(api.Stages) != 6 ||
 		api.Stages[0].Tier != "heavy" || api.Stages[0].TierWhy != "Money must not be lost." || api.Stages[1].Part != "Endpoint" || api.Stages[1].Brief != "Write the endpoint." || api.Stages[2].Tier != "light" || api.Stages[1].Tier != "standard" {
 		t.Fatalf("stage layout: %+v", api)
 	}

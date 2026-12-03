@@ -104,7 +104,7 @@
 
   // Pin for kinds of work. The whole set is saved together, so a stale form
   // is refused and reloaded rather than overwriting someone else's edit.
-  const STAGES = ['plan', 'design', 'code', 'review', 'test', 'pr', 'babysit', 'merge']
+  const STAGES = ['plan', 'design', 'code', 'review', 'test', 'pr', 'babysit', 'verify', 'merge']
   const SCENARIOS = ['feature', 'bugfix', 'refactor', 'documentation']
   const DESIGNS = ['api', 'data', 'concurrency', 'security', 'reliability', 'frontend']
   const TESTS = ['unit', 'integration', 'end-to-end', 'regression', 'performance', 'security', 'accessibility']

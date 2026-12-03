@@ -238,7 +238,7 @@ with one pipeline's detail beside the list on a wide screen or as a screen of it
 own on a tablet or phone. A pipeline is one piece of the work, drawn as a
 production line ([the page](factory.md#the-page) describes the rest):
 
-- **Stages.** Plan, design, code, review, test, pull request, babysit and merge, or
+- **Stages.** Plan, design, code, review, test, pull request, babysit, verify and merge, or
   the ones you chose for it. Done stages are filled, the one in hand is ringed, the
   rest are to come.
 - **What is happening.** One line from the controller, Gaffer's latest review, and

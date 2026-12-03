@@ -44,6 +44,9 @@ func validPathwayOrder(kinds []string) string {
 		if k == "merge" && i != len(kinds)-1 {
 			return "The merge stage has to come last."
 		}
+		if k != "merge" && seen["verify"] && k != "verify" {
+			return "The verify stage comes after every stage of work, before the merge."
+		}
 	}
 	return ""
 }

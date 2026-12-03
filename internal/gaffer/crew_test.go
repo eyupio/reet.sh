@@ -49,7 +49,7 @@ func TestPlanOutcomeRatesEachStageAndSaysWhy(t *testing.T) {
 }
 
 func TestEachStageKindHasADefaultTier(t *testing.T) {
-	want := map[string]string{"plan": "heavy", "design": "heavy", "review": "heavy", "code": "standard", "test": "standard", "pr": "light", "babysit": "light", "merge": "light"}
+	want := map[string]string{"plan": "heavy", "design": "heavy", "review": "heavy", "code": "standard", "test": "standard", "pr": "light", "babysit": "light", "verify": "standard", "merge": "light"}
 	for _, kind := range StageKinds {
 		if got := DefaultStageTier(kind); got != want[kind] {
 			t.Errorf("%s: %s, want %s", kind, got, want[kind])

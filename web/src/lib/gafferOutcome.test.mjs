@@ -106,7 +106,7 @@ test('stages keep pipeline order and take the agent and model of their tier', ()
     { kind: 'code', tool: 'codex', model: '', tier: 'standard' }, { kind: 'review', tool: 'claude', model: 'opus', tier: 'heavy' }, { kind: 'pr', tool: 'claude', model: 'haiku', tier: 'light' },
   ])
   // Each kind has a default tier: thinking stages heavy, building ones standard, shipping ones light.
-  assert.deepEqual(o.STAGES.map(stage => [stage.kind, o.defaultTier(stage.kind)]), [['plan', 'heavy'], ['design', 'heavy'], ['code', 'standard'], ['review', 'heavy'], ['test', 'standard'], ['pr', 'light'], ['babysit', 'light'], ['merge', 'light']])
+  assert.deepEqual(o.STAGES.map(stage => [stage.kind, o.defaultTier(stage.kind)]), [['plan', 'heavy'], ['design', 'heavy'], ['code', 'standard'], ['review', 'heavy'], ['test', 'standard'], ['pr', 'light'], ['babysit', 'light'], ['verify', 'standard'], ['merge', 'light']])
   // Gaffer's assessment puts a stage on another tier: it is done by that tier's agent, and the reason goes with it.
   const ratings = o.planRatings([{ kind: 'code', tier: 'heavy', tierWhy: ' Touches the ledger. ' }, { kind: 'review', tier: 'standard' }, { kind: 'pr', tier: 'enormous', tierWhy: 'ignored' }, { kind: 'test' }])
   assert.deepEqual(ratings, { tiers: { code: 'heavy', review: 'standard' }, whys: { code: 'Touches the ledger.', review: '' }, parts: {} })

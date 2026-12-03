@@ -352,7 +352,13 @@ unfinished. A finished outcome has **Archive** and **Delete** there instead, and
 ## Stages and what runs in each
 
 A pipeline runs through the stages you ticked, in this order: **Plan**, **Design**, **Code**, **Review**, **Test**,
-**PR**, **Babysit** and **Merge**.
+**PR**, **Babysit**, **Verify** and **Merge**.
+
+- A pipeline with acceptance criteria always has a **Verify** stage, after its work and before its merge, added when
+  you did not tick it. A fresh agent checks the finished work against each criterion and says, by number, whether it
+  passed, needs work or cannot be checked, and what it looked at. It is told to change nothing. A delivery is never
+  sent back to it. Its verdicts are in its handover; for now the [delivery review](#delivery-review) still starts
+  with no evidence recorded.
 
 - Every stage runs in an agent session of its own, in the pipeline's folder and branch. It starts from that stage's
   instruction and the handover of the stage before. The earlier stage's session is ended and its history kept.
@@ -702,7 +708,8 @@ it, and every drag has a button too. On a phone, dragging reorders
 stages only; adding and applying are done by tapping.
 
 **Rules you will meet.** A built-in stage can appear once. **Merge** must be last. **Babysit** and **Merge** need a
-**PR** stage before them. A stage of your own needs a name (up to 40 characters, not a built-in name) and a prompt.
+**PR** stage before them. **Verify** comes after every stage of work, before **Merge**; only stages of your own may
+follow it. A stage of your own needs a name (up to 40 characters, not a built-in name) and a prompt.
 Where a rule would be broken, the drop is not offered, and a button says why in a sentence.
 
 ![The Pathways list in light mode](images/ui/pathways/list-light.png)

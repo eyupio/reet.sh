@@ -245,6 +245,7 @@ export const STAGES = [
   { kind: 'test', label: 'Test', tier: 'standard' },
   { kind: 'pr', label: 'PR', tier: 'light' },
   { kind: 'babysit', label: 'Babysit', tier: 'light' },
+  { kind: 'verify', label: 'Verify', tier: 'standard' },
   { kind: 'merge', label: 'Merge', tier: 'light' },
 ] as const
 export type StageKind = typeof STAGES[number]['kind']

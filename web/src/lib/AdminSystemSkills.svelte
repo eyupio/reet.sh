@@ -6,7 +6,7 @@
   type Answer = { skills: SystemSkill[]; defaults: SystemSkill[]; version: number }
   let answer = $state<Answer | null>(null), chosen = $state<SystemSkill | null>(null), error = $state(''), note = $state(''), busy = $state(false), query = $state('')
   let editor = $state<HTMLElement>(), confirmation = $state<HTMLParagraphElement>()
-  const stages = ['plan','design','code','review','test','pr','babysit','merge']
+  const stages = ['plan','design','code','review','test','pr','babysit','verify','merge']
   const shown = $derived((answer?.skills ?? []).filter(s => `${s.name} ${s.description} ${s.keywords ?? ''} ${s.matchPhrases ?? ''}`.toLowerCase().includes(query.toLowerCase())))
   async function load() { busy = true; error = ''; try { answer = await (await terminalRequest('/api/v2/admin/system-skills')).json() } catch(e) { error = e instanceof Error ? e.message : 'System skills could not be read.' } finally { busy = false } }
   async function edit(skill?: SystemSkill) {

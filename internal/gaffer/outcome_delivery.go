@@ -85,11 +85,11 @@ func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome
 	return false
 }
 
-// hasWorkStage reports whether a pipeline has a stage other than the merge:
-// work whose delivery can be reviewed and sent back to.
+// hasWorkStage reports whether a pipeline has a stage other than the merge
+// and the verify: work whose delivery can be reviewed and sent back to.
 func hasWorkStage(stages []store.GafferOutcomeStage) bool {
 	for _, stage := range stages {
-		if stage.Kind != "merge" {
+		if stage.Kind != "merge" && stage.Kind != "verify" {
 			return true
 		}
 	}
@@ -430,9 +430,9 @@ func deliveryView(o store.GafferOutcome, item store.GafferOutcomeSession, head d
 	}
 	for i := 0; i <= at; i++ {
 		kind, label := item.Stages[i].Kind, item.Stages[i].Label()
-		// The merge is not work to do again: sent back to it, a pipeline
-		// would come straight back for review with nothing changed.
-		if kind == "merge" {
+		// The merge and the verify are not work to do again: sent back to
+		// either, a pipeline would come straight back with nothing changed.
+		if kind == "merge" || kind == "verify" {
 			continue
 		}
 		// Parts of a split stage share its label and are offered once.

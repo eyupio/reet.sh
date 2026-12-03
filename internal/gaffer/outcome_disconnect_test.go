@@ -269,7 +269,7 @@ func TestAnApprovedMergeWhoseHeadCannotBeReadGoesBackToReviewAndStartsNothing(t 
 	}
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
 	r.approveMerge(t, created.ID)
-	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 2 })
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
 	if got := len(r.starter.asked()); got != launches+1 {
 		t.Fatalf("merge launches: %d", got-launches)
 	}
@@ -301,7 +301,7 @@ func TestDecisionsRecordedJustBeforeARestartStandAndTheMergeStartsOnce(t *testin
 		t.Fatal(err)
 	}
 	r.restart(t)
-	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 2 })
+	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
 	if !merge.MergeApproved || !merge.DeliveryAccepted || len(r.starter.asked()) != launches+1 {
 		t.Fatalf("after the restart: %+v launches=%d", merge, len(r.starter.asked())-launches)
 	}
@@ -335,7 +335,7 @@ func TestAMergeLaunchInFlightAtARestartIsTakenUpWhenTheHeadStands(t *testing.T) 
 		time.Sleep(10 * time.Millisecond)
 	}
 	r.restart(t)
-	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 2 })
+	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
 	asked := r.starter.asked()
 	if r.starter.sessions() != before+1 || asked[len(asked)-1].RequestID != asked[len(asked)-2].RequestID || !merge.MergeApproved {
 		t.Fatalf("after the restart: %+v sessions=%d", merge, r.starter.sessions()-before)
@@ -527,7 +527,7 @@ func TestAMergeLaunchInFlightAtARestartIsNotForgottenWhenTheHeadCannotBeRead(t *
 	// The machine drops as the controller restarts.
 	r.headUnreadable(true)
 	r.restart(t)
-	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 2 })
+	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
 	if r.starter.sessions() != before+1 || !merge.MergeApproved || !merge.DeliveryAccepted || merge.UnsureRequest != "" {
 		t.Fatalf("a merge session runs on the machine and the pipeline does not follow it: %+v sessions=%d", merge, r.starter.sessions()-before)
 	}
@@ -630,7 +630,7 @@ func TestAMergeLaunchRecordedButNeverSentRunsTheMergeGateAgain(t *testing.T) {
 	launches, before := len(r.starter.asked()), r.starter.sessions()
 	r.approveMerge(t, created.ID)
 	<-r.starter.entered
-	if p := mustOutcome(t, r, created.ID).Sessions[0]; p.UnsureRequest != p.Stages[2].RequestID {
+	if p := mustOutcome(t, r, created.ID).Sessions[0]; p.UnsureRequest != p.Stages[3].RequestID {
 		t.Fatalf("the merge launch was not recorded before it was sent: %+v", p)
 	}
 	r.headUnreadable(true)

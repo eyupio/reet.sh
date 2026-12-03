@@ -3,6 +3,7 @@ package gaffer
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -259,6 +260,24 @@ func stageTakesParts(kind string) bool {
 	return false
 }
 
+// withVerifyStage gives a pipeline with criteria its verify stage, after the
+// work and before a closing merge, unless its plan or pathway placed one. A
+// pipeline whose only stage is the merge gets none: it is refused for its
+// criteria instead.
+func withVerifyStage(stages []OutcomeStageInput, criteria bool) []OutcomeStageInput {
+	if !criteria || slices.ContainsFunc(stages, func(st OutcomeStageInput) bool { return st.Kind == "verify" }) {
+		return stages
+	}
+	at := len(stages)
+	if at > 0 && stages[at-1].Kind == "merge" {
+		at--
+	}
+	if at == 0 {
+		return stages
+	}
+	return slices.Insert(slices.Clone(stages), at, OutcomeStageInput{Kind: "verify"})
+}
+
 // StageTiers are how demanding a stage can be judged to be, lightest first.
 var StageTiers = []string{"light", "standard", "heavy"}
 
@@ -272,7 +291,7 @@ func DefaultStageTier(kind string) string {
 	switch kind {
 	case "plan", "design", "review":
 		return "heavy"
-	case "code", "test", "custom":
+	case "code", "test", "verify", "custom":
 		return "standard"
 	}
 	return "light"
@@ -292,6 +311,7 @@ var stageWork = map[string]string{
 	"test":    "Run the project's full checks and tests for this branch. Fix failures this work caused, and report any that look unrelated.",
 	"pr":      "Raise a pull request for this branch with an accurate title and description of what changed and how it was checked.",
 	"babysit": "Look after the pull request until it is ready: fix failing checks, answer and address review comments, and resolve conflicts with the base branch.",
+	"verify":  "Check the finished work against each acceptance criterion below, as someone who did not write it. Change nothing: no edits, no commits. For each criterion, by its number, say passed, needs work or cannot check, and what you looked at: a file and line, a command and its output, or a check by name.",
 	"merge":   "Merge the pull request, but only once every check passes, no review thread is open and there are no conflicts. If any of those is not true, fix it first or bring it back to me.",
 }
 
@@ -333,6 +353,7 @@ var stageDeliverable = map[string]string{
 	"test":    "the checks and tests run, with their results reported",
 	"pr":      "the pull request raised, with its link",
 	"babysit": "a pull request with passing checks, no open review thread and no conflict",
+	"verify":  "a verdict for every acceptance criterion, each with what you looked at, as text in this session",
 	"merge":   "the pull request merged",
 	"custom":  "what this stage’s instructions ask for",
 }
@@ -693,6 +714,7 @@ func outcomePieces(items []OutcomeSession, tool, model, provider string, crew st
 			piece.AutoMerge = *item.AutoMerge
 		}
 		last, parts := -1, map[string]bool{}
+		item.Stages = withVerifyStage(item.Stages, len(item.Criteria) > 0)
 		if len(item.Stages) > MaxPipelineStages {
 			return nil, invalid("sessions", "“"+title+"” has too many stages and parts. Keep it to "+strconv.Itoa(MaxPipelineStages)+".")
 		}

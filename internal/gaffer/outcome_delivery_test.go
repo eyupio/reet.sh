@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -102,7 +103,7 @@ func TestAPipelineWithCriteriaWaitsForItsDeliveryReviewAndTheMergeStaysSeparate(
 		t.Fatalf("approved criteria: %+v", plan)
 	}
 	waiting := toReview(t, r, created.ID)
-	if waiting.Stage != 2 || waiting.Stages[2].State != "pending" || waiting.DeliveryAccepted || len(r.starter.asked()) != 2 {
+	if waiting.Stage != 3 || waiting.Stages[3].State != "pending" || waiting.DeliveryAccepted || len(r.starter.asked()) != 3 {
 		t.Fatalf("waiting for review: %+v launches=%d", waiting, len(r.starter.asked()))
 	}
 	for _, launch := range r.starter.asked() {
@@ -152,11 +153,11 @@ func TestAPipelineWithCriteriaWaitsForItsDeliveryReviewAndTheMergeStaysSeparate(
 	// Accepting the delivery approved no merge: the pipeline waits for that separately.
 	ready := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
 	time.Sleep(60 * time.Millisecond)
-	if ready.MergeApproved || !ready.DeliveryAccepted || len(r.starter.asked()) != 2 {
+	if ready.MergeApproved || !ready.DeliveryAccepted || len(r.starter.asked()) != 3 {
 		t.Fatalf("after acceptance: %+v launches=%d", ready, len(r.starter.asked()))
 	}
 	r.approveMerge(t, created.ID)
-	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 2 })
+	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
 	if !merge.MergeApproved {
 		t.Fatalf("merge stage: %+v", merge)
 	}
@@ -681,7 +682,7 @@ func TestTheDeliveryReviewHoldsWhateverDecidesTheMerge(t *testing.T) {
 	}
 	toReview(t, r, created.ID)
 	time.Sleep(80 * time.Millisecond)
-	if p := mustOutcome(t, r, created.ID).Sessions[0]; p.State != "delivery_review" || len(r.starter.asked()) != 2 {
+	if p := mustOutcome(t, r, created.ID).Sessions[0]; p.State != "delivery_review" || len(r.starter.asked()) != 3 {
 		t.Fatalf("an auto-merge pipeline did not wait for its review: %+v", p)
 	}
 	v := r.review(t, created.ID)
@@ -691,7 +692,7 @@ func TestTheDeliveryReviewHoldsWhateverDecidesTheMerge(t *testing.T) {
 	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(v, "accept", 1)); err != nil {
 		t.Fatal(err)
 	}
-	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 2 })
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
 
 	plain := deliveryInput(r, false)
 	plain.Sessions[0].Stages = plain.Sessions[0].Stages[:2]
@@ -700,7 +701,7 @@ func TestTheDeliveryReviewHoldsWhateverDecidesTheMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	waiting := toReview(t, r, second.ID)
-	if waiting.Stage != 1 || waiting.Stages[1].State != "done" {
+	if waiting.Stage != 2 || waiting.Stages[2].State != "done" || waiting.Stages[2].Kind != "verify" {
 		t.Fatalf("waiting at the end: %+v", waiting)
 	}
 	end := r.review(t, second.ID)
@@ -863,7 +864,7 @@ func TestACommitAfterAcceptanceBringsTheDeliveryBackBeforeItMerges(t *testing.T)
 	}
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" && !p.MergeApproved })
 	r.approveMerge(t, created.ID)
-	merging := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 2 })
+	merging := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
 	// The merge has started: criteria reworded now could not be enforced, so they are refused.
 	edit := DeliveryCriteriaInput{CriteriaRevision: merging.CriteriaRevision, Criteria: []CriterionInput{{ID: merging.Criteria[0].ID, Text: "Something else entirely."}}}
 	if _, err := r.s.SetDeliveryCriteria(context.Background(), r.p.UserID, created.ID, "a", edit); err == nil {
@@ -967,5 +968,66 @@ func TestADeliveryIsSentBackToACustomStageByItsName(t *testing.T) {
 	_, _, decision, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", back)
 	if err != nil || decision.Stage != "Audit" {
 		t.Fatalf("send back to the custom stage: %+v %v", decision, err)
+	}
+}
+
+// A pipeline with criteria is checked by a verify stage of its own, after the
+// work and before the merge, once; one without criteria is not.
+func TestAPipelineWithCriteriaGetsOneVerifyStageBeforeItsMerge(t *testing.T) {
+	kinds := func(stages []OutcomeStageInput) string {
+		var out []string
+		for _, st := range stages {
+			out = append(out, st.Kind)
+		}
+		return strings.Join(out, ",")
+	}
+	of := func(list ...string) []OutcomeStageInput {
+		var out []OutcomeStageInput
+		for _, k := range list {
+			out = append(out, OutcomeStageInput{Kind: k})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		in       []OutcomeStageInput
+		criteria bool
+		want     string
+	}{
+		{of("code", "test", "merge"), true, "code,test,verify,merge"},
+		{of("code", "pr", "babysit"), true, "code,pr,babysit,verify"},
+		{of("code", "verify", "merge"), true, "code,verify,merge"},
+		{of("code", "test", "merge"), false, "code,test,merge"},
+		{of("merge"), true, "merge"},
+	} {
+		in := slices.Clone(c.in)
+		if got := kinds(withVerifyStage(c.in, c.criteria)); got != c.want {
+			t.Errorf("%s with criteria %v: %s, want %s", kinds(c.in), c.criteria, got, c.want)
+		}
+		if kinds(in) != kinds(c.in) {
+			t.Errorf("the plan's own stages were changed: %s", kinds(c.in))
+		}
+	}
+	for order, ok := range map[string]bool{"code,pr,verify,merge": true, "code,pr,verify,custom,merge": true, "verify,code": false, "code,verify,pr,merge": false, "code,verify,verify": false} {
+		if why := validPathwayOrder(strings.Split(order, ",")); (why == "") != ok {
+			t.Errorf("%s: %q", order, why)
+		}
+	}
+	// A delivery is never sent back to its verify stage, nor offered it.
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := created.Sessions[0].Stages; len(got) != 4 || got[2].Kind != "verify" || got[2].Tier != "standard" {
+		t.Fatalf("stages approved: %+v", got)
+	}
+	toReview(t, r, created.ID)
+	launches := r.starter.asked()
+	if last := launches[len(launches)-1].Prompt; !strings.Contains(last, "the verify stage. Check the finished work against each acceptance criterion") || !strings.Contains(last, "1. The export downloads as CSV.") {
+		t.Fatalf("verify stage prompt: %q", last)
+	}
+	if v := r.review(t, created.ID); strings.Join(v.Stages, ",") != "code,test" || v.DefaultStage != "code" {
+		t.Fatalf("send-back stages: %v default %q", v.Stages, v.DefaultStage)
 	}
 }

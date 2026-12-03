@@ -414,7 +414,7 @@ try {
       await expect(halted).toHaveCount(2);await expect(halted).toContainText(['Stopped','Stopped'])
       // Each says why it never started, in its detail, though it waits for nobody.
       await expect(detail).toContainText('Not started: this outcome was stopped first.')
-      await halted.nth(1).click()
+      await halted.nth(1).getByRole('button').first().click()
       await expect(detail.getByRole('heading',{level:2})).toHaveText(await halted.nth(1).locator('.title').innerText())
       await expect(detail).toContainText('Not started: this outcome was stopped first.')
       await detail.getByRole('button',{name:'More for this outcome',exact:true}).click()

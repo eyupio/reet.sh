@@ -108,7 +108,8 @@ counts or one owned structured session, select categories, preview, then enable
 sharing. Existing connections start with no context grants. Read and management
 shelf scopes do not grant transcript access. Viewers cannot grant or read this data.
 
-`reet_list_context_access` returns only scopes explicitly granted to that client.
+`reet_list_context_access` returns only scopes explicitly granted to that client. An empty list carries a `note` saying
+where a person grants one.
 `reet_get_context` reads one exact `session_id`; an empty ID selects granted account
 counts. Each client and browser tools have independent grants. Pausing/revoking a
 client, pausing account access, disabling browser tools, changing the account role
@@ -142,7 +143,7 @@ save. Each client and browser tools have separate grants, off by default; contex
 and shelf permissions grant no messaging authority. You can enable at most 100
 session scopes per client.
 
-`reet_list_worker_access` lists that client's granted sessions.
+`reet_list_worker_access` lists that client's granted sessions, with a `note` saying where to grant one when there are none.
 `reet_send_worker_message` takes an exact `session_id`, a stable 32-character
 lowercase hexadecimal `request_id` and `text` of up to 8,000 UTF-8 bytes. It queues
 for the next worker turn through the existing channel. The working model performs

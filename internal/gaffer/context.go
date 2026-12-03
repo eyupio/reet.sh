@@ -16,7 +16,7 @@ import (
 
 const MaxContextBytes = 16 << 10
 
-var ErrContextForbidden = errors.New("Context access is not allowed for this connection or data policy. Review explicit sharing permissions in a signed-in browser.")
+var ErrContextForbidden = errors.New("Not allowed for this connection and session. Access is granted per connection and per session: in Account → MCP access, open Context access (to read a session) or Worker access (to message it) on this connection, choose a running session and save. A read-only account or the data policy can also refuse it.")
 var ErrContextBusy = errors.New("The context read limit is 60 per account per minute. Wait before reading again.")
 
 type ContextState struct {

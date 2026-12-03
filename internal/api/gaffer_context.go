@@ -121,7 +121,11 @@ func (s *server) executeMCPContext(access mcpAccess, name string, args map[strin
 	}
 	if name == "reet_list_context_access" {
 		grants, err := s.gafferProviders.MCPContextAccess(access.User.ID, kind, subject)
-		return map[string]any{"scopes": grants}, err
+		out := map[string]any{"scopes": grants}
+		if err == nil && len(grants) == 0 {
+			out["note"] = "No session is shared with this connection. A person grants it in Account → MCP access: open Context access on this connection, choose a running session, tick what to share and press Enable selected sharing."
+		}
+		return out, err
 	}
 	session, _ := args["session_id"].(string)
 	v, err := s.gafferProviders.ReadMCPContext(access.User.ID, kind, subject, session)

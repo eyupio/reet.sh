@@ -89,9 +89,14 @@ func TestContextMCPAndBrowserGrantsRemainSeparateAndRecheckAccess(t *testing.T) 
 	denied("reet_get_context", map[string]any{})
 	if data := mcpData(t, client, "reet_list_context_access", map[string]any{}); len(data["scopes"].([]any)) != 0 {
 		t.Fatal("shelf scope implied context", data)
+	} else if !strings.Contains(fmt.Sprint(data["note"]), "Context access") {
+		t.Fatal("an empty list does not say how to grant access", data)
 	}
 	path := fmt.Sprintf("/api/v2/mcp/connections/%d/context", id)
 	contextAPIJSON(t, browser, ts, "PUT", path, map[string]any{"revision": 0, "status": true}, 200)
+	if data := mcpData(t, client, "reet_list_context_access", map[string]any{}); data["note"] != nil {
+		t.Fatal("a list with a grant still carries the how-to note", data)
+	}
 	fleet := mcpData(t, client, "reet_get_context", map[string]any{})
 	raw, _ := json.Marshal(fleet)
 	if !strings.Contains(string(raw), "controller_retained_not_live") || strings.Contains(string(raw), "SELECTED_") {

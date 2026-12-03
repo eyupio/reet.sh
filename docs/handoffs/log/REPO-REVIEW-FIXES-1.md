@@ -58,7 +58,15 @@ no redesign. Each area was fixed separately and committed on its own.
 - `go build ./...`, `go vet`; `go test -count=1` on `internal/api` (329 s), `internal/store`, `internal/backup`,
   `internal/gaffer`, `internal/terminalproto`, `internal/terminalhost` and `cmd/...`: all pass. Each server fix has a
   test; the list-name test was seen to fail before its fix.
-- Browser suites against a built UI: BROWSER_RESULTS
+- Browser suites against a built UI, all passing (42): chat, chat-controls, chat-recovery, chat-codex, chat-claude,
+  terminal-focus, terminal-lifecycle, session-workspace, launch, start-agent, phone-drafts, gaffer-settings,
+  gaffer-factory, gaffer-goal, gaffer-chat, factory-templates, desks, work-order, sessions, home, projects, navigation,
+  community, lists, machines-fleet, add-machine, machine-import, sync-page, setups, fleet-setup, fleet-software,
+  first-skills, phone-dialogs, admin-users, admin-backups, admin-email, admin-operator-tokens, account-tokens,
+  account-sessions, spaces, public-workspace, first-run. `home` failed once only because the UI was rebuilt while it
+  ran; it passed alone on the finished build.
+- `public-workspace` failed in CI: the hidden username field on Join took the page's `input { width: 100% }` and
+  widened the page at 320 px. The rule is now `input:not(.vh)`, as on the sign-in page.
 - `chat.e2e.mjs` failed in CI after the model fix: it never answered `POST chat/model`, so the old code's kept-refused
   model had hidden the gap. The test now answers it.
 

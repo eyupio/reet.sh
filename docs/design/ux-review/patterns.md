@@ -146,3 +146,79 @@ lists above rather than replacing them.
    as the state word, with "sync agent" only when the agent itself is the subject.
 8. The old sync name: "Compare & sync" survives on two commands links while the page is Sync everywhere else. Keep
    **Sync** (MACH-02).
+
+## Additions from the Factory, Gaffer, Activity, Notifications, Account, Admin, Hosting and Community part
+
+The rows below were met while walking those pages. They extend the lists above rather than replacing them.
+
+### Terms
+
+| Term or variant | Where seen | What it means or conflicts with | One name to keep |
+| --- | --- | --- | --- |
+| outcome / goal / plan | Factory list, New Factory outcome, Gaffer goals | An outcome is the Factory's unit of work; a goal is what Gaffer follows on a session; a plan is Gaffer's proposed pipelines | outcome for Factory work; goal only for what Gaffer follows; plan for the proposal |
+| pipeline / stage / step | Factory list and detail, Add pipelines, outcomes | A pipeline is one line of work inside an outcome; a stage is one step in that line | pipeline and stage |
+| pathway | Pathways list and editor | A person's saved, reusable line of stages, offered when work starts | pathway |
+| Factory / factory | top nav, headings, copy | The area, always capitalised in the product's own voice | Factory |
+| Gaffer / Gaffer AI / Your Gaffer settings | launcher, chat, Account | The mascot and the structured-agent feature; Gaffer AI is the settings page | Gaffer; Gaffer AI only for the settings page |
+| crew / tier / heavy, standard, light | Gaffer AI settings, Factory plan | The account's saved agent and model choice for each kind of stage | crew; tier with the three names |
+| approval / delivery review / merge | Factory detail, decisions | Delivery review checks an agent's work against the criteria; the merge approval is the person's separate decision | delivery review, then merge approval |
+| worker / stage agent / session | Gaffer chat, Factory stages | The agent doing a stage; the session is where it runs | session for the running place; agent for who runs |
+| Activity / change / event / area | Account Activity, Admin Activity | One recorded change, grouped by area and day | Activity for the page; change in sentences; area for the filter |
+| notification / unread / notification kind | Notifications, bell, Admin defaults | A notice in the centre; a kind is the category a person can switch | notification; notification kind |
+| notification defaults / What you hear about | Admin Notifications, personal Notifications | Instance defaults versus the person's own choices | notification defaults for the instance; What you hear about for the person |
+| Personal settings / Account | account menu, page eyebrow, route | The person's own settings area | Personal settings |
+| Instance administration / Admin / Instance settings | page eyebrow, footer and menu, Admin tab | The operator area, its short menu name, and the tab for its settings | Instance administration for the area; Instance settings for the tab; Admin only as the footer shorthand |
+| staff / owner / admin / member / viewer | Admin defaults, Users, roles | The people who run the instance versus the four account roles | staff for the audience; keep each role name |
+| Environments / scanned machines / install location / server heartbeat | Admin → Environments | The tab, the host groups inside it, one agent's reported skill folder, and the controller's own reports | Environments for the tab; machine, install location and server heartbeat in copy |
+| operator token | Admin → Operator tokens | A token for whoever looks after the controller, narrower than an admin account | operator token |
+| single sign-on / identity provider | Admin Users, Account Single sign-on | The external sign-in method and the service behind it | single sign-on; identity provider |
+| outbox / mail server | Admin → Email | The queue of messages and the one server they go through | outbox, mail server |
+| Move / controller | Admin → Move | Moving the controller's data to another machine | Move for the tab; controller for the server |
+| Write a skill / Hosting | nav, page heading, docs | The place a skill is written and published; Hosting is the old internal name | Write a skill |
+| publishing username / published / draft | Write a skill | The permanent first part of a public skill address, and a skill's two states there | publishing username; published and draft |
+| community / public list / save to library | Community, Skills | The public catalogue and the act of copying one of its skills into your library | Community; public list; Save to your library |
+| Page not found / Not found | not-found page | The heading and its eyebrow | Page not found for the heading; Not found as its group |
+
+### Patterns
+
+| Pattern | Where seen | Notes for later parts |
+| --- | --- | --- |
+| Admin section nav of thirteen flat tabs | every Admin tab | One row at 1440, folded into a labelled selector at 390. It stays put on a failed Admin read. |
+| Admin collection panel grammar | Support, Email outbox, Users, Team usage, Activity | A count status, a search, counted chips and a clear-filters empty state; the same grammar as the rest of the product. |
+| Admin overview card grid | Admin Overview | Four cards (version, skills.sh, database, topics) and a stage line; dates fall outside the account formatter (ADM-01). |
+| A settings panel before the page's own list | Admin Users | The whole single sign-on form sits above the people list, so the page's task is below the fold (ADM-04). |
+| Raw locale timestamps on Admin | Overview, Environments, Users, Email, Operator tokens | Visible dates use `toLocaleString()` rather than the account's order and time zone; `docs/ux-review.md` finding 5 did not reach Admin (ADM-01). |
+| Account settings panel with Save in the panel head | Profile, Agents, Password, Sign-ins, Tokens, MCP access | One panel per section; the primary save sits in its head, and the phone keeps it in reach. |
+| A failed Account read leaves the form usable | Profile | The error is one line above fallback values with Save still enabled, so a save can overwrite real preferences (ACCT-01). |
+| Notifications as a feed beside preferences | Notifications | On a desk the feed is left and preferences right; on a phone they stack, feed first. A failed read makes the preference panel claim no kinds exist (NOTIF-01). |
+| Activity grouped by day, with relative age and a clock | Account Activity | The log respects the account's time zone and format; the kept Project runs below it do not (ACT-01). |
+| Factory list beside one detail | Factory, 1100 px and up | The list is sections (Waiting for you, Working, Finished or stopped, Other sessions) and the detail is the chosen pipeline; a phone makes the detail its own screen. |
+| Factory phone action bar in two rows | Factory detail at 390 | Move to next stage, Have Gaffer look again, Tell the agent and Send back wrap to two rows and stay sticky; the floating Gaffer launcher covers the note above it (SHELL-02). |
+| Three-step Factory outcome dialog | New Factory outcome | Outcome, Plan, Start; a switch between Describe it to Gaffer and Bring a plan from your agent; the project, agent and model live on the first step. |
+| Gaffer as a floating panel, full screen on a phone | launcher, Gaffer chat | The launcher sits over page content and the open panel over the page's own controls (SHELL-02); on a phone the panel is modal and full width. |
+| First run and failed read look alike | Write a skill | A failed read falls into the no-username state and offers Claim username (HOST-01). |
+| Counted tabs on a public catalogue | Community | Lists and Skills each carry their own count and the panel count follows the active tab; search narrows both. |
+| Ordinary page frame for not found | Not found | Eyebrow, heading, one sentence and a filled Back to Home; no extra shell or empty card. |
+| Raw severity words and em dashes | Backups, Account, Admin | BACKUP-04 keeps raw `warning`/`error` chips; COPY-01 keeps em dashes in select options on Account and Admin. |
+
+### Conflicts to settle in the vocabulary table, from this part
+
+9. Factory work has an **outcome**, Gaffer follows a **goal**, and the proposal between them is a **plan**. Keep
+   **outcome** for the Factory's work, **goal** for a session Gaffer follows, and **plan** for Gaffer's proposed
+   pipelines.
+10. A **pipeline** is a running line inside an outcome; a **pathway** is a saved, reusable line. Keep both and define
+    them in the first sentence where each appears.
+11. The Admin tab says **Users**, its lede says "Invite people", and its counts say "4 people". Keep **Users** for
+    the tab and **people** in sentences.
+12. The Admin tab says **Environments** while its panel says **Scanned machines**. Keep **Environments** for the tab,
+    **machine** for the thing in copy.
+13. Account calls the same place **MCP access** in the nav and **AI tool connections** in the panel. Keep **MCP
+    access**.
+14. **Instance administration**, **Admin** and **Instance settings** name the area, its short menu name and one tab.
+    Keep **Instance administration** for the area, **Instance settings** for the tab, and **Admin** only where space
+    forces it.
+15. **Gaffer**, **Gaffer AI** and **Your Gaffer settings** name the feature, its settings page and its link. Keep
+    **Gaffer** in copy and **Gaffer AI** only as the settings page title.
+16. **Write a skill** is the page; **Hosting** is the old internal name. Keep **Write a skill**.
+17. **Notification kinds**, **notification defaults** and **What you hear about** name the categories, the instance's
+    defaults and the person's choices. Keep all three for their own scope.

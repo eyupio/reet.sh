@@ -52,6 +52,10 @@ no redesign. Each area was fixed separately and committed on its own.
   the snapshot's name, description and counts no longer reach other accounts. `TestRestoreLeavesTheSharedSkillRowAlone`
   was changed to say so.
 
+- Dependencies: `mcp/package-lock.json` moves `cross-spawn` (via `@modelcontextprotocol/client`) from 7.0.6 to 7.1.2
+  for GHSA-ghv9-86vm-4v8m, command injection on Windows when spawning batch files. Lockfile only; `npm audit` is clean
+  in `mcp/` and `web/`.
+
 **Checked**
 
 - `npx svelte-check --threshold error`: 0 errors, 0 warnings, on each commit. `npm run check` passes.
@@ -72,7 +76,7 @@ no redesign. Each area was fixed separately and committed on its own.
 
 **Not done, and why**
 
-- `-race` was not run locally; CI runs it.
+- `-race` was not run locally; CI runs it. `mcp/` tests pass locally (18 of 18).
 - Not seen to fail before its fix: the restore identity test.
 - Client-visible status changes (list member 404, transfer 400, tag 404, lower `tagged` count, join 400): the web client
   shows the server's sentence, so nothing in `web/src` changed for them.

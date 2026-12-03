@@ -88,7 +88,7 @@
   .role { margin: 12px 0 0; color: var(--muted); font-size: 0.9rem; }
   form { display: grid; gap: 8px; margin-top: 16px; }
   label { font-weight: 600; font-size: 0.9rem; }
-  input { width: 100%; }
+  input:not(.vh) { width: 100%; }
   .submit { width: 100%; margin-top: 4px; }
   .error { margin: 0; color: var(--bad); font-size: 0.9rem; }
 </style>

@@ -19,7 +19,7 @@ not restate them. It adds only findings that exist because of the comparison.
 - Read `PRODUCT.md` as the brief and `AGENTS.md` for house style.
 - Built the client at `09d5954c` with `cd web && npm run build`, served it with
   `npx vite preview --host 127.0.0.1 --port 4831 --strictPort`, and stopped it by its own PID.
-- Drove the built UI with Playwright 1.65.0 and the existing `web/tests/helpers/workspace.mjs` fixtures to check the
+- Drove the built UI with Playwright 1.64.1 and the existing `web/tests/helpers/workspace.mjs` fixtures to check the
   hand-offs that leave one area for another: Home to Machines, Skills to Sync, Account to Admin, the bell to
   Notifications, Write a skill to Community, and the links inside Admin.
 - Every page in scope was seen at 1440 px and 390 px, in light and dark, in the part that owns it. Each part's matrix

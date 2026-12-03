@@ -13,7 +13,7 @@ patterns now live in `uniformity.md` and the README vocabulary), the three area 
 references now point at the new home), and this handoff entry. This entry is the only change outside the folder.
 
 **Method.** Read `PRODUCT.md`, `AGENTS.md` and the three reports. Built the client at `09d5954c` with `npm run build`
-in `web/`, served it with `vite preview --host 127.0.0.1 --port 4831 --strictPort`, and drove it with Playwright 1.65.0
+in `web/`, served it with `vite preview --host 127.0.0.1 --port 4831 --strictPort`, and drove it with Playwright 1.64.1
 using the existing `web/tests/helpers/workspace.mjs` fixtures to check the hand-offs that cross areas. Stopped the
 preview by its own PID. The page-level matrix (1440 and 390 px, light and dark, realistic, empty and failed states) is
 in the three parts; this part inherits it and cites their shots.

@@ -6,7 +6,7 @@ only says which tool to use when.
 
 | Tool | Use it to |
 | --- | --- |
-| `reet_check_work_order` | Check a work order without starting anything. Pass `work_order`, and `project_id` to check its crew against that project's machine. Any connection on a writer account may call it. |
+| `reet_check_work_order` | Check a work order without starting anything. Pass `work_order`, and `project_id` to check its crew against that project's machine; add `agent` (and `model`) to see who would run each stage and whether a start would be refused. Any connection on a writer account may call it. |
 | `reet_list_crew_options` | See which agents, models and efforts a `crew:` line may name for a project. Pass `project_id`. |
 | `reet_start_outcome` | Start the outcome from a checked work order. Pass `work_order`, `project_id`, `agent` (the agent that runs the stages, such as `opencode`) and `confirm: true`. |
 | `reet_add_pipelines` | Add the pipelines of a `continues` work order to that outcome. Pass `work_order`, `outcome_id` and `confirm: true`. |
@@ -33,6 +33,11 @@ when the person asked for exactly that.
 - With `project_id`, `crew` answers `allowed` (whether this connection may choose the crew) and `problems`: each
   agent, model or effort the project's machine cannot take, with what to choose from. It is there even when the order
   has no crew.
+- With `project_id` and `agent` (and `model`, as `reet_start_outcome` takes them) the check does what a start does short
+  of saving anything. Each stage in `plan` then says its `agent`, `model`, `effort` and `backup_agent`, and
+  `would_start` says whether a start would go ahead. When it would not, `start_refusal` is the sentence a start would
+  give: an agent the machine cannot run, a crew it cannot take, Antigravity without folder trust (an MCP start cannot
+  give it), no room for the pipelines. `ok` is still only about whether the order reads.
 - Besides the format, the check refuses a pathway that is not switched on, and a `continues` that is not a running
   outcome of the person's: `No running outcome of yours has that id. Copy a fresh report from the outcome and use its id.`
 

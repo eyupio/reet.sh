@@ -276,26 +276,8 @@ func (s *server) mcpOutcome(ctx context.Context, uid int64, o store.GafferOutcom
 		}
 		stages := []map[string]any{}
 		for i, stage := range piece.Stages {
-			item := map[string]any{"kind": stage.Kind, "name": stage.Label(), "state": stage.State, "agent": stage.Tool}
-			if stage.Model != "" {
-				item["model"] = stage.Model
-			}
-			if stage.Effort != "" {
-				item["effort"] = stage.Effort
-			}
-			// One part of a stage that was split: parts of a kind sit together and run in order.
-			if stage.Part != "" {
-				item["part"] = stage.Part
-			}
-			// How demanding the stage was judged to be, which chose its agent from the person's crew.
-			if stage.Tier != "" {
-				item["tier"] = stage.Tier
-			}
-			// A stage that started on its backup because its first choice's plan
-			// was running low says so, with what it would otherwise have run on.
-			if stage.Backup != nil {
-				item["backup_agent"] = stage.Backup.Tool
-			}
+			item := mcpStageWho(stage)
+			item["state"] = stage.State
 			if stage.Balanced != "" {
 				item["balanced"] = stage.Balanced
 				if stage.First != nil {
@@ -634,7 +616,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		return mcpPage(out, args, nil)
 	}
 	if name == "reet_check_work_order" {
-		return s.mcpCheckWorkOrder(uid, access, str("work_order"), str("project_id"))
+		return s.mcpCheckWorkOrder(uid, access, args)
 	}
 	if name == "reet_list_crew_options" {
 		return s.mcpCrewOptions(uid, str("project_id"))
@@ -811,52 +793,17 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		if existing, eerr := s.gafferProviders.Outcome(uid, rid); eerr == nil {
 			return map[string]any{"outcome": mcpOutcomeRow(existing, s.mcpGoals(uid)), "applied": false, "note": "This request_id already started this outcome. Nothing more was started. " + mcpOutcomeMore}, nil
 		}
-		objective, pathwayName, pipelines, crew, perr := s.mcpPipelinesFor(uid, name, args, "")
-		crewIgnored = len(crew) > 0
+		in, pathway, ignored, chose, perr := s.mcpStartInput(uid, access, args)
 		if perr != nil {
 			return nil, perr
 		}
-		// The browser offers only the agents the project's machine can run as a
-		// chat. A client names one blind, so it is checked here: an outcome whose
-		// every pipeline would fail at launch is refused before it is saved.
-		// A machine that has not said what it can run is not taken to be able:
-		// the check refuses what it cannot confirm.
-		if project, perr := s.st.FolderProjectFor(uid, str("project_id")); perr == nil {
-			caps, cerr := s.st.RemoteCapabilitiesFor(uid, project.Host)
-			if cerr != nil || !caps.Capabilities.ACP {
-				return nil, errors.New("This project’s machine has not reported that it can run agent chats: it is offline, has never connected, or is too old. Nothing was started.")
-			}
-			if _, ok := caps.Capabilities.ChatAgent(str("agent")); !ok && terminalproto.ReviewedChatTool(str("agent")) {
-				return nil, errors.New("That agent cannot run a Gaffer chat on this project's machine right now: it is not installed there, is out of date, or its chat is switched off for this account. Nothing was started.")
-			}
-		}
-		// A connection the person allowed to choose the crew has it applied, once
-		// every agent, model and effort in it is one the machine can take.
-		if crewIgnored && access.Connection.ChooseCrew {
-			if err := s.mcpApplyCrew(uid, str("project_id"), crew, pipelines); err != nil {
-				return nil, err
-			}
-			crewIgnored, choseCrew = false, true
-		}
-		// The person's usual limits; no YOLO, no folder trust and no merge by itself can be asked for here.
-		// When a backup takes over is the client's to say, within the person's bounds; who decides is not.
-		balanceBelow := 0
-		if n, ok := args["balance_below"].(float64); ok {
-			balanceBelow = int(n)
-			if float64(balanceBelow) != n || balanceBelow < gaffer.MinBalanceBelow || balanceBelow > gaffer.MaxBalanceBelow {
-				return nil, errors.New("balance_below is a whole number from 5 to 90.")
-			}
-		}
-		pathway, perr := s.mcpUsePathway(uid, pathwayName, pipelines)
-		if perr != nil {
-			return nil, perr
-		}
-		s.resolveStageSkills(uid, objective, pipelines)
-		o, err = s.gafferProviders.CreateOutcome(uid, gaffer.OutcomeInput{Objective: objective, ProjectID: str("project_id"), Tool: str("agent"), Model: str("model"), Sessions: pipelines, BalanceBelow: balanceBelow, MaxReviews: 12, Hours: 24, Confirmed: true, AutoReport: args["reports_by_itself"] == true, RequestID: rid})
+		crewIgnored, choseCrew = ignored, chose
+		in.RequestID = rid
+		o, err = s.gafferProviders.CreateOutcome(uid, in)
 		id = o.ID
-		delivery = slices.ContainsFunc(pipelines, func(p gaffer.OutcomeSession) bool { return len(p.Criteria) > 0 })
+		delivery = slices.ContainsFunc(in.Sessions, func(p gaffer.OutcomeSession) bool { return len(p.Criteria) > 0 })
 		if err == nil {
-			s.recordPathwaySkills(uid, pathway, o, len(pipelines))
+			s.recordPathwaySkills(uid, pathway, o, len(in.Sessions))
 		}
 	case "reet_add_pipelines":
 		_, pathwayName, pipelines, crew, perr := s.mcpPipelinesFor(uid, name, args, id)
@@ -1060,6 +1007,84 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	return map[string]any{"outcome": mcpOutcomeRow(o, s.mcpGoals(uid)), "applied": true, "note": note}, nil
 }
 
+// mcpStageWho is who a stage runs on, as the outcome read and the dry run both
+// say it, so a client compares one with the other under the same names.
+func mcpStageWho(stage store.GafferOutcomeStage) map[string]any {
+	item := map[string]any{"kind": stage.Kind, "name": stage.Label(), "agent": stage.Tool}
+	if stage.Model != "" {
+		item["model"] = stage.Model
+	}
+	if stage.Effort != "" {
+		item["effort"] = stage.Effort
+	}
+	// One part of a stage that was split: parts of a kind sit together and run in order.
+	if stage.Part != "" {
+		item["part"] = stage.Part
+	}
+	// How demanding the stage was judged to be, which chose its agent from the person's crew.
+	if stage.Tier != "" {
+		item["tier"] = stage.Tier
+	}
+	// A stage that starts on its backup because its first choice's plan is
+	// running low says so, with what it would otherwise have run on.
+	if stage.Backup != nil {
+		item["backup_agent"] = stage.Backup.Tool
+	}
+	return item
+}
+
+// mcpStartInput is everything a start settles before it saves anything: the
+// pipelines of its work order or arguments, the crew a connection the person
+// allowed to choose one has applied, the pathway, each stage's skills and the
+// checks on the project's machine. The dry run asks it too, so what a check
+// says a start would refuse is what a start refuses. It writes nothing.
+func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any) (in gaffer.OutcomeInput, pathway string, crewIgnored, choseCrew bool, err error) {
+	str := func(key string) string { v, _ := args[key].(string); return v }
+	objective, pathwayName, pipelines, crew, err := s.mcpPipelinesFor(uid, "reet_start_outcome", args, "")
+	if err != nil {
+		return in, "", false, false, err
+	}
+	crewIgnored = len(crew) > 0
+	// The browser offers only the agents the project's machine can run as a
+	// chat. A client names one blind, so it is checked here: an outcome whose
+	// every pipeline would fail at launch is refused before it is saved.
+	// A machine that has not said what it can run is not taken to be able:
+	// the check refuses what it cannot confirm.
+	if project, perr := s.st.FolderProjectFor(uid, str("project_id")); perr == nil {
+		caps, cerr := s.st.RemoteCapabilitiesFor(uid, project.Host)
+		if cerr != nil || !caps.Capabilities.ACP {
+			return in, "", false, false, errors.New("This project’s machine has not reported that it can run agent chats: it is offline, has never connected, or is too old. Nothing was started.")
+		}
+		if _, ok := caps.Capabilities.ChatAgent(str("agent")); !ok && terminalproto.ReviewedChatTool(str("agent")) {
+			return in, "", false, false, errors.New("That agent cannot run a Gaffer chat on this project's machine right now: it is not installed there, is out of date, or its chat is switched off for this account. Nothing was started.")
+		}
+	}
+	// A connection the person allowed to choose the crew has it applied, once
+	// every agent, model and effort in it is one the machine can take.
+	if crewIgnored && access.Connection.ChooseCrew {
+		if err := s.mcpApplyCrew(uid, str("project_id"), crew, pipelines); err != nil {
+			return in, "", false, false, err
+		}
+		crewIgnored, choseCrew = false, true
+	}
+	// The person's usual limits; no YOLO, no folder trust and no merge by itself can be asked for here.
+	// When a backup takes over is the client's to say, within the person's bounds; who decides is not.
+	balanceBelow := 0
+	if n, ok := args["balance_below"].(float64); ok {
+		balanceBelow = int(n)
+		if float64(balanceBelow) != n || balanceBelow < gaffer.MinBalanceBelow || balanceBelow > gaffer.MaxBalanceBelow {
+			return in, "", false, false, errors.New("balance_below is a whole number from 5 to 90.")
+		}
+	}
+	pathway, err = s.mcpUsePathway(uid, pathwayName, pipelines)
+	if err != nil {
+		return in, "", false, false, err
+	}
+	s.resolveStageSkills(uid, objective, pipelines)
+	in = gaffer.OutcomeInput{Objective: objective, ProjectID: str("project_id"), Tool: str("agent"), Model: str("model"), Sessions: pipelines, BalanceBelow: balanceBelow, MaxReviews: 12, Hours: 24, Confirmed: true, AutoReport: args["reports_by_itself"] == true}
+	return in, pathway, crewIgnored, choseCrew, nil
+}
+
 const workOrderCrewNote = "The crew suggestion applies only when a person pastes the work order. Over MCP the saved crew decides."
 
 // workOrderCrewAllowNote is said where the person's permission would change that.
@@ -1158,7 +1183,10 @@ func mcpProblemLines(problems []gaffer.WorkOrderProblem) string {
 // outcome would name their stages and tiers. With a project, it also checks
 // the crew against that project's machine and says whether this connection
 // may apply it. It starts nothing.
-func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, text, projectID string) (map[string]any, error) {
+func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, args map[string]any) (map[string]any, error) {
+	text, _ := args["work_order"].(string)
+	projectID, _ := args["project_id"].(string)
+	agent, _ := args["agent"].(string)
 	order, problems := gaffer.ParseWorkOrder(text)
 	out := map[string]any{"ok": false, "problems": []gaffer.WorkOrderProblem{}, "plan": []map[string]any{}}
 	if len(problems) > 0 {
@@ -1253,6 +1281,27 @@ func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, text, projectID 
 	}
 	if len(notes) > 0 {
 		out["note"] = strings.Join(notes, " ")
+	}
+	// With an agent and a project, the check does what a start does short of
+	// saving, so each stage says who would run it and a refusal is the start's
+	// own. A work order that continues an outcome is for reet_add_pipelines.
+	if agent != "" && projectID != "" && order.Continues == "" {
+		in, _, _, _, err := s.mcpStartInput(uid, access, args)
+		var planned store.GafferOutcome
+		if err == nil {
+			planned, err = s.gafferProviders.DryRunOutcome(uid, in)
+		}
+		out["would_start"] = err == nil
+		if err != nil {
+			out["start_refusal"] = err.Error()
+		}
+		for i := 0; err == nil && i < len(plan) && i < len(planned.Sessions); i++ {
+			stages := []map[string]any{}
+			for _, st := range planned.Sessions[i].Stages {
+				stages = append(stages, mcpStageWho(st))
+			}
+			plan[i]["stages"] = stages
+		}
 	}
 	out["ok"], out["plan"] = true, plan
 	return out, nil

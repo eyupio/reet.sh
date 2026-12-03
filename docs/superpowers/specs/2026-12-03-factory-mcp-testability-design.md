@@ -75,16 +75,18 @@ check applies none of that, and says `ok: true` even with `crew.problems`.
 
 **Change.** Reuse the start's own code so the two cannot drift.
 
-1. Extract the part of `CreateOutcome` from reading the crew to building the `store.GafferOutcome` (everything before
-   `CreateGafferOutcomeFor`, `internal/gaffer/outcome_runs.go:560-609`) into a function that returns the outcome it
-   would create and stores nothing. `CreateOutcome` calls it, then stores. It already includes `outcomePieces`, the
-   trust and YOLO checks, `goalRoom` and the balance check.
-2. `reet_check_work_order` gains optional `agent` and `model`, the same two arguments `reet_start_outcome` takes, so a check
-   can mirror a start. With `project_id` and `agent` given, it runs the function above on a copy of the pipelines, after
-   `mcpUsePathway` and, only when the connection may choose the crew, `mcpApplyCrew`.
-3. The answer then adds, per stage in `plan`, `agent`, `model`, `effort` and `backup_agent`, as the outcome read names
-   them, and two top-level fields: `would_start` (boolean) and, when false, `start_refusal` (the sentence a start would
-   return). A pathway stage shows what the pathway or its tier resolves to.
+1. Split `CreateOutcome` into the part that judges the plan and builds the outcome, and the part that stores it
+   (`planOutcome` in `internal/gaffer/outcome_runs.go`). `CreateOutcome` runs both; the new `DryRunOutcome` runs the
+   first only and stores nothing. It already includes `outcomePieces`, the trust and YOLO checks, `goalRoom` and the
+   balance check.
+2. Move what `reet_start_outcome` does before saving (pipelines of the work order, the crew a connection may choose,
+   the pathway, skills, the machine checks) into `mcpStartInput`, which a start and the check both call.
+3. `reet_check_work_order` gains optional `agent` and `model`, the same two arguments `reet_start_outcome` takes. With
+   `project_id` and `agent` given, and a work order that does not continue an outcome, it runs `mcpStartInput` then
+   `DryRunOutcome`.
+4. The answer then replaces each plan pipeline's `stages` with the planned ones, each with `agent`, `model`, `effort`
+   and `backup_agent` (the same `mcpStageWho` the outcome read uses), and adds two top-level fields: `would_start`
+   (boolean) and, when false, `start_refusal` (the sentence a start would return).
 
 `ok` keeps its meaning: the order reads. `would_start` is separate so that a client that cannot choose the crew is not
 told `ok: false` for a crew that is ignored anyway; for such a connection a crew problem stays informational and

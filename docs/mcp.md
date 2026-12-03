@@ -279,7 +279,15 @@ pathway lists the pathway's stages by name) and, when the order suggests a crew,
 may have it applied. With `project_id` it also answers `crew`: `allowed` (whether this connection may choose the crew) and
 `problems` (each agent, model or effort the project's machine cannot take, with what to choose from). When a pipeline
 has criteria, the `note` also says it will stop for a delivery review, and that `reet_decide_delivery` decides one for a
-connection allowed to. It also gives
+connection allowed to. With `project_id`
+and `agent` (and `model`), the two a start takes, it does what a start does short of saving anything: each stage in `plan`
+then says its `agent`, `model`, `effort` and `backup_agent`, as `reet_get_factory_outcome` names them after a start, and
+`would_start` says whether a start would go ahead. When it would not, `start_refusal` is the sentence the start would give.
+It is the start's own code, so it catches what a start catches: an agent the machine cannot run, a crew it cannot take
+(for a connection allowed to choose the crew; for any other the work order's crew is ignored, as a start ignores it), a
+saved crew that puts a stage on Antigravity, which an MCP start cannot give folder trust, and no room for the
+pipelines. `ok` stays about whether the order reads. A work order that continues an outcome is for `reet_add_pipelines`
+and gets no `would_start`. It also gives
 `project_id` and `pathway_id` where it finds the project and pathway the order names. `## Tell:` and `## Send back:`
 sections are listed under `steering`, each with its `line`, and the `note` says they apply only when the work order is
 pasted in reet: `reet_start_outcome` and `reet_add_pipelines` refuse a work order that has them, and nothing starts.

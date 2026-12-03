@@ -100,8 +100,8 @@ A crew line is a suggestion for this outcome only. It never changes the person's
   cannot run.
 - **MCP, for a connection the person has allowed.** Under Account → MCP access the account's owner can switch on
   **May choose the crew for Factory work** for one connection. Then `reet_start_outcome` applies the crew to the
-  stages of the tiers it names. First it checks every first choice and backup: an agent the project's machine can run and has
-  not reported as signed out, a model in its list when it keeps one, an effort it offers. Anything else refuses the
+  stages of the tiers it names. First it checks every first choice and backup: an agent the project's machine can run
+  (one with no sign-in found is still accepted), a model in its list when it keeps one, an effort it offers. Anything else refuses the
   start, naming the item and what to choose from, and nothing is started. The note says the crew was applied.
 - **MCP, otherwise.** It is not applied. The note says so, and that the owner can allow it for this connection. The
   tiers and the person's saved crew decide.

@@ -101,8 +101,7 @@ too. The prompt holds:
   block, and to ask you for the task if it is empty;
 - a short **Context** block: the name of the project chosen in the dialog (left out when none is chosen), the names of
   your [pathways](#pathways) that are on, one to a line, and which tiers have a saved crew;
-- a **Crew you can suggest** block: for the project's machine, each agent that can run a Factory chat there and has
-  not been reported signed out, with the id the work order uses, up to twelve of its listed models (your favourites
+- a **Crew you can suggest** block: for the project's machine, each agent that can run a Factory chat there, with the id the work order uses, up to twelve of its listed models (your favourites
   first, then `and N more`) and the efforts it offers, and a line telling the agent to suggest only from this list.
   When no project is chosen, or the machine has not said what it can run, the block is one line telling the agent to
   leave the crew out;

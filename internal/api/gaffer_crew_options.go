@@ -13,8 +13,8 @@ import (
 )
 
 // The crew a work order may suggest: for a project's machine, each agent it
-// can run as a Factory chat and has not reported signed out, the models its
-// list holds and the efforts it offers. It is built from what the controller
+// can run as a Factory chat, the models its list holds and the efforts it
+// offers. It is built from what the controller
 // already keeps for Launch readiness, with no round trip to the machine, and
 // says nothing about plan usage or which account is signed in.
 
@@ -39,7 +39,12 @@ type crewOption struct {
 	// here, and the stage starts on the agent's default if it is not offered.
 	Efforts       []string `json:"efforts"`
 	EffortsListed bool     `json:"effortsListed"`
-	all           []string // every model the list holds
+	// SignInNotFound is that the machine read the places the agent keeps a
+	// sign-in and found none. It does not mean signed out: the agent may be
+	// signed in another way. It is told to an MCP client and not to the page
+	// or the outside-agent prompt, which say nothing about sign-ins.
+	SignInNotFound bool     `json:"-"`
+	all            []string // every model the list holds
 }
 
 // errCrewProject is a project that is not the account's.
@@ -72,12 +77,12 @@ func (s *server) crewOptions(uid int64, projectID string) (options []crewOption,
 		return nil, nil, "", err
 	}
 	caps := reported.Capabilities
-	signedOut := map[string]bool{}
+	noSignIn := map[string]bool{}
 	if kept, ok, err := s.st.MachineAccountsFor(uid, project.Host); err != nil {
 		return nil, nil, "", err
 	} else if ok {
 		for _, a := range kept.Accounts {
-			signedOut[a.Tool] = a.State == terminalproto.AccountNone
+			noSignIn[a.Tool] = a.State == terminalproto.AccountNone
 		}
 	}
 	favourites, err := s.st.ModelFavouritesFor(uid)
@@ -87,10 +92,10 @@ func (s *server) crewOptions(uid int64, projectID string) (options []crewOption,
 	unlisted := false
 	for _, tool := range terminalproto.LaunchTools() {
 		chat, ok := caps.ChatAgent(tool)
-		if !ok || signedOut[tool] {
+		if !ok {
 			continue
 		}
-		opt := crewOption{Tool: tool, Name: terminalproto.ToolName(tool), Models: []string{}, Efforts: []string{}}
+		opt := crewOption{Tool: tool, Name: terminalproto.ToolName(tool), Models: []string{}, Efforts: []string{}, SignInNotFound: noSignIn[tool]}
 		if caps.ACPStartOptions && caps.ACPAgentOptions {
 			for _, o := range chat.Options {
 				if o.Category == terminalproto.AgentOptionThoughtLevel {
@@ -160,7 +165,7 @@ func crewProblems(crew map[string]gaffer.WorkOrderMember, options []crewOption) 
 			}
 			at := slices.IndexFunc(options, func(o crewOption) bool { return o.Tool == one.Tool })
 			if at < 0 {
-				line := terminalproto.ToolName(one.Tool) + " for " + place + " is not an agent this project's machine can run as a Factory chat now, or the machine reports it signed out."
+				line := terminalproto.ToolName(one.Tool) + " for " + place + " is not an agent this project's machine can run as a Factory chat now."
 				if len(names) == 0 {
 					line += " The machine has not said which agents it can run, so leave crew out."
 				} else {
@@ -214,6 +219,9 @@ func applyWorkOrderCrew(pipelines []gaffer.OutcomeSession, crew map[string]gaffe
 	}
 }
 
+// crewNoSignInNote says what sign_in_not_found means and does not. Said once, however many agents have it.
+const crewNoSignInNote = "sign_in_not_found means the machine read the places the agent keeps a sign-in and no sign-in was found. The agent may be signed in another way, such as an API key, and a start does not ask, so it is still offered. If it is not signed in, its stage fails when it starts."
+
 // mcpCrewOptions is the crew options as an MCP client reads them.
 func (s *server) mcpCrewOptions(uid int64, projectID string) (map[string]any, error) {
 	options, saved, note, err := s.crewOptions(uid, projectID)
@@ -221,8 +229,16 @@ func (s *server) mcpCrewOptions(uid int64, projectID string) (map[string]any, er
 		return nil, err
 	}
 	agents := []map[string]any{}
+	anyNoSignIn := false
 	for _, o := range options {
-		agents = append(agents, map[string]any{"tool": o.Tool, "name": o.Name, "models": o.Models, "more_models": o.MoreModels, "models_listed": o.ModelsListed, "models_partial": o.ModelsPartial, "efforts": o.Efforts, "efforts_listed": o.EffortsListed})
+		row := map[string]any{"tool": o.Tool, "name": o.Name, "models": o.Models, "more_models": o.MoreModels, "models_listed": o.ModelsListed, "models_partial": o.ModelsPartial, "efforts": o.Efforts, "efforts_listed": o.EffortsListed}
+		if o.SignInNotFound {
+			row["sign_in_not_found"], anyNoSignIn = true, true
+		}
+		agents = append(agents, row)
+	}
+	if anyNoSignIn {
+		note = strings.TrimSpace(note + " " + crewNoSignInNote)
 	}
 	return map[string]any{"agents": agents, "saved_tiers": saved, "note": note}, nil
 }

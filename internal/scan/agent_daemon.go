@@ -444,7 +444,7 @@ func localTerminalAgentNative(config, version string) (bool, error) {
 		return false, err
 	}
 	var state agentLocalStatus
-	if err = localAgentCall(config, "GET", "/status", &state); err != nil {
+	if err = startedAgentStatus(config, &state); err != nil {
 		return false, errors.New("the existing agent has no local control; stop its older foreground process before continuing setup")
 	}
 	return state.Supervised && (version == "" || state.Version == version), nil
@@ -463,7 +463,7 @@ func stopLocalAgent(config, prefix string, out io.Writer) error {
 		return nil
 	}
 	var state agentLocalStatus
-	if err = localAgentCall(config, "GET", "/status", &state); err != nil {
+	if err = startedAgentStatus(config, &state); err != nil {
 		return errors.New("agent is running without local control; stop the older foreground process once, then use reet agent start")
 	}
 	if state.Supervised {
@@ -489,6 +489,31 @@ func stopLocalAgent(config, prefix string, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "Agent stopped. Local terminal sessions continue running.")
 	return nil
+}
+
+// startedAgentStatus reads a running agent's status over local control. An
+// agent locks its enrollment before it opens local control, so one that is
+// still starting is given a few seconds before it is taken for an older
+// process that has none.
+func startedAgentStatus(config string, state *agentLocalStatus) error {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := localAgentCall(config, "GET", "/status", state)
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+		if running, rerr := agentRunning(config); rerr != nil || !running {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// agentControlStarted reports whether a running agent's local control answers,
+// waiting as startedAgentStatus does.
+func agentControlStarted(config string) bool {
+	var state agentLocalStatus
+	return startedAgentStatus(config, &state) == nil
 }
 func waitAgent(config string, running bool) error {
 	deadline := time.Now().Add(5 * time.Second)

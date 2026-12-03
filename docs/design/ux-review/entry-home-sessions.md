@@ -287,9 +287,16 @@ you and the docked launcher, so most of its Home-specific rows no longer describ
 | F3 ("sessions running") | Fixed: the fleet card now says "Agents 2". |
 | F6 (worktrees figure) | Fixed: with none it says "no worktrees in use" rather than a zero count. |
 | R1 (rail width) | Fixed: the rail border is at 300 px at 1440. |
+| X1 (body line-height) | Fixed: Home and the shell bar use 1.3; paragraph text keeps 1.55. |
+| X2 (missing tokens) | Fixed: `--bg-sunk`, `--line-mid`, `--faint` and `--accent-wash` are in `app.css`. |
+| X3 (root font 15 px) | Partly fixed: the shell and tabs use 15 px at tablet and phone widths; the root size is still 14 px. |
+| S1-S6 (shell bar) | Fixed: the 28 px bar gap, 326 px search, 14 px tabs with a full-width underline, 36 px avatar and a bell badge only above zero. |
 | F1 (visible "online"/"offline") | Still open: the fleet strip still prints the state word after the machine name. |
 | F4 (separate CPU row) | Still open: CPU and its value are on separate rows rather than on the figure's baseline. |
-| X1-X3, F5, F7-F10, S1-S6 | Not rechecked here: shell and fleet-card polish is owned by the cross-page uniformity part. |
+| F5 ("checked" age on the fleet strip) | Still open: the footer has the skills line but no age. |
+| F9 (idle CPU bar) | Still open: an idle machine's bar is still green. |
+| F10 (Add-a-machine tile) | Still open: it is still 150 px, not the mock-up's 152 px. |
+| F7-F8 (old fleet-card measurements) | Superseded by the rebuilt fleet strip; they do not measure the current card. |
 | I1-I7, N1-N3, L1-L2, T1-T10, P1-P9, R2-R12, H1-H9 | Superseded by the session board and the current Home, or owned by the session screen and cross-page parts. Not re-reported as new findings. |
 
 ### `docs/desk-terminal-ux-audit.md`

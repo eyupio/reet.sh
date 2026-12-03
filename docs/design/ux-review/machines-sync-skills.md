@@ -251,7 +251,7 @@ Severity is one of critical, major, minor, polish, overdrive. Size is S, M or L.
 - Problem: each finding starts with a bordered chip reading `warning` or `error` in lower case. The product's own
   marks (`!`, `✕`, `✓`) carry severity elsewhere, and a lower-case machine word reads like a log line beside the
   sentence that follows.
-- Evidence: `web/src/lib/Backups.svelte:591-594`.
+- Evidence: `web/src/lib/Backups.svelte:591-594`; shot `shots/backups-attention-dark-1440-default.png`.
 - Fix brief: use the product mark for the severity (with a screen-reader label) or capitalise the word and treat it
   as a state chip. Keep the sentence as the finding's voice. Check a warning, an error and an info row.
 

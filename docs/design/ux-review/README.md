@@ -225,9 +225,13 @@ on the current tree.
 
 ### `docs/design/agents-home/fidelity-audit-1.md`
 
-- X4, F2, F3, F6 and R1 are fixed.
-- F1 (visible online/offline after the machine name) and F4 (CPU on a separate row) remain open.
-- X1-X3, F5, F7-F10 and S1-S6 are owned by the cross-page part; they are not re-reported here.
+- X4, F2, F3, F6, R1, X1, X2 and S1-S6 are fixed in the current Home and shell (line-height 1.3, the missing
+  tokens, the 28 px bar gap, the 326 px search, 14 px tabs with a full-width underline, the 36 px avatar and the bell
+  that shows no badge at zero).
+- X3 is partly fixed: the shell and tabs use 15 px at tablet and phone widths, but the root size is still 14 px.
+- F1 (visible online/offline after the machine name), F4 (CPU on a separate row), F5 (no checked age on the fleet
+  strip), F9 (an idle machine's CPU bar is still green) and F10 (the Add-a-machine tile is still 150 px) remain open.
+- F7 and F8 measured the old fleet card and are superseded by the rebuilt fleet strip.
 - I1-I7, N1-N3, L1-L2, T1-T10, P1-P9, R2-R12 and H1-H9 are superseded by the current Home, session screen or
   cross-page work, or are not present in the current product.
 

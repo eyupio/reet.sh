@@ -17,8 +17,8 @@
   const keep = (value: string) => { try { if (value) sessionStorage.setItem(draftKey, value); else sessionStorage.removeItem(draftKey) } catch { /* nothing is kept */ } }
   // svelte-ignore state_referenced_locally
   let text = $state(kept() || initial), stage = $state('')
-  // Sending clears what is kept; a refusal leaves the dialog up, so it is kept again.
-  $effect(() => { void error; keep(text) })
+  // Sending clears what is kept; a refusal clears busy and leaves the dialog up, so it is kept again.
+  $effect(() => { void error; keep(busy ? '' : text) })
   $effect(() => { if (stages.length && !stages.some(item => item.kind === stage)) stage = stages[stages.length - 1].kind })
   const bytes = $derived(new TextEncoder().encode(text).length)
   const limit = $derived(stages.length ? 2000 : 8000)

@@ -304,7 +304,7 @@
   $effect(()=>{
     if(!open||!current?.messages?.some(m=>m.state==='queued'||m.state==='sending'))return
     const id=current.conversation.id,key=scope,mine=epoch
-    const timer=setInterval(()=>{if(loading||sending||updating)return;void getWorkerSettings(`/api/v2/gaffer/conversations/${encodeURIComponent(id)}/worker`,request?.signal).then(next=>{if(mine===epoch&&view?.conversation.id===id)view={...view,messages:next.messages}}).catch(e=>{if(mine===epoch)streamError=message(e)})},3000)
+    const timer=setInterval(()=>{if(loading||sending||updating)return;void getWorkerSettings(`/api/v2/gaffer/conversations/${encodeURIComponent(id)}/worker`,request?.signal).then(next=>{if(mine===epoch&&view?.conversation.id===id)view={...view,messages:next.messages}}).catch(()=>{/* the next poll, 3 s on, tries again; a reply stream is not involved */})},3000)
     return()=>clearInterval(timer)
   })
   // `draft` is a goal the session overview wrote for the person; the editor opens with it and nothing is started.

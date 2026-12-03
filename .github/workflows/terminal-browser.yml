@@ -31,8 +31,9 @@ jobs:
     # The UI fixtures take about 9 minutes and the real-binary step then compiles Go from a cold cache; 15 was enough on
     # the GitHub-hosted runners but cancelled the job mid-compile on the Zoomies runners. Setup itself has since taken ten
     # minutes on a slow host, so the whole job needs headroom beyond the fixtures rather than a timeout spent on setup.
-    # A script shard has about a third of the fixtures and no Go to compile; the real shard has the compile.
-    timeout-minutes: ${{ matrix.shard == 'real' && 45 || 30 }}
+    # A script shard has about a third of the fixtures and no Go to compile; the real shard has the compile. On the pool
+    # the script shards have taken up to 25 minutes, so they get 40.
+    timeout-minutes: ${{ matrix.shard == 'real' && 45 || 40 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -148,8 +149,8 @@ jobs:
     # Keep PR validation available when the self-hosted pool is offline.
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'zoomies-linux-x64' }}
     # Setup alone has taken ten minutes on a slow host; the four fixtures then need about two. Do not let a slow download
-    # cancel the tests before they start.
-    timeout-minutes: 20
+    # cancel the tests before they start. The job has taken up to 16 minutes on the pool.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -205,15 +206,16 @@ jobs:
   # 14.8 on four runs) and was cancelled at the limit once, with every script in it slower than the time before and the ones
   # nobody had touched among them. phone-sessions took 10 to 19 minutes. The Home scripts (the launch bar, and adding a
   # project from GitHub: about 9 minutes together) are their own job now, and the Sessions page script moved to a group with
-  # room, so each group is about 10 to 14 minutes there at the slowest. The times in the log, not this comment, are the
-  # budget, and the limit is not the thing to raise: when a group nears it, move a script. A script
+  # room. Even so, passing groups still took up to 19.7 of their 20 minutes on the pool (runners with about one and a half
+  # CPUs), so the limit is 30: one and a half times the slowest pass. The times in the log, not this comment, are the
+  # budget: when a group nears 20 minutes, move a script. A script
   # added to web/tests that needs the preview server goes into the group whose subject it shares; the job that runs it is
   # named in the matrix below (the first keeps the name phone-dialogs, which docs and branch rules refer to).
   phone-dialogs:
     name: ${{ matrix.job }}
     # Keep PR validation available when the self-hosted pool is offline.
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'zoomies-linux-x64' }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       # One failing group must not hide the others' results.
       fail-fast: false

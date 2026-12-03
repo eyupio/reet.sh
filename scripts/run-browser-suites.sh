@@ -8,10 +8,12 @@
 # the run ends by naming every suite that failed. The exit status is 1 if any did. A run that is cancelled while a suite is
 # going (the job's time limit, or a person) names it and prints the end of what it had written, which is otherwise only
 # printed when a suite ends, so a hung suite used to leave nothing in the log. A job that reaches its time limit on the
-# runner is killed without that signal, though, so each suite also has a limit of its own (REET_SUITE_SECONDS, 600 by
+# runner is killed without that signal, though, so each suite also has a limit of its own (REET_SUITE_SECONDS, 900 by
 # default, where `timeout` exists): a suite that runs past it fails by name, prints what it had written, and the rest
-# still run. The slowest suite took 451 s on the pool. The preview server and REET_UI_URL are the caller's to set up,
-# as they are for running a suite by hand.
+# still run. The slowest suite took 451 s on the pool, and the pool's runners have about one and a half CPUs. A suite
+# prints little until it ends, so Playwright's own record of each browser call goes to a file, and the last calls are
+# printed when a suite fails, times out or is cancelled: the call still waiting is where it hung. The preview server and
+# REET_UI_URL are the caller's to set up, as they are for running a suite by hand.
 set -u
 
 list="" shard="" of=""
@@ -33,17 +35,24 @@ else
 fi
 [ -n "$names" ] || { echo "no suites to run" >&2; exit 2; }
 
-seconds=${REET_SUITE_SECONDS:-600}
+seconds=${REET_SUITE_SECONDS:-900}
 limit=""
 command -v timeout >/dev/null 2>&1 && limit="timeout -k 10 $seconds"
 out=$(mktemp)
+calls=$(mktemp)
 current="" child=""
-trap 'rm -f "$out"' EXIT
+trap 'rm -f "$out" "$calls"' EXIT
+last_calls() {
+	[ -s "$calls" ] || return 0
+	echo "The last browser calls web/tests/$current.e2e.mjs made (a call that started and never ended is where it waited):"
+	tail -n 25 "$calls"
+}
 cancelled() {
 	[ -n "$child" ] && kill "$child" 2>/dev/null
 	echo "::endgroup::"
 	echo "::error title=$current cancelled::cancelled while running web/tests/$current.e2e.mjs; the end of what it had written follows."
 	tail -n 60 "$out"
+	last_calls
 	exit 143
 }
 trap cancelled INT TERM
@@ -54,7 +63,7 @@ for name in $names; do
 	current=$name
 	echo "::group::$name"
 	# In the background and waited for, so that a signal is handled at once and not after the suite ends.
-	$limit node "web/tests/$name.e2e.mjs" >"$out" 2>&1 &
+	DEBUG="${DEBUG:+$DEBUG,}pw:api" DEBUG_FILE="$calls" $limit node "web/tests/$name.e2e.mjs" >"$out" 2>&1 &
 	child=$!
 	if wait "$child"; then
 		child=""
@@ -71,6 +80,7 @@ for name in $names; do
 			echo "::error title=$name failed::web/tests/$name.e2e.mjs failed; the end of its output follows."
 		fi
 		tail -n 40 "$out"
+		last_calls
 		failed="$failed $name"
 	fi
 done

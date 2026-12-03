@@ -70,6 +70,7 @@
   import PlanMeters from '../PlanMeters.svelte'
   import Approval from '../shell/Approval.svelte'
   import StagePipeline from './StagePipeline.svelte'
+  import StagePanel from './StagePanel.svelte'
   import DeliveryReview from './DeliveryReview.svelte'
   import TemplateLine from './TemplateLine.svelte'
   import { canSaveAsTemplate } from './templates'
@@ -148,6 +149,8 @@
 
   // The stage the person picked, for this pipeline only: another pipeline starts on its stage in hand.
   let chosen = $state<{ id: string; index: number } | null>(null)
+  // A stage opened to show and change its agent, model and effort, from the stages line.
+  let stagePanel = $state(false)
   const selected = $derived(chosen?.id === item.id ? chosen.index : item.at)
   const node = $derived(selected >= 0 ? nodes[selected] : undefined)
   const here = $derived(!node || (selected === item.at && node.state !== 'done'))
@@ -289,7 +292,7 @@
     </div>
   </header>
 
-  <StagePipeline {nodes} at={item.at} size="labelled" waiting={item.section === 'waiting'} {selected} onselect={index => (chosen = { id: item.id, index })} label={`Choose a stage of ${piece.title}`}/>
+  <StagePipeline {nodes} at={item.at} size="labelled" waiting={item.section === 'waiting'} {selected} onselect={index => { chosen = { id: item.id, index }; stagePanel = true }} label={`Choose a stage of ${piece.title}`}/>
 
   <!-- What waits for the person comes first: on a phone the skill suggestions would push it off the screen. -->
   {#snippet skills()}{#if node && selected >= 0}<SkillBuddy compact={item.section !== 'waiting'} context={{outcomeId: record.id, pipeline: piece.key, stage: selected}} disabled={locked} sessionHref={piece.stages?.[selected]?.sessionId ? helpers.sessionHref(record, piece.stages[selected].sessionId!) : ''}/>{/if}{/snippet}
@@ -465,6 +468,10 @@
       </div>
     </details>
   </div>
+
+  {#if stagePanel && selected >= 0}
+    <StagePanel {record} pipelineKey={piece.key} at={selected} inline={!narrow} onchanged={() => actions.changed()} onclose={() => (stagePanel = false)} onrestart={() => { stagePanel = false; actions.retry(record, piece) }} />
+  {/if}
 
   {#if bar.length || asking}<div class="bar" role="group" data-floating-clearance="controls" aria-labelledby={`${uid}-ask`}>
     <p class="ask" id={`${uid}-ask`}>What do you want to do?</p>

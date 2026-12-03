@@ -263,13 +263,15 @@ try {
       await expect(inHand).toContainText('BalancedClaude Code (opus)’s plan had 12% left, so this stage runs on Claude Code (sonnet), which had 60% left.')
       await expect(inHand).toContainText('The review found one missing error case')
       // Picking another stage shows who did it, how demanding it was judged to be, and Gaffer's reason where the judgment was its own.
-      await stages.nth(2).getByRole('button').click()
+      // On a phone the tap opens the stage panel as a sheet too, so it is closed again to carry on reading the detail.
+      const pickStage=async n=>{await stages.nth(n).getByRole('button').click();if(await page.getByRole('dialog').count())await page.keyboard.press('Escape')}
+      await pickStage(2)
       const coded=api.getByRole('region',{name:'Code stage',exact:true})
       await expect(coded).toContainText('Heavy stage');await expect(coded).toContainText('Gaffer’s assessment: The export reads the billing ledger while it is being written.')
-      await stages.nth(7).getByRole('button').click()
+      await pickStage(7)
       const later=api.getByRole('region',{name:'Merge stage',exact:true})
       await expect(later).toContainText('Light stage');await expect(later).toContainText('will do this stage');await expect(later).not.toContainText('Gaffer’s assessment')
-      await stages.nth(3).getByRole('button').click();await expect(inHand).toBeVisible()
+      await pickStage(3);await expect(inHand).toBeVisible()
       // What the pipeline has used and has left, and what the agents themselves reported, are in Usage and budget.
       const usage=await row(api,'Usage and budget')
       await expect(usage).toContainText('Reviews left9 of 12');await expect(usage).toContainText(/Time left\d+ h \d+ min/);await expect(usage).toContainText('Gaffer tokens2,252')
@@ -435,15 +437,16 @@ try {
       // stage on something else says what, and is never shown as confirmed.
       await expect(review).toContainText('Not as chosen. You chose the effort high; the session is on low.')
       await expect(review).toContainText('high effort')
-      await lineStages.nth(2).getByRole('button').click()
+      const pickLineStage=async n=>{await lineStages.nth(n).getByRole('button').click();if(await page.getByRole('dialog').count())await page.keyboard.press('Escape')}
+      await pickLineStage(2)
       await expect(line.getByRole('region',{name:'Code stage',exact:true})).toContainText('Confirmed. The session is on gpt-coder · medium effort. The model and effort were left to the agent.')
       // A stage whose chosen effort its agent did not offer ran on the agent's default: confirmed, with the reason.
-      await lineStages.nth(1).getByRole('button').click()
+      await pickLineStage(1)
       const design=line.getByRole('region',{name:'Design stage',exact:true})
       await expect(design).toContainText("Confirmed. You chose the effort high; Claude Code does not offer it for this model here, so the session was started on the agent's default effort. The session reports opus · medium effort.")
       await expect(design).toContainText("Claude Code · opus · agent's default effort (high is not offered)")
       await expect(design).not.toContainText('Not as chosen')
-      await lineStages.nth(3).getByRole('button').click()
+      await pickLineStage(3)
       // What is left of the plan of the agent doing the stage in hand: every window, marked when one is nearly spent.
       // (An agent with no plan to read shows no line: agentAccounts.test.mjs.)
       const planLine=review.locator('dl.facts').first().locator('div').filter({hasText:'Plan left'}).locator('dd'),planChips=planLine.locator('button.strip')

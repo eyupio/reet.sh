@@ -14,7 +14,7 @@
   // With `sessionHref`, a card that waits on the person also links to the stage's session, so what the agent did can be read before choosing.
   // With `sessionLabel` too, every other card links there under that label: the session is where the work is.
   // `putaway` is the one way to clear a finished outcome from the list itself; `note` says why a card cannot be cleared yet.
-  let { item, layout, pipeline, selected = false, busy = false, permission, sessionId = '', sessionHref = '', sessionLabel = '', putaway, note = '', usable, onchoose, ondetails, detailsHref = '', onanswered, ...rest }: {
+  let { item, layout, pipeline, selected = false, busy = false, permission, sessionId = '', sessionHref = '', sessionLabel = '', putaway, note = '', usable, onchoose, ondetails, detailsHref = '', onanswered, onselectstage, ...rest }: {
     item: FactoryItem
     layout: 'card' | 'row' | 'compact'
     pipeline: 'labelled' | 'circles' | 'dots'
@@ -31,6 +31,8 @@
     ondetails: () => void
     detailsHref?: string
     onanswered?: () => void | Promise<void>
+    /** A stage tapped in the stages line, for the panel that shows and changes it. */
+    onselectstage?: (index: number) => void
     [key: string]: unknown
   } = $props()
 
@@ -70,7 +72,7 @@
   <span class="objective">For: {item.objective}</span>
 {/snippet}
 {#snippet stages(size: 'labelled' | 'circles' | 'dots' = pipeline)}
-  <StagePipeline nodes={item.nodes} at={item.at} {size} waiting={item.section === 'waiting'} label={`Stages of ${item.title}`} />
+  <StagePipeline nodes={item.nodes} at={item.at} {size} waiting={item.section === 'waiting'} onselect={item.archived ? undefined : onselectstage} label={`Stages of ${item.title}`} />
 {/snippet}
 
 {#snippet why()}
@@ -111,11 +113,11 @@
 {/snippet}
 
 {#if layout === 'compact'}
-  <!-- Named by its chip and title: the stages inside would otherwise make a long name. -->
-  <button type="button" class="item compact" class:selected aria-pressed={selected} aria-label={`${item.chip}: ${item.title}`} onclick={ondetails} {...rest}>
-    {@render head(false)}
+  <!-- The title opens the detail; each stage in the line is its own button, so a stage can be opened on its own. -->
+  <div class="item compact" class:selected {...rest}>
+    <button type="button" class="opener" aria-pressed={selected} aria-label={`${item.chip}: ${item.title}`} onclick={ondetails}>{@render head(false)}</button>
     {@render stages()}
-  </button>
+  </div>
 {:else if layout === 'row'}
   <div class="holder" bind:clientWidth={holderWidth}>
     {#if wide}
@@ -139,7 +141,9 @@
 
 <style>
   .item{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;box-sizing:border-box;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;text-align:left}
-  .item.compact{width:100%;cursor:pointer;padding:12px 14px}
+  .item.compact{width:100%;padding:12px 14px}
+  .item.compact .opener{display:grid;gap:8px;width:100%;min-width:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+  .item.compact .opener:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
   .item.compact:hover{border-color:var(--line-strong)}
   .item.compact.selected{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
   .item.compact:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

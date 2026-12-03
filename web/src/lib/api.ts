@@ -385,6 +385,14 @@ export async function restartGafferPipeline(o: Pick<GafferOutcome, 'id' | 'revis
 export async function recoverGafferPipeline(o: Pick<GafferOutcome, 'id' | 'revision'>, key: string, stoppedSession: string, worker?: { tool: string; model: string }, signal?: AbortSignal): Promise<GafferOutcome> {
   return (await req(`${outcomePath(o.id)}/sessions/${encodeURIComponent(key)}/retry`, { method: 'POST', body: json({ revision: o.revision, stoppedSession, worker }), signal })).json()
 }
+/** The agent, model, effort and billing source the person chooses for a stage. */
+export type StageWorker = { tool: string; model?: string; effort?: string; provider?: string }
+/** Changes the agent, model and effort of one stage. A stage still to come takes it when it starts; the stage in hand takes it when it next starts. */
+export async function changeGafferPipelineStage(o: Pick<GafferOutcome, 'id' | 'revision'>, key: string, index: number, worker: StageWorker, signal?: AbortSignal): Promise<GafferOutcome> { return (await req(`${outcomePath(o.id)}/sessions/${encodeURIComponent(key)}/stages/${index}`, { method: 'POST', body: json({ revision: o.revision, worker }), signal })).json() }
+/** Adds a stage the pipeline does not have, in pipeline order. */
+export async function addGafferPipelineStage(o: Pick<GafferOutcome, 'id' | 'revision'>, key: string, kind: string, worker: StageWorker, signal?: AbortSignal): Promise<GafferOutcome> { return (await req(`${outcomePath(o.id)}/sessions/${encodeURIComponent(key)}/stages`, { method: 'POST', body: json({ revision: o.revision, kind, worker }), signal })).json() }
+/** Removes a stage that has not started. The stage in hand and done stages are kept. */
+export async function removeGafferPipelineStage(o: Pick<GafferOutcome, 'id' | 'revision'>, key: string, index: number, signal?: AbortSignal): Promise<GafferOutcome> { return (await req(`${outcomePath(o.id)}/sessions/${encodeURIComponent(key)}/stages/${index}`, { method: 'DELETE', body: json({ revision: o.revision }), signal })).json() }
 const deliveryPath = (o: Pick<GafferOutcome, 'id'>, key: string) => `${outcomePath(o.id)}/sessions/${encodeURIComponent(key)}/delivery`
 /** A pipeline's delivery review. The read asks the pipeline's machine for the folder's commit and can take several seconds. */
 export async function getGafferDelivery(o: Pick<GafferOutcome, 'id'>, key: string, signal?: AbortSignal): Promise<DeliveryReview> { return (await req(deliveryPath(o, key), { signal, cache: 'no-store' })).json() }

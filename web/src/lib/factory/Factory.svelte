@@ -32,6 +32,7 @@
   import ListSection from './ListSection.svelte'
   import WaitingItem from './WaitingItem.svelte'
   import PipelineDetail, { type DetailActions, type DetailHelpers } from './PipelineDetail.svelte'
+  import StagePanel from './StagePanel.svelte'
   import PipelineChoices, { mergesByItself, sessionHref, short, usable } from './PipelineChoices.svelte'
   import { factoryItems, inSection, sectionSummary, type FactoryItem, type FactorySection } from './factoryList'
   import { readSections, writeSections } from './sectionMemory'
@@ -344,6 +345,8 @@
   const pipelineOf = (event: ActivityEvent) => { try { return String(JSON.parse(event.detail || '{}').pipeline ?? '') } catch { return '' } }
   // Sending a pipeline back to a stage to be done again.
   let sending = $state<{ record: Outcome; piece: GafferOutcomeSession } | null>(null)
+  // A stage opened from a list item's stages line to show and change its agent, model and effort.
+  let stagePanel = $state<{ record: Outcome; piece: GafferOutcomeSession; at: number } | null>(null)
   $effect(() => { if (sending || adding) dialogError = '' })
   async function sendBack(reason: string, stage: string) {
     if (!sending || busy) return
@@ -613,7 +616,7 @@
 {#snippet entry(item: FactoryItem)}{@const pair = pairs.get(item.id)}{#if pair}{@const record = pair.record}{@const piece = pair.piece}
   <WaitingItem {item} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (item.section === 'finished' ? 'dots' : phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
     permission={approvalFor(piece.sessionId)} sessionId={piece.sessionId ?? ''} sessionHref={piece.sessionId ? sessionHref(record, piece.sessionId) : ''} sessionLabel={sessionWord(piece)} putaway={putawayFor(record, piece)} usable={choice => usable(choice, piece)} onchoose={choice => choose(choice, record, piece)}
-    ondetails={() => open(item.id)} onanswered={answered} id={pipelineAnchor(record.id, piece.key)}/>
+    ondetails={() => open(item.id)} onanswered={answered} onselectstage={index => (stagePanel = { record, piece, at: index })} id={pipelineAnchor(record.id, piece.key)}/>
 {/if}{/snippet}
 
 {#snippet section(key: FactorySection, name: string, none: string)}{@const own = inSection(items, key)}{@const away = own.filter(item => item.archived).length}
@@ -703,6 +706,7 @@
 
 </div>
 
+{#if stagePanel}<StagePanel record={stagePanel.record} pipelineKey={stagePanel.piece.key} at={stagePanel.at} onchanged={() => void load()} onclose={() => (stagePanel = null)} onrestart={() => { const pair = stagePanel; stagePanel = null; if (pair) choose({ id: 'restart', label: 'Try again' }, pair.record, pair.piece) }} />{/if}
 {#if templatesOpen}<Templates openId={templateWanted} {timeZone} {dateFormat} onuse={(id, version) => { templatesOpen = false; address({ template: null }); outcomeTemplate = { id, version }; openOutcome() }} onclose={() => { templatesOpen = false; address({ template: null }); void tick().then(() => templatesButton?.focus({ preventScroll: true })) }}/>{/if}
 {#if savingTemplate}<TemplateSave record={savingTemplate} onclose={() => (savingTemplate = null)} onsaved={saved => { savingTemplate = null; notice = `Saved as template “${saved.content.name}”, version ${saved.version}.`; savedTemplate = { id: saved.id, notice }; bad = false }}/>{/if}
 {#if outcomeOpen}<GafferOutcome template={outcomeTemplate} addTo={outcomeAddTo} {timeZone} {dateFormat} projectId={outcomeProject} initialObjective={outcomeObjective} room={floorRoom(goals.map(row => row.goal))} {userId} onstarted={load} onclose={() => void closeOutcome()}/>{/if}

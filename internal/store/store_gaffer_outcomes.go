@@ -708,8 +708,11 @@ type GafferCrew struct {
 	// outcome's decisions. It only sets where the dialog starts: each outcome
 	// is still given to Gaffer, or not, by the person when they approve it,
 	// and an outcome started any other way is never given to Gaffer by it.
-	GafferDecides bool  `json:"gafferDecides,omitempty"`
-	UpdatedAt     int64 `json:"updatedAt,omitempty"`
+	GafferDecides bool `json:"gafferDecides,omitempty"`
+	// VerifySkills are the skills a verify stage runs with when neither its
+	// pipeline nor its pathway chose any, by skill id.
+	VerifySkills []string `json:"verifySkills,omitempty"`
+	UpdatedAt    int64    `json:"updatedAt,omitempty"`
 }
 
 // Saved reports whether the person has ever saved a crew.

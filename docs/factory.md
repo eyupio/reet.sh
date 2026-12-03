@@ -359,6 +359,9 @@ A pipeline runs through the stages you ticked, in this order: **Plan**, **Design
   passed, needs work or cannot be checked, and what it looked at. It is told to change nothing. A delivery is never
   sent back to it. When Gaffer hands the stage over, each verdict becomes evidence in the
   [delivery review](#delivery-review), by **Gaffer verify**, at the commit the machine reports then.
+- The verify agent runs with the skills chosen for it, the most specific first: the pipeline's own, then its
+  pathway's verify stage's, then **Verify skills** in [your Factory crew](#your-factory-crew) (up to 2). With none of
+  the three it runs on its instruction alone.
 
 - Every stage runs in an agent session of its own, in the pipeline's folder and branch. It starts from that stage's
   instruction and the handover of the stage before. The earlier stage's session is ended and its history kept.
@@ -421,7 +424,9 @@ Each tier can have a **Backup**: a second agent, model and effort.
   See [A worker reached its usage limit](#a-worker-reached-its-usage-limit).
 
 **Save as my crew** keeps the tiers, their backups and the figure for your account. **Your Factory crew** in Gaffer
-settings holds the same, and every later outcome starts from it, including one started over MCP.
+settings holds the same, and every later outcome starts from it, including one started over MCP. It also holds your
+**Verify skills**: the skills a [verify stage](#stages-and-what-runs-in-each) runs with when neither its pipeline nor
+its pathway chose any.
 
 ![Your Factory crew in Gaffer settings, with a backup on OpenCode and a saved model no machine lists](images/ui/crew-choices-1440-light.png)
 

@@ -1004,7 +1004,7 @@ func TestAPipelineWithCriteriaGetsOneVerifyStageBeforeItsMerge(t *testing.T) {
 		{of("merge"), true, "merge"},
 	} {
 		in := slices.Clone(c.in)
-		if got := kinds(withVerifyStage(c.in, c.criteria)); got != c.want {
+		if got := kinds(WithVerifyStage(c.in, c.criteria)); got != c.want {
 			t.Errorf("%s with criteria %v: %s, want %s", kinds(c.in), c.criteria, got, c.want)
 		}
 		if kinds(in) != kinds(c.in) {

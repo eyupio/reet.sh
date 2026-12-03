@@ -1,6 +1,6 @@
 # Automatic delivery verify: the pipeline checks its own criteria, the person is told
 
-Date: 2026-12-03. Status: pieces 1 to 3 built. Changes the delivery review of
+Date: 2026-12-03. Status: pieces 1 to 4 built. Changes the delivery review of
 `2026-11-28-factory-work-orders-design.md`.
 
 ## Why

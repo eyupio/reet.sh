@@ -284,10 +284,10 @@ export type GafferInput = {
 /** An agent, model and effort a stage can run on. */
 export type GafferStageAgent = { tool: string; model?: string; effort?: string; provider?: string }
 export type GafferCrewTier = { tool?: string; model?: string; effort?: string; provider?: string; /** Who does the tier's stages when the first choice's plan is running low and the backup's has more left. */ backup?: GafferStageAgent; /** Further backups, tried in order after `backup`. */ moreBackups?: GafferStageAgent[] }
-export type GafferCrew = { light: GafferCrewTier; standard: GafferCrewTier; heavy: GafferCrewTier; /** The share of a plan, in percent, under which a tier's stages start on its backup. Absent is reet's default. */ balanceBelow?: number; /** Where the outcome dialog starts for who decides when a stage stops. It gives no outcome to Gaffer by itself. */ gafferDecides?: boolean; updatedAt?: number }
+export type GafferCrew = { light: GafferCrewTier; standard: GafferCrewTier; heavy: GafferCrewTier; /** The share of a plan, in percent, under which a tier's stages start on its backup. Absent is reet's default. */ balanceBelow?: number; /** Where the outcome dialog starts for who decides when a stage stops. It gives no outcome to Gaffer by itself. */ gafferDecides?: boolean; /** Skill ids a verify stage runs with when neither its pipeline nor its pathway chose any. */ verifySkills?: string[]; updatedAt?: number }
 export type GafferCrewAnswer = { crew: GafferCrew; saved: boolean; tiers: string[]; defaults: Record<string, string>; /** What a person may choose for `balanceBelow`, and what applies until they do. */ balance?: { default: number; min: number; max: number } }
 export async function getGafferCrew(signal?: AbortSignal): Promise<GafferCrewAnswer> { return (await req('/api/v2/gaffer/crew', { signal })).json() }
-export async function saveGafferCrew(crew: Pick<GafferCrew, 'light' | 'standard' | 'heavy' | 'balanceBelow' | 'gafferDecides'>): Promise<GafferCrewAnswer> {
+export async function saveGafferCrew(crew: Pick<GafferCrew, 'light' | 'standard' | 'heavy' | 'balanceBelow' | 'gafferDecides' | 'verifySkills'>): Promise<GafferCrewAnswer> {
   return (await req('/api/v2/gaffer/crew', { method: 'PUT', body: json(crew) })).json()
 }
 export async function getGafferSettings(signal?: AbortSignal): Promise<GafferSettings> {

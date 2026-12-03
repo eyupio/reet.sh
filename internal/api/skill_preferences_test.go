@@ -80,6 +80,43 @@ func TestFactoryApprovalAddsOnlyPinnedSkills(t *testing.T) {
 	}
 }
 
+// The person's verify skills reach the verify stage a pipeline with criteria is given, and only a verify stage that
+// chose none: its pipeline's or pathway's own choice comes first, and a pipeline without criteria gets no verify stage.
+func TestTheCrewsVerifySkillsReachAVerifyStageThatChoseNone(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	base := ""
+	if _, err := f.st.SaveLibraryContentFor(f.uid, "", storeWrite("checker", skillbundle.ContentFile{Path: "SKILL.md", Data: []byte("---\nname: checker\ndescription: about checker\n---\nCheck it.\n")}, &base)); err != nil {
+		t.Fatal(err)
+	}
+	items, err := f.st.LibraryFor(f.uid)
+	if err != nil || len(items) == 0 {
+		t.Fatal(items, err)
+	}
+	id := "library:" + items[0].ID
+	if code, _, raw := f.do(t, f.cookie, "PUT", "/api/v2/gaffer/crew", map[string]any{"verifySkills": []string{id, id}}); code != 400 && code != 422 {
+		t.Fatal("a skill named twice was saved", code, raw)
+	}
+	if code, out, raw := f.do(t, f.cookie, "PUT", "/api/v2/gaffer/crew", map[string]any{"verifySkills": []string{id}}); code != 200 || len(out["crew"].(map[string]any)["verifySkills"].([]any)) != 1 {
+		t.Fatal("verify skills not saved", code, raw)
+	}
+	own := skillbuddy.Skill{ID: "builtin:own", Name: "own", State: "selected"}
+	sessions := []gaffer.OutcomeSession{
+		{Title: "Export", Prompt: "Add the export endpoint.", Criteria: []string{"It exports."}, Stages: []gaffer.OutcomeStageInput{{Kind: "code"}, {Kind: "pr"}, {Kind: "merge"}}},
+		{Title: "Chosen", Prompt: "Add the import endpoint.", Criteria: []string{"It imports."}, Stages: []gaffer.OutcomeStageInput{{Kind: "code"}, {Kind: "verify", Skills: []skillbuddy.Skill{own}}}},
+		{Title: "Plain", Prompt: "Tidy the docs.", Stages: []gaffer.OutcomeStageInput{{Kind: "code"}}},
+	}
+	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions)
+	if got := sessions[0].Stages; len(got) != 4 || got[2].Kind != "verify" || len(got[2].Skills) != 1 || got[2].Skills[0].ID != id || got[2].Skills[0].State != "selected" || len(got[0].Skills) != 0 {
+		t.Fatalf("the crew's verify skill did not reach the verify stage: %+v", got)
+	}
+	if got := sessions[1].Stages[1].Skills; len(got) != 1 || got[0].ID != own.ID {
+		t.Fatalf("a verify stage's own skill was replaced: %+v", got)
+	}
+	if len(sessions[2].Stages) != 1 {
+		t.Fatalf("a pipeline without criteria was given a verify stage: %+v", sessions[2].Stages)
+	}
+}
+
 // A pin whose skill was archived still stands, so a chat recommendation must say it was skipped rather than pick
 // nothing and leave the person guessing.
 func TestChatRecommendationWarnsAboutASkippedPin(t *testing.T) {

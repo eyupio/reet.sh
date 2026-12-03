@@ -715,7 +715,8 @@ not start says why, and its session is left for you to look after.
 **Your Factory crew**, in Gaffer settings, is the account's crew: who does a
 heavy, a standard and a light stage, each tier's backup, the share of a plan
 under which a backup takes over, and whether the outcome dialog starts on
-**Ask me** or **Gaffer decides**. Every outcome starts from it and can still
+**Ask me** or **Gaffer decides**, and the **Verify skills** a verify stage
+runs with when neither its pipeline nor its pathway chose any. Every outcome starts from it and can still
 be changed when you approve one. The default for who decides only sets where
 the dialog starts: an outcome started any other way, such as over MCP, is
 never given to Gaffer by it. No one machine is in view there, so its choices

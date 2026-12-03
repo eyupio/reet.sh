@@ -260,11 +260,11 @@ func stageTakesParts(kind string) bool {
 	return false
 }
 
-// withVerifyStage gives a pipeline with criteria its verify stage, after the
+// WithVerifyStage gives a pipeline with criteria its verify stage, after the
 // work and before a closing merge, unless its plan or pathway placed one. A
 // pipeline whose only stage is the merge gets none: it is refused for its
 // criteria instead.
-func withVerifyStage(stages []OutcomeStageInput, criteria bool) []OutcomeStageInput {
+func WithVerifyStage(stages []OutcomeStageInput, criteria bool) []OutcomeStageInput {
 	if !criteria || slices.ContainsFunc(stages, func(st OutcomeStageInput) bool { return st.Kind == "verify" }) {
 		return stages
 	}
@@ -734,7 +734,7 @@ func outcomePieces(items []OutcomeSession, tool, model, provider string, crew st
 			piece.AutoMerge = *item.AutoMerge
 		}
 		last, parts := -1, map[string]bool{}
-		item.Stages = withVerifyStage(item.Stages, len(item.Criteria) > 0)
+		item.Stages = WithVerifyStage(item.Stages, len(item.Criteria) > 0)
 		if len(item.Stages) > MaxPipelineStages {
 			return nil, invalid("sessions", "“"+title+"” has too many stages and parts. Keep it to "+strconv.Itoa(MaxPipelineStages)+".")
 		}

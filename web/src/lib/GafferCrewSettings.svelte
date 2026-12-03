@@ -1,10 +1,12 @@
 <script lang="ts">
   // The account's crew, in Gaffer settings: who does a heavy, a standard and a light stage, each tier's backup, when a
-  // backup takes over, and whether the outcome dialog starts on "Gaffer decides". Every outcome starts from these and can
+  // backup takes over, whether the outcome dialog starts on "Gaffer decides", and the skills a verify stage runs with
+  // when its pipeline and pathway chose none. Every outcome starts from these and can
   // still be changed when it is approved. No one machine is in view here, so the models and efforts offered are those of
   // every machine on the account; a saved choice none of them offers is kept and said so. Nothing here blocks saving.
   import { onMount } from 'svelte'
-  import { getGafferCrew, listModelFavourites, saveGafferCrew, type GafferCrew, type GafferCrewTier } from './api'
+  import { getGafferCrew, listGafferPathwaySkills, listModelFavourites, saveGafferCrew, type GafferCrew, type GafferCrewTier, type PathwaySkill } from './api'
+  import { MAX_STAGE_GUIDANCE_BYTES, MAX_STAGE_SKILLS } from './factory/pathways'
   import { BALANCE_LOW_PERCENT, BALANCE_MAX_PERCENT, BALANCE_MIN_PERCENT, CREW_TIERS, MAX_BACKUPS, balancePercent } from './gafferOutcome'
   import { allModels, chatToolName, structuredAgent, terminalMachines, type TerminalMachine } from './terminal/api'
   import { reportedEfforts } from './terminal/launchOptions'
@@ -26,6 +28,8 @@
   // Further backups of a tier, tried in order after the first.
   let others = $state<Record<Tier, Row[]>>({ heavy: [], standard: [], light: [] })
   let below = $state<number | string>(BALANCE_LOW_PERCENT), decides = $state(false)
+  // The verify skills, by id, and the person's skills to choose from: null until read.
+  let verify = $state<string[]>([]), shelf = $state.raw<PathwaySkill[] | null>(null), shelfFailed = $state(false)
   let loading = $state(true), busy = $state(false), error = $state(''), notice = $state(''), savedAt = $state(0)
   const formId = $props.id()
   const life = new AbortController()
@@ -44,7 +48,7 @@
       spare[item.tier] = { tool: member.backup?.tool ?? '', model: member.backup?.model ?? '', effort: member.backup?.effort ?? '', source: member.backup?.provider ?? '' }
       others[item.tier] = (member.moreBackups ?? []).map(one => ({ tool: one.tool, model: one.model ?? '', effort: one.effort ?? '', source: one.provider ?? '', key: nextKey++ }))
     }
-    below = balancePercent(crew.balanceBelow); decides = !!crew.gafferDecides; savedAt = crew.updatedAt ?? 0
+    below = balancePercent(crew.balanceBelow); decides = !!crew.gafferDecides; verify = [...(crew.verifySkills ?? [])]; savedAt = crew.updatedAt ?? 0
   }
   // The form is shown only once the saved crew has been read: a blank form saved over a failed read would replace it.
   let read = $state(false), readError = $state('')
@@ -52,9 +56,16 @@
     loading = true; readError = ''
     void getGafferCrew(life.signal).then(answer => { show(answer.crew); read = true }).catch(e => { if (!life.signal.aborted) readError = e instanceof Error ? e.message : 'Your crew could not be read.' }).finally(() => { loading = false })
   }
+  function readShelf() {
+    shelfFailed = false
+    void listGafferPathwaySkills(life.signal).then(found => { shelf = found }).catch(() => { if (!life.signal.aborted) shelfFailed = true })
+  }
+  const skillName = (id: string) => shelf?.find(s => s.id === id)?.name ?? id
+  const verifyBytes = $derived(verify.reduce((sum, id) => sum + (shelf?.find(s => s.id === id)?.bytes ?? 0), 0))
   onMount(() => {
     readCrew()
     void terminalMachines(life.signal).then(found => { machines = found }).catch(() => { if (!life.signal.aborted) machinesFailed = true })
+    readShelf()
     void listModelFavourites(life.signal).then(found => { favourites = found.favourites }).catch(() => { /* a helper only */ })
     return () => life.abort()
   })
@@ -91,7 +102,7 @@
     if (busy) return
     busy = true; error = ''; notice = ''
     try {
-      show((await saveGafferCrew({ heavy: tier('heavy'), standard: tier('standard'), light: tier('light'), balanceBelow: balancePercent(below), gafferDecides: decides })).crew)
+      show((await saveGafferCrew({ heavy: tier('heavy'), standard: tier('standard'), light: tier('light'), balanceBelow: balancePercent(below), gafferDecides: decides, ...(verify.length ? { verifySkills: verify } : {}) })).crew)
       notice = 'Saved. New outcomes start from this crew.'
     } catch (e) { error = e instanceof Error ? e.message : 'Your crew was not saved.' }
     busy = false
@@ -155,6 +166,19 @@
       </div>
     </div>
     <p class="hint">This is only where the outcome dialog starts. You still choose for each outcome when you approve it, and an outcome started any other way, such as over MCP, is never given to Gaffer by this.</p>
+    <div class="row who" role="group" aria-label="Verify skills"><span class="who-name">Verify skills</span>
+      {#if verify.length}<ul class="skills">{#each verify as id (id)}<li><span>{skillName(id)}</span><button class="link" type="button" disabled={busy} aria-label={`Remove ${skillName(id)}`} onclick={() => verify = verify.filter(one => one !== id)}>Remove</button></li>{/each}</ul>{/if}
+      {#if shelf === null && shelfFailed}<p class="hint">Your skills could not be read. <button class="link" type="button" onclick={readShelf}>Retry</button></p>
+      {:else if shelf === null}<p class="hint">Reading your skills…</p>
+      {:else if verify.length < MAX_STAGE_SKILLS}
+        <select aria-label="Add a verify skill" value="" disabled={busy} onchange={event => { const id = (event.currentTarget as HTMLSelectElement).value; if (id && !verify.includes(id)) verify = [...verify, id]; (event.currentTarget as HTMLSelectElement).value = '' }}>
+          <option value="">{verify.length ? 'Add another skill…' : 'No skill: the stage’s own prompt'}</option>
+          {#each shelf.filter(one => !verify.includes(one.id)) as one (one.id)}<option value={one.id}>{one.name}</option>{/each}
+        </select>
+      {/if}
+      {#if verifyBytes > MAX_STAGE_GUIDANCE_BYTES}<p class="hint warn">These skills are longer than a stage can take together. Only those that fit are used.</p>{/if}
+    </div>
+    <p class="hint">The skills a verify stage runs with when it checks a pipeline’s acceptance criteria, if neither the pipeline nor its pathway chose any. Up to {MAX_STAGE_SKILLS}.</p>
     {#if error}<p class="feedback bad" role="alert">{error}</p>{/if}
     <div class="actions"><button class="btn primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save crew'}</button><span role="status">{notice || (savedAt ? `Last saved ${new Date(savedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}.` : 'Not saved yet: outcomes use their own agent for every stage.')}</span></div>
   </form>{/if}
@@ -176,6 +200,7 @@
   .row{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);align-items:center;gap:6px 12px;margin:0;padding:12px 0 0;border:0;border-top:1px solid var(--line);min-width:0}.row label,.who-name{font-weight:600}.who{grid-template-columns:1fr}
   .percent{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.percent input{width:5.5rem;text-align:right;font-variant-numeric:tabular-nums}
   .choice{display:inline-flex;justify-self:start;border:1px solid var(--line);border-radius:10px;overflow:hidden}.choice label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;font-weight:600;cursor:pointer;color:var(--muted)}.choice label+label{border-left:1px solid var(--line)}.choice label.on{color:var(--ink);background:var(--tint)}.choice input{width:auto;min-height:0;accent-color:var(--accent)}
+  .skills{display:grid;gap:4px;margin:0;padding:0;list-style:none}.skills li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}.skills span{font-weight:600;overflow-wrap:anywhere}
   .feedback{margin:0;padding:8px 12px;border-radius:8px;border:1px solid var(--line)}.feedback.bad{border-color:var(--bad);color:var(--bad)}
   .actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;color:var(--muted);font-size:.875rem}
   @media(max-width:560px){.tier{grid-template-columns:1fr}.more,.source{grid-column:1/-1}.slot{line-height:1.4;margin-top:4px}.none{grid-column:1/-1;line-height:1.5}.row{grid-template-columns:1fr}}

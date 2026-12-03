@@ -48,6 +48,8 @@ export type ListSkill = Skill & {
   addedByName?: string
   useCount: number
   memberCount: number
+  /** How many public lists hold it; only the Community answer carries it. */
+  listCount?: number
 }
 export type ListMember = { id: number; name: string; email: string; role: string }
 export type ListDetail = SharedList & {

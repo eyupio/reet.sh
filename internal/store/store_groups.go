@@ -457,14 +457,16 @@ func (s *Store) Community() ([]SharedList, []ListSkill, error) {
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
-	seen := map[string]bool{}
+	at := map[string]int{}
 	for _, list := range lists {
 		for _, skill := range byList[list.ID] {
-			if seen[skill.ID] {
+			if i, ok := at[skill.ID]; ok {
+				skills[i].ListCount++
 				continue
 			}
-			seen[skill.ID] = true
+			at[skill.ID] = len(skills)
 			skill.Note = ""
+			skill.ListCount = 1
 			skills = append(skills, skill)
 		}
 	}

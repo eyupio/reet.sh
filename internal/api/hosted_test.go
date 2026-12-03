@@ -80,10 +80,26 @@ func TestHostedSkillsPublicationAndOwnership(t *testing.T) {
 		`"@type":"SoftwareSourceCode"`,
 		`"@type":"BreadcrumbList"`,
 		`href="/community"`,
+		`href="/skill-page.css"`,
+		`src="/skill-page.js"`,
+		`id="way-install"`,
+		`id="way-prompt"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("hosted page missing %s", want)
 		}
+	}
+	// Its look and its one script come from this origin; nothing inline may run or style it.
+	res, err := http.Get(srv.URL + "/alice/reet-demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "style-src 'self'") || strings.Contains(csp, "unsafe-inline") || !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Errorf("hosted page policy: %s", csp)
+	}
+	if strings.Contains(page, "<script>") || strings.Contains(page, " style=") {
+		t.Error("hosted page carries an inline script or style its policy would block")
 	}
 	if body := expect(0, "GET", "/alice/reet-demo/SKILL.md", nil, 200); body != sk.Content {
 		t.Fatal("changed skill contents")

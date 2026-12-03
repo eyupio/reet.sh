@@ -108,6 +108,20 @@ func TestPublicCommunityIsExplicitAndRedacted(t *testing.T) {
 	if lists[0].OwnerID != 0 || lists[0].OwnerName != "" || lists[0].MemberCount != 0 || skills[0].Notes != "" || skills[0].Note != "" || skills[0].AddedBy != 0 || skills[0].AddedByName != "" {
 		t.Fatal("community leaked private metadata")
 	}
+	if skills[0].ListCount != 1 {
+		t.Fatalf("one public list holds it, counted %d", skills[0].ListCount)
+	}
+	second, err := s.SaveAudienceList(owner, "owner", 0, "Second toolkit", "", "public", Audience{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.AddListSkill(second.ID, r.ID, "", owner)
+	if _, skills, _ = s.Community(); len(skills) != 1 || skills[0].ListCount != 2 {
+		t.Fatalf("a skill in two public lists is one row counted twice: %+v", skills)
+	}
+	if _, err = s.SaveAudienceList(owner, "owner", second.ID, second.Name, "", "personal", Audience{}); err != nil {
+		t.Fatal(err)
+	}
 	d, err := s.PublicListFor(pub.Slug)
 	if err != nil || d.Skills[0].Note != "Public list note" || len(d.Members) != 0 || d.Audience != nil || d.Skills[0].Notes != "" {
 		t.Fatalf("public list projection %+v %v", d, err)

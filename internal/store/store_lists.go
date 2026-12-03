@@ -37,6 +37,8 @@ type ListSkill struct {
 	AddedByName string `json:"addedByName,omitempty"`
 	UseCount    int    `json:"useCount"`
 	MemberCount int    `json:"memberCount"`
+	// ListCount is how many public lists hold the skill; only the Community answer sets it.
+	ListCount int `json:"listCount,omitempty"`
 }
 
 // ListMember is a person with access to a shared list. The owner is included.

@@ -36,7 +36,7 @@
         {#snippet mark()}<span class="dot" class:moved={node.moved} aria-hidden="true">{size === 'dots' ? '' : symbol(node, index)}</span>{/snippet}
         {#snippet words()}{#if size === 'labelled'}<span class="name">{node.label}</span>{/if}<span class="sr-only">{size === 'labelled' ? '' : `${node.label}: `}{said(node, index)}</span>{/snippet}
         <li class={look(node, index)} class:chosen={selected === index} aria-current={inHand(node, index) ? 'step' : undefined}>
-          {#if onselect && size === 'labelled'}
+          {#if onselect}
             <button type="button" aria-pressed={selected === index} onclick={() => onselect(index)}>{@render mark()}{@render words()}</button>
           {:else}
             <span class="cell">{@render mark()}{@render words()}</span>
@@ -76,7 +76,7 @@
   .dots ol{display:flex}
   .dots li{flex:1 1 0}.dots li:first-child{flex:0 0 var(--size)}
   .dots li+li::before{left:calc(var(--size) / -2);right:calc(var(--size) / 2);width:auto}
-  .dots .cell{justify-items:end;padding:0 0 2px}
+  .dots .cell,.dots button{justify-items:end;padding:0 0 2px}
   li.done{color:var(--ink)}li.done .dot{background:var(--good);border-color:var(--good);color:var(--bg)}li.done .dot.moved{background:var(--card);color:var(--good)}
   li.here,li.running{color:var(--ink);font-weight:600}li.here .dot,li.running .dot{border-color:var(--good);box-shadow:0 0 0 2px var(--good);color:var(--good)}
   li.waiting{color:var(--ink);font-weight:600}li.waiting .dot{border-color:var(--accent);background:var(--accent);color:var(--accent-ink)}

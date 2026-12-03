@@ -255,7 +255,7 @@ func gafferError(w http.ResponseWriter, err error) {
 		writeErr(w, 409, err.Error())
 	case errors.Is(err, store.ErrGafferName):
 		writeErrCode(w, 422, "invalid_provider", "name", err.Error(), "")
-	case errors.As(err, &invalid) && (invalid.Field == "sessionId" || invalid.Field == "mode" || invalid.Field == "revision" || invalid.Field == "forSession"):
+	case errors.As(err, &invalid) && (invalid.Field == "sessionId" || invalid.Field == "mode" || invalid.Field == "revision" || invalid.Field == "forSession" || invalid.Field == "index"):
 		writeErrCode(w, 400, "invalid_permission", invalid.Field, invalid.Message, "")
 	case errors.As(err, &invalid):
 		code := "invalid_provider"

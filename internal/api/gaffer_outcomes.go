@@ -50,6 +50,9 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/automerge", access(s.gafferOutcomeAutoMerge))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/back", access(s.gafferOutcomeBack))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/tell", access(s.gafferOutcomeTell))
+	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/stages/{index}", access(s.gafferOutcomeSetStage))
+	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/stages", access(s.gafferOutcomeAddStage))
+	mux.HandleFunc("DELETE /api/v2/gaffer/outcomes/{id}/sessions/{key}/stages/{index}", access(s.gafferOutcomeRemoveStage))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions", access(s.gafferOutcomeAdd))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/review", access(s.gafferOutcomeReview))
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}/sessions/{key}/delivery", access(s.gafferDelivery))
@@ -485,6 +488,90 @@ func (s *server) gafferOutcomeTell(w http.ResponseWriter, r *http.Request) {
 	m.Text = ""
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"message": m})
+}
+
+// stagePathIndex reads the stage index of a stage route. It has already
+// answered when it returns false.
+func stagePathIndex(w http.ResponseWriter, r *http.Request) (int, bool) {
+	index, err := strconv.Atoi(r.PathValue("index"))
+	if err != nil || index < 0 {
+		writeErr(w, 400, "That stage is not part of this pipeline.")
+		return 0, false
+	}
+	return index, true
+}
+
+// gafferOutcomeSetStage changes the agent, model and effort of one stage. A
+// stage still to come takes it when it starts; the stage in hand takes it
+// when it next starts.
+func (s *server) gafferOutcomeSetStage(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Revision int64              `json:"revision"`
+		Worker   gaffer.StageWorker `json:"worker"`
+	}
+	if !decodeStrictJSON(w, r, 8<<10, &in, "That stage change is invalid.") {
+		return
+	}
+	if in.Revision < 1 {
+		writeErr(w, 400, "Reload this pipeline before changing its stage.")
+		return
+	}
+	index, ok := stagePathIndex(w, r)
+	if !ok {
+		return
+	}
+	o, err := s.gafferProviders.SetPipelineStage(s.uid(r), r.PathValue("id"), r.PathValue("key"), index, in.Worker, in.Revision)
+	if err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
+	s.eventRequest(r, "gaffer-stage-changed", "", map[string]any{"outcome": o.ID, "pipeline": r.PathValue("key"), "stage": index, "agent": in.Worker.Tool, "model": in.Worker.Model, "effort": in.Worker.Effort})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, o)
+}
+
+// gafferOutcomeAddStage adds a stage in pipeline order.
+func (s *server) gafferOutcomeAddStage(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Revision int64              `json:"revision"`
+		Kind     string             `json:"kind"`
+		Worker   gaffer.StageWorker `json:"worker"`
+	}
+	if !decodeStrictJSON(w, r, 8<<10, &in, "That stage is invalid.") {
+		return
+	}
+	if in.Revision < 1 {
+		writeErr(w, 400, "Reload this pipeline before adding a stage.")
+		return
+	}
+	o, err := s.gafferProviders.AddPipelineStage(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Kind, in.Worker, in.Revision)
+	if err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
+	s.eventRequest(r, "gaffer-stage-added", "", map[string]any{"outcome": o.ID, "pipeline": r.PathValue("key"), "stage": in.Kind, "agent": in.Worker.Tool, "model": in.Worker.Model, "effort": in.Worker.Effort})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, o)
+}
+
+// gafferOutcomeRemoveStage removes a stage that has not started.
+func (s *server) gafferOutcomeRemoveStage(w http.ResponseWriter, r *http.Request) {
+	revision, ok := outcomeRevision(w, r, "That stage change is invalid.", "Reload this pipeline before removing a stage.")
+	if !ok {
+		return
+	}
+	index, ok := stagePathIndex(w, r)
+	if !ok {
+		return
+	}
+	o, err := s.gafferProviders.RemovePipelineStage(s.uid(r), r.PathValue("id"), r.PathValue("key"), index, revision)
+	if err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
+	s.eventRequest(r, "gaffer-stage-removed", "", map[string]any{"outcome": o.ID, "pipeline": r.PathValue("key"), "stage": index})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, o)
 }
 
 // gafferOutcomeAutoMerge is the person changing whether one pipeline merges

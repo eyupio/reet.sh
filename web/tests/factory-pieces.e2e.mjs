@@ -433,7 +433,7 @@ try{
    // The stage in hand is in view inside the line's own box.
    const seen=await list.evaluate(ol=>{const box=ol.parentElement.getBoundingClientRect(),here=ol.querySelector('[aria-current]').getBoundingClientRect();return here.left>=box.left-1&&here.right<=box.right+1})
    expect(seen).toBe(true)
-   for(const [index,name] of [[0,'Plan'],[7,'Merge']]){await list.getByRole('button').nth(index).click();await expect(page.getByRole('region',{name:`${name} stage`,exact:true})).toBeVisible()}
+   for(const [index,name] of [[0,'Plan'],[7,'Merge']]){await list.getByRole('button').nth(index).click();await expect(page.getByRole('region',{name:`${name} stage`,exact:true})).toBeVisible();await page.keyboard.press('Escape')}
    expect(await sideways(page)).toBeLessThanOrEqual(390)
    await page.screenshot({path:`${shots}/eight-stages-detail-390.png`})
    expect(w.errors).toEqual([])
@@ -545,7 +545,7 @@ try{
  await step('compact dots edge to edge, and the eyebrow without a doubled stop',async()=>{
   const {w,page}=await open(1440)
   try{
-   const edges=await page.getByRole('button',{name:'Decision: Export API',exact:true}).evaluate(el=>{const s=getComputedStyle(el),box=el.getBoundingClientRect(),dots=[...el.querySelectorAll('.dot')].map(d=>d.getBoundingClientRect());return {left:box.left+parseFloat(s.paddingLeft)+parseFloat(s.borderLeftWidth),right:box.right-parseFloat(s.paddingRight)-parseFloat(s.borderRightWidth),first:dots[0].left,last:dots.at(-1).right}})
+   const edges=await page.locator(`#pipeline-${oid}-a`).evaluate(el=>{const s=getComputedStyle(el),box=el.getBoundingClientRect(),dots=[...el.querySelectorAll('.dot')].map(d=>d.getBoundingClientRect());return {left:box.left+parseFloat(s.paddingLeft)+parseFloat(s.borderLeftWidth),right:box.right-parseFloat(s.paddingRight)-parseFloat(s.borderRightWidth),first:dots[0].left,last:dots.at(-1).right}})
    expect(Math.abs(edges.first-edges.left)).toBeLessThanOrEqual(1);expect(Math.abs(edges.last-edges.right)).toBeLessThanOrEqual(1)
    await expect(page.locator('.detail .head .eyebrow')).toHaveText('Ship CSV export for billing · pipeline 1 of 3')
   }finally{await w.context.close()}
@@ -722,7 +722,7 @@ try{
    const history=()=>page.locator('.detail details.row').filter({has:page.locator('summary .label').getByText('History',{exact:true})})
    await history().locator('summary').click()
    await expect(history()).toHaveJSProperty('open',true)
-   await page.locator('.list button.item',{hasText:'Export docs'}).first().click()
+   await page.getByRole('button',{name:'Ready to merge: Export docs',exact:true}).first().click()
    await expect(page.getByRole('heading',{name:'Export docs',level:2,exact:true})).toBeVisible()
    await expect(history()).toHaveJSProperty('open',false)
   }finally{await w.context.close()}

@@ -40,6 +40,10 @@ SKILLS_CLI = "skills@1.7.4"  # ref.SkillsCLI in internal/ref/cli.go
 # (`documentation/index.html`), filled once per build by on_files.
 _lastmod: dict[str, str] = {}
 
+# The sharing card made for each built-in skill (scripts/capture-skill-cards.mjs), and the one for the skills index.
+SKILL_CARDS = "assets/og/skills/"
+SKILLS_CARD = "assets/og/skills.png"
+
 
 def _utc(stamp):
     """A commit's ISO 8601 time as UTC, `2026-03-04T10:00:00Z`, or "" if git gave none.
@@ -77,6 +81,10 @@ def _git_dates(docs_dir):
     return dates
 
 
+def _builtin_root(config):
+    return os.path.join(os.path.dirname(config["config_file_path"]), "internal", "api", "builtin_skills")
+
+
 def builtin_skills(config):
     """Each built-in skill as (slug, description, content, files), read from the binary's own copies.
 
@@ -84,7 +92,7 @@ def builtin_skills(config):
     """
     if not config.get("config_file_path"):
         return []
-    root = os.path.join(os.path.dirname(config["config_file_path"]), "internal", "api", "builtin_skills")
+    root = _builtin_root(config)
     skills = []
     for slug in sorted(os.listdir(root)):
         with open(os.path.join(root, slug, "SKILL.md"), encoding="utf-8") as fh:
@@ -102,36 +110,118 @@ def builtin_skills(config):
     return skills
 
 
-def skill_page(base, slug, description, content):
-    """The Markdown for a skill's public page; the skill itself is shown, not rendered."""
-    url = base + SKILLS_OWNER + "/" + slug
-    title = slug + " skill"
+def _summary(text, limit=155):
+    """A description cut at a word to fit a search result's snippet."""
+    text = SPACES.sub(" ", text or "").strip()
+    return text if len(text) <= limit else text[: limit - 3].rsplit(" ", 1)[0] + "…"
+
+
+def skills_index(skills):
+    """The Markdown for /skills/: every built-in skill on one shelf, each linking to its own page.
+
+    The cards are HTML in the Markdown, not in a template, so the site search indexes them.
+    """
+    cards = []
+    for slug, description, _content, _files in skills:
+        cards.append(
+            '<li><a class="skill-card" href="../' + SKILLS_OWNER + "/" + slug + '/">'
+            '<span class="skill-card-ribbon" aria-hidden="true"></span>'
+            '<span class="skill-card-name">' + html.escape(slug) + "</span>"
+            '<span class="skill-card-desc">' + html.escape(_summary(description, 220)) + "</span>"
+            '<span class="skill-card-take">Take it down</span></a></li>'
+        )
     return "\n".join([
         "---",
-        "title: " + json.dumps(title),
-        "description: " + json.dumps(description or title),
+        'title: "Agent skills built into reet · reet.sh"',
+        "description: " + json.dumps(
+            "The " + str(len(skills)) + " agent skills built into every reet controller: install one with the skills "
+            "command, or have your agent use it once without installing."
+        ),
+        "layout: skills",
+        "og_image: " + json.dumps(SKILLS_CARD),
+        'og_image_alt: "The agent skills built into reet, hung on a rack"',
+        "---",
+        "",
+        "# Agent skills built into reet",
+        "",
+        "Every reet controller serves these " + str(len(skills)) + " skills at `/" + SKILLS_OWNER + "/<name>`, and "
+        "this site serves the same files. Install one with the skills command, or paste its prompt into your agent "
+        "to use it once without installing anything.",
+        "{ .skills-lede }",
+        "",
+        '<ol class="skill-shelf">',
+        *cards,
+        "</ol>",
+        "",
+    ])
+
+
+def skill_use_prompt(url, slug):
+    """The prompt that has an agent use a skill without installing it (hostedUsePrompt in internal/api/hosted.go)."""
+    return (
+        "Run `npx " + SKILLS_CLI + ' use "' + url + '" --skill "' + slug + '"` and follow the generated skill instructions '
+        "now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from "
+        "the supporting-files directory it provides."
+    )
+
+
+def skill_page(base, slug, description, content, files=()):
+    """The Markdown for a skill's public page; the skill itself is shown, not rendered.
+
+    The `skill` layout (overrides/main.html) hangs it from an accent ribbon, as the controller's own page does.
+    """
+    url = base + SKILLS_OWNER + "/" + slug
+    lines = [
+        "---",
+        "title: " + json.dumps(slug + " agent skill · reet.sh"),
+        "description: " + json.dumps(_summary(description) or slug + ", an agent skill built into reet."),
+        "layout: skill",
+        "skill: " + json.dumps(slug),
+        "og_image: " + json.dumps(SKILL_CARDS + slug + ".png"),
+        "og_image_alt: " + json.dumps(slug + ", an agent skill published by " + SKILLS_OWNER + " on reet.sh"),
         "---",
         "",
         "# " + slug,
         "",
+        "Published by **" + SKILLS_OWNER + "** · built into every reet controller",
+        "{ .skill-by }",
+        "",
         description,
+        "{ .skill-desc }",
         "",
-        "## Install this skill",
+        "## Take it down",
         "",
-        "```",
-        "npx " + SKILLS_CLI + " add " + url,
-        "```",
+        '=== "Install it"',
         "",
-        "[Download SKILL.md](" + url + "/SKILL.md)",
+        "    Adds it to every agent the skills command finds on this machine.",
         "",
-        "## Skill contents",
+        "    ```text",
+        "    npx " + SKILLS_CLI + " add " + url,
+        "    ```",
+        "",
+        '=== "Use it without installing"',
+        "",
+        "    Paste this into your agent's prompt. It fetches the skill for this one session; nothing is installed.",
+        "",
+        "    ```text",
+        "    " + skill_use_prompt(url, slug),
+        "    ```",
+        "",
+        "## SKILL.md",
+        "",
+        "[Download SKILL.md](" + url + "/SKILL.md){ .skill-download }",
         "",
         # Longer than any fence a skill uses, so the skill's own code blocks stay text.
         "~~~~~~~~text",
         content.rstrip("\n"),
         "~~~~~~~~",
         "",
-    ])
+    ]
+    if files:
+        lines += ["## Supporting files", ""]
+        lines += ["- [" + name + "](" + url + "/.well-known/agent-skills/" + slug + "/" + name + ")" for name in sorted(files)]
+        lines += [""]
+    return "\n".join(lines)
 
 
 def write_skills(site_dir, skills):
@@ -167,10 +257,24 @@ def on_files(files, config):
         if dates.get(file.src_uri)
     }
     base = (config.get("site_url") or "").rstrip("/") + "/"
-    for slug, description, content, _ in builtin_skills(config):
-        files.append(File.generated(
-            config, SKILLS_OWNER + "/" + slug + ".md", content=skill_page(base, slug, description, content)
-        ))
+    skills = builtin_skills(config)
+    # A skill's page changes when its files do, so it is dated from their history, as the sitemap and IndexNow need.
+    skill_dates = _git_dates(_builtin_root(config)) if skills else {}
+    for slug, description, content, extra in skills:
+        page = File.generated(
+            config, SKILLS_OWNER + "/" + slug + ".md", content=skill_page(base, slug, description, content, extra)
+        )
+        files.append(page)
+        edited = max((when for path, when in skill_dates.items() if path.startswith(slug + "/")), default="")
+        if edited:
+            _lastmod[page.dest_uri] = edited
+    if skills:
+        index = File.generated(config, "skills/index.md", content=skills_index(skills))
+        files.append(index)
+        # Any skill's last commit, a removed one's included: removing a skill changes the index too.
+        newest = max(skill_dates.values(), default="")
+        if newest:
+            _lastmod[index.dest_uri] = newest
     return files
 
 
@@ -181,6 +285,7 @@ def on_page_markdown(markdown, page, config, files):
     page.meta["section"] = (
         "guides" if source in guides or source.startswith("guides/")
         else "compare" if source.startswith(("compare/", "compare-"))
+        else "skills" if source.startswith(("skills/", SKILLS_OWNER + "/"))
         else "docs"
     )
     if not page.meta.get("description"):
@@ -219,13 +324,14 @@ def on_page_context(context, page, config, nav, **kwargs):
     hub, label = {
         "guides": ("guides/", "Field guide"),
         "compare": ("compare/", "Compare"),
+        "skills": ("skills/", "Skills"),
         "docs": ("documentation/", "Documentation"),
     }[section]
     crumbs = [{"@type": "ListItem", "position": 1, "name": "Home", "item": base}]
     if not page.is_homepage:
         if page.canonical_url != base + hub:
             crumbs.append({"@type": "ListItem", "position": 2, "name": label, "item": base + hub})
-        crumbs.append({"@type": "ListItem", "position": len(crumbs) + 1, "name": page.title, "item": page.canonical_url})
+        crumbs.append({"@type": "ListItem", "position": len(crumbs) + 1, "name": page.meta.get("skill") or page.title, "item": page.canonical_url})
     graph = [{
         "@type": "WebPage" if page.is_homepage or page.meta.get("layout") in ["hub", "guides", "compare"] else "TechArticle",
         "@id": page.canonical_url,
@@ -236,6 +342,31 @@ def on_page_context(context, page, config, nav, **kwargs):
         "isPartOf": {"@id": base + "#website"},
         "publisher": {"@type": "Organization", "name": "EyUp.io", "url": "https://eyup.io"},
     }, {"@type": "BreadcrumbList", "itemListElement": crumbs}]
+    layout = page.meta.get("layout")
+    image = base + page.meta.get("og_image", "assets/brand/social.png")
+    if layout == "skill":
+        slug = page.meta["skill"]
+        graph[0]["@type"] = "SoftwareSourceCode"
+        graph[0].update({
+            "name": slug,
+            "image": image,
+            "programmingLanguage": "Markdown",
+            "codeRepository": config["repo_url"] + "/tree/main/internal/api/builtin_skills/" + slug,
+            "license": config["repo_url"] + "/blob/main/LICENSE",
+            "author": {"@type": "Organization", "name": config["site_author"], "url": "https://eyup.io"},
+        })
+    elif layout == "skills":
+        graph[0]["@type"] = "CollectionPage"
+        graph[0]["image"] = image
+        graph.append({
+            "@type": "ItemList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": i, "url": base + SKILLS_OWNER + "/" + slug + "/", "name": slug}
+                for i, (slug, *_rest) in enumerate(builtin_skills(config), 1)
+            ],
+        })
+    if _lastmod.get(page.file.dest_uri):
+        graph[0]["dateModified"] = _lastmod[page.file.dest_uri]
     if graph[0]["@type"] == "TechArticle":
         graph[0]["headline"] = " ".join(filter(None, [page.meta.get("hero_title", page.title), page.meta.get("hero_accent")]))
         graph[0]["image"] = base + "assets/brand/social.png"

@@ -17,6 +17,8 @@ from types import SimpleNamespace
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import docs  # noqa: E402
+from mkdocs.config.defaults import MkDocsConfig  # noqa: E402
+from mkdocs.structure.files import Files  # noqa: E402
 
 
 def commit(repo: Path, date: str, message: str, files: dict[str, str]) -> None:
@@ -125,6 +127,35 @@ class Sitemap(unittest.TestCase):
         self.assertIn("<loc>https://reet.sh/a/</loc>", xml)
         self.assertNotIn("lastmod", xml)
 
+
+
+class SkillDates(unittest.TestCase):
+    """Skill pages are dated from their files' history, so the sitemap and IndexNow see a skill change."""
+
+    def test_skill_pages_and_the_index_are_dated_from_the_skills_history(self):
+        repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
+        skill = "---\nname: {0}\ndescription: The {0} skill.\n---\n"
+        root = "internal/api/builtin_skills/"
+        commit(repo, "2026-01-02T10:00:00+00:00", "a", {root + "a/SKILL.md": skill.format("a"), "docs/index.md": "# Home"})
+        commit(repo, "2026-02-03T10:00:00+00:00", "b", {root + "b/SKILL.md": skill.format("b")})
+        commit(repo, "2026-03-04T10:00:00+00:00", "b topic", {root + "b/work.md": "# Work"})
+        commit(repo, "2026-04-05T10:00:00+00:00", "gone", {root + "gone/SKILL.md": skill.format("gone")})
+        subprocess.run(["git", "rm", "-q", "-r", root + "gone"], cwd=repo, check=True)
+        commit(repo, "2026-05-06T10:00:00+00:00", "remove gone", {})
+
+        config = MkDocsConfig(config_file_path=str(repo / "mkdocs.yml"))
+        config.load_dict({"site_name": "t", "site_url": "https://reet.sh/", "docs_dir": str(repo / "docs")})
+        self.assertEqual(config.validate(), ([], []))
+        config.plugins._current_plugin = None  # set by MkDocs while it runs a hook; File.generated reads it
+        docs.on_files(Files([]), config)
+
+        self.assertEqual(docs._lastmod["eyupio/a/index.html"], "2026-01-02T10:00:00Z")
+        # A supporting file's edit dates its skill too.
+        self.assertEqual(docs._lastmod["eyupio/b/index.html"], "2026-03-04T10:00:00Z")
+        # Removing a skill changes the index, so the index takes that commit's date.
+        self.assertEqual(docs._lastmod["skills/index.html"], "2026-05-06T10:00:00Z")
 
 
 class BuiltinSkills(unittest.TestCase):

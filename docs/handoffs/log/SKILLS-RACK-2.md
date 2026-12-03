@@ -20,7 +20,7 @@ built-in skills at `/eyupio/<slug>/` now look like a controller's published skil
   top edge, linking to the skill's page. The cards are HTML in the page's Markdown so the site search indexes them.
   It is in the nav and the header, and skill pages' breadcrumb is now Home / Skills / name (section `skills`).
 - Skill pages are dated from the git history of `internal/api/builtin_skills/<slug>/`, and `/skills/` from the newest
-  of them. Before, they had no date, so the sitemap never said they changed and IndexNow, which submits only new
+  commit under `builtin_skills/`, so removing a skill moves it too (`SkillDates` in `hooks/docs_test.py`). Before, they had no date, so the sitemap never said they changed and IndexNow, which submits only new
   URLs and moved dates, sent a skill page once at most. Now a skill edit reaches both on the next deploy. The docs
   workflow already runs on changes under `internal/api/builtin_skills/`.
 - Each skill page has its own title (`<name> agent skill · reet.sh`), a description cut to 155 characters, a
@@ -29,7 +29,7 @@ built-in skills at `/eyupio/<slug>/` now look like a controller's published skil
   `og_image_alt` when it has them.
 - The cards are committed PNGs from `scripts/capture-skill-cards.mjs` (Playwright, as the other capture scripts).
   `hooks/docs_test.py` fails when a built-in skill has no card. A changed description does not fail it; rerun the
-  script for that skill.
+  script for that skill. The `/skills/` card names no count, so adding a skill needs only that skill's card.
 
 **Left as it was**
 

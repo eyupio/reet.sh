@@ -55,12 +55,13 @@ const skillCard = (slug, description) => {
     <div class="foot">reet.sh/eyupio/${escape(slug)}</div></div></div>`);
 };
 
-const indexCard = (count) => {
+// No count on the card: it would go stale when a skill is added and only that skill's card is rendered.
+const indexCard = () => {
   const lengths = [300, 250, 236, 210, 196, 188, 172, 166, 158];
   const rack = lengths.map((h, i) => `<div style="width:46px;height:${h}px;background:${i ? ink : accent};clip-path:polygon(0 0,100% 0,100% 100%,50% calc(100% - 18px),0 100%)"></div>`).join("");
   return frame(`<div class="card" style="grid-template-columns:1fr 520px;gap:40px;padding:0 72px"><div class="main">
     <div class="brand">reet<span>.sh</span></div>
-    <div class="eyebrow">${count} agent skills</div>
+    <div class="eyebrow">Agent skills</div>
     <h1 style="--size:78px">Pick a skill off the rack.</h1>
     <p class="desc">Built into every reet controller. Install one, or have your agent use it once without installing.</p>
     <div class="foot">reet.sh/skills</div></div>
@@ -84,7 +85,7 @@ const shoot = async (html, path) => {
   await page.screenshot({ path });
   console.log(path.slice(root.length));
 };
-if (!only || only.includes("index")) await shoot(indexCard(skills.length), join(output, "skills.png"));
+if (!only || only.includes("index")) await shoot(indexCard(), join(output, "skills.png"));
 for (const { slug, description } of skills) {
   if (!only || only.includes(slug)) await shoot(skillCard(slug, description), join(output, "skills", `${slug}.png`));
 }

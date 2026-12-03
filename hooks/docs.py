@@ -260,7 +260,6 @@ def on_files(files, config):
     skills = builtin_skills(config)
     # A skill's page changes when its files do, so it is dated from their history, as the sitemap and IndexNow need.
     skill_dates = _git_dates(_builtin_root(config)) if skills else {}
-    newest = ""
     for slug, description, content, extra in skills:
         page = File.generated(
             config, SKILLS_OWNER + "/" + slug + ".md", content=skill_page(base, slug, description, content, extra)
@@ -269,10 +268,11 @@ def on_files(files, config):
         edited = max((when for path, when in skill_dates.items() if path.startswith(slug + "/")), default="")
         if edited:
             _lastmod[page.dest_uri] = edited
-            newest = max(newest, edited)
     if skills:
         index = File.generated(config, "skills/index.md", content=skills_index(skills))
         files.append(index)
+        # Any skill's last commit, a removed one's included: removing a skill changes the index too.
+        newest = max(skill_dates.values(), default="")
         if newest:
             _lastmod[index.dest_uri] = newest
     return files

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatWhen } from './time'
   import Skeleton from './Skeleton.svelte'
   import ContextSharing from './ContextSharing.svelte'
   import WorkerMessaging from './WorkerMessaging.svelte'
@@ -7,7 +8,7 @@
   import CopyButton from './CopyButton.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import CollectionPanel from './CollectionPanel.svelte'
-  import { createMCPConnection, getMCPAccess, revokeMCPConnection, rotateMCPConnection, saveMCPAccess, updateMCPConnection, type MCPAccess, type MCPConnection } from './api'
+  import { createMCPConnection, getMCPAccess, revokeMCPConnection, rotateMCPConnection, saveMCPAccess, signInEnded, updateMCPConnection, type MCPAccess, type MCPConnection } from './api'
 
   let { timeZone = '', dateFormat = 'locale' }: { timeZone?: string; dateFormat?: string } = $props()
 
@@ -35,18 +36,22 @@
   function announce() { window.dispatchEvent(new Event('reet-mcp-changed')) }
   async function load() {
     try { access = await getMCPAccess(); if (!access.canWrite) { scope = 'read'; editScope = 'read' }; error = '' }
-    catch (e) { error = e instanceof Error ? e.message : 'Could not load MCP access.' }
+    catch (e) { if (!signInEnded(e)) error = e instanceof Error ? e.message : 'Could not load MCP access.' }
   }
   onMount(() => { void load() })
 
   async function act(action: () => Promise<void>, message: string) {
     busy = true; error = ''; notice = ''
     try { await action(); await load(); announce(); notice = message }
-    catch (e) { error = e instanceof Error ? e.message : 'The change could not be saved.' }
+    catch (e) { if (!signInEnded(e)) error = e instanceof Error ? e.message : 'The change could not be saved.' }
     finally { busy = false }
   }
-  function setting(value: Parameters<typeof saveMCPAccess>[0], message: string) {
-    void act(async () => { access = await saveMCPAccess(value) }, message)
+  // `undo` puts the control back when the change is refused, as the switches below do.
+  function setting(value: Parameters<typeof saveMCPAccess>[0], message: string, undo?: () => void) {
+    void act(async () => {
+      try { access = await saveMCPAccess(value) }
+      catch (e) { undo?.(); throw e }
+    }, message)
   }
   async function create(e: SubmitEvent) {
     e.preventDefault()
@@ -91,12 +96,7 @@
     connectionSearch = ''
     connectionKind = 'all'
   }
-  function when(value: number): string {
-    if (!value) return 'Not used yet'
-    const locale = ({ dmy: 'en-GB', mdy: 'en-US', ymd: 'sv-SE' } as Record<string, string>)[dateFormat]
-    try { return new Date(value).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short', ...(timeZone ? { timeZone } : {}) }) }
-    catch { return new Date(value).toLocaleString() }
-  }
+  const when = (value: number): string => value ? formatWhen(value, timeZone, dateFormat) : 'Not used yet'
   async function saveEdit(e: SubmitEvent, connection: MCPConnection) {
     e.preventDefault()
     await act(async () => {
@@ -227,7 +227,7 @@
     <section class="panel" aria-labelledby="browser-mcp-title">
       <div class="rowhead"><div><h3 id="browser-mcp-title">Browser WebMCP</h3><p class="muted">Let a browser assistant work with the reet.sh page you have open.</p></div><span class="badge subtle">{browserSupported ? 'Available in this browser' : 'Requires a compatible browser'}</span></div>
       <p class="hint">Uses your signed-in session. Read-only by default; when management is allowed, each change asks for your confirmation on this page. Tools are removed when you sign out.</p>
-      <div class="browser-options"><label class="check"><input type="checkbox" checked={access.browserEnabled} disabled={busy || !access.enabled} onchange={(e) => setting({ browserEnabled: e.currentTarget.checked }, e.currentTarget.checked ? 'Browser tools enabled in compatible browsers.' : 'Browser tools disabled.')} />Enable browser tools</label><label>Permission<select aria-label="Browser permission" value={access.browserScope} disabled={busy || !access.enabled || !access.browserEnabled} onchange={(e) => setting({ browserScope: e.currentTarget.value as 'read' | 'write' }, 'Browser permission updated.')}><option value="read">Read only</option>{#if access.canWrite}<option value="write">Read & manage, with confirmation</option>{/if}</select></label></div>
+      <div class="browser-options"><label class="check"><input type="checkbox" checked={access.browserEnabled} disabled={busy || !access.enabled} onchange={(e) => { const box = e.currentTarget; setting({ browserEnabled: box.checked }, box.checked ? 'Browser tools enabled in compatible browsers.' : 'Browser tools disabled.', () => { box.checked = !box.checked }) }} />Enable browser tools</label><label>Permission<select aria-label="Browser permission" value={access.browserScope} disabled={busy || !access.enabled || !access.browserEnabled} onchange={(e) => { const box = e.currentTarget, was = access!.browserScope; setting({ browserScope: box.value as 'read' | 'write' }, 'Browser permission updated.', () => { box.value = was }) }}><option value="read">Read only</option>{#if access.canWrite}<option value="write">Read & manage, with confirmation</option>{/if}</select></label></div>
       {#if access.canWrite}<button class="btn quiet" type="button" disabled={busy} onclick={()=>contextClient={path:'/api/v2/mcp/browser/context',name:'Browser WebMCP'}}>Browser context access</button><button class="btn quiet" type="button" disabled={busy} onclick={()=>workerClient={path:'/api/v2/mcp/browser/worker',name:'Browser WebMCP'}}>Browser worker access</button><p class="hint">Session context needs separate explicit grants. Enabling library tools does not share it.</p>{/if}
       {#if !browserSupported}<p class="hint">Your browser does not expose WebMCP yet. The OAuth and bearer-token connections above work independently.</p>{/if}
     </section>

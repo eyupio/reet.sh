@@ -68,6 +68,8 @@
   {:else}
     <p class="role">Role: <strong>{invite.role}</strong></p>
     <form onsubmit={submit} aria-busy={busy} aria-describedby={error ? "join-error" : undefined}>
+      <!-- The sign-in a password manager saves is the invited email, not the name. -->
+      <input class="vh" type="email" name="username" autocomplete="username" value={invite.email} readonly tabindex="-1" aria-hidden="true" />
       <label for="join-name">Your name</label>
       <input id="join-name" bind:this={nameInput} bind:value={name} autocomplete="name" placeholder="Sam" />
       <label for="join-password">Password</label>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatWhen } from './time'
   import { onMount } from 'svelte'
   import Skeleton from './Skeleton.svelte'
   import MoveAway from './MoveAway.svelte'
@@ -112,20 +113,7 @@
       busy = ''
     }
   }
-  function when(ms?: number): string {
-    if (!ms) return 'never'
-    const opts: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
-    if (timeZone) opts.timeZone = timeZone
-    try {
-      const d = new Date(ms)
-      if (dateFormat === 'dmy') return d.toLocaleString('en-GB', opts)
-      if (dateFormat === 'mdy') return d.toLocaleString('en-US', opts)
-      if (dateFormat === 'ymd') return d.toLocaleString('sv-SE', opts)
-      return d.toLocaleString(undefined, opts)
-    } catch {
-      return new Date(ms).toLocaleString()
-    }
-  }
+  const when = (ms?: number): string => ms ? formatWhen(ms, timeZone, dateFormat) : 'never'
 
 </script>
 

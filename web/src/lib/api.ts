@@ -173,6 +173,16 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * A page that has no sign-in of its own hands a lapsed sign-in to the shell, which shows the sign-in card. True when it
+ * did, so the caller shows nothing of its own.
+ */
+export function signInEnded(e: unknown): boolean {
+  if (!(e instanceof UnauthorizedError)) return false
+  window.dispatchEvent(new Event('reet-signed-out'))
+  return true
+}
+
 let refusalListener: ((status: number, body: unknown) => void) | null = null
 /**
  * Lets the shell hear every refusal with its body, whichever page made the request. A write refused because the

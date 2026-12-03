@@ -957,7 +957,7 @@
     {#await pages.Admin()}
       <RouteSkeleton variant="cards" />
     {:then { default: Page }}
-      <Page onerror={fail} {role} accounts={authMode === 'accounts'} {supportDesk} currentEmail={currentUser?.email ?? ''} />
+      <Page onerror={fail} {role} accounts={authMode === 'accounts'} {supportDesk} currentEmail={currentUser?.email ?? ''} {timeZone} {dateFormat} />
     {:catch}
       <PageLoadError />
     {/await}

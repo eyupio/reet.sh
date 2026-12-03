@@ -7,6 +7,7 @@
   import { yoloGates } from '../launchBar'
   import YoloDialog from '../launch/YoloDialog.svelte'
   import BaseConfirm from './BaseConfirm.svelte'
+  import ConfirmDialog from '../ConfirmDialog.svelte'
   import { baseQuestion, repoProjectAt } from '../baseGate'
   import { startProblem, type StartPlace, type StartTarget } from '../draftOptions'
   import { shortAge, stateWord } from '../home'
@@ -66,7 +67,7 @@
   // opener is kept so Cancel gives the card's Start the keyboard back.
   let baseAsk = $state<{ draft: SessionDraft; say: string; host: string; confirmed: number } | null>(null)
   let baseOpener: HTMLElement | undefined
-  let actions = $state<SessionActions>(), filterButton = $state<HTMLButtonElement>(), filterPanel = $state<HTMLDivElement>(), deleteDialog = $state<HTMLDialogElement>()
+  let actions = $state<SessionActions>(), filterButton = $state<HTMLButtonElement>(), filterPanel = $state<HTMLDivElement>()
   let generation = 0
   let activeRequests = new Set<string>()
   // A reference-image preview opens on hover or focus of a backlog card's image badge. Large image bodies are only
@@ -303,7 +304,7 @@
       if (!life.signal.aborted) { error(e); notice = e instanceof TerminalError ? e.message : 'No reply yet. Retry uses the same session request.'; await load() }
     } finally { activeRequests.delete(item.id); working = ''; phase = '' }
   }
-  async function askDelete(draft: SessionDraft) { removing = draft; await tick(); deleteDialog?.showModal() }
+  function askDelete(draft: SessionDraft) { removing = draft }
   async function remove() {
     if (!removing || deleteBusy) return
     const draft = removing; deleteBusy = true
@@ -428,7 +429,7 @@
 {#if baseAsk}<BaseConfirm sentence={baseAsk.say} host={baseAsk.host} oncancel={cancelBase} onstart={confirmBase} />{/if}
 {#if yoloAsk}<YoloDialog gates={yoloGateList} tool={yoloAsk.tool} structured={yoloAsk.chat === true} machine={machineNames.get(yoloAsk.agentId) || 'the machine'} oncancel={cancelYolo} onstart={confirmYolo} />{/if}
 {#if composer}<SessionComposer draft={composer.draft} startNow={composer.start === true} {startCheck} {projects} {machines} {profile} {initialProject} onsaved={saved} onclose={closeComposer} onerror={error} {onsignedout}/>{/if}
-{#if removing}<dialog class="delete-dialog" bind:this={deleteDialog} aria-labelledby={`${id}-delete`} oncancel={e => { if (deleteBusy) e.preventDefault(); else removing = null }}><h2 id={`${id}-delete`}>Delete this backlog item?</h2><p>“{removing.title}” and its saved images will be removed.</p><div><button class="btn" disabled={deleteBusy} onclick={() => removing = null}>Keep session</button><button class="btn primary" disabled={deleteBusy} aria-busy={deleteBusy} onclick={() => void remove()}>{deleteBusy ? 'Deleting…' : 'Delete item'}</button></div></dialog>{/if}
+{#if removing}<ConfirmDialog title="Delete this backlog item?" body={`“${removing.title}” and its saved images will be removed.`} confirmLabel="Delete item" cancelLabel="Keep item" danger onconfirm={() => void remove()} oncancel={() => { if (!deleteBusy) removing = null }} />{/if}
 {#if imagePreview}
   {@const previewDraft = imagePreview.draft}
   {#key previewDraft.id}
@@ -553,7 +554,6 @@
   .empty { text-align: center; padding: 36px 12px; color: var(--muted); grid-column: 1/-1; }.empty-icon { width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin: 0 auto 16px; }.empty strong { font-size: 14px; color: var(--ink-soft); font-weight: 550; display: block; }.empty p { font-size: 14px; margin: 8px auto 16px; max-width: 240px; }.empty button { display: inline-flex; align-items: center; gap: 6px; color: var(--accent-text); font-size: 14px; border: 0; background: transparent; cursor: pointer; }
   .board-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; font-size: 14px; color: var(--muted); }.board-foot span, .board-foot a { display: flex; gap: 6px; align-items: center; }.board-foot a { text-decoration: none; color: var(--muted); }.board-foot a:hover { color: var(--accent-text); }
   .live:empty { display: none; }.notice, .problem { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); margin: 0 0 16px; font-size: 14px; }.problem { border-color: var(--warn); }.problem button { border: 0; background: none; color: var(--accent-text); cursor: pointer; text-decoration: underline; }.no-options { font-size: 14px; color: var(--muted); }
-  .delete-dialog { padding: 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); max-width: min(430px, calc(100vw - 48px)); }.delete-dialog h2 { font-size: 24px; }.delete-dialog p { font-size: 14px; margin: 16px 0 24px; overflow-wrap: anywhere; }.delete-dialog > div { display: flex; justify-content: flex-end; gap: 8px; }.delete-dialog::backdrop { background: var(--scrim); }
   @media (min-width: 1800px) { .session-card { padding: 16px; }h4 { font-size: 15px; }.prompt-preview { font-size: 14px; }.agent-meta, .machine-line, .age, .status { font-size: 14px; } }
   @media (max-width: 1400px) { .board { gap: 12px; }.stage { padding: 12px 8px 8px; }.session-card { padding: 12px; }.card-foot { flex-wrap: wrap; }.card-actions { gap: 8px; } }
   @media (max-width: 850px) { .board { grid-template-columns: minmax(0, 1fr); gap: 16px; }.cards { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }.stage { min-height: 0; }.stage-hint { font-size: 14px; }.stage-head h3 { font-size: 14px; }.session-card h4 { font-size: 14px; }.agent-meta, .machine-line, .card-actions button, .status, .open-session, .age { font-size: 14px; }.card-actions button, .open-session { min-height: 30px; }.filter-panel { right: 0; width: min(480px, calc(100vw - 54px)); }.display select { max-width: 120px; }.viewbar { flex-wrap: wrap; }.views { flex: 1; }.display { margin-left: auto; } }

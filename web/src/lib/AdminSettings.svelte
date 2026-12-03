@@ -38,6 +38,8 @@
     saved = ''
     error = ''
     try {
+      // An emptied days field means off, as its hint says; sent empty, the server would keep the old value.
+      form.pruneServerEnvironmentsDays ||= 0
       await saveAdminSettings(form)
       saved = 'Sorted. Settings saved.'
     } catch (e) {

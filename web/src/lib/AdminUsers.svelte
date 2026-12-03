@@ -28,7 +28,16 @@
   let resetNotice = $state('')
   let resetName = $state('')
   let busyID = $state(0)
-  let confirmAction = $state<{ kind: 'delete' | 'transfer'; user: UserMeta } | null>(null)
+  let confirmAction = $state<{ kind: 'delete' | 'transfer' | 'disable' | 'reset' | 'revoke'; user: UserMeta } | null>(null)
+  const confirmText = {
+    delete: ['Delete', 'Their library, tokens and sessions are deleted. Transfer ownership first if this is the owner.'],
+    transfer: ['Transfer', 'You become an admin and they become the owner. You can transfer it back later.'],
+    disable: ['Disable', 'They are signed out, their terminals end and every API token they have is revoked. Enabling them again does not bring the tokens back.'],
+    reset: ['Reset password', 'Their API tokens are revoked. With a mail server they are sent a reset link; without one their password is replaced now and you are shown the new one.'],
+    revoke: ['Revoke tokens', 'Every API token they have stops working at once. They can make new ones.'],
+  } as const
+  const confirmTitle = (a: { kind: keyof typeof confirmText; user: UserMeta }) =>
+    a.kind === 'delete' ? `Delete ${a.user.name}?` : a.kind === 'transfer' ? `Make ${a.user.name} the owner?` : a.kind === 'disable' ? `Disable ${a.user.name}?` : a.kind === 'reset' ? `Reset ${a.user.name}’s password?` : `Revoke ${a.user.name}’s tokens?`
 
   async function loadUsers() {
     usersLoading = true
@@ -61,13 +70,14 @@
     return options
   }
 
-  async function saveRole(user: UserMeta, newRole: string) {
+  async function saveRole(user: UserMeta, newRole: string, select: HTMLSelectElement) {
     if (newRole === user.role) return
     busyID = user.id
     try {
       users = (await updateAdminUser({ id: user.id, role: newRole })).users
       usersError = ''
     } catch (e) {
+      select.value = user.role
       usersError = e instanceof Error ? e.message : String(e)
       onerror?.(e)
     } finally {
@@ -146,6 +156,9 @@
     confirmAction = null
     if (!action) return
     busyID = action.user.id
+    if (action.kind === 'disable') return void toggleDisabled(action.user)
+    if (action.kind === 'reset') return void resetPasswordFor(action.user)
+    if (action.kind === 'revoke') return void revokeTokensFor(action.user)
     try {
       if (action.kind === 'delete') {
         await deleteAdminUser(action.user.id)
@@ -202,6 +215,7 @@
       <div class="tokenline">
         <code>{resetPassword}</code>
         <CopyButton text={resetPassword} />
+        <button type="button" class="btn quiet" onclick={() => (resetPassword = '')}>Dismiss</button>
       </div>
     </div>
   {/if}
@@ -249,7 +263,7 @@
           </div>
           <div class="user-tools">
             {#if canManage(user) && role === 'owner'}
-              <select aria-label={`Instance role for ${user.name}`} value={user.role} onchange={(e) => saveRole(user, e.currentTarget.value)} disabled={busyID === user.id}>
+              <select aria-label={`Instance role for ${user.name}`} value={user.role} onchange={(e) => saveRole(user, e.currentTarget.value, e.currentTarget)} disabled={busyID === user.id}>
                 {#each roleOptions(user) as option}
                   <option value={option} selected={option === user.role}>{option}</option>
                 {/each}
@@ -257,11 +271,11 @@
             {/if}
             {#if canManage(user)}
               <details class="user-actions"><summary>Manage {user.name}</summary><div>
-                <button type="button" class="btn quiet" onclick={() => toggleDisabled(user)} disabled={busyID === user.id}>
+                <button type="button" class="btn quiet" onclick={() => (user.disabledAt ? toggleDisabled(user) : (confirmAction = { kind: 'disable', user }))} disabled={busyID === user.id}>
                   {user.disabledAt ? 'Enable' : 'Disable'}
                 </button>
-                <button type="button" class="btn quiet" onclick={() => resetPasswordFor(user)} disabled={busyID === user.id}>Reset password</button>
-                <button type="button" class="btn quiet" onclick={() => revokeTokensFor(user)} disabled={busyID === user.id}>Revoke tokens</button>
+                <button type="button" class="btn quiet" onclick={() => (confirmAction = { kind: 'reset', user })} disabled={busyID === user.id}>Reset password</button>
+                <button type="button" class="btn quiet" onclick={() => (confirmAction = { kind: 'revoke', user })} disabled={busyID === user.id}>Revoke tokens</button>
                 {#if role === 'owner'}
                   <button type="button" class="btn quiet" onclick={() => (confirmAction = { kind: 'transfer', user })} disabled={busyID === user.id}>Make owner</button>
                   <button type="button" class="btn quiet danger" onclick={() => (confirmAction = { kind: 'delete', user })} disabled={busyID === user.id}>Delete</button>
@@ -277,12 +291,10 @@
 
 {#if confirmAction}
   <ConfirmDialog
-    title={confirmAction.kind === 'delete' ? `Delete ${confirmAction.user.name}?` : `Make ${confirmAction.user.name} the owner?`}
-    body={confirmAction.kind === 'delete'
-      ? 'Their library, tokens and sessions are deleted. Transfer ownership first if this is the owner.'
-      : 'You become an admin and they become the owner. You can transfer it back later.'}
-    confirmLabel={confirmAction.kind === 'delete' ? 'Delete' : 'Transfer'}
-    danger={confirmAction.kind === 'delete'}
+    title={confirmTitle(confirmAction)}
+    body={confirmText[confirmAction.kind][1]}
+    confirmLabel={confirmText[confirmAction.kind][0]}
+    danger={confirmAction.kind !== 'transfer'}
     onconfirm={runConfirmed}
     oncancel={() => (confirmAction = null)}
   />

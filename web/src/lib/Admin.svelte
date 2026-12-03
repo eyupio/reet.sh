@@ -20,8 +20,8 @@
   import ControllerMove from './ControllerMove.svelte'
 
   let {
-    onerror, role = 'owner', accounts = false, currentEmail = '', supportDesk = false,
-  }: { onerror?: (e: unknown) => void; role?: string; accounts?: boolean; currentEmail?: string; supportDesk?: boolean } = $props()
+    onerror, role = 'owner', accounts = false, currentEmail = '', supportDesk = false, timeZone = '', dateFormat = 'locale',
+  }: { onerror?: (e: unknown) => void; role?: string; accounts?: boolean; currentEmail?: string; supportDesk?: boolean; timeZone?: string; dateFormat?: string } = $props()
 
   // svelte-ignore state_referenced_locally (Account mode is fixed for this page.)
   const sections = [
@@ -90,7 +90,7 @@
   {#if loading}
     <Skeleton label="Loading the administration page…" shape="cards" count={3} />
   {:else if !status}
-    <p class="notice bad" role="alert">{error || 'Could not load the admin status.'}</p>
+    <p class="notice bad" role="alert">{error || 'Could not load the admin status.'} <button type="button" class="btn quiet" onclick={() => void load()}>Try again</button></p>
   {:else}
     {#if section === 'system-skills'}<AdminSystemSkills/>
     {:else if section === 'overview'}<AdminOverview {status} />
@@ -115,20 +115,20 @@
     {/if}
     {#if section === 'email'}
     <div id="admin-email">
-      <AdminEmail {role} {onerror} />
+      <AdminEmail {role} {onerror} {timeZone} {dateFormat} />
     </div>
     {/if}
     {#if section === 'backups'}
     <div id="admin-backups">
-      <Backups {onerror} {role} admin />
+      <Backups {onerror} {role} admin {timeZone} {dateFormat} />
     </div>
 
     {/if}
     {#if section === 'move'}
-      <ControllerMove {onerror} {role} />
+      <ControllerMove {onerror} {role} {timeZone} {dateFormat} />
     {/if}
     {#if section === 'operator'}
-      <AdminOperatorTokens {onerror} />
+      <AdminOperatorTokens {onerror} {timeZone} {dateFormat} />
     {/if}
     {#if section === 'settings'}<AdminSettings settings={status.settings} {role} {onerror} />{/if}
     {#if section === 'activity'}<AdminActivity events={status.events} />{/if}

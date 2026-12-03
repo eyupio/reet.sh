@@ -299,14 +299,16 @@ pasted in reet: `reet_start_outcome` and `reet_add_pipelines` refuse a work orde
 Use `reet_tell_pipeline_agent` and `reet_send_pipeline_back` instead.
 
 `reet_list_crew_options` (a read) takes `project_id` and answers what a work order's crew can name there: `agents`, each
-agent the project's machine can run as a Factory chat and has not reported signed out, with `tool`, `name`, up to 12
+agent the project's machine can run as a Factory chat, with `tool`, `name`, `sign_in_not_found: true` when the machine
+read the places the agent keeps a sign-in and found none (it may be signed in another way, such as an API key, and a
+start does not ask, so it is still listed; its stage fails when it starts if it is not signed in), up to 12
 `models` (favourites first; `more_models` counts the rest, `models_listed` is false when the machine has not listed them,
 `models_partial` is true when the machine's own list is not whole) and the `efforts` it offers (`efforts_listed` is false
 when the machine names none); `saved_tiers`, the tiers with a saved crew; and a `note`. A model the list does not hold is
 refused on start only when the list is listed and whole; an effort only when efforts are listed. A crew member is
 `agent[/model[/effort]]`, and a model may hold slashes (`opencode/anthropic/claude-sonnet-4-5/high`): with three or more
 parts the last is the effort only when it is one of the efforts agents offer (`low`, `medium`, `high`, `xhigh`, `max`,
-`ultra`), never `default`. Nothing about plans or accounts
+`ultra`), never `default`. Nothing about plans or usage
 is included.
 
 `reet_get_work_report` (a read) takes `outcome_id` and answers `report`: the outcome as a Markdown work report for an outside

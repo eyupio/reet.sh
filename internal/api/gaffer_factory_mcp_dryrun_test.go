@@ -105,7 +105,7 @@ func TestMCPCheckSaysWhoWouldRunAPathwaysStages(t *testing.T) {
 func TestMCPCheckSaysWhatAStartWouldRefuseInTheStartsWords(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ header, model string }{
-		"a crew the machine cannot run": {"crew: heavy=codex\n", ""},
+		"a crew the machine cannot run": {"crew: heavy=cline\n", ""},
 		"a model no agent accepts":      {"", "bad model"},
 	} {
 		t.Run(name, func(t *testing.T) {

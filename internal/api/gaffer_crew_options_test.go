@@ -41,7 +41,7 @@ func newCrewMachine(t *testing.T) crewMachine {
 		{Tool: "opencode", Adapter: "opencode", State: "available", MinimumVersion: "1.19.5"},
 	}
 	caps.ACPAgents = &agents
-	// Both gated chats are switched on, so Codex is left out for its sign-in alone.
+	// Both gated chats are switched on, so Codex is listed even with no sign-in found.
 	profile, err := s.st.ProfileFor(user.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -99,14 +99,20 @@ func TestCrewOptionsListWhatTheMachineCanRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tools []string
+	by := map[string]crewOption{}
 	for _, o := range options {
 		tools = append(tools, o.Tool)
+		by[o.Tool] = o
 	}
-	// Codex is reported signed out, so it is left out.
-	if !reflect.DeepEqual(tools, []string{"claude", "opencode"}) {
+	// No sign-in found for Codex does not leave it out: it may be signed in some other way, and a start does not ask.
+	slices.Sort(tools)
+	if !reflect.DeepEqual(tools, []string{"claude", "codex", "opencode"}) {
 		t.Fatalf("agents: %v", tools)
 	}
-	claude, opencode := options[0], options[1]
+	if !by["codex"].SignInNotFound || by["claude"].SignInNotFound || by["opencode"].SignInNotFound {
+		t.Fatalf("sign-in not found: %+v", options)
+	}
+	claude, opencode := by["claude"], by["opencode"]
 	// Favourites first, capped at twelve with the rest counted.
 	if claude.Name != "Claude Code" || len(claude.Models) != 12 || claude.MoreModels != 3 || claude.Models[0] != "model-14" || claude.Models[1] != "model-03" || claude.Models[2] != "model-01" || !claude.ModelsListed {
 		t.Fatalf("claude: %+v", claude)
@@ -139,8 +145,11 @@ func TestCrewOptionsListWhatTheMachineCanRun(t *testing.T) {
 			t.Fatalf("keys: %v", keys)
 		}
 	}
-	if s := string(raw); strings.Contains(s, "person@example.test") || strings.Contains(s, "max") || strings.Contains(s, "40") {
-		t.Fatalf("usage or identity in crew options: %s", s)
+	// Codex offers a "max" effort of its own, so the plan is looked for by its key and its sign-in method, not by that word.
+	for _, leak := range []string{"person@example.test", "subscription", "plan", "limit", "40"} {
+		if strings.Contains(string(raw), leak) {
+			t.Fatalf("usage or identity in crew options (%q): %s", leak, raw)
+		}
 	}
 }
 
@@ -173,8 +182,21 @@ func TestCrewOptionsOverMCPAndTheRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	agents := out["agents"].([]map[string]any)
-	if len(agents) != 2 || agents[0]["tool"] != "claude" || agents[0]["more_models"] != 3 || agents[0]["models_listed"] != true || !reflect.DeepEqual(out["saved_tiers"], []string{"standard", "heavy"}) {
+	if len(agents) != 3 || agents[0]["tool"] != "claude" || agents[0]["more_models"] != 3 || agents[0]["models_listed"] != true || !reflect.DeepEqual(out["saved_tiers"], []string{"standard", "heavy"}) {
 		t.Fatalf("answer: %v", out)
+	}
+	// An agent with no sign-in found says so, over MCP only, and the answer says what that does and does not mean.
+	flagged := 0
+	for _, a := range agents {
+		if a["sign_in_not_found"] == true {
+			flagged++
+			if a["tool"] != "codex" {
+				t.Fatalf("flagged: %v", a)
+			}
+		}
+	}
+	if flagged != 1 || !strings.Contains(out["note"].(string), "no sign-in was found") {
+		t.Fatalf("sign-in not found: %v", out)
 	}
 	if !mcpFactoryReads["reet_list_crew_options"] || gafferToolReturnsSessionText("reet_list_crew_options") {
 		t.Fatal("crew options are a Factory read with no session text")
@@ -398,7 +420,8 @@ func TestMCPCrewChecksModelsWithSlashes(t *testing.T) {
 		t.Fatalf("a model a partial list does not hold: %v", err)
 	}
 	options, _, note, err := m.s.crewOptions(m.user.ID, m.project)
-	if err != nil || !options[1].ModelsPartial || !strings.Contains(note, "partial") {
+	at := slices.IndexFunc(options, func(o crewOption) bool { return o.Tool == "opencode" })
+	if err != nil || at < 0 || !options[at].ModelsPartial || !strings.Contains(note, "partial") {
 		t.Fatalf("partial list: %+v %q %v", options, note, err)
 	}
 }
@@ -407,9 +430,8 @@ func TestMCPCrewRefusals(t *testing.T) {
 	t.Parallel()
 	m := newCrewMachine(t)
 	for _, tc := range []struct{ name, crew, want string }{
-		{"signed out", "heavy=codex", "Codex"},
-		{"signed-out backup", "heavy=claude > codex", "Codex"},
 		{"not on the machine", "heavy=cline", "Cline"},
+		{"not on the machine, as a backup", "heavy=claude > cline", "Cline"},
 		{"model not listed", "heavy=claude/model-99", "model-99"},
 		{"effort not offered", "heavy=claude/model-01/max", "max"},
 	} {
@@ -426,8 +448,8 @@ func TestMCPCrewRefusals(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "low, medium, high") {
 		t.Fatalf("efforts to choose from: %v", err)
 	}
-	_, err = crewStart(m, m.write, "crew: heavy=codex/gpt-5/ultra\n")
-	if err == nil || !strings.Contains(err.Error(), "Claude Code (claude), OpenCode (opencode)") {
+	_, err = crewStart(m, m.write, "crew: heavy=cline/x/ultra\n")
+	if err == nil || !strings.Contains(err.Error(), "Claude Code (claude), Codex (codex), OpenCode (opencode)") {
 		t.Fatalf("agents to choose from: %v", err)
 	}
 }
@@ -483,10 +505,13 @@ func TestMCPCheckValidatesTheCrewForAProject(t *testing.T) {
 	if got := check(m.write, "heavy=claude/model-01/high"); got["allowed"] != true || len(got["problems"].([]string)) != 0 {
 		t.Fatalf("good crew: %v", got)
 	}
-	if got := check(m.off, "heavy=codex"); got["allowed"] != false || len(got["problems"].([]string)) != 1 || !strings.Contains(got["problems"].([]string)[0], "Codex") {
-		t.Fatalf("signed out: %v", got)
+	if got := check(m.off, "heavy=cline"); got["allowed"] != false || len(got["problems"].([]string)) != 1 || !strings.Contains(got["problems"].([]string)[0], "Cline") {
+		t.Fatalf("not on the machine: %v", got)
 	}
-	if got := check(m.write, "heavy=claude/model-99 > codex"); len(got["problems"].([]string)) != 2 {
+	if got := check(m.write, "heavy=codex"); len(got["problems"].([]string)) != 0 {
+		t.Fatalf("no sign-in found is not a problem: %v", got)
+	}
+	if got := check(m.write, "heavy=claude/model-99 > cline"); len(got["problems"].([]string)) != 2 {
 		t.Fatalf("two problems: %v", got)
 	}
 	_ = gaffer.MaxWorkOrderBackups
@@ -526,5 +551,50 @@ func TestMCPCrewChoiceIsSetOnlyFromASignedInBrowser(t *testing.T) {
 	mcpJSON(t, owner, srv, "PATCH", path, map[string]any{"scope": "read"}, 200)
 	if crew, _ := listed(); crew {
 		t.Fatal("a read-only connection holds the permission")
+	}
+}
+
+// An agent the machine found no sign-in for is still offered, and a work order
+// may name it: the sign-in may be an API key, which the machine's files do not
+// show, and a start does not ask. The stage runs on it as the order said.
+func TestMCPCrewTakesAnAgentWithNoSignInFound(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	if _, err := crewStart(m, m.write, "crew: heavy=codex/gpt-5/high\n"); err != nil {
+		t.Fatal(err)
+	}
+	o, _ := m.s.st.GafferOutcomeFor(m.user.ID, crewOutcomes(t, m)[0].ID)
+	if code := o.Sessions[0].Stages[0]; code.Tool != "codex" || code.Model != "gpt-5" || code.Effort != "high" {
+		t.Fatalf("code stage: %+v", code)
+	}
+}
+
+// A machine that finds no sign-in for Claude Code or OpenCode, as one that
+// signs them in by API key does, still offers both. The note says what that
+// means once, not once for each agent.
+func TestCrewOptionsOfferAgentsTheMachineFoundNoSignInFor(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	var accounts []terminalproto.AgentAccount
+	for _, tool := range []string{"claude", "codex", "opencode"} {
+		accounts = append(accounts, terminalproto.AgentAccount{Tool: tool, State: terminalproto.AccountNone, LimitsState: terminalproto.AccountLimitsNotAsked})
+	}
+	if err := m.s.st.SaveMachineAccountsFor(m.user.ID, m.agent, accounts, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	out, err := m.s.executeMCPFactory(context.Background(), m.off, "reet_list_crew_options", map[string]any{"project_id": m.project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tools []string
+	for _, a := range out["agents"].([]map[string]any) {
+		if a["sign_in_not_found"] != true {
+			t.Fatalf("not flagged: %v", a)
+		}
+		tools = append(tools, a["tool"].(string))
+	}
+	slices.Sort(tools)
+	if !reflect.DeepEqual(tools, []string{"claude", "codex", "opencode"}) || strings.Count(out["note"].(string), "no sign-in was found") != 1 {
+		t.Fatalf("agents %v note %q", tools, out["note"])
 	}
 }

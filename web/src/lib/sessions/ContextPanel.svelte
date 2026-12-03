@@ -6,7 +6,7 @@
   import type { WorktreeStatus } from '../projects'
   import { changedList, worktreeTargetOf } from '../sessions'
   import { controlGafferGoal, listGafferGoals, type GafferGoal } from '../api'
-  import { inspectSession, worktreeStatus, type TerminalSession } from '../terminal/api'
+  import { inspectSession, TerminalError, worktreeStatus, type TerminalSession } from '../terminal/api'
   import { elapsedWord, insightReason, type InsightFile, type InsightView, type SessionInsight } from '../sessionInsights'
   import { insightsAuto, pullReadAge, pullReadBusy, pullReadingIds, rememberInsight, sessionInsights, trackPullRead } from './insightStore'
   import { githubCadenceMs, githubReadDue } from './pullFacts'
@@ -109,7 +109,7 @@
       else if (which === 'github') { github = answer; lastGitHub = Date.now(); rememberInsight(session.id, 'github', answer) }
       else if (which === 'files') listing = answer
       else preview = answer
-    } catch (e) { if (alive && !life.signal.aborted) errors[key] = e instanceof Error ? e.message : 'Could not read this view. Try again.' }
+    } catch (e) { if (alive && !life.signal.aborted) errors[key] = e instanceof TerminalError ? e.message : 'Could not read this view. Try again.' }
     finally { if (alive && !life.signal.aborted) pending[key] = false }
   }
   async function readLegacy() {

@@ -187,7 +187,7 @@
     if (loadingId || working) return
     loadingId = draft.id; notice = ''
     try { const full = await getDraft(draft.id, signal()); if (!life.signal.aborted) composer = { draft: full, opener, start } }
-    catch (e) { error(e); notice = e instanceof Error ? e.message : "Couldn't open that item." }
+    catch (e) { error(e); notice = e instanceof TerminalError ? e.message : "Couldn't open that item." }
     finally { loadingId = '' }
   }
   function dragStart(event: DragEvent, draft: SessionDraft) {
@@ -292,7 +292,7 @@
           refs.push(uploaded.reference)
         }
         prompt = imagePrompt(draft.prompt, refs)
-        const invalid = validatePrompt(draft.tool, prompt); if (invalid) throw new Error(invalid)
+        const invalid = validatePrompt(draft.tool, prompt); if (invalid) { notice = invalid; return }
       }
       phase = 'Starting agent…'
       const session = await startDraft(draft, prompt, signal())
@@ -300,7 +300,7 @@
       notice = notStarted || `Started “${draft.title}”. You’ll find it in Active.`
       await Promise.all([load(), onchanged()])
     } catch (e) {
-      if (!life.signal.aborted) { error(e); notice = e instanceof Error ? e.message : 'No reply yet. Retry uses the same session request.'; await load() }
+      if (!life.signal.aborted) { error(e); notice = e instanceof TerminalError ? e.message : 'No reply yet. Retry uses the same session request.'; await load() }
     } finally { activeRequests.delete(item.id); working = ''; phase = '' }
   }
   async function askDelete(draft: SessionDraft) { removing = draft; await tick(); deleteDialog?.showModal() }
@@ -310,7 +310,7 @@
     try {
       await deleteDraft(draft, signal()); generation++; drafts = (drafts ?? []).filter(d => d.id !== draft.id); pruneImages(drafts)
       removing = null; notice = 'Backlog item deleted.'
-    } catch (e) { error(e); notice = e instanceof Error ? e.message : "Couldn't delete that item."; removing = null; await load() }
+    } catch (e) { error(e); notice = e instanceof TerminalError ? e.message : "Couldn't delete that item."; removing = null; await load() }
     finally { deleteBusy = false }
   }
   onMount(() => {

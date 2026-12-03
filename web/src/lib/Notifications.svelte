@@ -2,9 +2,12 @@
   import Skeleton from './Skeleton.svelte'
   import { onMount } from 'svelte'
   import {
-    getNotificationPreferences, listNotifications, markNotificationsRead, saveNotificationPreferences,
+    ApiError, getNotificationPreferences, listNotifications, markNotificationsRead, saveNotificationPreferences, UnauthorizedError,
     type Notification, type NotificationPreference,
   } from './api'
+  // A request that never reached reet is a TypeError whose text is the browser's own; say it plainly instead.
+  const said = (e: unknown) => e instanceof ApiError || e instanceof UnauthorizedError ? e.message : "That didn't reach reet. Check your connection, then try again."
+
   import CollectionPanel from './CollectionPanel.svelte'
   import DevicePush from './DevicePush.svelte'
   import PageHeader from './PageHeader.svelte'
@@ -47,7 +50,7 @@
       unread = list.unread
       error = ''
     } catch (e) {
-      if (seq === feedSeq) loadError = e instanceof Error ? e.message : String(e)
+      if (seq === feedSeq) loadError = said(e)
     } finally {
       if (seq === feedSeq) loading = false
     }
@@ -65,7 +68,7 @@
       unread = list.unread
       error = ''
     } catch (e) {
-      if (seq === feedSeq) loadError = e instanceof Error ? e.message : String(e)
+      if (seq === feedSeq) loadError = said(e)
     } finally {
       if (seq === feedSeq) loading = false
     }
@@ -86,7 +89,7 @@
         if (unreadOnly) rows = rows.filter((row) => row.id !== n.id)
         onchange?.()
       } catch (e) {
-        error = e instanceof Error ? e.message : String(e)
+        error = said(e)
         return
       }
     }
@@ -99,7 +102,7 @@
       onchange?.()
       await loadFeed(unreadOnly)
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
+      error = said(e)
     }
   }
 
@@ -112,7 +115,7 @@
       prefs = r.preferences
       notice = r.done
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
+      error = said(e)
     } finally {
       saving = false
     }

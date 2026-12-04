@@ -12,6 +12,10 @@ import (
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
+// sessionEnded is what a person is told of a session that has stopped. The Session access dialog
+// (web/src/lib/SessionAccess.svelte) says it too; a test keeps the two together.
+const sessionEnded = "This session has ended, so it cannot take a message."
+
 // WorkerMessenger deliberately has no shell, GitHub, approval or model-setting
 // operation. It is supplied once before the server exposes its handlers.
 type WorkerMessenger interface {
@@ -139,6 +143,10 @@ func (s *Service) WorkerMessage(ctx context.Context, uid int64, kind, subject, s
 	blocked := ""
 	if err != nil {
 		blocked = "The worker channel is unavailable or unsupported. No instruction was queued."
+		// The channel is down because the session stopped, which the person can act on. The picker calls exited ended too.
+		if t, e := s.store.TerminalSessionFor(uid, session); e == nil && (t.State == terminalproto.Ended || t.State == terminalproto.Exited) {
+			blocked = sessionEnded + " No instruction was queued."
+		}
 	} else if status.Controls.Waiting {
 		blocked = "The worker needs human input or approval. No instruction was queued."
 	} else if status.Controls.Configuring {

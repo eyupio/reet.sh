@@ -25,6 +25,9 @@ type Skill struct {
 	URL          string   `json:"url,omitempty"`
 	Instructions string   `json:"instructions,omitempty"`
 	State        string   `json:"state,omitempty"`
+	// CannotLoad is why loading or choosing this skill would be refused, set on a
+	// recommendation so a client is not offered a choice that is then refused.
+	CannotLoad string `json:"cannotLoad,omitempty"`
 	// Tags and Favourite travel with a catalogue row for matching; neither
 	// changes the skill's content.
 	Tags      []string `json:"tags,omitempty"`

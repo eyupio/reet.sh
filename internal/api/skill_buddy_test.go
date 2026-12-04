@@ -133,6 +133,62 @@ func TestSkillBuddyMCPProgressiveLoadingAndAccountIsolation(t *testing.T) {
 	}
 }
 
+// A saved skill the load refuses (here, over 12,000 bytes) is recommended with
+// the reason, on the page and over MCP, and one that loads carries none.
+func TestRecommendationsSayWhyASavedSkillCannotBeLoaded(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	base := ""
+	for i, c := range []struct {
+		name string
+		size int
+	}{{"review-authentication-security-bugs-small", 500}, {"review-authentication-security-bugs-big", 13000}} {
+		w := store.PrivateSkillWrite{RequestID: strings.Repeat(string(rune('d'+i)), 32), ExpectedBase: &base, Name: c.name, Files: []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte("---\nname: " + c.name + "\ndescription: Checks a change\n---\n" + strings.Repeat("x", c.size))}}}
+		if _, err := f.st.SaveLibraryContentFor(f.uid, "", w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reasons := func(skills []map[string]any) map[string]string {
+		out := map[string]string{}
+		for _, sk := range skills {
+			if name, _ := sk["name"].(string); strings.HasPrefix(name, "review-authentication-security-bugs-") {
+				out[strings.TrimPrefix(name, "review-authentication-security-bugs-")], _ = sk["cannotLoad"].(string)
+			}
+		}
+		return out
+	}
+	check := func(where string, got map[string]string) {
+		t.Helper()
+		if len(got) != 2 || got["small"] != "" || !strings.Contains(got["big"], "too large for inline guidance") {
+			t.Fatalf("%s: reasons %v, want only the big one refused as too large", where, got)
+		}
+	}
+
+	access := mcpAccess{User: store.User{ID: f.uid, Role: "owner"}}
+	out, err := f.srv.s.executeMCPBuddy(access, "reet_recommend_skills", map[string]any{"task": "Review authentication security", "stage": "review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var viaMCP []map[string]any
+	for _, sk := range out["skills"].([]skillbuddy.Skill) {
+		viaMCP = append(viaMCP, map[string]any{"name": sk.Name, "cannotLoad": sk.CannotLoad})
+	}
+	check("mcp", reasons(viaMCP))
+
+	code, session, body := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "opencode", "structured": true, "trust": true, "dir": "/tmp", "title": "Review authentication security"}))
+	if code != 200 {
+		t.Fatalf("create %d %s", code, body)
+	}
+	code, page, body := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", map[string]any{"sessionId": session["id"].(string)})
+	if code != 200 {
+		t.Fatalf("recommend %d %s", code, body)
+	}
+	var viaPage []map[string]any
+	for _, sk := range page["skills"].([]any) {
+		viaPage = append(viaPage, sk.(map[string]any))
+	}
+	check("page", reasons(viaPage))
+}
+
 // A shelf id from reet_list_skills, or an unknown one, is not "a community
 // skill to add": the note says which ids a load takes.
 func TestSkillLoadSaysWhichIdsItTakes(t *testing.T) {

@@ -71,10 +71,10 @@
       <div class="matches" aria-busy={loading}>
         {#each (expanded ? shown : shown.slice(0, 2)) as skill (skill.id)}
           <article class:chosen={selected(skill)}>
-            <div class="skill-info"><span class="origin">{sourceName(skill.source) + (selected(skill) ? ` · ${receiptName(skill.state)}` : '')}</span><h4>{skill.name}</h4><p>{skill.reason}</p></div>
+            <div class="skill-info"><span class="origin">{sourceName(skill.source) + (selected(skill) ? ` · ${receiptName(skill.state)}` : '')}</span><h4>{skill.name}</h4><p>{skill.reason}</p>{#if skill.cannotLoad && !selected(skill)}<p>{skill.cannotLoad}</p>{/if}</div>
             {#if skill.source === 'community' || skill.source === 'curated'}<a class="btn quiet small" href={skill.url || '/community'}>Explore</a>
             {:else if skill.state === 'selected' && answer?.editable}<button class="text-button" disabled={busy || disabled} onclick={() => void inspect(skill)}>Read guidance</button><button class="text-button" disabled={busy || disabled} onclick={() => void choose(skill, true)}>Remove</button>
-            {:else}<button class="btn quiet small" disabled={busy || disabled} onclick={() => void inspect(skill)}>{selected(skill) ? 'Read guidance' : 'Review skill'}</button>{/if}
+            {:else if !skill.cannotLoad || selected(skill)}<button class="btn quiet small" disabled={busy || disabled} onclick={() => void inspect(skill)}>{selected(skill) ? 'Read guidance' : 'Review skill'}</button>{/if}
           </article>
         {/each}
       </div>

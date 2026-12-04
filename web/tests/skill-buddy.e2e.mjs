@@ -7,6 +7,7 @@ const shots=process.env.REET_UI_SCREENSHOTS||'/tmp/reet-skill-buddy'
 await mkdir(shots,{recursive:true})
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']})
 const now=Date.now()
+const tooLarge='This skill is too large for inline guidance. Use its installed version through Skills.'
 const unslop={id:'builtin:unslop',name:'Unslop',description:'Polish existing UX and UI while keeping the product character.',source:'builtin',revision:'reet-adaptation-1',reason:'Matches unslop, ux and ui in this task.',stage:'design',stages:['design','code','review'],instructions:'Inspect the UI. Preserve its character. Improve spacing, colour, icons, copy, type and layout. Check mobile, dark mode and keyboard access. Adapted from Unslop by Damir Sokolovsky, CC BY 4.0.'}
 const review={...unslop,id:'builtin:review',name:'Review the real behaviour',stage:'review',revision:'1',instructions:'Trace changed behaviour and report concrete findings.'}
 const records=Array.from({length:12},(_,i)=>({scope:i<6?`factory:outcome:a:${i}`:`session:s${i}`,sessionId:`s${i}`,stage:['design','code','review','test'][i%4],skill:{...(i%3?unslop:review),state:i%4===0?'suggested':i%3===0?'prepared':i%2===0?'selected':'drafted'},at:now-i*3600000}))
@@ -25,7 +26,7 @@ try{
    '/api/v2/gaffer/outcomes':{outcomes:[outcome]},
    '/api/v2/gaffer/providers':{providers:[],presets:[],available:true,canUseLocal:true,maxProviders:12},
    // Unslop starts removed from the stage: it must still be listed and selectable again.
-   '/api/v2/skill-buddy/recommendations':r=>{const body=r.postDataJSON();return{skills:[{...unslop,instructions:undefined,state:choices.some(c=>c.action==='selected')?'selected':'dismissed'}],stage:stages[body.stage??0].kind,editable:(body.stage??0)>0,scope:`factory:outcome:a:${body.stage??0}`,warnings:['The pin for library:archived-skill was skipped: that skill is not available here.']}},
+   '/api/v2/skill-buddy/recommendations':r=>{const body=r.postDataJSON();return{skills:[{...unslop,instructions:undefined,state:choices.some(c=>c.action==='selected')?'selected':'dismissed'},{...unslop,id:'library:big-audit',name:'Big audit',source:'personal',revision:'r1',reason:'Matches audit in this task.',instructions:undefined,cannotLoad:tooLarge}],stage:stages[body.stage??0].kind,editable:(body.stage??0)>0,scope:`factory:outcome:a:${body.stage??0}`,warnings:['The pin for library:archived-skill was skipped: that skill is not available here.']}},
    '/api/v2/skill-buddy/choose':r=>{const body=r.postDataJSON();choices.push(body);return{text:unslop.instructions,skill:unslop}},
   }})
   await w.page.goto(base+'/skill-insights')
@@ -63,6 +64,9 @@ try{
   // While nothing waits for the person the suggestions are one folded line, opened to read them.
   await buddy.getByRole('button',{name:'See skills',exact:true}).click()
   await expect(buddy.getByText('The pin for library:archived-skill was skipped: that skill is not available here.')).toBeVisible()
+  // A saved skill the load would refuse says why, and has no button that opens it only to fail.
+  await expect(buddy.getByText(tooLarge)).toBeVisible()
+  await expect(buddy.getByRole('button',{name:'Review skill',exact:true})).toHaveCount(1)
   await buddy.getByRole('button',{name:'Review skill',exact:true}).click()
   await expect(buddy.locator('pre')).toContainText('CC BY 4.0')
   await buddy.getByRole('button',{name:'Use for this stage'}).click()

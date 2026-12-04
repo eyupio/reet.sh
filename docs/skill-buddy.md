@@ -80,7 +80,10 @@ Two tools provide progressive loading:
    favourites matched, so these are plain recommendations: a Factory stage
    is given none of them. Only pinned or tag-matched personal skills (two at
    most) are attached to a stage, and `reet_get_factory_outcome` and
-   `reet_check_work_order` show which, by name and revision.
+   `reet_check_work_order` show which, by name and revision. A personal skill
+   that cannot be loaded (its SKILL.md is over 12,000 bytes, is missing, or the
+   copy is not Active) comes with `cannotLoad` saying why, and the Factory page
+   shows that reason in place of the **Review skill** button.
 2. `reet_load_skill`: fetch one selected system or Active personal skill's exact
    current instructions and revision.
 

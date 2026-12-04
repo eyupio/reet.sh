@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -926,5 +927,81 @@ func TestFetchTruncatedArchiveIsTooLarge(t *testing.T) {
 	f.archiveCap = int64(len(body)) // exactly its size is fine
 	if _, err := f.Fetch(context.Background(), ghRef("pdf")); err != nil {
 		t.Fatalf("an archive at the cap: %v", err)
+	}
+}
+
+// pathSource serves demoHandler under /user/demo, as a reet serves a hosted skill, and counts every request.
+func pathSource(t *testing.T) (Fetcher, ref.Ref, *[]string) {
+	t.Helper()
+	var mu sync.Mutex
+	var seen []string
+	mux := http.NewServeMux()
+	mux.Handle("/user/demo/", http.StripPrefix("/user/demo", demoHandler()))
+	f, r := wellKnownServer(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		mu.Lock()
+		seen = append(seen, req.URL.Path)
+		mu.Unlock()
+		mux.ServeHTTP(w, req)
+	}))
+	r.Source += "/user/demo"
+	r.ID = r.Source + "/demo"
+	r.URL = "https://" + r.Source
+	return f, r, &seen
+}
+
+func TestWellKnownFetchesFromAPathSource(t *testing.T) {
+	f, r, seen := pathSource(t)
+	res, err := f.Fetch(context.Background(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(paths(res.Files), ","); got != "SKILL.md,references/help.md" {
+		t.Fatalf("files = %s", got)
+	}
+	if res.Origin != r.URL {
+		t.Fatalf("origin = %s", res.Origin)
+	}
+	want := "/user/demo/.well-known/agent-skills/index.json,/user/demo/.well-known/agent-skills/demo/SKILL.md,/user/demo/.well-known/agent-skills/demo/references/help.md"
+	if got := strings.Join(*seen, ","); got != want {
+		t.Fatalf("requested %s; want %s", got, want)
+	}
+	r.Slug = "missing"
+	if _, err := f.Fetch(context.Background(), r); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a skill the index does not list: err = %v", err)
+	}
+}
+
+func TestWellKnownPathSourceRefusesUnsafeSegments(t *testing.T) {
+	f, r, seen := pathSource(t)
+	host, _, _ := strings.Cut(r.Source, "/")
+	for _, rest := range []string{
+		"/user/..", "/../demo", "/user/.", "/./demo", "/user/a@b", "/user/a?b", "/user/a#b", "/user/a b", `/user/a\b`,
+		"//demo", "/user/", "/user//demo", "/",
+	} {
+		r.Source = host + rest
+		if _, err := f.Fetch(context.Background(), r); !errors.Is(err, ErrNotFound) {
+			t.Errorf("source %q: err = %v, want ErrNotFound", r.Source, err)
+		}
+	}
+	for _, source := range []string{"/user/demo", "user@" + host + "/user/demo", host + "@evil.test/user/demo", "?" + host + "/user/demo", "#" + host + "/user/demo", ""} {
+		r.Source = source
+		if _, err := f.Fetch(context.Background(), r); !errors.Is(err, ErrNotFound) {
+			t.Errorf("source %q: err = %v, want ErrNotFound", source, err)
+		}
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("an unsafe source reached the server: %v", *seen)
+	}
+}
+
+func TestPathSourceRefusesNonPublicDestinationBeforeContact(t *testing.T) {
+	for _, source := range []string{"127.0.0.1:8443/user/demo", "10.0.0.5/user/demo", "internal.test/user/demo"} {
+		hits, proxy := proxyFixture(t, func(w http.ResponseWriter, r *http.Request) {})
+		f := Fetcher{proxy: proxy, lookup: fakeLookup(map[string]string{"internal.test": "10.1.2.3"})}
+		r := ref.Ref{Source: source, Slug: "demo", SourceType: "well-known"}
+		_, err := f.Fetch(context.Background(), r)
+		if err == nil || !strings.Contains(err.Error(), "may connect to") || hits.Load() != 0 {
+			t.Fatalf("%s: err = %v, proxy hits = %d", source, err, hits.Load())
+		}
 	}
 }

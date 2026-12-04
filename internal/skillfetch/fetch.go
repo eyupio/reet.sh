@@ -444,7 +444,7 @@ func (f Fetcher) github(ctx context.Context, source string, slugs []string) ([][
 }
 
 func (f Fetcher) wellKnown(ctx context.Context, r ref.Ref) ([]skillbundle.ContentFile, string, error) {
-	if r.Source == "" || strings.ContainsAny(r.Source, "/\\?#@ ") {
+	if !wellKnownSource(r.Source) {
 		return nil, "", ErrNotFound
 	}
 	root := "https://" + r.Source + "/.well-known/agent-skills/"
@@ -501,6 +501,25 @@ func (f Fetcher) wellKnown(ctx context.Context, r ref.Ref) ([]skillbundle.Conten
 		return files, r.URL, nil
 	}
 	return nil, "", ErrNotFound
+}
+
+// wellKnownSource reports whether source is a host, then any path segments (a skill hosted on another reet is
+// host/user/slug), that can be put in a request URL as it stands: no userinfo, query, fragment or empty or dotted segment.
+func wellKnownSource(source string) bool {
+	host, rest, hasPath := strings.Cut(source, "/")
+	const unsafe = `\?#@ `
+	if host == "" || strings.ContainsAny(host, unsafe) {
+		return false
+	}
+	if !hasPath {
+		return true
+	}
+	for _, seg := range strings.Split(rest, "/") {
+		if !safeSegment(seg) || strings.ContainsAny(seg, unsafe) {
+			return false
+		}
+	}
+	return true
 }
 
 // safeSegment reports whether name can be one path segment of a request.

@@ -221,6 +221,25 @@ func TestRestoreRederivesLinkAndRejectsBadIDs(t *testing.T) {
 	}
 }
 
+// A skill hosted on another reet is a well-known source with a path. A backup that holds one must restore, which
+// reads the identity back from the id alone.
+func TestRestoreRederivesASkillHostedOnAnotherReet(t *testing.T) {
+	s := newStore(t)
+	id := "skills.example.org/mia/checkout-flow/checkout-flow"
+	if err := s.Restore([]Skill{{ID: id, URL: "https://evil.example/x", Source: "evil", SourceType: "github"}}); err != nil {
+		t.Fatal(err)
+	}
+	k, _, _ := s.Get(id)
+	if k.Source != "skills.example.org/mia/checkout-flow" || k.Slug != "checkout-flow" || k.SourceType != "well-known" || k.URL != "https://skills.example.org/mia/checkout-flow" {
+		t.Fatalf("not re-derived: %+v", k)
+	}
+	for _, bad := range []string{"Skills.Example.org/mia/checkout-flow/checkout-flow", "skills.example.org/mia/checkout-flow/other", "skills.example.org/mia/../x/x"} {
+		if err := s.Restore([]Skill{{ID: bad}}); err == nil {
+			t.Errorf("Restore accepted id %q", bad)
+		}
+	}
+}
+
 func TestFlagChangeBumpsRecencyButReimportDoesNot(t *testing.T) {
 	s := newStore(t)
 	a, b := mustRef(t, "o/r/aaa"), mustRef(t, "o/r/bbb")

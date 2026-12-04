@@ -1,6 +1,9 @@
 package ref
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseInstallCommand(t *testing.T) {
 	want, _ := Parse("anthropics/skills/mcp-builder")
@@ -150,5 +153,101 @@ func TestParseAcceptsACommandThatAlsoNamesTheSkill(t *testing.T) {
 		if got, err := Parse(input); err == nil {
 			t.Errorf("%s: accepted as %+v", input, got)
 		}
+	}
+}
+
+func TestParseListEntry(t *testing.T) {
+	page, err := Parse("https://www.skills.sh/vercel-labs/skills/find-skills")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ParseListEntry("https://www.skills.sh/vercel-labs/skills/find-skills"); err != nil || got != page {
+		t.Errorf("a skills page = %+v, %v; want %+v", got, err, page)
+	}
+
+	want := Ref{
+		ID: "skills.example.org/mia/checkout-flow/checkout-flow", Source: "skills.example.org/mia/checkout-flow",
+		Slug: "checkout-flow", SourceType: "well-known", URL: "https://skills.example.org/mia/checkout-flow",
+	}
+	for _, in := range []string{
+		"https://skills.example.org/mia/checkout-flow",
+		"  https://skills.example.org/mia/checkout-flow/  ",
+		"https://Skills.Example.ORG/mia/checkout-flow",
+	} {
+		if got, err := ParseListEntry(in); err != nil || got != want {
+			t.Errorf("ParseListEntry(%q) = %+v, %v; want %+v", in, got, err, want)
+		}
+	}
+
+	withPort, err := ParseListEntry("https://skills.example.org:8443/mia/checkout-flow")
+	if err != nil || withPort.Source != "skills.example.org:8443/mia/checkout-flow" ||
+		withPort.ID != "skills.example.org:8443/mia/checkout-flow/checkout-flow" || withPort.URL != "https://skills.example.org:8443/mia/checkout-flow" {
+		t.Errorf("a host with a port = %+v, %v", withPort, err)
+	}
+
+	for _, in := range []string{
+		"",
+		"http://skills.example.org/mia/checkout-flow",
+		"ftp://skills.example.org/mia/checkout-flow",
+		"https://github.com/a/b",
+		"https://skills.sh/a/b",
+		"https://www.skills.sh/a/b",
+		"https://skills.example.org/mia/checkout-flow/extra",
+		"https://skills.example.org/mia",
+		"https://skills.example.org/",
+		"https://skills.example.org",
+		"https://user@skills.example.org/mia/checkout-flow",
+		"https://user:pass@skills.example.org/mia/checkout-flow",
+		"https://skills.example.org/mia/checkout-flow?x=1",
+		"https://skills.example.org/mia/checkout-flow?",
+		"https://skills.example.org/mia/checkout-flow#top",
+		"https://skills.example.org/mia/checkout-flow#",
+		"https://localhost/mia/checkout-flow",
+		"https://skills.example.org./mia/checkout-flow",
+		"https://skills..example.org/mia/checkout-flow",
+		"https://[::ffff:10.0.0.1]/mia/checkout-flow",
+		"https://skills.example.org/mia/..",
+		"https://skills.example.org/../checkout-flow",
+		"https://skills.example.org/mia/check%2Fout",
+		"https://skills.example.org/mia/check%3Fout",
+		"https://skills.example.org/mia/check out",
+		"https://skills.example.org/mia/@checkout",
+	} {
+		if got, err := ParseListEntry(in); err == nil {
+			t.Errorf("ParseListEntry(%q) = %+v; want an error", in, got)
+		}
+	}
+}
+
+// A skill hosted on another reet is stored under an id of four parts whose first has a dot. A GitHub skill has
+// three parts and a hosted one starts with "hosted", so no input can give one the id of another, and parsing the
+// stored id again (a backup restore and a refresh both do) must give the same skill back.
+func TestParseListEntryIDIsStableAndApartFromOtherIDs(t *testing.T) {
+	r, err := ParseListEntry("https://skills.example.org/mia/checkout-flow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Parse(r.ID); err != nil || got != r {
+		t.Errorf("Parse(%q) = %+v, %v; want %+v", r.ID, got, err, r)
+	}
+	gh, _ := Parse("anthropics/skills/mcp-builder")
+	hosted, _ := ParseAt("https://reet.sh/alice/demo", "reet.sh")
+	site, _ := Parse("open.feishu.cn/lark-doc")
+	first, _, _ := strings.Cut(r.ID, "/")
+	if strings.Count(r.ID, "/") != 3 || !strings.Contains(first, ".") {
+		t.Errorf("id %q is not four parts with a dotted first", r.ID)
+	}
+	for _, other := range []Ref{gh, hosted, site} {
+		if other.ID == r.ID {
+			t.Errorf("id %q is also the id of %+v", r.ID, other)
+		}
+	}
+	for _, in := range []string{"a.b/c/d/e", "skills.example.org/mia/one/two", "localhost/mia/x/x", "github.com/a/b/b", "hosted/reet.sh/alice/demo"} {
+		if got, err := Parse(in); err != nil || got.SourceType != "github" {
+			t.Errorf("Parse(%q) = %+v, %v; want a github ref as before", in, got, err)
+		}
+	}
+	if got, err := ParseAt("https://reet.sh/alice/demo", "reet.sh"); err != nil || got.SourceType != "hosted" || got.ID != "hosted/reet.sh/alice/demo" {
+		t.Errorf("a skill on the current host = %+v, %v; want hosted", got, err)
 	}
 }

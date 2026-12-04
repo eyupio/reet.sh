@@ -87,7 +87,11 @@ func (s *server) readImportList(r *http.Request, address string) (skillfetch.Lis
 	case len(l.Skills)+len(l.Rejected) > skillfetch.MaxListSkills: // however it was read, it is not cut short
 		return skillfetch.List{}, errListOverCap
 	}
-	l.Skills = s.importRefs(r, l.Skills)
+	skills, rejected, err := s.importRefs(r, l.Skills)
+	if err != nil {
+		return skillfetch.List{}, err
+	}
+	l.Skills, l.Rejected = skills, append(l.Rejected, rejected...)
 	return l, nil
 }
 
@@ -104,53 +108,71 @@ func (s *server) readOwnList(r *http.Request, a skillfetch.ListAddress) (skillfe
 	}
 	l := skillfetch.List{Name: d.Name, Description: d.Description, Origin: hostKey(a.Host)}
 	for _, k := range d.Skills {
-		rf, ok := s.ownRef(r, k.URL)
-		if !ok {
-			parsed, err := ref.ParseListEntry(k.URL)
-			if err != nil {
-				l.Rejected = append(l.Rejected, cmp.Or(k.Name, k.Slug))
-				continue
-			}
-			rf = parsed
+		rf, own, err := s.ownRef(r, k.URL)
+		if !own {
+			rf, err = ref.ParseListEntry(k.URL)
+		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return skillfetch.List{}, err
+		}
+		if err != nil {
+			l.Rejected = append(l.Rejected, cmp.Or(k.Name, k.Slug))
+			continue
 		}
 		l.Skills = append(l.Skills, rf)
 	}
 	return l, nil
 }
 
-// ownRef is the hosted ref of a skill's address when it is on this server, named as hostedRef names it, so that the skill
-// has the one catalogue id however the address is written. Any other address is not this server's.
-func (s *server) ownRef(r *http.Request, address string) (ref.Ref, bool) {
+// ownRef says what an address is to this server. own is whether it is the address of a skill on this server, whoever
+// has it. Then rf is the hosted ref, named as hostedRef names it, so that the skill has the one catalogue id however the
+// address is written, and err is store.ErrNotFound when no one has published that skill here, as add by link requires, so
+// that a list naming a skill that is not here, or a draft, cannot make a catalogue row for it. Any other err is the
+// store's. An address that is not this server's is not own, and is for the caller to read as any other.
+func (s *server) ownRef(r *http.Request, address string) (rf ref.Ref, own bool, err error) {
 	u, err := url.Parse(strings.TrimSpace(address))
 	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !s.ownHost(r, u.Host) {
-		return ref.Ref{}, false
+		return ref.Ref{}, false, nil
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	if len(parts) != 2 {
-		return ref.Ref{}, false
+		return ref.Ref{}, false, nil
 	}
-	rf, err := s.hostedRef(r, parts[0], parts[1])
-	return rf, err == nil && rf.SourceType == "hosted"
+	if rf, err = s.hostedRef(r, parts[0], parts[1]); err != nil || rf.SourceType != "hosted" {
+		return ref.Ref{}, false, nil // not a name a skill could have
+	}
+	if _, err = s.st.PublishedHostedSummary(parts[0], parts[1], false); err != nil {
+		return ref.Ref{}, true, err
+	}
+	return rf, true, nil
 }
 
-// importRefs makes the refs of a list the ones to add: a skill read as another reet's whose address is on this server
-// is this server's hosted skill, which is the one catalogue row it has, and the first of any two with one id is the one
-// kept.
-func (s *server) importRefs(r *http.Request, skills []ref.Ref) []ref.Ref {
-	out := make([]ref.Ref, 0, len(skills))
+// importRefs makes the refs of a list the ones to add. A skill read as another reet's whose address is on this server is
+// this server's hosted skill, which is the one catalogue row it has, if it is published here; if it is not, it is one that
+// cannot be added, named by its slug, and never a path source for the same address. The first of any two refs with one id
+// is the one kept.
+func (s *server) importRefs(r *http.Request, skills []ref.Ref) (kept []ref.Ref, rejected []string, err error) {
+	kept = make([]ref.Ref, 0, len(skills))
 	seen := map[string]bool{}
 	for _, rf := range skills {
 		if rf.SourceType == "well-known" {
-			if own, ok := s.ownRef(r, rf.URL); ok {
+			own, isOwn, err := s.ownRef(r, rf.URL)
+			switch {
+			case !isOwn:
+			case errors.Is(err, store.ErrNotFound):
+				rejected = append(rejected, rf.Slug)
+				continue
+			case err != nil:
+				return nil, nil, err
+			default:
 				rf = own
 			}
 		}
 		if !seen[rf.ID] {
 			seen[rf.ID] = true
-			out = append(out, rf)
+			kept = append(kept, rf)
 		}
 	}
-	return out
+	return kept, rejected, nil
 }
 
 // listImportHash pins what was reviewed: the ids, in the list's order. Nothing else about a skill can change what is

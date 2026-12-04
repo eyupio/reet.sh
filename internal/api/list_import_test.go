@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -190,6 +191,34 @@ func (e *importEnv) onShelf(who string, ids ...string) map[string]bool {
 		e.t.Fatal(err)
 	}
 	return have
+}
+
+// publish saves one of alice's hosted skills, published or a draft; it is what makes an address of hers on this server
+// the address of a skill that exists here.
+func (e *importEnv) publish(slug string, published bool) {
+	e.t.Helper()
+	alice := e.users["alice"].ID
+	if err := e.st.ClaimPublishingUsername(alice, "alice"); err != nil {
+		e.t.Fatal(err)
+	}
+	content := "---\nname: " + slug + "\ndescription: The skill " + slug + ".\n---\n\nInstructions.\n"
+	if _, err := e.st.SaveHostedSkill(alice, store.HostedSkill{Slug: slug, Content: content, Published: published}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// inCatalogue reports which of the ids have a row in the catalogue every account shares.
+func (e *importEnv) inCatalogue(ids ...string) []string {
+	e.t.Helper()
+	found := []string{}
+	for _, id := range ids {
+		if _, ok, err := e.st.Get(id); err != nil {
+			e.t.Fatal(err)
+		} else if ok {
+			found = append(found, id)
+		}
+	}
+	return found
 }
 
 // newList makes alice's list of the given visibility holding the skills, which are put in the catalogue as they are.
@@ -559,6 +588,7 @@ func TestListImportMakesTheSkillsOfThisServerHosted(t *testing.T) {
 	}
 	t.Run("a list from another server", func(t *testing.T) {
 		e := newImportEnv(t)
+		e.publish("mine", true)
 		e.reader.set(otherHost, otherSlug, skillfetch.List{Name: "Mixed", Skills: []ref.Ref{
 			entry(t, "https://"+e.host()+"/alice/mine"),
 			entry(t, "https://"+otherHost+"/zed/theirs"),
@@ -567,6 +597,7 @@ func TestListImportMakesTheSkillsOfThisServerHosted(t *testing.T) {
 	})
 	t.Run("a list from another server, written with the default port", func(t *testing.T) {
 		e := newImportEnv(t, WithPublicURL("https://reet.example.net"))
+		e.publish("mine", true)
 		e.reader.set(otherHost, otherSlug, skillfetch.List{Name: "Mixed", Skills: []ref.Ref{
 			entry(t, "https://reet.example.net:443/alice/mine"),
 			entry(t, "https://"+otherHost+"/zed/theirs"),
@@ -575,6 +606,7 @@ func TestListImportMakesTheSkillsOfThisServerHosted(t *testing.T) {
 	})
 	t.Run("a list on this server", func(t *testing.T) {
 		e := newImportEnv(t)
+		e.publish("mine", true)
 		list := e.newList("public",
 			// A server without https stores the address it is reached by, which is not an https one.
 			ref.Ref{ID: "hosted/" + e.host() + "/alice/mine", Source: e.host() + "/alice", Slug: "mine", SourceType: "hosted", URL: "http://" + e.host() + "/alice/mine"},
@@ -585,36 +617,151 @@ func TestListImportMakesTheSkillsOfThisServerHosted(t *testing.T) {
 	})
 }
 
-// Only the address of one skill on this server is a hosted skill's: not a longer path, a query, a user, or another host.
+// Only the address of one published skill on this server is a hosted skill's: not a longer path, a query, a user, another
+// host, or a skill that is not published here.
 func TestListImportOwnRefIsOnlyForASkillAddressHere(t *testing.T) {
 	e := newImportEnv(t, WithPublicURL("https://reet.example.net"))
+	e.publish("mine", true)
+	e.publish("draft", false)
 	req := httptest.NewRequest("GET", "/", nil)
 	req.Host = e.host()
-	for address, want := range map[string]string{
-		"https://reet.example.net/alice/mine":      "hosted/reet.example.net/alice/mine",
-		"https://REET.example.net:443/alice/mine/": "hosted/reet.example.net/alice/mine",
-		"http://" + e.host() + "/alice/mine":       "hosted/reet.example.net/alice/mine", // reached by another name, it has the one id
-		"https://reet.example.net/alice/mine/more": "",
-		"https://reet.example.net/alice":           "",
-		"https://reet.example.net/alice/mine?x=1":  "",
-		"https://reet.example.net/alice/mine#top":  "",
-		"https://me@reet.example.net/alice/mine":   "",
-		"https://reet.example.net/a%2Fb/mine":      "",
-		"https://reet.example.net/../mine":         "",
-		"https://reet.example.net:8443/alice/mine": "",
-		"https://other.example/alice/mine":         "",
-		"":                                         "",
+	const mine = "hosted/reet.example.net/alice/mine"
+	for address, want := range map[string]struct {
+		id  string
+		own bool
+		err error
+	}{
+		"https://reet.example.net/alice/mine":      {mine, true, nil},
+		"https://REET.example.net:443/alice/mine/": {mine, true, nil},
+		"http://" + e.host() + "/alice/mine":       {mine, true, nil}, // reached by another name, it has the one id
+		"https://reet.example.net/alice/draft":     {"", true, store.ErrNotFound},
+		"https://reet.example.net/alice/absent":    {"", true, store.ErrNotFound},
+		"https://reet.example.net/nobody/mine":     {"", true, store.ErrNotFound},
+		"https://reet.example.net/alice/mine/more": {},
+		"https://reet.example.net/alice":           {},
+		"https://reet.example.net/alice/mine?x=1":  {},
+		"https://reet.example.net/alice/mine#top":  {},
+		"https://me@reet.example.net/alice/mine":   {},
+		"https://reet.example.net/a%2Fb/mine":      {},
+		"https://reet.example.net/../mine":         {},
+		"https://reet.example.net:8443/alice/mine": {},
+		"https://other.example/alice/mine":         {},
+		"":                                         {},
 	} {
-		rf, ok := e.api.s.ownRef(req, address)
-		if got := rf.ID; ok != (want != "") || got != want {
-			t.Errorf("%q: %q, %v; want %q", address, got, ok, want)
+		rf, own, err := e.api.s.ownRef(req, address)
+		if rf.ID != want.id || own != want.own || !errors.Is(err, want.err) || (want.err == nil && err != nil) {
+			t.Errorf("%q: %q, %v, %v; want %+v", address, rf.ID, own, err, want)
 		}
+	}
+}
+
+// An address on this server is only a hosted skill's when the skill is published here, as for add by link. One that is
+// not, a draft or one that was never made, cannot be added, is shown as such, and never makes a catalogue row, for a
+// list that is another server's to write.
+func TestListImportRejectsAnOwnAddressOfASkillNotPublishedHere(t *testing.T) {
+	e := newImportEnv(t)
+	e.publish("live", true)
+	e.publish("draft", false)
+	own := func(path string) ref.Ref { return entry(t, "https://"+e.host()+path) }
+	l := skillfetch.List{Name: "Mixed", Skills: []ref.Ref{
+		own("/alice/live"),
+		own("/alice/draft"),
+		entry(t, "https://"+otherHost+"/mia/theirs"),
+		own("/alice/never-made"),
+		own("/nobody/at-all"),
+		entry(t, "https://www.skills.sh/anthropics/skills/ui-polish"),
+	}}
+	l.Rejected = []string{"did not parse"}
+	e.reader.set(otherHost, otherSlug, l)
+
+	d := e.mustPreview("bob", otherPage)
+	got := []string{}
+	for _, sk := range d.Skills {
+		got = append(got, sk.Name+" "+sk.Kind)
+	}
+	if want := []string{"live this reet", "theirs another reet", "ui-polish GitHub"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("skills: %v, want %v", got, want)
+	}
+	if want := []string{"did not parse", "draft", "never-made", "at-all"}; !reflect.DeepEqual(d.Rejected, want) || d.NewCount != 3 {
+		t.Fatalf("rejected %v, new %d", d.Rejected, d.NewCount)
+	}
+	if want := listImportHash([]ref.Ref{{ID: "hosted/" + e.host() + "/alice/live"}, {ID: otherHost + "/mia/theirs/theirs"}, {ID: "anthropics/skills/ui-polish"}}); d.Hash != want {
+		t.Fatalf("the hash covers what cannot be added: %s", d.Hash)
+	}
+	if code, body := e.importList("bob", otherPage, "active", d.Hash); code != 200 || !strings.Contains(body, `"added":3`) {
+		t.Fatalf("add: %d %s", code, body)
+	}
+	if lib := e.library("bob"); len(lib) != 3 || lib["live"].Name == "" || lib["theirs"].Name == "" || lib["ui-polish"].Name == "" {
+		t.Fatalf("library: %+v", lib)
+	}
+	// Neither as the hosted skill it claims to be nor as a path source: no row, for anyone.
+	var rows []string
+	for _, p := range []string{"/alice/draft", "/alice/never-made", "/nobody/at-all"} {
+		rows = append(rows, "hosted/"+e.host()+p, e.host()+p+p[strings.LastIndex(p, "/"):])
+	}
+	if found := e.inCatalogue(rows...); len(found) != 0 {
+		t.Fatalf("catalogue rows were made for skills that are not published here: %v", found)
+	}
+	// Published, the draft is the hosted skill.
+	e.publish("draft", true)
+	d = e.mustPreview("bob", otherPage)
+	if len(d.Skills) != 4 || d.Skills[1].Name != "draft" || d.Skills[1].Kind != "this reet" || len(d.Rejected) != 3 {
+		t.Fatalf("after publishing: %+v", d)
+	}
+	// Every entry counts against the cap, whether it can be added or not.
+	big := skillfetch.List{Name: "Too many"}
+	for i := 0; i <= skillfetch.MaxListSkills; i++ {
+		big.Skills = append(big.Skills, own(fmt.Sprintf("/alice/absent-%d", i)))
+	}
+	e.reader.set(otherHost, otherSlug, big)
+	if code, body := e.preview("bob", otherPage); code != 400 || !strings.Contains(body, "more than 200 skills") {
+		t.Fatalf("201 entries: %d %s", code, body)
+	}
+}
+
+// The same rule when the list is on this server: a skill on it that was published and since is not, and a row for a skill
+// that was never here, are shown as ones that cannot be added.
+func TestListImportRejectsAnOwnSkillOnALocalListThatIsNoLongerPublished(t *testing.T) {
+	e := newImportEnv(t)
+	e.publish("kept", true)
+	e.publish("gone", true)
+	list := e.newList("public")
+	for _, slug := range []string{"kept", "gone"} {
+		if code, body := e.as("alice", "POST", fmt.Sprintf("/api/v2/lists/%d/skills", list.ID), map[string]string{"input": e.srv.URL + "/alice/" + slug}); code != 200 {
+			t.Fatalf("adding %s to the list: %d %s", slug, code, body)
+		}
+	}
+	// A row some other way made, for a skill that is not here.
+	ghost := ref.Ref{ID: "hosted/" + e.host() + "/nobody/ghost", Source: e.host() + "/nobody", Slug: "ghost", SourceType: "hosted", URL: "https://" + e.host() + "/nobody/ghost"}
+	if err := e.st.EnsureSkill(ghost); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.AddListSkill(list.ID, ghost.ID, "", e.users["alice"].ID); err != nil {
+		t.Fatal(err)
+	}
+	e.publish("gone", false)
+
+	address := "https://" + e.host() + "/l/" + list.Slug
+	d := e.mustPreview("bob", address)
+	if len(d.Skills) != 1 || d.Skills[0].Name != "kept" || d.Skills[0].Kind != "this reet" || d.NewCount != 1 || !reflect.DeepEqual(d.Rejected, []string{"gone", "ghost"}) {
+		t.Fatalf("preview: %+v", d)
+	}
+	if code, body := e.importList("bob", address, "active", d.Hash); code != 200 || !strings.Contains(body, `"added":1`) {
+		t.Fatalf("add: %d %s", code, body)
+	}
+	if have := e.onShelf("bob", "hosted/"+e.host()+"/alice/kept", "hosted/"+e.host()+"/alice/gone", ghost.ID); len(have) != 1 || !have["hosted/"+e.host()+"/alice/kept"] {
+		t.Fatalf("shelf: %v", have)
+	}
+	// Nor did either become a path source: the rows that were there are the only ones.
+	if found := e.inCatalogue(e.host()+"/alice/gone/gone", e.host()+"/nobody/ghost/ghost"); len(found) != 0 {
+		t.Fatalf("path-source rows were made: %v", found)
 	}
 }
 
 // A list that names one skill twice, however it spells it, shows and adds it once, and the hash is of what was shown.
 func TestListImportDedupes(t *testing.T) {
 	e := newImportEnv(t, WithPublicURL("https://reet.example.net"))
+	e.publish("mine", true)
 	l := skillfetch.List{Name: "Twice", Skills: []ref.Ref{
 		entry(t, "https://www.skills.sh/anthropics/skills/ui-polish"),
 		entry(t, "https://reet.example.net/alice/mine"),

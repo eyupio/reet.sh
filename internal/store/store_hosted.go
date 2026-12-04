@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -569,6 +570,53 @@ func (s *Store) PublishedHostedSkill(username, slug string) (HostedSkill, error)
 		err = ErrNotFound
 	}
 	return sk, err
+}
+
+// HostedSummary is a published skill without its bundle: what an agent-skills index says of it.
+type HostedSummary struct {
+	Slug        string
+	Description string
+	// Files is SKILL.md and each supporting file by name, sorted, as an index lists them. It is nil unless asked for.
+	Files []string
+}
+
+// PublishedHostedSummary is PublishedHostedSkill without the bytes: no content and no file is read into Go. With
+// withFiles the supporting files are named, by SQLite itself reading the names out of the stored bundle; without it
+// the bundle is not read at all. The skill is found as PublishedHostedSkill finds it, so the two never disagree.
+func (s *Store) PublishedHostedSummary(username, slug string, withFiles bool) (HostedSummary, error) {
+	var sum HostedSummary
+	var names string
+	err := s.db.QueryRow(`SELECT h.slug,h.description,CASE WHEN ? THEN (SELECT json_group_array(j.key) FROM json_each(h.files) j WHERE json_type(h.files)='object') ELSE '[]' END FROM hosted_skills h JOIN publishers p ON p.user_id=h.user_id JOIN users u ON u.id=p.user_id WHERE p.username=? AND h.slug=? AND h.published=1 AND u.disabled_at=0 AND `+hostedNotDeleted, withFiles, username, slug).Scan(&sum.Slug, &sum.Description, &names)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sum, ErrNotFound
+	}
+	if err != nil {
+		return sum, err
+	}
+	if withFiles {
+		var supporting []string
+		if err := json.Unmarshal([]byte(names), &supporting); err != nil {
+			return sum, err
+		}
+		sum.Files = indexFiles(supporting)
+	}
+	return sum, nil
+}
+
+// indexFiles is what an agent-skills index lists for a skill: SKILL.md and each supporting file, sorted.
+func indexFiles(supporting []string) []string {
+	files := append([]string{"SKILL.md"}, supporting...)
+	sort.Strings(files)
+	return files
+}
+
+// IndexFiles is the files an agent-skills index lists for the skill.
+func (sk HostedSkill) IndexFiles() []string {
+	supporting := make([]string, 0, len(sk.Files))
+	for name := range sk.Files {
+		supporting = append(supporting, name)
+	}
+	return indexFiles(supporting)
 }
 
 // PublishedHostedSkillRef is the public address of a published skill.

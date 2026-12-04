@@ -1,6 +1,8 @@
 package store
 
 import (
+	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -291,5 +293,73 @@ func TestHostedHideAndDeleteCoverEveryAddress(t *testing.T) {
 	}
 	if got := hidden(); len(got) != 2 || !got[public.ID] || !got[local.ID] {
 		t.Fatalf("hidden after delete: %v", got)
+	}
+}
+
+// The summary names a skill's files without the bundle coming into Go: with the stored bundle made one that cannot be
+// decoded, the full read fails and the summary does not.
+func TestPublishedHostedSummaryNamesFilesWithoutTheBundle(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	alice, err := st.CreateUser("alice@example.com", "Alice", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ClaimPublishingUsername(alice.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{"references/help.md": []byte("Help"), "assets/data.bin": {0, 255}, `notes/say "hi".md`: []byte("x"), "références.md": []byte("y")}
+	save := func(slug string, published bool, files map[string][]byte) {
+		t.Helper()
+		sk := HostedSkill{Slug: slug, Content: "---\nname: " + slug + "\ndescription: About " + slug + "\n---\n\nInstructions\n", Published: published, Files: files}
+		if _, err := st.SaveHostedSkill(alice.ID, sk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("demo", true, files)
+	save("bare", true, nil)
+	save("draft", false, files)
+
+	full, err := st.PublishedHostedSkill("alice", "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := st.PublishedHostedSummary("alice", "demo", true)
+	if err != nil || sum.Slug != "demo" || sum.Description != "About demo" || !reflect.DeepEqual(sum.Files, full.IndexFiles()) || len(sum.Files) != 5 || sum.Files[0] != "SKILL.md" {
+		t.Fatalf("summary with files: %+v %v, the skill's own %v", sum, err, full.IndexFiles())
+	}
+	if sum, err = st.PublishedHostedSummary("alice", "demo", false); err != nil || sum.Description != "About demo" || sum.Files != nil {
+		t.Fatalf("summary without files: %+v %v", sum, err)
+	}
+	if sum, err = st.PublishedHostedSummary("alice", "bare", true); err != nil || !reflect.DeepEqual(sum.Files, []string{"SKILL.md"}) {
+		t.Fatalf("a skill with no supporting files: %+v %v", sum, err)
+	}
+	// Found as the full read finds it: published, an author who is not disabled, and the right name.
+	for _, c := range []struct{ user, slug string }{{"alice", "draft"}, {"alice", "nothing"}, {"bob", "demo"}} {
+		if _, err := st.PublishedHostedSummary(c.user, c.slug, true); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s/%s: %v, want ErrNotFound", c.user, c.slug, err)
+		}
+	}
+	if err := st.SetUserDisabled(alice.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.PublishedHostedSummary("alice", "demo", false); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a disabled author's skill: %v, want ErrNotFound", err)
+	}
+	if err := st.SetUserDisabled(alice.ID, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := st.db.Exec(`UPDATE hosted_skills SET files='[]' WHERE slug='demo'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.PublishedHostedSkill("alice", "demo"); err == nil {
+		t.Fatal("the full read of an undecodable bundle worked")
+	}
+	if sum, err = st.PublishedHostedSummary("alice", "demo", true); err != nil || !reflect.DeepEqual(sum.Files, []string{"SKILL.md"}) {
+		t.Fatalf("summary of an undecodable bundle: %+v %v", sum, err)
 	}
 }

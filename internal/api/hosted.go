@@ -376,17 +376,7 @@ func (s *server) hostedIndex(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, 200, map[string]any{"skills": []any{map[string]any{"name": sk.Slug, "description": sk.Description, "files": hostedFileNames(sk)}}})
-}
-
-// hostedFileNames is every file the index lists for a skill: SKILL.md and its supporting files, by name.
-func hostedFileNames(sk store.HostedSkill) []string {
-	files := []string{"SKILL.md"}
-	for name := range sk.Files {
-		files = append(files, name)
-	}
-	sort.Strings(files)
-	return files
+	writeJSON(w, 200, map[string]any{"skills": []any{map[string]any{"name": sk.Slug, "description": sk.Description, "files": sk.IndexFiles()}}})
 }
 
 func (s *server) hostedFile(w http.ResponseWriter, r *http.Request) {

@@ -426,3 +426,68 @@ func TestListIndexKnowsTheServerByItsPublicAddress(t *testing.T) {
 		}
 	}
 }
+
+// A bundle's bytes are read for the one file asked for and for nothing else. Skill b's stored bundle is made one a full
+// read cannot decode, so any read of it as a whole fails: the list JSON, the count and the index, which need only
+// descriptions and file names, still answer, and a file of skill a is served without b being touched.
+func TestListIndexAndCountReadNoBundles(t *testing.T) {
+	e := newListIndexEnv(t)
+	e.publish("alice", "reet-a", "Skill a.", map[string][]byte{"references/help.md": []byte("Help")})
+	e.publish("alice", "reet-b", "Skill b.", map[string][]byte{"references/other.md": []byte("Other")})
+	list := e.newList("public")
+	e.add(list.ID, e.srv.URL+"/alice/reet-a")
+	e.add(list.ID, e.srv.URL+"/alice/reet-b")
+	e.sql(`UPDATE hosted_skills SET files='[]' WHERE slug='reet-b'`)
+	if _, err := e.st.PublishedHostedSkill("alice", "reet-b"); err == nil {
+		t.Fatal("the full read of the corrupted bundle worked, so this test proves nothing")
+	}
+
+	_, body, _ := e.get("/api/v2/public/lists/" + list.Slug)
+	var detail store.ListDetail
+	if err := json.Unmarshal([]byte(body), &detail); err != nil || detail.Installable != 2 {
+		t.Fatalf("public list: %v %s", err, body)
+	}
+	if got := listDetail(t, e, list.ID).Installable; got != 2 {
+		t.Fatalf("list as its owner reads it: installable %d", got)
+	}
+	doc := e.index(list.Slug)
+	if !reflect.DeepEqual(indexNames(doc), []string{"reet-a", "reet-b"}) || !reflect.DeepEqual(doc.Skills[0].Files, []string{"SKILL.md", "references/help.md"}) {
+		t.Fatalf("index: %+v", doc)
+	}
+	base := "/l/" + list.Slug + "/.well-known/agent-skills/"
+	if code, body, _ := e.get(base + "reet-a/references/help.md"); code != 200 || body != "Help" {
+		t.Fatalf("a file of skill a: %d %q", code, body)
+	}
+	// Its own bundle is the one the file route reads, so a file of skill b is where the damage shows.
+	if code, _, _ := e.get(base + "reet-b/SKILL.md"); code != 500 {
+		t.Fatalf("a file of the skill with the unreadable bundle: %d, want 500", code)
+	}
+}
+
+// Past maxListIndexSkills a list's skills are not examined: not in the index, not counted, not served.
+func TestListIndexExaminesAtMostTwoHundredSkills(t *testing.T) {
+	e := newListIndexEnv(t)
+	list := e.newList("public")
+	for i := 0; i < maxListIndexSkills-1; i++ {
+		e.addRow(list.ID, "reet.example.org", "zed", fmt.Sprintf("other-%d", i))
+	}
+	e.add(list.ID, e.publish("alice", "reet-in", "The last one examined.", nil))
+	e.add(list.ID, e.publish("alice", "reet-past", "One past the ceiling.", nil))
+	if got := len(listDetail(t, e, list.ID).Skills); got != maxListIndexSkills+1 {
+		t.Fatalf("the list holds %d skills, want %d", got, maxListIndexSkills+1)
+	}
+
+	if got := indexNames(e.index(list.Slug)); !reflect.DeepEqual(got, []string{"reet-in"}) {
+		t.Fatalf("index names: %v", got)
+	}
+	if got := listDetail(t, e, list.ID).Installable; got != 1 {
+		t.Fatalf("installable %d, want 1", got)
+	}
+	base := "/l/" + list.Slug + "/.well-known/agent-skills/"
+	if code, _, _ := e.get(base + "reet-in/SKILL.md"); code != 200 {
+		t.Fatalf("a skill at the ceiling: %d", code)
+	}
+	if code, _, _ := e.get(base + "reet-past/SKILL.md"); code != 404 {
+		t.Fatalf("a skill past the ceiling: %d", code)
+	}
+}

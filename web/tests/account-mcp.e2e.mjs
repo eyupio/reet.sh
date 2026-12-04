@@ -124,7 +124,7 @@ try {
       const box = row.getByRole('checkbox', { name: 'May choose the crew for Factory work' })
       // Off until the person allows it, beside the merge switch, and only a management connection has it.
       await expect(box).not.toBeChecked()
-      await expect(box).toHaveAccessibleDescription('When this connection starts Factory work, the crew its work order names is applied, only with agents, models and efforts the project’s machine can run. Your saved crew is never changed.')
+      await expect(box).toHaveAccessibleDescription('When this connection starts Factory work, the crew its work order names is applied. It can also change the agent, model and effort of a stage that has not started. Both only use agents, models and efforts the project’s machine can run. Your saved crew is never changed.')
       await expect(panel(page).getByRole('checkbox', { name: 'May choose the crew for Factory work' })).toHaveCount(1)
       const merge = await row.getByRole('checkbox', { name: 'May approve Factory merges' }).boundingBox(), crew = await box.boundingBox()
       expect(crew.y).toBeGreaterThan(merge.y)

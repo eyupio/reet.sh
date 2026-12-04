@@ -27,7 +27,7 @@ var mcpFactoryWrites = map[string]bool{
 	"reet_move_pipeline_on": true, "reet_retry_pipeline": true, "reet_set_pipeline_merge": true,
 	"reet_approve_pipeline_merge": true, "reet_stop_outcome": true, "reet_archive_outcome": true, "reet_report_outcome": true,
 	"reet_start_outcome": true, "reet_add_pipelines": true, "reet_tell_pipeline_agent": true, "reet_send_pipeline_back": true,
-	"reet_answer_pipeline_agent": true, "reet_decide_delivery": true,
+	"reet_answer_pipeline_agent": true, "reet_decide_delivery": true, "reet_set_pipeline_stage": true,
 }
 
 // mcpFactoryDecisions are the tools that take a decision the person is waited
@@ -533,6 +533,15 @@ func (s *server) executeMCPFactory(ctx context.Context, access mcpAccess, name s
 	if mcpFactoryDecisions[name] && !browser && !access.Connection.FactoryDecisions {
 		return nil, errors.New("This connection may not answer stage agents or decide delivery reviews. Do it in reet, or allow Factory decisions for this connection under Account → MCP access. Nothing was changed.")
 	}
+	// Changing a stage's agent, model or effort is choosing the crew again,
+	// after the start, so it needs the same permission as a work order's crew.
+	if name == "reet_set_pipeline_stage" && !access.Connection.ChooseCrew {
+		refusal := "This connection may not choose the crew, so it may not change a stage's agent, model or effort. Change it on the Factory page."
+		if crewSwitchable(access) {
+			refusal += " " + workOrderCrewAllowNote
+		}
+		return nil, errors.New(refusal + " Nothing was changed.")
+	}
 	// The browser's routes are stopped by the fence before they run; these
 	// tools arrive as a POST to /mcp, which the fence lets through to be
 	// checked per tool, so the check is made here.
@@ -685,7 +694,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		return map[string]any{"outcome": s.mcpOutcome(ctx, uid, o, full, args["full_objective"] == true)}, nil
 	}
 	confirmed := args["confirm"] == true
-	needsConfirm := name == "reet_tell_pipeline_agent" || name == "reet_start_outcome" || name == "reet_add_pipelines" || name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || name == "reet_stop_outcome" || name == "reet_archive_outcome" || mcpFactoryDecisions[name]
+	needsConfirm := name == "reet_tell_pipeline_agent" || name == "reet_start_outcome" || name == "reet_add_pipelines" || name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || name == "reet_stop_outcome" || name == "reet_archive_outcome" || name == "reet_set_pipeline_stage" || mcpFactoryDecisions[name]
 	if needsConfirm && !confirmed {
 		return nil, errors.New("Pass confirm=true only when the user has asked for exactly this. Nothing was changed.")
 	}
@@ -707,13 +716,13 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		}
 	}
 	if name == "reet_tell_pipeline_agent" || name == "reet_add_pipelines" || name == "reet_send_pipeline_back" ||
-		name == "reet_retry_pipeline" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || mcpFactoryDecisions[name] {
+		name == "reet_retry_pipeline" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || name == "reet_set_pipeline_stage" || mcpFactoryDecisions[name] {
 		cur, err := s.gafferProviders.Outcome(uid, id)
 		if err != nil {
 			return nil, err
 		}
 		if cur.Yolo {
-			return nil, errors.New("This outcome runs on YOLO, so its agents act without approvals. Telling them, answering them, adding pipelines, sending work back, trying a pipeline again, moving it on, deciding its delivery and approving its merge are done on the Factory page. Nothing was changed.")
+			return nil, errors.New("This outcome runs on YOLO, so its agents act without approvals. Telling them, answering them, adding pipelines, sending work back, trying a pipeline again, changing a stage's agent, moving it on, deciding its delivery and approving its merge are done on the Factory page. Nothing was changed.")
 		}
 		if name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" {
 			if err := mcpStageNamed(cur, key, str("stage")); err != nil {
@@ -779,6 +788,8 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	var err error
 	// crewIgnored is a work order's crew that was not applied; choseCrew one that was.
 	crewIgnored, choseCrew, delivery := false, false, false
+	// changed is the stage reet_set_pipeline_stage gave a new agent, as a read shows it.
+	var changed map[string]any
 	// applied says whether the call changed anything; a control that found
 	// nothing to do says so, with why, instead of reporting a change.
 	applied, unchanged := true, "this outcome had already finished"
@@ -852,6 +863,13 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	case "reet_retry_pipeline":
 		o, err = latest(func(revision int64) (store.GafferOutcome, error) {
 			return s.gafferProviders.RetryPipeline(uid, id, key, revision)
+		})
+	case "reet_set_pipeline_stage":
+		o, err = latest(func(int64) (store.GafferOutcome, error) {
+			var set store.GafferOutcome
+			var serr error
+			set, changed, serr = s.mcpSetPipelineStage(uid, id, key, args)
+			return set, serr
 		})
 	case "reet_set_pipeline_merge":
 		// A client may only make a pipeline wait. Letting one merge by itself is the
@@ -993,8 +1011,17 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	if choseCrew {
 		detail["chose_crew"] = true
 	}
+	if changed != nil {
+		detail["stage"], detail["agent"], detail["model"], detail["effort"] = str("stage"), str("agent"), str("model"), str("effort")
+	}
 	s.event(uid, "mcp", "mcp-factory-control", "", detail)
 	note := mcpOutcomeMore
+	if changed["in_hand"] == true {
+		note = "This is the stage in hand: it takes the change when it next starts (tried again or sent back), and its running session is not touched. " + note
+	}
+	if changed["effort_not_offered"] != nil {
+		note = "The agent does not offer the effort " + changed["effort_not_offered"].(string) + " here, so the stage will start on another effort it offers or its default effort. " + note
+	}
 	switch {
 	case choseCrew:
 		note = workOrderCrewAppliedNote + " " + note
@@ -1006,7 +1033,65 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	if delivery {
 		note = mcpDeliveryNote + " " + note
 	}
-	return map[string]any{"outcome": mcpOutcomeRow(o, s.mcpGoals(uid)), "applied": true, "note": note}, nil
+	out := map[string]any{"outcome": mcpOutcomeRow(o, s.mcpGoals(uid)), "applied": true, "note": note}
+	if changed != nil {
+		out["stage"] = changed
+	}
+	return out, nil
+}
+
+// mcpSetPipelineStage gives one stage a new agent, model and effort, as the
+// Factory page does, once the project's machine can take them. A stage still
+// to come takes them when it starts; the stage in hand, for its next start. It
+// is of the pipeline as the caller read it, and answers with the stage as a
+// read of the outcome shows it.
+func (s *server) mcpSetPipelineStage(uid int64, id, key string, args map[string]any) (store.GafferOutcome, map[string]any, error) {
+	str := func(key string) string { v, _ := args[key].(string); return v }
+	cur, err := s.gafferProviders.Outcome(uid, id)
+	if err != nil {
+		return cur, nil, err
+	}
+	piece, err := mcpPipelineSeen(cur, key, args, "changed")
+	if err != nil {
+		return cur, nil, err
+	}
+	if err := mcpStageNamed(cur, key, str("stage")); err != nil {
+		return cur, nil, err
+	}
+	// The parts of a split stage share its name; the service refuses a split stage, so the first will do.
+	at := slices.IndexFunc(piece.Stages, func(st store.GafferOutcomeStage) bool { return st.Label() == str("stage") })
+	if at < 0 {
+		return cur, nil, errors.New("Pass stage, the name of the stage to change as the outcome lists it. Nothing was changed.")
+	}
+	options, _, _, err := s.crewOptions(uid, cur.ProjectID)
+	if err != nil {
+		return cur, nil, err
+	}
+	if len(options) == 0 {
+		return cur, nil, errors.New("This outcome's machine has not said which agents it can run, so no stage can be changed to one now. Nothing was changed.")
+	}
+	worker := gaffer.WorkOrderMember{Tool: str("agent"), Model: str("model"), Effort: str("effort")}
+	if problems := crewMemberProblems(worker, "this stage", options); len(problems) > 0 {
+		return cur, nil, errors.New("The stage cannot be changed to that: " + strings.Join(problems, " ") + " reet_list_crew_options lists what this machine can run. Nothing was changed.")
+	}
+	o, err := s.gafferProviders.SetPipelineStage(uid, id, key, at, gaffer.StageWorker{Tool: worker.Tool, Model: worker.Model, Effort: worker.Effort}, cur.Revision)
+	var refused *gaffer.Invalid
+	if errors.As(err, &refused) {
+		return o, nil, errors.New(err.Error() + " Nothing was changed.")
+	}
+	if err != nil {
+		return o, nil, err
+	}
+	stage := o.Sessions[slices.IndexFunc(o.Sessions, func(p store.GafferOutcomeSession) bool { return p.Key == key })].Stages[at]
+	view := mcpStageWho(stage)
+	view["state"] = stage.State
+	if stage.EffortNotOffered != "" {
+		view["effort_not_offered"] = stage.EffortNotOffered
+	}
+	if at == piece.Stage {
+		view["in_hand"] = true
+	}
+	return o, view, nil
 }
 
 // mcpStartGate is what stops a start before anything is planned, in the order

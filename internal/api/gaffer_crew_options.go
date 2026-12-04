@@ -148,10 +148,6 @@ func (s *server) crewOptions(uid int64, projectID string) (options []crewOption,
 // with what to choose from. It never drops an item.
 func crewProblems(crew map[string]gaffer.WorkOrderMember, options []crewOption) []string {
 	problems := []string{}
-	var names []string
-	for _, o := range options {
-		names = append(names, o.Name+" ("+o.Tool+")")
-	}
 	for _, tier := range []string{"light", "standard", "heavy"} {
 		member, ok := crew[tier]
 		if !ok {
@@ -163,28 +159,7 @@ func crewProblems(crew map[string]gaffer.WorkOrderMember, options []crewOption) 
 			if n > 0 {
 				place = "backup " + strconv.Itoa(n) + " of the " + tier + " tier"
 			}
-			at := slices.IndexFunc(options, func(o crewOption) bool { return o.Tool == one.Tool })
-			if at < 0 {
-				line := terminalproto.ToolName(one.Tool) + " for " + place + " is not an agent this project's machine can run as a Factory chat now."
-				if len(names) == 0 {
-					line += " The machine has not said which agents it can run, so leave crew out."
-				} else {
-					line += " Choose one of: " + strings.Join(names, ", ") + "."
-				}
-				problems = append(problems, line)
-				continue
-			}
-			opt := options[at]
-			if one.Model != "" && opt.ModelsListed && !opt.ModelsPartial && !slices.Contains(opt.all, one.Model) {
-				list := strings.Join(opt.Models, ", ")
-				if opt.MoreModels > 0 {
-					list += " and " + strconv.Itoa(opt.MoreModels) + " more"
-				}
-				problems = append(problems, "The model "+one.Model+" for "+place+" is not in the machine's list for "+opt.Name+". Choose one of: "+list+", or leave the model out.")
-			}
-			if one.Effort != "" && opt.EffortsListed && !slices.Contains(opt.Efforts, one.Effort) {
-				problems = append(problems, opt.Name+" does not offer "+one.Effort+" effort on this machine, for "+place+". Choose one of: "+strings.Join(opt.Efforts, ", ")+", or leave the effort out.")
-			}
+			problems = append(problems, crewMemberProblems(one, place, options)...)
 		}
 	}
 	return problems
@@ -225,6 +200,37 @@ func crewNotes(crew map[string]gaffer.WorkOrderMember, options []crewOption, lin
 		}
 	}
 	return notes
+}
+
+// crewMemberProblems is what the options say one agent, model and effort,
+// chosen for place, cannot be. A stage changed over MCP is checked by it too.
+func crewMemberProblems(one gaffer.WorkOrderMember, place string, options []crewOption) []string {
+	var names, problems []string
+	for _, o := range options {
+		names = append(names, o.Name+" ("+o.Tool+")")
+	}
+	at := slices.IndexFunc(options, func(o crewOption) bool { return o.Tool == one.Tool })
+	if at < 0 {
+		line := terminalproto.ToolName(one.Tool) + " for " + place + " is not an agent this project's machine can run as a Factory chat now."
+		if len(names) == 0 {
+			line += " The machine has not said which agents it can run, so leave crew out."
+		} else {
+			line += " Choose one of: " + strings.Join(names, ", ") + "."
+		}
+		return []string{line}
+	}
+	opt := options[at]
+	if one.Model != "" && opt.ModelsListed && !opt.ModelsPartial && !slices.Contains(opt.all, one.Model) {
+		list := strings.Join(opt.Models, ", ")
+		if opt.MoreModels > 0 {
+			list += " and " + strconv.Itoa(opt.MoreModels) + " more"
+		}
+		problems = append(problems, "The model "+one.Model+" for "+place+" is not in the machine's list for "+opt.Name+". Choose one of: "+list+", or leave the model out.")
+	}
+	if one.Effort != "" && opt.EffortsListed && !slices.Contains(opt.Efforts, one.Effort) {
+		problems = append(problems, opt.Name+" does not offer "+one.Effort+" effort on this machine, for "+place+". Choose one of: "+strings.Join(opt.Efforts, ", ")+", or leave the effort out.")
+	}
+	return problems
 }
 
 // applyWorkOrderCrew gives the stages of each tier the crew names its first

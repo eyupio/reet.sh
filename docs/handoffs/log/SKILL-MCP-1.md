@@ -20,9 +20,16 @@ Found by testing the skills a Factory stage runs with, over MCP on dev.reet.sh, 
   follows `library:`). A `builtin:` or `community:` id that cannot be loaded keeps the old sentence, which is right for
   a curated or community suggestion.
 
+- `web/src/lib/SkillBuddy.svelte`: the picker's origin line for a chosen skill read "Reet built-in· Selected for
+  stage", with no space before the dot. Svelte trims the space at the start of an `{#if}`, so the text is now built in
+  one expression. Seen on the Factory page at 1440 px and 390 px while checking what a person sees for a stage's skills.
+
 **Checked**
 
 - `TestSkillLoadSaysWhichIdsItTakes` failed with the old code (the unknown id got the community sentence) and passes.
+- `web/tests/skill-buddy.e2e.mjs` now asserts the origin line reads "Reet built-in · Selected for stage". It failed
+  against the old build ("Reet built-in· Selected for stage") and passes with the change, at both widths. `npm run
+  check` and `theme.test.mjs` pass.
 - `mcp/test/protocol.test.mjs` asserts `verify` is in the stage list of `reet_recommend_skills`.
 
 **Seen, not changed**

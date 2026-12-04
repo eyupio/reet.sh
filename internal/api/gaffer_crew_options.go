@@ -190,6 +190,43 @@ func crewProblems(crew map[string]gaffer.WorkOrderMember, options []crewOption) 
 	return problems
 }
 
+// slashModelTools are the agents whose model names hold a slash as a matter of
+// course (provider/model), so a slash in their models is never remarked on.
+var slashModelTools = []string{"opencode", "cline"}
+
+// crewNotes is advice, never a problem: for each first choice or backup whose
+// model holds a slash on an agent that lists its efforts, where the last part
+// is not one of them, it says that part was read as part of the model name. A
+// mistyped effort ("gpt-6.1-sol/extreme") is read that way, and an agent whose
+// models are not listed would only refuse it when the stage starts. line is the
+// line of the crew: header. A model the machine itself lists is never noted.
+func crewNotes(crew map[string]gaffer.WorkOrderMember, options []crewOption, line int) []string {
+	notes := []string{}
+	for _, tier := range []string{"light", "standard", "heavy"} {
+		member, ok := crew[tier]
+		if !ok {
+			continue
+		}
+		for n, one := range append([]gaffer.WorkOrderMember{member}, member.Backups...) {
+			at := slices.IndexFunc(options, func(o crewOption) bool { return o.Tool == one.Tool })
+			cut := strings.LastIndex(one.Model, "/")
+			if at < 0 || cut < 0 || slices.Contains(slashModelTools, one.Tool) {
+				continue
+			}
+			opt, last := options[at], one.Model[cut+1:]
+			if !opt.EffortsListed || slices.Contains(opt.Efforts, last) || slices.Contains(opt.all, one.Model) {
+				continue
+			}
+			who := tier
+			if n > 0 {
+				who += " backup " + strconv.Itoa(n)
+			}
+			notes = append(notes, "Line "+strconv.Itoa(line)+", "+who+": “"+last+"” was read as part of the model name “"+one.Model+"”, not as an effort. "+opt.Name+" offers these efforts: "+strings.Join(opt.Efforts, ", ")+". If you meant one, correct it; the start still goes ahead as written.")
+		}
+	}
+	return notes
+}
+
 // applyWorkOrderCrew gives the stages of each tier the crew names its first
 // choice and backups, for this outcome only. A tier that names no backups
 // keeps the saved crew's for it; outcomePieces drops one that is the first

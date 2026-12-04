@@ -1289,6 +1289,7 @@ func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, args map[string]
 			return nil, err
 		}
 		out["crew"] = map[string]any{"allowed": access.Connection.ChooseCrew, "problems": crewProblems(order.Crew, options)}
+		notes = append(notes, crewNotes(order.Crew, options, gaffer.WorkOrderCrewLine(text))...)
 	}
 	if slices.ContainsFunc(order.Sessions, func(p gaffer.OutcomeSession) bool { return len(p.Criteria) > 0 }) {
 		notes = append(notes, mcpDeliveryNote)

@@ -385,6 +385,20 @@ func ParseWorkOrder(text string) (WorkOrder, []WorkOrderProblem) {
 	return order, nil
 }
 
+// WorkOrderCrewLine is the 1-based line of the crew: header of a work order that
+// has read without problems, or 0 when it has none. A check uses it to say which
+// line a note is about. It is not kept in WorkOrder, which is the same order
+// wherever in a paste it sits.
+func WorkOrderCrewLine(text string) int {
+	block, offset, _, found := workOrderBlock(text)
+	for i := 1; found && i < len(block) && strings.TrimSpace(block[i]) != "---"; i++ {
+		if key, _, ok := strings.Cut(block[i], ":"); ok && strings.TrimSpace(key) == "crew" {
+			return offset + i + 1
+		}
+	}
+	return 0
+}
+
 // steerNearMiss is the form a heading that is nearly ## Tell: or ## Send back: should be written in, else "".
 func steerNearMiss(title string) string {
 	word, _, ok := strings.Cut(title, ":")

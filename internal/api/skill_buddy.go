@@ -303,12 +303,33 @@ func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "Invalid skill action for this work.")
 		return
 	}
+	sk, text, refused := s.buddyApply(uid, in, scope, stage)
+	if refused != nil {
+		writeErr(w, refused.code, refused.text)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"text": text, "skill": sk})
+}
+
+// buddyRefusal is a choice that was not made, with the status the page's route
+// answers it with. saved says the choice itself was made but its receipt was not.
+type buddyRefusal struct {
+	code  int
+	text  string
+	saved bool
+}
+
+// buddyApply makes a choice of a skill for a session or for a Factory stage
+// that buddyScope found editable: it loads the skill, checks the revision the
+// person reviewed, pins the skill to a stage that has not started, and records
+// the receipt. The Factory page and reet_choose_stage_skill both make a stage's
+// choice through it.
+func (s *server) buddyApply(uid int64, in buddyContext, scope, stage string) (skillbuddy.Skill, string, *buddyRefusal) {
 	sk, err := s.buddyLoad(uid, in.SkillID)
 	if err != nil && in.Action == "dismissed" {
 		records, e := s.st.SkillBuddyRecordsFor(uid, scope)
 		if e != nil {
-			writeErr(w, 500, "Skill choices could not be read.")
-			return
+			return sk, "", &buddyRefusal{code: 500, text: "Skill choices could not be read."}
 		}
 		for _, rec := range records {
 			if rec.Skill.ID == in.SkillID {
@@ -320,22 +341,18 @@ func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		code, problem := buddyLoadProblem(err)
-		writeErr(w, code, problem)
-		return
+		return sk, "", &buddyRefusal{code: code, text: problem}
 	}
 	if in.Action != "dismissed" && in.Revision != "" && in.Revision != sk.Revision {
-		writeErr(w, 409, "This skill changed. Review its current guidance before choosing it.")
-		return
+		return sk, "", &buddyRefusal{code: 409, text: "This skill changed. Review its current guidance before choosing it."}
 	}
 	text := skillbuddy.Prompt(sk)
 	if in.SessionID != "" && in.Action == "drafted" && len(text) > chatGuidanceBytes {
-		writeErr(w, 400, "Use this skill through the session's Skills picker; its instructions are too long for the composer.")
-		return
+		return sk, text, &buddyRefusal{code: 400, text: "Use this skill through the session's Skills picker; its instructions are too long for the composer."}
 	}
 	if in.OutcomeID != "" {
 		if _, e := s.st.GafferOutcomeFor(uid, in.OutcomeID); e != nil {
-			writeErr(w, 404, "Outcome unavailable.")
-			return
+			return sk, text, &buddyRefusal{code: 404, text: "Outcome unavailable."}
 		}
 		changed := false
 		// The controller records its own progress on the outcome as it runs, so
@@ -368,7 +385,7 @@ func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {
 						}
 					}
 					if in.Action == "selected" {
-						if len(guidance) >= 2 || size+len(text) > gaffer.MaxStageGuidanceBytes {
+						if len(guidance) >= gaffer.MaxStageSkills || size+len(text) > gaffer.MaxStageGuidanceBytes {
 							return false
 						}
 						guidance = append(guidance, sk)
@@ -381,16 +398,14 @@ func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		if e != nil || !changed {
-			writeErr(w, 409, "The stage changed, or its guidance exceeds two skills / 6,000 bytes. Refresh and choose again.")
-			return
+			return sk, text, &buddyRefusal{code: 409, text: "The stage changed, or its guidance exceeds two skills / 6,000 bytes. Refresh and choose again."}
 		}
 	}
 	sk.State = in.Action
 	if err = s.st.RecordSkillBuddyFor(uid, scope, in.SessionID, stage, sk); err != nil {
-		writeErr(w, 500, "The skill receipt could not be saved. Refresh before trying again.")
-		return
+		return sk, text, &buddyRefusal{code: 500, text: "The skill receipt could not be saved. Refresh before trying again.", saved: in.OutcomeID != ""}
 	}
-	writeJSON(w, 200, map[string]any{"text": text, "skill": sk})
+	return sk, text, nil
 }
 
 func (s *server) buddyInsights(w http.ResponseWriter, r *http.Request) {

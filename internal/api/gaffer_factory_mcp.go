@@ -27,7 +27,15 @@ var mcpFactoryWrites = map[string]bool{
 	"reet_move_pipeline_on": true, "reet_retry_pipeline": true, "reet_set_pipeline_merge": true,
 	"reet_approve_pipeline_merge": true, "reet_stop_outcome": true, "reet_archive_outcome": true, "reet_report_outcome": true,
 	"reet_start_outcome": true, "reet_add_pipelines": true, "reet_tell_pipeline_agent": true, "reet_send_pipeline_back": true,
-	"reet_answer_pipeline_agent": true, "reet_decide_delivery": true, "reet_set_pipeline_stage": true,
+	"reet_answer_pipeline_agent": true, "reet_decide_delivery": true, "reet_set_pipeline_stage": true, "reet_choose_stage_skill": true,
+}
+
+// mcpCrewChanges are the tools that choose who or what does a stage after its
+// outcome has started, so they need the same permission as a work order's crew.
+// Each is mapped to what a refusal says the connection may not do.
+var mcpCrewChanges = map[string]string{
+	"reet_set_pipeline_stage": "change a stage's agent, model or effort",
+	"reet_choose_stage_skill": "choose a stage's skills",
 }
 
 // mcpFactoryDecisions are the tools that take a decision the person is waited
@@ -533,10 +541,10 @@ func (s *server) executeMCPFactory(ctx context.Context, access mcpAccess, name s
 	if mcpFactoryDecisions[name] && !browser && !access.Connection.FactoryDecisions {
 		return nil, errors.New("This connection may not answer stage agents or decide delivery reviews. Do it in reet, or allow Factory decisions for this connection under Account → MCP access. Nothing was changed.")
 	}
-	// Changing a stage's agent, model or effort is choosing the crew again,
-	// after the start, so it needs the same permission as a work order's crew.
-	if name == "reet_set_pipeline_stage" && !access.Connection.ChooseCrew {
-		refusal := "This connection may not choose the crew, so it may not change a stage's agent, model or effort. Change it on the Factory page."
+	// Changing a stage's agent, model, effort or skills is choosing the crew
+	// again, after the start, so it needs the same permission as a work order's crew.
+	if what, crewChange := mcpCrewChanges[name]; crewChange && !access.Connection.ChooseCrew {
+		refusal := "This connection may not choose the crew, so it may not " + what + ". Change it on the Factory page."
 		if crewSwitchable(access) {
 			refusal += " " + workOrderCrewAllowNote
 		}
@@ -694,7 +702,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		return map[string]any{"outcome": s.mcpOutcome(ctx, uid, o, full, args["full_objective"] == true)}, nil
 	}
 	confirmed := args["confirm"] == true
-	needsConfirm := name == "reet_tell_pipeline_agent" || name == "reet_start_outcome" || name == "reet_add_pipelines" || name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || name == "reet_stop_outcome" || name == "reet_archive_outcome" || name == "reet_set_pipeline_stage" || mcpFactoryDecisions[name]
+	needsConfirm := name == "reet_tell_pipeline_agent" || name == "reet_start_outcome" || name == "reet_add_pipelines" || name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || name == "reet_stop_outcome" || name == "reet_archive_outcome" || mcpCrewChanges[name] != "" || mcpFactoryDecisions[name]
 	if needsConfirm && !confirmed {
 		return nil, errors.New("Pass confirm=true only when the user has asked for exactly this. Nothing was changed.")
 	}
@@ -716,13 +724,13 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		}
 	}
 	if name == "reet_tell_pipeline_agent" || name == "reet_add_pipelines" || name == "reet_send_pipeline_back" ||
-		name == "reet_retry_pipeline" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || name == "reet_set_pipeline_stage" || mcpFactoryDecisions[name] {
+		name == "reet_retry_pipeline" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || mcpCrewChanges[name] != "" || mcpFactoryDecisions[name] {
 		cur, err := s.gafferProviders.Outcome(uid, id)
 		if err != nil {
 			return nil, err
 		}
 		if cur.Yolo {
-			return nil, errors.New("This outcome runs on YOLO, so its agents act without approvals. Telling them, answering them, adding pipelines, sending work back, trying a pipeline again, changing a stage's agent, moving it on, deciding its delivery and approving its merge are done on the Factory page. Nothing was changed.")
+			return nil, errors.New("This outcome runs on YOLO, so its agents act without approvals. Telling them, answering them, adding pipelines, sending work back, trying a pipeline again, changing a stage's agent or skills, moving it on, deciding its delivery and approving its merge are done on the Factory page. Nothing was changed.")
 		}
 		if name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" {
 			if err := mcpStageNamed(cur, key, str("stage")); err != nil {
@@ -788,7 +796,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	var err error
 	// crewIgnored is a work order's crew that was not applied; choseCrew one that was.
 	crewIgnored, choseCrew, delivery := false, false, false
-	// changed is the stage reet_set_pipeline_stage gave a new agent, as a read shows it.
+	// changed is the stage reet_set_pipeline_stage or reet_choose_stage_skill changed, as a read shows it.
 	var changed map[string]any
 	// applied says whether the call changed anything; a control that found
 	// nothing to do says so, with why, instead of reporting a change.
@@ -871,6 +879,9 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 			set, changed, serr = s.mcpSetPipelineStage(uid, id, key, args)
 			return set, serr
 		})
+	case "reet_choose_stage_skill":
+		// The choice retries itself when the controller wrote in between, so it is not wrapped in latest.
+		o, changed, err = s.mcpChooseStageSkill(uid, id, key, args)
 	case "reet_set_pipeline_merge":
 		// A client may only make a pipeline wait. Letting one merge by itself is the
 		// person's own choice, made on the Factory page.
@@ -1012,10 +1023,22 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		detail["chose_crew"] = true
 	}
 	if changed != nil {
-		detail["stage"], detail["agent"], detail["model"], detail["effort"] = str("stage"), str("agent"), str("model"), str("effort")
+		detail["stage"] = str("stage")
+		if name == "reet_choose_stage_skill" {
+			detail["skill"], detail["action"] = str("skill_id"), str("action")
+		} else {
+			detail["agent"], detail["model"], detail["effort"] = str("agent"), str("model"), str("effort")
+		}
 	}
 	s.event(uid, "mcp", "mcp-factory-control", "", detail)
 	note := mcpOutcomeMore
+	if name == "reet_choose_stage_skill" {
+		if str("action") == "remove" {
+			note = "The skill was taken off this stage. " + note
+		} else {
+			note = "The skill's guidance as it is now is pinned to this stage, so a later change to the skill does not reach it. " + note
+		}
+	}
 	if changed["in_hand"] == true {
 		note = "This is the stage in hand: it takes the change when it next starts (tried again or sent back), and its running session is not touched. " + note
 	}
@@ -1091,6 +1114,78 @@ func (s *server) mcpSetPipelineStage(uid int64, id, key string, args map[string]
 	if at == piece.Stage {
 		view["in_hand"] = true
 	}
+	return o, view, nil
+}
+
+// mcpChooseStageSkill gives a stage that has not started one of its skills, or
+// takes one off, as "Use for this stage" and remove do on the Factory page: the
+// choice is the page's own, made by buddyApply. It is of the pipeline as the
+// caller read it, and answers with the stage as a read of the outcome shows it.
+func (s *server) mcpChooseStageSkill(uid int64, id, key string, args map[string]any) (store.GafferOutcome, map[string]any, error) {
+	str := func(key string) string { v, _ := args[key].(string); return v }
+	cur, err := s.gafferProviders.Outcome(uid, id)
+	if err != nil {
+		return cur, nil, err
+	}
+	piece, err := mcpPipelineSeen(cur, key, args, "changed")
+	if err != nil {
+		return cur, nil, err
+	}
+	if err := mcpStageNamed(cur, key, str("stage")); err != nil {
+		return cur, nil, err
+	}
+	// The parts of a split stage share a name, so which of them is meant is the page's to say.
+	at := -1
+	for i, st := range piece.Stages {
+		if st.Label() != str("stage") {
+			continue
+		}
+		if at >= 0 {
+			return cur, nil, errors.New("More than one stage of that pipeline is called “" + str("stage") + "” (the parts of a split stage share its name), so its skills are chosen on the Factory page. Nothing was changed.")
+		}
+		at = i
+	}
+	if at < 0 {
+		return cur, nil, errors.New("Pass stage, the name of the stage to change as the outcome lists it. Nothing was changed.")
+	}
+	action := map[string]string{"use": "selected", "remove": "dismissed"}[str("action")]
+	if action == "" {
+		return cur, nil, errors.New("Pass action: use to give the stage the skill, or remove to take it off. Nothing was changed.")
+	}
+	if str("skill_id") == "" {
+		return cur, nil, errors.New("Pass skill_id, the id of a skill from reet_recommend_skills. Nothing was changed.")
+	}
+	in := buddyContext{OutcomeID: id, Pipeline: key, Stage: at, SkillID: str("skill_id"), Action: action, Revision: str("revision")}
+	scope, kind, _, editable, err := s.buddyScope(uid, in)
+	if err != nil {
+		return cur, nil, errors.New(err.Error() + " Nothing was changed.")
+	}
+	if !editable {
+		switch {
+		case cur.ArchivedAt > 0:
+			return cur, nil, errors.New("That outcome is archived, so its stages' skills cannot be changed. Nothing was changed.")
+		case at == piece.Stage && piece.Stages[at].State != "done":
+			return cur, nil, errors.New("That stage is the stage in hand, so it has started or is about to, and its skills cannot be changed. Only a stage still to come can be given skills. Nothing was changed.")
+		}
+		return cur, nil, errors.New("That stage has already started, so its skills cannot be changed. Only a stage still to come can be given skills. Nothing was changed.")
+	}
+	if _, _, refused := s.buddyApply(uid, in, scope, kind); refused != nil {
+		if refused.saved {
+			return cur, nil, errors.New("The stage's skills were changed, but the choice's receipt could not be saved, so the Factory page may not show it. Read the outcome to see the stage.")
+		}
+		return cur, nil, errors.New(refused.text + " Nothing was changed.")
+	}
+	o, err := s.gafferProviders.Outcome(uid, id)
+	if err != nil {
+		return o, nil, err
+	}
+	row := slices.IndexFunc(o.Sessions, func(p store.GafferOutcomeSession) bool { return p.Key == key })
+	if row < 0 || at >= len(o.Sessions[row].Stages) {
+		return o, nil, errors.New("The stage's skills were changed, but the pipeline has moved on since. Read the outcome again.")
+	}
+	stage := o.Sessions[row].Stages[at]
+	view := mcpStageWho(stage)
+	view["state"] = stage.State
 	return o, view, nil
 }
 

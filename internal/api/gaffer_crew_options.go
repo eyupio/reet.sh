@@ -193,9 +193,11 @@ func crewProblems(crew map[string]gaffer.WorkOrderMember, options []crewOption) 
 // applyWorkOrderCrew gives the stages of each tier the crew names its first
 // choice and backups, for this outcome only. A tier that names no backups
 // keeps the saved crew's for it; outcomePieces drops one that is the first
-// choice itself. Other tiers are left to the saved crew.
+// choice itself. Other tiers are left to the saved crew. A pipeline with
+// criteria gets its verify stage first, so that stage follows its tier too.
 func applyWorkOrderCrew(pipelines []gaffer.OutcomeSession, crew map[string]gaffer.WorkOrderMember, saved store.GafferCrew) {
 	for i := range pipelines {
+		pipelines[i].Stages = gaffer.WithVerifyStage(pipelines[i].Stages, len(pipelines[i].Criteria) > 0)
 		for j := range pipelines[i].Stages {
 			st := &pipelines[i].Stages[j]
 			tier := st.Tier

@@ -354,6 +354,80 @@ func TestMCPCrewIsAppliedWithTheSwitchOn(t *testing.T) {
 	}
 }
 
+// verifyOrder is a work order with default stages. A pipeline with criteria
+// is given its verify stage after the crew is applied, so it must still take
+// the crew of its tier like any other stage.
+func verifyOrder(header string, criteria bool) string {
+	body := "## Pipeline: Export API\n\nAdd the export.\n"
+	if criteria {
+		body += "\n### Criteria\n- It exports CSV\n- It is tested\n"
+	}
+	return mcpWorkOrder("objective: Ship CSV export.\n"+header, body)
+}
+
+// verifyOf checks the order, starts it, and returns the verify stages the
+// outcome saved and the ones the check planned.
+func verifyOf(t *testing.T, m crewMachine, order string) (saved []store.GafferOutcomeStage, planned []map[string]any) {
+	t.Helper()
+	ctx := context.Background()
+	check, err := m.s.executeMCPFactory(ctx, m.write, "reet_check_work_order", map[string]any{"work_order": order, "project_id": m.project, "agent": "opencode"})
+	if err != nil || check["would_start"] != true {
+		t.Fatalf("check: %v %v", check, err)
+	}
+	for _, st := range check["plan"].([]map[string]any)[0]["stages"].([]map[string]any) {
+		if st["kind"] == "verify" {
+			planned = append(planned, st)
+		}
+	}
+	if _, err = m.s.executeMCPFactory(ctx, m.write, "reet_start_outcome", map[string]any{"work_order": order, "project_id": m.project, "agent": "opencode", "confirm": true, "request_id": startRequest()}); err != nil {
+		t.Fatal(err)
+	}
+	o, _ := m.s.st.GafferOutcomeFor(m.user.ID, crewOutcomes(t, m)[0].ID)
+	for _, st := range o.Sessions[0].Stages {
+		if st.Kind == "verify" {
+			saved = append(saved, st)
+		}
+	}
+	return saved, planned
+}
+
+// A work order that names the standard tier gives it to the verify stage too,
+// whether the check plans it or a start saves it.
+func TestMCPCrewReachesTheVerifyStage(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	saved, planned := verifyOf(t, m, verifyOrder("crew: standard=claude/model-02/high\n", true))
+	if len(saved) != 1 || saved[0].Tool != "claude" || saved[0].Model != "model-02" || saved[0].Effort != "high" || saved[0].FromCrew {
+		t.Fatalf("saved verify stage: %+v", saved)
+	}
+	if len(planned) != 1 || planned[0]["agent"] != "claude" || planned[0]["model"] != "model-02" || planned[0]["effort"] != "high" {
+		t.Fatalf("planned verify stage: %+v", planned)
+	}
+}
+
+// With no crew line, the verify stage takes the saved crew's standard tier.
+func TestMCPVerifyStageKeepsTheSavedCrewWithNoCrewLine(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	saved, planned := verifyOf(t, m, verifyOrder("", true))
+	if len(saved) != 1 || saved[0].Tool != "opencode" || saved[0].Model != "mid" || !saved[0].FromCrew {
+		t.Fatalf("saved verify stage: %+v", saved)
+	}
+	if len(planned) != 1 || planned[0]["agent"] != "opencode" || planned[0]["model"] != "mid" {
+		t.Fatalf("planned verify stage: %+v", planned)
+	}
+}
+
+// A work order with no criteria has no verify stage, crew or not.
+func TestMCPNoVerifyStageWithoutCriteria(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	saved, planned := verifyOf(t, m, verifyOrder("crew: standard=claude/model-02/high\n", false))
+	if len(saved) != 0 || len(planned) != 0 {
+		t.Fatalf("verify stages: %+v %+v", saved, planned)
+	}
+}
+
 // A suggested tier keeps the saved backups for it, except one that is the
 // suggested first choice itself.
 func TestMCPCrewKeepsTheSavedBackups(t *testing.T) {

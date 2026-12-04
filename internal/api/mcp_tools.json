@@ -253,7 +253,7 @@
   {
     "name": "reet_recommend_skills",
     "title": "Find skills for this task",
-    "description": "Dynamically find a small set of relevant system, personal and public community skill descriptions. Pass the actual task and Factory stage if known. usedDefault: true means none of the user’s pins or tagged favourites matched, and a Factory stage would then be given no skill from this: the Factory attaches only pinned or tag-matched personal skills (at most two a stage), shown as skills on each stage of reet_get_factory_outcome and in the plan of reet_check_work_order. reet_choose_stage_skill gives a stage that has not started one of these skills itself. Does not install or execute skills. Load only useful instructions with reet_load_skill. Returns {data: object} as structured content and text.",
+    "description": "Dynamically find a small set of relevant system, personal and public community skill descriptions. Pass the actual task and Factory stage if known. usedDefault: true means none of the user’s pins or tagged favourites matched, and a Factory stage would then be given no skill from this: the Factory attaches only pinned or tag-matched personal skills (at most two a stage), shown as skills on each stage of reet_get_factory_outcome and in the plan of reet_check_work_order. reet_choose_stage_skill gives a stage that has not started one of these skills itself. A personal skill with cannotLoad cannot be loaded or given to a stage, and that says why (for example, it is too large for inline guidance). Does not install or execute skills. Load only useful instructions with reet_load_skill. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {

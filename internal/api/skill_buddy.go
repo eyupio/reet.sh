@@ -201,6 +201,18 @@ func (s *server) buddyLoad(uid int64, id string) (skillbuddy.Skill, error) {
 	return skillbuddy.Skill{}, skillCannotLoad("This saved skill has no SKILL.md.")
 }
 
+// buddyFlagUnloadable says on each personal recommendation why a load of it would be refused, so the page and a client are not offered a choice that fails.
+func (s *server) buddyFlagUnloadable(uid int64, skills []skillbuddy.Skill) {
+	for i := range skills {
+		var refused skillCannotLoad
+		if skills[i].Source == "personal" {
+			if _, err := s.buddyLoad(uid, skills[i].ID); errors.As(err, &refused) {
+				skills[i].CannotLoad = refused.Error()
+			}
+		}
+	}
+}
+
 func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 	var in buddyContext
 	if !terminalJSON(w, r, &in) {
@@ -243,6 +255,7 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 			delete(byID, recommendations[i].ID)
 		}
 	}
+	s.buddyFlagUnloadable(uid, recommendations)
 	// Keep selected guidance visible even after a task's wording changes.
 	for _, rec := range records {
 		if _, ok := byID[rec.Skill.ID]; ok && (rec.Skill.State == "selected" || rec.Skill.State == "drafted" || rec.Skill.State == "prepared") {

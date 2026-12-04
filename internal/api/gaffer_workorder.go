@@ -53,6 +53,12 @@ func (s *server) gafferWorkOrderCheck(w http.ResponseWriter, r *http.Request) {
 		if note != "" {
 			notes = append(notes, note)
 		}
+		if id != "" && len(order.Crew) > 0 {
+			// Advice only, so a machine whose crew options cannot be read leaves it out.
+			if options, _, _, err := s.crewOptions(uid, id); err == nil {
+				notes = append(notes, crewNotes(order.Crew, options, gaffer.WorkOrderCrewLine(in.Text))...)
+			}
+		}
 	}
 	if order.Pathway != "" {
 		p, problem, err := s.workOrderPathway(uid, order.Pathway)

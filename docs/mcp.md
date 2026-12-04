@@ -281,7 +281,10 @@ anything: `ok`, `problems` (always an array; each has a `line`, 0 when it is abo
 `title`, its `stages` with `kind`, `name`, and `part` and `tier` where given, and its number of `criteria`; a pipeline on a
 pathway lists the pathway's stages by name) and, when the order suggests a crew, a `note` saying whether this connection
 may have it applied. With `project_id` it also answers `crew`: `allowed` (whether this connection may choose the crew) and
-`problems` (each agent, model or effort the project's machine cannot take, with what to choose from). When a pipeline
+`problems` (each agent, model or effort the project's machine cannot take, with what to choose from). A crew model
+whose last slash part is not an effort its agent offers, such as `gpt-6.1-sol/extreme`, is read as part of the model
+name, and the `note` says so with its line. That is advice: it changes no `problems`, `ok` or `would_start`, and a start
+goes ahead as written. When a pipeline
 has criteria, the `note` also says it will stop for a delivery review, and that `reet_decide_delivery` decides one for a
 connection allowed to. With `project_id`
 and `agent` (and `model`), the two a start takes, it does what a start does short of saving anything: each stage in `plan`

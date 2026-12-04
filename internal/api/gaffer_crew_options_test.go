@@ -32,6 +32,12 @@ type crewMachine struct {
 func newCrewMachine(t *testing.T) crewMachine {
 	t.Helper()
 	s, user, write, _, _ := factoryMCPPathways(t)
+	return crewMachineOn(t, s, user, write)
+}
+
+// crewMachineOn gives a controller the project and machine of newCrewMachine.
+func crewMachineOn(t *testing.T, s *server, user store.User, write mcpAccess) crewMachine {
+	t.Helper()
 	caps := launchCaps("claude", "codex", "opencode")
 	caps.ACP, caps.ACPHistory, caps.ACPImages, caps.ACPApproval, caps.ShellDir = true, true, true, true, true
 	caps.AgentsV2, caps.ACPLiveControls, caps.ACPStartOptions, caps.ACPAgentOptions = true, true, true, true
@@ -670,5 +676,96 @@ func TestCrewOptionsOfferAgentsTheMachineFoundNoSignInFor(t *testing.T) {
 	slices.Sort(tools)
 	if !reflect.DeepEqual(tools, []string{"claude", "codex", "opencode"}) || strings.Count(out["note"].(string), "no sign-in was found") != 1 {
 		t.Fatalf("agents %v note %q", tools, out["note"])
+	}
+}
+
+// A model whose last slash part is not an effort the agent offers is read whole,
+// and the check says so with the line. It is advice only: the order still reads,
+// the crew has no problem, the dry run would start, and a start goes ahead as written.
+func TestMCPCheckNotesAModelThatEndsInAMistypedEffort(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	check := func(crew string) map[string]any {
+		t.Helper()
+		out, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_check_work_order", map[string]any{"work_order": crewOrder("crew: " + crew + "\n"), "project_id": m.project, "agent": "opencode"})
+		if err != nil || out["ok"] != true || out["would_start"] != true {
+			t.Fatalf("check %q: %v %v", crew, out, err)
+		}
+		if p := out["problems"].([]gaffer.WorkOrderProblem); len(p) != 0 || len(out["crew"].(map[string]any)["problems"].([]string)) != 0 {
+			t.Fatalf("a note became a problem for %q: %v", crew, out)
+		}
+		return out
+	}
+	note := func(out map[string]any) string { s, _ := out["note"].(string); return s }
+	const tail = " If you meant one, correct it; the start still goes ahead as written."
+	got := note(check("heavy=codex/gpt-6.1-sol/extreme"))
+	if want := "Line 4, heavy: “extreme” was read as part of the model name “gpt-6.1-sol/extreme”, not as an effort. Codex offers these efforts: low, medium, high, xhigh, max, ultra." + tail; !strings.Contains(got, want) {
+		t.Fatalf("note: %q", got)
+	}
+	// A backup is named as one.
+	got = note(check("heavy=claude > codex/gpt-6.1-sol/extreme"))
+	if want := "Line 4, heavy backup 1: “extreme” was read as part of the model name “gpt-6.1-sol/extreme”, not as an effort. Codex offers"; !strings.Contains(got, want) {
+		t.Fatalf("backup note: %q", got)
+	}
+	// An effort the agent offers, a model with no slash, and OpenCode's provider/model say nothing.
+	for _, crew := range []string{"heavy=codex/gpt-6.1-sol/high", "heavy=codex/gpt-6.1-sol", "heavy=claude/model-01/high", "heavy=opencode/anthropic/claude-sonnet-4-5", "heavy=opencode/anthropic/claude-sonnet-4-5/high"} {
+		if got := note(check(crew)); strings.Contains(got, "was read as part of the model name") {
+			t.Fatalf("%s was noted: %q", crew, got)
+		}
+	}
+	// A start of the same order is not refused, and runs on the model as written.
+	if _, err := crewStart(m, m.write, "crew: heavy=codex/gpt-6.1-sol/extreme\n"); err != nil {
+		t.Fatalf("a start was refused over a note: %v", err)
+	}
+	o, _ := m.s.st.GafferOutcomeFor(m.user.ID, crewOutcomes(t, m)[0].ID)
+	if code := o.Sessions[0].Stages[0]; code.Tool != "codex" || code.Model != "gpt-6.1-sol/extreme" || code.Effort != "" {
+		t.Fatalf("code stage: %+v", code)
+	}
+}
+
+// Which entries are noted is decided by what the machine lists, so an agent that
+// lists no efforts is never noted, and neither are OpenCode and Cline, whose
+// models hold slashes as a matter of course.
+func TestCrewNotesOnlyWhereEffortsAreListedAndSlashesAreNotNormal(t *testing.T) {
+	t.Parallel()
+	listed := func(tool string, efforts ...string) crewOption {
+		return crewOption{Tool: tool, Name: terminalproto.ToolName(tool), Efforts: efforts, EffortsListed: len(efforts) > 0}
+	}
+	crew := func(tool, model string) map[string]gaffer.WorkOrderMember {
+		return map[string]gaffer.WorkOrderMember{"light": {Tool: tool, Model: model}}
+	}
+	for name, c := range map[string]struct {
+		options []crewOption
+		crew    map[string]gaffer.WorkOrderMember
+		want    int
+	}{
+		"efforts listed":                   {[]crewOption{listed("claude", "low", "high")}, crew("claude", "opus/extreme"), 1},
+		"efforts not listed":               {[]crewOption{listed("claude")}, crew("claude", "opus/extreme"), 0},
+		"OpenCode, efforts listed":         {[]crewOption{listed("opencode", "low", "high")}, crew("opencode", "anthropic/claude-sonnet-4-5"), 0},
+		"Cline, efforts listed":            {[]crewOption{listed("cline", "low", "high")}, crew("cline", "cline-pass/deepseek-v4"), 0},
+		"no slash in the model":            {[]crewOption{listed("claude", "low", "high")}, crew("claude", "opus"), 0},
+		"last part is an offered effort":   {[]crewOption{listed("claude", "low", "high")}, crew("claude", "opus/high"), 0},
+		"a model the machine's list holds": {[]crewOption{{Tool: "claude", Name: "Claude Code", Efforts: []string{"low"}, EffortsListed: true, ModelsListed: true, all: []string{"vendor/odd"}}}, crew("claude", "vendor/odd"), 0},
+		"an agent the machine cannot run":  {[]crewOption{listed("claude", "low")}, crew("codex", "gpt/extreme"), 0},
+	} {
+		if got := crewNotes(c.crew, c.options, 4); len(got) != c.want {
+			t.Errorf("%s: %d notes, want %d: %v", name, len(got), c.want, got)
+		}
+	}
+}
+
+// The paste check says it too, in its notes, when the order names the project.
+func TestWorkOrderCheckRouteNotesAModelThatEndsInAMistypedEffort(t *testing.T) {
+	t.Parallel()
+	s, srv, owner, user := factoryMCPServer(t)
+	crewMachineOn(t, s, user, mcpAccess{User: user, Connection: store.MCPConnection{ID: 2, Name: "manager", Scope: "write"}})
+	code, answer, body := checkWorkOrder(t, owner, srv, workOrderText("project: crew\ncrew: standard=codex/gpt-6.1-sol/extreme\n"))
+	want := "Line 5, standard: “extreme” was read as part of the model name “gpt-6.1-sol/extreme”, not as an effort. Codex offers these efforts: low, medium, high, xhigh, max, ultra. If you meant one, correct it; the start still goes ahead as written."
+	if code != 200 || answer.Order == nil || len(answer.Problems) != 0 || !slices.Contains(answer.Notes, want) {
+		t.Fatalf("%d %s", code, body)
+	}
+	_, answer, body = checkWorkOrder(t, owner, srv, workOrderText("project: crew\ncrew: standard=codex/gpt-6.1-sol/high\n"))
+	if answer.Order == nil || len(answer.Notes) != 0 {
+		t.Fatalf("a valid effort was noted: %s", body)
 	}
 }

@@ -248,6 +248,25 @@ func TestWorkOrderJSON(t *testing.T) {
 	}
 }
 
+// A check can say which line the crew: header is on, wherever the order sits in a paste.
+func TestWorkOrderCrewLine(t *testing.T) {
+	head := "---\nreet: work-order/1\nobjective: Do it\nproject: Billing\n"
+	pipe := "---\n\n## Pipeline: One\n\nBrief.\n"
+	if got := WorkOrderCrewLine(head + "crew: heavy=claude\n" + pipe); got != 5 {
+		t.Fatalf("crew line %d, want 5", got)
+	}
+	// Blank lines before the opening --- count, as the lines of a problem do.
+	if got := WorkOrderCrewLine("\n\n" + head + "crew: heavy=claude\n" + pipe); got != 7 {
+		t.Fatalf("crew line %d, want 7", got)
+	}
+	if got := WorkOrderCrewLine("```\n" + head + "crew: heavy=claude\n" + pipe + "```\n"); got != 6 {
+		t.Fatalf("crew line %d in a fence, want 6", got)
+	}
+	if got := WorkOrderCrewLine(head + pipe); got != 0 {
+		t.Fatalf("crew line %d with no crew", got)
+	}
+}
+
 func TestWorkOrderCrewBackups(t *testing.T) {
 	head := "---\nreet: work-order/1\nobjective: Do it\n"
 	pipe := "---\n\n## Pipeline: One\n\nBrief.\n"

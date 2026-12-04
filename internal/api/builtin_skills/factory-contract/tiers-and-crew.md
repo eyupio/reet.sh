@@ -60,7 +60,8 @@ between slashes so:
   list gives them: `low`, `medium`, `high`, `xhigh`, `max` and `ultra`. Name only an effort the list gives for that
   agent.
 - `default` is not an effort: for the agent's own default, leave the effort out. `claude/opus/default` is a model
-  called `opus/default`.
+  called `opus/default`. Likewise a mistyped effort (`codex/gpt-6.1-sol/extreme`) is part of the model. For an agent
+  whose efforts the list gives, the check says so in its `note`, with the line; it is advice, and the start goes ahead.
 - An empty part (`claude//high`, `codex/`, a slash at either end) is refused.
 
 ```

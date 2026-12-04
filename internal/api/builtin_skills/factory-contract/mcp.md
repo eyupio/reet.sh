@@ -29,7 +29,9 @@ when the person asked for exactly that.
   and a `tier` only when the order gave one) and the number of `criteria`. A pipeline on a pathway lists the
   pathway's stage names.
 - `note` says what reet could not match, such as an unknown project, and, if you gave `crew`, whether this connection
-  may have it applied.
+  may have it applied. With `project_id` it also says, with the line, when a crew model ends in something that is not
+  an effort the agent offers (`gpt-6.1-sol/extreme`), which was read as part of the model name. That is advice only:
+  correct the effort if you meant one. The start goes ahead as written.
 - With `project_id`, `crew` answers `allowed` (whether this connection may choose the crew) and `problems`: each
   agent, model or effort the project's machine cannot take, with what to choose from. It is there even when the order
   has no crew.

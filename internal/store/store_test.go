@@ -476,6 +476,27 @@ func TestRefreshQueueUsesOldestFetched(t *testing.T) {
 	}
 }
 
+// skills.sh has no page for a skill hosted on another reet, so the refresh leaves it out, as it does a hosted skill.
+func TestRefreshQueueLeavesOutSkillsHostedOnAnotherReet(t *testing.T) {
+	s := newStore(t)
+	gh := mustRef(t, "a/b/aaa")
+	site, err := ref.Parse("open.feishu.cn/lark-doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := ref.ParseListEntry("https://skills.example.org/mia/checkout-flow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []ref.Ref{gh, site, other} {
+		s.Upsert(r, Patch{})
+	}
+	queue, err := s.RefreshQueue(10)
+	if err != nil || len(queue) != 2 || queue[0] != gh.ID || queue[1] != site.ID {
+		t.Fatalf("queue = %v, %v; want the github and the site skill only", queue, err)
+	}
+}
+
 func TestPerUserShelvesAndScoping(t *testing.T) {
 	s := newStore(t)
 	owner, err := s.DefaultOwner()

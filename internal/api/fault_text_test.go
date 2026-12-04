@@ -25,6 +25,8 @@ func TestAnonymousRoutesDoNotShowDatabaseErrors(t *testing.T) {
 	for _, c := range []struct{ method, path, body string }{
 		{"GET", "/api/community", ""},
 		{"GET", "/api/v2/public/lists/some-list", ""},
+		{"GET", "/l/some-list/.well-known/agent-skills/index.json", ""},
+		{"GET", "/l/some-list/.well-known/agent-skills/reet-x/SKILL.md", ""},
 		{"POST", "/api/v2/auth/sign-in", `{"email":"sam@example.com","password":"a long enough password"}`},
 	} {
 		code, body := do(t, ts, c.method, c.path, c.body)

@@ -33,6 +33,21 @@ export function installCommand(skill: Skill): string | null {
 }
 
 /**
+ * The commands that install a list from its public address, or null when no skill on it installs this way or the address
+ * could not be pasted into a shell as it stands. The plain command lets the CLI ask which skills and agents; every skill
+ * is `--skill '*'`. Never `--all`: in the pinned CLI that also means every agent, with no questions.
+ */
+export function listInstall(address: string, installable: number, total: number): { pick: string; every: string; summary: string } | null {
+  if (installable < 1 || !address || /[\s"'`$\\]/.test(address)) return null
+  const pick = `npx ${SKILLS_CLI} add ${address}`
+  return {
+    pick,
+    every: `${pick} --skill '*'`,
+    summary: installable >= total ? `All ${installable} install with one command` : `${installable} of ${total} install with one command`,
+  }
+}
+
+/**
  * What `skills use --skill` is given. It takes one value and matches the skill's own name, so a name that
  * differs from the slug is used in its place: `svg-logo-designer` finds nothing on skills 1.7.4 and
  * `uiux-design-review` finds nothing on any version, while "SVG Logo Designer" and "UI/UX Design Review" do.

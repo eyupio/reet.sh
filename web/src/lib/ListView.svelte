@@ -13,7 +13,8 @@
   import FeedbackToast from './FeedbackToast.svelte'
   import CopyButton from './CopyButton.svelte'
   import { copyText } from './clipboard'
-  import { copyPrompt, hostedPrompt, installCommand } from './install'
+  import { copyPrompt, hostedPrompt, installCommand, listInstall } from './install'
+  import ListInstall from './ListInstall.svelte'
   import { fmt } from './shelf'
   import AddStatusDialog from './AddStatusDialog.svelte'
   import { addAllTitle, addedNotice, type AddStatus } from './addStatus'
@@ -47,6 +48,8 @@
   let reviewingPublication = $state(false)
 
   const link = $derived(detail?.slug ? `${location.origin}/l/${detail.slug}` : '')
+  // The address installs a list anyone can open: public, or link while the instance allows link sharing.
+  const install = $derived(detail && (detail.visibility === 'public' || (detail.visibility === 'link' && detail.linkEnabled)) ? listInstall(link, detail.installable ?? 0, detail.skillCount) : null)
   const available = $derived(shelf.filter((s) => !(detail?.skills ?? []).some((x) => x.id === s.id)))
   // The ids in the person's library. A list skill they have comes from reet's copy, so it offers Copy prompt and is
   // left out of the install commands, which name each original.
@@ -470,6 +473,8 @@
         </div>
       </form>
     {/if}
+
+    {#if install}<ListInstall {install} />{/if}
 
     {#if detail.skills.length === 0}
       <p class="empty">{detail.canEdit ? 'Nowt here yet. Add the first skill above.' : 'This list is empty.'}</p>

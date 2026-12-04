@@ -37,6 +37,12 @@ func (s *server) fetchInto(r ref.Ref) bool {
 		sk, err := s.st.PublishedHostedSkill(username, r.Slug)
 		return err == nil && s.st.SetMeta(r.ID, sk.Slug, sk.Description, 0, 0, nil) == nil
 	}
+	if r.SourceType == "well-known" && strings.Contains(r.Source, "/") {
+		// A skill hosted on another reet. skills.sh has no page for it, so asking can only fail, and a failure is
+		// not worth a meta_last_error or a wait. Its name and description are not held here to be read, as a
+		// hosted skill's are, and the refresh worker does not call another reet.
+		return false
+	}
 	ctx, cancel := context.WithTimeout(s.baseContext(), 10*time.Second)
 	defer cancel()
 	m := s.f.Fetch(ctx, r)

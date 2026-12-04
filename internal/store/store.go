@@ -1061,10 +1061,11 @@ func (s *Store) TouchFetched(id string) error {
 	return err
 }
 
-// RefreshQueue returns the sourced skills with the oldest metadata.
+// RefreshQueue returns the sourced skills with the oldest metadata. A well-known source with a path is a skill
+// hosted on another reet, which skills.sh has no page for, so it is left out as a hosted skill is.
 func (s *Store) RefreshQueue(limit int) ([]string, error) {
 	rows, err := s.db.Query(`SELECT id FROM skills
-		WHERE source_type IN ('github','well-known')
+		WHERE (source_type='github' OR source_type='well-known' AND instr(source,'/')=0)
 		ORDER BY COALESCE(fetched_at,0) ASC, id ASC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err

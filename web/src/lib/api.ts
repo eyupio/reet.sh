@@ -60,6 +60,8 @@ export type ListDetail = SharedList & {
   canManage: boolean
   canTransfer: boolean
   audience?: Audience
+  /** How many of the list's skills its address installs with one command; 0 when it is not public or link. */
+  installable?: number
 }
 export type RollupMember = { id: number; name: string; email: string; role: string; used: number; installed: number }
 export type RollupMemberUse = { id: number; name: string; used: boolean; environments?: string[] }
@@ -998,6 +1000,15 @@ export async function transferList(id: number, userId: number): Promise<ListDeta
 }
 export async function addListToShelf(id: number, status: 'active' | 'archived' = 'active'): Promise<{ added: number }> {
   return (await req(`/api/v2/lists/${id}/add-to-shelf`, { method: 'POST', body: json({ status }) })).json()
+}
+/** What adding the list at another reet's address would add; `kind` is where this reet will store each skill from. */
+export interface ListImportPreview { name: string; description: string; origin: string; skills: { name: string; kind: 'GitHub' | 'another reet' | 'web index' | 'this reet'; source: string; onShelf: boolean }[]; rejected: string[]; newCount: number; hash: string }
+export async function previewListImport(address: string): Promise<ListImportPreview> {
+  return (await req('/api/v2/lists/import/preview', { method: 'POST', body: json({ address }) })).json()
+}
+/** Adds what the preview showed; the server refuses it (409) when the list has changed since `hash` was made. */
+export async function importList(address: string, status: 'active' | 'archived', hash: string): Promise<{ added: number; skipped: number }> {
+  return (await req('/api/v2/lists/import', { method: 'POST', body: json({ address, status, hash }) })).json()
 }
 export async function getRollup(): Promise<Rollup> {
   return (await req('/api/admin/rollup')).json()

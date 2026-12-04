@@ -10,6 +10,7 @@
   import CollectionPanel from './CollectionPanel.svelte'
   import PageHeader from './PageHeader.svelte'
   import NewList from './NewList.svelte'
+  import ListImport from './ListImport.svelte'
   import { t } from './copy'
 
   let { userId, canWrite }: { userId: number; canWrite: boolean } = $props()
@@ -92,6 +93,8 @@
     <a class="btn" href="/community">Explore community</a>
   {/snippet}
 </PageHeader>
+
+{#if canWrite}<ListImport />{/if}
 
 <CollectionPanel label="Your lists" count={countText}>
   {#snippet actions()}

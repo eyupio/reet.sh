@@ -221,6 +221,25 @@ func TestRestoreRederivesLinkAndRejectsBadIDs(t *testing.T) {
 	}
 }
 
+// A skill hosted on another reet is a well-known source with a path. A backup that holds one must restore, which
+// reads the identity back from the id alone.
+func TestRestoreRederivesASkillHostedOnAnotherReet(t *testing.T) {
+	s := newStore(t)
+	id := "skills.example.org/mia/checkout-flow/checkout-flow"
+	if err := s.Restore([]Skill{{ID: id, URL: "https://evil.example/x", Source: "evil", SourceType: "github"}}); err != nil {
+		t.Fatal(err)
+	}
+	k, _, _ := s.Get(id)
+	if k.Source != "skills.example.org/mia/checkout-flow" || k.Slug != "checkout-flow" || k.SourceType != "well-known" || k.URL != "https://skills.example.org/mia/checkout-flow" {
+		t.Fatalf("not re-derived: %+v", k)
+	}
+	for _, bad := range []string{"Skills.Example.org/mia/checkout-flow/checkout-flow", "skills.example.org/mia/checkout-flow/other", "skills.example.org/mia/../x/x"} {
+		if err := s.Restore([]Skill{{ID: bad}}); err == nil {
+			t.Errorf("Restore accepted id %q", bad)
+		}
+	}
+}
+
 func TestFlagChangeBumpsRecencyButReimportDoesNot(t *testing.T) {
 	s := newStore(t)
 	a, b := mustRef(t, "o/r/aaa"), mustRef(t, "o/r/bbb")
@@ -454,6 +473,27 @@ func TestRefreshQueueUsesOldestFetched(t *testing.T) {
 	queue, _ = s.RefreshQueue(2)
 	if queue[0] != c.ID || queue[1] != b.ID {
 		t.Fatalf("touched order: %+v", queue)
+	}
+}
+
+// skills.sh has no page for a skill hosted on another reet, so the refresh leaves it out, as it does a hosted skill.
+func TestRefreshQueueLeavesOutSkillsHostedOnAnotherReet(t *testing.T) {
+	s := newStore(t)
+	gh := mustRef(t, "a/b/aaa")
+	site, err := ref.Parse("open.feishu.cn/lark-doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := ref.ParseListEntry("https://skills.example.org/mia/checkout-flow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []ref.Ref{gh, site, other} {
+		s.Upsert(r, Patch{})
+	}
+	queue, err := s.RefreshQueue(10)
+	if err != nil || len(queue) != 2 || queue[0] != gh.ID || queue[1] != site.ID {
+		t.Fatalf("queue = %v, %v; want the github and the site skill only", queue, err)
 	}
 }
 

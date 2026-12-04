@@ -5,7 +5,8 @@
   import { getPublicList, type ListDetail } from './api'
   import CopyButton from './CopyButton.svelte'
   import { copyText } from './clipboard'
-  import { installCommand } from './install'
+  import { installCommand, listInstall } from './install'
+  import ListInstall from './ListInstall.svelte'
   import { fmt } from './shelf'
 
   let { slug }: { slug: string } = $props()
@@ -20,6 +21,8 @@
   const reach = (skill: { useCount: number; memberCount: number }) =>
     reaching ? `${Math.round(34 + (skill.memberCount ? skill.useCount / skill.memberCount : 0) * 62)}%` : 'auto'
   const commands = $derived((detail?.skills ?? []).map(installCommand).filter((x): x is string => Boolean(x)))
+  // This page only opens for a list anyone can read, so its address installs whatever the server says it can.
+  const install = $derived(detail ? listInstall(`${location.origin}/l/${slug}`, detail.installable ?? 0, detail.skillCount) : null)
 
   onMount(() => {
     document.title = 'Shared list · reet.sh'
@@ -64,6 +67,8 @@
     </div>
     {#if status}<p class="status" role="status">{status}</p>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
+
+    {#if install}<ListInstall {install} />{/if}
 
     <p class="privacy">Only the skills and list notes are shown. Member names, emails and personal notes stay private.</p>
 

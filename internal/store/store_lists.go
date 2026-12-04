@@ -49,12 +49,14 @@ type ListMember struct {
 	Role  string `json:"role"`
 }
 
-// ListDetail is one list with its skills and people.
+// ListDetail is one list with its skills and people. Installable counts the skills the list's agent-skills index serves,
+// and is 0 unless the list is public or link.
 type ListDetail struct {
 	SharedList
 	Skills      []ListSkill  `json:"skills"`
 	Members     []ListMember `json:"members,omitempty"`
 	LinkEnabled bool         `json:"linkEnabled"`
+	Installable int          `json:"installable"`
 	CanEdit     bool         `json:"canEdit"`
 	CanManage   bool         `json:"canManage"`
 	CanTransfer bool         `json:"canTransfer"`
@@ -597,9 +599,6 @@ func (s *Store) TransferList(listID, targetID int64) error {
 // or Archived, and reports how many were added. A skill whose name the library
 // already has is left as it is.
 func (s *Store) AddListToShelf(userID, listID int64, status string) (int, error) {
-	if !validLibraryStatus(status) {
-		return 0, ErrPrivateSkillInvalid
-	}
 	rows, err := s.db.Query(`SELECT s.id,s.source,s.slug,s.source_type,s.url
 		FROM list_skills ls JOIN skills s ON s.id=ls.skill_id WHERE ls.list_id=?`, listID)
 	if err != nil {
@@ -619,7 +618,18 @@ func (s *Store) AddListToShelf(userID, listID int64, status string) (int, error)
 		return 0, err
 	}
 	rows.Close()
-	n := 0
+	added, _, err := s.AddRefsToShelf(userID, items, status)
+	return added, err
+}
+
+// AddRefsToShelf adds the skills the library does not have to it with status, Active or Archived. It reports how many
+// were added and how many were left out because the library already has a skill of that name under another source. A
+// skill already on the shelf is neither. The refs are written as they are, so a caller that took them from outside
+// must have rebuilt each one from its address.
+func (s *Store) AddRefsToShelf(userID int64, items []ref.Ref, status string) (added, skipped int, err error) {
+	if !validLibraryStatus(status) {
+		return 0, 0, ErrPrivateSkillInvalid
+	}
 	for _, it := range items {
 		var exists int
 		err := s.db.QueryRow(`SELECT 1 FROM shelf WHERE user_id=? AND skill_id=?`, userID, it.ID).Scan(&exists)
@@ -627,19 +637,59 @@ func (s *Store) AddListToShelf(userID, listID int64, status string) (int, error)
 			continue
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return n, err
+			return added, skipped, err
 		}
 		// A skill whose name the library already has is already there. A new
 		// one is added with the chosen status in one transaction, so an
 		// Archived one is never sent to a machine as Active.
 		if _, err := s.upsertForRevive(userID, it.ID, it.Source, it.Slug, it.SourceType, it.URL, it.Slug, Patch{}, false, status); errors.Is(err, ErrSkillNameTaken) {
+			skipped++
 			continue
 		} else if err != nil {
-			return n, err
+			return added, skipped, err
 		}
-		n++
+		added++
 	}
-	return n, nil
+	return added, skipped, nil
+}
+
+// ShelfHas reports which of the skill ids are on the person's shelf, as AddRefsToShelf counts them.
+func (s *Store) ShelfHas(userID int64, ids []string) (map[string]bool, error) {
+	have := map[string]bool{}
+	if len(ids) == 0 {
+		return have, nil
+	}
+	args := []any{userID}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	rows, err := s.db.Query(`SELECT skill_id FROM shelf WHERE user_id=? AND skill_id IN (`+placeholders(len(ids))+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		have[id] = true
+	}
+	return have, rows.Err()
+}
+
+// ListIDBySlug finds a list by the slug in its address, whoever may read it; ErrNotFound when there is none. A caller
+// that shows the list must check the person's access with ListDetailFor.
+func (s *Store) ListIDBySlug(slug string) (int64, error) {
+	if slug == "" {
+		return 0, ErrNotFound // an old list may have none
+	}
+	var id int64
+	err := s.read.QueryRow(`SELECT id FROM lists WHERE slug=?`, slug).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return id, err
 }
 
 // PublicListFor reads a link-visible list without an account. It shows no members

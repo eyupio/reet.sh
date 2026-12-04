@@ -24,16 +24,18 @@ const (
 func TestParseListAddress(t *testing.T) {
 	slug64 := strings.Repeat("a", 64)
 	for raw, want := range map[string]ListAddress{
-		"https://Host.Example/l/design-ui-picks-4f2a9c1e/":                   {"host.example", testListSlug},
-		"https://host.example/l/design-ui-picks-4f2a9c1e":                    {"host.example", testListSlug},
-		"https://host.example/api/v2/public/lists/design-ui-picks-4f2a9c1e":  {"host.example", testListSlug},
-		"https://Host.Example/api/v2/public/lists/design-ui-picks-4f2a9c1e/": {"host.example", testListSlug},
-		"  \thttps://host.example/l/design-ui-picks-4f2a9c1e \n":             {"host.example", testListSlug},
-		"HTTPS://host.example/l/design-ui-picks-4f2a9c1e":                    {"host.example", testListSlug},
-		"https://host.example:8443/l/design-ui-picks-4f2a9c1e":               {"host.example:8443", testListSlug},
-		"https://93.184.216.34/l/design-ui-picks-4f2a9c1e":                   {"93.184.216.34", testListSlug}, // the dial guard, not this, refuses a private address
-		"https://host.example/l/" + slug64:                                   {"host.example", slug64},
-		"https://host.example/l/a":                                           {"host.example", "a"},
+		"https://Host.Example/l/design-ui-picks-4f2a9c1e/":                      {"host.example", testListSlug},
+		"https://host.example/l/design-ui-picks-4f2a9c1e":                       {"host.example", testListSlug},
+		"https://host.example/api/v2/public/lists/design-ui-picks-4f2a9c1e":     {"host.example", testListSlug},
+		"https://Host.Example/api/v2/public/lists/design-ui-picks-4f2a9c1e/":    {"host.example", testListSlug},
+		"  \thttps://host.example/l/design-ui-picks-4f2a9c1e \n":                {"host.example", testListSlug},
+		"HTTPS://host.example/l/design-ui-picks-4f2a9c1e":                       {"host.example", testListSlug},
+		"https://host.example:8443/l/design-ui-picks-4f2a9c1e":                  {"host.example:8443", testListSlug},
+		"https://Host.Example:443/l/design-ui-picks-4f2a9c1e":                   {"host.example", testListSlug},
+		"https://host.example:443/api/v2/public/lists/design-ui-picks-4f2a9c1e": {"host.example", testListSlug},
+		"https://93.184.216.34/l/design-ui-picks-4f2a9c1e":                      {"93.184.216.34", testListSlug}, // the dial guard, not this, refuses a private address
+		"https://host.example/l/" + slug64:                                      {"host.example", slug64},
+		"https://host.example/l/a":                                              {"host.example", "a"},
 	} {
 		if got, err := ParseListAddress(raw); err != nil || got != want {
 			t.Errorf("ParseListAddress(%q) = %+v, %v; want %+v", raw, got, err, want)

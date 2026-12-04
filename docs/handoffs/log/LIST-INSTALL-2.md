@@ -26,7 +26,15 @@ Built to the design in LIST-INSTALL-1 (`docs/superpowers/specs/2026-12-04-instal
   reads the list again and answers 409 "This list changed. Review it again." if the hash differs. An address on this
   reet's own host is read locally by slug with the person's own access and no request; a skill of this reet in such a list
   must be published here, as add by link requires, or it is listed as one that cannot be added. Errors are the constant
-  "could not read that list", except a refused address and an over-200 list.
+  "could not read that list", except three cases worded by reet itself: an address that is not a list's (its own 400
+  sentence, "expected the https address of a list, such as https://host/l/design-ui-picks, with no password, query or
+  fragment", from `skillfetch.ParseListAddress`), a refused address and an over-200 list.
+- **Which host is this reet's own, and the default port.** `ownHost` (`internal/api/list_index.go`) is the host of the
+  public address when there is one and the host of the request when there is not, never both, as the spec says and as
+  `hostedRef` names a row: a `Host` header a caller chose cannot make rows stored under an old alias count as this
+  reet's. The index, its count, its file route and the import (the address check and `ownRef`) all use it. `https://host`
+  and `https://host:443` are one address: `ref` (`reetSkill`) and `skillfetch.ParseListAddress` drop a literal `:443`
+  (any other port is kept), so a skill named both ways is one catalogue row and the preview's origin shows no `:443`.
 - **The Lists page control.** `/shared` has **Add a list from an address** (`web/src/lib/ListImport.svelte`): address,
   Preview, the skills with where each comes from, then the same Active or Archived choice Add all asks.
 - `docs/sharing.md` says all of this, and lists the two index routes and the two import endpoints.
@@ -67,14 +75,27 @@ Built to the design in LIST-INSTALL-1 (`docs/superpowers/specs/2026-12-04-instal
   fragment.
 - The docs were read against the Go: the routes in `internal/api/api.go`, the response shapes and sentences in
   `internal/api/list_import.go` and `list_index.go`, the limits in `internal/skillfetch/list.go`.
+- After the final review, one fix wave (the host rule and `:443` above, and these docs): `go test ./internal/ref
+  ./internal/skillfetch -count=1` ok, `go test ./internal/api -count=1` (the whole package, no `-race`) ok in 318.8 s, and
+  `go vet` and `gofmt -l` clean. Each code change has a test that failed without it.
 - Earlier tasks left their own tests (`internal/api/list_index_test.go`, `list_import_test.go`, `skillfetch/list_test.go`,
   `ref_test.go`, `web/src/lib/listInstall.test.mjs`, `addStatus.test.mjs`); those ran inside the runs above.
 
 **Not checked, and left**
 
 - The browser suite `web/tests/lists.e2e.mjs`, which has the cases for the list page command and the Lists-page control,
-  was not run again in this task (it needs a built UI and a preview server, and the brief's checks did not include it).
-  No real second reet was used: the import was tested against fakes, never against another running reet over https.
+  passed twice: at the end of Task 2 and at the end of Task 6 (each task report says the whole file passed). It was not
+  re-run after Task 6, so not at the final head and not in the Task 7 full run (it needs a built UI and a preview server,
+  and the brief's checks did not include it). No real second reet was used: the import was tested against fakes, never
+  against another running reet over https.
+- How a machine scan classifies a skill installed with `npx skills add <list address>`. The lock records the source's
+  base URL as `/l/<slug>`, which `scan.readLock` may not map to a hosted source, so such a skill may show as unknown.
+  Not examined.
+- Whether the skills CLI falls back to another `.well-known` path when the list index answers 404 (the single-page app
+  answers some paths with HTML and status 200). Not examined.
+- A writer who sets a foreign `Host` header on an instance with no public URL can make `ownRef` make `hosted/<foreign
+  host>/...` rows for skills that are published here. Add by link behaves the same; it predates this work. Left.
+- No rate limit was added to the preview, the add or the anonymous index (add by link has none either).
 - A skill hosted on another reet (a path source) is added with its slug as its name and a blank description, and nothing
   fills them in later: the metadata refresh skips it and the copy saves only the bundle.
 - The refused-address sentence for a list reads "Couldn't get the files: ...", because it reuses the sentence add by link

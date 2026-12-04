@@ -108,7 +108,7 @@ var reetHost = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)+(:[0-9]{1,5})?$`)
 // https://host/user/slug/.well-known/agent-skills/. Its id has four parts and a dotted first one. A GitHub id
 // has three parts and a hosted one starts "hosted", so ids of the three kinds never meet.
 func reetSkill(host, user, slug string) (Ref, bool) {
-	host = strings.ToLower(host)
+	host = strings.TrimSuffix(strings.ToLower(host), ":443") // https://host and https://host:443 are one address
 	switch host {
 	case "github.com", "skills.sh", "www.skills.sh":
 		return Ref{}, false // addresses Parse already owns

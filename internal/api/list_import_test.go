@@ -633,7 +633,7 @@ func TestListImportOwnRefIsOnlyForASkillAddressHere(t *testing.T) {
 	}{
 		"https://reet.example.net/alice/mine":      {mine, true, nil},
 		"https://REET.example.net:443/alice/mine/": {mine, true, nil},
-		"http://" + e.host() + "/alice/mine":       {mine, true, nil}, // reached by another name, it has the one id
+		"http://" + e.host() + "/alice/mine":       {}, // the host the request came in by is not its own when there is a public address
 		"https://reet.example.net/alice/draft":     {"", true, store.ErrNotFound},
 		"https://reet.example.net/alice/absent":    {"", true, store.ErrNotFound},
 		"https://reet.example.net/nobody/mine":     {"", true, store.ErrNotFound},
@@ -651,6 +651,33 @@ func TestListImportOwnRefIsOnlyForASkillAddressHere(t *testing.T) {
 		rf, own, err := e.api.s.ownRef(req, address)
 		if rf.ID != want.id || own != want.own || !errors.Is(err, want.err) || (want.err == nil && err != nil) {
 			t.Errorf("%q: %q, %v, %v; want %+v", address, rf.ID, own, err, want)
+		}
+	}
+}
+
+// Which host is this server's own is the public address's when there is one, and the request's when there is not.
+func TestListImportOwnHostIsThePublicAddressWhenThereIsOne(t *testing.T) {
+	e := newImportEnv(t, WithPublicURL("https://reet.example.net"))
+	list := e.newList("public", entry(t, "https://www.skills.sh/anthropics/skills/ui-polish"))
+	// An address by the host the request came in by is another server's, so it is asked for there.
+	if code, _ := e.preview("bob", "https://"+e.host()+"/l/"+list.Slug); code < 400 {
+		t.Fatalf("an address by the request's host was read here: %d", code)
+	}
+	if got := e.reader.addresses(); len(got) != 1 || got[0].Host != e.host() {
+		t.Fatalf("asked %v: the request's host should have been asked for", got)
+	}
+
+	e = newImportEnv(t)
+	e.publish("mine", true)
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Host = e.host()
+	for address, want := range map[string]bool{
+		"http://" + e.host() + "/alice/mine":   true,
+		"https://reet.example.net/alice/mine":  false,
+		"https://other.example.net/alice/mine": false,
+	} {
+		if _, own, _ := e.api.s.ownRef(req, address); own != want {
+			t.Errorf("no public address, request host %s: %q is own = %v, want %v", e.host(), address, own, want)
 		}
 	}
 }

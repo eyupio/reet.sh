@@ -251,3 +251,29 @@ func TestParseListEntryIDIsStableAndApartFromOtherIDs(t *testing.T) {
 		t.Errorf("a skill on the current host = %+v, %v; want hosted", got, err)
 	}
 }
+
+// https://host and https://host:443 are one address, so a skill named both ways is one catalogue row; any other port
+// is part of the host, and the id a row is stored under still parses back to the same skill.
+func TestReetSkillTreatsTheDefaultHTTPSPortAsAbsent(t *testing.T) {
+	plain, err := ParseListEntry("https://r.example/mia/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []string{"https://r.example:443/mia/x", "https://R.Example:443/mia/x/"} {
+		if got, err := ParseListEntry(in); err != nil || got != plain {
+			t.Errorf("ParseListEntry(%q) = %+v, %v; want %+v", in, got, err, plain)
+		}
+	}
+	if got, err := Parse("r.example:443/mia/x/x"); err != nil || got != plain {
+		t.Errorf("Parse of an id with :443 = %+v, %v; want %+v", got, err, plain)
+	}
+	other, err := ParseListEntry("https://r.example:8443/mia/x")
+	if err != nil || other.ID != "r.example:8443/mia/x/x" || other.URL != "https://r.example:8443/mia/x" {
+		t.Errorf("a port that is not 443 = %+v, %v; want it kept", other, err)
+	}
+	for _, r := range []Ref{plain, other} {
+		if got, err := Parse(r.ID); err != nil || got != r {
+			t.Errorf("Parse(%q) = %+v, %v; want %+v", r.ID, got, err, r)
+		}
+	}
+}

@@ -380,20 +380,22 @@ func TestListInstallableMatchesIndex(t *testing.T) {
 	}
 }
 
-// A skill is on this server when it is stored under the public address, however the request came in.
-func TestListIndexKnowsTheServerByItsPublicAddress(t *testing.T) {
+// publicAddressEnv is a server in accounts mode whose public address is https://reet.example.com, and alice, who publishes
+// on it. call makes a request as alice that came in by the Host it is given.
+func publicAddressEnv(t *testing.T) (call func(host, method, path string, in any) (int, string), st *store.Store, alice store.User) {
+	t.Helper()
 	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := New(st, deadFetcher(t), "", WithAuthMode(AuthAccounts), WithPublicURL("https://reet.example.com"))
 	t.Cleanup(func() { h.Close(); st.Close() })
-	alice, _ := st.CreateUser("alice@example.com", "alice", "member", "hash")
+	alice, _ = st.CreateUser("alice@example.com", "alice", "member", "hash")
 	st.CreateAPIToken(alice.ID, "test", auth.HashToken("token-alice"))
 	if err := st.ClaimPublishingUsername(alice.ID, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	call := func(host, method, path string, in any) (int, string) {
+	call = func(host, method, path string, in any) (int, string) {
 		t.Helper()
 		var body []byte
 		if in != nil {
@@ -407,6 +409,12 @@ func TestListIndexKnowsTheServerByItsPublicAddress(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		return rec.Code, rec.Body.String()
 	}
+	return call, st, alice
+}
+
+// A skill is on this server when it is stored under the public address, however the request came in.
+func TestListIndexKnowsTheServerByItsPublicAddress(t *testing.T) {
+	call, _, _ := publicAddressEnv(t)
 	sk := store.HostedSkill{Content: "---\nname: reet-x\ndescription: A hosted skill.\n---\n\nInstructions\n", Published: true}
 	if code, body := call("reet.example.com", "PUT", "/api/v2/hosting/skills/reet-x", sk); code != 200 {
 		t.Fatalf("publish: %d %s", code, body)
@@ -424,6 +432,90 @@ func TestListIndexKnowsTheServerByItsPublicAddress(t *testing.T) {
 		if code != 200 || !strings.Contains(body, `"name":"reet-x"`) {
 			t.Errorf("read at %s: %d %s", host, code, body)
 		}
+	}
+}
+
+// With a public address, the server's own host is that address's and no other: a skill stored under another host is left
+// out of the index, the count and the files whatever Host the request carries, and one stored under the public host
+// is served whatever Host the request carries.
+func TestListIndexOwnHostIsThePublicAddressWhenThereIsOne(t *testing.T) {
+	call, st, alice := publicAddressEnv(t)
+	for _, slug := range []string{"reet-x", "reet-alias"} {
+		sk := store.HostedSkill{Content: "---\nname: " + slug + "\ndescription: A hosted skill.\n---\n\nInstructions\n", Published: true}
+		if code, body := call("reet.example.com", "PUT", "/api/v2/hosting/skills/"+slug, sk); code != 200 {
+			t.Fatalf("publish %s: %d %s", slug, code, body)
+		}
+	}
+	code, body := call("reet.example.com", "POST", "/api/v2/lists", map[string]string{"name": "Public", "visibility": "public"})
+	var list store.ListDetail
+	if code != 200 || json.Unmarshal([]byte(body), &list) != nil {
+		t.Fatalf("list: %d %s", code, body)
+	}
+	if code, body := call("reet.example.com", "POST", fmt.Sprintf("/api/v2/lists/%d/skills", list.ID), map[string]string{"input": "https://reet.example.com/alice/reet-x"}); code != 200 {
+		t.Fatalf("add: %d %s", code, body)
+	}
+	// The row an old address of this server made for a skill that is published here.
+	alias := ref.Ref{ID: "hosted/old.example.com/alice/reet-alias", Source: "old.example.com/alice", Slug: "reet-alias", SourceType: "hosted", URL: "https://old.example.com/alice/reet-alias"}
+	if err := st.EnsureSkill(alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddListSkill(list.ID, alias.ID, "", alice.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The host a request names, the alias among them, does not make its rows this server's.
+	base := "/l/" + list.Slug + "/.well-known/agent-skills/"
+	for _, host := range []string{"reet.example.com", "old.example.com", "localhost:8080"} {
+		code, body := call(host, "GET", base+"index.json", nil)
+		if code != 200 || !strings.Contains(body, `"name":"reet-x"`) || strings.Contains(body, "reet-alias") {
+			t.Errorf("index at %s: %d %s", host, code, body)
+		}
+		var detail store.ListDetail
+		if code, body := call(host, "GET", "/api/v2/public/lists/"+list.Slug, nil); code != 200 || json.Unmarshal([]byte(body), &detail) != nil || detail.Installable != 1 {
+			t.Errorf("count at %s: %d %s", host, code, body)
+		}
+		if code, _ := call(host, "GET", base+"reet-x/SKILL.md", nil); code != 200 {
+			t.Errorf("file of the skill under the public host, at %s: %d", host, code)
+		}
+		if code, _ := call(host, "GET", base+"reet-alias/SKILL.md", nil); code != 404 {
+			t.Errorf("file of the skill under the alias, at %s: %d, want 404", host, code)
+		}
+	}
+}
+
+// With no public address the host of the request is the server's own, and no other is: what is stored under the host the
+// request came in by is served, and what is stored under another is not.
+func TestListIndexOwnHostIsTheRequestHostWhenThereIsNoPublicAddress(t *testing.T) {
+	e := newListIndexEnv(t)
+	list := e.newList("public")
+	e.add(list.ID, e.publish("alice", "reet-here", "Stored under the host it was published by.", nil))
+	e.publish("alice", "reet-there", "Stored under another host.", nil)
+	e.addRow(list.ID, "other.example.com", "alice", "reet-there")
+
+	path := "/l/" + list.Slug + "/.well-known/agent-skills/index.json"
+	as := func(host string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequest("GET", e.srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	for host, want := range map[string]string{strings.TrimPrefix(e.srv.URL, "http://"): "reet-here", "other.example.com": "reet-there"} {
+		code, body := as(host)
+		var doc indexDoc
+		if code != 200 || json.Unmarshal([]byte(body), &doc) != nil || !reflect.DeepEqual(indexNames(doc), []string{want}) {
+			t.Errorf("index at %s: %d %s, want only %s", host, code, body, want)
+		}
+	}
+	if code, body := as("unrelated.example.com"); code != 404 {
+		t.Errorf("index at a host nothing is stored under: %d %s", code, body)
 	}
 }
 

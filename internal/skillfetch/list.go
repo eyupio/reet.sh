@@ -48,7 +48,8 @@ func (a ListAddress) valid() bool {
 }
 
 // ParseListAddress reads the https address of a list, https://host/l/<slug> or the
-// https://host/api/v2/public/lists/<slug> it is read from, with or without a closing slash. The host is lower-cased.
+// https://host/api/v2/public/lists/<slug> it is read from, with or without a closing slash. The host is lower-cased and
+// has no :443, which an https address has anyway.
 // It refuses anything with a user, query or fragment, any other path, and a slug reet could not have made. Whether the
 // host may be connected to is for the fetcher's guard.
 func ParseListAddress(raw string) (ListAddress, error) {
@@ -62,7 +63,7 @@ func ParseListAddress(raw string) (ListAddress, error) {
 	if !ok {
 		slug, ok = strings.CutPrefix(p, listAPIPath)
 	}
-	a := ListAddress{Host: strings.ToLower(u.Host), Slug: slug}
+	a := ListAddress{Host: strings.TrimSuffix(strings.ToLower(u.Host), ":443"), Slug: slug}
 	if !ok || !a.valid() {
 		return ListAddress{}, errListAddress
 	}

@@ -36,17 +36,21 @@ func listIndexPath(path string) bool {
 	return parts[5] == "index.json" || strings.Contains(parts[5], "/")
 }
 
-// ownHost reports whether host is this server: the host the request came in by, or that of its public address. A host
-// is the same with or without the :443 an https address has anyway.
+// ownHost reports whether host is this server: the host of its public address when it has one, and the host the request
+// came in by when it has not, as hostedRef names the rows of a hosted skill. Never both, so a Host header a caller chose
+// does not make the rows of an old address this server's. A host is the same with or without the :443 an https address
+// has anyway.
 func (s *server) ownHost(r *http.Request, host string) bool {
-	if host = hostKey(host); host == "" {
-		return false
+	own := r.Host
+	if origin := s.publicOrigin(); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil {
+			return false
+		}
+		own = u.Host
 	}
-	if host == hostKey(r.Host) {
-		return true
-	}
-	u, err := url.Parse(s.publicOrigin())
-	return err == nil && host == hostKey(u.Host)
+	host = hostKey(host)
+	return host != "" && host == hostKey(own)
 }
 
 // hostKey is a host as it is compared: lower case, without a default https port.

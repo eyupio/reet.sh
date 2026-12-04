@@ -45,9 +45,13 @@ does for hosted skills; every other path under `/l/` stays the SPA's.
 
 - **Who can read.** The rule `publicList` uses: `public`, or `link` while `linkListsEnabled()`. Anything else is 404, with
   `Cache-Control: no-store`.
-- **What is in the index.** A list skill whose source type is `hosted`, whose page is on this instance (the username is the
-  second part of its `source`) and is still published. Each entry is what `hostedIndex` writes for that skill, and its files
-  come from the same code as `hostedFile`.
+- **What is in the index.** A list skill whose source type is `hosted`, whose stored host is this instance's own (its
+  public address, else the host of the request) and whose page is still published. The username is the second part of its
+  `source`, the slug is its slug. A hosted skill stored with any other host, such as an old alias, is a reference to another
+  reet and is left out, so the index never serves a local skill that merely shares a username. Each entry is what
+  `hostedIndex` writes for that skill, and its files come from the same code as `hostedFile`.
+- **One count.** The same function builds the index and a new `installable` count on the list's JSON (0 for a list that is
+  not public or link), so the page and the index cannot disagree.
 - **What is left out, never half-listed.** A skill whose page was unpublished; a hosted skill on another reet; a second
   skill whose name repeats an earlier entry (the CLI installs by name, so the first wins). Every entry is checked before it
   is written, because the CLI throws away the whole index if one entry is invalid.
@@ -57,8 +61,9 @@ does for hosted skills; every other path under `/l/` stays the SPA's.
 **The page.** `ListView.svelte`, for a public or link list with at least one entry, shows the plain command
 `npx skills@1.7.4 add <address>` (the CLI then asks which skills and which agents), and `npx skills@1.7.4 add <address>
 --skill '*'` for every skill. Not `--all`: in the pinned CLI it means `--skill '*' --agent '*' -y`, every supported agent with
-no questions. The version comes from `SKILLS_CLI` (`web/src/lib/install.ts`). It says "N of M install with one command" and
-the existing per-skill commands stay for the rest, so a list of mostly GitHub skills is still honest about what it covers.
+no questions. The version comes from `SKILLS_CLI` (`web/src/lib/install.ts`). It says "N of M install with one command", N
+being `installable`, so it needs no second request. The existing per-skill commands stay for the rest, so a list of mostly
+GitHub skills is still honest about what it covers.
 
 **Tests.** Public and link lists answer; a link list is 404 while link sharing is off; personal, private and team lists are
 404 (the `internal/api/audiences_test.go` cases); an unpublished, foreign or duplicate-named skill is left out; an empty
@@ -74,8 +79,16 @@ redirects stay on the host and every body is capped, all unchanged (`internal/sk
 
 **Reading a list.** A new `skillfetch` function takes `https://host/l/<slug>` (or the `/api/v2/public/lists/<slug>` form),
 reads `https://host/api/v2/public/lists/<slug>` through the same guarded client under a 1 MiB cap, and returns the name,
-description, origin host and one `ref` per skill. A skill that does not parse is reported as one that cannot be added and
-skipped, never fatal.
+description, origin host and one `ref` per skill.
+
+- **Every ref is rebuilt from the skill's `url` alone**, through `ref.Parse`. The other server's `id`, source type and name
+  are ignored. This is a security rule: `upsertForRevive` writes to the instance-wide `skills` table with
+  `ON CONFLICT(id) DO NOTHING` (`internal/store/store_users.go:712`), so the first writer of an id wins for every person,
+  and an id taken from another server could poison a catalogue row such as `anthropics/skills/x`.
+- **A hosted skill's URL is used as stored**, https only, under the same guard. It is not rewritten to the address the list
+  was read from, because a list can name a hosted skill from a third reet.
+- **A skill that does not parse, or is not https, is reported as one that cannot be added and skipped**, never fatal.
+- **More than 200 skills is refused at the preview**, not cut short, so the hash always covers every ref shown.
 
 **API and flow.**
 
@@ -85,8 +98,12 @@ skipped, never fatal.
   list now hashes differently ("This list changed. Review it again."). The loop in `AddListToShelf` is lifted out so a list on
   this instance and a list from an address share it, then `kickSkillCopies` has the controller fetch the files as for any
   added skill.
-- Writers only (`requireWriter`), as Add all is. Errors say only "could not read that list": nothing from the other server is
-  echoed beyond the name, description and refs.
+- An address on this instance's own host is read locally by slug, with the person's own access and no network request.
+  Otherwise a public instance would read itself and make a second `well-known` id for a skill that already exists as
+  `hosted`, and a private-network instance would refuse its own address.
+- Writers only (`requireWriter`), as Add all is. Errors say "could not read that list": nothing from the other server is
+  echoed beyond the name, description and refs. The exception is an address the guard refuses, which shows the sentence add
+  by link already shows for one, so a person on a private network learns why.
 
 **UI.** Lists (`/shared`) gets one control, "Add a list from an address". It opens the preview (list name, where it comes from,
 the skills, how many are new), then the same Active or Archived choice Add all asks, with the machine count.
@@ -97,19 +114,20 @@ Add a list from an address
 
 Design UI picks                         from skills.example.org
 7 skills · 5 new · 2 already in your library
-  ui-polish        github   anthropics/skills
-  mcp-builder      github   anthropics/skills
-  checkout-flow    hosted   skills.example.org/mia
+  ui-polish        GitHub        anthropics/skills
+  mcp-builder      GitHub        anthropics/skills
+  checkout-flow    another reet  skills.example.org/mia
   ...
 ( ) Active: put them on every machine    ( ) Archived: keep in my library only
                                                        [Cancel] [Add 5 skills]
 ```
 
 **Tests.** Fetcher: a path source against the fake server in `fetch_test.go`; a redirect off the host and a private address
-refused (the `unreachable_test.go` cases). Reading: valid, over the cap, not JSON, one skill that does not parse. Flow:
-preview then add; a changed list refused; skills already on the shelf skipped; Active and Archived; a viewer refused. Web: the
-control and the preview, in a browser suite (`web/tests/*.e2e.mjs`), and `web/src/lib/api.ts` takes no new import (the
-transpile trap in AGENTS.md).
+refused (the `unreachable_test.go` cases). Reading: valid, over the cap, not JSON, one skill that does not parse, more than
+200 skills, and a list whose `id` and source type lie (the catalogue row it makes must come from the `url`). Flow: an
+address on this instance's own host reads locally with no request; preview then add; a changed list refused; skills already
+on the shelf skipped; Active and Archived; a viewer refused. Web: the control and the preview, in a browser suite
+(`web/tests/*.e2e.mjs`), and `web/src/lib/api.ts` takes no new import (the transpile trap in AGENTS.md).
 
 ## Approaches
 
@@ -131,6 +149,13 @@ The person chose the address-for-anyone goal and the "only already-published ski
 - A hosted skill on another reet becomes a well-known source with a path, not a new source type.
 - The preview is pinned by a hash of the refs shown, so a changed list is reviewed again. Nothing updates on its own.
 - The page offers the plain command and `--skill '*'`, never `--all`.
+- A hosted skill counts as "on this instance" only when its stored host is this instance's own, so an old alias or a
+  look-alike username is left out rather than served.
+- A list from another reet is rebuilt from each skill's `url` only; its ids and source types are ignored.
+- 200 skills is the ceiling for one import, refused rather than truncated. It is a number to change if it proves wrong.
+- An address on this instance's own host is read locally, never over the network.
+- The preview names the kind as this reet will store it: GitHub, another reet or a web index.
+- The list's JSON gains `installable`, so the page needs no extra request.
 
 ## Left to the builder
 

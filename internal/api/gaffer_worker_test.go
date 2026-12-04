@@ -19,9 +19,14 @@ import (
 type workerAPIFake struct {
 	st       *store.Store
 	enqueues atomic.Int32
+	// down fails the probe of the session's chat, as it does once the session has stopped.
+	down atomic.Bool
 }
 
 func (f *workerAPIFake) ChatControl(context.Context, int64, string, terminalproto.ACPControl) (terminalproto.ACPControlResult, error) {
+	if f.down.Load() {
+		return terminalproto.ACPControlResult{}, errors.New("no chat")
+	}
 	return terminalproto.ACPControlResult{Controls: terminalproto.ACPControls{Working: true}}, nil
 }
 func (f *workerAPIFake) EnqueueChat(uid int64, session, id, text string, images []string) error {
@@ -150,5 +155,57 @@ func TestWorkerMessagingHTTPAndMCPRequireSeparateGrants(t *testing.T) {
 	}
 	if err = st.CheckWorkerDelivery(user.ID, session.ID, remaining[0].QueueID); err == nil {
 		t.Fatal("viewer delivery was allowed")
+	}
+}
+
+func TestMCPWorkerMessageToAnEndedSessionSaysSo(t *testing.T) {
+	t.Parallel()
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewUnstartedServer(nil)
+	h := New(st, meta.Fetcher{}, "", WithAuthMode(AuthAccounts), WithPublicURL("http://"+ts.Listener.Addr().String()), WithRemoteTerminals(true))
+	ts.Config.Handler = h
+	ts.Start()
+	t.Cleanup(func() { ts.Close(); h.Close(); st.Close() })
+	fake := &workerAPIFake{st: st}
+	h.s.gafferProviders.SetWorker(fake, h.s.terminalEnabled)
+	browser := &http.Client{Jar: mustJar(t)}
+	contextAPIJSON(t, browser, ts, "POST", "/api/v2/auth/setup", map[string]any{"name": "Owner", "email": "ended-owner@example.test", "password": "long worker password"}, 200)
+	user, _, err := st.OwnerUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := contextAPISession(t, st, user.ID)
+	running, _, err := st.ReserveTerminalCreateFor(user.ID, ended.AgentID, strings.Repeat("3", 32), 1, terminalproto.Create{Title: "Still going", Tool: "opencode", Model: "worker", Dir: "/work", Structured: true, Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, clientID := mcpManual(t, browser, ts, "write")
+	client := mcpSession(t, ts, token)
+	for _, s := range []store.TerminalSession{running, ended} {
+		if err = st.ObserveTerminalStateFor(user.ID, s.AgentID, s.ID, 1, terminalproto.Running, nil); err != nil {
+			t.Fatal(err)
+		}
+		contextAPIJSON(t, browser, ts, "PUT", fmt.Sprintf("/api/v2/mcp/connections/%d/worker?sessionId=%s", clientID, s.ID), map[string]any{"revision": 0, "enabled": true}, 200)
+	}
+	for _, next := range []terminalproto.SessionState{terminalproto.EndRequested, terminalproto.Ended} {
+		if err = st.ObserveTerminalStateFor(user.ID, ended.AgentID, ended.ID, 1, next, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fake.down.Store(true)
+	send := func(session, id string) map[string]any {
+		return mcpData(t, client, "reet_send_worker_message", map[string]any{"session_id": session, "request_id": id, "text": "Carry on."})["message"].(map[string]any)
+	}
+	if m := send(ended.ID, strings.Repeat("1", 32)); m["state"] != "blocked" || m["note"] != "This session has ended, so it cannot take a message. No instruction was queued." {
+		t.Fatal("an ended session is not named", m)
+	}
+	if m := send(running.ID, strings.Repeat("2", 32)); m["state"] != "blocked" || m["note"] != "The worker channel is unavailable or unsupported. No instruction was queued." {
+		t.Fatal("a running session's note changed", m)
+	}
+	if queue, err := st.TerminalQueueFor(user.ID, ended.ID); err != nil || len(queue) != 0 || fake.enqueues.Load() != 0 {
+		t.Fatal("something was queued", queue, err, fake.enqueues.Load())
 	}
 }

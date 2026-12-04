@@ -153,8 +153,8 @@ the text for that ID is rejected. There is no automatic resubmission.
 
 Queued, sending, accepted, blocked, uncertain and removed are distinct outcomes.
 Accepted means channel acceptance, not task completion. An uncertain outcome needs
-review in the working conversation. A waiting human approval or unavailable
-channel blocks admission. Account, controller, client, session and grant checks
+review in the working conversation. A waiting human approval, an ended session or
+an unavailable channel blocks admission, and the receipt's note says which. Account, controller, client, session and grant checks
 run again at delivery. Revoking permission removes unclaimed instructions; work
 already claimed or accepted cannot be recalled. Receipts are bounded to 500 per
 account; archive finished sessions or remove old Gaffer conversations for cleanup.

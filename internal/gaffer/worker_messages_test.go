@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -25,10 +26,15 @@ type fakeWorker struct {
 	waiting          atomic.Bool
 	started          chan struct{}
 	hold             bool
+	// err is what a probe of the session's chat fails with, as it does once the session is gone.
+	err error
 }
 
 func (f *fakeWorker) ChatControl(ctx context.Context, _ int64, _ string, _ terminalproto.ACPControl) (terminalproto.ACPControlResult, error) {
 	f.probes.Add(1)
+	if f.err != nil {
+		return terminalproto.ACPControlResult{}, f.err
+	}
 	if f.hold {
 		select {
 		case f.started <- struct{}{}:
@@ -424,6 +430,54 @@ func TestWorkerApprovalWaitProducesBlockedReceiptWithoutQueueOrReplay(t *testing
 	q, err := st.TerminalQueueFor(p.UserID, row.ID)
 	if err != nil || len(q) != 0 {
 		t.Fatal(q, err)
+	}
+}
+
+func TestAnEndedSessionIsNamedWhenItCannotTakeAMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		end       []terminalproto.SessionState
+		probeFail bool
+		state     string
+		note      string
+	}{
+		{"ended", []terminalproto.SessionState{terminalproto.EndRequested, terminalproto.Ended}, true, "blocked", "This session has ended, so it cannot take a message. No instruction was queued."},
+		{"exited", []terminalproto.SessionState{terminalproto.Exited}, true, "blocked", "This session has ended, so it cannot take a message. No instruction was queued."},
+		{"lost", []terminalproto.SessionState{terminalproto.Lost}, true, "blocked", "The worker channel is unavailable or unsupported. No instruction was queued."},
+		{"running, channel down", nil, true, "blocked", "The worker channel is unavailable or unsupported. No instruction was queued."},
+		{"running, channel up", nil, false, "queued", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, st, p := settingsFixture(t)
+			row := runningWorkerSession(t, st, p)
+			worker := &fakeWorker{st: st}
+			if tc.probeFail {
+				worker.err = errors.New("the session's chat is gone")
+			}
+			s.SetWorker(worker)
+			subject := workerClient(t, s, st, p, row.ID, true)
+			for _, next := range tc.end {
+				if err := st.ObserveTerminalStateFor(p.UserID, row.AgentID, row.ID, 1, next, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m, err := s.WorkerMessage(context.Background(), p.UserID, "mcp", subject, row.ID, strings.Repeat("e", 32), "", "Carry on.")
+			if err != nil || m.State != tc.state || tc.note != "" && m.Note != tc.note {
+				t.Fatal(m, err)
+			}
+			q, err := st.TerminalQueueFor(p.UserID, row.ID)
+			if want := map[bool]int{true: 1}[tc.state == "queued"]; err != nil || len(q) != want || int(worker.enqueues.Load()) != want {
+				t.Fatal("queue", q, err, worker.enqueues.Load())
+			}
+		})
+	}
+}
+
+// The Session access dialog says the same sentence for an ended session.
+func TestTheEndedSessionSentenceMatchesTheDialog(t *testing.T) {
+	page, err := os.ReadFile("../../web/src/lib/SessionAccess.svelte")
+	if err != nil || !strings.Contains(string(page), "'"+sessionEnded+"'") {
+		t.Fatal("SessionAccess.svelte does not say", sessionEnded, err)
 	}
 }
 

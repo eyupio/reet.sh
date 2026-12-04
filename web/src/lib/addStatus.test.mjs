@@ -23,3 +23,13 @@ test('Save and Add all say where the skills went', () => {
   assert.equal(a.addedNotice(1, 'archived'), 'Added 1 skill to your library as Archived · kept off your machines')
   assert.equal(a.addedNotice(0, 'active'), 'Every skill was already in your library. Nothing changed.')
 })
+
+test('A list added from an address says what went on the shelf and what was left alone', () => {
+  assert.equal(a.importSummary(7, 5, 2), '7 skills · 5 new · 2 already in your library')
+  assert.equal(a.importSummary(1, 1, 0), '1 skill · 1 new · 0 already in your library')
+  assert.equal(a.importedNotice(5, 0), 'Added 5 skills.')
+  assert.equal(a.importedNotice(1, 0), 'Added 1 skill.')
+  assert.equal(a.importedNotice(5, 1), 'Added 5 skills. Left 1 alone: your library already has a skill of that name.')
+  assert.equal(a.importedNotice(5, 2), 'Added 5 skills. Left 2 alone: your library already has skills of those names.')
+  assert.equal(a.importedNotice(0, 2), 'Nothing was added. Left 2 alone: your library already has skills of those names.')
+})

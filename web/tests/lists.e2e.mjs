@@ -1,7 +1,7 @@
 // The Lists page: one collection surface, honest chip counts, the search and the saved
 // layout, on a desktop and on a phone.
 import { chromium, expect } from '@playwright/test'
-import { openWorkspace, skill } from './helpers/workspace.mjs'
+import { openWorkspace, owner, skill, skillsPageOf } from './helpers/workspace.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
@@ -268,6 +268,227 @@ try {
       await page.goto(`${base}/lists/7`)
       await expect(page.getByRole('heading', { name: 'Design UI picks' })).toBeVisible()
       await expect(install(page)).toHaveCount(0)
+      await context.close()
+    }
+  }
+  // A writer pastes the address of a list from another reet, previews it, and adds it to the library as Active or
+  // Archived, as Add all does. A viewer is not offered the control.
+  if (run('add a list from an address')) {
+    const address = 'https://skills.example.org/l/design-ui-picks-4f2a9c1e'
+    const row = (name, kind, source, onShelf = false) => ({ name, kind, source, onShelf })
+    const skills = [
+      row('ui-polish', 'GitHub', 'anthropics/skills'),
+      row('mcp-builder', 'GitHub', 'anthropics/skills', true),
+      row('checkout-flow', 'another reet', 'skills.example.org/mia'),
+      row('type-scale', 'another reet', 'skills.example.org/mia'),
+      row('docs-lint', 'web index', 'docs.example.org'),
+      row('icon-set', 'this reet', 'hosted/sam/icon-set'),
+      row('pdf', 'GitHub', 'anthropics/skills', true),
+    ]
+    const preview = { name: 'Design UI picks', description: 'Seven to start with.', origin: 'skills.example.org', skills, rejected: ['broken-one'], newCount: 5, hash: 'h1' }
+    const fail = (status, error) => () => ({ status, json: { error } })
+    // The two endpoints, answering `answers` and recording what the page sent. The library is on 3 machines.
+    const scene = async (answers = {}, options = {}) => {
+      const sent = { preview: [], add: [] }
+      const say = { preview: () => ({ json: preview }), add: () => ({ json: { added: 5, skipped: 0 } }), ...answers }
+      const answered = { ...routes(), '/api/v2/skills': skillsPageOf([], 'active', { machines: 3 }),
+        '/api/v2/lists/import/preview': request => { sent.preview.push(request.postDataJSON()); return say.preview() },
+        '/api/v2/lists/import': request => { sent.add.push(request.postDataJSON()); return say.add() } }
+      return { ...(await openWorkspace(browser, { width: 1440, ...options, routes: answered })), sent }
+    }
+    const field = page => page.getByLabel('Add a list from an address')
+    const previewButton = page => page.getByRole('button', { name: /^(Preview|Reading…)$/ })
+    const form = page => page.locator('form', { has: field(page) })
+    const start = async page => {
+      await page.goto(`${base}/shared`)
+      await expect(count(page)).toHaveText('5 lists')
+      await field(page).fill(address)
+      await previewButton(page).click()
+    }
+    const addButton = (page, n) => page.getByRole('button', { name: `Add ${n}`, exact: true })
+    const dialog = page => page.getByRole('dialog')
+
+    // A viewer cannot add a list, so the page does not offer it; a writer's page does.
+    {
+      const { context, page, errors } = await scene({}, { status: { user: { ...owner, role: 'viewer' } } })
+      await page.goto(`${base}/shared`)
+      await expect(count(page)).toHaveText('5 lists')
+      await expect(field(page)).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Create a list' })).toHaveCount(0)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+
+    // Preview shows the list, where it is from, each skill with its kind and source, and how many are new. Skills the
+    // library has are marked in words as well as a mark, and what cannot be added is named under the skills.
+    {
+      const { context, page, errors, sent } = await scene()
+      await page.goto(`${base}/shared`)
+      await expect(count(page)).toHaveText('5 lists')
+      await expect(page.getByRole('button', { name: 'Create a list' }).first()).toBeVisible()
+      await expect(previewButton(page)).toBeDisabled()
+      await field(page).fill(`  ${address}  `)
+      await previewButton(page).click()
+      await expect(page.getByRole('heading', { name: 'Design UI picks' })).toBeVisible()
+      expect(sent.preview).toEqual([{ address }])
+      await expect(page.getByText('from skills.example.org')).toBeVisible()
+      await expect(page.getByText('Seven to start with.')).toBeVisible()
+      await expect(page.getByText('7 skills · 5 new · 2 already in your library')).toBeVisible()
+      const items = page.getByRole('list', { name: 'Skills in this list' }).getByRole('listitem')
+      await expect(items).toHaveCount(7)
+      await expect(items.nth(2)).toContainText('checkout-flow')
+      await expect(items.nth(2)).toContainText('another reet')
+      await expect(items.nth(2)).toContainText('skills.example.org/mia')
+      await expect(items.nth(0)).toContainText('GitHub')
+      await expect(items.nth(4)).toContainText('web index')
+      await expect(items.nth(5)).toContainText('this reet')
+      await expect(items.filter({ hasText: '✓ In your library' })).toHaveCount(2)
+      await expect(items.nth(1)).toContainText('✓ In your library')
+      await expect(items.nth(0)).not.toContainText('In your library')
+      await expect(page.getByText('1 could not be added: broken-one')).toBeVisible()
+      expect(errors).toEqual([])
+      await context.close()
+    }
+
+    // Archived plus the confirm sends the address, the choice and the preview's hash; the page says what was added and
+    // what the library already had under another source.
+    {
+      const { context, page, errors, sent } = await scene({ add: () => ({ json: { added: 5, skipped: 1 } }) })
+      await start(page)
+      await addButton(page, '5 skills').click()
+      await expect(dialog(page).getByRole('heading', { name: 'Put 5 skills on all 3 machines?' })).toBeVisible()
+      await dialog(page).getByRole('radio', { name: /Archived/ }).check()
+      await expect(dialog(page).getByRole('heading', { name: 'Add 5 skills to your library as Archived?' })).toBeVisible()
+      await dialog(page).getByRole('button', { name: 'Add 5 skills', exact: true }).click()
+      await expect(page.getByRole('status').filter({ hasText: 'Added 5 skills.' })).toContainText('Left 1 alone: your library already has a skill of that name.')
+      expect(sent.add).toEqual([{ address, status: 'archived', hash: 'h1' }])
+      await expect(page.getByRole('heading', { name: 'Design UI picks' })).toHaveCount(0)
+      await expect(field(page)).toHaveValue(address)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+
+    // Active is the preselected choice; one skill and several left alone are worded for their number.
+    {
+      const one = { ...preview, skills: skills.slice(0, 1), rejected: [], newCount: 1 }
+      const { context, page, sent } = await scene({ preview: () => ({ json: one }), add: () => ({ json: { added: 1, skipped: 3 } }) })
+      await start(page)
+      await expect(page.getByText('1 skill · 1 new · 0 already in your library')).toBeVisible()
+      await expect(page.getByText('could not be added')).toHaveCount(0)
+      await addButton(page, '1 skill').click()
+      await expect(dialog(page).getByRole('heading', { name: 'Put 1 skill on all 3 machines?' })).toBeVisible()
+      await dialog(page).getByRole('button', { name: 'Add 1 skill', exact: true }).click()
+      await expect(page.getByRole('status').filter({ hasText: 'Added 1 skill.' })).toContainText('Left 3 alone: your library already has skills of those names.')
+      expect(sent.add).toEqual([{ address, status: 'active', hash: 'h1' }])
+      await context.close()
+    }
+
+    // A list that changed since the preview is refused with the server's sentence: the stale preview goes, the address
+    // stays, and Preview can be pressed again.
+    {
+      const { context, page, errors, sent } = await scene({ add: fail(409, 'This list changed. Review it again.') })
+      await start(page)
+      await addButton(page, '5 skills').click()
+      await dialog(page).getByRole('button', { name: 'Add 5 skills', exact: true }).click()
+      await expect(page.getByRole('alert')).toHaveText('This list changed. Review it again.')
+      await expect(page.getByRole('heading', { name: 'Design UI picks' })).toHaveCount(0)
+      await expect(field(page)).toHaveValue(address)
+      await expect(previewButton(page)).toBeFocused()
+      await previewButton(page).click()
+      await expect(page.getByRole('heading', { name: 'Design UI picks' })).toBeVisible()
+      await expect(page.getByRole('alert')).toHaveCount(0)
+      expect(sent.preview).toEqual([{ address }, { address }])
+      expect(errors.filter(e => !/409/.test(e))).toEqual([])
+      await context.close()
+    }
+
+    // Any other failed add shows its sentence and keeps the preview to try again.
+    {
+      const { context, page, sent } = await scene({ add: fail(500, 'could not add that list') })
+      await start(page)
+      await addButton(page, '5 skills').click()
+      await dialog(page).getByRole('button', { name: 'Cancel' }).click()
+      await expect(addButton(page, '5 skills')).toBeFocused()
+      expect(sent.add).toEqual([])
+      await addButton(page, '5 skills').click()
+      await dialog(page).getByRole('button', { name: 'Add 5 skills', exact: true }).click()
+      await expect(page.getByRole('alert')).toHaveText('could not add that list')
+      await expect(addButton(page, '5 skills')).toBeFocused()
+      await expect(page.getByRole('heading', { name: 'Design UI picks' })).toBeVisible()
+      await expect(page.getByText(/^Added \d/)).toHaveCount(0)
+      await expect(addButton(page, '5 skills')).toBeEnabled()
+      expect(sent.add.length).toBe(1)
+      await context.close()
+    }
+
+    // A failed preview shows the server's sentence under the field, and the next good preview clears it.
+    {
+      let refuse = true
+      const { context, page, errors } = await scene({ preview: () => refuse ? { status: 502, json: { error: 'could not read that list' } } : { json: preview } })
+      await start(page)
+      const alert = form(page).getByRole('alert')
+      await expect(alert).toHaveText('could not read that list')
+      const [box, input] = [await alert.boundingBox(), await field(page).boundingBox()]
+      expect(box.y, 'the sentence sits under the field').toBeGreaterThanOrEqual(input.y + input.height)
+      await expect(page.getByRole('heading', { name: 'Design UI picks' })).toHaveCount(0)
+      refuse = false
+      await previewButton(page).click()
+      await expect(page.getByRole('heading', { name: 'Design UI picks' })).toBeVisible()
+      await expect(page.getByRole('alert')).toHaveCount(0)
+      expect(errors.filter(e => !/502/.test(e))).toEqual([])
+      await context.close()
+    }
+
+    // A list with nothing new says so and offers no add.
+    {
+      const nothing = { ...preview, skills: skills.filter(s => s.onShelf), rejected: [], newCount: 0 }
+      const { context, page } = await scene({ preview: () => ({ json: nothing }) })
+      await start(page)
+      await expect(page.getByText('2 skills · 0 new · 2 already in your library')).toBeVisible()
+      await expect(page.getByText('Nothing new to add.')).toBeVisible()
+      await expect(page.getByRole('button', { name: /^Add \d/ })).toHaveCount(0)
+      await context.close()
+    }
+
+    // While a request runs its button is disabled and says so.
+    {
+      let readAnswer, addAnswer
+      const reading = new Promise(resolve => { readAnswer = resolve })
+      const adding = new Promise(resolve => { addAnswer = resolve })
+      const { context, page } = await scene({}, { gates: { '/api/v2/lists/import/preview': reading, '/api/v2/lists/import': adding } })
+      await page.goto(`${base}/shared`)
+      await field(page).fill(address)
+      await previewButton(page).click()
+      await expect(page.getByRole('button', { name: 'Reading…' })).toBeDisabled()
+      readAnswer()
+      await expect(page.getByRole('heading', { name: 'Design UI picks' })).toBeVisible()
+      await addButton(page, '5 skills').click()
+      await dialog(page).getByRole('button', { name: 'Add 5 skills', exact: true }).click()
+      await expect(page.getByRole('button', { name: 'Adding…' })).toBeDisabled()
+      addAnswer()
+      await expect(page.getByRole('status').filter({ hasText: 'Added 5 skills.' })).toBeVisible()
+      await context.close()
+    }
+
+    // A phone: finger-sized controls, nothing pushed past the edge, with the preview open.
+    for (const width of [390, 320]) {
+      const long = { ...preview, skills: [row('a-skill-with-a-very-long-name-indeed', 'another reet', 'skills.example.org/someone-with-a-long-name/a-skill-with-a-very-long-name-indeed'), ...skills.slice(1)] }
+      const { context, page, errors } = await scene({ preview: () => ({ json: long }) }, { width, height: 812, touch: true })
+      await page.goto(`${base}/shared`)
+      await expect(count(page)).toHaveText('5 lists')
+      await field(page).fill(address)
+      for (const [name, locator] of [['field', field(page)], ['Preview', previewButton(page)]]) {
+        const box = await locator.boundingBox()
+        expect(box.height, `${name} height at ${width}px`).toBeGreaterThanOrEqual(44)
+        expect(box.x + box.width, `${name} right edge at ${width}px`).toBeLessThanOrEqual(width)
+      }
+      await previewButton(page).click()
+      await expect(page.getByRole('heading', { name: 'Design UI picks' })).toBeVisible()
+      const add = await addButton(page, '5 skills').boundingBox()
+      expect(add.height, `Add height at ${width}px`).toBeGreaterThanOrEqual(44)
+      expect(add.x + add.width, `Add right edge at ${width}px`).toBeLessThanOrEqual(width)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `document width at ${width}px`).toBe(true)
+      expect(errors).toEqual([])
       await context.close()
     }
   }

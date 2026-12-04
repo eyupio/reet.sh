@@ -184,6 +184,9 @@ test('an MCP start that chose its crew says so', () => {
   assert.equal(eventLabel(event('mcp-factory-control', { connection: 'Laptop agent', tool: 'reet_start_outcome', chose_crew: true })), 'Laptop agent started an outcome and chose its crew')
   assert.equal(eventLabel(event('mcp-factory-control', { connection: 'Laptop agent', tool: 'reet_start_outcome' })), 'Laptop agent started an outcome')
 })
+test('an MCP change of a stage reads as what it did', () => {
+  assert.equal(eventLabel(event('mcp-factory-control', { connection: 'Laptop agent', tool: 'reet_set_pipeline_stage', stage: 'test', agent: 'claude' })), 'Laptop agent changed who does a pipeline’s stage')
+})
 test('an operator token\'s calls read as what it did, under its name', () => {
   const call = (method, path, status) => event('operator-call', { token: 'nightly copy', method, path, status })
   assert.equal(eventLabel(call('POST', '/api/v2/admin/backups/run', 200)), 'The operator token nightly copy took an instance copy')

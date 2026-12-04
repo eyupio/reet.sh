@@ -52,7 +52,7 @@ Every account, including viewers, has its own **MCP access** section:
 | Replace token | Invalidates a manual bearer's old secret immediately and shows one replacement. OAuth clients reconnect through their own sign-in flow. |
 | Session access | Choose one session, then separately grant this connection a read of its retained context (**Read it**) and permission to queue instructions for it (**Send it messages**, management connections only). With no session chosen it grants account activity counts. Running sessions are listed first; an ended session cannot take a message. Requires an account with write access. |
 | May approve Factory merges | Lets a management connection approve a Factory pipeline's merge. Off until you turn it on. An agent using the connection could then approve its own work, so turn it on only for a client you trust. |
-| May choose the crew for Factory work | Lets a management connection's work order choose the crew when it starts Factory work, only with agents, models and efforts the project's machine can run, for that outcome only. Off until you turn it on. Your saved crew is never changed. |
+| May choose the crew for Factory work | Lets a management connection's work order choose the crew when it starts Factory work, and lets it change the agent, model and effort of a stage that has not started (`reet_set_pipeline_stage`), only with agents, models and efforts the project's machine can run, for that outcome only. Off until you turn it on. Your saved crew is never changed. |
 | Revoke | Permanently blocks that connection and its OAuth refresh family. |
 | Revoke all connections | Blocks all OAuth and bearer connections; browser access has its own switch. |
 
@@ -251,12 +251,13 @@ Seven tools read the Factory for any connection on a writer account. Two are des
   Each stage has a `name`: the built-in stage's name, or the name of a stage of the person's own pathway. A pipeline that
   was started on a pathway has `pathway`, its name.
 
-Thirteen more are the person's own controls and need management scope:
+Fourteen more are the person's own controls and need management scope:
 
 | Tool | What it does |
 | --- | --- |
 | `reet_move_pipeline_on` | Closes the stage in hand as it stands and starts the next, without waiting for Gaffer's review. Needs `confirm: true` and `stage`, the name of the stage you read as in hand, as the outcome lists it (a built-in stage or one of the pathway's own): a pipeline that has moved on since is not moved again. The parts of a split stage share its name, so at one of them `part` (the `part_in_hand` you read) is needed too: a call made twice then does not close the next part. |
 | `reet_retry_pipeline` | Tries a pipeline that did not start, or stopped, again. |
+| `reet_set_pipeline_stage` | Changes the agent, model and effort of one stage that has not started, as the Factory page does; the stage in hand takes the change for its next start (tried again or sent back), and its running session is left alone. Needs `confirm: true`, `outcome_id`, `pipeline`, `stage` (the stage's name as the outcome lists it), `agent`, optionally `model` and `effort`, and `seen_updated_at`, the pipeline's `updated_at` from the read the change is made on: a pipeline that has changed since is not changed, and so the same call asked again is refused. The connection also needs **May choose the crew for Factory work** switched on under Account → MCP access; without it the call is refused. The agent, model and effort are checked against what the outcome's project machine can run, as a work order's crew is (`reet_list_crew_options` lists it), and a change it cannot take is refused with nothing changed. An effort the agent does not report for that machine is not applied: the stage starts on the agent's own effort and says so in `effort_not_offered`. A stage that is done, one of a pathway, a custom stage, a stage split into parts and an archived outcome are refused. The answer is the outcome in short and `stage`, that stage as `reet_get_factory_outcome` shows it. |
 | `reet_set_pipeline_merge` | Makes a pipeline wait for your approval before merging. It cannot switch one to merge by itself; that is set on the Factory page. |
 | `reet_approve_pipeline_merge` | Records approval for a pipeline that is Ready to merge; its agent merges once checks pass. Needs `confirm: true` and `seen_updated_at`, the pipeline's `updated_at` from the read the approval is made on: a pipeline that has changed since is not approved. The same approval asked again answers `applied: false`, and a `pipeline` the outcome does not have is refused with the keys it has. The connection also needs **May approve Factory merges** switched on under Account → MCP access; without it the call is refused. |
 | `reet_stop_outcome` | Stops an outcome. Needs `confirm: true`. An outcome that had already finished answers `applied: false`. |
@@ -325,8 +326,8 @@ An outcome you started on the Factory page with YOLO has agents that act
 without approvals. Over MCP it can be read, made to wait for approval before
 merging, asked for a report and stopped, and nothing else: telling or
 answering its agent, adding pipelines, sending a stage back, trying a pipeline
-again, moving it on, deciding its delivery and approving its merge are refused,
-and are done on the Factory page.
+again, changing a stage's agent, moving it on, deciding its delivery and
+approving its merge are refused, and are done on the Factory page.
 
 An outcome started over MCP always runs with ordinary approvals, never YOLO,
 without folder trust, with your usual limits of 12 reviews over 24 hours, and
@@ -355,11 +356,11 @@ already consented OAuth grant. Clients with other OAuth grant types, private
 client secrets or client-ID metadata documents must use the supported public
 dynamic-registration flow or manual bearer authentication.
 
-The 55 tool definitions are shared with the optional stdio package. For accounts
+The 58 tool definitions are shared with the optional stdio package. For accounts
 with write access, read-only connections discover twenty-two tools and management
-connections all fifty-six, including the two separately granted context reads,
-three management-only worker messaging tools and the nineteen Factory tools
-(seven reads and twelve management-only controls).
+connections all fifty-eight, including the two separately granted context reads,
+three management-only worker messaging tools and the twenty-one Factory tools
+(seven reads and fourteen management-only controls).
 Viewer accounts retain eleven read tools.
 Collections support bounded pages and filters. Responses are capped at 25,000
 characters; use smaller pages or more specific filters for large shelves.

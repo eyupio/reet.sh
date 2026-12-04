@@ -161,7 +161,7 @@ function close() { onclose() }
         <p class="note">That stage is no longer part of this pipeline.</p>
       {:else}
         <dl class="facts">
-          <div><dt>Agent</dt><dd>{chatToolName(stage.tool)}{#if model} · {model}{/if}</dd></div>
+          <div><dt>Agent</dt><dd>{chatToolName(stage.tool)}{model ? ` · ${model}` : ''}</dd></div>
           <div><dt>Effort</dt><dd>{stage.effort || 'The agent’s default'}</dd></div>
           <div><dt>Tier</dt><dd>{tier}</dd></div>
           {#if stage.tierWhy}<div><dt>{stage.tierWhyFrom === 'work-order' ? 'The work order’s reason' : 'Why this tier'}</dt><dd>{stage.tierWhy}</dd></div>{/if}

@@ -1,0 +1,261 @@
+package api
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/eyupio/reet.sh/internal/store"
+)
+
+// stagePipeline saves an outcome on the crew machine whose one pipeline, "a",
+// has these stages and is at stage at, with the updated_at a client reads as 5000.
+func stagePipeline(t *testing.T, m crewMachine, id string, stages []store.GafferOutcomeStage, state string, at int, change func(*store.GafferOutcome)) store.GafferOutcome {
+	t.Helper()
+	o, err := m.s.st.CreateGafferOutcomeFor(m.user.ID, store.GafferOutcome{ID: strings.Repeat(id, 32), Objective: "Ship it.", AgentID: m.agent, ProjectID: m.project, ProjectName: "crew", Tool: "opencode",
+		Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Part", Prompt: "Do it.", RequestID: strings.Repeat("8", 32), Stages: stages}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err = m.s.st.UpdateGafferOutcomeFor(m.user.ID, o.ID, o.Revision, func(o *store.GafferOutcome) bool {
+		row := &o.Sessions[0]
+		o.State, row.State, row.Stage, row.UpdatedAt = "following", state, at, 5000
+		for i := range row.Stages {
+			switch {
+			case i < at:
+				row.Stages[i].State = "done"
+			case i == at && state == "following":
+				row.Stages[i].State = "running"
+			default:
+				row.Stages[i].State = "pending"
+			}
+		}
+		if change != nil {
+			change(o)
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
+// threeStages is code in hand with a running session, then test and pr to come.
+func threeStages() []store.GafferOutcomeStage {
+	return []store.GafferOutcomeStage{
+		{Kind: "code", Tool: "opencode", Model: "mid", SessionID: strings.Repeat("d", 48), ConversationID: "conv", RequestID: strings.Repeat("1", 32)},
+		{Kind: "test", Tool: "opencode", Model: "mid", Effort: "low", RequestID: strings.Repeat("2", 32), Tier: "standard", FromCrew: true},
+		{Kind: "pr", Tool: "opencode", RequestID: strings.Repeat("3", 32)},
+	}
+}
+
+func stageArgs(o store.GafferOutcome, stage string, with map[string]any) map[string]any {
+	args := map[string]any{"outcome_id": o.ID, "pipeline": "a", "stage": stage, "agent": "claude", "seen_updated_at": float64(5000), "confirm": true}
+	for k, v := range with {
+		args[k] = v
+	}
+	return args
+}
+
+func unchanged(t *testing.T, m crewMachine, before store.GafferOutcome, what string) {
+	t.Helper()
+	if now, err := m.s.st.GafferOutcomeFor(m.user.ID, before.ID); err != nil || now.Revision != before.Revision {
+		t.Fatalf("%s changed the record: %v", what, err)
+	}
+}
+
+// Changing a stage over MCP is the crew choice again, after the start, so only
+// a connection the person allowed to choose the crew may do it. Gaffer's own
+// tools have no such switch to be told about.
+func TestMCPSetPipelineStageNeedsThePermissionToChooseTheCrew(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	o := stagePipeline(t, m, "a", threeStages(), "following", 0, nil)
+	_, err := m.s.executeMCPFactory(context.Background(), m.off, "reet_set_pipeline_stage", stageArgs(o, "test", nil))
+	if err == nil || !strings.Contains(err.Error(), "may not choose the crew") || !strings.Contains(err.Error(), "Account → MCP access") || !strings.Contains(err.Error(), "Nothing was changed.") {
+		t.Fatalf("without the switch: %v", err)
+	}
+	unchanged(t, m, o, "a refused change")
+	gaffer := mcpAccess{User: m.user, Connection: store.MCPConnection{Name: "Gaffer", Scope: "write", Kind: "gaffer"}}
+	if _, err = m.s.executeMCPFactory(context.Background(), gaffer, "reet_set_pipeline_stage", stageArgs(o, "test", nil)); err == nil || !strings.Contains(err.Error(), "may not choose the crew") || strings.Contains(err.Error(), "MCP access") {
+		t.Fatalf("for Gaffer: %v", err)
+	}
+	unchanged(t, m, o, "Gaffer's refused change")
+}
+
+// The change is of the pipeline as it was read, so a call made twice, or on a
+// read that has gone stale, changes nothing.
+func TestMCPSetPipelineStageIsOfThePipelineAsItWasRead(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	o := stagePipeline(t, m, "b", threeStages(), "following", 0, nil)
+	for name, seen := range map[string]any{"no read": nil, "an older read": float64(4000)} {
+		args := stageArgs(o, "test", nil)
+		delete(args, "seen_updated_at")
+		if seen != nil {
+			args["seen_updated_at"] = seen
+		}
+		if _, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_set_pipeline_stage", args); err == nil || !strings.Contains(err.Error(), "changed since it was read") || !strings.Contains(err.Error(), "Nothing was changed") {
+			t.Fatalf("%s: %v", name, err)
+		}
+		unchanged(t, m, o, name)
+	}
+	// Once applied, the same call is of a pipeline that has moved on.
+	if _, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_set_pipeline_stage", stageArgs(o, "test", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_set_pipeline_stage", stageArgs(o, "test", map[string]any{"agent": "codex"})); err == nil || !strings.Contains(err.Error(), "changed since it was read") {
+		t.Fatalf("the same read again: %v", err)
+	}
+	// And nothing changes without the user's say-so.
+	if _, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_set_pipeline_stage", stageArgs(o, "test", map[string]any{"confirm": false})); err == nil || !strings.Contains(err.Error(), "confirm=true") {
+		t.Fatalf("without confirm: %v", err)
+	}
+}
+
+// The agent, model and effort are checked against what the outcome's project
+// machine can take, as a work order's crew is, and nothing is changed if it cannot.
+func TestMCPSetPipelineStageIsRefusedWhenTheMachineCannotTakeIt(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	o := stagePipeline(t, m, "c", threeStages(), "following", 0, nil)
+	for name, c := range map[string]struct {
+		with map[string]any
+		said string
+	}{
+		"an agent it cannot run":      {map[string]any{"agent": "cline"}, "is not an agent this project's machine can run"},
+		"a model it does not list":    {map[string]any{"model": "no-such-model"}, "is not in the machine's list for Claude Code"},
+		"an effort it does not offer": {map[string]any{"model": "model-03", "effort": "max"}, "does not offer max effort"},
+	} {
+		_, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_set_pipeline_stage", stageArgs(o, "test", c.with))
+		if err == nil || !strings.Contains(err.Error(), c.said) || !strings.Contains(err.Error(), "reet_list_crew_options lists what this machine can run. Nothing was changed.") {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if strings.Contains(err.Error(), "tier") {
+			t.Fatalf("%s: a stage is not a tier: %v", name, err)
+		}
+		unchanged(t, m, o, name)
+	}
+}
+
+// A stage that has not started takes the agent, model and effort and nothing
+// else changes: not the other stages, not the pipeline's place, not the saved
+// crew. The answer is the outcome in short and the stage as a read shows it.
+func TestMCPSetPipelineStageChangesAPendingStageAndNothingElse(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	o := stagePipeline(t, m, "d", threeStages(), "following", 0, nil)
+	crew, _ := m.s.st.GafferCrewFor(m.user.ID)
+	out, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_set_pipeline_stage", stageArgs(o, "test", map[string]any{"model": "model-03", "effort": "high"}))
+	if err != nil || out["applied"] != true {
+		t.Fatalf("change: %v %v", out, err)
+	}
+	stage := out["stage"].(map[string]any)
+	if stage["name"] != "test" || stage["agent"] != "claude" || stage["model"] != "model-03" || stage["effort"] != "high" || stage["state"] != "pending" || stage["effort_not_offered"] != nil {
+		t.Fatalf("the stage in the answer: %v", stage)
+	}
+	if row := out["outcome"].(map[string]any); row["id"] != o.ID || row["pipelines"] == nil {
+		t.Fatalf("the outcome in the answer: %v", row)
+	}
+	now, err := m.s.st.GafferOutcomeFor(m.user.ID, o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, before := now.Sessions[0], o.Sessions[0]
+	if st := got.Stages[1]; st.Tool != "claude" || st.Model != "model-03" || st.Effort != "high" || st.EffortNotOffered != "" || st.FromCrew || st.RequestID != before.Stages[1].RequestID || st.State != "pending" {
+		t.Fatalf("the changed stage: %+v", st)
+	}
+	if !reflect.DeepEqual(got.Stages[0], before.Stages[0]) || !reflect.DeepEqual(got.Stages[2], before.Stages[2]) {
+		t.Fatalf("another stage changed: %+v", got.Stages)
+	}
+	if got.State != before.State || got.Stage != before.Stage || got.SessionID != before.SessionID || now.Tool != o.Tool || now.Model != o.Model {
+		t.Fatalf("the pipeline or outcome changed: %+v", now)
+	}
+	if after, _ := m.s.st.GafferCrewFor(m.user.ID); !reflect.DeepEqual(crew, after) {
+		t.Fatalf("the saved crew changed: %+v", after)
+	}
+	// Activity names the tool, the connection and what the stage was given.
+	events, _ := m.s.st.ListEventsFor(m.user.ID, 20, "")
+	found := false
+	for _, e := range events {
+		found = found || e.Action == "mcp-factory-control" && strings.Contains(e.Detail, `"tool":"reet_set_pipeline_stage"`) && strings.Contains(e.Detail, `"connection":"manager"`) && strings.Contains(e.Detail, `"stage":"test"`) && strings.Contains(e.Detail, `"agent":"claude"`)
+	}
+	if !found {
+		t.Fatalf("no Activity event names the change: %+v", events)
+	}
+}
+
+// The stage in hand takes the change for its next start: the session that is
+// running, its conversation and its place are left alone.
+func TestMCPSetPipelineStageInHandTakesItForTheNextStartOnly(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	o := stagePipeline(t, m, "e", threeStages(), "following", 0, func(o *store.GafferOutcome) { o.Sessions[0].SessionID = strings.Repeat("f", 48) })
+	out, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_set_pipeline_stage", stageArgs(o, "code", map[string]any{"agent": "codex", "effort": "high"}))
+	if err != nil || out["applied"] != true || !strings.Contains(out["note"].(string), "next starts") {
+		t.Fatalf("change: %v %v", out, err)
+	}
+	now, _ := m.s.st.GafferOutcomeFor(m.user.ID, o.ID)
+	got, before := now.Sessions[0].Stages[0], o.Sessions[0].Stages[0]
+	if got.Tool != "codex" || got.Effort != "high" || got.Model != "" {
+		t.Fatalf("the worker: %+v", got)
+	}
+	if got.State != "running" || got.SessionID != before.SessionID || got.ConversationID != before.ConversationID || got.RequestID != before.RequestID || now.Sessions[0].SessionID != o.Sessions[0].SessionID || now.Sessions[0].Stage != 0 {
+		t.Fatalf("the running session was touched: %+v", got)
+	}
+}
+
+// An effort the machine does not list for an agent cannot be refused here, so
+// the service drops it as it does on the Factory page: the stage keeps what was
+// asked for as effort_not_offered and starts on the agent's own effort.
+func TestMCPSetPipelineStageSaysWhenTheEffortWasNotOffered(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	o := stagePipeline(t, m, "f", threeStages(), "following", 0, nil)
+	out, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_set_pipeline_stage", stageArgs(o, "pr", map[string]any{"agent": "opencode", "effort": "high"}))
+	if err != nil || out["applied"] != true {
+		t.Fatalf("change: %v %v", out, err)
+	}
+	stage := out["stage"].(map[string]any)
+	if stage["agent"] != "opencode" || stage["effort"] != nil || stage["effort_not_offered"] != "high" || !strings.Contains(out["note"].(string), "default effort") {
+		t.Fatalf("stage %v, note %v", stage, out["note"])
+	}
+	if now, _ := m.s.st.GafferOutcomeFor(m.user.ID, o.ID); now.Sessions[0].Stages[2].EffortNotOffered != "high" {
+		t.Fatalf("the record: %+v", now.Sessions[0].Stages[2])
+	}
+}
+
+// What the Factory page refuses, a client is refused in a sentence it can read,
+// and nothing is changed.
+func TestMCPSetPipelineStageRefusesWhatTheFactoryPageRefuses(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	n := 0
+	for name, c := range map[string]struct {
+		state  string
+		at     int
+		stage  string
+		change func(*store.GafferOutcome)
+		said   string
+	}{
+		"a stage that is done":       {"following", 1, "code", nil, "A stage that is done cannot be changed."},
+		"a stage it does not have":   {"following", 0, "design", nil, "That pipeline has no “design” stage. Its stages are: code, test, pr."},
+		"a pipeline on YOLO":         {"following", 0, "test", func(o *store.GafferOutcome) { o.Yolo = true }, "runs on YOLO"},
+		"a pathway's stage":          {"following", 0, "test", func(o *store.GafferOutcome) { o.Sessions[0].PathwayID = "careful" }, "come from a pathway"},
+		"a stage split into parts":   {"following", 0, "test", func(o *store.GafferOutcome) { o.Sessions[0].Stages[1].Part = "Query" }, "split into parts"},
+		"an archived outcome":        {"done", 2, "pr", func(o *store.GafferOutcome) { o.ArchivedAt = 1 }, "archived"},
+		"a pipeline that is done":    {"done", 2, "pr", nil, "is done"},
+		"a stage with no name given": {"following", 0, "", nil, "Pass stage"},
+	} {
+		n++
+		o := stagePipeline(t, m, fmt.Sprintf("%x", n), threeStages(), c.state, c.at, c.change)
+		_, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_set_pipeline_stage", stageArgs(o, c.stage, nil))
+		if err == nil || !strings.Contains(err.Error(), c.said) || !strings.Contains(err.Error(), "Nothing was changed.") {
+			t.Fatalf("%s: %v", name, err)
+		}
+		unchanged(t, m, o, name)
+	}
+}

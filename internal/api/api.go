@@ -419,6 +419,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/v2/lists/{id}/transfer", s.transferList)
 	mux.HandleFunc("POST /api/v2/lists/{id}/add-to-shelf", s.requireWriter(s.addListToShelf))
 	mux.HandleFunc("GET /api/v2/public/lists/{slug}", s.publicList)
+	mux.HandleFunc("GET /l/{slug}/.well-known/agent-skills/index.json", s.listIndex)
+	mux.HandleFunc("GET /l/{slug}/.well-known/agent-skills/{name}/{file...}", s.listIndexFile)
 	mux.HandleFunc("GET /api/community", s.community)
 	mux.HandleFunc("GET /api/v2/groups", s.groups)
 	mux.HandleFunc("POST /api/v2/groups", s.requireWriter(s.createGroup))

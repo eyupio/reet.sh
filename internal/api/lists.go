@@ -49,6 +49,10 @@ func (s *server) writeListDetail(w http.ResponseWriter, r *http.Request, id int6
 		return
 	}
 	d.LinkEnabled = s.linkListsEnabled()
+	if d.Installable, err = s.installable(r, d); err != nil {
+		writeFault(w, "could not read that list", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, d)
 }
 
@@ -448,24 +452,30 @@ func (s *server) addListToShelf(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"added": n})
 }
 
-func (s *server) publicList(w http.ResponseWriter, r *http.Request) {
-
-	slug := strings.TrimSpace(r.PathValue("slug"))
+// publicListFor reads a list by its address when it may be read there: public, or link while link sharing is on.
+func (s *server) publicListFor(slug string) (store.ListDetail, error) {
+	slug = strings.TrimSpace(slug)
 	if slug == "" {
-		writeErr(w, http.StatusNotFound, "list not found")
-		return
+		return store.ListDetail{}, store.ErrNotFound
 	}
 	d, err := s.st.PublicListFor(slug)
+	if err == nil && d.Visibility == "link" && !s.linkListsEnabled() {
+		err = store.ErrNotFound
+	}
+	return d, err
+}
+
+func (s *server) publicList(w http.ResponseWriter, r *http.Request) {
+	d, err := s.publicListFor(r.PathValue("slug"))
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, "list not found")
 		return
 	}
+	if err == nil {
+		d.Installable, err = s.installable(r, d)
+	}
 	if err != nil {
 		writeFault(w, "could not read that list", err)
-		return
-	}
-	if d.Visibility == "link" && !s.linkListsEnabled() {
-		writeErr(w, 404, "list not found")
 		return
 	}
 	d.LinkEnabled = true

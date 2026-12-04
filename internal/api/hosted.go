@@ -54,7 +54,7 @@ const (
 // be mistaken for a hosted skill before the interface sees it.
 func WithHostedPages(api, fallback http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == contractAlias || strings.HasPrefix(r.URL.Path, contractAlias+"/") {
+		if r.URL.Path == contractAlias || strings.HasPrefix(r.URL.Path, contractAlias+"/") || listIndexPath(r.URL.Path) {
 			api.ServeHTTP(w, r)
 			return
 		}
@@ -376,12 +376,17 @@ func (s *server) hostedIndex(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	writeJSON(w, 200, map[string]any{"skills": []any{map[string]any{"name": sk.Slug, "description": sk.Description, "files": hostedFileNames(sk)}}})
+}
+
+// hostedFileNames is every file the index lists for a skill: SKILL.md and its supporting files, by name.
+func hostedFileNames(sk store.HostedSkill) []string {
 	files := []string{"SKILL.md"}
 	for name := range sk.Files {
 		files = append(files, name)
 	}
 	sort.Strings(files)
-	writeJSON(w, 200, map[string]any{"skills": []any{map[string]any{"name": sk.Slug, "description": sk.Description, "files": files}}})
+	return files
 }
 
 func (s *server) hostedFile(w http.ResponseWriter, r *http.Request) {
@@ -389,7 +394,12 @@ func (s *server) hostedFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	name := r.PathValue("file")
+	serveHostedFile(w, r, sk, r.PathValue("file"))
+}
+
+// serveHostedFile answers with one file of a skill: name is the path under the skill, empty for SKILL.md. The {name}
+// of the address must be the skill's own, whether the skill is read at its page or beneath a list.
+func serveHostedFile(w http.ResponseWriter, r *http.Request, sk store.HostedSkill, name string) {
 	if name == "" {
 		name = "SKILL.md"
 	} else if r.PathValue("name") != sk.Slug {

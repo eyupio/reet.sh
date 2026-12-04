@@ -49,12 +49,14 @@ type ListMember struct {
 	Role  string `json:"role"`
 }
 
-// ListDetail is one list with its skills and people.
+// ListDetail is one list with its skills and people. Installable counts the skills the list's agent-skills index serves,
+// and is 0 unless the list is public or link.
 type ListDetail struct {
 	SharedList
 	Skills      []ListSkill  `json:"skills"`
 	Members     []ListMember `json:"members,omitempty"`
 	LinkEnabled bool         `json:"linkEnabled"`
+	Installable int          `json:"installable"`
 	CanEdit     bool         `json:"canEdit"`
 	CanManage   bool         `json:"canManage"`
 	CanTransfer bool         `json:"canTransfer"`

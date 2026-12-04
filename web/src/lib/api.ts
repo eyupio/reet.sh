@@ -60,6 +60,8 @@ export type ListDetail = SharedList & {
   canManage: boolean
   canTransfer: boolean
   audience?: Audience
+  /** How many of the list's skills its address installs with one command; 0 when it is not public or link. */
+  installable?: number
 }
 export type RollupMember = { id: number; name: string; email: string; role: string; used: number; installed: number }
 export type RollupMemberUse = { id: number; name: string; used: boolean; environments?: string[] }

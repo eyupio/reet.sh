@@ -180,6 +180,97 @@ try {
     expect(errors).toEqual([])
     await context.close()
   }
+  // A list anyone can open shows how to install it from its address: the summary from the server's count, then the
+  // plain command and the every-skill command. A list with nothing that installs that way shows neither, and the
+  // per-skill commands stay.
+  if (run('install from the address')) {
+    const hosted = name => ({ ...skill(name), id: `mia/${name}`, source: `hosted/mia/${name}`, sourceType: 'hosted', url: `${base}/mia/${name}`, useCount: 0, memberCount: 1, note: '' })
+    const entries = [hosted('ui-polish'), hosted('checkout-flow'), { ...skill('pdf'), useCount: 0, memberCount: 1, note: '' }]
+    const publicList = over => ({ id: 7, ownerId: 1, ownerName: 'Sam', name: 'Design UI picks', description: 'Three to start with.', visibility: 'public', slug: 'design-ui-picks', role: 'viewer', skillCount: 3, memberCount: 1, createdAt: now, updatedAt: now, skills: entries, linkEnabled: true, canEdit: false, canManage: false, canTransfer: false, installable: 2, ...over })
+    const address = `${base}/l/design-ui-picks`
+    const pick = `npx skills@1.7.4 add ${address}`
+    const every = `${pick} --skill '*'`
+    const install = page => page.getByRole('region', { name: 'Install this list' })
+    const code = (page, text) => install(page).locator('code', { hasText: text })
+
+    // The signed-out page, on a desktop and on a phone that has finger-sized copy buttons and no sideways scroll.
+    for (const width of [1440, 390]) {
+      const { context, page, errors } = await openWorkspace(browser, { width, touch: width < 500, routes: { '/api/v2/public/lists/design-ui-picks': publicList() } })
+      await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+      await page.goto(`${base}/l/design-ui-picks`)
+      await expect(install(page).getByText('2 of 3 install with one command')).toBeVisible()
+      await expect(install(page).locator('code')).toHaveText([pick, every])
+      await expect(install(page).locator('code').first()).not.toContainText('--all')
+      // Above the per-skill commands, which stay.
+      expect(await page.evaluate(() => document.querySelector('[aria-label="Install this list"]').compareDocumentPosition(document.querySelector('.entries')) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy()
+      await expect(page.locator('.entries .command code')).toHaveCount(3)
+      await install(page).getByRole('button', { name: 'Copy the command for every skill' }).click()
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(every)
+      await install(page).getByRole('button', { name: 'Copy the command for choosing skills' }).click()
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(pick)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `document width at ${width}px`).toBe(true)
+      if (width < 500) {
+        for (const name of ['Copy the command for choosing skills', 'Copy the command for every skill']) {
+          const box = await install(page).getByRole('button', { name: new RegExp(name) }).boundingBox()
+          expect(box.height, `${name} height`).toBeGreaterThanOrEqual(44)
+          expect(box.x + box.width, `${name} right edge`).toBeLessThanOrEqual(width)
+        }
+      }
+      expect(errors).toEqual([])
+      await context.close()
+    }
+
+    // All of a list installing says so.
+    {
+      const { context, page } = await openWorkspace(browser, { width: 1440, routes: { '/api/v2/public/lists/design-ui-picks': publicList({ skillCount: 2, installable: 2, skills: entries.slice(0, 2) }) } })
+      await page.goto(`${base}/l/design-ui-picks`)
+      await expect(install(page).getByText('All 2 install with one command')).toBeVisible()
+      await context.close()
+    }
+
+    // Nothing installs from the address: neither the summary nor the commands, but the per-skill command stays.
+    {
+      const { context, page } = await openWorkspace(browser, { width: 1440, routes: { '/api/v2/public/lists/design-ui-picks': publicList({ installable: 0, skills: entries.slice(2), skillCount: 1 }) } })
+      await page.goto(`${base}/l/design-ui-picks`)
+      await expect(page.getByRole('heading', { name: 'Design UI picks' })).toBeVisible()
+      await expect(install(page)).toHaveCount(0)
+      await expect(page.getByText(/install with one command/)).toHaveCount(0)
+      await expect(page.locator('.entries .command code')).toHaveCount(1)
+      await context.close()
+    }
+
+    // The signed-in page: for a public list, and for a link list only while link sharing is on.
+    const ownerList = over => publicList({ role: 'owner', canEdit: true, canManage: true, canTransfer: true, members: [], ...over })
+    for (const [over, shown, why] of [
+      [{ visibility: 'public', linkEnabled: false }, true, 'a public list with link lists off'],
+      [{ visibility: 'link', linkEnabled: true }, true, 'a link list with link sharing on'],
+      [{ visibility: 'link', linkEnabled: false, installable: 0 }, false, 'a link list with link sharing off'],
+      [{ visibility: 'personal', linkEnabled: true, installable: 0 }, false, 'a personal list'],
+      [{ visibility: 'public', linkEnabled: true, installable: 0 }, false, 'a public list with nothing to install'],
+    ]) {
+      const { context, page, errors } = await openWorkspace(browser, { width: 1440, routes: { '/api/v2/lists/7': ownerList(over) } })
+      await page.goto(`${base}/lists/7`)
+      await expect(page.getByRole('heading', { name: 'Design UI picks' })).toBeVisible()
+      if (shown) {
+        await expect(install(page).getByText('2 of 3 install with one command'), why).toBeVisible()
+        await expect(install(page).locator('code')).toHaveText([pick, every])
+        await expect(page.locator('.entries .command code'), why).toHaveCount(3)
+      } else {
+        await expect(install(page), why).toHaveCount(0)
+      }
+      expect(errors).toEqual([])
+      await context.close()
+    }
+
+    // Link sharing off hides the commands even when the server still reports a count.
+    {
+      const { context, page } = await openWorkspace(browser, { width: 1440, routes: { '/api/v2/lists/7': ownerList({ visibility: 'link', linkEnabled: false, installable: 2 }) } })
+      await page.goto(`${base}/lists/7`)
+      await expect(page.getByRole('heading', { name: 'Design UI picks' })).toBeVisible()
+      await expect(install(page)).toHaveCount(0)
+      await context.close()
+    }
+  }
 } finally {
   await browser.close()
 }

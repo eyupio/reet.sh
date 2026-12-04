@@ -186,6 +186,7 @@ test('an MCP start that chose its crew says so', () => {
 })
 test('an MCP change of a stage reads as what it did', () => {
   assert.equal(eventLabel(event('mcp-factory-control', { connection: 'Laptop agent', tool: 'reet_set_pipeline_stage', stage: 'test', agent: 'claude' })), 'Laptop agent changed who does a pipeline’s stage')
+  assert.equal(eventLabel(event('mcp-factory-control', { connection: 'Laptop agent', tool: 'reet_choose_stage_skill', stage: 'test', skill: 'builtin:review', action: 'use' })), 'Laptop agent changed the skills of a pipeline’s stage')
 })
 test('an operator token\'s calls read as what it did, under its name', () => {
   const call = (method, path, status) => event('operator-call', { token: 'nightly copy', method, path, status })

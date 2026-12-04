@@ -67,6 +67,8 @@ try{
   await expect(buddy.locator('pre')).toContainText('CC BY 4.0')
   await buddy.getByRole('button',{name:'Use for this stage'}).click()
   await expect(buddy.getByRole('status')).toContainText('Selected')
+  // Svelte trims the space at the start of an {#if}, so the dot once ran into the word before it.
+  await expect(buddy.locator('.origin').first()).toHaveText('Reet built-in · Selected for stage')
   expect(choices.at(-1)).toMatchObject({outcomeId:outcome.id,pipeline:'a',stage:1,skillId:'builtin:unslop',action:'selected',revision:'reet-adaptation-1'})
   expect(await w.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
   await w.page.screenshot({path:`${shots}/factory-${width}-${theme}.png`,fullPage:true})

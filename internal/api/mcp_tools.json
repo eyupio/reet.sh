@@ -272,6 +272,7 @@
             "test",
             "pr",
             "babysit",
+            "verify",
             "merge"
           ]
         },

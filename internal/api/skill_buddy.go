@@ -172,7 +172,11 @@ func (s *server) buddyLoad(uid int64, id string) (skillbuddy.Skill, error) {
 		}
 	}
 	if !strings.HasPrefix(id, "library:") {
-		return skillbuddy.Skill{}, skillCannotLoad("Add community skills to your library before using them.")
+		if strings.HasPrefix(id, "builtin:") || strings.HasPrefix(id, "community:") {
+			return skillbuddy.Skill{}, skillCannotLoad("Add community skills to your library before using them.")
+		}
+		// A shelf id from reet_list_skills, such as local/name, is not a loadable id.
+		return skillbuddy.Skill{}, skillCannotLoad("That is not an id a skill loads by. Use the id reet_recommend_skills gives: library:… for a skill in your library, builtin:… for a built-in one. reet_get_skill shows a shelf skill's libraryItemId, which follows library:.")
 	}
 	it, err := s.st.LibraryItemFor(uid, strings.TrimPrefix(id, "library:"))
 	if err != nil {

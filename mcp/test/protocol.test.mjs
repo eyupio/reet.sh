@@ -53,6 +53,8 @@ test('skill tools speak Active, Archived and Delete, and say what happens on mac
   assert.match(byName.reet_list_archived.description, /name is the skill’s folder name/);
   assert.match(byName.reet_list_archived.description, /shelfId is its ID in reet_list_skills/);
   assert.doesNotMatch(byName.reet_merge_machines.description, /sync plans/);
+  // The verify stage of a pipeline with criteria takes skills like any other, so a client can ask what it would be given.
+  assert.ok(props('reet_recommend_skills').stage.enum.includes('verify'));
 });
 
 test('real API filters, tags, IDs and pagination preserve all matching results', async () => {

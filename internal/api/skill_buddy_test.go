@@ -133,6 +133,23 @@ func TestSkillBuddyMCPProgressiveLoadingAndAccountIsolation(t *testing.T) {
 	}
 }
 
+// A shelf id from reet_list_skills, or an unknown one, is not "a community
+// skill to add": the note says which ids a load takes.
+func TestSkillLoadSaysWhichIdsItTakes(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	access := mcpAccess{User: store.User{ID: f.uid, Role: "owner"}}
+	for id, want := range map[string]string{
+		"local/ponytail-help":       "reet_recommend_skills gives",
+		"no-such-skill":             "reet_recommend_skills gives",
+		"builtin:upstream-ponytail": "Add community skills",
+	} {
+		_, err := f.srv.s.executeMCPBuddy(access, "reet_load_skill", map[string]any{"id": id})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: %v, want a note with %q", id, err, want)
+		}
+	}
+}
+
 func TestSkillBuddyFutureStagePinsReviewedGuidanceAndRefusesRunningStage(t *testing.T) {
 	f := launchAPIFixture(t, chatCaps())
 	o, err := f.st.CreateGafferOutcomeFor(f.uid, store.GafferOutcome{ID: strings.Repeat("b", 32), Objective: "Ship the fix", Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Fix login", Prompt: "Fix login and verify it", Stages: []store.GafferOutcomeStage{{Kind: "code"}, {Kind: "review"}}}}})

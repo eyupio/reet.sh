@@ -654,6 +654,17 @@ func (s *Store) GafferWorkerHaltedAt(uid int64, session string) (bool, int64, er
 	return status.Halted(), status.At, err
 }
 
+// GafferWorkerDeclined reports whether the last approval the working model asked
+// for was answered no, as against expiring or being cancelled unanswered.
+func (s *Store) GafferWorkerDeclined(uid int64, session string) (bool, error) {
+	var declined bool
+	err := s.db.QueryRow(`SELECT COALESCE(json_extract(event,'$.allow')=0,0) FROM terminal_chat_events WHERE user_id=? AND session_id=? AND json_extract(event,'$.kind') IN('permission_resolved','permission_cancelled') ORDER BY seq DESC LIMIT 1`, uid, session).Scan(&declined)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return declined, err
+}
+
 type GafferWorkerStatus struct {
 	State  string
 	At     int64

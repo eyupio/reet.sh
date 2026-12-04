@@ -36,17 +36,21 @@ func listIndexPath(path string) bool {
 	return parts[5] == "index.json" || strings.Contains(parts[5], "/")
 }
 
-// ownHost reports whether host is this server: the host the request came in by, or that of its public address.
+// ownHost reports whether host is this server: the host the request came in by, or that of its public address. A host
+// is the same with or without the :443 an https address has anyway.
 func (s *server) ownHost(r *http.Request, host string) bool {
-	if host == "" {
+	if host = hostKey(host); host == "" {
 		return false
 	}
-	if strings.EqualFold(host, r.Host) {
+	if host == hostKey(r.Host) {
 		return true
 	}
 	u, err := url.Parse(s.publicOrigin())
-	return err == nil && strings.EqualFold(host, u.Host)
+	return err == nil && host == hostKey(u.Host)
 }
+
+// hostKey is a host as it is compared: lower case, without a default https port.
+func hostKey(host string) string { return strings.TrimSuffix(strings.ToLower(host), ":443") }
 
 // listIndexScope is the part of a list the index looks at.
 func listIndexScope(skills []store.ListSkill) []store.ListSkill {

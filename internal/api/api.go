@@ -418,6 +418,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/v2/lists/{id}/members", s.removeListMember)
 	mux.HandleFunc("POST /api/v2/lists/{id}/transfer", s.transferList)
 	mux.HandleFunc("POST /api/v2/lists/{id}/add-to-shelf", s.requireWriter(s.addListToShelf))
+	mux.HandleFunc("POST /api/v2/lists/import/preview", s.requireWriter(s.previewListImport))
+	mux.HandleFunc("POST /api/v2/lists/import", s.requireWriter(s.importList))
 	mux.HandleFunc("GET /api/v2/public/lists/{slug}", s.publicList)
 	mux.HandleFunc("GET /l/{slug}/.well-known/agent-skills/index.json", s.listIndex)
 	mux.HandleFunc("GET /l/{slug}/.well-known/agent-skills/{name}/{file...}", s.listIndexFile)

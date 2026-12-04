@@ -118,6 +118,11 @@ type skillManyFetcher interface {
 	FetchMany(ctx context.Context, refs []ref.Ref) []skillfetch.Outcome
 }
 
+// skillListReader is a SkillFetcher that can read a list published by another reet; skillfetch.Fetcher is one.
+type skillListReader interface {
+	ReadList(context.Context, skillfetch.ListAddress) (skillfetch.List, error)
+}
+
 // skillCopyFetches is how many background downloads run at a time across all
 // accounts: each can hold a whole repository archive in memory.
 const skillCopyFetches = 3

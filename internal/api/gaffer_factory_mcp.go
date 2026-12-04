@@ -882,6 +882,10 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	case "reet_choose_stage_skill":
 		// The choice retries itself when the controller wrote in between, so it is not wrapped in latest.
 		o, changed, err = s.mcpChooseStageSkill(uid, id, key, args)
+		if err == nil && changed == nil {
+			// Nothing came back to show: the skill to take off was not on the stage.
+			applied, unchanged = false, "that skill is not on this stage"
+		}
 	case "reet_set_pipeline_merge":
 		// A client may only make a pipeline wait. Letting one merge by itself is the
 		// person's own choice, made on the Factory page.
@@ -1168,6 +1172,14 @@ func (s *server) mcpChooseStageSkill(uid int64, id, key string, args map[string]
 			return cur, nil, errors.New("That stage is the stage in hand, so it has started or is about to, and its skills cannot be changed. Only a stage still to come can be given skills. Nothing was changed.")
 		}
 		return cur, nil, errors.New("That stage has already started, so its skills cannot be changed. Only a stage still to come can be given skills. Nothing was changed.")
+	}
+	// Taking off a skill the stage does not hold changes nothing, and is answered as that.
+	held := false
+	for _, sk := range piece.Stages[at].SkillGuidance {
+		held = held || sk.ID == in.SkillID
+	}
+	if action == "dismissed" && !held {
+		return cur, nil, nil
 	}
 	if _, _, refused := s.buddyApply(uid, in, scope, kind); refused != nil {
 		if refused.saved {

@@ -133,6 +133,11 @@ func TestMCPChooseStageSkillUsesAndRemovesASkillOnAFutureStage(t *testing.T) {
 	if len(records) != 1 || records[0].Skill.State != "dismissed" {
 		t.Fatalf("the receipt after remove: %+v", records)
 	}
+	// Removing what is not there changes nothing, and says so rather than that it was taken off.
+	out, err = m.s.executeMCPFactory(context.Background(), m.write, "reet_choose_stage_skill", skillArgs(o, "test", "builtin:review", "remove", nil))
+	if err != nil || out["applied"] != false || !strings.Contains(out["note"].(string), "Nothing was changed: that skill is not on this stage.") || strings.Contains(out["note"].(string), "taken off") {
+		t.Fatalf("remove again: %v %v", out, err)
+	}
 	// Activity names the tool, the connection, the stage, the skill and what was done.
 	events, _ := m.s.st.ListEventsFor(m.user.ID, 20, "")
 	found := false

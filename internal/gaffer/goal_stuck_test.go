@@ -204,6 +204,49 @@ func TestAReviewThatChoosesNoStepSaysSoInsteadOfAskingForADecision(t *testing.T)
 	}
 }
 
+// stopWhileWaiting holds a goal for a working model that is waiting on the
+// person, then has the model stop waiting: events are what it recorded from
+// seq 2, the last of them the status that halted it. It returns the goal as
+// Gaffer's next look leaves it.
+func stopWhileWaiting(t *testing.T, s *Service, st *store.Store, p Principal, worker *goalWorker, g store.GafferGoal, events ...string) store.GafferGoal {
+	t.Helper()
+	worker.waiting.Store(true)
+	s.reviewDueGoals(context.Background())
+	held, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
+	if !held.WaitingOnWorker {
+		t.Fatalf("held: %+v", held)
+	}
+	worker.waiting.Store(false)
+	for i, event := range events {
+		if err := st.AppendTerminalChatEventFor(p.UserID, g.SessionID, int64(2+i), time.Now().UnixMilli(), []byte(event)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.HoldGafferGoalForWorker(held, held.Note, 0); err != nil {
+		t.Fatal(err)
+	}
+	s.reviewDueGoals(context.Background())
+	stopped, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
+	return stopped
+}
+
+// A person who says no to an approval did not let it expire. The goal says they
+// declined, never that the request waited until it expired.
+func TestAnApprovalThePersonDeclinedIsSaidToHaveBeenDeclined(t *testing.T) {
+	s, st, p := settingsFixture(t)
+	worker := &goalWorker{fakeWorker: fakeWorker{st: st}, accept: true}
+	s.SetWorker(worker)
+	var calls atomic.Int32
+	fake := advancingGoalProvider(&calls)
+	defer fake.Close()
+	_, g := goalFixture(t, s, st, p, fake.URL, 4)
+	workerProgress(t, st, g, 1)
+	declined := stopWhileWaiting(t, s, st, p, worker, g, `{"kind":"permission_resolved","permissionId":"p1","allow":false}`, `{"kind":"status","state":"cancelled"}`)
+	if declined.State != "needs_user" || declined.WaitingOnWorker || !strings.HasPrefix(declined.Note, "You declined the working model’s request, so its turn stopped.") || strings.Contains(declined.Note, "expired") || calls.Load() != 0 {
+		t.Fatalf("a declined request must not read as expired: %+v calls=%d", declined, calls.Load())
+	}
+}
+
 // An approval nobody answers expires and stops the agent's turn. That is not
 // the person having answered: the goal says what happened, and resuming it
 // has Gaffer review where the agent stopped instead of asking again.
@@ -216,22 +259,8 @@ func TestAnApprovalThatExpiredIsSaidToHaveExpiredAndAResumeCarriesOn(t *testing.
 	defer fake.Close()
 	_, g := goalFixture(t, s, st, p, fake.URL, 4)
 	workerProgress(t, st, g, 1)
-	worker.waiting.Store(true)
-	s.reviewDueGoals(context.Background())
-	held, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
-	if !held.WaitingOnWorker {
-		t.Fatalf("held: %+v", held)
-	}
 	// The request expires: the agent stops waiting and its turn is cancelled.
-	worker.waiting.Store(false)
-	if err := st.AppendTerminalChatEventFor(p.UserID, g.SessionID, 2, time.Now().UnixMilli(), []byte(`{"kind":"status","state":"cancelled"}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.HoldGafferGoalForWorker(held, held.Note, 0); err != nil {
-		t.Fatal(err)
-	}
-	s.reviewDueGoals(context.Background())
-	expired, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
+	expired := stopWhileWaiting(t, s, st, p, worker, g, `{"kind":"permission_cancelled","permissionId":"p1","reason":"timeout"}`, `{"kind":"status","state":"cancelled"}`)
 	if expired.State != "needs_user" || expired.WaitingOnWorker || !strings.Contains(expired.Note, "until it expired") || calls.Load() != 0 {
 		t.Fatalf("an expired request must not read as answered: %+v calls=%d", expired, calls.Load())
 	}

@@ -390,11 +390,15 @@ func (s *Service) reviewHeldGoal(ctx context.Context, g store.GafferGoal) {
 		hold(g.Note)
 		return
 	}
-	// The wait can end without an answer: a request nobody answers expires and
-	// the agent's turn stops with it. That is not the person having answered,
-	// and nothing carries on by itself from there.
+	// The wait can end without the person having let it carry on: a request
+	// nobody answers expires, or they decline it, and the agent's turn stops with
+	// it. Nothing carries on by itself from there.
 	if halted, _, err := s.store.GafferWorkerHaltedAt(g.OwnerID, g.SessionID); err == nil && halted {
-		end("The working model’s request waited for you until it expired, and its turn stopped. Read what it asked in its session, then resume the goal: Gaffer reviews where it stopped and can set it going again.")
+		why := "The working model’s request waited for you until it expired, and its turn stopped."
+		if declined, err := s.store.GafferWorkerDeclined(g.OwnerID, g.SessionID); err == nil && declined {
+			why = "You declined the working model’s request, so its turn stopped."
+		}
+		end(why + " Read what it asked in its session, then resume the goal: Gaffer reviews where it stopped and can set it going again.")
 		return
 	}
 	if err = s.store.ReleaseGafferGoalHold(g, "The working model is no longer waiting for you. Gaffer is following again."); err != nil {

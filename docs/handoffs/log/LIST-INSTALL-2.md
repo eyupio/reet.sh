@@ -55,9 +55,11 @@ Built to the design in LIST-INSTALL-1 (`docs/superpowers/specs/2026-12-04-instal
   nothing hung: `scripts/ci-go-shard.sh` already says `internal/api` and `internal/gaffer` take about 26 and 21 minutes
   under `-race`, which is why CI shards them with `-timeout=40m`. Those three were then run the way CI runs them, once
   each: `sh scripts/ci-go-shard.sh api-1` ok (1207.8 s), `api-2` ok (1298.0 s), `gaffer-1` ok (999.8 s), `gaffer-2` ok
-  (1130.2 s), and `go test -race -timeout=30m ./internal/backup` ok (709.3 s). The two `api` shards together run every
-  test in the package once. The suite was not run as one unsharded command with a long timeout, and nothing was retried
-  to get a pass.
+  (1130.2 s), and `go test -race -timeout=30m ./internal/backup` ok (709.3 s); that `-timeout=30m` is the `rest` shard's
+  own timeout in `scripts/ci-go-shard.sh` (backup is in that shard), applied to that one package, not a hand-picked
+  value. The two `api` shards together run every test in the package once. The suite was not run as one unsharded
+  command with a long timeout. Each of the three timed-out packages was re-run once under the timeout CI gives it, and
+  no timeout was lengthened by hand.
 - `cd web && npm ci && npm run check`: 144 test files passed, svelte-check 576 files, 0 errors, 0 warnings (1m42s).
 - `go build -o /dev/null ./mcp/test/fixture`, then `cd mcp && npm ci && npm test`: 18 tests, 18 pass (`installable`
   joining the list JSON the MCP returns breaks none of them).

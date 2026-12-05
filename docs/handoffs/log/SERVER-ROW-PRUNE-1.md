@@ -11,6 +11,8 @@ What changed.
   uses it, so each heartbeat prunes empty reports last seen over a day ago.
 - A report that still lists a skill is never pruned (unchanged). The server reports once a minute, so a day never
   removes a live row.
+- An instance whose Admin settings were saved before this change has `0` stored (the form sent 0 with every save), so
+  it keeps its reports until an administrator sets a number of days.
 - The admin status read (`internal/api/admin_settings.go`) returns the same value, so the form shows 1 until someone
   changes it. The field's label and placeholder in `AdminSettings.svelte` and `docs/mcp.md` say the new default and that
   0 keeps the reports.

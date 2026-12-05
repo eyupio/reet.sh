@@ -231,6 +231,18 @@ esac
 				if tc.failTerminal && !strings.Contains(string(output), "Sessions were not turned on") {
 					t.Fatalf("a failed terminal enable was not reported: %s", output)
 				}
+				if !tc.failConnect && !tc.fallback {
+					line := "Automatic startup is configured for skill sync.\n"
+					if tc.terminal && !tc.failTerminal {
+						line = "Automatic startup is configured for skill sync and sessions.\n"
+					}
+					if !strings.Contains(string(output), line) {
+						t.Fatalf("the startup line should be %q: %s", line, output)
+					}
+					if strings.Contains(string(output), "skill sync and sessions") != (tc.terminal && !tc.failTerminal) {
+						t.Fatalf("sessions named wrongly in the startup line: %s", output)
+					}
+				}
 				if tc.failConnect {
 					if installErr == nil || !bytes.Equal(installed, binary) {
 						t.Fatal("connection failure did not stop after verified installation", installErr)

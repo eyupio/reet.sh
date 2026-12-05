@@ -168,7 +168,7 @@
       <div><dt>Daily skills.sh topic seed</dt><dd>{form.topicsEnabled ? 'On' : 'Off'}</dd></div>
       <div><dt>Read-only list links</dt><dd>{form.linkListsEnabled ? 'On' : 'Off'}</dd></div>
       <div><dt>Per-person rollup rows</dt><dd>{form.rollupIndividual ? 'On' : 'Off'}</dd></div>
-      <div><dt>Empty reet-server reports</dt><dd>{form.pruneServerEnvironmentsDays > 0 ? `Pruned after ${form.pruneServerEnvironmentsDays} days` : 'Kept'}</dd></div>
+      <div><dt>Empty reet-server reports</dt><dd>{form.pruneServerEnvironmentsDays > 0 ? `Pruned after ${form.pruneServerEnvironmentsDays} ${form.pruneServerEnvironmentsDays === 1 ? 'day' : 'days'}` : 'Kept'}</dd></div>
       <div><dt>Instance name</dt><dd>{form.instanceName || 'Not set'}</dd></div>
     </dl>
   </section>

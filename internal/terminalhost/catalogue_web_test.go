@@ -31,6 +31,11 @@ func webCatalogue(t *testing.T) []webAgent {
 	if err != nil {
 		t.Fatal(err)
 	}
+	web := filepath.Dir(filepath.Dir(filepath.Dir(src)))
+	// A runner that has not run npm ci in web/ cannot transpile; the main suite has it.
+	if _, err := os.Stat(filepath.Join(web, "node_modules", "typescript", "package.json")); err != nil {
+		t.Skip("web/node_modules/typescript is not installed (run npm ci in web/)")
+	}
 	dir := t.TempDir()
 	script := `const ts = require(process.argv[2] + '/node_modules/typescript');
 const fs = require('fs');
@@ -41,7 +46,6 @@ import(process.argv[4]).then(m => console.log(JSON.stringify(m.CATALOGUE)));`
 	if err := os.WriteFile(filepath.Join(dir, "run.cjs"), []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	web := filepath.Dir(filepath.Dir(filepath.Dir(src)))
 	raw, err := exec.Command(node, filepath.Join(dir, "run.cjs"), web, src, js).Output()
 	if err != nil {
 		t.Fatalf("transpiling catalogue.ts (run npm ci in web/): %v", err)

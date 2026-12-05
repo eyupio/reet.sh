@@ -137,7 +137,7 @@ try {
  // An administrator sees how it is set up, read-only, and never a secret.
  if (run('admin')) {
   const status = {enabled:true,issuer:'https://id.example.test',redirectUrl:'https://reet.example.test/api/v2/auth/oidc/callback',label:'Sign in with Acme',passwordLogin:false,autoCreate:true,linkByEmail:false,defaultRole:'viewer',groupsClaim:'groups',adminGroups:['ops'],memberGroups:[],viewerGroups:[],linked:3,reachable:false,problem:'dial tcp: connection refused'}
-  const adminStatus = {version:'test',commit:'x',db:{path:'/data',size:1},counts:{all:0,used:0,liked:0,bookmarked:0},stages:{use:0,try:0,shelf:0},environments:[],events:[],skillsSh:true,metaLastOK:'',metaLastError:'',topics:{lastSynced:'',lastError:''},settings:{refreshEnabled:true,topicsEnabled:true,linkListsEnabled:false,rollupIndividual:true,pruneServerEnvironmentsDays:0,instanceName:''}}
+  const adminStatus = {version:'test',commit:'x',db:{path:'/data',size:1},counts:{all:0,liked:0,active:0,archived:0},environments:[],events:[],skillsSh:true,metaLastOK:'',metaLastError:'',topics:{lastSynced:'',lastError:''},settings:{refreshEnabled:true,topicsEnabled:true,linkListsEnabled:false,rollupIndividual:true,pruneServerEnvironmentsDays:0,instanceName:''}}
   const routes = {'/api/admin/status':adminStatus,'/api/v2/admin/users':{users:[]},'/api/v2/admin/sso':status}
   const {context,page,errors} = await open({width:1440,routes,status:{user:{...owner,role:'admin'}}})
   await page.goto(`${base}/admin/users`)
@@ -162,7 +162,7 @@ try {
  // The owner changes the switches: the whole set goes in one request, and a refusal keeps what was typed and speaks beside its field.
  if (run('owner')) {
   const stored = {enabled:true,issuer:'https://id.example.test',redirectUrl:'https://reet.example.test/api/v2/auth/oidc/callback',label:'Sign in with single sign-on',labelSetting:'',passwordLogin:true,autoCreate:false,linkByEmail:false,defaultRole:'viewer',nameClaim:'',emailClaim:'',groupsClaim:'',scopes:['openid','profile','email'],adminGroups:[],memberGroups:[],viewerGroups:[],linked:3,reachable:true}
-  const adminStatus = {version:'test',commit:'x',db:{path:'/data',size:1},counts:{all:0,used:0,liked:0,bookmarked:0},stages:{use:0,try:0,shelf:0},environments:[],events:[],skillsSh:true,metaLastOK:'',metaLastError:'',topics:{lastSynced:'',lastError:''},settings:{refreshEnabled:true,topicsEnabled:true,linkListsEnabled:false,rollupIndividual:true,pruneServerEnvironmentsDays:0,instanceName:''}}
+  const adminStatus = {version:'test',commit:'x',db:{path:'/data',size:1},counts:{all:0,liked:0,active:0,archived:0},environments:[],events:[],skillsSh:true,metaLastOK:'',metaLastError:'',topics:{lastSynced:'',lastError:''},settings:{refreshEnabled:true,topicsEnabled:true,linkListsEnabled:false,rollupIndividual:true,pruneServerEnvironmentsDays:0,instanceName:''}}
   const saves = []
   const routes = {'/api/admin/status':adminStatus,'/api/v2/admin/users':{users:[]},'/api/v2/admin/sso':req=>{
    if(req.method()==='PATCH'){

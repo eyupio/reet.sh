@@ -227,12 +227,11 @@ func TestAddInstallCommandFetchesDetailsAndDeduplicates(t *testing.T) {
 func TestPatchFlagsAndNotes(t *testing.T) {
 	srv := newSrv(t, deadFetcher(t), "")
 	do(t, srv, "POST", "/api/skills", `{"input":"`+findSkills+`","liked":true}`)
-	code, _ := do(t, srv, "PATCH", "/api/skill", `{"id":"vercel-labs/skills/find-skills","liked":false,"bookmarked":true,"notes":"hi"}`)
+	code, _ := do(t, srv, "PATCH", "/api/skill", `{"id":"vercel-labs/skills/find-skills","liked":false,"notes":"hi"}`)
 	if code != 200 {
 		t.Fatal(code)
 	}
 	s := list(t, srv, "").Skills[0]
-	// To test is a stage the shelf no longer keeps: it makes the skill Active.
 	if s.Liked || s.Status != store.SkillActive || s.Notes != "hi" {
 		t.Fatalf("%+v", s)
 	}
@@ -274,7 +273,7 @@ func TestImportLocalNameWithSpaces(t *testing.T) {
 
 func TestImportKeepsLikes(t *testing.T) {
 	srv := newSrv(t, deadFetcher(t), "")
-	do(t, srv, "POST", "/api/skills", `{"input":"`+findSkills+`","liked":true,"bookmarked":true}`)
+	do(t, srv, "POST", "/api/skills", `{"input":"`+findSkills+`","liked":true,"status":"active"}`)
 	do(t, srv, "PATCH", "/api/skill", `{"id":"vercel-labs/skills/find-skills","notes":"keep me"}`)
 	do(t, srv, "POST", "/api/import", `{"items":[{"name":"find-skills","source":"vercel-labs/skills"}]}`)
 	s := list(t, srv, "").Skills[0]
@@ -609,12 +608,28 @@ func TestFilteredMarkdownAndCSV(t *testing.T) {
 	do(t, srv, "POST", "/api/skill/tags", `{"id":"a/b/one","add":["bulk"],"remove":[]}`)
 	do(t, srv, "POST", "/api/import", `{"items":[{"name":"one","source":"a/b","host":"laptop","agent":"claude"}]}`)
 	code, md := do(t, srv, "GET", "/api/export?format=md&q=one", "")
-	if code != 200 || !strings.Contains(md, "## Parked") || !strings.Contains(md, "npx skills@1.7.4 add https://github.com/a/b --skill one") {
+	if code != 200 || !strings.Contains(md, "## Active") || strings.Contains(md, "## Parked") || !strings.Contains(md, "npx skills@1.7.4 add https://github.com/a/b --skill one") {
 		t.Fatalf("markdown: %d %s", code, md)
 	}
 	code, csvOut := do(t, srv, "GET", "/api/export?format=csv&q=tag%3Abulk", "")
-	if code != 200 || !strings.Contains(csvOut, "id,name,stage") || !strings.Contains(csvOut, "a/b/one") || !strings.Contains(csvOut, "bulk") {
+	if code != 200 || !strings.Contains(csvOut, "id,name,stage,source,url,installs,installs_week,liked,notes,tags,environments") || !strings.Contains(csvOut, "a/b/one,one,Active,") || !strings.Contains(csvOut, "bulk") {
 		t.Fatalf("csv: %d %s", code, csvOut)
+	}
+}
+
+func TestStageFlagsAreRefused(t *testing.T) {
+	srv := newSrv(t, deadFetcher(t), "")
+	do(t, srv, "POST", "/api/skills", `{"input":"a/b/one"}`)
+	for _, c := range [][3]string{{"PATCH", "/api/skill", `{"id":"a/b/one","used":true}`}, {"PATCH", "/api/skill", `{"id":"a/b/one","bookmarked":false}`}, {"POST", "/api/skills", `{"input":"a/b/two","bookmarked":true}`}, {"POST", "/api/skills", `{"input":"a/b/two","used":false}`}} {
+		if code, body := do(t, srv, c[0], c[1], c[2]); code != 400 || !strings.Contains(body, "bookmarked and used are retired. Send status active or archived.") {
+			t.Fatalf("%s %s: %d %s", c[0], c[1], code, body)
+		}
+	}
+	if l := list(t, srv, ""); len(l.Skills) != 1 {
+		t.Fatalf("a refused add still added: %+v", l.Skills)
+	}
+	if _, body := do(t, srv, "GET", "/api/admin/status", ""); strings.Contains(body, `"stages"`) || !strings.Contains(body, `"active":1`) {
+		t.Fatal(body)
 	}
 }
 
@@ -952,7 +967,7 @@ func TestSharedListsRolesAndPublicLink(t *testing.T) {
 	if code, body := doClient(t, viewer, srv, "POST", "/api/v2/lists/"+strconv.FormatInt(list.ID, 10)+"/add-to-shelf", `{}`); code != 403 {
 		t.Fatalf("viewer add all: %d %s", code, body)
 	}
-	if code, body := doClient(t, editor, srv, "POST", "/api/skills", `{"input":"a/b/list-skill","used":true}`); code != 200 {
+	if code, body := doClient(t, editor, srv, "POST", "/api/skills", `{"input":"a/b/list-skill","status":"active"}`); code != 200 {
 		t.Fatalf("editor seeded shelf: %d %s", code, body)
 	}
 	if code, body := doClient(t, editor, srv, "POST", "/api/v2/lists/"+strconv.FormatInt(list.ID, 10)+"/add-to-shelf", `{}`); code != 200 || !strings.Contains(body, `"added":1`) {

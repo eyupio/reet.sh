@@ -257,6 +257,16 @@ func stageKey(sk store.Skill) string {
 // searched by every query, so it is bounded.
 const shelfNoteMax = 20000
 
+// stageFlagsRetired refuses the two flags the library no longer keeps, and says
+// what to send instead.
+func stageFlagsRetired(w http.ResponseWriter, p store.Patch) bool {
+	if p.Bookmarked == nil && p.Used == nil {
+		return false
+	}
+	writeErr(w, 400, "bookmarked and used are retired. Send status active or archived.")
+	return true
+}
+
 // noteTooLong refuses a patch whose note is over shelfNoteMax, and says so.
 func noteTooLong(w http.ResponseWriter, p store.Patch) bool {
 	if p.Notes == nil || utf8.RuneCountInString(*p.Notes) <= shelfNoteMax {
@@ -276,6 +286,9 @@ func (s *server) add(w http.ResponseWriter, r *http.Request) {
 		store.Patch
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	if stageFlagsRetired(w, in.Patch) {
 		return
 	}
 	if in.Status != "" && in.Status != store.SkillActive && in.Status != store.SkillArchived {
@@ -299,13 +312,6 @@ func (s *server) add(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
-	}
-	// A reet-hosted skill is something to try, not just a link to file away.
-	hostedSkill := rf.SourceType == "hosted"
-	noFlags := in.Bookmarked == nil && in.Used == nil
-	if hostedSkill && noFlags {
-		test := true
-		in.Bookmarked = &test
 	}
 	var sk store.Skill
 	if in.Status != "" {
@@ -337,10 +343,9 @@ func (s *server) patch(w http.ResponseWriter, r *http.Request) {
 		ID string `json:"id"`
 		store.Patch
 	}
-	if !decode(w, r, &in) || noteTooLong(w, in.Patch) {
+	if !decode(w, r, &in) || stageFlagsRetired(w, in.Patch) || noteTooLong(w, in.Patch) {
 		return
 	}
-	old, _, _ := s.st.GetFor(s.uid(r), in.ID)
 	sk, err := s.st.PatchFor(s.uid(r), in.ID, in.Patch)
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, 404, "skill not found")
@@ -350,25 +355,21 @@ func (s *server) patch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	action, detail := patchEvent(old, sk, in.Patch)
+	action, detail := patchEvent(sk, in.Patch)
 	s.eventRequest(r, action, sk.ID, detail)
 	writeJSON(w, 200, sk)
 }
 
-func patchEvent(old, updated store.Skill, p store.Patch) (string, map[string]any) {
+func patchEvent(updated store.Skill, p store.Patch) (string, map[string]any) {
 	detail := map[string]any{"name": updated.Name}
 	switch {
-	case p.Notes != nil && p.Liked == nil && p.Bookmarked == nil && p.Used == nil:
+	case p.Notes != nil && p.Liked == nil:
 		return "notes", detail
-	case p.Liked != nil && p.Bookmarked == nil && p.Used == nil:
+	case p.Liked != nil:
 		if *p.Liked {
 			return "like", detail
 		}
 		return "unlike", detail
-	case p.Bookmarked != nil || p.Used != nil:
-		detail["from"] = stageLabel(old)
-		detail["to"] = stageLabel(updated)
-		return "stage", detail
 	}
 	return "patch", detail
 }

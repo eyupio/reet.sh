@@ -15,7 +15,7 @@ await page.route('**/api/**',async route=>{
  let data={}
  if(path==='/api/v2/auth/status')data=openMode?{mode:'none',user:null}:{mode:'accounts',user:{id:1,name:'Operator',email:'operator@example.test',role:viewer?'viewer':'owner'}}
  else if(path==='/api/v2/profile')data={profile:{theme:'system',shelfView:'list'}}
- else if(path==='/api/skills')data={skills:[skill],counts:{all:1,used:1}}
+ else if(path==='/api/skills')data={skills:[skill],counts:{all:1,active:1,archived:0}}
  else if(path==='/api/environments')data={environments:envs,machines:snapshot.machines}
  else if(path==='/api/tags')data={tags:[]}
  else if(path==='/api/v2/lists')data={lists:[],linkEnabled:false}

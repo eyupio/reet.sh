@@ -50,7 +50,7 @@ try {
     const posts = []
     const library = (request) => {
       if (request.method() === 'POST') { const body = request.postDataJSON(); posts.push(body); return { json: { ...skill(body.input.split('/').pop()), id: body.input, status: body.status, created: true } } }
-      return { skills: [], counts: { all: 0, used: 0, liked: 0, bookmarked: 0 } }
+      return { skills: [], counts: { all: 0, liked: 0, active: 0, archived: 0 } }
     }
     for (const [choice, notice] of [['Active', 'Saved pdf to your library as Active · going on every machine'], ['Archived', 'Saved pdf to your library as Archived · kept off your machines']]) {
       posts.length = 0
@@ -82,7 +82,7 @@ try {
     const posts = []
     const library = (request) => {
       if (request.method() === 'POST') { const body = request.postDataJSON(); posts.push(body); return { json: { ...skill('frontend-design'), status: 'archived', created: false } } }
-      return { skills: [{ ...skill('pdf'), status: 'archived' }, { ...skill('code-review'), status: 'active' }], counts: { all: 2, used: 0, liked: 0, bookmarked: 0 } }
+      return { skills: [{ ...skill('pdf'), status: 'archived' }, { ...skill('code-review'), status: 'active' }], counts: { all: 2, liked: 0, active: 0, archived: 0 } }
     }
     const { context, page, errors } = await open({ routes: { '/api/community': community, '/api/skills': library } })
     await page.goto(`${base}/community`)

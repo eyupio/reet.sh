@@ -88,10 +88,10 @@ export type Rollup = {
   skills: RollupSkill[]
   drift: { unlisted: string[]; unused: RollupUnused[] }
 }
-export type Counts = { all: number; liked: number; bookmarked: number; used: number }
-export type Tab = 'all' | 'liked' | 'bookmarked' | 'used'
+export type Counts = { all: number; liked: number; active: number; archived: number }
+export type Tab = 'all' | 'liked' | 'active' | 'archived'
 export type Sort = 'recent' | 'name' | 'installs'
-export type Flags = { liked?: boolean; bookmarked?: boolean; used?: boolean; notes?: string; status?: 'active' | 'archived' }
+export type Flags = { liked?: boolean; notes?: string; status?: 'active' | 'archived' }
 export type AddResult = Skill & { created: boolean }
 
 export type User = { id: number; email: string; name: string; role: string }
@@ -914,7 +914,6 @@ export type AdminStatus = {
   commit: string
   db: { path: string; size: number }
   counts: Counts
-  stages: { use: number; try: number; shelf: number }
   environments: Environment[]
   events: Event[]
   skillsSh: boolean

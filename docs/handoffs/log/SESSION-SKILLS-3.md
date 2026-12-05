@@ -33,3 +33,8 @@ Not checked.
 - The prompts page has no machine, so it still offers a skill reet holds no copy of. The launch bar is unchanged.
 - `{{skill:}}` tokens are not filtered: the line reads the final prompt text whatever put the sentence there.
 - The picker's status line still counts the disabled rows in "ready to use".
+
+Follow-up (same day). The `phone-zoom` browser suite fails on any API call its shared mock does not answer, and Home's
+composer now reads the new route, so CI failed with "unmocked API calls: GET /api/v2/machines/.../skills". The shared
+mock (`web/tests/helpers/longtext.mjs`) now answers it with nothing missing. Checked: `phone-zoom`, `phone-dialogs`,
+`tablet`, `desks`, `add-machine`, `agent-accounts` and `account` against a built UI.

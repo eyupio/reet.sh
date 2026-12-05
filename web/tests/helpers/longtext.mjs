@@ -95,6 +95,8 @@ export async function installApi(page, { status = null, extra = {} } = {}) {
     if (path === '/api/v2/software/batches/active') return json(null)
     if (/^\/api\/v2\/machines\/[^/]+\/models$/.test(path)) return json({ tool: url.searchParams.get('tool') || 'opencode', state: 'listed', models: [{ id: 'anthropic/claude-sonnet-4-5', provider: 'anthropic' }, { id: 'openai/gpt-5', provider: 'openai' }], more: false, source: 'opencode models', version: '', fetchedAt: now, checkedAt: now, reason: '', sentence: '' })
     if (/^\/api\/v2\/machines\/[^/]+\/models\/refresh$/.test(path)) return json({ tool: 'opencode', state: 'listed', models: [{ id: 'anthropic/claude-sonnet-4-5', provider: 'anthropic' }, { id: 'openai/gpt-5', provider: 'openai' }], more: false, source: 'opencode models', version: '', fetchedAt: now, checkedAt: now, reason: '', sentence: '' })
+    // What the chosen agent would load on the chosen machine, for the start dialog's missing-skills line: nothing missing.
+    if (/^\/api\/v2\/machines\/[^/]+\/skills$/.test(path)) return json({ skills: [], machineSeen: now, host: 'dev-laptop', agentId: A })
     if (path === '/api/version') return json({ version: 'v1.4.2', commit: 'fixture' })
     if (path === '/api/skills') return json({ skills, counts: { all: skills.length, used: 3, liked: 1, bookmarked: 1 } })
     if (path === '/api/v2/skills' && method === 'GET') {

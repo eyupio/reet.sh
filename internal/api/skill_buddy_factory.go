@@ -21,7 +21,7 @@ func (s *server) resolveStageSkills(uid int64, objective string, sessions []gaff
 				if st := &sessions[i].Stages[j]; st.Kind == "verify" && len(st.Skills) == 0 {
 					size := 0
 					for _, id := range crew.VerifySkills {
-						s.addStageSkill(uid, st, id, &size)
+						s.addStageSkill(uid, st, id, &size, len(st.Prompt)+len(st.Brief), sessions[i].Criteria)
 					}
 				}
 			}
@@ -53,7 +53,7 @@ func (s *server) resolveStageSkills(uid int64, objective string, sessions []gaff
 			size := 0
 			for _, picked := range res.Skills {
 				if picked.Source == "personal" {
-					s.addStageSkill(uid, st, picked.ID, &size)
+					s.addStageSkill(uid, st, picked.ID, &size, len(st.Prompt)+len(st.Brief), sessions[i].Criteria)
 				}
 			}
 		}
@@ -61,8 +61,9 @@ func (s *server) resolveStageSkills(uid int64, objective string, sessions []gaff
 }
 
 // addStageSkill gives a stage a skill the person can load now, while it has
-// room for one more within the stage's skill and guidance limits.
-func (s *server) addStageSkill(uid int64, st *gaffer.OutcomeStageInput, id string, size *int) {
+// room for one more within the stage's skill and guidance limits, and within
+// what its opening prompt can hold beside its own prompt, brief and criteria.
+func (s *server) addStageSkill(uid int64, st *gaffer.OutcomeStageInput, id string, size *int, own int, criteria []string) {
 	if len(st.Skills) >= gaffer.MaxStageSkills {
 		return
 	}
@@ -71,7 +72,7 @@ func (s *server) addStageSkill(uid int64, st *gaffer.OutcomeStageInput, id strin
 		return
 	}
 	n := len(skillbuddy.Prompt(sk))
-	if *size+n > gaffer.MaxStageGuidanceBytes {
+	if !gaffer.GuidanceFits(own, criteria, *size+n) {
 		return
 	}
 	sk.State = "selected"

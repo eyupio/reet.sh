@@ -244,3 +244,55 @@ func TestAReaskedLaunchStillMarksSkillsPrepared(t *testing.T) {
 		t.Fatalf("after the second start: %q %q", state, got)
 	}
 }
+
+// A pipeline with ten long criteria leaves a stage little room: a skill that would be cut is refused by name, and one
+// that fits is still taken.
+func TestAStageSaysWhyASkillDoesNotFit(t *testing.T) { // Review Focus 2
+	f := launchAPIFixture(t, chatCaps())
+	var criteria []store.GafferCriterion
+	for i := 0; i < 10; i++ {
+		criteria = append(criteria, store.GafferCriterion{ID: strings.Repeat(string(rune('a'+i)), 8), Text: strings.Repeat("c", 300), Revision: 1})
+	}
+	o, err := f.st.CreateGafferOutcomeFor(f.uid, store.GafferOutcome{ID: strings.Repeat("d", 32), Objective: "Ship the fix", Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Fix login", Prompt: "Fix login", Criteria: criteria, Stages: []store.GafferOutcomeStage{{Kind: "code"}, {Kind: "review"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := stageLibrarySkill(t, f.st, "big-checks", strings.Repeat("Check every edge. ", 250))
+	small := stageLibrarySkill(t, f.st, "small-checks", "Check the edges.")
+	choose := func(id string) (int, string) {
+		code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 1, "skillId": id, "action": "selected"})
+		return code, raw
+	}
+	code, raw := choose(big)
+	if code != 409 || !strings.Contains(raw, "big-checks does not fit on this stage: its skills, its own instructions and the pipeline's acceptance criteria share one opening prompt. Remove a skill, or choose a shorter one.") {
+		t.Fatalf("a skill that cannot fit: %d %s", code, raw)
+	}
+	if code, raw = choose(small); code != 200 {
+		t.Fatalf("a skill that fits was refused: %d %s", code, raw)
+	}
+	o, _ = f.st.GafferOutcomeFor(f.uid, o.ID)
+	if got := o.Sessions[0].Stages[1].SkillGuidance; len(got) != 1 || got[0].Name != "small-checks" {
+		t.Fatalf("the stage holds %+v", got)
+	}
+}
+
+// A skill the person's preferences would add is left off a stage with no room for it, rather than cut at the start.
+func TestAPreferredSkillThatCannotFitIsLeftOff(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	id := stageLibrarySkill(t, f.st, "long-preferred", strings.Repeat("Check every edge. ", 250))
+	crew := []string{id}
+	if code, _, raw := f.do(t, f.cookie, "PUT", "/api/v2/gaffer/crew", map[string]any{"verifySkills": crew}); code != 200 {
+		t.Fatal(code, raw)
+	}
+	var ten []string
+	for i := 0; i < 10; i++ {
+		ten = append(ten, strings.Repeat("c", 300))
+	}
+	sessions := []gaffer.OutcomeSession{{Title: "Export", Prompt: "Add it.", Criteria: ten, Stages: []gaffer.OutcomeStageInput{{Kind: "code"}}}}
+	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions)
+	for _, st := range sessions[0].Stages {
+		if st.Kind == "verify" && len(st.Skills) != 0 {
+			t.Fatalf("a skill with no room was attached: %+v", st.Skills)
+		}
+	}
+}

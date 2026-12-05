@@ -26,6 +26,24 @@ const (
 	MaxStageGuidanceBytes = 6000
 )
 
+// stageFixedBytes is what reet's own sentences take of a stage's opening
+// prompt, whatever the stage: its instruction, the boundary, the notes for a
+// stage done again or after a usage limit (the sent-back reason is clipped to
+// 400 bytes when room is short, so it is not counted here) and the lead-ins.
+const stageFixedBytes = 1600
+
+// GuidanceFits reports whether guidance bytes of skills can be sent whole in a
+// stage's opening prompt: within the stage's skill limit, and with the stage's
+// own prompt and brief (own bytes), the criteria and reet's own sentences still
+// inside MaxOutcomePromptBytes.
+func GuidanceFits(own int, criteria []string, guidance int) bool {
+	list := make([]store.GafferCriterion, len(criteria))
+	for i, c := range criteria {
+		list[i].Text = c
+	}
+	return guidance <= MaxStageGuidanceBytes && own+len(criteriaPrompt(list))+guidance+stageFixedBytes <= MaxOutcomePromptBytes
+}
+
 // validPathwayOrder reports the first broken order rule for stage labels in
 // order, or "" when the order is sound. Custom stages sit anywhere.
 func validPathwayOrder(kinds []string) string {
@@ -197,6 +215,10 @@ func pathwayStages(p store.GafferPathway, load SkillLoader) ([]OutcomeStageInput
 			in.Skills = append(in.Skills, sk)
 			if size > MaxStageGuidanceBytes {
 				problems = append(problems, fmt.Sprintf("The %s pathway's %s stage has more guidance than fits in 6,000 bytes, with the skill %s. Use shorter skills.", p.Name, label, id))
+				break
+			}
+			if !GuidanceFits(len(st.Prompt), nil, size) {
+				problems = append(problems, fmt.Sprintf("The %s pathway's %s stage has more instructions and guidance than fit in one opening prompt, with the skill %s. Shorten the stage's prompt or use shorter skills.", p.Name, label, id))
 				break
 			}
 		}

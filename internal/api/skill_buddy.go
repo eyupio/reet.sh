@@ -438,7 +438,7 @@ func (s *server) buddyApply(uid int64, in buddyContext, scope, stage string) (sk
 		if _, e := s.st.GafferOutcomeFor(uid, in.OutcomeID); e != nil {
 			return sk, text, &buddyRefusal{code: 404, text: "Outcome unavailable."}
 		}
-		changed := false
+		changed, why := false, ""
 		// The controller records its own progress on the outcome as it runs, so
 		// the choice is applied to the record as it now stands, read again when
 		// the controller wrote in between; the stage is judged on that record.
@@ -449,7 +449,7 @@ func (s *server) buddyApply(uid int64, in buddyContext, scope, stage string) (sk
 				e = err
 				break
 			}
-			changed = false
+			changed, why = false, ""
 			_, e = s.st.UpdateGafferOutcomeFor(uid, o.ID, o.Revision, func(next *store.GafferOutcome) bool {
 				for i := range next.Sessions {
 					p := &next.Sessions[i]
@@ -472,6 +472,14 @@ func (s *server) buddyApply(uid int64, in buddyContext, scope, stage string) (sk
 						if len(guidance) >= gaffer.MaxStageSkills || size+len(text) > gaffer.MaxStageGuidanceBytes {
 							return false
 						}
+						var criteria []string
+						for _, c := range p.Criteria {
+							criteria = append(criteria, c.Text)
+						}
+						if !gaffer.GuidanceFits(len(st.Prompt)+len(st.Brief), criteria, size+len(text)) {
+							why = sk.Name + " does not fit on this stage: its skills, its own instructions and the pipeline's acceptance criteria share one opening prompt. Remove a skill, or choose a shorter one."
+							return false
+						}
 						guidance = append(guidance, sk)
 					}
 					st.SkillGuidance = guidance
@@ -482,6 +490,9 @@ func (s *server) buddyApply(uid int64, in buddyContext, scope, stage string) (sk
 			})
 		}
 		if e != nil || !changed {
+			if why != "" {
+				return sk, text, &buddyRefusal{code: 409, text: why}
+			}
 			return sk, text, &buddyRefusal{code: 409, text: "The stage changed, or its guidance exceeds two skills / 6,000 bytes. Refresh and choose again."}
 		}
 	}

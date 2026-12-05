@@ -60,6 +60,13 @@ func planLeft(accounts []terminalproto.AgentAccount, tool, model string, now tim
 		name := strings.ToLower(model)
 		tightest := 100
 		current := false
+		// Other models counts only when no other labelled window names the model.
+		named := false
+		for _, limit := range account.Limits {
+			if label := strings.ToLower(limit.Label); label != "" && label != strings.ToLower(terminalproto.AccountLimitOtherModels) && name != "" && strings.Contains(name, label) {
+				named = true
+			}
+		}
 		for _, limit := range account.Limits {
 			// A reset invalidates the reading for that window.
 			if limit.ResetsAt > 0 && !time.UnixMilli(limit.ResetsAt).After(now) {
@@ -69,7 +76,9 @@ func planLeft(accounts []terminalproto.AgentAccount, tool, model string, now tim
 			left := 100 - limit.UsedPercent
 			tightest = min(tightest, left)
 			if label := strings.ToLower(limit.Label); label != "" && (name == "" || !strings.Contains(name, label)) {
-				continue
+				if limit.Label != terminalproto.AccountLimitOtherModels || named || name == "" {
+					continue
+				}
 			}
 			if !out.known || left < out.left {
 				out.known, out.left = true, left

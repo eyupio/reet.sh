@@ -18,10 +18,6 @@ import (
 // agent's keyring library uses: the prefix, then base64 of the JSON.
 const antigravityKeyringPrefix = "go-keyring-base64:"
 
-// antigravityOtherModels labels the windows Antigravity keeps for models that
-// are not its own.
-const antigravityOtherModels = "Other models"
-
 // antigravity reads Google Antigravity's sign-in from antigravity-oauth-token
 // in its folder (~/.gemini/antigravity-cli, or the folder
 // ANTIGRAVITY_APP_DATA_DIR names), or from the desktop keyring the agent's own
@@ -184,10 +180,10 @@ func askAntigravity(ctx context.Context, r *Reader, s signIn) allowance {
 		id, label string
 		kind      terminalproto.AccountLimitKind
 	}{
-		{"gemini-5h", "", terminalproto.AccountLimitSession},
-		{"gemini-weekly", "", terminalproto.AccountLimitWeek},
-		{"3p-5h", antigravityOtherModels, terminalproto.AccountLimitSession},
-		{"3p-weekly", antigravityOtherModels, terminalproto.AccountLimitWeek},
+		{"gemini-5h", "Gemini", terminalproto.AccountLimitSession},
+		{"gemini-weekly", "Gemini", terminalproto.AccountLimitWeek},
+		{"3p-5h", terminalproto.AccountLimitOtherModels, terminalproto.AccountLimitSession},
+		{"3p-weekly", terminalproto.AccountLimitOtherModels, terminalproto.AccountLimitWeek},
 	} {
 		b, ok := found[w.id]
 		if !ok {

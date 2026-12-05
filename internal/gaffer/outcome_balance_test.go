@@ -414,3 +414,26 @@ func TestFactoryWorkerUsageLimit(t *testing.T) {
 		})
 	}
 }
+
+// Antigravity's Other models window applies to a model no other labelled
+// window names. A machine not yet updated sends its Gemini windows unlabelled,
+// and those apply to every model.
+func TestOtherModelsWindowAppliesToAModelNoWindowNames(t *testing.T) {
+	now := time.Now()
+	for name, c := range map[string]struct {
+		limits []terminalproto.AccountLimit
+		model  string
+		left   int
+	}{
+		"non-Gemini model":          {[]terminalproto.AccountLimit{window("session", 10, "Gemini"), window("session", 95, terminalproto.AccountLimitOtherModels)}, "claude-sonnet-5", 5},
+		"Gemini model":              {[]terminalproto.AccountLimit{window("session", 10, "Gemini"), window("session", 95, terminalproto.AccountLimitOtherModels)}, "gemini-3-pro", 90},
+		"older machine, non-Gemini": {[]terminalproto.AccountLimit{window("session", 10, ""), window("session", 95, terminalproto.AccountLimitOtherModels)}, "claude-sonnet-5", 5},
+		// Nothing says the unlabelled window is Gemini's, so the safe reading is the tighter one.
+		"older machine, Gemini": {[]terminalproto.AccountLimit{window("session", 10, ""), window("session", 95, terminalproto.AccountLimitOtherModels)}, "gemini-3-pro", 5},
+	} {
+		got := planLeft([]terminalproto.AgentAccount{planAccount("antigravity", now, c.limits...)}, "antigravity", c.model, now)
+		if !got.known || got.left != c.left {
+			t.Errorf("%s: left = %+v, want %d", name, got, c.left)
+		}
+	}
+}

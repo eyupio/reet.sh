@@ -144,6 +144,10 @@ const (
 	AccountLimitMonth   AccountLimitKind = "month"
 )
 
+// AccountLimitOtherModels labels a window that covers every model no other
+// labelled window of the account names (Antigravity's non-Gemini models).
+const AccountLimitOtherModels = "Other models"
+
 func (k AccountLimitKind) Valid() bool {
 	switch k {
 	case AccountLimitSession, AccountLimitDay, AccountLimitWeek, AccountLimitMonth:

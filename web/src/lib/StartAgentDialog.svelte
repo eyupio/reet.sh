@@ -216,8 +216,8 @@
  const effortOptions = $derived(launchEfforts(chosenTool, machine?.capabilities, structured))
  const effortError = $derived(effort && !effortOptions.includes(effort) ? 'Choose an effort offered by this machine, or Agent default.' : '')
  const effortHint = $derived(effortHelp(chosenTool, machine?.capabilities, structured))
- // A chat takes an effort only when this agent's descriptor offers it. Cline's terminal thinking choice cannot be sent to
- // its ACP session, so switching to Gaffer clears it rather than blocking Start with an option the chat does not have.
+ // A chat takes an effort only when this agent's descriptor offers it. Cline's chat offers no effort, so switching to Gaffer
+ // clears its terminal thinking choice rather than blocking Start with an option the chat does not have.
  $effect(() => {
   if (structured && effort && !effortOptions.includes(effort)) effort = ''
  })

@@ -64,7 +64,7 @@ export function effortsFor(choice: LaunchChoice, hosts: (string | undefined)[], 
 /**
  * The effort a choice can carry. A chat sends one only when its own descriptor offers that value, so a project or
  * account default for the agent's terminal thinking (Cline's `--thinking`) is dropped when the same agent runs in
- * Gaffer, whose ACP has no thought-level option. An empty effort is the agent default and is always allowed.
+ * Gaffer, which offers none for it (the catalogue's chatEffort). An empty effort is the agent default and is always allowed.
  */
 export function chatEffort(choice: LaunchChoice, host: string | undefined, machines: LaunchMachine[] | undefined): Effort {
   if (choice.chat !== true || !choice.effort) return choice.effort

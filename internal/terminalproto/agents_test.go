@@ -190,3 +190,11 @@ func TestAgentsV2ToolsAndOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestChatTakesEffort(t *testing.T) {
+	for tool, want := range map[string]bool{"claude": true, "codex": true, "opencode": true, "antigravity": true, "cline": false, "copilot": false} {
+		if got := ChatTakesEffort(tool); got != want {
+			t.Errorf("ChatTakesEffort(%q) = %v, want %v", tool, got, want)
+		}
+	}
+}

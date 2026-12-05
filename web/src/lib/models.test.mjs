@@ -16,6 +16,7 @@ const {
 const terminal = await import(asURL(compile('./terminal/api.ts').replace("from '../projects'", `from '${asURL('export {}')}'`)))
 const api = await import(asURL(compile('./api.ts').replace("from './inflight'", `from '${asURL(compile('./inflight.ts'))}'`)))
 const launchOptions = await import(asURL(compile('./terminal/launchOptions.ts')
+ .replace("from '../catalogue'", `from '${asURL(compile('./catalogue.ts'))}'`)
  .replace("from '../models'", `from '${asURL(modelSource)}'`)
  .replace("from './api'", `from '${asURL(compile('./terminal/api.ts'))}'`)))
 

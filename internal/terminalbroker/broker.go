@@ -1153,7 +1153,8 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		badEffort := !in.Structured && !terminalproto.ToolTakesEffortLevel(in.Tool, in.Effort)
 		badModel := in.Model != "" && !terminalproto.ToolTakesModel(in.Tool)
 		badProvider := in.Provider != "" && !(in.Structured && terminalproto.ToolTakesProvider(in.Tool))
-		if badEffort || badModel || badProvider {
+		badChatEffort := in.Structured && in.Effort != "" && !terminalproto.ChatTakesEffort(in.Tool)
+		if badEffort || badModel || badProvider || badChatEffort {
 			return store.TerminalSession{}, false, ErrLaunchOptionUnsupported
 		}
 		needsV2 := in.Base != "" || (!in.Structured && in.Effort != "") ||

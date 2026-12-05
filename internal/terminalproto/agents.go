@@ -114,6 +114,11 @@ func ValidToolV2(id string) bool {
 // on a chosen provider. Only Cline reports one.
 func ToolTakesProvider(id string) bool { return id == "cline" }
 
+// ChatTakesEffort reports whether a structured chat of this agent has an
+// effort setting. Cline's chat has none, and a tool with no reviewed chat has
+// no chat at all. web/src/lib/catalogue.ts mirrors it as chatEffort.
+func ChatTakesEffort(id string) bool { return id != "cline" && ReviewedChatTool(id) }
+
 // ToolTakesEffort reports whether the agent's preset maps an effort level.
 func ToolTakesEffort(id string) bool { return len(agentOptions[id].efforts) > 0 }
 

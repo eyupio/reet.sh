@@ -117,7 +117,8 @@
       title = draft.title; prompt = draft.prompt; projectId = draft.projectId; agentId = draft.agentId; dir = draft.dir
       tool = draft.tool; model = draft.model; effort = draft.effort; images = [...(draft.images ?? [])]
       idea = !startNow && draft.idea === true; yolo = draft.yolo === true; worktree = draft.worktree === true; base = draft.base ?? ''; chat = draft.chat === true; trust = draft.trust === true
-      if (!draft.chat && !CATALOGUE.find(agent => agent.id === tool)?.effort) effort = ''
+      const entry = CATALOGUE.find(agent => agent.id === tool)
+      if (draft.chat ? entry?.chatEffort === false : !entry?.effort) effort = ''
       mode = projectId ? 'project' : 'folder'; titleTouched = true
     } else {
       projectId = initialProject || ''

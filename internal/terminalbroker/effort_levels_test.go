@@ -46,6 +46,11 @@ func TestCreateRefusalsNameTheRealFix(t *testing.T) {
 			terminalproto.Create{Tool: "opencode", Structured: true, Trust: true, Dir: "/tmp", Effort: "high"}, ErrLaunchOptionNeedsReet},
 		{"an effort the agent has no mapping for", func(c *terminalproto.Capabilities) { c.EffortLevels = false },
 			terminalproto.Create{Tool: "opencode", Effort: "high"}, ErrLaunchOptionUnsupported},
+		{"a chat effort for an agent whose chat has none", func(c *terminalproto.Capabilities) {
+			c.Tools = []string{"cline"}
+			c.ACPAgents = &[]terminalproto.ACPAgent{{Tool: "cline", Adapter: "cline", State: "available", MinimumVersion: "3.0.74", History: true, Model: true, Approval: true}}
+		},
+			terminalproto.Create{Tool: "cline", Structured: true, Trust: true, Dir: "/tmp", Effort: "high"}, ErrLaunchOptionUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, _, uid, agent := chatFixtureCaps(t, nil, func(c *terminalproto.Capabilities) {

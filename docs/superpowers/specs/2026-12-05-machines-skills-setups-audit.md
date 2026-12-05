@@ -161,7 +161,8 @@ itself accepts looser names for the same capture.
 `RestoreSnapshotFor` never reads the status and writes shelf rows only (`internal/store/store_users.go:1246-1380`), so
 a restore makes every archived skill Active again, and it goes to every machine as soon as its content is next copied. Written skills, version history, private
 content and lists are not in the file, while the page says "Take your library with you"
-(`web/src/lib/Tools.svelte:124-129`).
+(`web/src/lib/Tools.svelte:124-129`). Restoring a personal backup copy goes through the same function
+(`internal/backup/service.go:1409`) and loses the Archived status the same way.
 
 **B-3 High (ran twice on the store side). A reviewed machine import makes an Active skill that goes to every machine, while its dialog
 and docs say it only saves a private copy.** `recordLibraryPrivateRevision` creates the item Active
@@ -392,10 +393,10 @@ Windows: nothing works, and the docs say so consistently.
 | A-6 | Medium | The consent a person gives on the machine still describes approving plans; what it allows now is unattended install and removal. | `internal/scan/agent_apply.go:18,40,42`, `internal/scan/agent.go:272,412` | read |
 | G-9 | Low | Six old shelf routes have no caller, among them two that delete library skills; `POST /api/v2/sync/jobs` can only fail; one MCP allowlist entry has no tool. | `internal/api/api.go:351-358` | read |
 | A-16 | Low | Remnants of the retired engine are still wired: a `scan` job branch, a write-only `keep_synced`, empty `runs` and `targets`. | `internal/store/store_sync_jobs.go:122-135` | read |
-| G-10, B-13 | Low | Shelf-stage fields and controls survive in replies, exports and bulk actions the docs call replaced. | `internal/store/store.go:128-156`, `internal/api/export.go:262-320` | ran |
+| G-10, B-13 | Low | Shelf-stage fields and controls survive in replies, exports and bulk actions the docs call replaced. The Markdown export lists every Active skill under "Parked". | `internal/store/store.go:128-156`, `internal/api/export.go:262-320` | ran |
 | G-11 | Low | `reet help` and the generated reference list 2 of 15 `reet agent` commands and 6 of 14 `reet setup` commands. | `internal/cliui/commands.go:43-46` | read |
 | G-12, B-18 | Low | Three stage hand-off notes sit in the public "Skills and sync" navigation and read as current. | `mkdocs.yml`, `docs/browser-skill-import.md`, `docs/machine-skill-import.md` | read |
-| G-13 | Low | Revoking, pausing or resuming a machine from the web leaves no Activity record; removing one does. | `internal/api/sync_control.go:120-134` | read |
+| G-13 | Low | Revoking, pausing or resuming a machine from the web leaves no Activity record; removing one does. The same call answers 200 for a machine id the account does not have. | `internal/api/sync_control.go:120-134` | read |
 | G-14 | Low | An Active skill reads "Off every machine" when no machine follows the library yet. | `internal/store/store_skill_reports.go:441,546-551` | read |
 
 Words that mean two things, and will mislead a person or an agent: "environment" is a machine in `reet scan` and one

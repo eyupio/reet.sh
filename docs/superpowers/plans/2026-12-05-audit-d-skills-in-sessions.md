@@ -294,7 +294,7 @@ git commit -m "Let a session review, re-add and remove changed skill guidance"
 
 ### Task 3: The start dialog shows which skills the chosen machine and agent do not have
 
-Closes: D-3.
+Closes: D-3, B-12.
 
 **Files:**
 - Modify: `internal/api/terminal.go:56` (route), `internal/api/terminal_skills.go:250-321`
@@ -356,6 +356,19 @@ prompt field, `role="status"`, when `missingSkills(prompt, missing)` is not empt
 "<host> does not have these skills for <agent name> yet: pdf, review. The agent will not find them."
 A failed read shows nothing and blocks nothing. Rewrite the two comments that say every Active skill is on every
 machine (`install.ts:89-91`, `SkillPromptPicker.svelte:7-10`).
+
+B-12, the list itself: `SkillQuery` and `listSkills` (`web/src/lib/api.ts:641-648`) gain `library?: boolean`, sent
+as `library=1`. The server already answers it by adding the skills that have no shelf row, which are the ones written
+and never published (`internal/api/library_skills.go:81,164-213`; `reet_list_skills` uses it,
+`internal/api/mcp_server.go:434`). `SkillPromptPicker` and `readPromptLibrary` (`web/src/lib/prompts/library.ts:13`)
+pass it, so such a skill is listed and its `{{skill:}}` token resolves, with the same `Skill` shape every caller
+reads today. A skill reet holds no copy of is due on no machine, so `DesiredSkillsFor` leaves it out:
+`sessionSkillsFor` also adds to `Missing` the names of the `SkillsPageFor(uid, "active", now)` rows whose `HasCopy`
+is false, and its row is disabled in the two dialogs like any other missing one. Tests: in
+`TestMachineSkillsNamesActiveSkillsTheAgentCannotLoadThere`, an Active item without content (made by
+`RestoreSnapshotFor` with a one-skill snapshot) is in `missing` too; in `start-agent.e2e.mjs`, answer `/api/skills`
+with a second skill only when the request carries `library=1`, and Use a skill lists it. Not built: the prompts page
+has no machine, so it still offers a skill reet holds no copy of.
 
 - [ ] **Step 4: Run the tests and see them pass**
 

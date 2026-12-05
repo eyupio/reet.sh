@@ -6,7 +6,7 @@
 
 **Architecture:** The stored stage's `SkillGuidance` stays the one record of what a stage holds; receipts, the Skills panel and the opening prompt are made to follow it. The opening prompt reserves room for guidance first, and a stage that cannot fit is not started and says so. A skill that cannot be pasted is held by reference to the machine's installed copy (decision D4), judged for the agent that starts the stage.
 
-**Tech Stack:** Go 1.27, SQLite, Svelte 5 web app; the MCP tool list in `internal/api/mcp_tools.json`.
+**Tech Stack:** Go 1.27, SQLite, Svelte 5 web app; the MCP tool list, written in `mcp/src/server.ts` and generated into `internal/api/mcp_tools.json` by `cd mcp && npm run export-tools` (`npm test` there fails when the two differ).
 
 **Spec:** `docs/superpowers/specs/2026-12-05-machines-skills-setups-audit.md` (findings E-1 to E-18)
 
@@ -206,7 +206,7 @@ Closes: E-9, E-15 (the wording; Task 4 adds the names), part of E-18.
 **Files:**
 - Modify: `internal/api/skill_buddy.go:164-176` (`buddyLoad`), `:205-214` (`buddyFlagUnloadable`), `:258` (its call), `:413-415` (the 409)
 - Modify: `internal/api/skill_preferences.go:42-48`, `internal/api/gaffer_templates.go:52-54` (`templateSkills`)
-- Modify: `internal/api/mcp_tools.json` (`reet_choose_stage_skill` description, from line 1880), `docs/mcp.md:261`
+- Modify: `mcp/src/server.ts:186` (`choose_stage_skill` description; then `cd mcp && npm run export-tools` rewrites `internal/api/mcp_tools.json`, entry from line 1880), `docs/mcp.md:261`
 - Test: `internal/api/skill_buddy_stage_test.go`, `internal/api/gaffer_pathways_test.go`, `internal/api/skill_preferences_test.go`
 
 **Interfaces:**
@@ -348,7 +348,7 @@ Closes: E-4 (first half), E-10, E-13 (parts).
 **Files:**
 - Modify: `internal/api/skill_buddy.go:14-23` (`buddyContext`), `:85`, `:270-325`, `:385-391`
 - Modify: `internal/store/store_skill_buddy.go:138-141` and a new function beside it
-- Modify: `internal/api/gaffer_factory_mcp.go:1140-1166`, `internal/api/mcp_tools.json` (from line 1880), `docs/mcp.md:261`, `docs/skill-buddy.md:33-35`
+- Modify: `internal/api/gaffer_factory_mcp.go:1140-1166`, `mcp/src/server.ts:186` (description and the new `part` argument; then `cd mcp && npm run export-tools` rewrites `internal/api/mcp_tools.json`, entry from line 1880), `docs/mcp.md:261`, `docs/skill-buddy.md:33-35`
 - Modify: `web/src/lib/skillBuddy.ts:4-17`, `web/src/lib/SkillBuddy.svelte:11,48,83-90`
 - Test: `internal/api/skill_buddy_stage_test.go`, `internal/api/gaffer_factory_mcp_stage_skill_test.go`, `web/tests/skill-buddy.e2e.mjs`
 

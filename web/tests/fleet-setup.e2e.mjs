@@ -97,7 +97,7 @@ try {
       const dialog = await openDialog(page, `fleet-setup-page-${width}-${theme}`)
       // It opens on the first thing to do, and says plainly what is never copied and how long the text is held.
       await expect(dialog.getByRole('combobox', { name: 'Copy from' })).toBeFocused()
-      await expect(dialog).toContainText('Credentials, MCP servers, model defaults and project files are never copied.')
+      await expect(dialog).toContainText('MCP servers, model defaults and project files are never copied. A file that looks like it holds a credential is refused.')
       await expect(dialog).toContainText('The controller holds the copied text only until the copy finishes, and for 24 hours at most.')
       await readSource(dialog)
       expect(requests.source).toEqual([{ agentId: 'a-studio' }])
@@ -108,7 +108,7 @@ try {
       await expect(copied.getByText('1.5 KB')).toBeVisible()
       await expect(copied.getByText('Codex settings (config.toml)')).toBeVisible()
       // What is never copied is a line of its own, not part of a muted paragraph.
-      await expect(copied.locator('p.never')).toHaveText('Credentials, MCP servers, model defaults and project files are never copied.')
+      await expect(copied.locator('p.never')).toHaveText('MCP servers, model defaults and project files are never copied. A file that looks like it holds a credential is refused.')
       // Every other machine has a row with its plan.
       const rows = dialog.getByRole('region', { name: 'Other machines' })
       await expect(rows.locator('li[data-machine="Laptop"]')).toContainText('Ready')
@@ -168,7 +168,7 @@ try {
       await expect(confirm.locator('li').nth(0)).toContainText('Creates Claude Code CLAUDE.md.')
       await expect(confirm.locator('li').nth(1)).toContainText('Laptop')
       await expect(confirm).toContainText('A machine that isn\'t connected is skipped.')
-      await expect(confirm.locator('p.never')).toHaveText('Credentials, MCP servers, model defaults and project files are never copied.')
+      await expect(confirm.locator('p.never')).toHaveText('MCP servers, model defaults and project files are never copied. A file that looks like it holds a credential is refused.')
       // Nothing needs typing without a widening machine.
       await expect(confirm.getByRole('textbox')).toHaveCount(0)
       expect(requests.start).toHaveLength(0)
@@ -234,7 +234,7 @@ try {
       await expect(warning).toContainText('Claude Code settings.json: permissions')
       expect(await warning.evaluate(node => getComputedStyle(node).borderLeftWidth === getComputedStyle(node).borderTopWidth)).toBe(true)
       expect(await warning.evaluate(node => node.compareDocumentPosition(node.parentElement.querySelector('ol')) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy()
-      await expect(confirm.locator('p.never')).toHaveText('Credentials, MCP servers, model defaults and project files are never copied.')
+      await expect(confirm.locator('p.never')).toHaveText('MCP servers, model defaults and project files are never copied. A file that looks like it holds a credential is refused.')
       const go = confirm.getByRole('button', { name: 'Copy to 2 machines', exact: true })
       // The word is still exactly `copy`; its label says whose permissions widen and it points at the warning.
       const word = confirm.getByRole('textbox', { name: 'Type copy to allow wider permissions on Laptop' })

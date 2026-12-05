@@ -324,11 +324,15 @@ func TestSetupFleetWideningNeedsTheTypedWordAndRequestIDsAreIdempotent(t *testin
 func TestSetupFleetRefusesTheSourceAloneAndCredentials(t *testing.T) {
 	f := setupFleetFixture(t, 2)
 	token := "ghp_" + strings.Repeat("Z9y8", 9)
-	leaky := true
+	leaky, password := true, false
 	var mu sync.Mutex
 	f.connect(t, 0, func(in terminalproto.SetupFleet) terminalproto.SetupFleetResult {
 		mu.Lock()
 		defer mu.Unlock()
+		if in.Op == terminalproto.SetupOpRead && leaky && password {
+			items := []terminalproto.SetupItem{sourceItems()[0], setupTestItem("claude", "settings", "settings.json", "json", `{"permissions":{"allow":["Bash(PGPASSWORD=Sup3r`+`S3cretPassw0rd psql)"]}}`)}
+			return terminalproto.SetupFleetResult{Op: in.Op, State: terminalproto.SetupOK, Items: items}
+		}
 		if in.Op == terminalproto.SetupOpRead && leaky {
 			// A machine that skipped its own check: the controller checks again.
 			items := append(sourceItems(), setupTestItem("codex", "instructions", "AGENTS.md", "text", "key "+token))
@@ -340,6 +344,16 @@ func TestSetupFleetRefusesTheSourceAloneAndCredentials(t *testing.T) {
 	w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"agentId":%q}`, f.agents[0].ID))
 	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "setup_credential") || !strings.Contains(w.Body.String(), "AGENTS.md") || strings.Contains(w.Body.String(), token) {
 		t.Fatalf("credential: %d %s", w.Code, w.Body.String())
+	}
+	// The same for a password written into an approved command: the refusal
+	// names the settings file and holds no read.
+	mu.Lock()
+	password = true
+	mu.Unlock()
+	w = f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"agentId":%q}`, f.agents[0].ID))
+	if body := w.Body.String(); w.Code != http.StatusUnprocessableEntity || !strings.Contains(body, "setup_credential") || !strings.Contains(body, "settings.json") ||
+		strings.Contains(body, "readId") || strings.Contains(body, "Sup3rS3cret") {
+		t.Fatalf("password: %d %s", w.Code, body)
 	}
 	mu.Lock()
 	leaky = false

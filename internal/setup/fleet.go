@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode"
@@ -33,6 +34,22 @@ func (e *FleetRefusal) Error() string {
 		return "setup copy refused (" + e.Reason + "): " + e.Agent + " " + e.Name
 	}
 	return "setup copy refused (" + e.Reason + ")"
+}
+
+// fleetTokens are token shapes specific enough to refuse in any file.
+var fleetTokens = regexp.MustCompile(`\b(?:xox[abprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|[sr]k_live_[A-Za-z0-9]{16,}|npm_[A-Za-z0-9]{36,}|hf_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})`)
+
+// fleetSecrets are looser shapes (a bearer value, NAME_PASSWORD=value, an
+// address with a password). They are placeholders in most instruction files,
+// so they are checked where a false alarm costs little.
+var fleetSecrets = regexp.MustCompile(`(?i:\bbearer\s+[A-Za-z0-9._~+/=-]{20,})|\b[A-Za-z0-9_]*(?i:password|passwd|secret|token|api_?key|access_key)=[^\s"'\\)]{8,}|://[^\s/:@"']+:[^\s/@"']{6,}@`)
+
+// fleetLooksLikeCredential says whether a file holds a known credential
+// shape. strict adds the looser shapes, for settings files.
+// shortcut: a hit refuses the whole read; leave the one file out and name it
+// once a read can list files it left out
+func fleetLooksLikeCredential(data []byte, strict bool) bool {
+	return skillimport.LooksLikeCredential(data) || fleetTokens.Match(data) || strict && fleetSecrets.Match(data)
 }
 
 // ErrFleetChanged means the target's files changed since its plan was made.
@@ -94,7 +111,7 @@ func CheckFleetItems(items []terminalproto.SetupItem) error {
 			return &FleetRefusal{Reason: terminalproto.SetupReasonInvalid, Agent: item.Agent}
 		}
 		seen[key] = true
-		if skillimport.LooksLikeCredential([]byte(item.Content)) {
+		if fleetLooksLikeCredential([]byte(item.Content), item.Kind == "settings") {
 			return &FleetRefusal{Reason: terminalproto.SetupReasonCredential, Agent: item.Agent, Name: item.Name}
 		}
 		if item.Kind == "settings" && ValidateFleetSettings(item.Agent, item.Format, item.Name, []byte(item.Content)) != nil {
@@ -163,7 +180,7 @@ func readFleet(report Report) ([]terminalproto.SetupItem, error) {
 			}
 			seen[key] = true
 			item.SHA256 = terminalproto.SetupItemSHA256(item.Content)
-			if skillimport.LooksLikeCredential([]byte(item.Content)) {
+			if fleetLooksLikeCredential([]byte(item.Content), item.Kind == "settings") {
 				return nil, &FleetRefusal{Reason: terminalproto.SetupReasonCredential, Agent: item.Agent, Name: item.Name}
 			}
 			items = append(items, item)
@@ -296,7 +313,7 @@ func planFleet(report Report, items []terminalproto.SetupItem) (FleetPlan, error
 			}
 			file.baseDigest = sha256Bytes(current)
 			// The target's text never leaves it when it looks like a credential.
-			f.HoldsCredential = skillimport.LooksLikeCredential(current)
+			f.HoldsCredential = fleetLooksLikeCredential(current, true)
 			if source == nil {
 				if string(current) == item.Content {
 					f.State = "unchanged"

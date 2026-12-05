@@ -40,7 +40,7 @@ export function blockedReason(reason?: string): string {
 }
 
 /** Said on its own line in the review and again in the question, so it is never missed. */
-export const NEVER_COPIED = 'Credentials, MCP servers, model defaults and project files are never copied.'
+export const NEVER_COPIED = 'MCP servers, model defaults and project files are never copied. A file that looks like it holds a credential is refused.'
 export const KEPT_ONLY_WHILE_COPYING = 'The controller holds the copied text only until the copy finishes, and for 24 hours at most.'
 
 /** The word on a file's chip: an instruction file's text is replaced, a settings file is merged field by field. */

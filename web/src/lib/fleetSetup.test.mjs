@@ -111,7 +111,7 @@ test('instruction files say Replace, settings say Merge, and the never-copied li
   assert.equal(f.fileChip({ kind: 'instructions', state: 'create' }), 'Create')
   assert.equal(f.fileChip({ kind: 'settings', state: 'unchanged' }), 'Unchanged')
   assert.equal(f.fileChip({ kind: 'settings', state: 'blocked' }), 'Blocked')
-  assert.equal(f.NEVER_COPIED, 'Credentials, MCP servers, model defaults and project files are never copied.')
+  assert.equal(f.NEVER_COPIED, 'MCP servers, model defaults and project files are never copied. A file that looks like it holds a credential is refused.')
 })
 
 test('the warning lists only what the plan says, and the typed word names who widens', () => {

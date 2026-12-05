@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -186,6 +187,71 @@ func TestReadFleetRefusesCredentialWithoutEchoingIt(t *testing.T) {
 	err = CheckFleetItems([]terminalproto.SetupItem{item})
 	if !errors.As(err, &refusal) || refusal.Reason != "credential" || strings.Contains(err.Error(), token) {
 		t.Fatalf("check: %v", err)
+	}
+}
+
+// A password written into an approved command refuses the read and names the
+// settings file, so the person knows which file to edit.
+func TestReadFleetRefusesAPasswordInAnApprovedCommand(t *testing.T) {
+	e := fixture(t)
+	writeConfig(t, filepath.Join(e.home, ".claude", "settings.json"), `{"permissions":{"allow":["Bash(PGPASSWORD=Sup3r`+`S3cretPassw0rd psql)"]}}`)
+	r, err := discover(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = readFleet(r)
+	var refusal *FleetRefusal
+	if !errors.As(err, &refusal) || refusal.Reason != "credential" || refusal.Agent != "claude" || refusal.Name != "settings.json" {
+		t.Fatalf("refusal: %v", err)
+	}
+	if strings.Contains(err.Error(), "Sup3rS3cret") {
+		t.Fatal("the refusal echoed the password")
+	}
+}
+
+func TestFleetRefusesMoreCredentialShapes(t *testing.T) {
+	text := func(content string) terminalproto.SetupItem {
+		item := terminalproto.SetupItem{Agent: "codex", Scope: "global", Kind: "instructions", Name: "AGENTS.md", Format: "text", Content: content}
+		item.SHA256 = terminalproto.SetupItemSHA256(content)
+		return item
+	}
+	allow := func(rule string) terminalproto.SetupItem {
+		return settingsItem(t, "claude", "settings.json", "json", `{"permissions":{"allow":[`+strconv.Quote(rule)+`]}}`)
+	}
+	refused := []terminalproto.SetupItem{
+		text("xoxb-" + "123456789012-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx"),
+		text("glpat-" + "AbCdEfGhIjKlMnOpQrSt"),
+		text("sk_live_" + "AbCdEfGhIjKlMnOpQrStUvWx"),
+		text("npm_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"),
+		text("hf_" + "AbCdEfGhIjKlMnOpQrStUvWxYz01234567"),
+		text("Bearer " + "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlc2lnbmF0dXJl"),
+		allow("Bash(PGPASSWORD=Sup3r" + "S3cretPassw0rd psql -h db.example.test)"),
+		allow("Bash(mytool --token=abcd1234" + "efgh5678 sync)"),
+		allow(`Bash(curl -H "Authorization: Bearer 0123456789abcdef` + `0123456789abcdef" https://api.example.test)`),
+		allow("Bash(git clone https://deploy:Sup3r" + "S3cretPassw0rd@git.example.test/repo.git)"),
+	}
+	for _, item := range refused {
+		err := CheckFleetItems([]terminalproto.SetupItem{item})
+		var refusal *FleetRefusal
+		if !errors.As(err, &refusal) || refusal.Reason != "credential" || refusal.Name != item.Name {
+			t.Errorf("%s %q: %v", item.Name, item.Content, err)
+			continue
+		}
+		if strings.Contains(err.Error(), item.Content) {
+			t.Errorf("%s: the refusal echoed the text", item.Name)
+		}
+	}
+	// A placeholder in an instruction file, and an ordinary approved command, are copied.
+	kept := []terminalproto.SetupItem{
+		text("Run PGPASSWORD=your-password-here psql\n"),
+		text("DATABASE_URL=postgres://user:password@localhost/app\n"),
+		allow("Bash(go test:*)"),
+		allow("Bash(ssh deploy@host.example.test uptime)"),
+	}
+	for _, item := range kept {
+		if err := CheckFleetItems([]terminalproto.SetupItem{item}); err != nil {
+			t.Errorf("%s %q: %v", item.Name, item.Content, err)
+		}
 	}
 }
 
@@ -443,5 +509,25 @@ func TestPlanFleetNeverQuotesATargetFileThatHoldsACredential(t *testing.T) {
 	// Applying still works: the reviewed plan says the file is replaced.
 	if _, err := applyFleet(rediscover(t, e), t.TempDir(), "fleet-cred", plan.Fingerprint, items); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The same holds for a target file with a password written as a plain
+// assignment: the file is marked and none of its lines are quoted.
+func TestPlanFleetNeverQuotesATargetFileThatHoldsAPlainPassword(t *testing.T) {
+	e, _ := fleetTarget(t)
+	writeConfig(t, filepath.Join(e.home, ".claude", "CLAUDE.md"), "Old line.\nPGPASSWORD=Sup3r"+"S3cretPassw0rd\n")
+	md := terminalproto.SetupItem{Agent: "claude", Scope: "global", Kind: "instructions", Name: "CLAUDE.md", Format: "text", Content: "New line.\n"}
+	md.SHA256 = terminalproto.SetupItemSHA256(md.Content)
+	plan, err := planFleet(rediscover(t, e), []terminalproto.SetupItem{md})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(plan)
+	if strings.Contains(string(data), "Sup3rS3cret") || strings.Contains(string(data), "Old line.") {
+		t.Fatalf("the plan quotes the target: %s", data)
+	}
+	if len(plan.Files) != 1 || !plan.Files[0].HoldsCredential || len(plan.Files[0].Removed) != 0 {
+		t.Fatalf("file not marked: %+v", plan.Files)
 	}
 }

@@ -32,9 +32,11 @@ export policy keeps back without explicit credential selection. Claude Code's
 `~/.claude.json` and `settings.local.json` are not copied: the first holds account state
 the agent rewrites all the time, the second is machine-specific.
 
-A file that looks like it holds a credential (a private key block or a well-known token
-shape) refuses the whole read. The machine checks before it sends anything, and the
-controller checks again; the refusal names the agent and file, never the text.
+A file that looks like it holds a credential refuses the whole read: a private key block
+or a well-known token shape in any file, and in a settings file also a password, token or
+secret written into a command or an address. The check knows shapes, not secrets, so read
+what would be copied before you start. The machine checks before it sends anything, and
+the controller checks again; the refusal names the agent and file, never the text.
 
 ## Who may copy, and to which machines
 

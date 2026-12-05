@@ -14,7 +14,8 @@ import (
 // is a separate permission a connector negotiates on its own.
 const (
 	// SetupReadFeature lets a connector send its global instruction files and
-	// portable settings. Credentials never leave the machine.
+	// portable settings. A file that holds a known credential shape is refused
+	// on the machine before anything is sent.
 	SetupReadFeature = "setup-read-v1"
 	// SetupApplyFeature lets a connector plan (dry run) and apply a copy.
 	SetupApplyFeature = "setup-apply-v1"

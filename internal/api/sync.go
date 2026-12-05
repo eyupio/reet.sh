@@ -86,6 +86,12 @@ func (s *server) mergeMachines(w http.ResponseWriter, r *http.Request) {
 		} else if errors.Is(err, store.ErrMergeTwoAgents) {
 			code = http.StatusConflict
 		}
+		var refused store.MergeRefused
+		if errors.As(err, &refused) {
+			// An MCP caller reads only a coded error's text, so the refusal carries one.
+			writeErrCode(w, http.StatusConflict, "merge_refused", "", err.Error(), "")
+			return
+		}
 		writeErr(w, code, err.Error())
 		return
 	}

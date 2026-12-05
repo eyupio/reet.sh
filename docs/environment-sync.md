@@ -73,7 +73,7 @@ Machine views group reported skills by agent or project. A matching name or sour
 
 A legacy scan under a hostname and another under `--env NAME` can create two machine reports. On **Account → Machines → Manage machine names & duplicate reports**, select the hostname report and enter the preferred name (for example `PROD_Snicket`). Review and confirm. Enter an existing machine name to merge or a new name to rename. Only combine reports you know belong to the same physical machine; equal skill counts are not proof.
 
-Matching agent/project groups keep the newest reported inventory rather than unioning old and new skill lists. Old names become account-scoped aliases so subsequent hostname-based scans use the preferred name. Renaming an inventory report is separate from changing an enrolled installation's identity.
+Matching agent/project groups keep the newest reported inventory rather than unioning old and new skill lists. Old names become account-scoped aliases so subsequent hostname-based scans use the preferred name. Renaming an inventory report is separate from changing an enrolled installation's identity. A reconcile whose hostname already belongs to a different, enrolled machine is refused and changes nothing.
 
 To repair the current hostname and refresh inventories from the binary, update reet and run on that machine:
 

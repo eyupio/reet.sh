@@ -14,6 +14,12 @@ var ErrMachineName = errors.New("machine names must be non-empty, at most 200 ch
 // ErrMergeTwoAgents is a merge of two machines that each have an installed agent.
 var ErrMergeTwoAgents = errors.New("revoke one enrollment before merging two installed agents")
 
+// MergeRefused is a reconcile that would rename an enrolled machine only because another machine shares its
+// hostname. Its text says what to do instead, and is what the caller shows.
+type MergeRefused string
+
+func (e MergeRefused) Error() string { return string(e) }
+
 type machineQuerier interface{ QueryRow(string, ...any) *sql.Row }
 
 func resolveMachineHost(q machineQuerier, userID int64, host string) (string, error) {
@@ -64,6 +70,16 @@ func (s *Store) MergeMachinesFor(userID int64, from, to string) error {
 		destination, err := resolveMachineHost(tx, userID, to)
 		if err != nil {
 			return err
+		}
+		// A name that reaches an enrolled machine only through an alias may be another machine's hostname.
+		if !strings.EqualFold(from, source) && !strings.EqualFold(destination, source) {
+			var enrolled int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM sync_agents WHERE user_id=? AND host=? COLLATE NOCASE`, userID, source).Scan(&enrolled); err != nil {
+				return err
+			}
+			if enrolled > 0 {
+				return MergeRefused(fmt.Sprintf("%s is another name for %s, an enrolled machine, so nothing was renamed. To report this machine as %s, run the scan without --reconcile. To rename %s, use Machines.", from, source, to, source))
+			}
 		}
 		// A name already attached to this machine can become its preferred name again.
 		if strings.EqualFold(destination, source) {

@@ -141,7 +141,8 @@ export function continueLaunch(s: Pick<TerminalSession, 'state' | 'tool' | 'mode
 /** A closed structured chat reopens as a new row that asks the machine to load that agent's stored history. The old row
  *  stays in history. Explicit continuation keeps the folder acknowledgement for agents that load workspace extensions. */
 export function continueChatLaunch(s: Pick<TerminalSession, 'state' | 'tool' | 'structured' | 'acpSessionId' | 'dir' | 'projectId' | 'model'>): LaunchRequest | null {
-  if (!s.structured || !s.acpSessionId || !terminalClosed(s.state) || !isChatTool(s.tool)) return null
+  // Not `structured`: a chat switched to its TUI and ended there keeps its acpSessionId, which only a chat ever has.
+  if (!s.acpSessionId || !terminalClosed(s.state) || !isChatTool(s.tool)) return null
   const launch: LaunchRequest = { tool: s.tool as string, structured: true, resumeAcp: s.acpSessionId }
   if (chatNeedsTrust(s.tool)) launch.trust = true
   if (s.model) launch.model = s.model

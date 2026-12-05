@@ -235,6 +235,7 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if to == terminalproto.SessionModeChat {
 		b.resetSwitchedAgentMode(uid, s)
 		b.restoreSwitchedChat(uid, s)
+		b.startChatQueue(uid, session)
 	} else {
 		b.closeChat(uid, session)
 	}

@@ -552,6 +552,24 @@ func TestSwitchCarriesTheEffortTheTargetTakes(t *testing.T) {
 }
 
 // switchClaudeFixture is a claude chat row on a machine that can switch it.
+func TestSwitchToChatStartsTheQueueWorker(t *testing.T) {
+	b, _, uid, _, _, s := switchClaudeFixture(t)
+	if err := b.st.SetTerminalChatStateFor(uid, s.ID, 1, 0, "finished", 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{terminalproto.SessionModeTerminal, terminalproto.SessionModeChat} {
+		if err := b.SwitchSessionMode(t.Context(), uid, s.ID, to, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.mu.Lock()
+	running := b.queueWorkers[chatKey{uid, s.ID}]
+	b.mu.Unlock()
+	if !running {
+		t.Fatal("no queue worker after the switch back to chat")
+	}
+}
+
 func switchClaudeFixture(t *testing.T) (*Broker, *Peer, int64, string, *switchMachine, store.TerminalSession) {
 	t.Helper()
 	b, p, uid, agent, machine := switchFixtureCaps(t, func(c *terminalproto.Capabilities) {

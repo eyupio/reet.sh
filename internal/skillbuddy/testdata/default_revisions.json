@@ -1,0 +1,247 @@
+[
+  {
+    "id": "builtin:plan",
+    "revision": "1",
+    "sha256": "bc4c0dc6e575b4f02f493ab6ee0edb93dbd665a239ad836d2762747b45bd5818"
+  },
+  {
+    "id": "builtin:design",
+    "revision": "1",
+    "sha256": "86e94fe76db3fe1f31d90090b950b711bd9733689b896e1a17e838849647884a"
+  },
+  {
+    "id": "builtin:unslop",
+    "revision": "reet-adaptation-1",
+    "sha256": "fb7c40928da650ae392f78dd49c3facd21eed0b2190a5a8cbb5ff78a208c3aed"
+  },
+  {
+    "id": "builtin:code",
+    "revision": "1",
+    "sha256": "ac04071b687ed171cb14a98020aa825664179196f07bc5428f265dfab9ae2dee"
+  },
+  {
+    "id": "builtin:review",
+    "revision": "1",
+    "sha256": "c3160141564bee21ec30c1de63da6bc1bc0ca96ec6ee8738b2d45004ab8e5db0"
+  },
+  {
+    "id": "builtin:test",
+    "revision": "1",
+    "sha256": "8e714b592616747052481e8d5095cc13cf6505c843bd31e0390dfe0ad8ba3eaa"
+  },
+  {
+    "id": "builtin:pr",
+    "revision": "1",
+    "sha256": "bd664394133885c4b7f93405c3b0f98174b9d9cfb7eb9db7f99c1148505c4772"
+  },
+  {
+    "id": "builtin:babysit",
+    "revision": "1",
+    "sha256": "2f9b56f103f90c4bc3b7f6fc2594f2fce79bbe66bedd72e67d2f33d08f3ec51a"
+  },
+  {
+    "id": "builtin:merge",
+    "revision": "1",
+    "sha256": "b93b3b781e3a5a6ffaf2fec5ff5947e46b2278e7f9133f7d36a70405596f3a06"
+  },
+  {
+    "id": "builtin:debugging",
+    "revision": "1",
+    "sha256": "410c10a2867331d1617d7b6f8cad85e27ed0a713531b854cb5fddbb90c6a94c2"
+  },
+  {
+    "id": "builtin:security",
+    "revision": "1",
+    "sha256": "7ad6d261ec1459e83f8b7a5adad00bd5eaa9951f612a30a8c9d8cd18a4b2895b"
+  },
+  {
+    "id": "builtin:accessibility",
+    "revision": "1",
+    "sha256": "120a2c7ebeffef7d5dd8915b65620a899e4a6bd781a8fa1548c4276725aef1ee"
+  },
+  {
+    "id": "builtin:documentation",
+    "revision": "1",
+    "sha256": "dbb6709a7f29b2cd3a04318911b6aa2a409b095d8ca093926400a6ca5e8a3a53"
+  },
+  {
+    "id": "builtin:performance",
+    "revision": "1",
+    "sha256": "7f25b9a81f16fa8952c3a9e30c343480e270ce39dd3db9449c252de440d415e3"
+  },
+  {
+    "id": "builtin:go",
+    "revision": "1",
+    "sha256": "14c8ecdd76876d3489f287279be11c59175dbfcc135a0438eeca90046bf181b1"
+  },
+  {
+    "id": "builtin:api",
+    "revision": "1",
+    "sha256": "e3ca58ed2f371e63d82a92a63e4174144a4f6d659eea43998e67e06bad2f80c4"
+  },
+  {
+    "id": "builtin:reliability",
+    "revision": "1",
+    "sha256": "76cb925b08f352b3da3a89b68cc9ea9b01ea2a2e69ae45385cd14f6d29485834"
+  },
+  {
+    "id": "builtin:impeccable",
+    "revision": "reet-adaptation-1",
+    "sha256": "93f116558238cf7a67ee39759f0630dc005762ebe21641f1b0e406cfae8b70f0"
+  },
+  {
+    "id": "builtin:impeccable-shape",
+    "revision": "reet-adaptation-1",
+    "sha256": "5f32e8508d413e240566235f9029dc546d8a8326834122e8719e415fc3b300ea"
+  },
+  {
+    "id": "builtin:impeccable-audit",
+    "revision": "reet-adaptation-1",
+    "sha256": "431b8d732ef1c5288d46d44114ed5e066b1796e82116799594665c3970401a16"
+  },
+  {
+    "id": "builtin:impeccable-critique",
+    "revision": "reet-adaptation-1",
+    "sha256": "3747434cec462f0fe5f8a3324d0ffd7d626f393b0552a11e59040710b678e4d2"
+  },
+  {
+    "id": "builtin:impeccable-animate",
+    "revision": "reet-adaptation-1",
+    "sha256": "a40c06f56d35c867677006f1bc05ff548561ba60f155196112a9345834c499fa"
+  },
+  {
+    "id": "builtin:impeccable-bolder",
+    "revision": "reet-adaptation-1",
+    "sha256": "5659d52beea57604eed58b891cc711e8851415cf8c06d6ea7426aed2dda44289"
+  },
+  {
+    "id": "builtin:impeccable-colorize",
+    "revision": "reet-adaptation-1",
+    "sha256": "0d70f02fd3d58654f4b4803fbd60997c1d3b5f98badf3e966c18b29044a9dfbc"
+  },
+  {
+    "id": "builtin:impeccable-delight",
+    "revision": "reet-adaptation-1",
+    "sha256": "39dc0fe651fec7d6b8b17b394e0405e0d862fddd43da91bcf89b5370ce204833"
+  },
+  {
+    "id": "builtin:impeccable-layout",
+    "revision": "reet-adaptation-1",
+    "sha256": "bd248b23b9613f7572f7382b94c0c81b6c69eab83f694425acac0e149b961d59"
+  },
+  {
+    "id": "builtin:impeccable-overdrive",
+    "revision": "reet-adaptation-1",
+    "sha256": "762bc4c2445f44283b614f0c2a7454dbf42e1bbc9135213744d627f8f03e535f"
+  },
+  {
+    "id": "builtin:impeccable-quieter",
+    "revision": "reet-adaptation-1",
+    "sha256": "c4938816772d1257583c89f6fe764f1a5fbdd5c569fb710e1ad8c86621ead369"
+  },
+  {
+    "id": "builtin:impeccable-typeset",
+    "revision": "reet-adaptation-1",
+    "sha256": "b2d0cddefaedfe98d119011a5ff72c50f5b2264525141d43806482b7f82e4965"
+  },
+  {
+    "id": "builtin:impeccable-adapt",
+    "revision": "reet-adaptation-1",
+    "sha256": "d41dd84bf0e863f81b4586a31c62e2e391afabadf9e4746f8eb66bee880a3cdd"
+  },
+  {
+    "id": "builtin:impeccable-clarify",
+    "revision": "reet-adaptation-1",
+    "sha256": "6d49ec9a99de016430ce2a749a5d4c199ea5752a820faf1fb27385773547b465"
+  },
+  {
+    "id": "builtin:impeccable-distill",
+    "revision": "reet-adaptation-1",
+    "sha256": "9627a072daa9961a720bb41889ca453e7f5bad828b0016a0b5c18aa919f3df25"
+  },
+  {
+    "id": "builtin:impeccable-harden",
+    "revision": "reet-adaptation-1",
+    "sha256": "7a0f526960647d7a34bb8dc819330ec757af1f18941b9ba751392c9d4fd95a03"
+  },
+  {
+    "id": "builtin:impeccable-onboard",
+    "revision": "reet-adaptation-1",
+    "sha256": "af448d882d5f7b2f0e6388c951e996e5ccff20df48b93a803e3105afe71dfb48"
+  },
+  {
+    "id": "builtin:impeccable-optimize",
+    "revision": "reet-adaptation-1",
+    "sha256": "b36e622ebe10fa6ab1badc7d29b4dddbdb43cba5d6de066e1722669fa8a1717c"
+  },
+  {
+    "id": "builtin:impeccable-polish",
+    "revision": "reet-adaptation-1",
+    "sha256": "2e3641ee5225bcf8e465cacb8e4b1f32cb7c35a80e069d9c93b80717a41a394c"
+  },
+  {
+    "id": "builtin:impeccable-document",
+    "revision": "reet-adaptation-1",
+    "sha256": "1588162fcefde8a1a9854ce8166654f05daa308ecf49626abf257e6004ad162c"
+  },
+  {
+    "id": "builtin:impeccable-extract",
+    "revision": "reet-adaptation-1",
+    "sha256": "3a45d783b04599e04115200b3651aec4f9b4c1530d098390872a430d2940e9d1"
+  },
+  {
+    "id": "builtin:impeccable-generate",
+    "revision": "reet-adaptation-1",
+    "sha256": "dd0db931c00d1a6151e530f63630d52b567550cdb4cb54e71d69e1534c3a233b"
+  },
+  {
+    "id": "builtin:impeccable-init",
+    "revision": "reet-adaptation-1",
+    "sha256": "da682718948d76fe6b5fcb9793791c40d8628ab3a674cadee35ddb3ca4b89eda"
+  },
+  {
+    "id": "builtin:impeccable-live",
+    "revision": "reet-adaptation-1",
+    "sha256": "9ceacf2350ee653b4fb1bdd36d390e10ba28da11e23ea3bdb943c7fff6c59b59"
+  },
+  {
+    "id": "builtin:upstream-ponytail",
+    "revision": "reviewed-2026-11-21",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "id": "builtin:upstream-debugging",
+    "revision": "reviewed-2026-11-21",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "id": "builtin:upstream-verification",
+    "revision": "reviewed-2026-11-21",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "id": "builtin:upstream-frontend",
+    "revision": "reviewed-2026-11-21",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "id": "builtin:upstream-web-testing",
+    "revision": "reviewed-2026-11-21",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "id": "builtin:upstream-web-guidelines",
+    "revision": "reviewed-2026-11-21",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "id": "builtin:upstream-security-diff",
+    "revision": "reviewed-2026-11-21",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "id": "builtin:upstream-ci",
+    "revision": "reviewed-2026-11-21",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+]

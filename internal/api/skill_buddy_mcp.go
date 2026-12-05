@@ -35,7 +35,7 @@ func (s *server) executeMCPBuddy(access mcpAccess, name string, args map[string]
 		prefs = skillbuddy.SkillPreferences{}
 	}
 	resolved := skillbuddy.Resolve(skillbuddy.MatchContext{Task: task, Stage: stage}, candidates, prefs)
-	sk := resolved.Skills
+	sk := resolved.Shown()
 	for i := range sk {
 		sk[i].Instructions = ""
 	}

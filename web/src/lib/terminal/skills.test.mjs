@@ -105,6 +105,17 @@ test('addSessionSkill', async () => {
   assert.equal(api.cancelSessionSkillInstall, undefined)
 })
 
+test('skillUsed posts the picked row and resolves on 204', async () => {
+  const calls = []
+  globalThis.fetch = async (url, init = {}) => { calls.push({ url, init }); return new Response(null, { status: 204 }) }
+  assert.equal(await api.skillUsed('s/1', 'row-1'), undefined)
+  assert.equal(calls[0].url, '/api/v2/terminal/sessions/s%2F1/skills/used')
+  assert.equal(calls[0].init.method, 'POST')
+  assert.deepEqual(JSON.parse(calls[0].init.body), { skillId: 'row-1' })
+  fetchReplying(404, { error: 'That skill is not in this session\'s list.' })
+  await assert.rejects(api.skillUsed('s1', 'gone'))
+})
+
 const cmd = (name, over) => ({ name, description: `${name} things`, hint: '', ...over })
 
 test('groupCommands lists the agent first group, filters by name or description, and drops repeats', () => {
@@ -121,6 +132,8 @@ test('groupCommands lists the agent first group, filters by name or description,
 test('withoutAnnounced hides a skill whose invocation is an announced command', () => {
   const list = [skill('review', { invocation: '/review' }), skill('pdf', { invocation: 'Use the pdf skill.' }), skill('plain', { invocation: '/plain' })]
   assert.deepEqual(s.withoutAnnounced(list, [cmd('review')]).map(k => k.id), ['pdf', 'plain'])
+  const named = [skill('Review', { name: 'Review', invocation: 'Use the Review skill.' }), skill('pdf', { invocation: 'Use the pdf skill.' })]
+  assert.deepEqual(s.withoutAnnounced(named, [cmd('review')]).map(k => k.id), ['pdf'], 'matched by name, in any case')
   assert.equal(s.withoutAnnounced(list, []), list)
 })
 
@@ -132,6 +145,7 @@ test('unknownCommand warns only for an unlisted slash command when the agent ann
   assert.equal(s.unknownCommand('/ns:do_it-2', known, skills), 'ns:do_it-2')
   assert.equal(s.unknownCommand('/review main', known, skills), null)
   assert.equal(s.unknownCommand('/deploy', known, skills), null)
+  assert.equal(s.unknownCommand('/review now', [cmd('plan')], [skill('Review', { name: 'Review', invocation: 'Use the Review skill.' })]), null)
   assert.equal(s.unknownCommand('/etc/hosts', known, skills), null)
   assert.equal(s.unknownCommand('/etc/hosts please', known, skills), null)
   assert.equal(s.unknownCommand('fix /compact', known, skills), null)
@@ -169,4 +183,45 @@ test('nameClosed is true once whitespace follows the command name', () => {
   assert.equal(s.nameClosed('/compact'), false)
   assert.equal(s.nameClosed('/etc/hosts now'), false)
   assert.equal(s.nameClosed('compact now'), false)
+})
+
+test('missingSkills finds the skills a prompt names that the machine lacks', () => {
+  assert.deepEqual(s.missingSkills('Use the pdf-forms skill. Then use the PDF skill: fill it.', ['pdf', 'review']), ['pdf'])
+  assert.deepEqual(s.missingSkills('Use the pdf-forms skill.', ['pdf']), [])
+  assert.deepEqual(s.missingSkills('Use the pdf skill.', []), [])
+  assert.deepEqual(s.missingSkills('Use the review skill: tidy. Use the pdf skill. Use the pdf skill.', ['pdf', 'review']), ['pdf', 'review'])
+  assert.deepEqual(s.missingSkills('Please use the pdf skillful way', ['pdf']), [])
+  assert.deepEqual(s.missingSkills('Use the a.b+c skill.', ['a.b+c']), ['a.b+c'])
+})
+
+test('machineSkills asks for the agent on the machine', async () => {
+  const answer = { skills: [], missing: ['pdf'], host: 'box', machineSeen: 1 }
+  let calls = fetchReplying(200, answer)
+  assert.deepEqual(await api.machineSkills('agent/1', 'opencode', true), answer)
+  assert.equal(calls[0].url, '/api/v2/machines/agent%2F1/skills?tool=opencode&chat=1')
+  assert.equal(calls[0].init.credentials, 'same-origin')
+  calls = fetchReplying(200, answer)
+  await api.machineSkills('a1', 'claude', false, undefined, '/work/repo')
+  assert.equal(calls[0].url, '/api/v2/machines/a1/skills?tool=claude&dir=%2Fwork%2Frepo')
+})
+
+test('pendingLine says how many Active skills have not arrived and why', () => {
+  assert.equal(s.pendingLine([], 'box', 'Claude Code', 'installing'), '')
+  assert.equal(s.pendingLine(['a', 'b', 'c'], 'box', 'Claude Code', 'installing'), '3 Active skills are not on box for Claude Code yet. They are being installed.')
+  assert.equal(s.pendingLine(['a'], 'box', 'Claude Code', 'updating'), '1 Active skill is not on box for Claude Code yet. They are being installed.')
+  const tail = state => s.pendingLine(['a', 'b'], 'box', 'Codex', state).replace('2 Active skills are not on box for Codex yet.', '')
+  assert.equal(tail('offline'), ' They arrive when the machine is back.')
+  assert.equal(tail('blocked'), ' This machine has not allowed reet to write skills.')
+  assert.equal(tail('paused'), ' Skill sync is paused for this machine.')
+  assert.equal(tail('failed'), ' Skill sync failed there.')
+  assert.equal(tail('needs-update'), ' Update reet on this machine.')
+  assert.equal(tail('needs-newer-controller'), ' Update this controller.')
+  // No reason of its own: the lead alone, since the skills may be installed elsewhere or not held at all.
+  for (const quiet of ['ok', 'removing', 'synced', '']) assert.equal(tail(quiet), '')
+})
+
+test('changedLine says what changed since the session started and what to do about it', () => {
+  assert.equal(s.changedLine([], 'box', 'Restart.'), '')
+  assert.equal(s.changedLine(['a', 'b'], 'box', ''), '2 skills changed on box since this session started.')
+  assert.equal(s.changedLine(['a'], 'box', 'Restart this session to pick up changes.'), '1 skill changed on box since this session started. Restart this session to pick up changes.')
 })

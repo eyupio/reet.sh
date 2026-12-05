@@ -1,0 +1,1 @@
+- **System skills**: an administrator can delete a skill they added, and a switched-off skill says so when opened.

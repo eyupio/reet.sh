@@ -4,6 +4,9 @@
   export type TerminalActions = {
     readonly live: boolean; readonly scrollback: boolean; readonly searching: boolean
     readonly uploadsSupported: boolean; readonly uploadsOff: boolean; readonly skills: boolean; readonly skillsOff: string
+    /** An agent's pane can be offered suggested skills; a shell cannot. */
+    readonly canSuggest: boolean
+    suggestSkills(): void
     earlierOutput(): void; compose(): void; search(): void; copy(): void; copyScreen(): void; selectText(): void; paste(): void
     attach(): void; interrupt(): void; commands(): void; prompts(opener: HTMLButtonElement): void; openSkills(): void
     appearance(): void; history(): void; focus(): void
@@ -26,7 +29,7 @@
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import '@xterm/xterm/css/xterm.css'
   import { TerminalConnection, type ConnectionState } from './connection'
-  import { terminalArchivable, terminalClosed, terminalUpload, refusalSentence, getSessionSkills, type TerminalSession } from './api'
+  import { terminalArchivable, terminalClosed, terminalUpload, refusalSentence, getSessionSkills, skillUsed, type TerminalSession } from './api'
   import { terminalShortcut } from './keyboard'
   import { activeModifiers, afterKey, arrowKeys, barKeys, BAR_KEYS_BEFORE_MODIFIERS, keyGroups, modifiers, noModifiers, repeats, REPEAT_AFTER, REPEAT_EVERY, tapModifier, withModifiers, type Held, type Modifier, type VirtualKey } from './virtualKeys'
   import { terminalScrolling } from './scrolling'
@@ -38,7 +41,7 @@
   import TerminalIcon from './TerminalIcon.svelte'
   import SkillPicker from './SkillPicker.svelte'
   import SkillBuddy from '../SkillBuddy.svelte'
-  let buddyOpen = $state(false)
+  let buddyOpen = $state(false), buddyTask = $state('')
   import PromptPicker from '../prompts/PromptPicker.svelte'
   import TerminalCompose from './TerminalCompose.svelte'
   import type {SessionSkill,SessionSkills} from './skills'
@@ -163,10 +166,10 @@
     if(!touch)terminal?.focus()
   }
   // A saved prompt is typed into the live shell as text, never followed by Enter. Multi-line text gets paste review.
-  async function insertPrompt(text:string){
+  async function insertPrompt(text:string):Promise<boolean>{
     const intended=generation;scrollbackOpen=false;promptsOpen=false;await tick()
-    if(!alive||intended!==generation||!live){feedback='Connection changed. Open Prompts again after reconnecting; nothing was inserted.';return}
-    paste(text,/[\t\r\n]/.test(text));restoreFocus()
+    if(!alive||intended!==generation||!live){feedback='Connection changed. Open Prompts again after reconnecting; nothing was inserted.';return false}
+    paste(text,/[\t\r\n]/.test(text));restoreFocus();return true
   }
   // The Skills picker: the catalogue is read once per opening. A pick types the invocation (no Enter) only into a live terminal.
   let skillsOpen=$state(false),skillData=$state<SessionSkills|null>(null),skillsLoading=$state(false),skillsError=$state('')
@@ -184,7 +187,9 @@
   async function pickSkill(skill:SessionSkill){
     const intended=generation;skillsLife?.abort();skillsLife=undefined;skillsOpen=false;skillsLoading=false;await tick()
     if(!alive||intended!==generation||!live){feedback='Connection changed. Open Skills again after reconnecting; nothing was inserted.';return}
-    paste(skill.invocation,false);restoreFocus()
+    paste(skill.invocation,false)
+    if(!feedback)void skillUsed(session.id,skill.id).catch(()=>{})
+    restoreFocus()
   }
   async function insertHistory(text:string,run:boolean){
     const intended=generation;scrollbackOpen=false;if(!run){historyOpen=false;await tick()}
@@ -487,7 +492,7 @@
   onMount(()=>{
     actions={
       get live(){return live},get scrollback(){return scrollbackOpen},get searching(){return searching},
-      get uploadsSupported(){return uploadsSupported},get uploadsOff(){return uploadsOff},get skills(){return !!session.tool},get skillsOff(){return skillsOff},
+      get uploadsSupported(){return uploadsSupported},get uploadsOff(){return uploadsOff},get skills(){return !!session.tool},get skillsOff(){return skillsOff},get canSuggest(){return !!session.tool&&session.tool!=='shell'},suggestSkills:()=>{buddyOpen=true},
       earlierOutput:toggleScrollback,compose:openCompose,
       search:()=>{if(scrollbackOpen)pane?.querySelector<HTMLInputElement>('[aria-label="Find in earlier output"]')?.focus();else if(searching)closeSearch();else searching=true},
       copy:()=>void copy(),copyScreen:()=>void copyBuffer('screen'),selectText:openSelect,paste:()=>void readClipboard(),attach:chooseImages,interrupt,
@@ -679,7 +684,7 @@
 {#if contextMenu}<div class="clipboard-menu" role="menu" aria-label="Terminal actions" tabindex="-1" bind:this={menu} use:focusMenu style={`left:${contextMenu.x}px;top:${contextMenu.y}px`} onkeydown={contextKey}><button role="menuitem" disabled={!hasSelection} onclick={()=>{contextMenu=null;void copy()}}>Copy selection</button><button role="menuitem" disabled={scrollbackOpen} onclick={()=>{contextMenu=null;void copyBuffer('screen')}}>Copy screen</button><button role="menuitem" disabled={scrollbackOpen} onclick={()=>{contextMenu=null;void copyBuffer('50')}}>Copy last 50 lines</button><button role="menuitem" disabled={scrollbackOpen} onclick={()=>{contextMenu=null;void copyBuffer('200')}}>Copy last 200 lines</button><button role="menuitem" disabled={scrollbackOpen} onclick={()=>{contextMenu=null;void copyBuffer('all')}}>Copy all</button><button role="menuitem" disabled={scrollbackOpen} onclick={()=>{contextMenu=null;openSelect()}}>Select text…</button><button role="menuitem" disabled={!live} onclick={()=>{contextMenu=null;void readClipboard()}}>Paste</button><button role="menuitem" onclick={()=>{contextMenu=null;commandsOpen=true}}>Saved commands…</button><button role="menuitem" onclick={()=>{contextMenu=null;historyOpen=true}}>Command history…</button><button role="menuitem" onclick={()=>{contextMenu=null;openScrollback()}}>Earlier output…</button><button role="menuitem" onclick={()=>{contextMenu=null;appearanceOpen=true}}>Appearance…</button>{#if onsessions}<button role="menuitem" onclick={()=>{contextMenu=null;toggleSessions()}}>{sessionsVisible&&!maximised?'Hide sessions':'Show sessions'}</button>{/if}<button role="menuitem" onclick={closeContext}>Close menu</button></div>{/if}
 </section>
 
-{#if buddyOpen}<WorkspaceDialog title="Suggested skills" onclose={()=>buddyOpen=false}><SkillBuddy context={{sessionId:session.id}} disabled={!live} oninsert={async text => { await insertPrompt(text); return true }}/></WorkspaceDialog>{/if}
+{#if buddyOpen}<WorkspaceDialog title="Suggested skills" onclose={()=>buddyOpen=false}><label class="buddy-task"><span>What are you working on?</span><input type="text" maxlength="200" bind:value={buddyTask} placeholder="For example: review the login form" autocomplete="off"/></label><SkillBuddy context={{sessionId:session.id,task:buddyTask}} disabled={!live} oninsert={insertPrompt}/></WorkspaceDialog>{/if}
 {#if appearanceOpen}<WorkspaceDialog title="Terminal appearance" placement="drawer" onclose={()=>appearanceOpen=false}><TerminalAppearance {palette} {fontSize} {cursor} {copyOnSelect} onpalette={choosePalette} onfont={changeFont} oncursor={chooseCursor} oncopyselect={chooseCopyOnSelect}/></WorkspaceDialog>{/if}
 {#if commandsOpen}<CommandLibrary onclose={()=>commandsOpen=false} oninsert={item=>void insertSaved(item)} canInsert={live} context={`${user?user+'@':''}${host} · ${session.title}`}/>{/if}
 {#if skillsOpen}<SkillPicker data={skillData} loading={skillsLoading} error={skillsError} tool={toolName(session.tool)} onrefresh={()=>void loadSkills()} onpick={skill=>void pickSkill(skill)} onclose={()=>void closeSkills()} onretry={()=>void loadSkills()}/>{/if}
@@ -739,6 +744,9 @@
   .key-row>.tools:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
   .key-interrupt {color:var(--bad)}
   .upload-input {display:none}
+  .buddy-task {display:grid;gap:4px;margin-bottom:12px;font-size:14px;color:var(--ink-soft)}
+  .buddy-task input {width:100%;box-sizing:border-box;color:var(--ink);font:inherit}
+  @media(pointer:coarse) {.buddy-task input {min-height:44px}}
   .screen-frame {position:relative;flex:1;height:0;min-height:0;min-width:0;overflow:hidden;padding:12px 12px 8px 16px}
   /* A desk pane has its own header and border, and two panes side by side at 1440 px must still hold 80 columns. */
   .pane.bare .screen-frame {padding:8px 8px 6px 8px}

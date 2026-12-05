@@ -60,6 +60,12 @@ from your shelf. Missing values and unknown skills remain written in the text an
 reported, so you can fill them yourself. Inserted skill text is not expanded a second
 time. The resulting text still has to fit the destination message box.
 
+When the prompt asks for a skill in the sentence a skill pick writes (`Use the pdf skill.`) and the chosen machine
+does not have that skill for the chosen agent, a line under the prompt says so: "<machine> does not have these skills
+for <agent> yet: pdf. The agent will not find them." It follows the machine, agent, Gaffer or terminal choice and
+the folder, and it never stops **Start**. In **Use a skill**, such skills are listed last under **Not on this machine**
+and cannot be picked. A skill you wrote and have not published is listed too.
+
 A prompt can also store suggested agent, model and effort choices. Check the launch
 settings before starting; saving or inserting a prompt does not install an agent,
 change its sign-in, or execute anything.

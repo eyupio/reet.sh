@@ -12,6 +12,10 @@ instructions. **Add to message** inserts editable text for you to read and send.
 In a native terminal, open **Suggested skills** in its toolbar. Suggestions open
 in a dialog so they do not take space from terminal output. Adding
 guidance inserts without Enter and retains the terminal's paste safeguards.
+A skill you have added shows **Read guidance** and **Remove**. If its guidance has
+changed since, reading it shows the current text with **Add to message** to add
+it again. **Remove** takes it off the session's list; text already in your
+message stays there.
 
 **Pause** stops suggestions for this work in this browser. **Resume** brings
 them back. A failure leaves your draft alone and offers retry.
@@ -29,6 +33,15 @@ pins the reviewed guidance to its plan. Select up to two small skills, totalling
 6,000 bytes of formatted guidance. The stage's opening prompt includes them
 when it starts, with the existing stage boundary and merge policy retained.
 Changing a system skill later does not change instructions already selected.
+
+The panel lists what the stage holds, however the skill got there: chosen on
+the page, set by a pathway, or attached at approval from a pin, a tag or the
+crew's verify skills. An outcome made before skills left receipts shows them
+too, because the stage's own record decides what is listed. **Remove** takes a
+held skill off while the stage can still be changed, that is until it starts.
+When a skill has been edited since it was chosen, **Read guidance** shows its
+current text with **Use the current version**, which replaces the held copy
+with it; the stage never holds two copies.
 
 A stage that has started cannot have its opening prompt rewritten. Follow its
 session link and add guidance there. A completed stage remains readable.
@@ -68,7 +81,9 @@ Personal and project instructions continue to apply.
 ## Dynamic lookup from an agent
 
 Connect the agent to reet's hosted MCP server through **Account → MCP access**.
-Two tools provide progressive loading:
+reet does not connect the sessions it starts to its MCP server. A chat is started
+with no MCP servers from reet; a terminal session uses what the agent's own
+configuration lists. Two tools provide progressive loading:
 
 1. `reet_recommend_skills`: pass the task and optional Factory stage; receive
    up to four metadata matches with reasons. A skill is matched on the words

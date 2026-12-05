@@ -15,7 +15,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/skillbundle"
-	"github.com/eyupio/reet.sh/internal/skillfetch"
 	"github.com/eyupio/reet.sh/internal/skillimport"
 )
 
@@ -210,14 +209,16 @@ func validatePrivateSkill(in PrivateSkillWrite) (skillbundle.Manifest, error) {
 		if f.Path == "SKILL.md" {
 			// Validate an isolated copy: hosted validation normalizes line endings, while
 			// private identity and storage must retain the exact submitted bytes/modes.
-			check := HostedSkill{Slug: in.Name, Content: string(f.Data)}
-			sameName := func(md string) bool { return md == in.Name }
+			var err error
 			if libraryCopy {
 				// A copy's SKILL.md may name it loosely, as a fetch picks its
 				// folder: case, spaces, hyphens and underscores aside.
-				sameName = func(md string) bool { return skillfetch.SameName(md, in.Name) }
+				err = ValidateLibrarySkillCopy(in.Name, f.Data)
+			} else {
+				check := HostedSkill{Slug: in.Name, Content: string(f.Data)}
+				err = validateSkillContent(&check, func(md string) bool { return md == in.Name })
 			}
-			if validateSkillContent(&check, sameName) != nil {
+			if err != nil {
 				return m, ErrPrivateSkillInvalid
 			}
 		}

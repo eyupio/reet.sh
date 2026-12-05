@@ -36,6 +36,7 @@ test('healthLine words every state', () => {
     [h('getting', { hosts: ['Elitebook'] }), 'Getting a copy from Elitebook', 'work', false],
     [h('getting'), 'Getting the files', 'work', false],
     [h('fetch-failed'), "Couldn't fetch the files", 'bad', true],
+    [h('fetch-failed', { reason: 'The skill is no longer at its original link' }), 'The skill is no longer at its original link', 'bad', true],
     [h('needs-update', { hosts: ['ThinkPad'] }), 'Update reet on ThinkPad to keep its skills in sync', 'bad', false],
     [h('needs-update', { hosts: ['a', 'b'] }), 'Update reet on 2 machines to keep their skills in sync', 'bad', false],
     [h('off'), 'Off every machine', 'off', false],

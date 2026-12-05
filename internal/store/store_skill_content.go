@@ -279,7 +279,7 @@ func (s *Store) RetrySkillCopiesFor(uid int64, items []string) (int, error) {
 			}
 			n, _ := res.RowsAffected()
 			cleared += int(n)
-			if _, err = tx.Exec(`DELETE FROM machine_import_requests WHERE user_id=? AND state IN ('failed','expired','cancelled') AND json_extract(data,'$.syncSkillId') IN (SELECT reference FROM library_aliases WHERE user_id=? AND item_id=? AND kind='shelf')`, uid, uid, id); err != nil {
+			if _, err = tx.Exec(`DELETE FROM machine_import_requests WHERE user_id=? AND state IN ('failed','expired','cancelled','reviewing') AND json_extract(data,'$.syncSkillId') IN (SELECT reference FROM library_aliases WHERE user_id=? AND item_id=? AND kind='shelf')`, uid, uid, id); err != nil {
 				return err
 			}
 		}

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/ref"
+	"github.com/eyupio/reet.sh/internal/skillfetch"
 	"github.com/eyupio/reet.sh/internal/skillimport"
 	"gopkg.in/yaml.v3"
 )
@@ -131,6 +132,18 @@ func ValidateHostedSkill(sk *HostedSkill) error {
 		return errors.New(RefusedFileSentence(blocked.Path, blocked.Reason))
 	}
 	return nil
+}
+
+// ValidateLibrarySkillCopy is the rule for reet's copy of a skill from a link or
+// a machine: any folder name a machine accepts, and a SKILL.md that names it
+// loosely (case, spaces, hyphens and underscores aside) and has a description.
+// The connector, the CLI and every save of a copy all call it.
+func ValidateLibrarySkillCopy(name string, skillMD []byte) error {
+	if !ValidLibrarySkillName(name) {
+		return ErrPrivateSkillInvalid
+	}
+	return validateSkillContent(&HostedSkill{Slug: name, Content: string(skillMD)},
+		func(md string) bool { return skillfetch.SameName(md, name) })
 }
 
 // validateSkillContent checks a skill's SKILL.md and files; sameName says

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/contentobs"
@@ -441,8 +442,59 @@ func (s *Store) RecordRemotePreviewFor(uid int64, agent, id, instance string, p 
 			r.Digest = m.Digest
 			r.State = "approved"
 		}
+		if r.SyncSkillID != "" && !p.Allowed(nil) {
+			if !p.SkillValid {
+				r.State, r.Error = "failed", "capture_failed"
+			}
+			if err = tellLibraryCopyProblem(tx, uid, r, p); err != nil {
+				return err
+			}
+		}
 		return writeImport(tx, uid, r)
 	})
+}
+
+// tellLibraryCopyProblem writes onto the library skill a capture was for why
+// the capture cannot finish: a SKILL.md the machine cannot vouch for, or files
+// reet will not copy (which a person may still leave out).
+func tellLibraryCopyProblem(tx *sql.Tx, uid int64, r RemoteImport, p skillimport.Preview) error {
+	item, err := libraryAliasID(tx, uid, "shelf", r.SyncSkillID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	var host string
+	if err = tx.QueryRow(`SELECT host FROM sync_agents WHERE user_id=? AND id=?`, uid, r.AgentID).Scan(&host); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	problem := "the SKILL.md on " + host + " needs a name that matches the folder, and a description. If it has both, update reet on " + host
+	if p.SkillValid {
+		var first string
+		blocked := 0
+		for _, f := range p.Files {
+			if f.Blocked != "" {
+				if blocked == 0 {
+					first = "reet will not copy " + f.Path + " on " + host
+					first += " (" + skillimport.BlockDescription(f.Blocked) + ")"
+				}
+				blocked++
+			}
+		}
+		if blocked == 0 {
+			return nil
+		}
+		problem = first
+		if blocked > 1 {
+			problem = strings.Replace(first, " on "+host+" (", " on "+host+" and "+strconv.Itoa(blocked-1)+" more (", 1)
+		}
+	}
+	_, err = tx.Exec(`UPDATE library_items SET copy_problem=? WHERE user_id=? AND id=? AND item_type=? AND deleted_at=0 AND revision_id=''`, problem, uid, item, LibrarySkill)
+	return err
 }
 func (s *Store) ApproveRemoteImportFor(uid int64, id, hash string, exclude []string) (out RemoteImport, err error) {
 	sort.Strings(exclude)

@@ -35,7 +35,7 @@ export function healthLine(h: SkillHealth, status?: SkillRow['status']): { text:
     case 'getting':
       return line(hosts.length === 0 ? 'Getting the files' : `Getting a copy from ${where}`, 'work')
     case 'fetch-failed':
-      return line("Couldn't fetch the files", 'bad', true)
+      return line(h.reason || "Couldn't fetch the files", 'bad', true)
     case 'needs-update':
       return line(hosts.length === 0 ? 'Update reet on your machines to keep their skills in sync' : hosts.length === 1 ? `Update reet on ${hosts[0]} to keep its skills in sync` : `Update reet on ${hosts.length} machines to keep their skills in sync`, 'bad')
     case 'off':

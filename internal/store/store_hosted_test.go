@@ -373,3 +373,20 @@ func TestAPageRefusesTheFilesACopyRefuses(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestLibraryCopyRuleIsTheOneTheSaveUses(t *testing.T) {
+	for _, c := range []struct {
+		folder, md string
+		ok         bool
+	}{
+		{"pdf_tools", "---\nname: pdf_tools\ndescription: d\n---\nbody\n", true},
+		{"frontend-design", "---\nname: Frontend Design\ndescription: d\n---\nbody\n", true},
+		{"demo", "---\nname: demo\ndescription: d\n---\nbody\n", true},
+		{"demo", "---\nname: other\ndescription: d\n---\nbody\n", false},
+		{"notes", "# Notes\nno front matter\n", false},
+	} {
+		if err := ValidateLibrarySkillCopy(c.folder, []byte(c.md)); (err == nil) != c.ok {
+			t.Errorf("%s: err=%v, want ok=%v", c.folder, err, c.ok)
+		}
+	}
+}

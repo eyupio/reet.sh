@@ -19,6 +19,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/ref"
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/skillfetch"
+	"github.com/eyupio/reet.sh/internal/skillimport"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
@@ -171,6 +172,20 @@ func TestAddByLinkShowsGettingWhileFetching(t *testing.T) {
 	e.settle()
 	if d, _ := e.st.DesiredSkillsFor(e.uid, time.Now()); len(d.Active) != 1 {
 		t.Fatalf("desired after the fetch: %+v", d)
+	}
+}
+
+func TestAFetchWithARefusedFileNamesTheFile(t *testing.T) {
+	e := newCopyEnv(t)
+	e.fetch.set("", &skillimport.BlockedError{Path: "assets/settings.json", Reason: "credential_path"})
+	if code, body := do(t, e.srv, "POST", "/api/skills", `{"input":"`+findSkills+`"}`); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	e.settle()
+	h := e.health(t)
+	want := "The original has a file reet will not copy: assets/settings.json (credential or configuration path)"
+	if h.State != "fetch-failed" || h.Reason != want {
+		t.Fatalf("health: %+v", h)
 	}
 }
 

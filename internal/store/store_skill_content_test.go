@@ -614,3 +614,66 @@ func TestMachineCaptureReusesTheSkillsBundle(t *testing.T) {
 		t.Fatalf("the item moved to another bundle: %+v, was %+v", again, item)
 	}
 }
+
+// capturePreviewing is a capture of a machine's skill, claimed so it waits for the machine's preview.
+func capturePreviewing(t *testing.T, name string) (*Store, int64, SyncAgent, skillStateRow, RemoteImport) {
+	t.Helper()
+	s, uid, agent, _ := observationFixture(t)
+	item := localItem(t, s, uid, agent.Host, name)
+	if _, err := s.ClaimRemoteImportFor(uid, agent.ID, strings.Repeat("a", 48)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RequestSkillCaptureFor(uid, item.id, agent.ID, "~/.agents/skills/"+name); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	if err := s.db.QueryRow(`SELECT id FROM machine_import_requests WHERE user_id=?`, uid).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	req, err := s.RemoteImportFor(uid, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.ClaimRemoteImportFor(uid, agent.ID, req.Instance); err != nil {
+		t.Fatal(err)
+	}
+	return s, uid, agent, item, req
+}
+
+func TestACaptureTheMachineCannotReadFailsAtOnceAndSaysWhy(t *testing.T) {
+	s, uid, agent, item, req := capturePreviewing(t, "pdf_tools")
+	p := remotePreview(t, contentFiles("pdf_tools", "body"))
+	p.SkillValid = false // what a machine on an older reet still answers
+	if err := s.RecordRemotePreviewFor(uid, agent.ID, req.ID, req.Instance, p); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.RemoteImportFor(uid, req.ID)
+	var problem string
+	_ = s.db.QueryRow(`SELECT copy_problem FROM library_items WHERE user_id=? AND id=?`, uid, item.id).Scan(&problem)
+	want := "the SKILL.md on laptop needs a name that matches the folder, and a description. If it has both, update reet on laptop"
+	if got.State != "failed" || problem != want {
+		t.Fatalf("state=%q problem=%q", got.State, problem)
+	}
+}
+
+func TestACaptureWithARefusedFileNamesTheFile(t *testing.T) {
+	s, uid, agent, item, req := capturePreviewing(t, "pdf_tools")
+	files := append(contentFiles("pdf_tools", "body"), skillbundle.ContentFile{Path: "assets/settings.json", Data: []byte("{}")})
+	if err := s.RecordRemotePreviewFor(uid, agent.ID, req.ID, req.Instance, remotePreview(t, files)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.RemoteImportFor(uid, req.ID)
+	var problem string
+	_ = s.db.QueryRow(`SELECT copy_problem FROM library_items WHERE user_id=? AND id=?`, uid, item.id).Scan(&problem)
+	want := "reet will not copy assets/settings.json on laptop (credential or configuration path)"
+	if got.State != "reviewing" || problem != want {
+		t.Fatalf("state=%q problem=%q", got.State, problem)
+	}
+	// Retry asks the machine again at once.
+	if _, err := s.RetrySkillCopiesFor(uid, []string{item.id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RemoteImportFor(uid, req.ID); err == nil {
+		t.Fatal("the waiting review should be forgotten by Retry")
+	}
+}

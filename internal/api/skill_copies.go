@@ -13,6 +13,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/ref"
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/skillfetch"
+	"github.com/eyupio/reet.sh/internal/skillimport"
 	"github.com/eyupio/reet.sh/internal/store"
 )
 
@@ -362,7 +363,10 @@ func truncate(s string, n int) string {
 
 // skillCopyProblem words why a skill's files could not be fetched or saved.
 func skillCopyProblem(err error) string {
+	var blocked *skillimport.BlockedError
 	switch {
+	case errors.As(err, &blocked):
+		return "The original has a file reet will not copy: " + blocked.Path + " (" + skillimport.BlockDescription(blocked.Reason) + ")"
 	case errors.Is(err, skillfetch.ErrNotFound):
 		return "The skill is no longer at its original link"
 	case errors.Is(err, store.ErrNotFound):

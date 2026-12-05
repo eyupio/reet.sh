@@ -215,9 +215,8 @@ func runAgentSkillImport(args []string, in io.Reader, out io.Writer, version str
 	// Match the storage validation now, before prompting or sending any payload.
 	for _, f := range selected {
 		if f.Path == "SKILL.md" {
-			h := store.HostedSkill{Slug: *name, Content: string(f.Data)}
-			if store.ValidateHostedSkill(&h) != nil {
-				return errors.New("SKILL.md needs valid matching name, description and instructions")
+			if store.ValidateLibrarySkillCopy(*name, f.Data) != nil {
+				return errors.New("SKILL.md needs a name that matches the folder, a description and instructions")
 			}
 		}
 	}

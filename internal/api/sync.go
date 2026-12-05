@@ -83,8 +83,11 @@ func (s *server) mergeMachines(w http.ResponseWriter, r *http.Request) {
 		code := http.StatusInternalServerError
 		if errors.Is(err, store.ErrMachineName) {
 			code = http.StatusBadRequest
-		} else if errors.Is(err, store.ErrMergeTwoAgents) {
-			code = http.StatusConflict
+		}
+		if errors.Is(err, store.ErrMergeTwoAgents) {
+			// Coded so an MCP caller reads the sentence; the error text is what the web and the scanner read.
+			writeErrCode(w, http.StatusConflict, "merge_two_agents", "", err.Error(), "")
+			return
 		}
 		var refused store.MergeRefused
 		if errors.As(err, &refused) {

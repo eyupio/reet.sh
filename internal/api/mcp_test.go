@@ -515,6 +515,20 @@ func TestMCPLocalSkillsAndMachineCleanup(t *testing.T) {
 			if failed, text = call("reet_list_environments", map[string]any{"host": "renamed-box"}); failed || !strings.Contains(text, `"total_count":0`) {
 				t.Fatalf("merged host still listed: %s", text)
 			}
+
+			// A name no report has is a rename; a name no report has as the source is not.
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "ghost-box", "to": "main-box"}); !failed || !strings.Contains(text, "No machine or report is called ghost-box. Use reet_list_machines or reet_list_environments to find exact names.") {
+				t.Fatalf("unknown from: %s", text)
+			}
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "main-box", "to": "fresh-name"}); failed || !strings.Contains(text, `"rename":true`) || !strings.Contains(text, `"applied":false`) || !strings.Contains(text, `"dry_run":true`) {
+				t.Fatalf("rename dry run: %s", text)
+			}
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "main-box", "to": "fresh-name", "confirm": true}); failed || !strings.Contains(text, `"rename":true`) || !strings.Contains(text, `"applied":true`) {
+				t.Fatalf("rename: %s", text)
+			}
+			if failed, text = call("reet_list_environments", map[string]any{"host": "fresh-name"}); failed || strings.Contains(text, `"total_count":0`) {
+				t.Fatalf("renamed host not listed: %s", text)
+			}
 		})
 	}
 }

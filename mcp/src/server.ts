@@ -301,7 +301,7 @@ export function createServer(client: ReetClient, forwarder?: MCPForwarder): McpS
     tag_id: tagId, dry_run: dryRun, confirm,
   }, async ({ tag_id, ...body }) => client.request(`/api/v2/tags/${tag_id}/delete`, 'POST', body), { write: true, destructive: true });
 
-  tool('list_machines', 'List machines and their health', 'List the machines enrolled to this account, one row each: id, name, online (connected to this controller now), locked, paused, terminal_access (on or off), version and commit of its build, last_seen, live_sessions (sessions on it not yet closed; none for a read-only account) and health, its last report when it has sent one: cpu_percent, memory_used_percent, disk_free_bytes, uptime_seconds, fresh and age_ms. health is absent when the controller holds no report for the machine. read_at is the controller’s clock at this read, in epoch milliseconds like last_seen. No machine is asked anything: this is what the controller already knows. No file path, command or session text is included. Does not change anything.', { ...pagination }, async (): Promise<JsonObject> => {
+  tool('list_machines', 'List machines and their health', 'List the machines enrolled to this account, one row each: id, name, online (control connection to this controller now), locked, paused, terminal_access (on or off), version and commit of its build, last_seen, live_sessions (sessions on it not yet closed; none for a read-only account), aliases (names merged into this machine), enrolled_via (code, session, token or open), sync (online: polled in the last five minutes, state and failed: how many skills failed), tools (agents found on the machine), chat_tools (those with a chat adapter available) and health, its last report when it has sent one: cpu_percent, memory_used_percent, disk_free_bytes, uptime_seconds, fresh and age_ms. health is absent when the controller holds no report for the machine. read_at is the controller’s clock at this read, in epoch milliseconds like last_seen. No machine is asked anything: this is what the controller already knows. No file path, command or session text is included. Does not change anything.', { ...pagination }, async (): Promise<JsonObject> => {
     throw new Error('Machine health requires a scoped MCP connection to a reet server. Use OAuth or set REET_API_TOKEN to a reet_mcp_ bearer token.');
   });
 
@@ -367,17 +367,18 @@ export function createServer(client: ReetClient, forwarder?: MCPForwarder): McpS
     return { dry_run: false, host, environments: summary, skillCount, applied: true };
   }, { write: true, destructive: true, idempotent: true });
 
-  tool('merge_machines', 'Merge two machines', 'Merge one machine name into another so a renamed host is not counted twice. Dry run by default; set confirm=true to apply. Moves environments and aliases from the source host to the target host; skills, lists and tags are unchanged.', {
+  tool('merge_machines', 'Merge or rename a machine', 'Merge one machine name into another, or rename a machine by giving a new name as `to` (the answer then has rename: true). A renamed host is then not counted twice. Dry run by default; set confirm=true to apply. Moves environments and aliases from the source host to the target host; skills, lists and tags are unchanged.', {
     from: z.string().trim().min(1).max(255).describe('Host name to merge away.'),
-    to: z.string().trim().min(1).max(255).describe('Host name to keep.'),
+    to: z.string().trim().min(1).max(255).describe('Host name to keep, or a new name to rename the machine to.'),
     confirm: z.boolean().default(false).describe('Apply the change. false returns a preview only.'),
   }, async ({ from, to, confirm }) => {
     const hosts = new Set(collection(await client.request('/api/environments'), 'environments').map(env => env.host));
-    if (!hosts.has(from) || !hosts.has(to)) throw new Error('Both hosts must exist. Use reet_list_environments to find exact host names.');
+    if (!hosts.has(from)) throw new Error(`No machine or report is called ${from}. Use reet_list_machines or reet_list_environments to find exact names.`);
+    const rename = !hosts.has(to);
     if (from === to) throw new Error('from and to must be different hosts.');
-    if (!confirm) return { dry_run: true, from, to, applied: false };
+    if (!confirm) return { dry_run: true, from, to, rename, applied: false };
     await client.request('/api/v2/machines/merge', 'POST', { from, to });
-    return { dry_run: false, from, to, applied: true };
+    return { dry_run: false, from, to, rename, applied: true };
   }, { write: true, destructive: true });
 
   tool('list_lists', 'Find accessible shared lists', 'List personal and shared lists this account can access, with role and skill counts. Search matches name and description. Does not change list membership or sharing.', {

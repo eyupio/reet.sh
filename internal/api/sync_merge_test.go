@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -23,6 +24,11 @@ func TestMergingTwoEnrolledMachinesAnswers409(t *testing.T) {
 	code, body := doClient(t, owner, srv, "POST", "/api/v2/machines/merge", `{"from":"laptop","to":"desktop"}`)
 	if code != http.StatusConflict || !strings.Contains(body, "revoke one enrollment before merging two installed agents") {
 		t.Fatalf("merge of two enrolments: %d %s", code, body)
+	}
+	// Coded, so an MCP caller reads the sentence, and still with the error text the web and the scanner read.
+	var out struct{ Error, Code, Message string }
+	if json.Unmarshal([]byte(body), &out) != nil || out.Code != "merge_two_agents" || out.Message != out.Error || out.Error == "" {
+		t.Fatalf("merge of two enrolments carries no code: %s", body)
 	}
 }
 

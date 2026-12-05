@@ -10,11 +10,28 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // The machine list says which machines are connected now, with the last
 // health report of one that sent it, and nothing of another account's.
+func TestMCPListMachinesSaysWhatAMachineIsAndCanRun(t *testing.T) {
+	t.Parallel()
+	s, srv, owner, user := factoryMCPServer(t)
+	agent, _, _ := s.st.EnrollSyncAgent(user.ID, "studio", "1.0.0")
+	_, _ = s.st.BeginRemoteConnectionFor(user.ID, agent.ID, terminalbroker.ID(), launchCaps("claude", "codex"))
+	_ = s.st.TouchEnvironmentFor(user.ID, "old-name", "claude", "", "")
+	_ = s.st.MergeMachinesFor(user.ID, "old-name", "studio")
+	token, _ := mcpManual(t, owner, srv, "read")
+	row := mcpData(t, mcpSession(t, srv, token), "reet_list_machines", map[string]any{})["items"].([]any)[0].(map[string]any)
+	sync, _ := row["sync"].(map[string]any)
+	if fmt.Sprint(row["aliases"]) != "[old-name]" || row["enrolled_via"] != "token" || fmt.Sprint(row["tools"]) != "[claude codex]" ||
+		fmt.Sprint(row["chat_tools"]) != "[]" || sync["online"] != true || row["online"] != false {
+		t.Fatalf("row: %v", row)
+	}
+}
+
 func TestMCPListMachinesSaysWhichMachinesAreUp(t *testing.T) {
 	t.Parallel()
 	s, srv, owner, user := factoryMCPServer(t)

@@ -134,7 +134,7 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
    if (selectedModel === previous) selectedModel = currentModel
    // A refused change leaves the picker on the model the session is really on.
    if (answer.error) { feedback = answer.error; selectedModel = currentModel }
-   else flash('Session setting updated.')
+   else { flash('Session setting updated.'); if (usageLife) void readUsage(session.id, usageLife.signal) } // a model or source set makes the controller forget the context size
   } catch (e) {
    runtime = null; currentModel = ''; selectedModel = previous
    feedback = e instanceof TerminalError ? e.message : 'The agent did not confirm that setting.'

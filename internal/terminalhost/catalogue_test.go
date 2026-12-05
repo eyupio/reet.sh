@@ -685,3 +685,16 @@ func TestLaunchToolsFollowTheCatalogue(t *testing.T) {
 		t.Fatal("LaunchTools hands out its own slice")
 	}
 }
+
+// ToolListsModels is a literal table in terminalproto (which terminalhost
+// imports), so this is where both are visible to pin them together.
+func TestToolListsModelsMatchesTheCatalogue(t *testing.T) {
+	for _, p := range Catalogue {
+		if got, want := terminalproto.ToolListsModels(p.ID), p.ModelList != nil; got != want {
+			t.Errorf("%s: ToolListsModels = %v, catalogue has a ModelList: %v", p.ID, got, want)
+		}
+	}
+	if terminalproto.ToolListsModels("no-such-agent") {
+		t.Error("an unknown tool lists models")
+	}
+}

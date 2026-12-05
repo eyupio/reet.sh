@@ -5,6 +5,7 @@ package terminalagent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -364,6 +365,40 @@ func TestSwapRestoresPreviousModeWhenNewStartFails(t *testing.T) {
 	}
 	if _, err := sw.swap(t.Context(), "request-swap-000002", swapSession, toTerminal(h.sup.opts.Home)); !errors.Is(err, terminalhost.ErrNotRunning) {
 		t.Fatalf("err = %v, want the original start error", err)
+	}
+}
+
+func (s *sent) chatEvents() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, m := range s.msgs {
+		if _, ok := m.Body.(*terminalproto.ACPEvent); ok {
+			n++
+		}
+	}
+	return n
+}
+
+func TestSwapRollbackDoesNotReplayTheConversation(t *testing.T) {
+	h, _, out := testChatHost(t)
+	h.sup.start = func(_ context.Context, opts acpagent.Options) (chatProcess, error) {
+		if opts.Resume != "" {
+			opts.OnEvent(acpagent.Event{Kind: "user", Text: "replayed"})
+		}
+		return &fakeChat{done: make(chan struct{}, 1), closed: make(chan struct{}), onEvent: opts.OnEvent}, nil
+	}
+	sw, shells := openSwapChat(t, h)
+	shells.createErr = terminalhost.ErrNotRunning
+	before := out.chatEvents()
+	for i := 0; i < 3; i++ {
+		id := fmt.Sprintf("request-swap-%06d", i+1)
+		if _, err := sw.swap(t.Context(), id, swapSession, toTerminal(h.sup.opts.Home)); !errors.Is(err, terminalhost.ErrNotRunning) {
+			t.Fatalf("try %d: err = %v", i, err)
+		}
+		if got := out.chatEvents(); got != before {
+			t.Fatalf("try %d forwarded %d replayed events to the controller", i, got-before)
+		}
 	}
 }
 

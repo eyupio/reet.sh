@@ -57,6 +57,7 @@ type nativeView struct {
 // exercised by the runtime probe. A newer ACP adapter can still work as chat
 // without being advertised as a verified native terminal.
 // A version is listed only after the shared-native-view workflow passed on it.
+// The reason in internal/terminalbroker/native_view.go names these versions; change both together.
 var nativeOpenCodeVersions = []string{"1.19.5", "1.19.6"}
 
 func prepareNativeView(opts Options, version, binary, password string) (*nativeView, []string) {

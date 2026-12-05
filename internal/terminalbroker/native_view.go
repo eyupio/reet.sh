@@ -6,7 +6,8 @@ import (
 )
 
 const (
-	openCodeViewReason = "The shared terminal view needs OpenCode 1.19.5 on the machine."
+	// Names the versions in nativeOpenCodeVersions (internal/acpagent/native_view.go); change both together.
+	openCodeViewReason = "The shared terminal view needs OpenCode 1.19.5 or 1.19.6 on the machine."
 	updateViewReason   = "Update reet on the machine to use the shared terminal view."
 	runningViewReason  = "The shared terminal view opens only while the session is running and its machine is connected."
 )

@@ -9,6 +9,7 @@ What changed.
   the adapter confirms the switch (f31e196).
 - The shared terminal view is offered on OpenCode 1.19.6 as well as 1.19.5. The acceptance workflow runs once per
   version, and the 1.19.6 pins were matched to the integrity the registry publishes (fca8998).
+  The reason shown when the view is not available now names both versions.
 - Cline's chat starts with `CLINE_TELEMETRY_DISABLED=1` and `CLINE_NO_AUTO_UPDATE=1`, set by reet after the inherited
   environment is filtered, so they reach the process. Copilot's terminal launches always carry `--no-auto-update`, with
   and without YOLO. Copilot has no resume arguments, so there is no resume launch. The captured help names the flag

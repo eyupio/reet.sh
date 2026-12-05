@@ -5,7 +5,11 @@ import (
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
-const openCodeViewReason = "The shared terminal view needs OpenCode 1.19.5 on the machine."
+const (
+	openCodeViewReason = "The shared terminal view needs OpenCode 1.19.5 on the machine."
+	updateViewReason   = "Update reet on the machine to use the shared terminal view."
+	runningViewReason  = "The shared terminal view opens only while the session is running and its machine is connected."
+)
 
 // NativeViewInfo is scoped by the same account/session and live connector as
 // attachments. Availability describes this process, not just installed software.
@@ -14,12 +18,11 @@ func (b *Broker) NativeViewInfo(ctx context.Context, uid int64, session string) 
 	if err != nil {
 		return terminalproto.NativeViewResult{}, ErrDenied
 	}
-	unavailable := terminalproto.NativeViewResult{Reason: openCodeViewReason}
 	if s.Tool != "opencode" {
-		unavailable.Reason = terminalproto.ToolName(s.Tool) + " has no shared terminal view."
+		return terminalproto.NativeViewResult{Reason: terminalproto.ToolName(s.Tool) + " has no shared terminal view."}, nil
 	}
-	if !s.Structured || s.State != terminalproto.Running || s.Tool != "opencode" {
-		return unavailable, nil
+	if !s.Structured || s.State != terminalproto.Running {
+		return terminalproto.NativeViewResult{Reason: runningViewReason}, nil
 	}
 	p, err := b.peer(uid, s.AgentID, true)
 	if err != nil {
@@ -27,7 +30,7 @@ func (b *Broker) NativeViewInfo(ctx context.Context, uid int64, session string) 
 	}
 	caps, err := b.st.RemoteCapabilitiesFor(uid, s.AgentID)
 	if err != nil || caps.Generation != p.Generation || !caps.Capabilities.NativeView {
-		return unavailable, nil
+		return terminalproto.NativeViewResult{Reason: updateViewReason}, nil
 	}
 	reply, err := p.call(ctx, terminalproto.Message{RequestID: ID(), SessionID: session, Body: terminalproto.NativeView{}})
 	if err != nil {
@@ -39,5 +42,5 @@ func (b *Broker) NativeViewInfo(ctx context.Context, uid int64, session string) 
 		}
 		return *answer, nil
 	}
-	return unavailable, nil
+	return terminalproto.NativeViewResult{Reason: openCodeViewReason}, nil
 }

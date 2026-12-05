@@ -1,6 +1,6 @@
 ## SWITCH-TRUTH-1: a switch between Gaffer and the agent's TUI keeps the settings it can, refuses up front with the real reason, and says what it keeps and stops (5 December 2026)
 
-Eleven commits (`git log --oneline f5edfca..HEAD`) that make the switch between a Gaffer chat and an agent's TUI
+The commits after `f5edfca` on this branch make the switch between a Gaffer chat and an agent's TUI
 honest about settings and failure.
 
 What changed.
@@ -20,9 +20,11 @@ What changed.
 - Continue with history is offered to a chat that ended in its TUI, and the queue worker restarts on a switch back.
 - Copy (this task): the dialog to Gaffer no longer says a Gaffer session ends if reet restarts, and says Gaffer opens
   on the row's model and that a model chosen in the TUI is not kept. The dialog for a Factory worker says the Factory
-  stops following until the pipeline is resumed. The header reason is "{Agent} has no shared terminal view" for any
-  agent but OpenCode, and "The shared terminal view needs OpenCode 1.19.5 on the machine" for OpenCode; the controller
-  gives a machine that answers "unavailable" with no reason that OpenCode sentence. The trust refusal reads "This
+  stops following until the pipeline is resumed. The header reason names its cause. Any agent but OpenCode: "{Agent} has no shared terminal view". OpenCode: "Update
+  reet on the machine to use the shared terminal view" when the machine lacks the capability, "The shared terminal view
+  opens only while the session is running and its machine is connected" when it is not running or not connected (or is
+  a terminal session), and "The shared terminal view needs OpenCode 1.19.5 on the machine" when the machine answers
+  unavailable with no reason. The trust refusal reads "This
   folder has agent plugins. Start only in a folder you trust." in both places that send it.
 
 Why. The audit (AGENT-COMPAT-AUDIT-1) found that a switch dropped or staled settings, replayed history, lost sessions

@@ -89,3 +89,25 @@ func TestNativeViewUnavailableOnTheMachineCarriesAReason(t *testing.T) {
 		t.Fatalf("an unavailable view carried no reason: %+v %v", info, err)
 	}
 }
+
+func TestNativeViewReasonNamesTheCause(t *testing.T) {
+	b, uid, agent, setChats := claudeChatFixture(t)
+	setChats(true)
+	claude, err := b.Create(t.Context(), uid, agent, ID(), terminalproto.Create{Title: "Claude chat", Cols: 80, Rows: 24, Tool: "claude", Structured: true, Trust: true, Dir: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := b.NativeViewInfo(t.Context(), uid, claude.ID)
+	if want := terminalproto.ToolName("claude") + " has no shared terminal view."; err != nil || info.Reason != want {
+		t.Fatalf("reason %q, want %q (%v)", info.Reason, want, err)
+	}
+	b, _, uid, agent = chatFixture(t)
+	oc, err := b.Create(t.Context(), uid, agent, ID(), terminalproto.Create{Title: "OpenCode chat", Cols: 80, Rows: 24, Tool: "opencode", Structured: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err = b.NativeViewInfo(t.Context(), uid, oc.ID)
+	if want := "Update reet on the machine to use the shared terminal view."; err != nil || info.Reason != want {
+		t.Fatalf("reason %q, want %q (%v)", info.Reason, want, err)
+	}
+}

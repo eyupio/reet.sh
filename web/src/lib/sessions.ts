@@ -3,7 +3,7 @@ import { groupSessions, sessionOwners, type Group, type GroupBy } from './home'
 import { toolName } from './agentLaunch'
 import { hostLabel } from './projects'
 import { CATALOGUE } from './catalogue'
-import { effortChoices } from './models'
+import { effortChoices, modelLabel } from './models'
 import { projectColour, type ProjectColour } from './projectColour'
 
 // Pure logic for the Sessions page (/sessions): search, filters, groups and the worktree a session's menu can check and
@@ -105,7 +105,7 @@ export const offlineSentence = (host: string): string => `${host} is offline`
 
 /** `agent · model · branch`: the agent's name (a plain shell says Shell), then the model and the worktree's branch when set. */
 export function rowMeta(s: Pick<TerminalSession, 'tool' | 'model' | 'worktreeBranch'>): string {
-  return [s.tool ? toolName(s.tool) : 'Shell', s.model, s.worktreeBranch].filter(Boolean).join(' · ')
+  return [s.tool ? toolName(s.tool) : 'Shell', modelLabel(s.model), s.worktreeBranch].filter(Boolean).join(' · ')
 }
 
 /**
@@ -209,7 +209,7 @@ export function startedAgo(ms: number): string {
 
 /** The header's line under the title: `agent · model · started …` (a plain shell says Shell). */
 export function headerMeta(s: Pick<TerminalSession, 'tool' | 'model'>, createdAt: number, now: number): string {
-  return [s.tool ? toolName(s.tool) : 'Shell', s.model, startedAgo(Math.max(0, now - createdAt))].filter(Boolean).join(' · ')
+  return [s.tool ? toolName(s.tool) : 'Shell', modelLabel(s.model), startedAgo(Math.max(0, now - createdAt))].filter(Boolean).join(' · ')
 }
 
 /** Decisions in this session. A terminal agent asks in its own terminal; reet sees none of it, so it lists none. */

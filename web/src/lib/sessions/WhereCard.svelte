@@ -3,6 +3,7 @@
   import type { TerminalSession } from '../terminal/api'
   import { safeInsightURL } from '../sessionInsights'
   import { baseSentence } from '../baseNotice'
+  import { modelLabel } from '../models'
   import CopyButton from '../CopyButton.svelte'
   import { runLine, startLabel } from './runClock'
   import { middleEllipsis } from './middleEllipsis'
@@ -15,7 +16,7 @@
   // A repo name comes from a git remote, which anyone can set: only a plain owner/name becomes a link, and only to github.com.
   const repoLink = $derived(remote && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(remote) && remote.split('/').every(part => part !== '.' && part !== '..') ? safeInsightURL(`https://github.com/${remote}`) : undefined)
   const path = $derived(session.worktreePath || session.dir || '')
-  const agent = $derived([session.tool, session.model, session.effort].filter(Boolean).join(' · '))
+  const agent = $derived([session.tool, modelLabel(session.model), session.effort].filter(Boolean).join(' · '))
   const line = $derived(runLine(session, now))
   // "Started 14:02 · running 1h 12m" drops its label here; a finished session's "Ran 1h 12m" gains the start it lacks.
   const started = $derived(line.startsWith('Started ') ? line.slice(8) : `${startLabel(session.createdAt, now)} · ${line.charAt(0).toLowerCase()}${line.slice(1)}`)

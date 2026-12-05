@@ -5,6 +5,7 @@
   import { sessionStatus } from '../sessionStatus'
   import { projectColourHex } from '../projectColour'
   import { toolName } from '../agentLaunch'
+  import { modelLabel } from '../models'
 
   // The card a session row shows on hover or keyboard focus: what the session is, where it runs, the machine's last
   // resource readings and the way in. It repeats the row's own label rather than replacing it, so it is presentational;
@@ -40,7 +41,7 @@
   <p class="where">{project ? `${project} · ` : ''}{host}{#if session.worktreeBranch}{' · '}<code>{session.worktreeBranch}</code>{/if}</p>
   <p class="age">{['running', 'creating', 'end_requested'].includes(session.state) ? `Running for ${shortAge(Math.max(0, serverNow - session.createdAt))}` : `Changed ${shortAge(Math.max(0, serverNow - session.updatedAt))} ago`}</p>
   {#if session.tool || session.model}
-    <p class="agent">{toolName(session.tool)}{session.model ? ` · ${session.model}` : ''}</p>
+    <p class="agent">{toolName(session.tool)}{session.model ? ` · ${modelLabel(session.model)}` : ''}</p>
   {/if}
   <dl class="resources">
     <div class="cpu"><dt>CPU</dt><dd>{cpu == null ? '—' : reading(cpu)}</dd><span class="meter" aria-hidden="true"><span style:width={`${Math.max(0, Math.min(100, cpu ?? 0))}%`}></span></span></div>

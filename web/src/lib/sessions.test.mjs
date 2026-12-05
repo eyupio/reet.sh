@@ -366,3 +366,8 @@ test('continue with history keeps the chat effort', () => {
   const closed = session('s10', 'm-studio', 'Chat', { tool: 'codex', structured: true, state: 'ended', acpSessionId: '0190a5c8-0000-7000-8000-000000000001', effort: 'high' })
   assert.equal(continueChatLaunch(closed).effort, 'high')
 })
+
+test('a model of default is labelled Agent default wherever a model is shown', () => {
+  assert.equal(rowMeta({ tool: 'claude', model: 'default' }), 'Claude Code · Agent default')
+  assert.equal(headerMeta({ tool: 'claude', model: 'default' }, 0, 0), 'Claude Code · Agent default · started just now')
+})

@@ -215,3 +215,13 @@ func TestLostAckClearsOnlyTheFieldThatWasSet(t *testing.T) {
 		t.Fatalf("wrong fields cleared: %+v", got)
 	}
 }
+
+// TestStructuredCreateForAnAgentWithNoChatSaysSo: asking for a Gaffer chat on an agent reet has no chat for is not a
+// machine that needs updating.
+func TestStructuredCreateForAnAgentWithNoChatSaysSo(t *testing.T) {
+	b, _, uid, agent := chatFixtureCaps(t, nil, func(c *terminalproto.Capabilities) { c.AgentsV2 = true })
+	_, err := b.Create(t.Context(), uid, agent, ID(), terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "copilot", Structured: true, Trust: true, Dir: "/tmp"})
+	if !errors.Is(err, ErrNoChatForTool) {
+		t.Fatalf("err = %v, want %v", err, ErrNoChatForTool)
+	}
+}

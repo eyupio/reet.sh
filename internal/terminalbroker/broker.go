@@ -989,6 +989,8 @@ func (b *Broker) machineRefusedOption(uid int64, agent string) error {
 }
 
 var (
+	// ErrNoChatForTool means a Gaffer chat was asked for an agent reet has no chat for; updating reet would not help.
+	ErrNoChatForTool = errors.New("that agent has no Gaffer chat")
 	// ErrLaunchUnsupported means the machine did not negotiate launch-v1; the
 	// launch fields were not sent and nothing was reserved.
 	ErrLaunchOptionUnsupported = errors.New("machine does not support that launch option")
@@ -1073,14 +1075,15 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 	if in.Tool != "" && !terminalproto.ValidToolV2(in.Tool) {
 		return store.TerminalSession{}, false, ErrToolUnavailable
 	}
+	// Before Validate, which would call a chat for such an agent malformed.
+	if in.Structured && in.Tool != "" && !terminalproto.ReviewedChatTool(in.Tool) {
+		return store.TerminalSession{}, false, ErrNoChatForTool
+	}
 	if launchRequested(in) && in.Validate() != nil {
 		return store.TerminalSession{}, false, terminalproto.ErrInvalid
 	}
 	if terminalproto.PromptNeedsWords(in.Tool, in.Prompt) {
 		return store.TerminalSession{}, false, ErrPromptUnsupported
-	}
-	if in.Structured && !terminalproto.ReviewedChatTool(in.Tool) {
-		return store.TerminalSession{}, false, ErrACPUnsupported
 	}
 	if in.Yolo {
 		// The account's Allow YOLO setting is checked before the machine is

@@ -14,6 +14,9 @@ export type MachineModels = {
   reason: string
   sentence: string
 }
+/** The words for a model shown as a label: the adapter's own placeholder reads "Agent default". What is sent is unchanged. */
+export const modelLabel = (model: string | undefined): string => (model === 'default' ? 'Agent default' : model ?? '')
+
 export type ModelFavourite = { tool: string; model: string; agentDefault: boolean; effort?: string }
 export type ModelOption = {
   value: string

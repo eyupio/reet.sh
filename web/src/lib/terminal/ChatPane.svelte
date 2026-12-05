@@ -11,7 +11,7 @@
  import { addModelFavourite, ApiError, getProfile, listModelFavourites, saveProfile, setModelFavouriteDefault, setModelFavouriteDefaultEffort } from '../api'
  import { creditGuidance, sourceChoices, sourceLabel } from '../clineSource'
  import { CATALOGUE } from '../catalogue'
- import { defaultLabel, effortChoices, modelOptions, modelStatus, type MachineModels, type ModelFavourite } from '../models'
+ import { defaultLabel, effortChoices, modelLabel, modelOptions, modelStatus, type MachineModels, type ModelFavourite } from '../models'
  import { modelSuggestions, validateModel } from '../agentLaunch'
  import SlotPicker, { type SlotOption } from '../launch/SlotPicker.svelte'
 import Toast from '../Toast.svelte'
@@ -1101,8 +1101,8 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
      </div>{/if}
       {#if modelAvailable}<div class="model-controls" data-keeps-focus>
        <label for={`${session.id}-model`}>Chat model</label>
-       <button id={`${session.id}-model`} type="button" class="model-picker" title="Model for messages sent from Chat. Terminal has its own native model controls." bind:this={modelButton} aria-label={`Model: ${selectedModel.trim() || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={modelOpen} disabled={modelBlocked} onclick={() => modelOpen = !modelOpen}>
-        <span class="value">{selectedModel.trim() || 'Agent default'}</span>
+       <button id={`${session.id}-model`} type="button" class="model-picker" title="Model for messages sent from Chat. Terminal has its own native model controls." bind:this={modelButton} aria-label={`Model: ${modelLabel(selectedModel.trim()) || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={modelOpen} disabled={modelBlocked} onclick={() => modelOpen = !modelOpen}>
+        <span class="value">{modelLabel(selectedModel.trim()) || 'Agent default'}</span>
         {#if changingModel}<span class="chev" aria-hidden="true">…</span>{:else}<span class="chev" aria-hidden="true">▾</span>{/if}
        </button>
        <button type="button" class="star" class:on={selectedIsDefault} disabled={!selectedModel.trim() || favouriteBusy || chat.connection !== 'open'} aria-pressed={selectedIsDefault} aria-label={defaultLabel(tool, selectedModel.trim(), selectedIsDefault)} title={selectedIsDefault ? `Default for new ${tool} sessions${savedEffort ? ` (${savedEffort} effort)` : ''}. Click to clear.` : `Make this the default for new ${tool} sessions${savableEffort ? `, at ${savableEffort} effort` : ''}`} onclick={() => void toggleDefault()}>

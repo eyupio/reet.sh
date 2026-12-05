@@ -455,6 +455,12 @@ func (s *server) terminalCreateError(w http.ResponseWriter, err error, uid int64
 			name = "that agent"
 		}
 		writeErrCode(w, http.StatusConflict, "launch_tool_too_old", "", "Update "+name+" on that machine to use that option.", "")
+	case errors.Is(err, terminalbroker.ErrNoChatForTool):
+		name := terminalproto.ToolName(tool)
+		if name == "" {
+			name = "That agent"
+		}
+		writeErrCode(w, http.StatusUnprocessableEntity, "no_chat_for_tool", "", name+" has no Gaffer chat. Start it in its TUI.", "")
 	case errors.Is(err, terminalbroker.ErrToolUnavailable):
 		writeErrCode(w, http.StatusUnprocessableEntity, "tool_unavailable", "tool", "reet doesn't start this agent yet.", "")
 	case errors.Is(err, terminalbroker.ErrToolNotInstalled):

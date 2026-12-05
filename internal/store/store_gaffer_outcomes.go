@@ -96,8 +96,8 @@ type GafferOutcomeStage struct {
 	EarlierInputTokens  int64 `json:"earlierInputTokens,omitempty"`
 	EarlierOutputTokens int64 `json:"earlierOutputTokens,omitempty"`
 	EarlierCachedTokens int64 `json:"earlierCachedTokens,omitempty"`
-	ContextUsed        int64 `json:"contextUsed,omitempty"`
-	ContextSize        int64 `json:"contextSize,omitempty"`
+	ContextUsed         int64 `json:"contextUsed,omitempty"`
+	ContextSize         int64 `json:"contextSize,omitempty"`
 	// AgentState and AgentActiveAt are what the stage in hand's session last
 	// reported doing and when it was last active. Live only, never saved.
 	AgentState    string `json:"agentState,omitempty"`

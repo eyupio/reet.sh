@@ -390,6 +390,9 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 			if cred.Token != "" && errors.As(err, &refused) && refused.Status == http.StatusUnauthorized {
 				return fmt.Errorf("the personal API token from %s was not accepted; enrol with an enrolment code from Machines, Add a machine, instead: %w", cred.Source, err)
 			}
+			if cred.Code != "" && errors.As(err, &refused) && refused.Status == http.StatusConflict {
+				return errors.New(refused.Message)
+			}
 			return err
 		}
 		c.ID = result.Agent.ID

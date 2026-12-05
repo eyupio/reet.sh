@@ -124,7 +124,9 @@ func TestEnrollingAgainWithACodeClearsTheMark(t *testing.T) {
 	e := newEnrolAccounts(t)
 	old, oldSecret := enrolResult(t, func() (int, string) { return e.enrol(t, "studio", "X-Reet-Token", e.token) })
 	code := e.newCode(t)
-	again, secret := enrolResult(t, func() (int, string) { return e.enrol(t, "Studio", "X-Reet-Token", code) })
+	again, secret := enrolResult(t, func() (int, string) {
+		return do(t, e.ts, "POST", "/api/v2/sync/agents", `{"host":"Studio","version":"test","replaces":"`+old.ID+`"}`, "X-Reet-Token", code)
+	})
 	if again.ID != old.ID || again.LegacyToken || again.EnrolledVia != store.EnrolledByCode || secret == oldSecret {
 		t.Fatalf("again by code: %+v", again)
 	}

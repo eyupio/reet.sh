@@ -35,10 +35,13 @@ func enrolAgain(config, code, servicePrefix string, in io.Reader, out io.Writer,
 		Agent  store.SyncAgent
 		Secret string
 	}
-	if err = agentRequest(exchange, "/api/v2/sync/agents", map[string]string{"host": c.Host, "version": version, "commit": buildCommit}, &result, version); err != nil {
+	if err = agentRequest(exchange, "/api/v2/sync/agents", map[string]string{"host": c.Host, "version": version, "commit": buildCommit, "replaces": c.ID}, &result, version); err != nil {
 		var refused controllerError
 		if errors.As(err, &refused) && refused.Status == 401 {
 			return errors.New("nothing was changed: the enrolment code was not accepted (mistyped, used already or expired). Make a new one under Machines, Add a machine")
+		}
+		if errors.As(err, &refused) && refused.Status == 409 {
+			return errors.New("nothing was changed: " + refused.Message)
 		}
 		return fmt.Errorf("nothing was changed: %w", err)
 	}

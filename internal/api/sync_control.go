@@ -76,6 +76,8 @@ func (s *server) enrollSyncAgent(w http.ResponseWriter, r *http.Request) {
 		Host    string `json:"host"`
 		Version string `json:"version"`
 		Commit  string `json:"commit"`
+		// Replaces is the id of the enrolled machine a code may enrol again in place.
+		Replaces string `json:"replaces"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -87,7 +89,7 @@ func (s *server) enrollSyncAgent(w http.ResponseWriter, r *http.Request) {
 	if code, ok := r.Context().Value(enrolCodeKey{}).(string); ok {
 		var replaced bool
 		via = store.EnrolledByCode
-		uid, a, secret, replaced, err = s.st.EnrolWithCode(auth.HashToken(code), in.Host, in.Version, in.Commit)
+		uid, a, secret, replaced, err = s.st.EnrolWithCode(auth.HashToken(code), in.Host, in.Version, in.Commit, in.Replaces)
 		if errors.Is(err, store.ErrEnrolCodeInvalid) {
 			writeErr(w, 401, badEnrolCode)
 			return

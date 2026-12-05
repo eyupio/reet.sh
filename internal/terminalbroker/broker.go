@@ -694,7 +694,11 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 	if event, ok := m.Body.(*terminalproto.ACPEvent); ok {
 		if event.Kind == "usage" {
 			// The agent's own numbers. They are kept beside the session, not in
-			// its conversation, and only for a session this account owns.
+			// its conversation, and only when it comes from the machine that
+			// runs the session: another machine's report is dropped quietly.
+			if s, err := p.b.st.TerminalSessionFor(p.key.uid, m.SessionID); err != nil || s.AgentID != p.key.agent {
+				return nil
+			}
 			if u := event.Usage; u != nil {
 				_ = p.b.st.AddTerminalSessionUsage(p.key.uid, m.SessionID, u.InputTokens, u.OutputTokens, u.CachedTokens, u.ContextUsed, u.ContextSize)
 			}

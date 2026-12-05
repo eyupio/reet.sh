@@ -2204,6 +2204,40 @@ func TestAgentCycleReconcilesFromCachedDesired(t *testing.T) {
 	}
 }
 
+// A machine whose Claude Code or OpenCode folder is set elsewhere says so in
+// its report, with or without allow-apply, so the Sync page can say which
+// agents the skills reach.
+func TestAgentCycleReportsCustomConfigRoots(t *testing.T) {
+	srv := newSkillController(t)
+	config := enrolledMachine(t, srv.URL)
+	a, aFiles := skillBundle(t, "alpha", "first")
+	srv.serve(t, a, aFiles)
+	srv.setDesired(&store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}})
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := skillCycle(t, config); err != nil {
+		t.Fatal(err)
+	}
+	if rep := srv.lastReport(t); !slices.Equal(rep.Notes, []string{"custom-xdg-config-home"}) {
+		t.Fatalf("notes %v", rep.Notes)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	if err := skillCycle(t, config); err != nil {
+		t.Fatal(err)
+	}
+	if rep := srv.lastReport(t); !slices.Equal(rep.Notes, []string{"custom-claude-config-dir"}) {
+		t.Fatalf("notes %v", rep.Notes)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	if err := skillCycle(t, config); err != nil {
+		t.Fatal(err)
+	}
+	if rep := srv.lastReport(t); len(rep.Notes) != 0 {
+		t.Fatalf("notes %v", rep.Notes)
+	}
+}
+
 // A failed install waits before it is tried again; a Retry from the
 // controller ends the wait for the names it carries, so the machine tries them
 // that cycle, and reports again even when nothing changed.

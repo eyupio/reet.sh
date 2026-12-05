@@ -28,6 +28,10 @@ type SkillReportEntry struct{ Folder, Name, State, Digest, Detail, Backup string
 type SkillReport struct {
 	Version, Blocked string
 	Entries          []SkillReportEntry
+	// Notes are codes for what is true of the machine as a whole, such as
+	// custom-claude-config-dir. An older connector sends none, and an older
+	// controller ignores them.
+	Notes []string
 }
 
 // A report an agent cut to the controller's cap ends with a failed entry of
@@ -97,11 +101,18 @@ func (s *Store) migrateSkillReports() error {
 		`CREATE TABLE IF NOT EXISTS machine_skills(user_id INTEGER NOT NULL,agent_id TEXT NOT NULL REFERENCES sync_agents(id) ON DELETE CASCADE,folder TEXT NOT NULL,name TEXT NOT NULL COLLATE NOCASE,state TEXT NOT NULL,digest TEXT NOT NULL DEFAULT '',detail TEXT NOT NULL DEFAULT '',backup TEXT NOT NULL DEFAULT '',at INTEGER NOT NULL,PRIMARY KEY(user_id,agent_id,folder,name))`,
 		// What a report says about the machine as a whole, so a report with no
 		// entries still records that it was held back.
-		`CREATE TABLE IF NOT EXISTS machine_skill_reports(user_id INTEGER NOT NULL,agent_id TEXT NOT NULL PRIMARY KEY REFERENCES sync_agents(id) ON DELETE CASCADE,version TEXT NOT NULL DEFAULT '',blocked TEXT NOT NULL DEFAULT '')`,
+		`CREATE TABLE IF NOT EXISTS machine_skill_reports(user_id INTEGER NOT NULL,agent_id TEXT NOT NULL PRIMARY KEY REFERENCES sync_agents(id) ON DELETE CASCADE,version TEXT NOT NULL DEFAULT '',blocked TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '')`,
 		`CREATE TABLE IF NOT EXISTS skill_activity(user_id INTEGER NOT NULL,at INTEGER NOT NULL,agent_id TEXT NOT NULL,name TEXT NOT NULL,action TEXT NOT NULL,detail TEXT NOT NULL DEFAULT '')`,
 		`CREATE INDEX IF NOT EXISTS skill_activity_user ON skill_activity(user_id,at)`,
 	} {
 		if _, err := s.db.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	if ok, err := hasColumn(s.db, "machine_skill_reports", "notes"); err != nil {
+		return err
+	} else if !ok {
+		if _, err = s.db.Exec(`ALTER TABLE machine_skill_reports ADD COLUMN notes TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
 		}
 	}
@@ -201,7 +212,7 @@ func (s *Store) RecordSkillReportFor(uid int64, agentID string, rep SkillReport,
 		if rep.Blocked == "allow-apply" || rep.Blocked == "locked" {
 			blocked = rep.Blocked
 		}
-		if _, err = tx.Exec(`INSERT INTO machine_skill_reports(user_id,agent_id,version,blocked) VALUES(?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET version=excluded.version,blocked=excluded.blocked`, uid, agentID, cleanReportText(rep.Version, 128), blocked); err != nil {
+		if _, err = tx.Exec(`INSERT INTO machine_skill_reports(user_id,agent_id,version,blocked,notes) VALUES(?,?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET version=excluded.version,blocked=excluded.blocked,notes=excluded.notes`, uid, agentID, cleanReportText(rep.Version, 128), blocked, joinSkillNotes(rep.Notes)); err != nil {
 			return err
 		}
 		// Before the entries are folded into one per folder and name, so the

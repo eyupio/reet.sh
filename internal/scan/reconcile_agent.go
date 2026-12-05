@@ -293,6 +293,7 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 			}
 		}
 	}
+	rep.Notes = customConfigNotes(c.Home)
 	var undelivered []string
 	sent := capSkillReport(withUnsent(rep, unsent), d.Remove)
 	if err := postSkillReport(ctx, c, config, sent, version); err != nil {
@@ -315,6 +316,19 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 		errs = append(errs, pruneBackups(c.Home, now, c.Projects, undelivered...))
 	}
 	return errors.Join(errs...)
+}
+
+// customConfigNotes are the report's notes for a Claude Code or OpenCode
+// folder set elsewhere, which reet leaves alone.
+func customConfigNotes(home string) []string {
+	custom := customConfigRoots(home)
+	var notes []string
+	for _, n := range []struct{ env, code string }{{"CLAUDE_CONFIG_DIR", store.SkillNoteCustomClaudeDir}, {"XDG_CONFIG_HOME", store.SkillNoteCustomXDGHome}} {
+		if custom[n.env] != "" {
+			notes = append(notes, n.code)
+		}
+	}
+	return notes
 }
 
 // fromTilde turns a report's ~/ path back into the path under home.

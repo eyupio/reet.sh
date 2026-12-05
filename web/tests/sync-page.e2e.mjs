@@ -18,7 +18,10 @@ function world() {
  return {
   machines: [
    machine('a-think', 'ThinkPad', 'failed', {failed:[{name:'seo-cluster', detail:'No write access to ~/.claude/skills'}, {name:'seo-profound', detail:'Disk full'}]}),
-   machine('a-elite', 'Elitebook', 'ok'),
+   machine('a-elite', 'Elitebook', 'ok', {reach:[
+    {tool:'claude', label:'Claude Code', state:'reached', note:''}, {tool:'codex', label:'Codex', state:'reached', note:''},
+    {tool:'opencode', label:'OpenCode', state:'partly', note:'OpenCode chats started by reet read $XDG_CONFIG_HOME/opencode/skills here, which reet does not write. OpenCode in a terminal gets your skills.'},
+    {tool:'antigravity', label:'Antigravity', state:'not', note:'Needs AGY 1.5.16 or newer; this machine has 1.5.0.'}]}),
    machine('a-studio', 'studio', 'offline', {online:false, lastSeen:now - 3 * 3600_000, waiting:['seo-bing', 'seo-profound']}),
    machine('a-build', 'build-box', 'paused', {paused:true}),
    machine('a-old', 'old-mac', 'needs-update', {protocol:1}),
@@ -101,6 +104,12 @@ try {
   await expect(row(page, 'ThinkPad')).toContainText('seo-cluster: No write access to ~/.claude/skills')
   await expect(row(page, 'ThinkPad')).toContainText('seo-profound: Disk full')
   await expect(row(page, 'Elitebook')).toContainText('In sync · 118 skills · connector seen 2 min ago')
+  // Which agents the machine's skills reach, and a line for each that gets them in part or not at all.
+  await expect(row(page, 'Elitebook')).toContainText('Reaches Claude Code and Codex.')
+  await expect(row(page, 'Elitebook')).toContainText('OpenCode: OpenCode chats started by reet read $XDG_CONFIG_HOME/opencode/skills here')
+  await expect(row(page, 'Elitebook')).toContainText('Antigravity: Needs AGY 1.5.16 or newer; this machine has 1.5.0.')
+  await expect(row(page, 'ThinkPad')).not.toContainText('Reaches')
+  await expect(row(page, 'studio')).not.toContainText('Reaches')
   await expect(row(page, 'studio')).toContainText("Offline · last seen 3 h ago · catches up when it's back")
   await expect(row(page, 'studio')).toContainText('Waiting: seo-bing and seo-profound.')
   await expect(row(page, 'build-box')).toContainText('Paused by you · left alone')

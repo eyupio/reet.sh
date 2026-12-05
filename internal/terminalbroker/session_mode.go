@@ -134,7 +134,7 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if !supported {
 		return ErrSessionModeUnsupported
 	}
-	if err := b.switchReady(s, to); err != nil {
+	if err := b.switchReady(s, to, caps.Capabilities); err != nil {
 		return err
 	}
 	afterSessionModeRead()
@@ -150,7 +150,7 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if done, err := switchable(s, to); done || err != nil {
 		return err
 	}
-	if err := b.switchReady(s, to); err != nil {
+	if err := b.switchReady(s, to, caps.Capabilities); err != nil {
 		return err
 	}
 	if s.Structured && b.chatBusy(uid, session) {
@@ -248,8 +248,9 @@ func switchable(s store.TerminalSession, to string) (done bool, err error) {
 
 // switchReady refuses a switch the row cannot make: either mode needs the
 // OpenCode session id, and a YOLO session moving to the OpenCode TUI is a
-// YOLO launch the account must still allow.
-func (b *Broker) switchReady(s store.TerminalSession, to string) error {
+// YOLO launch the account must still allow, and a YOLO session needs the
+// machine's YOLO switch on.
+func (b *Broker) switchReady(s store.TerminalSession, to string, caps terminalproto.Capabilities) error {
 	if !terminalproto.ValidACPSessionIDFor(s.Tool, s.ACPSessionID) {
 		if to == terminalproto.SessionModeChat {
 			return ErrSessionModeNoSession
@@ -260,6 +261,10 @@ func (b *Broker) switchReady(s store.TerminalSession, to string) error {
 	terminalYolo := to == terminalproto.SessionModeTerminal && s.Yolo
 	if terminalYolo && !b.yoloAllowed() {
 		return ErrYoloNotAllowed
+	}
+	// The machine's own YOLO switch decides in either direction.
+	if s.Yolo && !caps.Yolo {
+		return ErrYoloRefused
 	}
 	return nil
 }

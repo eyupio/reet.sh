@@ -608,3 +608,20 @@ func TestUnholdWithoutAHoldPanics(t *testing.T) {
 	}()
 	sup.unhold("session-0123456789")
 }
+
+func TestSwapYoloRefusedBeforeEitherSideStops(t *testing.T) {
+	h, _, _ := testChatHost(t)
+	sw, shells := openSwapChat(t, h)
+	h.sup.opts.YoloConsent = func() error { return errors.New("off") }
+	in := toTerminal(h.sup.opts.Home)
+	in.Yolo = true
+	if _, err := sw.swap(t.Context(), "request-swap-000001", swapSession, in); !errors.Is(err, terminalhost.ErrYoloRefused) {
+		t.Fatalf("err = %v", err)
+	}
+	if shells.createCount() != 0 {
+		t.Fatal("a terminal was started")
+	}
+	if s, ok := h.snapshot(swapSession); !ok || s.State != terminalproto.Running {
+		t.Fatalf("the chat was disturbed: %+v %v", s, ok)
+	}
+}

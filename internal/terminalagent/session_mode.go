@@ -208,6 +208,11 @@ func (a *agentSwitch) claim(ctx context.Context, sessionID string, in terminalpr
 		sup.mu.Unlock()
 		return nil, terminalhost.ManagedSession{}, terminalhost.ErrManagerClosed
 	}
+	// The same consent the create path checks, before either side is stopped.
+	if in.Yolo && (sup.opts.YoloConsent == nil || sup.opts.YoloConsent() != nil) {
+		sup.mu.Unlock()
+		return nil, terminalhost.ManagedSession{}, terminalhost.ErrYoloRefused
+	}
 	if _, busy := sup.swapping[sessionID]; busy || sup.holds[sessionID] > 0 {
 		sup.mu.Unlock()
 		return nil, terminalhost.ManagedSession{}, terminalhost.ErrOperationConflict

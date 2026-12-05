@@ -184,7 +184,7 @@ func TestSwitchBackToChatIsNotSeededBusy(t *testing.T) {
 // C4: YOLO is audited on a switch, a switch to the OpenCode TUI is a YOLO
 // launch, and it needs the account to still allow YOLO.
 func TestSwitchYoloIsAuditedAndRechecked(t *testing.T) {
-	b, _, uid, agent, machine := switchFixture(t, true)
+	b, _, uid, agent, machine := switchFixtureCaps(t, func(c *terminalproto.Capabilities) { c.SessionMode = true; c.AgentsV2 = true; c.Yolo = true })
 	plain := switchChat(t, b, uid, agent)
 	if err := b.SwitchSessionMode(t.Context(), uid, plain.ID, terminalproto.SessionModeTerminal, false); err != nil {
 		t.Fatal(err)
@@ -436,5 +436,23 @@ func TestSwitchToChatResetsTheAgentModeToTheStartMode(t *testing.T) {
 	}
 	if got := row(t, b, uid, s.ID).AgentMode; got != "act" {
 		t.Fatalf("agent mode after the round trip = %q, want the start mode act", got)
+	}
+}
+
+func TestSwitchYoloRefusedWhenTheMachineSwitchIsOff(t *testing.T) {
+	b, _, uid, agent, machine := switchFixtureCaps(t, func(c *terminalproto.Capabilities) { c.SessionMode = true; c.Yolo = false })
+	s := switchChat(t, b, uid, agent)
+	if err := b.st.SetSetting("terminal_allow_yolo", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.st.SetTerminalYoloFor(uid, s.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	before := len(machine.sent())
+	if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); !errors.Is(err, ErrYoloRefused) {
+		t.Fatalf("err = %v, want ErrYoloRefused", err)
+	}
+	if len(machine.sent()) != before || !row(t, b, uid, s.ID).Structured || !b.chatExists(uid, s.ID) {
+		t.Fatal("a refused YOLO switch reached the machine or changed the session")
 	}
 }

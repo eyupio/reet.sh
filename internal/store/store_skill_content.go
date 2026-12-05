@@ -344,7 +344,9 @@ func (s *Store) RetrySkillCopiesFor(uid int64, items []string, withoutBlocked bo
 			}
 			n, _ := res.RowsAffected()
 			cleared += int(n)
-			if _, err = tx.Exec(`DELETE FROM machine_import_requests WHERE user_id=? AND state IN ('failed','expired','cancelled','reviewing') AND json_extract(data,'$.syncSkillId') IN (SELECT reference FROM library_aliases WHERE user_id=? AND item_id=? AND kind='shelf')`, uid, uid, id); err != nil {
+			// A review waiting on reet's own capture goes too, so the machine is asked again at once; a
+			// person's own import of the skill stays in their review.
+			if _, err = tx.Exec(`DELETE FROM machine_import_requests WHERE user_id=? AND (state IN ('failed','expired','cancelled') OR (state='reviewing' AND substr(request_key,1,?)=?)) AND json_extract(data,'$.syncSkillId') IN (SELECT reference FROM library_aliases WHERE user_id=? AND item_id=? AND kind='shelf')`, uid, len(libraryCaptureKey), libraryCaptureKey, uid, id); err != nil {
 				return err
 			}
 		}
@@ -397,7 +399,7 @@ func (s *Store) RequestSkillCaptureFor(uid int64, item, agentID, p string) error
 	if _, err = s.db.Exec(`UPDATE library_items SET origin='machine' WHERE user_id=? AND id=? AND origin=''`, uid, item); err != nil {
 		return err
 	}
-	key := "capture_" + secretHash(skill+"\x00"+string(rune('0'+ended)))
+	key := libraryCaptureKey + secretHash(skill+"\x00"+string(rune('0'+ended)))
 	_, err = s.CreateRemoteImportFor(uid, RemoteImportCreate{RequestKey: key, AgentID: agentID, EnvironmentID: environment, Name: slug, SyncSkillID: skill})
 	return err
 }

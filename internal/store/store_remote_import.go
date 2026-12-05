@@ -442,7 +442,8 @@ func (s *Store) RecordRemotePreviewFor(uid int64, agent, id, instance string, p 
 			r.Digest = m.Digest
 			r.State = "approved"
 		}
-		if r.SyncSkillID != "" && !p.Allowed(nil) {
+		if ownLibraryCapture(r) && !p.Allowed(nil) {
+			// Only reet's own capture: a person's import reaches their review as it is.
 			// The person chose to copy this skill without the files reet will
 			// not hold: the machine sends the rest.
 			exclude, err := refusedFilesLeftOut(tx, uid, r, p)

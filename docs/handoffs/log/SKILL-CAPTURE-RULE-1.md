@@ -14,13 +14,17 @@ What changed.
   reet will not copy leaves the capture in review, so a person can still leave it out, and names the file, with "and
   n more" when there are several.
 - `RetrySkillCopiesFor` also forgets a capture waiting in review, so Retry asks the machine again at once.
+- Both apply only to captures reet asked for itself (request key `capture_…`, `ownLibraryCapture`). A person's own
+  import of a waiting skill also fills that skill, but reaches their review as it is: not failed, not approved with
+  files left out, no copy problem written, and Retry or Copy without it leaves it in place.
 - `skillCopyProblem` (`internal/api/skill_copies.go`) says which file a fetch refused. `healthLine` shows the reason of
   a `fetch-failed` skill instead of a fixed sentence.
 
 Checked.
 
 - `TestLibraryCopyRuleIsTheOneTheSaveUses`, `TestACaptureTheMachineCannotReadFailsAtOnceAndSaysWhy`,
-  `TestACaptureWithARefusedFileNamesTheFile`, `TestAFetchWithARefusedFileNamesTheFile` and the new `healthLine` row.
+  `TestACaptureWithARefusedFileNamesTheFile`, `TestAFetchWithARefusedFileNamesTheFile`,
+  `TestAPersonsOwnImportOfAWaitingSkillKeepsItsReview` and the new `healthLine` row.
 
 Not checked.
 

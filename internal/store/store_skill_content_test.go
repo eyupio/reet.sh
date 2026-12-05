@@ -759,3 +759,43 @@ func TestAPlainRetryOrAnotherProblemDoesNotOfferToLeaveAFileOut(t *testing.T) {
 		t.Fatalf("another problem offers no file to leave out: %+v", h[item.id])
 	}
 }
+
+// A person's own import of a skill the library lists as waiting reaches their
+// review as it is: a refused file neither fails it nor leaves the file out by
+// itself, even when the skill is set to copy without such files, and Retry or
+// Copy without it does not take the review away.
+func TestAPersonsOwnImportOfAWaitingSkillKeepsItsReview(t *testing.T) {
+	s, uid, agent, _ := observationFixture(t)
+	item := localItem(t, s, uid, agent.Host, "pdf_tools")
+	if _, err := s.ClaimRemoteImportFor(uid, agent.ID, strings.Repeat("a", 48)); err != nil {
+		t.Fatal(err)
+	}
+	req, err := s.CreateRemoteImportFor(uid, RemoteImportCreate{RequestKey: "browser_" + strings.Repeat("b", 24), AgentID: agent.ID, EnvironmentID: EnvironmentIDFor(uid, agent.Host, "agents", ""), Name: "pdf_tools"})
+	if err != nil || req.SyncSkillID != "local/pdf_tools" {
+		t.Fatalf("the import does not fill the waiting skill: %+v %v", req, err)
+	}
+	if _, err = s.ClaimRemoteImportFor(uid, agent.ID, req.Instance); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`UPDATE library_items SET copy_skip=? WHERE user_id=? AND id=?`, SkillCopySkipChosen, uid, item.id); err != nil {
+		t.Fatal(err)
+	}
+	files := append(contentFiles("pdf_tools", "body"), skillbundle.ContentFile{Path: "assets/settings.json", Data: []byte("{}")})
+	if err = s.RecordRemotePreviewFor(uid, agent.ID, req.ID, req.Instance, remotePreview(t, files)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.RemoteImportFor(uid, req.ID)
+	var problem string
+	_ = s.db.QueryRow(`SELECT copy_problem FROM library_items WHERE user_id=? AND id=?`, uid, item.id).Scan(&problem)
+	if got.State != "reviewing" || len(got.Excluded) != 0 || problem != "" {
+		t.Fatalf("state=%q excluded=%v problem=%q", got.State, got.Excluded, problem)
+	}
+	for _, without := range []bool{false, true} {
+		if _, err = s.RetrySkillCopiesFor(uid, []string{item.id}, without); err != nil {
+			t.Fatal(err)
+		}
+		if again, err := s.RemoteImportFor(uid, req.ID); err != nil || again.State != "reviewing" {
+			t.Fatalf("retry (without=%v) took the review away: %+v %v", without, again, err)
+		}
+	}
+}

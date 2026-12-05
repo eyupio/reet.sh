@@ -352,6 +352,8 @@ export async function commandHistory(id:string,signal?:AbortSignal):Promise<Comm
 export type SkillAdded = { name: string; status: 'active'; added: boolean }
 const withTimeout = (signal?: AbortSignal) => signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000)
 export async function addSessionSkill(sessionId: string, skillId: string, signal?: AbortSignal): Promise<SkillAdded> { return (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/skills/install`, { method: 'POST', body: JSON.stringify({ skill: skillId }), signal: withTimeout(signal) })).json() }
+/** Records that a skill row of the session's list was inserted, so the session and its project remember it. */
+export async function skillUsed(sessionId: string, skillId: string): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/skills/used`, { method: 'POST', body: JSON.stringify({ skillId }), signal: AbortSignal.timeout(15000) }) }
 export async function getSessionSkills(sessionId: string, signal?: AbortSignal): Promise<SessionSkills> { return (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/skills`, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) })).json() }
 /** The skills an agent would load on a machine before any session exists, for the start dialog. `chat` is a chat, not a terminal. */
 export async function machineSkills(agentId: string, tool: string, chat: boolean, signal?: AbortSignal, dir = ''): Promise<SessionSkills> {

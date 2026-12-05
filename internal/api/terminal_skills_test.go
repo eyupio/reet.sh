@@ -519,3 +519,92 @@ func TestReloadNoteIsPerAgent(t *testing.T) {
 		}
 	}
 }
+
+// pickerSkillFixture is installFixture with the library skill name imported on the
+// machine's Claude folder, and the session's own row id for it.
+func pickerSkillFixture(t *testing.T, name string) (f *installFx, rowID string, row SessionSkill) {
+	t.Helper()
+	f = installFixture(t)
+	call := func(method, path, body string) {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+f.token)
+		w := httptest.NewRecorder()
+		f.srv.ServeHTTP(w, r)
+		if w.Code != 200 && w.Code != 409 {
+			t.Fatal(path, w.Code, w.Body.String())
+		}
+	}
+	call("POST", "/api/skills", `{"input":"a/b/`+name+`"}`)
+	body, _ := json.Marshal(map[string]any{"items": []map[string]string{{"name": name, "source": "a/b", "host": f.agent.Host, "agent": "claude"}}})
+	call("POST", "/api/import", string(body))
+	r := httptest.NewRequest("GET", "/api/v2/terminal/sessions/"+f.session+"/skills", nil)
+	r.Header.Set("Origin", "https://reet.example")
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: f.cookie})
+	w := httptest.NewRecorder()
+	f.srv.ServeHTTP(w, r)
+	var out SessionSkills
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || len(out.Skills) != 1 {
+		t.Fatal(err, w.Body.String())
+	}
+	return f, out.Skills[0].ID, out.Skills[0]
+}
+
+func TestUsingAPickerSkillLeavesAReceipt(t *testing.T) {
+	f, id, row := pickerSkillFixture(t, "pdf")
+	item := f.itemNamed(t, "pdf")
+	if item.ID == "" || row.LibraryItem != item.ID {
+		t.Fatalf("row %+v does not name library item %+v", row, item)
+	}
+	path := "/api/v2/terminal/sessions/" + f.session + "/skills/used"
+	if code, raw := f.post(path, `{"skillId":"`+id+`"}`, f.cookie, "https://reet.example"); code != 204 {
+		t.Fatal(code, raw)
+	}
+	recs, err := f.st.SkillBuddyRecordsFor(f.uid, "session:"+f.session)
+	if err != nil || len(recs) != 1 {
+		t.Fatal(recs, err)
+	}
+	got := recs[0].Skill
+	if got.ID != "library:"+item.ID || got.State != "drafted" || got.Revision != item.RevisionID || got.Reason != "Inserted from Skills." || got.Name != "pdf" {
+		t.Fatalf("receipt %+v", got)
+	}
+	// Using it again keeps one receipt.
+	if code, _ := f.post(path, `{"skillId":"`+id+`"}`, f.cookie, "https://reet.example"); code != 204 {
+		t.Fatal(code)
+	}
+	if recs, _ = f.st.SkillBuddyRecordsFor(f.uid, "session:"+f.session); len(recs) != 1 {
+		t.Fatal(recs)
+	}
+	// A row that is not in the list, a bad body, no cookie and a foreign origin are refused and leave nothing.
+	for _, c := range []struct {
+		name, body, cookie, origin string
+		want                       int
+	}{
+		{"unknown row", `{"skillId":"nope"}`, f.cookie, "https://reet.example", 404},
+		{"empty row", `{"skillId":""}`, f.cookie, "https://reet.example", 404},
+		{"no cookie", `{"skillId":"` + id + `"}`, "", "https://reet.example", 401},
+		{"foreign origin", `{"skillId":"` + id + `"}`, f.cookie, "https://evil.example", 403},
+	} {
+		if code, raw := f.post(path, c.body, c.cookie, c.origin); code != c.want {
+			t.Fatalf("%s got %d %s", c.name, code, raw)
+		}
+	}
+	other, err := f.st.CreateUser("used-other@example.test", "Other", "admin", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, raw := f.post(path, `{"skillId":"`+id+`"}`, terminalLogin(t, f.st, other.ID), "https://reet.example"); code != 403 {
+		t.Fatalf("another account's session got %d %s", code, raw)
+	}
+}
+
+func TestUsingAProjectOrNewSkillLeavesNoReceipt(t *testing.T) {
+	f, _, _ := pickerSkillFixture(t, "pdf")
+	path := "/api/v2/terminal/sessions/" + f.session + "/skills/used"
+	if code, raw := f.post(path, `{"skillId":"new:thing"}`, f.cookie, "https://reet.example"); code != 404 {
+		t.Fatal(code, raw)
+	}
+	if recs, _ := f.st.SkillBuddyRecordsFor(f.uid, "session:"+f.session); len(recs) != 0 {
+		t.Fatal(recs)
+	}
+}

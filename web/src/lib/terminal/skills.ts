@@ -3,7 +3,7 @@
 // A machine skill is one reet knows on the session's machine (an Active skill, or one in a project folder); a new one is
 // New on this machine and waits for the person to Keep or Archive it. The person's own skills need no group of their
 // own, and Archived ones are not offered. An Active skill an agent cannot load on a machine is named in `missing`.
-export type SessionSkill = { id: string; name: string; description: string; source: 'machine' | 'new'; agent: string; native: boolean; onMachine: boolean; invocation: string }
+export type SessionSkill = { id: string; name: string; description: string; source: 'machine' | 'new'; agent: string; native: boolean; onMachine: boolean; invocation: string; libraryItem?: string }
 export type SessionSkills = { skills: SessionSkill[]; machineSeen: number; host: string; agentId?: string; note?: string; missing?: string[]; syncState?: string; changed?: string[]; reload?: string }
 /** A slash command the agent announced for Chat. The text is the agent's own: untrusted, rendered as text only. */
 export type ChatCommand = { name: string; description: string; hint: string }

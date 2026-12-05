@@ -105,6 +105,17 @@ test('addSessionSkill', async () => {
   assert.equal(api.cancelSessionSkillInstall, undefined)
 })
 
+test('skillUsed posts the picked row and resolves on 204', async () => {
+  const calls = []
+  globalThis.fetch = async (url, init = {}) => { calls.push({ url, init }); return new Response(null, { status: 204 }) }
+  assert.equal(await api.skillUsed('s/1', 'row-1'), undefined)
+  assert.equal(calls[0].url, '/api/v2/terminal/sessions/s%2F1/skills/used')
+  assert.equal(calls[0].init.method, 'POST')
+  assert.deepEqual(JSON.parse(calls[0].init.body), { skillId: 'row-1' })
+  fetchReplying(404, { error: 'That skill is not in this session\'s list.' })
+  await assert.rejects(api.skillUsed('s1', 'gone'))
+})
+
 const cmd = (name, over) => ({ name, description: `${name} things`, hint: '', ...over })
 
 test('groupCommands lists the agent first group, filters by name or description, and drops repeats', () => {

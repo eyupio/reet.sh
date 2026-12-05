@@ -269,6 +269,48 @@ func (s *server) buddyReferences(uid int64, sessionID string, skills []skillbudd
 	referencesFor(out.Skills, skills)
 }
 
+// buddyProjectFirst puts the skills used in the session's project before, two at
+// most, ahead of the recommendations the task gave, keeping the list at four. A
+// session with no project, or a project nobody used a skill in, is unchanged.
+func (s *server) buddyProjectFirst(uid int64, sessionID string, catalogue, shown []skillbuddy.Skill) []skillbuddy.Skill {
+	if sessionID == "" {
+		return shown
+	}
+	session, err := s.st.TerminalSessionFor(uid, sessionID)
+	if err != nil || session.ProjectID == nil {
+		return shown
+	}
+	used, err := s.st.SkillBuddyProjectSkillsFor(uid, *session.ProjectID, sessionID)
+	if err != nil || len(used) == 0 {
+		return shown
+	}
+	listed := map[string]bool{}
+	for _, sk := range shown {
+		listed[sk.ID] = true
+	}
+	var lead []skillbuddy.Skill
+	for _, id := range used {
+		if len(lead) == 2 {
+			break
+		}
+		if listed[id] {
+			continue
+		}
+		for _, sk := range catalogue {
+			if sk.ID == id && !sk.Disabled {
+				sk.Reason = "Used in this project before."
+				lead = append(lead, sk)
+				break
+			}
+		}
+	}
+	out := append(lead, shown...)
+	if len(out) > 4 {
+		out = out[:4]
+	}
+	return out
+}
+
 func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 	var in buddyContext
 	if !terminalJSON(w, r, &in) {
@@ -290,7 +332,7 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 		prefs = skillbuddy.SkillPreferences{}
 	}
 	resolved := skillbuddy.Resolve(skillbuddy.MatchContext{Task: task, Stage: stage}, catalogue, prefs)
-	recommendations := resolved.Shown()
+	recommendations := s.buddyProjectFirst(uid, in.SessionID, catalogue, resolved.Shown())
 	if err = s.st.RecordSkillBuddySuggestionsFor(uid, scope, in.SessionID, stage, recommendations); err != nil {
 		writeErr(w, 500, "Suggestions could not be saved.")
 		return

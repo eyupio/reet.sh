@@ -29,7 +29,7 @@
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import '@xterm/xterm/css/xterm.css'
   import { TerminalConnection, type ConnectionState } from './connection'
-  import { terminalArchivable, terminalClosed, terminalUpload, refusalSentence, getSessionSkills, type TerminalSession } from './api'
+  import { terminalArchivable, terminalClosed, terminalUpload, refusalSentence, getSessionSkills, skillUsed, type TerminalSession } from './api'
   import { terminalShortcut } from './keyboard'
   import { activeModifiers, afterKey, arrowKeys, barKeys, BAR_KEYS_BEFORE_MODIFIERS, keyGroups, modifiers, noModifiers, repeats, REPEAT_AFTER, REPEAT_EVERY, tapModifier, withModifiers, type Held, type Modifier, type VirtualKey } from './virtualKeys'
   import { terminalScrolling } from './scrolling'
@@ -187,7 +187,9 @@
   async function pickSkill(skill:SessionSkill){
     const intended=generation;skillsLife?.abort();skillsLife=undefined;skillsOpen=false;skillsLoading=false;await tick()
     if(!alive||intended!==generation||!live){feedback='Connection changed. Open Skills again after reconnecting; nothing was inserted.';return}
-    paste(skill.invocation,false);restoreFocus()
+    paste(skill.invocation,false)
+    if(!feedback)void skillUsed(session.id,skill.id).catch(()=>{})
+    restoreFocus()
   }
   async function insertHistory(text:string,run:boolean){
     const intended=generation;scrollbackOpen=false;if(!run){historyOpen=false;await tick()}

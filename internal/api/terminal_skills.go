@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/agentupdate"
+	"github.com/eyupio/reet.sh/internal/skillbuddy"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -37,6 +38,9 @@ type SessionSkill struct {
 	Native      bool   `json:"native"`
 	OnMachine   bool   `json:"onMachine"`
 	Invocation  string `json:"invocation"`
+	// LibraryItem is the library item behind a library skill, "" for a skill
+	// the library does not hold.
+	LibraryItem string `json:"libraryItem,omitempty"`
 }
 
 // SessionSkills is the catalogue offered for one session.
@@ -241,7 +245,7 @@ func buildSessionSkills(reads []string, host, dir, agentID string, skills []stor
 				break
 			}
 		}
-		offer(SessionSkill{ID: sk.ID, Name: sk.Name, Description: sk.Description, Source: "machine", Agent: agent, Native: hasNative, OnMachine: true}, sk.Description)
+		offer(SessionSkill{ID: sk.ID, Name: sk.Name, Description: sk.Description, Source: "machine", Agent: agent, Native: hasNative, OnMachine: true, LibraryItem: sk.LibraryItemID}, sk.Description)
 	}
 	// The session's project's own skills, as the machine observes them: they
 	// belong to the repository, so the library has no item of them and they
@@ -489,4 +493,54 @@ func (s *server) resolvedMachineHost(uid int64, agentID string) (string, error) 
 		}
 	}
 	return "", nil
+}
+
+// terminalSkillUsed records that a person inserted a skill from the session's
+// Skills list, so the session shows it was used and the project's next session
+// leads with it. skillId is a row of the session's own list; a row that is not
+// there answers 404, and a row with no library item (a project or New skill)
+// answers 204 with nothing recorded.
+func (s *server) terminalSkillUsed(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		SkillID string `json:"skillId"`
+	}
+	if !terminalJSON(w, r, &in) {
+		return
+	}
+	uid := s.uid(r)
+	id := r.PathValue("id")
+	session, agentID, host, err := s.sessionMachine(uid, id)
+	if err != nil {
+		terminalError(w, err)
+		return
+	}
+	list, err := s.sessionSkillsFor(uid, session.Tool, session.Structured, agentID, host, session.Dir)
+	if err != nil {
+		terminalError(w, err)
+		return
+	}
+	var row *SessionSkill
+	for i := range list.Skills {
+		if in.SkillID != "" && list.Skills[i].ID == in.SkillID {
+			row = &list.Skills[i]
+			break
+		}
+	}
+	if row == nil {
+		writeErr(w, 404, "That skill is not in this session's list.")
+		return
+	}
+	if row.LibraryItem != "" {
+		item, err := s.st.LibraryItemFor(uid, row.LibraryItem)
+		if err != nil {
+			writeErr(w, 404, "That skill is not in your library.")
+			return
+		}
+		sk := skillbuddy.Skill{ID: "library:" + item.ID, Name: item.Name, Source: "personal", Revision: item.RevisionID, Reason: "Inserted from Skills.", State: "drafted"}
+		if err = s.st.RecordSkillBuddyFor(uid, "session:"+session.ID, session.ID, "", sk); err != nil {
+			writeErr(w, 500, "The skill could not be recorded.")
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

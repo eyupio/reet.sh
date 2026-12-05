@@ -6,6 +6,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -458,5 +459,63 @@ func TestATooLongSkillNotOnTheMachineIsRefusedByName(t *testing.T) {
 	}
 	if code, _, body = choose("drafted", nil); code != 400 {
 		t.Fatalf("plain %d %s", code, body)
+	}
+}
+
+func TestSkillsUsedInAProjectLeadItsNextSession(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	project, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent.ID, Dir: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func(extra map[string]any) string {
+		t.Helper()
+		body := map[string]any{"tool": "opencode", "structured": true, "trust": true, "dir": "/tmp", "title": "Plain work"}
+		for k, v := range extra {
+			body[k] = v
+		}
+		code, session, raw := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), body))
+		if code != 200 {
+			t.Fatalf("create %d %s", code, raw)
+		}
+		return session["id"].(string)
+	}
+	base := ""
+	if _, err = f.st.SaveLibraryContentFor(f.uid, "", store.PrivateSkillWrite{RequestID: strings.Repeat("d", 32), ExpectedBase: &base, Name: "house-style", Files: []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte("---\nname: house-style\ndescription: House style\n---\nKeep to it.")}}}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := f.st.LibraryFor(f.uid)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("library %v %+v", err, items)
+	}
+	used := "library:" + items[0].ID
+	first := start(map[string]any{"projectId": project.ID})
+	if err = f.st.RecordSkillBuddyFor(f.uid, "session:"+first, first, "", skillbuddy.Skill{ID: used, Name: "house-style", Source: "personal", State: "drafted"}); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(session string) (got []string, reasons map[string]string) {
+		t.Helper()
+		code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", map[string]any{"sessionId": session})
+		if code != 200 {
+			t.Fatalf("recommend %d %s", code, raw)
+		}
+		reasons = map[string]string{}
+		for _, v := range out["skills"].([]any) {
+			m := v.(map[string]any)
+			got = append(got, m["id"].(string))
+			reasons[m["id"].(string)], _ = m["reason"].(string)
+		}
+		if len(got) > 4 {
+			t.Fatalf("more than four: %v", got)
+		}
+		return
+	}
+	second := start(map[string]any{"projectId": project.ID})
+	got, reasons := ids(second)
+	if len(got) == 0 || got[0] != used || reasons[used] != "Used in this project before." {
+		t.Fatalf("project skill not first: %v %v", got, reasons)
+	}
+	if got, _ = ids(start(nil)); slices.Contains(got, used) {
+		t.Fatalf("a session outside the project was led by it: %v", got)
 	}
 }

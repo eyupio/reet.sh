@@ -1,0 +1,246 @@
+package api
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/eyupio/reet.sh/internal/gaffer"
+	"github.com/eyupio/reet.sh/internal/skillbuddy"
+	"github.com/eyupio/reet.sh/internal/skillbundle"
+	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
+)
+
+// stageLibrarySkill saves a personal skill with the given body and returns the
+// id a stage loads it by.
+func stageLibrarySkill(t *testing.T, st *store.Store, name, body string) string {
+	t.Helper()
+	base := ""
+	text := "---\nname: " + name + "\ndescription: about " + name + "\n---\n" + body + "\n"
+	if _, err := st.SaveLibraryContentFor(1, "", storeWrite(name, skillbundle.ContentFile{Path: "SKILL.md", Data: []byte(text)}, &base)); err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.LibraryFor(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items {
+		if it.Name == name {
+			return "library:" + it.ID
+		}
+	}
+	t.Fatalf("skill %q was not saved", name)
+	return ""
+}
+
+// recommendationRow is the row for a skill in a stage's recommendations answer.
+func recommendationRow(t *testing.T, raw, id string) (state string, editable bool, found bool) {
+	t.Helper()
+	var got struct {
+		Skills []struct {
+			ID    string `json:"id"`
+			State string `json:"state"`
+		} `json:"skills"`
+		Editable bool `json:"editable"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, sk := range got.Skills {
+		if sk.ID == id {
+			return sk.State, got.Editable, true
+		}
+	}
+	return "", got.Editable, false
+}
+
+func TestSkillsAttachedAtApprovalLeaveReceipts(t *testing.T) {
+	st, srv, owner, project, _ := pathwayStart(t)
+	id := stageLibrarySkill(t, st, "pinned-review", "Check the tenant boundary.")
+	if _, err := st.SaveSkillPreferencesFor(1, skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{{SkillID: id, Stage: "review"}}}); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"objective":"Tidy the logs.","projectId":"` + project + `","tool":"opencode","maxReviews":8,"hours":24,"confirmed":true,"sessions":[{"title":"Logs","prompt":"Tidy the logs. Do not merge.","stages":[{"kind":"code"},{"kind":"review"},{"kind":"pr"}]}]}`
+	code, got := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes", body)
+	if code != 201 {
+		t.Fatalf("start: %d %s", code, got)
+	}
+	var o struct {
+		ID       string
+		Sessions []struct{ Key string }
+	}
+	if err := json.Unmarshal([]byte(got), &o); err != nil {
+		t.Fatal(err)
+	}
+	key := o.Sessions[0].Key
+	if !stageSkillShown(t, st, o.ID, key, 1, id) {
+		t.Fatal("no receipt for the pinned skill on the review stage")
+	}
+	code, got = gafferClient(t, owner, srv, "POST", "/api/v2/skill-buddy/recommendations", `{"outcomeId":"`+o.ID+`","pipeline":"`+key+`","stage":1}`)
+	if code != 200 {
+		t.Fatalf("recommendations: %d %s", code, got)
+	}
+	state, editable, found := recommendationRow(t, got, id)
+	if !found || state != "selected" || !editable {
+		t.Fatalf("the pinned skill's row: found %v state %q editable %v: %s", found, state, editable, got)
+	}
+}
+
+// reviewStageOutcome is an outcome made before receipts were left for every
+// skill: its review stage holds the built-in review skill and has no receipt.
+func reviewStageOutcome(t *testing.T, f *launchAPI, id string) store.GafferOutcome {
+	t.Helper()
+	review := reviewBuiltin()
+	review.State = ""
+	o, err := f.st.CreateGafferOutcomeFor(f.uid, store.GafferOutcome{ID: id, Objective: "Ship the fix", Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Fix login", Prompt: "Fix login and verify it", Stages: []store.GafferOutcomeStage{{Kind: "code"}, {Kind: "review", SkillGuidance: []skillbuddy.Skill{review}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
+func TestAStageWithNoReceiptStillShowsItsSkills(t *testing.T) { // an outcome made before receipts, or one purged after 90 days
+	f := launchAPIFixture(t, chatCaps())
+	o := reviewStageOutcome(t, f, strings.Repeat("c", 32))
+	ctx := map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 1}
+	code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", ctx)
+	if code != 200 {
+		t.Fatalf("recommendations %d %s", code, raw)
+	}
+	if state, _, found := recommendationRow(t, raw, "builtin:review"); !found || state != "selected" {
+		t.Fatalf("the held skill's row: found %v state %q: %s", found, state, raw)
+	}
+	ctx["skillId"], ctx["action"] = "builtin:review", "dismissed"
+	if code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", ctx); code != 200 {
+		t.Fatalf("dismiss %d %s", code, raw)
+	}
+	o, _ = f.st.GafferOutcomeFor(f.uid, o.ID)
+	if n := len(o.Sessions[0].Stages[1].SkillGuidance); n != 0 {
+		t.Fatalf("the stage still holds %d skills", n)
+	}
+	// The stage no longer holds it, so the dismissed receipt is not a held row.
+	_, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 1})
+	if state, _, found := recommendationRow(t, raw, "builtin:review"); found && state == "selected" {
+		t.Fatalf("a removed skill still reads as chosen: %s", raw)
+	}
+}
+
+func TestAReceiptForASkillTheStageDoesNotHoldIsNotChosen(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	o := reviewStageOutcome(t, f, strings.Repeat("e", 32))
+	// Take the skill off the stage behind the receipt's back.
+	if _, err := f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(n *store.GafferOutcome) bool {
+		n.Sessions[0].Stages[1].SkillGuidance = nil
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sk := reviewBuiltin()
+	sk.State = "selected"
+	if err := f.st.RecordSkillBuddyFor(f.uid, "factory:"+o.ID+":a:1", "", "review", sk); err != nil {
+		t.Fatal(err)
+	}
+	_, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 1})
+	if state, _, found := recommendationRow(t, raw, "builtin:review"); found && state != "suggested" {
+		t.Fatalf("a receipt for a skill the stage does not hold shows as %q: %s", state, raw)
+	}
+}
+
+func TestInspectGivesTheCurrentTextOfAChangedSkill(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	o := reviewStageOutcome(t, f, strings.Repeat("b", 32))
+	// The stage was sent back: the skill it holds is the one chosen at revision 1.
+	body := map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 1, "skillId": "builtin:review", "action": "selected", "revision": "1"}
+	if code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", body); code != 200 {
+		t.Fatalf("choose %d %s", code, raw)
+	}
+	inspect := map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 1, "skillId": "builtin:review", "action": "inspect"}
+	code, same, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", inspect)
+	if code != 200 {
+		t.Fatalf("inspect %d %s", code, raw)
+	}
+	if _, given := same["changed"]; given {
+		t.Fatalf("an unchanged skill says it changed: %s", raw)
+	}
+	changed := reviewBuiltin()
+	changed.Instructions = "Different future guidance."
+	changed.Revision = "2"
+	config, _ := json.Marshal(buddySystemConfig{Version: 1, Overrides: []skillbuddy.Skill{changed}})
+	if err := f.st.SetSetting(buddySystemKey, string(config)); err != nil {
+		t.Fatal(err)
+	}
+	code, got, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", inspect)
+	if code != 200 {
+		t.Fatalf("inspect %d %s", code, raw)
+	}
+	skill, _ := got["skill"].(map[string]any)
+	if got["changed"] != true || skill["revision"] != "2" || !strings.Contains(got["text"].(string), "Different future guidance.") || len(got) != 3 {
+		t.Fatalf("inspect of a changed skill: %s", raw)
+	}
+	// Choosing the current revision replaces the held copy, it does not add a second.
+	body["revision"] = "2"
+	if code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", body); code != 200 {
+		t.Fatalf("choose current %d %s", code, raw)
+	}
+	o, _ = f.st.GafferOutcomeFor(f.uid, o.ID)
+	held := o.Sessions[0].Stages[1].SkillGuidance
+	if len(held) != 1 || held[0].Revision != "2" {
+		t.Fatalf("the stage holds %+v", held)
+	}
+	// A stage that is not editable shows the stored text as before.
+	o, _ = f.st.GafferOutcomeFor(f.uid, o.ID)
+	if _, err := f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(n *store.GafferOutcome) bool {
+		n.Sessions[0].Stages[1].State = "running"
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	config, _ = json.Marshal(buddySystemConfig{Version: 2, Overrides: []skillbuddy.Skill{func() skillbuddy.Skill { c := changed; c.Revision = "3"; return c }()}})
+	if err := f.st.SetSetting(buddySystemKey, string(config)); err != nil {
+		t.Fatal(err)
+	}
+	code, got, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", inspect)
+	if _, given := got["changed"]; code != 200 || given {
+		t.Fatalf("a stage that cannot change says it can: %d %s", code, raw)
+	}
+	if skill, _ = got["skill"].(map[string]any); skill["revision"] != "2" {
+		t.Fatalf("the stored text was not shown: %s", raw)
+	}
+}
+
+func TestAReaskedLaunchStillMarksSkillsPrepared(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	scope := "factory:" + strings.Repeat("a", 32) + ":a:0"
+	sk := reviewBuiltin()
+	sk.State = "selected"
+	if err := f.st.RecordSkillBuddyFor(f.uid, scope, "", "code", sk); err != nil {
+		t.Fatal(err)
+	}
+	starter := outcomeStarter{f.srv.s}
+	launch := gaffer.OutcomeLaunch{AgentID: f.agent.ID, RequestID: terminalbroker.ID(), Title: "Export API", Tool: "opencode", Dir: "/tmp", Trust: true, Prompt: "Add the CSV export endpoint.", SkillScope: scope}
+	session, _, err := starter.StartOutcomeSession(t.Context(), f.uid, launch)
+	if err != nil || session == "" {
+		t.Fatalf("start: %q %v", session, err)
+	}
+	receipt := func() (string, string) {
+		rows, err := f.st.SkillBuddyRecordsFor(f.uid, scope)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("receipts: %v %v", rows, err)
+		}
+		return rows[0].Skill.State, rows[0].SessionID
+	}
+	if state, got := receipt(); state != "prepared" || got != session {
+		t.Fatalf("after the start: %q %q", state, got)
+	}
+	if err = f.st.RecordSkillBuddyFor(f.uid, scope, "", "code", sk); err != nil {
+		t.Fatal(err)
+	}
+	again, _, err := starter.StartOutcomeSession(t.Context(), f.uid, launch)
+	if err != nil || again != session {
+		t.Fatalf("start again: %q %v", again, err)
+	}
+	if state, got := receipt(); state != "prepared" || got != session {
+		t.Fatalf("after the second start: %q %q", state, got)
+	}
+}

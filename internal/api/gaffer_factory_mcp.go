@@ -814,7 +814,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		if existing, eerr := s.gafferProviders.Outcome(uid, rid); eerr == nil {
 			return map[string]any{"outcome": mcpOutcomeRow(existing, s.mcpGoals(uid)), "applied": false, "note": "This request_id already started this outcome. Nothing more was started. " + mcpOutcomeMore}, nil
 		}
-		in, pathway, ignored, chose, perr := s.mcpStartInput(uid, access, args)
+		in, _, ignored, chose, perr := s.mcpStartInput(uid, access, args)
 		if perr != nil {
 			return nil, perr
 		}
@@ -824,7 +824,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		id = o.ID
 		delivery = slices.ContainsFunc(in.Sessions, func(p gaffer.OutcomeSession) bool { return len(p.Criteria) > 0 })
 		if err == nil {
-			s.recordPathwaySkills(uid, pathway, o, len(in.Sessions))
+			s.recordAddedSkills(uid, o, len(in.Sessions))
 		}
 	case "reet_add_pipelines":
 		_, pathwayName, pipelines, crew, perr := s.mcpPipelinesFor(uid, name, args, id)
@@ -837,7 +837,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		if crewIgnored && access.Connection.ChooseCrew {
 			return nil, errors.New("reet_add_pipelines takes no crew: added pipelines run on the crew the outcome resolves for them. Remove crew: from the work order and give the stages a tier with tiers: instead. Nothing was added.")
 		}
-		pathway, perr := s.mcpUsePathway(uid, pathwayName, pipelines)
+		_, perr = s.mcpUsePathway(uid, pathwayName, pipelines)
 		if perr != nil {
 			return nil, perr
 		}
@@ -849,7 +849,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		o, err = s.gafferProviders.AddPipelines(uid, id, gaffer.AddPipelinesInput{Confirmed: true, Sessions: pipelines})
 		delivery = slices.ContainsFunc(pipelines, func(p gaffer.OutcomeSession) bool { return len(p.Criteria) > 0 })
 		if err == nil {
-			s.recordPathwaySkills(uid, pathway, o, len(pipelines))
+			s.recordAddedSkills(uid, o, len(pipelines))
 		}
 	case "reet_send_pipeline_back":
 		// A stage sent back starts again, so the same call made twice would
@@ -1160,10 +1160,11 @@ func (s *server) mcpChooseStageSkill(uid int64, id, key string, args map[string]
 		return cur, nil, errors.New("Pass skill_id, the id of a skill from reet_recommend_skills. Nothing was changed.")
 	}
 	in := buddyContext{OutcomeID: id, Pipeline: key, Stage: at, SkillID: str("skill_id"), Action: action, Revision: str("revision")}
-	scope, kind, _, editable, err := s.buddyScope(uid, in)
+	place, err := s.buddyScope(uid, in)
 	if err != nil {
 		return cur, nil, errors.New(err.Error() + " Nothing was changed.")
 	}
+	scope, kind, editable := place.scope, place.stage, place.editable
 	if !editable {
 		switch {
 		case cur.ArchivedAt > 0:

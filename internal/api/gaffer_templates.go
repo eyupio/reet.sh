@@ -149,11 +149,11 @@ func (s *server) usePathway(uid int64, pathway string, sessions []gaffer.Outcome
 	return s.gafferProviders.UsePathway(uid, pathway, sessions, s.templateSkills(uid))
 }
 
-// recordPathwaySkills puts the skills of the last added pipelines, which
-// came from a pathway, in their stages' Skills panels. What was added is
-// appended, so it is the last of the outcome's pipelines.
-func (s *server) recordPathwaySkills(uid int64, pathway string, o store.GafferOutcome, added int) {
-	if pathway != "" && len(o.Sessions) >= added {
+// recordAddedSkills puts the skills of the last added pipelines, whether a
+// pathway, a pin, a tag or the crew gave them, in their stages' Skills panels.
+// What was added is appended, so it is the last of the outcome's pipelines.
+func (s *server) recordAddedSkills(uid int64, o store.GafferOutcome, added int) {
+	if len(o.Sessions) >= added {
 		s.recordStageSkills(uid, o.ID, o.Sessions[len(o.Sessions)-added:])
 	}
 }

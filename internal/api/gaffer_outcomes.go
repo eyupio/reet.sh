@@ -153,7 +153,7 @@ func (s *server) gafferOutcomeCreate(w http.ResponseWriter, r *http.Request) {
 		gafferOutcomeError(w, err)
 		return
 	}
-	s.recordPathwaySkills(s.uid(r), in.Pathway, o, len(in.Sessions))
+	s.recordAddedSkills(s.uid(r), o, len(in.Sessions))
 	s.eventRequest(r, "gaffer-outcome-approved", "", map[string]any{"outcome": o.ID, "sessions": len(o.Sessions), "machine": o.AgentID, "projectId": o.ProjectID, "tool": o.Tool, "yolo": o.Yolo})
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 201, o)
@@ -672,7 +672,7 @@ func (s *server) gafferOutcomeAdd(w http.ResponseWriter, r *http.Request) {
 		gafferOutcomeError(w, err)
 		return
 	}
-	s.recordPathwaySkills(s.uid(r), in.Pathway, o, len(in.Sessions))
+	s.recordAddedSkills(s.uid(r), o, len(in.Sessions))
 	s.eventRequest(r, "gaffer-pipelines-added", "", map[string]any{"outcome": o.ID, "sessions": len(in.Sessions)})
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, o)
@@ -855,10 +855,13 @@ func (o outcomeStarter) StartOutcomeSession(ctx context.Context, uid int64, in g
 	}
 	if started {
 		s.auditTerminalLaunch(uid, in.AgentID, create, session)
-		if in.SkillScope != "" {
-			if err := s.st.SkillBuddyPreparedFor(uid, in.SkillScope, session.ID); err != nil {
-				s.event(uid, "skills", "skill-receipt-failed", "", map[string]any{"scope": in.SkillScope})
-			}
+	}
+	// A start asked for again comes back with the session the first one made,
+	// and its stage's skills are marked all the same: the first answer may have
+	// been lost before they were.
+	if in.SkillScope != "" {
+		if err := s.st.SkillBuddyPreparedFor(uid, in.SkillScope, session.ID); err != nil {
+			s.event(uid, "skills", "skill-receipt-failed", "", map[string]any{"scope": in.SkillScope})
 		}
 	}
 	if in.LinkProjectID != "" {

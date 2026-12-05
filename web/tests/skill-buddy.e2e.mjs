@@ -26,8 +26,13 @@ try{
    '/api/v2/gaffer/outcomes':{outcomes:[outcome]},
    '/api/v2/gaffer/providers':{providers:[],presets:[],available:true,canUseLocal:true,maxProviders:12},
    // Unslop starts removed from the stage: it must still be listed and selectable again.
-   '/api/v2/skill-buddy/recommendations':r=>{const body=r.postDataJSON();return{skills:[{...unslop,instructions:undefined,state:choices.some(c=>c.action==='selected')?'selected':'dismissed'},{...unslop,id:'library:big-audit',name:'Big audit',source:'personal',revision:'r1',reason:'Matches audit in this task.',instructions:undefined,cannotLoad:tooLarge}],stage:stages[body.stage??0].kind,editable:(body.stage??0)>0,scope:`factory:outcome:a:${body.stage??0}`,warnings:['The pin for library:archived-skill was skipped: that skill is not available here.']}},
-   '/api/v2/skill-buddy/choose':r=>{const body=r.postDataJSON();choices.push(body);return{text:unslop.instructions,skill:unslop}},
+   '/api/v2/skill-buddy/recommendations':r=>{const body=r.postDataJSON();
+    // The review stage was sent back: it holds a skill its earlier start already prepared, edited since.
+    if(body.stage===2)return{skills:[{...review,instructions:undefined,state:'prepared'}],stage:'review',editable:true,scope:`factory:outcome:a:2`}
+    return{skills:[{...unslop,instructions:undefined,state:choices.some(c=>c.action==='selected')?'selected':'dismissed'},{...unslop,id:'library:big-audit',name:'Big audit',source:'personal',revision:'r1',reason:'Matches audit in this task.',instructions:undefined,cannotLoad:tooLarge}],stage:stages[body.stage??0].kind,editable:(body.stage??0)>0,scope:`factory:outcome:a:${body.stage??0}`,warnings:['The pin for library:archived-skill was skipped: that skill is not available here.']}},
+   '/api/v2/skill-buddy/choose':r=>{const body=r.postDataJSON();choices.push(body)
+    if(body.action==='inspect'&&body.skillId==='builtin:review')return{text:'Trace changed behaviour, then report findings with evidence.',skill:{...review,revision:'2'},changed:true}
+    return{text:unslop.instructions,skill:unslop}},
   }})
   await w.page.goto(base+'/skill-insights')
   await expect(w.page.getByRole('heading',{name:'Skill insights',exact:true})).toBeVisible()
@@ -76,6 +81,28 @@ try{
   expect(choices.at(-1)).toMatchObject({outcomeId:outcome.id,pipeline:'a',stage:1,skillId:'builtin:unslop',action:'selected',revision:'reet-adaptation-1'})
   expect(await w.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
   await w.page.screenshot({path:`${shots}/factory-${width}-${theme}.png`,fullPage:true})
+
+  // A prepared skill on a stage sent back can be read, removed, or moved to its current version.
+  await w.page.locator('.detail .stages button').nth(2).click()
+  await w.page.keyboard.press('Escape')
+  await expect(buddy.getByRole('heading',{name:'Skills for review'})).toBeVisible()
+  const open=buddy.getByRole('button',{name:'See skills',exact:true})
+  if(await open.count())await open.click()
+  await expect(buddy.locator('.origin').first()).toHaveText('Reet built-in · Opening prompt prepared')
+  const remove=buddy.getByRole('button',{name:'Remove',exact:true})
+  await expect(remove).toBeVisible()
+  if(width<500)expect((await remove.boundingBox()).height).toBeGreaterThanOrEqual(44)
+  await buddy.getByRole('button',{name:'Read guidance',exact:true}).click()
+  await expect(buddy.getByText('This skill has changed since it was chosen. This is its current guidance.')).toBeVisible()
+  await expect(buddy.locator('pre')).toContainText('report findings with evidence')
+  expect(await w.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  await w.page.screenshot({path:`${shots}/factory-sent-back-${width}-${theme}.png`,fullPage:true})
+  await buddy.getByRole('button',{name:'Use the current version',exact:true}).click()
+  await expect(buddy.getByRole('status')).toContainText('Selected')
+  expect(choices.at(-1)).toMatchObject({outcomeId:outcome.id,pipeline:'a',stage:2,skillId:'builtin:review',action:'selected',revision:'2'})
+  await buddy.getByRole('button',{name:'Remove',exact:true}).click()
+  await expect(buddy.getByRole('status')).toContainText('Removed from this stage.')
+  expect(choices.at(-1)).toMatchObject({outcomeId:outcome.id,pipeline:'a',stage:2,skillId:'builtin:review',action:'dismissed'})
   expect(w.errors).toEqual([])
   await w.context.close()
  }

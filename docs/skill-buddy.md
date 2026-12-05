@@ -30,6 +30,15 @@ pins the reviewed guidance to its plan. Select up to two small skills, totalling
 when it starts, with the existing stage boundary and merge policy retained.
 Changing a system skill later does not change instructions already selected.
 
+The panel lists what the stage holds, however the skill got there: chosen on
+the page, set by a pathway, or attached at approval from a pin, a tag or the
+crew's verify skills. An outcome made before skills left receipts shows them
+too, because the stage's own record decides what is listed. **Remove** takes a
+held skill off while the stage can still be changed, that is until it starts.
+When a skill has been edited since it was chosen, **Read guidance** shows its
+current text with **Use the current version**, which replaces the held copy
+with it; the stage never holds two copies.
+
 A stage that has started cannot have its opening prompt rewritten. Follow its
 session link and add guidance there. A completed stage remains readable.
 

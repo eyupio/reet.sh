@@ -31,7 +31,20 @@ func (s *server) registerSkillBuddy(mux *http.ServeMux) {
 	s.registerSkillPreferences(mux)
 }
 
-func (s *server) buddyScope(uid int64, in buddyContext) (scope, stage, task string, editable bool, err error) {
+// buddyPlace is where a choice is made: a session, or one stage of a Factory
+// pipeline. For a stage, held is what the stored stage holds (the one record of
+// what its worker is sent), own the bytes of the stage's own prompt and brief,
+// and criteria the pipeline's acceptance criteria. All three are empty for a
+// session.
+type buddyPlace struct {
+	scope, stage, task string
+	editable           bool
+	held               []skillbuddy.Skill
+	own                int
+	criteria           []string
+}
+
+func (s *server) buddyScope(uid int64, in buddyContext) (at buddyPlace, err error) {
 	if len(in.Task) > 4000 || (in.SessionID == "") == (in.OutcomeID == "") {
 		err = errors.New("Choose one session or Factory stage.")
 		return
@@ -42,9 +55,9 @@ func (s *server) buddyScope(uid int64, in buddyContext) (scope, stage, task stri
 		if err != nil {
 			return
 		}
-		scope = "session:" + row.ID
-		task = row.Title + " " + in.Task
-		editable = (row.State == "running" || row.State == "creating")
+		at.scope = "session:" + row.ID
+		at.task = row.Title + " " + in.Task
+		at.editable = (row.State == "running" || row.State == "creating")
 		// A Factory session uses its actual stage, not a guess from its title.
 		outcomes, e := s.st.GafferOutcomesFor(uid)
 		if e != nil {
@@ -55,10 +68,10 @@ func (s *server) buddyScope(uid int64, in buddyContext) (scope, stage, task stri
 			for _, p := range o.Sessions {
 				for _, st := range p.Stages {
 					if st.SessionID == row.ID {
-						stage = st.Kind
-						task += " " + p.Title
+						at.stage = st.Kind
+						at.task += " " + p.Title
 						if st.Kind == gaffer.CustomStage {
-							stage, task = "", task+" "+st.Name+" "+st.Prompt
+							at.stage, at.task = "", at.task+" "+st.Name+" "+st.Prompt
 						}
 						break
 					}
@@ -75,14 +88,19 @@ func (s *server) buddyScope(uid int64, in buddyContext) (scope, stage, task stri
 	for _, p := range o.Sessions {
 		if p.Key == in.Pipeline && in.Stage >= 0 && in.Stage < len(p.Stages) {
 			st := p.Stages[in.Stage]
-			scope = fmt.Sprintf("factory:%s:%s:%d", o.ID, p.Key, in.Stage)
-			stage = st.Kind
-			task = p.Title + " " + p.Prompt + " " + st.Brief + " " + o.Objective
+			at.scope = fmt.Sprintf("factory:%s:%s:%d", o.ID, p.Key, in.Stage)
+			at.stage = st.Kind
+			at.task = p.Title + " " + p.Prompt + " " + st.Brief + " " + o.Objective
 			// A pathway's own stage has no kind word to rank by; its name and prompt stand in (ranked locally only).
 			if st.Kind == gaffer.CustomStage {
-				stage, task = "", task+" "+st.Name+" "+st.Prompt
+				at.stage, at.task = "", at.task+" "+st.Name+" "+st.Prompt
 			}
-			editable = o.ArchivedAt == 0 && st.State == "pending" && in.Stage > p.Stage
+			at.editable = o.ArchivedAt == 0 && st.State == "pending" && in.Stage > p.Stage
+			at.held = st.SkillGuidance
+			at.own = len(st.Prompt) + len(st.Brief)
+			for _, c := range p.Criteria {
+				at.criteria = append(at.criteria, c.Text)
+			}
 			return
 		}
 	}
@@ -219,11 +237,12 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := s.uid(r)
-	scope, stage, task, editable, err := s.buddyScope(uid, in)
+	at, err := s.buddyScope(uid, in)
 	if err != nil {
 		writeErr(w, 404, "That session or Factory stage is not available.")
 		return
 	}
+	scope, stage, task, editable := at.scope, at.stage, at.task, at.editable
 	catalogue, err := s.buddyCatalogue(uid)
 	if err != nil {
 		writeErr(w, 500, "Skills could not be read.")
@@ -248,23 +267,65 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 	for _, rec := range records {
 		byID[rec.Skill.ID] = rec
 	}
+	// A Factory stage's own record decides what the page shows as chosen: a
+	// skill is chosen exactly when the stage holds it, whatever a receipt says
+	// or whether a receipt was ever left for it.
+	factory := in.OutcomeID != ""
+	held := map[string]bool{}
+	for _, sk := range at.held {
+		held[sk.ID] = true
+	}
 	for i := range recommendations {
 		recommendations[i].Instructions = ""
-		if rec, ok := byID[recommendations[i].ID]; ok {
+		rec, ok := byID[recommendations[i].ID]
+		if ok {
 			recommendations[i].State = rec.Skill.State
 			delete(byID, recommendations[i].ID)
 		}
+		if factory {
+			switch {
+			case held[recommendations[i].ID]:
+				recommendations[i].State = heldState(rec.Skill.State)
+			case recommendations[i].State == "selected" || recommendations[i].State == "prepared":
+				recommendations[i].State = "suggested"
+			}
+		}
 	}
 	s.buddyFlagUnloadable(uid, recommendations)
-	// Keep selected guidance visible even after a task's wording changes.
-	for _, rec := range records {
-		if _, ok := byID[rec.Skill.ID]; ok && (rec.Skill.State == "selected" || rec.Skill.State == "drafted" || rec.Skill.State == "prepared") {
-			sk := rec.Skill
+	if factory {
+		// A held skill the resolver did not suggest is listed from the stage.
+		listed := map[string]bool{}
+		for _, sk := range recommendations {
+			listed[sk.ID] = true
+		}
+		for _, sk := range at.held {
+			if listed[sk.ID] {
+				continue
+			}
 			sk.Instructions = ""
+			sk.State = heldState(byID[sk.ID].Skill.State)
 			recommendations = append(recommendations, sk)
+		}
+	} else {
+		// Keep selected guidance visible even after a task's wording changes.
+		for _, rec := range records {
+			if _, ok := byID[rec.Skill.ID]; ok && (rec.Skill.State == "selected" || rec.Skill.State == "drafted" || rec.Skill.State == "prepared") {
+				sk := rec.Skill
+				sk.Instructions = ""
+				recommendations = append(recommendations, sk)
+			}
 		}
 	}
 	writeJSON(w, 200, map[string]any{"skills": recommendations, "stage": stage, "editable": editable, "scope": scope, "warnings": resolved.Warnings, "usedDefault": resolved.UsedDefault})
+}
+
+// heldState is how a skill a stage holds reads: as its receipt says when that
+// is selected or prepared, otherwise selected.
+func heldState(receipt string) string {
+	if receipt == "prepared" {
+		return receipt
+	}
+	return "selected"
 }
 
 func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {
@@ -273,11 +334,12 @@ func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := s.uid(r)
-	scope, stage, _, editable, err := s.buddyScope(uid, in)
+	at, err := s.buddyScope(uid, in)
 	if err != nil {
 		writeErr(w, 404, "That session or Factory stage is not available.")
 		return
 	}
+	scope, stage, editable := at.scope, at.stage, at.editable
 	if in.Action == "inspect" {
 		records, e := s.st.SkillBuddyRecordsFor(uid, scope)
 		if e != nil {
@@ -286,6 +348,15 @@ func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, rec := range records {
 			if rec.Skill.ID == in.SkillID && rec.Skill.Instructions != "" && (rec.Skill.State == "selected" || rec.Skill.State == "prepared" || rec.Skill.State == "drafted") {
+				// A skill that was edited since it was chosen: when a choice can
+				// still be made, show its current text, so the person reads what
+				// choosing again would send.
+				if editable && in.SkillID != "" && rec.Skill.Revision != "" {
+					if current, e := s.buddyLoad(uid, in.SkillID); e == nil && current.Revision != rec.Skill.Revision {
+						writeJSON(w, 200, map[string]any{"text": skillbuddy.Prompt(current), "skill": current, "changed": true})
+						return
+					}
+				}
 				writeJSON(w, 200, map[string]any{"text": skillbuddy.Prompt(rec.Skill), "skill": rec.Skill})
 				return
 			}

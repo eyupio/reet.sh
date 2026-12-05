@@ -4,7 +4,7 @@
   let { context, oninsert, fits, disabled = false, sessionHref = '', compact = false }: { context: BuddyContext; oninsert?: (text: string) => boolean | Promise<boolean>; fits?: (text: string) => boolean; disabled?: boolean; sessionHref?: string; compact?: boolean } = $props()
   const uid = $props.id()
   let answer = $state<BuddyAnswer | null>(null), error = $state(''), note = $state(''), loading = $state(false), busy = $state(false)
-  let expanded = $state(false), paused = $state(false), preview = $state<{ skill: BuddySkill; text: string; tooLong?: boolean } | null>(null)
+  let expanded = $state(false), paused = $state(false), preview = $state<{ skill: BuddySkill; text: string; tooLong?: boolean; changed?: boolean } | null>(null)
   let sequence = 0
   // A removed skill stays listed so it can be chosen again.
   const shown = $derived(answer?.skills ?? [])
@@ -28,7 +28,7 @@
   async function inspect(skill: BuddySkill) {
     busy = true; error = ''; note = ''
     const key = contextKey
-    try { const out = await chooseSkill(context, skill.id, 'inspect'); if (key === contextKey) preview = { skill: { ...out.skill, reason: skill.reason }, text: out.text, tooLong: out.tooLong } }
+    try { const out = await chooseSkill(context, skill.id, 'inspect'); if (key === contextKey) preview = { skill: { ...out.skill, reason: skill.reason }, text: out.text, tooLong: out.tooLong, changed: out.changed } }
     catch (e) { if (key === contextKey) error = e instanceof Error ? e.message : 'This skill could not be opened.' }
     finally { busy = false }
   }
@@ -73,7 +73,7 @@
           <article class:chosen={selected(skill)}>
             <div class="skill-info"><span class="origin">{sourceName(skill.source) + (selected(skill) ? ` · ${receiptName(skill.state)}` : '')}</span><h4>{skill.name}</h4><p>{skill.reason}</p>{#if skill.cannotLoad && !selected(skill)}<p>{skill.cannotLoad}</p>{/if}</div>
             {#if skill.source === 'community' || skill.source === 'curated'}<a class="btn quiet small" href={skill.url || '/community'}>Explore</a>
-            {:else if skill.state === 'selected' && answer?.editable}<button class="text-button" disabled={busy || disabled} onclick={() => void inspect(skill)}>Read guidance</button><button class="text-button" disabled={busy || disabled} onclick={() => void choose(skill, true)}>Remove</button>
+            {:else if selected(skill) && context.outcomeId && answer?.editable}<button class="text-button" disabled={busy || disabled} onclick={() => void inspect(skill)}>Read guidance</button><button class="text-button" disabled={busy || disabled} onclick={() => void choose(skill, true)}>Remove</button>
             {:else if !skill.cannotLoad || selected(skill)}<button class="btn quiet small" disabled={busy || disabled} onclick={() => void inspect(skill)}>{selected(skill) ? 'Read guidance' : 'Review skill'}</button>{/if}
           </article>
         {/each}
@@ -83,7 +83,8 @@
     {#if preview}<div class="preview" role="region" aria-label={`Review ${preview.skill.name}`} tabindex="-1">
       <div class="preview-head"><strong>{preview.skill.name}</strong><button class="text-button" onclick={() => preview = null}>Close</button></div>
       <pre>{preview.text}</pre>
-      {#if preview.skill.state === 'selected' && context.outcomeId}<p class="hint">These are the instructions selected for this stage</p>
+      {#if preview.changed && answer?.editable && !disabled}<p class="hint">This skill has changed since it was chosen. This is its current guidance.</p><button class="btn" disabled={busy} onclick={() => preview && void choose(preview.skill)}>{busy ? 'Saving…' : 'Use the current version'}</button>
+      {:else if selected(preview.skill) && context.outcomeId}<p class="hint">These are the instructions selected for this stage</p>
       {:else if preview.tooLong}<p class="hint">This skill is too long to add to a message. If it is installed on this machine, type / in the message box to use it.</p>
       {:else if answer?.editable && !disabled}<button class="btn" disabled={busy} onclick={() => preview && void choose(preview.skill)}>{busy ? 'Saving…' : context.outcomeId ? 'Use for this stage' : 'Add to message'}</button>
       {:else}<p class="hint">{context.outcomeId ? 'This stage has already started.' : 'This session is not running.'}{#if sessionHref} <a href={sessionHref}>Open its session to add guidance.</a>{/if}</p>{/if}

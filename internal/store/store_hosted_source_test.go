@@ -106,3 +106,49 @@ func TestPublishedFilesKeepExecutable(t *testing.T) {
 		t.Fatalf("a skill that is not there has executable files: %v %v", exec, err)
 	}
 }
+
+// The page names as executable only files it serves, never SKILL.md, and nothing once it is unpublished.
+func TestPublishedExecutableNamesOnlyServedFilesOfAPublishedPage(t *testing.T) {
+	s, uid, a, _ := observationFixture(t)
+	if err := s.ClaimPublishingUsername(uid, "writer"); err != nil {
+		t.Fatal(err)
+	}
+	in := machineImportFixture(t)
+	in.Files = []skillbundle.ContentFile{in.Files[0], {Path: "scripts/run.sh", Data: []byte("#!/bin/sh\necho hi\n"), Executable: true}}
+	m, err := skillbundle.FromContents(in.Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Digest = m.Digest
+	out, err := s.SaveMachineSkillImportFor(uid, a.ID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var item string
+	if err = s.db.QueryRow(`SELECT id FROM library_items WHERE user_id=? AND bundle_id=?`, uid, out.Bundle.ID).Scan(&item); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.PublishSkillFor(uid, item, true); err != nil {
+		t.Fatal(err)
+	}
+	// The head holds a script the page does not serve, and SKILL.md marked executable.
+	if _, err = s.db.Exec(`INSERT INTO private_skill_revision_files(user_id,bundle_id,revision_id,path,digest,executable)
+ SELECT f.user_id,f.bundle_id,f.revision_id,'scripts/unserved.sh',f.digest,1 FROM private_skill_revision_files f
+ JOIN library_items i ON i.user_id=f.user_id AND i.bundle_id=f.bundle_id AND i.revision_id=f.revision_id
+ WHERE i.id=? AND f.path='scripts/run.sh'`, item); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`UPDATE private_skill_revision_files SET executable=1 WHERE path='SKILL.md'`); err != nil {
+		t.Fatal(err)
+	}
+	exec, err := s.PublishedHostedExecutable("writer", "demo")
+	if err != nil || !reflect.DeepEqual(exec, []string{"scripts/run.sh"}) {
+		t.Fatalf("executable = %v %v, want only scripts/run.sh", exec, err)
+	}
+	if _, err = s.PublishSkillFor(uid, item, false); err != nil {
+		t.Fatal(err)
+	}
+	if exec, err = s.PublishedHostedExecutable("writer", "demo"); err != nil || len(exec) != 0 {
+		t.Fatalf("an unpublished page names executable files: %v %v", exec, err)
+	}
+}

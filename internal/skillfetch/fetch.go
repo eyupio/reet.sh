@@ -511,8 +511,8 @@ func (f Fetcher) wellKnown(ctx context.Context, r ref.Ref) ([]skillbundle.Conten
 				return nil, "", err
 			}
 			total += int64(len(data))
-			// A name in executable that is not among the files is ignored.
-			files = append(files, skillbundle.ContentFile{Path: name, Data: data, Executable: slices.Contains(s.Executable, name)})
+			// A name in executable that is not among the files is ignored, and SKILL.md is never run.
+			files = append(files, skillbundle.ContentFile{Path: name, Data: data, Executable: name != "SKILL.md" && slices.Contains(s.Executable, name)})
 		}
 		return files, r.URL, nil
 	}

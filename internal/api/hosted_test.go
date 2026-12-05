@@ -1,10 +1,12 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -602,5 +604,41 @@ func TestHostedIndexNamesTheExecutableFiles(t *testing.T) {
 	}
 	if strings.Contains(index("plain"), "executable") {
 		t.Fatalf("a page with no executable file names some: %s", index("plain"))
+	}
+}
+
+// An index never lists an executable file that is not among its files, and never SKILL.md.
+func TestHostedIndexNamesNoExecutableItDoesNotServe(t *testing.T) {
+	srv, st := newAccountsSrvStore(t, "")
+	alice, _ := st.CreateUser("author@example.com", "Author", "member", "hash")
+	if err := st.ClaimPublishingUsername(alice.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	item := keptSkillWithAScript(t, st, alice.ID)
+	if _, err := st.PublishSkillFor(alice.ID, item, true); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(st.Dir(), "reet.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{
+		`INSERT INTO private_skill_revision_files(user_id,bundle_id,revision_id,path,digest,executable) SELECT user_id,bundle_id,revision_id,'scripts/unserved.sh',digest,1 FROM private_skill_revision_files WHERE path='scripts/run.sh'`,
+		`UPDATE private_skill_revision_files SET executable=1 WHERE path='SKILL.md'`,
+	} {
+		if _, err = db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, body := do(t, srv, "GET", "/alice/demo/.well-known/agent-skills/index.json", "")
+	var got struct {
+		Skills []struct {
+			Files      []string
+			Executable []string
+		}
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &got) != nil || len(got.Skills) != 1 || strings.Join(got.Skills[0].Executable, ",") != "scripts/run.sh" {
+		t.Fatalf("index: %d %s", code, body)
 	}
 }

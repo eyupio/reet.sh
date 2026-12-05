@@ -16,6 +16,9 @@ What changed.
   `files` is ignored, and an index without the field reads as before.
 - The index of a public list (`listIndexEntries`) carries the same `executable` field for each hosted skill, omitted when
   empty. A list's skills are fetched from their own pages, so `wellKnown` is the only reader and needed no change.
+- `PublishedHostedExecutable` now joins the page itself (published, author not disabled, not deleted) and names only
+  files the page serves, never `SKILL.md`; `wellKnown` never marks `SKILL.md` executable from an index. The index of a
+  page and of a list read it, so neither lists an executable that is not in its `files`.
 
 Checked.
 
@@ -24,6 +27,9 @@ Checked.
   modes being false and the field missing, and pass.
 - `TestListIndexNamesTheExecutableFiles` failed with an empty field for `demo` and passes; the skill with no script names
   none, and the entry equals the skill's own.
+- `TestPublishedExecutableNamesOnlyServedFilesOfAPublishedPage`, `TestHostedIndexNamesNoExecutableItDoesNotServe` and the
+  `SKILL.md` case added to `TestFetchWellKnownKeepsExecutable` failed first (an unserved script, `SKILL.md` and an
+  unpublished page all named) and pass.
 
 Not checked.
 

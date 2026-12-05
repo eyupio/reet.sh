@@ -273,10 +273,11 @@ func demoHandler() http.Handler {
 	return mux
 }
 
+// SKILL.md is read by the agent, never run: an index that names it executable is not believed.
 func TestFetchWellKnownKeepsExecutable(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/agent-skills/index.json", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"skills":[{"name":"demo","files":["SKILL.md","scripts/run.sh","references/help.md"],"executable":["scripts/run.sh","not/listed.sh"]}]}`))
+		w.Write([]byte(`{"skills":[{"name":"demo","files":["SKILL.md","scripts/run.sh","references/help.md"],"executable":["SKILL.md","scripts/run.sh","not/listed.sh"]}]}`))
 	})
 	mux.HandleFunc("/.well-known/agent-skills/demo/SKILL.md", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("---\nname: demo\n---\n")) })
 	mux.HandleFunc("/.well-known/agent-skills/demo/scripts/run.sh", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("#!/bin/sh\n")) })

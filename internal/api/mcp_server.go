@@ -556,8 +556,11 @@ func (s *server) executeMCP(ctx context.Context, api http.Handler, access mcpAcc
 	if json.Unmarshal(w.body.Bytes(), &data) != nil {
 		return nil, errors.New("unexpected API response")
 	}
-	if name == "reet_add_list_skill" {
+	switch name {
+	case "reet_add_list_skill", "reet_remove_list_skill":
 		return map[string]any{"id": data["id"], "name": data["name"], "skillCount": data["skillCount"]}, nil
+	case "reet_update_list":
+		return map[string]any{"id": data["id"], "name": data["name"], "description": data["description"], "skillCount": data["skillCount"]}, nil
 	}
 	if name == "reet_list_events" {
 		data["limit"] = args["limit"]

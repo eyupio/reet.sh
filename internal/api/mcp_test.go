@@ -530,3 +530,27 @@ func TestMCPMachineToolsNeedWriteScope(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPHostedListWritesAnswerShort(t *testing.T) {
+	ts, st, browser, uid := mcpAccounts(t)
+	token, _ := mcpManual(t, browser, ts, "write")
+	session := mcpSession(t, ts, token)
+	id := int64(mcpJSON(t, browser, ts, "POST", "/api/v2/lists", map[string]any{"name": "Big", "visibility": "personal"}, 200)["id"].(float64))
+	for i := 0; i < 200; i++ {
+		rf, _ := ref.Parse(fmt.Sprintf("demo/skills/s%03d", i))
+		if _, err := st.UpsertFor(uid, rf, store.Patch{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.AddListSkill(id, rf.ID, "", uid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upd := mcpData(t, session, "reet_update_list", map[string]any{"list_id": id, "description": "x"})
+	if len(upd) != 4 || upd["description"] != "x" || upd["skillCount"] != float64(200) {
+		t.Fatalf("update: %+v", upd)
+	}
+	rem := mcpData(t, session, "reet_remove_list_skill", map[string]any{"list_id": id, "id": "demo/skills/s000"})
+	if len(rem) != 3 || rem["skillCount"] != float64(199) {
+		t.Fatalf("remove: %+v", rem)
+	}
+}

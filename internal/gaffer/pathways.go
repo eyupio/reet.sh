@@ -233,6 +233,28 @@ func pathwayStages(p store.GafferPathway, load SkillLoader) ([]OutcomeStageInput
 	return out, problems
 }
 
+// SkillsShapeOK reports whether a list of skill ids is one a stage or crew can
+// hold: no more than MaxStageSkills, none blank, none named twice. A caller
+// that would load the skills checks this first, so a malformed list is refused
+// in the save's own words rather than by a skill that happens to be missing.
+func SkillsShapeOK(ids []string) bool {
+	if len(ids) > MaxStageSkills {
+		return false
+	}
+	for j, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return false
+		}
+		for _, other := range ids[:j] {
+			if strings.TrimSpace(other) == id {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // skillLabel is a stage's skill by the name it had when the pathway was saved,
 // or its id when none was kept.
 func skillLabel(st store.GafferPathwayStage, id string) string {

@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
@@ -78,11 +79,24 @@ func (s *server) gafferCrewPut(w http.ResponseWriter, r *http.Request) {
 	if !decodeStrictJSON(w, r, 8<<10, &in, "That crew is invalid.") {
 		return
 	}
-	load := s.templateSkills(s.uid(r))
-	for _, id := range in.VerifySkills {
-		if _, err := load(strings.TrimSpace(id)); err != nil {
-			gafferError(w, &gaffer.Invalid{Field: "crew", Message: "A verify skill cannot be used: " + err.Error()})
+	// Only a skill new to the crew is checked: one it already holds that has
+	// since gone does not stop its other settings being saved.
+	if gaffer.SkillsShapeOK(in.VerifySkills) {
+		saved, err := s.st.GafferCrewFor(s.uid(r))
+		if err != nil {
+			gafferError(w, err)
 			return
+		}
+		load := s.templateSkills(s.uid(r))
+		for _, id := range in.VerifySkills {
+			id = strings.TrimSpace(id)
+			if slices.Contains(saved.VerifySkills, id) {
+				continue
+			}
+			if _, err := load(id); err != nil {
+				gafferError(w, &gaffer.Invalid{Field: "crew", Message: "A verify skill cannot be used: " + err.Error()})
+				return
+			}
 		}
 	}
 	crew, err := s.gafferProviders.SaveCrew(s.uid(r), store.GafferCrew{Light: in.Light, Standard: in.Standard, Heavy: in.Heavy, BalanceBelow: in.BalanceBelow, GafferDecides: in.GafferDecides, VerifySkills: in.VerifySkills, AcceptDeliveriesMyself: in.AcceptDeliveriesMyself})

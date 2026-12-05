@@ -23,3 +23,11 @@ What changed.
 
 Stated, not changed. A template starts exactly what it saved (a pin made since does not reach it:
 `TestATemplateStartsOnlyTheSkillsItSaved`), and a stage added later starts empty, with its pin offered in the panel.
+
+Review fix. Saving a pathway or the crew checks only the skills that are new to it: on an edit, an id the stored
+pathway already holds on any stage is kept (with the name it was saved under) even if it no longer loads, and for the
+crew an id already in the saved verify skills is not loaded again, so switching a pathway off or changing a tier no
+longer fails on a skill that has since been archived. A create, which includes duplicating a pathway, still checks every
+skill; blank, repeated or too many skills are left to the save's own sentences before anything is loaded, and a stage
+with neither kind nor name is called "unnamed" in the sentence. The pathway list shows the server's sentence when a
+switch is refused.

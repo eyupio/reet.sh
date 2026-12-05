@@ -13,10 +13,11 @@ const agentLaunch = asURL(compile('./agentLaunch.ts')
   .replace("from './clineSource'", `from '${asURL(compile('./clineSource.ts'))}'`))
 const attention = asURL(compile('./attention.ts'))
 const home = asURL(compile('./home.ts').replace("from './attention'", `from '${attention}'`).replace("from './time'", `from '${asURL(compile('./time.ts'))}'`))
+const models = asURL(compile('./models.ts').replace("from './catalogue'", `from '${catalogue}'`))
 const colour = asURL(compile('./projectColour.ts'))
 const projectsModule = asURL(compile('./projects.ts').replace("from './agentLaunch'", `from '${agentLaunch}'`))
 const api = asURL(compile('./terminal/api.ts'))
-const source = compile('./sessions.ts').replace("from './home'", `from '${home}'`).replace("from './agentLaunch'", `from '${agentLaunch}'`).replace("from './catalogue'", `from '${catalogue}'`).replace("from './projectColour'", `from '${colour}'`).replace("from './projects'", `from '${projectsModule}'`).replaceAll("from './terminal/api'", `from '${api}'`)
+const source = compile('./sessions.ts').replace("from './home'", `from '${home}'`).replace("from './agentLaunch'", `from '${agentLaunch}'`).replace("from './catalogue'", `from '${catalogue}'`).replace("from './models'", `from '${models}'`).replace("from './projectColour'", `from '${colour}'`).replace("from './projects'", `from '${projectsModule}'`).replaceAll("from './terminal/api'", `from '${api}'`)
 const { sessionColourOf, searchSessions, filterSessions, filtersOn, agentChoicesOf, sessionGroups, offlineSentence, rowMeta, sortSessions, stateBucket, worktreeTargetOf, continueLaunch, canContinue, continueChatLaunch, canContinueChat, canReattachChat, MAX_TABS, openTab, closeTab, startedAgo, headerMeta, decisionsLine, changedList, switchModeState, switchWhy, terminalWay, chatWay } = await import(asURL(source))
 
 const NOW = 1_800_000_000_000
@@ -351,4 +352,15 @@ test('a running chat can leave for its TUI though its descriptor is masked', () 
   const chat = session('s8', 'm-studio', 'Gated', { tool: 'claude', structured: true, state: 'running', acpSessionId: 'c0ffee00-0000-4000-8000-000000000001' })
   const caps = { sessionMode: true, sessionModeAgents: true, tools: ['claude'], acpAgents: [{ tool: 'claude', state: 'unverified' }] }
   assert.equal(switchModeState(chat, caps, false).enabled, true)
+})
+
+test('continue keeps an effort beyond high for an agent that takes it', () => {
+  const exited = session('s7', 'm-studio', 'Deep', { tool: 'claude', dir: '/home/u/reet', state: 'exited', exitCode: 0, effort: 'xhigh' })
+  assert.equal(continueLaunch(exited, projects).effort, 'xhigh')
+  assert.equal(continueLaunch({ ...exited, tool: 'codex' }, projects).effort, undefined)
+})
+
+test('continue with history keeps the chat effort', () => {
+  const closed = session('s10', 'm-studio', 'Chat', { tool: 'codex', structured: true, state: 'ended', acpSessionId: '0190a5c8-0000-7000-8000-000000000001', effort: 'high' })
+  assert.equal(continueChatLaunch(closed).effort, 'high')
 })

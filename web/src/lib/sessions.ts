@@ -3,6 +3,7 @@ import { groupSessions, sessionOwners, type Group, type GroupBy } from './home'
 import { toolName } from './agentLaunch'
 import { hostLabel } from './projects'
 import { CATALOGUE } from './catalogue'
+import { effortChoices } from './models'
 import { projectColour, type ProjectColour } from './projectColour'
 
 // Pure logic for the Sessions page (/sessions): search, filters, groups and the worktree a session's menu can check and
@@ -133,19 +134,20 @@ export function continueLaunch(s: Pick<TerminalSession, 'state' | 'tool' | 'mode
   const project = s.projectId ? projects.find(p => p.id === s.projectId) : undefined
   const launch: LaunchRequest = { tool: s.tool, dir, resume: true }
   if (s.model) launch.model = s.model
-  if (s.effort === 'low' || s.effort === 'medium' || s.effort === 'high') launch.effort = s.effort
+  if (s.effort && (s.effort === 'low' || s.effort === 'medium' || s.effort === 'high' || effortChoices(s.tool, true).includes(s.effort))) launch.effort = s.effort
   if (project && project.dir === dir) launch.projectId = project.id
   return launch
 }
 
 /** A closed structured chat reopens as a new row that asks the machine to load that agent's stored history. The old row
  *  stays in history. Explicit continuation keeps the folder acknowledgement for agents that load workspace extensions. */
-export function continueChatLaunch(s: Pick<TerminalSession, 'state' | 'tool' | 'structured' | 'acpSessionId' | 'dir' | 'projectId' | 'model'>): LaunchRequest | null {
+export function continueChatLaunch(s: Pick<TerminalSession, 'state' | 'tool' | 'structured' | 'acpSessionId' | 'dir' | 'projectId' | 'model' | 'effort'>): LaunchRequest | null {
   // Not `structured`: a chat switched to its TUI and ended there keeps its acpSessionId, which only a chat ever has.
   if (!s.acpSessionId || !terminalClosed(s.state) || !isChatTool(s.tool)) return null
   const launch: LaunchRequest = { tool: s.tool as string, structured: true, resumeAcp: s.acpSessionId }
   if (chatNeedsTrust(s.tool)) launch.trust = true
   if (s.model) launch.model = s.model
+  if (s.effort) launch.effort = s.effort
   if (s.dir) launch.dir = s.dir
   if (s.projectId) launch.projectId = s.projectId
   return launch

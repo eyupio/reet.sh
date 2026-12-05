@@ -142,13 +142,17 @@ Two tools provide progressive loading:
 The tools require an active writer account and a scoped MCP connection. They
 do not execute skills, install supporting files or record external agents as
 having followed the guidance. Existing agents without that MCP connection can
-use the session panel's ordinary prompt text. Reet does not silently configure
-an MCP connection or claim a terminal can report structured tool usage.
+use the session panel's ordinary prompt text. Apart from a Factory stage's own
+two tools (below), reet does not configure an MCP connection for an agent, or
+claim a terminal can report structured tool usage.
 
-A session reet starts for a Factory stage, or as a chat, is given no reet tools: reet passes it no MCP server. A worker
-cannot look up or load a skill by itself. It gets the skills its stage holds, in its opening prompt, and the skills
-installed on its machine for its agent. An agent you connect yourself under Account → MCP access is separate and has the
-tools that connection allows.
+A session reet starts for a Factory stage has exactly two reet tools, both read-only: `reet_recommend_skills` and
+`reet_load_skill`, and nothing else. reet passes them only when the stage's machine runs a reet that takes them, the
+stage's agent says it can use an HTTP MCP server, and MCP access is on for your account; otherwise the worker has no
+reet tools. They act as your account, reach only your own skills and the built-in ones, and load a skill by the same
+rules as any connection. A chat you start yourself is given no reet tools. Either way the worker gets the skills its
+stage holds, in its opening prompt, and the skills installed on its machine for its agent. An agent you connect
+yourself under Account → MCP access is separate and has the tools that connection allows.
 
 ## Skill insights
 

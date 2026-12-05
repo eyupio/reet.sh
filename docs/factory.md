@@ -821,10 +821,13 @@ No tool turns on YOLO, gives Gaffer an outcome's decisions or merges anything it
 To watch an outcome, a client reads `reet_list_events` with `source=gaffer` and the `after` cursor, and reads the
 outcome again only when an event names it.
 
-A session reet starts for a Factory stage, or as a chat, is given no reet tools: reet passes it no MCP server. A worker
-cannot look up or load a skill by itself. It gets the skills its stage holds, in its opening prompt, and the skills
-installed on its machine for its agent. An agent you connect yourself under Account → MCP access is separate and has the
-tools that connection allows.
+A session reet starts for a Factory stage has exactly two reet tools, both read-only: `reet_recommend_skills` and
+`reet_load_skill`, and nothing else. reet passes them only when the stage's machine runs a reet that takes them, the
+stage's agent says it can use an HTTP MCP server, and MCP access is on for your account; otherwise the worker has no
+reet tools. They act as your account, reach only your own skills and the built-in ones, and load a skill by the same
+rules as any connection. A chat you start yourself is given no reet tools. Either way the worker gets the skills its
+stage holds, in its opening prompt, and the skills installed on its machine for its agent. An agent you connect
+yourself under Account → MCP access is separate and has the tools that connection allows.
 
 Approving a merge needs one more permission. A stage's agent can use the same connection as your own client on its
 machine, and reet cannot tell the two apart, so a connection that may approve merges lets an agent approve its own

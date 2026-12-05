@@ -916,7 +916,30 @@ func (o outcomeStarter) StartOutcomeSession(ctx context.Context, uid int64, in g
 		}
 	}
 	s.isolateWorktree(uid, in.AgentID, in.RequestID, &create)
-	session, started, err := s.terminals.CreateSession(ctx, uid, in.AgentID, in.RequestID, create)
+	// The stage's worker is given reet's two skill tools where its machine
+	// takes them. The connection is bound to the session as it is reserved,
+	// before the machine is asked, so it works from the agent's first turn and
+	// ends with that session; one this call did not bind (a replay, or a
+	// create refused before it was reserved) is revoked at once.
+	var connection int64
+	create.MCP, connection = s.sessionMCPFor(uid, in.AgentID, in.RequestID, in.Title, create)
+	bound := false
+	session, started, err := s.terminals.CreateSessionReserved(ctx, uid, in.AgentID, in.RequestID, create, func(reserved store.TerminalSession) error {
+		if connection == 0 {
+			return nil
+		}
+		if err := s.st.BindMCPConnectionSession(uid, connection, reserved.ID); err != nil {
+			log.Printf("gaffer: session %q was not given its skill tools: %v", reserved.ID, err)
+			return nil
+		}
+		bound = true
+		return nil
+	})
+	if connection != 0 && !bound {
+		if err := s.st.RevokeMCPConnection(uid, connection); err != nil {
+			log.Printf("gaffer: an unused stage connection was not revoked: %v", err)
+		}
+	}
 	if err != nil {
 		return refusal(err)
 	}

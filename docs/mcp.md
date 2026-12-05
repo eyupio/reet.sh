@@ -56,10 +56,32 @@ Every account, including viewers, has its own **MCP access** section:
 | Revoke | Permanently blocks that connection and its OAuth refresh family. |
 | Revoke all connections | Blocks all OAuth and bearer connections; browser access has its own switch. |
 
-A session reet starts for a Factory stage, or as a chat, is given no reet tools: reet passes it no MCP server. A worker
-cannot look up or load a skill by itself. It gets the skills its stage holds, in its opening prompt, and the skills
-installed on its machine for its agent. An agent you connect yourself under Account → MCP access is separate and has the
-tools that connection allows.
+A session reet starts for a Factory stage has exactly two reet tools, both read-only: `reet_recommend_skills` and
+`reet_load_skill`, and nothing else. reet passes them only when the stage's machine runs a reet that takes them, the
+stage's agent says it can use an HTTP MCP server, and MCP access is on for your account; otherwise the worker has no
+reet tools. They act as your account, reach only your own skills and the built-in ones, and load a skill by the same
+rules as any connection. A chat you start yourself is given no reet tools. Either way the worker gets the skills its
+stage holds, in its opening prompt, and the skills installed on its machine for its agent. An agent you connect
+yourself under Account → MCP access is separate and has the tools that connection allows.
+
+### A Factory stage's own connection
+
+For each Factory stage it starts, reet makes a connection of its own, of kind `session`, and passes it to the stage's
+agent at the start of its chat as an MCP server named `reet` (Streamable HTTP, this instance's `/mcp` URL, a bearer
+token in the `Authorization` header). It is made only when the stage's machine runs a reet that takes it (it negotiated
+`session-mcp`; an older machine is never sent it), MCP access is on for your account, and the agent's own answer says it
+can use an HTTP MCP server; otherwise the stage starts as before, with no reet tools.
+
+- It is read only and lists exactly `reet_recommend_skills` and `reet_load_skill`; any other tool is refused.
+- It acts as your account, so it reaches only your own skills and the built-in ones, and it loads a skill by the same
+  rules as any connection: a SKILL.md over 12,000 bytes is refused, and a stage that holds such a skill names its
+  installed copy in its opening prompt instead.
+- It works while its session is starting or running, is refused while the session is lost, and ends when the session
+  ends or after 24 hours, whichever comes first. Pausing all MCP access for your account pauses it too.
+- It is not listed under Account → MCP access and cannot be changed there; **Revoke all connections** revokes it.
+- Its token is sent to the machine once, held there only in memory for that start, and passed to the agent; reet keeps
+  only its hash. It is never stored with the session's launch or written to the activity log. A chat reconnected in
+  place, or a stage started again, gets a new connection or none.
 
 The page shows connection type, state, permission, expiry and last use. Secrets
 are shown once and stored only as hashes. Expired or revoked credentials cannot

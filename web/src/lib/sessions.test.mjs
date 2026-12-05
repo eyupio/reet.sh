@@ -359,7 +359,8 @@ test('a running chat can leave for its TUI though its descriptor is masked', () 
 test('continue keeps an effort beyond high for an agent that takes it', () => {
   const exited = session('s7', 'm-studio', 'Deep', { tool: 'claude', dir: '/home/u/reet', state: 'exited', exitCode: 0, effort: 'xhigh' })
   assert.equal(continueLaunch(exited, projects).effort, 'xhigh')
-  assert.equal(continueLaunch({ ...exited, tool: 'codex' }, projects).effort, undefined)
+  assert.equal(continueLaunch({ ...exited, tool: 'opencode' }, projects).effort, undefined)
+  assert.equal(continueLaunch({ ...exited, tool: 'codex' }, projects).effort, 'xhigh')
 })
 
 test('continue with history keeps the chat effort', () => {

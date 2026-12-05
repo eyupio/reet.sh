@@ -457,6 +457,31 @@ func TestLaunchArgvClaudeEffort(t *testing.T) {
 	}
 }
 
+// The levels beyond high each agent's CLI takes map to that agent's own flag.
+func TestLaunchArgvHigherEffortLevels(t *testing.T) {
+	for _, tc := range []struct {
+		tool, level string
+		flag        []string
+	}{
+		{"codex", "xhigh", []string{"-c", "model_reasoning_effort=xhigh"}},
+		{"codex", "max", []string{"-c", "model_reasoning_effort=max"}},
+		{"cline", "xhigh", []string{"--thinking", "xhigh"}},
+		{"copilot", "xhigh", []string{"--reasoning-effort", "xhigh"}},
+		{"copilot", "max", []string{"--reasoning-effort", "max"}},
+		{"antigravity", "xhigh", []string{"--effort", "xhigh"}},
+		{"antigravity", "max", []string{"--effort", "max"}},
+	} {
+		bin := map[string]string{"antigravity": "agy"}[tc.tool]
+		if bin == "" {
+			bin = tc.tool
+		}
+		got, err := LaunchArgv(terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: tc.tool, Effort: tc.level}, fakeLookPath(bin))
+		if err != nil || !strings.Contains(strings.Join(got, " ")+" ", strings.Join(tc.flag, " ")+" ") {
+			t.Fatalf("%s %s: got %q, %v; want %q", tc.tool, tc.level, got, err, tc.flag)
+		}
+	}
+}
+
 func TestLaunchArgvSessionRefusesResumeAndStructured(t *testing.T) {
 	look := fakeLookPath("opencode")
 	base := terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "opencode", LaunchSession: "ses_abc123XYZ"}

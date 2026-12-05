@@ -353,7 +353,7 @@ func TestModelFavouriteDefaultEffortSetClearAndRefusals(t *testing.T) {
 	if code, out, raw = f.do(t, f.cookie, "PUT", path, map[string]any{"tool": "claude", "effort": ""}); code != 200 || favouriteEffort(out, "claude", "model-a") != "" {
 		t.Fatal("clear", code, raw)
 	}
-	for _, bad := range []map[string]any{{"tool": "claude", "effort": "ultra"}, {"tool": "copilot", "effort": "xhigh"}, {"tool": "cline", "effort": "xhigh"}} {
+	for _, bad := range []map[string]any{{"tool": "claude", "effort": "ultra"}, {"tool": "copilot", "effort": "ultra"}, {"tool": "cline", "effort": "max"}} {
 		if code, out, raw = f.do(t, f.cookie, "PUT", path, bad); code != 422 || out["code"] != "invalid_effort" {
 			t.Fatal("accepted", bad, code, raw)
 		}
@@ -396,7 +396,7 @@ func TestFavouriteDefaultKeepsAChatOnlyEffort(t *testing.T) {
 	if code, out, raw := f.do(t, f.cookie, "PUT", path, map[string]any{"tool": "codex", "effort": "xhigh"}); code != 200 || favouriteEffort(out, "codex", "gpt-5.5") != "xhigh" {
 		t.Fatal("a chat-only effort was not kept", code, raw)
 	}
-	if code, out, raw := f.do(t, f.cookie, "PUT", path, map[string]any{"tool": "copilot", "effort": "xhigh"}); code != 422 || out["code"] != "invalid_effort" {
+	if code, out, raw := f.do(t, f.cookie, "PUT", path, map[string]any{"tool": "cline", "effort": "max"}); code != 422 || out["code"] != "invalid_effort" {
 		t.Fatal("an agent with no chat effort accepted one", code, raw)
 	}
 }

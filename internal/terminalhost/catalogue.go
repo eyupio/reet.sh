@@ -44,7 +44,10 @@ type Preset struct {
 // `resume --help` (a resume subcommand, -c/--config overrides and no effort flag,
 // so the effort is a model_reasoning_effort override); opencode.ai/docs/cli/.
 // Claude Code's captured --help lists --effort low, medium, high, xhigh and max;
-// the last two are sent only under effort-levels-v1.
+// the last two are sent only under effort-levels-v1. So are the
+// higher levels of Codex (xhigh, max; no help line, the published binary's model
+// catalogue lists them), Cline 3.0.74 (xhigh), Copilot 1.0.112 and Antigravity 1.5.0
+// (xhigh, max), which their help names. None was run in a TUI.
 // Those rows preserve exact argv.
 //
 // Catalogue preserves the three shipped presets' previously reviewed arguments.
@@ -61,13 +64,13 @@ type Preset struct {
 // switched off must not be handed.
 var Catalogue = []Preset{
 	{ID: "claude", Name: "Claude Code", Binary: "claude", ModelFlag: "--model", PromptPositional: true, YoloArgs: []string{"--dangerously-skip-permissions"}, ResumeArgs: []string{"--continue"}, SessionArgs: []string{"--resume"}, EffortArgs: map[string][]string{"low": {"--effort", "low"}, "medium": {"--effort", "medium"}, "high": {"--effort", "high"}, "xhigh": {"--effort", "xhigh"}, "max": {"--effort", "max"}}, ACP: "adapter"},
-	{ID: "codex", Name: "Codex", Binary: "codex", ModelFlag: "--model", PromptPositional: true, YoloArgs: []string{"--ask-for-approval", "never", "--sandbox", "danger-full-access"}, ResumeArgs: []string{"resume", "--last"}, SessionArgs: []string{"resume"}, EffortArgs: map[string][]string{"low": {"-c", "model_reasoning_effort=low"}, "medium": {"-c", "model_reasoning_effort=medium"}, "high": {"-c", "model_reasoning_effort=high"}}, OptionsFloor: "0.156.1", ACP: "adapter"},
+	{ID: "codex", Name: "Codex", Binary: "codex", ModelFlag: "--model", PromptPositional: true, YoloArgs: []string{"--ask-for-approval", "never", "--sandbox", "danger-full-access"}, ResumeArgs: []string{"resume", "--last"}, SessionArgs: []string{"resume"}, EffortArgs: map[string][]string{"low": {"-c", "model_reasoning_effort=low"}, "medium": {"-c", "model_reasoning_effort=medium"}, "high": {"-c", "model_reasoning_effort=high"}, "xhigh": {"-c", "model_reasoning_effort=xhigh"}, "max": {"-c", "model_reasoning_effort=max"}}, OptionsFloor: "0.156.1", ACP: "adapter"},
 	{ID: "opencode", Name: "OpenCode", Binary: "opencode", ModelFlag: "--model", PromptFlag: "--prompt", YoloArgs: []string{"--auto"}, ResumeArgs: []string{"--continue"}, SessionArgs: []string{"--session"}, ACP: "native", ModelList: &ModelList{Argv: []string{"models"}, Env: []string{"OPENCODE_DISABLE_AUTOUPDATE=1", "NO_COLOR=1", "LANG=C.UTF-8", "CI=1"}}},
 	{ID: "pi", Name: "Pi", Binary: "pi", DisabledReason: "This CLI has no built-in approval policy for tool execution."},
 	{ID: "cursor", Name: "Cursor Agent", Binary: "cursor-agent", DisabledReason: "CLI help and permission defaults have not been confirmed."},
-	{ID: "cline", Name: "Cline", Binary: "cline", ModelFlag: "--model", PromptPositional: true, YoloArgs: []string{"--yolo", "--tui"}, SafeArgs: []string{"--auto-approve", "false", "--tui"}, SessionArgs: []string{"--id"}, EffortArgs: map[string][]string{"low": {"--thinking", "low"}, "medium": {"--thinking", "medium"}, "high": {"--thinking", "high"}}, ACP: "native"},
-	{ID: "antigravity", Name: "Google Antigravity (AGY)", Binary: "agy", ModelFlag: "--model", PromptFlag: "--prompt-interactive", YoloArgs: []string{"--dangerously-skip-permissions"}, SessionArgs: []string{"--conversation"}, EffortArgs: map[string][]string{"low": {"--effort", "low"}, "medium": {"--effort", "medium"}, "high": {"--effort", "high"}}, ACP: "native"},
-	{ID: "copilot", Name: "GitHub Copilot", Binary: "copilot", ModelFlag: "--model", PromptFlag: "--interactive", SafeArgs: []string{"--no-auto-update"}, YoloArgs: []string{"--allow-all", "--no-auto-update"}, EffortArgs: map[string][]string{"low": {"--reasoning-effort", "low"}, "medium": {"--reasoning-effort", "medium"}, "high": {"--reasoning-effort", "high"}}},
+	{ID: "cline", Name: "Cline", Binary: "cline", ModelFlag: "--model", PromptPositional: true, YoloArgs: []string{"--yolo", "--tui"}, SafeArgs: []string{"--auto-approve", "false", "--tui"}, SessionArgs: []string{"--id"}, EffortArgs: map[string][]string{"low": {"--thinking", "low"}, "medium": {"--thinking", "medium"}, "high": {"--thinking", "high"}, "xhigh": {"--thinking", "xhigh"}}, ACP: "native"},
+	{ID: "antigravity", Name: "Google Antigravity (AGY)", Binary: "agy", ModelFlag: "--model", PromptFlag: "--prompt-interactive", YoloArgs: []string{"--dangerously-skip-permissions"}, SessionArgs: []string{"--conversation"}, EffortArgs: map[string][]string{"low": {"--effort", "low"}, "medium": {"--effort", "medium"}, "high": {"--effort", "high"}, "xhigh": {"--effort", "xhigh"}, "max": {"--effort", "max"}}, ACP: "native"},
+	{ID: "copilot", Name: "GitHub Copilot", Binary: "copilot", ModelFlag: "--model", PromptFlag: "--interactive", SafeArgs: []string{"--no-auto-update"}, YoloArgs: []string{"--allow-all", "--no-auto-update"}, EffortArgs: map[string][]string{"low": {"--reasoning-effort", "low"}, "medium": {"--reasoning-effort", "medium"}, "high": {"--reasoning-effort", "high"}, "xhigh": {"--reasoning-effort", "xhigh"}, "max": {"--reasoning-effort", "max"}}},
 }
 
 // launchPreset is a private execution view of the confirmed catalogue rows.

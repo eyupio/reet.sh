@@ -361,7 +361,7 @@ func flagBlock(help, flag string) string {
 // blockHasToken reports whether value appears in block as a whole token.
 func blockHasToken(block, value string) bool {
 	for _, tok := range strings.FieldsFunc(block, func(r rune) bool { return r > 127 || !isFlagRune(byte(r)) && r != '.' }) {
-		if tok == value {
+		if strings.TrimRight(tok, ".") == value {
 			return true
 		}
 	}

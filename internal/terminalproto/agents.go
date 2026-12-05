@@ -69,11 +69,11 @@ func SupportsAgents(features string) bool {
 // presets (pi, cursor) are absent until the connector starts them.
 var launchAgents = []agentLaunchOptions{
 	{id: "claude", efforts: []string{"low", "medium", "high", "xhigh", "max"}, model: true, yolo: true},
-	{id: "codex", efforts: basicEfforts, model: true, yolo: true},
+	{id: "codex", efforts: moreEfforts, model: true, yolo: true},
 	{id: "opencode", model: true, yolo: true},
-	{id: "cline", efforts: basicEfforts, model: true, yolo: true},
-	{id: "antigravity", efforts: basicEfforts, model: true, yolo: true},
-	{id: "copilot", efforts: basicEfforts, model: true, yolo: true},
+	{id: "cline", efforts: []string{"low", "medium", "high", "xhigh"}, model: true, yolo: true},
+	{id: "antigravity", efforts: moreEfforts, model: true, yolo: true},
+	{id: "copilot", efforts: moreEfforts, model: true, yolo: true},
 }
 
 type agentLaunchOptions struct {
@@ -84,6 +84,9 @@ type agentLaunchOptions struct {
 }
 
 var basicEfforts = []string{"low", "medium", "high"}
+
+// moreEfforts adds the two levels beyond high that several CLIs take.
+var moreEfforts = []string{"low", "medium", "high", "xhigh", "max"}
 
 // agentOptions is launchAgents by id.
 var agentOptions = func() map[string]agentLaunchOptions {

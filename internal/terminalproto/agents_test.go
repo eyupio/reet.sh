@@ -165,7 +165,7 @@ func TestEffortLevelsArePerAgent(t *testing.T) {
 	for _, tc := range []struct {
 		tool, effort string
 		want         bool
-	}{{"claude", "max", true}, {"claude", "xhigh", true}, {"codex", "xhigh", false}, {"cline", "xhigh", false}, {"cline", "high", true}, {"opencode", "low", false}, {"opencode", "", true}} {
+	}{{"claude", "max", true}, {"claude", "xhigh", true}, {"codex", "xhigh", true}, {"cline", "xhigh", true}, {"cline", "max", false}, {"copilot", "max", true}, {"antigravity", "max", true}, {"cline", "high", true}, {"opencode", "low", false}, {"opencode", "", true}} {
 		if ToolTakesEffortLevel(tc.tool, tc.effort) != tc.want {
 			t.Fatalf("%s %q: want %v", tc.tool, tc.effort, tc.want)
 		}

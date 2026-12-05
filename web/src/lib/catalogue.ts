@@ -4,13 +4,13 @@ export type CatalogueAgent = { id: string; name: string; models: string[]; effor
 // The one table of tool names and model hints (agentLaunch.ts reads it; it must not import agentLaunch back). Display suggestions only: the connector owns executable names and arguments.
 export const CATALOGUE: CatalogueAgent[] = [
   { id: 'claude', name: 'Claude Code', models: ['sonnet', 'opus', 'haiku'], effort: true, moreEfforts: ['xhigh', 'max'], enabled: true, resume: true, yolo: true },
-  { id: 'codex', name: 'Codex', models: ['gpt-5-codex'], effort: true, enabled: true, resume: true, yolo: true },
+  { id: 'codex', name: 'Codex', models: ['gpt-5-codex'], effort: true, moreEfforts: ['xhigh', 'max'], enabled: true, resume: true, yolo: true },
   { id: 'opencode', name: 'OpenCode', models: [], effort: false, enabled: true, resume: true, yolo: true },
   { id: 'pi', name: 'Pi', models: [], effort: false, enabled: false, disabledReason: "reet doesn't start this agent yet." },
   { id: 'cursor', name: 'Cursor Agent', models: [], effort: false, enabled: false, disabledReason: "reet doesn't start this agent yet." },
-  { id: 'cline', name: 'Cline', models: [], effort: true, chatEffort: false, enabled: true, yolo: true },
-  { id: 'antigravity', name: 'Google Antigravity (AGY)', models: [], effort: true, enabled: true, yolo: true },
-  { id: 'copilot', name: 'GitHub Copilot', models: [], effort: true, enabled: true, yolo: true },
+  { id: 'cline', name: 'Cline', models: [], effort: true, chatEffort: false, moreEfforts: ['xhigh'], enabled: true, yolo: true },
+  { id: 'antigravity', name: 'Google Antigravity (AGY)', models: [], effort: true, moreEfforts: ['xhigh', 'max'], enabled: true, yolo: true },
+  { id: 'copilot', name: 'GitHub Copilot', models: [], effort: true, moreEfforts: ['xhigh', 'max'], enabled: true, yolo: true },
 ]
 const ORIGINAL = new Set(['claude', 'codex', 'opencode'])
 // Agents reet no longer offers. A past session, run or activity entry that names one still reads by its old name; no

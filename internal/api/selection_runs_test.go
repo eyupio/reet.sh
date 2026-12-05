@@ -161,7 +161,7 @@ func TestSelectionRunRefusals(t *testing.T) {
 		"model":         {with(func(b map[string]any) { b["model"] = "bad model" }), 422, "invalid_model"},
 		"effort":        {with(func(b map[string]any) { b["tool"], b["effort"] = "opencode", "high" }), 409, "launch_option_unsupported"},
 		"effort?":       {with(func(b map[string]any) { b["effort"] = "ultra" }), 422, "invalid_effort"},
-		"effort level":  {with(func(b map[string]any) { b["tool"], b["effort"] = "codex", "xhigh" }), 409, "launch_option_unsupported"},
+		"effort level":  {with(func(b map[string]any) { b["tool"], b["effort"] = "cline", "max" }), 409, "launch_option_unsupported"},
 		"dash":          {with(func(b map[string]any) { b["prompt"] = "-" + selectionAPIPrompt }), 422, "invalid_prompt"},
 		"long":          {with(func(b map[string]any) { b["prompt"] = strings.Repeat(selectionAPIPrompt, 200) }), 422, "invalid_prompt"},
 		"one word":      {with(func(b map[string]any) { b["prompt"] = "zebra-sentinel" }), 422, "prompt_unsupported"},

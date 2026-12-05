@@ -231,7 +231,8 @@ test('startable names the first reason', () => {
   // Levels beyond high need a machine with effort-levels-v1, and an agent that takes them.
   assert.equal(startable(choice({ agent: 'claude', effort: 'max' }), projects, machines), 'Update reet on that machine to use that option.')
   assert.equal(startable(choice({ agent: 'claude', effort: 'max' }), projects, [machine('m-studio', 'studio', { effortLevels: true })]), null)
-  assert.equal(startable(choice({ agent: 'codex', effort: 'max' }), projects, [machine('m-studio', 'studio', { effortLevels: true })]), "That agent doesn't take that option.")
+  assert.equal(startable(choice({ agent: 'codex', effort: 'max' }), projects, [machine('m-studio', 'studio', { effortLevels: true })]), null)
+  assert.equal(startable(choice({ agent: 'cline', effort: 'max' }), projects, [machine('m-studio', 'studio', { effortLevels: true })]), "That agent doesn't take that option.")
   assert.equal(startable(choice({ agent: 'antigravity' }), projects, machines), 'Not installed on studio')
   const down = [machine('m-studio', 'studio', {}, false)]
   assert.equal(startable(choice(), projects, down), 'The machine is reconnecting. Existing shells will be kept.')

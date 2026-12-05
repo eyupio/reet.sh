@@ -418,12 +418,11 @@ Templates count towards the 50 desks.
   running sessions that are not already on this desk.
 - **The desk chip.** Sessions shows the desk a session that needs you is on as a chip after the row's words; it opens
   the desk at that pane.
-- **Home and Sessions leave desk sessions out.** A session on a desk is not in Home's Continue working, its planning
-  board, its count of open sessions, or Sessions' list; the desk is where you see it. When it needs you (an approval, a
-  question, a failure, work to review) it is still in **Waiting for you** and the bell, marked "Desk" and the desk's
-  name, and its **Open** opens the desk at its pane; Sessions also lists it, with the desk chip. A template's sessions
-  do not count, and a Factory pipeline's session shows as its pipeline. If the desks cannot be read, Home and Sessions
-  show every session as they would without desks.
+- **Home leaves desk sessions out, in every state.** A session on a desk is not in Home's Continue working, its
+  planning board, its count of open sessions, **Waiting for you**, the bell or the tab title; the desk is where you see
+  it and recover it. Sessions leaves it out too, apart from one that needs you (an approval, a question, a failure, work
+  to review), which it lists with the desk chip. A template's sessions do not count, and a Factory pipeline's session
+  shows as its pipeline. If the desks cannot be read, Home and Sessions show every session as they would without desks.
 
 A session can be in only one pane across all your desks.
 

@@ -2,15 +2,14 @@
 import { inSection, sectionSummary, waited } from '../factory/factoryList'
 import type { FactoryItem } from '../factory/factoryList'
 import type { NeedCard } from '../home'
-import type { DeskMark } from './deskSessions'
 
 /** A Gaffer goal that needs review on a session, as the list shows it: the session's title and place, and Gaffer's reason. */
 export type GoalNeed = { id: string; sessionId: string; title: string; where: string; href: string; reason: string; since: number }
 
 export type WaitingEntry =
   | { source: 'factory'; id: string; since: number; item: FactoryItem; approval?: NeedCard['approval'] }
-  | { source: 'session'; id: string; since: number; card: NeedCard; desk?: DeskMark }
-  | { source: 'gaffer'; id: string; since: number; goal: GoalNeed; desk?: DeskMark }
+  | { source: 'session'; id: string; since: number; card: NeedCard }
+  | { source: 'gaffer'; id: string; since: number; goal: GoalNeed }
   // Skills New on a machine, all in one entry: how many, where, and the Skills page's review of them.
   | { source: 'skills'; id: string; since: number; count: number; text: string; href: string }
 

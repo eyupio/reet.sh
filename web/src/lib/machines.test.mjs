@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import ts from 'typescript'
 // Compile the pure comparison helper without a browser or an extra test dependency.
 const { outputText } = ts.transpileModule(readFileSync(new URL('./machines.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } })
-const { inventoryMachines, inventory, agentGroups, machineMatchesSearch, agentBuild, agentUpdateTarget, latestRelease, updateAvailable, versionLess, updateJobFor, updateProgress, agentUpdateState, updateStateLabel, updateStepsShown, updateAction, channelBuild, REMOVE_TOKEN_NOTE, REMOVE_MACHINE_BODY } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
+const { inventoryMachines, inventory, agentGroups, machineMatchesSearch, agentBuild, agentUpdateTarget, latestRelease, updateAvailable, versionLess, updateJobFor, updateProgress, agentUpdateState, updateStateLabel, updateStepsShown, updateAction, channelBuild, REMOVE_TOKEN_NOTE, REMOVE_MACHINE_BODY, agentOnline, OFFLINE_AFTER_MS } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
 const now = Date.now()
 const skill = (id, source = 'org/repo') => ({ id, name: id, source, sourceType: source ? 'github' : 'local' })
 const group = (id, skills, changes = {}) => ({ id, agent: 'claude', skills, complete: true, scannedAt: now, ...changes })
@@ -180,4 +180,10 @@ test('every Remove machine confirmation says the same, and the sessions that kee
   for (const file of ['MachineFleet.svelte', 'sync/SyncPage.svelte', 'EnvironmentSync.svelte']) {
     assert.ok(readFileSync(new URL(`./${file}`, import.meta.url), 'utf8').includes('REMOVE_MACHINE_BODY'), file)
   }
+})
+
+test('a sync agent is online for five minutes after its last poll, as on Sync', () => {
+  assert.equal(OFFLINE_AFTER_MS, 5 * 60_000)
+  assert.equal(agentOnline({ lastSeen: now - 4 * 60_000 }, now), true)
+  assert.equal(agentOnline({ lastSeen: now - 6 * 60_000 }, now), false)
 })

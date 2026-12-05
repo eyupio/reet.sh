@@ -430,7 +430,7 @@
         <div class="row">
           <div class="copy">
             <strong>Forget one agent report</strong>
-            <small>Remove one install location's inventory report. Installed files and library entries stay; a future scan can report it again.</small>
+            <small>Remove one install location's inventory report. Installed files and library entries stay; a connected machine reports it again within about a minute.</small>
           </div>
         </div>
         <div class="scope-actions">

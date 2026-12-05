@@ -6,6 +6,12 @@ export const REMOVE_MACHINE_BODY = 'This removes its inventory reports, its enro
 /** Added to the remove-machine confirmation for a machine enrolled with a personal token. */
 export const REMOVE_TOKEN_NOTE = 'This machine was enrolled with a personal token, which stays on its disk and still works for your account. Revoke it under Account, API tokens.'
 
+/** A sync agent counts as online for this long after its last poll; Sync shows the same five minutes. */
+export const OFFLINE_AFTER_MS = 5 * 60_000
+export function agentOnline(agent: Pick<SyncAgent, 'lastSeen'>, now: number): boolean {
+  return agent.lastSeen > now - OFFLINE_AFTER_MS
+}
+
 export function groupLabel(env: Environment & { project?: string }): string {
   const names: Record<string, string> = { agents: 'Shared agents / Codex', claude: 'Claude Code', codex: 'Legacy Codex (scan only)', cursor: 'Cursor', opencode: 'OpenCode', reet: 'Scanner', 'reet-server': 'Server' }
   return `${names[env.agent] ?? env.agent}${env.project ? ` · ${env.project}` : ''}`

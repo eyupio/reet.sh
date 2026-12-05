@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { exportAll, importText, listSkills, restoreAll, type Backup, type SkillQuery } from './api'
+  import { restoreNotice } from './restoreNotice'
   import Bookmarklets from './Bookmarklets.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import ManageTags from './ManageTags.svelte'
@@ -82,7 +83,7 @@
     pending = null
     try {
       const r = await restoreAll(p.data)
-      ok(`Restored ${r.restored} ${r.restored === 1 ? 'skill' : 'skills'}`)
+      ok(restoreNotice(r))
       await onchange()
     } catch (err) {
       fail(err)
@@ -121,12 +122,12 @@
       {/if}
       <section class="tool-card" aria-labelledby="backup-title">
         <h3 id="backup-title">Backup and export</h3>
-        <p>Take your library with you. JSON backs up your personal skills, flags, tags, notes and optional history. Markdown and CSV follow the Skills tab, search, Liked and tag you have chosen.</p>
+        <p>Take your library with you. JSON lists which skills you have, whether each is Active or Archived, and your likes, tags, notes and optional history. It does not hold the skills' files: after a restore reet fetches them again from their links, and skills you wrote or kept from a machine are not in it. Markdown and CSV follow the Skills tab, search, Liked and tag you have chosen.</p>
         <p>Lists, teams, accounts and sync references are not included. For encrypted, scheduled copies, open <a href="/account/backups">Account → Backups</a>. Instance backups are managed in <a href="/admin/backups">Admin → Backups</a>.</p>
         <div class="export-row">
           <label for="export-format">Format</label>
           <select id="export-format" bind:value={format}>
-            <option value="json">JSON (personal library backup)</option>
+            <option value="json">JSON (list of skills, no files)</option>
             <option value="md">Markdown (as filtered above)</option>
             <option value="csv">CSV (as filtered above)</option>
           </select>

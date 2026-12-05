@@ -65,7 +65,7 @@ func TestHostedStorageSurvivesReopenAndShelfRestore(t *testing.T) {
 		t.Fatalf("reopened: %+v %v", got, err)
 	}
 	restored := Skill{ID: "hosted/reet.sh/alice/demo", SourceType: "hosted", URL: "https://reet.sh/alice/demo"}
-	if err := st.RestoreSnapshotFor(u.ID, Snapshot{Skills: []Skill{restored}}); err != nil {
+	if _, err := st.RestoreSnapshotFor(u.ID, Snapshot{Skills: []Skill{restored}}); err != nil {
 		t.Fatal(err)
 	}
 	shelf, ok, err := st.GetFor(u.ID, restored.ID)
@@ -73,7 +73,7 @@ func TestHostedStorageSurvivesReopenAndShelfRestore(t *testing.T) {
 		t.Fatalf("restore: %+v %v", shelf, err)
 	}
 	restored.URL = "https://other.example/alice/demo"
-	if err := st.RestoreSnapshotFor(u.ID, Snapshot{Skills: []Skill{restored}}); err == nil {
+	if _, err := st.RestoreSnapshotFor(u.ID, Snapshot{Skills: []Skill{restored}}); err == nil {
 		t.Fatal("accepted mismatched hosted URL")
 	}
 }

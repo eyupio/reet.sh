@@ -328,10 +328,15 @@ func (s *server) restore(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "backup has no skills")
 		return
 	}
-	if err := s.st.RestoreSnapshotFor(s.uid(r), in); err != nil {
+	skipped, err := s.st.RestoreSnapshotFor(s.uid(r), in)
+	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	s.eventRequest(r, "restore", "", map[string]any{"restored": len(in.Skills), "ignored": len(in.Ignored)})
-	writeJSON(w, 200, map[string]int{"restored": len(in.Skills)})
+	if skipped == nil {
+		skipped = []string{}
+	}
+	restored := len(in.Skills) - len(skipped)
+	s.eventRequest(r, "restore", "", map[string]any{"restored": restored, "skipped": len(skipped), "ignored": len(in.Ignored)})
+	writeJSON(w, 200, map[string]any{"restored": restored, "skipped": skipped})
 }

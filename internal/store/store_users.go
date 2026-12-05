@@ -1264,10 +1264,19 @@ func (s *Store) ExportFor(userID int64, includeEvents bool) (Snapshot, error) {
 	return snap, nil
 }
 
-func (s *Store) RestoreSnapshotFor(userID int64, snapshot Snapshot) error {
-	return s.withTx(func(tx *sql.Tx) error {
+func (s *Store) RestoreSnapshotFor(userID int64, snapshot Snapshot) (skipped []string, err error) {
+	err = s.withTx(func(tx *sql.Tx) error {
 		for _, k := range snapshot.Skills {
 			if err := rederive(&k); err != nil {
+				return err
+			}
+			// A second skill of a name the library already holds would make a twin item, so it is left out and
+			// reported. A skill already on the shelf, or an alias of one, is let through: it is the same skill.
+			if err := linkedSkillNameFree(tx, userID, k.ID, k.Slug); err != nil {
+				if errors.Is(err, ErrSkillNameTaken) {
+					skipped = append(skipped, k.ID)
+					continue
+				}
 				return err
 			}
 			t := now()
@@ -1297,6 +1306,14 @@ func (s *Store) RestoreSnapshotFor(userID int64, snapshot Snapshot) error {
 			// back too.
 			if err := undeleteShelfItemTx(tx, userID, k.ID); err != nil {
 				return err
+			}
+			// A backup keeps each skill's status. One written before that, or with a status reet does not know,
+			// leaves the library's own status alone. The offset keeps the undo window from showing a restored
+			// Archived skill as Active.
+			if k.Status == SkillActive || k.Status == SkillArchived {
+				if err := shelfStageStatusTx(tx, userID, k.ID, k.Status, time.Now().Add(-SkillGrace)); err != nil {
+					return err
+				}
 			}
 			for _, tag := range k.Tags {
 				tagID, err := upsertTagTx(tx, tag.Name)
@@ -1378,6 +1395,7 @@ func (s *Store) RestoreSnapshotFor(userID int64, snapshot Snapshot) error {
 		// and Archived skills took its place.
 		return nil
 	})
+	return skipped, err
 }
 
 // APIToken is a named personal credential; the secret itself is never stored.

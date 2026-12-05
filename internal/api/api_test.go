@@ -1287,3 +1287,18 @@ func captureLog(t *testing.T) *logCapture {
 	t.Cleanup(func() { log.SetOutput(original) })
 	return c
 }
+
+func TestRestoreSaysWhichSkillsItLeftOut(t *testing.T) {
+	a := newSrv(t, deadFetcher(t), "")
+	code, body := do(t, a, "POST", "/api/restore", `{"skills":[{"id":"alpha/skills/review","name":"review","sourceType":"github"},{"id":"beta/skills/review","name":"review","sourceType":"github"}]}`)
+	if code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	var out struct {
+		Restored int      `json:"restored"`
+		Skipped  []string `json:"skipped"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil || out.Restored != 1 || len(out.Skipped) != 1 || out.Skipped[0] != "beta/skills/review" {
+		t.Fatalf("%s %v", body, err)
+	}
+}

@@ -797,7 +797,7 @@ export async function exportAll(includeEvents = true, format: 'json' | 'md' | 'c
   const qs = p.toString()
   return (await req(`/api/export${qs ? `?${qs}` : ''}`)).blob()
 }
-export async function restoreAll(data: unknown): Promise<{ restored: number }> {
+export async function restoreAll(data: unknown): Promise<{ restored: number; skipped?: string[] }> {
   return (await req('/api/restore', { method: 'POST', body: json(data) })).json()
 }
 export async function listTokens(): Promise<{ tokens: APIToken[] }> {

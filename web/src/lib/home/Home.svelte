@@ -29,8 +29,8 @@
   import { readSections, writeSections } from '../factory/sectionMemory'
   import { waitingSummary, workingSummary, type WaitingEntry } from './homeWaiting'
   import { whatWaits } from './whatWaits'
-  import { deskPaneReader, offDesks, type DeskRef } from './deskSessions'
-  import { getDesk, listDesks } from '../desks/api'
+  import { offDesks, type DeskRef } from './deskSessions'
+  import { listDesks } from '../desks/api'
   import { keepFocusIn } from '../shell/keepFocus'
   import { deliveryHref, short } from '../gafferOutcome'
   import { floorRoom } from '../gafferFloor'
@@ -131,13 +131,10 @@
   let factoryRecords = $state<Outcome[]>([])
   // The skills New on a machine: one Waiting for you entry opens their review on the Skills page.
   let newSkills = $state<NewSkill[]>([])
-  // The desks, read with the rest: a session on a desk leaves Continue working, the board and the head's count of open
-  // sessions, and when it needs the person it stays in Waiting for you, marked with its desk. A failed read keeps the desks
-  // last read and says nothing (Home works without them); until one has been read, no session counts as a desk session.
+  // The desks, read with the rest: a session on a desk is left out of Continue working, the board, the head's count of
+  // open sessions, Waiting for you and the bell, whatever its state. A failed read keeps the desks last read and says
+  // nothing (Home works without them); until one has been read, no session counts as a desk session.
   let desks = $state<DeskRef[] | undefined>()
-  // The pane each waiting desk session is in, so its link opens the desk there (read only for those desks).
-  let deskPanes = $state<Map<string, string>>(new Map())
-  const readPanes = deskPaneReader(getDesk)
   // When everything was last read without a failure, for the line that says the page is showing older data.
   let readOnce = false, lastRead = 0
   const life = new AbortController()
@@ -150,7 +147,7 @@
   const machineReporting = $derived(new Map(cards.map(c => [c.agentId, reporting(c)])))
   // What waits for the person, by the one rule every page uses (whatWaits): Factory items, sessions and Gaffer's goals
   // together, oldest first. The bell and the title count all of it; the page shows what is in the chosen project or group.
-  const waits = $derived(whatWaits(sessions ?? [], now, owners, health ?? [], factoryRecords, followups?.goals, { desks, panes: deskPanes }, newSkills))
+  const waits = $derived(whatWaits(sessions ?? [], now, owners, health ?? [], factoryRecords, followups?.goals, desks, newSkills))
   // Home's session lists leave desk sessions out, and the stages the Factory has finished with: their pipeline is the item
   // that says what became of them. A desk session leaves the lists even while its Factory pipeline is working; the
   // pipeline itself still shows as a Factory item.
@@ -340,12 +337,6 @@
         : factoryFailed ? (readOnce ? 'The Factory could not be read; showing what was last read.' : 'The Factory could not be read. Home tries again every 15 seconds.') : ''
       if (!readOnce) { firstReadFailed = failed; firstReadSettled = true }
       readOnce = true
-      if (writer && desks) {
-        // The panes of the desks holding a session that waits (each desk read once per version).
-        const wanted = new Set(waits.entries.flatMap(entry => entry.source === 'session' && entry.desk ? [entry.card.sessionId] : entry.source === 'gaffer' && entry.desk ? [entry.goal.sessionId] : []))
-        const panes = await readPanes(desks, wanted, bounded())
-        if (!stale()) deskPanes = panes
-      }
     } finally {
       if (mine === generation) loading = false
     }
@@ -625,14 +616,14 @@
       permission={entry.approval} sessionId={pair.piece.sessionId ?? ''} sessionHref={pair.piece.sessionId ? sessionHref({ agentId: pair.record.agentId, id: pair.piece.sessionId }) : ''} usable={choice => usable(choice, pair.piece)}
       onchoose={choice => choice.id === 'review' ? location.assign(deliveryHref(pair.record.id, pair.piece.key)) : choices?.choose(choice, pair.record, pair.piece)} detailsHref={pipelineHref(entry.item)} ondetails={() => location.assign(pipelineHref(entry.item))} onanswered={answered}/>
   {/if}
-  {:else if entry.source === 'session'}<SessionWaitingItem card={entry.card} desk={entry.desk?.name} layout={narrow ? 'card' : 'row'} onseen={markSeen} onanswered={answered}/>
+  {:else if entry.source === 'session'}<SessionWaitingItem card={entry.card} layout={narrow ? 'card' : 'row'} onseen={markSeen} onanswered={answered}/>
   {:else if entry.source === 'skills'}
     <a class="new-skills" href={entry.href}>
       <span class="new-skills-kind">Skills</span>
       <span class="new-skills-text">{entry.text}</span>
       <span class="new-skills-ask">Keep or archive them on the Skills page</span>
     </a>
-  {:else}<SessionWaitingItem goal={entry.goal} desk={entry.desk?.name} layout={narrow ? 'card' : 'row'}/>{/if}
+  {:else}<SessionWaitingItem goal={entry.goal} layout={narrow ? 'card' : 'row'}/>{/if}
 {/snippet}
 
 <div class="home" class:writer class:rail-collapsed={railCollapsed} style:--rail-width={`${railWidth}px`}>

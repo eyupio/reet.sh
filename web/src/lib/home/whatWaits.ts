@@ -5,14 +5,15 @@ import type { MachineHealth, TerminalSession } from '../terminal/api'
 import { approvalOf, foldGafferGoals, needsYou, type NeedCard, type SessionOwner } from '../home'
 import { factoryItems, type FactoryItem } from '../factory/factoryList'
 import { homeWaiting, type GoalNeed, type WaitingEntry } from './homeWaiting'
-import { deskOf, type DeskLookup } from './deskSessions'
+import { offDesks, type DeskRef } from './deskSessions'
 
 export type WhatWaits = { entries: WaitingEntry[]; items: FactoryItem[]; cards: NeedCard[] }
 
 const sessionHref = (agentId: string, id: string) => `/sessions?agent=${encodeURIComponent(agentId)}&session=${encodeURIComponent(id)}`
 
 /** `outcomes` may include archived ones (they are left out); `goals` undefined means not read. A session on a desk
- *  (`desks`) is counted as any other, marked with its desk and opening on it; a pipeline's session stays its item.
+ *  (`desks`) never waits here, in any state, nor does a Gaffer goal on one: a desk recovers its sessions itself. A
+ *  pipeline's session stays its item, on a desk or not.
  *  `newSkills` are the skills New on a machine (the Skills page's newOnMachines): one entry for them all, opening their
  *  review on the Skills page. */
 export function whatWaits(
@@ -22,22 +23,26 @@ export function whatWaits(
   machines: readonly Pick<MachineHealth, 'agentId' | 'host'>[],
   outcomes: GafferOutcome[],
   goals: GafferGoalOverview[] | undefined,
-  desks: DeskLookup = {},
+  desks?: readonly DeskRef[],
   newSkills: readonly NewSkill[] = [],
 ): WhatWaits {
-  // A goal on a session that already has a card is that card's second reason.
-  const cards = foldGafferGoals(needsYou(sessions, now, owners, machines), goals).cards
   const floor = outcomes.filter(record => !record.archivedAt)
   const byConversation = new Map((goals ?? []).map(row => [row.goal.conversationId, row]))
   const held = new Map(sessions.flatMap(s => s.pendingPermission?.permissionId ? [[s.id, s.pendingPermission] as const] : []))
   const items = factoryItems(floor, byConversation, new Set(held.keys()))
+  const pipelineSessions = new Set(items.map(item => item.sessionId).filter(Boolean))
+  const off = offDesks(sessions, desks, pipelineSessions)
+  const offIds = new Set(off.map(s => s.id))
+  // A goal on a session that already has a card is that card's second reason.
+  const cards = foldGafferGoals(needsYou(off, now, owners, machines), goals).cards
   // A pipeline's own goals (each stage's conversation, and the ones it retired) are its item, never a goal entry; an
   // archived pipeline's goals are not entries either.
   const piped = new Set(outcomes.flatMap(record => record.sessions.flatMap(piece => [piece.conversationId, ...(piece.stages ?? []).map(stage => stage.conversationId), ...(piece.retired ?? [])])).filter((id): id is string => !!id))
   const host = (agentId: string) => machines.find(m => m.agentId === agentId)?.host ?? ''
   const needs: GoalNeed[] = (goals ?? []).flatMap(row => {
     const id = row.session?.id || row.goal.sessionId
-    if (!row.attention || !id || piped.has(row.goal.conversationId)) return []
+    // A goal on a desk session is left out: that session is in `sessions` but not in `off`.
+    if (!row.attention || !id || piped.has(row.goal.conversationId) || (!offIds.has(id) && sessions.some(s => s.id === id))) return []
     const agentId = row.session?.agentId ?? sessions.find(s => s.id === id)?.agentId ?? ''
     return [{
       id: row.goal.conversationId, sessionId: id, title: row.session?.title || sessions.find(s => s.id === id)?.title || 'A session',
@@ -45,11 +50,7 @@ export function whatWaits(
       reason: row.reason ?? '', since: row.goal.updatedAt,
     }]
   })
-  const pipelineSessions = new Set(items.map(item => item.sessionId).filter(Boolean))
-  const on = (sessionId: string) => pipelineSessions.has(sessionId) ? undefined : deskOf(desks.desks, sessionId, desks.panes)
   const entries = homeWaiting(items, cards, needs).map((entry): WaitingEntry => {
-    if (entry.source === 'session') { const desk = on(entry.card.sessionId); return desk ? { ...entry, desk, card: { ...entry.card, href: desk.href } } : entry }
-    if (entry.source === 'gaffer') { const desk = on(entry.goal.sessionId); return desk ? { ...entry, desk, goal: { ...entry.goal, href: desk.href } } : entry }
     if (entry.source !== 'factory' || entry.item.kind !== 'approval') return entry
     const pending = held.get(entry.item.sessionId)
     return pending ? { ...entry, approval: approvalOf(pending) } : entry

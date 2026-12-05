@@ -31,12 +31,11 @@ the Factory or Gaffer's goals cannot be read, Home says so and keeps what it las
 read. When an entry leaves after you answer it or mark it seen, the focus moves to
 the next entry (or the one before it).
 
-Sessions on a [desk](desks.md) are not on Home: Continue working, the planning board
-and the count of open sessions leave them out, and the desk is where you see them. The
-Sessions page leaves them out too, apart from one that needs you. One that needs you
-is the exception: it is still in **Waiting for you** and the bell, marked **Desk** and
-the desk's name, and **Open** takes you to its pane on the desk; Sessions also lists
-it, with its desk chip. A Factory pipeline's stage in hand is listed, marked with
+Sessions on a [desk](desks.md) are not on Home, whatever state they are in: Continue
+working, the planning board, the count of open sessions, **Waiting for you** and the
+bell leave them out, and the desk is where you see them. The Sessions page leaves them
+out too, apart from one that needs you, which it lists with its desk chip. A Factory
+pipeline's stage in hand is listed, marked with
 its stage; the stages the Factory has finished with are left out, because the
 pipeline on the Factory page is the item that says what became of them. If the
 desks or the Factory cannot be read, Home and Sessions show every session as they

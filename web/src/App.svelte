@@ -4,15 +4,14 @@
   import AppShell from './lib/shell/AppShell.svelte'
   import ProgressBar from './lib/shell/ProgressBar.svelte'
   import { pageGroup, type JumpItem, type Tab } from './lib/shell/tabs'
-  import { getDesk, listDesks, type DeskSummary } from './lib/desks/api'
+  import { listDesks, type DeskSummary } from './lib/desks/api'
   import { syncRedirect } from './lib/sync/legacyRoutes'
   import { PAGE_GROUP } from './lib/shell/pageNav'
   import { onAttentionChanged, signalAttentionChanged } from './lib/attentionSignal'
   import { listFolderProjects, markSessionSeen, sessionHref, terminalMachines, terminalSessions, type FolderProject } from './lib/terminal/api'
   import { sessionOwners, titleWithAttention } from './lib/home'
   import { whatWaits } from './lib/home/whatWaits'
-  import { deskPaneReader } from './lib/home/deskSessions'
-  import type { WaitingEntry } from './lib/home/homeWaiting'
+    import type { WaitingEntry } from './lib/home/homeWaiting'
   import { inventoryMachines } from './lib/machines'
   import { listGafferGoals, listGafferOutcomes, loadNewSkills, type GafferGoalOverview, type GafferOutcome, type NewSkill } from './lib/api'
   import { createFinishedWatch, finishedToast } from './lib/factory/finished'
@@ -378,9 +377,8 @@
   // A slow earlier load must not overwrite a newer one (an answer's refresh can overtake the poll's).
   // The Factory's outcomes and Gaffer's goals as last read: a failed read of either keeps the last count, as a failed
   // sessions read does.
-  // The desks too: a waiting session on a desk is marked with it and opens on it. Until they are read none is marked.
+  // The desks too: a session on a desk never waits for the person. Until they are read, no session counts as one.
   let attentionGeneration = 0, lastOutcomes: GafferOutcome[] = [], lastGoals: GafferGoalOverview[] | undefined, lastDesks: DeskSummary[] | undefined, lastNewSkills: NewSkill[] = []
-  const readDeskPanes = deskPaneReader(getDesk)
   // The Factory reads outcomes and goals every 5 seconds and hands them here, so while its reads are recent the bell's
   // poll does not read them again. A paused Factory (a dialog open) stops handing them over and the poll reads its own;
   // a load after an answer always reads, as the Factory's own read of it may not have landed yet. A Factory read that
@@ -418,15 +416,7 @@
       }
       if (mine !== attentionGeneration) return
       const owners = sessionOwners(sessions, projects), at = Date.now()
-      let entries = whatWaits(sessions, at, owners, hosts, lastOutcomes, lastGoals, { desks: lastDesks }, lastNewSkills).entries
-      // A waiting desk session opens on the desk at its pane: the panes of the desks holding one (each read once per version).
-      const onDesks = new Set(entries.flatMap(entry => entry.source === 'session' && entry.desk ? [entry.card.sessionId] : entry.source === 'gaffer' && entry.desk ? [entry.goal.sessionId] : []))
-      if (lastDesks && onDesks.size) {
-        const panes = await readDeskPanes(lastDesks, onDesks, AbortSignal.timeout(15_000))
-        if (mine !== attentionGeneration) return
-        entries = whatWaits(sessions, at, owners, hosts, lastOutcomes, lastGoals, { desks: lastDesks, panes }, lastNewSkills).entries
-      }
-      waitingEntries = entries
+      waitingEntries = whatWaits(sessions, at, owners, hosts, lastOutcomes, lastGoals, lastDesks, lastNewSkills).entries
       onAnswered = () => loadAttention()
       onMarkSeen = async (sessionId: string) => {
         try {

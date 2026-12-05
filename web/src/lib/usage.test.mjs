@@ -75,7 +75,7 @@ test('totals are words a person reads, with the counted-since note only when the
 
 test('each agent says what it used, with the figure first, or why there is nothing', () => {
   const agent = (over = {}) => ({ tool: 'claude', name: 'Claude Code', reports: 'chat', input: 1_100_000, output: 100_000, cached: 900_000, sessions: 14, factoryStages: 3, ...over })
-  assert.deepEqual(u.agentTokens(agent()), { figure: '1.2M tokens', line: '14 sessions · 3 Factory stages', detail: 'Input 1.1M · Output 100k · Cached 900k' })
+  assert.deepEqual(u.agentTokens(agent()), { figure: '1.2M tokens', line: '14 sessions · 3 Factory stages', detail: 'Input 1.1M · Output 100k · Cached (read and written) 900k' })
   assert.deepEqual(u.agentTokens(agent({ input: 10, output: 5, cached: 0, sessions: 1, factoryStages: 1 })), { figure: '15 tokens', line: '1 session · 1 Factory stage', detail: 'Input 10 · Output 5' })
   assert.deepEqual(u.agentTokens(agent({ input: 0, output: 0, cached: 0, sessions: 0, factoryStages: 0 })), { figure: '', line: 'No tokens reported in this period.', detail: '' })
   assert.deepEqual(u.agentTokens(agent({ tool: 'copilot', name: 'GitHub Copilot', reports: 'terminal_only', input: 0, output: 0, cached: 0, sessions: 0, factoryStages: 0 })), { figure: '', line: 'GitHub Copilot runs only in a terminal here, which reports no token counts.', detail: '' })

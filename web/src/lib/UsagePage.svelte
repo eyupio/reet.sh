@@ -261,7 +261,7 @@
                 <h3>{groupName(row.name)}</h3>
                 <div data-tokens>
                   <strong data-figure>{tokens(row.input + row.output)} {row.input + row.output === 1 ? 'token' : 'tokens'}</strong>
-                  <p class="detail">{row.turns.toLocaleString('en-GB')} {row.turns === 1 ? 'report' : 'reports'} · Input {tokens(row.input)} · Output {tokens(row.output)}{row.cached ? ` · Cached ${tokens(row.cached)}` : ''}</p>
+                  <p class="detail">{row.turns.toLocaleString('en-GB')} {row.turns === 1 ? 'report' : 'reports'} · Input {tokens(row.input)} · Output {tokens(row.output)}{row.cached ? ` · Cached (read and written) ${tokens(row.cached)}` : ''}</p>
                 </div>
               </li>
             {/each}

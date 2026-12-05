@@ -107,7 +107,7 @@ export function agentTokens(agent: UsageAgent): { figure: string; line: string; 
   const total = spent(agent)
   if (!total && !agent.cached && !agent.sessions) return { figure: '', line: 'No tokens reported in this period.', detail: '' }
   const factory = agent.factoryStages ? ` · ${plural(agent.factoryStages, 'Factory stage')}` : ''
-  const detail = [`Input ${tokens(agent.input || 0)}`, `Output ${tokens(agent.output || 0)}`, ...(agent.cached ? [`Cached ${tokens(agent.cached)}`] : [])].join(' · ')
+  const detail = [`Input ${tokens(agent.input || 0)}`, `Output ${tokens(agent.output || 0)}`, ...(agent.cached ? [`Cached (read and written) ${tokens(agent.cached)}`] : [])].join(' · ')
   const used = { figure: `${tokens(total)} ${total === 1 ? 'token' : 'tokens'}`, line: `${plural(agent.sessions, 'session')}${factory}`, detail }
   return agent.reports === 'retired' ? { ...used, note: `reet no longer starts ${agent.name}. These figures are from sessions it ran before.` } : used
 }

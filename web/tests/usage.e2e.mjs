@@ -210,7 +210,7 @@ try {
     await expect(block(page, 'claude').locator('[data-tokens] .line')).toHaveText('14 sessions · 3 Factory stages')
     // OpenCode, with no plan on this account's other fixture, still has its own figure for the period.
     await expect(block(page, 'opencode').locator('[data-tokens] [data-figure]')).toHaveText('400k tokens')
-    await expect(block(page, 'claude').locator('[data-tokens] .detail')).toHaveText('Input 1.1M · Output 100k · Cached 900k')
+    await expect(block(page, 'claude').locator('[data-tokens] .detail')).toHaveText('Input 1.1M · Output 100k · Cached (read and written) 900k')
     // Remembered across a reload, per account.
     await page.reload()
     await expect(page.getByRole('group', { name: 'Period' }).getByRole('button', { name: '7 days' })).toHaveAttribute('aria-pressed', 'true')
@@ -224,7 +224,7 @@ try {
 
   if (run('group by')) {
     for (const [width, touch, theme] of [[1440, false, 'light'], [390, true, 'dark']]) {
-      const groups = { model: [{ key: 'default', name: 'default', input: 60_000, output: 5_000, cached: 0, turns: 4 }, { key: '', name: 'No model', input: 1_000, output: 0, cached: 0, turns: 1 }] }
+      const groups = { model: [{ key: 'default', name: 'default', input: 60_000, output: 5_000, cached: 2_000, turns: 4 }, { key: '', name: 'No model', input: 1_000, output: 0, cached: 0, turns: 1 }] }
       const { page, context, asked } = await open({ width, touch, theme, usage: (from, to, n, by) => ({ ...figures(from, to), by, groups: groups[by] ?? [] }) })
       await page.goto(`${base}/usage?view=activity`)
       const group = page.getByRole('group', { name: 'Group by' })
@@ -236,6 +236,7 @@ try {
       await expect(rows).toHaveCount(2)
       await expect(rows.first()).toContainText('Agent default')
       await expect(rows.first()).toContainText('65k tokens')
+      await expect(rows.first()).toContainText('Cached (read and written) 2,000')
       await expect(rows.last()).toContainText('No model')
       await expect(block(page, 'claude')).toHaveCount(0)
       expect(asked.at(-1).by).toBe('model')

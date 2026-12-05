@@ -57,6 +57,15 @@ test('skill tools speak Active, Archived and Delete, and say what happens on mac
   assert.ok(props('reet_recommend_skills').stage.enum.includes('verify'));
 });
 
+test('the Factory start and work-order check name every agent that has a chat', async () => {
+  const { tools } = await client.listTools();
+  const byName = Object.fromEntries(tools.map(t => [t.name, t]));
+  // Copilot has no chat, so it stays out.
+  for (const name of ['reet_start_outcome', 'reet_check_work_order']) {
+    assert.deepEqual(byName[name].inputSchema.properties.agent.enum, ['claude', 'codex', 'opencode', 'cline', 'antigravity'], name);
+  }
+});
+
 test('real API filters, tags, IDs and pagination preserve all matching results', async () => {
   const first = await call(client, 'list_skills', { limit: 2, sort: 'name' });
   const second = await call(client, 'list_skills', { limit: 2, offset: first.next_offset, sort: 'name' });

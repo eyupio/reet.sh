@@ -2,6 +2,7 @@ package gaffer
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -503,7 +504,8 @@ func TestNearestEffortStepsDownOnly(t *testing.T) {
 		{"high", []string{"low", "xhigh"}, "low"},
 		{"high", []string{"xhigh", "max"}, ""},
 		{"low", []string{"none", "medium"}, ""},
-		{"ultra", []string{"high"}, ""},
+		{"ultra", []string{"high"}, "high"},
+		{"extreme", []string{"high"}, ""},
 	} {
 		if got := nearestEffort(c.asked, c.offered); got != c.want {
 			t.Errorf("%s from %v: %q, want %q", c.asked, c.offered, got, c.want)
@@ -538,5 +540,14 @@ func TestAClineChatDropsItsEffortOnAnUnreportedMachine(t *testing.T) {
 	r := outcomeFixture(t)
 	if n, instead := r.s.effortNotReported(r.p.UserID, strings.Repeat("9", 48), "cline", "high"); !n || instead != "" {
 		t.Error("the effort was not dropped for a chat that has none", n, instead)
+	}
+}
+
+func TestEffortLadderOrdersUltraAboveMax(t *testing.T) {
+	if u, m := slices.Index(effortLadder, "ultra"), slices.Index(effortLadder, "max"); m < 0 || u != m+1 {
+		t.Fatalf("ultra at %d, max at %d in %v", u, m, effortLadder)
+	}
+	if got := nearestEffort("ultra", []string{"high", "max"}); got != "max" {
+		t.Fatal(got)
 	}
 }

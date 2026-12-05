@@ -21,7 +21,7 @@ import (
 
 // effortLadder orders the thinking levels agents name, lightest first. "none"
 // is left out: stepping down never turns thinking off.
-var effortLadder = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
+var effortLadder = []string{"minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 
 // nearestEffort is the heaviest of offered that is lighter than effort, or ""
 // when there is none or effort is not on the ladder.

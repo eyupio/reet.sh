@@ -1013,7 +1013,8 @@
             "claude",
             "codex",
             "opencode",
-            "cline"
+            "cline",
+            "antigravity"
           ]
         },
         "model": {
@@ -1227,7 +1228,8 @@
             "claude",
             "codex",
             "opencode",
-            "cline"
+            "cline",
+            "antigravity"
           ],
           "description": "The outcome’s own agent. It does a stage only when the user has no saved crew for that stage’s tier; a saved crew decides the others, and reet_get_factory_outcome shows who runs each. It must be able to run a chat on the project’s machine."
         },

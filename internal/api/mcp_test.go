@@ -20,6 +20,8 @@ import (
 	"github.com/eyupio/reet.sh/internal/ref"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/store/storetest"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -514,6 +516,30 @@ func TestMCPLocalSkillsAndMachineCleanup(t *testing.T) {
 				t.Fatalf("merged host still listed: %s", text)
 			}
 		})
+	}
+}
+
+func TestMCPForgetMachineCountsWhatIsOpenAndFindsEnrolments(t *testing.T) {
+	s, ts, owner, user := factoryMCPServer(t)
+	token, _ := mcpManual(t, owner, ts, "write")
+	session := mcpSession(t, ts, token)
+	agent, caps := operatorMachine(t, s, user.ID, "bare-box") // enrolled, never scanned
+	dry := mcpData(t, session, "reet_forget_machine", map[string]any{"host": "Bare-Box"})
+	if dry["enrolled"] != true || dry["live_sessions"] != float64(0) || dry["projects"] != float64(0) || dry["applied"] != false {
+		t.Fatalf("dry run: %+v", dry)
+	}
+	if text := mcpError(t, session, "reet_forget_machine", map[string]any{"host": "no-such-box"}); !strings.Contains(text, "No machine with that name. Use reet_list_machines or reet_list_environments to find its exact name.") {
+		t.Fatal(text)
+	}
+	if _, _, err := s.st.ReserveTerminalCreateFor(user.ID, agent.ID, terminalbroker.ID(), caps.Generation, terminalproto.Create{Title: "Agent run", Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	if text := mcpError(t, session, "reet_forget_machine", map[string]any{"host": "bare-box", "confirm": true}); !strings.Contains(text, "That machine has 1 open session. Pass force=true to remove it anyway.") {
+		t.Fatal(text)
+	}
+	done := mcpData(t, session, "reet_forget_machine", map[string]any{"host": "bare-box", "confirm": true, "force": true})
+	if agents, _ := s.st.SyncAgentsFor(user.ID); done["applied"] != true || len(agents) != 0 {
+		t.Fatalf("applied: %+v, %d enrolments left", done, len(agents))
 	}
 }
 

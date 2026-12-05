@@ -352,19 +352,23 @@ export function createServer(client: ReetClient, forwarder?: MCPForwarder): McpS
   }, async body => client.request('/api/v2/environments/merge', 'POST', body), { write: true, destructive: true });
 
 
-  tool('forget_machine', 'Forget a machine', 'Delete a machine’s scanned environments by exact host name (see reet_list_environments). Dry run by default: returns what would be removed and changes nothing. Set confirm=true to apply. Refuses machines that still list skills unless force=true. Never touches shelf skills, lists or tags; the host name stays aliased so scans cannot resurrect duplicates.', {
-    host: z.string().trim().min(1).max(255).describe('Exact host name from reet_list_environments.'),
+  tool('forget_machine', 'Forget a machine', 'Remove a machine by exact name (the name in reet_list_machines, or the host in reet_list_environments). This deletes its scan reports and ends its enrolment: it stops receiving skills until it is enrolled again. Dry run by default: returns the reports that would be removed, whether it is enrolled and, on a scoped connection, its open sessions and projects, and changes nothing. Set confirm=true to apply. Refuses a machine whose reports still list skills, or that has open sessions, unless force=true. Files on the machine, library skills, lists and tags are not touched; the name stays aliased so scans cannot bring back duplicates.', {
+    host: z.string().trim().min(1).max(255).describe('Exact machine name from reet_list_machines, or host from reet_list_environments.'),
     confirm: z.boolean().default(false).describe('Apply the change. false returns a preview only.'),
-    force: z.boolean().default(false).describe('Allow forgetting a machine whose environments still list skills.'),
-  }, async ({ host, confirm, force }) => {
-    const environments = collection(await client.request('/api/environments'), 'environments').filter(env => env.host === host);
-    if (!environments.length) throw new Error('No environments for that host. Use reet_list_environments to find its exact host name.');
+    force: z.boolean().default(false).describe('Allow removing a machine whose reports still list skills or that has open sessions.'),
+  }, async ({ host: asked, confirm, force }) => {
+    const same = (name: unknown) => typeof name === 'string' && name.toLowerCase() === asked.toLowerCase();
+    const environments = collection(await client.request('/api/environments'), 'environments').filter(env => same(env.host));
+    const agents = collection(await client.request('/api/v2/sync'), 'agents').filter(agent => same(agent.host));
+    if (!environments.length && !agents.length) throw new Error('No machine with that name. Use reet_list_machines or reet_list_environments to find its exact name.');
+    const host = String((environments[0] ?? agents[0])?.host);
     const summary = environments.map(({ skills, ...env }) => ({ id: env.id, name: env.name, agent: env.agent, skillCount: Array.isArray(skills) ? skills.length : 0 }));
     const skillCount = summary.reduce((total, env) => total + env.skillCount, 0);
-    if (!confirm) return { dry_run: true, host, environments: summary, skillCount, applied: false };
+    const enrolled = agents.length > 0;
+    if (!confirm) return { dry_run: true, host, environments: summary, skillCount, enrolled, applied: false };
     if (skillCount > 0 && !force) throw new Error(`That machine still lists ${skillCount} skills. Pass force=true to forget it anyway.`);
     await client.request('/api/v2/machines', 'DELETE', undefined, new URLSearchParams({ host }));
-    return { dry_run: false, host, environments: summary, skillCount, applied: true };
+    return { dry_run: false, host, environments: summary, skillCount, enrolled, applied: true };
   }, { write: true, destructive: true, idempotent: true });
 
   tool('merge_machines', 'Merge two machines', 'Merge one machine name into another so a renamed host is not counted twice. Dry run by default; set confirm=true to apply. Moves environments and aliases from the source host to the target host; skills, lists and tags are unchanged.', {

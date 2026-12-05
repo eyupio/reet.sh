@@ -4687,7 +4687,7 @@
   {
     "name": "reet_forget_machine",
     "title": "Forget a machine",
-    "description": "Delete a machine’s scanned environments by exact host name (see reet_list_environments). Dry run by default: returns what would be removed and changes nothing. Set confirm=true to apply. Refuses machines that still list skills unless force=true. Never touches shelf skills, lists or tags; the host name stays aliased so scans cannot resurrect duplicates. Returns {data: object} as structured content and text.",
+    "description": "Remove a machine by exact name (the name in reet_list_machines, or the host in reet_list_environments). This deletes its scan reports and ends its enrolment: it stops receiving skills until it is enrolled again. Dry run by default: returns the reports that would be removed, whether it is enrolled and, on a scoped connection, its open sessions and projects, and changes nothing. Set confirm=true to apply. Refuses a machine whose reports still list skills, or that has open sessions, unless force=true. Files on the machine, library skills, lists and tags are not touched; the name stays aliased so scans cannot bring back duplicates. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4695,7 +4695,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 255,
-          "description": "Exact host name from reet_list_environments."
+          "description": "Exact machine name from reet_list_machines, or host from reet_list_environments."
         },
         "confirm": {
           "default": false,
@@ -4704,7 +4704,7 @@
         },
         "force": {
           "default": false,
-          "description": "Allow forgetting a machine whose environments still list skills.",
+          "description": "Allow removing a machine whose reports still list skills or that has open sessions.",
           "type": "boolean"
         },
         "response_format": {

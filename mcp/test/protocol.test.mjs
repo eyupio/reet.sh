@@ -174,7 +174,7 @@ test('lists accept shelf IDs and machine cleanup is a dry run until confirmed', 
   assert.equal(preview.applied, false);
   assert.equal(preview.skillCount, 3);
   await assert.rejects(call(client, 'forget_machine', { host: 'laptop', confirm: true }), /still lists 3 skills/);
-  await assert.rejects(call(client, 'forget_machine', { host: 'no-such-host' }), /No environments/);
+  await assert.rejects(call(client, 'forget_machine', { host: 'no-such-host' }), /No machine with that name/);
   await assert.rejects(call(client, 'merge_machines', { from: 'laptop', to: 'laptop' }), /different/);
   assert.equal((await call(client, 'list_environments', { host: 'laptop' })).items.length, 1);
 });

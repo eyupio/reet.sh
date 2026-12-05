@@ -368,20 +368,65 @@ func (s *server) executeMCPMachines(ctx context.Context, api http.Handler, acces
 		return map[string]any{"dry_run": false, "from": from, "to": to, "applied": true}, nil
 	}
 	host := str("host")
-	envs, ok := byHost[host]
-	if !ok {
-		return nil, errors.New("No environments for that host. Use reet_list_environments to find its exact host name.")
+	// A machine is known by its scan reports or by its enrolment, in either spelling of its name.
+	envs := byHost[host]
+	for name, found := range byHost {
+		if envs == nil && strings.EqualFold(name, host) {
+			host, envs = name, found
+		}
+	}
+	agents, err := s.st.SyncAgentsFor(access.User.ID)
+	if err != nil {
+		return nil, errors.New("could not read machines")
+	}
+	enrolledIDs := map[string]bool{}
+	for _, a := range agents {
+		if strings.EqualFold(a.Host, host) {
+			enrolledIDs[a.ID] = true
+			if envs == nil {
+				host = a.Host
+			}
+		}
+	}
+	if envs == nil && len(enrolledIDs) == 0 {
+		return nil, errors.New("No machine with that name. Use reet_list_machines or reet_list_environments to find its exact name.")
 	}
 	skillCount := 0
 	for _, env := range envs {
 		skillCount += env["skillCount"].(int)
 	}
-	result := map[string]any{"dry_run": !confirm, "host": host, "environments": envs, "skillCount": skillCount, "applied": false}
+	liveSessions, projects := 0, 0
+	if sessions, err := s.st.TerminalSessionsFor(access.User.ID); err == nil {
+		for _, t := range sessions {
+			if enrolledIDs[t.AgentID] && t.State.ReservesQuota() {
+				liveSessions++
+			}
+		}
+	}
+	if folders, err := s.st.ListFolderProjectsFor(access.User.ID); err == nil {
+		for _, p := range folders {
+			if strings.EqualFold(p.Host, host) {
+				projects++
+			}
+		}
+	}
+	if envs == nil {
+		envs = []map[string]any{}
+	}
+	result := map[string]any{"dry_run": !confirm, "host": host, "environments": envs, "skillCount": skillCount, "enrolled": len(enrolledIDs) > 0,
+		"live_sessions": liveSessions, "projects": projects, "applied": false}
 	if !confirm {
 		return result, nil
 	}
 	if skillCount > 0 && args["force"] != true {
 		return nil, fmt.Errorf("That machine still lists %d skills. Pass force=true to forget it anyway.", skillCount)
+	}
+	if liveSessions > 0 && args["force"] != true {
+		noun := "sessions"
+		if liveSessions == 1 {
+			noun = "session"
+		}
+		return nil, fmt.Errorf("That machine has %d open %s. Pass force=true to remove it anyway.", liveSessions, noun)
 	}
 	if _, err = s.mcpDo(ctx, api, access, origin, "DELETE", "/api/v2/machines", url.Values{"host": {host}}, nil); err != nil {
 		return nil, err

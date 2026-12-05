@@ -1,6 +1,10 @@
 package api
 
 import (
+	"database/sql"
+	"encoding/json"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -127,5 +131,81 @@ func TestABuiltInSkillCanBeAddedFromItsPage(t *testing.T) {
 	d, err := e.st.DesiredSkillsFor(e.uid, time.Now())
 	if err != nil || len(d.Active) != 1 || d.Active[0].Name != "reet-api-design" || d.Active[0].Revision == "" {
 		t.Fatalf("desired: %+v %v", d, err)
+	}
+}
+
+// Publishing here refuses a file reet will not hold, so the test writes one
+// into the page's row to stand for a page whose stored files include it.
+func TestASkillFromAPageHereCopiedWithoutARefusedFileUpdatesWithoutIt(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &stubFetcher{body: "v1"}
+	h := New(st, deadFetcher(t), "", WithSkillFetcher(f))
+	h.s.originalTTL = 0
+	srv := httptest.NewServer(h)
+	t.Cleanup(func() { srv.Close(); h.Close(); st.Close() })
+	uid, _ := st.DefaultOwner()
+	e := copyEnv{srv, h, st, uid, f}
+	link, _ := publishAsBob(t, e)
+	raw, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "reet.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { raw.Close() })
+	setPage := func(content string) {
+		t.Helper()
+		files, _ := json.Marshal(map[string][]byte{"references/help.md": []byte("Supporting text"), "assets/settings.json": []byte("{}")})
+		if _, err := raw.Exec(`UPDATE hosted_skills SET content=?,files=? WHERE slug='reet-demo'`, content, string(files)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setPage(hostedDemo)
+	if code, body := do(t, e.srv, "POST", "/api/skills", `{"input":"`+link+`"}`); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	e.settle()
+	if h := e.health(t); h.State != "fetch-failed" || !h.CanSkipFile {
+		t.Fatalf("before: %+v", h)
+	}
+	item := e.item(t)
+	if code, body := do(t, e.srv, "POST", "/api/v2/skills/retry", `{"items":["`+item+`"],"withoutBlocked":true}`); code != 200 || !strings.Contains(body, `"retried":1`) {
+		t.Fatalf("retry: %d %s", code, body)
+	}
+	e.settle()
+	// Nothing changed since the copy: the original compares equal.
+	if code, body := do(t, e.srv, "GET", "/api/v2/skills/"+item+"/original", ""); code != 200 || !strings.Contains(body, `"state":"equal"`) {
+		t.Fatalf("original: %d %s", code, body)
+	}
+	// The author changes the page, still holding the refused file.
+	setPage(strings.Replace(hostedDemo, "\n---\n", "\n---\nA new line\n", 1))
+	code, body := do(t, e.srv, "GET", "/api/v2/skills/"+item+"/original", "")
+	if code != 200 || !strings.Contains(body, `"SKILL.md"`) || strings.Contains(body, "settings.json") {
+		t.Fatalf("compare: %d %s", code, body)
+	}
+	var r struct{ Digest, Revision string }
+	if err := json.Unmarshal([]byte(body), &r); err != nil {
+		t.Fatal(err)
+	}
+	code, body = do(t, e.srv, "POST", "/api/v2/skills/"+item+"/original", `{"digest":"`+r.Digest+`","revision":"`+r.Revision+`"}`)
+	if code != 200 {
+		t.Fatalf("apply: %d %s", code, body)
+	}
+	d, err := e.st.DesiredSkillsFor(e.uid, time.Now())
+	if err != nil || len(d.Active) != 1 {
+		t.Fatalf("desired: %+v %v", d, err)
+	}
+	rev, err := e.st.PrivateSkillRevisionFor(e.uid, d.Active[0].Bundle, d.Active[0].Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range rev.Files {
+		got = append(got, f.Path)
+	}
+	if strings.Join(got, ",") != "SKILL.md,references/help.md" || !strings.Contains(string(rev.Files[0].Data), "A new line") {
+		t.Fatalf("files = %v", got)
 	}
 }

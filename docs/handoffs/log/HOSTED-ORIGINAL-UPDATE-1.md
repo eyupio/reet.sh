@@ -12,6 +12,9 @@ What changed.
 - `fetchOriginal` reads a hosted source from `hostedPageFiles` (nothing is downloaded, no download slot is taken) and
   carries on as for any other source, including copying without the files reet will not hold. A skill with no source
   and an item that is not a skill still have no original.
+- Follow-up: the hosted branch of `fetchOriginal` drops the refused files too when the skill was copied without them
+  (`acceptedFiles`, shared with `copyHostedSkill`), so its update compares equal and can be applied. The test writes the
+  refused file into the page's row, as publishing here refuses it.
 - `parseSkillInput` accepts a link to a built-in page before asking the store.
 
 Checked.

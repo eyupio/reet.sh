@@ -305,17 +305,21 @@ func (s *server) copyHostedSkill(uid int64, n store.SkillCopyNeed, r ref.Ref) {
 	_, username, _ := strings.Cut(r.Source, "/")
 	files, err := s.hostedPageFiles(username, r.Slug)
 	if err == nil && n.WithoutBlocked {
-		// The save refuses what reet will not hold; a person who chose to
-		// copy the skill without it gets the rest.
-		kept := []skillbundle.ContentFile{}
-		for _, f := range files {
-			if skillimport.BlockedReason(f) == "" {
-				kept = append(kept, f)
-			}
-		}
-		files = kept
+		files = acceptedFiles(files)
 	}
 	s.saveSkillCopy(uid, n, skillfetch.Result{Files: files, Origin: r.URL}, err)
+}
+
+// acceptedFiles is files without the ones reet will not hold: what a person
+// who chose to copy a skill without them gets, on the copy and on each update.
+func acceptedFiles(files []skillbundle.ContentFile) []skillbundle.ContentFile {
+	kept := []skillbundle.ContentFile{}
+	for _, f := range files {
+		if skillimport.BlockedReason(f) == "" {
+			kept = append(kept, f)
+		}
+	}
+	return kept
 }
 
 // hostedPageFiles is the files of the page username/slug on this server: the
@@ -534,6 +538,15 @@ func (s *server) fetchOriginal(ctx context.Context, uid int64, item string, cach
 		_, username, _ := strings.Cut(r.Source, "/")
 		res.Files, err = s.hostedPageFiles(username, r.Slug)
 		if err == nil {
+			// A skill copied without the files reet will not hold is
+			// updated without them too.
+			skip, e := s.st.SkillCopySkipFor(uid, item)
+			if e != nil {
+				return none, nil, "", e
+			}
+			if skip == store.SkillCopySkipChosen {
+				res.Files = acceptedFiles(res.Files)
+			}
 			res.Origin = r.URL
 			res.Manifest, err = skillbundle.FromContents(res.Files)
 		}

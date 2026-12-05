@@ -67,6 +67,21 @@ try {
     await context.close()
   }
 
+  // Copying a setup to other machines is a fleet route, which only accounts answer: an open instance says so, and a
+  // viewer in accounts mode sees neither the button nor the line.
+  if (run('copy needs an account')) {
+    for (const [what, status, line, button] of [['accounts', {}, 0, 1], ['open', { mode: 'none', user: null }, 1, 0], ['viewer', { user: { id: 1, name: 'V', email: 'v@example.test', role: 'viewer' } }, 0, 0]]) {
+      const { context, page, errors } = await open({ status })
+      await page.goto(`${base}/profiles`)
+      await expect(row(page, 'laptop-claude'), what).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Copy to other machines' }), what).toHaveCount(button)
+      await expect(page.getByText('Copying a setup to other machines needs an account.'), what).toHaveCount(line)
+      await expect(page.getByRole('button', { name: 'Create a setup' }), what).toHaveCount(what === 'viewer' ? 0 : 1)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
   if (run('phone')) {
     for (const width of [390, 320]) {
       const { context, page, errors } = await open({ width, height: 812, touch: true })

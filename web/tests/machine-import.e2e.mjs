@@ -4,7 +4,7 @@ const browser=await chromium.launch({headless:true,executablePath:process.env.PL
 const page=await browser.newPage({viewport:{width:1360,height:1000}})
 const now=Date.now(),errors=[],writes=[]
 page.on('pageerror',e=>errors.push(e.message))
-let viewer=false,active=null,bundles=[],sequence=0,loseApproval=true
+let viewer=false,openMode=false,active=null,bundles=[],sequence=0,loseApproval=true
 const skill={id:'demo/repo/demo',name:'demo',slug:'demo',source:'demo/repo',sourceType:'github',description:'Test skill',notes:'',used:true}
 const scope=(id,host)=>({id,host,name:host,agent:'agents',project:'',complete:true,scannedAt:now,lastSeen:now,skills:[skill],skillCount:1,content:{state:'observed',skills:[{name:'demo',complete:true,files:3,bytes:92,digest:'d'.repeat(64)}]}})
 const envs=[scope('scope-one','workstation'),scope('scope-old','old-connector')]
@@ -13,7 +13,7 @@ const preview={schemaVersion:1,sourceDigest:'d'.repeat(64),skillValid:true,files
 await page.route('**/api/**',async route=>{
  const req=route.request(),path=new URL(req.url()).pathname,method=req.method(),body=method==='GET'?null:req.postDataJSON()
  let data={}
- if(path==='/api/v2/auth/status')data={mode:'accounts',user:{id:1,name:'Operator',email:'operator@example.test',role:viewer?'viewer':'owner'}}
+ if(path==='/api/v2/auth/status')data=openMode?{mode:'none',user:null}:{mode:'accounts',user:{id:1,name:'Operator',email:'operator@example.test',role:viewer?'viewer':'owner'}}
  else if(path==='/api/v2/profile')data={profile:{theme:'system',shelfView:'list'}}
  else if(path==='/api/skills')data={skills:[skill],counts:{all:1,used:1}}
  else if(path==='/api/environments')data={environments:envs,machines:snapshot.machines}
@@ -103,6 +103,12 @@ try{
  await page.getByRole('button',{name:'Close skill imports'}).click()
  viewer=true;await page.reload()
  await expect(page.getByRole('button',{name:'Import a machine skill…',exact:true})).toHaveCount(0)
+ await expect(page.getByText('Importing a skill from a machine needs an account.')).toHaveCount(0)
+ // An open instance has no accounts, so no import: it says so rather than offering a button that is refused.
+ viewer=false;openMode=true;await page.reload()
+ await expect(page.getByRole('button',{name:'Connect a machine'})).toBeVisible()
+ await expect(page.getByRole('button',{name:'Import a machine skill…',exact:true})).toHaveCount(0)
+ await expect(page.getByText('Importing a skill from a machine needs an account.')).toBeVisible()
  expect(errors).toEqual([])
  console.log('Machine import UI passed: metadata-only preview, old connectors, explicit exclusions/approval, uncertain-response reconciliation, private receipts/history, responsive layouts and viewer isolation.')
 }finally{await browser.close()}

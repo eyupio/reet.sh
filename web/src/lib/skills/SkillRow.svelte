@@ -7,7 +7,7 @@
   // and Archive or Restore beside Delete. Each action button carries data-act, which the page moves focus to when a row
   // leaves the list. Pressing the name opens the row (`open`); the opened detail (SkillDetail) is drawn below the row's
   // line. `busy` names the action on its way, so its button says so and neither action is sent twice.
-  let { row, selecting, selected, open, machines, canWrite, busy = '', tagNames = [], onarchive, onrestore, ondelete, onselect, onopen, onretry, onlike, onnotes, ontag, onlist, onpublish, onuseversion, onoriginal, onputback, onerror }: {
+  let { row, selecting, selected, open, machines, canWrite, accounts = false, busy = '', tagNames = [], onarchive, onrestore, ondelete, onselect, onopen, onretry, onlike, onnotes, ontag, onlist, onpublish, onuseversion, onoriginal, onputback, onerror }: {
     row: SkillRow
     selecting: boolean
     selected: boolean
@@ -15,6 +15,7 @@
     /** How many machines follow the library, for the action hints. */
     machines: number
     canWrite: boolean
+    accounts?: boolean
     busy?: '' | 'archive' | 'restore' | 'delete'
     /** Every tag the library uses, offered when the opened row adds one. */
     tagNames?: string[]
@@ -100,7 +101,7 @@
     {/if}
   </div>
   {#if open}
-    <SkillDetail {row} id={detailId} {canWrite} {machines} {tagNames} {onlike} {onnotes} {ontag} {onlist} {onpublish} {onuseversion} {onoriginal} {onputback} {onerror} />
+    <SkillDetail {row} id={detailId} {canWrite} {accounts} {machines} {tagNames} {onlike} {onnotes} {ontag} {onlist} {onpublish} {onuseversion} {onoriginal} {onputback} {onerror} />
   {/if}
 </li>
 

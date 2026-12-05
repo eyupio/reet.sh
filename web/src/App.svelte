@@ -840,7 +840,7 @@
     {#await pages.SetupProfiles()}
       <RouteSkeleton variant="cards" />
     {:then { default: Page }}
-      <Page {canWrite} {timeZone} {dateFormat} onerror={fail} />
+      <Page {canWrite} accounts={authMode === 'accounts'} {timeZone} {dateFormat} onerror={fail} />
     {:catch}
       <PageLoadError />
     {/await}
@@ -956,7 +956,7 @@
     {#await pages.Skills()}
       <RouteSkeleton variant="rows" />
     {:then { default: Page }}
-      <Page {canWrite} />
+      <Page {canWrite} accounts={authMode === 'accounts'} />
       {#if canWrite}
         <Tools onchange={toolsChanged} {ok} fail={toolsFail} {token} canManageTags={isAdminUser} filters={skillsExport} />
       {/if}

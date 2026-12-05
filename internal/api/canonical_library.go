@@ -8,8 +8,8 @@ import (
 	"github.com/eyupio/reet.sh/internal/store"
 )
 
-// The canonical library's own routes: the account's items, one item, an
-// and a skill's history with Put back.
+// The canonical library's own routes: the account's items, one item, and a
+// skill's history with Put back.
 func (s *server) registerCanonicalLibrary(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/library", s.privateSkillAccess(s.canonicalLibrary))
 	mux.HandleFunc("GET /api/v2/library/{item}", s.privateSkillAccess(s.canonicalLibraryItem))

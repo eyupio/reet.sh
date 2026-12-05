@@ -158,6 +158,8 @@ try {
   await expect(page).toHaveTitle(/^Skills/)
   await expect(page.getByRole('link', {name:'Library', exact:true})).toHaveCount(0)
   expect(await page.locator('a[href="/library"]').count()).toBe(0)
+  await page.goto(new URL('/library?q=pdf#top', page.url()).href)
+  await expect.poll(() => { const u = new URL(page.url()); return u.pathname + u.search + u.hash }).toBe('/skills?q=pdf#top')
   expect(errors).toEqual([])
   await context.close()
  }

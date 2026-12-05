@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import ts from 'typescript'
 // Compile the pure comparison helper without a browser or an extra test dependency.
 const { outputText } = ts.transpileModule(readFileSync(new URL('./machines.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } })
-const { inventoryMachines, inventory, agentGroups, machineMatchesSearch, agentBuild, agentUpdateTarget, latestRelease, updateAvailable, versionLess, updateJobFor, updateProgress, agentUpdateState, updateStateLabel, updateStepsShown, updateAction, channelBuild } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
+const { inventoryMachines, inventory, agentGroups, machineMatchesSearch, agentBuild, agentUpdateTarget, latestRelease, updateAvailable, versionLess, updateJobFor, updateProgress, agentUpdateState, updateStateLabel, updateStepsShown, updateAction, channelBuild, REMOVE_TOKEN_NOTE } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
 const now = Date.now()
 const skill = (id, source = 'org/repo') => ({ id, name: id, source, sourceType: source ? 'github' : 'local' })
 const group = (id, skills, changes = {}) => ({ id, agent: 'claude', skills, complete: true, scannedAt: now, ...changes })
@@ -167,3 +167,9 @@ test('a channel is named by the build it points at, and says nothing it has not 
   assert.equal(channelBuild(undefined, 'latest'), '')
 })
 
+
+test('removing a machine enrolled with a personal token says the token stays valid until revoked', () => {
+  assert.equal(REMOVE_TOKEN_NOTE, 'This machine was enrolled with a personal token, which stays on its disk and still works for your account. Revoke it under Account, API tokens.')
+  const fleet = readFileSync(new URL('./MachineFleet.svelte', import.meta.url), 'utf8')
+  assert.match(fleet, /agentFor\(machine\)\?\.legacyToken \? `\$\{body\} \$\{REMOVE_TOKEN_NOTE\}` : body/)
+})

@@ -67,6 +67,7 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	s.cutTokenMachines(s.uid(r))
 	s.eventRequest(r, "token-revoke", "", map[string]any{"id": id})
 	w.WriteHeader(http.StatusNoContent)
 }

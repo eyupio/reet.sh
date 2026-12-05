@@ -1,5 +1,8 @@
 import type { Environment, Machine, ReleaseInfo, SyncAgent, SyncEnvironment, SyncJob, SyncSkill } from './api'
 
+/** Added to the remove-machine confirmation for a machine enrolled with a personal token. */
+export const REMOVE_TOKEN_NOTE = 'This machine was enrolled with a personal token, which stays on its disk and still works for your account. Revoke it under Account, API tokens.'
+
 export function groupLabel(env: Environment & { project?: string }): string {
   const names: Record<string, string> = { agents: 'Shared agents / Codex', claude: 'Claude Code', codex: 'Legacy Codex (scan only)', cursor: 'Cursor', opencode: 'OpenCode', reet: 'Scanner', 'reet-server': 'Server' }
   return `${names[env.agent] ?? env.agent}${env.project ? ` · ${env.project}` : ''}`

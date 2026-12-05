@@ -1,11 +1,19 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/eyupio/reet.sh/internal/auth"
+	"github.com/eyupio/reet.sh/internal/privateconn"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 func listedAgent(t *testing.T, e enrolAccounts, id string) map[string]any {
@@ -159,5 +167,58 @@ func TestAPausedMachineIsTreatedAlikeHoweverItAuthenticates(t *testing.T) {
 	}
 	if status, _ := do(t, e.ts, "GET", "/api/v2/sync/skill-import", "", machineHeaders(codeID, codeSecret)...); status != 409 {
 		t.Fatalf("skill import by a paused machine: %d", status)
+	}
+}
+
+func TestATokenEnrolledMachineStopsWithItsTokenOnThePrivateListenerToo(t *testing.T) {
+	srv, st, _, _, ownerToken := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	cookie := terminalLogin(t, st, uid)
+	old, secret, _ := st.EnrollSyncAgent(uid, "old-box", "test") // labelled token: enrolled with a personal token
+	n := 0
+	hello := func(token string) (int, string) {
+		n++
+		req := httptest.NewRequest("POST", "http://private.invalid/private/v1/hello", strings.NewReader(handshakeBody(t, strings.Repeat(string(rune('a'+n)), 32), healthOnlyCapabilities())))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Reet-Agent", old.ID)
+		req.Header.Set("X-Reet-Agent-Key", secret)
+		req.Header.Set("X-Reet-Version", "test")
+		if token != "" {
+			req.Header.Set("X-Reet-Token", token)
+		}
+		rec := httptest.NewRecorder()
+		srv.s.privateHandler().ServeHTTP(rec, req.WithContext(privateconn.WithPrivateTransport(req.Context())))
+		return rec.Code, rec.Body.String()
+	}
+	if code, _ := hello(ownerToken); code != 200 {
+		t.Fatalf("with its live token: %d", code)
+	}
+	if code, body := hello(""); code != 403 || !strings.Contains(body, "Run reet agent enroll --again on it with a code") {
+		t.Errorf("secret alone: %d %s", code, body)
+	}
+	record, _ := st.BeginRemoteConnectionFor(uid, old.ID, terminalbroker.ID(), worktreeCaps("claude"))
+	p, err := srv.s.terminals.Connect(uid, old.ID, record.Generation, true, func(context.Context, terminalproto.Message) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens, _ := st.ListAPITokens(uid) // one: the fixture's "owner"
+	if _, err := st.CreateAPIToken(uid, "second", auth.HashToken("second-token")); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("DELETE", "/api/v2/tokens?id="+strconv.FormatInt(tokens[0].ID, 10), nil)
+	r.Header.Set("Origin", "https://reet.example")
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, r)
+	select {
+	case <-p.Done():
+	default:
+		t.Errorf("%d: the machine's connection outlived its token", w.Code)
+	}
+	if code, _ := hello(ownerToken); code != 403 {
+		t.Errorf("revoked token: %d", code)
+	}
+	if code, _ := hello("second-token"); code != 200 {
+		t.Errorf("another live token of the account: %d", code)
 	}
 }

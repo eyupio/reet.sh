@@ -582,3 +582,88 @@ func TestReadFleetLeavesNothingOutForAMissingFile(t *testing.T) {
 		t.Fatalf("left %+v err %v", left, err)
 	}
 }
+
+// settingsCandidate is the path of the fleetCandidates(r) entry with that agent
+// and base name.
+func settingsCandidate(t *testing.T, r Report, agent, name string) string {
+	t.Helper()
+	for _, c := range fleetCandidates(r) {
+		if c.agent == agent && filepath.Base(c.path) == name {
+			return c.path
+		}
+	}
+	t.Fatalf("no candidate %s %s", agent, name)
+	return ""
+}
+
+func TestFleetMergeKeepsTheOrderOfTheTargetsFile(t *testing.T) {
+	e, r := fleetTarget(t)
+	path := settingsCandidate(t, r, "opencode", "opencode.json")
+	mkdir(t, filepath.Dir(path))
+	writeConfig(t, path, `{"zebra":1,"permission":{"bash":{"*":"ask","zeta *":"allow","alpha *":"deny"}},"theme":"dark","alpha":2}`)
+	items := []terminalproto.SetupItem{settingsItem(t, "opencode", "opencode.json", "json", `{"theme":"light"}`)}
+	plan, err := planFleet(rediscover(t, e), items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := applyFleet(rediscover(t, e), t.TempDir(), "fleet-order", plan.Fingerprint, items); err != nil {
+		t.Fatal(err)
+	}
+	after := string(mustRead(t, path))
+	order := func(parts ...string) {
+		t.Helper()
+		last := -1
+		for _, part := range parts {
+			i := strings.Index(after, part)
+			if i < 0 || i <= last {
+				t.Fatalf("%q is not after the earlier parts in:\n%s", part, after)
+			}
+			last = i
+		}
+	}
+	order(`"zebra"`, `"permission"`, `"theme"`, `"alpha":`)
+	order(`"zeta *"`, `"alpha *"`)
+	if !strings.Contains(after, `"theme": "light"`) {
+		t.Fatalf("theme not merged:\n%s", after)
+	}
+}
+
+func TestFleetPlanUsesTheSettingsFileTheTargetHas(t *testing.T) {
+	e, r := fleetTarget(t)
+	jsonc := settingsCandidate(t, r, "opencode", "opencode.jsonc")
+	mkdir(t, filepath.Dir(jsonc))
+	writeConfig(t, jsonc, "{\n  // mine\n  \"permission\": {\"bash\": \"allow\"},\n  \"theme\": \"dark\",\n}")
+	same := []terminalproto.SetupItem{settingsItem(t, "opencode", "opencode.json", "json", `{"permission":{"bash":"allow"},"theme":"dark"}`)}
+	plan, err := planFleet(rediscover(t, e), same)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Files) != 1 || plan.Files[0].State != "unchanged" || filepath.Base(plan.Files[0].Destination) != "opencode.jsonc" {
+		t.Fatalf("plan for the same settings: %+v", plan.Files)
+	}
+	items := []terminalproto.SetupItem{settingsItem(t, "opencode", "opencode.json", "json", `{"permission":{"bash":"allow"},"theme":"light"}`)}
+	plan, err = planFleet(rediscover(t, e), items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Files[0].State != "merge" || filepath.Base(plan.Files[0].Destination) != "opencode.jsonc" {
+		t.Fatalf("plan for changed settings: %+v", plan.Files)
+	}
+	if _, err := applyFleet(rediscover(t, e), t.TempDir(), "fleet-jsonc", plan.Fingerprint, items); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(jsonc), "opencode.json")); err == nil {
+		t.Fatal("opencode.json was created beside opencode.jsonc")
+	}
+	object, err := parseSource(mustRead(t, jsonc), "jsonc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if object["theme"] != "light" || object["permission"] == nil {
+		t.Fatalf("merged file: %v", object)
+	}
+	text := string(mustRead(t, jsonc))
+	if strings.Index(text, `"permission"`) > strings.Index(text, `"theme"`) {
+		t.Fatalf("order lost:\n%s", text)
+	}
+}

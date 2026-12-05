@@ -94,8 +94,9 @@ allow-apply. Every other machine is left out with a plain reason (see below).
    machine, `reet setup journals` lists the journal and `reet setup rollback --journal FILE`
    reverses it too.
 
-Settings files are written back as plain JSON or TOML, so comments in a merged
-`opencode.jsonc` or `config.toml` are not kept. The rollback copy keeps the original.
+A merged JSON or JSONC settings file keeps the order of its keys, new keys go after the ones it has, and a target that
+keeps `opencode.jsonc` is merged into that file rather than a new `opencode.json`. Comments in a merged `opencode.jsonc`
+or `config.toml` are not kept. The rollback copy keeps the original.
 
 ## Where the copied text is held
 

@@ -136,6 +136,7 @@ try {
       await expect(copied.getByText('Codex settings (config.toml)')).toBeVisible()
       // What is never copied is a line of its own, not part of a muted paragraph.
       await expect(copied.locator('p.never')).toHaveText('MCP servers, model defaults and project files are never copied. A file that looks like it holds a credential is refused.')
+      await expect(copied).toContainText("Merge keeps the file's other settings and their order. Comments in the file are not kept.")
       // Every other machine has a row with its plan.
       const rows = dialog.getByRole('region', { name: 'Other machines' })
       await expect(rows.locator('li[data-machine="Laptop"]')).toContainText('Ready')

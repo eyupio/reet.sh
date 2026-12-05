@@ -51,6 +51,8 @@ export function leftOutReason(reason: string): string {
 
 /** Said on its own line in the review and again in the question, so it is never missed. */
 export const NEVER_COPIED = 'MCP servers, model defaults and project files are never copied. A file that looks like it holds a credential is refused.'
+/** Said once on the review: a merge writes the file again, so its comments go. */
+export const MERGE_NOTE = "Merge keeps the file's other settings and their order. Comments in the file are not kept."
 export const KEPT_ONLY_WHILE_COPYING = 'The controller holds the copied text only until the copy finishes, and for 24 hours at most.'
 /** Said under a saved setup, in the review and on the Setups page. */
 export const SAVED_KEPT = 'A saved setup stays on the controller, and in its backups, until you delete it.'

@@ -46,6 +46,7 @@
     widenWarning,
     NEVER_COPIED,
     KEPT_ONLY_WHILE_COPYING,
+    MERGE_NOTE,
     SAVED_KEPT,
     savedAsLine,
     savedSourceHint,
@@ -482,7 +483,7 @@
               </div>
             {/if}
             <p class="never">{NEVER_COPIED}</p>
-            <p class="hint">Settings are copied field by field and a machine's other settings stay. An instruction file's text is replaced. {KEPT_ONLY_WHILE_COPYING} Read again after {when(review.expiresAt)}.</p>
+            <p class="hint">Settings are copied field by field. {MERGE_NOTE} An instruction file's text is replaced. {KEPT_ONLY_WHILE_COPYING} Read again after {when(review.expiresAt)}.</p>
             {#if !review.source.savedId}
             <form class="save" onsubmit={(event) => { event.preventDefault(); void save() }}>
               <div class="field"><label for={`${id}-save-name`}>Save this setup on the controller</label>

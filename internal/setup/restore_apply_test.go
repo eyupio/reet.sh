@@ -674,3 +674,25 @@ func TestApplyRestorePlanMergeRefusesABrokenDestination(t *testing.T) {
 		t.Fatal("the destination was changed")
 	}
 }
+
+func TestApplyRestorePlanMergeKeepsTheDestinationsKeyOrder(t *testing.T) {
+	selection, _, home := applyFixture(t)
+	path := filepath.Join(home, ".claude.json")
+	writeConfig(t, path, `{"numStartups":41,"mcpServers":{"mine":{"command":"mine"}},"oauthAccount":{"emailAddress":"someone@example.test"},"model":"KEEP"}`)
+	updated, err := discover(fixtureWithHome(t, home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyRestorePlan(planForSelection(t, selection, updated), RestoreApplyOptions{JournalDir: t.TempDir(), Conflict: "merge"}); err != nil {
+		t.Fatal(err)
+	}
+	text := string(mustRead(t, path))
+	last := -1
+	for _, part := range []string{`"numStartups"`, `"mcpServers"`, `"mine"`, `"local"`, `"oauthAccount"`, `"model": "MODEL"`} {
+		i := strings.Index(text, part)
+		if i < 0 || i <= last {
+			t.Fatalf("%s is out of order in:\n%s", part, text)
+		}
+		last = i
+	}
+}

@@ -470,7 +470,7 @@ func mergeConflict(file restoreFile, destination string) (restoreFile, error) {
 	if err != nil {
 		return file, fmt.Errorf("cannot merge into %q: it is not valid %s; fix the file, or choose skip or replace", destination, file.format)
 	}
-	file.base, file.baseDigest = base, sha256Bytes(current)
+	file.base, file.baseDigest, file.baseText = base, sha256Bytes(current), current
 	if len(file.mcp) > 0 {
 		servers := map[string]any{}
 		if existing, ok := base[file.container].(map[string]any); ok {
@@ -564,6 +564,9 @@ func restoreContent(file restoreFile) ([]byte, error) {
 		}
 		return append(data, '\n'), nil
 	case "json", "jsonc":
+		if len(file.baseText) > 0 {
+			return orderedJSON(file.baseText, file.format, content)
+		}
 		data, err := json.MarshalIndent(content, "", "  ")
 		if err != nil {
 			return nil, fmt.Errorf("encode JSON restore content: %w", err)

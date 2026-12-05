@@ -313,6 +313,50 @@ func PlanFleet(home string, items []terminalproto.SetupItem) (FleetPlan, error) 
 	return planFleet(report, items)
 }
 
+// matchFleetCandidate finds where on this machine an item belongs: the file
+// with its own name when that exists, else a settings file of the same agent in
+// the same folder that differs only by .json or .jsonc, else its own name.
+func matchFleetCandidate(candidates []fleetCandidate, item terminalproto.SetupItem) *fleetCandidate {
+	var exact *fleetCandidate
+	for i := range candidates {
+		c := candidates[i]
+		if c.agent == item.Agent && c.kind == item.Kind && filepath.Base(c.path) == item.Name {
+			exact = &c
+			break
+		}
+	}
+	if item.Kind != "settings" || (exact != nil && exact.state == "present") {
+		return exact
+	}
+	stem, ext := strings.TrimSuffix(item.Name, filepath.Ext(item.Name)), filepath.Ext(item.Name)
+	if ext == ".json" || ext == ".jsonc" {
+		for i := range candidates {
+			c := candidates[i]
+			other := filepath.Ext(c.path)
+			if c.agent == item.Agent && c.kind == "settings" && c.state == "present" && other != ext && (other == ".json" || other == ".jsonc") &&
+				strings.TrimSuffix(filepath.Base(c.path), other) == stem && (exact == nil || filepath.Dir(c.path) == filepath.Dir(exact.path)) {
+				return &c
+			}
+		}
+	}
+	return exact
+}
+
+// fleetFileFormat is the format a settings file is read and written in: JSON
+// or JSONC by its extension, anything else as the item says.
+func fleetFileFormat(path, itemFormat string) string {
+	if itemFormat != "json" && itemFormat != "jsonc" {
+		return itemFormat
+	}
+	switch filepath.Ext(path) {
+	case ".jsonc":
+		return "jsonc"
+	case ".json":
+		return "json"
+	}
+	return itemFormat
+}
+
 func planFleet(report Report, items []terminalproto.SetupItem) (FleetPlan, error) {
 	if err := CheckFleetItems(items); err != nil {
 		return FleetPlan{}, err
@@ -330,15 +374,12 @@ func planFleet(report Report, items []terminalproto.SetupItem) (FleetPlan, error
 	var entries []fingerprintEntry
 	for _, item := range items {
 		f := terminalproto.SetupFilePlan{Agent: item.Agent, Kind: item.Kind, Name: item.Name}
-		var candidate *fleetCandidate
-		for i := range candidates {
-			c := candidates[i]
-			if c.agent == item.Agent && c.kind == item.Kind && filepath.Base(c.path) == item.Name {
-				candidate = &c
-				break
-			}
-		}
+		candidate := matchFleetCandidate(candidates, item)
 		file := restoreFile{agentID: item.Agent, format: item.Format}
+		if candidate != nil && item.Kind == "settings" {
+			// The file the machine has decides how it is read and written.
+			file.format = fleetFileFormat(candidate.path, item.Format)
+		}
 		var source map[string]any
 		if item.Kind == "instructions" {
 			file.format, file.text = "text", item.Content
@@ -389,7 +430,7 @@ func planFleet(report Report, items []terminalproto.SetupItem) (FleetPlan, error
 				}
 				break
 			}
-			target, err := parseSource(current, item.Format)
+			target, err := parseSource(current, file.format)
 			if err != nil {
 				f.State, f.Reason = "blocked", "unreadable"
 				break
@@ -403,7 +444,7 @@ func planFleet(report Report, items []terminalproto.SetupItem) (FleetPlan, error
 				f.State = "unchanged"
 				break
 			}
-			f.State, file.base = "merge", target
+			f.State, file.base, file.baseText = "merge", target, current
 			f.Widens = fleetWidens(item.Agent, target, source)
 		default:
 			// A symlink, an unreadable path or something that is not a file.

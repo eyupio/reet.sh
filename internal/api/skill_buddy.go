@@ -561,7 +561,15 @@ func (s *server) buddySend(w http.ResponseWriter, r *http.Request, uid int64, in
 		if why == "" {
 			why = "The running session could not take it."
 		}
-		writeErr(w, 409, sk.Name+" is kept for this stage's next start, but could not be sent to the running session: "+why)
+		said := sk.Name + " is kept for this stage's next start, but could not be sent to the running session: " + why
+		if m.State == "uncertain" {
+			// The instruction may have reached the worker. The same request id
+			// asked again is answered from this message's receipt and never sent
+			// twice, so the page keeps it; a new id could send it a second time.
+			writeErrCode(w, 409, "send_uncertain", "", said, "")
+			return
+		}
+		writeErr(w, 409, said)
 		return
 	}
 	s.eventRequest(r, "gaffer-pipeline-agent-told", "", map[string]any{"outcome": in.OutcomeID, "pipeline": in.Pipeline, "message": m.ID, "state": m.State, "skill": sk.ID})

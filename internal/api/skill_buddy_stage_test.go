@@ -771,3 +771,33 @@ func TestAHeldSkillThatIsSwitchedOffIsMarked(t *testing.T) {
 		t.Fatalf("archived: found %v %q", found, cannot)
 	}
 }
+
+// A send whose message may have reached the worker (its receipt is uncertain)
+// is refused with a code the page reads, so it keeps the request id: asked
+// again it is answered from the same receipt, never sent a second time.
+func TestASendThatMayHaveArrivedIsMarkedForTheSameRequest(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	o, sid, _, _ := liveStage(t, f)
+	ctx := map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 0, "skillId": "builtin:review", "action": "sent", "requestId": strings.Repeat("5", 32)}
+	if code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", ctx); code != 200 {
+		t.Fatalf("send %d %s", code, raw)
+	}
+	queue, err := f.st.TerminalQueueFor(f.uid, sid)
+	if err != nil || len(queue) == 0 {
+		t.Fatal(queue, err)
+	}
+	// The controller that was delivering it stopped part way: whether the worker has it is not known.
+	if ok, err := f.st.TransitionTerminalQueueFor(f.uid, sid, queue[len(queue)-1], "sending", "wait", "", "old-controller"); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if err = f.st.RecoverTerminalQueueFor(f.uid, sid, "this-controller"); err != nil {
+		t.Fatal(err)
+	}
+	code, got, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", ctx)
+	if code != 409 || got["code"] != "send_uncertain" || !strings.Contains(raw, " is kept for this stage's next start, but could not be sent to the running session: ") {
+		t.Fatalf("an uncertain send: %d %s", code, raw)
+	}
+	if again, _ := f.st.TerminalQueueFor(f.uid, sid); len(again) != len(queue) {
+		t.Fatalf("the uncertain message was queued again: %d then %d", len(queue), len(again))
+	}
+}

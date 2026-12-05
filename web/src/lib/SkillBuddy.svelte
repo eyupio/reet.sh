@@ -56,9 +56,16 @@
       note = remove ? 'Removed from this stage.' : send ? 'Sent to the running session, and kept for this stage if it starts again.' : target.outcomeId ? (answer?.nextStart ? 'Selected. Used when this stage starts again; a session that is already running keeps what it started with.' : 'Selected. These instructions will travel with this stage when it starts.') : 'Added to your message. Read it, then send when ready.'
       await load(target)
     } catch (e) {
-      // A refusal is an answer; a timeout or lost connection is not, so its id is kept for the next click.
-      if (typeof (e as { status?: unknown })?.status === 'number') sending.delete(sendKey)
-      if (key === contextKey) { error = e instanceof Error ? e.message : 'That choice could not be saved.'; if (send) { preview = null; await load(target) } }
+      // A refusal (4xx) is an answer, so the next click is a new request. A timeout, a lost connection, a 408, a 429 or a
+      // server error (which can come after the message was queued) is not, so its id is kept and the next click repeats it.
+      // A send whose delivery is uncertain (send_uncertain) may have reached the worker, so its id is kept too.
+      const status = (e as { status?: unknown })?.status, code = (e as { code?: unknown })?.code
+      if (typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429 && code !== 'send_uncertain') sending.delete(sendKey)
+      if (key !== contextKey) return
+      const why = e instanceof Error ? e.message : 'That choice could not be saved.'
+      error = why
+      // A failed send may still have kept the skill, so the list is read again; a good read must not wipe the reason.
+      if (send) { preview = null; await load(target); if (key === contextKey && !error) error = why }
     }
     finally { busy = false }
   }

@@ -18,7 +18,8 @@ const withCodex=[{...machines[0],capabilities:{...machines[0].capabilities,acpAg
 const GAP={pipeline:0,stage:0,id:'library:go-tests',name:'Go tests',revision:'rev1aaaa1111',status:'changed',key:'0:0:library:go-tests'}
 const GAP2={pipeline:1,stage:0,id:'builtin:lint',name:'Lint',revision:'rev9zzzz9999',status:'unavailable',key:'1:0:builtin:lint'}
 const skill=rev=>({id:'library:go-tests',name:'Go tests',source:'personal',revision:rev})
-const stage=(kind,tier,skills=[],brief)=>({kind,tier,skills,...(brief?{brief}:{})})
+// The server leaves out the skills of a stage that holds none.
+const stage=(kind,tier,skills=[],brief)=>({kind,tier,...(skills.length?{skills}:{}),...(brief?{brief}:{})})
 // Three versions of one template: v2 rewords a criterion, v3 adds a test stage, a criterion and a newer skill revision, and gives review a brief.
 const contents={
   1:{name:'CSV export',description:'Billing export: the API, the button and the tests.',objective:'Ship CSV export for billing.',maxReviews:8,hours:24,pipelines:[
@@ -518,6 +519,12 @@ try{
         if(width<500)expect((await move.boundingBox()).height).toBeGreaterThanOrEqual(44)
         await shot(page,'template-move-skills',width,theme)
         await noOverflow(page);await dialogFits(page)
+        // An older version cannot be moved: it says where to go instead.
+        await dialog.getByRole('combobox',{name:'Version',exact:true}).selectOption('2')
+        await expect(dialog.getByText('Open the latest version to use the current version of these skills.',{exact:true})).toBeVisible()
+        await expect(move).toHaveCount(0)
+        await dialog.getByRole('combobox',{name:'Version',exact:true}).selectOption('3')
+        await expect(move).toBeVisible()
         f.box.gaps=[GAP2]
         await move.click()
         const saved=dialog.getByRole('status').filter({hasText:'Saved as version 4.'})

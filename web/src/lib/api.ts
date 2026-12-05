@@ -460,7 +460,7 @@ export async function restoreGafferPipeline(o: Pick<GafferOutcome, 'id' | 'revis
 export async function deleteGafferPipeline(o: Pick<GafferOutcome, 'id' | 'revision'>, key: string, signal?: AbortSignal): Promise<void> { await req(`/api/v2/gaffer/outcomes/${encodeURIComponent(o.id)}/sessions/${encodeURIComponent(key)}?revision=${o.revision}`, { method: 'DELETE', signal }) }
 // Private Factory templates: a plan saved from a finished outcome, versioned, with the machine and sign-ins left to the launch.
 export type TemplateSkill = { id: string; name: string; source: string; revision: string }
-export type TemplateStage = { kind: string; part?: string; brief?: string; tier: string; tierWhy?: string; skills: TemplateSkill[] }
+export type TemplateStage = { kind: string; part?: string; brief?: string; tier: string; tierWhy?: string; /** Left out when the stage holds none. */ skills?: TemplateSkill[] }
 export type TemplatePipeline = { title: string; prompt: string; autoMerge: boolean; stages: TemplateStage[]; criteria: { id: string; text: string }[] }
 export type TemplateContent = { name: string; description: string; objective: string; maxReviews: number; hours: number; pipelines: TemplatePipeline[] }
 export type TemplateSummary = { id: string; version: number; name: string; description: string; pipelines: number; createdAt: number; updatedAt: number; lastUsedVersion?: number; /** When the newest outcome started from it was made; 0 when none is kept. */ lastUsedAt?: number }

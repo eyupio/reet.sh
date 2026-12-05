@@ -19,7 +19,15 @@ What changed.
   version of these skills.` under the consent line when a gap is changed.
 
 Not built. A check at save that a reference loads at its revision: a wrong revision shows as a changed gap on the next
-read. The button is not offered on an older version.
+read. The button is not offered on an older version; that version says `Open the latest version to use the current
+version of these skills.` instead.
 
 Tests. `TestAChangedTemplateSkillNamesItsCurrentRevision`; `templates.test.mjs` (`withCurrentSkills`); cases 6b and 6c
 of `web/tests/factory-templates.e2e.mjs`.
+
+Review fixes. The server leaves out `skills` for a stage that holds none (`GafferTemplateStage.Skills` is `omitempty`), so
+`withCurrentSkills` called `.map` on nothing and threw, and the button stayed on `Saving…` because the body was built
+before the `try`. A stage with no `skills` key is now kept as it is, the body is built inside the `try`, `TemplateStage.skills`
+is optional in `api.ts`, and `TemplatePlan.svelte` reads `stage.skills ?? []`. `templates.test.mjs` has a stage with no
+`skills` key, and the stages without skills in the `factory-templates.e2e.mjs` fixture now leave the key out as the
+server does.

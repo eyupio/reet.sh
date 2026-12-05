@@ -87,8 +87,9 @@
     const names = changedSkillNames(one.skillGaps ?? [])
     if (!names.length) return
     saving = true
-    const body = { baseVersion: one.latest, content: withCurrentSkills(one.content, one.skillGaps ?? []) }
     try {
+      // Built inside the try, so a plan the page cannot read still lets go of the button.
+      const body = { baseVersion: one.latest, content: withCurrentSkills(one.content, one.skillGaps ?? []) }
       current = await editGafferTemplate(one.id, { ...body, requestId: ids.idFor(JSON.stringify(body)) }, life.signal)
       ids.clear(); say(movedWords(current.version, names)); void compare(); void loadList()
       await tick(); noticeEl?.focus({ preventScroll: true }); if (noticeEl?.closest('dialog')) reveal(noticeEl, noticeEl.closest('dialog')!)
@@ -146,7 +147,7 @@
       {#if one.version === one.latest && changedSkillNames(one.skillGaps ?? []).length}<div class="moves">
         <p class="hint">{changedSkillNames(one.skillGaps ?? []).length === 1 ? 'A skill' : 'Some skills'} in this plan {changedSkillNames(one.skillGaps ?? []).length === 1 ? 'has' : 'have'} a newer approved version. A run from this version starts without {changedSkillNames(one.skillGaps ?? []).length === 1 ? 'it' : 'them'}.</p>
         <button class="btn" type="button" disabled={saving || removing} onclick={() => void moveSkills()}>{saving ? 'Saving…' : 'Use the current version of these skills'}</button>
-      </div>{/if}
+      </div>{:else if one.version !== one.latest && changedSkillNames(one.skillGaps ?? []).length}<p class="hint">Open the latest version to use the current version of these skills.</p>{/if}
       <TemplatePlan content={one.content} gaps={one.skillGaps} />
       {#if one.versions.length > 1}<section class="compare" aria-label="Compare versions">
         <h4>Compare versions</h4>

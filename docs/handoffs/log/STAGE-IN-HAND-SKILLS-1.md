@@ -57,3 +57,17 @@ Sending the same `requestId` twice queues one message. `nextStart` is now true o
 On the page, one request id is kept per skill and context until the server answers (a timeout keeps it, so the next
 click repeats the request; a refusal or success clears it), and **Send to the running session** shows only for a skill
 that is `selected`, never for a `prepared` one or one not yet chosen.
+
+Second review fix. The page dropped the send's request id on any answer with an HTTP status, so a 502 or 504 that came
+after the server queued the message made the next click a second send. It now drops the id only on a 4xx other than 408
+and 429, and keeps it for a server error, a 408, a 429 and a lost connection. `buddySend`'s own 500 (`<Name> was sent
+and is kept for this stage, but its receipt could not be saved.`) needed no change: a repeat with the same `requestId`
+makes the same choice again (the stage's copy is replaced, not added), the tell is answered from the stored message by
+its id (`WorkerMessage` compares the text and returns the receipt), so nothing is queued twice, and the receipt is
+written then (the repeat case in `TestASkillSentToTheRunningSessionIsKeptOnTheStage` covers that path). Found while testing it: after a failed send the page read the list again, and that good
+read cleared the failure's reason, so a failed send said nothing; the reason now stays. `web/tests/skill-buddy.e2e.mjs`
+answers the first send with a 502 and checks the reason is shown and the repeat carries the same `requestId`.
+A receipt whose delivery is `uncertain` (the instruction may already be with the worker) now answers 409 with the code
+`send_uncertain`, and the page keeps the request id for it as it does for a server error, so the next click is answered
+from that receipt by `WorkerMessage` rather than sent under a new id; a `blocked`, `removed` or `failed` receipt is a
+definite refusal and gets a new id (`TestASendThatMayHaveArrivedIsMarkedForTheSameRequest`, and a 409 case in the e2e).

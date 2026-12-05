@@ -29,9 +29,10 @@ export const newerThanLastUsed = (t: { latest: number; lastUsedVersion?: number 
 export const skippedKeys = (gaps: readonly Pick<TemplateSkillGap, 'key'>[]): string[] => gaps.map(gap => gap.key)
 
 /** The template's content with each changed skill moved to the revision approved now. An unavailable skill is left as it is, and the input is not changed. */
+/** A stage that holds no skills has no `skills` key (the server leaves it out) and is kept as it is. */
 export function withCurrentSkills(content: TemplateContent, gaps: readonly TemplateSkillGap[]): TemplateContent {
   const moves = gaps.filter(gap => gap.status === 'changed' && gap.current)
-  return { ...content, pipelines: content.pipelines.map((p, i) => ({ ...p, stages: p.stages.map((st, j) => ({ ...st, skills: st.skills.map(sk => { const move = moves.find(gap => gap.pipeline === i && gap.stage === j && gap.id === sk.id); return move ? { ...sk, revision: move.current! } : { ...sk } }) })) })) }
+  return { ...content, pipelines: content.pipelines.map((p, i) => ({ ...p, stages: p.stages.map((st, j) => (st.skills ? { ...st, skills: st.skills.map(sk => { const move = moves.find(gap => gap.pipeline === i && gap.stage === j && gap.id === sk.id); return move ? { ...sk, revision: move.current! } : { ...sk } }) } : { ...st })) })) }
 }
 /** The names of the skills a template can move to their current version, once each. */
 export const changedSkillNames = (gaps: readonly Pick<TemplateSkillGap, 'name' | 'status' | 'current'>[]): string[] => [...new Set(gaps.filter(gap => gap.status === 'changed' && gap.current).map(gap => gap.name))]

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -480,6 +481,9 @@ func TestSwitchWithTheChatOffNamesTheSetting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := b.st.SetTerminalChatStateFor(uid, s.ID, 1, 0, "finished", 1, 0); err != nil {
+		t.Fatal(err)
+	}
 	setChats(false)
 	if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
 		t.Fatalf("a running chat could not leave for its TUI: %v", err)
@@ -522,6 +526,9 @@ func TestSwitchCarriesTheEffortTheTargetTakes(t *testing.T) {
 			if err := b.st.RecordTerminalControlsFor(uid, s.ID, "", tc.effort); err != nil {
 				t.Fatal(err)
 			}
+			if err := b.st.SetTerminalChatStateFor(uid, s.ID, 1, 0, "finished", 1, 0); err != nil {
+				t.Fatal(err)
+			}
 			if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
 				t.Fatal(err)
 			}
@@ -530,5 +537,76 @@ func TestSwitchCarriesTheEffortTheTargetTakes(t *testing.T) {
 				t.Fatalf("effort sent = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// switchClaudeFixture is a claude chat row on a machine that can switch it.
+func switchClaudeFixture(t *testing.T) (*Broker, int64, string, *switchMachine, store.TerminalSession) {
+	t.Helper()
+	b, _, uid, agent, machine := switchFixtureCaps(t, func(c *terminalproto.Capabilities) {
+		c.SessionMode, c.SessionModeAgents, c.AgentsV2, c.Launch = true, true, true, true
+		c.Tools = []string{"claude", "opencode"}
+		c.ACPAgents = &[]terminalproto.ACPAgent{{Tool: "claude", Adapter: "claude-agent-acp", State: "available", MinimumVersion: "0.99.1", Model: true, Approval: true, History: true}}
+	})
+	machine.createID = "5d0a3b57-7c2e-4f58-9d1b-3b8a2c1e9f40"
+	profile, err := b.st.ProfileFor(uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile.ChatAgents = map[string]bool{"claude": true}
+	if err := b.st.SaveProfileFor(uid, profile); err != nil {
+		t.Fatal(err)
+	}
+	s, err := b.Create(t.Context(), uid, agent, ID(), terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "claude", Structured: true, Trust: true, Dir: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b, uid, agent, machine, s
+}
+
+func TestSwitchToTerminalLeavesOutTheAdapterDefaultModel(t *testing.T) {
+	for _, tc := range []struct{ model, want string }{{"default", ""}, {"sonnet", "sonnet"}} {
+		t.Run(tc.model, func(t *testing.T) {
+			b, uid, _, machine, s := switchClaudeFixture(t)
+			if err := b.st.RecordTerminalControlsFor(uid, s.ID, tc.model, ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.st.SetTerminalChatStateFor(uid, s.ID, 1, 0, "finished", 1, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+				t.Fatal(err)
+			}
+			sent := machine.sent()
+			if got := sent[len(sent)-1].Body.(*terminalproto.SessionMode).Model; got != tc.want {
+				t.Fatalf("model sent = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSwitchToTerminalRefusedBeforeTheFirstFinishedTurn(t *testing.T) {
+	b, uid, _, machine, s := switchClaudeFixture(t)
+	err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false)
+	if !errors.Is(err, ErrSessionModeNoConversation) {
+		t.Fatalf("err = %v, want ErrSessionModeNoConversation", err)
+	}
+	if len(machine.sent()) != 0 || !row(t, b, uid, s.ID).Structured {
+		t.Fatal("refused switch reached the machine or changed the row")
+	}
+	if err := b.st.SetTerminalChatStateFor(uid, s.ID, 1, 0, "finished", 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+		t.Fatalf("a chat with a finished turn: %v", err)
+	}
+	// OpenCode stores its session at session/new, so it needs no finished turn.
+	b, _, uid, agent, _ := switchFixture(t, true)
+	oc := switchChat(t, b, uid, agent)
+	if got := row(t, b, uid, oc.ID); got.CompletedAt != 0 {
+		t.Fatalf("fixture has a finished turn: %+v", got)
+	}
+	if err := b.SwitchSessionMode(t.Context(), uid, oc.ID, terminalproto.SessionModeTerminal, false); err != nil {
+		t.Fatalf("an opencode chat: %v", err)
 	}
 }

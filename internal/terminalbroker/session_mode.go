@@ -170,7 +170,8 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if to == terminalproto.SessionModeTerminal {
 		in.Cols, in.Rows = switchCols, switchRows
 	}
-	if terminalproto.ValidModel(s.Model) {
+	// The TUI has no model called "default": the chat adapter's placeholder is left out.
+	if terminalproto.ValidModel(s.Model) && !(to == terminalproto.SessionModeTerminal && s.Model == terminalproto.AdapterDefaultModel) {
 		in.Model = s.Model
 	}
 	// Only a machine that negotiated the feature is sent the field, and only a level the target takes.
@@ -272,6 +273,11 @@ func (b *Broker) switchReady(s store.TerminalSession, to string, caps terminalpr
 			return ErrSessionModeNoSession
 		}
 		// A chat whose id was never recorded cannot be opened in the TUI.
+		return ErrSessionModeNoConversation
+	}
+	// Every agent but OpenCode stores its conversation at the first finished turn,
+	// so a chat with none has nothing for the TUI to resume.
+	if to == terminalproto.SessionModeTerminal && s.Tool != "opencode" && s.CompletedAt == 0 {
 		return ErrSessionModeNoConversation
 	}
 	terminalYolo := to == terminalproto.SessionModeTerminal && s.Yolo

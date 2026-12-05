@@ -5,6 +5,10 @@ import (
 	"strings"
 )
 
+// AdapterDefaultModel is the placeholder model name a chat adapter reports when
+// it has no model of its own. No CLI takes it as a real model.
+const AdapterDefaultModel = "default"
+
 // AgentsFeature negotiates the expanded agent catalogue and launch fields.
 const AgentsFeature = "agents-v2"
 

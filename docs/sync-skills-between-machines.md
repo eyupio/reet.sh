@@ -60,7 +60,7 @@ Deleting your own written skill asks for confirmation. If reet has no saved cont
 
 ## Where files go
 
-Reet manages `~/.agents/skills`, creating it when needed, and the existing `~/.claude/skills`, `~/.cursor/skills` and `~/.config/opencode/skills` folders. Cursor and OpenCode copies link to the shared agents copy; Claude keeps its own copy. Folders that resolve to the same managed location are handled once.
+Reet manages `~/.agents/skills`, creating it when needed. It also makes `~/.claude/skills` when `~/.claude` is there and `~/.config/opencode/skills` when `~/.config/opencode` is there, and uses `~/.cursor/skills` only when that folder already exists. Cursor and OpenCode copies link to the shared agents copy; Claude keeps its own copy. Folders that resolve to the same managed location are handled once.
 
 Project folders, `~/.codex/skills` and custom agent configuration roots are outside this reconcile loop. Reet does not install the agent application as part of skill sync.
 

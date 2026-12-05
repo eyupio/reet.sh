@@ -65,9 +65,12 @@ const waitingToReport = "Waiting to report earlier changes first"
 // "<folder>/<lower-case name>" to the digest reet last installed there; the
 // map returned replaces it.
 //
-// ~/.agents/skills is created when an Active skill must go there. The other
-// folders are used only when they exist when the pass starts: Cursor and
-// OpenCode get links to the ~/.agents/skills copy, Claude gets its own. A
+// ~/.agents/skills is created when an Active skill must go there, and so are
+// ~/.claude/skills and ~/.config/opencode/skills when ~/.claude or
+// ~/.config/opencode is there and no custom CLAUDE_CONFIG_DIR or
+// XDG_CONFIG_HOME moves it. ~/.cursor/skills is used only when it exists when
+// the pass starts. Cursor and OpenCode get links to the ~/.agents/skills
+// copy, Claude gets its own. A
 // folder that is a link to another managed folder is handled once, under the
 // first of them, and one that leads into Codex's skills folder is left alone
 // and says so. Anything removed or replaced is moved into a dated backup
@@ -112,7 +115,7 @@ func reconcileWith(ctx context.Context, home string, d store.DesiredState, insta
 		switch {
 		case root.why != "":
 			r.leftAlone(f, root.why, active, removals)
-		case root.handled() || f.rel == sharedSkillsDir && !root.skip:
+		case root.handled() || !root.skip && (f.rel == sharedSkillsDir || root.agentHome):
 			r.folder(f, active, removals, claimed)
 		}
 	}
@@ -438,7 +441,10 @@ func (r *reconciler) activeSkill(f *folderRun, a store.DesiredSkill, matches []s
 	}
 	switch {
 	case f.linked && keep == "":
-		err := r.writable(f)
+		err := r.makeFolder(f)
+		if err == nil {
+			err = r.writable(f)
+		}
 		if err == nil {
 			err = r.link(f.real, source)
 		}
@@ -553,8 +559,8 @@ func (r *reconciler) failInstall(f *folderRun, a store.DesiredSkill, detail stri
 
 // stage fetches and checks a's files, once a pass, and writes them into a
 // staging folder beside where the folder really is, so the install is a
-// rename. ~/.agents/skills is made first when it is missing, only where the
-// pass found it would be. The staged copy must read back with a's digest.
+// rename. A missing folder is made first (see makeFolder). The staged copy
+// must read back with a's digest.
 func (r *reconciler) stage(f *folderRun, a store.DesiredSkill) (string, error) {
 	lower := skillKey(a.Name)
 	b, ok := r.bundles[lower]
@@ -570,22 +576,8 @@ func (r *reconciler) stage(f *folderRun, a store.DesiredSkill) (string, error) {
 	if b.err != nil {
 		return "", b.err
 	}
-	if f.real == "" {
-		moved := errors.New(f.label + " would not be made where reet expected; it is tried again next time")
-		if resolvePath(f.dir) != f.planned {
-			return "", moved
-		}
-		if err := os.MkdirAll(f.dir, 0755); err != nil {
-			return "", err
-		}
-		real, err := resolveLinks(f.dir)
-		if err != nil || real != f.planned {
-			return "", moved
-		}
-		f.real, r.allowed[real] = real, true
-		if f.rel == sharedSkillsDir {
-			r.sharedReal = real
-		}
+	if err := r.makeFolder(f); err != nil {
+		return "", err
 	}
 	staging, err := r.stageIn(f, filepath.Dir(f.real), b.files)
 	if err != nil && f.parent != filepath.Dir(f.real) {
@@ -607,6 +599,31 @@ func (r *reconciler) stage(f *folderRun, a store.DesiredSkill) (string, error) {
 		return "", errNoReadBack
 	}
 	return staging, nil
+}
+
+// makeFolder makes a managed folder that is missing, only where the pass
+// found it would be, and lets the pass write in it. A folder that exists is
+// left as it is.
+func (r *reconciler) makeFolder(f *folderRun) error {
+	if f.real != "" {
+		return nil
+	}
+	moved := errors.New(f.label + " would not be made where reet expected; it is tried again next time")
+	if resolvePath(f.dir) != f.planned {
+		return moved
+	}
+	if err := os.MkdirAll(f.dir, 0755); err != nil {
+		return err
+	}
+	real, err := resolveLinks(f.dir)
+	if err != nil || real != f.planned {
+		return moved
+	}
+	f.real, r.allowed[real] = real, true
+	if f.rel == sharedSkillsDir {
+		r.sharedReal = real
+	}
+	return nil
 }
 
 // stageIn writes files into a new staging folder in dir, beside the folder,

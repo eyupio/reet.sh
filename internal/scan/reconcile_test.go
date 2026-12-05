@@ -723,6 +723,100 @@ func TestReconcileSkipsUnmanagedFolders(t *testing.T) {
 	}
 }
 
+func TestReconcileMakesTheFolderOfAnInstalledAgent(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	home := t.TempDir()
+	mkdirs(t, home, ".claude", ".config/opencode", ".cursor")
+	a, aFiles := skillBundle(t, "alpha", "first")
+	stub := &stubBundles{files: map[string][]skillbundle.ContentFile{"alpha": aFiles}}
+	rep, _ := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}}, map[string]string{}, stub.fetch, reconcileNow)
+	for _, folder := range []string{"~/.agents/skills", "~/.claude/skills", "~/.config/opencode/skills"} {
+		if e := entryOf(t, rep, folder, "alpha"); e.State != "installed" {
+			t.Fatalf("%s: %+v", folder, e)
+		}
+	}
+	if got := folderDigest(t, filepath.Join(home, ".claude", "skills", "alpha")); got != a.Digest {
+		t.Fatal("Claude's copy is not reet's")
+	}
+	if target, err := os.Readlink(filepath.Join(home, ".config", "opencode", "skills", "alpha")); err != nil || target != "../../../.agents/skills/alpha" {
+		t.Fatal(target, err)
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".cursor", "skills")); !os.IsNotExist(err) {
+		t.Fatal("~/.cursor/skills was made")
+	}
+	// Without the agent's own folder, nothing is made for it.
+	bare := t.TempDir()
+	rep, _ = reconcileSkills(context.Background(), bare, store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}}, map[string]string{}, stub.fetch, reconcileNow)
+	for _, dir := range []string{".claude", ".config"} {
+		if _, err := os.Lstat(filepath.Join(bare, dir)); !os.IsNotExist(err) {
+			t.Fatalf("~/%s was made", dir)
+		}
+	}
+	if len(rep.Entries) != 1 || rep.Entries[0].Folder != "~/.agents/skills" {
+		t.Fatalf("entries %+v", rep.Entries)
+	}
+}
+
+// Review Focus 2: a custom configuration folder, or an agent folder that
+// leads into an enrolled project, gets no skills folder.
+func TestReconcileMakesNoFolderForACustomConfigRoot(t *testing.T) {
+	onlyShared := func(t *testing.T, rep store.SkillReport) {
+		t.Helper()
+		for _, e := range rep.Entries {
+			if e.Folder != "~/.agents/skills" {
+				t.Fatalf("entry outside ~/.agents/skills: %+v", rep.Entries)
+			}
+		}
+		if e := entryOf(t, rep, "~/.agents/skills", "alpha"); e.State != "installed" {
+			t.Fatalf("entry %+v", e)
+		}
+	}
+	a, aFiles := skillBundle(t, "alpha", "first")
+	stub := &stubBundles{files: map[string][]skillbundle.ContentFile{"alpha": aFiles}}
+	d := store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}}
+
+	t.Run("a custom CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME", func(t *testing.T) {
+		home := t.TempDir()
+		mkdirs(t, home, ".claude", ".config/opencode", "custom-claude", "xdg/opencode")
+		t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "custom-claude"))
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+		custom := map[string]map[string]string{}
+		for _, dir := range []string{"custom-claude", "xdg"} {
+			custom[dir] = homeTree(t, filepath.Join(home, dir))
+		}
+		rep, _ := reconcileSkills(context.Background(), home, d, map[string]string{}, stub.fetch, reconcileNow)
+		for _, dir := range []string{".claude/skills", ".config/opencode/skills"} {
+			if _, err := os.Lstat(filepath.Join(home, filepath.FromSlash(dir))); !os.IsNotExist(err) {
+				t.Fatalf("~/%s was made", dir)
+			}
+		}
+		for dir, before := range custom {
+			sameTree(t, dir, before, homeTree(t, filepath.Join(home, dir)))
+		}
+		onlyShared(t, rep)
+	})
+
+	t.Run("an agent folder that is a link into an enrolled project", func(t *testing.T) {
+		t.Setenv("CLAUDE_CONFIG_DIR", "")
+		t.Setenv("XDG_CONFIG_HOME", "")
+		home := t.TempDir()
+		project := filepath.Join(home, "work", "app")
+		mkdirs(t, home, "work/app/.claude", "work/app/.opencode", ".config")
+		symlink(t, filepath.Join(project, ".claude"), filepath.Join(home, ".claude"))
+		symlink(t, filepath.Join(project, ".opencode"), filepath.Join(home, ".config", "opencode"))
+		before := homeTree(t, project)
+		rep, _ := reconcileWith(context.Background(), home, d, map[string]string{}, stub.fetch, reconcileNow, reconcileOptions{unmanaged: []string{project}})
+		for _, dir := range []string{".claude/skills", ".opencode/skills"} {
+			if _, err := os.Lstat(filepath.Join(project, filepath.FromSlash(dir))); !os.IsNotExist(err) {
+				t.Fatalf("%s was made in the project", dir)
+			}
+		}
+		sameTree(t, "the project", before, homeTree(t, project))
+		onlyShared(t, rep)
+	})
+}
+
 func TestReconcileRefusesUnsafeNames(t *testing.T) {
 	home := t.TempDir()
 	mkdirs(t, home, ".agents/skills", ".claude/skills")

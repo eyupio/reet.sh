@@ -19,10 +19,32 @@ import (
 )
 
 // managedFolders are the home skills folders that follow reet, with the agent
-// each belongs to. Reconcile reads and writes nothing else: not project
-// folders, not .codex/skills, and not a custom CLAUDE_CONFIG_DIR or
-// XDG_CONFIG_HOME.
+// each belongs to. Reconcile writes nothing else: not project folders, not
+// an agent's own folder (see ownFolders), which it only reads, and not a
+// custom CLAUDE_CONFIG_DIR or XDG_CONFIG_HOME.
 var managedFolders = []struct{ Dir, Agent string }{{".agents/skills", "agents"}, {".claude/skills", "claude"}, {".cursor/skills", "cursor"}, {".config/opencode/skills", "opencode"}}
+
+// ownFolders are skills folders other agents keep for themselves, with what
+// a copy of a library skill there does to that agent (<name> is the skill's
+// name). Reconcile reads them
+// and never writes, makes or removes anything in them.
+var ownFolders = []struct{ Dir, Clash string }{
+	{".codex/skills", "Codex has its own copy in ~/.codex/skills, so it lists this skill twice and $<name> stops working. Delete that copy; reet does not change ~/.codex/skills."},
+	{".pi/agent/skills", "Pi has its own copy in ~/.pi/agent/skills and uses it instead of your library's. Delete that copy; reet does not change ~/.pi/agent/skills."},
+	{".gemini/config/skills", "Antigravity has its own copy in ~/.gemini/config/skills and uses it instead of your library's. Delete that copy; reet does not change ~/.gemini/config/skills."},
+	{".copilot/skills", "Copilot has its own copy in ~/.copilot/skills and may use it instead of your library's. Delete that copy; reet does not change ~/.copilot/skills."},
+}
+
+// reservedSkill is why a skill named synced is not written to Claude Code's
+// folder.
+const reservedSkill = "Claude Code keeps the folder name synced for itself and never loads a skill from it, so reet does not write it to ~/.claude/skills. Rename the skill to give it to Claude Code."
+
+// reservedSkillName says whether name is one the agent of the managed folder
+// rel keeps for itself: Claude Code's synced, where it keeps the skills it
+// syncs. reet never writes, removes or lists it there.
+func reservedSkillName(rel, name string) bool {
+	return rel == ".claude/skills" && skillKey(name) == "synced"
+}
 
 // bundleFetcher returns the files of an Active skill's revision.
 type bundleFetcher func(ctx context.Context, s store.DesiredSkill) ([]skillbundle.ContentFile, error)
@@ -75,7 +97,9 @@ const waitingToReport = "Waiting to report earlier changes first"
 // first of them, and one that leads into Codex's skills folder is left alone
 // and says so. Anything removed or replaced is moved into a dated backup
 // first. Names are matched ignoring case. A failure stops only that skill in
-// that folder.
+// that folder. A name Claude Code keeps for itself is never written to or
+// removed from its folder (see reservedSkillName), and a copy of an Active
+// skill in an agent's own folder is reported (see ownCopies).
 func reconcileWith(ctx context.Context, home string, d store.DesiredState, installed map[string]string, fetch bundleFetcher, now time.Time, opts reconcileOptions) (store.SkillReport, map[string]string) {
 	r := &reconciler{ctx: ctx, home: home, now: now, fetch: fetch, installed: installed, news: opts.news, retract: opts.retract, room: opts.room,
 		next: map[string]string{}, bundles: map[string]fetchedBundle{}, digests: map[string]copyDigest{}, shared: map[string]string{}, allowed: map[string]bool{}}
@@ -119,6 +143,7 @@ func reconcileWith(ctx context.Context, home string, d store.DesiredState, insta
 			r.folder(f, active, removals, claimed)
 		}
 	}
+	r.ownCopies(home, active)
 	rep.Entries = r.entries
 	return rep, r.next
 }
@@ -303,12 +328,19 @@ func (r *reconciler) folder(f *folderRun, active []store.DesiredSkill, removals 
 		return
 	}
 	for _, a := range active {
+		if reservedSkillName(f.rel, a.Name) {
+			r.fail(f.label, f.rel, a, reservedSkill, "")
+			continue
+		}
 		r.activeSkill(f, a, names[skillKey(a.Name)])
 	}
 	if f.rel == sharedSkillsDir && f.real != "" {
 		r.sharedReal = f.real
 	}
 	for _, rm := range removals {
+		if reservedSkillName(f.rel, rm.Name) {
+			continue
+		}
 		for _, name := range names[skillKey(rm.Name)] {
 			if err := r.writable(f); err != nil {
 				r.add(f.label, rm.Name, "failed", "", err.Error(), "")
@@ -335,12 +367,44 @@ func (r *reconciler) folder(f *folderRun, active []store.DesiredSkill, removals 
 		}
 	}
 	for _, lower := range slices.Sorted(maps.Keys(names)) {
-		if claimed[lower] {
+		if claimed[lower] || reservedSkillName(f.rel, lower) {
 			continue
 		}
 		for _, name := range names[lower] {
 			if digest, ok := r.skillAt(f, name); ok {
 				r.add(f.label, name, "unknown", digest, "", "")
+			}
+		}
+	}
+}
+
+// ownCopies reports, as failed, each Active skill that an agent's own folder
+// (see ownFolders) also holds, under that folder, since the agent then lists
+// it twice or uses that copy instead of the library's. An entry that leads to
+// reet's copy in ~/.agents/skills is not one, and nor is anything in an own
+// folder that is itself a folder this pass works in: what is there is reet's,
+// or reported under that folder. It only reads.
+func (r *reconciler) ownCopies(home string, active []store.DesiredSkill) {
+	for _, own := range ownFolders {
+		dir := filepath.Join(home, filepath.FromSlash(own.Dir))
+		real := resolvePath(dir)
+		managed := false
+		for p := range r.allowed {
+			managed = managed || samePath(real, p)
+		}
+		if managed {
+			continue
+		}
+		// A folder that cannot be read shows no copy to report.
+		names, _ := skillEntries(dir)
+		for _, a := range active {
+			key := skillKey(a.Name)
+			for _, name := range names[key] {
+				if r.sharedReal != "" && r.shared[key] != "" && samePath(resolvePath(filepath.Join(dir, name)), filepath.Join(r.sharedReal, r.shared[key])) {
+					continue
+				}
+				r.add("~/"+own.Dir, a.Name, "failed", "", strings.ReplaceAll(own.Clash, "<name>", a.Name), "")
+				break
 			}
 		}
 	}

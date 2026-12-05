@@ -702,7 +702,7 @@ func TestReconcileSkipsUnmanagedFolders(t *testing.T) {
 		sameTree(t, dir, before[dir], homeTree(t, dir))
 	}
 	for _, e := range rep.Entries {
-		if e.Folder != "~/.agents/skills" && e.Folder != "~/.claude/skills" {
+		if e.Folder != "~/.agents/skills" && e.Folder != "~/.claude/skills" && e.Folder != "~/.codex/skills" {
 			t.Fatalf("entry outside the existing managed folders: %+v", e)
 		}
 		if e.Name == "legacy" {
@@ -718,7 +718,11 @@ func TestReconcileSkipsUnmanagedFolders(t *testing.T) {
 			t.Fatalf("entry %+v", e)
 		}
 	}
-	if len(rep.Entries) != 3 {
+	// Codex's own copy of a library skill is reported, and left as it is.
+	if e := entryOf(t, rep, "~/.codex/skills", "alpha"); e.State != "failed" {
+		t.Fatalf("entry %+v", e)
+	}
+	if len(rep.Entries) != 4 {
 		t.Fatalf("entries %+v", rep.Entries)
 	}
 }
@@ -815,6 +819,109 @@ func TestReconcileMakesNoFolderForACustomConfigRoot(t *testing.T) {
 		sameTree(t, "the project", before, homeTree(t, project))
 		onlyShared(t, rep)
 	})
+}
+
+func TestReconcileReportsACopyInAnAgentsOwnFolder(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	home := t.TempDir()
+	writeSkill(t, filepath.Join(home, ".codex", "skills", "alpha"))
+	writeSkill(t, filepath.Join(home, ".pi", "agent", "skills", "Alpha"))
+	writeSkill(t, filepath.Join(home, ".copilot", "skills", "other"))
+	mkdirs(t, home, ".gemini/config/skills")
+	// Review Focus 5: a link to reet's own copy is not a clash.
+	symlink(t, filepath.Join("..", "..", "..", ".agents", "skills", "alpha"), filepath.Join(home, ".gemini", "config", "skills", "alpha"))
+	own := []string{".codex", ".pi", ".gemini", ".copilot"}
+	before := map[string]map[string]string{}
+	for _, dir := range own {
+		before[dir] = homeTree(t, filepath.Join(home, dir))
+	}
+	a, aFiles := skillBundle(t, "alpha", "first")
+	stub := &stubBundles{files: map[string][]skillbundle.ContentFile{"alpha": aFiles}}
+	rep, _ := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}}, map[string]string{}, stub.fetch, reconcileNow)
+	if e := entryOf(t, rep, "~/.agents/skills", "alpha"); e.State != "installed" {
+		t.Fatalf("%+v", e)
+	}
+	if e := entryOf(t, rep, "~/.codex/skills", "alpha"); e.State != "failed" || e.Detail != "Codex has its own copy in ~/.codex/skills, so it lists this skill twice and $alpha stops working. Delete that copy; reet does not change ~/.codex/skills." {
+		t.Fatalf("%+v", e)
+	}
+	if e := entryOf(t, rep, "~/.pi/agent/skills", "alpha"); e.State != "failed" || e.Detail != "Pi has its own copy in ~/.pi/agent/skills and uses it instead of your library's. Delete that copy; reet does not change ~/.pi/agent/skills." {
+		t.Fatalf("%+v", e)
+	}
+	for _, e := range rep.Entries {
+		if e.Folder == "~/.gemini/config/skills" || e.Folder == "~/.copilot/skills" {
+			t.Fatalf("a link to reet's copy, or a skill not in the library, was reported: %+v", e)
+		}
+	}
+	if len(rep.Entries) != 3 {
+		t.Fatalf("entries %+v", rep.Entries)
+	}
+	for _, dir := range own {
+		sameTree(t, dir, before[dir], homeTree(t, filepath.Join(home, dir)))
+	}
+
+	t.Run("each agent's sentence", func(t *testing.T) {
+		home := t.TempDir()
+		writeSkill(t, filepath.Join(home, ".gemini", "config", "skills", "alpha"))
+		writeSkill(t, filepath.Join(home, ".copilot", "skills", "alpha"))
+		rep, _ := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}}, map[string]string{}, stub.fetch, reconcileNow)
+		if e := entryOf(t, rep, "~/.gemini/config/skills", "alpha"); e.State != "failed" || e.Detail != "Antigravity has its own copy in ~/.gemini/config/skills and uses it instead of your library's. Delete that copy; reet does not change ~/.gemini/config/skills." {
+			t.Fatalf("%+v", e)
+		}
+		if e := entryOf(t, rep, "~/.copilot/skills", "alpha"); e.State != "failed" || e.Detail != "Copilot has its own copy in ~/.copilot/skills and may use it instead of your library's. Delete that copy; reet does not change ~/.copilot/skills." {
+			t.Fatalf("%+v", e)
+		}
+	})
+
+	// An agent's folder that is a managed folder reet works in holds reet's
+	// copies, and anything else there is reported under that folder.
+	t.Run("an own folder linked to a managed folder", func(t *testing.T) {
+		home := t.TempDir()
+		mkdirs(t, home, ".claude/skills")
+		symlink(t, filepath.Join("..", "..", ".claude", "skills"), filepath.Join(home, ".pi", "agent", "skills"))
+		rep, _ := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}}, map[string]string{}, stub.fetch, reconcileNow)
+		if e := entryOf(t, rep, "~/.claude/skills", "alpha"); e.State != "installed" {
+			t.Fatalf("%+v", e)
+		}
+		if len(rep.Entries) != 2 {
+			t.Fatalf("entries %+v", rep.Entries)
+		}
+	})
+}
+
+func TestReconcileNeverWritesSyncedIntoClaudesFolder(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	home := t.TempDir()
+	// Claude Code's own synced skills.
+	ownSkill := filepath.Join(home, ".claude", "skills", "synced", "abc")
+	writeSkill(t, ownSkill)
+	before := homeTree(t, filepath.Join(home, ".claude", "skills", "synced"))
+	s, sFiles := skillBundle(t, "synced", "first")
+	stub := &stubBundles{files: map[string][]skillbundle.ContentFile{"synced": sFiles}}
+	first, installed := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v1", Active: []store.DesiredSkill{s}}, map[string]string{}, stub.fetch, reconcileNow)
+	if e := entryOf(t, first, "~/.agents/skills", "synced"); e.State != "installed" {
+		t.Fatalf("%+v", e)
+	}
+	if e := entryOf(t, first, "~/.claude/skills", "synced"); e.State != "failed" || e.Detail != "Claude Code keeps the folder name synced for itself and never loads a skill from it, so reet does not write it to ~/.claude/skills. Rename the skill to give it to Claude Code." {
+		t.Fatalf("%+v", e)
+	}
+	second, installed := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v2", Remove: []store.DesiredRemoval{{Name: "synced", Reason: "archived"}}}, installed, stub.fetch, reconcileNow)
+	if e := entryOf(t, second, "~/.agents/skills", "synced"); e.State != "removed" {
+		t.Fatalf("%+v", e)
+	}
+	third, _ := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v3"}, installed, stub.fetch, reconcileNow)
+	for _, rep := range []store.SkillReport{second, third} {
+		for _, e := range rep.Entries {
+			if e.Folder == "~/.claude/skills" {
+				t.Fatalf("Claude's synced folder was reported: %+v", e)
+			}
+		}
+	}
+	sameTree(t, "~/.claude/skills/synced", before, homeTree(t, filepath.Join(home, ".claude", "skills", "synced")))
+	if _, err := os.Lstat(filepath.Join(home, ".claude", ".reet-backups")); !os.IsNotExist(err) {
+		t.Fatalf("a backup was made beside Claude's folder: %v", err)
+	}
 }
 
 func TestReconcileRefusesUnsafeNames(t *testing.T) {
@@ -1017,7 +1124,11 @@ func TestReconcileHandlesSymlinkedFoldersOnce(t *testing.T) {
 				t.Fatalf("entry %+v", e)
 			}
 		}
-		if len(rep.Entries) != 3 {
+		// Codex lists alpha from its own folder and from ~/.agents/skills.
+		if e := entryOf(t, rep, "~/.codex/skills", "alpha"); e.State != "failed" || !strings.HasPrefix(e.Detail, "Codex has its own copy") {
+			t.Fatalf("entry %+v", e)
+		}
+		if len(rep.Entries) != 4 {
 			t.Fatalf("entries %+v", rep.Entries)
 		}
 	})

@@ -136,3 +136,35 @@ test('a tier of the launch crew is the stage entry without its stage fields', ()
     { tool: 'claude', model: 'm', effort: 'high', backup: { tool: 'codex' }, moreBackups: [{ tool: 'opencode' }] })
   assert.deepEqual(t.tierCrew({ kind: 'code', tool: 'cline', provider: 'own' }), { tool: 'cline', provider: 'own' })
 })
+
+test('a stage the server sent without skills is kept as it is when the others move', () => {
+  // The server leaves out the skills of a stage that holds none.
+  const content = { name: 'n', description: '', objective: 'o', maxReviews: 3, hours: 2, pipelines: [
+    { title: 'a', prompt: '', autoMerge: false, criteria: [], stages: [{ kind: 'code', tier: 'standard', skills: [{ id: 'library:x', name: 'X', source: 'personal', revision: '1' }] }, { kind: 'review', tier: 'heavy' }] },
+  ] }
+  const next = t.withCurrentSkills(content, [{ pipeline: 0, stage: 0, id: 'library:x', name: 'X', revision: '1', status: 'changed', key: '0:0:library:x', current: '2' }])
+  assert.equal(next.pipelines[0].stages[0].skills[0].revision, '2')
+  assert.deepEqual(next.pipelines[0].stages[1], { kind: 'review', tier: 'heavy' })
+  assert.equal('skills' in next.pipelines[0].stages[1], false)
+  assert.notEqual(next.pipelines[0].stages[1], content.pipelines[0].stages[1])
+})
+
+test('a template moves its changed skills to their current revision and no others', () => {
+  const content = { name: 'n', description: '', objective: 'o', maxReviews: 3, hours: 2, pipelines: [
+    { title: 'a', prompt: '', autoMerge: false, criteria: [], stages: [{ kind: 'code', tier: 'standard', skills: [{ id: 'library:x', name: 'X', source: 'personal', revision: '1' }] }, { kind: 'review', tier: 'standard', skills: [{ id: 'library:x', name: 'X', source: 'personal', revision: '1' }, { id: 'library:y', name: 'Y', source: 'personal', revision: '1' }] }] },
+    { title: 'b', prompt: '', autoMerge: false, criteria: [], stages: [{ kind: 'code', tier: 'standard', skills: [{ id: 'library:x', name: 'X', source: 'personal', revision: '1' }] }] },
+  ] }
+  const before = JSON.stringify(content)
+  const gaps = [
+    { pipeline: 0, stage: 1, id: 'library:x', name: 'X', revision: '1', status: 'changed', key: '0:1:library:x', current: '2' },
+    { pipeline: 0, stage: 1, id: 'library:y', name: 'Y', revision: '1', status: 'unavailable', key: '0:1:library:y' },
+  ]
+  const next = t.withCurrentSkills(content, gaps)
+  assert.equal(JSON.stringify(content), before)
+  assert.notEqual(next, content)
+  assert.deepEqual(next.pipelines[0].stages[1].skills.map(s => s.revision), ['2', '1'])
+  assert.equal(next.pipelines[0].stages[0].skills[0].revision, '1')
+  assert.equal(next.pipelines[1].stages[0].skills[0].revision, '1')
+  assert.deepEqual(t.changedSkillNames([...gaps, { ...gaps[0], pipeline: 1, stage: 0 }]), ['X'])
+  assert.equal(t.movedWords(4, ['X', 'Z']), 'Saved as version 4. It now uses the current version of “X”, “Z”.')
+})

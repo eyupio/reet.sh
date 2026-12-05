@@ -1879,7 +1879,7 @@
   {
     "name": "reet_choose_stage_skill",
     "title": "Choose or remove a skill on a pipeline’s stage",
-    "description": "Requires management scope and a writer account. Give one stage that has not started a skill from reet_recommend_skills (use), or take one it has off (remove), as the Factory page’s “Use for this stage” and remove do. A stage holds at most two skills within 6,000 bytes of guidance, and a skill’s guidance is pinned as it is when chosen. A connection needs the user’s permission to choose the crew, which is off until they allow it for that connection under Account → MCP access; without it nothing is changed. Refused for a stage that has started or is the stage in hand, the parts of a split stage (they share a name), an archived outcome, and an outcome that runs on YOLO, and for a skill that cannot be loaded: community skills must first be added to the personal library. The choice is of the pipeline as you read it: pass its updated_at from that read as seen_updated_at. If the pipeline has changed since, nothing is changed; read it again. The answer is the outcome in short with the stage as reet_get_factory_outcome shows it, its skills as id, name and revision, never instructions. Use only when the user asked for exactly this change, with confirm=true. Returns {data: object} as structured content and text.",
+    "description": "Requires management scope and a writer account. Give one stage that is not done a skill from reet_recommend_skills (use), or take one it has off (remove), as the Factory page’s “Use for this stage” and remove do. The stage in hand takes the change for its next start (tried again or sent back), as reet_set_pipeline_stage does: its running session is left alone, and the page’s Send to the running session is not offered here. A stage holds at most two skills within 6,000 bytes of guidance, and a skill’s guidance is pinned as it is when chosen. A skill that cannot be used is refused by name with the reason: the stage already has two skills, the skill does not fit within the 6,000 bytes (or beside the stage’s own instructions and the pipeline’s acceptance criteria), or it cannot be loaded. A connection needs the user’s permission to choose the crew, which is off until they allow it for that connection under Account → MCP access; without it nothing is changed. Refused for a stage that is done, an archived outcome or pipeline, and an outcome that runs on YOLO, and for a skill that cannot be loaded: community skills must first be added to the personal library. The choice is of the pipeline as you read it: pass its updated_at from that read as seen_updated_at. If the pipeline has changed since, nothing is changed; read it again. The answer is the outcome in short with the stage as reet_get_factory_outcome shows it, its skills as id, name and revision, never instructions. Use only when the user asked for exactly this change, with confirm=true. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1898,7 +1898,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 40,
-          "description": "The stage’s name as the outcome lists it: a built-in stage (plan, design, code, review, test, pr, babysit, merge) or one of the pathway’s own. A stage that has not started."
+          "description": "The stage’s name as the outcome lists it: a built-in stage (plan, design, code, review, test, pr, babysit, merge) or one of the pathway’s own. A stage that is not done."
+        },
+        "part": {
+          "description": "The part, as part_in_hand or the outcome read gives it, when the stage is split into parts: they share its name, so without it the choice is refused and the parts are named. Refused for a stage that has no parts.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
         },
         "skill_id": {
           "type": "string",

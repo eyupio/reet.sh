@@ -108,3 +108,20 @@ func TestAnOutcomesOwnCrewIsNotTheAccounts(t *testing.T) {
 		t.Fatalf("a stage of the outcome's own crew reads as the account's: %+v", stage)
 	}
 }
+
+// StageAgent names the agent a start gives a stage, so what is judged before
+// the start is judged for the agent that runs it.
+func TestStageAgentIsTheAgentTheStartGivesTheStage(t *testing.T) {
+	crew := store.GafferCrew{Heavy: store.GafferCrewTier{Tool: "codex"}, Light: store.GafferCrewTier{Tool: "opencode"}}
+	stages := []OutcomeStageInput{{Kind: "review"}, {Kind: "code"}, {Kind: "code", Tier: "heavy"}, {Kind: "review", Tool: "opencode"}, {Kind: "pr"}}
+	want := []string{"codex", "claude", "codex", "opencode", "opencode"}
+	for i, st := range stages {
+		pieces, err := outcomePieces([]OutcomeSession{{Title: "Logs", Prompt: "Tidy the logs.", Stages: []OutcomeStageInput{st}}}, "claude", "", "", crew, false, map[string]bool{}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := StageAgent(st, crew, "claude"); got != want[i] || got != pieces[0].Stages[0].Tool {
+			t.Fatalf("stage %d: StageAgent %q, start %q, want %q", i, got, pieces[0].Stages[0].Tool, want[i])
+		}
+	}
+}

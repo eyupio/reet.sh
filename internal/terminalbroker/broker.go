@@ -1158,6 +1158,12 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		if badEffort || badModel {
 			return store.TerminalSession{}, false, ErrLaunchOptionUnsupported
 		}
+		// reet's own MCP server goes only to a machine that negotiated
+		// session-mcp, and only for a chat; an older one would refuse the
+		// field, so it is left off and the chat starts without the tools.
+		if in.MCP != nil && !(caps.Capabilities.SessionMCP && in.Structured) {
+			in.MCP = nil
+		}
 		// A peer without resume-v1 is never sent the resume field.
 		if in.Resume && !caps.Capabilities.Resume {
 			return store.TerminalSession{}, false, ErrResumeUnsupported

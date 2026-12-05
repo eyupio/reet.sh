@@ -791,6 +791,8 @@ func (s *Session) handleUpdate(raw json.RawMessage) {
 		}
 		if json.Unmarshal(raw, &envelope) == nil {
 			s.updateSettings(envelope.Update)
+			// Tells the host the agent changed its own options, so it can keep its restart record.
+			s.emit(Event{Kind: "settings"})
 		}
 	case "available_commands_update":
 		// Each announcement replaces the list; agents repeat it on load and

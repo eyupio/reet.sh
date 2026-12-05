@@ -334,3 +334,55 @@ func TestRestartReopensAClineChatOnItsKeptSource(t *testing.T) {
 		t.Fatal("the chat was not reopened")
 	}
 }
+
+type reportingChat struct {
+	*fakeChat
+	state terminalproto.ACPControls
+}
+
+func (c *reportingChat) Controls() terminalproto.ACPControls             { return c.state }
+func (c *reportingChat) SetOption(context.Context, string, string) error { return nil }
+func (c *reportingChat) Steer(context.Context, string, []acpagent.Attachment) (string, error) {
+	return "rejected", nil
+}
+func (c *reportingChat) Commands() []terminalproto.ACPCommand { return nil }
+
+func TestRegistryFollowsAModelTheAgentChangedItself(t *testing.T) {
+	home, layoutDir := t.TempDir(), t.TempDir()
+	const id = "session-0123456789"
+	sup := newChatSupervisor(t.Context(), terminalhost.ManagerOptions{Home: home, Layout: terminalhost.Layout{Dir: layoutDir}})
+	t.Cleanup(sup.Close)
+	proc := &reportingChat{fakeChat: &fakeChat{done: make(chan struct{}, 1), closed: make(chan struct{})}}
+	cs := &chatSession{id: id, state: terminalproto.Running, process: proc, model: "sonnet"}
+	sup.mu.Lock()
+	sup.sessions[id] = cs
+	sup.mu.Unlock()
+	sup.registry.remember(chatRecord{ID: id, Title: "Chat", Tool: "opencode", Dir: home, Model: "sonnet", ACPSID: "ses_original000000000000000001"})
+	model := func() string {
+		for _, rec := range sup.registry.snapshot() {
+			if rec.ID == id {
+				return rec.Model
+			}
+		}
+		return "missing"
+	}
+	report := func(m string) {
+		proc.state = terminalproto.ACPControls{Model: m, Options: []terminalproto.ACPSetting{}}
+		sup.publish(cs, acpagent.Event{Kind: "settings"})
+	}
+	report("opus")
+	if got := model(); got != "opus" {
+		t.Fatalf("record model = %q after the agent changed it", got)
+	}
+	report("not a model\n")
+	if got := model(); got != "opus" {
+		t.Fatalf("an invalid reported model was stored: %q", got)
+	}
+	sup.mu.Lock()
+	cs.changing = true
+	sup.mu.Unlock()
+	report("haiku")
+	if got := model(); got != "opus" {
+		t.Fatalf("an update during a set reet made wrote the record: %q", got)
+	}
+}

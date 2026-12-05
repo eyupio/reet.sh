@@ -1098,6 +1098,10 @@ func isQuestionKind(kind string) bool {
 }
 
 func (s *chatSupervisor) publish(cs *chatSession, event acpagent.Event) {
+	if event.Kind == "settings" {
+		s.followAgentControls(cs)
+		return
+	}
 	if event.Kind == "preview" {
 		s.mu.Lock()
 		skip := cs.quiet || s.link != nil && !s.link.previews

@@ -191,13 +191,14 @@ func (r *chatRegistry) setMode(id, mode string) {
 	r.saveLocked()
 }
 
-// setControls never recreates a record removed by End or mode handoff.
-func (r *chatRegistry) setControls(id string, state terminalproto.ACPControls) {
+// setControls never recreates a record removed by End or mode handoff, and
+// never stores a value the record would be dropped for on the next load.
+func (r *chatRegistry) setControls(id string, state terminalproto.ACPControls) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rec, ok := r.chats[id]
 	if !ok {
-		return
+		return false
 	}
 	rec.Model = state.Model
 	rec.Effort = ""
@@ -209,9 +210,44 @@ func (r *chatRegistry) setControls(id string, state terminalproto.ACPControls) {
 	if p := providerOf(state.Options); p != "" {
 		rec.Provider = p
 	}
+	if !r.valid(rec) {
+		return false
+	}
 	rec.UpdatedAt = time.Now().UnixMilli()
 	r.chats[id] = rec
 	r.saveLocked()
+	return true
+}
+
+// followAgentControls keeps the restart record on a model, effort or source the
+// agent changed itself. A set reet sent holds cs.changing (under s.mu) until it
+// has written the record, so an update in that window is left to it; checking
+// again under s.mu before the write keeps a set that began meanwhile from being
+// overwritten by this older read.
+func (s *chatSupervisor) followAgentControls(cs *chatSession) {
+	s.mu.Lock()
+	process, changing := cs.process, cs.changing
+	s.mu.Unlock()
+	controls, ok := process.(liveChatControls)
+	if !ok || changing || s.registry == nil {
+		return
+	}
+	state := controls.Controls()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cs.changing || !s.registry.setControls(cs.id, state) {
+		return
+	}
+	cs.model = state.Model
+	cs.effort = ""
+	for _, o := range state.Options {
+		if o.Category == "thought_level" {
+			cs.effort = o.Current
+		}
+	}
+	if p := providerOf(state.Options); p != "" {
+		cs.provider = p
+	}
 }
 
 // providerOf is the source a chat's options report, "" when they list none.

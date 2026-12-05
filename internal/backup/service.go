@@ -1406,10 +1406,11 @@ func (s *Service) RestoreUserWithPassword(ctx context.Context, userID int64, id,
 	if snap.Skills == nil {
 		return 0, errors.New("the backup has no skills")
 	}
-	if err := s.st.RestoreSnapshotFor(userID, snap); err != nil {
+	skipped, err := s.st.RestoreSnapshotFor(userID, snap)
+	if err != nil {
 		return 0, err
 	}
-	return len(snap.Skills), nil
+	return len(snap.Skills) - len(skipped), nil
 }
 
 // DeleteLocal removes one copy from this machine only.

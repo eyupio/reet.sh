@@ -67,7 +67,7 @@ func TestCanonicalLibraryAuthoringStatusAndOrganisation(t *testing.T) {
 	if item.Metadata == nil || !item.Metadata.Liked || item.Metadata.Notes != notes || len(item.Metadata.Lists) != 1 || len(item.Metadata.Tags) == 0 {
 		t.Fatalf("organisation not projected: %+v", item)
 	}
-	if err = s.SetLibraryStatusFor(uid, item.ID, SkillArchived, item.Version); err != nil {
+	if err = s.SetSkillStatusFor(uid, []string{item.ID}, SkillArchived, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	item, _ = s.LibraryItemFor(uid, item.ID)
@@ -88,9 +88,6 @@ func TestCanonicalLibraryAuthoringStatusAndOrganisation(t *testing.T) {
 	active, _, err := s.ListFor(uid, Filter{Stage: "active"})
 	if err != nil || len(active) != 0 {
 		t.Fatal("archived item was classified as Active", active, err)
-	}
-	if err = s.SetLibraryStatusFor(uid, item.ID, SkillActive, first.Version); !errors.Is(err, ErrLibraryConflict) {
-		t.Fatal("stale lifecycle write accepted", err)
 	}
 	// A bulk status change moves the canonical status.
 	if _, _, err = s.BulkUpdateFor(uid, []string{rf.ID}, BulkChange{Status: SkillActive, StatusAt: time.Now()}, false); err != nil {

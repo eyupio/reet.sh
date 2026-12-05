@@ -68,6 +68,9 @@ type SkillHealth struct {
 	Hosts    []string            `json:"hosts"`
 	Reason   string              `json:"reason"`
 	Machines []MachineSkillState `json:"machines"`
+	// CanSkipFile is set on a skill whose copy a file reet will not hold
+	// stopped: it may be copied without that file.
+	CanSkipFile bool `json:"canSkipFile,omitempty"`
 }
 
 type NewSkillCopy struct {
@@ -504,7 +507,7 @@ func skillHealth(q privateSkillQuery, uid int64, now time.Time) (map[string]Skil
 	for _, r := range removals {
 		removalNames[strings.ToLower(r.Name)] = true
 	}
-	items, err := q.Query(`SELECT id,name,status,prev_status,status_at,revision_id,origin,copy_problem FROM library_items WHERE user_id=? AND item_type=? AND deleted_at=0`, uid, LibrarySkill)
+	items, err := q.Query(`SELECT id,name,status,prev_status,status_at,revision_id,origin,copy_problem,copy_skip FROM library_items WHERE user_id=? AND item_type=? AND deleted_at=0`, uid, LibrarySkill)
 	if err != nil {
 		return nil, work, err
 	}
@@ -513,7 +516,8 @@ func skillHealth(q privateSkillQuery, uid int64, now time.Time) (map[string]Skil
 	for items.Next() {
 		var id, name, status, prev, revision, origin, problem string
 		var statusAt int64
-		if err = items.Scan(&id, &name, &status, &prev, &statusAt, &revision, &origin, &problem); err != nil {
+		var skip int
+		if err = items.Scan(&id, &name, &status, &prev, &statusAt, &revision, &origin, &problem, &skip); err != nil {
 			return nil, work, err
 		}
 		lname := strings.ToLower(name)
@@ -540,10 +544,18 @@ func skillHealth(q privateSkillQuery, uid int64, now time.Time) (map[string]Skil
 				h.State = "getting"
 			}
 			h.Total = len(machines)
+			h.CanSkipFile = problem != "" && skip == SkillCopySkipOffered
 			out[id] = h
 			continue
 		}
 		h.Total = len(machines)
+		if status == SkillArchived && revision != "" && !removalNames[lname] && len(hostsOf[lname]) > 0 {
+			// Saved in reet and left alone on the machines that have it, as a reviewed import is.
+			h.State = "untouched"
+			h.Hosts = append(h.Hosts, hostsOf[lname]...)
+			out[id] = h
+			continue
+		}
 		if len(machines) == 0 {
 			h.State = "off"
 			out[id] = h

@@ -8,13 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/skillbundle"
-	"github.com/eyupio/reet.sh/internal/skillfetch"
+	"github.com/eyupio/reet.sh/internal/skillimport"
 )
 
 const (
@@ -74,6 +75,9 @@ type PrivateSkillWrite struct {
 	ItemType     string                    `json:"itemType,omitempty"`
 	Format       string                    `json:"format,omitempty"`
 	Application  string                    `json:"application,omitempty"`
+	// copyRule is set by the store, never by a request: an edit of a skill
+	// reet holds as a copy keeps the loose name rule the copy was made under.
+	copyRule bool
 }
 type PrivateSkillResult struct {
 	ItemID   string               `json:"itemId,omitempty"`
@@ -134,6 +138,44 @@ func privateSkillOwner(tx *sql.Tx, uid int64) error {
 	}
 	return nil
 }
+
+// privateSkillFileCheck is the test every save of a skill's files runs on each
+// file: the one a fetch and a copy from a machine run. It returns a reason
+// code, or "" for a file reet will hold. Tests swap it to seed older content.
+var privateSkillFileCheck = skillimport.BlockedReason
+
+// RefusedFileSentence says, for a file privateSkillFileCheck refused, which
+// file it was and what to do about it.
+func RefusedFileSentence(path, reason string) string {
+	switch reason {
+	case "key_material":
+		return "reet will not hold " + path + ": files of that type usually hold a private key. Take it out, then save again."
+	case "credential_content":
+		return "reet will not hold " + path + ": its text looks like it contains a key or a token. Take the secret out, then save again."
+	}
+	return "reet will not hold " + path + ": files with that name usually carry settings or credentials. Rename it or take it out, then save again."
+}
+
+// refusedFile returns the error for the first of files the check refuses.
+func refusedFile(files []skillbundle.ContentFile) error {
+	for _, f := range files {
+		if reason := privateSkillFileCheck(f); reason != "" {
+			return &skillimport.BlockedError{Path: f.Path, Reason: reason}
+		}
+	}
+	return nil
+}
+
+// CheckRestoredSkillFiles runs the checks a save of name's files as a restored
+// copy runs (the file check on every file, the paths and the SKILL.md), and
+// saves nothing. An import that must land a skill whole or not at all asks it
+// first; the save itself still runs every check again.
+func CheckRestoredSkillFiles(name string, files []skillbundle.ContentFile) error {
+	base := ""
+	_, err := validatePrivateSkill(PrivateSkillWrite{RequestID: "restore_check_only", ExpectedBase: &base, Name: name, Origin: PrivateSkillOrigin{Kind: "restore"}, Files: files})
+	return err
+}
+
 func validatePrivateSkill(in PrivateSkillWrite) (skillbundle.Manifest, error) {
 	validBase := in.ExpectedBase != nil &&
 		(*in.ExpectedBase == "" || privateSkillID.MatchString(*in.ExpectedBase))
@@ -142,7 +184,9 @@ func validatePrivateSkill(in PrivateSkillWrite) (skillbundle.Manifest, error) {
 	// writes or forks keeps the hosted rule, which publishing needs.
 	libraryCopy := false
 	switch in.Origin.Kind {
-	case "user", "fork", "edit":
+	case "user", "fork":
+	case "edit":
+		libraryCopy = in.copyRule && (in.ItemType == LibrarySkill || in.ItemType == "")
 	case "import", "original", "capture", "use-version", "restore":
 		libraryCopy = in.ItemType == LibrarySkill || in.ItemType == ""
 	default:
@@ -173,18 +217,23 @@ func validatePrivateSkill(in PrivateSkillWrite) (skillbundle.Manifest, error) {
 	if err != nil {
 		return m, ErrPrivateSkillInvalid
 	}
+	if err := refusedFile(in.Files); err != nil {
+		return m, fmt.Errorf("%w: %w", ErrPrivateSkillInvalid, err)
+	}
 	for _, f := range in.Files {
 		if f.Path == "SKILL.md" {
 			// Validate an isolated copy: hosted validation normalizes line endings, while
 			// private identity and storage must retain the exact submitted bytes/modes.
-			check := HostedSkill{Slug: in.Name, Content: string(f.Data)}
-			sameName := func(md string) bool { return md == in.Name }
+			var err error
 			if libraryCopy {
 				// A copy's SKILL.md may name it loosely, as a fetch picks its
 				// folder: case, spaces, hyphens and underscores aside.
-				sameName = func(md string) bool { return skillfetch.SameName(md, in.Name) }
+				err = ValidateLibrarySkillCopy(in.Name, f.Data)
+			} else {
+				check := HostedSkill{Slug: in.Name, Content: string(f.Data)}
+				err = validateSkillContent(&check, func(md string) bool { return md == in.Name })
 			}
-			if validateSkillContent(&check, sameName) != nil {
+			if err != nil {
 				return m, ErrPrivateSkillInvalid
 			}
 		}

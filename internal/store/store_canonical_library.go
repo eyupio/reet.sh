@@ -6,7 +6,6 @@ import (
 	"errors"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/eyupio/reet.sh/internal/contentobs"
 )
@@ -20,8 +19,6 @@ const (
 	SkillActive   = "active"
 	SkillArchived = "archived"
 )
-
-var ErrLibraryConflict = errors.New("library item changed")
 
 // LibraryItem is account-owned identity and lifecycle, independent of a slug,
 // publication, source URL, current revision or any destination selection.
@@ -339,27 +336,6 @@ func backfillLibraryBundles(tx *sql.Tx) error {
 		}
 	}
 	return nil
-}
-
-// SetLibraryStatusFor moves one item to Active or Archived when it is still at
-// version, as SetSkillStatusFor does.
-func (s *Store) SetLibraryStatusFor(uid int64, id, status string, version int64) error {
-	if !validLibraryStatus(status) || version < 1 {
-		return ErrPrivateSkillInvalid
-	}
-	return s.withTx(func(tx *sql.Tx) error {
-		if err := privateSkillOwner(tx, uid); err != nil {
-			return err
-		}
-		it, err := skillStateItemTx(tx, uid, id)
-		if errors.Is(err, ErrPrivateSkillMissing) || (err == nil && (it.deletedAt != 0 || it.version != version)) {
-			return ErrLibraryConflict
-		}
-		if err != nil {
-			return err
-		}
-		return setSkillStatusTx(tx, uid, it, status, time.Now())
-	})
 }
 
 func (s *Store) LibraryItemFor(uid int64, id string) (LibraryItem, error) {

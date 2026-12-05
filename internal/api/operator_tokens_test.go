@@ -429,6 +429,8 @@ func TestAnOperatorTokenWorksOnNoRouteOutsideTheList(t *testing.T) {
 		adminRoute{"GET", "/api/skills", ""},
 		adminRoute{"GET", "/api/export", ""},
 		adminRoute{"POST", "/api/restore", `{}`},
+		adminRoute{"GET", "/api/v2/skills/export", ""},
+		adminRoute{"POST", "/api/v2/skills/import", `{}`},
 		adminRoute{"POST", "/api/v2/sync/agents", `{"host":"h","version":"t"}`},
 		adminRoute{"GET", "/api/not-a-route", ""},
 	)

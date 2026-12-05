@@ -500,13 +500,14 @@ func TestScanOfAProtocol2MachineMakesNoLibraryItems(t *testing.T) {
 	if _, ok := names["cq"]; ok || len(names) != 1 {
 		t.Fatalf("the scan made library items: %+v", names)
 	}
-	// A sighting of a name the library has still joins it.
-	joined := false
-	for _, a := range names["find-skills"].Aliases {
-		joined = joined || a.Kind == "shelf" && a.Reference == "local/find-skills"
+	// A sighting of a name the library has counts on that library skill, and
+	// makes no second row for it.
+	own, _, err := e.st.GetFor(e.uid, "vercel-labs/skills/find-skills")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !joined {
-		t.Fatalf("the sighting of find-skills did not join it: %+v", names["find-skills"].Aliases)
+	if _, twin, _ := e.st.GetFor(e.uid, "local/find-skills"); twin || len(own.Environments) == 0 {
+		t.Fatalf("the sighting of find-skills did not count on it: twin=%v envs=%d %+v", twin, len(own.Environments), names["find-skills"].Aliases)
 	}
 	body, _ := json.Marshal(store.SkillReport{Version: "v1", Entries: []store.SkillReportEntry{{Folder: "~/.agents/skills", Name: "cq", State: "unknown", Digest: strings.Repeat("c", 64)}}})
 	if code, raw := e.call(t, "/api/v2/sync/skills/report", string(body), true); code != 200 {

@@ -6,6 +6,8 @@ flow with that scope/folder selected. This imports a private copy or appends to 
 owned bundle; it does not publish, install, execute, remove machine files or change
 metadata-only shelf adoption. CLI import remains available independently.
 
+A new skill lands Archived: reet holds a copy and installs or removes nothing until you restore it on the Skills page.
+
 ## User flow
 
 1. Choose a reported machine/agent scope and skill folder. Choose a new private

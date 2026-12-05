@@ -64,7 +64,6 @@
     PublicList: () => loadPage(() => import('./lib/PublicList.svelte')),
     ResetPassword: () => loadPage(() => import('./lib/ResetPassword.svelte')),
     Setup: () => loadPage(() => import('./lib/Setup.svelte')),
-    Library: () => loadPage(() => import('./lib/Library.svelte')),
     Skills: () => loadPage(() => import('./lib/skills/SkillsPage.svelte')),
     SetupProfiles: () => loadPage(() => import('./lib/SetupProfiles.svelte')),
     Prompts: () => loadPage(() => import('./lib/Prompts.svelte')),
@@ -124,7 +123,9 @@
   const bootApp = document.documentElement.dataset.boot === 'app'
   const bootLayout = document.documentElement.dataset.bootLayout ?? 'content'
   const isActivity = location.pathname === '/activity'
-  const isSkills = location.pathname === '/skills'
+  // The Library page is retired: its address opens Skills, and the address bar follows.
+  const isSkills = location.pathname === '/skills' || location.pathname === '/library'
+  if (location.pathname === '/library') window.history.replaceState(window.history.state, '', '/skills' + location.search + location.hash)
   // A person's own pathways (lines of stages) under the Factory: /factory/pathways lists them, /factory/pathways/new and
   // /factory/pathways/<id> open the editor. For the same accounts as the Factory, and part of its tab.
   const isPathways = /^\/factory\/pathways(?:\/[^/]+)?\/?$/.test(location.pathname)
@@ -148,7 +149,6 @@
   const isCommunity = location.pathname === '/community'
   const isShared = location.pathname === '/shared'
   const isSpaces = location.pathname === '/spaces'
-  const isLibrary = location.pathname === '/library'
   const isProfiles = ['/profiles', '/setups'].includes(location.pathname)
   const isPrompts = location.pathname === '/prompts' || location.pathname === '/prompts/'
   // Usage: each agent's plan left and the tokens its sessions reported, for the accounts that have Sessions.
@@ -222,7 +222,6 @@
   // then More, which holds Skills and the rest there.
   const barTabs = $derived(tabs.filter(tab => ['/', '/sessions', '/factory', '/desks', '/machines'].includes(tab.href)))
   const more = $derived<Tab[]>([
-    ...(canWrite ? [{ href: '/library', label: 'Library', group: 'Skills & tools', current: isLibrary }] : []),
     ...(authMode === 'accounts' && canWrite ? [{ href: '/prompts', label: 'Prompts', group: 'Skills & tools', current: isPrompts }] : []),
     { href: '/profiles', label: 'Setups', group: 'Skills & tools', current: isProfiles },
     { href: '/shared', label: 'Lists', group: 'Skills & tools', current: isShared || isList },
@@ -601,7 +600,7 @@
   }
 
   const defaultPageTitle = $derived(
-    (isCommunity ? 'Public community' : isShared ? 'Your lists' : isSpaces ? 'Teams & organisations' : isJoin ? 'Join reet.sh' : isReset ? 'Choose a new password' : authMode === 'accounts' && setupRequired ? 'Set up reet.sh' : isSignUp ? 'Create your account' : authChecked && !authenticated ? 'Sign in' : isHosting ? 'Write a skill' : isLibrary ? 'Library' : isNotifications ? 'Notifications' : isSupport ? 'Support' : isTicket ? 'Support ticket' : isAdmin ? 'Instance administration' : isHome ? 'Home' : isPathways && sessionsAccess ? 'Pathways' : isFactory ? 'Factory' : isDesks && sessionsAccess ? 'Desks' : isActivity ? 'Activity' : isSync ? 'Sync' : (isTerminals || isSessions) && sessionsAccess ? 'Sessions' : isMachines ? 'Machines' : isAccount ? 'Personal settings' : isProfiles ? 'Setups' : isPrompts ? 'Prompts' : isSkillInsights ? 'Skill insights' : isClineUsage ? 'Cline usage' : isUsage ? 'Usage' : isList ? 'Shared list' : isSkills ? 'Skills' : 'Page not found') + ' · reet.sh'
+    (isCommunity ? 'Public community' : isShared ? 'Your lists' : isSpaces ? 'Teams & organisations' : isJoin ? 'Join reet.sh' : isReset ? 'Choose a new password' : authMode === 'accounts' && setupRequired ? 'Set up reet.sh' : isSignUp ? 'Create your account' : authChecked && !authenticated ? 'Sign in' : isHosting ? 'Write a skill' : isNotifications ? 'Notifications' : isSupport ? 'Support' : isTicket ? 'Support ticket' : isAdmin ? 'Instance administration' : isHome ? 'Home' : isPathways && sessionsAccess ? 'Pathways' : isFactory ? 'Factory' : isDesks && sessionsAccess ? 'Desks' : isActivity ? 'Activity' : isSync ? 'Sync' : (isTerminals || isSessions) && sessionsAccess ? 'Sessions' : isMachines ? 'Machines' : isAccount ? 'Personal settings' : isProfiles ? 'Setups' : isPrompts ? 'Prompts' : isSkillInsights ? 'Skill insights' : isClineUsage ? 'Cline usage' : isUsage ? 'Usage' : isList ? 'Shared list' : isSkills ? 'Skills' : 'Page not found') + ' · reet.sh'
   )
   const pageTitle = $derived(workspaceTitle || defaultPageTitle)
 
@@ -825,14 +824,6 @@
       <RouteSkeleton variant={terminalLayout ? 'workspace' : 'rows'} />
     {:then { default: Page }}
       <Page userId={currentUser?.id??0} onsignedout={fail} {canWrite} {timeZone} {dateFormat} monitoring={authMode==='accounts'||authMode==='token'} accounts={authMode === 'accounts'}  ontitle={title => (workspaceTitle = title)} />
-    {:catch}
-      <PageLoadError />
-    {/await}
-  {:else if isLibrary}
-    {#await pages.Library()}
-      <RouteSkeleton variant="rows" />
-    {:then { default: Page }}
-      <Page {canWrite} onerror={fail} />
     {:catch}
       <PageLoadError />
     {/await}

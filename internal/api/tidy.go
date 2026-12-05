@@ -193,7 +193,7 @@ func (s *server) resolveListSkill(r *http.Request, list store.SharedList, in lis
 	}
 	if err == nil {
 		if sk.SourceType == "local" && list.Visibility != "personal" {
-			return store.Skill{}, &listResolveError{errLocalSkillInList, "id", "local skills can only be added to personal lists", "Use a personal list, or link the local skill to its upstream source with reet_resolve first."}
+			return store.Skill{}, &listResolveError{errLocalSkillInList, "id", "local skills can only be added to personal lists", "Use a personal list, or add the skill from its link first."}
 		}
 		return sk, nil
 	}

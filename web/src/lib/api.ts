@@ -658,8 +658,9 @@ export async function tagSkills(ids: string[], add: string[], remove: number[]):
 
 // The Skills page: one API keyed by library item. Likes, notes, tags and lists keep their endpoints, keyed by each
 // row's shelfId.
-export type HealthState = 'ok' | 'installing' | 'removing' | 'failed' | 'offline' | 'blocked' | 'copying' | 'copy-failed' | 'getting' | 'fetch-failed' | 'needs-update' | 'off'
-export type SkillHealth = { state: HealthState; pending: number; total: number; hosts: string[]; reason?: string; machines: { host: string; agentId?: string; state: string; detail?: string }[] }
+export type HealthState = 'ok' | 'installing' | 'removing' | 'failed' | 'offline' | 'blocked' | 'copying' | 'copy-failed' | 'getting' | 'fetch-failed' | 'needs-update' | 'off' | 'untouched'
+/** canSkipFile: a file reet will not hold stopped the copy, so it can be copied without it. */
+export type SkillHealth = { state: HealthState; pending: number; total: number; hosts: string[]; reason?: string; canSkipFile?: boolean; machines: { host: string; agentId?: string; state: string; detail?: string }[] }
 export type SkillRow = {
   id: string
   shelfId: string
@@ -712,10 +713,13 @@ export async function deleteSkills(ids: string[], opts: { noCopyConfirmed?: bool
 export async function undeleteSkills(ids: string[]): Promise<void> {
   await req('/api/v2/skills/undelete', { method: 'POST', body: json({ ids }) })
 }
-/** Retry a skill whose files could not be fetched or copied into reet. */
-/** Retry a skill reet could not fetch or copy; resolves to how many skills the server cleared to try again. */
-export async function retrySkill(id: string): Promise<number> {
-  const r = await (await req('/api/v2/skills/retry', { method: 'POST', body: json({ items: [id] }) })).json() as { retried?: number }
+/**
+ * Retry a skill reet could not fetch or copy; resolves to how many skills the server cleared to try again. With
+ * withoutBlocked it is Copy without it: the skill is copied, now and later, without the files reet will not hold.
+ */
+export async function retrySkill(id: string, withoutBlocked = false): Promise<number> {
+  const body = withoutBlocked ? { items: [id], withoutBlocked: true } : { items: [id] }
+  const r = await (await req('/api/v2/skills/retry', { method: 'POST', body: json(body) })).json() as { retried?: number }
   return r.retried ?? 0
 }
 /** The Sync page: each machine and what it is doing, and what the machines did, newest first (GET /api/v2/sync/skills). */
@@ -797,8 +801,19 @@ export async function exportAll(includeEvents = true, format: 'json' | 'md' | 'c
   const qs = p.toString()
   return (await req(`/api/export${qs ? `?${qs}` : ''}`)).blob()
 }
-export async function restoreAll(data: unknown): Promise<{ restored: number }> {
+export async function restoreAll(data: unknown): Promise<{ restored: number; skipped?: string[] }> {
   return (await req('/api/restore', { method: 'POST', body: json(data) })).json()
+}
+/** The library with each skill's current files, as the .tar.gz an import on another reet takes. */
+export async function exportLibraryArchive(): Promise<Blob> {
+  return (await req('/api/v2/skills/export')).blob()
+}
+/** What an archive import brought back: skills restored, how many with their files, names left out because the
+ *  library already has them, and skills whose files reet would not hold, each with why. */
+export type LibraryImport = { restored: number; withFiles: number; skipped: string[]; refused: { name: string; reason: string }[] }
+/** Sends the archive as it is. The marker header is what a form from another website cannot add. */
+export async function importLibraryArchive(file: Blob): Promise<LibraryImport> {
+  return (await req('/api/v2/skills/import', { method: 'POST', body: file, headers: { 'Content-Type': 'application/gzip', 'X-Reet-Import': '1' } })).json()
 }
 export async function listTokens(): Promise<{ tokens: APIToken[] }> {
   return (await req('/api/v2/tokens')).json()
@@ -1676,17 +1691,6 @@ export async function getPrivateRevisions(id: string, signal?: AbortSignal): Pro
 
 export async function stopImport(id: string): Promise<ImportRequest> { return (await req(`/api/v2/skill-imports/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: json({}) })).json() }
 
-export type LibraryItem = {
-  id: string; name: string; itemType: string; status: string; contentState: string; problem?: string; revisionId?: string
-  /** For safe status changes: the version this view was read at. */
-  version?: number; published?: boolean; createdAt?: number; updatedAt?: number
-  /** The shelf details migration preserves (likes, lists, tags). */
-  metadata?: { liked?: boolean; bookmarked?: boolean; lists?: { id: number; name: string }[]; tags?: { id: number; name: string }[] }
-  aliases?: { kind: string; reference: string }[]
-}
-/** One saved version of an item: whether it became current or was kept beside the current one. */
-export async function setLibraryStatus(id: string, status: string, expectedVersion: number): Promise<LibraryItem> { return (await req(`/api/v2/library/${encodeURIComponent(id)}`, { method: 'PATCH', body: json({ status, expectedVersion }) })).json() }
-export async function getLibrary(): Promise<{ schemaVersion: number; items: LibraryItem[] }> { return (await req('/api/v2/library')).json() }
 /** One saved version of a library skill. kind is how it was saved: user or fork (written in reet), edit, original
  *  (fetched from its link), capture or import (kept from a machine, named by machine), use-version, or restore (put back). */
 export type SkillVersion = { revision: string; kind: string; reference?: string; machine?: string; derivedFrom?: string; digest: string; files: number; savedAt: number; current: boolean }

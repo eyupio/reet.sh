@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/eyupio/reet.sh/internal/skillimport"
 	"github.com/eyupio/reet.sh/internal/store"
 )
 
@@ -49,7 +50,10 @@ func (s *server) registerPrivateSkillRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/skill-bundles/{bundle}/revisions/{revision}", s.privateSkillAccess(s.privateSkillRevision))
 }
 func privateSkillError(w http.ResponseWriter, err error) {
+	var blocked *skillimport.BlockedError
 	switch {
+	case errors.As(err, &blocked):
+		writeErr(w, 400, store.RefusedFileSentence(blocked.Path, blocked.Reason))
 	case errors.Is(err, store.ErrPrivateSkillInvalid):
 		writeErr(w, 400, "Invalid private content revision. Supply a request ID, explicit expected base, matching name, valid content for its item type and bounded portable file paths.")
 	case errors.Is(err, store.ErrPrivateSkillMissing):
@@ -104,6 +108,12 @@ func (s *server) privateSkillSave(w http.ResponseWriter, r *http.Request) {
 	d.DisallowUnknownFields()
 	if d.Decode(&in) != nil || d.Decode(new(any)) != io.EOF {
 		writeErr(w, 400, "Invalid or oversized private skill request.")
+		return
+	}
+	switch in.Origin.Kind {
+	case "", "user", "fork", "import":
+	default:
+		privateSkillError(w, store.ErrPrivateSkillInvalid)
 		return
 	}
 	id := r.PathValue("bundle")

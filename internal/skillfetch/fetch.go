@@ -53,7 +53,9 @@ const (
 	maxRedirects      = 5
 )
 
-// Result is a skill's files, checked by skillimport.Select.
+// Result is a skill's files, checked by skillimport.Select. With a
+// *skillimport.BlockedError it holds only the files reet accepts and no
+// manifest.
 type Result struct {
 	Files    []skillbundle.ContentFile
 	Manifest skillbundle.Manifest
@@ -127,6 +129,18 @@ func checked(ctx context.Context, files []skillbundle.ContentFile, origin string
 		return Outcome{Err: err}
 	}
 	m, selected, err := skillimport.Select(files, nil)
+	var blocked *skillimport.BlockedError
+	if errors.As(err, &blocked) {
+		// The files reet accepts come back with the refusal, so a person may
+		// copy the skill without the refused ones; those never leave here.
+		kept := []skillbundle.ContentFile{}
+		for _, f := range files {
+			if skillimport.BlockedReason(f) == "" {
+				kept = append(kept, f)
+			}
+		}
+		return Outcome{Err: err, Result: Result{Files: kept, Origin: origin}}
+	}
 	if err != nil {
 		return Outcome{Err: err}
 	}
@@ -454,8 +468,9 @@ func (f Fetcher) wellKnown(ctx context.Context, r ref.Ref) ([]skillbundle.Conten
 	}
 	var index struct {
 		Skills []struct {
-			Name  string   `json:"name"`
-			Files []string `json:"files"`
+			Name       string   `json:"name"`
+			Files      []string `json:"files"`
+			Executable []string `json:"executable"`
 		} `json:"skills"`
 	}
 	if err := json.Unmarshal(body, &index); err != nil {
@@ -496,7 +511,8 @@ func (f Fetcher) wellKnown(ctx context.Context, r ref.Ref) ([]skillbundle.Conten
 				return nil, "", err
 			}
 			total += int64(len(data))
-			files = append(files, skillbundle.ContentFile{Path: name, Data: data})
+			// A name in executable that is not among the files is ignored, and SKILL.md is never run.
+			files = append(files, skillbundle.ContentFile{Path: name, Data: data, Executable: name != "SKILL.md" && slices.Contains(s.Executable, name)})
 		}
 		return files, r.URL, nil
 	}

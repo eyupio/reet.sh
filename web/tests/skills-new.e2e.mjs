@@ -149,6 +149,21 @@ try {
   await context.close()
  }
 
+ // The Library page is retired: its address opens Skills, and no navigation entry is called Library.
+ if (run('library address')) {
+  const {context, page, errors} = await open([], {path:'/library'})
+  await expect(page.getByRole('tablist', {name:'Skill state'})).toBeVisible()
+  await expect(page.getByRole('heading', {name:'Library', exact:true})).toHaveCount(0)
+  await expect.poll(() => new URL(page.url()).pathname).toBe('/skills')
+  await expect(page).toHaveTitle(/^Skills/)
+  await expect(page.getByRole('link', {name:'Library', exact:true})).toHaveCount(0)
+  expect(await page.locator('a[href="/library"]').count()).toBe(0)
+  await page.goto(new URL('/library?q=pdf#top', page.url()).href)
+  await expect.poll(() => { const u = new URL(page.url()); return u.pathname + u.search + u.hash }).toBe('/skills?q=pdf#top')
+  expect(errors).toEqual([])
+  await context.close()
+ }
+
  // On a phone, light and dark: the banner and the review fit, with 44 px targets.
  if (run('phone')) {
   for (const theme of ['light', 'dark']) {

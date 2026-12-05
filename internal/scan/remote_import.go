@@ -161,8 +161,7 @@ func processRemoteImportWith(ctx context.Context, c agentConfig, version, instan
 		for _, f := range files {
 			byPath[f.Path] = f
 			if f.Path == "SKILL.md" {
-				h := store.HostedSkill{Slug: work.Name, Content: string(f.Data)}
-				p.SkillValid = store.ValidateHostedSkill(&h) == nil
+				p.SkillValid = store.ValidateLibrarySkillCopy(work.Name, f.Data) == nil
 			}
 		}
 		for _, f := range m.Files {

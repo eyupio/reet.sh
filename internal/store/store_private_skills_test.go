@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/skillbundle"
+	"github.com/eyupio/reet.sh/internal/skillimport"
 )
 
 func privateWrite(key, base, text string) PrivateSkillWrite {
@@ -487,4 +488,112 @@ func lowerByteLimit(t *testing.T) {
 	old := privateSkillByteLimit
 	privateSkillByteLimit = 64 << 20
 	t.Cleanup(func() { privateSkillByteLimit = old })
+}
+
+// allowAnyFile lets every file through the check a save runs, so a test can
+// seed content that holds a file the check refuses; it restores the check
+// when the test ends.
+func allowAnyFile(t *testing.T) {
+	t.Helper()
+	old := privateSkillFileCheck
+	privateSkillFileCheck = func(skillbundle.ContentFile) string { return "" }
+	t.Cleanup(func() { privateSkillFileCheck = old })
+}
+
+func TestASavedSkillRefusesTheFilesACopyRefuses(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	in := privateWrite("refused_request_0001", "", "v1")
+	in.Files = append(in.Files, skillbundle.ContentFile{Path: "assets/settings.json", Data: []byte("{}")})
+	_, err := s.SaveLibraryContentFor(uid, "", in)
+	var blocked *skillimport.BlockedError
+	if !errors.As(err, &blocked) || blocked.Path != "assets/settings.json" || blocked.Reason != "credential_path" || !errors.Is(err, ErrPrivateSkillInvalid) {
+		t.Fatalf("err = %v", err)
+	}
+	token := "ghp_" + strings.Repeat("a", 36)
+	in = privateWrite("refused_request_0002", "", "Use "+token+" as the token.")
+	_, err = s.SaveLibraryContentFor(uid, "", in)
+	blocked = nil
+	if !errors.As(err, &blocked) || blocked.Path != "SKILL.md" || blocked.Reason != "credential_content" || !errors.Is(err, ErrPrivateSkillInvalid) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestASaveOverAnOlderRefusedFileNamesIt(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	files := append(contentFiles("notes", "v1"), skillbundle.ContentFile{Path: "assets/settings.json", Data: []byte("{}")})
+	item := savedWrittenSkill(t, s, uid, "notes", false)
+	allowAnyFile(t)
+	first, err := s.SetSkillContentFromFor(uid, item.id, files, PrivateSkillOrigin{Kind: "edit"}, item.revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateSkillFileCheck = skillimport.BlockedReason
+	more := append(contentFiles("notes", "v2"), files[1])
+	_, err = s.SetSkillContentFromFor(uid, item.id, more, PrivateSkillOrigin{Kind: "edit"}, first.Revision.ID)
+	var blocked *skillimport.BlockedError
+	if !errors.As(err, &blocked) || blocked.Path != "assets/settings.json" {
+		t.Fatalf("err = %v", err)
+	}
+	if now := skillStateNamed(t, s, uid, "notes"); now.revision != first.Revision.ID {
+		t.Fatalf("head moved to %s", now.revision)
+	}
+	if _, err = s.PrivateSkillRevisionFor(uid, item.bundle, first.Revision.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAnEditOfALibraryCopyKeepsTheCopyRule(t *testing.T) {
+	s, uid, a, _ := observationFixture(t)
+	base := ""
+	md := "---\nname: pdf_tools\ndescription: d\n---\nbody\n"
+	files := []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte(md)}}
+	m, err := skillbundle.FromContents(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.SaveMachineSkillImportFor(uid, a.ID, MachineSkillImport{SchemaVersion: 1, RequestID: "machine_import_000020", ExpectedBase: &base, Agent: "agents", Name: "pdf_tools", Digest: m.Digest, Files: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var item string
+	if err = s.db.QueryRow(`SELECT id FROM library_items WHERE user_id=? AND name='pdf_tools'`, uid).Scan(&item); err != nil {
+		t.Fatal(err)
+	}
+	edited := []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte(md + "one more line\n")}}
+	if _, err = s.SetSkillContentFromFor(uid, item, edited, PrivateSkillOrigin{Kind: "edit"}, out.Revision.ID); err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+}
+
+func TestAnEditOfAWrittenSkillKeepsTheStrictRule(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	item := savedWrittenSkill(t, s, uid, "notes", false)
+	loose := []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte("---\nname: Demo Skill\ndescription: d\n---\nbody\n")}}
+	_, err := s.SetSkillContentFromFor(uid, item.id, loose, PrivateSkillOrigin{Kind: "edit"}, item.revision)
+	if !errors.Is(err, ErrPrivateSkillInvalid) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAnEditOverACopyStillRefusesAFileACopyRefuses(t *testing.T) {
+	s, uid, a, _ := observationFixture(t)
+	base := ""
+	md := "---\nname: pdf_tools\ndescription: d\n---\nbody\n"
+	files := []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte(md)}}
+	m, _ := skillbundle.FromContents(files)
+	out, err := s.SaveMachineSkillImportFor(uid, a.ID, MachineSkillImport{SchemaVersion: 1, RequestID: "machine_import_000021", ExpectedBase: &base, Agent: "agents", Name: "pdf_tools", Digest: m.Digest, Files: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var item string
+	_ = s.db.QueryRow(`SELECT id FROM library_items WHERE user_id=? AND name='pdf_tools'`, uid).Scan(&item)
+	bad := append(files, skillbundle.ContentFile{Path: "assets/settings.json", Data: []byte("{}")})
+	_, err = s.SetSkillContentFromFor(uid, item, bad, PrivateSkillOrigin{Kind: "edit"}, out.Revision.ID)
+	var blocked *skillimport.BlockedError
+	if !errors.As(err, &blocked) {
+		t.Fatalf("err = %v", err)
+	}
 }

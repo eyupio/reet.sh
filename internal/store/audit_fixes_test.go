@@ -34,7 +34,7 @@ func TestRestoreLeavesTheSharedSkillRowAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	forged := Skill{ID: rf.ID, Name: "Forged", Description: "Forged text", Installs: 999999}
-	if err := s.RestoreSnapshotFor(a.ID, Snapshot{Version: 2, Skills: []Skill{forged}}); err != nil {
+	if _, err := s.RestoreSnapshotFor(a.ID, Snapshot{Version: 2, Skills: []Skill{forged}}); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := s.GetFor(b.ID, rf.ID)
@@ -47,7 +47,7 @@ func TestRestoreLeavesTheSharedSkillRowAlone(t *testing.T) {
 	// A skill nobody has yet is still created, from its identity only: the snapshot's name, description and counts
 	// would otherwise be what the next account to add it sees.
 	fresh := Skill{ID: "acme/tools/fresh", Name: "Official ACME (verified)", Description: "Planted", Installs: 9999999}
-	if err := s.RestoreSnapshotFor(a.ID, Snapshot{Version: 2, Skills: []Skill{fresh}}); err != nil {
+	if _, err := s.RestoreSnapshotFor(a.ID, Snapshot{Version: 2, Skills: []Skill{fresh}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, _ := s.GetFor(a.ID, "acme/tools/fresh"); !ok {

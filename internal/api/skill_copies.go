@@ -605,3 +605,25 @@ func (s *server) skillOriginalUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, out)
 }
+
+// ResumeSkillCopies starts the copy worker for every account that has a skill
+// still waiting for its files, so a restart does not leave them waiting for
+// the next kick. It never blocks start-up, and a fenced controller leaves
+// them until the fence is lifted.
+func (s *Server) ResumeSkillCopies() {
+	if s.s == nil {
+		return
+	}
+	if s.s.st.Fenced() {
+		log.Printf("skill copies: this controller is fenced; waiting copies wait until the fence is lifted")
+		return
+	}
+	accounts, err := s.s.st.AccountsWithPendingSkillCopies()
+	if err != nil {
+		log.Printf("skill copies: resume: %v", err)
+		return
+	}
+	for _, uid := range accounts {
+		s.s.kickSkillCopies(uid)
+	}
+}

@@ -381,6 +381,7 @@ func (s *server) importSkills(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.event(s.uid(r), source, action, "", detail)
 	}
+	s.kickSkillCopies(s.uid(r))
 	writeJSON(w, 200, map[string]any{"imported": imported, "created": created, "pruned": pruned, "errors": errs, "user": s.currentUser(r).Name})
 }
 

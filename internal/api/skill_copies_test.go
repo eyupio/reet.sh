@@ -909,3 +909,70 @@ func TestSkillCopiesWaitForADownloadSlot(t *testing.T) {
 		t.Fatalf("fetched %d times once a slot was free, want 1", n)
 	}
 }
+
+func TestCopiesLeftWaitingResumeAtStart(t *testing.T) {
+	e := newCopyEnv(t)
+	r, _ := ref.Parse("vercel-labs/skills/find-skills")
+	if _, err := e.st.UpsertFor(e.uid, r, store.Patch{}); err != nil { // a store call: nothing kicks the worker
+		t.Fatal(err)
+	}
+	e.settle()
+	if d, _ := e.st.DesiredSkillsFor(e.uid, time.Now()); len(d.Active) != 0 {
+		t.Fatalf("nothing should have kicked the worker: %+v", d)
+	}
+	pending, err := e.st.AccountsWithPendingSkillCopies()
+	if err != nil || len(pending) != 1 || pending[0] != e.uid {
+		t.Fatalf("pending accounts: %v %v", pending, err)
+	}
+	e.api.ResumeSkillCopies()
+	e.settle()
+	d, _ := e.st.DesiredSkillsFor(e.uid, time.Now())
+	if len(d.Active) != 1 || d.Active[0].Revision == "" {
+		t.Fatalf("desired: %+v health %+v", d, e.health(t))
+	}
+	if pending, _ := e.st.AccountsWithPendingSkillCopies(); len(pending) != 0 {
+		t.Fatalf("still pending: %v", pending)
+	}
+}
+
+func TestResumeOfSkillCopiesWaitsWhileFenced(t *testing.T) {
+	e := newCopyEnv(t)
+	r, _ := ref.Parse("vercel-labs/skills/find-skills")
+	if _, err := e.st.UpsertFor(e.uid, r, store.Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.SetFence("https://elsewhere.example"); err != nil {
+		t.Fatal(err)
+	}
+	e.api.ResumeSkillCopies()
+	e.settle()
+	if n := e.fetch.callCount(); n != 0 {
+		t.Fatalf("a fenced controller fetched %d times", n)
+	}
+}
+
+func TestARestoreLeavesItsSkillsToBeCopied(t *testing.T) {
+	e := newCopyEnv(t)
+	body := `{"skills":[{"id":"vercel-labs/skills/find-skills","name":"find-skills","sourceType":"github"}]}`
+	if code, b := do(t, e.srv, "POST", "/api/restore", body); code != 200 {
+		t.Fatalf("%d %s", code, b)
+	}
+	e.settle()
+	d, _ := e.st.DesiredSkillsFor(e.uid, time.Now())
+	if len(d.Active) != 1 || d.Active[0].Revision == "" {
+		t.Fatalf("desired: %+v", d)
+	}
+}
+
+func TestAScanLeavesItsSkillsToBeCopied(t *testing.T) {
+	e := newCopyEnv(t)
+	body := `{"items":[{"name":"find-skills","source":"vercel-labs/skills"}]}`
+	if code, b := do(t, e.srv, "POST", "/api/import", body); code != 200 {
+		t.Fatalf("%d %s", code, b)
+	}
+	e.settle()
+	d, _ := e.st.DesiredSkillsFor(e.uid, time.Now())
+	if len(d.Active) != 1 || d.Active[0].Revision == "" {
+		t.Fatalf("desired: %+v", d)
+	}
+}

@@ -509,3 +509,23 @@ func (s *Store) SkillOriginFor(uid int64, item string) (origin, reference string
 	}
 	return
 }
+
+// AccountsWithPendingSkillCopies lists the accounts that hold a skill with no
+// content in reet and no recorded reason, which is a copy still waiting for
+// the worker to run.
+func (s *Store) AccountsWithPendingSkillCopies() ([]int64, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT user_id FROM library_items WHERE item_type=? AND deleted_at=0 AND revision_id='' AND copy_problem='' ORDER BY user_id`, LibrarySkill)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}

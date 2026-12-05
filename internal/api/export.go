@@ -337,6 +337,7 @@ func (s *server) restore(w http.ResponseWriter, r *http.Request) {
 		skipped = []string{}
 	}
 	restored := len(in.Skills) - len(skipped)
+	s.kickSkillCopies(s.uid(r))
 	s.eventRequest(r, "restore", "", map[string]any{"restored": restored, "skipped": len(skipped), "ignored": len(in.Ignored)})
 	writeJSON(w, 200, map[string]any{"restored": restored, "skipped": skipped})
 }

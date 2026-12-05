@@ -393,6 +393,7 @@ func (s *server) userBackupRestore(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	s.kickSkillCopies(s.uid(r))
 	s.event(s.uid(r), "backup", "backup-restore", "", map[string]any{"id": id, "restored": n})
 	writeJSON(w, 200, map[string]any{"restored": n})
 }

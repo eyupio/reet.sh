@@ -902,3 +902,23 @@ func TestSkillsChangedOnMachineSinceListsInstallsAndRemovalsAfterATime(t *testin
 		t.Fatal(got, err)
 	}
 }
+
+func TestSkillsChangedOnMachineSinceSeesANewerRevisionInstalledOverTheOld(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	agent, folder := reportAgent(t, s, uid, "box"), "~/.agents/skills"
+	entry := func(name, digest string) SkillReportEntry {
+		return SkillReportEntry{Folder: folder, Name: name, State: "installed", Digest: digest}
+	}
+	reportOf(t, s, uid, agent, time.UnixMilli(1_000), entry("swapped", "a"), entry("same", "a"))
+	reportOf(t, s, uid, agent, time.UnixMilli(9_000), entry("swapped", "b"), entry("same", "a"))
+	got, err := s.SkillsChangedOnMachineSince(uid, agent, 5_000)
+	if err != nil || !slices.Equal(got, []string{"swapped"}) {
+		t.Fatal(got, err)
+	}
+	// Reported again with the same digest, it stays changed only at 9_000.
+	reportOf(t, s, uid, agent, time.UnixMilli(20_000), entry("swapped", "b"), entry("same", "a"))
+	if got, err = s.SkillsChangedOnMachineSince(uid, agent, 10_000); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+}

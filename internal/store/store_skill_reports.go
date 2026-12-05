@@ -105,6 +105,17 @@ func (s *Store) migrateSkillReports() error {
 			return err
 		}
 	}
+	// changed_at is when a row was last seen new, in a new state or with a new
+	// digest; at stays the first sighting in the present state.
+	var hasChanged int
+	if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info('machine_skills') WHERE name='changed_at'`).Scan(&hasChanged); err != nil {
+		return err
+	}
+	if hasChanged == 0 {
+		if _, err := s.db.Exec(`ALTER TABLE machine_skills ADD COLUMN changed_at INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
 	// Earlier builds kept a report time nothing read, and a copy of the report's
 	// version on every row. The version stays on machine_skill_reports, the
 	// time of a sighting on machine_skills.
@@ -153,20 +164,22 @@ func (s *Store) RecordSkillReportFor(uid int64, agentID string, rep SkillReport,
 		}
 		prev := map[string]reportedRow{}
 		prevAt := map[string]int64{} // when each row was first seen in its present state
-		rows, err := tx.Query(`SELECT folder,name,state,digest,detail,at FROM machine_skills WHERE user_id=? AND agent_id=?`, uid, agentID)
+		prevChanged := map[string]int64{}
+		rows, err := tx.Query(`SELECT folder,name,state,digest,detail,at,COALESCE(NULLIF(changed_at,0),at) FROM machine_skills WHERE user_id=? AND agent_id=?`, uid, agentID)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var folder, name string
 			var r reportedRow
-			var seen int64
-			if err = rows.Scan(&folder, &name, &r.state, &r.digest, &r.detail, &seen); err != nil {
+			var seen, changed int64
+			if err = rows.Scan(&folder, &name, &r.state, &r.digest, &r.detail, &seen, &changed); err != nil {
 				break
 			}
 			name = strings.ToLower(name)
 			prev[folder+"\x00"+name] = r
 			prevAt[folder+"\x00"+name] = seen
+			prevChanged[folder+"\x00"+name] = changed
 		}
 		if err == nil {
 			err = rows.Err()
@@ -229,8 +242,14 @@ func (s *Store) RecordSkillReportFor(uid int64, agentID string, rep SkillReport,
 			if old, had := prev[folder+"\x00"+lname]; had && old.state == cur.state {
 				seen = prevAt[folder+"\x00"+lname]
 			}
-			if _, err = tx.Exec(`INSERT INTO machine_skills(user_id,agent_id,folder,name,state,digest,detail,backup,at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,agent_id,folder,name) DO UPDATE SET state=excluded.state,digest=excluded.digest,detail=excluded.detail,backup=excluded.backup,at=excluded.at`,
-				uid, agentID, folder, key, cur.state, cur.digest, cur.detail, cleanReportText(e.Backup, 512), seen); err != nil {
+			// changed is the time the row was first seen, or last changed its
+			// state or digest.
+			changed := at
+			if old, had := prev[folder+"\x00"+lname]; had && old.state == cur.state && old.digest == cur.digest {
+				changed = prevChanged[folder+"\x00"+lname]
+			}
+			if _, err = tx.Exec(`INSERT INTO machine_skills(user_id,agent_id,folder,name,state,digest,detail,backup,at,changed_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,agent_id,folder,name) DO UPDATE SET state=excluded.state,digest=excluded.digest,detail=excluded.detail,backup=excluded.backup,at=excluded.at,changed_at=excluded.changed_at`,
+				uid, agentID, folder, key, cur.state, cur.digest, cur.detail, cleanReportText(e.Backup, 512), seen, changed); err != nil {
 				return err
 			}
 			if cur.state != "removed" {
@@ -789,10 +808,11 @@ func (s *Store) SkillActivityFor(uid int64, limit int) ([]SkillActivity, error) 
 
 // SkillsChangedOnMachineSince names the skills the machine agentID reported
 // installed or removed after since (Unix milliseconds), once each and by
-// lower-cased name. A row reported again in the same state keeps its first
-// time, so only a real change lands after since.
+// lower-cased name. A row reported again in the same state with the same
+// digest keeps its time, so only a real change (new, removed, or a newer
+// revision installed over the old) lands after since.
 func (s *Store) SkillsChangedOnMachineSince(uid int64, agentID string, since int64) ([]string, error) {
-	rows, err := s.db.Query(`SELECT MIN(name) FROM machine_skills WHERE user_id=? AND agent_id=? AND at>? AND state IN ('installed','removed') GROUP BY lower(name) ORDER BY lower(name)`, uid, agentID, since)
+	rows, err := s.db.Query(`SELECT MIN(name) FROM machine_skills WHERE user_id=? AND agent_id=? AND COALESCE(NULLIF(changed_at,0),at)>? AND state IN ('installed','removed') GROUP BY lower(name) ORDER BY lower(name)`, uid, agentID, since)
 	if err != nil {
 		return nil, err
 	}

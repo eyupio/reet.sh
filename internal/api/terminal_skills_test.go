@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/skillbuddy"
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
@@ -606,5 +607,20 @@ func TestUsingAProjectOrNewSkillLeavesNoReceipt(t *testing.T) {
 	}
 	if recs, _ := f.st.SkillBuddyRecordsFor(f.uid, "session:"+f.session); len(recs) != 0 {
 		t.Fatal(recs)
+	}
+}
+
+func TestAProjectSkillOfTheSameNameStopsALibrarySkillClaimingTheNativeCopy(t *testing.T) {
+	lib := tsSkill("library:s1", "release", "release", tsEnv("box", "claude", 1))
+	lib.LibraryItemID = "s1"
+	skills := []store.Skill{lib}
+	got := buildSessionSkills([]string{"opencode", "agents"}, "box", "/work/app", "agent-box", skills, nil, projectSkill("opencode", "/work/app", "release"))
+	if len(got.Skills) != 1 || !got.Skills[0].Native || got.Skills[0].LibraryItem != "" {
+		t.Fatalf("%+v", got.Skills)
+	}
+	buddy := []skillbuddy.Skill{{ID: "library:s1", Source: "personal"}}
+	referencesFor(got.Skills, buddy)
+	if buddy[0].Reference != "" {
+		t.Fatalf("a different project copy was named for the library skill: %q", buddy[0].Reference)
 	}
 }

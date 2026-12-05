@@ -26,3 +26,8 @@ Not checked.
 
 - The session route's `changed` and `reload` fields have no endpoint test of their own; the store query and `reloadNote`
   are tested directly.
+
+Follow-up. A skill that sync replaced with a newer revision during a session was not reported as changed, because a
+machine row's `at` only moves when its state does. Rows now also carry `changed_at`, set when a row is first seen, changes
+state or changes digest, and `SkillsChangedOnMachineSince` reads that (falling back to `at` for older rows). `at` keeps
+its meaning for New on machines and the Sync page. `TestSkillsChangedOnMachineSinceSeesANewerRevisionInstalledOverTheOld`.

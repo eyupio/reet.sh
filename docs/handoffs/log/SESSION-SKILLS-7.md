@@ -33,3 +33,8 @@ Not checked.
 - Only the endpoint's refusal is tested against a real session; the accepted path (a machine row the agent loads) is covered
   by `referencesFor` alone.
 - A drafted by-name receipt holds no text, so for a skill over 12,000 bytes its row's "Read guidance" cannot open one.
+
+Follow-up. A library skill held only in a folder the agent cannot read, with a different native skill of the same name in
+the project, was merged into one row that kept its library item, so "Insert its name" recorded the library revision while
+the agent loaded the project's copy. A row promoted to native by an entry with another library item (or none) now drops its
+`LibraryItem`. `TestAProjectSkillOfTheSameNameStopsALibrarySkillClaimingTheNativeCopy`.

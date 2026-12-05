@@ -213,6 +213,11 @@ func buildSessionSkills(reads []string, host, dir, agentID string, skills []stor
 		if had := byName[key]; had != nil {
 			if !had.Native && entry.Native {
 				had.Agent, had.Native, had.Invocation = entry.Agent, true, skillInvocation(had.Name, cmp.Or(had.Description, description))
+				// A native copy that is not the library item's (the project's
+				// own skill) is not what the library skill would insert.
+				if had.LibraryItem != entry.LibraryItem {
+					had.LibraryItem = ""
+				}
 			}
 			return
 		}

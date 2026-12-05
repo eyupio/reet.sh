@@ -520,6 +520,17 @@ func TestMCPLocalSkillsAndMachineCleanup(t *testing.T) {
 			if failed, text = call("reet_merge_machines", map[string]any{"from": "ghost-box", "to": "main-box"}); !failed || !strings.Contains(text, "No machine or report is called ghost-box. Use reet_list_machines or reet_list_environments to find exact names.") {
 				t.Fatalf("unknown from: %s", text)
 			}
+			// A name written in another case, or another name of a machine, is a merge.
+			imp("other-box")
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "other-box", "to": "MAIN-BOX"}); failed || !strings.Contains(text, `"rename":false`) {
+				t.Fatalf("a different case of a known name is a merge: %s", text)
+			}
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "other-box", "to": "renamed-box"}); failed || !strings.Contains(text, `"rename":false`) {
+				t.Fatalf("an alias of a machine is a merge: %s", text)
+			}
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "other-box", "to": "Renamed-Box"}); failed || !strings.Contains(text, `"rename":false`) {
+				t.Fatalf("an alias in another case is a merge: %s", text)
+			}
 			if failed, text = call("reet_merge_machines", map[string]any{"from": "main-box", "to": "fresh-name"}); failed || !strings.Contains(text, `"rename":true`) || !strings.Contains(text, `"applied":false`) || !strings.Contains(text, `"dry_run":true`) {
 				t.Fatalf("rename dry run: %s", text)
 			}

@@ -352,8 +352,21 @@ func (s *server) executeMCPMachines(ctx context.Context, api http.Handler, acces
 		if _, ok := byHost[from]; !ok {
 			return nil, fmt.Errorf("No machine or report is called %s. Use reet_list_machines or reet_list_environments to find exact names.", from)
 		}
-		// A name no report has is a rename.
+		// A name no report has, and that is no machine's alias, is a rename.
+		// The store resolves a name through aliases and without regard to case.
 		_, known := byHost[to]
+		if !known {
+			for host := range byHost {
+				if strings.EqualFold(host, to) {
+					known = true
+					break
+				}
+			}
+		}
+		if !known {
+			aliases, _ := s.st.MachineAliasesFor(access.User.ID)
+			_, known = aliases[strings.ToLower(to)]
+		}
 		rename := !known
 		if from == to {
 			return nil, errors.New("from and to must be different hosts.")

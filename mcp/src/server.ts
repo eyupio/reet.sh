@@ -367,14 +367,14 @@ export function createServer(client: ReetClient, forwarder?: MCPForwarder): McpS
     return { dry_run: false, host, environments: summary, skillCount, applied: true };
   }, { write: true, destructive: true, idempotent: true });
 
-  tool('merge_machines', 'Merge or rename a machine', 'Merge one machine name into another, or rename a machine by giving a new name as `to` (the answer then has rename: true). A renamed host is then not counted twice. Dry run by default; set confirm=true to apply. Moves environments and aliases from the source host to the target host; skills, lists and tags are unchanged.', {
+  tool('merge_machines', 'Merge or rename a machine', 'Merge one machine name into another, or rename a machine by giving a new name as `to` (the answer then has rename: true; a name written in another case, or a name that is another name of a machine, is a merge). A renamed host is then not counted twice. Dry run by default; set confirm=true to apply. Moves environments and aliases from the source host to the target host; skills, lists and tags are unchanged.', {
     from: z.string().trim().min(1).max(255).describe('Host name to merge away.'),
     to: z.string().trim().min(1).max(255).describe('Host name to keep, or a new name to rename the machine to.'),
     confirm: z.boolean().default(false).describe('Apply the change. false returns a preview only.'),
   }, async ({ from, to, confirm }) => {
     const hosts = new Set(collection(await client.request('/api/environments'), 'environments').map(env => env.host));
     if (!hosts.has(from)) throw new Error(`No machine or report is called ${from}. Use reet_list_machines or reet_list_environments to find exact names.`);
-    const rename = !hosts.has(to);
+    const rename = ![...hosts].some(host => typeof host === 'string' && host.toLowerCase() === to.toLowerCase());
     if (from === to) throw new Error('from and to must be different hosts.');
     if (!confirm) return { dry_run: true, from, to, rename, applied: false };
     await client.request('/api/v2/machines/merge', 'POST', { from, to });

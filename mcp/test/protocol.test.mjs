@@ -180,6 +180,8 @@ test('lists accept shelf IDs and machine cleanup is a dry run until confirmed', 
   const rename = await call(client, 'merge_machines', { from: 'laptop', to: 'a-new-name' });
   assert.equal(rename.rename, true);
   assert.equal(rename.applied, false);
+  // A known name in another case is a merge, not a rename.
+  assert.equal((await call(client, 'merge_machines', { from: 'laptop', to: 'DESKTOP' })).rename, false);
   assert.equal((await call(client, 'list_environments', { host: 'laptop' })).items.length, 1);
 });
 

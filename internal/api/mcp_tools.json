@@ -4941,7 +4941,7 @@
   {
     "name": "reet_merge_machines",
     "title": "Merge or rename a machine",
-    "description": "Merge one machine name into another, or rename a machine by giving a new name as `to` (the answer then has rename: true). A renamed host is then not counted twice. Dry run by default; set confirm=true to apply. Moves environments and aliases from the source host to the target host; skills, lists and tags are unchanged. Returns {data: object} as structured content and text.",
+    "description": "Merge one machine name into another, or rename a machine by giving a new name as `to` (the answer then has rename: true; a name written in another case, or a name that is another name of a machine, is a merge). A renamed host is then not counted twice. Dry run by default; set confirm=true to apply. Moves environments and aliases from the source host to the target host; skills, lists and tags are unchanged. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {

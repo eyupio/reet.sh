@@ -217,7 +217,9 @@ export async function abandonSoftwareBatch(batchId: string, signal?: AbortSignal
 export type FleetSetupItem = { agent: string; kind: string; name: string; format: string; label?: string; bytes: number }
 export type FleetSetupFile = { agent: string; kind: string; name: string; destination?: string; state: 'create' | 'merge' | 'unchanged' | 'blocked'; reason?: string; fields?: string[]; widens?: string[]; added?: string[]; removed?: string[]; truncated?: boolean; holdsCredential?: boolean }
 export type FleetSetupMachine = { agentId: string; host: string; state: 'ready' | 'unchanged' | 'excluded'; code?: string; reason?: string; widens: boolean; fingerprint?: string; files: FleetSetupFile[] }
-export type FleetSetupReview = { readId: string; expiresAt: number; source: { agentId: string; host: string; readAt: number; savedId?: string; savedName?: string }; items: FleetSetupItem[]; machines: FleetSetupMachine[] }
+/** A file the source machine had but did not send. `reason` is symlink, unreadable or too_large. */
+export type FleetSetupLeftOut = { agent: string; kind: string; name: string; reason: string }
+export type FleetSetupReview = { readId: string; expiresAt: number; source: { agentId: string; host: string; readAt: number; savedId?: string; savedName?: string }; items: FleetSetupItem[]; leftOut?: FleetSetupLeftOut[]; machines: FleetSetupMachine[] }
 export type FleetSetupBatchState = 'pending' | 'running' | 'stopped' | 'done' | 'abandoned'
 export type FleetSetupMember = { position: number; agentId: string; host: string; fingerprint?: string; widens: boolean; files: Pick<FleetSetupFile, 'agent' | 'kind' | 'name' | 'state' | 'reason' | 'fields' | 'widens'>[]; state: 'pending' | 'running' | 'applied' | 'failed' | 'skipped' | 'excluded'; code?: string; reason?: string; journal?: string; undoneAt?: number }
 export type FleetSetupBatch = { id: string; sourceAgentId: string; sourceHost: string; readAt: number; state: FleetSetupBatchState; widens: boolean; contentHeld: boolean; createdAt: number; updatedAt: number; members: FleetSetupMember[] }

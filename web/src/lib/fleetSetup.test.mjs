@@ -213,3 +213,10 @@ test('a saved setup is offered to a new machine through one address', () => {
   assert.equal(f.newMachineLine('Pi box'), 'Pi box has not had this setup yet.')
   assert.equal(f.readyForMachineLine('work'), 'Your saved setup work is ready for this machine.')
 })
+
+test('a file the source left out says why in plain words', () => {
+  assert.match(f.leftOutReason('symlink'), /it is a link, and reet does not follow links/)
+  assert.match(f.leftOutReason('unreadable'), /reet could not read it; check that it is valid/)
+  assert.match(f.leftOutReason('too_large'), /too large to send \(a copy carries about 60 KB in all\)/)
+  assert.equal(f.leftOutReason('brand_new'), 'reet left it out')
+})

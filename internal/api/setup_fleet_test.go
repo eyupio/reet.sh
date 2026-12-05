@@ -603,3 +603,45 @@ func TestFilterSetupItemsKeepsOrderAndIgnoresUnknownKeys(t *testing.T) {
 		t.Fatalf("empty keep: %+v", got)
 	}
 }
+
+func TestSetupFleetReviewNamesFilesTheSourceLeftOut(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	nothing := false
+	var mu sync.Mutex
+	f.connect(t, 0, func(in terminalproto.SetupFleet) terminalproto.SetupFleetResult {
+		mu.Lock()
+		defer mu.Unlock()
+		if in.Op == terminalproto.SetupOpRead {
+			left := []terminalproto.SetupFilePlan{
+				{Agent: "claude", Kind: "instructions", Name: "CLAUDE.md", State: "blocked", Reason: "too_large"},
+				{Agent: "codex", Kind: "settings", Name: "config.toml", State: "blocked", Reason: "unreadable"},
+			}
+			if nothing {
+				return terminalproto.SetupFleetResult{Op: in.Op, State: terminalproto.SetupRefused, Reason: terminalproto.SetupReasonNothing, Agent: "claude", Name: "CLAUDE.md"}
+			}
+			return terminalproto.SetupFleetResult{Op: in.Op, State: terminalproto.SetupOK, Items: sourceItems()[1:], Files: left}
+		}
+		return machine(planFor(false))(in)
+	})
+	f.connect(t, 1, machine(planFor(false)))
+	w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"agentId":%q,"targets":[%q]}`, f.agents[0].ID, f.agents[1].ID))
+	if w.Code != http.StatusOK {
+		t.Fatalf("review: %d %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		LeftOut []struct{ Agent, Kind, Name, Reason string } `json:"leftOut"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.LeftOut) != 2 || out.LeftOut[0].Name != "CLAUDE.md" || out.LeftOut[0].Reason != "too_large" || out.LeftOut[0].Agent != "claude" || out.LeftOut[0].Kind != "instructions" || out.LeftOut[1].Reason != "unreadable" {
+		t.Fatalf("leftOut: %s", w.Body.String())
+	}
+	mu.Lock()
+	nothing = true
+	mu.Unlock()
+	w = f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"agentId":%q}`, f.agents[0].ID))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "setup_nothing") || !strings.Contains(w.Body.String(), "reet can't read CLAUDE.md (claude) on that machine, and found nothing else to copy.") {
+		t.Fatalf("nothing: %d %s", w.Code, w.Body.String())
+	}
+}

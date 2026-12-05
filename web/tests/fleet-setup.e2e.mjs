@@ -724,6 +724,41 @@ try {
     expect(errors).toEqual([])
     await context.close()
   }
+
+  // Files the source machine had but did not send are named under what would be copied, with the reason for each. A read
+  // that left nothing out says nothing.
+  if (run('leftout')) {
+    for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
+      const leftOut = [
+        { agent: 'claude', kind: 'instructions', name: 'CLAUDE.md', reason: 'too_large' },
+        { agent: 'claude', kind: 'settings', name: 'settings.json', reason: 'unreadable' },
+        { agent: 'codex', kind: 'instructions', name: 'AGENTS.md', reason: 'symlink' },
+      ]
+      const { context, page, errors } = await open(shape(width, theme), { review: review({ leftOut }) })
+      const dialog = await openDialog(page)
+      await readSource(dialog)
+      const copied = dialog.getByRole('region', { name: 'What would be copied' })
+      const left = copied.locator('[data-left-out]')
+      await expect(left).toBeVisible()
+      await expect(left).toContainText('Left out on Studio:')
+      await expect(left).toContainText('Claude Code instructions (CLAUDE.md): it is too large to send (a copy carries about 60 KB in all)')
+      await expect(left).toContainText('Claude Code settings (settings.json): reet could not read it; check that it is valid')
+      await expect(left).toContainText('Codex instructions (AGENTS.md): it is a link, and reet does not follow links')
+      await expect(left.locator('li')).toHaveCount(3)
+      expect(await notOverflowing(page)).toBe(true)
+      await capture(page, `fleet-setup-left-out-${width}-${theme}`)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+    {
+      const { context, page, errors } = await open(shape(390, 'light'), { review: review({ leftOut: [] }) })
+      const dialog = await openDialog(page)
+      await readSource(dialog)
+      await expect(dialog.locator('[data-left-out]')).toHaveCount(0)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
 } finally {
   await browser.close()
 }

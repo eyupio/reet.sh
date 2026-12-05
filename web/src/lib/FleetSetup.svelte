@@ -38,6 +38,7 @@
     setupBatchSummary,
     setupErrorMessage,
     setupItemName,
+    leftOutReason,
     setupMemberCanUndo,
     setupMemberLabel,
     setupMemberNote,
@@ -474,6 +475,12 @@
                 </li>
               {/each}
             </ul>
+            {#if review.leftOut?.length}
+              <div class="left-out" data-left-out>
+                <p class="hint">Left out on {review.source.host}:</p>
+                <ul>{#each review.leftOut as file (`${file.agent}/${file.kind}/${file.name}`)}<li><span aria-hidden="true">!</span> {setupItemName(file)}: {leftOutReason(file.reason)}</li>{/each}</ul>
+              </div>
+            {/if}
             <p class="never">{NEVER_COPIED}</p>
             <p class="hint">Settings are copied field by field and a machine's other settings stay. An instruction file's text is replaced. {KEPT_ONLY_WHILE_COPYING} Read again after {when(review.expiresAt)}.</p>
             {#if !review.source.savedId}
@@ -664,6 +671,9 @@
   .widen.block ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
   .widen.block li { display: grid; gap: 2px; }
   .widen.block code { font: 0.875rem/1.45 var(--mono, monospace); overflow-wrap: anywhere; white-space: pre-wrap; }
+  .left-out { display: grid; gap: 4px; }
+  .left-out ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 0.875rem; line-height: 1.5; overflow-wrap: anywhere; }
+  .left-out li span { color: var(--warn); font-weight: 600; }
   .never { margin: 0; color: var(--ink); font-size: 0.875rem; line-height: 1.5; font-weight: 600; }
   .confirm p.never { font-size: 0.875rem; font-weight: 600; }
   .bar { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 calc(-1 * var(--pad)) calc(-1 * var(--pad)); padding: 12px var(--pad) max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--card); }

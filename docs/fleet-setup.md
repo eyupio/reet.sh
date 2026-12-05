@@ -126,7 +126,12 @@ the machines of the review it was saved from, and the machine it was read from a
 again from that review. Every review of a saved setup updates the machines it reviewed. Nothing compares on a timer.
 
 A machine's read must fit in one control message: about 60 KB of instruction and settings
-text in all. A larger setup is refused as `too_large`.
+text in all. When it does not, the largest file is left out (reason `too_large`) until the rest fits, so one large file
+does not block the others. A file the machine has but cannot send is named in the same way: a link (`symlink`, reet does
+not follow links) or a file reet could not read or parse (`unreadable`). The review lists them under **Left out on
+<host>**, and the answer carries them as `leftOut`: `[{"agent","kind","name","reason"}]`, 32 at most. A machine whose
+files were all left out is refused as `nothing`, naming the first. A file that looks like it holds a credential still
+refuses the whole read. A saved setup has no left-out list.
 
 ## Use it in the web
 

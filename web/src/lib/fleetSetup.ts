@@ -39,6 +39,16 @@ export function blockedReason(reason?: string): string {
   }
 }
 
+/** Why the source machine did not send a file, as the end of a line after "<file>: ". */
+export function leftOutReason(reason: string): string {
+  switch (reason) {
+    case 'symlink': return 'it is a link, and reet does not follow links'
+    case 'unreadable': return 'reet could not read it; check that it is valid'
+    case 'too_large': return 'it is too large to send (a copy carries about 60 KB in all)'
+    default: return 'reet left it out'
+  }
+}
+
 /** Said on its own line in the review and again in the question, so it is never missed. */
 export const NEVER_COPIED = 'MCP servers, model defaults and project files are never copied. A file that looks like it holds a credential is refused.'
 export const KEPT_ONLY_WHILE_COPYING = 'The controller holds the copied text only until the copy finishes, and for 24 hours at most.'

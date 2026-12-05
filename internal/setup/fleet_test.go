@@ -150,7 +150,7 @@ func itemNamed(t *testing.T, items []terminalproto.SetupItem, agent, name string
 }
 
 func TestReadFleetCarriesOnlyAllowlistedGlobalSetup(t *testing.T) {
-	items, err := readFleet(fleetSource(t))
+	items, _, err := readFleet(fleetSource(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestReadFleetRefusesCredentialWithoutEchoingIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = readFleet(r)
+	_, _, err = readFleet(r)
 	var refusal *FleetRefusal
 	if !errors.As(err, &refusal) || refusal.Reason != "credential" || refusal.Agent != "codex" || refusal.Name != "AGENTS.md" {
 		t.Fatalf("refusal: %v", err)
@@ -213,7 +213,7 @@ func TestReadFleetRefusesAPasswordInAnApprovedCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = readFleet(r)
+	_, _, err = readFleet(r)
 	var refusal *FleetRefusal
 	if !errors.As(err, &refusal) || refusal.Reason != "credential" || refusal.Agent != "claude" || refusal.Name != "settings.json" {
 		t.Fatalf("refusal: %v", err)
@@ -289,7 +289,7 @@ func rediscover(t *testing.T, e environment) Report {
 }
 
 func TestPlanFleetMapsByNameIgnoringSourcePathsAndBlocksSymlinks(t *testing.T) {
-	items, err := readFleet(fleetSource(t))
+	items, _, err := readFleet(fleetSource(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,5 +543,42 @@ func TestPlanFleetNeverQuotesATargetFileThatHoldsAPlainPassword(t *testing.T) {
 	}
 	if len(plan.Files) != 1 || !plan.Files[0].HoldsCredential || len(plan.Files[0].Removed) != 0 {
 		t.Fatalf("file not marked: %+v", plan.Files)
+	}
+}
+
+func TestReadFleetNamesFilesItLeavesOut(t *testing.T) {
+	e := fixture(t)
+	if err := os.MkdirAll(filepath.Join(e.home, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "CLAUDE.md")
+	writeConfig(t, outside, "elsewhere\n")
+	if err := os.Symlink(outside, filepath.Join(e.home, ".claude", "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, filepath.Join(e.home, ".claude", "settings.json"), `{"outputStyle":`)
+	writeConfig(t, filepath.Join(e.home, ".codex", "AGENTS.md"), "Run the tests.\n")
+	items, left, err := readFleet(rediscover(t, e))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Agent != "codex" || items[0].Name != "AGENTS.md" {
+		t.Fatalf("items: %+v", items)
+	}
+	want := map[string]string{"CLAUDE.md": "symlink", "settings.json": "unreadable"}
+	if len(left) != len(want) {
+		t.Fatalf("left out: %+v", left)
+	}
+	for _, f := range left {
+		if f.Agent != "claude" || f.State != "blocked" || want[f.Name] != f.Reason {
+			t.Fatalf("left out entry: %+v", f)
+		}
+	}
+}
+
+func TestReadFleetLeavesNothingOutForAMissingFile(t *testing.T) {
+	_, left, err := readFleet(fleetSource(t))
+	if err != nil || len(left) != 0 {
+		t.Fatalf("left %+v err %v", left, err)
 	}
 }

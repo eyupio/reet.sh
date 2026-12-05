@@ -143,6 +143,30 @@ type setupMachine struct {
 	Files       []terminalproto.SetupFilePlan `json:"files"`
 }
 
+// setupLeftOut is a file the source machine had but did not send: reason is
+// symlink, unreadable or too_large.
+type setupLeftOut struct {
+	Agent  string `json:"agent"`
+	Kind   string `json:"kind"`
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// setupLeftOutFrom keeps what a read said it left out, in the closed form the
+// page can word; anything else is dropped.
+func setupLeftOutFrom(files []terminalproto.SetupFilePlan) []setupLeftOut {
+	out := []setupLeftOut{}
+	for _, f := range files {
+		switch f.Reason {
+		case "symlink", terminalproto.SetupReasonUnreadable, terminalproto.SetupReasonTooLarge:
+			if f.State == "blocked" && len(out) < terminalproto.MaxSetupItems {
+				out = append(out, setupLeftOut{Agent: f.Agent, Kind: f.Kind, Name: f.Name, Reason: f.Reason})
+			}
+		}
+	}
+	return out
+}
+
 type setupItemView struct {
 	Agent  string `json:"agent"`
 	Kind   string `json:"kind"`
@@ -178,6 +202,9 @@ func setupRefusal(reason, agent, name string) (int, string, string) {
 	case terminalproto.SetupReasonCredential:
 		return http.StatusUnprocessableEntity, "setup_credential", "reet won't copy " + name + " (" + agent + "): it looks like it holds a credential. Remove it on that machine and read it again."
 	case terminalproto.SetupReasonNothing:
+		if name != "" {
+			return http.StatusConflict, "setup_nothing", "reet can't read " + name + " (" + agent + ") on that machine, and found nothing else to copy."
+		}
 		return http.StatusConflict, "setup_nothing", "That machine has no global instruction files or settings reet can copy."
 	case terminalproto.SetupReasonBusy:
 		return http.StatusConflict, "setup_busy", "That machine is already reading or writing its setup. Try again in a moment."
@@ -279,9 +306,10 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var (
-		items  []terminalproto.SetupItem
-		source store.SetupBatchSource
-		saved  store.SavedSetup
+		items   []terminalproto.SetupItem
+		leftOut = []setupLeftOut{}
+		source  store.SetupBatchSource
+		saved   store.SavedSetup
 	)
 	if in.SavedID != "" {
 		var raw []byte
@@ -337,7 +365,8 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 			writeErrCode(w, status, code, "", sentence, "")
 			return
 		}
-		items, source = result.Items, store.SetupBatchSource{AgentID: in.AgentID, Host: host, ReadAt: readAt}
+		items, leftOut = result.Items, setupLeftOutFrom(result.Files)
+		source = store.SetupBatchSource{AgentID: in.AgentID, Host: host, ReadAt: readAt}
 	}
 
 	// The choice narrows the read before any plan is asked for, so the plans,
@@ -384,6 +413,7 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 		"source":    sourceView,
 		"expiresAt": read.expires.UnixMilli(),
 		"items":     views,
+		"leftOut":   leftOut,
 		"machines":  machines,
 	})
 }

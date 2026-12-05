@@ -194,3 +194,36 @@ func TestSetupFleetApplyAndUndoKeepTheSlotUntilTheyEnd(t *testing.T) {
 		}
 	}
 }
+
+// A file too large for one frame is named, not sent, and does not block the
+// small files beside it; a read of only large files says what was left out.
+func TestSetupFleetReadNamesALargeFileItLeavesOut(t *testing.T) {
+	call, _, home := setupConnector(t, allSetupFeatures, true)
+	if err := os.WriteFile(filepath.Join(home, ".claude", "CLAUDE.md"), []byte(strings.Repeat("a line of text\n", 70*1024/15)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".codex", "AGENTS.md"), []byte("Run the tests.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read := call(message("setup-fleet-000030", &terminalproto.SetupFleet{Op: terminalproto.SetupOpRead}))
+	if read.State != terminalproto.SetupOK || len(read.Items) != 1 || read.Items[0].Name != "AGENTS.md" {
+		t.Fatalf("read: %+v", read.State)
+	}
+	if len(read.Files) != 1 || read.Files[0].Name != "CLAUDE.md" || read.Files[0].Agent != "claude" || read.Files[0].State != "blocked" || read.Files[0].Reason != terminalproto.SetupReasonTooLarge {
+		t.Fatalf("files: %+v", read.Files)
+	}
+}
+
+func TestSetupFleetReadWithOnlyALargeFileRefusesNamingIt(t *testing.T) {
+	call, _, home := setupConnector(t, allSetupFeatures, true)
+	if err := os.WriteFile(filepath.Join(home, ".claude", "CLAUDE.md"), []byte(strings.Repeat("a line of text\n", 70*1024/15)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read := call(message("setup-fleet-000031", &terminalproto.SetupFleet{Op: terminalproto.SetupOpRead}))
+	if read.State != terminalproto.SetupRefused || read.Reason != terminalproto.SetupReasonNothing || read.Agent != "claude" || read.Name != "CLAUDE.md" || len(read.Items) != 0 {
+		t.Fatalf("read: %+v", read)
+	}
+}

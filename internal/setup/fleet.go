@@ -123,20 +123,23 @@ func CheckFleetItems(items []terminalproto.SetupItem) error {
 
 // ReadFleet reads this machine's global instruction files and the portable
 // settings a fleet copy carries. It refuses the whole read when any file
-// looks like it holds a credential.
-func ReadFleet(home string) ([]terminalproto.SetupItem, error) {
+// looks like it holds a credential. The second value lists the files it
+// would have carried but could not: State "blocked", Reason symlink or
+// unreadable (the connector adds too_large when the answer is too big).
+func ReadFleet(home string) ([]terminalproto.SetupItem, []terminalproto.SetupFilePlan, error) {
 	report, err := Discover(home, "")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return readFleet(report)
 }
 
-func readFleet(report Report) ([]terminalproto.SetupItem, error) {
+func readFleet(report Report) ([]terminalproto.SetupItem, []terminalproto.SetupFilePlan, error) {
 	cp := report
 	cp.Agents = append([]Agent(nil), report.Agents...)
 	ApplyExportPolicies(&cp)
 	items := []terminalproto.SetupItem{}
+	left := []terminalproto.SetupFilePlan{}
 	seen := map[string]bool{}
 	for _, agent := range cp.Agents {
 		if agent.ExportPolicy == nil || !terminalproto.ValidSetupAgent(agent.ID) {
@@ -145,23 +148,48 @@ func readFleet(report Report) ([]terminalproto.SetupItem, error) {
 		sources := append([]SourceExportPolicy(nil), agent.ExportPolicy.Sources...)
 		sort.Slice(sources, func(i, j int) bool { return sources[i].Path < sources[j].Path })
 		for _, source := range sources {
-			if source.Scope != "global" || source.Observed != "present" || len(source.Components) == 0 {
+			if source.Scope != "global" || len(source.Components) == 0 {
 				continue
 			}
 			item := terminalproto.SetupItem{Agent: agent.ID, Scope: "global", Name: filepath.Base(source.Path), Label: source.Path}
-			if len(source.Components) == 1 && source.Components[0].Kind == "instructions" {
-				text, state, _ := readInstructionText(source.Path)
-				if state != "parsed" {
-					continue
-				}
-				item.Kind, item.Format, item.Content = "instructions", "text", text
+			isInstructions := len(source.Components) == 1 && source.Components[0].Kind == "instructions"
+			var policy ComponentExportPolicy
+			if isInstructions {
+				item.Kind = "instructions"
 			} else {
-				policy := fleetSettingsPolicy(agent.ID, item.Name)
+				policy = fleetSettingsPolicy(agent.ID, item.Name)
 				if policy.Selection != "include" || !supportedFormat(source.Format, agent.ID) {
 					continue
 				}
+				item.Kind = "settings"
+			}
+			// A file that is not there is no loss. One that is there but
+			// cannot be carried is named, so the review can say so.
+			leave := func(reason string) {
+				left = append(left, terminalproto.SetupFilePlan{Agent: item.Agent, Kind: item.Kind, Name: item.Name, State: "blocked", Reason: reason})
+			}
+			switch source.Observed {
+			case "present":
+			case "symlink":
+				leave("symlink")
+				continue
+			case "error", "unsupported":
+				leave(terminalproto.SetupReasonUnreadable)
+				continue
+			default:
+				continue
+			}
+			if isInstructions {
+				text, state, _ := readInstructionText(source.Path)
+				if state != "parsed" {
+					leave(fleetLeftOutReason(state))
+					continue
+				}
+				item.Format, item.Content = "text", text
+			} else {
 				object, state, _ := readConfigObject(source.Path, source.Format, agent.ID)
 				if state != "parsed" {
+					leave(fleetLeftOutReason(state))
 					continue
 				}
 				selected, _ := selectSettingsContent(object, policy, false)
@@ -170,9 +198,10 @@ func readFleet(report Report) ([]terminalproto.SetupItem, error) {
 				}
 				data, err := restoreContent(restoreFile{format: source.Format, settings: selected})
 				if err != nil {
+					leave(terminalproto.SetupReasonUnreadable)
 					continue
 				}
-				item.Kind, item.Format, item.Content = "settings", source.Format, string(data)
+				item.Format, item.Content = source.Format, string(data)
 			}
 			key := item.Agent + "\x00" + item.Kind + "\x00" + item.Name
 			if seen[key] {
@@ -181,7 +210,7 @@ func readFleet(report Report) ([]terminalproto.SetupItem, error) {
 			seen[key] = true
 			item.SHA256 = terminalproto.SetupItemSHA256(item.Content)
 			if fleetLooksLikeCredential([]byte(item.Content), item.Kind == "settings") {
-				return nil, &FleetRefusal{Reason: terminalproto.SetupReasonCredential, Agent: item.Agent, Name: item.Name}
+				return nil, nil, &FleetRefusal{Reason: terminalproto.SetupReasonCredential, Agent: item.Agent, Name: item.Name}
 			}
 			items = append(items, item)
 		}
@@ -196,7 +225,39 @@ func readFleet(report Report) ([]terminalproto.SetupItem, error) {
 		}
 		return a.Name < b.Name
 	})
-	return items, nil
+	// A name an item carries is not left out, and a name is listed once.
+	listed := map[string]bool{}
+	for _, item := range items {
+		listed[item.Agent+"\x00"+item.Kind+"\x00"+item.Name] = true
+	}
+	kept := left[:0]
+	for _, f := range left {
+		key := f.Agent + "\x00" + f.Kind + "\x00" + f.Name
+		if !listed[key] && len(kept) < terminalproto.MaxSetupItems {
+			listed[key] = true
+			kept = append(kept, f)
+		}
+	}
+	sort.Slice(kept, func(i, j int) bool {
+		a, b := kept[i], kept[j]
+		if a.Agent != b.Agent {
+			return a.Agent < b.Agent
+		}
+		if a.Kind != b.Kind {
+			return a.Kind < b.Kind
+		}
+		return a.Name < b.Name
+	})
+	return items, kept, nil
+}
+
+// fleetLeftOutReason names why a file that is there could not be read: a
+// link is its own reason, anything else is unreadable.
+func fleetLeftOutReason(state string) string {
+	if state == "symlink" {
+		return "symlink"
+	}
+	return terminalproto.SetupReasonUnreadable
 }
 
 // FleetPlan is what a target would do with a copy. The restore plan inside it

@@ -234,7 +234,9 @@ func (s SetupFleet) valid() bool {
 	return false
 }
 
-// SetupFleetResult answers one SetupFleet. A read carries items; a plan or
+// SetupFleetResult answers one SetupFleet. A read carries items, and files
+// it left out (State "blocked", Reason symlink, unreadable or too_large; an
+// older controller ignores them); a plan or
 // apply carries the files and the plan's fingerprint; an apply carries the
 // journal id an undo names. A refusal for a credential names the agent and
 // file, never the matched text.

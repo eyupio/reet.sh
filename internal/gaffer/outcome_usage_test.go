@@ -119,3 +119,32 @@ func TestFailoverKeepsWhatTheFirstTryUsed(t *testing.T) {
 	})
 	wantFirstAttempt(t, again.Stages[0], again)
 }
+
+func TestASecondSendBackStillHoldsTheFirstAttempt(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, pipelineInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+	if err = r.st.AddTerminalSessionUsage(r.p.UserID, first.SessionID, 1000, 200, 300, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.s.SendPipelineBack(r.p.UserID, created.ID, first.Key, "code", "Again."); err != nil {
+		t.Fatal(err)
+	}
+	second := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "following" && p.SessionID != "" && p.SessionID != first.SessionID
+	})
+	if err = r.st.AddTerminalSessionUsage(r.p.UserID, second.SessionID, 10, 2, 3, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.s.SendPipelineBack(r.p.UserID, created.ID, second.Key, "code", "Once more."); err != nil {
+		t.Fatal(err)
+	}
+	got := mustOutcome(t, r, created.ID).Sessions[0].Stages[0]
+	if got.EarlierInputTokens != 1010 || got.EarlierOutputTokens != 202 || got.EarlierCachedTokens != 303 {
+		t.Fatalf("earlier usage after two send-backs = %+v", got)
+	}
+}

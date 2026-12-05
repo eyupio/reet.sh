@@ -82,6 +82,7 @@ func (s *Service) retryPipeline(uid int64, id, key string, revision int64, only 
 	if current, err := s.store.GafferOutcomeFor(uid, id); err == nil {
 		for _, piece := range current.Sessions {
 			if piece.Key == key && piece.SessionID != "" && (piece.SessionID == restart || !s.sessionRunning(uid, piece.SessionID)) {
+				// A session already removed has no usage left to read, so its retry carries only what was kept.
 				dead, orphan, deadStage = piece.SessionID, piece.ConversationID, s.stageWithUsage(uid, piece)
 			}
 		}

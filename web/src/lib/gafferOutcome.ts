@@ -643,14 +643,20 @@ export function pipelineAgentUsage(piece: { stages?: AgentStage[] }): AgentUsage
   return out
 }
 /** The same across an outcome, split by agent, largest first. */
-export function outcomeAgentUsage(pieces: { stages?: AgentStage[] }[]): { total: AgentUsage; byAgent: { tool: string; tokens: number }[] } {
+export function outcomeAgentUsage(pieces: { stages?: AgentStage[] }[]): { total: AgentUsage; byAgent: { tool: string; tokens: number; name?: string }[] } {
   const total: AgentUsage = { tokens: 0, cached: 0, reported: false }, by = new Map<string, number>()
+  let earlier = 0
   for (const piece of pieces) for (const stage of piece.stages ?? []) {
     if (!stage.agentUsageReported) continue
     total.reported = true; total.tokens += stageTokens(stage); total.cached += stageCached(stage)
-    by.set(stage.tool, (by.get(stage.tool) ?? 0) + stageTokens(stage))
+    // Earlier attempts may have been another agent's, so they are no agent's row.
+    const before = (stage.earlierInputTokens ?? 0) + (stage.earlierOutputTokens ?? 0)
+    earlier += before
+    by.set(stage.tool, (by.get(stage.tool) ?? 0) + stageTokens(stage) - before)
   }
-  return { total, byAgent: [...by].map(([tool, tokens]) => ({ tool, tokens })).sort((a, b) => b.tokens - a.tokens || a.tool.localeCompare(b.tool)) }
+  const byAgent: { tool: string; tokens: number; name?: string }[] = [...by].map(([tool, tokens]) => ({ tool, tokens })).sort((a, b) => b.tokens - a.tokens || a.tool.localeCompare(b.tool))
+  if (earlier > 0) byAgent.push({ tool: '', name: 'Earlier attempts', tokens: earlier })
+  return { total, byAgent }
 }
 /** A token count in a few characters: 1,234, 12k, 1.2M. */
 export const compactTokens = (n: number): string => n >= 999_500 ? `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M` : n >= 10_000 ? `${Math.round(n / 1000)}k` : n.toLocaleString('en-GB')

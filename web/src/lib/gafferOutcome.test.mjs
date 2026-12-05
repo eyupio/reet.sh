@@ -349,6 +349,15 @@ test('agent usage is what agents reported, split by agent, and never a made-up z
   assert.deepEqual(o.contextLeft(undefined), { text: '', low: false })
 })
 
+test('a stage done again adds its earlier tokens to the totals and keeps them out of the agent rows', () => {
+  const again = { tool: 'codex', state: 'running', agentInputTokens: 300, agentOutputTokens: 50, earlierInputTokens: 1000, earlierOutputTokens: 200, earlierCachedTokens: 40, agentUsageReported: true }
+  assert.deepEqual(o.pipelineAgentUsage({ stages: [again] }), { tokens: 1550, cached: 40, reported: true })
+  const all = o.outcomeAgentUsage([{ stages: [again, { tool: 'claude', state: 'done', agentInputTokens: 10, agentOutputTokens: 5, agentUsageReported: true }] }])
+  assert.deepEqual(all.total, { tokens: 1565, cached: 40, reported: true })
+  assert.deepEqual(all.byAgent, [{ tool: 'codex', tokens: 350 }, { tool: 'claude', tokens: 15 }, { tool: '', name: 'Earlier attempts', tokens: 1200 }])
+  assert.ok(!o.outcomeAgentUsage([{ stages: [{ tool: 'claude', state: 'done', agentInputTokens: 10, agentUsageReported: true }] }]).byAgent.some(row => row.name))
+})
+
 test('a stage the person moved on is marked, and the agent line says how long it has been quiet', () => {
   const nodes = o.track({ state: 'following', stage: 2, stages: [
     { kind: 'plan', tool: 'opencode', state: 'done', closedBy: 'gaffer' },

@@ -410,8 +410,17 @@ func (r *reconciler) ownCopies(home string, active []store.DesiredSkill) {
 	}
 }
 
-// movedCopy is a copy moved into a backup during this pass.
-type movedCopy struct{ original, backup string }
+// movedCopy is a copy moved into a backup during this pass, or, when own,
+// reet's own unedited copy set aside in a private folder beside the staging
+// folder, which is removed once the new copy is in place.
+type movedCopy struct {
+	original, backup string
+	own              bool
+}
+
+// removeSetAside removes the private folder reet's own copy was set aside
+// in; tests replace it. What it leaves, clearStaging removes on a later pass.
+var removeSetAside = os.RemoveAll
 
 // errNoReadBack is the reason a copy of reet's files that does not read back
 // as itself is not used.
@@ -419,8 +428,10 @@ var errNoReadBack = errors.New("These files don't read back as reet's copy on th
 
 // activeSkill keeps one copy of a in the folder that is reet's: the present
 // one when its digest matches, or a new one. Every other copy under the same
-// name, in any case, is backed up first. If the new copy cannot then be put
-// in place, the copies backed up for it are put back.
+// name, in any case, is backed up first, except reet's own unedited copy
+// replaced by a new one: that is only set aside until the new one is in
+// place. If the new copy cannot then be put in place, the copies moved for it
+// are put back.
 func (r *reconciler) activeSkill(f *folderRun, a store.DesiredSkill, matches []string) {
 	key := f.rel + "/" + skillKey(a.Name)
 	keep := ""
@@ -488,6 +499,17 @@ func (r *reconciler) activeSkill(f *folderRun, a store.DesiredSkill, matches []s
 			r.failInstall(f, a, err.Error(), moved, edits)
 			return
 		}
+		if staging != "" && hadPrev && was.is(prev) {
+			// reet's own copy, as it put it here: the library holds it, so
+			// it needs no backup.
+			aside, err := r.setAside(staging, name, filepath.Join(f.dir, name))
+			if err != nil {
+				r.failInstall(f, a, "could not set aside "+name+": "+err.Error(), moved, edits)
+				return
+			}
+			moved = append(moved, movedCopy{original: filepath.Join(f.dir, name), backup: aside, own: true})
+			continue
+		}
 		dest, err := r.backup(f.dir, name)
 		if err != nil {
 			detail := "could not back up " + name + ": " + err.Error()
@@ -544,6 +566,13 @@ func (r *reconciler) activeSkill(f *folderRun, a store.DesiredSkill, matches []s
 		r.digests[dest] = copyDigest{all: a.Digest, sans: a.Digest}
 		keep = a.Name
 		r.recovered(f, a)
+		for _, m := range moved {
+			if m.own {
+				// The install stands either way; what stays is cleared
+				// on a later pass (see clearStaging).
+				_ = removeSetAside(filepath.Dir(m.backup))
+			}
+		}
 	}
 	r.settle(f, a, keep)
 	// The skill's own entry names the first copy that was not reet's.
@@ -585,11 +614,15 @@ func (r *reconciler) settle(f *folderRun, a store.DesiredSkill, keep string) {
 	r.next[f.rel+"/"+skillKey(a.Name)] = a.Digest
 }
 
+// firstBackup is where the first copy moved into a backup went; reet's own
+// copies set aside are no backup.
 func (r *reconciler) firstBackup(moved []movedCopy) string {
-	if len(moved) == 0 {
-		return ""
+	for _, m := range moved {
+		if !m.own {
+			return r.tilde(m.backup)
+		}
 	}
-	return r.tilde(moved[0].backup)
+	return ""
 }
 
 // fail reports a failed skill and keeps what reet last installed there.
@@ -619,10 +652,18 @@ func (r *reconciler) failInstall(f *folderRun, a store.DesiredSkill, detail stri
 				err = moveEntry(m.backup, m.original)
 			}
 		}
-		if err != nil {
+		switch {
+		case err != nil && m.own:
+			// reet's own copy is no one's work: it goes, and the skill is
+			// installed again next time.
+			detail += "; reet's copy that was there could not be put back and is installed again next time: " + err.Error()
+			_ = removeSetAside(filepath.Dir(m.backup))
+		case err != nil:
 			detail += "; the copy that was there stays in " + r.tilde(m.backup) + ": " + err.Error()
 			left = append([]movedCopy{m}, left...)
-		} else {
+		case m.own:
+			_ = removeSetAside(filepath.Dir(m.backup))
+		default:
 			restored[r.tilde(m.backup)] = true
 		}
 		delete(r.digests, m.original)
@@ -742,22 +783,50 @@ func (r *reconciler) link(real, source string) error {
 // of the original is still there: the skill was not taken off.
 func (r *reconciler) backup(dir, name string) (string, error) {
 	p := filepath.Join(dir, name)
-	// The last guard: an entry that is or holds a managed folder is never
-	// moved, whatever the folders around it. A link moves as a link, and
-	// takes nothing with it.
-	if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink == 0 {
-		real := resolvePath(p)
-		for _, root := range r.roots {
-			if within(root.real, real) {
-				return "", errors.New(name + " holds " + root.label + ", so reet leaves it alone")
-			}
-		}
+	if err := r.movable(p, name); err != nil {
+		return "", err
 	}
 	dest, err := reconcileBackup(dir, name, r.now)
 	delete(r.digests, p)
 	// A move whose index could not be written still moved the copy; it is
 	// listed by its folder name instead, and backupSkill says nothing of it.
 	return dest, err
+}
+
+// movable is the last guard before an entry p, named name, is moved: one
+// that is or holds a managed folder is never moved, whatever the folders
+// around it. A link moves as a link, and takes nothing with it.
+func (r *reconciler) movable(p, name string) error {
+	if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink == 0 {
+		real := resolvePath(p)
+		for _, root := range r.roots {
+			if within(root.real, real) {
+				return errors.New(name + " holds " + root.label + ", so reet leaves it alone")
+			}
+		}
+	}
+	return nil
+}
+
+// setAside moves reet's own copy at p, named name, into a new private
+// folder beside staging and returns where it went. An interrupted pass
+// leaves that folder to clearStaging, and the skill is installed again.
+func (r *reconciler) setAside(staging, name, p string) (string, error) {
+	if err := r.movable(p, name); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(staging), ".reet-private-old-")
+	if err != nil {
+		return "", err
+	}
+	aside := filepath.Join(dir, name)
+	if err := moveEntry(p, aside); err != nil {
+		// Only reet's own files were copied there, if any.
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	delete(r.digests, p)
+	return aside, nil
 }
 
 // tilde writes p as a ~/ path when it is under home.

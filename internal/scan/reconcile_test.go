@@ -410,9 +410,10 @@ func TestReconcileReplacesEditedCopy(t *testing.T) {
 	if got := folderDigest(t, filepath.Join(shared, "alpha")); got != a.Digest {
 		t.Fatal("reet's copy of alpha is not in place")
 	}
-	// An older revision reet installed is replaced too, but it is no edit.
+	// An older revision reet installed is replaced too, but it is no edit,
+	// so it leaves no backup.
 	update := entryOf(t, rep, "~/.agents/skills", "beta")
-	if update.State != "installed" || update.Digest != b.Digest || update.Backup != "~/.agents/.reet-backups/2026-11-18/.agents-beta" {
+	if update.State != "installed" || update.Digest != b.Digest || update.Backup != "" {
 		t.Fatalf("update entry %+v", update)
 	}
 	if got := folderDigest(t, filepath.Join(shared, "beta")); got != b.Digest {
@@ -420,6 +421,101 @@ func TestReconcileReplacesEditedCopy(t *testing.T) {
 	}
 	if next[".agents/skills/alpha"] != a.Digest || next[".agents/skills/beta"] != b.Digest || len(next) != 2 {
 		t.Fatalf("installed %v", next)
+	}
+}
+
+// privateLeft lists what is named .reet-private-* in ~/.agents.
+func privateLeft(t *testing.T, home string) []string {
+	t.Helper()
+	left, err := filepath.Glob(filepath.Join(home, ".agents", ".reet-private-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return left
+}
+
+// An update of reet's own copy, as it installed it, needs no backup: the
+// library holds that revision.
+func TestReconcileUpdateLeavesNoBackupOfReetsOwnCopy(t *testing.T) {
+	home := t.TempDir()
+	first, firstFiles := skillBundle(t, "beta", "first")
+	second, secondFiles := skillBundle(t, "beta", "second")
+	stub := &stubBundles{files: map[string][]skillbundle.ContentFile{"beta": firstFiles}}
+	_, installed := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v1", Active: []store.DesiredSkill{first}}, map[string]string{}, stub.fetch, reconcileNow)
+	stub.files["beta"] = secondFiles
+	rep, next := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v2", Active: []store.DesiredSkill{second}}, installed, stub.fetch, reconcileNow)
+	if e := entryOf(t, rep, "~/.agents/skills", "beta"); e.State != "installed" || e.Digest != second.Digest || e.Backup != "" {
+		t.Fatalf("%+v", e)
+	}
+	if got := folderDigest(t, filepath.Join(home, ".agents", "skills", "beta")); got != second.Digest {
+		t.Fatal("the new revision of beta is not in place")
+	}
+	if next[".agents/skills/beta"] != second.Digest {
+		t.Fatalf("installed %v", next)
+	}
+	if listed, err := listBackups(home); err != nil || len(listed) != 0 {
+		t.Fatalf("%d backups, %v", len(listed), err)
+	}
+	if left := privateLeft(t, home); len(left) != 0 {
+		t.Fatalf("left behind: %v", left)
+	}
+}
+
+// If reet stopped between setting its own copy aside and installing the new
+// one, the next pass installs the skill again and removes what was set aside.
+func TestReconcileInstallsAgainAfterStoppingWithReetsCopySetAside(t *testing.T) {
+	home := t.TempDir()
+	second, secondFiles := skillBundle(t, "beta", "second")
+	_, firstFiles := skillBundle(t, "beta", "first")
+	placeFiles(t, filepath.Join(home, ".agents", ".reet-private-old-123", "beta"), firstFiles)
+	mkdirs(t, home, ".agents/skills")
+	installed := map[string]string{".agents/skills/beta": digestOfFiles(t, firstFiles)}
+	stub := &stubBundles{files: map[string][]skillbundle.ContentFile{"beta": secondFiles}}
+	rep, next := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v2", Active: []store.DesiredSkill{second}}, installed, stub.fetch, reconcileNow)
+	if e := entryOf(t, rep, "~/.agents/skills", "beta"); e.State != "installed" || e.Digest != second.Digest || e.Backup != "" {
+		t.Fatalf("%+v", e)
+	}
+	if got := folderDigest(t, filepath.Join(home, ".agents", "skills", "beta")); got != second.Digest || next[".agents/skills/beta"] != second.Digest {
+		t.Fatalf("beta is not installed again: %v", next)
+	}
+	if left := privateLeft(t, home); len(left) != 0 {
+		t.Fatalf("left behind: %v", left)
+	}
+}
+
+// A set-aside copy that cannot be removed after the install does not undo
+// the install; a later pass removes it.
+func TestReconcileUpdateStandsWhenReetsSetAsideCopyStays(t *testing.T) {
+	home := t.TempDir()
+	first, firstFiles := skillBundle(t, "beta", "first")
+	second, secondFiles := skillBundle(t, "beta", "second")
+	stub := &stubBundles{files: map[string][]skillbundle.ContentFile{"beta": firstFiles}}
+	_, installed := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v1", Active: []store.DesiredSkill{first}}, map[string]string{}, stub.fetch, reconcileNow)
+	was := removeSetAside
+	t.Cleanup(func() { removeSetAside = was })
+	removeSetAside = func(string) error { return errors.New("permission denied") }
+	stub.files["beta"] = secondFiles
+	d := store.DesiredState{Version: "v2", Active: []store.DesiredSkill{second}}
+	rep, next := reconcileSkills(context.Background(), home, d, installed, stub.fetch, reconcileNow)
+	if e := entryOf(t, rep, "~/.agents/skills", "beta"); e.State != "installed" || e.Digest != second.Digest || e.Backup != "" || e.Detail != "" {
+		t.Fatalf("%+v", e)
+	}
+	if next[".agents/skills/beta"] != second.Digest {
+		t.Fatalf("installed %v", next)
+	}
+	if left := privateLeft(t, home); len(left) != 1 {
+		t.Fatalf("want the set-aside copy still there, got %v", left)
+	}
+	removeSetAside = was
+	rep, _ = reconcileSkills(context.Background(), home, d, next, stub.fetch, reconcileNow)
+	if e := entryOf(t, rep, "~/.agents/skills", "beta"); e.State != "installed" || e.Backup != "" {
+		t.Fatalf("%+v", e)
+	}
+	if left := privateLeft(t, home); len(left) != 0 {
+		t.Fatalf("left behind: %v", left)
+	}
+	if listed, err := listBackups(home); err != nil || len(listed) != 0 {
+		t.Fatalf("%d backups, %v", len(listed), err)
 	}
 }
 

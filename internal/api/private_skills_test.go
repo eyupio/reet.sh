@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -209,5 +210,23 @@ func TestAnEditorSaveNamesTheFileReetWillNotHold(t *testing.T) {
 	code, body := do(t, e.srv, "PUT", "/api/v2/skills/"+item+"/content", `{"revision":"`+got.Revision+`","files":`+string(files)+`}`)
 	if code != 400 || !strings.Contains(body, refusedFileAnswer) {
 		t.Fatalf("%d %s", code, body)
+	}
+}
+
+func TestTheBundleRouteRefusesOriginKindsReetWritesItself(t *testing.T) {
+	srv, st, _, _, _ := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	cookie := terminalLogin(t, st, uid)
+	srv.SetRemoteTerminals(false)
+	n := 0
+	for kind, want := range map[string]int{"": 200, "user": 200, "fork": 200, "import": 200, "capture": 400, "original": 400, "use-version": 400, "restore": 400, "edit": 400} {
+		n++
+		base := ""
+		in := store.PrivateSkillWrite{RequestID: fmt.Sprintf("api_origin_kind_%04d", n), ExpectedBase: &base, Name: fmt.Sprintf("kind-%d", n), Origin: store.PrivateSkillOrigin{Kind: kind}, Files: []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte(fmt.Sprintf("---\nname: kind-%d\ndescription: Private instructions\n---\nBody\n", n))}}}
+		raw, _ := json.Marshal(in)
+		w := privateSkillHTTP(t, srv, "POST", "/api/v2/skill-bundles", string(raw), cookie, "https://reet.example", "")
+		if w.Code != want {
+			t.Errorf("kind %q: %d, want %d: %s", kind, w.Code, want, w.Body.String())
+		}
 	}
 }

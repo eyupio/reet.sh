@@ -110,6 +110,12 @@ func (s *server) privateSkillSave(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "Invalid or oversized private skill request.")
 		return
 	}
+	switch in.Origin.Kind {
+	case "", "user", "fork", "import":
+	default:
+		privateSkillError(w, store.ErrPrivateSkillInvalid)
+		return
+	}
 	id := r.PathValue("bundle")
 	if id != "" && !store.PrivateSkillIDValid(id) {
 		privateSkillError(w, store.ErrPrivateSkillMissing)

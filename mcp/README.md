@@ -82,6 +82,8 @@ defaults, mutation hints and return information. Successful calls return
 | `list_tags`, `tag_skill`, `create_tag` | Discover tag IDs; add names or remove IDs on a skill; create an empty tag. |
 | `rename_tag`, `delete_tag` | Rename a tag, or delete it from this account after a dry run and confirmation. |
 | `list_machines` | List enrolled machines: online or not, locked, paused, terminal access, build, last seen, open sessions and the last health report. Needs a scoped MCP connection to a reet server. Read-only. |
+| `get_sync_status` | Read whether each machine has caught up with your library: its state, the skills that failed there and why, those waiting, and skills found on a machine that are not in your library yet. Read-only. |
+| `sync_action` | Retry failed skills on one machine, or keep or archive skills found on a machine. Archiving removes them from the machines. Destructive. |
 | `list_environments`, `get_environment` | Read scan summaries and paginated inventories, including scan time and completeness, most recently seen first. Filter by `empty_only`, `agent` and `seen_within_days`; `compact: true` leaves out the per-skill content report. |
 | `delete_environment`, `merge_environments` | Preview and apply environment-report deletion or merge. Defaults to dry run; deletion refuses non-empty reports unless `force`. |
 | `list_lists`, `get_list` | Find accessible lists and read skills, list notes and permissions. |

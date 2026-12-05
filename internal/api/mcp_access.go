@@ -31,7 +31,8 @@ func (a mcpAccess) inApp() bool {
 func mcpAPIPath(method, path string) bool {
 	if method == http.MethodGet {
 		switch path {
-		case "/api/skills", "/api/v2/skills", "/api/tags", "/api/environments", "/api/v2/lists", "/api/events", "/api/v2/skills/duplicates":
+		case "/api/skills", "/api/v2/skills", "/api/tags", "/api/environments", "/api/v2/lists", "/api/events", "/api/v2/skills/duplicates",
+			"/api/v2/sync/skills", "/api/v2/skills/new":
 			return true
 		}
 		if id, ok := strings.CutPrefix(path, "/api/v2/lists/"); ok {
@@ -44,7 +45,8 @@ func mcpAPIPath(method, path string) bool {
 		"POST /api/v2/skills/status", "POST /api/v2/skills/delete",
 		"DELETE /api/v2/machines", "POST /api/v2/machines/merge",
 		"POST /api/v2/environments/delete", "POST /api/v2/environments/merge", "POST /api/v2/skills/bulk",
-		"POST /api/v2/tags", "PATCH /api/tag":
+		"POST /api/v2/tags", "PATCH /api/tag",
+		"POST /api/v2/sync/skills/retry", "POST /api/v2/skills/new":
 		return true
 	}
 	if method == http.MethodPost {

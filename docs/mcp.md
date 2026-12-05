@@ -357,12 +357,12 @@ already consented OAuth grant. Clients with other OAuth grant types, private
 client secrets or client-ID metadata documents must use the supported public
 dynamic-registration flow or manual bearer authentication.
 
-The 59 tool definitions are shared with the optional stdio package. For accounts
-with write access, read-only connections discover twenty-two tools and management
-connections all fifty-nine, including the two separately granted context reads,
+The 61 tool definitions are shared with the optional stdio package. For accounts
+with write access, read-only connections discover twenty-three tools and management
+connections all sixty-one, including the two separately granted context reads,
 three management-only worker messaging tools and the twenty-two Factory tools
 (seven reads and fifteen management-only controls).
-Viewer accounts retain eleven read tools.
+Viewer accounts retain twelve read tools.
 Collections support bounded pages and filters. Responses are capped at 25,000
 characters; use smaller pages or more specific filters for large shelves.
 `reet_list_skills` has `compact: true` (or `fields`) for large libraries; it

@@ -305,6 +305,27 @@ export function createServer(client: ReetClient, forwarder?: MCPForwarder): McpS
     throw new Error('Machine health requires a scoped MCP connection to a reet server. Use OAuth or set REET_API_TOKEN to a reet_mcp_ bearer token.');
   });
 
+  tool('get_sync_status', 'Read whether machines have caught up', 'Read whether each enrolled machine has caught up with your library: one row per machine with its state (ok, installing, removing, updating, failed, offline, blocked, paused, needs-update or needs-newer-controller), the skills that failed there with the reason, and those still waiting; plus skills found on a machine that are not in your library yet (new_on_machines). Use it after adding, restoring or archiving a skill to check the change arrived. Does not change anything.', {}, async (): Promise<JsonObject> => {
+    const state = await client.request('/api/v2/sync/skills');
+    const found = await client.request('/api/v2/skills/new');
+    return { machines: state.machines, work: state.work, active: state.active, new_on_machines: found.newOnMachines };
+  });
+
+  tool('sync_action', 'Retry, keep or archive synced skills', 'Act on what reet_get_sync_status shows. action=retry asks one machine (agent_id) to try the named failed skills again on its next poll. action=keep makes skills found on a machine Active library skills, which installs them on every machine. action=archive makes them Archived, which removes them from the machines, with a backup. When machines hold different copies of a name, keep needs from: the agent_id whose copy to keep. Returns the names acted on.', {
+    action: z.enum(['retry', 'keep', 'archive']).describe('retry, keep or archive.'),
+    names: z.array(z.string().trim().min(1).max(255)).min(1).max(100).describe('Skill names, as reet_get_sync_status gives them.'),
+    agent_id: z.string().trim().min(1).max(64).optional().describe('retry only: the machine to ask, its agentId from reet_get_sync_status.'),
+    from: z.string().trim().min(1).max(64).optional().describe('keep only: the agent_id whose copy to keep when machines hold different copies.'),
+  }, async ({ action, names, agent_id, from }) => {
+    if (action === 'retry') {
+      if (!agent_id) throw new Error('retry needs agent_id, the machine to ask.');
+      const done = await client.request('/api/v2/sync/skills/retry', 'POST', { agentId: agent_id, names });
+      return { action, agent_id, names: done.names };
+    }
+    const done = await client.request('/api/v2/skills/new', 'POST', { names, action, ...(from ? { from } : {}) });
+    return { action, names, items: done.items };
+  }, { write: true, destructive: true });
+
   tool('list_environments', 'List scanned environments', 'List machine/agent environments with scan completeness, timestamps and skill counts, most recently seen first. empty_only, agent and seen_within_days narrow the result; compact leaves out each environment’s per-skill content report and keeps its state and a count. This is the scanned inventory, not live machine health: reet_list_machines says which machines are online. Inventories may be stale; complete=false is not proof a missing skill is uninstalled. Does not scan or install anything.', {
     ...pagination,
     host: z.string().max(255).optional().describe('Exact host name filter.'),

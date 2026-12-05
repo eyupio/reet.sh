@@ -138,10 +138,12 @@ type chatWrite struct {
 
 type chatLog struct {
 	controlMu sync.Mutex
-	mu        sync.Mutex
-	st        *store.Store
-	uid       int64
-	sessionID string
+	// categories is each setting id's category from the last controls answer, kept under controlMu.
+	categories map[string]string
+	mu         sync.Mutex
+	st         *store.Store
+	uid        int64
+	sessionID  string
 	// loaded says the stored transcript is in the ring. A closed chat's ring is
 	// unloaded, and loaded again for its next reader or event.
 	loaded bool

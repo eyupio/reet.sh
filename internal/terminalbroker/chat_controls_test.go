@@ -1,10 +1,14 @@
 package terminalbroker
 
 import (
+	"context"
 	"errors"
+	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestStructuredStartupEffortRequiresStartupOptionsNotTerminalPresets(t *testing.T) {
@@ -170,5 +174,44 @@ func TestControlsReadBackRecordsTheSource(t *testing.T) {
 	}
 	if got, _ := b.st.TerminalSessionFor(uid, s.ID); got.Provider != "openrouter" {
 		t.Fatalf("source not kept: %+v", got)
+	}
+}
+
+func liveControlsFixture(t *testing.T, script func(terminalproto.Message) (terminalproto.Body, bool)) (*Broker, *Peer, int64, store.TerminalSession) {
+	t.Helper()
+	b, p, uid, agent := chatFixtureScript(t, nil, func(c *terminalproto.Capabilities) { c.ACPLiveControls = true; c.ACPStartOptions = true }, nil, script)
+	s := chatSession(t, b, uid, agent)
+	if _, err := b.ChatControl(t.Context(), uid, s.ID, terminalproto.ACPControl{Action: "get"}); err != nil {
+		t.Fatal(err)
+	}
+	return b, p, uid, s
+}
+
+func TestFailedSetBeforeSendingKeepsTheStoredControls(t *testing.T) {
+	b, p, uid, s := liveControlsFixture(t, nil)
+	p.send = func(context.Context, terminalproto.Message) error { return errors.New("peer gone") }
+	_, err := b.ChatControl(t.Context(), uid, s.ID, terminalproto.ACPControl{Action: "set", ConfigID: "model", Value: "provider/other"})
+	if !errors.Is(err, ErrOffline) {
+		t.Fatalf("err %v", err)
+	}
+	if got, _ := b.st.TerminalSessionFor(uid, s.ID); got.Model != "provider/current" || got.Effort != "high" {
+		t.Fatalf("stored controls changed: %+v", got)
+	}
+}
+
+func TestLostAckClearsOnlyTheFieldThatWasSet(t *testing.T) {
+	var lose atomic.Bool
+	b, _, uid, s := liveControlsFixture(t, func(m terminalproto.Message) (terminalproto.Body, bool) {
+		_, isControl := m.Body.(*terminalproto.ACPControl)
+		return nil, !(isControl && lose.Load())
+	})
+	lose.Store(true)
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := b.ChatControl(ctx, uid, s.ID, terminalproto.ACPControl{Action: "set", ConfigID: "model", Value: "provider/other"}); !errors.Is(err, ErrOffline) {
+		t.Fatalf("err %v", err)
+	}
+	if got, _ := b.st.TerminalSessionFor(uid, s.ID); got.Model != "" || got.Effort != "high" {
+		t.Fatalf("wrong fields cleared: %+v", got)
 	}
 }

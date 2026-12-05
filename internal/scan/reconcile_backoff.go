@@ -32,12 +32,22 @@ var installBackoffs = struct {
 }{m: map[string]installBackoff{}}
 
 // editReplaced remembers, per waitKey, the digest reet put back over a copy
-// that was changed on this machine. A copy changed again after that waits
-// for Retry. Like installBackoffs it lasts as long as the process.
+// that was changed on this machine, and when. A copy changed again within
+// editReplacedFor of that waits for Retry. Like installBackoffs it lasts no
+// longer than the process.
 var editReplaced = struct {
 	sync.Mutex
-	m map[string]string
-}{m: map[string]string{}}
+	m map[string]replacedAt
+}{m: map[string]replacedAt{}}
+
+type replacedAt struct {
+	digest string
+	at     time.Time
+}
+
+// editReplacedFor is how long a replaced edit makes the next change to that
+// copy wait for Retry; after it, a change is replaced as any first one is.
+const editReplacedFor = time.Hour
 
 func (r *reconciler) waitKey(f *folderRun, a store.DesiredSkill) string {
 	return r.home + "\x00" + f.rel + "\x00" + skillKey(a.Name)
@@ -131,13 +141,20 @@ const (
 )
 
 // editWait says why the changed copy name of a in this folder is left as it
-// is this pass, if it is: reet already replaced a change to this revision
-// here, so something keeps writing into it and it waits for Retry; or it
+// is this pass, if it is: reet replaced a change to this revision here less
+// than editReplacedFor ago, so something keeps writing into it and it waits
+// for Retry; or it
 // changed less than editSettle ago. A change dated after now (a wrong clock,
 // a restored archive) never waits.
 func (r *reconciler) editWait(f *folderRun, a store.DesiredSkill, name string) (string, bool) {
 	editReplaced.Lock()
-	replaced := editReplaced.m[r.waitKey(f, a)] == a.Digest
+	key := r.waitKey(f, a)
+	was, ok := editReplaced.m[key]
+	if ok && r.now.Sub(was.at) >= editReplacedFor {
+		delete(editReplaced.m, key)
+		ok = false
+	}
+	replaced := ok && was.digest == a.Digest
 	editReplaced.Unlock()
 	if replaced {
 		return editKeepsChanging, true
@@ -153,7 +170,7 @@ func (r *reconciler) editWait(f *folderRun, a store.DesiredSkill, name string) (
 func (r *reconciler) replacedEdit(f *folderRun, a store.DesiredSkill) {
 	editReplaced.Lock()
 	defer editReplaced.Unlock()
-	editReplaced.m[r.waitKey(f, a)] = a.Digest
+	editReplaced.m[r.waitKey(f, a)] = replacedAt{digest: a.Digest, at: r.now}
 }
 
 // newestChange is the newest modification time of dir and everything in it.

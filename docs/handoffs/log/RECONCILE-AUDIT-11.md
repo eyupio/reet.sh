@@ -40,3 +40,14 @@ Not checked.
 - The copy is read once before it is moved, as before; an edit saved in the moment between the read and the move is not
   kept.
 - With no room to report a backup, an update still waits as before, though an own copy no longer makes a backup.
+
+Follow-up in the same pull request. The "reet's own, unedited" decision used the digest read when the folder was
+listed, before the bundle was fetched, so a change made during the fetch was set aside and deleted with no backup.
+After `setAside` moves the copy, `activeSkill` now reads the moved copy afresh (`readAgain`, no cache). A copy that no
+longer reads as the previous revision is moved into the normal dated backup with `backupSkillFrom` (the place, name and
+index record `backup` would have used) and reported `edited` with it, exactly as an edited copy is; if that backup
+cannot be made, the copy is put back and the install fails as for any failed backup. A copy that still reads as reet's
+(or a link, which holds no one's files) keeps the no-backup path. The "Not checked" point about an edit saved between
+the read and the move no longer stands. `TestReconcileBacksUpAnEditMadeWhileTheUpdateWasFetched` failed first
+(`installed`, no backup) and passes; `TestReconcilePutsBackAnEditMadeDuringTheFetchThatCannotBeBackedUp` failed first
+(`installed`) and passes.

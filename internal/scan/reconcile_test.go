@@ -3713,7 +3713,8 @@ func TestAgentCycleWithoutAllowApplyMakesNoOwnerFile(t *testing.T) {
 }
 
 // A link where the owner file should be is not followed or written through,
-// and the pass changes no skill and reports no skills.
+// and the pass changes no skill. It still reports, with each skill not in
+// place failed and the reason, so the machine does not look stuck.
 func TestAgentCycleStopsWhenTheOwnerFileIsALink(t *testing.T) {
 	srv := newSkillController(t)
 	config := enrolledMachine(t, srv.URL)
@@ -3737,8 +3738,13 @@ func TestAgentCycleStopsWhenTheOwnerFileIsALink(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(home, ".agents", "skills", "alpha")); !os.IsNotExist(err) {
 		t.Fatalf("a skill was installed although the owner could not be read: %v", err)
 	}
-	if _, _, reports, _ := srv.counts(); reports != 0 {
-		t.Fatalf("%d reports were sent", reports)
+	rep := srv.lastReport(t)
+	if rep.Blocked != "" {
+		t.Fatalf("report %+v", rep)
+	}
+	e := entryOf(t, rep, "~/.agents/skills", "alpha")
+	if e.State != "failed" || !strings.HasPrefix(e.Detail, "reet could not check which connector keeps this home folder: ") || !strings.Contains(e.Detail, ".reet-owner") {
+		t.Fatalf("entry %+v", e)
 	}
 }
 
@@ -3773,5 +3779,224 @@ func TestWaitsFoldNamesByCaseAndUnicodeForm(t *testing.T) {
 	endWaits("/h", []string{"café"})
 	if _, ok := r.waiting(f, same); ok {
 		t.Fatal("Retry in another Unicode form left the wait")
+	}
+}
+
+// An edit made to reet's own copy while the update was being fetched is not
+// taken for reet's copy: it is moved into a dated backup and reported edited,
+// and the new revision is installed.
+func TestReconcileBacksUpAnEditMadeWhileTheUpdateWasFetched(t *testing.T) {
+	home := t.TempDir()
+	first, firstFiles := skillBundle(t, "beta", "first")
+	second, secondFiles := skillBundle(t, "beta", "second")
+	stub := &stubBundles{files: map[string][]skillbundle.ContentFile{"beta": firstFiles}}
+	_, installed := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v1", Active: []store.DesiredSkill{first}}, map[string]string{}, stub.fetch, reconcileNow)
+	stub.files["beta"] = secondFiles
+	live := filepath.Join(home, ".agents", "skills", "beta")
+	stub.onFetch = func() {
+		if err := os.WriteFile(filepath.Join(live, "notes.md"), []byte("my work"), 0644); err != nil {
+			t.Error(err)
+		}
+	}
+	rep, _ := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v2", Active: []store.DesiredSkill{second}}, installed, stub.fetch, reconcileNow.Add(time.Hour))
+	e := entryOf(t, rep, "~/.agents/skills", "beta")
+	if e.State != "edited" || e.Digest != second.Digest || e.Backup == "" {
+		t.Fatalf("entry %+v", e)
+	}
+	if !strings.HasPrefix(e.Backup, "~/.agents/.reet-backups/2026-11-18/") {
+		t.Fatalf("the backup is not a dated backup: %+v", e)
+	}
+	if got := fileBytes(t, filepath.Join(home, strings.TrimPrefix(e.Backup, "~/"), "notes.md")); string(got) != "my work" {
+		t.Fatalf("the backup holds %q", got)
+	}
+	if listed, _ := listBackups(home); len(listed) != 1 || listed[0].Name != "beta" {
+		t.Fatalf("backups %+v", listed)
+	}
+	if got := folderDigest(t, live); got != second.Digest {
+		t.Fatal("the new revision is not in place")
+	}
+	if left, _ := filepath.Glob(filepath.Join(home, ".agents", ".reet-private-*")); len(left) != 0 {
+		t.Fatalf("left beside the folder: %v", left)
+	}
+}
+
+// When that edit cannot be backed up, it goes back where it was and the
+// update fails, as for any copy that cannot be backed up.
+func TestReconcilePutsBackAnEditMadeDuringTheFetchThatCannotBeBackedUp(t *testing.T) {
+	home := t.TempDir()
+	first, firstFiles := skillBundle(t, "beta", "first")
+	second, secondFiles := skillBundle(t, "beta", "second")
+	stub := &stubBundles{files: map[string][]skillbundle.ContentFile{"beta": firstFiles}}
+	_, installed := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v1", Active: []store.DesiredSkill{first}}, map[string]string{}, stub.fetch, reconcileNow)
+	stub.files["beta"] = secondFiles
+	// A file where the backups folder would be: no backup can be made.
+	if err := os.WriteFile(filepath.Join(home, ".agents", ".reet-backups"), []byte("not a folder"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	live := filepath.Join(home, ".agents", "skills", "beta")
+	stub.onFetch = func() {
+		if err := os.WriteFile(filepath.Join(live, "notes.md"), []byte("my work"), 0644); err != nil {
+			t.Error(err)
+		}
+	}
+	rep, _ := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v2", Active: []store.DesiredSkill{second}}, installed, stub.fetch, reconcileNow.Add(time.Hour))
+	e := entryOf(t, rep, "~/.agents/skills", "beta")
+	if e.State != "failed" || !strings.Contains(e.Detail, "could not back up beta") || e.Backup != "" {
+		t.Fatalf("entry %+v", e)
+	}
+	if got := fileBytes(t, filepath.Join(live, "notes.md")); string(got) != "my work" {
+		t.Fatalf("the edit is not back in place: %q", got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(home, ".agents", ".reet-private-*")); len(left) != 0 {
+		t.Fatalf("left beside the folder: %v", left)
+	}
+}
+
+// A connector writes no owner file through a ~/.agents that is a link, or
+// into a ~/.agents that lies in a folder the pass leaves alone; it goes on as
+// the keeper, since the pass leaves such a folder alone anyway.
+func TestHomeOwnerWritesNothingWhereThePassLeavesTheFolderAlone(t *testing.T) {
+	now := time.Now()
+	t.Run("a link", func(t *testing.T) {
+		home, project := t.TempDir(), t.TempDir()
+		mkdirs(t, project, "agents")
+		symlink(t, filepath.Join(project, "agents"), filepath.Join(home, ".agents"))
+		ours, err := homeOwner(home, "/settings/agent.json", nil, now)
+		if !ours || err != nil {
+			t.Fatalf("ours %v err %v", ours, err)
+		}
+		if _, err := os.Lstat(filepath.Join(project, "agents", ".reet-owner")); !os.IsNotExist(err) {
+			t.Fatalf("the owner file was written through the link: %v", err)
+		}
+	})
+	t.Run("an enrolled project", func(t *testing.T) {
+		home := t.TempDir()
+		ours, err := homeOwner(home, "/settings/agent.json", []string{filepath.Join(home, ".agents")}, now)
+		if !ours || err != nil {
+			t.Fatalf("ours %v err %v", ours, err)
+		}
+		if _, err := os.Lstat(filepath.Join(home, ".agents")); !os.IsNotExist(err) {
+			t.Fatalf("~/.agents was made in a project folder: %v", err)
+		}
+	})
+}
+
+// The keeper refreshes the owner file's time, and another connector takes the
+// home over once that time is ten minutes old, though the keeper's settings
+// file is still on disk.
+func TestHomeOwnerTakesOverWhenTheKeeperHasStopped(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	home := t.TempDir()
+	mkdirs(t, home, ".agents")
+	owner := filepath.Join(home, ".agents", ".reet-owner")
+	other := filepath.Join(t.TempDir(), "other.json")
+	if err := os.WriteFile(other, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mine := filepath.Join(t.TempDir(), "mine.json")
+	if err := os.WriteFile(mine, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	write := func(named string, at time.Time) {
+		t.Helper()
+		if err := os.WriteFile(owner, []byte(named+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(owner, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	modTime := func() time.Time {
+		t.Helper()
+		st, err := os.Stat(owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.ModTime()
+	}
+
+	// The keeper refreshes a time over a minute old, and leaves a newer one.
+	write(mine, now.Add(-2*time.Minute))
+	if ours, err := homeOwner(home, mine, nil, now); !ours || err != nil {
+		t.Fatalf("ours %v err %v", ours, err)
+	}
+	if !modTime().Equal(now) {
+		t.Fatalf("the owner file's time is %v, want %v", modTime(), now)
+	}
+	write(mine, now.Add(-30*time.Second))
+	if ours, err := homeOwner(home, mine, nil, now); !ours || err != nil {
+		t.Fatalf("ours %v err %v", ours, err)
+	}
+	if !modTime().Equal(now.Add(-30 * time.Second)) {
+		t.Fatalf("a fresh owner file was touched: %v", modTime())
+	}
+
+	// Another keeper refreshed five minutes ago is left alone.
+	write(other, now.Add(-5*time.Minute))
+	if ours, err := homeOwner(home, mine, nil, now); ours || err != nil {
+		t.Fatalf("ours %v err %v", ours, err)
+	}
+	if got := strings.TrimSpace(string(fileBytes(t, owner))); got != other {
+		t.Fatalf("the owner file names %q", got)
+	}
+
+	// One not refreshed for eleven minutes has stopped: this one takes over.
+	write(other, now.Add(-11*time.Minute))
+	if ours, err := homeOwner(home, mine, nil, now); !ours || err != nil {
+		t.Fatalf("ours %v err %v", ours, err)
+	}
+	if got := strings.TrimSpace(string(fileBytes(t, owner))); got != mine {
+		t.Fatalf("the owner file names %q, want %q", got, mine)
+	}
+}
+
+// A link in an agent's own folder to reet's copy in ~/.agents/skills is not a
+// clash, even while that copy waits this pass.
+func TestReconcileTakesALinkToReetsCopyForReetsWhileTheCopyWaits(t *testing.T) {
+	home := t.TempDir()
+	t.Cleanup(func() { endWaits(home, []string{"beta"}) })
+	b, bFiles := skillBundle(t, "beta", "first")
+	stub := &stubBundles{files: map[string][]skillbundle.ContentFile{"beta": bFiles}}
+	d := store.DesiredState{Version: "v1", Active: []store.DesiredSkill{b}}
+	_, installed := reconcileSkills(context.Background(), home, d, map[string]string{}, stub.fetch, reconcileNow)
+	symlink(t, filepath.Join(home, ".agents", "skills", "beta"), filepath.Join(home, ".codex", "skills", "beta"))
+	// A change made just now: the copy waits a minute before reet replaces it.
+	writeOutput(t, filepath.Join(home, ".agents", "skills", "beta"), "x")
+	rep, _ := reconcileSkills(context.Background(), home, d, installed, stub.fetch, time.Now())
+	if e := entryOf(t, rep, "~/.agents/skills", "beta"); e.State != "failed" || e.Detail != settlingSentence {
+		t.Fatalf("the shared copy did not wait: %+v", e)
+	}
+	for _, e := range rep.Entries {
+		if e.Folder == "~/.codex/skills" {
+			t.Fatalf("a link to reet's copy was reported as a clash: %+v", e)
+		}
+	}
+}
+
+// An edit reet replaced makes later changes wait for Retry only for an hour.
+func TestReconcileForgetsAReplacedEditAfterAnHour(t *testing.T) {
+	home := t.TempDir()
+	t.Cleanup(func() { endWaits(home, []string{"alpha"}) })
+	a, aFiles := skillBundle(t, "alpha", "first")
+	stub := &stubBundles{files: map[string][]skillbundle.ContentFile{"alpha": aFiles}}
+	d := store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}}
+	_, installed := reconcileSkills(context.Background(), home, d, map[string]string{}, stub.fetch, reconcileNow)
+	live := filepath.Join(home, ".agents", "skills", "alpha")
+	writeOutput(t, live, "1")
+	rep, _ := reconcileSkills(context.Background(), home, d, installed, stub.fetch, reconcileNow)
+	if e := entryOf(t, rep, "~/.agents/skills", "alpha"); e.State != "edited" {
+		t.Fatalf("first change: %+v", e)
+	}
+	writeOutput(t, live, "2")
+	rep, _ = reconcileSkills(context.Background(), home, d, installed, stub.fetch, reconcileNow.Add(59*time.Minute))
+	if e := entryOf(t, rep, "~/.agents/skills", "alpha"); e.State != "failed" || e.Detail != keepsChangingSentence {
+		t.Fatalf("within the hour: %+v", e)
+	}
+	rep, _ = reconcileSkills(context.Background(), home, d, installed, stub.fetch, reconcileNow.Add(61*time.Minute))
+	if e := entryOf(t, rep, "~/.agents/skills", "alpha"); e.State != "edited" || e.Backup == "" {
+		t.Fatalf("after the hour: %+v", e)
+	}
+	if got := folderDigest(t, live); got != a.Digest {
+		t.Fatal("reet's copy is not back after the hour")
 	}
 }

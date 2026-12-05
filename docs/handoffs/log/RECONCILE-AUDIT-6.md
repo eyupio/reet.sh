@@ -48,3 +48,10 @@ Checked.
 Not checked.
 
 - Not tried on a real machine. A copy whose folder cannot be walked counts as still and is replaced at once.
+
+Follow-up in the same pull request. `editReplaced` never expired, so one replaced edit made every later change of that
+skill wait for Retry for as long as the connector ran. It now keeps the time beside the digest (`replacedAt`) and
+`editWait` forgets the entry `editReplacedFor` (one hour, on the pass's clock `r.now`) after the replacement.
+`TestReconcileForgetsAReplacedEditAfterAnHour` (waits at 59 minutes, replaced again at 61) failed first and passes. The
+sync doc and `changelog.d/edited-copy-settles-before-replace.md` now say "within an hour", as the old words would no
+longer be true.

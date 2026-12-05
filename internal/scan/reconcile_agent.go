@@ -259,16 +259,15 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 	}
 	var rep store.SkillReport
 	foreign := false
+	var ownerErr error
 	if local.AllowApply && !local.Locked {
-		ours, err := homeOwner(c.Home, config)
-		if err != nil {
-			// Which connector keeps this folder is not known, so nothing is
-			// changed and nothing is reported; the next pass asks again.
-			return errors.Join(append(errs, err)...)
-		}
-		foreign = !ours
+		var ours bool
+		// Which connector keeps this folder is not known on an error, so
+		// nothing is changed; the next pass asks again.
+		ours, ownerErr = homeOwner(c.Home, config, c.Projects, now)
+		foreign = ownerErr == nil && !ours
 	}
-	if local.AllowApply && !local.Locked && !foreign {
+	if local.AllowApply && !local.Locked && !foreign && ownerErr == nil {
 		installed := readInstalledSkills(config, now, out)
 		// Each edit or removal is kept the moment its backup is made, so an
 		// agent stopped before the report still reports it.
@@ -293,6 +292,12 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 		}
 	} else {
 		rep = skillInventory(c.Home, *d, c.Projects)
+	}
+	if ownerErr != nil {
+		// The machine is not blocked, so the report says why each skill not in
+		// place is not, and the error is returned too, for the local status.
+		rep = ownerUnknown(rep, *d, ownerErr)
+		errs = append(errs, ownerErr)
 	}
 	if foreign {
 		rep.Blocked = "other-enrolment"
@@ -330,25 +335,65 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 			undelivered = append(undelivered, fromTilde(c.Home, u.Backup))
 		}
 	}
-	if local.AllowApply && !foreign {
+	if local.AllowApply && !foreign && ownerErr == nil {
 		errs = append(errs, pruneBackups(c.Home, now, c.Projects, undelivered...))
 	}
 	return errors.Join(errs...)
+}
+
+// ownerUnknown turns the inventory rep of a pass that could not tell which
+// connector keeps the home folder into its report: nothing is blocked, and
+// every Active skill not in place is failed with the cause, including one
+// that no folder holds, under ~/.agents/skills, where it would go first.
+func ownerUnknown(rep store.SkillReport, d store.DesiredState, cause error) store.SkillReport {
+	detail := "reet could not check which connector keeps this home folder: " + cause.Error()
+	rep.Blocked = ""
+	seen := map[string]bool{}
+	for i, e := range rep.Entries {
+		seen[skillKey(e.Name)] = true
+		if e.Detail == "allow-apply is off" {
+			rep.Entries[i].Detail = detail
+		}
+	}
+	active, _, _ := checkDesired(d)
+	for _, a := range active {
+		if !seen[skillKey(a.Name)] {
+			rep.Entries = append(rep.Entries, store.SkillReportEntry{Folder: "~/" + sharedSkillsDir, Name: a.Name, State: "failed", Detail: detail})
+		}
+	}
+	return rep
 }
 
 // homeOwnerFile names, in one line, the settings file of the connector that
 // keeps a home folder's skills in step with a library.
 const homeOwnerFile = ".agents/.reet-owner"
 
+// The connector that keeps a home folder refreshes the owner file's time when
+// it is older than ownerRefresh. One not refreshed for ownerStale belongs to
+// a connector that has stopped, though its settings file may still be on
+// disk, and another connector takes the home over.
+const (
+	ownerRefresh = time.Minute
+	ownerStale   = 10 * time.Minute
+)
+
 // homeOwner says whether the connector with settings file config keeps home's
-// skills. Two connectors on one home folder would each undo the other, so the
-// first to write ~/.agents/.reet-owner keeps it. A file that names this one, or
-// one that is empty or names a settings file that is gone, is taken over; one
-// that names another settings file that exists is left alone. Only a connector
-// that may write calls this: it makes ~/.agents when the file is missing. A
-// link in place of the file is neither followed nor written through; it is an
-// error, and so is anything else that is not a plain file.
-func homeOwner(home, config string) (ours bool, err error) {
+// skills at now. Two connectors on one home folder would each undo the other,
+// so the first to write ~/.agents/.reet-owner keeps it. A file that names this
+// one is refreshed; one that is empty, names a settings file that is gone, or
+// has not been refreshed for ownerStale is taken over; one that names another
+// settings file that exists is left alone. Only a connector that may write
+// calls this: it makes ~/.agents when the file is missing. Nothing is made or
+// written through a ~/.agents that is a link, or in one the pass leaves alone
+// (see managedRoots, with unmanaged the enrolled projects): the pass changes
+// nothing there, so it is ours. A link in place of the file is neither
+// followed nor written through; it is an error, and so is anything else that
+// is not a plain file.
+func homeOwner(home, config string, unmanaged []string, now time.Time) (ours bool, err error) {
+	agents := filepath.Join(home, filepath.Dir(filepath.FromSlash(homeOwnerFile)))
+	if st, err := os.Lstat(agents); err == nil && st.Mode()&os.ModeSymlink != 0 || managedRoots(home, unmanaged)[0].why != "" {
+		return true, nil
+	}
 	path := filepath.Join(home, filepath.FromSlash(homeOwnerFile))
 	st, err := os.Lstat(path)
 	switch {
@@ -364,9 +409,14 @@ func homeOwner(home, config string) (ours bool, err error) {
 		}
 		named := strings.TrimSpace(string(b))
 		if named == config || named != "" && sameFile(named, config) {
+			if now.Sub(st.ModTime()) > ownerRefresh {
+				if err := os.Chtimes(path, now, now); err != nil {
+					return false, fmt.Errorf("could not refresh %s: %w", path, err)
+				}
+			}
 			return true, nil
 		}
-		if named != "" && filepath.IsAbs(named) {
+		if named != "" && filepath.IsAbs(named) && now.Sub(st.ModTime()) < ownerStale {
 			if _, err := os.Stat(named); err == nil {
 				return false, nil
 			} else if !errors.Is(err, fs.ErrNotExist) {
@@ -374,8 +424,12 @@ func homeOwner(home, config string) (ours bool, err error) {
 			}
 		}
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err = os.Mkdir(agents, 0755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return false, fmt.Errorf("could not write %s: %w", path, err)
+	}
+	// Made just now or there already: never written through a link.
+	if st, err := os.Lstat(agents); err != nil || !st.IsDir() {
+		return true, nil
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".reet-owner-*")
 	if err != nil {

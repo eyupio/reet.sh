@@ -380,10 +380,10 @@ func (r *reconciler) folder(f *folderRun, active []store.DesiredSkill, removals 
 
 // ownCopies reports, as failed, each Active skill that an agent's own folder
 // (see ownFolders) also holds, under that folder, since the agent then lists
-// it twice or uses that copy instead of the library's. An entry that leads to
-// reet's copy in ~/.agents/skills is not one, and nor is anything in an own
-// folder that is itself a folder this pass works in: what is there is reet's,
-// or reported under that folder. It only reads.
+// it twice or uses that copy instead of the library's. An entry that leads
+// into ~/.agents/skills, where reet keeps its copies, is not one, and nor is
+// anything in an own folder that is itself a folder this pass works in: what
+// is there is reet's, or reported under that folder. It only reads.
 func (r *reconciler) ownCopies(home string, active []store.DesiredSkill) {
 	for _, own := range ownFolders {
 		dir := filepath.Join(home, filepath.FromSlash(own.Dir))
@@ -400,7 +400,9 @@ func (r *reconciler) ownCopies(home string, active []store.DesiredSkill) {
 		for _, a := range active {
 			key := skillKey(a.Name)
 			for _, name := range names[key] {
-				if r.sharedReal != "" && r.shared[key] != "" && samePath(resolvePath(filepath.Join(dir, name)), filepath.Join(r.sharedReal, r.shared[key])) {
+				// A link to a copy in ~/.agents/skills is reet's, whether or
+				// not that copy was settled this pass (it may be waiting).
+				if to := resolvePath(filepath.Join(dir, name)); r.sharedReal != "" && within(to, r.sharedReal) && !samePath(to, r.sharedReal) {
 					continue
 				}
 				r.add("~/"+own.Dir, a.Name, "failed", "", strings.ReplaceAll(own.Clash, "<name>", a.Name), "")
@@ -430,7 +432,7 @@ var errNoReadBack = errors.New("These files don't read back as reet's copy on th
 // one when its digest matches, or a new one. Every other copy under the same
 // name, in any case, is backed up first, except reet's own unedited copy
 // replaced by a new one: that is only set aside until the new one is in
-// place. If the new copy cannot then be put in place, the copies moved for it
+// place, once it reads afresh, after the move, as reet's. If the new copy cannot then be put in place, the copies moved for it
 // are put back.
 func (r *reconciler) activeSkill(f *folderRun, a store.DesiredSkill, matches []string) {
 	key := f.rel + "/" + skillKey(a.Name)
@@ -502,12 +504,37 @@ func (r *reconciler) activeSkill(f *folderRun, a store.DesiredSkill, matches []s
 		if staging != "" && hadPrev && was.is(prev) {
 			// reet's own copy, as it put it here: the library holds it, so
 			// it needs no backup.
-			aside, err := r.setAside(staging, name, filepath.Join(f.dir, name))
+			original := filepath.Join(f.dir, name)
+			aside, err := r.setAside(staging, name, original)
 			if err != nil {
 				r.failInstall(f, a, "could not set aside "+name+": "+err.Error(), moved, edits)
 				return
 			}
-			moved = append(moved, movedCopy{original: filepath.Join(f.dir, name), backup: aside, own: true})
+			// It was read when the folder was listed, before the fetch. Read
+			// where it is now, afresh: a change made since is someone's work,
+			// and goes into a backup like any edited copy.
+			again, link := readAgain(aside)
+			if link || again.is(prev) {
+				moved = append(moved, movedCopy{original: original, backup: aside, own: true})
+				continue
+			}
+			was = again
+			dest, err := backupSkillFrom(aside, f.dir, name, r.now)
+			if dest == "" {
+				// Nothing was moved: the copy goes back where it was, and the
+				// install fails as for any copy that cannot be backed up.
+				r.failInstall(f, a, "could not back up "+name+": "+err.Error(), append(moved, movedCopy{original: original, backup: aside}), edits)
+				// Only an empty folder goes; a copy that could not go back stays.
+				_ = os.Remove(filepath.Dir(aside))
+				return
+			}
+			// The backup is whole; whatever a move across devices left of
+			// the copy in the private folder goes with that folder.
+			_ = removeSetAside(filepath.Dir(aside))
+			moved = append(moved, movedCopy{original: original, backup: dest})
+			e := r.editedEntry(f, a, name, was, dest)
+			edits = append(edits, e)
+			r.tell(e)
 			continue
 		}
 		dest, err := r.backup(f.dir, name)
@@ -532,13 +559,7 @@ func (r *reconciler) activeSkill(f *folderRun, a store.DesiredSkill, matches []s
 		// An edited copy's backup may hold the only copy of someone's work,
 		// so each one is passed on at once, under the name it had here.
 		if edited(was) {
-			e := store.SkillReportEntry{Folder: f.label, Name: name, State: "edited", Digest: a.Digest, Backup: r.tilde(dest)}
-			if was.all == "" {
-				e.Detail = "reet could not read this copy"
-				if was.why != "" {
-					e.Detail += ": " + was.why
-				}
-			}
+			e := r.editedEntry(f, a, name, was, dest)
 			edits = append(edits, e)
 			r.tell(e)
 		}
@@ -827,6 +848,33 @@ func (r *reconciler) setAside(staging, name, p string) (string, error) {
 	}
 	delete(r.digests, p)
 	return aside, nil
+}
+
+// readAgain reads the digests of a copy set aside at p, never from what the
+// pass read before, or says it is a link: a link moves as a link and holds no
+// one's files, so it needs no backup.
+func readAgain(p string) (copyDigest, bool) {
+	st, err := os.Lstat(p)
+	if err != nil {
+		return copyDigest{}, false
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		return copyDigest{}, true
+	}
+	return readCopyDigest(p), false
+}
+
+// editedEntry is the news of a copy, name, that was changed on this machine
+// and is now in the backup dest.
+func (r *reconciler) editedEntry(f *folderRun, a store.DesiredSkill, name string, was copyDigest, dest string) store.SkillReportEntry {
+	e := store.SkillReportEntry{Folder: f.label, Name: name, State: "edited", Digest: a.Digest, Backup: r.tilde(dest)}
+	if was.all == "" {
+		e.Detail = "reet could not read this copy"
+		if was.why != "" {
+			e.Detail += ": " + was.why
+		}
+	}
+	return e
 }
 
 // tilde writes p as a ~/ path when it is under home.

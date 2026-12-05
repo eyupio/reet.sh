@@ -43,3 +43,9 @@ Checked.
 Not checked.
 
 - Not tried on a real machine. An own folder that cannot be read is passed over without a word.
+
+Follow-up in the same pull request. `ownCopies` took a link in an agent's own folder to reet's copy for a clash whenever
+the shared copy was not settled this pass (waiting, backing off or failed), because it compared against `r.shared`. It
+now takes any entry whose resolved path lies within `r.sharedReal` (and is not that folder itself) for reet's copy.
+`TestReconcileTakesALinkToReetsCopyForReetsWhileTheCopyWaits` (a Codex link to `~/.agents/skills/beta` while beta waits
+for an edit to settle) failed first with a `~/.codex/skills` clash and passes.

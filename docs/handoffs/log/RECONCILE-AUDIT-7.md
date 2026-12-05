@@ -44,3 +44,22 @@ Follow-up in the same pull request. The skills line on a machine's card (`machin
 `web/src/lib/sync/machineStatus.ts`) said "Allow local skill writes on this machine" for every blocked machine. For
 `blocked === 'other-enrolment'` it now reads "Another connector keeps these skills" and sends the person to Sync, where
 the full sentence is. `machineStatus.test.mjs` covers it (seen failing first).
+
+Follow-up in the same pull request (review findings).
+
+- A connector that stopped or was uninstalled leaves its settings file on disk, so the other connector stayed blocked
+  for ever. The keeper now refreshes the owner file's time with `os.Chtimes` when it is older than `ownerRefresh` (one
+  minute), and a connector that finds the file naming another existing settings file takes over once it has not been
+  refreshed for `ownerStale` (ten minutes). `homeOwner` takes the clock as `now`. The page sentence is unchanged; the
+  sync doc and `changelog.d/one-connector-per-home.md` say the second connector takes over about ten minutes after the
+  first stops. `TestHomeOwnerTakesOverWhenTheKeeperHasStopped` failed first (the time was not refreshed) and passes.
+- `homeOwner` made `~/.agents` with `MkdirAll` and wrote the owner file through a `~/.agents` that is a link, or into
+  one lying in an enrolled project or a custom config root. It now takes the enrolled projects, and when `~/.agents` is
+  a link or `managedRoots` leaves `~/.agents/skills` alone it returns ours without writing; it makes `~/.agents` with
+  `Mkdir` and writes only when that is a real folder. `TestHomeOwnerWritesNothingWhereThePassLeavesTheFolderAlone`
+  failed first (the file was written through the link, `~/.agents` made in the project) and passes.
+- The earlier RULING is replaced: when `homeOwner` fails, the pass still changes no skill and returns the error, but now
+  sends `skillInventory`'s report, not blocked, with every Active skill not in place failed with "reet could not check
+  which connector keeps this home folder: <error>" (`ownerUnknown`; a skill no folder holds gets the entry under
+  `~/.agents/skills`), so the machine no longer looks online but stuck. Backups are not pruned on that pass.
+  `TestAgentCycleStopsWhenTheOwnerFileIsALink` now expects that report; it failed first (no report was posted).

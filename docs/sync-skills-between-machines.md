@@ -40,7 +40,7 @@ A skill that reet did not install waits under **Skills → New on a machine**, a
 - **Keep** takes a private copy from that machine and makes it Active. Other machines receive it once the capture succeeds.
 - **Archive** keeps it in reet and takes it off machines.
 
-An Archived skill that reappears is removed again. A Deleted skill that reappears is treated as new, so you decide again. An inventory scan alone never adds a skill to your library.
+An Archived skill that reappears is removed again. A Deleted skill that reappears on a machine is removed again until every connected machine has confirmed the deletion, or for 30 days if one stays offline. After that it is treated as new, so you decide again. An inventory scan alone never adds a skill to your library.
 
 ## Prune without losing your place
 
@@ -70,7 +70,13 @@ Edit an opened skill in reet to save a new revision. All machines receive that r
 
 If someone edits a managed copy on a machine, reet backs up that edit and replaces it with its saved version. A copy changed less than a minute ago is left until it has been still for a minute, so a change still being made is not cut in half. A copy changed again after reet replaced it is left as it is and shows as failed on Sync until you press **Retry**, so reet and whatever keeps writing into the skill's folder do not take turns. **Use this version** in the opened skill adopts the machine's saved edit into reet, after which machines follow it. **History → Put back** restores an earlier saved library version after confirmation.
 
-Machine backups are retained for 30 days. For local recovery, see [setup and recovery](controller-sync.md#recover-a-machine-copy).
+An update of a copy that reet installed and nobody edited leaves no backup, because reet's library already holds it. Machine backups are retained for 30 days. For local recovery, see [setup and recovery](controller-sync.md#recover-a-machine-copy).
+
+## When a running agent sees a change
+
+Claude Code, Codex (within about ten seconds), Cline and Cursor pick up a changed skill in a running session. OpenCode reads skills when it starts, so restart it. In Copilot run `/skills reload`, in Pi `/reload`, in Antigravity `/skills reload`. reet does not tell a running session that a skill changed.
+
+Antigravity reads `~/.agents/skills` from version 1.5.16. Copilot started with `COPILOT_HOME` or `--config-dir` does not read `~/.agents/skills`, so it does not get your library. OpenCode in a terminal finds each skill in more than one folder and logs a duplicate name at start; the copies are the same.
 
 ## Upgrading from the old model
 

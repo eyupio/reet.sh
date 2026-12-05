@@ -20,6 +20,9 @@ type buddyContext struct {
 	SkillID   string `json:"skillId"`
 	Action    string `json:"action"`
 	Revision  string `json:"revision"`
+	// Reference asks for the skill by name, for a session whose machine holds a
+	// copy the agent loads, instead of adding its text.
+	Reference bool `json:"reference"`
 }
 
 func (s *server) registerSkillBuddy(mux *http.ServeMux) {
@@ -211,7 +214,7 @@ func (s *server) buddyLoad(uid int64, id string) (skillbuddy.Skill, error) {
 			if len(text) > 12000 {
 				return skillbuddy.Skill{}, skillCannotLoad("This skill is too large for inline guidance. Use its installed version through Skills.")
 			}
-			return skillbuddy.Skill{ID: id, Name: it.Name, Source: "personal", Revision: rev.ID, Instructions: text}, nil
+			return skillbuddy.Skill{ID: id, Name: it.Name, Source: "personal", Revision: rev.ID, Instructions: text, Files: len(rev.Files)}, nil
 		}
 	}
 	return skillbuddy.Skill{}, skillCannotLoad("This saved skill has no SKILL.md.")
@@ -227,6 +230,43 @@ func (s *server) buddyFlagUnloadable(uid int64, skills []skillbuddy.Skill) {
 			}
 		}
 	}
+}
+
+// referencesFor sets Reference on each personal skill whose name equals, without
+// regard to case, the name of a row the agent loads natively, to that row's
+// sentence. A built-in or community skill is never named this way.
+func referencesFor(rows []SessionSkill, skills []skillbuddy.Skill) {
+	named := map[string]string{}
+	for _, row := range rows {
+		if row.Native && row.Invocation != "" {
+			if k := strings.ToLower(row.Name); named[k] == "" {
+				named[k] = row.Invocation
+			}
+		}
+	}
+	for i := range skills {
+		if skills[i].Source == "personal" {
+			skills[i].Reference = named[strings.ToLower(skills[i].Name)]
+		}
+	}
+}
+
+// buddyReferences builds the session's skill list once and names the personal
+// skills in it that its machine holds. A session whose machine cannot be read
+// leaves every skill without a reference.
+func (s *server) buddyReferences(uid int64, sessionID string, skills []skillbuddy.Skill) {
+	if sessionID == "" || len(skills) == 0 {
+		return
+	}
+	session, agentID, host, err := s.sessionMachine(uid, sessionID)
+	if err != nil || host == "" {
+		return
+	}
+	out, err := s.sessionSkillsFor(uid, session.Tool, session.Structured, agentID, host, session.Dir)
+	if err != nil {
+		return
+	}
+	referencesFor(out.Skills, skills)
 }
 
 func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
@@ -272,6 +312,7 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.buddyFlagUnloadable(uid, recommendations)
+	s.buddyReferences(uid, in.SessionID, recommendations)
 	// Keep selected guidance visible even after a task's wording changes.
 	for _, rec := range records {
 		if _, ok := byID[rec.Skill.ID]; ok && (rec.Skill.State == "selected" || rec.Skill.State == "drafted" || rec.Skill.State == "prepared") {
@@ -313,6 +354,11 @@ func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		text := skillbuddy.Prompt(sk)
+		if in.SessionID != "" {
+			named := []skillbuddy.Skill{sk}
+			s.buddyReferences(uid, in.SessionID, named)
+			sk = named[0]
+		}
 		writeJSON(w, 200, map[string]any{"text": text, "skill": sk, "tooLong": in.SessionID != "" && len(text) > chatGuidanceBytes})
 		return
 	}
@@ -354,6 +400,9 @@ type buddyRefusal struct {
 // the receipt. The Factory page and reet_choose_stage_skill both make a stage's
 // choice through it.
 func (s *server) buddyApply(uid int64, in buddyContext, scope, stage string) (skillbuddy.Skill, string, *buddyRefusal) {
+	if in.SessionID != "" && in.Action == "drafted" && in.Reference {
+		return s.buddyApplyReference(uid, in, scope, stage)
+	}
 	sk, err := s.buddyLoad(uid, in.SkillID)
 	if err != nil && in.Action == "dismissed" {
 		records, e := s.st.SkillBuddyRecordsFor(uid, scope)
@@ -433,6 +482,37 @@ func (s *server) buddyApply(uid int64, in buddyContext, scope, stage string) (sk
 	sk.State = in.Action
 	if err = s.st.RecordSkillBuddyFor(uid, scope, in.SessionID, stage, sk); err != nil {
 		return sk, text, &buddyRefusal{code: 500, text: "The skill receipt could not be saved. Refresh before trying again.", saved: in.OutcomeID != ""}
+	}
+	return sk, text, nil
+}
+
+// buddyApplyReference adds a personal skill to a session's draft by name: the
+// text is the sentence that asks the agent to use its own copy, which only a
+// skill the session's machine holds for that agent has. The skill's own text is
+// not loaded, so one too long to load can be named too.
+func (s *server) buddyApplyReference(uid int64, in buddyContext, scope, stage string) (skillbuddy.Skill, string, *buddyRefusal) {
+	catalogue, err := s.buddyCatalogue(uid)
+	if err != nil {
+		return skillbuddy.Skill{}, "", &buddyRefusal{code: 500, text: "Skills could not be read."}
+	}
+	var sk skillbuddy.Skill
+	for _, c := range catalogue {
+		if c.ID == in.SkillID && c.Source == "personal" {
+			sk = c
+		}
+	}
+	if sk.ID == "" {
+		return sk, "", &buddyRefusal{code: 404, text: "That skill is no longer in your library."}
+	}
+	named := []skillbuddy.Skill{sk}
+	s.buddyReferences(uid, in.SessionID, named)
+	if named[0].Reference == "" {
+		return sk, "", &buddyRefusal{code: 409, text: "This skill is not on this session's machine for this agent."}
+	}
+	sk, text := named[0], named[0].Reference
+	sk.Reference, sk.State = "", "drafted"
+	if err = s.st.RecordSkillBuddyFor(uid, scope, in.SessionID, stage, sk); err != nil {
+		return sk, text, &buddyRefusal{code: 500, text: "The skill receipt could not be saved. Refresh before trying again."}
 	}
 	return sk, text, nil
 }

@@ -408,3 +408,55 @@ func TestGuidanceAlreadyInTheDraftDoesNotSteerSuggestions(t *testing.T) {
 		t.Fatalf("guidance in the draft steered the suggestions: %v, then %v", before, after)
 	}
 }
+
+func TestReferencesForNamesOnlyAPersonalSkillWithANativeRow(t *testing.T) {
+	rows := []SessionSkill{{Name: "Long", Native: true, Invocation: "Use the Long skill."}, {Name: "other"}}
+	skills := []skillbuddy.Skill{{ID: "library:1", Name: "long", Source: "personal"}, {ID: "library:2", Name: "other", Source: "personal"},
+		{ID: "builtin:x", Name: "Long", Source: "builtin"}}
+	referencesFor(rows, skills)
+	if skills[0].Reference != "Use the Long skill." || skills[1].Reference != "" || skills[2].Reference != "" {
+		t.Fatalf("%+v", skills)
+	}
+}
+
+func TestATooLongSkillNotOnTheMachineIsRefusedByName(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	code, session, body := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "opencode", "structured": true, "trust": true, "dir": "/tmp", "title": "Long skill"}))
+	if code != 200 {
+		t.Fatalf("create %d %s", code, body)
+	}
+	base := ""
+	text := "---\nname: long\ndescription: about long\n---\n" + strings.Repeat("Do it carefully.\n", 180)
+	if len(text) < 3000 {
+		t.Fatalf("fixture too short: %d", len(text))
+	}
+	if _, err := f.st.SaveLibraryContentFor(f.uid, "", storeWrite("long", skillbundle.ContentFile{Path: "SKILL.md", Data: []byte(text)}, &base)); err != nil {
+		t.Fatal(err)
+	}
+	items, err := f.st.LibraryFor(f.uid)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("library %v %v", items, err)
+	}
+	id := "library:" + items[0].ID
+	choose := func(action string, extra map[string]any) (int, map[string]any, string) {
+		in := map[string]any{"sessionId": session["id"], "skillId": id, "action": action}
+		for k, v := range extra {
+			in[k] = v
+		}
+		return f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", in)
+	}
+	code, out, body := choose("inspect", nil)
+	if code != 200 || out["tooLong"] != true {
+		t.Fatalf("inspect %d %s", code, body)
+	}
+	skill := out["skill"].(map[string]any)
+	if _, has := skill["reference"]; has || skill["files"] != float64(1) {
+		t.Fatalf("a skill the machine lacks has a reference or the wrong file count: %v", skill)
+	}
+	if code, _, body = choose("drafted", map[string]any{"reference": true}); code != 409 || !strings.Contains(body, "This skill is not on this session's machine for this agent.") {
+		t.Fatalf("reference %d %s", code, body)
+	}
+	if code, _, body = choose("drafted", nil); code != 400 {
+		t.Fatalf("plain %d %s", code, body)
+	}
+}

@@ -56,7 +56,7 @@ const changedPaths = Array.from({length:23}, (_, i) => i < 3 ? ['internal/termin
 
 async function open(options={}) {
  const box = {sessions:options.sessions ?? sessions(), projects:options.projects ?? projects(), fail:false, writes:[], commands:[], hold:null, status:[], sockets:[], lists:0,
-  desks:options.desks ?? [], deskDocs:options.deskDocs ?? {}, desksFail:!!options.desksFail}
+  desks:options.desks ?? [], desksFail:!!options.desksFail}
  const routes = {
   '/api/v2/sync/skills': {active:1,activity:[],work:{},machines:[{agentId:'a1',host:'studio',state:'ok',lastSeen:Date.now()-3*MIN,failed:[],waiting:[]}]},
   '/api/v2/desks': () => box.desksFail ? {status:503,json:{error:'unavailable'}} : {desks:box.desks},
@@ -126,11 +126,6 @@ async function open(options={}) {
   if (kind === 'archive') box.sessions = box.sessions.filter(x => x.id !== id)
   return route.fulfill({json:{}})
  })
- // A desk's own doc, for the pane and colour of a session this page still lists (one that needs the person).
- await opened.page.route('**/api/v2/desks/*', async route => {
-  const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop())
-  return route.fulfill({json:box.deskDocs[id] ?? {}})
- })
  return {...opened, box}
 }
 const rows = page => page.locator('main .session-row')
@@ -190,8 +185,8 @@ try {
   await context.close()
  }
 
- // A session on a desk belongs to the desk: it leaves this page, as it leaves Home's lists. One that needs the person stays
- // (and keeps its desk chip); a desk read that fails changes nothing, so every session shows as before desks.
+ // A session on a desk belongs to the desk: it leaves this page, as it leaves Home's lists, whatever its state (one that needs
+ // the person too). A desk read that fails changes nothing, so every session shows as before desks.
  if (run('desk sessions')) {
   const now = Date.now()
   const waiting = session('d1','a1','Desk deploy check',MIN,{tool:'claude',projectId:'p1',attention:'waiting',attentionSource:'chat',changedSinceSeen:true,bellAt:now-5*MIN,pendingPermission:{permissionId:'perm-desk0000001',title:'Run a command',command:'make deploy',path:'',truncated:false,queued:0}})
@@ -199,26 +194,25 @@ try {
   const done = session('d3','a2','Desk finished run',3*MIN,{tool:'codex',projectId:'p2',state:'exited',exitCode:0,attention:'finished',attentionSource:'terminal',changedSinceSeen:true})
   const plain = session('s1','a1','Keep me',4*MIN,{tool:'claude',projectId:'p1'})
   const desk = {id:'desk1',name:'Front',colour:'',template:false,position:0,version:2,tabs:1,panes:3,sessions:['d1','d2','d3'],hosts:['a1','a2']}
-  const pane = (id, session) => ({id,name:id,colour:'',host:'a1',session,kind:'shell',dir:'/home/dev/reet',dirAt:now,start:''})
-  const doc = {id:'desk1',name:'Front',colour:'',template:false,position:0,version:2,schema:1,doc:{tabs:[{id:'t1',name:'Main',colour:'',root:{split:'row',ratio:0.5,a:{pane:'pa'},b:{pane:'pb'}},zoomed:'',active:'pa',panes:{pa:pane('pa','d1'),pb:pane('pb','d2')}}]}}
-  let {context,page,errors} = await open({sessions:[waiting,idle,done,plain],desks:[desk],deskDocs:{desk1:doc}})
+  let {context,page,errors} = await open({sessions:[waiting,idle,done,plain],desks:[desk]})
   await page.goto(`${base}/sessions?view=list`)
-  // The waiting desk session stays, marked with the desk that opens its pane; the quiet and finished ones are on the desk only.
-  await expect.poll(() => titles(page)).toEqual(['Desk deploy check','Keep me'])
-  await expect(page.getByRole('link',{name:'On the desk Front'})).toHaveAttribute('href','/desks/desk1#pa')
+  // Not even the one that needs the person is listed: the desk is where all three are seen.
+  await expect.poll(() => titles(page)).toEqual(['Keep me'])
+  await expect(page.getByRole('link',{name:/^On the desk/})).toHaveCount(0)
   expect(errors).toEqual([])
   await context.close()
-  // A quiet desk session that starts needing the person enters the list with its chip on the next read.
-  let opened = await open({sessions:[idle,plain],desks:[desk],deskDocs:{desk1:doc}})
+  // A quiet desk session that starts needing the person stays off the page on the next read.
+  let opened = await open({sessions:[idle,plain],desks:[desk]})
   ;({context,page,errors} = opened)
   await page.goto(`${base}/sessions?view=list`)
   await expect.poll(() => titles(page)).toEqual(['Keep me'])
+  const read = opened.box.lists
   opened.box.sessions = opened.box.sessions.map(s => s.id === 'd2'
     ? {...s, attention:'waiting', attentionSource:'chat', changedSinceSeen:true, bellAt:Date.now(), pendingPermission:{permissionId:'perm-desk0000002',title:'Run a command',command:'make deploy',path:'',truncated:false,queued:0}}
     : s)
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-  await expect.poll(() => titles(page)).toEqual(['Desk idle shell','Keep me'])
-  await expect(page.getByRole('link',{name:'On the desk Front'})).toHaveAttribute('href','/desks/desk1#pb')
+  await expect.poll(() => opened.box.lists).toBeGreaterThan(read)
+  await expect.poll(() => titles(page)).toEqual(['Keep me'])
   expect(errors).toEqual([])
   await context.close()
   // A desk read that fails is not a problem line: every session shows, as it did before desks.

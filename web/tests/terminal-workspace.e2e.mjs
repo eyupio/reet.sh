@@ -526,6 +526,16 @@ try{
  // The panel's count and the header's badge count the same listed sessions, so both drop the desk's one.
  await expect(panel.locator('header strong')).toHaveText(/^Your sessions\s*1$/)
  await expect(sessionsButton.locator('.count')).toHaveText('1')
+ // Not even one that needs the person: the desk is where it is seen, so "Running now" and the panel still drop it.
+ const desked=sessions.find(item=>item.id===sessionA)
+ Object.assign(desked,{attention:'waiting',attentionSource:'terminal',changedSinceSeen:true,bellAt:Date.now()})
+ await page.goto(`${base}/sessions?view=terminal`)
+ await expect(page.getByRole('heading',{name:'Pick up where you left off'})).toBeVisible()
+ await expect(page.getByLabel('Running sessions').getByRole('button',{name:/Deployment checks/})).toHaveCount(1)
+ await expect(page.getByLabel('Running sessions').getByRole('button',{name:/Build workspace/})).toHaveCount(0)
+ await openFull()
+ await expect(panel.getByRole('button',{name:/Build workspace on/})).toHaveCount(0)
+ for(const key of ['attention','attentionSource','changedSinceSeen','bellAt'])delete desked[key]
  desks=[]
  await page.getByRole('button',{name:'✦ Start a new agent session',exact:true}).click()
  await expect(page.getByRole('dialog')).toBeVisible()

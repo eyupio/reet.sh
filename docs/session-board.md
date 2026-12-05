@@ -33,8 +33,8 @@ the next entry (or the one before it).
 
 Sessions on a [desk](desks.md) are not on Home, whatever state they are in: Continue
 working, the planning board, the count of open sessions, **Waiting for you** and the
-bell leave them out, and the desk is where you see them. The Sessions page leaves them
-out too, apart from one that needs you, which it lists with its desk chip. A Factory
+bell leave them out, and the desk is where you see them. The Sessions page and its
+session panel leave them out too, whatever state they are in. A Factory
 pipeline's stage in hand is listed, marked with
 its stage; the stages the Factory has finished with are left out, because the
 pipeline on the Factory page is the item that says what became of them. If the

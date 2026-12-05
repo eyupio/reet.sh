@@ -101,7 +101,7 @@
     })
   }
   $effect(() => { start(id) })
-  /** `/desks/<id>#<pane>` (a session's desk chip in Sessions) opens the desk at that pane. */
+  /** `/desks/<id>#<pane>` opens the desk at that pane. */
   function openAt(loaded: Desk) {
     let want = ''
     try { want = decodeURIComponent(location.hash.slice(1)) } catch { /* a malformed fragment names no pane */ }

@@ -15,6 +15,8 @@ What changed.
 - Follow-up: the hosted branch of `fetchOriginal` drops the refused files too when the skill was copied without them
   (`acceptedFiles`, shared with `copyHostedSkill`), so its update compares equal and can be applied. The test writes the
   refused file into the page's row, as publishing here refuses it.
+- Follow-up: when the author has unpublished or deleted the page (or was disabled), the original route answers 502 "The
+  page is no longer published." instead of "Couldn't get the original."; the skill's files stay as they were.
 - `parseSkillInput` accepts a link to a built-in page before asking the store.
 
 Checked.

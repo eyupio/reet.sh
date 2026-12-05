@@ -209,3 +209,30 @@ func TestASkillFromAPageHereCopiedWithoutARefusedFileUpdatesWithoutIt(t *testing
 		t.Fatalf("files = %v", got)
 	}
 }
+
+// A page its author has unpublished says so, instead of "Couldn't get the
+// original", and leaves the skill's files as they were.
+func TestASkillFromAPageHereWhoseAuthorUnpublishedItSaysSo(t *testing.T) {
+	e := newCopyEnv(t)
+	link, bob := publishAsBob(t, e)
+	if code, body := do(t, e.srv, "POST", "/api/skills", `{"input":"`+link+`"}`); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	e.settle()
+	item := e.item(t)
+	before, err := e.st.DesiredSkillsFor(e.uid, time.Now())
+	if err != nil || len(before.Active) != 1 {
+		t.Fatalf("desired: %+v %v", before, err)
+	}
+	if _, err = e.st.SaveHostedSkill(bob, store.HostedSkill{Slug: "reet-demo", Content: hostedDemo}); err != nil {
+		t.Fatal(err)
+	}
+	code, body := do(t, e.srv, "GET", "/api/v2/skills/"+item+"/original", "")
+	if code != 502 || !strings.Contains(body, "The page is no longer published.") {
+		t.Fatalf("%d %s", code, body)
+	}
+	after, err := e.st.DesiredSkillsFor(e.uid, time.Now())
+	if err != nil || len(after.Active) != 1 || after.Active[0].Revision != before.Active[0].Revision {
+		t.Fatalf("the skill is unchanged: %+v %v", after, err)
+	}
+}

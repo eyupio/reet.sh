@@ -614,6 +614,8 @@ func originalError(w http.ResponseWriter, err error) {
 		writeErr(w, 504, "Getting the original took too long.")
 	case errors.Is(err, store.ErrPrivateSkillInvalid), errors.Is(err, store.ErrPrivateSkillConflict), errors.Is(err, store.ErrPrivateSkillCapacity):
 		privateSkillError(w, err)
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 502, "The page is no longer published.")
 	case errors.As(err, new(fetchError)):
 		writeErr(w, 502, "Couldn't get the original.")
 	default:

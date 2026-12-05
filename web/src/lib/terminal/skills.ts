@@ -4,7 +4,7 @@
 // New on this machine and waits for the person to Keep or Archive it. The person's own skills need no group of their
 // own, and Archived ones are not offered. An Active skill an agent cannot load on a machine is named in `missing`.
 export type SessionSkill = { id: string; name: string; description: string; source: 'machine' | 'new'; agent: string; native: boolean; onMachine: boolean; invocation: string }
-export type SessionSkills = { skills: SessionSkill[]; machineSeen: number; host: string; agentId?: string; note?: string; missing?: string[] }
+export type SessionSkills = { skills: SessionSkill[]; machineSeen: number; host: string; agentId?: string; note?: string; missing?: string[]; syncState?: string; changed?: string[]; reload?: string }
 /** A slash command the agent announced for Chat. The text is the agent's own: untrusted, rendered as text only. */
 export type ChatCommand = { name: string; description: string; hint: string }
 export type SkillGroup = { key: 'native' | 'other' | 'new'; label: string; skills: SessionSkill[] }
@@ -88,4 +88,28 @@ export function missingSkills(prompt: string, missing: string[]): string[] {
     seen.add(key)
     return new RegExp(`(?<![A-Za-z0-9])Use the ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} skill[.:]`, 'i').test(prompt)
   })
+}
+
+const WHY_PENDING: Record<string, string> = {
+  installing: ' They are being installed.',
+  updating: ' They are being installed.',
+  offline: ' They arrive when the machine is back.',
+  blocked: ' This machine has not allowed reet to write skills.',
+  paused: ' Skill sync is paused for this machine.',
+  failed: ' Skill sync failed there.',
+  'needs-update': ' Update reet on this machine.',
+  'needs-newer-controller': ' Update this controller.',
+}
+
+/** The line about Active skills that have not reached the machine, with why by the machine's sync state; '' when none are missing. */
+export function pendingLine(missing: string[], host: string, agent: string, state: string): string {
+  if (!missing.length) return ''
+  const lead = missing.length === 1 ? `1 Active skill is not on ${host} for ${agent} yet.` : `${missing.length} Active skills are not on ${host} for ${agent} yet.`
+  return lead + (WHY_PENDING[state] ?? ` They are installed, but not in a folder ${agent} reads.`)
+}
+
+/** The line about skills that changed on the machine since the session started, and what the agent needs to see them; '' when none changed. */
+export function changedLine(changed: string[], host: string, reload: string): string {
+  if (!changed.length) return ''
+  return `${changed.length} skill${changed.length === 1 ? '' : 's'} changed on ${host} since this session started.${reload ? ` ${reload}` : ''}`
 }

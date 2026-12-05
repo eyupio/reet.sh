@@ -52,6 +52,27 @@ type SessionSkills struct {
 	// Missing names the Active library skills this agent has no copy of on
 	// this machine, sorted by lower-cased name.
 	Missing []string `json:"missing,omitempty"`
+	// SyncState is what the machine's skill sync is doing (the Sync page's
+	// state), so a missing skill can say why it has not arrived.
+	SyncState string `json:"syncState,omitempty"`
+	// Changed names the skills installed or removed on the machine since the
+	// session started; Reload says what the agent needs to see them.
+	Changed []string `json:"changed,omitempty"`
+	Reload  string   `json:"reload,omitempty"`
+}
+
+// reloadNote is what a running session of tool needs done to see skills that
+// changed on its machine, "" when the agent reads its folders afresh.
+func reloadNote(tool string) string {
+	switch tool {
+	case "opencode":
+		return "Restart this session to pick up changes."
+	case "copilot", "antigravity":
+		return "Run /skills reload in this session to pick up changes."
+	case "pi":
+		return "Run /reload in this session to pick up changes."
+	}
+	return ""
 }
 
 // skillInvocation returns the single line of text that asks an agent to
@@ -299,6 +320,15 @@ func (s *server) terminalSessionSkills(w http.ResponseWriter, r *http.Request) {
 		terminalError(w, err)
 		return
 	}
+	if out.AgentID != "" {
+		if out.Changed, err = s.st.SkillsChangedOnMachineSince(uid, agentID, session.CreatedAt); err != nil {
+			terminalError(w, err)
+			return
+		}
+		if len(out.Changed) > 0 {
+			out.Reload = reloadNote(session.Tool)
+		}
+	}
 	writeJSON(w, 200, out)
 }
 
@@ -403,6 +433,15 @@ func (s *server) sessionSkillsFor(uid int64, tool string, structured bool, agent
 	}
 	for _, k := range slices.Sorted(maps.Keys(listed)) {
 		out.Missing = append(out.Missing, listed[k])
+	}
+	machines, err := s.st.SyncMachinesFor(uid, now)
+	if err != nil {
+		return SessionSkills{}, err
+	}
+	for _, m := range machines {
+		if m.AgentID == agentID {
+			out.SyncState = m.State
+		}
 	}
 	return out, nil
 }

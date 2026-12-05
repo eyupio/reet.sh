@@ -786,3 +786,24 @@ func (s *Store) SkillActivityFor(uid int64, limit int) ([]SkillActivity, error) 
 	}
 	return out, rows.Err()
 }
+
+// SkillsChangedOnMachineSince names the skills the machine agentID reported
+// installed or removed after since (Unix milliseconds), once each and by
+// lower-cased name. A row reported again in the same state keeps its first
+// time, so only a real change lands after since.
+func (s *Store) SkillsChangedOnMachineSince(uid int64, agentID string, since int64) ([]string, error) {
+	rows, err := s.db.Query(`SELECT MIN(name) FROM machine_skills WHERE user_id=? AND agent_id=? AND at>? AND state IN ('installed','removed') GROUP BY lower(name) ORDER BY lower(name)`, uid, agentID, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
+}

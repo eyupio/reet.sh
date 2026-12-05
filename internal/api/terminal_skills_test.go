@@ -481,7 +481,7 @@ func TestMachineSkillsNamesActiveSkillsTheAgentCannotLoadThere(t *testing.T) {
 	}
 	path := "/api/v2/machines/" + f.agent.ID + "/skills?tool=claude"
 	code, out, raw := f.do(t, f.cookie, "GET", path, nil)
-	if code != 200 || fmt.Sprint(out["missing"]) != "[alpha ghost]" || out["host"] != f.agent.Host {
+	if code != 200 || fmt.Sprint(out["missing"]) != "[alpha ghost]" || out["host"] != f.agent.Host || out["syncState"] != "needs-update" {
 		t.Fatalf("%d %s", code, raw)
 	}
 	if code, _, _ = f.do(t, "", "GET", path, nil); code == 200 {
@@ -507,5 +507,15 @@ func TestMachineSkillsCarriesTheNoteForTheChosenAgent(t *testing.T) {
 	}
 	if _, out, _ = f.do(t, f.cookie, "GET", path, nil); out["note"] != nil {
 		t.Fatalf("terminal note %v", out["note"])
+	}
+}
+
+func TestReloadNoteIsPerAgent(t *testing.T) {
+	for tool, want := range map[string]string{"claude": "", "codex": "", "cline": "",
+		"opencode": "Restart this session to pick up changes.", "copilot": "Run /skills reload in this session to pick up changes.",
+		"antigravity": "Run /skills reload in this session to pick up changes.", "pi": "Run /reload in this session to pick up changes."} {
+		if got := reloadNote(tool); got != want {
+			t.Errorf("%s: %q", tool, got)
+		}
 	}
 }

@@ -193,3 +193,24 @@ test('machineSkills asks for the agent on the machine', async () => {
   await api.machineSkills('a1', 'claude', false, undefined, '/work/repo')
   assert.equal(calls[0].url, '/api/v2/machines/a1/skills?tool=claude&dir=%2Fwork%2Frepo')
 })
+
+test('pendingLine says how many Active skills have not arrived and why', () => {
+  assert.equal(s.pendingLine([], 'box', 'Claude Code', 'installing'), '')
+  assert.equal(s.pendingLine(['a', 'b', 'c'], 'box', 'Claude Code', 'installing'), '3 Active skills are not on box for Claude Code yet. They are being installed.')
+  assert.equal(s.pendingLine(['a'], 'box', 'Claude Code', 'updating'), '1 Active skill is not on box for Claude Code yet. They are being installed.')
+  const tail = state => s.pendingLine(['a', 'b'], 'box', 'Codex', state).replace('2 Active skills are not on box for Codex yet.', '')
+  assert.equal(tail('offline'), ' They arrive when the machine is back.')
+  assert.equal(tail('blocked'), ' This machine has not allowed reet to write skills.')
+  assert.equal(tail('paused'), ' Skill sync is paused for this machine.')
+  assert.equal(tail('failed'), ' Skill sync failed there.')
+  assert.equal(tail('needs-update'), ' Update reet on this machine.')
+  assert.equal(tail('needs-newer-controller'), ' Update this controller.')
+  assert.equal(tail('synced'), ' They are installed, but not in a folder Codex reads.')
+  assert.equal(tail(''), ' They are installed, but not in a folder Codex reads.')
+})
+
+test('changedLine says what changed since the session started and what to do about it', () => {
+  assert.equal(s.changedLine([], 'box', 'Restart.'), '')
+  assert.equal(s.changedLine(['a', 'b'], 'box', ''), '2 skills changed on box since this session started.')
+  assert.equal(s.changedLine(['a'], 'box', 'Restart this session to pick up changes.'), '1 skill changed on box since this session started. Restart this session to pick up changes.')
+})

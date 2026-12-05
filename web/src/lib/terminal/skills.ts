@@ -105,7 +105,8 @@ const WHY_PENDING: Record<string, string> = {
 export function pendingLine(missing: string[], host: string, agent: string, state: string): string {
   if (!missing.length) return ''
   const lead = missing.length === 1 ? `1 Active skill is not on ${host} for ${agent} yet.` : `${missing.length} Active skills are not on ${host} for ${agent} yet.`
-  return lead + (WHY_PENDING[state] ?? ` They are installed, but not in a folder ${agent} reads.`)
+  // A state with no reason of its own (ok, removing, or none) adds nothing: the skills may be installed in a folder the agent does not read, or reet may hold no copy at all, and the lead says neither.
+  return lead + (WHY_PENDING[state] ?? '')
 }
 
 /** The line about skills that changed on the machine since the session started, and what the agent needs to see them; '' when none changed. */

@@ -380,8 +380,10 @@ Which folders count depends on the agent:
 | Codex, Cline, Copilot and the other agents | their own and the shared folder |
 
 A skill in a project folder is listed by the same rule, for sessions running in
-that project or in a folder inside it. When the agent reads fewer folders than
-the machine holds skills in, a note above the freshness line says why.
+that project or in a folder inside it. A note above the freshness line appears
+only where the table above gives one: an OpenCode chat, and Antigravity when its
+version is not known or is before 1.5.16. Claude Code reads only its own folder
+and gets no note.
 
 Three lines can appear at the bottom of the picker, above the line saying when
 the machine's skills were last read:

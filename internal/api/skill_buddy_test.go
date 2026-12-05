@@ -466,11 +466,14 @@ func TestASessionCanAddASkillAgainAfterItsGuidanceChanges(t *testing.T) {
 }
 
 func TestReferencesForNamesOnlyAPersonalSkillWithANativeRow(t *testing.T) {
-	rows := []SessionSkill{{Name: "Long", Native: true, Invocation: "Use the Long skill."}, {Name: "other"}}
+	rows := []SessionSkill{{Name: "Long", Native: true, Invocation: "Use the Long skill.", LibraryItem: "1"}, {Name: "other", LibraryItem: "2"},
+		{Name: "same", Native: true, Invocation: "Use the repo's same skill."}}
 	skills := []skillbuddy.Skill{{ID: "library:1", Name: "long", Source: "personal"}, {ID: "library:2", Name: "other", Source: "personal"},
-		{ID: "builtin:x", Name: "Long", Source: "builtin"}}
+		{ID: "builtin:x", Name: "Long", Source: "builtin"}, {ID: "library:3", Name: "same", Source: "personal"}}
 	referencesFor(rows, skills)
-	if skills[0].Reference != "Use the Long skill." || skills[1].Reference != "" || skills[2].Reference != "" {
+	// The project's own skill of the same name has no library item, so the
+	// library skill is not named by it.
+	if skills[0].Reference != "Use the Long skill." || skills[1].Reference != "" || skills[2].Reference != "" || skills[3].Reference != "" {
 		t.Fatalf("%+v", skills)
 	}
 }

@@ -216,8 +216,8 @@ test('pendingLine says how many Active skills have not arrived and why', () => {
   assert.equal(tail('failed'), ' Skill sync failed there.')
   assert.equal(tail('needs-update'), ' Update reet on this machine.')
   assert.equal(tail('needs-newer-controller'), ' Update this controller.')
-  assert.equal(tail('synced'), ' They are installed, but not in a folder Codex reads.')
-  assert.equal(tail(''), ' They are installed, but not in a folder Codex reads.')
+  // No reason of its own: the lead alone, since the skills may be installed elsewhere or not held at all.
+  for (const quiet of ['ok', 'removing', 'synced', '']) assert.equal(tail(quiet), '')
 })
 
 test('changedLine says what changed since the session started and what to do about it', () => {

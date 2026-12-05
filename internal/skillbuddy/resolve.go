@@ -116,7 +116,7 @@ func Resolve(ctx MatchContext, catalogue []Skill, prefs SkillPreferences) Resolu
 	recommended := Recommend(c.Task, ctx.Stage, catalogue)
 	// A stage the task names stands in for pins and tags only: Recommend keeps
 	// the caller's stage and its own reading of the task.
-	if c.Stage == "" {
+	if c.Stage == "" && !c.NoStageFromTask {
 		c.Stage = stageFromTask(c.Task)
 	}
 	score := map[string]int{}

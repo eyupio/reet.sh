@@ -253,21 +253,22 @@ func (s *server) buddyFlagUnloadable(uid int64, skills []skillbuddy.Skill) {
 	}
 }
 
-// referencesFor sets Reference on each personal skill whose name equals, without
-// regard to case, the name of a row the agent loads natively, to that row's
-// sentence. A built-in or community skill is never named this way.
+// referencesFor sets Reference on each personal skill that a row the agent loads
+// natively holds as that library item, to that row's sentence. A row for the
+// project's own same-named skill has no library item and names nothing, and a
+// built-in or community skill is never named this way.
 func referencesFor(rows []SessionSkill, skills []skillbuddy.Skill) {
 	named := map[string]string{}
 	for _, row := range rows {
-		if row.Native && row.Invocation != "" {
-			if k := strings.ToLower(row.Name); named[k] == "" {
-				named[k] = row.Invocation
+		if row.Native && row.Invocation != "" && row.LibraryItem != "" {
+			if id := "library:" + row.LibraryItem; named[id] == "" {
+				named[id] = row.Invocation
 			}
 		}
 	}
 	for i := range skills {
 		if skills[i].Source == "personal" {
-			skills[i].Reference = named[strings.ToLower(skills[i].Name)]
+			skills[i].Reference = named[skills[i].ID]
 		}
 	}
 }

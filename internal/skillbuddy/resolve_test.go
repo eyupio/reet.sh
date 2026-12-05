@@ -113,6 +113,19 @@ func TestAStagePinAppliesInAChatThatNamesTheStage(t *testing.T) {
 	}
 }
 
+func TestACallThatTurnsOffTheStageGuessKeepsStagePinsOut(t *testing.T) {
+	prefs := SkillPreferences{Pins: []SkillPin{{SkillID: "library:rev", Stage: "review"}}}
+	cat := []Skill{{ID: "library:rev", Source: "personal"}}
+	got := Resolve(MatchContext{Task: "please review this change", NoStageFromTask: true}, cat, prefs)
+	if !got.UsedDefault {
+		t.Fatalf("a stage pin applied without a stage: %v", ids(got.Skills))
+	}
+	got = Resolve(MatchContext{Task: "please review this change"}, cat, prefs)
+	if got.UsedDefault || !equal(ids(got.Skills), []string{"library:rev"}) {
+		t.Fatalf("the guess no longer applies: %v", ids(got.Skills))
+	}
+}
+
 func TestATaskNamingTwoStagesNamesNone(t *testing.T) {
 	for task, want := range map[string]string{
 		"please review this change":    "review",

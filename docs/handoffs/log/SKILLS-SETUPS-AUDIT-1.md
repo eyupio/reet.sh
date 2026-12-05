@@ -35,7 +35,7 @@ Findings that concern security are not in these files. They were reported privat
   how it was checked, the tables (what each agent reads against what reet writes, every setup mechanism, what each
   Factory action does to a stage's skills, a new machine step by step), what was found sound, what was not checked, and
   the eight decisions the plans assume.
-- `docs/superpowers/plans/2026-12-05-audit-1-skills-reach-machines.md` to `…-audit-7-surfaces-and-clean-up.md`: one
+- `docs/superpowers/plans/2026-12-05-audit-a-skills-reach-machines.md` to `…-audit-g-surfaces-and-clean-up.md`: one
   plan per area, each able to ship alone, each task naming the findings it closes.
 
 **Decisions waiting for the owner.** The plans are written for a default answer to each of eight questions (D1 to D8 in

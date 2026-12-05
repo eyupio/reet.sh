@@ -98,7 +98,7 @@ What follows from the table:
 
 ## Findings
 
-### 1. Skills reaching machines (plan 1)
+### 1. Skills reaching machines (plan A)
 
 **A-1 High (ran). In single-token or open mode no machine can install any skill.** The poll hands the machine its
 list, and every download answers 403: the revision route sits behind a check written for browsers,
@@ -148,7 +148,7 @@ How long a change takes to reach a machine (nothing is pushed and no time is sho
 | Failed install | retried after 5 s, doubling to 5 minutes; Retry ends the wait | |
 | Paused, or `allow-apply` off | never, until switched back | "Paused by you" or blocked |
 
-### 2. The library and the ways into it (plan 2)
+### 2. The library and the ways into it (plan B)
 
 **B-1 High (ran twice on the store side, read on the connector side). Keep or Archive of a skill found on a machine never
 lands unless its name meets the rule for public pages.** The connector marks a skill valid with
@@ -185,7 +185,7 @@ and docs say it only saves a private copy.** `recordLibraryPrivateRevision` crea
 | B-17 | Low | `/library` is a second, thinner status page beside Skills, and its status change leaves no Activity record (G-8, ran). | `web/src/lib/Library.svelte`, `internal/api/canonical_library.go:105-118` | ran |
 | B-19 | Low | No test covers: Keep of a loosely named skill, restore of an archived skill, the status a machine import lands in, a rename's history. | `internal/store` tests | read |
 
-### 3. Setups (plan 3)
+### 3. Setups (plan C)
 
 **C-1 High (read twice). No setup is ever kept on the controller.** A pushed profile is a name, revision ids and
 digests (`internal/api/setup_profiles.go:56-83`); the page itself says "The synced profile is metadata, not the
@@ -227,7 +227,7 @@ Every setup mechanism and its state:
 | Fleet setup copy | Global instruction files and a narrower settings list, four agents | Controller memory 15 minutes; a table until the copy settles | web only | finished; needs a live source each time |
 | Library types for settings and agent definitions | One settings file or one agent definition | Private bundle storage | raw API only | stub (C-7) |
 
-### 4. Skills in sessions (plan 4)
+### 4. Skills in sessions (plan D)
 
 **D-1 High (read twice; agent side confirmed by H). The session picker lists shared-folder skills as "On this
 machine" for Claude Code, which does not read that folder.** `isNative := agent == tool || agent == "agents"`
@@ -272,7 +272,7 @@ revision back, and the server answers 409 "This skill changed. Review its curren
 | D-21 | Low | reet gives a session no MCP tools of its own (`"mcpServers": []`), so "agents can call `reet_load_skill`" holds only where the person set it up by hand. Also E-11. | `internal/acpagent/spec.go:196` | read |
 | D-22 | Low | No test covers: a revision change after a draft, a pin save with a dead pin, selectors a chat cannot reach, what each agent really loads. | `internal/api/*_test.go` | read |
 
-### 5. Skills in the Factory (plan 5)
+### 5. Skills in the Factory (plan E)
 
 **E-1 High (ran). Skills attached automatically at approval are in the worker's prompt, but the Factory page shows
 them as suggestions, cannot remove them, and never records "Opening prompt prepared".** Receipts are written only when
@@ -333,7 +333,7 @@ Web and MCP for Factory skill actions:
 | Export, import or share a pathway or template | no | no |
 | Give a running worker a skill | no | no |
 
-### 6. Machines (plan 6)
+### 6. Machines (plan F)
 
 **F-1 High (ran twice). Four chat features the controller advertises never reach the connector's dispatcher.** The
 controller lists `acp-tool-details-v1`, `acp-model-catalogue-v1`, `acp-usage-v1` and `acp-background-v1`
@@ -381,7 +381,7 @@ A new machine, step by step ("up to speed with one command"):
 
 Windows: nothing works, and the docs say so consistently.
 
-### 7. Web, MCP, command line and docs (plan 7)
+### 7. Web, MCP, command line and docs (plan G)
 
 | Id | Sev | What happens | Where | How checked |
 | --- | --- | --- | --- | --- |
@@ -444,15 +444,15 @@ The plans are written for the first answer in each row. Each plan marks the task
 
 ## Plans
 
-Seven plans, one per area, each able to ship alone. Order of value: plan 1 and plan 6's first task first (they decide
-whether skills and chats work at all), then 2, 5, 4, 3, 7.
+Seven plans, one per area, each able to ship alone. A plan carries the letter of the findings it closes. Order of
+value: plan A and plan F's first task first (they decide whether skills and chats work at all), then B, E, D, C, G.
 
 | Plan | File | Covers |
 | --- | --- | --- |
-| 1 | `docs/superpowers/plans/2026-12-05-audit-1-skills-reach-machines.md` | A, L-3, L-4, H-1 to H-4 |
-| 2 | `docs/superpowers/plans/2026-12-05-audit-2-library-and-import.md` | B, L-2 |
-| 3 | `docs/superpowers/plans/2026-12-05-audit-3-setups.md` | C |
-| 4 | `docs/superpowers/plans/2026-12-05-audit-4-skills-in-sessions.md` | D |
-| 5 | `docs/superpowers/plans/2026-12-05-audit-5-skills-in-the-factory.md` | E |
-| 6 | `docs/superpowers/plans/2026-12-05-audit-6-machines.md` | F, L-1 |
-| 7 | `docs/superpowers/plans/2026-12-05-audit-7-surfaces-and-clean-up.md` | G, A-6, A-16, B-13, B-18, C-15 |
+| A | `docs/superpowers/plans/2026-12-05-audit-a-skills-reach-machines.md` | A, L-3, L-4, H-1 to H-4 |
+| B | `docs/superpowers/plans/2026-12-05-audit-b-library-and-import.md` | B, L-2 |
+| C | `docs/superpowers/plans/2026-12-05-audit-c-setups.md` | C |
+| D | `docs/superpowers/plans/2026-12-05-audit-d-skills-in-sessions.md` | D |
+| E | `docs/superpowers/plans/2026-12-05-audit-e-skills-in-the-factory.md` | E |
+| F | `docs/superpowers/plans/2026-12-05-audit-f-machines.md` | F, L-1 |
+| G | `docs/superpowers/plans/2026-12-05-audit-g-surfaces-and-clean-up.md` | G, A-6, A-16, B-13, B-18, C-15 |

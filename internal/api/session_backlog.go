@@ -118,6 +118,10 @@ func (s *server) sessionBacklogSave(w http.ResponseWriter, r *http.Request) {
 	if d.Chat {
 		validEffort = d.Effort == "" || terminalproto.ValidModel(d.Effort)
 	}
+	// A chat with no effort setting is stored without one.
+	if d.Chat && !terminalproto.ChatTakesEffort(d.Tool) {
+		d.Effort = ""
+	}
 	validTool := terminalproto.ValidToolV2(d.Tool) && validEffort
 	validModel := d.Model == "" || terminalproto.ValidModel(d.Model)
 	if !validTool || !validModel {
@@ -278,6 +282,10 @@ func (s *server) sessionBacklogStart(w http.ResponseWriter, r *http.Request) {
 	}
 	if d.Chat {
 		launch["structured"] = true
+		// Items saved before a chat's lack of effort was known may still hold one.
+		if !terminalproto.ChatTakesEffort(d.Tool) {
+			delete(launch, "effort")
+		}
 		if d.Provider != "" {
 			launch["provider"] = d.Provider
 		}

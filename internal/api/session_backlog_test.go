@@ -242,3 +242,23 @@ func TestBacklogItemTakesAProviderOnlyForAClineChat(t *testing.T) {
 		t.Fatalf("the source did not reach the launch: %+v", sent)
 	}
 }
+
+func TestBacklogClineChatCarriesNoEffort(t *testing.T) {
+	f := launchAPIFixture(t, clineProviderCaps(false))
+	in := map[string]any{"title": "Cline", "prompt": "Review the changes", "agentId": f.agent.ID, "dir": "/tmp", "tool": "cline", "chat": true, "effort": "high", "images": []any{}, "version": 0}
+	code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog", in)
+	if code != 201 || out["effort"] != "" {
+		t.Fatalf("save %d %s", code, raw)
+	}
+	// An item saved before this held an effort still starts, without it.
+	old, err := f.st.SaveSessionDraftFor(f.uid, store.SessionDraft{Title: "Old", Prompt: "Review the changes", AgentID: f.agent.ID, Dir: "/tmp", Tool: "cline", Effort: "high", Chat: true, Version: 0}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog/"+old.ID+"/start", map[string]any{"version": old.Version, "prompt": old.Prompt}); code != 200 {
+		t.Fatalf("start %d %s", code, raw)
+	}
+	if sent := f.sent(); len(sent) != 1 || sent[0].Effort != "" || !sent[0].Structured {
+		t.Fatalf("the effort reached the launch: %+v", sent)
+	}
+}

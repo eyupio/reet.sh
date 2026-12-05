@@ -531,3 +531,12 @@ func TestStageChoiceCheckSaysWhenTheEffortWasNotOffered(t *testing.T) {
 		t.Fatalf("nearest level: %s %q", check, note)
 	}
 }
+
+// A chat with no effort setting drops any effort, whatever the machine has
+// reported, so a stage on it starts on the agent's default.
+func TestAClineChatDropsItsEffortOnAnUnreportedMachine(t *testing.T) {
+	r := outcomeFixture(t)
+	if n, instead := r.s.effortNotReported(r.p.UserID, strings.Repeat("9", 48), "cline", "high"); !n || instead != "" {
+		t.Error("the effort was not dropped for a chat that has none", n, instead)
+	}
+}

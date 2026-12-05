@@ -46,6 +46,11 @@ func (s *Service) effortNotReported(uid int64, agentID, tool, effort string) (no
 	if effort == "" {
 		return false, ""
 	}
+	// A chat with no effort setting never takes one, whatever the machine has
+	// reported; the stage starts on the agent's default.
+	if !terminalproto.ChatTakesEffort(tool) {
+		return true, ""
+	}
 	reported, err := s.store.RemoteCapabilitiesFor(uid, agentID)
 	if err != nil {
 		return false, ""

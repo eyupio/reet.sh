@@ -161,7 +161,12 @@ func TestPrivateBootstrapRefusesUnauthenticatedInstances(t *testing.T) {
 }
 
 func TestPrivateBootstrapTokenModeUsesTheInstanceToken(t *testing.T) {
-	srv, _, agent, secret, _ := privateFixture(t, AuthToken, "fixture-instance-token")
+	srv, st, _, _, _ := privateFixture(t, AuthToken, "fixture-instance-token")
+	uid, _ := st.DefaultOwner()
+	agent, secret, err := st.EnrollSyncAgent(uid, "token-box", "test") // labelled token
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv.s.private = &fakePrivateTransport{address: "tc-token-mode-capability"}
 	ts := httptest.NewServer(srv)
 	defer ts.Close()

@@ -121,11 +121,17 @@ func (s *server) adminUserDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ids, _ := s.st.UserSessionIDs(target.ID)
+	machines, _ := s.st.SyncAgentsFor(target.ID)
 	if err := s.st.DeleteUser(target.ID); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
 	s.endSessions(ids)
+	if s.terminals != nil {
+		for _, a := range machines {
+			s.terminals.Revoke(target.ID, a.ID)
+		}
+	}
 	s.eventRequest(r, "user-delete", "", map[string]any{"name": target.Name, "email": target.Email})
 	w.WriteHeader(http.StatusNoContent)
 }

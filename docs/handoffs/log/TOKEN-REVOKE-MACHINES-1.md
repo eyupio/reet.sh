@@ -11,8 +11,10 @@ What changed.
   personal token that was not sent or is no longer valid. Run reet agent enroll --again on it with a code from Machines,
   Add a machine." when it is false. The software mirror is unchanged: the connector sends no token there.
 - `cutTokenMachines` ends the live connections of every token-enrolled machine of an account. It runs after a token is
-  revoked and after each of the three places an administrator revokes a user's tokens (disable, password reset, revoke).
-  A machine whose own token is still live reconnects by itself; one whose token was revoked fails at hello and stops.
+  revoked, after each of the three places an administrator revokes a user's tokens (disable, password reset, revoke)
+  and after a password is reset by link. A machine whose own token is still live reconnects by itself; one whose token
+  was revoked is refused when it reconnects and stops.
+- Deleting a user ends the connections of that user's machines.
 - Removing a machine enrolled with a personal token adds `REMOVE_TOKEN_NOTE` (`web/src/lib/machines.ts`) to the
   confirmation in `MachineFleet.svelte`.
 - Test fixtures that stand in for a machine on a private route are enrolled by code (`privateFixture`, the Gaffer
@@ -23,6 +25,9 @@ Checked.
 - `TestATokenEnrolledMachineStopsWithItsTokenOnThePrivateListenerToo` failed on the secret-alone hello, the surviving
   connection and the revoked token, and passes. `TestPrivateBootstrapTokenModeUsesTheInstanceToken` now also checks that a
   private hello by secret alone still works in instance-token mode.
+- Added tests: a token-enrolled machine is cut after a password reset by link, and after each admin disable, reset,
+  revoke and delete; private control and terminal data answer 403 without the token and pass the check with it; a
+  token-labelled machine in instance-token mode, and a machine enrolled from a browser, say hello by id and secret alone.
 - The whole `internal/api` package passes; `web/src/lib/machines.test.mjs` and `npm run check` pass.
 
 Not checked.

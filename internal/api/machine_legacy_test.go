@@ -224,3 +224,116 @@ func TestATokenEnrolledMachineStopsWithItsTokenOnThePrivateListenerToo(t *testin
 		t.Errorf("another live token of the account: %d", code)
 	}
 }
+
+// connectedTokenMachine enrols a machine of the account the way a personal
+// token does and connects it to the broker.
+func connectedTokenMachine(t *testing.T, srv *Server, st *store.Store, uid int64, host string) *terminalbroker.Peer {
+	t.Helper()
+	a, _, err := st.EnrollSyncAgent(uid, host, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := st.BeginRemoteConnectionFor(uid, a.ID, terminalbroker.ID(), worktreeCaps("claude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := srv.s.terminals.Connect(uid, a.ID, record.Generation, true, func(context.Context, terminalproto.Message) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestATokenEnrolledMachineIsCheckedAgainAfterEveryRevocation(t *testing.T) {
+	routes := []struct {
+		name, method, path, body string
+		want                     int
+	}{
+		{"disable", "PATCH", "/api/v2/admin/users", `{"id":%d,"disabled":true}`, 200},
+		{"password reset", "POST", "/api/v2/admin/users/reset", `{"id":%d}`, 200},
+		{"revoke tokens", "POST", "/api/v2/admin/users/revoke", `{"id":%d}`, 204},
+		{"delete", "DELETE", "/api/v2/admin/users?id=%d", ``, 204},
+	}
+	for _, rt := range routes {
+		t.Run(rt.name, func(t *testing.T) {
+			srv, st, _, _, _ := privateFixture(t, AuthAccounts, "")
+			owner, _ := st.DefaultOwner()
+			cookie := terminalLogin(t, st, owner)
+			hash, _ := auth.HashPassword("long-enough-password")
+			sam, err := st.CreateUser("sam@example.com", "Sam", "member", hash)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := connectedTokenMachine(t, srv, st, sam.ID, "sam-box")
+			id := strconv.FormatInt(sam.ID, 10)
+			path := strings.Replace(rt.path, "%d", id, 1)
+			body := strings.Replace(rt.body, "%d", id, 1)
+			r := httptest.NewRequest(rt.method, path, strings.NewReader(body))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Origin", "https://reet.example")
+			r.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, r)
+			if w.Code != rt.want {
+				t.Fatalf("%s: %d %s", rt.name, w.Code, w.Body.String())
+			}
+			select {
+			case <-p.Done():
+			default:
+				t.Errorf("the machine's connection outlived the %s", rt.name)
+			}
+		})
+	}
+}
+
+// privateStatus sends a plain request to a private route and reports the
+// status and body; without a WebSocket upgrade a request that gets past the
+// checks is refused with something other than the token sentence.
+func privateStatus(srv *Server, path, id, secret, token string) (int, string) {
+	req := httptest.NewRequest("GET", "http://private.invalid"+path, nil)
+	req.Header.Set("X-Reet-Agent", id)
+	req.Header.Set("X-Reet-Agent-Key", secret)
+	req.Header.Set("X-Reet-Version", "test")
+	if token != "" {
+		req.Header.Set("X-Reet-Token", token)
+	}
+	rec := httptest.NewRecorder()
+	srv.s.privateHandler().ServeHTTP(rec, req.WithContext(privateconn.WithPrivateTransport(req.Context())))
+	return rec.Code, rec.Body.String()
+}
+
+func TestATokenEnrolledMachineSendsItsTokenOnPrivateControlAndTerminalData(t *testing.T) {
+	srv, st, _, _, ownerToken := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	a, secret, err := st.EnrollSyncAgent(uid, "token-box", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/private/v1/control", "/private/v1/terminal/data"} {
+		if code, body := privateStatus(srv, path, a.ID, secret, ""); code != 403 || !strings.Contains(body, tokenRefusal) {
+			t.Errorf("%s without a token: %d %s", path, code, body)
+		}
+		if code, body := privateStatus(srv, path, a.ID, secret, ownerToken); strings.Contains(body, tokenRefusal) {
+			t.Errorf("%s with its live token: %d %s", path, code, body)
+		}
+	}
+}
+
+func TestAMachineEnrolledFromABrowserIsNotAskedForATokenOnAPrivateConnection(t *testing.T) {
+	srv, st, _, _, _ := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	a, secret, err := st.EnrollSyncAgentVia(uid, "browser-box", "test", "", store.EnrolledBySession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "http://private.invalid/private/v1/hello", strings.NewReader(handshakeBody(t, strings.Repeat("s", 32), healthOnlyCapabilities())))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Reet-Agent", a.ID)
+	req.Header.Set("X-Reet-Agent-Key", secret)
+	req.Header.Set("X-Reet-Version", "test")
+	rec := httptest.NewRecorder()
+	srv.s.privateHandler().ServeHTTP(rec, req.WithContext(privateconn.WithPrivateTransport(req.Context())))
+	if rec.Code != 200 {
+		t.Fatalf("private hello by id and secret alone: %d %s", rec.Code, rec.Body.String())
+	}
+}

@@ -144,3 +144,31 @@ func TestCommandsRequireTheNegotiatedCapability(t *testing.T) {
 		})
 	}
 }
+
+// A read or set whose answer lists the chat's source keeps it with the session.
+func TestControlsReadBackRecordsTheSource(t *testing.T) {
+	b, _, uid, agent := chatFixtureScript(t, nil, func(c *terminalproto.Capabilities) {
+		c.AgentsV2, c.ACPLiveControls, c.ACPProvider = true, true, true
+		c.Tools = []string{"cline"}
+		entries := []terminalproto.ACPAgent{{Tool: "cline", Adapter: "cline", State: "available", MinimumVersion: "3.0.74", History: true, Model: true, Approval: true}}
+		c.ACPAgents = &entries
+	}, nil, func(m terminalproto.Message) (terminalproto.Body, bool) {
+		switch m.Body.(type) {
+		case terminalproto.Create:
+			return terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: "1793848855723_8zvJS_cli"}, true
+		case *terminalproto.ACPControl:
+			return terminalproto.ACPControlResult{Controls: terminalproto.ACPControls{Model: "m", Options: []terminalproto.ACPSetting{{ID: "provider", Category: "provider", Current: "openrouter", Values: []string{"openrouter", "cline-pass"}}}}}, true
+		}
+		return nil, true
+	})
+	s, err := b.Create(t.Context(), uid, agent, ID(), terminalproto.Create{Title: "Source", Cols: 100, Rows: 30, Tool: "cline", Structured: true, Dir: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.ChatControl(t.Context(), uid, s.ID, terminalproto.ACPControl{Action: "get"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := b.st.TerminalSessionFor(uid, s.ID); got.Provider != "openrouter" {
+		t.Fatalf("source not kept: %+v", got)
+	}
+}

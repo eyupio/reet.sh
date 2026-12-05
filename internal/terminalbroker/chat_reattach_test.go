@@ -699,3 +699,35 @@ func TestReattachArchivedWinsOverEnded(t *testing.T) {
 		})
 	}
 }
+
+func TestReattachSendsTheSourceOnlyToAMachineThatKeepsIt(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		t.Run(map[bool]string{false: "without", true: "with"}[keep], func(t *testing.T) {
+			b, p, uid, agent, machine := switchFixtureCaps(t, func(c *terminalproto.Capabilities) {
+				c.ChatReattach, c.ACPAgentReattach, c.AgentsV2, c.Launch = true, true, true, true
+				c.ACPLiveControls, c.ACPProvider, c.ACPProviderKeep = true, true, keep
+				c.Tools = []string{"cline"}
+				c.ACPAgents = &[]terminalproto.ACPAgent{{Tool: "cline", Adapter: "cline", State: "available", MinimumVersion: "3.0.74", History: true, Model: true, Approval: true, Reattach: true}}
+			})
+			machine.createID = "1793848855723_8zvJS_cli"
+			s, err := b.Create(t.Context(), uid, agent, ID(), terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "cline", Structured: true, Dir: "/tmp"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := b.st.RecordTerminalProviderFor(uid, s.ID, "openrouter"); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.st.ObserveTerminalStateFor(uid, agent, s.ID, p.Generation, terminalproto.Lost, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.ReattachChat(t.Context(), uid, s.ID, false); err != nil {
+				t.Fatal(err)
+			}
+			sent := reattachSent(machine)
+			want := map[bool]string{false: "", true: "openrouter"}[keep]
+			if len(sent) != 1 || sent[0].Provider != want {
+				t.Fatalf("sent %+v, want provider %q", sent, want)
+			}
+		})
+	}
+}

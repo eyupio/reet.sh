@@ -58,10 +58,19 @@ func (b *Broker) ChatControl(ctx context.Context, uid int64, session string, in 
 	}
 	readOrSet := in.Action == "set" || in.Action == "get"
 	if readOrSet && !answer.Controls.Configuring {
-		effort := ""
+		effort, provider := "", ""
 		for _, o := range answer.Controls.Options {
-			if o.Category == "thought_level" {
+			switch o.Category {
+			case "thought_level":
 				effort = o.Current
+			case "provider":
+				provider = o.Current
+			}
+		}
+		// Only a confirmed source is kept; a chat that listed none leaves the recorded one.
+		if provider != "" {
+			if err = b.st.RecordTerminalProviderFor(uid, session, provider); err != nil {
+				return *answer, err
 			}
 		}
 		if err = b.st.RecordTerminalControlsFor(uid, session, answer.Controls.Model, effort); err != nil {

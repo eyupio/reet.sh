@@ -181,6 +181,10 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 			in.Effort = s.Effort
 		}
 	}
+	// A switch to the terminal sends none: the TUI keeps its own source, and the row keeps ours for the way back.
+	if to == terminalproto.SessionModeChat && caps.Capabilities.ACPProviderKeep && terminalproto.ToolTakesProvider(s.Tool) && terminalproto.ValidProvider(s.Provider) {
+		in.Provider = s.Provider
+	}
 	if terminalproto.ValidTitle(s.Title) {
 		in.Title = s.Title
 	}

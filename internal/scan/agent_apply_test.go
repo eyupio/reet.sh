@@ -39,7 +39,7 @@ func TestAgentAllowApplyToggle(t *testing.T) {
 	if loaded, err := loadAgentConfig(config); err != nil || !loaded.AllowApply {
 		t.Fatalf("on was not saved: %+v %v", loaded, err)
 	}
-	if !strings.Contains(out.String(), "Remote apply enabled locally") {
+	if !strings.Contains(out.String(), "This machine will follow your library: Active skills are installed, Archived and Deleted ones are removed, with a backup beside the skills folder.") || strings.Contains(out.String(), "approve") {
 		t.Fatalf("on: %q", out.String())
 	}
 

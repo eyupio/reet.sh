@@ -15,7 +15,7 @@ func parseAgentApply(args []string, out io.Writer) (string, []string, error) {
 	for _, arg := range args {
 		help := arg == "-h" || arg == "--help" || arg == "-help"
 		if help {
-			fmt.Fprintln(out, agentApplyUsage+"\nAllow or refuse plans approved in the web UI to change this enrolled machine's skills (off by default).\nScans and previews work either way. A running agent picks up the change on its next job.")
+			fmt.Fprintln(out, agentApplyUsage+"\nAllow or refuse reet changing this enrolled machine's skills (off by default).\nWhen it is on, this machine follows your library: Active skills are installed, Archived and Deleted ones are removed, with a backup. Scans work either way. A running agent picks up the change on its next poll.")
 			return "", nil, flag.ErrHelp
 		}
 	}
@@ -28,7 +28,7 @@ func parseAgentApply(args []string, out io.Writer) (string, []string, error) {
 
 // runAgentAllowApply flips the machine's local opt-in. It is deliberately only
 // reachable through a command on the machine itself, never from the controller:
-// that is what stops an approved plan gaining write access on its own.
+// that is what stops the controller gaining write access on its own.
 func runAgentAllowApply(c agentConfig, config, mode string, out io.Writer) error {
 	switch mode {
 	case "on", "off":
@@ -37,9 +37,9 @@ func runAgentAllowApply(c agentConfig, config, mode string, out io.Writer) error
 			return err
 		}
 		if c.AllowApply {
-			fmt.Fprintf(out, "Remote apply enabled locally for %s. Plans you approve in the web UI can now change this machine's skills; removals are backed up beside the skills folder.\n", c.Host)
+			fmt.Fprintf(out, "Remote apply enabled locally for %s. This machine will follow your library: Active skills are installed, Archived and Deleted ones are removed, with a backup beside the skills folder.\n", c.Host)
 		} else {
-			fmt.Fprintf(out, "Remote apply disabled for %s. Scans and previews still work; approved plans wait until you turn it on again.\n", c.Host)
+			fmt.Fprintf(out, "Remote apply disabled for %s. Scans still work; this machine's skills are left as they are until you turn it on again.\n", c.Host)
 		}
 		return nil
 	default:

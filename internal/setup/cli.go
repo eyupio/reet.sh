@@ -32,7 +32,7 @@ func Run(args []string, out io.Writer, remote ...ProfileRemote) error {
        reet setup list [--json] [--dir DIR]
        reet setup inspect [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE]
        reet setup restore [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH] [--probe-versions] [--inspect-installation] [--apply] [--resume JOURNAL] [--on-conflict skip|replace] [--conflict PATH=skip|replace]...
-       reet setup verify [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH] [--probe-versions] [--inspect-installation]
+       reet setup verify [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH] [--machine NAME] [--probe-versions] [--inspect-installation]
        reet setup rollback (--journal FILE | --last) [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH]
        reet setup journals [--json] [--dir DIR]
        reet setup health [--json] [--project PATH] [--probe-versions] [--inspect-installation]
@@ -412,7 +412,7 @@ func runVerify(args []string, out io.Writer) error {
 		return err
 	}
 	if (*profile == "") == (f.NArg() != 1) {
-		return fmt.Errorf("usage: reet setup verify [--profile NAME | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH] [--probe-versions] [--inspect-installation]")
+		return fmt.Errorf("usage: reet setup verify [--profile NAME | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH] [--machine NAME] [--probe-versions] [--inspect-installation]")
 	}
 	passphrase, err := readSetupPassphrase(*passwordFile, false, os.Stderr)
 	if err != nil {
@@ -1203,7 +1203,7 @@ func render(out io.Writer, r Report) error {
 		mode += "; application version probes enabled"
 	}
 	if r.ExportPolicies {
-		mode += "; export policy declared, no export implemented"
+		mode += "; export policy declared"
 	}
 	if _, err := fmt.Fprintf(out, "AI agent setup inventory (%s/%s)\n%s; no values are read by this inventory.\n", r.OS, r.Architecture, mode); err != nil {
 		return err

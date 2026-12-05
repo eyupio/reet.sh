@@ -47,6 +47,14 @@ Discover, save and restore agent setups.
 - `reet setup backup --preview` — Preview files selected for a snapshot.
 - `reet setup restore` — Press e to select a snapshot or profile.
 - `reet setup rollback` — Press e to select a journal or profile.
+- `reet setup inspect` — Press e to select a snapshot or profile; reads its header.
+- `reet setup verify` — Press e to select a snapshot or profile; compares it with this machine.
+- `reet setup journals` — List local apply and rollback records.
+- `reet setup health` — Local evidence and sign-in guidance for each agent.
+- `reet setup fetch` — Press e to add --s3 and a snapshot to download.
+- `reet setup remote list` — Read the configured S3 snapshot prefix; test, delete and prune manage it.
+- `reet setup prune` — Press e to add --keep N; previews old local snapshots to remove.
+- `reet setup support` — Per-agent component and restore support.
 
 ## reet agent
 
@@ -54,6 +62,18 @@ Enroll a machine and manage its local agent.
 
 - `reet agent enroll` — Enroll with a controller.
 - `reet agent status` — This machine's enrollment and daemon.
+- `reet agent run` — Report this machine's skills and follow your library; backgrounds by default.
+- `reet agent start` — Start the background agent.
+- `reet agent stop` — Stop the background agent.
+- `reet agent restart` — Restart the background agent.
+- `reet agent allow-apply status` — Whether reet may install and remove skills here; on or off changes it.
+- `reet agent restore --list` — List skill backups kept on this machine; add a name to restore one.
+- `reet agent lock status` — Whether this machine is locked; agent lock and agent unlock change it.
+- `reet agent follow-moves status` — Whether this machine follows a moved controller; on or off changes it.
+- `reet agent terminal status` — This machine's terminal access; setup, enable or disable changes it.
+- `reet agent service status` — The system service that keeps the agent running; install or uninstall changes it.
+- `reet agent set-server` — Press e to add the new controller URL.
+- `reet agent skill import` — Press e to add --agent and --name; sends one skill to reet for review.
 
 ## reet terminal
 

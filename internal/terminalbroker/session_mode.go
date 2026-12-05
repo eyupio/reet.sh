@@ -396,8 +396,9 @@ func (p *Peer) adoptLateChat(session string, changed *terminalproto.SessionChang
 		return
 	}
 	s.Structured = true
-	p.b.resetSwitchedAgentMode(p.key.uid, s)
+	// The ring first: a reader that sees the row as a chat must find its ring, and the store write is slow.
 	p.b.restoreSwitchedChat(p.key.uid, s)
+	p.b.resetSwitchedAgentMode(p.key.uid, s)
 }
 
 // resetSwitchedAgentMode stores the mode a chat opened by a switch really

@@ -64,3 +64,15 @@ Not built. Antigravity (it reads the shared folder only from version 1.5.16 and 
 check first); comparing the installed copy's digest with the library's revision (Skills already shows a machine that is
 behind); a new connector report. A built-in skill is never held by reference. The inventory also records a `codex`
 folder (`.codex/skills`); the table follows the plan (`agents` for Codex) until plan A's Reads table decides.
+
+Review fix (Attach an automatically matched large skill only where its agent can read it). `addStageSkill` used
+`stageSkill` for every resolver match, so a multi-file or large personal skill matched by a tag or named in the crew's
+verify skills was held by reference with no reach check, and a stage could then fail at launch for a skill the person
+never chose for it. Now `resolveStageSkills(uid, objective, sessions, where stageWhere)` takes where the outcome runs
+(`stageWhere{host, tool}`: `outcomeWhere` from the project's machine and the outcome's agent at a start,
+`existingOutcomeWhere` from the saved outcome when pipelines are added); a matched skill with `Mode` installed is
+attached only when `stageSkillReachOn(uid, host, tool, name)` (the host half of `stageSkillReach`, new) is empty for the
+stage's own `Tool`, else the outcome's, and is otherwise skipped as a skill that does not fit is. A pin is still
+attached unchecked (`skillbuddy.PinnedReason`, new, tells it apart): its stage's agent may be chosen later and the
+launch judges it. With no machine or agent known yet, a matched large skill is skipped. Pathway and crew saves accept a
+large or multi-file skill, since the launch check covers reach. Test: `TestAMatchedLargeSkillIsAttachedOnlyWhereItsAgentCanReadIt`.

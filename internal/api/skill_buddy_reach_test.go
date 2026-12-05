@@ -281,8 +281,76 @@ func TestALargeSkillCanBePinned(t *testing.T) {
 	}
 	// Attached at approval, by reference.
 	sessions := []gaffer.OutcomeSession{{Title: "Export", Prompt: "Add the export endpoint.", Stages: []gaffer.OutcomeStageInput{{Kind: "code"}, {Kind: "review"}}}}
-	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions)
+	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, stageWhere{})
 	if got := sessions[0].Stages[1].Skills; len(got) != 1 || got[0].ID != big || got[0].Mode != skillbuddy.ModeInstalled || got[0].Instructions != "" {
 		t.Fatalf("the pin at approval: %+v", got)
+	}
+}
+
+// A large or multi-file skill that reaches a stage by a match (the crew's
+// verify skills, a tag) is attached only where the stage's agent reads its
+// installed copy on the outcome's machine; elsewhere it is skipped, as a skill
+// that does not fit is, and the stage starts without it. A pin is attached
+// either way: the launch judges it.
+func TestAMatchedLargeSkillIsAttachedOnlyWhereItsAgentCanReadIt(t *testing.T) {
+	f := launchAPIFixture(t, startCaps())
+	ledger := librarySkillWithFiles(t, f.st, f.uid, "ledger-check", "Check the ledger.", skillbundle.ContentFile{Path: "notes.md", Data: []byte("Notes.\n")})
+	if code, _, raw := f.do(t, f.cookie, "PUT", "/api/v2/gaffer/crew", map[string]any{"verifySkills": []string{ledger}}); code != 200 {
+		t.Fatalf("a multi-file verify skill was not saved: %d %s", code, raw)
+	}
+	pinned := librarySkillWithFiles(t, f.st, f.uid, "pinned-audit", "Audit it.", skillbundle.ContentFile{Path: "notes.md", Data: []byte("Notes.\n")})
+	body, _ := json.Marshal(skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{{SkillID: pinned, Stage: "review"}}})
+	if code, _, raw := f.do(t, f.cookie, "PUT", "/api/v2/profile/skill-preferences", string(body)); code != 200 {
+		t.Fatalf("pin: %d %s", code, raw)
+	}
+	plan := func() []gaffer.OutcomeSession {
+		sessions := []gaffer.OutcomeSession{{Title: "Export", Prompt: "Add the export endpoint.", Criteria: []string{"It exports."}, Stages: []gaffer.OutcomeStageInput{{Kind: "code"}, {Kind: "review"}, {Kind: "pr"}}}}
+		f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, stageWhere{host: f.agent.Host, tool: "claude"})
+		return sessions
+	}
+	verifyOf := func(sessions []gaffer.OutcomeSession) gaffer.OutcomeStageInput {
+		for _, st := range sessions[0].Stages {
+			if st.Kind == "verify" {
+				return st
+			}
+		}
+		t.Fatalf("no verify stage: %+v", sessions[0].Stages)
+		return gaffer.OutcomeStageInput{}
+	}
+	sessions := plan()
+	if got := verifyOf(sessions).Skills; len(got) != 0 {
+		t.Fatalf("a matched skill the agent cannot read was attached: %+v", got)
+	}
+	if got := sessions[0].Stages[1].Skills; len(got) != 1 || got[0].ID != pinned || got[0].Mode != skillbuddy.ModeInstalled {
+		t.Fatalf("the pin was not held by reference: %+v", got)
+	}
+	// A stage with no skills starts.
+	starter := outcomeStarter{f.srv.s}
+	launch := gaffer.OutcomeLaunch{AgentID: f.agent.ID, RequestID: terminalbroker.ID(), Title: "Verify", Tool: "claude", Dir: "/tmp", Trust: true, Prompt: "Verify the export."}
+	profile, err := f.st.ProfileFor(f.uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile.ChatAgents = map[string]bool{"claude": true}
+	if err = f.st.SaveProfileFor(f.uid, profile); err != nil {
+		t.Fatal(err)
+	}
+	if session, _, err := starter.StartOutcomeSession(t.Context(), f.uid, launch); err != nil || session == "" {
+		t.Fatalf("the stage without the skill did not start: %v", err)
+	}
+	// Elsewhere, or for an agent reet does not check, it is skipped too.
+	other := []gaffer.OutcomeSession{{Title: "Export", Prompt: "Add the export endpoint.", Criteria: []string{"It exports."}, Stages: []gaffer.OutcomeStageInput{{Kind: "code"}}}}
+	f.srv.s.resolveStageSkills(f.uid, "Export the data", other, stageWhere{})
+	if got := verifyOf(other).Skills; len(got) != 0 {
+		t.Fatalf("a matched skill was attached with no machine known: %+v", got)
+	}
+	installOnMachine(t, f, f.agent.Host, "claude", "ledger-check")
+	if got := verifyOf(plan()).Skills; len(got) != 1 || got[0].ID != ledger || got[0].Mode != skillbuddy.ModeInstalled || got[0].Instructions != "" {
+		t.Fatalf("an installed matched skill was not held by reference: %+v", got)
+	}
+	opencode := []gaffer.OutcomeSession{{Title: "Export", Prompt: "Add the export endpoint.", Criteria: []string{"It exports."}, Stages: []gaffer.OutcomeStageInput{{Kind: "code"}}}}
+	f.srv.s.resolveStageSkills(f.uid, "Export the data", opencode, stageWhere{host: f.agent.Host, tool: "opencode"})
+	if got := verifyOf(opencode).Skills; len(got) != 0 {
+		t.Fatalf("a skill installed for Claude Code was attached for OpenCode: %+v", got)
 	}
 }

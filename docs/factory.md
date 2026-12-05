@@ -748,7 +748,9 @@ A pathway is your own ordered line of stages, kept on your account and used inst
 to 12 stages: the eight built-in ones (once each) and stages of your own, each with a name and a prompt. Every stage
 runs on a crew tier or a named model, and can carry up to 2 skills and a prompt of its own. A skill too large to paste
 into a prompt, or with files beside its SKILL.md, is used through its installed copy on the stage's machine; a stage
-whose agent cannot read that copy is not started and says why (see [Skill Buddy](skill-buddy.md#factory-stages)).
+whose agent cannot read that copy is not started and says why (see [Skill Buddy](skill-buddy.md#factory-stages)). A
+pathway or the crew's verify skills can be saved with such a skill, since the start checks it; one that reaches a
+stage by a tag or as a verify skill is attached only where the stage's agent already reads it on the outcome's machine.
 
 ![The pathway editor in dark mode, with a line of stages on the canvas](images/ui/pathways/editor-dark.png)
 

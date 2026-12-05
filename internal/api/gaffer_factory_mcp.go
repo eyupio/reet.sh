@@ -841,11 +841,11 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		if perr != nil {
 			return nil, perr
 		}
-		objective := ""
+		objective, where := "", stageWhere{}
 		if existing, e := s.gafferProviders.Outcome(uid, id); e == nil {
-			objective = existing.Objective
+			objective, where = existing.Objective, s.existingOutcomeWhere(uid, existing.AgentID, existing.Tool)
 		}
-		s.resolveStageSkills(uid, objective, pipelines)
+		s.resolveStageSkills(uid, objective, pipelines, where)
 		o, err = s.gafferProviders.AddPipelines(uid, id, gaffer.AddPipelinesInput{Confirmed: true, Sessions: pipelines})
 		delivery = slices.ContainsFunc(pipelines, func(p gaffer.OutcomeSession) bool { return len(p.Criteria) > 0 })
 		if err == nil {
@@ -1318,7 +1318,7 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 	if err != nil {
 		return in, "", false, false, err
 	}
-	s.resolveStageSkills(uid, objective, pipelines)
+	s.resolveStageSkills(uid, objective, pipelines, s.outcomeWhere(uid, str("project_id"), str("agent")))
 	in = gaffer.OutcomeInput{Objective: objective, ProjectID: str("project_id"), Tool: str("agent"), Model: str("model"), Sessions: pipelines, BalanceBelow: balanceBelow, MaxReviews: 12, Hours: 24, Confirmed: true, AutoReport: args["reports_by_itself"] == true}
 	return in, pathway, crewIgnored, choseCrew, nil
 }

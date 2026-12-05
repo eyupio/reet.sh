@@ -291,7 +291,7 @@ func TestAPreferredSkillThatCannotFitIsLeftOff(t *testing.T) {
 		ten = append(ten, strings.Repeat("c", 300))
 	}
 	sessions := []gaffer.OutcomeSession{{Title: "Export", Prompt: "Add it.", Criteria: ten, Stages: []gaffer.OutcomeStageInput{{Kind: "code"}}}}
-	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions)
+	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, stageWhere{})
 	for _, st := range sessions[0].Stages {
 		if st.Kind == "verify" && len(st.Skills) != 0 {
 			t.Fatalf("a skill with no room was attached: %+v", st.Skills)

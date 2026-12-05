@@ -56,6 +56,22 @@ var errNotAMachine = errors.New("not one of the account's machines")
 // the sentence to show the person. Only the machine's own (not a project's)
 // installed skills count, and a skill Archived in the library does not.
 func (s *server) stageSkillReach(uid int64, agentID, tool, name string) string {
+	if workerSkillRoot(tool) == "" {
+		return s.stageSkillReachOn(uid, "", tool, name)
+	}
+	host, err := s.agentMachine(uid, agentID)
+	if errors.Is(err, errNotAMachine) {
+		return name + " needs its installed copy, and this outcome's machine is not one of your machines."
+	}
+	if err != nil {
+		return name + " needs its installed copy, and what that machine has installed could not be read. Try again."
+	}
+	return s.stageSkillReachOn(uid, host, tool, name)
+}
+
+// stageSkillReachOn is stageSkillReach for a machine already known by its
+// (alias-resolved) host.
+func (s *server) stageSkillReachOn(uid int64, host, tool, name string) string {
 	root := workerSkillRoot(tool)
 	if root == "" {
 		agent := terminalproto.ToolName(tool)
@@ -64,12 +80,8 @@ func (s *server) stageSkillReach(uid int64, agentID, tool, name string) string {
 		}
 		return name + " is too large to paste into a prompt, and reet does not yet check where " + agent + " reads installed skills. Choose a stage run by Claude Code, Codex, Cline or OpenCode, or a shorter skill."
 	}
-	host, err := s.agentMachine(uid, agentID)
-	if errors.Is(err, errNotAMachine) {
+	if host == "" {
 		return name + " needs its installed copy, and this outcome's machine is not one of your machines."
-	}
-	if err != nil {
-		return name + " needs its installed copy, and what that machine has installed could not be read. Try again."
 	}
 	installed, err := s.st.InstalledSkillsFor(uid, host)
 	if err != nil {

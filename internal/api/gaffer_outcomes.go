@@ -154,7 +154,7 @@ func (s *server) outcomePlan(w http.ResponseWriter, r *http.Request, replay bool
 		gafferDeliveryError(w, err)
 		return in, false
 	}
-	s.resolveStageSkills(s.uid(r), in.Objective, in.Sessions)
+	s.resolveStageSkills(s.uid(r), in.Objective, in.Sessions, s.outcomeWhere(s.uid(r), in.ProjectID, in.Tool))
 	return in, true
 }
 
@@ -718,11 +718,11 @@ func (s *server) gafferOutcomeAdd(w http.ResponseWriter, r *http.Request) {
 		gafferDeliveryError(w, err)
 		return
 	}
-	objective := ""
+	objective, where := "", stageWhere{}
 	if existing, e := s.gafferProviders.Outcome(s.uid(r), r.PathValue("id")); e == nil {
-		objective = existing.Objective
+		objective, where = existing.Objective, s.existingOutcomeWhere(s.uid(r), existing.AgentID, existing.Tool)
 	}
-	s.resolveStageSkills(s.uid(r), objective, in.Sessions)
+	s.resolveStageSkills(s.uid(r), objective, in.Sessions, where)
 	o, err := s.gafferProviders.AddPipelines(s.uid(r), r.PathValue("id"), in.AddPipelinesInput)
 	if err != nil {
 		gafferOutcomeError(w, err)

@@ -44,8 +44,13 @@ check, cannot use one. A pin is attached when the plan is approved, before the
 stage's agent is known, so the check is made again each time the stage starts,
 for the agent that starts it (after a usage failover or a stage edit too): when
 that agent cannot read the copy, nothing is sent to the machine, the stage
-says why, and **Try again** works once Skills has installed it. A session, the
-pathway shelf and `reet_load_skill` still refuse a skill over 12,000 bytes.
+says why, and **Try again** works once Skills has installed it. Such a skill
+that reaches a stage by a match, a tag or the crew's verify skills, rather than
+a pin, is attached only where the stage's agent already reads it on the
+outcome's machine, and is otherwise left off as a skill that does not fit is.
+A pathway or the crew's verify skills can be saved with such a skill: the start
+checks whether it can be read. A session, the pathway shelf and
+`reet_load_skill` still refuse a skill over 12,000 bytes.
 
 The panel lists what the stage holds, however the skill got there: chosen on
 the page, set by a pathway, or attached at approval from a pin, a tag or the

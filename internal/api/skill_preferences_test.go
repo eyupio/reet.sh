@@ -67,14 +67,14 @@ func TestFactoryApprovalAddsOnlyPinnedSkills(t *testing.T) {
 	}
 	id := "library:" + items[0].ID
 	sessions := []gaffer.OutcomeSession{{Title: "Export", Prompt: "Add the export endpoint.", Stages: []gaffer.OutcomeStageInput{{Kind: "code"}}}}
-	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions)
+	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, stageWhere{})
 	if len(sessions[0].Stages[0].Skills) != 0 {
 		t.Fatalf("a skill was added with no preference: %+v", sessions[0].Stages[0].Skills)
 	}
 	if _, err := f.st.SaveSkillPreferencesFor(f.uid, skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{{SkillID: id, Stage: "code"}}}); err != nil {
 		t.Fatal(err)
 	}
-	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions)
+	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, stageWhere{})
 	if len(sessions[0].Stages[0].Skills) != 1 || sessions[0].Stages[0].Skills[0].ID != id || sessions[0].Stages[0].Skills[0].State != "selected" {
 		t.Fatalf("pin not added: %+v", sessions[0].Stages[0].Skills)
 	}
@@ -105,7 +105,7 @@ func TestTheCrewsVerifySkillsReachAVerifyStageThatChoseNone(t *testing.T) {
 		{Title: "Chosen", Prompt: "Add the import endpoint.", Criteria: []string{"It imports."}, Stages: []gaffer.OutcomeStageInput{{Kind: "code"}, {Kind: "verify", Skills: []skillbuddy.Skill{own}}}},
 		{Title: "Plain", Prompt: "Tidy the docs.", Stages: []gaffer.OutcomeStageInput{{Kind: "code"}}},
 	}
-	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions)
+	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, stageWhere{})
 	if got := sessions[0].Stages; len(got) != 4 || got[2].Kind != "verify" || len(got[2].Skills) != 1 || got[2].Skills[0].ID != id || got[2].Skills[0].State != "selected" || len(got[0].Skills) != 0 {
 		t.Fatalf("the crew's verify skill did not reach the verify stage: %+v", got)
 	}

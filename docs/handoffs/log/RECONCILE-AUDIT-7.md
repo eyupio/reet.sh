@@ -39,3 +39,8 @@ Not checked.
 
 - Two real connectors on a real machine. The Machines page health line for such a machine still says to allow local
   writes (`machineStatus.ts`), which is not right for this case.
+
+Follow-up in the same pull request. The skills line on a machine's card (`machineSkillStatus`,
+`web/src/lib/sync/machineStatus.ts`) said "Allow local skill writes on this machine" for every blocked machine. For
+`blocked === 'other-enrolment'` it now reads "Another connector keeps these skills" and sends the person to Sync, where
+the full sentence is. `machineStatus.test.mjs` covers it (seen failing first).

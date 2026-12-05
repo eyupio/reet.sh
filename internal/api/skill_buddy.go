@@ -341,25 +341,41 @@ func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {
 	}
 	scope, stage, editable := at.scope, at.stage, at.editable
 	if in.Action == "inspect" {
-		records, e := s.st.SkillBuddyRecordsFor(uid, scope)
-		if e != nil {
-			writeErr(w, 500, "Skill choices could not be read.")
-			return
+		// The copy a stage holds is the stored one for a Factory stage; a
+		// receipt is the fallback, and what a session has.
+		var stored *skillbuddy.Skill
+		for i := range at.held {
+			if at.held[i].ID == in.SkillID && at.held[i].Instructions != "" {
+				stored = &at.held[i]
+				break
+			}
 		}
-		for _, rec := range records {
-			if rec.Skill.ID == in.SkillID && rec.Skill.Instructions != "" && (rec.Skill.State == "selected" || rec.Skill.State == "prepared" || rec.Skill.State == "drafted") {
-				// A skill that was edited since it was chosen: when a choice can
-				// still be made, show its current text, so the person reads what
-				// choosing again would send.
-				if editable && in.SkillID != "" && rec.Skill.Revision != "" {
-					if current, e := s.buddyLoad(uid, in.SkillID); e == nil && current.Revision != rec.Skill.Revision {
-						writeJSON(w, 200, map[string]any{"text": skillbuddy.Prompt(current), "skill": current, "changed": true})
-						return
-					}
-				}
-				writeJSON(w, 200, map[string]any{"text": skillbuddy.Prompt(rec.Skill), "skill": rec.Skill})
+		if stored == nil {
+			records, e := s.st.SkillBuddyRecordsFor(uid, scope)
+			if e != nil {
+				writeErr(w, 500, "Skill choices could not be read.")
 				return
 			}
+			for _, rec := range records {
+				if rec.Skill.ID == in.SkillID && rec.Skill.Instructions != "" && (rec.Skill.State == "selected" || rec.Skill.State == "prepared" || rec.Skill.State == "drafted") {
+					copied := rec.Skill
+					stored = &copied
+					break
+				}
+			}
+		}
+		if stored != nil {
+			// A skill that was edited since it was chosen: when a choice can
+			// still be made, show its current text, so the person reads what
+			// choosing again would send.
+			if editable && in.SkillID != "" && stored.Revision != "" {
+				if current, e := s.buddyLoad(uid, in.SkillID); e == nil && current.Revision != stored.Revision {
+					writeJSON(w, 200, map[string]any{"text": skillbuddy.Prompt(current), "skill": current, "changed": true})
+					return
+				}
+			}
+			writeJSON(w, 200, map[string]any{"text": skillbuddy.Prompt(*stored), "skill": *stored})
+			return
 		}
 		sk, err := s.buddyLoad(uid, in.SkillID)
 		if err != nil {
@@ -410,6 +426,22 @@ type buddyRefusal struct {
 // choice through it.
 func (s *server) buddyApply(uid int64, in buddyContext, scope, stage string) (skillbuddy.Skill, string, *buddyRefusal) {
 	sk, err := s.buddyLoad(uid, in.SkillID)
+	if err != nil && in.Action == "dismissed" && in.OutcomeID != "" {
+		// A Factory stage's held copy is what Remove takes off, whether or not
+		// the skill still loads and whether or not a receipt was left for it.
+		if o, e := s.st.GafferOutcomeFor(uid, in.OutcomeID); e == nil {
+			for _, p := range o.Sessions {
+				if p.Key != in.Pipeline || in.Stage < 0 || in.Stage >= len(p.Stages) {
+					continue
+				}
+				for _, held := range p.Stages[in.Stage].SkillGuidance {
+					if held.ID == in.SkillID {
+						sk, err = held, nil
+					}
+				}
+			}
+		}
+	}
 	if err != nil && in.Action == "dismissed" {
 		records, e := s.st.SkillBuddyRecordsFor(uid, scope)
 		if e != nil {

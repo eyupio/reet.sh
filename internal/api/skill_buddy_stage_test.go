@@ -296,3 +296,90 @@ func TestAPreferredSkillThatCannotFitIsLeftOff(t *testing.T) {
 		}
 	}
 }
+
+// heldLibraryStage makes an outcome whose review stage holds a library skill and has no receipt, then archives the
+// skill, so it no longer loads. revision is the revision the stage's copy was taken at.
+func heldLibraryStage(t *testing.T, f *launchAPI, outcome, revision string) (store.GafferOutcome, skillbuddy.Skill) {
+	t.Helper()
+	id := stageLibrarySkill(t, f.st, "held-"+outcome[:4], "Check the tenant boundary.")
+	held, err := f.srv.s.buddyLoad(f.uid, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revision != "" {
+		held.Revision = revision
+	}
+	o, err := f.st.CreateGafferOutcomeFor(f.uid, store.GafferOutcome{ID: outcome, Objective: "Ship the fix", Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Fix login", Prompt: "Fix login and verify it", Stages: []store.GafferOutcomeStage{{Kind: "code"}, {Kind: "review", SkillGuidance: []skillbuddy.Skill{held}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o, held
+}
+
+func archiveLibrarySkill(t *testing.T, f *launchAPI, id string) {
+	t.Helper()
+	it, err := f.st.LibraryItemFor(f.uid, strings.TrimPrefix(id, "library:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.st.SetLibraryStatusFor(f.uid, it.ID, store.SkillArchived, it.Version); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAHeldSkillThatNoLongerLoadsCanStillBeRemoved(t *testing.T) { // no receipt, and the library skill since archived
+	f := launchAPIFixture(t, chatCaps())
+	o, held := heldLibraryStage(t, f, strings.Repeat("f", 32), "")
+	archiveLibrarySkill(t, f, held.ID)
+	ctx := map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 1, "skillId": held.ID, "action": "dismissed"}
+	if code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", ctx); code != 200 {
+		t.Fatalf("remove %d %s", code, raw)
+	}
+	o, _ = f.st.GafferOutcomeFor(f.uid, o.ID)
+	if n := len(o.Sessions[0].Stages[1].SkillGuidance); n != 0 {
+		t.Fatalf("the stage still holds %d skills", n)
+	}
+}
+
+func TestInspectReadsTheHeldCopyOfASkillThatNoLongerLoads(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	o, held := heldLibraryStage(t, f, strings.Repeat("9", 32), "")
+	archiveLibrarySkill(t, f, held.ID)
+	inspect := map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 1, "skillId": held.ID, "action": "inspect"}
+	code, got, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", inspect)
+	if code != 200 || !strings.Contains(got["text"].(string), "Check the tenant boundary.") {
+		t.Fatalf("inspect of a skill that no longer loads: %d %s", code, raw)
+	}
+	if _, given := got["changed"]; given {
+		t.Fatalf("a skill that no longer loads says it changed: %s", raw)
+	}
+}
+
+func TestInspectOfAHeldSkillWithNoReceiptSaysWhenItChanged(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	// The stage's copy was taken at an older revision than the library now holds, and no receipt was left for it.
+	o, held := heldLibraryStage(t, f, strings.Repeat("8", 32), "an-older-revision")
+	inspect := map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 1, "skillId": held.ID, "action": "inspect"}
+	code, got, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", inspect)
+	skill, _ := got["skill"].(map[string]any)
+	if code != 200 || got["changed"] != true || len(got) != 3 || skill["revision"] == "an-older-revision" {
+		t.Fatalf("inspect of a held skill that was edited: %d %s", code, raw)
+	}
+	// A receipt for another text does not stand in for what the stage holds.
+	stale := held
+	stale.Instructions, stale.State = "A receipt's own words.", "selected"
+	if err := f.st.RecordSkillBuddyFor(f.uid, "factory:"+o.ID+":a:1", "", "review", stale); err != nil {
+		t.Fatal(err)
+	}
+	// Once the stage can no longer change, the held text is what it shows.
+	if _, err := f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(n *store.GafferOutcome) bool {
+		n.Sessions[0].Stages[1].State = "running"
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, got, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", inspect)
+	if _, given := got["changed"]; code != 200 || given || strings.Contains(raw, "A receipt's own words.") || !strings.Contains(got["text"].(string), "Check the tenant boundary.") {
+		t.Fatalf("inspect of a held skill on a stage that cannot change: %d %s", code, raw)
+	}
+}

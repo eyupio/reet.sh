@@ -351,3 +351,60 @@ func TestSkillBuddyRanksACustomStageByItsPrompt(t *testing.T) {
 		t.Fatalf("a security stage did not rank the security skill above an unrelated one: %s", raw)
 	}
 }
+
+// A chat's composer sends its whole draft as the task, guidance already added
+// included. That guidance is not the person's task, and stays out of matching
+// even after the skill it came from was changed.
+func TestGuidanceAlreadyInTheDraftDoesNotSteerSuggestions(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	code, session, body := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "opencode", "structured": true, "trust": true, "dir": "/tmp", "title": "Review security"}))
+	if code != 200 {
+		t.Fatalf("create %d %s", code, body)
+	}
+	suggested := func(task string) []string {
+		t.Helper()
+		code, out, body := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", map[string]any{"sessionId": session["id"], "task": task})
+		if code != 200 {
+			t.Fatalf("recommend %d %s", code, body)
+		}
+		ids := []string{}
+		for _, v := range out["skills"].([]any) {
+			if id := v.(map[string]any)["id"].(string); id != "builtin:code" {
+				ids = append(ids, id)
+			}
+		}
+		return ids
+	}
+	before := suggested("tidy the notes")
+	if len(before) == 0 {
+		t.Fatal("nothing suggested for the task")
+	}
+	code, out, body := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", map[string]any{"sessionId": session["id"], "skillId": "builtin:code", "action": "inspect"})
+	if code != 200 {
+		t.Fatalf("inspect %d %s", code, body)
+	}
+	revision := out["skill"].(map[string]any)["revision"]
+	code, out, body = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", map[string]any{"sessionId": session["id"], "skillId": "builtin:code", "action": "drafted", "revision": revision})
+	if code != 200 {
+		t.Fatalf("draft %d %s", code, body)
+	}
+	drafted := out["text"].(string)
+	var sk skillbuddy.Skill
+	for _, b := range skillbuddy.Builtins() {
+		if b.ID == "builtin:code" {
+			sk = b
+		}
+	}
+	sk.Instructions = "Plan the database migration, design the API and test accessibility."
+	_, admin, _ := f.do(t, f.cookie, "GET", "/api/v2/admin/system-skills", nil)
+	if code, _, body = f.do(t, f.cookie, "PUT", "/api/v2/admin/system-skills", map[string]any{"version": admin["version"], "skill": sk}); code != 200 {
+		t.Fatalf("change the skill %d %s", code, body)
+	}
+	if strings.Contains(drafted, sk.Instructions) {
+		t.Fatal("the draft holds the new text; this test needs the old one")
+	}
+	after := suggested("tidy the notes\n\n" + drafted)
+	if strings.Join(after, ",") != strings.Join(before, ",") {
+		t.Fatalf("guidance in the draft steered the suggestions: %v, then %v", before, after)
+	}
+}

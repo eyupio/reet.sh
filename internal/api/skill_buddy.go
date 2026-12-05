@@ -43,7 +43,23 @@ func (s *server) buddyScope(uid int64, in buddyContext) (scope, stage, task stri
 			return
 		}
 		scope = "session:" + row.ID
-		task = row.Title + " " + in.Task
+		// A chat sends its whole draft as the task. Guidance already added to it
+		// is not the person's task, so it is left out of matching: the text as
+		// it was added, which the receipt holds even after the skill changed.
+		words := in.Task
+		if words != "" {
+			records, e := s.st.SkillBuddyRecordsFor(uid, scope)
+			if e != nil {
+				err = e
+				return
+			}
+			for _, rec := range records {
+				if rec.Skill.State == "drafted" && rec.Skill.Instructions != "" {
+					words = strings.ReplaceAll(words, skillbuddy.Prompt(rec.Skill), " ")
+				}
+			}
+		}
+		task = row.Title + " " + words
 		editable = (row.State == "running" || row.State == "creating")
 		// A Factory session uses its actual stage, not a guess from its title.
 		outcomes, e := s.st.GafferOutcomesFor(uid)
@@ -234,7 +250,7 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 		prefs = skillbuddy.SkillPreferences{}
 	}
 	resolved := skillbuddy.Resolve(skillbuddy.MatchContext{Task: task, Stage: stage}, catalogue, prefs)
-	recommendations := resolved.Skills
+	recommendations := resolved.Shown()
 	if err = s.st.RecordSkillBuddySuggestionsFor(uid, scope, in.SessionID, stage, recommendations); err != nil {
 		writeErr(w, 500, "Suggestions could not be saved.")
 		return

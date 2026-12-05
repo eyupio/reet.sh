@@ -164,3 +164,24 @@ func TestAnIncidentTaskIsMatchedOnItsTopicNotOnTheWordFind(t *testing.T) {
 		}
 	}
 }
+
+func TestTheVerbGoNamesNoTopic(t *testing.T) {
+	has := func(task string) bool {
+		for _, sk := range Recommend(task, "", Builtins()) {
+			if sk.ID == "builtin:go" {
+				return true
+			}
+		}
+		return false
+	}
+	for _, task := range []string{"go ahead and tidy the readme", "let us go through the docs and update the changelog", "when I go to settings the page is blank"} {
+		if has(task) {
+			t.Errorf("%q suggested builtin:go", task)
+		}
+	}
+	for _, task := range []string{"port the parser to go", "add a go benchmark for the parser"} {
+		if !has(task) {
+			t.Errorf("%q no longer suggests builtin:go", task)
+		}
+	}
+}

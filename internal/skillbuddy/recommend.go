@@ -68,10 +68,18 @@ func bestTaskPhrase(task string, phrases string) (match string, length int) {
 	return
 }
 
+// goVerbNext are the words that make "go" a verb ("go ahead", "go to
+// settings") rather than the language.
+var goVerbNext = map[string]bool{"ahead": true, "through": true, "to": true, "on": true, "back": true, "over": true, "into": true}
+
 func words(text string) map[string]bool {
 	out := map[string]bool{}
-	for _, w := range tokens(text) {
+	all := tokens(text)
+	for i, w := range all {
 		if len(w) < 3 && w != "ui" && w != "ux" && w != "go" {
+			continue
+		}
+		if w == "go" && i+1 < len(all) && goVerbNext[all[i+1]] {
 			continue
 		}
 		switch w {

@@ -65,7 +65,9 @@ jobs:
 
   go:
     name: go (${{ matrix.shard }})
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'zoomies-linux-x64' }}
+    # GitHub's runners on pushes too. On the self-hosted fleet these shards took 29 to 50 minutes against 12 to 19 here, hit the
+    # job limit or the tests' own context deadlines, and left main with no published image.
+    runs-on: ubuntu-latest
     # Slowest packages under -race: internal/api about 26 minutes whole, internal/gaffer about 21, so about half each.
     # The limit is well over that; the old single job needed 90 minutes only because it ran everything one after another.
     timeout-minutes: 50

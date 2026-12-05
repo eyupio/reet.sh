@@ -23,8 +23,8 @@ What changed.
   agents in the same order, the same terminal effort levels, and `chatEffort` against `ChatTakesEffort` for agents that
   have a chat; Copilot has none and is not compared on that column). `TestEveryLaunchEffortHasArguments` checks that
   every level a launch table accepts has arguments in `terminalhost.Catalogue`, and that Claude Code's `xhigh` and `max`
-  are `--effort xhigh` and `--effort max`. The MCP `agent` enums of `reet_start_outcome` and `reet_check_work_order`
-  now include Antigravity (Copilot stays out: it has no chat), and `mcp_tools.json` is regenerated. The Factory's
+  are `--effort xhigh` and `--effort max`. The three MCP `agent` enums (`reet_start_outcome`, `reet_check_work_order` and
+  `reet_set_pipeline_stage`) now include Antigravity (Copilot stays out: it has no chat), and `mcp_tools.json` is regenerated. The Factory's
   effort ladder orders `ultra` above `max`, so a stage asked for `ultra` is stepped down, not unknown.
 
 Why. The audit (AGENT-COMPAT-AUDIT-1) found presets that were dropped, shown where the agent had no such setting, or
@@ -40,5 +40,3 @@ Not checked.
 
 - No real agent was run for any of this. The audit's real-agent checks stay with the owner
   (`docs/handoffs/real-agent-checks.md`).
-- The `agent` enum of `reet_set_pipeline_stage` still lists four agents, as it did; only the start and check tools
-  were changed.

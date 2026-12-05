@@ -61,7 +61,7 @@ test('the Factory start and work-order check name every agent that has a chat', 
   const { tools } = await client.listTools();
   const byName = Object.fromEntries(tools.map(t => [t.name, t]));
   // Copilot has no chat, so it stays out.
-  for (const name of ['reet_start_outcome', 'reet_check_work_order']) {
+  for (const name of ['reet_start_outcome', 'reet_check_work_order', 'reet_set_pipeline_stage']) {
     assert.deepEqual(byName[name].inputSchema.properties.agent.enum, ['claude', 'codex', 'opencode', 'cline', 'antigravity'], name);
   }
 });

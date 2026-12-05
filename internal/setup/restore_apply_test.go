@@ -696,3 +696,32 @@ func TestApplyRestorePlanMergeKeepsTheDestinationsKeyOrder(t *testing.T) {
 		last = i
 	}
 }
+
+// A server on both sides keeps the destination's own fields the snapshot does not carry (its env, its address).
+func TestApplyRestorePlanMergeKeepsAServersOwnFields(t *testing.T) {
+	selection, _, home := applyFixture(t)
+	path := filepath.Join(home, ".claude.json")
+	writeConfig(t, path, `{"model":"KEEP","mcpServers":{"local":{"command":"old","env":{"TOKEN":"mine"},"url":"http://x"},"mine":{"command":"mine"}}}`)
+	updated, err := discover(fixtureWithHome(t, home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyRestorePlan(planForSelection(t, selection, updated), RestoreApplyOptions{JournalDir: t.TempDir(), Conflict: "merge"}); err != nil {
+		t.Fatal(err)
+	}
+	object, err := parseSource(mustRead(t, path), "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	servers, _ := object["mcpServers"].(map[string]any)
+	local, _ := servers["local"].(map[string]any)
+	if local["command"] != "server" || !sameValue(local["args"], []any{"--x"}) {
+		t.Fatalf("the saved fields were not written: %#v", local)
+	}
+	if !sameValue(local["env"], map[string]any{"TOKEN": "mine"}) || local["url"] != "http://x" {
+		t.Fatalf("the destination's own fields were lost: %#v", local)
+	}
+	if servers["mine"] == nil {
+		t.Fatalf("the destination's other server was lost: %#v", servers)
+	}
+}

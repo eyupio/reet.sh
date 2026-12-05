@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -63,6 +64,9 @@ func (s *server) setupSavedCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, store.ErrSavedSetupExists):
 		writeErrCode(w, http.StatusConflict, "setup_saved_exists", "name", "A saved setup called "+strings.TrimSpace(in.Name)+" already exists. Save over it, or choose another name.", "")
+		return
+	case errors.Is(err, store.ErrSavedSetupLimit):
+		writeErrCode(w, http.StatusConflict, "setup_saved_limit", "", fmt.Sprintf("You have %d saved setups. Delete one to save another.", store.SavedSetupMax), "")
 		return
 	case err != nil:
 		terminalError(w, err)

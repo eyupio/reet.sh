@@ -109,12 +109,17 @@ allow-apply. Every other machine is left out with a plain reason (see below).
    is skipped and the member says to look for the journal on the machine. A controller restart
    resumes the batch.
 4. **Undo.** Each applied machine can be undone from its journal, once, even after the
-   batch has finished. The machine refuses if a file changed after the copy. On the
+   batch has finished. A machine keeps a copy's undo files for 90 days: after each copy it clears its own fleet copy
+   journals that finished longer ago than that, and the ones already undone. It leaves the journals of
+   `reet setup restore` alone, and keeps a journal whose files could not all be put back. An Undo on a copy whose
+   journal is gone answers `setup_no_journal`. The machine refuses if a file changed after the copy. On the
    machine, `reet setup journals` lists the journal and `reet setup rollback --journal FILE`
    reverses it too.
 
 A merged JSON or JSONC settings file keeps the order of its keys, new keys go after the ones it has, and a target that
-keeps `opencode.jsonc` is merged into that file rather than a new `opencode.json`. Comments in a merged `opencode.jsonc`
+keeps `opencode.jsonc` is merged into that file rather than a new `opencode.json`. When the copy carries both
+`opencode.json` and `opencode.jsonc`, each goes to the file of its own name, so no two files of a copy are written to
+one file. Comments in a merged `opencode.jsonc`
 or `config.toml` are not kept. The rollback copy keeps the original.
 
 ## Where the copied text is held
@@ -138,7 +143,8 @@ batch's text it is part of every controller backup and comes back when a backup 
 Nothing else about it is kept longer: the review it was saved from still expires after 15 minutes, and
 no answer and no audit event carries its text (the `setup-saved` event records the action, the name and the
 number of files). A name is 1 to 64 characters of plain text and is unique for a person without regard to
-case. Anyone who is not a viewer can save one, list them and delete them.
+case. An account keeps up to 50 saved setups; saving over one that exists is always allowed. Anyone who is not a
+viewer can save one, list them and delete them.
 
 The controller also remembers how each enrolled machine stood the last time it was compared with the setup (table
 `setup_saved_machines`: `same`, `differs`, or `left_out` with the code that says why it was not checked). Saving writes
@@ -150,14 +156,16 @@ text in all. When it does not, the largest file is left out (reason `too_large`)
 does not block the others. A file the machine has but cannot send is named in the same way: a link (`symlink`, reet does
 not follow links) or a file reet could not read or parse (`unreadable`). The review lists them under **Left out on
 <host>**, and the answer carries them as `leftOut`: `[{"agent","kind","name","reason"}]`, 32 at most. A machine whose
-files were all left out is refused as `nothing`, naming the first. A file that looks like it holds a credential still
+files were all left out is refused as `nothing`, naming the first, or as `too_large` when every one of them was too
+large to send. A file that looks like it holds a credential still
 refuses the whole read. A saved setup has no left-out list.
 
 ## Use it in the web
 
 Open **Setups** and press **Copy to other machines**. You need a signed-in account that is not a viewer.
 
-1. Choose the machine under **Copy from** and press **Read setup**. Nothing is written. A saved setup is chosen from the
+1. Choose the machine under **Copy from** and press **Read setup**. Nothing is written. With one machine and no other
+   to copy to, its setup can still be read and saved. A saved setup is chosen from the
    same list (under **Saved setups**, above **Machines**) and reviewed with **Review setup**; the machine it came from
    does not need to be online. **Copy to machines** on a saved setup on the Setups page opens the dialog on it.
 2. Check what would be copied (each file by its plain name and size), then each other machine: **Ready** machines list every
@@ -255,7 +263,8 @@ a saved setup, with the names and sizes of its files and never their text.
 
 `replace: true` overwrites the saved setup of that name (compared without regard to case) and keeps its id. The review
 stays held. `GET` answers `{"saved": [...]}`, newest first. `DELETE` answers `204`. Errors: `410 setup_read_expired`,
-`409 setup_saved_exists` (a name already in use and no `replace`), `422 setup_saved_name` (no name, or more than 64
+`409 setup_saved_exists` (a name already in use and no `replace`), `409 setup_saved_limit` (the account already has 50
+saved setups and this would be a new one), `422 setup_saved_name` (no name, or more than 64
 characters) and `404 setup_saved_not_found`.
 
 ### `POST /api/v2/setup/fleet/batches`
@@ -314,7 +323,8 @@ Errors: `400 setup_request_invalid`, `setup_batch_empty`, `setup_batch_duplicate
   `setup_unsupported`, `502 setup_failed`.
 
 Each step is audited: `setup-read`, `setup-batch` (start and finish), `setup-batch-retry`,
-`setup-batch-skip`, `setup-batch-abandon` and `setup-batch-undo`. The audit names machines,
+`setup-batch-skip` (`setup-batch-landed` instead when the skip found that the copy had finished on the machine, which is
+then recorded as applied), `setup-batch-abandon` and `setup-batch-undo`. The audit names machines,
 files, fields and journals, never text.
 
 ## Protocol

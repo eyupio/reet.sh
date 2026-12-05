@@ -383,3 +383,23 @@ func TestSetupFleetCopiesOnlyTheChosenFilesOfASavedSetupAndSavesOnlyThose(t *tes
 		t.Fatalf("empty choice: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestSetupSavedRefusesANewSetupPastFifty(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	f.connect(t, 0, machine(planFor(false)))
+	f.connect(t, 1, machine(planFor(false)))
+	for i := 0; i < store.SavedSetupMax; i++ {
+		if _, err := f.st.SaveSetupFor(f.uid, fmt.Sprintf("setup %d", i), store.SetupBatchSource{AgentID: "a", Host: "box", ReadAt: 1}, []byte(`[]`), []byte(`[]`), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	review := f.review(t, 0, 1)
+	w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/saved", fmt.Sprintf(`{"readId":%q,"name":"one more"}`, review.ReadID))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"setup_saved_limit"`) || !strings.Contains(w.Body.String(), "You have 50 saved setups. Delete one to save another.") {
+		t.Fatalf("save past the limit: %d %s", w.Code, w.Body.String())
+	}
+	w = f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/saved", fmt.Sprintf(`{"readId":%q,"name":"setup 7","replace":true}`, review.ReadID))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("saving over one at the limit: %d %s", w.Code, w.Body.String())
+	}
+}

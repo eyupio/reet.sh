@@ -46,8 +46,8 @@ var fleetSecrets = regexp.MustCompile(`(?i:\bbearer\s+[A-Za-z0-9._~+/=-]{20,})|\
 
 // fleetLooksLikeCredential says whether a file holds a known credential
 // shape. strict adds the looser shapes, for settings files.
-// shortcut: a hit refuses the whole read; leave the one file out and name it
-// once a read can list files it left out
+// shortcut: a hit refuses the whole read; it could leave the one file out and
+// name it in the left-out list instead
 func fleetLooksLikeCredential(data []byte, strict bool) bool {
 	return skillimport.LooksLikeCredential(data) || fleetTokens.Match(data) || strict && fleetSecrets.Match(data)
 }
@@ -316,7 +316,9 @@ func PlanFleet(home string, items []terminalproto.SetupItem) (FleetPlan, error) 
 // matchFleetCandidate finds where on this machine an item belongs: the file
 // with its own name when that exists, else a settings file of the same agent in
 // the same folder that differs only by .json or .jsonc, else its own name.
-func matchFleetCandidate(candidates []fleetCandidate, item terminalproto.SetupItem) *fleetCandidate {
+// named holds every item's agent and file name: a file another item names
+// exactly is that item's, so it is never taken by its other extension.
+func matchFleetCandidate(candidates []fleetCandidate, item terminalproto.SetupItem, named map[string]bool) *fleetCandidate {
 	var exact *fleetCandidate
 	for i := range candidates {
 		c := candidates[i]
@@ -333,6 +335,9 @@ func matchFleetCandidate(candidates []fleetCandidate, item terminalproto.SetupIt
 		for i := range candidates {
 			c := candidates[i]
 			other := filepath.Ext(c.path)
+			if named[c.agent+"\x00"+filepath.Base(c.path)] {
+				continue
+			}
 			if c.agent == item.Agent && c.kind == "settings" && c.state == "present" && other != ext && (other == ".json" || other == ".jsonc") &&
 				strings.TrimSuffix(filepath.Base(c.path), other) == stem && (exact == nil || filepath.Dir(c.path) == filepath.Dir(exact.path)) {
 				return &c
@@ -357,6 +362,21 @@ func fleetFileFormat(path, itemFormat string) string {
 	return itemFormat
 }
 
+// claimFleetDestination keeps one item per file: an item whose file another
+// item already writes is left alone and says so, rather than one of the two
+// being dropped without a word.
+func claimFleetDestination(taken map[string]bool, f *terminalproto.SetupFilePlan) {
+	if f.State != "create" && f.State != "merge" {
+		return
+	}
+	if taken[f.Destination] {
+		f.State, f.Reason = "blocked", "no_location"
+		f.Fields, f.Widens, f.Added, f.Removed, f.Truncated = nil, nil, nil, nil, false
+		return
+	}
+	taken[f.Destination] = true
+}
+
 func planFleet(report Report, items []terminalproto.SetupItem) (FleetPlan, error) {
 	if err := CheckFleetItems(items); err != nil {
 		return FleetPlan{}, err
@@ -372,9 +392,15 @@ func planFleet(report Report, items []terminalproto.SetupItem) (FleetPlan, error
 		Fields                                                    []string
 	}
 	var entries []fingerprintEntry
+	named, taken := map[string]bool{}, map[string]bool{}
+	for _, item := range items {
+		if item.Kind == "settings" {
+			named[item.Agent+"\x00"+item.Name] = true
+		}
+	}
 	for _, item := range items {
 		f := terminalproto.SetupFilePlan{Agent: item.Agent, Kind: item.Kind, Name: item.Name}
-		candidate := matchFleetCandidate(candidates, item)
+		candidate := matchFleetCandidate(candidates, item, named)
 		file := restoreFile{agentID: item.Agent, format: item.Format}
 		if candidate != nil && item.Kind == "settings" {
 			// The file the machine has decides how it is read and written.
@@ -450,6 +476,7 @@ func planFleet(report Report, items []terminalproto.SetupItem) (FleetPlan, error
 			// A symlink, an unreadable path or something that is not a file.
 			f.Destination, f.State, f.Reason = candidate.path, "blocked", "destination_"+candidate.state
 		}
+		claimFleetDestination(taken, &f)
 		if f.State == "create" || f.State == "merge" {
 			plan.restore.Actions = append(plan.restore.Actions, RestoreAction{
 				AgentID: item.Agent, Components: []string{item.Kind}, Sources: []string{item.Name},

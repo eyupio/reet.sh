@@ -217,3 +217,33 @@ func TestSavedSetupOfferedToNewMachinesIsOneAtATime(t *testing.T) {
 		t.Fatalf("unknown id: %v", err)
 	}
 }
+
+func TestSavedSetupsAreCappedPerAccount(t *testing.T) {
+	s, uid, _, _ := softwareBatchFixture(t)
+	src := SetupBatchSource{AgentID: "a", Host: "box", ReadAt: 42}
+	for i := 0; i < SavedSetupMax; i++ {
+		if _, err := s.SaveSetupFor(uid, "setup "+string(rune('A'+i/26))+string(rune('a'+i%26)), src, []byte(`[]`), []byte(`[]`), false); err != nil {
+			t.Fatalf("save %d: %v", i, err)
+		}
+	}
+	if _, err := s.SaveSetupFor(uid, "one more", src, []byte(`[]`), []byte(`[]`), false); !errors.Is(err, ErrSavedSetupLimit) {
+		t.Fatalf("save past the limit: %v", err)
+	}
+	if _, err := s.SaveSetupFor(uid, "one more", src, []byte(`[]`), []byte(`[]`), true); !errors.Is(err, ErrSavedSetupLimit) {
+		t.Fatalf("a new name with replace set is still a new setup: %v", err)
+	}
+	// Saving over one that exists is always allowed.
+	if _, err := s.SaveSetupFor(uid, "setup Aa", src, []byte(`[{"content":"NEW"}]`), []byte(`[]`), true); err != nil {
+		t.Fatalf("replace at the limit: %v", err)
+	}
+	list, err := s.SavedSetupsFor(uid)
+	if err != nil || len(list) != SavedSetupMax {
+		t.Fatalf("list: %d %v", len(list), err)
+	}
+	if err := s.DeleteSavedSetupFor(uid, list[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveSetupFor(uid, "one more", src, []byte(`[]`), []byte(`[]`), false); err != nil {
+		t.Fatalf("save after a delete: %v", err)
+	}
+}

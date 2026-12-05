@@ -664,3 +664,69 @@ func TestFleetPlanUsesTheSettingsFileTheTargetHas(t *testing.T) {
 		t.Fatalf("order lost:\n%s", text)
 	}
 }
+
+// A source with both opencode.json and opencode.jsonc sends two items. On a machine with only one of the files
+// each item still gets a file of its own, and both are written.
+func TestPlanFleetGivesTwoItemsTwoDestinations(t *testing.T) {
+	e, r := fleetTarget(t)
+	jsonc := settingsCandidate(t, r, "opencode", "opencode.jsonc")
+	mkdir(t, filepath.Dir(jsonc))
+	writeConfig(t, jsonc, `{"theme":"dark"}`)
+	items := []terminalproto.SetupItem{
+		settingsItem(t, "opencode", "opencode.json", "json", `{"theme":"light"}`),
+		settingsItem(t, "opencode", "opencode.jsonc", "jsonc", `{"share":"manual"}`),
+	}
+	plan, err := planFleet(rediscover(t, e), items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Files) != 2 {
+		t.Fatalf("plan: %+v", plan.Files)
+	}
+	seen := map[string]bool{}
+	for _, f := range plan.Files {
+		if f.State == "blocked" {
+			continue
+		}
+		if seen[f.Destination] {
+			t.Fatalf("two items share %s: %+v", f.Destination, plan.Files)
+		}
+		seen[f.Destination] = true
+	}
+	if len(plan.restore.Actions) != len(plan.restore.files) {
+		t.Fatalf("%d actions for %d files", len(plan.restore.Actions), len(plan.restore.files))
+	}
+	byName := map[string]terminalproto.SetupFilePlan{}
+	for _, f := range plan.Files {
+		byName[f.Name] = f
+	}
+	if f := byName["opencode.jsonc"]; f.State != "merge" || f.Destination != jsonc {
+		t.Fatalf("the item named as the file is: %+v", f)
+	}
+	if f := byName["opencode.json"]; f.State != "create" || filepath.Base(f.Destination) != "opencode.json" {
+		t.Fatalf("the other item: %+v", f)
+	}
+	if _, err := applyFleet(rediscover(t, e), t.TempDir(), "fleet-two", plan.Fingerprint, items); err != nil {
+		t.Fatal(err)
+	}
+	merged, err := parseSource(mustRead(t, jsonc), "jsonc")
+	if err != nil || merged["share"] != "manual" || merged["theme"] != "dark" {
+		t.Fatalf("opencode.jsonc after the copy: %v %v", merged, err)
+	}
+	created, err := parseSource(mustRead(t, byName["opencode.json"].Destination), "json")
+	if err != nil || created["theme"] != "light" {
+		t.Fatalf("opencode.json after the copy: %v %v", created, err)
+	}
+}
+
+// Should two items ever resolve to one file, the later one is left alone and said to be, never dropped silently.
+func TestPlanFleetBlocksAnItemWhoseDestinationIsTaken(t *testing.T) {
+	taken := map[string]bool{}
+	first := terminalproto.SetupFilePlan{State: "merge", Destination: "/x/opencode.jsonc"}
+	second := terminalproto.SetupFilePlan{State: "create", Destination: "/x/opencode.jsonc", Fields: []string{"theme"}, Widens: []string{"share"}}
+	claimFleetDestination(taken, &first)
+	claimFleetDestination(taken, &second)
+	if first.State != "merge" || second.State != "blocked" || second.Reason != "no_location" || second.Fields != nil || second.Widens != nil {
+		t.Fatalf("first %+v, second %+v", first, second)
+	}
+}

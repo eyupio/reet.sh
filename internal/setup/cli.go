@@ -960,7 +960,7 @@ func runPrune(args []string, out io.Writer) error {
 		result = SetupPruneResult{SchemaVersion: setupPruneSchemaVersion, Dir: *dir, Applied: *apply, Protected: []SetupPruneProtected{}, WouldRemove: []string{}, Removed: []string{}, Limitations: []string{}}
 	}
 	if *journalDays > 0 {
-		journals, err := PruneRestoreJournals(*dir, time.Duration(*journalDays)*24*time.Hour, *apply)
+		journals, err := PruneRestoreJournals(*dir, time.Duration(*journalDays)*24*time.Hour, *apply, "")
 		if err != nil {
 			return err
 		}

@@ -96,7 +96,8 @@ test('members have a label, a note and an undo only when one can be undone', () 
   // A skipped machine was never reached; a dropped connection may have applied.
   assert.match(f.setupMemberNote({ state: 'skipped', code: 'offline' }), /nothing was changed/)
   assert.match(f.setupMemberNote({ state: 'failed', code: 'connection_lost' }), /may or may not have finished/)
-  // A skipped machine whose answer was lost says where to look, not that nothing changed.
+  // A skipped machine whose answer was lost says where to look, not that nothing changed. An abandoned or expired
+  // copy keeps that code for such a machine, so the same line shows.
   for (const code of ['connection_lost', 'timed_out']) {
     assert.match(f.setupMemberNote({ state: 'skipped', code }), /reet setup journals, then reet setup rollback --journal FILE/)
   }
@@ -167,6 +168,8 @@ test('every error code in the reference becomes a plain sentence', () => {
   }
   assert.match(f.setupErrorMessage({ code: 'setup_read_expired' }, ''), /Read the source machine again/)
   assert.match(f.setupErrorMessage({ code: 'setup_changed' }, ''), /Nothing was changed/)
+  // An undo whose journal the machine has cleared says how long one is kept.
+  assert.match(f.setupErrorMessage({ code: 'setup_no_journal' }, ''), /A machine keeps a copy's undo files for 90 days\.$/)
   // A credential refusal keeps the controller's sentence, which names the file and agent, and never shows text.
   assert.equal(f.setupErrorMessage({ code: 'setup_credential', message: "reet won't copy CLAUDE.md (claude): it looks like it holds a credential. Remove it on that machine and read it again." }, ''), "reet won't copy CLAUDE.md (claude): it looks like it holds a credential. Remove it on that machine and read it again.")
   assert.match(f.setupErrorMessage({ code: 'setup_credential', message: 'odd' }, ''), /credential/)
@@ -184,6 +187,7 @@ test('a saved setup is named, kept and deleted in plain words', () => {
   const clash = 'A saved setup called work already exists. Save over it, or choose another name.'
   assert.equal(f.setupErrorMessage({ code: 'setup_saved_exists', message: clash }, 'fallback'), clash)
   assert.equal(f.setupErrorMessage({ code: 'setup_saved_name', message: 'raw' }, ''), 'Give the setup a name of up to 64 characters.')
+  assert.equal(f.setupErrorMessage({ code: 'setup_saved_limit', message: 'raw' }, ''), 'You have 50 saved setups. Delete one to save another.')
   assert.equal(f.setupErrorMessage({ code: 'setup_saved_not_found', message: 'raw' }, ''), "That saved setup doesn't exist any more.")
 })
 

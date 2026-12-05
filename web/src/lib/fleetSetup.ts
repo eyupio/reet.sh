@@ -342,6 +342,7 @@ export function setupErrorMessage(error: unknown, fallback: string): string {
     case 'setup_batch_source_only': return 'Choose a machine other than the one the setup was read from.'
     case 'setup_batch_in_progress': return 'Another setup copy is still waiting or running. Finish or abandon it first.'
     case 'setup_saved_exists': return message || 'A saved setup with that name already exists. Save over it, or choose another name.'
+    case 'setup_saved_limit': return 'You have 50 saved setups. Delete one to save another.'
     case 'setup_saved_name': return 'Give the setup a name of up to 64 characters.'
     case 'setup_saved_not_found': return "That saved setup doesn't exist any more."
     case 'setup_read_expired': return 'That review has expired. Read the source machine again.'
@@ -356,7 +357,7 @@ export function setupErrorMessage(error: unknown, fallback: string): string {
     case 'setup_undo_unavailable': return 'That machine has no applied copy to undo.'
     case 'setup_changed': return 'A file on that machine changed after the copy, so reet left it alone. Nothing was changed.'
     case 'setup_undo_incomplete': return 'Some files on that machine could not be put back. Press Undo again to finish. If it keeps failing, run reet setup journals there.'
-    case 'setup_no_journal': return "That machine no longer has the copy's journal, so it can't be undone from here."
+    case 'setup_no_journal': return "That machine no longer has the copy's journal, so it can't be undone from here. A machine keeps a copy's undo files for 90 days."
   }
   return message || fallback
 }

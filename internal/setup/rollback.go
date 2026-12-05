@@ -67,6 +67,12 @@ func RollbackRestore(journalPath string, snapshot SetupSnapshot, manifest sealed
 			if action.State != "created" && action.State != "replaced" {
 				continue
 			}
+			if action.Merged {
+				// A merged file is the destination's content with the snapshot's
+				// laid over it, so it never equals the snapshot's own content.
+				// The journal's digests still guard it below.
+				continue
+			}
 			file, ok := plan.files[action.Destination]
 			if !ok {
 				return RestoreRollbackResult{}, fmt.Errorf("restore journal destination %q is not in the snapshot plan", action.Destination)
@@ -124,6 +130,12 @@ func rollbackJournal(journalPath string, journal restoreJournal, opts RestoreRol
 			return RestoreRollbackResult{}, fmt.Errorf("restore journal for %q has no applied digest", action.Destination)
 		}
 		info, err := os.Lstat(action.Destination)
+		if os.IsNotExist(err) && action.State == "created" {
+			// Already gone: an earlier undo removed it and stopped before it
+			// could write that down.
+			journal.Actions[i].State = "rolled_back"
+			continue
+		}
 		if os.IsNotExist(err) {
 			return RestoreRollbackResult{}, fmt.Errorf("%q was removed after the apply (%w); refusing to roll back", action.Destination, ErrRollbackChanged)
 		}
@@ -133,7 +145,14 @@ func rollbackJournal(journalPath string, journal restoreJournal, opts RestoreRol
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return RestoreRollbackResult{}, fmt.Errorf("%q is no longer a regular file (%w)", action.Destination, ErrRollbackChanged)
 		}
-		if fileSHA256(action.Destination) != action.AppliedSHA256 {
+		current := fileSHA256(action.Destination)
+		if action.State == "replaced" && current != action.AppliedSHA256 && action.BackupSHA256 != "" && current == action.BackupSHA256 {
+			// Already what it was before the apply: an earlier undo put it
+			// back and stopped before it could write that down.
+			journal.Actions[i].State = "rolled_back"
+			continue
+		}
+		if current != action.AppliedSHA256 {
 			return RestoreRollbackResult{}, fmt.Errorf("%q %w; refusing to roll back", action.Destination, ErrRollbackChanged)
 		}
 		target := rollbackTarget{index: i, action: action, destination: action.Destination}

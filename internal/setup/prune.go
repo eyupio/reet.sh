@@ -130,8 +130,10 @@ func renderSetupPrune(out io.Writer, result SetupPruneResult) error {
 
 // PruneRestoreJournals plans or removes restore journals, each with its rollback copies, that are no longer needed:
 // undone ones, and completed or failed ones that finished more than olderThan ago. A journal of an undo that failed
-// part way is kept, as it is the only way to finish it.
-func PruneRestoreJournals(dir string, olderThan time.Duration, apply bool) ([]string, error) {
+// part way is kept, as it is the only way to finish it, and so is a failed apply's journal that could not put a file
+// back. labelPrefix, when set, limits the work to journals whose snapshot id starts with it, so a machine's own
+// housekeeping after a fleet copy ("fleet-") leaves the journals of reet setup restore alone.
+func PruneRestoreJournals(dir string, olderThan time.Duration, apply bool, labelPrefix string) ([]string, error) {
 	list, err := ListRestoreJournals(dir)
 	if err != nil {
 		return nil, err
@@ -139,6 +141,9 @@ func PruneRestoreJournals(dir string, olderThan time.Duration, apply bool) ([]st
 	removed := []string{}
 	now := time.Now().UTC()
 	for _, journal := range list.Journals {
+		if !strings.HasPrefix(journal.SnapshotID, labelPrefix) {
+			continue
+		}
 		finished := journal.StartedAt
 		if journal.FinishedAt != nil {
 			finished = *journal.FinishedAt
@@ -151,6 +156,20 @@ func PruneRestoreJournals(dir string, olderThan time.Duration, apply bool) ([]st
 			}
 		default:
 			continue
+		}
+		if journal.State == "failed" {
+			// The summary does not say how each action ended.
+			full, _, err := loadRestoreJournal(journal.Path)
+			if err != nil {
+				continue
+			}
+			stuck := false
+			for _, action := range full.Actions {
+				stuck = stuck || action.State == "rollback_failed"
+			}
+			if stuck {
+				continue
+			}
 		}
 		if apply {
 			if err := removeRestoreJournal(journal.Path); err != nil {

@@ -69,9 +69,9 @@ func TestMCPCompareSetupAnswersNamesStatesAndFieldsOnly(t *testing.T) {
 		t.Fatalf("file: %v", file)
 	}
 	raw := fmt.Sprint(out)
-	for _, leak := range []string{strings.Repeat("ab", 32), "fingerprint", "/home/t", "destination", "added", "removed", "Use British spelling"} {
-		if strings.Contains(raw, leak) {
-			t.Fatalf("the answer carries %q: %s", leak, raw)
+	for _, unwanted := range []string{strings.Repeat("ab", 32), "fingerprint", "/home/t", "destination", "added", "removed", "Use British spelling"} {
+		if strings.Contains(raw, unwanted) {
+			t.Fatalf("the answer carries %q: %s", unwanted, raw)
 		}
 	}
 	f.srv.s.setupReads.mu.Lock()
@@ -196,9 +196,9 @@ func TestMCPGetSetupCopyAnswersTheNewestOrOneByIDAndNeverAnotherPersons(t *testi
 		t.Fatalf("the copy by id: %v", byID)
 	}
 	for _, raw := range []string{fmt.Sprint(out), fmt.Sprint(byID)} {
-		for _, leak := range []string{"SECRET-TEXT", "restore-journal-1", strings.Repeat("cd", 32)} {
-			if strings.Contains(raw, leak) {
-				t.Fatalf("the answer carries %q: %s", leak, raw)
+		for _, unwanted := range []string{"SECRET-TEXT", "restore-journal-1", strings.Repeat("cd", 32)} {
+			if strings.Contains(raw, unwanted) {
+				t.Fatalf("the answer carries %q: %s", unwanted, raw)
 			}
 		}
 	}

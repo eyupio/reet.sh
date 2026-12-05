@@ -38,7 +38,7 @@ async function open(options, world) {
   const requests = { source: [], start: [], steps: [], save: [], deleted: [] }
   const fixture = await openWorkspace(browser, {
     ...options,
-    terminalMachines: machines,
+    terminalMachines: options.terminalMachines ?? machines,
     routes: {
       '/api/v2/setup/fleet/source': request => {
         requests.source.push(request.postDataJSON())
@@ -352,6 +352,40 @@ try {
 
   // Copy from a saved setup: it is a choice in "Copy from" and has its own button on the Setups page. Reviewing it reads
   // no machine, so the hint says the source need not be online, and the review is of the saved copy.
+  // One machine and no saved setup: its setup can still be read and saved. There is nothing to copy it to, and the
+  // review says so.
+  if (run('one machine')) {
+    for (const width of [390, 1280]) {
+      const world = { review: review({ machines: [] }), saved: [] }
+      const { context, page, errors, requests } = await open({ ...shape(width, 'light'), terminalMachines: [machines[0]] }, world)
+      const dialog = await openDialog(page)
+      await readSource(dialog)
+      expect(requests.source).toEqual([{ agentId: 'a-studio' }])
+      await expect(dialog.getByRole('region', { name: 'Other machines' })).toContainText('Connect another machine to copy this setup to it. You can still save it.')
+      await expect(dialog.getByRole('button', { name: /^Copy to \d+ machine/ })).toHaveCount(0)
+      const copied = dialog.getByRole('region', { name: 'What would be copied' })
+      await copied.getByRole('textbox', { name: 'Name' }).fill('work')
+      await copied.getByRole('button', { name: 'Save setup', exact: true }).click()
+      await expect(copied.getByRole('status')).toContainText('Saved as work. You can copy it later without Studio being online.')
+      expect(requests.save).toEqual([{ readId: 'read-1', name: 'work' }])
+      await expect(dialog.getByRole('button', { name: /^Copy to \d+ machine/ })).toHaveCount(0)
+      if (width === 390) {
+        const small = await dialog.locator('button, select, input:not([type=checkbox])').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => Math.round(node.getBoundingClientRect().height)).filter(height => height < 44))
+        expect(small).toEqual([])
+      }
+      expect(await notOverflowing(page)).toBe(true)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+    // No machine at all: nothing to read.
+    const { context, page, errors } = await open({ ...shape(1280, 'light'), terminalMachines: [] }, { saved: [] })
+    const dialog = await openDialog(page)
+    await expect(dialog.getByText('Connect a machine to read its setup.')).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Read setup', exact: true })).toHaveCount(0)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
   if (run('saved source')) {
     for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
       const savedReview = review({ source: { agentId: '', host: 'Studio', readAt: Date.parse('2026-12-01T10:00:00Z'), savedId: 's1', savedName: 'WORK' } })

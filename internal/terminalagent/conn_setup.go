@@ -120,7 +120,15 @@ func setupFleet(home string, req terminalproto.SetupFleet) terminalproto.SetupFl
 		})
 		if len(out.Items) == 0 {
 			out.State, out.Reason, out.Items = terminalproto.SetupRefused, terminalproto.SetupReasonNothing, nil
-			if len(out.Files) > 0 {
+			tooLarge := len(out.Files) > 0
+			for _, f := range out.Files {
+				tooLarge = tooLarge && f.Reason == terminalproto.SetupReasonTooLarge
+			}
+			switch {
+			case tooLarge:
+				// Everything there is to copy is too large: shortening it is the answer.
+				out.Reason = terminalproto.SetupReasonTooLarge
+			case len(out.Files) > 0:
 				out.Agent, out.Name = out.Files[0].Agent, out.Files[0].Name
 			}
 			out.Files = nil
@@ -147,7 +155,8 @@ func setupFleet(home string, req terminalproto.SetupFleet) terminalproto.SetupFl
 		}
 		out.Journal, out.Fingerprint = journal, req.Fingerprint
 		// Old journals are housekeeping: a failure to clear them must not fail a copy that worked.
-		_, _ = setup.PruneRestoreJournals(journals, 90*24*time.Hour, true)
+		// Only fleet copies' journals: the folder also holds those of reet setup restore.
+		_, _ = setup.PruneRestoreJournals(journals, 90*24*time.Hour, true, "fleet-")
 	case terminalproto.SetupOpRollback:
 		if _, err := setup.RollbackFleet(journals, req.Journal); err != nil {
 			return fail(err)

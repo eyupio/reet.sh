@@ -24,7 +24,7 @@ What changed.
 Checked.
 
 - New tests in `internal/api/mcp_operator_test.go` and `internal/api/mcp_setups_test.go` failed first with `unknown tool`,
-  and pass now: list without text or paths, compare (states, fields, no leaks, no held read, rows recorded, narrowing,
+  and pass now: list without text or paths, compare (states, fields, the answers carry no text, path, diff line or fingerprint, no held read, rows recorded, narrowing,
   another person's setup, 101 machines), copy (newest, by id, another person's).
 - `go build ./... && go vet ./...`, `go test ./internal/api -count=1`, `go build -o /dev/null ./mcp/test/fixture` and
   `cd mcp && npm test`.

@@ -211,7 +211,7 @@ func setupRefusal(reason, agent, name string) (int, string, string) {
 	case terminalproto.SetupReasonChanged:
 		return http.StatusConflict, "setup_changed", "A file on that machine changed after the copy, so reet won't undo it. Nothing was changed."
 	case terminalproto.SetupReasonNoJournal:
-		return http.StatusConflict, "setup_no_journal", "That machine no longer has the copy's journal, so it can't be undone from here."
+		return http.StatusConflict, "setup_no_journal", "That machine no longer has the copy's journal, so it can't be undone from here. A machine keeps a copy's undo files for 90 days."
 	case terminalproto.SetupReasonTimedOut:
 		return http.StatusGatewayTimeout, "setup_timed_out", "That machine took too long to answer."
 	}
@@ -648,8 +648,27 @@ func (s *server) setupBatchRetry(w http.ResponseWriter, r *http.Request) {
 	s.setupBatchMove(w, r, "setup-batch-retry", s.setupRuns.Retry)
 }
 
+// setupBatchSkip skips a failed machine. A skip that finds the copy had
+// finished there records the machine as applied, and is audited as landed.
 func (s *server) setupBatchSkip(w http.ResponseWriter, r *http.Request) {
-	s.setupBatchMove(w, r, "setup-batch-skip", s.setupRuns.Skip)
+	uid, batchID := s.uid(r), r.PathValue("batchId")
+	position, ok := batchPosition(w, r)
+	if !ok {
+		return
+	}
+	if err := s.setupRuns.Skip(uid, batchID, position); err != nil {
+		setupBatchError(w, err)
+		return
+	}
+	event := "setup-batch-skip"
+	if batch, err := s.st.SetupBatchFor(uid, batchID); err == nil {
+		for _, member := range batch.Members {
+			if member.Position == position && member.State == store.SoftwareMemberApplied {
+				event = "setup-batch-landed"
+			}
+		}
+	}
+	s.setupBatchAnswer(w, uid, batchID, event, map[string]any{"batchId": batchID, "position": position})
 }
 
 func (s *server) setupBatchMove(w http.ResponseWriter, r *http.Request, event string, move func(int64, string, int) error) {

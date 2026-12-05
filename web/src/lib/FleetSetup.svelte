@@ -75,6 +75,9 @@
   // A machine's agent id, or `saved:` and a saved setup's id.
   // svelte-ignore state_referenced_locally
   let source = $state(saved ? `saved:${saved}` : '')
+  // The machines the dialog was opened for. Changing the source clears them, so the next review covers every machine.
+  // svelte-ignore state_referenced_locally
+  let narrowed = $state(to)
   let review = $state<FleetSetupReview | null>(null)
   let reading = $state(false)
   let readError = $state('')
@@ -163,7 +166,7 @@
     try {
       saveName = ''; saveError = ''; saveClash = false; savedLine = ''
       const items = only?.map(({ agent, kind, name }) => ({ agent, kind, name }))
-      review = savedSource ? await reviewSavedFleetSetup(savedSource.id, to, undefined, items) : await readFleetSetup(source, undefined, undefined, items)
+      review = savedSource ? await reviewSavedFleetSetup(savedSource.id, narrowed, undefined, items) : await readFleetSetup(source, undefined, undefined, items)
       selection = readyMachines(review.machines).map((machine) => machine.agentId)
       if (!only) allItems = review.items
       ticked = review.items.map(setupItemId)
@@ -438,12 +441,12 @@
         </section>
       {:else}
         <section class="source" aria-label="Source machine">
-          {#if machines.length < 2 && savedSetups.length === 0}
-            <p class="hint">Connect at least two machines to copy a setup between them.</p>
+          {#if machines.length === 0 && savedSetups.length === 0}
+            <p class="hint">Connect a machine to read its setup.</p>
           {:else}
             <div class="source-row">
               <div class="field"><label for={`${id}-source`}>Copy from</label>
-                <select id={`${id}-source`} bind:this={sourceSelect} bind:value={source} disabled={reading} onchange={() => { review = null; selection = []; readError = '' }}>
+                <select id={`${id}-source`} bind:this={sourceSelect} bind:value={source} disabled={reading} onchange={() => { review = null; selection = []; readError = ''; narrowed = undefined }}>
                   {#if savedSetups.length > 0}
                     <optgroup label="Saved setups">
                       {#each savedSetups as item (item.id)}<option value={`saved:${item.id}`}>{item.name}</option>{/each}
@@ -499,7 +502,7 @@
           <section class="targets" aria-label="Other machines">
             <h3>Other machines · {review.machines.length}</h3>
             {#if review.machines.length === 0}
-              <p class="hint">There are no other machines to copy to.</p>
+              <p class="hint">{review.source.savedId ? 'There are no other machines to copy to.' : 'Connect another machine to copy this setup to it. You can still save it.'}</p>
             {:else}
               <ul class="rows">
                 {#each review.machines as machine (machine.agentId)}

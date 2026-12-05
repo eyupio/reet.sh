@@ -17,10 +17,14 @@ import (
 // SavedSetupNameMax is the longest name, in characters.
 const SavedSetupNameMax = 64
 
+// SavedSetupMax is how many saved setups one account can keep.
+const SavedSetupMax = 50
+
 var (
 	ErrSavedSetupExists   = errors.New("a saved setup with that name already exists")
 	ErrSavedSetupName     = errors.New("a saved setup needs a name of up to 64 characters")
 	ErrSavedSetupNotFound = errors.New("saved setup not found")
+	ErrSavedSetupLimit    = errors.New("the account already has as many saved setups as it can keep")
 )
 
 // SavedSetup is a saved setup without its text. Items is the summary: agent,
@@ -221,7 +225,8 @@ const savedSetupColumns = `id,name,source_host,read_at,summary,for_new_machines,
 // SaveSetupFor keeps a reviewed read under a name. items is the read's
 // copyable files and summary their names and sizes. A name already in use
 // (compared without regard to case) is refused unless replace is set, which
-// overwrites that saved setup in place and keeps its id.
+// overwrites that saved setup in place and keeps its id. A new name is refused
+// with ErrSavedSetupLimit once the account keeps SavedSetupMax setups.
 func (s *Store) SaveSetupFor(uid int64, name string, source SetupBatchSource, items, summary []byte, replace bool) (SavedSetup, error) {
 	name, ok := cleanSavedSetupName(name)
 	if !ok {
@@ -242,6 +247,13 @@ func (s *Store) SaveSetupFor(uid int64, name string, source SetupBatchSource, it
 				return err
 			}
 		case errors.Is(err, sql.ErrNoRows):
+			var kept int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM setup_saved WHERE user_id=?`, uid).Scan(&kept); err != nil {
+				return err
+			}
+			if kept >= SavedSetupMax {
+				return ErrSavedSetupLimit
+			}
 			if id, err = projectRandomID(); err != nil {
 				return err
 			}

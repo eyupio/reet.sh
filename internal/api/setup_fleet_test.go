@@ -720,3 +720,68 @@ func TestSetupFleetUndoThatStopsPartWayCanBePressedAgain(t *testing.T) {
 		t.Fatal("the finished undo was not recorded")
 	}
 }
+
+// A Skip that finds the copy had finished on the machine records it as
+// applied, so the audit says the copy landed, not that the machine was skipped.
+func TestSetupFleetSkipThatFindsALandedCopyIsAuditedAsLanded(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	f.connect(t, 0, machine(planFor(false)))
+	var mu sync.Mutex
+	applies := 0
+	f.connect(t, 1, func(in terminalproto.SetupFleet) terminalproto.SetupFleetResult {
+		mu.Lock()
+		defer mu.Unlock()
+		switch in.Op {
+		case terminalproto.SetupOpApply:
+			applies++
+			if applies == 1 {
+				// The files were written, and the answer never came.
+				return terminalproto.SetupFleetResult{Op: in.Op, State: terminalproto.SetupFailed, Reason: terminalproto.SetupReasonTimedOut}
+			}
+			return terminalproto.SetupFleetResult{Op: in.Op, State: terminalproto.SetupOK, Journal: "restore-" + in.Label + "-1", Fingerprint: in.Fingerprint}
+		case terminalproto.SetupOpPlan:
+			if applies > 0 {
+				after := planFor(false)
+				after.Fingerprint = strings.Repeat("cd", 32)
+				after.Files[0].State, after.Files[0].Fields = "unchanged", nil
+				return after
+			}
+		case terminalproto.SetupOpRollback:
+			return terminalproto.SetupFleetResult{Op: in.Op, State: terminalproto.SetupRefused, Reason: terminalproto.SetupReasonNoJournal}
+		}
+		return machine(planFor(false))(in)
+	})
+	review := f.review(t, 0, 1)
+	code, batch, body := f.start(t, "setup_request_00090", review.ReadID, "", 1)
+	if code != http.StatusCreated {
+		t.Fatalf("start: %d %s", code, body)
+	}
+	stopped := f.wait(t, batch.ID, store.SoftwareBatchStopped)
+	if stopped.Members[0].Code != "timed_out" {
+		t.Fatalf("stopped: %+v", stopped.Members[0])
+	}
+	w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/batches/"+batch.ID+"/members/0/skip", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("skip: %d %s", w.Code, w.Body.String())
+	}
+	done := f.wait(t, batch.ID, store.SoftwareBatchDone)
+	if done.Members[0].State != store.SoftwareMemberApplied || done.Members[0].Journal == "" {
+		t.Fatalf("after skip: %+v", done.Members[0])
+	}
+	events, err := f.st.ListEventsFor(f.uid, 200, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, e := range events {
+		seen[e.Action] = true
+	}
+	if !seen["setup-batch-landed"] || seen["setup-batch-skip"] {
+		t.Fatalf("the audit should say the copy landed, not that it was skipped: %v", seen)
+	}
+	// The machine has cleared the journal since: the refusal says how long one is kept.
+	w = f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/batches/"+batch.ID+"/members/0/undo", "")
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "setup_no_journal") || !strings.Contains(w.Body.String(), "A machine keeps a copy's undo files for 90 days.") {
+		t.Fatalf("undo without a journal: %d %s", w.Code, w.Body.String())
+	}
+}

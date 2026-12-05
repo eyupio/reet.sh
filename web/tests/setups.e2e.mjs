@@ -117,6 +117,14 @@ try {
       await expect(dialog.getByRole('region', { name: 'What would be copied' })).toBeVisible()
       expect(world.source).toEqual([{ savedId: 's1', targets: ['a-build'] }])
       await expect(dialog.getByRole('region', { name: 'Other machines' }).locator('li[data-machine="Build server"] input[type="checkbox"]')).toBeChecked()
+      // Changing the source drops the one machine the dialog was opened for: the next review covers every machine.
+      world.source.length = 0
+      await dialog.getByLabel('Copy from').selectOption({ label: 'Laptop' })
+      await dialog.getByLabel('Copy from').selectOption({ label: 'WORK' })
+      await dialog.getByRole('button', { name: 'Review setup', exact: true }).click()
+      await expect(dialog.getByRole('region', { name: 'What would be copied' })).toBeVisible()
+      expect(world.source).toEqual([{ savedId: 's1' }])
+      world.machines = [machine('a-laptop', 'Laptop', 'same'), machine('a-build', 'Build server', 'differs'), machine('a-pi', 'Pi box', 'left_out', 'offline')]
       await dialog.getByRole('button', { name: 'Close copy a setup' }).click()
       await expect(dialog).toHaveCount(0)
 

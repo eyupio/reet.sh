@@ -63,7 +63,10 @@ type restoreJournalAction struct {
 	BackupMode    uint32 `json:"backup_mode,omitempty"`
 	AppliedSHA256 string `json:"applied_sha256,omitempty"`
 	BackupSHA256  string `json:"backup_sha256,omitempty"`
-	Error         string `json:"error,omitempty"`
+	// Merged says the file was merged into, so what was written is the
+	// destination's content with the snapshot's laid over it.
+	Merged bool   `json:"merged,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // ApplyRestorePlan creates new files or replaces conflicts according to the
@@ -418,6 +421,7 @@ func ApplyRestorePlan(plan RestorePlan, opts RestoreApplyOptions) (RestoreApplyR
 			return fail(journalIndexForAction, err)
 		}
 		journal.Actions[journalIndexForAction].AppliedSHA256 = sha256Bytes(data)
+		journal.Actions[journalIndexForAction].Merged = merge
 		switch action.State {
 		case "create":
 			created = append(created, action.Destination)
@@ -455,7 +459,8 @@ func ApplyRestorePlan(plan RestorePlan, opts RestoreApplyOptions) (RestoreApplyR
 // mergeConflict turns the content of a file that already exists at its
 // destination into a field-level merge: the destination's own settings stay,
 // the saved ones overwrite, and the destination's servers are kept beside the
-// saved ones. It refuses a destination it cannot parse, so a damaged file is
+// saved ones; a server on both sides keeps its own fields under the saved
+// ones. It refuses a destination it cannot parse, so a damaged file is
 // never rewritten from a guess.
 func mergeConflict(file restoreFile, destination string) (restoreFile, error) {
 	info, err := os.Lstat(destination)
@@ -479,7 +484,22 @@ func mergeConflict(file restoreFile, destination string) (restoreFile, error) {
 			}
 		}
 		for name, declaration := range file.mcp {
-			servers[name] = declaration
+			// A server on both sides keeps its own fields the saved one
+			// does not carry, such as its env or its address.
+			own, isObject := servers[name].(map[string]any)
+			saved, savedIsObject := declaration.(map[string]any)
+			if !isObject || !savedIsObject {
+				servers[name] = declaration
+				continue
+			}
+			overlaid := make(map[string]any, len(own)+len(saved))
+			for key, value := range own {
+				overlaid[key] = value
+			}
+			for key, value := range saved {
+				overlaid[key] = value
+			}
+			servers[name] = overlaid
 		}
 		file.mcp = servers
 	}

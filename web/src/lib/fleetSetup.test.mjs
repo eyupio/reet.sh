@@ -191,3 +191,18 @@ test('a saved setup says which machines are the same, differ or were not checked
   assert.equal(f.savedSetupLine(saved([m('d', 'left_out')])), 'Not checked: d.')
   assert.equal(f.savedSetupLine({ ...saved([]), machines: undefined }), 'Not compared with any machine yet.')
 })
+
+test('a saved setup is offered to a new machine through one address', () => {
+  const saved = (id, forNewMachines) => ({ id, name: id, sourceHost: 'Studio', readAt: 1, items: [], forNewMachines, createdAt: 1, updatedAt: 1, machines: [], newMachines: [] })
+  assert.equal(f.offeredSavedSetup([saved('a', false), saved('b', true), saved('c', true)])?.id, 'b')
+  assert.equal(f.offeredSavedSetup([saved('a', false)]), undefined)
+  assert.equal(f.offeredSavedSetup([]), undefined)
+  assert.equal(f.savedSetupReviewLink('s 1', 'a/1'), '/setups?saved=s%201&to=a%2F1')
+  assert.deepEqual(f.savedSetupReviewRequest('?saved=s1&to=a-build'), { saved: 's1', to: ['a-build'] })
+  assert.deepEqual(f.savedSetupReviewRequest('?saved=s1'), { saved: 's1', to: undefined })
+  assert.equal(f.savedSetupReviewRequest('?to=a-build'), undefined)
+  assert.equal(f.savedSetupReviewRequest(''), undefined)
+  assert.equal(f.OFFER_TO_NEW_MACHINES, 'Offer this setup when a machine is added')
+  assert.equal(f.newMachineLine('Pi box'), 'Pi box has not had this setup yet.')
+  assert.equal(f.readyForMachineLine('work'), 'Your saved setup work is ready for this machine.')
+})

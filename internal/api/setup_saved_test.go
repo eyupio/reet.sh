@@ -286,3 +286,66 @@ func TestSavedSetupRemembersWhichMachinesDiffer(t *testing.T) {
 		t.Fatalf("after saving over: %+v", got)
 	}
 }
+
+func TestSavedSetupIsOfferedToMachinesItWasNeverComparedWith(t *testing.T) {
+	f := setupFleetFixture(t, 3)
+	f.connect(t, 0, machine(planFor(false)))
+	f.connect(t, 1, machine(planFor(false)))
+	saved := saveReview(t, f, f.review(t, 0, 1), "work") // rows for machine0 (the source) and machine1
+	list := func() map[string]store.SavedSetup {
+		t.Helper()
+		w := f.request(t, f.cookie, http.MethodGet, "/api/v2/setup/saved", "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("list: %d %s", w.Code, w.Body.String())
+		}
+		var out struct {
+			Saved []store.SavedSetup `json:"saved"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		byName := map[string]store.SavedSetup{}
+		for _, v := range out.Saved {
+			byName[v.Name] = v
+		}
+		return byName
+	}
+	if v := list()["work"]; v.ForNewMachines || len(v.NewMachines) != 0 {
+		t.Fatalf("before: %+v", v)
+	}
+	w := f.request(t, f.cookie, http.MethodPatch, "/api/v2/setup/saved/"+saved.ID, `{"forNewMachines":true}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("patch: %d %s", w.Code, w.Body.String())
+	}
+	v := list()["work"]
+	if !v.ForNewMachines || len(v.NewMachines) != 1 || v.NewMachines[0].Host != "machine2" || v.NewMachines[0].AgentID != f.agents[2].ID {
+		t.Fatalf("after: %+v", v)
+	}
+	// The JSON name is newMachines, and the text never comes back.
+	if !strings.Contains(w.Body.String(), `"newMachines"`) || strings.Contains(w.Body.String(), `"content"`) {
+		t.Fatalf("patch body: %s", w.Body.String())
+	}
+	// A second saved setup turned on takes the offer from the first.
+	other := saveReview(t, f, f.review(t, 0, 1), "other")
+	if w := f.request(t, f.cookie, http.MethodPatch, "/api/v2/setup/saved/"+other.ID, `{"forNewMachines":true}`); w.Code != http.StatusOK {
+		t.Fatalf("patch other: %d %s", w.Code, w.Body.String())
+	}
+	got := list()
+	if got["work"].ForNewMachines || len(got["work"].NewMachines) != 0 || !got["other"].ForNewMachines {
+		t.Fatalf("one at a time: %+v", got)
+	}
+	// Refusals: unknown id, unknown field, a viewer.
+	if w := f.request(t, f.cookie, http.MethodPatch, "/api/v2/setup/saved/nope", `{"forNewMachines":true}`); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "setup_saved_not_found") {
+		t.Fatalf("unknown: %d %s", w.Code, w.Body.String())
+	}
+	if w := f.request(t, f.cookie, http.MethodPatch, "/api/v2/setup/saved/"+saved.ID, `{"name":"x"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("unknown field: %d %s", w.Code, w.Body.String())
+	}
+	viewer, err := f.st.CreateUser("offer-viewer@example.test", "Viewer", "viewer", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := f.request(t, terminalLogin(t, f.st, viewer.ID), http.MethodPatch, "/api/v2/setup/saved/"+saved.ID, `{"forNewMachines":true}`); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer: %d", w.Code)
+	}
+}

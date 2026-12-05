@@ -66,6 +66,31 @@ export function savedSetupLine(saved: SavedFleetSetup): string {
   if (left.length > 0) parts.push(`Not checked: ${left.join(', ')}.`)
   return parts.length > 0 ? parts.join(' ') : 'Not compared with any machine yet.'
 }
+/** The tick box on a saved setup: it is offered to each machine as it is added. */
+export const OFFER_TO_NEW_MACHINES = 'Offer this setup when a machine is added'
+export function newMachineLine(host: string): string {
+  return `${host} has not had this setup yet.`
+}
+/** Said in the Add a machine dialog once the new machine is ready. */
+export function readyForMachineLine(name: string): string {
+  return `Your saved setup ${name} is ready for this machine.`
+}
+/** The one saved setup offered to new machines, if any. */
+export function offeredSavedSetup(list: SavedFleetSetup[]): SavedFleetSetup | undefined {
+  return list.find((saved) => saved.forNewMachines)
+}
+/** The Setups page address that opens the review of a saved setup with one machine ticked. */
+export function savedSetupReviewLink(savedId: string, agentId: string): string {
+  return `/setups?saved=${encodeURIComponent(savedId)}&to=${encodeURIComponent(agentId)}`
+}
+/** What the Setups page address asks for: a saved setup, and optionally the one machine to review. */
+export function savedSetupReviewRequest(search: string): { saved: string; to: string[] | undefined } | undefined {
+  const params = new URLSearchParams(search)
+  const saved = params.get('saved')
+  if (!saved) return undefined
+  const to = params.get('to')
+  return { saved, to: to ? [to] : undefined }
+}
 export function savedFilesLabel(count: number): string {
   return `${count} ${count === 1 ? 'file' : 'files'}`
 }

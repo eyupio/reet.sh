@@ -46,6 +46,8 @@ await page.route('**/api/**',async route=>{
  else if(path==='/api/v2/machines/health')data={serverNow:Date.now(),machines:[]}
  else if(path==='/api/v2/setup/fleet/batches/active')data=null
  else if(path==='/api/v2/setup/profiles')data={profiles:[]}
+ // Read once the new machine is ready, to offer the saved setup; this account has none.
+ else if(path==='/api/v2/setup/saved')data={saved:[]}
  else if(path==='/api/v2/terminal/machines')data={machines:[]}
  // Machines reads the server's terminal status for a writer in accounts mode: the first-terminal checklist moved here from
  // Control when Control was folded into Home and Machines (R4, PR H). A viewer and the legacy modes never read it (checked

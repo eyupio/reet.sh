@@ -246,13 +246,17 @@ export async function steerFleetSetupBatch(batchId: string, step: 'abandon' | `m
 /** A reviewed setup kept on the controller under a name; its text never comes back, only the names and sizes of its files. */
 /** How one machine stood the last time it was compared with a saved setup. `left_out` carries the code that says why it was not checked. */
 export type SavedFleetSetupMachine = { agentId: string; host: string; state: 'same' | 'differs' | 'left_out'; code: string; checkedAt: number }
-export type SavedFleetSetup = { id: string; name: string; sourceHost: string; readAt: number; items: FleetSetupItem[]; forNewMachines: boolean; createdAt: number; updatedAt: number; machines: SavedFleetSetupMachine[] }
+export type SavedFleetSetup = { id: string; name: string; sourceHost: string; readAt: number; items: FleetSetupItem[]; forNewMachines: boolean; createdAt: number; updatedAt: number; machines: SavedFleetSetupMachine[]; newMachines?: { agentId: string; host: string }[] }
 /** Keep a held review under a name. A name already in use is a 409 `setup_saved_exists` unless `replace` is true. */
 export async function saveFleetSetup(readId: string, name: string, replace = false, signal?: AbortSignal): Promise<SavedFleetSetup> {
   return (await terminalRequest('/api/v2/setup/saved', { method: 'POST', body: JSON.stringify({ readId, name, ...(replace ? { replace: true } : {}) }), signal })).json()
 }
 export async function savedFleetSetups(signal?: AbortSignal): Promise<SavedFleetSetup[]> {
   return (await (await terminalRequest('/api/v2/setup/saved', { signal })).json()).saved ?? []
+}
+/** Offer a saved setup to each machine as it is added. Turning one on turns the others off. */
+export async function offerSavedFleetSetup(id: string, forNewMachines: boolean, signal?: AbortSignal): Promise<SavedFleetSetup> {
+  return (await terminalRequest(`/api/v2/setup/saved/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ forNewMachines }), signal })).json()
 }
 export async function deleteSavedFleetSetup(id: string, signal?: AbortSignal): Promise<void> {
   await terminalRequest(`/api/v2/setup/saved/${encodeURIComponent(id)}`, { method: 'DELETE', signal })

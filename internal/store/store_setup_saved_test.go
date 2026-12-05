@@ -146,3 +146,74 @@ func TestSavedSetupKeepsWhichMachinesDiffer(t *testing.T) {
 		t.Fatalf("rows left after delete: %d %v", n, err)
 	}
 }
+
+func TestSavedSetupOfferedToNewMachinesIsOneAtATime(t *testing.T) {
+	s, uid, a, b := softwareBatchFixture(t)
+	work, err := s.SaveSetupFor(uid, "work", SetupBatchSource{Host: "alpha"}, []byte(`[]`), []byte(`[]`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.SaveSetupFor(uid, "other", SetupBatchSource{Host: "alpha"}, []byte(`[]`), []byte(`[]`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSavedSetupMachinesFor(uid, work.ID, []SavedSetupMachine{{AgentID: a.ID, State: "same"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	find := func(id string) SavedSetup {
+		t.Helper()
+		list, err := s.SavedSetupsFor(uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range list {
+			if v.ID == id {
+				return v
+			}
+		}
+		t.Fatalf("saved setup %s is not listed", id)
+		return SavedSetup{}
+	}
+	// Not offered: no machine list at all, and the list is empty rather than null.
+	if v := find(work.ID); v.ForNewMachines || len(v.NewMachines) != 0 || v.NewMachines == nil {
+		t.Fatalf("before: %+v", v)
+	}
+	if err := s.SetSavedSetupForNewMachinesFor(uid, work.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	// Offered: the enrolled machines with no comparison row (beta), not alpha.
+	if v := find(work.ID); !v.ForNewMachines || len(v.NewMachines) != 1 || v.NewMachines[0].AgentID != b.ID || v.NewMachines[0].Host != "beta" {
+		t.Fatalf("offered: %+v", v)
+	}
+	// Turning another on turns this one off.
+	if err := s.SetSavedSetupForNewMachinesFor(uid, other.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if v := find(work.ID); v.ForNewMachines || len(v.NewMachines) != 0 {
+		t.Fatalf("work after another was turned on: %+v", v)
+	}
+	if v := find(other.ID); !v.ForNewMachines || len(v.NewMachines) != 2 {
+		t.Fatalf("other: %+v", v)
+	}
+	// Once compared, a machine is no longer new; one saved setup is read the same way.
+	if err := s.SetSavedSetupMachinesFor(uid, other.ID, []SavedSetupMachine{{AgentID: b.ID, State: "differs"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	one, _, err := s.SavedSetupItemsFor(uid, other.ID)
+	if err != nil || len(one.NewMachines) != 1 || one.NewMachines[0].AgentID != a.ID {
+		t.Fatalf("one: %+v %v", one.NewMachines, err)
+	}
+	// Turning it off leaves nothing on; nobody else's setup can be touched.
+	if err := s.SetSavedSetupForNewMachinesFor(uid, other.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if v := find(other.ID); v.ForNewMachines || len(v.NewMachines) != 0 {
+		t.Fatalf("off: %+v", v)
+	}
+	if err := s.SetSavedSetupForNewMachinesFor(uid+1, other.ID, true); !errors.Is(err, ErrSavedSetupNotFound) {
+		t.Fatalf("another person's saved setup: %v", err)
+	}
+	if err := s.SetSavedSetupForNewMachinesFor(uid, "nope", true); !errors.Is(err, ErrSavedSetupNotFound) {
+		t.Fatalf("unknown id: %v", err)
+	}
+}

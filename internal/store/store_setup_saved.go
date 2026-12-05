@@ -36,6 +36,10 @@ type SavedSetup struct {
 	UpdatedAt      int64           `json:"updatedAt"`
 	// Machines is what the last comparison found on each enrolled machine.
 	Machines []SavedSetupMachine `json:"machines"`
+	// NewMachines is the enrolled machines this setup has never been compared
+	// with or copied to. It is filled only while the setup is offered to new
+	// machines (ForNewMachines), and is empty otherwise.
+	NewMachines []SavedSetupMachine `json:"newMachines"`
 }
 
 // SavedSetupMachine is how one machine stood the last time it was compared with
@@ -88,7 +92,65 @@ func scanSavedSetup(row interface{ Scan(...any) error }) (SavedSetup, error) {
 	v.Items = json.RawMessage(summary)
 	v.ForNewMachines = forNew != 0
 	v.Machines = []SavedSetupMachine{}
+	v.NewMachines = []SavedSetupMachine{}
 	return v, nil
+}
+
+// fillNewMachines sets NewMachines of each offered setup in list: the enrolled
+// machines with no setup_saved_machines row for it, by host.
+func (s *Store) fillNewMachines(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, uid int64, list []*SavedSetup) error {
+	for _, v := range list {
+		if !v.ForNewMachines {
+			continue
+		}
+		rows, err := q.Query(`SELECT a.id,a.host FROM sync_agents a WHERE a.user_id=? AND NOT EXISTS
+			(SELECT 1 FROM setup_saved_machines m WHERE m.user_id=a.user_id AND m.saved_id=? AND m.agent_id=a.id)
+			ORDER BY a.host COLLATE NOCASE, a.id`, uid, v.ID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var m SavedSetupMachine
+			if err := rows.Scan(&m.AgentID, &m.Host); err != nil {
+				rows.Close()
+				return err
+			}
+			v.NewMachines = append(v.NewMachines, m)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SetSavedSetupForNewMachinesFor offers a saved setup to machines as they are
+// added (or stops). Turning one on turns the person's others off, so at most
+// one setup is offered.
+func (s *Store) SetSavedSetupForNewMachinesFor(uid int64, id string, on bool) error {
+	return s.withTx(func(tx *sql.Tx) error {
+		var found string
+		if err := tx.QueryRow(`SELECT id FROM setup_saved WHERE id=? AND user_id=?`, id, uid).Scan(&found); errors.Is(err, sql.ErrNoRows) {
+			return ErrSavedSetupNotFound
+		} else if err != nil {
+			return err
+		}
+		if on {
+			if _, err := tx.Exec(`UPDATE setup_saved SET for_new_machines=0 WHERE user_id=? AND id<>? AND for_new_machines<>0`, uid, id); err != nil {
+				return err
+			}
+		}
+		flag := 0
+		if on {
+			flag = 1
+		}
+		_, err := tx.Exec(`UPDATE setup_saved SET for_new_machines=? WHERE id=? AND user_id=?`, flag, id, uid)
+		return err
+	})
 }
 
 // savedSetupMachines returns the comparison rows of uid's saved setups for
@@ -198,7 +260,10 @@ func (s *Store) SaveSetupFor(uid int64, name string, source SetupBatchSource, it
 		if err == nil && machines[id] != nil {
 			out.Machines = machines[id]
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return s.fillNewMachines(tx, uid, []*SavedSetup{&out})
 	})
 	return out, err
 }
@@ -230,6 +295,9 @@ func (s *Store) SavedSetupsFor(uid int64) ([]SavedSetup, error) {
 		if m := machines[out[i].ID]; m != nil {
 			out[i].Machines = m
 		}
+		if err := s.fillNewMachines(s.db, uid, []*SavedSetup{&out[i]}); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -252,12 +320,16 @@ func (s *Store) SavedSetupItemsFor(uid int64, id string) (SavedSetup, []byte, er
 	v.Items = json.RawMessage(summary)
 	v.ForNewMachines = forNew != 0
 	v.Machines = []SavedSetupMachine{}
+	v.NewMachines = []SavedSetupMachine{}
 	machines, err := s.savedSetupMachines(s.db, uid, id)
 	if err != nil {
 		return SavedSetup{}, nil, err
 	}
 	if m := machines[id]; m != nil {
 		v.Machines = m
+	}
+	if err := s.fillNewMachines(s.db, uid, []*SavedSetup{&v}); err != nil {
+		return SavedSetup{}, nil, err
 	}
 	return v, []byte(items), nil
 }

@@ -19,6 +19,7 @@ import (
 func (s *server) registerSetupSavedRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/setup/saved", s.terminal(s.setupSavedCreate))
 	mux.HandleFunc("GET /api/v2/setup/saved", s.terminal(s.sameOriginRead(s.setupSavedList)))
+	mux.HandleFunc("PATCH /api/v2/setup/saved/{id}", s.terminal(s.setupSavedUpdate))
 	mux.HandleFunc("DELETE /api/v2/setup/saved/{id}", s.terminal(s.setupSavedDelete))
 }
 
@@ -131,6 +132,37 @@ func (s *server) setupSavedList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"saved": list})
+}
+
+// setupSavedUpdate turns the offer of a saved setup to new machines on or off.
+// Turning one on turns the person's others off.
+func (s *server) setupSavedUpdate(w http.ResponseWriter, r *http.Request) {
+	uid := s.uid(r)
+	id := r.PathValue("id")
+	var in struct {
+		ForNewMachines *bool `json:"forNewMachines"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(r.Body, 4<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&in); err != nil || in.ForNewMachines == nil {
+		writeErrCode(w, http.StatusBadRequest, "setup_request_invalid", "", "Choose whether to offer this setup to new machines.", "")
+		return
+	}
+	err := s.st.SetSavedSetupForNewMachinesFor(uid, id, *in.ForNewMachines)
+	var saved store.SavedSetup
+	if err == nil {
+		saved, _, err = s.st.SavedSetupItemsFor(uid, id)
+	}
+	if errors.Is(err, store.ErrSavedSetupNotFound) {
+		writeErrCode(w, http.StatusNotFound, "setup_saved_not_found", "", "That saved setup doesn't exist any more.", "")
+		return
+	}
+	if err != nil {
+		terminalError(w, err)
+		return
+	}
+	s.event(uid, eventSource(r), "setup-saved", "", map[string]any{"action": "offer", "name": saved.Name, "forNewMachines": saved.ForNewMachines})
+	writeJSON(w, http.StatusOK, saved)
 }
 
 func (s *server) setupSavedDelete(w http.ResponseWriter, r *http.Request) {

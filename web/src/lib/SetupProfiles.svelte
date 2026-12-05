@@ -10,8 +10,8 @@
   import PageHeader from './PageHeader.svelte'
   import CopyButton from './CopyButton.svelte'
   import FleetSetup from './FleetSetup.svelte'
-  import { activeFleetSetupBatch, deleteSavedFleetSetup, reviewSavedFleetSetup, savedFleetSetups, type SavedFleetSetup } from './terminal/api'
-  import { SAVED_KEPT, deleteSavedQuestion, savedFilesLabel, savedSetupLine, setupErrorMessage } from './fleetSetup'
+  import { activeFleetSetupBatch, deleteSavedFleetSetup, offerSavedFleetSetup, reviewSavedFleetSetup, savedFleetSetups, type SavedFleetSetup } from './terminal/api'
+  import { OFFER_TO_NEW_MACHINES, SAVED_KEPT, deleteSavedQuestion, newMachineLine, savedFilesLabel, savedSetupLine, savedSetupReviewRequest, setupErrorMessage } from './fleetSetup'
   import { setupContents, compareSetups, shellQuote } from './setupProfiles'
   import { formatWhen } from './time'
 
@@ -91,6 +91,17 @@
     }
   }
 
+  async function offerToNew(item: SavedFleetSetup, on: boolean) {
+    savedNotice = ''
+    try {
+      await offerSavedFleetSetup(item.id, on)
+      savedError = ''
+    } catch (e) {
+      savedError = setupErrorMessage(e, "Couldn't change whether that setup is offered to new machines.")
+    }
+    await loadSaved()
+  }
+
   // Asking each machine for its plan writes nothing; the controller remembers how each stood.
   async function compareSaved(id: string) {
     if (comparing) return
@@ -137,6 +148,12 @@
   onMount(() => {
     void load()
     void loadSaved()
+    // /setups?saved=<id>&to=<agentId> (the Add a machine dialog's link) opens the review of that saved setup with that machine ticked.
+    const asked = canWrite ? savedSetupReviewRequest(location.search) : undefined
+    if (asked) {
+      copySaved = asked.saved; copyTo = asked.to; copyOpen = true
+      history.replaceState(history.state, '', location.pathname + location.hash)
+    }
     // A copy that is still waiting, running or stopped is offered again here, as Fleet software does for its batch.
     if (canWrite) activeFleetSetupBatch().then((batch) => { copyRunning = !!batch }).catch(() => {})
   })
@@ -325,6 +342,10 @@
               <span class="muted small" data-saved-line>{savedSetupLine(item)}</span>
               {#each (item.machines ?? []).filter((machine) => machine.state === 'differs') as machine (machine.agentId)}
                 <span class="saved-differs small">{machine.host} <button class="btn quiet" type="button" onclick={() => { copySaved = item.id; copyTo = [machine.agentId]; copyOpen = true }}>Review and copy<span class="sr-only"> to {machine.host} from {item.name}</span></button></span>
+              {/each}
+              <label class="saved-offer small"><input type="checkbox" checked={item.forNewMachines} onchange={(event) => void offerToNew(item, event.currentTarget.checked)} /> {OFFER_TO_NEW_MACHINES}<span class="sr-only"> ({item.name})</span></label>
+              {#each (item.forNewMachines ? (item.newMachines ?? []) : []) as machine (machine.agentId)}
+                <span class="saved-differs small" data-new-machine={machine.host}>{newMachineLine(machine.host)} <button class="btn quiet" type="button" onclick={() => { copySaved = item.id; copyTo = [machine.agentId]; copyOpen = true }}>Review and copy<span class="sr-only"> to {machine.host} from {item.name}</span></button></span>
               {/each}
             </div>
             <div class="saved-actions">
@@ -695,9 +716,10 @@ reet setup profile push work</code></pre>
   .saved-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   .saved-text { display: grid; gap: 2px; min-width: 0; }
   .saved-differs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .saved-offer { display: flex; align-items: center; gap: 8px; color: var(--muted); }
   .saved .small, .saved .muted { margin: 0; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  @media (pointer: coarse) { .saved-list .btn { min-height: 44px; } }
+  @media (pointer: coarse) { .saved-list .btn { min-height: 44px; } .saved-offer { min-height: 44px; } }
   .profiles { display: grid; grid-template-columns: minmax(200px, 0.55fr) minmax(0, 1.6fr); gap: 18px; align-items: start; }
   .profile-list { display: grid; }
   .profile-toolbar { display: flex; align-items: end; gap: 12px; }

@@ -11,6 +11,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/ref"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/store/storetest"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -528,5 +530,31 @@ func TestMCPMachineToolsNeedWriteScope(t *testing.T) {
 		if tool.Name == "reet_forget_machine" || tool.Name == "reet_merge_machines" {
 			t.Fatalf("read-only connection exposes %s", tool.Name)
 		}
+	}
+}
+
+func TestMCPAgentChoicesAreTheChatAgents(t *testing.T) {
+	var tools []struct {
+		Name        string `json:"name"`
+		InputSchema struct {
+			Properties map[string]struct {
+				Enum []string `json:"enum"`
+			} `json:"properties"`
+		} `json:"inputSchema"`
+	}
+	if err := json.Unmarshal(mcpToolJSON, &tools); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, tool := range tools {
+		if tool.Name == "reet_check_work_order" || tool.Name == "reet_start_outcome" || tool.Name == "reet_set_pipeline_stage" {
+			seen++
+			if got := tool.InputSchema.Properties["agent"].Enum; !slices.Equal(got, terminalproto.ReviewedChatTools()) {
+				t.Errorf("%s offers %v", tool.Name, got)
+			}
+		}
+	}
+	if seen != 3 {
+		t.Fatalf("tools found: %d", seen)
 	}
 }

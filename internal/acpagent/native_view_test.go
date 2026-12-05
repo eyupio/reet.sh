@@ -36,6 +36,20 @@ func TestNativeViewOnlyOffersTheReviewedSharedService(t *testing.T) {
 		}
 	}
 }
+func TestNativeViewIsOfferedForEachReviewedVersion(t *testing.T) {
+	for version, want := range map[string]bool{"1.19.5": true, "1.19.6": true, "1.19.4": false, "1.20.0": false} {
+		v, _ := prepareNativeView(Options{Agent: Spec{Key: "opencode"}, NativeTerminal: true}, version, "/local/opencode", "private-password")
+		if (v != nil) != want {
+			t.Fatalf("%s: offered=%v, want %v", version, v != nil, want)
+		}
+		if v != nil {
+			v.cancel()
+			if v.version != version {
+				t.Fatalf("%s: the view remembers %s", version, v.version)
+			}
+		}
+	}
+}
 func TestNativeMessagesDoNotEchoChatPromptsOrCrossSessions(t *testing.T) {
 	var events []Event
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

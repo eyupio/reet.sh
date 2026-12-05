@@ -16,6 +16,17 @@ concurrency:
 
 jobs:
   real-agent:
+    strategy:
+      # One version failing must not hide the other's result.
+      fail-fast: false
+      matrix:
+        include:
+          - version: '1.19.5'
+            archive_sha256: 2d7cfc303decc6cbbcdb22ff1be258b03ce2b5eae57583545afc8f12c01dd5e0
+            binary_sha256: 7df4e4136301f16589b0f30bf91a61380fca5f8ef22dd36570f5ebe1d4ec802c
+          - version: '1.19.6'
+            archive_sha256: 378f7ba827c63e61390e35b9b26336c56b202bfe71a531cd10b488da771321ff
+            binary_sha256: aab0a58cd7fc5a1f17495b76c08e79989d331653d8b63156aca2f6e9e36d1173
     runs-on: zoomies-linux-x64
     # Cold race builds can exceed ten minutes before all packages start.
     # Individual acceptance tests retain their existing three-minute timeout.
@@ -35,15 +46,16 @@ jobs:
       - name: Fetch and verify the reviewed agent
         shell: bash
         run: |
-          # Keep these pins aligned with OpenCodeLinuxX64 in artifact.go.
+          # The 1.19.5 pins stay aligned with OpenCodeLinuxX64 in artifact.go. The 1.19.6 pins
+          # are the registry's own archive, checked against its published integrity.
           fixture_dir="$RUNNER_TEMP/shared-native-view"
           mkdir -p "$fixture_dir"
           curl --fail --silent --show-error --location --max-time 120 \
-            https://registry.npmjs.org/opencode-linux-x64/-/opencode-linux-x64-1.19.5.tgz \
+            https://registry.npmjs.org/opencode-linux-x64/-/opencode-linux-x64-${{ matrix.version }}.tgz \
             --output "$fixture_dir/opencode.tgz"
-          printf '%s  %s\n' 2d7cfc303decc6cbbcdb22ff1be258b03ce2b5eae57583545afc8f12c01dd5e0 "$fixture_dir/opencode.tgz" | sha256sum --check --status
+          printf '%s  %s\n' ${{ matrix.archive_sha256 }} "$fixture_dir/opencode.tgz" | sha256sum --check --status
           tar -xzf "$fixture_dir/opencode.tgz" -C "$fixture_dir" package/bin/opencode
-          printf '%s  %s\n' 7df4e4136301f16589b0f30bf91a61380fca5f8ef22dd36570f5ebe1d4ec802c "$fixture_dir/package/bin/opencode" | sha256sum --check --status
+          printf '%s  %s\n' ${{ matrix.binary_sha256 }} "$fixture_dir/package/bin/opencode" | sha256sum --check --status
           chmod 700 "$fixture_dir/package/bin/opencode"
           echo "REET_OPENCODE_NATIVE=$fixture_dir/package/bin/opencode" >> "$GITHUB_ENV"
       - name: Verify real worker, TUI turns, approvals and attachment lifecycle

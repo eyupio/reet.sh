@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,14 +34,16 @@ type nativeOwnPrompt struct {
 }
 type nativeView struct {
 	address, password, binary, dir string
-	env                            []string
-	client                         *http.Client
-	ctx                            context.Context
-	cancel                         context.CancelFunc
-	ready                          atomic.Bool
-	mu                             sync.Mutex
-	next                           uint64
-	own                            map[uint64]nativeOwnPrompt
+	// version is the one reviewed version this session was offered the view on.
+	version string
+	env     []string
+	client  *http.Client
+	ctx     context.Context
+	cancel  context.CancelFunc
+	ready   atomic.Bool
+	mu      sync.Mutex
+	next    uint64
+	own     map[uint64]nativeOwnPrompt
 	// Only the observer goroutine touches the bounded native-message ledger.
 	seen              map[string]bool
 	order             []string
@@ -53,10 +56,11 @@ type nativeView struct {
 // The first adapter is deliberately pinned to the native service/TUI contract
 // exercised by the runtime probe. A newer ACP adapter can still work as chat
 // without being advertised as a verified native terminal.
-const nativeOpenCodeVersion = "1.19.5"
+// A version is listed only after the shared-native-view workflow passed on it.
+var nativeOpenCodeVersions = []string{"1.19.5", "1.19.6"}
 
 func prepareNativeView(opts Options, version, binary, password string) (*nativeView, []string) {
-	if !opts.NativeTerminal || opts.Agent.Key != "opencode" || version != nativeOpenCodeVersion {
+	if !opts.NativeTerminal || opts.Agent.Key != "opencode" || !slices.Contains(nativeOpenCodeVersions, version) {
 		return nil, nil
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -66,7 +70,7 @@ func prepareNativeView(opts Options, version, binary, password string) (*nativeV
 	port := listener.Addr().(*net.TCPAddr).Port
 	_ = listener.Close()
 	ctx, cancel := context.WithCancel(context.Background())
-	v := &nativeView{address: "http://127.0.0.1:" + strconv.Itoa(port), password: password, binary: binary, dir: opts.Dir,
+	v := &nativeView{version: version, address: "http://127.0.0.1:" + strconv.Itoa(port), password: password, binary: binary, dir: opts.Dir,
 		env: agentEnvironment(opts.Agent, opts.Home, opts.BaseEnv, LaunchEnv{Model: opts.Model, Password: password}), ctx: ctx, cancel: cancel,
 		own: map[uint64]nativeOwnPrompt{}, seen: map[string]bool{}, permissions: map[string]string{}, permissionReplies: map[string]string{},
 		client: &http.Client{Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
@@ -107,7 +111,7 @@ func (s *Session) startNativeView() {
 		Healthy bool   `json:"healthy"`
 		Version string `json:"version"`
 	}
-	if v.json("/global/health", &health) != nil || !health.Healthy || health.Version != nativeOpenCodeVersion {
+	if v.json("/global/health", &health) != nil || !health.Healthy || health.Version != v.version {
 		v.cancel()
 		return
 	}

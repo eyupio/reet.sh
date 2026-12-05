@@ -423,6 +423,128 @@ func TestReconcileReplacesEditedCopy(t *testing.T) {
 	}
 }
 
+const (
+	settlingSentence      = "Changed on this machine less than a minute ago. reet replaces it with your library's copy once it has been still for a minute."
+	keepsChangingSentence = "Changed again on this machine after reet replaced it. Press Retry to replace it once more (the changed copy is backed up first), or stop whatever writes into this skill's folder."
+)
+
+// writeOutput stands for a tool that writes into a skill's folder.
+func writeOutput(t *testing.T, dir, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "output"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "output", "result.json"), []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func editsReplacedFor(home string) int {
+	editReplaced.Lock()
+	defer editReplaced.Unlock()
+	n := 0
+	for key := range editReplaced.m {
+		if strings.HasPrefix(key, home+"\x00") {
+			n++
+		}
+	}
+	return n
+}
+
+// A copy that is changed again after reet replaced an edit is left as it is
+// until Retry, so reet and whatever writes into the folder do not take turns
+// and fill the backups.
+func TestReconcileLeavesACopyThatKeepsChanging(t *testing.T) {
+	home := t.TempDir()
+	a, aFiles := skillBundle(t, "alpha", "first")
+	stub := &stubBundles{files: map[string][]skillbundle.ContentFile{"alpha": aFiles}}
+	d := store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}}
+	_, installed := reconcileSkills(context.Background(), home, d, map[string]string{}, stub.fetch, reconcileNow)
+	live := filepath.Join(home, ".agents", "skills", "alpha")
+	for pass := 1; pass <= 3; pass++ {
+		writeOutput(t, live, fmt.Sprintf(`{"pass":%d}`, pass))
+		rep, _ := reconcileSkills(context.Background(), home, d, installed, stub.fetch, reconcileNow)
+		e := entryOf(t, rep, "~/.agents/skills", "alpha")
+		if pass == 1 {
+			if e.State != "edited" || e.Backup == "" {
+				t.Fatalf("pass 1: %+v", e)
+			}
+			continue
+		}
+		if e.State != "failed" || e.Detail != keepsChangingSentence || e.Backup != "" {
+			t.Fatalf("pass %d: %+v", pass, e)
+		}
+		if _, err := os.Stat(filepath.Join(live, "output", "result.json")); err != nil {
+			t.Fatalf("pass %d: the changed copy was not left in place: %v", pass, err)
+		}
+	}
+	if listed, _ := listBackups(home); len(listed) != 1 {
+		t.Fatalf("%d backups, want 1", len(listed))
+	}
+	endWaits(home, []string{"ALPHA"}) // Retry
+	rep, _ := reconcileSkills(context.Background(), home, d, installed, stub.fetch, reconcileNow)
+	if e := entryOf(t, rep, "~/.agents/skills", "alpha"); e.State != "edited" || e.Backup == "" {
+		t.Fatalf("after Retry: %+v", e)
+	}
+	if got := folderDigest(t, live); got != a.Digest {
+		t.Fatal("reet's copy is not back after Retry")
+	}
+	if listed, _ := listBackups(home); len(listed) != 2 {
+		t.Fatalf("%d backups after Retry, want 2", len(listed))
+	}
+	// Nothing is kept for a skill no longer Active.
+	if n := editsReplacedFor(home); n != 1 {
+		t.Fatalf("%d replaced edits remembered, want 1", n)
+	}
+	reconcileSkills(context.Background(), home, store.DesiredState{Version: "v2"}, installed, stub.fetch, reconcileNow)
+	if n := editsReplacedFor(home); n != 0 {
+		t.Fatalf("%d replaced edits kept for a skill no longer Active", n)
+	}
+}
+
+// An edit made less than a minute ago is left until it has been still for a
+// minute; one dated in the future (a wrong clock, a restored archive) never
+// waits.
+func TestReconcileWaitsForAnEditToSettle(t *testing.T) {
+	home := t.TempDir()
+	a, aFiles := skillBundle(t, "alpha", "first")
+	b, bFiles := skillBundle(t, "beta", "second")
+	stub := &stubBundles{files: map[string][]skillbundle.ContentFile{"alpha": aFiles, "beta": bFiles}}
+	d := store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a, b}}
+	_, installed := reconcileSkills(context.Background(), home, d, map[string]string{}, stub.fetch, reconcileNow.Add(-time.Hour))
+	shared := filepath.Join(home, ".agents", "skills")
+	for name, at := range map[string]time.Time{"alpha": reconcileNow.Add(-10 * time.Second), "beta": reconcileNow.Add(24 * time.Hour)} {
+		dir := filepath.Join(shared, name)
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: "+name+"\n---\nmy own edit\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		dateTree(t, dir, reconcileNow.Add(-time.Hour))
+		if err := os.Chtimes(filepath.Join(dir, "SKILL.md"), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep, _ := reconcileSkills(context.Background(), home, d, installed, stub.fetch, reconcileNow)
+	if e := entryOf(t, rep, "~/.agents/skills", "alpha"); e.State != "failed" || e.Detail != settlingSentence || e.Backup != "" {
+		t.Fatalf("a fresh edit: %+v", e)
+	}
+	if got, _ := os.ReadFile(filepath.Join(shared, "alpha", "SKILL.md")); !strings.Contains(string(got), "my own edit") {
+		t.Fatal("a fresh edit was not left in place")
+	}
+	if e := entryOf(t, rep, "~/.agents/skills", "beta"); e.State != "edited" || e.Backup == "" {
+		t.Fatalf("an edit dated in the future: %+v", e)
+	}
+	if listed, _ := listBackups(home); len(listed) != 1 || listed[0].Name != "beta" {
+		t.Fatalf("backups %+v, want beta's only", listed)
+	}
+	rep, _ = reconcileSkills(context.Background(), home, d, installed, stub.fetch, reconcileNow.Add(2*time.Minute))
+	if e := entryOf(t, rep, "~/.agents/skills", "alpha"); e.State != "edited" || e.Backup == "" {
+		t.Fatalf("an edit still for a minute: %+v", e)
+	}
+	if got := folderDigest(t, filepath.Join(shared, "alpha")); got != a.Digest {
+		t.Fatal("reet's copy of alpha is not in place")
+	}
+}
+
 func TestReconcileRemovesWhatReetNeverInstalled(t *testing.T) {
 	home := t.TempDir()
 	writeSkill(t, filepath.Join(home, ".agents", "skills", "plain"))
@@ -2410,6 +2532,54 @@ func TestAgentCycleRetryEndsTheWaitAndReportsAgain(t *testing.T) {
 	}
 }
 
+// A Retry from the controller lets the machine replace a copy that was
+// changed again after reet replaced it.
+func TestAgentCycleRetryReplacesACopyThatKeepsChanging(t *testing.T) {
+	srv := newSkillController(t)
+	config := enrolledMachine(t, srv.URL)
+	home := loaded(t, config).Home
+	a, aFiles := skillBundle(t, "alpha", "first")
+	a.Bundle, a.Revision = strings.Repeat("1", 32), strings.Repeat("2", 32)
+	srv.serve(t, a, aFiles)
+	srv.setDesired(&store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}})
+	if err := skillCycle(t, config); err != nil {
+		t.Fatal(err)
+	}
+	live := filepath.Join(home, ".agents", "skills", "alpha")
+	// Each change is dated two minutes back, so it has settled.
+	change := func(pass int) {
+		writeOutput(t, live, fmt.Sprintf(`{"pass":%d}`, pass))
+		dateTree(t, live, time.Now().Add(-2*time.Minute))
+	}
+	change(1)
+	if err := skillCycle(t, config); err != nil {
+		t.Fatal(err)
+	}
+	if e := entryOf(t, srv.lastReport(t), "~/.agents/skills", "alpha"); e.State != "edited" {
+		t.Fatalf("the first change: %+v", e)
+	}
+	change(2)
+	if err := skillCycle(t, config); err != nil {
+		t.Fatal(err)
+	}
+	if e := entryOf(t, srv.lastReport(t), "~/.agents/skills", "alpha"); e.State != "failed" || e.Detail != keepsChangingSentence {
+		t.Fatalf("the change after reet replaced it: %+v", e)
+	}
+	srv.setRetry("alpha")
+	if err := skillCycle(t, config); err != nil {
+		t.Fatal(err)
+	}
+	if e := entryOf(t, srv.lastReport(t), "~/.agents/skills", "alpha"); e.State != "edited" || e.Backup == "" {
+		t.Fatalf("after Retry: %+v", e)
+	}
+	if got := folderDigest(t, live); got != a.Digest {
+		t.Fatal("reet's copy is not back after Retry")
+	}
+	if listed, _ := listBackups(home); len(listed) != 2 {
+		t.Fatalf("%d backups, want 2", len(listed))
+	}
+}
+
 func TestAgentCycleIgnoresDesiredKeptForAnotherController(t *testing.T) {
 	srv := newSkillController(t)
 	config := enrolledMachine(t, srv.URL)
@@ -2520,6 +2690,8 @@ func TestAgentCycleReportsAnEditWhenStoppedBeforeTheInstall(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".agents", "skills", "alpha", "SKILL.md"), []byte("my own edit"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	// The edit has been still for longer than a minute.
+	dateTree(t, filepath.Join(home, ".agents", "skills", "alpha"), time.Now().Add(-2*time.Minute))
 	was := reconcileMove
 	reconcileMove = func(string, string) (bool, error) { panic("the agent was stopped") }
 	func() {
@@ -2557,6 +2729,8 @@ func TestAgentCycleReportsAnEditWhoseCopyCouldNotGoBack(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".agents", "skills", "alpha", "SKILL.md"), []byte("my own edit"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	// The edit has been still for longer than a minute.
+	dateTree(t, filepath.Join(home, ".agents", "skills", "alpha"), time.Now().Add(-2*time.Minute))
 	was := reconcileMove
 	t.Cleanup(func() { reconcileMove = was })
 	// The move fails after something took the skill's place, so the edited
@@ -2597,6 +2771,8 @@ func TestAgentCycleReportsAnEditWhenAnotherCopyCannotMove(t *testing.T) {
 	placeFiles(t, filepath.Join(shared, "alpha"), aFiles)
 	placeFiles(t, filepath.Join(shared, "ALPHA"), []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte("my own edit")}})
 	writeSkill(t, filepath.Join(shared, "Alpha"))
+	// The edits have been still for longer than a minute.
+	dateTree(t, shared, time.Now().Add(-2*time.Minute))
 	failingBackup(t, "Alpha")
 	srv.serve(t, a, aFiles)
 	srv.setDesired(&store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}})
@@ -2715,6 +2891,8 @@ func TestAgentCycleKeepsUnsentNewsUntilItIsReported(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".agents", "skills", "alpha", "SKILL.md"), []byte("my own edit"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	// The edit has been still for longer than a minute.
+	dateTree(t, filepath.Join(home, ".agents", "skills", "alpha"), time.Now().Add(-2*time.Minute))
 	writeSkill(t, filepath.Join(home, ".agents", "skills", "gone"))
 	srv.mu.Lock()
 	srv.reportStatus = http.StatusServiceUnavailable
@@ -2859,6 +3037,8 @@ func TestAgentCycleReportsEveryCopyThatWasNotReets(t *testing.T) {
 	theirs := filepath.Join(home, "dev", "alpha")
 	writeSkill(t, theirs)
 	symlink(t, theirs, filepath.Join(shared, "alpha"))
+	// The edits have been still for longer than a minute.
+	dateTree(t, shared, time.Now().Add(-2*time.Minute))
 	a, aFiles := skillBundle(t, "alpha", "first")
 	srv.serve(t, a, aFiles)
 	srv.setDesired(&store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}})

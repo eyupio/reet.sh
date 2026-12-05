@@ -266,6 +266,8 @@ func TestSkillsEndToEnd(t *testing.T) {
 	if err = os.WriteFile(edited, []byte("---\nname: cq\ndescription: Made on this machine\n---\nAsk sharper questions.\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	// The edit has been still for longer than a minute.
+	dateTree(t, filepath.Dir(edited), time.Now().Add(-2*time.Minute))
 	cycle(laptop)
 	if folderDigest(t, filepath.Join(laptop.skills(), "cq")) != before || laptop.backups(t, "cq") != 1 {
 		t.Fatalf("step 5b: the edit was not backed up and replaced: backups=%d", laptop.backups(t, "cq"))

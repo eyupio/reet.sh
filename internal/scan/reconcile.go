@@ -440,6 +440,24 @@ func (r *reconciler) activeSkill(f *folderRun, a store.DesiredSkill, matches []s
 		r.fail(f.label, f.rel, a, waitingToReport, "")
 		return
 	}
+	prev, hadPrev := r.installed[key]
+	// A copy that is neither this revision nor the one reet last put here
+	// was changed on this machine, or is one reet cannot read to tell.
+	edited := func(was copyDigest) bool { return !was.is(a.Digest) && !(hadPrev && was.is(prev)) }
+	for _, name := range matches {
+		if name == keep || !edited(r.copyAt(f, name)) {
+			continue
+		}
+		if detail, waiting := r.editWait(f, a, name); waiting {
+			if keep != "" {
+				r.settle(f, a, keep)
+				r.add(f.label, a.Name, "failed", "", detail, "")
+				return
+			}
+			r.fail(f.label, f.rel, a, detail, "")
+			return
+		}
+	}
 	staging, source := "", ""
 	if keep == "" {
 		var err error
@@ -459,7 +477,6 @@ func (r *reconciler) activeSkill(f *folderRun, a store.DesiredSkill, matches []s
 	if staging != "" {
 		defer os.RemoveAll(staging)
 	}
-	prev, hadPrev := r.installed[key]
 	var moved []movedCopy
 	var edits []store.SkillReportEntry
 	for _, name := range matches {
@@ -490,11 +507,9 @@ func (r *reconciler) activeSkill(f *folderRun, a store.DesiredSkill, matches []s
 			return
 		}
 		moved = append(moved, movedCopy{original: filepath.Join(f.dir, name), backup: dest})
-		// A copy that is neither this revision nor the one reet last put
-		// here was changed on this machine, or is one reet cannot read to
-		// tell. Its backup may hold the only copy of someone's work, so each
-		// one is passed on at once, under the name it had here.
-		if !was.is(a.Digest) && !(hadPrev && was.is(prev)) {
+		// An edited copy's backup may hold the only copy of someone's work,
+		// so each one is passed on at once, under the name it had here.
+		if edited(was) {
 			e := store.SkillReportEntry{Folder: f.label, Name: name, State: "edited", Digest: a.Digest, Backup: r.tilde(dest)}
 			if was.all == "" {
 				e.Detail = "reet could not read this copy"
@@ -532,6 +547,7 @@ func (r *reconciler) activeSkill(f *folderRun, a store.DesiredSkill, matches []s
 	state, detail, backup := "installed", "", r.firstBackup(moved)
 	if len(edits) > 0 {
 		state, detail, backup = "edited", edits[0].Detail, edits[0].Backup
+		r.replacedEdit(f, a)
 	}
 	r.add(f.label, a.Name, state, a.Digest, detail, backup)
 }

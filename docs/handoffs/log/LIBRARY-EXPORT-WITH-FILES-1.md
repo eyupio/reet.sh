@@ -15,7 +15,9 @@ What changed.
   `POST /api/restore` is, and act on the caller's account only.
 - The archive is untrusted. It is read in memory only, under 256 MiB of body, 512 MiB unpacked and 65,536 entries; a
   skill's file is at most `skillbundle.MaxBytes`. A path from the root or with `..` refuses the whole archive; links,
-  folders and devices are passed over; a damaged or cut-short archive is a 400 with a plain sentence.
+  folders and devices are passed over; a damaged or cut-short archive is a 400 with a plain sentence. Every entry's
+  size counts against the unpacked limit straight after the path check, whether it is kept or passed over, and at
+  most 1 MiB may follow the end of the tar in the gzip stream (`libraryArchiveMaxTrailing`); more refuses the archive.
 - Each skill lands whole or not at all. Its files are checked first with `store.CheckRestoredSkillFiles` (the checks
   `validatePrivateSkill` runs, file check included, saving nothing); a skill that fails is left out with its backup row.
   The rest go through `RestoreSnapshotFor`, then the normal save (`SetSkillContentFor` for a restored row,
@@ -35,11 +37,12 @@ What changed.
 
 Checked. `internal/api/library_archive_test.go` (files across accounts without a fetch, mode, origin and Archived
 status, a name the importing account already has, a skill it already holds with files, a folder not matching its row or
-sharing it, a refused file, `..` and absolute paths, links, an oversized entry, the size, entry and body limits, a
-cut-short or foreign file, viewer, signed-out, form and cross-site refusals), the two route lists in
-`machine_auth_test.go` and `operator_tokens_test.go`, `web/src/lib/restoreNotice.test.mjs`,
-`web/src/lib/libraryArchiveApi.test.mjs` and the `tools` and `archive` sections of `web/tests/first-skills.e2e.mjs`.
-Each new test failed before the change. Tools card looked at in light and dark at 390 px and desktop.
+sharing it, a refused file, `..` and absolute paths, links, an oversized entry, the size, entry and body limits, entries
+passed over and data after the end counted against them, a cut-short or foreign file, viewer, signed-out, form and
+cross-site refusals), the two route lists in `machine_auth_test.go` and `operator_tokens_test.go`,
+`web/src/lib/restoreNotice.test.mjs`, `web/src/lib/libraryArchiveApi.test.mjs` and the `tools` and `archive` sections of
+`web/tests/first-skills.e2e.mjs`. Each new test failed before the change. Tools card looked at in light and dark at 390
+px and desktop.
 
 Not checked. Earlier versions, public pages, lists and scheduled exports do not travel. If the save of a restored
 backup row's files fails after the checks passed (the account's storage limit), the row stays restored without files

@@ -584,3 +584,49 @@ func TestALibraryArchiveFolderMustMatchItsRow(t *testing.T) {
 		}
 	}
 }
+
+// Everything an import has to read counts against its limits: an entry it
+// passes over counts as one it keeps, and so does anything after the end.
+func TestALibraryArchiveCountsWhatItPassesOver(t *testing.T) {
+	e := newCopyEnv(t)
+	for _, name := range []string{"notes/big.bin", "skills/big.bin"} {
+		archive := tarGz(t,
+			archiveEntry{name: "backup.json", data: []byte(emptyBackup)},
+			archiveEntry{name: "skills/good/SKILL.md", data: skillMD("good")},
+			archiveEntry{name: name, data: make([]byte, 400)},
+		)
+		old := libraryArchiveMaxUnpacked
+		libraryArchiveMaxUnpacked = 300
+		code, body := postBytes(t, e.srv, "/api/v2/skills/import", archive)
+		libraryArchiveMaxUnpacked = old
+		if code != 400 || !strings.Contains(body, "unpacks to more than 300 bytes") {
+			t.Fatalf("%s: %d %s", name, code, body)
+		}
+	}
+	// A second gzip stream after the archive is read on as more of it.
+	var tail bytes.Buffer
+	gz := gzip.NewWriter(&tail)
+	if _, err := gz.Write(make([]byte, 64<<10)); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archive := append(tarGz(t,
+		archiveEntry{name: "backup.json", data: []byte(emptyBackup)},
+		archiveEntry{name: "skills/good/SKILL.md", data: skillMD("good")},
+	), tail.Bytes()...)
+	old := libraryArchiveMaxTrailing
+	libraryArchiveMaxTrailing = 1 << 10
+	code, body := postBytes(t, e.srv, "/api/v2/skills/import", archive)
+	libraryArchiveMaxTrailing = old
+	var reply struct {
+		Error string `json:"error"`
+	}
+	if code != 400 || json.Unmarshal([]byte(body), &reply) != nil || !strings.HasSuffix(reply.Error, ".") {
+		t.Fatalf("trailing: %d %s", code, body)
+	}
+	if got := libraryNames(t, e.st, e.uid); len(got) != 0 {
+		t.Fatalf("something landed: %v", got)
+	}
+}

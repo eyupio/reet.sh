@@ -38,6 +38,9 @@ var (
 	// backup.json lists every skill with its notes and tags; a skill's file is
 	// bounded by what a skill may hold.
 	libraryArchiveMaxBackup int64 = 64 << 20
+	// What may follow the end of the tar inside the gzip stream: the padding
+	// tar tools add, and no more.
+	libraryArchiveMaxTrailing int64 = 1 << 20
 )
 
 type libraryArchiveMetaFile struct {
@@ -217,6 +220,13 @@ func readLibraryArchive(body io.Reader) (backup []byte, skills []*archiveSkill, 
 		if unsafeArchivePath(h.Name) {
 			return nil, nil, archiveRefused("The archive names a file outside its own folders (%s), so reet takes nothing from it.", h.Name)
 		}
+		// Every entry counts, kept or passed over: the import reads past it either way.
+		if h.Size > 0 {
+			unpacked += h.Size
+		}
+		if unpacked > libraryArchiveMaxUnpacked {
+			return nil, nil, archiveRefused("The archive unpacks to more than %s, the most one import takes.", sizeWords(libraryArchiveMaxUnpacked))
+		}
 		// Folders, links (hard ones too) and devices carry no file of a skill: they are passed over.
 		if h.Typeflag != tar.TypeReg {
 			continue
@@ -253,10 +263,6 @@ func readLibraryArchive(body io.Reader) (backup []byte, skills []*archiveSkill, 
 		if h.Size > limit {
 			return nil, nil, archiveRefused("The archive holds a file larger than %s: %s. A skill's file can be %s at most.", sizeWords(limit), h.Name, sizeWords(limit))
 		}
-		unpacked += h.Size
-		if unpacked > libraryArchiveMaxUnpacked {
-			return nil, nil, archiveRefused("The archive unpacks to more than %s, the most one import takes.", sizeWords(libraryArchiveMaxUnpacked))
-		}
 		data, e := io.ReadAll(io.LimitReader(tr, h.Size))
 		if e != nil || int64(len(data)) != h.Size {
 			if e == nil {
@@ -273,9 +279,14 @@ func readLibraryArchive(body io.Reader) (backup []byte, skills []*archiveSkill, 
 			group.files = append(group.files, skillbundle.ContentFile{Path: file, Data: data, Executable: h.Mode&0o111 != 0})
 		}
 	}
-	// The gzip stream must end where the archive does; a cut there is damage too.
-	if _, e := io.Copy(io.Discard, gz); e != nil {
+	// The gzip stream must end where the archive does, with no more than a
+	// tar tool's padding after it; a cut there is damage too.
+	rest, e := io.Copy(io.Discard, io.LimitReader(gz, libraryArchiveMaxTrailing+1))
+	if e != nil {
 		return nil, nil, damaged(e)
+	}
+	if rest > libraryArchiveMaxTrailing {
+		return nil, nil, archiveRefused("The archive goes on past its end, so it is not one reet made. Choose the .tar.gz that Archive with files downloads.")
 	}
 	if backup == nil {
 		return nil, nil, archiveRefused("The archive has no %s, so it is not one reet made. Choose the .tar.gz that Archive with files downloads.", libraryArchiveBackup)

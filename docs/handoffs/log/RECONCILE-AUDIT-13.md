@@ -14,3 +14,6 @@ What changed.
 
 Checked.
 - `mkdocs build --strict -q -d <scratch>` with `DOCS_SITE_URL=https://reet.sh/`, then `python3 scripts/check-docs.py <scratch>`: passed.
+
+Follow-up in the same pull request. The one-word backup change to the five retired pages `docs/skill-content-*.md` was
+taken back out: those pages belong to the clean-up of retired routes and docs, and are left for it.

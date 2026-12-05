@@ -29,6 +29,7 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes", access(s.gafferOutcomes))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes", access(s.gafferOutcomeCreate))
+	mux.HandleFunc("POST /api/v2/gaffer/outcomes/check", access(s.gafferOutcomeCheck))
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}", access(s.gafferOutcome))
 	mux.HandleFunc("POST /api/v2/gaffer/work-orders/check", access(s.gafferWorkOrderCheck))
 	mux.HandleFunc("GET /api/v2/gaffer/crew-options", access(s.gafferCrewOptions))
@@ -113,41 +114,55 @@ func (s *server) gafferOutcomeHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"events": events})
 }
 
-func (s *server) gafferOutcomeCreate(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		gaffer.OutcomeInput
-		Pathway string `json:"pathway"`
-	}
+// outcomeRequest is the body of the create route and of the plan check.
+type outcomeRequest struct {
+	gaffer.OutcomeInput
+	Pathway string `json:"pathway"`
+}
+
+// outcomePlan runs the steps a start and the plan check share, up to saving:
+// it decodes the body, applies the remote-session and YOLO gates, gives the
+// pipelines their pathway's stages and settles each stage's skills. It has
+// already answered when ok is false. With replay set, a request asked again is
+// answered with the outcome it already made, before the pathway is read: the
+// pathway may be off since, and the receipts written then may have been
+// changed by the person.
+func (s *server) outcomePlan(w http.ResponseWriter, r *http.Request, replay bool) (in outcomeRequest, ok bool) {
 	if !decodeStrictJSON(w, r, 96<<10, &in, "That outcome is invalid or too large.") {
-		return
+		return in, false
 	}
 	if !s.terminalEnabled() {
 		writeErr(w, 403, "Remote sessions are disabled on this controller, so Gaffer cannot start any.")
-		return
+		return in, false
 	}
 	if in.Yolo {
 		// Refused here, before anything is saved, with the words a launch would
 		// give. The broker checks again, with the machine, at every start.
 		if setting, err := s.yoloSetting(); err != nil || !setting.Allowed {
 			writeErrCode(w, http.StatusForbidden, "yolo_not_allowed", "", sentenceYoloNotAllowed, "")
-			return
+			return in, false
 		}
 	}
-	// A request asked again is answered with the outcome it already made, as
-	// CreateOutcome would, before the pathway is read: it may be off since,
-	// and the receipts written then may have been changed by the person.
-	if in.RequestID != "" {
+	if replay && in.RequestID != "" {
 		if existing, err := s.gafferProviders.Outcome(s.uid(r), in.RequestID); err == nil {
 			w.Header().Set("Cache-Control", "no-store")
 			writeJSON(w, 201, existing)
-			return
+			return in, false
 		}
 	}
 	if err := s.usePathway(s.uid(r), in.Pathway, in.Sessions); err != nil {
 		gafferDeliveryError(w, err)
-		return
+		return in, false
 	}
 	s.resolveStageSkills(s.uid(r), in.Objective, in.Sessions)
+	return in, true
+}
+
+func (s *server) gafferOutcomeCreate(w http.ResponseWriter, r *http.Request) {
+	in, ok := s.outcomePlan(w, r, true)
+	if !ok {
+		return
+	}
 	o, err := s.gafferProviders.CreateOutcome(s.uid(r), in.OutcomeInput)
 	if err != nil {
 		gafferOutcomeError(w, err)
@@ -157,6 +172,47 @@ func (s *server) gafferOutcomeCreate(w http.ResponseWriter, r *http.Request) {
 	s.eventRequest(r, "gaffer-outcome-approved", "", map[string]any{"outcome": o.ID, "sessions": len(o.Sessions), "machine": o.AgentID, "projectId": o.ProjectID, "tool": o.Tool, "yolo": o.Yolo})
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 201, o)
+}
+
+// gafferOutcomeCheck is the plan step asking what a start would do: the same
+// steps as the create route, short of saving, answered with the skills each
+// stage of each pipeline would carry. A refusal is the create route's own.
+func (s *server) gafferOutcomeCheck(w http.ResponseWriter, r *http.Request) {
+	in, ok := s.outcomePlan(w, r, false)
+	if !ok {
+		return
+	}
+	planned, err := s.gafferProviders.DryRunOutcome(s.uid(r), in.OutcomeInput)
+	if err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
+	type skillRow struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	type stageRow struct {
+		Stage  string     `json:"stage"`
+		Skills []skillRow `json:"skills"`
+	}
+	type pipelineRow struct {
+		Title  string     `json:"title"`
+		Stages []stageRow `json:"stages"`
+	}
+	out := make([]pipelineRow, 0, len(planned.Sessions))
+	for _, piece := range planned.Sessions {
+		row := pipelineRow{Title: piece.Title, Stages: make([]stageRow, 0, len(piece.Stages))}
+		for _, st := range piece.Stages {
+			skills := make([]skillRow, 0, len(st.SkillGuidance))
+			for _, sk := range st.SkillGuidance {
+				skills = append(skills, skillRow{ID: sk.ID, Name: sk.Name})
+			}
+			row.Stages = append(row.Stages, stageRow{Stage: st.Label(), Skills: skills})
+		}
+		out = append(out, row)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"pipelines": out})
 }
 
 // outcomeRevision reads the {"revision"} body that stop, stop following, archive

@@ -427,6 +427,10 @@ export async function listGafferOutcomeHistory(id: string, signal?: AbortSignal)
 export async function getGafferOutcome(id: string, signal?: AbortSignal): Promise<GafferOutcome> { return (await req(`/api/v2/gaffer/outcomes/${encodeURIComponent(id)}`, { signal, cache: 'no-store' })).json() }
 /** Saves the approved plan; the controller then starts and follows each session, with or without this browser. */
 export async function createGafferOutcome(input: GafferOutcomeInput, signal?: AbortSignal): Promise<GafferOutcome> { return (await req('/api/v2/gaffer/outcomes', { method: 'POST', body: json(input), signal })).json() }
+/** What the plan step shows before approval: for each pipeline, the skills each stage would carry. Nothing is saved. */
+export type GafferPlanSkills = { pipelines: { title: string; stages: { stage: string; skills: { id: string; name: string }[] }[] }[] }
+/** The plan as it would start, short of saving: the skills each stage will carry, or the create route's own refusal. */
+export async function checkGafferOutcome(input: Omit<GafferOutcomeInput, 'requestId'>, signal?: AbortSignal): Promise<GafferPlanSkills> { return (await req('/api/v2/gaffer/outcomes/check', { method: 'POST', body: json(input), signal })).json() }
 /** What a pasted work order would do: the order, or the problems with their line numbers (line 0 is the whole text).
  *  It starts nothing and makes no model request. `order` is null whenever there are problems. */
 /** A Tell or Send back read from a continuation, resolved against the outcome as it stood: `stage` is '' for a tell,

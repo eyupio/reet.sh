@@ -702,3 +702,47 @@ func TestOnlyANewVerifySkillIsCheckedWhenTheCrewIsSaved(t *testing.T) {
 		t.Fatalf("blank verify skills: %d %s", code, raw)
 	}
 }
+
+func TestThePlanCheckListsEachStagesSkills(t *testing.T) {
+	st, srv, owner, project, _ := pathwayStart(t)
+	id := stageLibrarySkill(t, st, "pinned-review", "Check the tenant boundary.")
+	if _, err := st.SaveSkillPreferencesFor(1, skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{{SkillID: id, Stage: "review"}}}); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"objective":"Tidy the logs.","projectId":"` + project + `","tool":"opencode","maxReviews":8,"hours":24,"confirmed":true,"sessions":[{"title":"Export","prompt":"Add the export endpoint. Do not merge.","stages":[{"kind":"code"},{"kind":"review"}]}]}`
+	code, raw := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes/check", body)
+	if code != 200 {
+		t.Fatalf("check: %d %s", code, raw)
+	}
+	var got struct {
+		Pipelines []struct {
+			Title  string
+			Stages []struct {
+				Stage  string
+				Skills []struct{ ID, Name string }
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Pipelines) != 1 || got.Pipelines[0].Title != "Export" || len(got.Pipelines[0].Stages) != 2 {
+		t.Fatalf("the plan: %s", raw)
+	}
+	stages := got.Pipelines[0].Stages
+	if stages[0].Stage != "code" || len(stages[0].Skills) != 0 || !strings.Contains(raw, `"skills":[]`) {
+		t.Fatalf("the code stage holds skills, or its list is not empty: %s", raw)
+	}
+	if stages[1].Stage != "review" || len(stages[1].Skills) != 1 || stages[1].Skills[0].ID != id || stages[1].Skills[0].Name != "pinned-review" {
+		t.Fatalf("the review stage does not list the pin: %s", raw)
+	}
+	code, raw = gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/outcomes", "")
+	if code != 200 || strings.Contains(raw, `"objective"`) {
+		t.Fatalf("the check saved an outcome: %d %s", code, raw)
+	}
+	// A plan the create route would refuse is refused the same way.
+	code, raw = gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes/check", strings.Replace(body, `"confirmed":true`, `"confirmed":false`, 1))
+	if code != 422 {
+		t.Fatalf("an unconfirmed plan: %d %s", code, raw)
+	}
+}

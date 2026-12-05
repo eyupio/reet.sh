@@ -186,6 +186,9 @@ type Service struct {
 	outcomeRuns sync.Map
 	// endTried holds when ending a session last failed, by session ID.
 	endTried sync.Map
+	// refresher and refreshed: see refreshStale.
+	refresher atomic.Pointer[AccountRefresher]
+	refreshed sync.Map
 	// rebalancing is held for a pass of rebalanceStopped.
 	rebalancing   sync.Mutex
 	workerEnabled func() bool

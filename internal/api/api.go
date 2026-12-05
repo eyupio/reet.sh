@@ -306,6 +306,7 @@ func newServer(st *store.Store, f meta.Fetcher, token string, opts ...Option) *s
 	s.terminals.SetWorkerMessagingPolicy(s.terminalEnabled)
 	s.gafferProviders.SetWorker(s.terminals, s.terminalEnabled)
 	s.gafferProviders.SetSessionStarter(outcomeStarter{s})
+	s.gafferProviders.SetAccountRefresher(s.refreshMachineAccounts)
 	// What Gaffer and the controller do by themselves is in the activity log too, under its own source.
 	s.gafferProviders.SetToolHost(gafferToolHost{s})
 	s.gafferProviders.SetTerminalAccess(gafferTerminalAccess{s})

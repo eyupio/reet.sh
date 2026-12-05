@@ -2,6 +2,8 @@ package gaffer
 
 import (
 	"context"
+	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -435,5 +437,27 @@ func TestOtherModelsWindowAppliesToAModelNoWindowNames(t *testing.T) {
 		if !got.known || got.left != c.left {
 			t.Errorf("%s: left = %+v, want %d", name, got, c.left)
 		}
+	}
+}
+
+// A reading older than half an hour is asked for again before a stage is
+// judged on it, and a machine is asked once in ten minutes, not on each look.
+func TestBalancingRefreshesAStaleReadingOnce(t *testing.T) {
+	r := outcomeFixture(t)
+	old := time.Now().Add(-2 * time.Hour)
+	if err := r.st.SaveMachineAccountsFor(r.p.UserID, r.project.Host, []terminalproto.AgentAccount{planAccount("opencode", old, window("week", 20, ""))}, old.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	r.s.SetAccountRefresher(func(_ context.Context, uid int64, machine string) error {
+		asked = append(asked, strconv.FormatInt(uid, 10)+"/"+machine)
+		return errors.New("machine did not answer")
+	})
+	stage := store.GafferOutcomeStage{Kind: "code", Tool: "opencode", Model: "cheap/coder", Backup: &store.GafferStageAgent{Tool: "opencode", Model: "other/coder"}}
+	o := store.GafferOutcome{OwnerID: r.p.UserID, AgentID: r.project.Host}
+	r.s.balanceStage(o, stage)
+	r.s.balanceStage(o, stage)
+	if want := strconv.FormatInt(r.p.UserID, 10) + "/" + r.project.Host; len(asked) != 1 || asked[0] != want {
+		t.Fatalf("refreshed %v, want once for %s", asked, want)
 	}
 }

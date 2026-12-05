@@ -25,7 +25,41 @@ const (
 	// balanceFreshFor is how old a machine's plan figures may be and still
 	// move a stage. Windows start again; older figures decide nothing.
 	balanceFreshFor = 6 * time.Hour
+	// A reading older than balanceRefreshAfter is asked for again before a
+	// stage is judged on it, at most once per machine per balanceRefreshEvery,
+	// and for no longer than balanceRefreshWait.
+	balanceRefreshAfter = 30 * time.Minute
+	balanceRefreshEvery = 10 * time.Minute
+	balanceRefreshWait  = 5 * time.Second
 )
+
+// AccountRefresher asks a machine to read its agents' plan limits afresh and
+// keep the answer. It returns at once for a machine that is not connected.
+type AccountRefresher func(ctx context.Context, uid int64, machine string) error
+
+// SetAccountRefresher lets the balancer refresh a stale reading itself. With
+// none set, balancing uses the kept reading as it is.
+func (s *Service) SetAccountRefresher(r AccountRefresher) { s.refresher.Store(&r) }
+
+// refreshStale asks for a new reading when the kept one is old, outside every
+// lock, and ignores the answer: an error leaves the old reading in use. The
+// attempts are kept one per machine of an account, so they do not pile up.
+func (s *Service) refreshStale(uid int64, machine string, checkedAt int64) bool {
+	r := s.refresher.Load()
+	now := time.Now()
+	if r == nil || *r == nil || now.Sub(time.UnixMilli(checkedAt)) <= balanceRefreshAfter {
+		return false
+	}
+	key := strconv.FormatInt(uid, 10) + "/" + machine
+	if last, ok := s.refreshed.Load(key); ok && now.Sub(last.(time.Time)) < balanceRefreshEvery {
+		return false
+	}
+	s.refreshed.Store(key, now)
+	ctx, cancel := context.WithTimeout(context.Background(), balanceRefreshWait)
+	defer cancel()
+	_ = (*r)(ctx, uid, machine)
+	return true
+}
 
 // planFigure is what is known of one agent's plan for one model.
 type planFigure struct {
@@ -176,7 +210,13 @@ func (s *Service) balanceStage(o store.GafferOutcome, stage store.GafferOutcomeS
 	out := stage
 	out.Tool, out.Model, out.Effort, out.Provider = first.Tool, first.Model, first.Effort, first.Provider
 	out.First, out.Balanced = nil, ""
-	if kept, ok, err := s.store.MachineAccountsFor(o.OwnerID, o.AgentID); err == nil && ok {
+	kept, ok, err := s.store.MachineAccountsFor(o.OwnerID, o.AgentID)
+	if err == nil && ok {
+		if s.refreshStale(o.OwnerID, o.AgentID, kept.CheckedAt) {
+			if again, ok2, err2 := s.store.MachineAccountsFor(o.OwnerID, o.AgentID); err2 == nil && ok2 {
+				kept = again
+			}
+		}
 		// The backups are tried in the order the person gave them: the first
 		// one with more of its plan left than the first choice does the stage.
 		for _, spare := range spares {

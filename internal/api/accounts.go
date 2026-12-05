@@ -88,6 +88,16 @@ func (s *server) accountsAnswer(uid int64, agent, state string) accountsView {
 	return view
 }
 
+// refreshMachineAccounts is the Factory's read: it asks only a machine that
+// is connected and able to answer, and keeps what it says.
+func (s *server) refreshMachineAccounts(ctx context.Context, uid int64, agent string) error {
+	if state, err := s.accountsReadiness(uid, agent); state != "" || err != nil {
+		return err
+	}
+	_, err := s.readMachineAccounts(ctx, uid, agent, true)
+	return err
+}
+
 // accountsReadiness says why a machine cannot be asked now, or "" when it can.
 func (s *server) accountsReadiness(uid int64, agent string) (string, error) {
 	if s.machineHost(uid, agent) == "" {

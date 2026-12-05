@@ -722,8 +722,9 @@ func (s *Store) SetUserPasswordKeep(id int64, hash string) error {
 
 // VacuumInto writes a consistent copy of the live database to dest. It uses
 // SQLite's own VACUUM INTO, which includes committed WAL pages and never
-// copies a half-written file. The copy never holds setup text: the setup
-// batch content table is emptied in it before it is used.
+// copies a half-written file. The copy never holds a setup batch's text: the
+// setup batch content table is emptied in it before it is used. Saved setups
+// are kept on purpose and stay in it.
 func (s *Store) VacuumInto(ctx context.Context, dest string) error {
 	u := url.URL{Scheme: "file", Path: filepath.Join(s.dir, "reet.db")}
 	q := url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(3000)"}}

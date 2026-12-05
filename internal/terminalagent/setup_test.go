@@ -194,3 +194,100 @@ func TestSetupFleetApplyAndUndoKeepTheSlotUntilTheyEnd(t *testing.T) {
 		}
 	}
 }
+
+// A file too large for one frame is named, not sent, and does not block the
+// small files beside it.
+func TestSetupFleetReadNamesALargeFileItLeavesOut(t *testing.T) {
+	call, _, home := setupConnector(t, allSetupFeatures, true)
+	if err := os.WriteFile(filepath.Join(home, ".claude", "CLAUDE.md"), []byte(strings.Repeat("a line of text\n", 70*1024/15)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".codex", "AGENTS.md"), []byte("Run the tests.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read := call(message("setup-fleet-000030", &terminalproto.SetupFleet{Op: terminalproto.SetupOpRead}))
+	if read.State != terminalproto.SetupOK || len(read.Items) != 1 || read.Items[0].Name != "AGENTS.md" {
+		t.Fatalf("read: %+v", read.State)
+	}
+	if len(read.Files) != 1 || read.Files[0].Name != "CLAUDE.md" || read.Files[0].Agent != "claude" || read.Files[0].State != "blocked" || read.Files[0].Reason != terminalproto.SetupReasonTooLarge {
+		t.Fatalf("files: %+v", read.Files)
+	}
+}
+
+// A read with nothing but files too large to send is refused as too large, so
+// the person is told to shorten them.
+func TestSetupFleetReadWithOnlyALargeFileRefusesAsTooLarge(t *testing.T) {
+	call, _, home := setupConnector(t, allSetupFeatures, true)
+	if err := os.WriteFile(filepath.Join(home, ".claude", "CLAUDE.md"), []byte(strings.Repeat("a line of text\n", 70*1024/15)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read := call(message("setup-fleet-000031", &terminalproto.SetupFleet{Op: terminalproto.SetupOpRead}))
+	if read.State != terminalproto.SetupRefused || read.Reason != terminalproto.SetupReasonTooLarge || len(read.Items) != 0 || len(read.Files) != 0 {
+		t.Fatalf("read: %+v", read)
+	}
+}
+
+// A file reet could not read beside one too large to send: the refusal names
+// a file, since shortening the large one alone would not be the whole answer.
+func TestSetupFleetReadWithALargeFileAndALinkRefusesNamingAFile(t *testing.T) {
+	call, _, home := setupConnector(t, allSetupFeatures, true)
+	if err := os.WriteFile(filepath.Join(home, ".claude", "CLAUDE.md"), []byte(strings.Repeat("a line of text\n", 70*1024/15)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "elsewhere.md"), []byte("Run the tests.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(home, "elsewhere.md"), filepath.Join(home, ".codex", "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	read := call(message("setup-fleet-000032", &terminalproto.SetupFleet{Op: terminalproto.SetupOpRead}))
+	if read.State != terminalproto.SetupRefused || read.Reason != terminalproto.SetupReasonNothing || read.Name == "" || len(read.Items) != 0 {
+		t.Fatalf("read: %+v", read)
+	}
+}
+
+// The housekeeping after a copy clears this machine's old fleet copy journals
+// only: a journal of the person's own reet setup restore stays whatever its
+// age, and so does a failed copy's journal that could not put a file back.
+func TestSetupFleetApplyClearsOnlyOldFleetJournals(t *testing.T) {
+	call, _, _ := setupConnector(t, allSetupFeatures, true)
+	journals, err := setupJournalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().UTC().Add(-100 * 24 * time.Hour).Format(time.RFC3339)
+	write := func(label, state, actionState string) string {
+		path := filepath.Join(journals, "restore-"+label+"-20260101T000000Z-00000000.json")
+		body := `{"schema_version":2,"snapshot_id":"` + label + `","plan_fingerprint":"test","state":"` + state + `","started_at":"` + old + `","finished_at":"` + old + `","actions":[{"destination":"/nowhere/` + label + `","state":"` + actionState + `"}]}`
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	own := write("setup-mine", "completed", "created")
+	stuck := write("fleet-stuck", "failed", "rollback_failed")
+	oldFleet := write("fleet-old", "completed", "created")
+	read := call(message("setup-fleet-000040", &terminalproto.SetupFleet{Op: terminalproto.SetupOpRead}))
+	items := read.Items
+	items[0].Content = "Be brief and plain.\n"
+	items[0].SHA256 = terminalproto.SetupItemSHA256(items[0].Content)
+	plan := call(message("setup-fleet-000041", &terminalproto.SetupFleet{Op: terminalproto.SetupOpPlan, Items: items}))
+	applied := call(message("setup-fleet-000042", &terminalproto.SetupFleet{Op: terminalproto.SetupOpApply, Items: items, Fingerprint: plan.Fingerprint, Label: "fleet-b9"}))
+	if applied.State != terminalproto.SetupOK {
+		t.Fatalf("apply: %+v", applied)
+	}
+	if _, err := os.Stat(oldFleet); !os.IsNotExist(err) {
+		t.Fatalf("the old fleet copy journal should be gone: %v", err)
+	}
+	for _, path := range []string{own, stuck, filepath.Join(journals, applied.Journal+".json")} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("%s should remain: %v", path, err)
+		}
+	}
+}

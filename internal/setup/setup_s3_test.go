@@ -333,3 +333,96 @@ func TestSetupS3DestinationConnection(t *testing.T) {
 		t.Fatalf("bad remote test output: %s", out.String())
 	}
 }
+
+func TestSetupRemotePutUploadsAnExistingSnapshot(t *testing.T) {
+	fake := newFakeSetupS3(t)
+	local := writeLocalSnapshot(t)
+	var out bytes.Buffer
+	err := Run([]string{"remote", "put", "--dir", filepath.Dir(local.Path), local.ID}, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := "prefix/" + local.ID + setupSnapshotExtension
+	fake.mu.Lock()
+	uploaded := append([]byte(nil), fake.objects[key]...)
+	fake.mu.Unlock()
+	if !bytes.Equal(uploaded, mustRead(t, local.Path)) {
+		t.Fatal("uploaded bytes differ from the local snapshot")
+	}
+	if !strings.Contains(out.String(), "Uploaded "+local.ID+" to "+key+".") {
+		t.Fatalf("unexpected output: %q", out.String())
+	}
+	if err := Run([]string{"remote", "put", "--dir", filepath.Dir(local.Path)}, &out); err == nil {
+		t.Fatal("put without a snapshot was accepted")
+	}
+}
+
+func wizardAnswers(t *testing.T, answers string) func() {
+	t.Helper()
+	in, err := os.CreateTemp(t.TempDir(), "stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.WriteString(answers); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	previous := os.Stdin
+	os.Stdin = in
+	return func() { os.Stdin = previous; in.Close() }
+}
+
+func TestProfileWizardOffersToUploadTheSnapshotToS3(t *testing.T) {
+	fake := newFakeSetupS3(t)
+	local := writeLocalSnapshot(t)
+	dir := filepath.Dir(local.Path)
+	// Do not open the snapshot, upload it, name the profile.
+	restore := wizardAnswers(t, "n\ny\nwork\n")
+	var out bytes.Buffer
+	err := runProfileWizard(dir, &out)
+	restore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := "prefix/" + local.ID + setupSnapshotExtension
+	fake.mu.Lock()
+	_, uploaded := fake.objects[key]
+	fake.mu.Unlock()
+	if !uploaded || !strings.Contains(out.String(), "Upload this snapshot to your S3 destination, so other machines can fetch it?") ||
+		!strings.Contains(out.String(), "Uploaded to S3.") {
+		t.Fatalf("snapshot not offered or uploaded (%v): %q", uploaded, out.String())
+	}
+}
+
+func TestProfileWizardCarriesOnWhenTheS3UploadFails(t *testing.T) {
+	fake := newFakeSetupS3(t)
+	fake.server.Close()
+	local := writeLocalSnapshot(t)
+	restore := wizardAnswers(t, "n\n\nwork\n")
+	var out bytes.Buffer
+	err := runProfileWizard(filepath.Dir(local.Path), &out)
+	restore()
+	if err != nil {
+		t.Fatalf("a failed upload stopped the wizard: %v", err)
+	}
+	text := out.String()
+	if !strings.Contains(text, "S3 upload failed: ") ||
+		!strings.Contains(text, "The snapshot is saved on this machine; run reet setup remote put "+local.ID+" to try again.") ||
+		!strings.Contains(text, "Saved profile work") {
+		t.Fatalf("unexpected output: %q", text)
+	}
+}
+
+func TestProfileWizardDoesNotAskAboutS3WhenItIsNotSetUp(t *testing.T) {
+	t.Setenv(EnvSetupS3Endpoint, "")
+	local := writeLocalSnapshot(t)
+	restore := wizardAnswers(t, "n\nwork\n")
+	var out bytes.Buffer
+	err := runProfileWizard(filepath.Dir(local.Path), &out)
+	restore()
+	if err != nil || strings.Contains(out.String(), "S3") {
+		t.Fatalf("unexpected result: %v %q", err, out.String())
+	}
+}

@@ -91,7 +91,7 @@ func (s *server) hostedMCP(api http.Handler) http.Handler {
 			if mcpContextTool(tool.Name) && access.User.Role == "viewer" {
 				continue
 			}
-			if (mcpFactoryTool(tool.Name) || mcpBuddyTool(tool.Name)) && access.User.Role == "viewer" {
+			if (mcpFactoryTool(tool.Name) || mcpBuddyTool(tool.Name) || mcpSetupTool(tool.Name)) && access.User.Role == "viewer" {
 				continue
 			}
 			if !access.canWrite() && !tool.Annotations.ReadOnlyHint {
@@ -406,6 +406,9 @@ func (s *server) executeMCP(ctx context.Context, api http.Handler, access mcpAcc
 	}
 	if name == "reet_list_machines" {
 		return s.mcpListMachines(access, args)
+	}
+	if mcpSetupTool(name) {
+		return s.executeMCPSetups(ctx, access, name, args)
 	}
 	if name == "reet_forget_machine" || name == "reet_merge_machines" {
 		return s.executeMCPMachines(ctx, api, access, origin, name, args)

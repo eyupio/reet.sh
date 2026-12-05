@@ -17,9 +17,10 @@ var ClaudeCandidate = Spec{
 	DisplayName:  "Claude Code",
 	ExpectedName: "@agentclientprotocol/claude-agent-acp",
 	MinVersion:   "0.99.1",
-	// "default" is the adapter's Manual mode, which asks before changes. A
-	// session that starts in any other mode (acceptEdits, plan, auto) is refused
-	// rather than switched, so a profile can never weaken the approval contract.
+	// default is the adapter's Manual mode, which asks before changes. From 0.101.0
+	// the adapter can start in auto; reet switches to default and refuses the chat
+	// unless the adapter confirms it.
+	StartMode:   "default",
 	RequireMode: "default",
 	// Measured from claude-agent-acp 0.99.1 (2 November 2026). These are
 	// descriptive only; no effort or model-config control is offered yet. The

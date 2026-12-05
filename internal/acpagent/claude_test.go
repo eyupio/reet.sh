@@ -227,3 +227,22 @@ func TestClaudeStartOnAnUnknownModelFailsQuietly(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeSwitchesToDefaultWhenTheAdapterStartsInAuto(t *testing.T) {
+	opts, _ := claudeOptions(t, "claudecode-auto")
+	session, err := Start(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("a chat on an adapter that starts in auto: %v", err)
+	}
+	defer session.Close()
+	if session.Mode() != "default" {
+		t.Fatalf("mode %q, want default", session.Mode())
+	}
+}
+
+func TestClaudeRefusedWhenTheSwitchToDefaultIsNotConfirmed(t *testing.T) {
+	opts, _ := claudeOptions(t, "claudecode-auto-stuck")
+	if _, err := Start(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "did not start in default mode") {
+		t.Fatalf("err = %v, want the start-mode refusal", err)
+	}
+}

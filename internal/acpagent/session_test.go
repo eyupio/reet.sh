@@ -2360,6 +2360,7 @@ func TestModelSwitchAcknowledgementContract(t *testing.T) {
 					opts.Agent.ExpectedName = "OpenCode"
 					opts.Agent.MinVersion = testVersion
 					opts.Agent.RequireMode = "build"
+					opts.Agent.StartMode = ""
 				}
 				s, err := Start(t.Context(), opts)
 				if err != nil {
@@ -2426,6 +2427,7 @@ func TestStartupRequiresTheChosenModelToBeConfirmed(t *testing.T) {
 						opts.Agent = ClaudeCandidate
 						opts.Agent.ExpectedName = "OpenCode"
 						opts.Agent.RequireMode = "build"
+						opts.Agent.StartMode = ""
 					}
 					if resume {
 						opts.Resume = "ses_resumed_1"

@@ -49,3 +49,11 @@ Tests. `TestTheStageInHandTakesASkillForItsNextStart`, `TestASkillSentToTheRunni
 
 Left as it was. The refusal a failed tell gives is the tell route's own sentence, which for a missing grant names MCP
 session access; it is not reworded here.
+
+Review fixes. A worker that cannot take the message (waiting for approval, changing settings, channel down) answers the
+tell with no error and a `blocked` receipt; `buddySend` now treats a `blocked`, `uncertain`, `removed` or `failed`
+receipt as a failed send (409, the same sentence, the receipt's own reason) and leaves the skill `selected`, not `sent`.
+Sending the same `requestId` twice queues one message. `nextStart` is now true only when the stage is also editable.
+On the page, one request id is kept per skill and context until the server answers (a timeout keeps it, so the next
+click repeats the request; a refusal or success clears it), and **Send to the running session** shows only for a skill
+that is `selected`, never for a `prepared` one or one not yet chosen.

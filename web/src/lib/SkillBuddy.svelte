@@ -34,15 +34,21 @@
   }
   const noRoom = 'There is not enough room in this message. Shorten it, then add the skill again.'
   // A skill sent to the running session names its request, so asking again does not send it twice.
-  const requestId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+  // One id is kept per skill and context until the answer arrives, so a click after a timeout repeats the request rather than sending twice.
+  const newRequestId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+  const sending = new Map<string, string>()
+  const requestId = (key: string) => { let id = sending.get(key); if (!id) { id = newRequestId(); sending.set(key, id) } return id }
+  // Only a skill chosen after the stage started can be sent: a prepared one was already in the opening prompt.
+  const sendable = (skill: BuddySkill) => answer?.skills.find(k => k.id === skill.id)?.state === 'selected'
   async function choose(skill: BuddySkill, remove = false, send = false) {
     if (busy) return
     // Refuse before the choice is saved: the server records "drafted" as soon as it is posted.
     if (!remove && !context.outcomeId && preview && fits?.(preview.text) === false) { error = noRoom; note = ''; return }
     busy = true; error = ''; note = ''
-    const key = contextKey, target = { ...context }
+    const key = contextKey, target = { ...context }, sendKey = `${key}|${skill.id}`
     try {
-      const out = await chooseSkill(target, skill.id, remove ? 'dismissed' : send ? 'sent' : target.outcomeId ? 'selected' : 'drafted', skill.revision, send ? requestId() : '')
+      const out = await chooseSkill(target, skill.id, remove ? 'dismissed' : send ? 'sent' : target.outcomeId ? 'selected' : 'drafted', skill.revision, send ? requestId(sendKey) : '')
+      sending.delete(sendKey)
       if (key !== contextKey) return
       // shortcut: a caller with no `fits` is only checked here, after the server holds "drafted"; give each such caller a `fits`.
       if (!remove && !target.outcomeId && !(await oninsert?.(out.text))) { error = noRoom; return }
@@ -50,6 +56,8 @@
       note = remove ? 'Removed from this stage.' : send ? 'Sent to the running session, and kept for this stage if it starts again.' : target.outcomeId ? (answer?.nextStart ? 'Selected. Used when this stage starts again; a session that is already running keeps what it started with.' : 'Selected. These instructions will travel with this stage when it starts.') : 'Added to your message. Read it, then send when ready.'
       await load(target)
     } catch (e) {
+      // A refusal is an answer; a timeout or lost connection is not, so its id is kept for the next click.
+      if (typeof (e as { status?: unknown })?.status === 'number') sending.delete(sendKey)
       if (key === contextKey) { error = e instanceof Error ? e.message : 'That choice could not be saved.'; if (send) { preview = null; await load(target) } }
     }
     finally { busy = false }
@@ -88,9 +96,9 @@
       <div class="preview-head"><strong>{preview.skill.name}</strong><button class="text-button" onclick={() => preview = null}>Close</button></div>
       <pre>{preview.text}</pre>
       {#if preview.changed && answer?.editable && !disabled}<p class="hint">This skill has changed since it was chosen. This is its current guidance.</p><button class="btn" disabled={busy} onclick={() => preview && void choose(preview.skill)}>{busy ? 'Saving…' : 'Use the current version'}</button>
-      {:else if selected(preview.skill) && context.outcomeId}<p class="hint">These are the instructions selected for this stage</p>{#if answer?.live && answer?.editable && !disabled && preview.skill.state !== 'sent'}<button class="btn" disabled={busy} onclick={() => preview && void choose(preview.skill, false, true)}>{busy ? 'Sending…' : 'Send to the running session'}</button>{/if}
+      {:else if (selected(preview.skill) || sendable(preview.skill)) && context.outcomeId}<p class="hint">These are the instructions selected for this stage</p>{#if answer?.live && answer?.editable && !disabled && sendable(preview.skill)}<button class="btn" disabled={busy} onclick={() => preview && void choose(preview.skill, false, true)}>{busy ? 'Sending…' : 'Send to the running session'}</button>{/if}
       {:else if preview.tooLong}<p class="hint">This skill is too long to add to a message. If it is installed on this machine, type / in the message box to use it.</p>
-      {:else if answer?.editable && !disabled}<button class="btn" disabled={busy} onclick={() => preview && void choose(preview.skill)}>{busy ? 'Saving…' : context.outcomeId ? 'Use for this stage' : 'Add to message'}</button>{#if context.outcomeId && answer?.live}<button class="btn quiet" disabled={busy} onclick={() => preview && void choose(preview.skill, false, true)}>{busy ? 'Sending…' : 'Send to the running session'}</button>{/if}
+      {:else if answer?.editable && !disabled}<button class="btn" disabled={busy} onclick={() => preview && void choose(preview.skill)}>{busy ? 'Saving…' : context.outcomeId ? 'Use for this stage' : 'Add to message'}</button>
       {:else}<p class="hint">{context.outcomeId ? (answer?.refusal || 'This stage is done.') : 'This session is not running.'}{#if sessionHref} <a href={sessionHref}>Open its session to add guidance.</a>{/if}</p>{/if}
     </div>{/if}
     {#if note}<p class="success" role="status">{note}</p>{/if}

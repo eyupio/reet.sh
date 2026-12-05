@@ -113,7 +113,8 @@ try{
   const hand=buddy.getByRole('button',{name:'See skills',exact:true})
   if(await hand.count())await hand.click()
   await buddy.getByRole('button',{name:'Review skill',exact:true}).click()
-  await expect(buddy.getByRole('button',{name:'Send to the running session',exact:true})).toBeVisible()
+  // Not chosen yet, so there is nothing to send; a prepared skill was already in the opening prompt.
+  await expect(buddy.getByRole('button',{name:'Send to the running session',exact:true})).toHaveCount(0)
   await buddy.screenshot({path:`${shots}/factory-in-hand-${width}-${theme}.png`})
   await buddy.getByRole('button',{name:'Use for this stage'}).click()
   await expect(buddy.getByRole('status')).toHaveText('Selected. Used when this stage starts again; a session that is already running keeps what it started with.')

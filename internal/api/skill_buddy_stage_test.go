@@ -567,7 +567,7 @@ func TestTheStageInHandTakesASkillForItsNextStart(t *testing.T) {
 	}{
 		{"pending", "pending", nil, 200, "", true, false},
 		{"running", "running", nil, 200, "", true, true},
-		{"done", "done", nil, 409, "This stage is done, so its skills cannot be changed.", false, true},
+		{"done", "done", nil, 409, "This stage is done, so its skills cannot be changed.", false, false},
 		{"archived pipeline", "pending", func(o *store.GafferOutcome) { o.Sessions[0].ArchivedAt = 1 }, 409, "This pipeline is archived. Bring it back before changing its skills.", false, false},
 		{"archived outcome", "pending", func(o *store.GafferOutcome) { o.ArchivedAt = 1 }, 409, "This outcome is archived. Bring it back before changing its skills.", false, false},
 	} {
@@ -674,6 +674,14 @@ func TestASkillSentToTheRunningSessionIsKeptOnTheStage(t *testing.T) {
 	if state, _, found := recommendationRow(t, raw, "builtin:review"); !found || state != "sent" {
 		t.Fatalf("the row after sending: %v %q %s", found, state, raw)
 	}
+	// The same request again is answered from its receipt: one message is queued, not two.
+	ctx["requestId"] = strings.Repeat("1", 32)
+	if code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", ctx); code != 200 {
+		t.Fatalf("the same request again: %d %s", code, raw)
+	}
+	if again, _ := f.st.TerminalQueueFor(f.uid, sid); len(again) != len(queue) {
+		t.Fatalf("the same request queued twice: %d then %d", len(queue), len(again))
+	}
 	// A request with no id of its own is refused before anything changes.
 	ctx["skillId"], ctx["requestId"] = "builtin:test", "short"
 	if code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", ctx); code != 400 {
@@ -692,9 +700,42 @@ func TestASkillSentToTheRunningSessionIsKeptOnTheStage(t *testing.T) {
 	if held := now.Sessions[0].Stages[0].SkillGuidance; len(held) != 2 {
 		t.Fatalf("the stage holds %+v", held)
 	}
+	records, _ = f.st.SkillBuddyRecordsFor(f.uid, "factory:"+o.ID+":a:0")
+	for _, rec := range records {
+		if rec.Skill.ID == "builtin:test" && rec.Skill.State != "selected" {
+			t.Fatalf("a failed tell left the receipt %q, want selected", rec.Skill.State)
+		}
+	}
 	// A stage with no running session has nothing to send to.
 	pending := inHandOutcome(t, f, strings.Repeat("b", 32), "pending", nil)
 	if code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", map[string]any{"outcomeId": pending.ID, "pipeline": "a", "stage": 0, "skillId": "builtin:review", "action": "sent", "requestId": strings.Repeat("3", 32)}); code != 409 || !strings.Contains(raw, "no running session") {
 		t.Fatalf("a stage that is not running: %d %s", code, raw)
+	}
+}
+
+func TestASkillTheWorkerCannotTakeIsNotReportedAsSent(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	o, sid, _, _ := liveStage(t, f)
+	// The worker's chat is down, so the message is admitted as blocked rather than refused.
+	down := &workerAPIFake{st: f.st}
+	down.down.Store(true)
+	f.srv.s.gafferProviders.SetWorker(down, f.srv.s.terminalEnabled)
+	ctx := map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 0, "skillId": "builtin:review", "action": "sent", "requestId": strings.Repeat("4", 32)}
+	code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", ctx)
+	if code != 409 || !strings.Contains(raw, " is kept for this stage's next start, but could not be sent to the running session: ") || strings.Contains(raw, "Sent") {
+		t.Fatalf("a blocked send: %d %s", code, raw)
+	}
+	if queue, _ := f.st.TerminalQueueFor(f.uid, sid); len(queue) != 0 {
+		t.Fatalf("a blocked message was queued: %+v", queue)
+	}
+	now, _ := f.st.GafferOutcomeFor(f.uid, o.ID)
+	if held := now.Sessions[0].Stages[0].SkillGuidance; len(held) != 1 || held[0].ID != "builtin:review" {
+		t.Fatalf("the stage holds %+v", held)
+	}
+	records, _ := f.st.SkillBuddyRecordsFor(f.uid, "factory:"+o.ID+":a:0")
+	for _, rec := range records {
+		if rec.Skill.ID == "builtin:review" && rec.Skill.State != "selected" {
+			t.Fatalf("the receipt is %q, want selected", rec.Skill.State)
+		}
 	}
 }

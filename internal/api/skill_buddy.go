@@ -374,7 +374,7 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	answer := map[string]any{"skills": recommendations, "stage": stage, "editable": editable, "nextStart": at.nextStart, "live": at.live, "scope": scope, "warnings": resolved.Warnings, "usedDefault": resolved.UsedDefault}
+	answer := map[string]any{"skills": recommendations, "stage": stage, "editable": editable, "nextStart": at.nextStart && editable, "live": at.live, "scope": scope, "warnings": resolved.Warnings, "usedDefault": resolved.UsedDefault}
 	if at.refusal != "" {
 		answer["refusal"] = at.refusal
 	}
@@ -525,6 +525,16 @@ func (s *server) buddySend(w http.ResponseWriter, r *http.Request, uid int64, in
 	if err != nil {
 		code, why := outcomeErrorWords(err)
 		writeErr(w, code, sk.Name+" is kept for this stage's next start, but could not be sent to the running session: "+why)
+		return
+	}
+	// A worker that cannot take the message (waiting, changing settings, channel down) is
+	// admitted as blocked with a nil error; that is a failed send, not a sent one.
+	if m.State == "blocked" || m.State == "uncertain" || m.State == "removed" || m.State == "failed" {
+		why := m.Note
+		if why == "" {
+			why = "The running session could not take it."
+		}
+		writeErr(w, 409, sk.Name+" is kept for this stage's next start, but could not be sent to the running session: "+why)
 		return
 	}
 	s.eventRequest(r, "gaffer-pipeline-agent-told", "", map[string]any{"outcome": in.OutcomeID, "pipeline": in.Pipeline, "message": m.ID, "state": m.State, "skill": sk.ID})

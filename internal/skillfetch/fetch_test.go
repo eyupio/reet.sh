@@ -273,6 +273,30 @@ func demoHandler() http.Handler {
 	return mux
 }
 
+func TestFetchWellKnownKeepsExecutable(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/.well-known/agent-skills/index.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"skills":[{"name":"demo","files":["SKILL.md","scripts/run.sh","references/help.md"],"executable":["scripts/run.sh","not/listed.sh"]}]}`))
+	})
+	mux.HandleFunc("/.well-known/agent-skills/demo/SKILL.md", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("---\nname: demo\n---\n")) })
+	mux.HandleFunc("/.well-known/agent-skills/demo/scripts/run.sh", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("#!/bin/sh\n")) })
+	mux.HandleFunc("/.well-known/agent-skills/demo/references/help.md", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("help")) })
+	f, r := wellKnownServer(t, mux)
+	res, err := f.Fetch(context.Background(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exec []string
+	for _, file := range res.Files {
+		if file.Executable {
+			exec = append(exec, file.Path)
+		}
+	}
+	if strings.Join(exec, ",") != "scripts/run.sh" || len(res.Files) != 3 {
+		t.Fatalf("executable = %v of %v", exec, paths(res.Files))
+	}
+}
+
 func TestFetchWellKnown(t *testing.T) {
 	f, r := wellKnownServer(t, demoHandler())
 	res, err := f.Fetch(context.Background(), r)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/auth"
 	"github.com/eyupio/reet.sh/internal/ref"
+	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
@@ -522,5 +523,76 @@ func TestBuiltinSkillsServedPublicly(t *testing.T) {
 	}
 	if code, _ := do(t, srv, "GET", "/eyupio/not-a-skill/SKILL.md", ""); code != 404 {
 		t.Fatalf("unknown built-in: %d", code)
+	}
+}
+
+// The index of a page says which of its files are executable, so a copy made from it can run them; a page with none
+// carries no such field.
+func TestHostedIndexNamesTheExecutableFiles(t *testing.T) {
+	srv, st := newAccountsSrvStore(t, "")
+	alice, _ := st.CreateUser("author@example.com", "Author", "member", "hash")
+	if err := st.ClaimPublishingUsername(alice.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	agent, _, err := st.EnrollSyncAgent(alice.ID, "laptop", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []skillbundle.ContentFile{
+		{Path: "SKILL.md", Data: []byte("---\nname: demo\ndescription: Machine instructions\n---\nUse this skill.\n")},
+		{Path: "scripts/run.sh", Data: []byte("#!/bin/sh\necho hi\n"), Executable: true},
+	}
+	m, err := skillbundle.FromContents(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = st.TouchEnvironmentFor(alice.ID, "laptop", "agents", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.RecordInventoryFor(alice.ID, store.EnvironmentIDFor(alice.ID, "laptop", "agents", ""), true, store.MachineInfo{}); err != nil {
+		t.Fatal(err)
+	}
+	base := ""
+	out, err := st.SaveMachineSkillImportFor(alice.ID, agent.ID, store.MachineSkillImport{SchemaVersion: 1, RequestID: "machine_import_000001", ExpectedBase: &base, Agent: "agents", Name: "demo", Digest: m.Digest, Files: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	library, err := st.LibraryFor(alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := ""
+	for _, it := range library {
+		if it.BundleID == out.Bundle.ID {
+			item = it.ID
+		}
+	}
+	if item == "" {
+		t.Fatal("the kept skill is not in the library")
+	}
+	if _, err = st.PublishSkillFor(alice.ID, item, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.SaveHostedSkill(alice.ID, store.HostedSkill{Slug: "plain", Content: "---\nname: plain\ndescription: d\n---\nbody\n", Published: true}); err != nil {
+		t.Fatal(err)
+	}
+	index := func(slug string) string {
+		code, body := do(t, srv, "GET", "/alice/"+slug+"/.well-known/agent-skills/index.json", "")
+		if code != 200 {
+			t.Fatalf("%s: %d %s", slug, code, body)
+		}
+		return body
+	}
+	var got struct {
+		Skills []struct {
+			Files      []string
+			Executable []string
+		}
+	}
+	if err = json.Unmarshal([]byte(index("demo")), &got); err != nil || len(got.Skills) != 1 || strings.Join(got.Skills[0].Executable, ",") != "scripts/run.sh" || len(got.Skills[0].Files) != 2 {
+		t.Fatalf("index = %s", index("demo"))
+	}
+	if strings.Contains(index("plain"), "executable") {
+		t.Fatalf("a page with no executable file names some: %s", index("plain"))
 	}
 }

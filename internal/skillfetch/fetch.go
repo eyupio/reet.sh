@@ -468,8 +468,9 @@ func (f Fetcher) wellKnown(ctx context.Context, r ref.Ref) ([]skillbundle.Conten
 	}
 	var index struct {
 		Skills []struct {
-			Name  string   `json:"name"`
-			Files []string `json:"files"`
+			Name       string   `json:"name"`
+			Files      []string `json:"files"`
+			Executable []string `json:"executable"`
 		} `json:"skills"`
 	}
 	if err := json.Unmarshal(body, &index); err != nil {
@@ -510,7 +511,8 @@ func (f Fetcher) wellKnown(ctx context.Context, r ref.Ref) ([]skillbundle.Conten
 				return nil, "", err
 			}
 			total += int64(len(data))
-			files = append(files, skillbundle.ContentFile{Path: name, Data: data})
+			// A name in executable that is not among the files is ignored.
+			files = append(files, skillbundle.ContentFile{Path: name, Data: data, Executable: slices.Contains(s.Executable, name)})
 		}
 		return files, r.URL, nil
 	}

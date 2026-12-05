@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/ref"
+	"github.com/eyupio/reet.sh/internal/skillbundle"
 )
 
 const demoHosted = "---\nname: reet-demo\ndescription: A hosted skill.\n---\n\nFollow these instructions.\n"
@@ -59,5 +60,49 @@ func TestForeignHostedSkillIsACopySourceButAnOwnOneIsNot(t *testing.T) {
 	}
 	if _, err = s.PublishedHostedFiles("author", "reet-demo"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unpublished: %v", err)
+	}
+}
+
+// A script kept from a machine and published keeps its executable bit on the page, so a copy made from the page can run.
+func TestPublishedFilesKeepExecutable(t *testing.T) {
+	s, uid, a, _ := observationFixture(t)
+	if err := s.ClaimPublishingUsername(uid, "writer"); err != nil {
+		t.Fatal(err)
+	}
+	in := machineImportFixture(t)
+	in.Files = []skillbundle.ContentFile{in.Files[0], {Path: "scripts/run.sh", Data: []byte("#!/bin/sh\necho hi\n"), Executable: true}}
+	m, err := skillbundle.FromContents(in.Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Digest = m.Digest
+	out, err := s.SaveMachineSkillImportFor(uid, a.ID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var item string
+	if err = s.db.QueryRow(`SELECT id FROM library_items WHERE user_id=? AND bundle_id=?`, uid, out.Bundle.ID).Scan(&item); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.PublishSkillFor(uid, item, true); err != nil {
+		t.Fatal(err)
+	}
+	files, err := s.PublishedHostedFiles("writer", "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range files {
+		got[f.Path] = f.Executable
+	}
+	if !reflect.DeepEqual(got, map[string]bool{"SKILL.md": false, "scripts/run.sh": true}) {
+		t.Fatalf("modes = %v", got)
+	}
+	exec, err := s.PublishedHostedExecutable("writer", "demo")
+	if err != nil || !reflect.DeepEqual(exec, []string{"scripts/run.sh"}) {
+		t.Fatalf("executable = %v %v", exec, err)
+	}
+	if exec, err = s.PublishedHostedExecutable("writer", "nothing"); err != nil || len(exec) != 0 {
+		t.Fatalf("a skill that is not there has executable files: %v %v", exec, err)
 	}
 }

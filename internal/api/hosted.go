@@ -376,7 +376,19 @@ func (s *server) hostedIndex(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, 200, map[string]any{"skills": []any{map[string]any{"name": sk.Slug, "description": sk.Description, "files": sk.IndexFiles()}}})
+	entry := map[string]any{"name": sk.Slug, "description": sk.Description, "files": sk.IndexFiles()}
+	if _, builtin := builtinSkill(r.PathValue("username"), r.PathValue("slug")); !builtin {
+		// Which files are scripts: a copy made from this page keeps them runnable.
+		exec, err := s.st.PublishedHostedExecutable(r.PathValue("username"), sk.Slug)
+		if err != nil {
+			http.Error(w, "could not load skill", 500)
+			return
+		}
+		if len(exec) > 0 {
+			entry["executable"] = exec
+		}
+	}
+	writeJSON(w, 200, map[string]any{"skills": []any{entry}})
 }
 
 func (s *server) hostedFile(w http.ResponseWriter, r *http.Request) {

@@ -373,7 +373,7 @@ func TestModelFavouriteDefaultEffortBelongsToTheDefaultModel(t *testing.T) {
 	if out, changed, err = s.SetModelFavouriteDefaultEffortFor(uid, "claude", "max"); err != nil || changed || out.Version != version {
 		t.Fatal("an unchanged effort moved the version", changed, err, out.Version, version)
 	}
-	for _, bad := range []struct{ tool, effort string }{{"claude", "ultra"}, {"codex", "max"}, {"opencode", "low"}, {"nope", "low"}} {
+	for _, bad := range []struct{ tool, effort string }{{"claude", "ultra"}, {"copilot", "xhigh"}, {"nope", "low"}} {
 		if _, _, err := s.SetModelFavouriteDefaultEffortFor(uid, bad.tool, bad.effort); !errors.Is(err, terminalproto.ErrInvalid) {
 			t.Fatal("accepted", bad, err)
 		}

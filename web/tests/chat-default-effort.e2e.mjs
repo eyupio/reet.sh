@@ -10,7 +10,7 @@ const session = { id: S, agentId: A, title: 'Claude Code · site', state: 'runni
 const claudeChat = { tool: 'claude', adapter: 'claude-agent-acp', state: 'available', minimumVersion: '0.99.1', model: true, approval: true }
 const machine = { agentId: A, host: 'effort-machine', ready: true, serverEnabled: true, capabilities: { protocolVersion: 1, terminalControl: true, os: 'linux', osUser: 'dev', terminalEnabled: true, healthEnabled: true, readiness: 'ready', launch: true, agentsV2: true, models: true, acp: true, acpModel: true, acpApproval: true, acpLiveControls: true, tools: ['claude'], acpAgents: [claudeChat] } }
 const controls = { working: false, waiting: false, compacting: false, configuring: false, steering: true, model: 'opus', options: [{ id: 'model', category: 'model', current: 'opus', values: ['opus', 'sonnet'] }, { id: 'effort', category: 'thought_level', current: 'medium', values: ['default', 'low', 'medium', 'high', 'max', 'ultra'] }] }
-const state = { favourites: [], calls: [] }
+const state = { favourites: [], calls: [], dropEffort: false }
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
 const { page, context, errors } = await openWorkspace(browser, {
  width: 1360, height: 900, terminalStatus: active, terminalMachines: [machine],
@@ -35,7 +35,7 @@ const { page, context, errors } = await openWorkspace(browser, {
   },
   '/api/v2/profile/model-favourites/default-effort': req => {
    const body = req.postDataJSON(); state.calls.push(['effort', body])
-   state.favourites = state.favourites.map(f => f.agentDefault ? { ...f, effort: body.effort || undefined } : f)
+   state.favourites = state.favourites.map(f => f.agentDefault ? { ...f, effort: state.dropEffort ? undefined : body.effort || undefined } : f)
    return { version: 4, favourites: state.favourites }
   },
  },
@@ -57,7 +57,7 @@ try {
  await expect(effort).toHaveValue('medium')
 
  // Making the model the default saves the effort this chat is running beside it.
- await page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true }).click()
+ await page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true }).press('Enter')
  await expect(page.getByText('New claude sessions use opus at medium effort.')).toBeVisible()
  expect(state.calls).toEqual([['star', { tool: 'claude', model: 'opus' }], ['default', { tool: 'claude', model: 'opus' }], ['effort', { tool: 'claude', effort: 'medium' }]])
  const pressed = page.getByRole('button', { name: 'Clear opus as the default for Claude Code', exact: true })
@@ -77,9 +77,19 @@ try {
  await effort.selectOption('ultra')
  await expect(pressed).toHaveAttribute('aria-pressed', 'true')
 
+ // A save that comes back without the level asked for says so, rather than claiming it was kept.
+ state.dropEffort = true
+ await effort.selectOption('low')
+ await page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true }).press('Enter')
+ await expect(page.getByText('Saved the model as the default. reet could not keep low as a default for Claude Code.')).toBeVisible()
+ state.dropEffort = false
+ await effort.selectOption('high')
+ await page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true }).press('Enter')
+ await expect(page.getByText('New claude sessions use opus at high effort.')).toBeVisible()
+
  // Clearing the default clears its effort with it.
  state.calls.length = 0
- await pressed.click()
+ await pressed.press('Enter')
  await expect(page.getByText('Cleared the default for claude.')).toBeVisible()
  expect(state.calls).toEqual([['default', { tool: 'claude', model: '' }]])
  expect(state.favourites.every(f => !f.agentDefault && !f.effort)).toBe(true)

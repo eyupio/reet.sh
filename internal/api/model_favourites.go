@@ -140,7 +140,7 @@ func (s *server) modelFavouriteDefaultEffort(w http.ResponseWriter, r *http.Requ
 		writeErrCode(w, http.StatusUnprocessableEntity, "invalid_tool", "tool", "Choose one of the agents reet can start.", "")
 		return
 	}
-	if !terminalproto.ValidEffort(in.Effort) || !terminalproto.ToolTakesEffortLevel(in.Tool, in.Effort) {
+	if !terminalproto.ValidEffort(in.Effort) || !(terminalproto.ToolTakesEffortLevel(in.Tool, in.Effort) || terminalproto.ChatTakesEffort(in.Tool)) {
 		writeErrCode(w, http.StatusUnprocessableEntity, "invalid_effort", "effort", "Choose a thinking level the agent offers, or the agent's default.", "")
 		return
 	}

@@ -230,7 +230,9 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
    // Clearing the default clears its effort with it; making it saves the level this chat is running beside the model.
    if (effort) answer = await setModelFavouriteDefaultEffort(tool, effort)
    if (answer?.favourites) favourites = answer.favourites
-   flash(wasDefault ? `Cleared the default for ${tool}.` : `New ${tool} sessions use ${model}${effort ? ` at ${effort} effort` : ''}.`)
+   const kept = answer?.favourites?.find(f => f.tool === tool && f.agentDefault)?.effort ?? ''
+   if (!wasDefault && effort && kept !== effort) flash(`Saved the model as the default. reet could not keep ${effort} as a default for ${toolName}.`)
+   else flash(wasDefault ? `Cleared the default for ${tool}.` : `New ${tool} sessions use ${model}${effort ? ` at ${effort} effort` : ''}.`)
   } catch (e) {
    flash(e instanceof ApiError ? e.message : 'Couldn’t update the agent default just now. Try again.', true)
   } finally { favouriteBusy = false }

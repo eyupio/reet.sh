@@ -56,7 +56,7 @@ rollback reverses a completed create/replace journal after checking it against t
 journals lists local apply/rollback records without opening snapshots.
 health gives conservative local evidence and authentication guidance.
 fetch downloads a snapshot from the configured S3 destination.
-remote list reads the configured S3 snapshot prefix; remote test checks put/get/delete; remote delete/prune manage remote objects.
+remote list reads the configured S3 snapshot prefix; remote test checks put/get/delete; remote put uploads a local snapshot; remote delete/prune manage remote objects.
 profile saves, lists and shows named local snapshot revisions; restore/verify/inspect/rollback accept --profile.
 prune removes old local snapshots, protecting profile and journal references.
 support prints the conservative per-agent component and restore support matrix.`)
@@ -962,7 +962,7 @@ func runPrune(args []string, out io.Writer) error {
 func runRemote(args []string, out io.Writer) error {
 	help := len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h"
 	if help {
-		_, err := fmt.Fprintln(out, "Usage: reet setup remote list [--json]\n       reet setup remote test [--json]\n       reet setup remote delete --yes [--json] SNAPSHOT\n       reet setup remote prune --keep N [--apply] [--json]")
+		_, err := fmt.Fprintln(out, "Usage: reet setup remote list [--json]\n       reet setup remote test [--json]\n       reet setup remote put [--json] [--dir DIR] SNAPSHOT\n       reet setup remote delete --yes [--json] SNAPSHOT\n       reet setup remote prune --keep N [--apply] [--json]")
 		return err
 	}
 	switch args[0] {
@@ -1008,6 +1008,34 @@ func runRemote(args []string, out io.Writer) error {
 			return writeJSON(out, map[string]any{"schema_version": 1, "steps": steps})
 		}
 		return renderSetupS3Test(out, steps)
+	case "put":
+		f := flag.NewFlagSet("reet setup remote put", flag.ContinueOnError)
+		f.SetOutput(out)
+		asJSON := f.Bool("json", false, "write a versioned JSON upload result")
+		dir := f.String("dir", "", "read the snapshot from here (default REET_SETUP_DIR or the user config directory)")
+		if err := f.Parse(reorderFlags(f, args[1:])); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
+			return err
+		}
+		if f.NArg() != 1 {
+			return fmt.Errorf("usage: reet setup remote put [--json] [--dir DIR] SNAPSHOT")
+		}
+		id := f.Arg(0)
+		path, err := resolveSetupSnapshotPath(id, *dir)
+		if err != nil {
+			return err
+		}
+		result, err := uploadSetupSnapshotFile(path, id)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return writeJSON(out, result)
+		}
+		_, err = fmt.Fprintf(out, "Uploaded %s to %s.\n", id, result.Key)
+		return err
 	case "delete":
 		f := flag.NewFlagSet("reet setup remote delete", flag.ContinueOnError)
 		f.SetOutput(out)

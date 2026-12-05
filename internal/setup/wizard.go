@@ -139,6 +139,9 @@ func runProfileWizard(dir string, out io.Writer, remote ...ProfileRemote) error 
 			}
 		}
 	}
+	if err := offerSnapshotUpload(out, dir, snapshotID); err != nil {
+		return err
+	}
 	name, err := wizardPrompt(out, "Profile name", "work")
 	if err != nil {
 		return err
@@ -157,6 +160,28 @@ func runProfileWizard(dir string, out io.Writer, remote ...ProfileRemote) error 
 		return err
 	}
 	return offerProfileSync(profile, out, remote...)
+}
+
+// offerSnapshotUpload asks whether to put the snapshot in the S3 destination,
+// when one is set up on this machine. A failed upload does not stop the wizard.
+func offerSnapshotUpload(out io.Writer, dir, snapshotID string) error {
+	if _, _, err := SetupS3FromEnv(); err != nil {
+		return nil
+	}
+	upload, err := wizardYesNo(out, "Upload this snapshot to your S3 destination, so other machines can fetch it?", true)
+	if err != nil || !upload {
+		return err
+	}
+	path, err := resolveSetupSnapshotPath(snapshotID, dir)
+	if err == nil {
+		_, err = uploadSetupSnapshotFile(path, snapshotID)
+	}
+	if err != nil {
+		_, werr := fmt.Fprintf(out, "S3 upload failed: %v. The snapshot is saved on this machine; run reet setup remote put %s to try again.\n", err, snapshotID)
+		return werr
+	}
+	_, err = fmt.Fprintln(out, "Uploaded to S3.")
+	return err
 }
 
 func offerProfileSync(profile SetupProfile, out io.Writer, remote ...ProfileRemote) error {

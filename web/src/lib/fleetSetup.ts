@@ -42,6 +42,18 @@ export function blockedReason(reason?: string): string {
 /** Said on its own line in the review and again in the question, so it is never missed. */
 export const NEVER_COPIED = 'MCP servers, model defaults and project files are never copied. A file that looks like it holds a credential is refused.'
 export const KEPT_ONLY_WHILE_COPYING = 'The controller holds the copied text only until the copy finishes, and for 24 hours at most.'
+/** Said under a saved setup, in the review and on the Setups page. */
+export const SAVED_KEPT = 'A saved setup stays on the controller, and in its backups, until you delete it.'
+/** What a person is told once a setup is saved. */
+export function savedAsLine(name: string, host: string): string {
+  return `Saved as ${name}. You can copy it later without ${host} being online.`
+}
+export function deleteSavedQuestion(name: string): string {
+  return `Delete the saved setup ${name}? Machines keep the files they already have.`
+}
+export function savedFilesLabel(count: number): string {
+  return `${count} ${count === 1 ? 'file' : 'files'}`
+}
 
 /** The word on a file's chip: an instruction file's text is replaced, a settings file is merged field by field. */
 export function fileChip(file: Pick<FleetSetupFile, 'kind' | 'state'>): string {
@@ -261,6 +273,9 @@ export function setupErrorMessage(error: unknown, fallback: string): string {
     case 'setup_batch_duplicate': return 'A machine appears more than once in that copy.'
     case 'setup_batch_source_only': return 'Choose a machine other than the one the setup was read from.'
     case 'setup_batch_in_progress': return 'Another setup copy is still waiting or running. Finish or abandon it first.'
+    case 'setup_saved_exists': return message || 'A saved setup with that name already exists. Save over it, or choose another name.'
+    case 'setup_saved_name': return 'Give the setup a name of up to 64 characters.'
+    case 'setup_saved_not_found': return "That saved setup doesn't exist any more."
     case 'setup_read_expired': return 'That review has expired. Read the source machine again.'
     case 'request_id_required': return "That copy couldn't be started. Try again."
     case 'setup_confirm_required': return 'Type copy to confirm. This copy lets agents do more without asking on at least one machine.'

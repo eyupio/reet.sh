@@ -9,6 +9,7 @@
     createFleetSetupBatch,
     fleetSetupBatch,
     readFleetSetup,
+    saveFleetSetup,
     steerFleetSetupBatch,
     terminalMachines,
     type FleetSetupBatch,
@@ -40,6 +41,8 @@
     widenWarning,
     NEVER_COPIED,
     KEPT_ONLY_WHILE_COPYING,
+    SAVED_KEPT,
+    savedAsLine,
     fileChip,
     widenEntries,
     confirmLabel,
@@ -72,6 +75,11 @@
   let undoError = $state('')
   let pollTimer: ReturnType<typeof setTimeout> | undefined
   let focused = false
+  let saveName = $state('')
+  let saving = $state(false)
+  let saveError = $state('')
+  let saveClash = $state(false)
+  let savedLine = $state('')
 
   const when = (at: number) => formatWhen(at, timeZone, dateFormat)
   const byId = (agentId: string) => review?.machines.find((machine) => machine.agentId === agentId)
@@ -126,6 +134,7 @@
     reading = true
     readError = ''
     try {
+      saveName = ''; saveError = ''; saveClash = false; savedLine = ''
       review = await readFleetSetup(source)
       selection = readyMachines(review.machines).map((machine) => machine.agentId)
     } catch (caught) {
@@ -134,6 +143,30 @@
       readError = setupErrorMessage(caught, "Couldn't read that machine's setup.")
     } finally {
       reading = false
+    }
+  }
+
+  async function save(replace = false) {
+    if (saving || !review || !saveName.trim()) return
+    const host = review.source.host, name = saveName.trim()
+    saving = true
+    saveError = ''
+    saveClash = false
+    try {
+      const saved = await saveFleetSetup(review.readId, name, replace)
+      savedLine = savedAsLine(saved.name, host)
+      saveName = ''
+    } catch (caught) {
+      savedLine = ''
+      saveError = setupErrorMessage(caught, "That setup couldn't be saved.")
+      saveClash = (caught as { code?: string })?.code === 'setup_saved_exists'
+      if ((caught as { code?: string })?.code === 'setup_read_expired') {
+        readError = saveError
+        review = null
+        selection = []
+      }
+    } finally {
+      saving = false
     }
   }
 
@@ -395,6 +428,14 @@
             </ul>
             <p class="never">{NEVER_COPIED}</p>
             <p class="hint">Settings are copied field by field and a machine's other settings stay. An instruction file's text is replaced. {KEPT_ONLY_WHILE_COPYING} Read again after {when(review.expiresAt)}.</p>
+            <form class="save" onsubmit={(event) => { event.preventDefault(); void save() }}>
+              <div class="field"><label for={`${id}-save-name`}>Save this setup on the controller</label>
+                <input id={`${id}-save-name`} type="text" maxlength="64" autocomplete="off" placeholder="Name" aria-label="Name" bind:value={saveName} disabled={saving} oninput={() => { saveClash = false; saveError = '' }} />
+              </div>
+              <button class="btn" type="submit" disabled={saving || !saveName.trim()} aria-busy={saving}>{saving ? 'Saving…' : 'Save setup'}</button>
+            </form>
+            {#if saveError}<p class="error" role="alert">{saveError}{#if saveClash} <button class="btn quiet" type="button" disabled={saving} onclick={() => void save(true)}>Save over it</button>{/if}</p>{/if}
+            {#if savedLine}<p class="hint" role="status">{savedLine} {SAVED_KEPT}</p>{/if}
           </section>
 
           <section class="targets" aria-label="Other machines">
@@ -544,6 +585,9 @@
   .field { display: grid; gap: 6px; flex: 1 1 220px; min-width: 0; font-size: 0.875rem; font-weight: 600; }
   .field select { height: 40px; padding: 0 10px; border: 1px solid var(--line-deep); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; }
   .source-row .btn { flex: none; min-height: 40px; }
+  .save { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+  .save .btn { flex: none; min-height: 40px; }
+  .field input { height: 40px; padding: 0 10px; border: 1px solid var(--line-deep); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; }
   .items, .rows, .files, .members, .ordered { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   .items li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 0.875rem; }
   .items small { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -638,7 +682,7 @@
     .chip { width: auto; align-self: flex-start; }
   }
   @media (pointer: coarse) {
-    .actions .btn, .foot .btn, .bar .btn, .btn.quiet, .icon, .source-row .btn, .overview .btn, .confirm-actions .btn, .field select, .typed-confirm input { min-height: 44px; }
+    .actions .btn, .foot .btn, .bar .btn, .btn.quiet, .icon, .source-row .btn, .overview .btn, .confirm-actions .btn, .save .btn, .field select, .field input, .typed-confirm input { min-height: 44px; }
     .icon, .icon.small { width: 44px; height: 44px; }
     .btn.quiet { min-width: 44px; }
     .row-head label { min-height: 44px; display: flex; align-items: center; }

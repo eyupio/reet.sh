@@ -39,6 +39,7 @@ func (s *server) registerSetupFleetRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/setup/fleet/batches/{batchId}/members/{position}/skip", s.terminal(s.setupBatchSkip))
 	mux.HandleFunc("POST /api/v2/setup/fleet/batches/{batchId}/members/{position}/undo", s.terminal(s.setupBatchUndo))
 	mux.HandleFunc("POST /api/v2/setup/fleet/batches/{batchId}/abandon", s.terminal(s.setupBatchAbandon))
+	s.registerSetupSavedRoutes(mux)
 }
 
 func (s *server) newSetupRuns() *setuprun.Orchestrator {

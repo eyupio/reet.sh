@@ -146,8 +146,9 @@ func TestSetupBatchContentIsDeletedAfterADay(t *testing.T) {
 	}
 }
 
-// A controller backup is a VACUUM INTO copy; the copied setup text must not
-// be in it, not even in freed pages.
+// A controller backup is a VACUUM INTO copy; a batch's copied setup text must
+// not be in it, not even in freed pages. A saved setup is the one text a backup
+// does hold (TestBackupCopyHoldsASavedSetupButNotABatchText).
 func TestBackupCopyHoldsNoSetupText(t *testing.T) {
 	s, uid, a, _ := softwareBatchFixture(t)
 	batch := setupBatch(t, s, uid, "setup_request_0007", setupMember(0, a))

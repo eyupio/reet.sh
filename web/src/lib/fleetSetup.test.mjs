@@ -166,3 +166,15 @@ test('every error code in the reference becomes a plain sentence', () => {
   assert.equal(f.setupErrorMessage({ message: 'The terminal connection is unavailable.' }, 'x'), 'The terminal connection is unavailable.')
   assert.equal(f.setupErrorMessage(undefined, 'fallback'), 'fallback')
 })
+
+test('a saved setup is named, kept and deleted in plain words', () => {
+  assert.equal(f.SAVED_KEPT, 'A saved setup stays on the controller, and in its backups, until you delete it.')
+  assert.equal(f.savedAsLine('work', 'Laptop'), 'Saved as work. You can copy it later without Laptop being online.')
+  assert.equal(f.deleteSavedQuestion('work'), 'Delete the saved setup work? Machines keep the files they already have.')
+  assert.equal(f.savedFilesLabel(1), '1 file')
+  assert.equal(f.savedFilesLabel(3), '3 files')
+  const clash = 'A saved setup called work already exists. Save over it, or choose another name.'
+  assert.equal(f.setupErrorMessage({ code: 'setup_saved_exists', message: clash }, 'fallback'), clash)
+  assert.equal(f.setupErrorMessage({ code: 'setup_saved_name', message: 'raw' }, ''), 'Give the setup a name of up to 64 characters.')
+  assert.equal(f.setupErrorMessage({ code: 'setup_saved_not_found', message: 'raw' }, ''), "That saved setup doesn't exist any more.")
+})

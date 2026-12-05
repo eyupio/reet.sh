@@ -1,0 +1,109 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/eyupio/reet.sh/internal/store"
+)
+
+func TestSetupSavedKeepsAReadWithoutReturningItsText(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	f.connect(t, 0, machine(planFor(false)))
+	f.connect(t, 1, machine(planFor(false)))
+	review := f.review(t, 0, 1)
+	save := func(body string) *httpRecord {
+		w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/saved", body)
+		return &httpRecord{Code: w.Code, Body: w.Body.String()}
+	}
+	w := save(fmt.Sprintf(`{"readId":%q,"name":" work "}`, review.ReadID))
+	if w.Code != http.StatusCreated || strings.Contains(w.Body, "British") {
+		t.Fatalf("save: %d %s", w.Code, w.Body)
+	}
+	var saved store.SavedSetup
+	if err := json.Unmarshal([]byte(w.Body), &saved); err != nil || saved.Name != "work" || saved.SourceHost != "machine0" || saved.ID == "" {
+		t.Fatalf("saved: %+v %v", saved, err)
+	}
+	list := f.request(t, f.cookie, http.MethodGet, "/api/v2/setup/saved", "")
+	if list.Code != http.StatusOK || strings.Contains(list.Body.String(), "British") || !strings.Contains(list.Body.String(), `"saved":[`) || !strings.Contains(list.Body.String(), "CLAUDE.md") {
+		t.Fatalf("list: %d %s", list.Code, list.Body.String())
+	}
+	// The read is still held, so the person can start a copy from it.
+	if code, _, body := f.start(t, "setup_request_00200", review.ReadID, "", 1); code != http.StatusCreated {
+		t.Fatalf("start after save: %d %s", code, body)
+	}
+	// The name is taken (without regard to case) until the person chooses to save over it.
+	w = save(fmt.Sprintf(`{"readId":%q,"name":"WORK"}`, review.ReadID))
+	if w.Code != http.StatusGone {
+		t.Fatalf("the copy used the read up: %d %s", w.Code, w.Body)
+	}
+	review = f.review(t, 0, 1)
+	w = save(fmt.Sprintf(`{"readId":%q,"name":"WORK"}`, review.ReadID))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body, `"setup_saved_exists"`) || !strings.Contains(w.Body, "A saved setup called WORK already exists. Save over it, or choose another name.") {
+		t.Fatalf("clash: %d %s", w.Code, w.Body)
+	}
+	w = save(fmt.Sprintf(`{"readId":%q,"name":"WORK","replace":true}`, review.ReadID))
+	var replaced store.SavedSetup
+	_ = json.Unmarshal([]byte(w.Body), &replaced)
+	if w.Code != http.StatusCreated || replaced.ID != saved.ID {
+		t.Fatalf("replace: %d %s", w.Code, w.Body)
+	}
+	for _, name := range []string{"", strings.Repeat("a", 65)} {
+		w = save(fmt.Sprintf(`{"readId":%q,"name":%q}`, review.ReadID, name))
+		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body, "Give the setup a name of up to 64 characters.") {
+			t.Fatalf("name %q: %d %s", name, w.Code, w.Body)
+		}
+	}
+	if w = save(`{"readId":"nope","name":"x"}`); w.Code != http.StatusGone || !strings.Contains(w.Body, `"setup_read_expired"`) {
+		t.Fatalf("expired: %d %s", w.Code, w.Body)
+	}
+	// No event carries setup text.
+	events, err := f.st.ListEventsFor(f.uid, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, e := range events {
+		if e.Action == "setup-saved" {
+			found++
+		}
+		if strings.Contains(fmt.Sprint(e), "British") {
+			t.Fatalf("an event holds setup text: %+v", e)
+		}
+	}
+	if found != 2 {
+		t.Fatalf("setup-saved events: %d", found)
+	}
+	del := f.request(t, f.cookie, http.MethodDelete, "/api/v2/setup/saved/"+saved.ID, "")
+	if del.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", del.Code, del.Body.String())
+	}
+	del = f.request(t, f.cookie, http.MethodDelete, "/api/v2/setup/saved/"+saved.ID, "")
+	if del.Code != http.StatusNotFound || !strings.Contains(del.Body.String(), "That saved setup doesn't exist any more.") {
+		t.Fatalf("second delete: %d %s", del.Code, del.Body.String())
+	}
+}
+
+func TestSetupSavedIsForWritersOnly(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	viewer, err := f.st.CreateUser("saved-viewer@example.test", "Viewer", "viewer", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := terminalLogin(t, f.st, viewer.ID)
+	for _, c := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v2/setup/saved"}, {http.MethodGet, "/api/v2/setup/saved"}, {http.MethodDelete, "/api/v2/setup/saved/x"},
+	} {
+		if w := f.request(t, cookie, c.method, c.path, `{}`); w.Code != http.StatusForbidden {
+			t.Fatalf("viewer %s %s: %d", c.method, c.path, w.Code)
+		}
+	}
+}
+
+type httpRecord struct {
+	Code int
+	Body string
+}

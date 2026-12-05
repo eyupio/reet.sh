@@ -95,7 +95,7 @@ Settings files are written back as plain JSON or TOML, so comments in a merged
 
 ## Where the copied text is held
 
-This is the one place the controller ever holds setup text. Between the read and the
+Apart from a saved setup (below), this is the one place the controller holds setup text. Between the read and the
 batch it is in the controller's memory only, for at most 15 minutes and one review per
 person. A review nobody comes back to is deleted from memory within 10 minutes after
 that, without any further request. A batch then keeps it in its own table (`setup_batch_content`), and it is deleted
@@ -105,6 +105,16 @@ backup: every backup copy is taken with SQLite's `VACUUM INTO`, and reet empties
 table in the copy (with `secure_delete`) before it is used. Restoring a backup therefore
 abandons any unfinished setup copy, and says so. The batch record itself keeps machine
 names, file names, field names and plan fingerprints, never text.
+
+### A saved setup
+
+A person can also keep a reviewed read on purpose, under a name. A saved setup (table `setup_saved`)
+holds the same checked items a batch would, so it stays until the person deletes it, and unlike a
+batch's text it is part of every controller backup and comes back when a backup is restored.
+Nothing else about it is kept longer: the review it was saved from still expires after 15 minutes, and
+no answer and no audit event carries its text (the `setup-saved` event records the action, the name and the
+number of files). A name is 1 to 64 characters of plain text and is unique for a person without regard to
+case. Anyone who is not a viewer can save one, list them and delete them.
 
 A machine's read must fit in one control message: about 60 KB of instruction and settings
 text in all. A larger setup is refused as `too_large`.
@@ -119,6 +129,9 @@ Open **Setups** and press **Copy to other machines**. You need a signed-in accou
    removed. **Already the same** and **Left out** machines say why. A machine where the copy would let agents do more
    without asking carries a warning that names what widens. What counts: Claude Code permissions; Codex approval_policy,
    sandbox_mode and tools; OpenCode permission, share, instructions, default_agent, autoupdate and its provider lists.
+   To keep the setup, type a name under **Save this setup on the controller** and press **Save setup**. The review stays
+   open, so you can still start a copy. The Setups page lists saved setups above the profiles, each with where and when
+   it was read, its number of files and **Delete**, which asks first. Deleting one does not change any machine.
 3. Tick the machines (ready ones start ticked) and put them in order with the arrows, or **Leave out** the ones you don't
    want. Press **Copy to N machines**.
 4. The question names the source machine and when it was read, and each machine in order with what happens to it. It asks
@@ -182,6 +195,22 @@ Errors: `404 machine_not_found`; `409 setup_unsupported`, `setup_offline`,
 `setup_terminal_off`, `setup_locked`, `setup_busy`, `setup_nothing`;
 `413 setup_too_large`; `422 setup_credential` (names the file and agent);
 `502 setup_read_invalid`, `setup_failed`; `504 setup_timed_out`.
+
+### `POST /api/v2/setup/saved`, `GET /api/v2/setup/saved`, `DELETE /api/v2/setup/saved/{id}`
+
+`POST` keeps a held review under a name. Request: `{"readId": "...", "name": "work", "replace": false}`. Response `201`:
+a saved setup, with the names and sizes of its files and never their text.
+
+```json
+{"id": "...", "name": "work", "sourceHost": "studio", "readAt": 1764000000000,
+ "items": [{"agent": "claude", "kind": "instructions", "name": "CLAUDE.md", "format": "text", "bytes": 812}],
+ "forNewMachines": false, "createdAt": 0, "updatedAt": 0}
+```
+
+`replace: true` overwrites the saved setup of that name (compared without regard to case) and keeps its id. The review
+stays held. `GET` answers `{"saved": [...]}`, newest first. `DELETE` answers `204`. Errors: `410 setup_read_expired`,
+`409 setup_saved_exists` (a name already in use and no `replace`), `422 setup_saved_name` (no name, or more than 64
+characters) and `404 setup_saved_not_found`.
 
 ### `POST /api/v2/setup/fleet/batches`
 

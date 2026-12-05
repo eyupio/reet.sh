@@ -31,10 +31,11 @@ const review = (over = {}) => ({
 })
 const member = (position, agentId, host, state, extra = {}) => ({ position, agentId, host, fingerprint: 'f'.repeat(64), widens: false, files: [file('claude', 'instructions', 'CLAUDE.md', 'merge')], state, code: '', reason: '', journal: '', undoneAt: 0, ...extra })
 const batch = (state, ...members) => ({ id: 'b1', sourceAgentId: 'a-studio', sourceHost: 'Studio', readAt: Date.now() - 60_000, state, widens: false, contentHeld: state !== 'done', createdAt: 1, updatedAt: 1, members })
+const savedSetup = (id, name, extra = {}) => ({ id, name, sourceHost: 'Studio', readAt: Date.parse('2026-12-01T10:00:00Z'), items: review().items, forNewMachines: false, createdAt: 1, updatedAt: 1, ...extra })
 const applied = (position, agentId, host, extra = {}) => member(position, agentId, host, 'applied', { journal: `j-${agentId}`, ...extra })
 
 async function open(options, world) {
-  const requests = { source: [], start: [], steps: [] }
+  const requests = { source: [], start: [], steps: [], save: [], deleted: [] }
   const fixture = await openWorkspace(browser, {
     ...options,
     terminalMachines: machines,
@@ -48,6 +49,22 @@ async function open(options, world) {
         if (world.startRefused) return world.startRefused
         world.active = world.started
         return { status: 201, json: world.started }
+      },
+      '/api/v2/setup/saved': request => {
+        if (request.method() === 'GET') return { json: { saved: world.saved ?? [] } }
+        const body = request.postDataJSON()
+        requests.save.push(body)
+        if (world.saveRefused) return world.saveRefused
+        const taken = (world.saved ?? []).find(item => item.name.toLowerCase() === String(body.name).toLowerCase())
+        if (taken && !body.replace) return { status: 409, json: { error: `A saved setup called ${body.name} already exists. Save over it, or choose another name.`, code: 'setup_saved_exists', field: 'name' } }
+        const item = savedSetup(taken?.id ?? `s${(world.saved ?? []).length + 1}`, body.name)
+        world.saved = [...(world.saved ?? []).filter(other => other !== taken), item]
+        return { status: 201, json: item }
+      },
+      '/api/v2/setup/saved/s1': request => {
+        requests.deleted.push(request.method())
+        world.saved = (world.saved ?? []).filter(item => item.id !== 's1')
+        return { status: 204, json: null }
       },
       '/api/v2/setup/fleet/batches/active': () => ({ json: world.active ?? null }),
       '/api/v2/setup/fleet/batches/b1': () => world.poll ? world.poll() : world.active,
@@ -180,6 +197,73 @@ try {
       expect(requests.start[0].requestId).toMatch(/^[A-Za-z0-9_-]{16,128}$/)
       await expect(dialog.getByRole('status').filter({ hasText: 'Copying to Laptop…' })).toBeVisible()
       await expect(dialog.getByRole('status').filter({ hasText: 'Copied to 2 machines.' })).toBeVisible({ timeout: 12000 })
+      expect(await notOverflowing(page)).toBe(true)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
+  // Save the reviewed setup under a name, see the name clash and save over it, then delete it from the Setups page. The
+  // text is never in an answer: the list carries names and sizes only.
+  if (run('saved')) {
+    for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
+      const world = { review: review(), saved: [] }
+      const { context, page, errors, requests } = await open(shape(width, theme), world)
+      let dialog = await openDialog(page)
+      await readSource(dialog)
+      const copied = dialog.getByRole('region', { name: 'What would be copied' })
+      await expect(copied.getByText('Save this setup on the controller')).toBeVisible()
+      const save = copied.getByRole('button', { name: 'Save setup', exact: true })
+      // A name is needed first.
+      await expect(save).toBeDisabled()
+      await copied.getByRole('textbox', { name: 'Name' }).fill('  work  ')
+      await save.click()
+      await expect(copied.getByRole('status')).toContainText('Saved as work. You can copy it later without Studio being online.')
+      await expect(copied.getByRole('status')).toContainText('A saved setup stays on the controller, and in its backups, until you delete it.')
+      expect(requests.save).toEqual([{ readId: 'read-1', name: 'work' }])
+      await capture(page, `fleet-setup-saved-${width}-${theme}`)
+      // The same name, in any case, is refused with a way out: save over it, or choose another name.
+      await copied.getByRole('textbox', { name: 'Name' }).fill('WORK')
+      await save.click()
+      await expect(copied.getByRole('alert')).toContainText('A saved setup called WORK already exists. Save over it, or choose another name.')
+      await expect(copied.getByRole('status')).toHaveCount(0)
+      await capture(page, `fleet-setup-saved-clash-${width}-${theme}`)
+      await copied.getByRole('button', { name: 'Save over it', exact: true }).click()
+      await expect(copied.getByRole('status')).toContainText('Saved as WORK.')
+      expect(requests.save[2]).toEqual({ readId: 'read-1', name: 'WORK', replace: true })
+      expect(world.saved).toHaveLength(1)
+      // A name that is too long is the server's refusal, in plain words.
+      world.saveRefused = { status: 422, json: { error: 'Give the setup a name of up to 64 characters.', code: 'setup_saved_name', field: 'name' } }
+      await copied.getByRole('textbox', { name: 'Name' }).fill('x')
+      await save.click()
+      await expect(copied.getByRole('alert')).toContainText('Give the setup a name of up to 64 characters.')
+      if (width === 390) {
+        const small = await copied.locator('button, input').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => ({ name: (node.textContent || node.getAttribute('aria-label') || node.tagName).trim().slice(0, 30), height: Math.round(node.getBoundingClientRect().height), width: Math.round(node.getBoundingClientRect().width) })).filter(box => box.height < 44 || box.width < 44))
+        expect(small).toEqual([])
+      }
+      expect(await notOverflowing(page)).toBe(true)
+
+      // Closing the dialog brings the saved setup into the page, above the profiles.
+      await dialog.getByRole('button', { name: 'Close copy a setup' }).click()
+      const list = page.getByRole('region', { name: 'Saved setups' })
+      await expect(list.getByRole('heading', { name: 'Saved setups' })).toBeVisible()
+      await expect(list.locator('li[data-saved="WORK"]')).toContainText('Read from Studio on Dec 1, 2026')
+      await expect(list.locator('li[data-saved="WORK"]')).toContainText('3 files')
+      await expect(list).toContainText('A saved setup stays on the controller, and in its backups, until you delete it.')
+      await capture(page, `fleet-setup-saved-list-${width}-${theme}`)
+      // Deleting asks first, and Cancel keeps it.
+      await list.getByRole('button', { name: 'Delete WORK' }).click()
+      const ask = page.getByRole('dialog', { name: 'Delete WORK?', exact: true })
+      await expect(ask).toContainText('Delete the saved setup WORK? Machines keep the files they already have.')
+      await ask.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(list.locator('li[data-saved="WORK"]')).toBeVisible()
+      expect(requests.deleted).toEqual([])
+      world.saved = [savedSetup('s1', 'WORK')]
+      await list.getByRole('button', { name: 'Delete WORK' }).click()
+      await page.getByRole('dialog', { name: 'Delete WORK?', exact: true }).getByRole('button', { name: 'Delete', exact: true }).click()
+      await expect.poll(() => requests.deleted).toEqual(['DELETE'])
+      await expect(list.locator('li[data-saved="WORK"]')).toHaveCount(0)
+      await expect(list.getByRole('status')).toContainText('Deleted the saved setup WORK.')
       expect(await notOverflowing(page)).toBe(true)
       expect(errors).toEqual([])
       await context.close()

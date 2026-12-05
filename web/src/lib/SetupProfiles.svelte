@@ -10,7 +10,8 @@
   import PageHeader from './PageHeader.svelte'
   import CopyButton from './CopyButton.svelte'
   import FleetSetup from './FleetSetup.svelte'
-  import { activeFleetSetupBatch } from './terminal/api'
+  import { activeFleetSetupBatch, deleteSavedFleetSetup, savedFleetSetups, type SavedFleetSetup } from './terminal/api'
+  import { SAVED_KEPT, deleteSavedQuestion, savedFilesLabel, setupErrorMessage } from './fleetSetup'
   import { setupContents, compareSetups, shellQuote } from './setupProfiles'
   import { formatWhen } from './time'
 
@@ -69,9 +70,39 @@
 
   let copyOpen = $state(false)
   let copyRunning = $state(false)
+  let saved = $state<SavedFleetSetup[]>([])
+  let deleteSaved = $state<SavedFleetSetup | null>(null)
+  let savedError = $state('')
+  let savedNotice = $state('')
+
+  async function loadSaved() {
+    if (!canWrite) return
+    try {
+      saved = await savedFleetSetups()
+      savedError = ''
+    } catch (e) {
+      savedError = setupErrorMessage(e, "Couldn't read your saved setups.")
+    }
+  }
+
+  async function removeSaved() {
+    const target = deleteSaved
+    deleteSaved = null
+    if (!target) return
+    savedNotice = ''
+    try {
+      await deleteSavedFleetSetup(target.id)
+      savedNotice = `Deleted the saved setup ${target.name}.`
+      savedError = ''
+    } catch (e) {
+      savedError = setupErrorMessage(e, "That saved setup couldn't be deleted.")
+    }
+    await loadSaved()
+  }
 
   onMount(() => {
     void load()
+    void loadSaved()
     // A copy that is still waiting, running or stopped is offered again here, as Fleet software does for its batch.
     if (canWrite) activeFleetSetupBatch().then((batch) => { copyRunning = !!batch }).catch(() => {})
   })
@@ -239,9 +270,32 @@
  {#snippet actions()}{#if canWrite}<button class="btn" type="button" onclick={() => copyOpen = true}>Copy to other machines</button><button class="btn primary" onclick={() => creating = !creating} aria-expanded={creating}>Create a setup</button>{/if}{/snippet}
 </PageHeader>
 {#if copyRunning && !copyOpen}<p class="notice"><span role="status">A setup copy is in progress.</span> <button class="btn quiet" type="button" onclick={() => copyOpen = true}>Open it</button></p>{/if}
-{#if copyOpen}<FleetSetup {timeZone} {dateFormat} onclose={() => { copyOpen = false; copyRunning = false; activeFleetSetupBatch().then((batch) => { copyRunning = !!batch }).catch(() => {}) }} />{/if}
+{#if copyOpen}<FleetSetup {timeZone} {dateFormat} onclose={() => { copyOpen = false; copyRunning = false; void loadSaved(); activeFleetSetupBatch().then((batch) => { copyRunning = !!batch }).catch(() => {}) }} />{/if}
 {#if creating}
  <section class="empty-state"><h2>Create a setup locally</h2><p>Run the wizard on the machine you want to capture. It creates an encrypted snapshot, saves a named profile and offers to sync its metadata here.</p><pre><code>reet setup profile</code></pre><CopyButton text="reet setup profile" label="Copy wizard command" /><p>The snapshot stays local unless you explicitly upload it to S3. Keep its passphrase somewhere you can recover independently.</p><a class="btn quiet" href="/machines#connect-machine">Install or connect the CLI →</a></section>
+{/if}
+
+{#if canWrite && (saved.length > 0 || savedError || savedNotice)}
+  <section class="saved" aria-label="Saved setups">
+    <h2 class="saved-title">Saved setups</h2>
+    {#if savedError}<p class="notice bad" role="alert">{savedError}</p>{/if}
+    {#if savedNotice}<p class="muted small" role="status">{savedNotice}</p>{/if}
+    {#if saved.length > 0}
+      <ul class="saved-list">
+        {#each saved as item (item.id)}
+          <li data-saved={item.name}>
+            <div class="saved-text">
+              <span class="name">{item.name}</span>
+              <span class="muted small">Read from {item.sourceHost} on <time datetime={new Date(item.readAt).toISOString()}>{formatWhen(item.readAt, timeZone, dateFormat)}</time></span>
+              <span class="muted small">{savedFilesLabel(item.items.length)}</span>
+            </div>
+            <button class="btn quiet" type="button" onclick={() => { savedNotice = ''; deleteSaved = item }}>Delete<span class="sr-only"> {item.name}</span></button>
+          </li>
+        {/each}
+      </ul>
+      <p class="muted small">{SAVED_KEPT}</p>
+    {/if}
+  </section>
 {/if}
 
 {#if error}<p class="notice bad" role="alert">{error} <button class="btn quiet" onclick={() => selected ? choose(selected.name) : load()} disabled={busy !== ''}>Reload setup</button></p>{/if}
@@ -565,6 +619,17 @@ reet setup profile push work</code></pre>
   </div>
 {/if}
 
+{#if deleteSaved}
+  <ConfirmDialog
+    title={`Delete ${deleteSaved.name}?`}
+    body={deleteSavedQuestion(deleteSaved.name)}
+    confirmLabel="Delete"
+    danger
+    onconfirm={removeSaved}
+    oncancel={() => (deleteSaved = null)}
+  />
+{/if}
+
 {#if deleteFor}
   <ConfirmDialog
     title={`Delete ${deleteFor.name}?`}
@@ -581,6 +646,14 @@ reet setup profile push work</code></pre>
   .coverage-count {font-size:1.05rem;font-weight:600;margin:8px 0;font-variant-numeric:tabular-nums}
   .scope-controls {display:flex;gap:12px;flex-wrap:wrap;margin:14px 0}.scope-controls label {display:grid;gap:6px;font-size:0.875rem;min-width:0;flex:1}.scope-controls select,.scope-controls input {max-width:100%;min-width:0}
   .prepare,.technical,.revision-diff {border-top:1px solid var(--line);padding:14px 0;margin-top:12px} .prepare summary,.technical summary,.revision-diff summary {cursor:pointer;font-weight:600;font-size:.9rem}.prepare ol {padding-left:22px}.prepare li {margin:16px 0;font-size:0.875rem}.prepare p {color:var(--muted)}
+  .saved { margin: 0 0 18px; display: grid; gap: 10px; }
+  .saved-title { margin: 0; font: 500 1.15rem/1.2 var(--serif); letter-spacing: -0.01em; }
+  .saved-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .saved-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+  .saved-text { display: grid; gap: 2px; min-width: 0; }
+  .saved .small, .saved .muted { margin: 0; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (pointer: coarse) { .saved-list .btn { min-height: 44px; } }
   .profiles { display: grid; grid-template-columns: minmax(200px, 0.55fr) minmax(0, 1.6fr); gap: 18px; align-items: start; }
   .profile-list { display: grid; }
   .profile-toolbar { display: flex; align-items: end; gap: 12px; }

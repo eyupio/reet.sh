@@ -377,15 +377,28 @@ func (s *server) saveSkillCopy(uid int64, n store.SkillCopyNeed, res skillfetch.
 	set := s.st.SetSkillCopyProblemFor
 	if problem == "" {
 		problem = skillCopyProblem(err)
-		// A refused file other than the SKILL.md may be left out.
+		// A refused file may be left out only when the SKILL.md itself can
+		// be copied. The error names only the first refused file, so look at
+		// the files: the fetcher's list has dropped a refused SKILL.md, and a
+		// page published here is not filtered.
 		var blocked *skillimport.BlockedError
-		if errors.As(err, &blocked) && blocked.Path != "SKILL.md" {
+		if errors.As(err, &blocked) && hasCopyableSkillMd(res.Files) {
 			set = s.st.SetSkillCopyRefusedFor
 		}
 	}
 	if perr := set(uid, n.Item, problem); perr != nil && !errors.Is(perr, store.ErrPrivateSkillMissing) {
 		log.Printf("skill copies: %v", perr)
 	}
+}
+
+// hasCopyableSkillMd reports whether files hold a SKILL.md reet will accept.
+func hasCopyableSkillMd(files []skillbundle.ContentFile) bool {
+	for _, f := range files {
+		if f.Path == "SKILL.md" {
+			return skillimport.BlockedReason(f) == ""
+		}
+	}
+	return false
 }
 
 func truncate(s string, n int) string {

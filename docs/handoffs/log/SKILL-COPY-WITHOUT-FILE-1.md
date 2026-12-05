@@ -22,6 +22,9 @@ What changed.
   rest is allowed it is approved with that digest; the machine then sends the rest.
 - Skills page: `Copy without it` beside Retry (`canCopyWithout` in `skillsPage.ts`), same look and 44 px target as Retry;
   it calls `retrySkill(id, true)` and says `Copying <name> without the files reet will not copy.`
+- The choice is offered only when the files in hand hold a SKILL.md that `skillimport.BlockedReason` accepts
+  (`hasCopyableSkillMd`): the error names only the first refused file, so a refused SKILL.md behind a refused `.env`
+  was offered the button although the copy could never succeed.
 
 Checked.
 
@@ -35,6 +38,9 @@ Checked.
   section `copy without` (light at 1440 px, dark on a 390 px phone) failed with no button, and passes; the whole suite
   and `tests/skill-card.e2e.mjs` pass. The suite's `retry` section expected the generic fetch line for a row that has
   a reason, which the page shows instead; it failed before this change too and now expects the reason.
+- `TestARefusedSkillMdNeverOffersToLeaveFilesOut` (a `.env` and a SKILL.md holding a token) failed with `CanSkipFile`
+  true, and passes. A page published on this reet has no test fixture for this; it takes the same check on its
+  unfiltered files.
 
 Not checked.
 

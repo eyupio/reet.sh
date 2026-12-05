@@ -255,6 +255,22 @@ func TestCopyWithoutARefusedFile(t *testing.T) {
 	}
 }
 
+func TestARefusedSkillMdNeverOffersToLeaveFilesOut(t *testing.T) {
+	e := newCopyEnv(t)
+	token := "ghp_" + strings.Repeat("Z9y8", 9)
+	e.fetch.setFiles([]skillbundle.ContentFile{
+		{Path: ".env", Data: []byte("A=1\n")},
+		{Path: "SKILL.md", Data: []byte("---\nname: find-skills\ndescription: d\n---\nuse " + token + "\n")},
+	})
+	if code, body := do(t, e.srv, "POST", "/api/skills", `{"input":"`+findSkills+`"}`); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	e.settle()
+	if h := e.health(t); h.State != "fetch-failed" || h.CanSkipFile {
+		t.Fatalf("health: %+v", h)
+	}
+}
+
 func TestAPlainRetryOfARefusedFileStillRefusesIt(t *testing.T) {
 	e := newCopyEnv(t)
 	e.fetch.setFiles([]skillbundle.ContentFile{

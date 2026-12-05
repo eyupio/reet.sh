@@ -31,3 +31,8 @@ that does not start; the stage stops at start with its note, which names the cau
 
 Left alone. A larger opening prompt (8,000 bytes is `terminalproto.MaxPromptBytes`, a protocol change) and guidance
 sent as a second message are not built.
+
+Documented (Bring the skills docs in line with the final behaviour). `docs/skill-buddy.md` says what takes priority in
+the 8,000-byte opening prompt: the stage's own instructions, its skills and the pipeline's acceptance criteria are kept
+whole (a stage they do not fit in is not started); the pipeline brief and the handover from the previous stage share
+what is left and can be cut short.

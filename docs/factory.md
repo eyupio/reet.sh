@@ -69,6 +69,10 @@ Sign-ins are read from the machine's last answer even when the latest read could
 said to be old. A machine that does not report an agent's sign-in (Cline, for one) is noted once, naming every agent it
 holds for, and never counted as a problem. Things still being read, such as a model list, are shown as being read, not as a problem.
 
+Below the pipelines, **Skills each stage will carry** lists the skills each stage would be given if you approved now:
+from the plan or pathway, the crew's verify skills, pins and tags. It is read again a moment after the plan changes
+(`POST /api/v2/gaffer/outcomes/check`), is read-only and saves nothing.
+
 A model that the machine's list does not have, a list read more than a day ago, a model list or effort levels the machine
 could not give, a missing sign-in and sign-ins the machine could not read are each worded differently, with when the
 list was read. A saved effort that the machine does not offer is shown as the saved crew's, with the note that the stage

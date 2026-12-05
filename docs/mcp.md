@@ -69,8 +69,10 @@ yourself under Account → MCP access is separate and has the tools that connect
 For each Factory stage it starts, reet makes a connection of its own, of kind `session`, and passes it to the stage's
 agent at the start of its chat as an MCP server named `reet` (Streamable HTTP, this instance's `/mcp` URL, a bearer
 token in the `Authorization` header). It is made only when the stage's machine runs a reet that takes it (it negotiated
-`session-mcp`; an older machine is never sent it), MCP access is on for your account, and the agent's own answer says it
-can use an HTTP MCP server; otherwise the stage starts as before, with no reet tools.
+`session-mcp`; an older machine is never sent it), MCP access is on for your account, this instance's public address is
+HTTPS, and the agent's own answer says it can use an HTTP MCP server; otherwise the stage starts as before, with no reet
+tools. A plain HTTP address, even a loopback one such as `http://localhost:8080`, gets none: a machine that reaches the
+controller another way would be told to send the token to its own `localhost`, where another program may be listening.
 
 - It is read only and lists exactly `reet_recommend_skills` and `reet_load_skill`; any other tool is refused.
 - It acts as your account, so it reaches only your own skills and the built-in ones, and it loads a skill by the same
@@ -82,6 +84,10 @@ can use an HTTP MCP server; otherwise the stage starts as before, with no reet t
 - Its token is sent to the machine once, held there only in memory for that start, and passed to the agent; reet keeps
   only its hash. It is never stored with the session's launch or written to the activity log. A chat reconnected in
   place, or a stage started again, gets a new connection or none.
+- reet keeps the token in memory on the machine and sends it only over the agent's own channel. An agent's adapter may
+  still hand its MCP settings to the agent's command-line program as an argument, where another local user of that
+  machine could read it while the stage runs. Such a token would let them do what the connection does: for at most 24
+  hours, read only, and only your account's skills. It stops working when the session ends.
 
 The page shows connection type, state, permission, expiry and last use. Secrets
 are shown once and stored only as hashes. Expired or revoked credentials cannot

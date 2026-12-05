@@ -29,6 +29,10 @@ pins the reviewed guidance to its plan. Select up to two skills, totalling
 6,000 bytes of formatted guidance. The stage's opening prompt includes them
 when it starts, with the existing stage boundary and merge policy retained.
 Changing a system skill later does not change instructions already selected.
+The opening prompt holds 8,000 bytes. The stage's own instructions, its skills
+and the pipeline's acceptance criteria come first and are kept whole (a stage
+they do not fit in is not started, and says why); the pipeline's brief and the
+handover from the previous stage share what is left and can be cut short.
 
 A library skill that is too large to paste (its guidance is over what a stage
 holds) or that has files beside its SKILL.md is used through its installed
@@ -46,11 +50,14 @@ for the agent that starts it (after a usage failover or a stage edit too): when
 that agent cannot read the copy, nothing is sent to the machine, the stage
 says why, and **Try again** works once Skills has installed it. Such a skill
 that reaches a stage by a match, a tag or the crew's verify skills, rather than
-a pin, is attached only where the stage's agent already reads it on the
-outcome's machine, and is otherwise left off as a skill that does not fit is.
-A pathway or the crew's verify skills can be saved with such a skill: the start
-checks whether it can be read. A session, the pathway shelf and
-`reet_load_skill` still refuse a skill over 12,000 bytes.
+a pin, is attached only where the agent that will start the stage already reads
+it on the outcome's machine, and is otherwise left off as a skill that does not
+fit is. That agent is the stage's own, else its tier's in your crew, else the
+outcome's. A pathway or the crew's verify skills can be saved with such a
+skill: the start checks whether it can be read. The pathway editor's skill
+shelf lists it, counting the few hundred bytes of the line that names its
+installed copy. A session and `reet_load_skill` still refuse a skill over
+12,000 bytes.
 
 The panel lists what the stage holds, however the skill got there: chosen on
 the page, set by a pathway, or attached at approval from a pin, a tag or the
@@ -64,12 +71,14 @@ in your library, is marked so, and the stage still sends its copy until you pres
 
 Five places can give a stage its skills. For a stage with no skills of its own,
 the order is: what the plan, pathway or template gave it; for a verify stage,
-the crew's verify skills; then pins, then tag matches.
+the crew's verify skills; then pins, then tag matches. Before you approve, the
+plan step's **Skills each stage will carry** lists what each stage would get
+from them (read from `POST /api/v2/gaffer/outcomes/check`, which saves nothing).
 
 | Holder | When its text is fixed | A skill that is missing or archived |
 | --- | --- | --- |
 | A stage's own choice, made in the Skills panel | When you choose it. The stage holds that copy until you use the current version. | The stage keeps the copy it holds; **Remove** still works. |
-| A pathway | When a stage starts: the skill is read as it is then. The pathway keeps each skill's name from when it was saved. | The pathway is refused at a start and shows a problem that names the skill. Saving it with a skill that cannot be used is refused. |
+| A pathway | When the pipeline is approved or added: the skill is read as it is then, and the stage holds that copy. The pathway keeps each skill's name from when it was saved. | The pathway is refused at a start and shows a problem that names the skill. Saving it with a skill that cannot be used is refused. |
 | A template | When the template was saved. A pin or tag made since does not reach it. | The template lists it as a skill gap, naming it. |
 | A pin or a tag | When the stage is approved, for a stage with no skills of its own. A stage added later starts with none, and its panel offers the pin in one step. | The pin is skipped. |
 | The crew's verify skills | When the pipeline is approved, for a verify stage with no skills of its own. | Saving the crew with a skill that cannot be used is refused. A skill archived since is left off. |
@@ -153,8 +162,8 @@ claim a terminal can report structured tool usage.
 
 A session reet starts for a Factory stage has exactly two reet tools, both read-only: `reet_recommend_skills` and
 `reet_load_skill`, and nothing else. reet passes them only when the stage's machine runs a reet that takes them, the
-stage's agent says it can use an HTTP MCP server, and MCP access is on for your account; otherwise the worker has no
-reet tools. They act as your account, reach only your own skills and the built-in ones, and load a skill by the same
+stage's agent says it can use an HTTP MCP server, MCP access is on for your account, and the controller's public
+address is HTTPS; otherwise the worker has no reet tools. They act as your account, reach only your own skills and the built-in ones, and load a skill by the same
 rules as any connection. A chat you start yourself is given no reet tools. Either way the worker gets the skills its
 stage holds, in its opening prompt, and the skills installed on its machine for its agent. An agent you connect
 yourself under Account → MCP access is separate and has the tools that connection allows.

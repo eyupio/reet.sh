@@ -63,3 +63,9 @@ when the controller's public origin is not HTTPS, loopback HTTP included (`http:
 terminals): a machine that reaches the controller another way would be told to send the token to its own localhost,
 where another local program may listen. The stage then starts without the two tools, as on an older machine. Test: two
 plain-HTTP origins in `TestASessionConnectionIsMadeOnlyWhereItCanBeUsed`.
+
+Docs fix (Bring the skills docs in line with the final behaviour). `docs/mcp.md` says that a plain HTTP public address
+gives a stage no connection, and notes the token's exposure honestly: reet keeps it in memory on the machine and sends
+it only over the agent's own channel, but an agent adapter may pass its MCP settings to its CLI on a command line,
+where another local user of that machine could read it while the stage runs (at most 24 hours, read only, only that
+account's skills); it ends with the session. Whether any adapter does so was not checked.

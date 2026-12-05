@@ -218,7 +218,7 @@ export function decisionsLine(s: Pick<TerminalSession, 'yolo' | 'structured' | '
  * The session header's Gaffer | agent TUI switch: where the inactive button goes (`to`) and whether it can go now.
  * The first reason that holds is the one given: an agent with no Gaffer, a session that is not running, a session started
  * in the agent's TUI (no session id for Gaffer to load), a machine that has not negotiated session-mode-v1
- * (or has no chat history for this agent), a chat with no saved conversation yet (nothing for the agent's resume flag to open),
+ * (or, going to Gaffer, has no chat history for this agent: a running chat proves it, and may be masked when its chat is turned off), a chat with no saved conversation yet (nothing for the agent's resume flag to open),
  * then a busy chat. `busy` (a running turn, a waiting approval or question) only
  * holds a chat back: the TUI's own state is not watched, as the controller does not watch it either.
  */
@@ -229,7 +229,7 @@ export function switchModeState(session: TerminalSession, caps: Capabilities | u
   if (session.state !== 'running') return no('Only a running session can switch.')
   if (to === 'chat' && !session.acpSessionId) return no('This session started in the agent’s TUI, so Gaffer cannot pick up its conversation.')
   // The controller also requires the agent to be one of the machine's launch tools (Capabilities.SessionModeFor); an absent list is unknown.
-  if (caps?.sessionMode !== true || (session.tool !== 'opencode' && caps.sessionModeAgents !== true) || (caps.tools && !caps.tools.includes(session.tool as string)) || structuredAgent(caps, session.tool)?.history !== true) return no('Update reet on this machine to switch between Gaffer and the agent’s TUI.')
+  if (caps?.sessionMode !== true || (session.tool !== 'opencode' && caps.sessionModeAgents !== true) || (caps.tools && !caps.tools.includes(session.tool as string)) || (to === 'chat' && structuredAgent(caps, session.tool)?.history !== true)) return no('Update reet on this machine to switch between Gaffer and the agent’s TUI.')
   // The agent's resume flag needs the id; the controller refuses with this same sentence (session_mode_no_conversation), and
   // as there, an old machine is named first.
   if (to === 'terminal' && !session.acpSessionId) return no('This session has no saved conversation yet, so it cannot move to the agent’s TUI.')

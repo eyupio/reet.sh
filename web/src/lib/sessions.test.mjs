@@ -344,3 +344,9 @@ test('chatWay: a TUI session that can switch restarts in Gaffer from the header,
   assert.deepEqual(chatWay(to(false, 'chat'), false), { way: 'none', reason: 'This terminal session has no shared conversation view.' })
   assert.equal(chatWay(to(true, 'terminal'), false).way, 'none')
 })
+
+test('a running chat can leave for its TUI though its descriptor is masked', () => {
+  const chat = session('s8', 'm-studio', 'Gated', { tool: 'claude', structured: true, state: 'running', acpSessionId: 'c0ffee00-0000-4000-8000-000000000001' })
+  const caps = { sessionMode: true, sessionModeAgents: true, tools: ['claude'], acpAgents: [{ tool: 'claude', state: 'unverified' }] }
+  assert.equal(switchModeState(chat, caps, false).enabled, true)
+})

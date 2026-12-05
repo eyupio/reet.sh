@@ -456,3 +456,35 @@ func TestSwitchYoloRefusedWhenTheMachineSwitchIsOff(t *testing.T) {
 		t.Fatal("a refused YOLO switch reached the machine or changed the session")
 	}
 }
+
+func TestSwitchWithTheChatOffNamesTheSetting(t *testing.T) {
+	b, _, uid, agent, machine := switchFixtureCaps(t, func(c *terminalproto.Capabilities) {
+		c.SessionMode, c.SessionModeAgents, c.AgentsV2, c.Launch = true, true, true, true
+		c.Tools = []string{"claude", "opencode"}
+		c.ACPAgents = &[]terminalproto.ACPAgent{{Tool: "claude", Adapter: "claude-agent-acp", State: "available", MinimumVersion: "0.99.1", Model: true, Approval: true, History: true}}
+	})
+	machine.createID = "5d0a3b57-7c2e-4f58-9d1b-3b8a2c1e9f40"
+	setChats := func(on bool) {
+		t.Helper()
+		profile, err := b.st.ProfileFor(uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile.ChatAgents = map[string]bool{"claude": on}
+		if err := b.st.SaveProfileFor(uid, profile); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setChats(true)
+	s, err := b.Create(t.Context(), uid, agent, ID(), terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "claude", Structured: true, Trust: true, Dir: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setChats(false)
+	if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+		t.Fatalf("a running chat could not leave for its TUI: %v", err)
+	}
+	if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeChat, true); !errors.Is(err, ErrChatOff) {
+		t.Fatalf("err = %v, want ErrChatOff", err)
+	}
+}

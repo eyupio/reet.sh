@@ -121,11 +121,20 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if done, err := switchable(s, to); done || err != nil {
 		return err
 	}
+	// A chat turned off cannot be opened, but a running one can always leave for its TUI, so
+	// that direction reads the machine's own record, not the one with the chat masked.
+	if to == terminalproto.SessionModeChat && b.st.ChatOffFor(uid, s.Tool) {
+		return ErrChatOff
+	}
 	p, err := b.peer(uid, s.AgentID, true)
 	if err != nil {
 		return err
 	}
-	caps, err := b.st.RemoteCapabilitiesFor(uid, s.AgentID)
+	read := b.st.RemoteCapabilitiesFor
+	if to == terminalproto.SessionModeTerminal {
+		read = b.st.RemoteCapabilitiesRawFor
+	}
+	caps, err := read(uid, s.AgentID)
 	if err != nil || caps.Generation != p.Generation {
 		return ErrOffline
 	}

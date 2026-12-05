@@ -32,6 +32,8 @@ type switchMachine struct {
 	reattach func(p *Peer, m terminalproto.Message, in *terminalproto.ChatReattach) terminalproto.Body
 	// reattachSendErr fails the send of a ChatReattach, as a lost connection.
 	reattachSendErr error
+	// createID answers a structured create instead of switchACPID, for a tool whose ids are not OpenCode-shaped.
+	createID string
 	// endExited answers an End as the real chat host does: exited, code 0.
 	endExited bool
 }
@@ -91,7 +93,11 @@ func switchFixtureCaps(t *testing.T, adjust func(*terminalproto.Capabilities)) (
 		case *terminalproto.Create:
 			reply.Body = terminalproto.SessionChanged{State: terminalproto.Running}
 			if op.Structured && !machine.noChatID {
-				reply.Body = terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: switchACPID}
+				id := switchACPID
+				if machine.createID != "" {
+					id = machine.createID
+				}
+				reply.Body = terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: id}
 			}
 		case *terminalproto.End:
 			reply.Body = terminalproto.SessionChanged{State: terminalproto.Ended}

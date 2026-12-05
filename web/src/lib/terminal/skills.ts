@@ -1,10 +1,10 @@
 // Pure logic for the per-session skill picker: grouping, the slash-query trigger, inserting an invocation and the freshness line.
 // Names and descriptions are untrusted text from a machine; nothing here renders them.
 // A machine skill is one reet knows on the session's machine (an Active skill, or one in a project folder); a new one is
-// New on this machine and waits for the person to Keep or Archive it. Every Active skill is on every machine, so the
-// person's own skills need no group of their own, and Archived ones are not offered.
+// New on this machine and waits for the person to Keep or Archive it. The person's own skills need no group of their
+// own, and Archived ones are not offered. An Active skill an agent cannot load on a machine is named in `missing`.
 export type SessionSkill = { id: string; name: string; description: string; source: 'machine' | 'new'; agent: string; native: boolean; onMachine: boolean; invocation: string }
-export type SessionSkills = { skills: SessionSkill[]; machineSeen: number; host: string; agentId?: string; note?: string }
+export type SessionSkills = { skills: SessionSkill[]; machineSeen: number; host: string; agentId?: string; note?: string; missing?: string[] }
 /** A slash command the agent announced for Chat. The text is the agent's own: untrusted, rendered as text only. */
 export type ChatCommand = { name: string; description: string; hint: string }
 export type SkillGroup = { key: 'native' | 'other' | 'new'; label: string; skills: SessionSkill[] }
@@ -77,4 +77,15 @@ export function nameClosed(draft: string): boolean {
 export function unlistedLine(agent: string, name: string, kind: 'typing' | 'sent' | 'queued'): string {
   if (kind === 'typing') return `${agent} did not list /${name} for Chat. It may only work in its terminal.`
   return `${kind === 'sent' ? 'Sent to' : 'Queued for'} ${agent} as text. It did not list /${name} for Chat; to run it as a command, use its terminal.`
+}
+
+/** The names in `missing` that the prompt asks for in the sentence a skill pick writes, `Use the <name> skill` and then `.` or `:`, in any case, in the order of `missing`. */
+export function missingSkills(prompt: string, missing: string[]): string[] {
+  const seen = new Set<string>()
+  return missing.filter(name => {
+    const key = name.toLowerCase()
+    if (!name || seen.has(key)) return false
+    seen.add(key)
+    return new RegExp(`(?<![A-Za-z0-9])Use the ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} skill[.:]`, 'i').test(prompt)
+  })
 }

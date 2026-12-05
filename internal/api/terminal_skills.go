@@ -4,17 +4,20 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/agentupdate"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // maxSkillInvocationName is the longest skill name, in runes, that is
@@ -46,6 +49,9 @@ type SessionSkills struct {
 	// Note says why the session's agent loads fewer skills than the machine
 	// holds; empty when nothing is held back.
 	Note string `json:"note,omitempty"`
+	// Missing names the Active library skills this agent has no copy of on
+	// this machine, sorted by lower-cased name.
+	Missing []string `json:"missing,omitempty"`
 }
 
 // skillInvocation returns the single line of text that asks an agent to
@@ -288,47 +294,117 @@ func (s *server) terminalSessionSkills(w http.ResponseWriter, r *http.Request) {
 		terminalError(w, err)
 		return
 	}
-	if host == "" {
-		// The session's machine is not among the account's agents: no machine skills.
-		reads, note := sessionReads(session.Tool, session.Structured, "")
-		out := buildSessionSkills(reads, "", session.Dir, "", nil, nil)
-		out.Note = note
-		writeJSON(w, 200, out)
+	out, err := s.sessionSkillsFor(uid, session.Tool, session.Structured, agentID, host, session.Dir)
+	if err != nil {
+		terminalError(w, err)
 		return
+	}
+	writeJSON(w, 200, out)
+}
+
+// machineSkills lists the skills an agent would load on a machine before any
+// session exists, for the start dialog: the same list a session there gets,
+// for the agent in ?tool= (and ?chat=1 for a chat) running in ?dir=. It only reads.
+func (s *server) machineSkills(w http.ResponseWriter, r *http.Request) {
+	agentID := r.PathValue("agentId")
+	tool := r.URL.Query().Get("tool")
+	if !terminalproto.ValidID(agentID) {
+		terminalError(w, terminalproto.ErrInvalid)
+		return
+	}
+	if !terminalproto.ValidTool(tool) {
+		writeErr(w, http.StatusBadRequest, "Choose an agent.")
+		return
+	}
+	uid := s.uid(r)
+	host, err := s.resolvedMachineHost(uid, agentID)
+	if err != nil {
+		terminalError(w, err)
+		return
+	}
+	if host == "" {
+		terminalError(w, terminalbroker.ErrDenied)
+		return
+	}
+	out, err := s.sessionSkillsFor(uid, tool, r.URL.Query().Get("chat") == "1", agentID, host, r.URL.Query().Get("dir"))
+	if err != nil {
+		terminalError(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+// sessionSkillsFor builds the catalogue for an agent running in dir on the
+// machine agentID, whose alias-resolved name is host ("" when the machine is
+// not among the account's agents: no machine skills). structured is a chat.
+// Missing names the Active library skills the agent has no native copy of
+// there, and those reet holds no copy of at all.
+func (s *server) sessionSkillsFor(uid int64, tool string, structured bool, agentID, host, dir string) (SessionSkills, error) {
+	if host == "" {
+		reads, note := sessionReads(tool, structured, "")
+		out := buildSessionSkills(reads, "", dir, "", nil, nil)
+		out.Note = note
+		return out, nil
 	}
 	// The machine inventory is the one source of truth for what is installed.
 	// ListFor would also hide a private draft's installed copy (shelf visibility),
 	// so the picker would keep reporting it as not on the machine.
 	skills, err := s.st.InstalledSkillsFor(uid, host)
 	if err != nil {
-		terminalError(w, err)
-		return
+		return SessionSkills{}, err
 	}
 	news, err := s.st.NewOnMachinesFor(uid)
 	if err != nil {
-		terminalError(w, err)
-		return
+		return SessionSkills{}, err
 	}
 	projects, err := s.st.ObservedProjectSkillsFor(uid, agentID)
 	if err != nil {
-		terminalError(w, err)
-		return
+		return SessionSkills{}, err
 	}
 	agyVersion := ""
-	if session.Tool == "antigravity" {
+	if tool == "antigravity" {
 		models, ok, err := s.st.MachineModelsFor(uid, agentID, "antigravity")
 		if err != nil {
-			terminalError(w, err)
-			return
+			return SessionSkills{}, err
 		}
 		if ok {
 			agyVersion = models.AgentVersion
 		}
 	}
-	reads, note := sessionReads(session.Tool, session.Structured, agyVersion)
-	out := buildSessionSkills(reads, host, session.Dir, agentID, activeOnly(skills), news, projects...)
+	reads, note := sessionReads(tool, structured, agyVersion)
+	out := buildSessionSkills(reads, host, dir, agentID, activeOnly(skills), news, projects...)
 	out.Note = note
-	writeJSON(w, 200, out)
+	now := time.Now()
+	desired, err := s.st.DesiredSkillsFor(uid, now)
+	if err != nil {
+		return SessionSkills{}, err
+	}
+	page, err := s.st.SkillsPageFor(uid, store.SkillActive, now)
+	if err != nil {
+		return SessionSkills{}, err
+	}
+	have := map[string]bool{}
+	for _, sk := range out.Skills {
+		if sk.Native {
+			have[strings.ToLower(sk.Name)] = true
+		}
+	}
+	listed := map[string]string{}
+	for _, d := range desired.Active {
+		if k := strings.ToLower(d.Name); !have[k] {
+			listed[k] = d.Name
+		}
+	}
+	// A skill reet holds no copy of is due on no machine, so no desired list has it.
+	for _, row := range page.Skills {
+		if k := strings.ToLower(row.Name); !row.HasCopy && !have[k] {
+			listed[k] = row.Name
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(listed)) {
+		out.Missing = append(out.Missing, listed[k])
+	}
+	return out, nil
 }
 
 // activeOnly drops the skills whose library item is Archived: they are coming
@@ -352,21 +428,26 @@ func (s *server) sessionMachine(uid int64, id string) (session store.TerminalSes
 	if err != nil {
 		return session, "", "", terminalbroker.ErrDenied
 	}
-	agents, err := s.st.SyncAgentsFor(uid)
-	if err != nil {
-		return session, "", "", err
-	}
-	for _, a := range agents {
-		if a.ID == session.AgentID {
-			host = a.Host
-			break
-		}
-	}
-	if host == "" {
-		return session, session.AgentID, "", nil
-	}
-	if host, err = s.st.ResolveMachineHostFor(uid, host); err != nil {
+	if host, err = s.resolvedMachineHost(uid, session.AgentID); err != nil {
 		return session, "", "", err
 	}
 	return session, session.AgentID, host, nil
+}
+
+// resolvedMachineHost is the alias-resolved name of the account's machine agentID, or
+// "" when it is not among the account's agents.
+func (s *server) resolvedMachineHost(uid int64, agentID string) (string, error) {
+	agents, err := s.st.SyncAgentsFor(uid)
+	if err != nil {
+		return "", err
+	}
+	for _, a := range agents {
+		if a.ID == agentID {
+			if a.Host == "" {
+				return "", nil
+			}
+			return s.st.ResolveMachineHostFor(uid, a.Host)
+		}
+	}
+	return "", nil
 }

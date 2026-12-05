@@ -3,6 +3,7 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -464,5 +466,46 @@ func TestTerminalSessionSkillsTellsAnOpenCodeChatFromItsTerminal(t *testing.T) {
 	}
 	if got := note(launchCaps("opencode"), map[string]any{"tool": "opencode", "dir": "/tmp", "title": "Terminal"}); got != nil {
 		t.Fatalf("terminal note %v", got)
+	}
+}
+
+func TestMachineSkillsNamesActiveSkillsTheAgentCannotLoadThere(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	base := ""
+	if _, err := f.st.SaveLibraryContentFor(f.uid, "", storeWrite("alpha", skillbundle.ContentFile{Path: "SKILL.md", Data: []byte("---\nname: alpha\ndescription: about alpha\n---\nDo it.\n")}, &base)); err != nil {
+		t.Fatal(err)
+	}
+	// An Active skill reet holds no copy of is due on no machine.
+	if err := f.st.RestoreSnapshotFor(f.uid, store.Snapshot{Version: 2, Skills: []store.Skill{{ID: "a/b/ghost", Source: "a/b", Slug: "ghost", SourceType: "github", URL: "https://github.com/a/b"}}}); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v2/machines/" + f.agent.ID + "/skills?tool=claude"
+	code, out, raw := f.do(t, f.cookie, "GET", path, nil)
+	if code != 200 || fmt.Sprint(out["missing"]) != "[alpha ghost]" || out["host"] != f.agent.Host {
+		t.Fatalf("%d %s", code, raw)
+	}
+	if code, _, _ = f.do(t, "", "GET", path, nil); code == 200 {
+		t.Fatal("answered without a login")
+	}
+	if code, _, raw = f.do(t, f.cookie, "GET", "/api/v2/machines/"+f.agent.ID+"/skills?tool=nonsense", nil); code != 400 || !strings.Contains(raw, "Choose an agent.") {
+		t.Fatalf("%d %s", code, raw)
+	}
+	if code, _, raw = f.do(t, f.cookie, "GET", "/api/v2/machines/"+f.agent.ID+"/skills", nil); code != 400 {
+		t.Fatalf("%d %s", code, raw)
+	}
+	if code, _, _ = f.do(t, f.cookie, "GET", "/api/v2/machines/"+strings.Repeat("x", 20)+"/skills?tool=claude", nil); code == 200 {
+		t.Fatal("answered for a machine the account does not have")
+	}
+}
+
+func TestMachineSkillsCarriesTheNoteForTheChosenAgent(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	path := "/api/v2/machines/" + f.agent.ID + "/skills?tool=opencode"
+	_, out, _ := f.do(t, f.cookie, "GET", path+"&chat=1", nil)
+	if out["note"] != "In a chat OpenCode loads only its own skills folder. Skills listed for other agents work in this session's terminal." {
+		t.Fatalf("chat note %v", out["note"])
+	}
+	if _, out, _ = f.do(t, f.cookie, "GET", path, nil); out["note"] != nil {
+		t.Fatalf("terminal note %v", out["note"])
 	}
 }

@@ -138,7 +138,7 @@ export type Event = {
   detail?: string
 }
 export type Ignored = { id: string; name: string; reason?: string; at: number }
-export type SkillQuery = { tab: Tab; q: string; sort: Sort; tags?: number[]; env?: string; machine?: string; only?: string; stage?: string }
+export type SkillQuery = { tab: Tab; q: string; sort: Sort; tags?: number[]; env?: string; machine?: string; only?: string; stage?: string; library?: boolean }
 export type Backup = { version?: number; exportedAt?: number; skills: Skill[]; ignored?: Ignored[]; events?: Event[] }
 
 const KEY = 'reet-token'
@@ -638,12 +638,13 @@ export async function saveAdminSso(settings: import('./sso').SsoSettings): Promi
 export async function signOutAccount(): Promise<void> {
   await req('/api/v2/auth/sign-out', { method: 'POST', body: json({}) })
 }
-export async function listSkills({ tab, q, sort, tags, env, machine, only }: SkillQuery): Promise<{ skills: Skill[]; counts: Counts }> {
+export async function listSkills({ tab, q, sort, tags, env, machine, only, library }: SkillQuery): Promise<{ skills: Skill[]; counts: Counts }> {
   const p = new URLSearchParams({ tab, q, sort })
   if (tags?.length) p.set('tag', tags.join(','))
   if (env) p.set('env', env)
   if (machine) p.set('machine', machine)
   if (only) p.set('only', only)
+  if (library) p.set('library', '1')
   return (await req(`/api/skills?${p}`)).json()
 }
 export async function addSkill(input: string, flags: Flags = {}): Promise<AddResult> {

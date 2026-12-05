@@ -173,3 +173,23 @@ test('nameClosed is true once whitespace follows the command name', () => {
   assert.equal(s.nameClosed('/etc/hosts now'), false)
   assert.equal(s.nameClosed('compact now'), false)
 })
+
+test('missingSkills finds the skills a prompt names that the machine lacks', () => {
+  assert.deepEqual(s.missingSkills('Use the pdf-forms skill. Then use the PDF skill: fill it.', ['pdf', 'review']), ['pdf'])
+  assert.deepEqual(s.missingSkills('Use the pdf-forms skill.', ['pdf']), [])
+  assert.deepEqual(s.missingSkills('Use the pdf skill.', []), [])
+  assert.deepEqual(s.missingSkills('Use the review skill: tidy. Use the pdf skill. Use the pdf skill.', ['pdf', 'review']), ['pdf', 'review'])
+  assert.deepEqual(s.missingSkills('Please use the pdf skillful way', ['pdf']), [])
+  assert.deepEqual(s.missingSkills('Use the a.b+c skill.', ['a.b+c']), ['a.b+c'])
+})
+
+test('machineSkills asks for the agent on the machine', async () => {
+  const answer = { skills: [], missing: ['pdf'], host: 'box', machineSeen: 1 }
+  let calls = fetchReplying(200, answer)
+  assert.deepEqual(await api.machineSkills('agent/1', 'opencode', true), answer)
+  assert.equal(calls[0].url, '/api/v2/machines/agent%2F1/skills?tool=opencode&chat=1')
+  assert.equal(calls[0].init.credentials, 'same-origin')
+  calls = fetchReplying(200, answer)
+  await api.machineSkills('a1', 'claude', false, undefined, '/work/repo')
+  assert.equal(calls[0].url, '/api/v2/machines/a1/skills?tool=claude&dir=%2Fwork%2Frepo')
+})

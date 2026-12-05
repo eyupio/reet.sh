@@ -11,7 +11,7 @@ export async function readPromptLibrary(signal?: AbortSignal): Promise<PromptLib
   const promptRead = savedPrompts(signal)
   // A slow shelf must not hold up the prompts themselves. Skill tokens simply stay as written if it cannot answer.
   const shelfRead = Promise.race([
-    listSkills({ tab: 'all', q: '', sort: 'name' }).catch((): { skills: Skill[] } => ({ skills: [] })),
+    listSkills({ tab: 'all', q: '', sort: 'name', library: true }).catch((): { skills: Skill[] } => ({ skills: [] })),
     new Promise<{ skills: Skill[] }>(resolve => setTimeout(() => resolve({ skills: [] }), 10000)),
   ])
   const [prompts, shelf] = await Promise.all([promptRead, shelfRead])

@@ -438,7 +438,7 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 	// this session can be announced or receive its opening prompt. An adapter
 	// that ignores a model at session/new (Cline) applies it by a confirmed
 	// switch instead; an unconfirmed switch still refuses the chat.
-	if opts.Provider != "" && opts.Resume == "" {
+	if opts.Provider != "" {
 		providerID, providerNow := "", ""
 		for _, o := range s.Controls().Options {
 			if o.Category == "provider" {

@@ -291,7 +291,7 @@ func (a *agentSwitch) chatTrusted(in terminalproto.SessionMode) error {
 // A rollback sets dropReplay: the controller already holds the transcript.
 func (a *agentSwitch) startChat(requestID, sessionID, title string, in terminalproto.SessionMode, trust, dropReplay bool) (terminalproto.SessionChanged, error) {
 	return a.chats.openChat(requestID, sessionID, terminalproto.Create{
-		Title: title, Cols: in.Cols, Rows: in.Rows, Tool: in.Tool, Dir: in.Dir, Model: in.Model, Effort: in.Effort, Yolo: in.Yolo,
+		Title: title, Cols: in.Cols, Rows: in.Rows, Tool: in.Tool, Dir: in.Dir, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Yolo: in.Yolo,
 		Structured: true, Trust: trust, ResumeACP: in.ACPSessionID,
 	}, dropReplay, false)
 }

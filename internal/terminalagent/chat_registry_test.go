@@ -304,3 +304,33 @@ func TestRestartPutsAChatBackInItsChosenMode(t *testing.T) {
 	sup2.startResume()
 	waitUntil(t, "the restored chat to return to its chosen mode", func() bool { return second.Mode() == "plan" })
 }
+
+func TestRestartReopensAClineChatOnItsKeptSource(t *testing.T) {
+	home := t.TempDir()
+	layout := terminalhost.Layout{Dir: t.TempDir()}
+	work := filepath.Join(home, "work")
+	if err := os.MkdirAll(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	sup := newChatSupervisor(ctx, terminalhost.ManagerOptions{Home: home, Layout: layout})
+	t.Cleanup(sup.Close)
+	sup.lookPath = func(string) (string, error) { return "/bin/true", nil }
+	got := make(chan acpagent.Options, 1)
+	sup.start = func(_ context.Context, o acpagent.Options) (chatProcess, error) {
+		got <- o
+		return &fakeChat{done: make(chan struct{}, 1), closed: make(chan struct{})}, nil
+	}
+	sup.registry.remember(chatRecord{ID: "session-0123456789", Title: "Cline", Tool: "cline", Dir: work, ACPSID: "1793848855723_8zvJS_cli", Provider: "openrouter"})
+	sup.registry.setControls("session-0123456789", terminalproto.ACPControls{Options: []terminalproto.ACPSetting{{ID: "provider", Category: "provider", Current: "cline-pass"}}})
+	sup.startResume()
+	select {
+	case o := <-got:
+		if o.Provider != "cline-pass" || o.Resume != "1793848855723_8zvJS_cli" {
+			t.Fatalf("reopened with %+v", o)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the chat was not reopened")
+	}
+}

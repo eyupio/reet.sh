@@ -47,6 +47,7 @@ type chatSession struct {
 	dir       string
 	model     string
 	effort    string
+	provider  string
 	acpID     string
 	state     terminalproto.SessionState
 	exit      *int
@@ -606,6 +607,9 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 			if o.Category == "thought_level" {
 				cs.effort = o.Current
 			}
+		}
+		if p := providerOf(state.Options); p != "" {
+			cs.provider = p
 		}
 		h.sup.mu.Unlock()
 	}

@@ -32,6 +32,8 @@ type chatRecord struct {
 	Dir          string `json:"dir"`
 	Model        string `json:"model"`
 	Effort       string `json:"effort,omitempty"`
+	// Provider is a Cline chat's source, applied before the model when the chat is reopened.
+	Provider string `json:"provider,omitempty"`
 	// Mode is the agent mode the person last switched the chat to; "" is the
 	// mode the agent starts in.
 	Mode      string `json:"mode,omitempty"`
@@ -95,6 +97,7 @@ func (r *chatRegistry) valid(rec chatRecord) bool {
 		terminalproto.ValidTitle(rec.Title) &&
 		(rec.Model == "" || terminalproto.ValidModel(rec.Model)) &&
 		(rec.Effort == "" || terminalproto.ValidModel(rec.Effort)) &&
+		(rec.Provider == "" || terminalproto.ToolTakesProvider(rec.Tool) && terminalproto.ValidProvider(rec.Provider)) &&
 		(rec.Mode == "" || terminalproto.ValidAgentMode(rec.Mode)) &&
 		terminalproto.ReviewedChatTool(rec.Tool) &&
 		acpagent.Describe(rec.Tool, true, "").History &&
@@ -203,9 +206,22 @@ func (r *chatRegistry) setControls(id string, state terminalproto.ACPControls) {
 			rec.Effort = o.Current
 		}
 	}
+	if p := providerOf(state.Options); p != "" {
+		rec.Provider = p
+	}
 	rec.UpdatedAt = time.Now().UnixMilli()
 	r.chats[id] = rec
 	r.saveLocked()
+}
+
+// providerOf is the source a chat's options report, "" when they list none.
+func providerOf(options []terminalproto.ACPSetting) string {
+	for _, o := range options {
+		if o.Category == "provider" {
+			return o.Current
+		}
+	}
+	return ""
 }
 
 // seen refreshes when a recorded chat last did something, so an active chat is
@@ -278,7 +294,7 @@ func (s *chatSupervisor) remember(cs *chatSession) {
 	}
 	s.mu.Lock()
 	rec := chatRecord{
-		ID: cs.id, Title: cs.title, Tool: cs.tool, Dir: cs.dir, Model: cs.model, Effort: cs.effort,
+		ID: cs.id, Title: cs.title, Tool: cs.tool, Dir: cs.dir, Model: cs.model, Effort: cs.effort, Provider: cs.provider,
 		Yolo: cs.yolo, Trust: cs.trust, ACPSID: cs.acpID,
 		WorktreePath: cs.worktreePath, WorktreeRepo: cs.worktreeRepo,
 	}
@@ -366,7 +382,7 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 		yolo = false
 	}
 
-	cs := &chatSession{id: rec.ID, title: rec.Title, tool: rec.Tool, dir: dir, model: rec.Model, effort: rec.Effort, acpID: rec.ACPSID,
+	cs := &chatSession{id: rec.ID, title: rec.Title, tool: rec.Tool, dir: dir, model: rec.Model, effort: rec.Effort, provider: rec.Provider, acpID: rec.ACPSID,
 		state: terminalproto.Running, busy: true, yolo: yolo, trust: rec.Trust, worktreePath: rec.WorktreePath, worktreeRepo: rec.WorktreeRepo}
 	s.mu.Lock()
 	if s.closed {
@@ -392,7 +408,7 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 	var restored atomic.Bool
 	process, err := s.start(startCtx, acpagent.Options{
 		NativeTerminal: rec.Tool == "opencode",
-		Agent:          spec, Binary: binary, Dir: dir, Home: s.opts.Home, Model: rec.Model, Effort: rec.Effort, Trust: rec.Trust, Resume: rec.ACPSID,
+		Agent:          spec, Binary: binary, Dir: dir, Home: s.opts.Home, Model: rec.Model, Effort: rec.Effort, Provider: rec.Provider, Trust: rec.Trust, Resume: rec.ACPSID,
 		BaseEnv: os.Environ(),
 		OnEvent: func(event acpagent.Event) {
 			if restored.Load() {
@@ -447,7 +463,7 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 	s.mu.Unlock()
 
 	s.registry.remember(chatRecord{ID: rec.ID, Title: rec.Title, Tool: rec.Tool, Dir: rec.Dir,
-		Model: rec.Model, Effort: rec.Effort, Mode: rec.Mode, Yolo: yolo, Trust: rec.Trust, ACPSID: acpID, WorktreePath: rec.WorktreePath, WorktreeRepo: rec.WorktreeRepo})
+		Model: rec.Model, Effort: rec.Effort, Provider: rec.Provider, Mode: rec.Mode, Yolo: yolo, Trust: rec.Trust, ACPSID: acpID, WorktreePath: rec.WorktreePath, WorktreeRepo: rec.WorktreeRepo})
 	s.announceRunning(cs)
 	s.publish(cs, acpagent.Event{Kind: "notice",
 		Text: "This chat was restored after reet restarted on the machine. A reply that was still running then was stopped."})

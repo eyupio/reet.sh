@@ -68,6 +68,9 @@ func (h *chatHost) control(ctx context.Context, session string, in terminalproto
 				cs.effort = o.Current
 			}
 		}
+		if p := providerOf(readback.Options); p != "" {
+			cs.provider = p
+		}
 		h.sup.mu.Unlock()
 		if h.sup.registry != nil {
 			h.sup.registry.setControls(session, readback)

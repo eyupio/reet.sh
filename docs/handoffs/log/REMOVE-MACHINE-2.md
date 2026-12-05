@@ -10,6 +10,8 @@ What changed.
 - `forgetMachine` (`internal/api/sync.go`) reads the machine's enrolment ids, then `endMachineSessions` asks the machine to
   end each session of those enrolments that still reserves quota, then the removal runs and the connection is revoked as
   before. The ending happens before `importMu` is taken, so an import in progress does not hold it up.
+- The sessions to end come from `LiveTerminalSessionIDsOn` (`internal/store/store_terminal.go`), which reads every live
+  session on the machine's enrolments with no cap, so a machine with many sessions has all of them ended.
 - `endMachineSessions` returns at once with no broker or no ids. Otherwise it works under one 15 second timeout and
   ignores errors: a machine that is offline has no peer and is not waited for, and one that does not answer in time is
   removed anyway.

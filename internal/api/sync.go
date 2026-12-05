@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/agentupdate"
@@ -109,16 +108,14 @@ func (s *server) endMachineSessions(ctx context.Context, uid int64, agents []str
 	if s.terminals == nil || len(agents) == 0 {
 		return
 	}
-	sessions, err := s.st.TerminalSessionsFor(uid)
+	sessions, err := s.st.LiveTerminalSessionIDsOn(uid, agents)
 	if err != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	for _, t := range sessions {
-		if slices.Contains(agents, t.AgentID) && t.State.ReservesQuota() {
-			_, _ = s.terminals.End(ctx, uid, t.ID, terminalbroker.ID())
-		}
+	for _, id := range sessions {
+		_, _ = s.terminals.End(ctx, uid, id, terminalbroker.ID())
 	}
 }
 

@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/eyupio/reet.sh/internal/skillbundle"
+	"github.com/eyupio/reet.sh/internal/skillimport"
 )
 
 // historyFixture is a written skill edited twice: three versions, the last
@@ -199,5 +202,30 @@ func TestPutBackRefusesAMovedHeadTheCurrentVersionAndAnotherSkills(t *testing.T)
 	}
 	if after := skillStateNamed(t, s, uid, "notes"); after.revision != revs[2] {
 		t.Fatalf("a refused put back moved the head: %+v", after)
+	}
+}
+
+func TestPutBackOfARefusedFileIsRefused(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	item := savedWrittenSkill(t, s, uid, "notes", false)
+	files := append(contentFiles("notes", "First."), skillbundle.ContentFile{Path: "assets/settings.json", Data: []byte("{}")})
+	allowAnyFile(t)
+	first, err := s.SetSkillContentFromFor(uid, item.id, files, PrivateSkillOrigin{Kind: "edit"}, item.revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateSkillFileCheck = skillimport.BlockedReason
+	second, err := s.SetSkillContentFromFor(uid, item.id, contentFiles("notes", "Second."), PrivateSkillOrigin{Kind: "edit"}, first.Revision.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.RestoreSkillRevisionFor(uid, item.id, first.Revision.ID, second.Revision.ID)
+	var blocked *skillimport.BlockedError
+	if !errors.As(err, &blocked) || blocked.Path != "assets/settings.json" {
+		t.Fatalf("err = %v", err)
+	}
+	if now := skillStateNamed(t, s, uid, "notes"); now.revision != second.Revision.ID {
+		t.Fatalf("head moved to %s", now.revision)
 	}
 }

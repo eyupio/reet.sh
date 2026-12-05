@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/ref"
+	"github.com/eyupio/reet.sh/internal/skillimport"
 	"gopkg.in/yaml.v3"
 )
 
@@ -122,7 +123,14 @@ func ValidateHostedSkill(sk *HostedSkill) error {
 	if !ValidHostedName(sk.Slug) {
 		return errors.New("skill names must use lowercase letters, numbers and single hyphens (up to 64 characters)")
 	}
-	return validateSkillContent(sk, func(md string) bool { return md == sk.Slug })
+	if err := validateSkillContent(sk, func(md string) bool { return md == sk.Slug }); err != nil {
+		return err
+	}
+	var blocked *skillimport.BlockedError
+	if errors.As(refusedFile(hostedContentFiles(*sk)), &blocked) {
+		return errors.New(RefusedFileSentence(blocked.Path, blocked.Reason))
+	}
+	return nil
 }
 
 // validateSkillContent checks a skill's SKILL.md and files; sameName says

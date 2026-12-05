@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/skillbundle"
+	"github.com/eyupio/reet.sh/internal/skillimport"
 )
 
 func privateWrite(key, base, text string) PrivateSkillWrite {
@@ -487,4 +488,58 @@ func lowerByteLimit(t *testing.T) {
 	old := privateSkillByteLimit
 	privateSkillByteLimit = 64 << 20
 	t.Cleanup(func() { privateSkillByteLimit = old })
+}
+
+// allowAnyFile lets every file through the check a save runs, so a test can
+// seed content that holds a file the check refuses; it restores the check
+// when the test ends.
+func allowAnyFile(t *testing.T) {
+	t.Helper()
+	old := privateSkillFileCheck
+	privateSkillFileCheck = func(skillbundle.ContentFile) string { return "" }
+	t.Cleanup(func() { privateSkillFileCheck = old })
+}
+
+func TestASavedSkillRefusesTheFilesACopyRefuses(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	in := privateWrite("refused_request_0001", "", "v1")
+	in.Files = append(in.Files, skillbundle.ContentFile{Path: "assets/settings.json", Data: []byte("{}")})
+	_, err := s.SaveLibraryContentFor(uid, "", in)
+	var blocked *skillimport.BlockedError
+	if !errors.As(err, &blocked) || blocked.Path != "assets/settings.json" || blocked.Reason != "credential_path" || !errors.Is(err, ErrPrivateSkillInvalid) {
+		t.Fatalf("err = %v", err)
+	}
+	token := "ghp_" + strings.Repeat("a", 36)
+	in = privateWrite("refused_request_0002", "", "Use "+token+" as the token.")
+	_, err = s.SaveLibraryContentFor(uid, "", in)
+	blocked = nil
+	if !errors.As(err, &blocked) || blocked.Path != "SKILL.md" || blocked.Reason != "credential_content" || !errors.Is(err, ErrPrivateSkillInvalid) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestASaveOverAnOlderRefusedFileNamesIt(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	files := append(contentFiles("notes", "v1"), skillbundle.ContentFile{Path: "assets/settings.json", Data: []byte("{}")})
+	item := savedWrittenSkill(t, s, uid, "notes", false)
+	allowAnyFile(t)
+	first, err := s.SetSkillContentFromFor(uid, item.id, files, PrivateSkillOrigin{Kind: "edit"}, item.revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateSkillFileCheck = skillimport.BlockedReason
+	more := append(contentFiles("notes", "v2"), files[1])
+	_, err = s.SetSkillContentFromFor(uid, item.id, more, PrivateSkillOrigin{Kind: "edit"}, first.Revision.ID)
+	var blocked *skillimport.BlockedError
+	if !errors.As(err, &blocked) || blocked.Path != "assets/settings.json" {
+		t.Fatalf("err = %v", err)
+	}
+	if now := skillStateNamed(t, s, uid, "notes"); now.revision != first.Revision.ID {
+		t.Fatalf("head moved to %s", now.revision)
+	}
+	if _, err = s.PrivateSkillRevisionFor(uid, item.bundle, first.Revision.ID); err != nil {
+		t.Fatal(err)
+	}
 }

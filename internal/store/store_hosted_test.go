@@ -363,3 +363,13 @@ func TestPublishedHostedSummaryNamesFilesWithoutTheBundle(t *testing.T) {
 		t.Fatalf("summary of an undecodable bundle: %+v %v", sum, err)
 	}
 }
+
+func TestAPageRefusesTheFilesACopyRefuses(t *testing.T) {
+	sk := canonicalHostedFixture("demo", "body")
+	sk.Files = map[string][]byte{"assets/credentials.json": []byte("{}")}
+	err := ValidateHostedSkill(&sk)
+	want := "reet will not hold assets/credentials.json: files with that name usually carry settings or credentials. Rename it or take it out, then save again."
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v", err)
+	}
+}

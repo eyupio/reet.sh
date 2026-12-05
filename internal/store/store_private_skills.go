@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/skillfetch"
+	"github.com/eyupio/reet.sh/internal/skillimport"
 )
 
 const (
@@ -134,6 +136,34 @@ func privateSkillOwner(tx *sql.Tx, uid int64) error {
 	}
 	return nil
 }
+
+// privateSkillFileCheck is the test every save of a skill's files runs on each
+// file: the one a fetch and a copy from a machine run. It returns a reason
+// code, or "" for a file reet will hold. Tests swap it to seed older content.
+var privateSkillFileCheck = skillimport.BlockedReason
+
+// RefusedFileSentence says, for a file privateSkillFileCheck refused, which
+// file it was and what to do about it.
+func RefusedFileSentence(path, reason string) string {
+	switch reason {
+	case "key_material":
+		return "reet will not hold " + path + ": files of that type usually hold a private key. Take it out, then save again."
+	case "credential_content":
+		return "reet will not hold " + path + ": its text looks like it contains a key or a token. Take the secret out, then save again."
+	}
+	return "reet will not hold " + path + ": files with that name usually carry settings or credentials. Rename it or take it out, then save again."
+}
+
+// refusedFile returns the error for the first of files the check refuses.
+func refusedFile(files []skillbundle.ContentFile) error {
+	for _, f := range files {
+		if reason := privateSkillFileCheck(f); reason != "" {
+			return &skillimport.BlockedError{Path: f.Path, Reason: reason}
+		}
+	}
+	return nil
+}
+
 func validatePrivateSkill(in PrivateSkillWrite) (skillbundle.Manifest, error) {
 	validBase := in.ExpectedBase != nil &&
 		(*in.ExpectedBase == "" || privateSkillID.MatchString(*in.ExpectedBase))
@@ -172,6 +202,9 @@ func validatePrivateSkill(in PrivateSkillWrite) (skillbundle.Manifest, error) {
 	m, err := skillbundle.FromContents(in.Files)
 	if err != nil {
 		return m, ErrPrivateSkillInvalid
+	}
+	if err := refusedFile(in.Files); err != nil {
+		return m, fmt.Errorf("%w: %w", ErrPrivateSkillInvalid, err)
 	}
 	for _, f := range in.Files {
 		if f.Path == "SKILL.md" {

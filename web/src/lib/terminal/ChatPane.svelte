@@ -10,6 +10,7 @@
  import { chatToolName, TerminalError, setAgentMode, chatAnswer, chatCancel, chatQuestionAnswer, chatModel, machineModels, chatPrompt, chatURL, getSessionSkills, chatCommands, launchUpload, terminalClosed, type TerminalSession } from './api'
  import { addModelFavourite, ApiError, getProfile, listModelFavourites, saveProfile, setModelFavouriteDefault, setModelFavouriteDefaultEffort } from '../api'
  import { creditGuidance, sourceChoices, sourceLabel } from '../clineSource'
+ import { CATALOGUE } from '../catalogue'
  import { defaultLabel, effortChoices, modelOptions, modelStatus, type MachineModels, type ModelFavourite } from '../models'
  import { modelSuggestions, validateModel } from '../agentLaunch'
  import SlotPicker, { type SlotOption } from '../launch/SlotPicker.svelte'
@@ -165,8 +166,9 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
   catch (e) { modeOverride = ''; throw e }
  }
   const agentDefault = $derived(favourites.find(f => f.tool === tool && f.agentDefault)?.model ?? '')
-  // The level worth saving beside the default model: one this agent's launches take ("default" and the like are not).
-  const savableEffort = $derived(liveEffort && effortChoices(tool, true).includes(liveEffort.current) ? liveEffort.current : '')
+  // The level worth saving beside the default model: any set level this agent's chat or launches take ("default" is not one).
+  // The server keeps what it can; toggleDefault says when that is less than this.
+  const savableEffort = $derived(liveEffort && liveEffort.current && liveEffort.current !== 'default' && (CATALOGUE.find(a => a.id === tool)?.chatEffort !== false || effortChoices(tool, true).includes(liveEffort.current)) ? liveEffort.current : '')
   const savedEffort = $derived(favourites.find(f => f.tool === tool && f.agentDefault)?.effort ?? '')
   const selectedIsDefault = $derived(!!selectedModel.trim() && selectedModel.trim() === agentDefault && (!savableEffort || savableEffort === savedEffort))
   const selectedIsFavourite = $derived(favourites.some(f => f.tool === tool && f.model === selectedModel.trim()))
@@ -228,10 +230,14 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
    if (!wasDefault && !selectedIsFavourite) await addModelFavourite(tool, model)
    let answer = await setModelFavouriteDefault(tool, wasDefault ? '' : model)
    // Clearing the default clears its effort with it; making it saves the level this chat is running beside the model.
-   if (effort) answer = await setModelFavouriteDefaultEffort(tool, effort)
+   let refused = false
+   if (effort) {
+    try { answer = await setModelFavouriteDefaultEffort(tool, effort) }
+    catch (e) { if (e instanceof ApiError && e.code === 'invalid_effort') refused = true; else throw e }
+   }
    if (answer?.favourites) favourites = answer.favourites
    const kept = answer?.favourites?.find(f => f.tool === tool && f.agentDefault)?.effort ?? ''
-   if (!wasDefault && effort && kept !== effort) flash(`Saved the model as the default. reet could not keep ${effort} as a default for ${toolName}.`)
+   if (!wasDefault && effort && (refused || kept !== effort)) flash(`Saved the model as the default. reet could not keep ${effort} as a default for ${toolName}.`)
    else flash(wasDefault ? `Cleared the default for ${tool}.` : `New ${tool} sessions use ${model}${effort ? ` at ${effort} effort` : ''}.`)
   } catch (e) {
    flash(e instanceof ApiError ? e.message : 'Couldn’t update the agent default just now. Try again.', true)

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/ref"
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/skillimport"
 )
@@ -227,5 +228,100 @@ func TestPutBackOfARefusedFileIsRefused(t *testing.T) {
 	}
 	if now := skillStateNamed(t, s, uid, "notes"); now.revision != second.Revision.ID {
 		t.Fatalf("head moved to %s", now.revision)
+	}
+}
+
+// renamedWrittenSkill is a written skill saved twice as demo, then renamed.
+func renamedWrittenSkill(t *testing.T) (*Store, int64) {
+	t.Helper()
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	if err := s.ClaimPublishingUsername(uid, "writer"); err != nil {
+		t.Fatal(err)
+	}
+	skill := canonicalHostedFixture("demo", "first version")
+	if _, err := s.SaveHostedSkill(uid, skill); err != nil {
+		t.Fatal(err)
+	}
+	skill.Content = strings.Replace(skill.Content, "first version", "second version", 1)
+	if _, err := s.SaveHostedSkill(uid, skill); err != nil {
+		t.Fatal(err)
+	}
+	oldRef, err := ref.ParseAt("https://reet.example/writer/demo", "reet.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newRef, err := ref.ParseAt("https://reet.example/writer/renamed", "reet.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.RenameHostedSkill(uid, "demo", "renamed", oldRef, newRef); err != nil {
+		t.Fatal(err)
+	}
+	return s, uid
+}
+
+func skillMarkdown(t *testing.T, files []skillbundle.ContentFile) string {
+	t.Helper()
+	for _, f := range files {
+		if f.Path == "SKILL.md" {
+			return string(f.Data)
+		}
+	}
+	t.Fatalf("no SKILL.md in %+v", files)
+	return ""
+}
+
+func TestRenameKeepsHistoryAndShipsTheRenamedFiles(t *testing.T) {
+	s, uid := renamedWrittenSkill(t)
+	// Before any LibraryFor: machines must already be told the new content.
+	d, err := s.DesiredSkillsFor(uid, time.Now().Add(time.Hour))
+	if err != nil || len(d.Active) != 1 {
+		t.Fatalf("desired: %+v %v", d, err)
+	}
+	rev, err := s.PrivateSkillRevisionFor(uid, d.Active[0].Bundle, d.Active[0].Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if md := skillMarkdown(t, rev.Files); d.Active[0].Name != "renamed" || !strings.Contains(md, "name: renamed") {
+		t.Fatalf("machines get %s with %q", d.Active[0].Name, md)
+	}
+	items, err := s.LibraryFor(uid)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("library: %+v %v", items, err)
+	}
+	h, err := s.SkillHistoryFor(uid, items[0].ID)
+	if err != nil || len(h) != 3 {
+		t.Fatalf("history = %d, want 3 (two as demo, one as renamed): %+v %v", len(h), h, err)
+	}
+	if !h[0].Current || h[1].Current || h[2].Current {
+		t.Fatalf("only the head is current: %+v", h)
+	}
+}
+
+func TestPutBackAcrossARenameKeepsTheNewName(t *testing.T) {
+	s, uid := renamedWrittenSkill(t)
+	items, err := s.LibraryFor(uid)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("library: %+v %v", items, err)
+	}
+	h, err := s.SkillHistoryFor(uid, items[0].ID)
+	if err != nil || len(h) != 3 {
+		t.Fatalf("history: %+v %v", h, err)
+	}
+	if _, err = s.RestoreSkillRevisionFor(uid, items[0].ID, h[2].Revision, h[0].Revision); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.LibraryItemFor(uid, items[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := s.PrivateSkillRevisionFor(uid, after.BundleID, after.RevisionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := skillMarkdown(t, head.Files)
+	if !strings.Contains(md, "name: renamed") || strings.Contains(md, "name: demo") || !strings.Contains(md, "first version") {
+		t.Fatalf("put back kept %q", md)
 	}
 }

@@ -531,6 +531,14 @@ func (s *Store) RenameHostedSkill(userID int64, slug, newSlug string, oldRef, ne
 		renamed = HostedSkill{Slug: newSlug, Description: old.Description, Content: content, Files: old.Files, Published: old.Published, CreatedAt: old.CreatedAt, UpdatedAt: at}
 		return nil
 	})
+	if err != nil || slug == newSlug {
+		return renamed, err
+	}
+	// Bind the renamed skill to its private copy now, as a save does, so
+	// machines are told the renamed files at once and not at the next listing.
+	if _, captureErr := s.hostedPrivateSource(userID, renamed); captureErr != nil {
+		_, err = s.db.Exec(`UPDATE library_items SET problem=? WHERE user_id=? AND id=(SELECT item_id FROM library_aliases WHERE user_id=? AND kind='hosted' AND reference=?)`, captureErr.Error(), userID, userID, newSlug)
+	}
 	return renamed, err
 }
 

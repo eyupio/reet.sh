@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/eyupio/reet.sh/internal/agentupdate"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 )
@@ -41,11 +43,14 @@ type SessionSkills struct {
 	Host        string         `json:"host"`
 	// AgentID is the session's machine, whose copy Keep takes.
 	AgentID string `json:"agentId,omitempty"`
+	// Note says why the session's agent loads fewer skills than the machine
+	// holds; empty when nothing is held back.
+	Note string `json:"note,omitempty"`
 }
 
 // skillInvocation returns the single line of text that asks an agent to
 // use a skill, or "" when the name cannot be typed safely.
-func skillInvocation(agent, name, description string) string {
+func skillInvocation(name, description string) string {
 	if name == "" || utf8.RuneCountInString(name) > maxSkillInvocationName {
 		return ""
 	}
@@ -121,7 +126,36 @@ var newSkillFolderAgents = map[string]string{
 	"~/.config/opencode/skills": "opencode",
 }
 
-// buildSessionSkills builds the catalogue for a session running tool in dir
+// antigravityReadsAgents is the first Antigravity version that reads reet's
+// shared skills folder.
+const antigravityReadsAgents = "1.5.16"
+
+// sessionReads names the skill folders the session's agent loads, as the
+// machine's skills report labels them: the agent's own first, then the shared
+// folder and any other it reads. note says why a folder is left out or in doubt.
+// structured is an OpenCode chat, which loads only its own folder.
+func sessionReads(tool string, structured bool, agyVersion string) (reads []string, note string) {
+	switch tool {
+	case "claude":
+		return []string{"claude"}, ""
+	case "opencode":
+		if structured {
+			return []string{"opencode"}, "In a chat OpenCode loads only its own skills folder. Skills listed for other agents work in this session's terminal."
+		}
+		return []string{"opencode", "agents", "claude"}, ""
+	case "antigravity":
+		switch {
+		case agyVersion == "":
+			return []string{tool, "agents"}, "reet cannot tell which Antigravity version this machine runs. Skills need " + antigravityReadsAgents + " or newer."
+		case agentupdate.VersionLess(agyVersion, antigravityReadsAgents):
+			return []string{tool}, "Antigravity " + agyVersion + " does not read reet's skills folder. Update it to " + antigravityReadsAgents + " or newer."
+		}
+	}
+	return []string{tool, "agents"}, ""
+}
+
+// buildSessionSkills builds the catalogue for a session whose agent loads the
+// folders named in reads (see sessionReads), running in dir
 // on host: native machine skills, other-agent machine skills (each with the
 // session's project's own observed skills), then the skills New on this
 // machine. An environment scoped to a project counts only when dir
@@ -130,9 +164,9 @@ var newSkillFolderAgents = map[string]string{
 // machine, so the freshness line does not depend on where the session runs.
 // A new skill is listed when agentID, the session's machine, reported it; it
 // is in that machine's home folder, so the agent can use it there already.
-func buildSessionSkills(tool, host, dir, agentID string, skills []store.Skill, news []store.NewSkill, projects ...store.ObservedProjectSkill) SessionSkills {
+func buildSessionSkills(reads []string, host, dir, agentID string, skills []store.Skill, news []store.NewSkill, projects ...store.ObservedProjectSkill) SessionSkills {
 	out := SessionSkills{Skills: []SessionSkill{}, Host: host, AgentID: agentID}
-	isNative := func(agent string) bool { return agent == tool || agent == "agents" }
+	isNative := func(agent string) bool { return slices.Contains(reads, agent) }
 
 	// One entry per name, from the library or the session's project. A name
 	// seen more than once keeps the copy native to the session's tool, so it
@@ -143,11 +177,11 @@ func buildSessionSkills(tool, host, dir, agentID string, skills []store.Skill, n
 	offer := func(entry SessionSkill, description string) {
 		key := strings.ToLower(entry.Name)
 		if entry.Native {
-			entry.Invocation = skillInvocation(tool, entry.Name, description)
+			entry.Invocation = skillInvocation(entry.Name, description)
 		}
 		if had := byName[key]; had != nil {
 			if !had.Native && entry.Native {
-				had.Agent, had.Native, had.Invocation = entry.Agent, true, skillInvocation(tool, had.Name, cmp.Or(had.Description, description))
+				had.Agent, had.Native, had.Invocation = entry.Agent, true, skillInvocation(had.Name, cmp.Or(had.Description, description))
 			}
 			return
 		}
@@ -227,7 +261,7 @@ func buildSessionSkills(tool, host, dir, agentID string, skills []store.Skill, n
 		}
 		entry := SessionSkill{ID: "new:" + n.Name, Name: n.Name, Source: "new", Agent: agent, Native: hasNative, OnMachine: true}
 		if hasNative {
-			entry.Invocation = skillInvocation(tool, n.Name, "")
+			entry.Invocation = skillInvocation(n.Name, "")
 		}
 		found = append(found, entry)
 	}
@@ -256,7 +290,10 @@ func (s *server) terminalSessionSkills(w http.ResponseWriter, r *http.Request) {
 	}
 	if host == "" {
 		// The session's machine is not among the account's agents: no machine skills.
-		writeJSON(w, 200, buildSessionSkills(session.Tool, "", session.Dir, "", nil, nil))
+		reads, note := sessionReads(session.Tool, session.Structured, "")
+		out := buildSessionSkills(reads, "", session.Dir, "", nil, nil)
+		out.Note = note
+		writeJSON(w, 200, out)
 		return
 	}
 	// The machine inventory is the one source of truth for what is installed.
@@ -277,7 +314,21 @@ func (s *server) terminalSessionSkills(w http.ResponseWriter, r *http.Request) {
 		terminalError(w, err)
 		return
 	}
-	writeJSON(w, 200, buildSessionSkills(session.Tool, host, session.Dir, agentID, activeOnly(skills), news, projects...))
+	agyVersion := ""
+	if session.Tool == "antigravity" {
+		models, ok, err := s.st.MachineModelsFor(uid, agentID, "antigravity")
+		if err != nil {
+			terminalError(w, err)
+			return
+		}
+		if ok {
+			agyVersion = models.AgentVersion
+		}
+	}
+	reads, note := sessionReads(session.Tool, session.Structured, agyVersion)
+	out := buildSessionSkills(reads, host, session.Dir, agentID, activeOnly(skills), news, projects...)
+	out.Note = note
+	writeJSON(w, 200, out)
 }
 
 // activeOnly drops the skills whose library item is Archived: they are coming

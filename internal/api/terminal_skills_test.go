@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
@@ -39,7 +41,7 @@ func TestSkillInvocationIsASingleSafeLine(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := skillInvocation("claude", c.in, c.desc); got != c.want {
+			if got := skillInvocation(c.in, c.desc); got != c.want {
 				t.Fatalf("skillInvocation(%q) = %q, want %q", c.in, got, c.want)
 			}
 		})
@@ -53,7 +55,7 @@ func TestBuildSessionSkillsSplitsNativeOtherAndNew(t *testing.T) {
 		tsSkill("s3", "Codex Only", "codex-only", tsEnv("box", "codex", 5)),
 	}
 	news := []store.NewSkill{{Name: "cq", Copies: []store.NewSkillCopy{{AgentID: "agent-box", Host: "box", Folder: "~/.agents/skills"}}}}
-	got := buildSessionSkills("claude", "box", "", "agent-box", skills, news)
+	got := buildSessionSkills([]string{"claude", "agents"}, "box", "", "agent-box", skills, news)
 	if len(got.Skills) != 4 {
 		t.Fatalf("got %d skills: %+v", len(got.Skills), got.Skills)
 	}
@@ -82,7 +84,7 @@ func TestBuildSessionSkillsIgnoresOtherMachinesAndMatchesHostCaseInsensitively(t
 		tsSkill("a", "here", "here", tsEnv("BOX", "claude", 1)),
 		tsSkill("b", "elsewhere", "elsewhere", tsEnv("other", "claude", 99)),
 	}
-	got := buildSessionSkills("claude", "box", "", "", skills, nil)
+	got := buildSessionSkills([]string{"claude", "agents"}, "box", "", "", skills, nil)
 	if len(got.Skills) != 1 || got.Skills[0].ID != "a" {
 		t.Fatalf("got %+v", got.Skills)
 	}
@@ -98,7 +100,7 @@ func TestBuildSessionSkillsListsOnlyThisMachinesNewSkillsOnce(t *testing.T) {
 		{Name: "other", Copies: []store.NewSkillCopy{{AgentID: "agent-elsewhere", Folder: "~/.claude/skills"}}},
 		{Name: "here", Copies: []store.NewSkillCopy{{AgentID: "agent-elsewhere", Folder: "~/.claude/skills"}, {AgentID: "agent-box", Folder: "~/.cursor/skills"}}},
 	}
-	got := buildSessionSkills("claude", "box", "", "agent-box", skills, news)
+	got := buildSessionSkills([]string{"claude", "agents"}, "box", "", "agent-box", skills, news)
 	if len(got.Skills) != 2 || got.Skills[0].ID != "a" || got.Skills[1].ID != "new:here" || got.Skills[1].Native || got.Skills[1].Agent != "cursor" {
 		t.Fatalf("got %+v", got.Skills)
 	}
@@ -109,10 +111,10 @@ func TestBuildSessionSkillsMachineSeenAndEmpty(t *testing.T) {
 		tsSkill("a", "a", "a", tsEnv("box", "claude", 5), tsEnv("box", "codex", 40)),
 		tsSkill("b", "b", "b", tsEnv("box", "claude", 12), tsEnv("other", "claude", 500)),
 	}
-	if got := buildSessionSkills("claude", "box", "", "", skills, nil); got.MachineSeen != 40 {
+	if got := buildSessionSkills([]string{"claude", "agents"}, "box", "", "", skills, nil); got.MachineSeen != 40 {
 		t.Fatalf("MachineSeen = %d, want 40", got.MachineSeen)
 	}
-	empty := buildSessionSkills("claude", "unscanned", "", "", nil, nil)
+	empty := buildSessionSkills([]string{"claude", "agents"}, "unscanned", "", "", nil, nil)
 	if empty.MachineSeen != 0 || len(empty.Skills) != 0 || empty.Skills == nil {
 		t.Fatalf("empty = %+v", empty)
 	}
@@ -127,7 +129,7 @@ func TestBuildSessionSkillsMachineSeenAndEmpty(t *testing.T) {
 
 func TestBuildSessionSkillsListsAnUnsafeNameWithoutAnInvocation(t *testing.T) {
 	skills := []store.Skill{tsSkill("a", "bad\nname", "bad", tsEnv("box", "claude", 1))}
-	got := buildSessionSkills("claude", "box", "", "", skills, nil)
+	got := buildSessionSkills([]string{"claude", "agents"}, "box", "", "", skills, nil)
 	if len(got.Skills) != 1 {
 		t.Fatalf("got %+v", got.Skills)
 	}
@@ -309,7 +311,7 @@ func TestBuildSessionSkillsOnlyCountsProjectEnvironmentsForTheSessionsFolder(t *
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := buildSessionSkills("claude", "box", c.dir, "", c.skills, nil)
+			got := buildSessionSkills([]string{"claude", "agents"}, "box", c.dir, "", c.skills, nil)
 			var ids []string
 			for _, s := range got.Skills {
 				ids = append(ids, s.ID)
@@ -329,7 +331,7 @@ func TestBuildSessionSkillsListsAProjectSkillAsNativeAndAGlobalOneFromTheGlobalA
 		tsSkill("p", "proj", "proj", tsProjectEnv("box", "claude", "/work/repoA", 1)),
 		tsSkill("both", "both", "both", tsEnv("box", "codex", 1), tsProjectEnv("box", "claude", "/work/repoA", 1)),
 	}
-	got := buildSessionSkills("claude", "box", "/work/repoA", "", skills, nil)
+	got := buildSessionSkills([]string{"claude", "agents"}, "box", "/work/repoA", "", skills, nil)
 	if len(got.Skills) != 2 {
 		t.Fatalf("got %+v", got.Skills)
 	}
@@ -347,7 +349,7 @@ func projectSkill(agent, project, name string) store.ObservedProjectSkill {
 // A skill a repository holds for several agents is insertable when one of
 // them is the session's, whichever copy is observed first.
 func TestBuildSessionSkillsPrefersTheProjectCopyNativeToTheSession(t *testing.T) {
-	got := buildSessionSkills("opencode", "box", "/work/my repo", "agent-box", nil, nil,
+	got := buildSessionSkills([]string{"opencode", "agents"}, "box", "/work/my repo", "agent-box", nil, nil,
 		projectSkill("claude", "/work/my repo", "release"), projectSkill("opencode", "/work/my repo", "release"))
 	if len(got.Skills) != 1 {
 		t.Fatalf("got %+v", got.Skills)
@@ -365,7 +367,7 @@ func TestBuildSessionSkillsPrefersTheProjectCopyNativeToTheSession(t *testing.T)
 // when the session's project has a copy native to the session's tool.
 func TestBuildSessionSkillsUpgradesALibrarySkillWithANativeProjectCopy(t *testing.T) {
 	skills := []store.Skill{tsSkill("lib", "release", "release", tsEnv("box", "claude", 1))}
-	got := buildSessionSkills("opencode", "box", "/work/app", "agent-box", skills, nil, projectSkill("opencode", "/work/app", "release"))
+	got := buildSessionSkills([]string{"opencode", "agents"}, "box", "/work/app", "agent-box", skills, nil, projectSkill("opencode", "/work/app", "release"))
 	if len(got.Skills) != 1 {
 		t.Fatalf("got %+v", got.Skills)
 	}
@@ -378,7 +380,7 @@ func TestBuildSessionSkillsUpgradesALibrarySkillWithANativeProjectCopy(t *testin
 // repository has a skill of the same name, whose copy stays insertable.
 func TestBuildSessionSkillsKeepsANewSkillBesideAProjectCopy(t *testing.T) {
 	news := []store.NewSkill{{Name: "release", Copies: []store.NewSkillCopy{{AgentID: "agent-box", Folder: "~/.claude/skills"}}}}
-	got := buildSessionSkills("claude", "box", "/work/app", "agent-box", nil, news, projectSkill("claude", "/work/app", "release"))
+	got := buildSessionSkills([]string{"claude", "agents"}, "box", "/work/app", "agent-box", nil, news, projectSkill("claude", "/work/app", "release"))
 	if len(got.Skills) != 2 {
 		t.Fatalf("got %+v", got.Skills)
 	}
@@ -388,5 +390,79 @@ func TestBuildSessionSkillsKeepsANewSkillBesideAProjectCopy(t *testing.T) {
 	}
 	if found.Source != "new" || found.ID != "new:release" {
 		t.Fatalf("the new skill: %+v", found)
+	}
+}
+
+func TestSessionReadsFollowsWhatEachAgentLoads(t *testing.T) {
+	for _, c := range []struct {
+		tool string
+		chat bool
+		agy  string
+		want []string
+		note bool
+	}{
+		{"claude", false, "", []string{"claude"}, false},
+		{"codex", false, "", []string{"codex", "agents"}, false},
+		{"cline", false, "", []string{"cline", "agents"}, false},
+		{"opencode", false, "", []string{"opencode", "agents", "claude"}, false},
+		{"opencode", true, "", []string{"opencode"}, true},
+		{"antigravity", false, "1.5.25", []string{"antigravity", "agents"}, false},
+		{"antigravity", false, "1.5.0", []string{"antigravity"}, true},
+		{"antigravity", false, "", []string{"antigravity", "agents"}, true},
+	} {
+		reads, note := sessionReads(c.tool, c.chat, c.agy)
+		if !slices.Equal(reads, c.want) || (note != "") != c.note {
+			t.Errorf("%s chat=%v agy=%q: %v %q", c.tool, c.chat, c.agy, reads, note)
+		}
+	}
+}
+
+func TestBuildSessionSkillsCallsASkillNativeOnlyWhereTheAgentReads(t *testing.T) {
+	skills := []store.Skill{tsSkill("s1", "alpha", "alpha", tsEnv("box", "agents", 20)),
+		tsSkill("s2", "beta", "beta", tsEnv("box", "claude", 20)), tsSkill("s3", "gamma", "gamma", tsEnv("box", "opencode", 20))}
+	native := func(reads ...string) (out []string) {
+		for _, s := range buildSessionSkills(reads, "box", "", "a1", skills, nil).Skills {
+			if s.Native && s.Invocation != "" {
+				out = append(out, s.Name)
+			}
+		}
+		return
+	}
+	if got := native("claude"); !slices.Equal(got, []string{"beta"}) {
+		t.Fatalf("claude: %v", got)
+	}
+	if got := native("opencode"); !slices.Equal(got, []string{"gamma"}) {
+		t.Fatalf("opencode chat: %v", got)
+	}
+	if got := native("codex", "agents"); !slices.Equal(got, []string{"alpha"}) {
+		t.Fatalf("codex: %v", got)
+	}
+}
+
+func TestTerminalSessionSkillsDoesNotOfferADeletedSkill(t *testing.T) {
+	call, importSkill, st, uid, agent, session, cookie := skillsEndpointFixture(t)
+	importSkill(agent.Host, "claude", "pdf")
+	items, _ := st.LibraryFor(uid)
+	if err := st.DeleteSkillsFor(uid, []string{items[0].ID}, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if code, got := call(cookie, session); code != 200 || len(got.Skills) != 0 {
+		t.Fatalf("a deleted skill is still offered: %d %+v", code, got.Skills)
+	}
+}
+
+func TestTerminalSessionSkillsTellsAnOpenCodeChatFromItsTerminal(t *testing.T) {
+	note := func(caps terminalproto.Capabilities, body map[string]any) any {
+		f := launchAPIFixture(t, caps)
+		_, session, _ := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), body))
+		_, out, _ := f.do(t, f.cookie, "GET", "/api/v2/terminal/sessions/"+session["id"].(string)+"/skills", nil)
+		return out["note"]
+	}
+	chat := map[string]any{"tool": "opencode", "structured": true, "trust": true, "dir": "/tmp", "title": "Chat"}
+	if got := note(chatCaps(), chat); got != "In a chat OpenCode loads only its own skills folder. Skills listed for other agents work in this session's terminal." {
+		t.Fatalf("chat note %v", got)
+	}
+	if got := note(launchCaps("opencode"), map[string]any{"tool": "opencode", "dir": "/tmp", "title": "Terminal"}); got != nil {
+		t.Fatalf("terminal note %v", got)
 	}
 }

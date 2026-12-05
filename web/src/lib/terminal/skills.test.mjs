@@ -121,6 +121,8 @@ test('groupCommands lists the agent first group, filters by name or description,
 test('withoutAnnounced hides a skill whose invocation is an announced command', () => {
   const list = [skill('review', { invocation: '/review' }), skill('pdf', { invocation: 'Use the pdf skill.' }), skill('plain', { invocation: '/plain' })]
   assert.deepEqual(s.withoutAnnounced(list, [cmd('review')]).map(k => k.id), ['pdf', 'plain'])
+  const named = [skill('Review', { name: 'Review', invocation: 'Use the Review skill.' }), skill('pdf', { invocation: 'Use the pdf skill.' })]
+  assert.deepEqual(s.withoutAnnounced(named, [cmd('review')]).map(k => k.id), ['pdf'], 'matched by name, in any case')
   assert.equal(s.withoutAnnounced(list, []), list)
 })
 
@@ -132,6 +134,7 @@ test('unknownCommand warns only for an unlisted slash command when the agent ann
   assert.equal(s.unknownCommand('/ns:do_it-2', known, skills), 'ns:do_it-2')
   assert.equal(s.unknownCommand('/review main', known, skills), null)
   assert.equal(s.unknownCommand('/deploy', known, skills), null)
+  assert.equal(s.unknownCommand('/review now', [cmd('plan')], [skill('Review', { name: 'Review', invocation: 'Use the Review skill.' })]), null)
   assert.equal(s.unknownCommand('/etc/hosts', known, skills), null)
   assert.equal(s.unknownCommand('/etc/hosts please', known, skills), null)
   assert.equal(s.unknownCommand('fix /compact', known, skills), null)

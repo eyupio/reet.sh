@@ -4,7 +4,7 @@
 // New on this machine and waits for the person to Keep or Archive it. Every Active skill is on every machine, so the
 // person's own skills need no group of their own, and Archived ones are not offered.
 export type SessionSkill = { id: string; name: string; description: string; source: 'machine' | 'new'; agent: string; native: boolean; onMachine: boolean; invocation: string }
-export type SessionSkills = { skills: SessionSkill[]; machineSeen: number; host: string; agentId?: string }
+export type SessionSkills = { skills: SessionSkill[]; machineSeen: number; host: string; agentId?: string; note?: string }
 /** A slash command the agent announced for Chat. The text is the agent's own: untrusted, rendered as text only. */
 export type ChatCommand = { name: string; description: string; hint: string }
 export type SkillGroup = { key: 'native' | 'other' | 'new'; label: string; skills: SessionSkill[] }
@@ -56,16 +56,16 @@ export function groupCommands(commands: ChatCommand[], query: string, agent: str
 /** Skills without those whose invocation is an announced command; the command row already offers it. */
 export function withoutAnnounced(skills: SessionSkill[], commands: ChatCommand[]): SessionSkill[] {
   if (!commands.length) return skills
-  const names = new Set(commands.map(c => `/${c.name}`))
-  return skills.filter(s => !names.has(s.invocation.trim()))
+  const names = new Set(commands.map(c => c.name.toLowerCase()))
+  return skills.filter(s => !names.has(s.name.toLowerCase()))
 }
 
 /** The name of a slash command the draft starts with that the agent did not list and no skill invokes, else null. Says nothing when the agent announced none. */
 export function unknownCommand(draft: string, commands: ChatCommand[], skills: SessionSkill[]): string | null {
   const name = /^\/([A-Za-z0-9:_-]+)(?=\s|$)/.exec(draft.trimStart())?.[1]
   if (!name || !commands.length) return null
-  const token = `/${name}`
-  return commands.some(c => c.name === name) || skills.some(s => s.invocation.trim().split(/\s/)[0] === token) ? null : name
+  const lower = name.toLowerCase()
+  return commands.some(c => c.name === name) || skills.some(s => s.name.toLowerCase() === lower) ? null : name
 }
 
 /** True once whitespace follows the command name, so the name is finished and not half typed. */

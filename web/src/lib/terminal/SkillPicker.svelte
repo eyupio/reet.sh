@@ -181,6 +181,7 @@
         {#if unknownMachine}<p class="note" role="status">This session's machine is not known to reet, so its skills cannot be listed.</p>
         {:else}
           {#if empty}<p class="note" role="status">No skills found on {data.host} yet.</p>{/if}
+          {#if data.note}<p class="note" role="status">{data.note}</p>{/if}
           <p class="seen">{seenLine(data.machineSeen, data.host, now)}</p>
         {/if}
       {/if}

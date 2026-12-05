@@ -19,9 +19,13 @@ func enrolAgain(config, code, servicePrefix string, in io.Reader, out io.Writer,
 	if _, err := os.Stat(config); errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("this machine has no enrolment at %s to renew; enrol it with reet agent enroll", config)
 	}
-	c, err := loadAgentConfig(config)
+	c, err := readAgentConfig(config)
 	if err != nil {
 		return err
+	}
+	hostname, _ := os.Hostname()
+	if home, _ := os.UserHomeDir(); c.Home != home {
+		return errors.New("enrollment belongs to another local machine or user; enroll this installation separately")
 	}
 	if c.ID == "" || c.Secret == "" {
 		return errors.New("this installation is not enrolled with a controller; enrol it with reet agent enroll")
@@ -47,8 +51,9 @@ func enrolAgain(config, code, servicePrefix string, in io.Reader, out io.Writer,
 	}
 	renewed := c
 	renewed.ID, renewed.Secret, renewed.Token = result.Agent.ID, result.Secret, ""
-	if err = editAgentConfig(config, func(s *agentConfig) error {
+	if err = editAgentConfigFrom(config, readAgentConfig, func(s *agentConfig) error {
 		s.ID, s.Secret, s.Token = renewed.ID, renewed.Secret, renewed.Token
+		s.Hostname = hostname
 		return nil
 	}); err != nil {
 		return fmt.Errorf("the controller gave this machine a new credential, but it could not be saved (%w); enrol it again with a new code", err)
@@ -58,6 +63,9 @@ func enrolAgain(config, code, servicePrefix string, in io.Reader, out io.Writer,
 		what += ", personal token removed from the enrolment"
 	}
 	onOff := map[bool]string{true: "on", false: "off"}[c.AllowApply]
+	if c.Hostname != hostname {
+		fmt.Fprintf(out, "This machine was called %s when it was enrolled; the enrolment now belongs to %s.\n", c.Hostname, hostname)
+	}
 	fmt.Fprintf(out, "Enrolled %s again with a code: %s; local settings kept (remote apply: %s). Revoke the old token under Account in the web.\n", renewed.Host, what, onOff)
 	if saved, _ := clientconfig.SavedToken(); c.Token != "" && saved == c.Token {
 		path, _ := clientconfig.TokenPath()

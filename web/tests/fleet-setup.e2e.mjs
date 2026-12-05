@@ -270,6 +270,54 @@ try {
     }
   }
 
+  // Copy from a saved setup: it is a choice in "Copy from" and has its own button on the Setups page. Reviewing it reads
+  // no machine, so the hint says the source need not be online, and the review is of the saved copy.
+  if (run('saved source')) {
+    for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
+      const savedReview = review({ source: { agentId: '', host: 'Studio', readAt: Date.parse('2026-12-01T10:00:00Z'), savedId: 's1', savedName: 'WORK' } })
+      const world = {
+        saved: [savedSetup('s1', 'WORK')], review: savedReview,
+        started: batch('running', member(0, 'a-laptop', 'Laptop', 'running')),
+        poll: () => batch('done', applied(0, 'a-laptop', 'Laptop')),
+      }
+      const { context, page, errors, requests } = await open(shape(width, theme), world)
+      // From the dialog: the select has two groups, and choosing a saved setup says the source need not be online.
+      let dialog = await openDialog(page)
+      const from = dialog.getByRole('combobox', { name: 'Copy from' })
+      await expect(from.locator('optgroup')).toHaveCount(2)
+      await expect(from.locator('optgroup[label="Saved setups"] option')).toHaveText(['WORK'])
+      await from.selectOption({ label: 'WORK' })
+      await expect(dialog).toContainText('Uses the copy saved on the controller. Studio does not need to be online.')
+      await dialog.getByRole('button', { name: 'Review setup', exact: true }).click()
+      const copied = dialog.getByRole('region', { name: 'What would be copied' })
+      await expect(copied).toBeVisible()
+      await expect(copied).toContainText('Saved setup WORK, from Studio')
+      // A saved setup is not saved again.
+      await expect(copied.getByText('Save this setup on the controller')).toHaveCount(0)
+      expect(requests.source).toEqual([{ savedId: 's1' }])
+      await capture(page, `fleet-setup-saved-source-${width}-${theme}`)
+      await dialog.getByRole('button', { name: 'Close copy a setup' }).click()
+
+      // From the Setups page: the dialog opens on that saved setup and reviews it at once.
+      requests.source.length = 0
+      await page.getByRole('region', { name: 'Saved setups' }).getByRole('button', { name: 'Copy to machines from WORK' }).click()
+      dialog = page.getByRole('dialog', { name: 'Copy a setup to other machines' })
+      await expect(dialog.getByRole('region', { name: 'What would be copied' })).toBeVisible()
+      await expect(dialog).toContainText('Uses the copy saved on the controller. Studio does not need to be online.')
+      await expect(dialog.getByRole('combobox', { name: 'Copy from' })).toHaveValue('saved:s1')
+      expect(requests.source).toEqual([{ savedId: 's1' }])
+      const rows = dialog.getByRole('region', { name: 'Other machines' })
+      await expect(rows.locator('li[data-machine="Laptop"]')).toContainText('Ready')
+      if (width === 390) {
+        const small = await dialog.locator('button, select').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => ({ name: (node.textContent || node.getAttribute('aria-label') || node.tagName).trim().slice(0, 30), height: Math.round(node.getBoundingClientRect().height) })).filter(box => box.height < 44))
+        expect(small).toEqual([])
+      }
+      expect(await notOverflowing(page)).toBe(true)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
   // Ten machines: the one button stays on screen however far the list is scrolled, with its order list above it.
   if (run('ten machines')) {
     for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {

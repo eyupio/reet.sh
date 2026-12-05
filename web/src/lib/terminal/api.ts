@@ -217,13 +217,17 @@ export async function abandonSoftwareBatch(batchId: string, signal?: AbortSignal
 export type FleetSetupItem = { agent: string; kind: string; name: string; format: string; label?: string; bytes: number }
 export type FleetSetupFile = { agent: string; kind: string; name: string; destination?: string; state: 'create' | 'merge' | 'unchanged' | 'blocked'; reason?: string; fields?: string[]; widens?: string[]; added?: string[]; removed?: string[]; truncated?: boolean; holdsCredential?: boolean }
 export type FleetSetupMachine = { agentId: string; host: string; state: 'ready' | 'unchanged' | 'excluded'; code?: string; reason?: string; widens: boolean; fingerprint?: string; files: FleetSetupFile[] }
-export type FleetSetupReview = { readId: string; expiresAt: number; source: { agentId: string; host: string; readAt: number }; items: FleetSetupItem[]; machines: FleetSetupMachine[] }
+export type FleetSetupReview = { readId: string; expiresAt: number; source: { agentId: string; host: string; readAt: number; savedId?: string; savedName?: string }; items: FleetSetupItem[]; machines: FleetSetupMachine[] }
 export type FleetSetupBatchState = 'pending' | 'running' | 'stopped' | 'done' | 'abandoned'
 export type FleetSetupMember = { position: number; agentId: string; host: string; fingerprint?: string; widens: boolean; files: Pick<FleetSetupFile, 'agent' | 'kind' | 'name' | 'state' | 'reason' | 'fields' | 'widens'>[]; state: 'pending' | 'running' | 'applied' | 'failed' | 'skipped' | 'excluded'; code?: string; reason?: string; journal?: string; undoneAt?: number }
 export type FleetSetupBatch = { id: string; sourceAgentId: string; sourceHost: string; readAt: number; state: FleetSetupBatchState; widens: boolean; contentHeld: boolean; createdAt: number; updatedAt: number; members: FleetSetupMember[] }
 /** Read the source machine and review every other machine (or just `targets`). Nothing is written. */
 export async function readFleetSetup(agentId: string, targets?: string[], signal?: AbortSignal): Promise<FleetSetupReview> {
   return (await terminalRequest('/api/v2/setup/fleet/source', { method: 'POST', body: JSON.stringify({ agentId, ...(targets ? { targets } : {}) }), signal })).json()
+}
+/** Review a saved setup against every machine (or just `targets`) without reading any source machine. Nothing is written. */
+export async function reviewSavedFleetSetup(savedId: string, targets?: string[], signal?: AbortSignal): Promise<FleetSetupReview> {
+  return (await terminalRequest('/api/v2/setup/fleet/source', { method: 'POST', body: JSON.stringify({ savedId, ...(targets ? { targets } : {}) }), signal })).json()
 }
 /** Start a batch from the review, machines in the order given. `confirm` is sent only when a machine would widen what agents may do. */
 export async function createFleetSetupBatch(requestId: string, readId: string, agents: string[], confirm?: string, signal?: AbortSignal): Promise<FleetSetupBatch> {

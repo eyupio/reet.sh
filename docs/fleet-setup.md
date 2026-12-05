@@ -123,7 +123,9 @@ text in all. A larger setup is refused as `too_large`.
 
 Open **Setups** and press **Copy to other machines**. You need a signed-in account that is not a viewer.
 
-1. Choose the machine under **Copy from** and press **Read setup**. Nothing is written.
+1. Choose the machine under **Copy from** and press **Read setup**. Nothing is written. A saved setup is chosen from the
+   same list (under **Saved setups**, above **Machines**) and reviewed with **Review setup**; the machine it came from
+   does not need to be online. **Copy to machines** on a saved setup on the Setups page opens the dialog on it.
 2. Check what would be copied (each file by its plain name and size), then each other machine: **Ready** machines list every
    file as Create, Merge, Unchanged or Blocked, the settings fields that change and the instruction lines added and
    removed. **Already the same** and **Left out** machines say why. A machine where the copy would let agents do more
@@ -151,8 +153,12 @@ controller's own origin. Request bodies are JSON and refuse unknown fields. Erro
 
 Reads the source machine and reviews every target. Nothing is written.
 
-Request: `{"agentId": "SOURCE", "targets": ["ID", ...]}`. `targets` is optional; without
-it every enrolled machine except the source is reviewed (at most 100).
+Request: `{"agentId": "SOURCE", "targets": ["ID", ...]}`, or `{"savedId": "ID", "targets": [...]}` to review a saved
+setup instead (exactly one of `agentId` and `savedId`). With `savedId` no machine is read and none is left out as the
+source, so the machine the setup came from is reviewed like any other; `source` then carries `savedId` and `savedName`
+and an empty `agentId`. A saved setup is checked again as a read is: a `422 setup_saved_invalid` says it holds
+something this version of reet won't copy, and `404 setup_saved_not_found` that it is gone. `targets` is optional;
+without it every enrolled machine except the source is reviewed (at most 100).
 
 Response `200`:
 

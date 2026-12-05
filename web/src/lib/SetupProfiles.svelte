@@ -69,6 +69,8 @@
   const emptyAgents = $derived((latest?.preview?.agents ?? []).filter((agent) => (agent.components?.length ?? 0) === 0))
 
   let copyOpen = $state(false)
+  // The saved setup the copy dialog starts from, or none to start from a machine.
+  let copySaved = $state('')
   let copyRunning = $state(false)
   let saved = $state<SavedFleetSetup[]>([])
   let deleteSaved = $state<SavedFleetSetup | null>(null)
@@ -267,10 +269,10 @@
   title="Setups"
   lede="Keep a portable record of your agent settings and supported memory; your skills come from your library. Review coverage before restoring on another machine."
 >
- {#snippet actions()}{#if canWrite}<button class="btn" type="button" onclick={() => copyOpen = true}>Copy to other machines</button><button class="btn primary" onclick={() => creating = !creating} aria-expanded={creating}>Create a setup</button>{/if}{/snippet}
+ {#snippet actions()}{#if canWrite}<button class="btn" type="button" onclick={() => { copySaved = ''; copyOpen = true }}>Copy to other machines</button><button class="btn primary" onclick={() => creating = !creating} aria-expanded={creating}>Create a setup</button>{/if}{/snippet}
 </PageHeader>
-{#if copyRunning && !copyOpen}<p class="notice"><span role="status">A setup copy is in progress.</span> <button class="btn quiet" type="button" onclick={() => copyOpen = true}>Open it</button></p>{/if}
-{#if copyOpen}<FleetSetup {timeZone} {dateFormat} onclose={() => { copyOpen = false; copyRunning = false; void loadSaved(); activeFleetSetupBatch().then((batch) => { copyRunning = !!batch }).catch(() => {}) }} />{/if}
+{#if copyRunning && !copyOpen}<p class="notice"><span role="status">A setup copy is in progress.</span> <button class="btn quiet" type="button" onclick={() => { copySaved = ''; copyOpen = true }}>Open it</button></p>{/if}
+{#if copyOpen}<FleetSetup {timeZone} {dateFormat} saved={copySaved} onclose={() => { copyOpen = false; copyRunning = false; void loadSaved(); activeFleetSetupBatch().then((batch) => { copyRunning = !!batch }).catch(() => {}) }} />{/if}
 {#if creating}
  <section class="empty-state"><h2>Create a setup locally</h2><p>Run the wizard on the machine you want to capture. It creates an encrypted snapshot, saves a named profile and offers to sync its metadata here.</p><pre><code>reet setup profile</code></pre><CopyButton text="reet setup profile" label="Copy wizard command" /><p>The snapshot stays local unless you explicitly upload it to S3. Keep its passphrase somewhere you can recover independently.</p><a class="btn quiet" href="/machines#connect-machine">Install or connect the CLI →</a></section>
 {/if}
@@ -289,7 +291,10 @@
               <span class="muted small">Read from {item.sourceHost} on <time datetime={new Date(item.readAt).toISOString()}>{formatWhen(item.readAt, timeZone, dateFormat)}</time></span>
               <span class="muted small">{savedFilesLabel(item.items.length)}</span>
             </div>
-            <button class="btn quiet" type="button" onclick={() => { savedNotice = ''; deleteSaved = item }}>Delete<span class="sr-only"> {item.name}</span></button>
+            <div class="saved-actions">
+              <button class="btn" type="button" onclick={() => { copySaved = item.id; copyOpen = true }}>Copy to machines<span class="sr-only"> from {item.name}</span></button>
+              <button class="btn quiet" type="button" onclick={() => { savedNotice = ''; deleteSaved = item }}>Delete<span class="sr-only"> {item.name}</span></button>
+            </div>
           </li>
         {/each}
       </ul>
@@ -650,6 +655,7 @@ reet setup profile push work</code></pre>
   .saved-title { margin: 0; font: 500 1.15rem/1.2 var(--serif); letter-spacing: -0.01em; }
   .saved-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   .saved-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+  .saved-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   .saved-text { display: grid; gap: 2px; min-width: 0; }
   .saved .small, .saved .muted { margin: 0; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

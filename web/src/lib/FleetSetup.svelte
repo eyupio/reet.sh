@@ -9,6 +9,8 @@
     createFleetSetupBatch,
     fleetSetupBatch,
     readFleetSetup,
+    reviewSavedFleetSetup,
+    savedFleetSetups,
     saveFleetSetup,
     steerFleetSetupBatch,
     terminalMachines,
@@ -16,6 +18,7 @@
     type FleetSetupMachine,
     type FleetSetupMember,
     type FleetSetupReview,
+    type SavedFleetSetup,
     type TerminalMachine,
   } from './terminal/api'
   import {
@@ -43,12 +46,13 @@
     KEPT_ONLY_WHILE_COPYING,
     SAVED_KEPT,
     savedAsLine,
+    savedSourceHint,
     fileChip,
     widenEntries,
     confirmLabel,
   } from './fleetSetup'
 
-  let { onclose, timeZone = '', dateFormat = 'locale' }: { onclose: () => void; timeZone?: string; dateFormat?: string } = $props()
+  let { onclose, timeZone = '', dateFormat = 'locale', saved = '', to = undefined }: { onclose: () => void; timeZone?: string; dateFormat?: string; saved?: string; to?: string[] } = $props()
   const id = $props.id()
   const LAST = 'reet-fleet-setup-last'
   let dialog = $state<HTMLDialogElement>()
@@ -60,7 +64,10 @@
   let loading = $state(true)
   let error = $state('')
   let machines = $state<TerminalMachine[]>([])
-  let source = $state('')
+  let savedSetups = $state<SavedFleetSetup[]>([])
+  // A machine's agent id, or `saved:` and a saved setup's id.
+  // svelte-ignore state_referenced_locally
+  let source = $state(saved ? `saved:${saved}` : '')
   let review = $state<FleetSetupReview | null>(null)
   let reading = $state(false)
   let readError = $state('')
@@ -75,12 +82,14 @@
   let undoError = $state('')
   let pollTimer: ReturnType<typeof setTimeout> | undefined
   let focused = false
+  let autoRead = false
   let saveName = $state('')
   let saving = $state(false)
   let saveError = $state('')
   let saveClash = $state(false)
   let savedLine = $state('')
 
+  const savedSource = $derived(source.startsWith('saved:') ? savedSetups.find((item) => `saved:${item.id}` === source) : undefined)
   const when = (at: number) => formatWhen(at, timeZone, dateFormat)
   const byId = (agentId: string) => review?.machines.find((machine) => machine.agentId === agentId)
   const chosen = $derived(selection.map(byId).filter((machine): machine is FleetSetupMachine => !!machine))
@@ -106,7 +115,9 @@
     error = ''
     try {
       machines = await terminalMachines()
-      if (!machines.some((machine) => machine.agentId === source)) source = (machines.find((machine) => machine.ready) ?? machines[0])?.agentId ?? ''
+      try { savedSetups = await savedFleetSetups() } catch { savedSetups = [] }
+      if (source.startsWith('saved:') && !savedSetups.some((item) => `saved:${item.id}` === source)) source = ''
+      if (!source.startsWith('saved:') && !machines.some((machine) => machine.agentId === source)) source = (machines.find((machine) => machine.ready) ?? machines[0])?.agentId ?? ''
       // The dialog unmounts when closed; a copy keeps running without it. A finished one stays reachable so it can be undone.
       if (!batch) {
         try { batch = await activeFleetSetupBatch() } catch { /* the progress panel just stays hidden */ }
@@ -127,6 +138,10 @@
       await tick()
       if (!batch) sourceSelect?.focus()
     }
+    if (saved && !autoRead && !batch && savedSource) {
+      autoRead = true
+      void read()
+    }
   }
 
   async function read() {
@@ -135,7 +150,7 @@
     readError = ''
     try {
       saveName = ''; saveError = ''; saveClash = false; savedLine = ''
-      review = await readFleetSetup(source)
+      review = savedSource ? await reviewSavedFleetSetup(savedSource.id, to) : await readFleetSetup(source)
       selection = readyMachines(review.machines).map((machine) => machine.agentId)
     } catch (caught) {
       review = null
@@ -402,25 +417,35 @@
         </section>
       {:else}
         <section class="source" aria-label="Source machine">
-          {#if machines.length < 2}
+          {#if machines.length < 2 && savedSetups.length === 0}
             <p class="hint">Connect at least two machines to copy a setup between them.</p>
           {:else}
             <div class="source-row">
               <div class="field"><label for={`${id}-source`}>Copy from</label>
                 <select id={`${id}-source`} bind:this={sourceSelect} bind:value={source} disabled={reading} onchange={() => { review = null; selection = []; readError = '' }}>
-                  {#each machines as machine (machine.agentId)}<option value={machine.agentId}>{machine.host}{machine.ready ? '' : ' (not ready)'}</option>{/each}
+                  {#if savedSetups.length > 0}
+                    <optgroup label="Saved setups">
+                      {#each savedSetups as item (item.id)}<option value={`saved:${item.id}`}>{item.name}</option>{/each}
+                    </optgroup>
+                    <optgroup label="Machines">
+                      {#each machines as machine (machine.agentId)}<option value={machine.agentId}>{machine.host}{machine.ready ? '' : ' (not ready)'}</option>{/each}
+                    </optgroup>
+                  {:else}
+                    {#each machines as machine (machine.agentId)}<option value={machine.agentId}>{machine.host}{machine.ready ? '' : ' (not ready)'}</option>{/each}
+                  {/if}
                 </select>
               </div>
-              <button class="btn" class:primary={!review} type="button" disabled={reading || !source} aria-busy={reading} onclick={() => void read()}>{reading ? 'Reading…' : review ? 'Read again' : 'Read setup'}</button>
+              <button class="btn" class:primary={!review} type="button" disabled={reading || !source} aria-busy={reading} onclick={() => void read()}>{reading ? (savedSource ? 'Reviewing…' : 'Reading…') : review ? (savedSource ? 'Review again' : 'Read again') : savedSource ? 'Review setup' : 'Read setup'}</button>
             </div>
-            {#if !review}<p class="hint">Reads its global instruction files and portable settings for Claude Code, Codex, OpenCode and Pi. Nothing is written yet. {NEVER_COPIED} {KEPT_ONLY_WHILE_COPYING}</p>{/if}
+            {#if savedSource}<p class="hint">{savedSourceHint(savedSource.sourceHost)}</p>{/if}
+            {#if !review && !savedSource}<p class="hint">Reads its global instruction files and portable settings for Claude Code, Codex, OpenCode and Pi. Nothing is written yet. {NEVER_COPIED} {KEPT_ONLY_WHILE_COPYING}</p>{/if}
           {/if}
           {#if readError}<p class="error" role="alert">{readError}</p>{/if}
         </section>
 
         {#if review}
           <section class="review" aria-label="What would be copied">
-            <h3>From {review.source.host}, read {when(review.source.readAt)}</h3>
+            <h3>{review.source.savedName ? `Saved setup ${review.source.savedName}, from ${review.source.host}` : `From ${review.source.host}`}, read {when(review.source.readAt)}</h3>
             <ul class="items">
               {#each review.items as item (item.agent + item.kind + item.name)}
                 <li><span>{setupItemName(item)}</span><small>{sizeLabel(item.bytes)}</small></li>
@@ -428,6 +453,7 @@
             </ul>
             <p class="never">{NEVER_COPIED}</p>
             <p class="hint">Settings are copied field by field and a machine's other settings stay. An instruction file's text is replaced. {KEPT_ONLY_WHILE_COPYING} Read again after {when(review.expiresAt)}.</p>
+            {#if !review.source.savedId}
             <form class="save" onsubmit={(event) => { event.preventDefault(); void save() }}>
               <div class="field"><label for={`${id}-save-name`}>Save this setup on the controller</label>
                 <input id={`${id}-save-name`} type="text" maxlength="64" autocomplete="off" placeholder="Name" aria-label="Name" bind:value={saveName} disabled={saving} oninput={() => { saveClash = false; saveError = '' }} />
@@ -436,6 +462,7 @@
             </form>
             {#if saveError}<p class="error" role="alert">{saveError}{#if saveClash} <button class="btn quiet" type="button" disabled={saving} onclick={() => void save(true)}>Save over it</button>{/if}</p>{/if}
             {#if savedLine}<p class="hint" role="status">{savedLine} {SAVED_KEPT}</p>{/if}
+            {/if}
           </section>
 
           <section class="targets" aria-label="Other machines">

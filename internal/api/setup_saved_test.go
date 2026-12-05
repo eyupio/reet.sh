@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 func TestSetupSavedKeepsAReadWithoutReturningItsText(t *testing.T) {
@@ -106,4 +107,110 @@ func TestSetupSavedIsForWritersOnly(t *testing.T) {
 type httpRecord struct {
 	Code int
 	Body string
+}
+
+// saveReview saves the held read of review under name and returns the saved setup.
+func saveReview(t *testing.T, f *setupFleetAPI, review setupReview, name string) store.SavedSetup {
+	t.Helper()
+	w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/saved", fmt.Sprintf(`{"readId":%q,"name":%q}`, review.ReadID, name))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("save %q: %d %s", name, w.Code, w.Body.String())
+	}
+	var saved store.SavedSetup
+	if err := json.Unmarshal(w.Body.Bytes(), &saved); err != nil || saved.ID == "" {
+		t.Fatalf("saved: %+v %v", saved, err)
+	}
+	return saved
+}
+
+func TestSetupFleetCopiesASavedSetupWithoutReadingItsSource(t *testing.T) {
+	f := setupFleetFixture(t, 3)
+	f.connect(t, 0, machine(planFor(false)))
+	f.connect(t, 1, machine(planFor(false)))
+	saved := saveReview(t, f, f.review(t, 0, 1), "work")
+	f.mu.Lock()
+	before := len(f.calls)
+	f.mu.Unlock()
+	w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"savedId":%q}`, saved.ID))
+	if w.Code != http.StatusOK {
+		t.Fatalf("source: %d %s", w.Code, w.Body.String())
+	}
+	f.mu.Lock()
+	calls := append([]string(nil), f.calls[before:]...)
+	f.mu.Unlock()
+	for _, c := range calls {
+		if c == "machine0/read" {
+			t.Fatalf("the source was read: %v", calls)
+		}
+	}
+	var review struct {
+		setupReview
+		Source struct {
+			AgentID   string `json:"agentId"`
+			Host      string `json:"host"`
+			SavedID   string `json:"savedId"`
+			SavedName string `json:"savedName"`
+			ReadAt    int64  `json:"readAt"`
+		} `json:"source"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &review); err != nil {
+		t.Fatal(err)
+	}
+	if review.Source.SavedID != saved.ID || review.Source.SavedName != "work" || review.Source.Host != "machine0" || review.Source.ReadAt != saved.ReadAt {
+		t.Fatalf("source: %+v", review.Source)
+	}
+	states := map[string]setupMachine{}
+	for _, m := range review.Machines {
+		states[m.Host] = m
+	}
+	if len(states) != 3 || states["machine0"].State != "ready" || states["machine0"].Code == "same_machine" ||
+		states["machine1"].State != "ready" || states["machine2"].State != "excluded" || states["machine2"].Code != "offline" {
+		t.Fatalf("machines: %+v", review.Machines)
+	}
+	// A batch from the held read applies to the machine the setup came from as well.
+	code, batch, body := f.start(t, "setup_request_00300", review.ReadID, "", 0, 1)
+	if code != http.StatusCreated || len(batch.Members) != 2 {
+		t.Fatalf("start: %d %s", code, body)
+	}
+	for _, m := range batch.Members {
+		if m.State == "excluded" {
+			t.Fatalf("a member was left out: %+v", m)
+		}
+	}
+	if batch.SourceHost != "machine0" || batch.ReadAt != saved.ReadAt || batch.SourceAgentID != "" {
+		t.Fatalf("batch source: %+v", batch)
+	}
+	f.wait(t, batch.ID, "done")
+	// Exactly one of agentId and savedId.
+	for _, body := range []string{`{}`, fmt.Sprintf(`{"agentId":%q,"savedId":%q}`, f.agents[0].ID, saved.ID)} {
+		if w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", body); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"setup_request_invalid"`) {
+			t.Fatalf("body %s: %d %s", body, w.Code, w.Body.String())
+		}
+	}
+	if w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", `{"savedId":"nope"}`); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"setup_saved_not_found"`) {
+		t.Fatalf("unknown saved setup: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSetupFleetRefusesASavedSetupTodaysCheckRejects(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	f.connect(t, 1, machine(planFor(false)))
+	items := []terminalproto.SetupItem{setupTestItem("claude", "settings", "settings.json", "json", `{"model":"x"}`)}
+	raw, err := json.Marshal(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := f.st.SaveSetupFor(f.uid, "old", store.SetupBatchSource{Host: "machine0", ReadAt: 1}, raw, []byte(`[]`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.calls)
+	w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"savedId":%q}`, saved.ID))
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"setup_saved_invalid"`) ||
+		!strings.Contains(w.Body.String(), "That saved setup holds something this version of reet won't copy. Read the machine again and save it afresh.") {
+		t.Fatalf("old saved setup: %d %s", w.Code, w.Body.String())
+	}
+	if len(f.calls) != before {
+		t.Fatalf("a machine was asked: %v", f.calls[before:])
+	}
 }

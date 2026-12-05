@@ -48,6 +48,10 @@ export const SAVED_KEPT = 'A saved setup stays on the controller, and in its bac
 export function savedAsLine(name: string, host: string): string {
   return `Saved as ${name}. You can copy it later without ${host} being online.`
 }
+/** Said under "Copy from" when a saved setup is chosen. */
+export function savedSourceHint(host: string): string {
+  return `Uses the copy saved on the controller. ${host} does not need to be online.`
+}
 export function deleteSavedQuestion(name: string): string {
   return `Delete the saved setup ${name}? Machines keep the files they already have.`
 }

@@ -209,11 +209,12 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 	uid := s.uid(r)
 	var in struct {
 		AgentID string   `json:"agentId"`
+		SavedID string   `json:"savedId"`
 		Targets []string `json:"targets"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(r.Body, 16<<10))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&in); err != nil {
+	if err := decoder.Decode(&in); err != nil || (in.AgentID == "") == (in.SavedID == "") {
 		writeErrCode(w, http.StatusBadRequest, "setup_request_invalid", "", "Choose the machine to copy from.", "")
 		return
 	}
@@ -222,10 +223,15 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 		terminalError(w, err)
 		return
 	}
-	host, ok := hosts[in.AgentID]
-	if !ok {
-		writeErrCode(w, http.StatusNotFound, "machine_not_found", "agentId", "That machine isn't enrolled.", "")
-		return
+	// With a saved setup no machine is the source, so none is left out as it.
+	var host string
+	if in.SavedID == "" {
+		var ok bool
+		host, ok = hosts[in.AgentID]
+		if !ok {
+			writeErrCode(w, http.StatusNotFound, "machine_not_found", "agentId", "That machine isn't enrolled.", "")
+			return
+		}
 	}
 	var targets []string
 	seen := map[string]bool{}
@@ -246,46 +252,101 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusBadRequest, "setup_batch_empty", "targets", "Choose at most "+strconv.Itoa(maxBatchMachines)+" machines.", "")
 		return
 	}
-	caps, err := s.st.RemoteCapabilitiesFor(uid, in.AgentID)
-	if err != nil || !caps.Capabilities.SetupRead {
-		writeErrCode(w, http.StatusConflict, "setup_unsupported", "", "Update reet on that machine, and turn on its terminal access, to copy its setup.", "")
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), setuprun.ApplyTimeout)
-	result, err := s.terminals.SetupFleet(ctx, uid, in.AgentID, terminalproto.SetupFleet{Op: terminalproto.SetupOpRead})
-	cancel()
-	readAt := time.Now().UnixMilli()
-	if err != nil {
-		setupCallError(w, err, "Update reet on that machine to copy its setup.")
-		return
-	}
-	if result.State != terminalproto.SetupOK {
-		status, code, sentence := setupRefusal(result.Reason, result.Agent, result.Name)
-		s.event(uid, eventSource(r), "setup-read", "", map[string]any{"host": host, "state": result.State, "reason": result.Reason, "agent": result.Agent, "name": result.Name})
-		writeErrCode(w, status, code, "", sentence, "")
-		return
-	}
-	// The controller checks again: a credential anywhere refuses the whole
-	// read, naming the file but never the text.
-	if err := setup.CheckFleetItems(result.Items); err != nil {
-		var refusal *setup.FleetRefusal
-		reason, agent, name := terminalproto.SetupReasonInvalid, "", ""
-		if errors.As(err, &refusal) {
-			reason, agent, name = refusal.Reason, refusal.Agent, refusal.Name
+	var (
+		items  []terminalproto.SetupItem
+		source store.SetupBatchSource
+		saved  store.SavedSetup
+	)
+	if in.SavedID != "" {
+		var raw []byte
+		saved, raw, err = s.st.SavedSetupItemsFor(uid, in.SavedID)
+		if errors.Is(err, store.ErrSavedSetupNotFound) {
+			writeErrCode(w, http.StatusNotFound, "setup_saved_not_found", "savedId", "That saved setup doesn't exist any more.", "")
+			return
 		}
-		s.event(uid, eventSource(r), "setup-read", "", map[string]any{"host": host, "state": "refused", "reason": reason, "agent": agent, "name": name})
-		status, code, sentence := setupRefusal(reason, agent, name)
-		if reason == terminalproto.SetupReasonInvalid {
-			status, code, sentence = http.StatusBadGateway, "setup_read_invalid", "That machine sent setup reet can't copy."
+		if err != nil {
+			terminalError(w, err)
+			return
 		}
-		writeErrCode(w, status, code, "", sentence, "")
-		return
+		// An older release may have stored what today's check refuses.
+		if json.Unmarshal(raw, &items) != nil || setup.CheckFleetItems(items) != nil {
+			s.event(uid, eventSource(r), "setup-read", "", map[string]any{"host": saved.SourceHost, "state": "refused", "reason": terminalproto.SetupReasonInvalid, "saved": saved.Name})
+			writeErrCode(w, http.StatusUnprocessableEntity, "setup_saved_invalid", "savedId", "That saved setup holds something this version of reet won't copy. Read the machine again and save it afresh.", "")
+			return
+		}
+		host, source = saved.SourceHost, store.SetupBatchSource{Host: saved.SourceHost, ReadAt: saved.ReadAt}
+	} else {
+		caps, err := s.st.RemoteCapabilitiesFor(uid, in.AgentID)
+		if err != nil || !caps.Capabilities.SetupRead {
+			writeErrCode(w, http.StatusConflict, "setup_unsupported", "", "Update reet on that machine, and turn on its terminal access, to copy its setup.", "")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), setuprun.ApplyTimeout)
+		result, err := s.terminals.SetupFleet(ctx, uid, in.AgentID, terminalproto.SetupFleet{Op: terminalproto.SetupOpRead})
+		cancel()
+		readAt := time.Now().UnixMilli()
+		if err != nil {
+			setupCallError(w, err, "Update reet on that machine to copy its setup.")
+			return
+		}
+		if result.State != terminalproto.SetupOK {
+			status, code, sentence := setupRefusal(result.Reason, result.Agent, result.Name)
+			s.event(uid, eventSource(r), "setup-read", "", map[string]any{"host": host, "state": result.State, "reason": result.Reason, "agent": result.Agent, "name": result.Name})
+			writeErrCode(w, status, code, "", sentence, "")
+			return
+		}
+		// The controller checks again: a credential anywhere refuses the whole
+		// read, naming the file but never the text.
+		if err := setup.CheckFleetItems(result.Items); err != nil {
+			var refusal *setup.FleetRefusal
+			reason, agent, name := terminalproto.SetupReasonInvalid, "", ""
+			if errors.As(err, &refusal) {
+				reason, agent, name = refusal.Reason, refusal.Agent, refusal.Name
+			}
+			s.event(uid, eventSource(r), "setup-read", "", map[string]any{"host": host, "state": "refused", "reason": reason, "agent": agent, "name": name})
+			status, code, sentence := setupRefusal(reason, agent, name)
+			if reason == terminalproto.SetupReasonInvalid {
+				status, code, sentence = http.StatusBadGateway, "setup_read_invalid", "That machine sent setup reet can't copy."
+			}
+			writeErrCode(w, status, code, "", sentence, "")
+			return
+		}
+		items, source = result.Items, store.SetupBatchSource{AgentID: in.AgentID, Host: host, ReadAt: readAt}
 	}
 
-	read := setupRead{
-		uid: uid, source: store.SetupBatchSource{AgentID: in.AgentID, Host: host, ReadAt: readAt},
-		items: result.Items, machines: map[string]setupMachine{}, expires: time.Now().Add(setupReadTTL),
+	read := setupRead{uid: uid, source: source, items: items, machines: map[string]setupMachine{}, expires: time.Now().Add(setupReadTTL)}
+	machines := s.reviewSetup(r.Context(), uid, hosts, source.AgentID, items, targets)
+	for _, m := range machines {
+		read.machines[m.AgentID] = m
 	}
+	readID := terminalbroker.ID()
+	s.setupReads.put(readID, read)
+	views := make([]setupItemView, 0, len(items))
+	for _, item := range items {
+		views = append(views, setupItemView{Agent: item.Agent, Kind: item.Kind, Name: item.Name, Format: item.Format, Label: item.Label, Bytes: len(item.Content)})
+	}
+	sourceView := map[string]any{"agentId": source.AgentID, "host": host, "readAt": source.ReadAt}
+	if in.SavedID != "" {
+		sourceView["savedId"], sourceView["savedName"] = saved.ID, saved.Name
+	}
+	event := map[string]any{"host": host, "state": "ok", "items": len(views), "machines": len(machines)}
+	if in.SavedID != "" {
+		event["saved"] = saved.Name
+	}
+	s.event(uid, eventSource(r), "setup-read", "", event)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"readId":    readID,
+		"source":    sourceView,
+		"expiresAt": read.expires.UnixMilli(),
+		"items":     views,
+		"machines":  machines,
+	})
+}
+
+// reviewSetup asks each target for its plan, eight at a time, and returns one
+// answer per target in order. A target equal to sourceID is left out as the
+// machine the setup was read from; an empty sourceID leaves none out.
+func (s *server) reviewSetup(ctx context.Context, uid int64, hosts map[string]string, sourceID string, items []terminalproto.SetupItem, targets []string) []setupMachine {
 	machines := make([]setupMachine, len(targets))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 8)
@@ -295,27 +356,11 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			machines[i] = s.reviewSetupTarget(r.Context(), uid, hosts, in.AgentID, target, result.Items)
+			machines[i] = s.reviewSetupTarget(ctx, uid, hosts, sourceID, target, items)
 		}()
 	}
 	wg.Wait()
-	for _, m := range machines {
-		read.machines[m.AgentID] = m
-	}
-	readID := terminalbroker.ID()
-	s.setupReads.put(readID, read)
-	items := make([]setupItemView, 0, len(result.Items))
-	for _, item := range result.Items {
-		items = append(items, setupItemView{Agent: item.Agent, Kind: item.Kind, Name: item.Name, Format: item.Format, Label: item.Label, Bytes: len(item.Content)})
-	}
-	s.event(uid, eventSource(r), "setup-read", "", map[string]any{"host": host, "state": "ok", "items": len(items), "machines": len(machines)})
-	writeJSON(w, http.StatusOK, map[string]any{
-		"readId":    readID,
-		"source":    map[string]any{"agentId": in.AgentID, "host": host, "readAt": readAt},
-		"expiresAt": read.expires.UnixMilli(),
-		"items":     items,
-		"machines":  machines,
-	})
+	return machines
 }
 
 // reviewSetupTarget asks one target for its plan, or says plainly why it is
@@ -326,7 +371,7 @@ func (s *server) reviewSetupTarget(ctx context.Context, uid int64, hosts map[str
 		m.State, m.Code, m.Reason = "excluded", code, reason
 		return m
 	}
-	if agentID == sourceID {
+	if sourceID != "" && agentID == sourceID {
 		return exclude("same_machine", "That is the machine the setup was read from.")
 	}
 	if m.Host == "" {

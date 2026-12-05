@@ -170,6 +170,7 @@ test('every error code in the reference becomes a plain sentence', () => {
 test('a saved setup is named, kept and deleted in plain words', () => {
   assert.equal(f.SAVED_KEPT, 'A saved setup stays on the controller, and in its backups, until you delete it.')
   assert.equal(f.savedAsLine('work', 'Laptop'), 'Saved as work. You can copy it later without Laptop being online.')
+  assert.equal(f.savedSourceHint('Laptop'), 'Uses the copy saved on the controller. Laptop does not need to be online.')
   assert.equal(f.deleteSavedQuestion('work'), 'Delete the saved setup work? Machines keep the files they already have.')
   assert.equal(f.savedFilesLabel(1), '1 file')
   assert.equal(f.savedFilesLabel(3), '3 files')

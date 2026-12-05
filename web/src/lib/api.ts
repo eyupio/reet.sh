@@ -1680,17 +1680,6 @@ export async function getPrivateRevisions(id: string, signal?: AbortSignal): Pro
 
 export async function stopImport(id: string): Promise<ImportRequest> { return (await req(`/api/v2/skill-imports/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: json({}) })).json() }
 
-export type LibraryItem = {
-  id: string; name: string; itemType: string; status: string; contentState: string; problem?: string; revisionId?: string
-  /** For safe status changes: the version this view was read at. */
-  version?: number; published?: boolean; createdAt?: number; updatedAt?: number
-  /** The shelf details migration preserves (likes, lists, tags). */
-  metadata?: { liked?: boolean; bookmarked?: boolean; lists?: { id: number; name: string }[]; tags?: { id: number; name: string }[] }
-  aliases?: { kind: string; reference: string }[]
-}
-/** One saved version of an item: whether it became current or was kept beside the current one. */
-export async function setLibraryStatus(id: string, status: string, expectedVersion: number): Promise<LibraryItem> { return (await req(`/api/v2/library/${encodeURIComponent(id)}`, { method: 'PATCH', body: json({ status, expectedVersion }) })).json() }
-export async function getLibrary(): Promise<{ schemaVersion: number; items: LibraryItem[] }> { return (await req('/api/v2/library')).json() }
 /** One saved version of a library skill. kind is how it was saved: user or fork (written in reet), edit, original
  *  (fetched from its link), capture or import (kept from a machine, named by machine), use-version, or restore (put back). */
 export type SkillVersion = { revision: string; kind: string; reference?: string; machine?: string; derivedFrom?: string; digest: string; files: number; savedAt: number; current: boolean }

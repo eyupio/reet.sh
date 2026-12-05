@@ -46,7 +46,6 @@ export async function openWorkspace(browser, {width, height=812, theme='light', 
   if(path==='/api/ignored'||path==='/api/skill/ignore')return route.fulfill({status:410,json:{error:'This was part of the old sync, which is gone: every machine follows your library. Make a skill Active or Archived on the Skills page, and see each machine on the Sync page.'}})
   if(path==='/api/tags')return json({tags:[]})
   if(path==='/api/v2/lists')return json({lists:[],linkEnabled:false})
-  if(path==='/api/v2/library')return json({schemaVersion:1,items:[]})
   if(path==='/api/v2/sync')return json(sync)
   // The Sync page's read: no machine follows the library unless a test answers the route itself.
   if(path==='/api/v2/sync/skills')return json({machines:[],activity:[],work:noWork,active:0})

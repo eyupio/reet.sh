@@ -821,6 +821,11 @@ No tool turns on YOLO, gives Gaffer an outcome's decisions or merges anything it
 To watch an outcome, a client reads `reet_list_events` with `source=gaffer` and the `after` cursor, and reads the
 outcome again only when an event names it.
 
+A session reet starts for a Factory stage, or as a chat, is given no reet tools: reet passes it no MCP server. A worker
+cannot look up or load a skill by itself. It gets the skills its stage holds, in its opening prompt, and the skills
+installed on its machine for its agent. An agent you connect yourself under Account → MCP access is separate and has the
+tools that connection allows.
+
 Approving a merge needs one more permission. A stage's agent can use the same connection as your own client on its
 machine, and reet cannot tell the two apart, so a connection that may approve merges lets an agent approve its own
 work. Each management connection has a **May approve Factory merges** switch under **Account → MCP access**. It is off
@@ -838,7 +843,8 @@ client as the first 240 characters of its command; one that is longer can only b
 reet, where all of it is shown. A delivery decision names the commit, the criteria revision, the review revision and
 each criterion's status the client read, and is refused if any has changed, as a decision on the review card is.
 Browser WebMCP acts as you and needs no switch. Gaffer is not given these two tools: it decides for an outcome only when
-you gave it that outcome's decisions.
+you gave it that outcome's decisions. Nor is it given `reet_set_pipeline_stage` or `reet_choose_stage_skill`: it has
+no permission to choose the crew, so each would always be refused.
 
 A merge approval is for one start of the merge. If the merge stage fails to start on the machine, or you stop following
 the outcome, the approval is withdrawn: **Try again** brings the pipeline back to **Ready to merge**.

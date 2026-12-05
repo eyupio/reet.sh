@@ -104,7 +104,7 @@ installation.
 - **Reet built-in:** small, original, versioned instructions that need no install.
 - **Your library:** your Active saved skills, loaded from their current immutable
   revision when you review them. Long skills are available through the existing
-  installed skill workflow or MCP rather than being cut into a short message.
+  installed skill workflow, or to an agent you connect over MCP, rather than being cut into a short message.
 - **Curated source:** a researched upstream candidate, with a source link. It is
   discovery only; inspect its bundle and dependencies before adding it.
 - **Community:** metadata from deliberately public lists on this instance.
@@ -144,6 +144,11 @@ do not execute skills, install supporting files or record external agents as
 having followed the guidance. Existing agents without that MCP connection can
 use the session panel's ordinary prompt text. Reet does not silently configure
 an MCP connection or claim a terminal can report structured tool usage.
+
+A session reet starts for a Factory stage, or as a chat, is given no reet tools: reet passes it no MCP server. A worker
+cannot look up or load a skill by itself. It gets the skills its stage holds, in its opening prompt, and the skills
+installed on its machine for its agent. An agent you connect yourself under Account → MCP access is separate and has the
+tools that connection allows.
 
 ## Skill insights
 

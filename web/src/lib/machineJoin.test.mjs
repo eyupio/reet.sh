@@ -18,7 +18,7 @@ const joinSource = transpile('./machineJoin.ts')
 const join = await import(url(joinSource))
 const setup = await import(setupURL)
 const review = await import(reviewURL)
-const { reenrolCommand, MAX_MACHINE_NAME_BYTES, JOIN_WATCH_CAP_MS, validateMachineName, canonicalHost, joinCommands, joinBaseline, joinState, joinDelay } = join
+const { reenrolCommand, MAX_MACHINE_NAME_BYTES, JOIN_WATCH_CAP_MS, validateMachineName, canonicalHost, joinCommands, nextSteps, joinBaseline, joinState, joinDelay } = join
 
 const now = 1_800_000_000_000
 const DAY = 86_400_000
@@ -371,4 +371,10 @@ test('replacement connector waits for its own library report', () => {
 test('enrolling a machine again is one fixed command, with no file removal and no apply switch', () => {
   assert.equal(reenrolCommand(), 'reet agent enroll --again')
   assert.ok(!/rm |--allow-apply|--server|--env/.test(reenrolCommand()))
+})
+
+test('the one paste can also allow sessions', () => {
+  assert.equal(joinCommands('https://reet.example', 'studio', 'stable', true), joinCommands('https://reet.example', 'studio', 'stable') + ' --terminal')
+  assert.equal(nextSteps(true), 'Sessions are allowed on this machine. Install your agents there and sign in to them.')
+  assert.equal(nextSteps(false), 'To start sessions on this machine later, run reet agent terminal setup on it.')
 })

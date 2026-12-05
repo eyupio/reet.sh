@@ -30,9 +30,14 @@ export function validateMachineName(name: string): NameCheck {
 }
 
 /** Install, save the connection, then enrol and run: one paste. The name is quoted by the builders; no token appears. */
-export function joinCommands(site: string, name: string, channel: ReleaseChannel): string {
+export function joinCommands(site: string, name: string, channel: ReleaseChannel, terminal = false): string {
   const host = name.trim()
-  return `curl -fsSL https://raw.githubusercontent.com/eyupio/reet.sh/main/scripts/install.sh | sh -s --${channel === 'dev' ? ' --version dev' : ''} --server ${shellQuote(site)} --name ${shellQuote(host)}`
+  return `curl -fsSL https://raw.githubusercontent.com/eyupio/reet.sh/main/scripts/install.sh | sh -s --${channel === 'dev' ? ' --version dev' : ''} --server ${shellQuote(site)} --name ${shellQuote(host)}${terminal ? ' --terminal' : ''}`
+}
+
+/** What is still to do once the machine is ready: the dialog only knows whether the paste allowed sessions. */
+export function nextSteps(terminal: boolean): string {
+  return terminal ? 'Sessions are allowed on this machine. Install your agents there and sign in to them.' : 'To start sessions on this machine later, run reet agent terminal setup on it.'
 }
 
 /** Run on a machine that is already here to enrol it again in place: it asks for the code and keeps every local setting. */

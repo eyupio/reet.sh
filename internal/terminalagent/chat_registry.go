@@ -200,6 +200,7 @@ func (r *chatRegistry) setControls(id string, state terminalproto.ACPControls) b
 	if !ok {
 		return false
 	}
+	before := rec
 	rec.Model = state.Model
 	rec.Effort = ""
 	for _, o := range state.Options {
@@ -212,6 +213,10 @@ func (r *chatRegistry) setControls(id string, state terminalproto.ACPControls) b
 	}
 	if !r.valid(rec) {
 		return false
+	}
+	// Agents repeat option updates at every turn; an unchanged record is not rewritten.
+	if rec == before {
+		return true
 	}
 	rec.UpdatedAt = time.Now().UnixMilli()
 	r.chats[id] = rec
@@ -226,16 +231,16 @@ func (r *chatRegistry) setControls(id string, state terminalproto.ACPControls) b
 // overwritten by this older read.
 func (s *chatSupervisor) followAgentControls(cs *chatSession) {
 	s.mu.Lock()
-	process, changing := cs.process, cs.changing
+	process, busy := cs.process, cs.changing || cs.quiet
 	s.mu.Unlock()
 	controls, ok := process.(liveChatControls)
-	if !ok || changing || s.registry == nil {
+	if !ok || busy || s.registry == nil {
 		return
 	}
 	state := controls.Controls()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if cs.changing || !s.registry.setControls(cs.id, state) {
+	if cs.changing || cs.quiet || !s.registry.setControls(cs.id, state) {
 		return
 	}
 	cs.model = state.Model

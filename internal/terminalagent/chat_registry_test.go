@@ -358,14 +358,16 @@ func TestRegistryFollowsAModelTheAgentChangedItself(t *testing.T) {
 	sup.sessions[id] = cs
 	sup.mu.Unlock()
 	sup.registry.remember(chatRecord{ID: id, Title: "Chat", Tool: "opencode", Dir: home, Model: "sonnet", ACPSID: "ses_original000000000000000001"})
-	model := func() string {
-		for _, rec := range sup.registry.snapshot() {
+	// Read back from the file, as a restarted connector would.
+	read := func() chatRecord {
+		for _, rec := range newChatRegistry(sup.registry.path).snapshot() {
 			if rec.ID == id {
-				return rec.Model
+				return rec
 			}
 		}
-		return "missing"
+		return chatRecord{Model: "missing"}
 	}
+	model := func() string { return read().Model }
 	report := func(m string) {
 		proc.state = terminalproto.ACPControls{Model: m, Options: []terminalproto.ACPSetting{}}
 		sup.publish(cs, acpagent.Event{Kind: "settings"})
@@ -373,6 +375,12 @@ func TestRegistryFollowsAModelTheAgentChangedItself(t *testing.T) {
 	report("opus")
 	if got := model(); got != "opus" {
 		t.Fatalf("record model = %q after the agent changed it", got)
+	}
+	stamp := read().UpdatedAt
+	time.Sleep(5 * time.Millisecond) // UpdatedAt is in milliseconds
+	report("opus")
+	if read().UpdatedAt != stamp {
+		t.Fatal("an update that changed nothing rewrote the record")
 	}
 	report("not a model\n")
 	if got := model(); got != "opus" {
@@ -384,5 +392,12 @@ func TestRegistryFollowsAModelTheAgentChangedItself(t *testing.T) {
 	report("haiku")
 	if got := model(); got != "opus" {
 		t.Fatalf("an update during a set reet made wrote the record: %q", got)
+	}
+	sup.mu.Lock()
+	cs.changing, cs.quiet = false, true
+	sup.mu.Unlock()
+	report("haiku")
+	if got := model(); got != "opus" {
+		t.Fatalf("an update from a swapped-out process wrote the record: %q", got)
 	}
 }

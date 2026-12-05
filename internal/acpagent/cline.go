@@ -56,10 +56,17 @@ var Cline = Spec{
 	// Only the credential the CLI was verified to read. Provider redirects and
 	// other agents' keys are never inherited.
 	EnvAllowlist: []string{"CLINE_API_KEY"},
+	// reet-owned, so they are set after the allowlist and win: Cline neither
+	// reports telemetry nor updates itself under a chat.
+	ConfigEnv: clineConfigEnv,
 	// A provider failure that never reaches ACP is written to Cline's own log
 	// under CLINE_DIR, so the reason can be shown instead of a silent turn.
 	RecoverError: clineLogError,
 	RecoverLive:  clineLogError,
+}
+
+func clineConfigEnv(LaunchEnv) map[string]string {
+	return map[string]string{"CLINE_TELEMETRY_DISABLED": "1", "CLINE_NO_AUTO_UPDATE": "1"}
 }
 
 // clineLogError recovers the provider error Cline logged for a turn it ended

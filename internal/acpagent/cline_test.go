@@ -588,3 +588,31 @@ func TestClineAmbiguousProviderFailureForgetsTheCurrentSource(t *testing.T) {
 		})
 	}
 }
+
+// The two opt-outs reach the process Cline is started as, even though the
+// inherited environment is an allowlist that has neither name.
+func TestClineChatSetsItsOptOuts(t *testing.T) {
+	opts, _ := clineOptions(t, "cline")
+	dump := filepath.Join(t.TempDir(), "env")
+	wrapper := filepath.Join(t.TempDir(), "cline")
+	body := "#!/bin/sh\nenv > " + dump + "\nexec " + opts.Binary + " \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	opts.Binary = wrapper
+	session, err := Start(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	raw, err := os.ReadFile(dump)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := "\n" + string(raw)
+	for _, want := range []string{"\nCLINE_TELEMETRY_DISABLED=1\n", "\nCLINE_NO_AUTO_UPDATE=1\n"} {
+		if !strings.Contains(lines, want) {
+			t.Fatalf("missing %q in the Cline process environment:\n%s", strings.TrimSpace(want), raw)
+		}
+	}
+}

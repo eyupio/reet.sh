@@ -90,7 +90,7 @@ func TestLaunchArgvCopilotOptions(t *testing.T) {
 		if yolo {
 			want = append(want, "--allow-all")
 		}
-		want = append(want, "--reasoning-effort", "high", "--model", in.Model, "--interactive", in.Prompt)
+		want = append(want, "--no-auto-update", "--reasoning-effort", "high", "--model", in.Model, "--interactive", in.Prompt)
 		got, err := LaunchArgv(in, look)
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatal(got, err)
@@ -98,12 +98,12 @@ func TestLaunchArgvCopilotOptions(t *testing.T) {
 	}
 	for _, level := range []string{"low", "medium", "high"} {
 		got, err := LaunchArgv(terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "copilot", Effort: level}, look)
-		if want := []string{"/opt/fake/bin/copilot", "--reasoning-effort", level}; err != nil || !reflect.DeepEqual(got, want) {
+		if want := []string{"/opt/fake/bin/copilot", "--no-auto-update", "--reasoning-effort", level}; err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("effort %s: got %q, %v; want %q", level, got, err, want)
 		}
 	}
 	// With nothing chosen the CLI starts bare: its own interactive session.
-	if got, err := LaunchArgv(terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "copilot"}, look); err != nil || !reflect.DeepEqual(got, []string{"/opt/fake/bin/copilot"}) {
+	if got, err := LaunchArgv(terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "copilot"}, look); err != nil || !reflect.DeepEqual(got, []string{"/opt/fake/bin/copilot", "--no-auto-update"}) {
 		t.Fatal(got, err)
 	}
 }
@@ -165,7 +165,7 @@ func TestCopilotHasNoResumeArguments(t *testing.T) {
 		t.Fatal("copilot session id reached argv", argv, err)
 	}
 	for _, p := range Catalogue {
-		if p.ID == "copilot" && (len(p.ResumeArgs) > 0 || len(p.SessionArgs) > 0 || p.PromptPositional || len(p.SafeArgs) > 0 || p.ModelList != nil) {
+		if p.ID == "copilot" && (len(p.ResumeArgs) > 0 || len(p.SessionArgs) > 0 || p.PromptPositional || len(p.SafeArgs) != 1 || p.SafeArgs[0] != "--no-auto-update" || p.ModelList != nil) {
 			t.Fatalf("copilot preset gained an unmeasured argument: %#v", p)
 		}
 	}

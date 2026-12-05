@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -59,10 +60,10 @@ func TestLaunchArgvPresets(t *testing.T) {
 			{"/opt/fake/bin/agy", "--model", model, "--prompt-interactive", prompt},
 		},
 		"copilot": {
-			{"/opt/fake/bin/copilot"},
-			{"/opt/fake/bin/copilot", "--model", model},
-			{"/opt/fake/bin/copilot", "--interactive", prompt},
-			{"/opt/fake/bin/copilot", "--model", model, "--interactive", prompt},
+			{"/opt/fake/bin/copilot", "--no-auto-update"},
+			{"/opt/fake/bin/copilot", "--no-auto-update", "--model", model},
+			{"/opt/fake/bin/copilot", "--no-auto-update", "--interactive", prompt},
+			{"/opt/fake/bin/copilot", "--no-auto-update", "--model", model, "--interactive", prompt},
 		},
 	}
 	if len(cases) != len(launchPresets) {
@@ -503,5 +504,25 @@ func TestLaunchArgvOpenCodeSessionWithPrompt(t *testing.T) {
 	want := []string{"/opt/fake/bin/opencode", "--session", id, "--prompt", "p"}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q, %v; want %q", got, err, want)
+	}
+}
+
+// Copilot never downloads a newer CLI in a launch, with or without YOLO, a
+// model or an effort. It has no resume arguments, so there is no resume launch.
+func TestLaunchArgvCopilotNeverAutoUpdates(t *testing.T) {
+	look := fakeLookPath("copilot")
+	for _, in := range []terminalproto.Create{
+		{Title: "a", Cols: 80, Rows: 24, Tool: "copilot", Yolo: true},
+		{Title: "a", Cols: 80, Rows: 24, Tool: "copilot", Yolo: true, Model: "m", Effort: "high"},
+		{Title: "a", Cols: 80, Rows: 24, Tool: "copilot", Effort: "low"},
+		{Title: "a", Cols: 80, Rows: 24, Tool: "copilot", Model: "m", Effort: "medium", Prompt: "go"},
+	} {
+		got, err := LaunchArgv(in, look)
+		if err != nil || !slices.Contains(got, "--no-auto-update") {
+			t.Fatalf("%+v: %q, %v", in, got, err)
+		}
+		if in.Yolo && !slices.Contains(got, "--allow-all") {
+			t.Fatalf("yolo lost --allow-all: %q", got)
+		}
 	}
 }

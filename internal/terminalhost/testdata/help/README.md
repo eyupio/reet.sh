@@ -71,6 +71,9 @@ their own `$` lines. The capture establishes:
 - `--allow-all` ("Enable all permissions (equivalent to --allow-all-tools
   --allow-all-paths --allow-all-urls)"), the one argument a YOLO launch adds.
   `--yolo` is described in the same words; `--allow-all` is the one sent.
+- `--no-auto-update` (takes no value; "Disable downloading CLI updates
+  automatically"), sent in every launch so a terminal runs the version that was
+  measured.
 
 Resume is left off. `--continue` resumes "the most recent session, preferring
 one from the current branch, repository or directory", so it may open a

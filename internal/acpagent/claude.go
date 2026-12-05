@@ -30,14 +30,21 @@ var ClaudeCandidate = Spec{
 		{ID: "fast", Category: terminalproto.AgentOptionModelConfig, Values: []string{"on", "off"}},
 		{ID: "ultracode", Category: terminalproto.AgentOptionModelConfig, Values: []string{"on", "off"}},
 	},
-	// Only credentials the probe and the adapter source show it reads. Provider
-	// redirects (ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_USE_BEDROCK,
-	// CLAUDE_CODE_USE_VERTEX, CLAUDE_CONFIG_DIR, ANTHROPIC_MODEL) are never
+	// Only the variables the probe and the adapter source show it reads.
+	// Credentials are forwarded, along with the two Claude Code variables an
+	// organisation-scoped API key and the interactive client need: the custom
+	// headers carry the anthropic-workspace-id header such a key requires, and
+	// the entrypoint sets the client classification. Provider redirects
+	// (ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_USE_BEDROCK,
+	// CLAUDE_CODE_USE_VERTEX, CLAUDE_CONFIG_DIR, ANTHROPIC_MODEL) are still never
 	// inherited, so an ambient variable cannot send credentials to another host
 	// or change the configuration directory.
-	EnvAllowlist: []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
-	SessionMeta:  ClaudeSessionMeta,
-	ConfigEnv:    claudeConfigEnv,
+	EnvAllowlist: []string{
+		"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
+		"ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_ENTRYPOINT",
+	},
+	SessionMeta: ClaudeSessionMeta,
+	ConfigEnv:   claudeConfigEnv,
 	// A chosen model is applied by switching to it and reading the switch back.
 	// The adapter resets a model it does not know to "default" and says so in the
 	// reply, so the read-back catches that instead of trusting the request.

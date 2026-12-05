@@ -100,8 +100,10 @@ below); it is off for every account until then.
 - **Approvals.** A chat starts only in the adapter's `default` mode, which asks before it edits a file or runs a command; a
   session that starts in any other mode (`acceptEdits`, `plan`, `auto`) is refused rather than switched. Only the person's own
   Claude settings apply (`settingSources` is `user`): the folder's repository settings and hooks are ignored. Provider redirects
-  and a changed configuration directory are never inherited from the environment; the only credentials passed on are
-  `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`.
+  and a changed configuration directory are never inherited from the environment. The credentials passed on are
+  `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, plus the two Claude Code variables a machine may set:
+  `ANTHROPIC_CUSTOM_HEADERS`, which carries the `anthropic-workspace-id` header an organisation-scoped key requires, and
+  `CLAUDE_CODE_ENTRYPOINT`, which sets how Claude Code classifies the client.
 - **Model.** A chosen model is applied by switching to it and reading the switch back. The adapter resets a model it does not
   know to `default` and says so, so a start on such a model is refused instead of claiming it.
 - **Thinking level.** The live control reads the levels from the session's own list. The Start dialog, which has no session yet,

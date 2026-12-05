@@ -488,3 +488,47 @@ func TestSwitchWithTheChatOffNamesTheSetting(t *testing.T) {
 		t.Fatalf("err = %v, want ErrChatOff", err)
 	}
 }
+
+func TestSwitchCarriesTheEffortTheTargetTakes(t *testing.T) {
+	for _, tc := range []struct {
+		name, effort string
+		feature      bool
+		want         string
+	}{
+		{"carried", "high", true, "high"},
+		{"older machine", "high", false, ""},
+		{"no effort on the row", "", true, ""},
+		{"a level the TUI has no mapping for", "ultra", true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, _, uid, agent, machine := switchFixtureCaps(t, func(c *terminalproto.Capabilities) {
+				c.SessionMode, c.SessionModeAgents, c.SessionModeEffort, c.AgentsV2, c.Launch = true, true, tc.feature, true, true
+				c.Tools = []string{"claude", "opencode"}
+				c.ACPAgents = &[]terminalproto.ACPAgent{{Tool: "claude", Adapter: "claude-agent-acp", State: "available", MinimumVersion: "0.99.1", Model: true, Approval: true, History: true}}
+			})
+			machine.createID = "5d0a3b57-7c2e-4f58-9d1b-3b8a2c1e9f40"
+			profile, err := b.st.ProfileFor(uid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			profile.ChatAgents = map[string]bool{"claude": true}
+			if err := b.st.SaveProfileFor(uid, profile); err != nil {
+				t.Fatal(err)
+			}
+			s, err := b.Create(t.Context(), uid, agent, ID(), terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "claude", Structured: true, Trust: true, Dir: "/tmp"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := b.st.RecordTerminalControlsFor(uid, s.ID, "", tc.effort); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+				t.Fatal(err)
+			}
+			sent := machine.sent()
+			if got := sent[len(sent)-1].Body.(*terminalproto.SessionMode).Effort; got != tc.want {
+				t.Fatalf("effort sent = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

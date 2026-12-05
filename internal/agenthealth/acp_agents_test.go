@@ -174,7 +174,10 @@ func TestCapabilitiesReportSessionModeOnlyWithHistory(t *testing.T) {
 	if c.SessionModeAgents {
 		t.Fatal("session-mode-agents-v1 reported to a controller that did not advertise it")
 	}
-	negotiateFeatures(&claudeOnly, base+","+terminalproto.ACPAgentsFeature+","+terminalproto.ACPHistoryFeature+","+terminalproto.SessionModeFeature+","+terminalproto.SessionModeAgentsFeature+","+terminalproto.ChatGateFeature)
+	negotiateFeatures(&claudeOnly, base+","+terminalproto.ACPAgentsFeature+","+terminalproto.ACPHistoryFeature+","+terminalproto.SessionModeFeature+","+terminalproto.SessionModeAgentsFeature+","+terminalproto.SessionModeEffortFeature+","+terminalproto.ChatGateFeature)
+	if c := capabilitiesFor(claudeOnly, true, terminalproto.Ready); !c.SessionModeEffort || c.Validate() != nil {
+		t.Fatalf("session-mode-effort-v1 not reported once negotiated: %+v", c)
+	}
 	if c := capabilitiesFor(claudeOnly, true, terminalproto.Ready); !c.SessionModeAgents || c.Validate() != nil {
 		t.Fatalf("session-mode-agents-v1 not reported once negotiated: %+v", c)
 	}

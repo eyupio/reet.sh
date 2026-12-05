@@ -173,6 +173,13 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if terminalproto.ValidModel(s.Model) {
 		in.Model = s.Model
 	}
+	// Only a machine that negotiated the feature is sent the field, and only a level the target takes.
+	if caps.Capabilities.SessionModeEffort && terminalproto.ValidEffort(s.Effort) {
+		if to == terminalproto.SessionModeTerminal && terminalproto.ToolTakesEffortLevel(s.Tool, s.Effort) ||
+			to == terminalproto.SessionModeChat && caps.Capabilities.ACPLiveControls {
+			in.Effort = s.Effort
+		}
+	}
 	if terminalproto.ValidTitle(s.Title) {
 		in.Title = s.Title
 	}

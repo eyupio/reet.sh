@@ -111,6 +111,7 @@ type AgentConfig struct {
 	acpApproval        bool
 	sessionMode        bool
 	sessionModeAgents  bool
+	sessionModeEffort  bool
 	nativeView         bool
 	chatReattach       bool
 	chatReattachDetail bool
@@ -1152,6 +1153,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.nativeView = terminalproto.SupportsNativeView(advertised) && cfg.acp && cfg.launch
 	cfg.sessionMode = terminalproto.SupportsSessionMode(advertised) && cfg.acp && cfg.acpHistory && cfg.launch
 	cfg.sessionModeAgents = cfg.sessionMode && terminalproto.SupportsSessionModeAgents(advertised)
+	cfg.sessionModeEffort = cfg.sessionMode && terminalproto.SupportsSessionModeEffort(advertised)
 	// chat-reattach-v1 stands on chats and their history; it is never
 	// claimed without both.
 	cfg.chatReattach = terminalproto.SupportsChatReattach(advertised) && cfg.acp && cfg.acpHistory
@@ -1328,6 +1330,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.sessionModeAgents {
 		features = append(features, terminalproto.SessionModeAgentsFeature)
+	}
+	if cfg.sessionModeEffort {
+		features = append(features, terminalproto.SessionModeEffortFeature)
 	}
 	if cfg.chatReattach {
 		features = append(features, terminalproto.ChatReattachFeature)
@@ -1592,6 +1597,7 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		SessionMode: sessionMode,
 		// Only with SessionMode, so the flag never appears without it.
 		SessionModeAgents: sessionMode && cfg.sessionModeAgents,
+		SessionModeEffort: sessionMode && cfg.sessionModeEffort,
 		// Only on a connection that negotiated chat-reattach-v1, with chats and
 		// their history, and for an agent that can reopen its stored
 		// conversation: OpenCode, or one whose descriptor claims it.

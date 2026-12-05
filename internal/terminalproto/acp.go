@@ -101,6 +101,10 @@ const SessionModeFeature = "session-mode-v1"
 // every reviewed chat agent's terminal on a saved conversation. A connector without it is only asked for OpenCode.
 const SessionModeAgentsFeature = "session-mode-agents-v1"
 
+// SessionModeEffortFeature lets a switch carry the session's effort level (SessionMode.Effort) to the side it opens.
+// A connector without it is never sent the field.
+const SessionModeEffortFeature = "session-mode-effort-v1"
+
 // ChatReattachFeature lets a controller ask a machine to reconnect a lost or
 // crashed OpenCode chat in place (chat_reattach). A peer without it never
 // sends or receives the body.
@@ -194,6 +198,16 @@ func SupportsSessionMode(features string) bool {
 func SupportsSessionModeAgents(features string) bool {
 	for _, feature := range strings.Split(features, ",") {
 		if strings.TrimSpace(feature) == SessionModeAgentsFeature {
+			return true
+		}
+	}
+	return false
+}
+
+// SupportsSessionModeEffort reports whether the peer negotiated session-mode-effort-v1.
+func SupportsSessionModeEffort(features string) bool {
+	for _, feature := range strings.Split(features, ",") {
+		if strings.TrimSpace(feature) == SessionModeEffortFeature {
 			return true
 		}
 	}
@@ -452,6 +466,7 @@ type SessionMode struct {
 	Tool         string `json:"tool"`
 	Dir          string `json:"dir"`
 	Model        string `json:"model,omitempty"`
+	Effort       string `json:"effort,omitempty"`
 	Yolo         bool   `json:"yolo,omitempty"`
 	ACPSessionID string `json:"acpSessionId"`
 	Title        string `json:"title,omitempty"`
@@ -474,7 +489,7 @@ func (m SessionMode) valid() bool {
 		return false
 	}
 	return ValidACPSessionIDFor(m.Tool, m.ACPSessionID) && ValidDir(m.Dir) &&
-		(m.Model == "" || ValidModel(m.Model)) && (m.Title == "" || ValidTitle(m.Title))
+		(m.Model == "" || ValidModel(m.Model)) && (m.Title == "" || ValidTitle(m.Title)) && ValidEffort(m.Effort)
 }
 
 // ChatReattach asks the machine to start the tool's chat again with

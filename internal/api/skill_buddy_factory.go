@@ -71,7 +71,8 @@ func (s *server) addStageSkill(uid int64, st *gaffer.OutcomeStageInput, id strin
 	if len(st.Skills) >= gaffer.MaxStageSkills {
 		return
 	}
-	sk, err := s.buddyLoad(uid, id)
+	// A large skill is held by reference; the launch judges whether the stage's agent can read it.
+	sk, err := s.stageSkill(uid, id)
 	if err != nil {
 		return
 	}

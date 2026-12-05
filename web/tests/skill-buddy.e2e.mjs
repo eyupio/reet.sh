@@ -11,6 +11,7 @@ const tooLarge='This skill is too large for inline guidance. Use its installed v
 const switchedOff='Switched off since it was chosen. The stage still holds its copy; remove it if it should not be sent.'
 const unslop={id:'builtin:unslop',name:'Unslop',description:'Polish existing UX and UI while keeping the product character.',source:'builtin',revision:'reet-adaptation-1',reason:'Matches unslop, ux and ui in this task.',stage:'design',stages:['design','code','review'],instructions:'Inspect the UI. Preserve its character. Improve spacing, colour, icons, copy, type and layout. Check mobile, dark mode and keyboard access. Adapted from Unslop by Damir Sokolovsky, CC BY 4.0.'}
 const uncertain="Unslop is kept for this stage's next start, but could not be sent to the running session: The controller restarted during delivery. Check the conversation before retrying."
+const huge={id:'library:big-audit',name:'Big audit',description:'Audit every export line.',source:'personal',revision:'r1',reason:'Matches audit in this task.',stage:'test',stages:['test']}
 const review={...unslop,id:'builtin:review',name:'Review the real behaviour',stage:'review',revision:'1',instructions:'Trace changed behaviour and report concrete findings.'}
 const records=Array.from({length:12},(_,i)=>({scope:i<6?`factory:outcome:a:${i}`:`session:s${i}`,sessionId:`s${i}`,stage:['design','code','review','test'][i%4],skill:{...(i%3?unslop:review),state:i%4===0?'suggested':i%3===0?'prepared':i%2===0?'selected':'drafted'},at:now-i*3600000}))
 const status={version:'dev',commit:'fixture',db:{path:'/data/reet.db',size:1024},counts:{all:0},environments:[],events:[],skillsSh:true,topics:{},settings:{refreshEnabled:true,topicsEnabled:false,linkListsEnabled:false,rollupIndividual:false}}
@@ -30,6 +31,8 @@ try{
    // Unslop starts removed from the stage: it must still be listed and selectable again.
    '/api/v2/skill-buddy/recommendations':r=>{const body=r.postDataJSON();
     // The review stage was sent back: it holds a skill its earlier start already prepared, edited since.
+    // The test stage is offered a skill too large to paste: a Factory stage uses its installed copy.
+    if(body.stage===3)return{skills:[huge],stage:'test',editable:true,scope:'factory:outcome:a:3'}
     if(body.stage===2)return{skills:[{...review,instructions:undefined,state:'prepared',cannotLoad:switchedOff}],stage:'review',editable:true,scope:`factory:outcome:a:2`}
     // The code stage is in hand and running with a session: a choice reaches its next start, and a skill can be sent to the session.
     if(body.stage===0){const last=choices.filter(c=>c.stage===0&&['selected','sent','dismissed'].includes(c.action)).at(-1)
@@ -41,6 +44,8 @@ try{
     // The second may have reached the worker: the server says so with a code, and the page keeps the id again.
     if(body.action==='sent'&&lostSends.length===1){lostSends.push(body);return{status:409,json:{error:uncertain,code:'send_uncertain'}}}
     choices.push(body)
+    if(body.action==='inspect'&&body.skillId===huge.id)return{text:'Skill guidance — Big audit (personal, revision r1): use the Big audit skill, which is installed on this machine.',skill:{...huge,mode:'installed',files:3}}
+    if(body.action==='selected'&&body.skillId===huge.id)return{text:'',skill:{...huge,mode:'installed',state:'selected'}}
     if(body.action==='inspect'&&body.skillId==='builtin:review')return{text:'Trace changed behaviour, then report findings with evidence.',skill:{...review,revision:'2'},changed:true}
     return{text:unslop.instructions,skill:unslop}},
   }})
@@ -150,6 +155,19 @@ try{
   await expect(buddy.locator('.origin').first()).toHaveText('Reet built-in · Sent to the running session')
   expect(await w.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
   await w.page.screenshot({path:`${shots}/factory-sent-${width}-${theme}.png`,fullPage:true})
+  // A skill too large to paste is read as the installed copy it is used through, and can still be chosen.
+  await w.page.locator('.detail .stages button').nth(3).click()
+  await w.page.keyboard.press('Escape')
+  await expect(buddy.getByRole('heading',{name:'Skills for test'})).toBeVisible()
+  const big=buddy.getByRole('button',{name:'See skills',exact:true})
+  if(await big.count())await big.click()
+  await buddy.getByRole('button',{name:'Review skill',exact:true}).click()
+  await expect(buddy.getByText("This skill is used through its installed copy on the stage's machine: it is too large to paste, or it has files beside its SKILL.md.")).toBeVisible()
+  await expect(buddy.locator('.preview pre')).toHaveCount(0)
+  await buddy.getByRole('button',{name:'Use for this stage',exact:true}).click()
+  await expect(buddy.getByRole('status')).toContainText('Selected')
+  expect(choices.at(-1)).toMatchObject({outcomeId:outcome.id,pipeline:'a',stage:3,skillId:huge.id,action:'selected'})
+  await w.page.screenshot({path:`${shots}/factory-installed-${width}-${theme}.png`,fullPage:true})
   expect(w.errors).toEqual([])
   await w.context.close()
  }

@@ -101,7 +101,7 @@
     {/if}
     {#if preview}<div class="preview" role="region" aria-label={`Review ${preview.skill.name}`} tabindex="-1">
       <div class="preview-head"><strong>{preview.skill.name}</strong><button class="text-button" onclick={() => preview = null}>Close</button></div>
-      <pre>{preview.text}</pre>
+      {#if preview.skill.mode === 'installed'}<p class="hint">This skill is used through its installed copy on the stage's machine: it is too large to paste, or it has files beside its SKILL.md.</p>{:else}<pre>{preview.text}</pre>{/if}
       {#if preview.changed && answer?.editable && !disabled}<p class="hint">This skill has changed since it was chosen. This is its current guidance.</p><button class="btn" disabled={busy} onclick={() => preview && void choose(preview.skill)}>{busy ? 'Saving…' : 'Use the current version'}</button>
       {:else if (selected(preview.skill) || sendable(preview.skill)) && context.outcomeId}<p class="hint">These are the instructions selected for this stage</p>{#if answer?.live && answer?.editable && !disabled && sendable(preview.skill)}<button class="btn" disabled={busy} onclick={() => preview && void choose(preview.skill, false, true)}>{busy ? 'Sending…' : 'Send to the running session'}</button>{/if}
       {:else if preview.tooLong}<p class="hint">This skill is too long to add to a message. If it is installed on this machine, type / in the message box to use it.</p>

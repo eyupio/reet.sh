@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,6 +57,10 @@ type buddyPlace struct {
 	held                 []skillbuddy.Skill
 	own                  int
 	criteria             []string
+	// tool and agentID are the agent a Factory stage starts on and its
+	// outcome's machine, which decide whether a skill held by reference is
+	// within its reach.
+	tool, agentID string
 }
 
 func (s *server) buddyScope(uid int64, in buddyContext) (at buddyPlace, err error) {
@@ -124,6 +129,7 @@ func (s *server) buddyScope(uid int64, in buddyContext) (at buddyPlace, err erro
 				at.live, at.workerSession = true, p.SessionID
 			}
 			at.held = st.SkillGuidance
+			at.tool, at.agentID = cmp.Or(st.Tool, o.Tool), o.AgentID
 			at.own = len(st.Prompt) + len(st.Brief)
 			for _, c := range p.Criteria {
 				at.criteria = append(at.criteria, c.Text)
@@ -231,7 +237,7 @@ func (s *server) buddyLoad(uid int64, id string) (skillbuddy.Skill, error) {
 		return skillbuddy.Skill{}, err
 	}
 	if it.Status != store.SkillActive || it.ItemType != store.LibrarySkill || it.RevisionID == "" {
-		return skillbuddy.Skill{}, skillCannotLoad("This skill needs an Active saved copy in your library first.")
+		return skillbuddy.Skill{}, errSkillNotActive
 	}
 	rev, err := s.st.PrivateSkillRevisionFor(uid, it.BundleID, it.RevisionID)
 	if err != nil {
@@ -240,23 +246,41 @@ func (s *server) buddyLoad(uid int64, id string) (skillbuddy.Skill, error) {
 	for _, f := range rev.Files {
 		if f.Path == "SKILL.md" {
 			text := string(f.Data)
+			sk := skillbuddy.Skill{ID: id, Name: it.Name, Source: "personal", Revision: rev.ID, Files: len(rev.Files)}
 			if len(text) > 12000 {
-				return skillbuddy.Skill{}, skillCannotLoad("This skill is too large for inline guidance. Use its installed version through Skills.")
+				// Refused for pasting, as before, with the skill beside the refusal: a Factory stage uses it through
+				// the machine's installed copy (stageSkill), and every caller that checks the error first is unchanged.
+				sk.Mode = skillbuddy.ModeInstalled
+				return sk, skillCannotLoad("This skill is too large for inline guidance. Use its installed version through Skills.")
 			}
-			return skillbuddy.Skill{ID: id, Name: it.Name, Source: "personal", Revision: rev.ID, Instructions: text}, nil
+			sk.Instructions = text
+			return sk, nil
 		}
 	}
-	return skillbuddy.Skill{}, skillCannotLoad("This saved skill has no SKILL.md.")
+	return skillbuddy.Skill{}, errNoSkillFile
 }
+
+// errNoSkillFile is buddyLoad's refusal for a saved copy that has no SKILL.md.
+const errNoSkillFile skillCannotLoad = "This saved skill has no SKILL.md."
+
+// errSkillNotActive is buddyLoad's refusal for a library skill that is not Active, or has no saved copy.
+const errSkillNotActive skillCannotLoad = "This skill needs an Active saved copy in your library first."
 
 // buddyFlagUnloadable says on each recommendation why a choice of it would be
 // refused, so the page and a client are not offered a choice that fails: a
 // personal skill that cannot be loaded, and, on a Factory stage, a skill the
-// stage does not hold and has no room for.
+// stage does not hold and has no room for, or one held by reference that the
+// stage's agent cannot read on its machine.
 func (s *server) buddyFlagUnloadable(uid int64, skills []skillbuddy.Skill, at buddyPlace) {
+	// A Factory stage loads a large skill by reference rather than refusing it.
+	stage := strings.HasPrefix(at.scope, "factory:")
+	load := s.buddyLoad
+	if stage {
+		load = s.stageSkill
+	}
 	// A stage that cannot be changed, being done or archived, has no skill to remove or add, so what a skill
 	// would need room for is not said.
-	factory := strings.HasPrefix(at.scope, "factory:") && at.editable
+	factory := stage && at.editable
 	held := map[string]bool{}
 	size := 0
 	for _, sk := range at.held {
@@ -268,7 +292,7 @@ func (s *server) buddyFlagUnloadable(uid int64, skills []skillbuddy.Skill, at bu
 		var loaded skillbuddy.Skill
 		var err error
 		if skills[i].Source == "personal" {
-			if loaded, err = s.buddyLoad(uid, skills[i].ID); errors.As(err, &refused) {
+			if loaded, err = load(uid, skills[i].ID); errors.As(err, &refused) {
 				skills[i].CannotLoad = refused.Error()
 				continue
 			}
@@ -281,7 +305,13 @@ func (s *server) buddyFlagUnloadable(uid int64, skills []skillbuddy.Skill, at bu
 			continue
 		}
 		if skills[i].Source != "personal" {
-			loaded, err = s.buddyLoad(uid, skills[i].ID)
+			loaded, err = load(uid, skills[i].ID)
+		}
+		if err == nil && loaded.Mode == skillbuddy.ModeInstalled {
+			if why := s.stageSkillReach(uid, at.agentID, at.tool, loaded.Name); why != "" {
+				skills[i].CannotLoad = why
+				continue
+			}
 		}
 		if err == nil && !gaffer.GuidanceFits(at.own, at.criteria, size+len(skillbuddy.Prompt(loaded))) {
 			skills[i].CannotLoad = "Does not fit on this stage beside its instructions and other skills."
@@ -355,7 +385,7 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 		// and sends its copy, so the row says so rather than offering nothing.
 		for i := range recommendations {
 			if held[recommendations[i].ID] {
-				s.buddyMarkHeld(uid, &recommendations[i])
+				s.buddyMarkHeld(uid, &recommendations[i], at)
 			}
 		}
 		// A held skill the resolver did not suggest is listed from the stage.
@@ -369,7 +399,7 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 			}
 			sk.Instructions = ""
 			sk.State = heldState(byID[sk.ID].Skill.State)
-			s.buddyMarkHeld(uid, &sk)
+			s.buddyMarkHeld(uid, &sk, at)
 			recommendations = append(recommendations, sk)
 		}
 	} else {
@@ -389,23 +419,33 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, answer)
 }
 
-// buddyMarkHeld says on a held row why its skill is no longer available to load. A skill that is only too large
-// to paste is not marked: the stage holds it, and it still loads.
-func (s *server) buddyMarkHeld(uid int64, sk *skillbuddy.Skill) {
+// buddyMarkHeld says on a held row of a stage that can still be changed why
+// its skill is no longer available, or, for one held by reference, why the
+// stage's agent cannot read its installed copy. It marks only on a refusal of
+// the skill itself (switched off, no longer Active, gone from the library, or
+// a saved copy with no SKILL.md): any other error, such as storage that could
+// not be read, leaves the row as it is. The stage keeps its copy either way.
+func (s *server) buddyMarkHeld(uid int64, sk *skillbuddy.Skill, at buddyPlace) {
 	sk.CannotLoad = ""
-	_, err := s.buddyLoad(uid, sk.ID)
-	if err == nil {
+	if !at.editable {
+		// A done or archived stage has no Remove, so "remove it" would mislead.
 		return
 	}
+	loaded, err := s.stageSkill(uid, sk.ID)
 	var refused skillCannotLoad
-	if errors.As(err, &refused) && strings.HasPrefix(refused.Error(), "This skill is too large") {
-		return
-	}
-	if strings.HasPrefix(sk.ID, "builtin:") {
+	switch {
+	case err == nil && loaded.Mode == skillbuddy.ModeInstalled:
+		sk.CannotLoad = s.stageSkillReach(uid, at.agentID, at.tool, loaded.Name)
+	case err == nil:
+	case strings.HasPrefix(sk.ID, "builtin:") && errors.As(err, &refused):
 		sk.CannotLoad = "Switched off since it was chosen. The stage still holds its copy; remove it if it should not be sent."
-		return
+	case errors.Is(err, errNoSkillFile):
+		sk.CannotLoad = "Its saved copy in your library has no SKILL.md now. The stage still holds its copy; remove it if it should not be sent."
+	case errors.Is(err, store.ErrPrivateSkillMissing):
+		sk.CannotLoad = "No longer in your library. The stage still holds its copy; remove it if it should not be sent."
+	case errors.As(err, &refused):
+		sk.CannotLoad = "No longer Active in your library. The stage still holds its copy; remove it if it should not be sent."
 	}
-	sk.CannotLoad = "No longer Active in your library. The stage still holds its copy; remove it if it should not be sent."
 }
 
 // heldState is how a skill a stage holds reads: as its receipt says when that
@@ -432,9 +472,14 @@ func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {
 	if in.Action == "inspect" {
 		// The copy a stage holds is the stored one for a Factory stage; a
 		// receipt is the fallback, and what a session has.
+		// A Factory stage reads a large skill as the reference it would hold.
+		load := s.buddyLoad
+		if in.OutcomeID != "" {
+			load = s.stageSkill
+		}
 		var stored *skillbuddy.Skill
 		for i := range at.held {
-			if at.held[i].ID == in.SkillID && at.held[i].Instructions != "" {
+			if at.held[i].ID == in.SkillID && (at.held[i].Instructions != "" || at.held[i].Mode == skillbuddy.ModeInstalled) {
 				stored = &at.held[i]
 				break
 			}
@@ -458,7 +503,7 @@ func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {
 			// still be made, show its current text, so the person reads what
 			// choosing again would send.
 			if editable && in.SkillID != "" && stored.Revision != "" {
-				if current, e := s.buddyLoad(uid, in.SkillID); e == nil && current.Revision != stored.Revision {
+				if current, e := load(uid, in.SkillID); e == nil && current.Revision != stored.Revision {
 					writeJSON(w, 200, map[string]any{"text": skillbuddy.Prompt(current), "skill": current, "changed": true})
 					return
 				}
@@ -466,7 +511,7 @@ func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, map[string]any{"text": skillbuddy.Prompt(*stored), "skill": *stored})
 			return
 		}
-		sk, err := s.buddyLoad(uid, in.SkillID)
+		sk, err := load(uid, in.SkillID)
 		if err != nil {
 			code, problem := buddyLoadProblem(err)
 			writeErr(w, code, problem)
@@ -595,7 +640,12 @@ type buddyRefusal struct {
 // the receipt. The Factory page and reet_choose_stage_skill both make a stage's
 // choice through it.
 func (s *server) buddyApply(uid int64, in buddyContext, scope, stage string) (skillbuddy.Skill, string, *buddyRefusal) {
-	sk, err := s.buddyLoad(uid, in.SkillID)
+	load := s.buddyLoad
+	if in.OutcomeID != "" {
+		// A Factory stage holds a large skill by reference to the machine's installed copy.
+		load = s.stageSkill
+	}
+	sk, err := load(uid, in.SkillID)
 	if err != nil && in.Action == "dismissed" && in.OutcomeID != "" {
 		// A Factory stage's held copy is what Remove takes off, whether or not
 		// the skill still loads and whether or not a receipt was left for it.
@@ -637,14 +687,27 @@ func (s *server) buddyApply(uid int64, in buddyContext, scope, stage string) (sk
 		return sk, text, &buddyRefusal{code: 400, text: "Use this skill through the session's Skills picker; its instructions are too long for the composer."}
 	}
 	if in.OutcomeID != "" {
-		if _, e := s.st.GafferOutcomeFor(uid, in.OutcomeID); e != nil {
+		o, e := s.st.GafferOutcomeFor(uid, in.OutcomeID)
+		if e != nil {
 			return sk, text, &buddyRefusal{code: 404, text: "Outcome unavailable."}
+		}
+		// A skill held by reference is chosen only where the stage's agent reads
+		// its installed copy on the outcome's machine. The launch judges it again
+		// for the agent that starts.
+		if sk.Mode == skillbuddy.ModeInstalled && in.Action != "dismissed" {
+			for _, p := range o.Sessions {
+				if p.Key == in.Pipeline && in.Stage >= 0 && in.Stage < len(p.Stages) {
+					if why := s.stageSkillReach(uid, o.AgentID, cmp.Or(p.Stages[in.Stage].Tool, o.Tool), sk.Name); why != "" {
+						return sk, text, &buddyRefusal{code: 409, text: why}
+					}
+				}
+			}
 		}
 		changed, why := false, ""
 		// The controller records its own progress on the outcome as it runs, so
 		// the choice is applied to the record as it now stands, read again when
 		// the controller wrote in between; the stage is judged on that record.
-		e := store.ErrGafferOutcomeBusy
+		e = store.ErrGafferOutcomeBusy
 		for attempt := 0; errors.Is(e, store.ErrGafferOutcomeBusy) && attempt < 5; attempt++ {
 			o, err := s.st.GafferOutcomeFor(uid, in.OutcomeID)
 			if err != nil {

@@ -25,10 +25,27 @@ them. A Factory stage's suggestions stay open next to its plan.
 
 Select any stage in a pipeline to see suggestions for that stage, including
 stages that have not run yet. For a future pending stage, **Use for this stage**
-pins the reviewed guidance to its plan. Select up to two small skills, totalling
+pins the reviewed guidance to its plan. Select up to two skills, totalling
 6,000 bytes of formatted guidance. The stage's opening prompt includes them
 when it starts, with the existing stage boundary and merge policy retained.
 Changing a system skill later does not change instructions already selected.
+
+A library skill that is too large to paste (its guidance is over what a stage
+holds) or that has files beside its SKILL.md is used through its installed
+copy on the stage's machine. The opening prompt then names it and tells the
+worker to read its SKILL.md and the files beside it, in a line of a few hundred
+bytes; **Review skill** says so in place of the text. Such a skill is chosen
+only for a stage whose agent reads it on that machine: Claude Code from its own
+skills folder, Codex and Cline from the shared `.agents` folder, OpenCode from
+its own. Otherwise the row and the refusal say `<name> is not installed for
+<agent> on <machine> yet. Open Skills to see that machine's progress, then try
+again.` A stage run by Google Antigravity, or another agent reet does not yet
+check, cannot use one. A pin is attached when the plan is approved, before the
+stage's agent is known, so the check is made again each time the stage starts,
+for the agent that starts it (after a usage failover or a stage edit too): when
+that agent cannot read the copy, nothing is sent to the machine, the stage
+says why, and **Try again** works once Skills has installed it. A session, the
+pathway shelf and `reet_load_skill` still refuse a skill over 12,000 bytes.
 
 The panel lists what the stage holds, however the skill got there: chosen on
 the page, set by a pathway, or attached at approval from a pin, a tag or the
@@ -115,7 +132,10 @@ Two tools provide progressive loading:
    `reet_check_work_order` show which, by name and revision. A personal skill
    that cannot be loaded (its SKILL.md is over 12,000 bytes, is missing, or the
    copy is not Active) comes with `cannotLoad` saying why, and the Factory page
-   shows that reason in place of the **Review skill** button.
+   shows that reason in place of the **Review skill** button. On a Factory stage
+   a skill over 12,000 bytes is held by reference instead (see Factory stages):
+   its row carries `mode: "installed"` and `files`, and `cannotLoad` only when
+   the stage's agent cannot read the installed copy.
 2. `reet_load_skill`: fetch one selected system or Active personal skill's exact
    current instructions and revision.
 

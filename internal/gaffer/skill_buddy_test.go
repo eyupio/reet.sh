@@ -207,3 +207,46 @@ func TestAPathwayStageWithTooMuchForOnePromptIsNamed(t *testing.T) {
 		t.Fatalf("problems: %v", problems)
 	}
 }
+
+// A stage that holds a skill by reference names it on its launch, for the
+// agent the stage starts on now: the agent changed after the skill was
+// attached (here the stage was edited), and the launch carries the new one,
+// so the starter judges the installed copy's reach for it (Review Focus 4).
+func TestALaunchNamesTheSkillsHeldByReferenceForTheAgentThatStarts(t *testing.T) {
+	r := outcomeFixture(t)
+	in := pipelineInput(r, false)
+	big := skillbuddy.Skill{ID: "library:big", Name: "big-audit", Source: "personal", Revision: "r1", Mode: skillbuddy.ModeInstalled, Files: 3, State: "selected"}
+	in.Sessions[0].Stages[1].Skills = []skillbuddy.Skill{big}
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+	if first := r.starter.asked()[0]; len(first.InstalledSkills) != 0 {
+		t.Fatalf("the code stage holds no skill: %+v", first.InstalledSkills)
+	}
+	// The review stage's agent is changed after its skill was attached under OpenCode.
+	err = store.ErrGafferOutcomeBusy
+	for attempt := 0; errors.Is(err, store.ErrGafferOutcomeBusy) && attempt < 5; attempt++ {
+		var now store.GafferOutcome
+		if now, err = r.st.GafferOutcomeFor(r.p.UserID, created.ID); err != nil {
+			t.Fatal(err)
+		}
+		_, err = r.st.UpdateGafferOutcomeFor(r.p.UserID, now.ID, now.Revision, func(o *store.GafferOutcome) bool {
+			o.Sessions[0].Stages[1].Tool, o.Sessions[0].Stages[1].Model = "claude", ""
+			return true
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.s.stageHandedOver(r.p.UserID, code.ConversationID, "Endpoint and tests are committed on the branch.", "gaffer")
+	// The review stage is started: it is asked for whether or not it is then followed.
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.Stage == 1 && len(r.starter.asked()) >= 2 })
+	asked := r.starter.asked()
+	review := asked[len(asked)-1]
+	if review.Tool != "claude" || len(review.InstalledSkills) != 1 || review.InstalledSkills[0] != "big-audit" || !strings.Contains(review.Prompt, "use the big-audit skill, which is installed on this machine") {
+		t.Fatalf("review launch: tool %q skills %v", review.Tool, review.InstalledSkills)
+	}
+}

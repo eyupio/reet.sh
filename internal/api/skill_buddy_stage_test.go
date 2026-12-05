@@ -765,10 +765,55 @@ func TestAHeldSkillThatIsSwitchedOffIsMarked(t *testing.T) {
 	if cannot, _ := cannotLoadOf(t, read(o2), held.ID); cannot != "" {
 		t.Fatalf("a held library skill that loads is marked: %q", cannot)
 	}
+	// The resolver lists it too (it is pinned for the stage): that row is marked the same way.
+	if _, err := f.st.SaveSkillPreferencesFor(f.uid, skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{{SkillID: held.ID, Stage: "review"}}}); err != nil {
+		t.Fatal(err)
+	}
 	archiveLibrarySkill(t, f, held.ID)
 	want = "No longer Active in your library. The stage still holds its copy; remove it if it should not be sent."
 	if cannot, found := cannotLoadOf(t, read(o2), held.ID); !found || cannot != want {
 		t.Fatalf("archived: found %v %q", found, cannot)
+	}
+	// Marking changes nothing the stage holds: it still sends its copy.
+	for _, one := range []store.GafferOutcome{o, o2} {
+		now, _ := f.st.GafferOutcomeFor(f.uid, one.ID)
+		if g := now.Sessions[0].Stages[1].SkillGuidance; len(g) != 1 || g[0].Instructions == "" {
+			t.Fatalf("the stage's copy after marking: %+v", g)
+		}
+	}
+	// A done stage has no Remove, so it is not told to remove its skill.
+	done, err := f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(next *store.GafferOutcome) bool {
+		next.Sessions[0].Stages[1].State = "done"
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cannot, found := cannotLoadOf(t, read(done), "builtin:review"); !found || cannot != "" {
+		t.Fatalf("a done stage's held skill: found %v %q", found, cannot)
+	}
+}
+
+// A held skill that is too large to paste is held by reference: it is not
+// marked as gone, only, where the stage's agent cannot read its installed
+// copy, with why.
+func TestAHeldLargeSkillIsJudgedByItsReach(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	big := librarySkillWithFiles(t, f.st, f.uid, "big-audit", bigBody)
+	installOnMachine(t, f, f.agent.Host, "claude", "big-audit")
+	sk, err := f.srv.s.stageSkill(f.uid, big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ id, tool, want string }{
+		{strings.Repeat("3", 32), "claude", ""},
+		{strings.Repeat("4", 32), "opencode", "big-audit is not installed for OpenCode on " + f.agent.Host + " yet. Open Skills to see that machine's progress, then try again."},
+	} {
+		o := pendingStageOutcome(t, f, c.id, c.tool, sk)
+		_, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 1})
+		if cannot, found := cannotLoadOf(t, raw, big); !found || cannot != c.want {
+			t.Fatalf("%s: found %v %q", c.tool, found, cannot)
+		}
 	}
 }
 

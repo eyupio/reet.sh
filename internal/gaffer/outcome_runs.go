@@ -43,6 +43,11 @@ type OutcomeLaunch struct {
 	// order. Every agent the outcome starts is given all of them, not only the
 	// first. Older outcomes have none, which starts an agent as before.
 	Images []string
+	// InstalledSkills are the names of the stage's skills held by reference:
+	// the worker is told to use the copy installed on its machine, so the
+	// launch checks that the agent it starts reads one, and starts nothing
+	// when it does not.
+	InstalledSkills []string
 }
 
 // SessionStarter starts an approved session as its owner through the same
@@ -1756,6 +1761,11 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		stage := item.Stages[item.Stage]
 		launch.SkillScope = "factory:" + o.ID + ":" + item.Key + ":" + strconv.Itoa(item.Stage)
 		launch.RequestID, launch.Tool, launch.Model, launch.Provider = stage.RequestID, stage.Tool, stage.Model, stage.Provider
+		for _, sk := range stage.SkillGuidance {
+			if sk.Mode == skillbuddy.ModeInstalled {
+				launch.InstalledSkills = append(launch.InstalledSkills, sk.Name)
+			}
+		}
 		prompt, fits := stagePrompt(o, item, item.Stage)
 		if !fits {
 			// Sent cut, a skill would reach the worker half told: the stage says why it did not start.

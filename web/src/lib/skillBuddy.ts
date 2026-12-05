@@ -1,6 +1,6 @@
 import { terminalRequest } from './terminal/api'
 
-export type BuddySkill = { id: string; name: string; description: string; source: 'builtin' | 'personal' | 'community' | 'curated'; revision: string; reason: string; state?: string; instructions?: string; url?: string; cannotLoad?: string }
+export type BuddySkill = { id: string; name: string; description: string; source: 'builtin' | 'personal' | 'community' | 'curated'; revision: string; reason: string; state?: string; instructions?: string; url?: string; cannotLoad?: string; /** How many files its saved copy has, SKILL.md included. */ files?: number; /** 'installed' when a Factory stage uses it through the machine's installed copy, not pasted guidance. */ mode?: 'installed' }
 export type BuddyContext = { sessionId?: string; outcomeId?: string; pipeline?: string; stage?: number; task?: string }
 // nextStart: the stage is the one in hand and has started or is about to, so a choice reaches its next start only. live: it is running with a session a skill can be sent to. refusal: why a stage that cannot be changed cannot.
 export type BuddyAnswer = { skills: BuddySkill[]; stage: string; editable: boolean; nextStart?: boolean; live?: boolean; refusal?: string; scope: string; warnings?: string[]; usedDefault?: boolean }

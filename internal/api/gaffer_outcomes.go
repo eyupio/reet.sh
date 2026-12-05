@@ -897,6 +897,17 @@ func (o outcomeStarter) StartOutcomeSession(ctx context.Context, uid int64, in g
 		}
 		return "", "", errors.New(message)
 	}
+	// A stage that holds a skill by reference starts only on an agent that
+	// reads its installed copy on this machine; nothing is sent otherwise, and
+	// Try again works once Skills has installed it. A request already recorded
+	// is answered from its record.
+	if len(in.InstalledSkills) > 0 && !s.terminalCreateRecorded(uid, in.AgentID, in.RequestID) {
+		for _, name := range in.InstalledSkills {
+			if why := s.stageSkillReach(uid, in.AgentID, in.Tool, name); why != "" {
+				return "", "", errors.New(why)
+			}
+		}
+	}
 	// A later pipeline stage works in the folder its first stage was given and
 	// names no project: it is not a new project launch.
 	if in.ProjectID != "" && !s.terminalCreateRecorded(uid, in.AgentID, in.RequestID) {

@@ -976,3 +976,21 @@ func TestAScanLeavesItsSkillsToBeCopied(t *testing.T) {
 		t.Fatalf("desired: %+v", d)
 	}
 }
+
+func TestACopyThatFailedIsNotStartedAgainAtStart(t *testing.T) {
+	e := newCopyEnv(t)
+	r, _ := ref.Parse("vercel-labs/skills/find-skills")
+	if _, err := e.st.UpsertFor(e.uid, r, store.Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := e.st.LibraryFor(e.uid)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("library: %v %v", items, err)
+	}
+	if err := e.st.SetSkillCopyProblemFor(e.uid, items[0].ID, "The skill is no longer at its original link"); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := e.st.AccountsWithPendingSkillCopies(); err != nil || len(pending) != 0 {
+		t.Fatalf("pending accounts: %v %v", pending, err)
+	}
+}

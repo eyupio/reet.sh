@@ -148,3 +148,32 @@ func TestRetiredAgentDefaultsAreClearedWhenTheStoreOpens(t *testing.T) {
 		t.Fatalf("a retired default survived the upgrade: %+v %v", got, err)
 	}
 }
+
+func TestRetiredAgentIsClearedFromSavedPrompts(t *testing.T) {
+	s := newStore(t)
+	uid := projectUser(t, s, "a")
+	keep, err := s.SaveTerminalPromptFor(uid, "", TerminalPromptWrite{Title: "Keep", Body: "x", Tool: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := s.SaveTerminalPromptFor(uid, "", TerminalPromptWrite{Title: "Old", Body: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	execRetired(t, s, `UPDATE terminal_prompts SET tool='gemini' WHERE id=?`, old.ID)
+	for pass := 1; pass <= 2; pass++ {
+		if err := s.retireAgents(); err != nil {
+			t.Fatal(err)
+		}
+		list, err := s.TerminalPromptsFor(uid)
+		if err != nil || len(list) != 2 {
+			t.Fatal(list, err)
+		}
+		for _, p := range list {
+			want := map[string]string{keep.ID: "claude", old.ID: ""}[p.ID]
+			if p.Tool != want {
+				t.Fatalf("pass %d: %s has agent %q, want %q", pass, p.Title, p.Tool, want)
+			}
+		}
+	}
+}

@@ -171,6 +171,10 @@ func (s *server) sessionBacklogSave(w http.ResponseWriter, r *http.Request) {
 		bad("Choose an agent with Gaffer support. Folder trust applies only to an OpenCode or Google Antigravity chat.")
 		return
 	}
+	if !d.Chat && !terminalproto.ToolTakesEffortLevel(d.Tool, d.Effort) {
+		writeErrCode(w, 422, errInvalidField, "effort", "That agent doesn't take that effort.", "")
+		return
+	}
 	if d.Provider != "" && (!d.Chat || !terminalproto.ToolTakesProvider(d.Tool) || !terminalproto.ValidProvider(d.Provider)) {
 		writeErrCode(w, 422, errInvalidField, "provider", "Choose a Cline billing source only for a Cline Gaffer chat, or leave it to Cline’s own.", "")
 		return

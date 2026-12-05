@@ -262,3 +262,23 @@ func TestBacklogClineChatCarriesNoEffort(t *testing.T) {
 		t.Fatalf("the effort reached the launch: %+v", sent)
 	}
 }
+
+func TestBacklogRefusesAnEffortTheAgentHasNoMappingFor(t *testing.T) {
+	f := launchAPIFixture(t, clineProviderCaps(false))
+	item := func(tool, effort string, chat bool) map[string]any {
+		return map[string]any{"title": "Effort", "prompt": "Review the changes", "agentId": f.agent.ID, "dir": "/tmp", "tool": tool, "effort": effort, "chat": chat, "images": []any{}, "version": 0}
+	}
+	code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog", item("opencode", "high", false))
+	if code != 422 || out["field"] != "effort" {
+		t.Fatalf("opencode terminal with high: %d %s", code, raw)
+	}
+	for name, in := range map[string]map[string]any{
+		"no effort":        item("opencode", "", false),
+		"an effort it has": item("claude", "high", false),
+		"a chat":           item("opencode", "high", true),
+	} {
+		if code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog", in); code != 201 {
+			t.Fatalf("%s: %d %s", name, code, raw)
+		}
+	}
+}

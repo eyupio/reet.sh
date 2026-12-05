@@ -244,7 +244,7 @@ func (s *Store) ShelfSkillOfLibraryNameFor(userID int64, name string) (ref.Ref, 
 // for a skill reet installed. The twin's shelf row stays: deleting one can
 // retire a library item, and with no sightings it shows nowhere.
 func (s *Store) DropLocalTwinSightingsFor(userID int64, name, skillID string) error {
-	_, err := s.db.Exec(`DELETE FROM skill_envs WHERE skill_id=? AND env_id IN (
+	_, err := s.db.Exec(`DELETE FROM skill_envs WHERE lower(skill_id)=lower(?) AND env_id IN (
  SELECT e.id FROM environments e JOIN skill_envs own ON own.env_id=e.id AND own.skill_id=? WHERE e.user_id=?)`,
 		"local/"+name, skillID, userID)
 	return err

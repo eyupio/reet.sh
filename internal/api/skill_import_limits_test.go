@@ -149,9 +149,9 @@ func TestAScanMovesAnExistingTwinSightingToTheLibraryRow(t *testing.T) {
 		t.Fatalf("%d %s", code, text)
 	}
 	own, _, _ := e.st.GetFor(e.uid, "vercel-labs/skills/find-skills")
-	twin, _, _ := e.st.GetFor(e.uid, "local/find-skills")
+	twin, twinKept, _ := e.st.GetFor(e.uid, "local/find-skills")
 	groups, _ := e.st.FindDuplicatesFor(e.uid)
-	if len(own.Environments) != 1 || len(twin.Environments) != 0 || len(groups) != 0 {
-		t.Fatalf("envs=%d twin envs=%d duplicates=%d", len(own.Environments), len(twin.Environments), len(groups))
+	if len(own.Environments) != 1 || !twinKept || len(twin.Environments) != 0 || len(groups) != 0 {
+		t.Fatalf("envs=%d twin kept=%v twin envs=%d duplicates=%d", len(own.Environments), twinKept, len(twin.Environments), len(groups))
 	}
 }

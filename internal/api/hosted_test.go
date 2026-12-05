@@ -79,6 +79,8 @@ func TestHostedSkillsPublicationAndOwnership(t *testing.T) {
 		`property="og:image" content="` + srv.URL + `/og-image.png"`,
 		`"@type":"SoftwareSourceCode"`,
 		`"@type":"BreadcrumbList"`,
+		`"dateModified":"20`,
+		` · updated <time datetime="20`,
 		`href="/community"`,
 		`href="/skill-page.css"`,
 		`src="/skill-page.js"`,
@@ -509,8 +511,13 @@ func TestBuiltinSkillsServedPublicly(t *testing.T) {
 		if code != 200 || !strings.Contains(md, "description:") {
 			t.Fatalf("%s SKILL.md: %d", slug, code)
 		}
-		if code, _ := do(t, srv, "GET", "/eyupio/"+slug, ""); code != 200 {
+		code, page := do(t, srv, "GET", "/eyupio/"+slug, "")
+		if code != 200 {
 			t.Fatalf("%s page: %d", slug, code)
+		}
+		// A skill shipped in the binary has no saved update time: its page must not claim one ("updated 1 Jan 1970").
+		if strings.Contains(page, "1970") || strings.Contains(page, "dateModified") || strings.Contains(page, "updated <time") {
+			t.Errorf("%s page claims an update date it does not have", slug)
 		}
 	}
 	if code, _ := do(t, srv, "GET", "/eyupio/not-a-skill/SKILL.md", ""); code != 404 {

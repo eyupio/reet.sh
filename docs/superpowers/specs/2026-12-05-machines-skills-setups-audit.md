@@ -450,10 +450,10 @@ value: plan A and plan F's first task first (they decide whether skills and chat
 
 | Plan | File | Covers |
 | --- | --- | --- |
-| A | `docs/superpowers/plans/2026-12-05-audit-a-skills-reach-machines.md` | A, L-3, L-4, H-1 to H-4 |
-| B | `docs/superpowers/plans/2026-12-05-audit-b-library-and-import.md` | B, L-2 |
+| A | `docs/superpowers/plans/2026-12-05-audit-a-skills-reach-machines.md` | A, L-3, L-4, H-1 to H-5 |
+| B | `docs/superpowers/plans/2026-12-05-audit-b-library-and-import.md` | B, L-2, G-8 |
 | C | `docs/superpowers/plans/2026-12-05-audit-c-setups.md` | C |
-| D | `docs/superpowers/plans/2026-12-05-audit-d-skills-in-sessions.md` | D |
+| D | `docs/superpowers/plans/2026-12-05-audit-d-skills-in-sessions.md` | D, B-12 |
 | E | `docs/superpowers/plans/2026-12-05-audit-e-skills-in-the-factory.md` | E |
 | F | `docs/superpowers/plans/2026-12-05-audit-f-machines.md` | F, L-1 |
-| G | `docs/superpowers/plans/2026-12-05-audit-g-surfaces-and-clean-up.md` | G, A-6, A-16, B-13, B-18, C-15 |
+| G | `docs/superpowers/plans/2026-12-05-audit-g-surfaces-and-clean-up.md` | G, A-6, A-16, B-13, B-18, C-15, F-3, F-14, the dead route of D-6 |

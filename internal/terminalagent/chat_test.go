@@ -101,12 +101,17 @@ func (f *fakeChat) Done() <-chan struct{} { return f.done }
 type sent struct {
 	mu   sync.Mutex
 	msgs []terminalproto.Message
+	// after, when set, runs on the sender's goroutine once a message is recorded and before send returns.
+	after func(terminalproto.Message)
 }
 
 func (s *sent) send(_ context.Context, m terminalproto.Message) error {
 	s.mu.Lock()
 	s.msgs = append(s.msgs, m)
 	s.mu.Unlock()
+	if s.after != nil {
+		s.after(m)
+	}
 	return nil
 }
 func (s *sent) hasSession(state terminalproto.SessionState) bool {

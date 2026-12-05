@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/ref"
@@ -585,6 +586,24 @@ func (s *Store) SkillOriginFor(uid int64, item string) (origin, reference string
 		err = ErrPrivateSkillMissing
 	}
 	return
+}
+
+// FillSkillOriginFor records how a skill arrived (written, imported or machine)
+// and the reference it is a copy of, where the item has none of its own yet:
+// an import of a library from another reet carries them. Another value of
+// origin, or a reference that is too long or holds control characters, is
+// ignored.
+func (s *Store) FillSkillOriginFor(uid int64, item, origin, reference string) error {
+	switch origin {
+	case "written", "imported", "machine":
+	default:
+		origin = ""
+	}
+	if len(reference) > 2048 || !utf8.ValidString(reference) || strings.IndexFunc(reference, unicode.IsControl) >= 0 {
+		reference = ""
+	}
+	_, err := s.db.Exec(`UPDATE library_items SET origin=CASE WHEN origin='' THEN ? ELSE origin END,origin_ref=CASE WHEN origin_ref='' THEN ? ELSE origin_ref END WHERE user_id=? AND id=? AND item_type=? AND deleted_at=0`, origin, reference, uid, item, LibrarySkill)
+	return err
 }
 
 // AccountsWithPendingSkillCopies lists the accounts that hold a skill with no

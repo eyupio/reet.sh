@@ -18,8 +18,25 @@ test('a restore names the skills left out for a name the library already has', (
   )
 })
 
-test('the export says what the JSON backup leaves out', () => {
+test('an archive import says how many came back with their files', () => {
+  assert.equal(restoreNotice({ restored: 3, withFiles: 2, skipped: [] }), 'Restored 3 skills, 2 with their files')
+  assert.equal(restoreNotice({ restored: 1, withFiles: 1 }), 'Restored 1 skill, 1 with its files')
+  assert.equal(restoreNotice({ restored: 2, withFiles: 0 }), 'Restored 2 skills, none with their files')
+})
+
+test('an archive import names each skill whose files reet would not hold, and why', () => {
+  assert.equal(
+    restoreNotice({ restored: 1, withFiles: 1, skipped: ['beta'], refused: [{ name: 'leaky', reason: 'reet will not hold its file .env (credential or configuration path)' }] }),
+    'Restored 1 skill, 1 with its files. Left out 1 with a name your library already has: beta. Left out leaky: reet will not hold its file .env (credential or configuration path).',
+  )
+})
+
+test('the export says what each way out holds', () => {
   const page = readFileSync(new URL('./Tools.svelte', import.meta.url), 'utf8')
   assert.match(page, /JSON \(list of skills, no files\)/)
-  assert.match(page, /does not hold the skills' files/)
+  assert.match(page, /Archive with files \(\.tar\.gz\)/)
+  assert.match(page, /JSON does not hold the skills' files/)
+  assert.match(page, /The archive holds each skill's current files/)
+  assert.match(page, /Restore from an archive/)
+  assert.doesNotMatch(page, /—/)
 })

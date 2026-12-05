@@ -804,6 +804,17 @@ export async function exportAll(includeEvents = true, format: 'json' | 'md' | 'c
 export async function restoreAll(data: unknown): Promise<{ restored: number; skipped?: string[] }> {
   return (await req('/api/restore', { method: 'POST', body: json(data) })).json()
 }
+/** The library with each skill's current files, as the .tar.gz an import on another reet takes. */
+export async function exportLibraryArchive(): Promise<Blob> {
+  return (await req('/api/v2/skills/export')).blob()
+}
+/** What an archive import brought back: skills restored, how many with their files, names left out because the
+ *  library already has them, and skills whose files reet would not hold, each with why. */
+export type LibraryImport = { restored: number; withFiles: number; skipped: string[]; refused: { name: string; reason: string }[] }
+/** Sends the archive as it is. The marker header is what a form from another website cannot add. */
+export async function importLibraryArchive(file: Blob): Promise<LibraryImport> {
+  return (await req('/api/v2/skills/import', { method: 'POST', body: file, headers: { 'Content-Type': 'application/gzip', 'X-Reet-Import': '1' } })).json()
+}
 export async function listTokens(): Promise<{ tokens: APIToken[] }> {
   return (await req('/api/v2/tokens')).json()
 }

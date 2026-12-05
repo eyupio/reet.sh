@@ -166,6 +166,16 @@ func refusedFile(files []skillbundle.ContentFile) error {
 	return nil
 }
 
+// CheckRestoredSkillFiles runs the checks a save of name's files as a restored
+// copy runs (the file check on every file, the paths and the SKILL.md), and
+// saves nothing. An import that must land a skill whole or not at all asks it
+// first; the save itself still runs every check again.
+func CheckRestoredSkillFiles(name string, files []skillbundle.ContentFile) error {
+	base := ""
+	_, err := validatePrivateSkill(PrivateSkillWrite{RequestID: "restore_check_only", ExpectedBase: &base, Name: name, Origin: PrivateSkillOrigin{Kind: "restore"}, Files: files})
+	return err
+}
+
 func validatePrivateSkill(in PrivateSkillWrite) (skillbundle.Manifest, error) {
 	validBase := in.ExpectedBase != nil &&
 		(*in.ExpectedBase == "" || privateSkillID.MatchString(*in.ExpectedBase))

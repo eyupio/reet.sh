@@ -70,6 +70,8 @@ try {
    await expect(page.getByRole('heading',{name:'Ignored skills'})).toHaveCount(0)
    await expect(page.getByRole('button',{name:'Allow again'})).toHaveCount(0)
    await expect(page.getByRole('button',{name:'Restore from JSON'})).toBeVisible()
+   await expect(page.getByRole('button',{name:'Restore from an archive'})).toBeVisible()
+   await expect(page.getByLabel('Format').locator('option')).toHaveText(['JSON (list of skills, no files)','Archive with files (.tar.gz)','Markdown (as filtered above)','CSV (as filtered above)'])
    await expect(page.getByRole('heading',{name:'Keep a good find'})).toHaveCount(1)
    await expect(page.getByRole('button',{name:'Manage tags'})).toBeVisible()
    expect(errors).toEqual([])
@@ -110,6 +112,35 @@ try {
   await page.getByLabel('Format').selectOption('csv')
   await page.getByRole('button',{name:'Download'}).click()
   await expect.poll(() => asked).toEqual({format:'csv', tab:'liked', q:'seo', sort:'name', stage:'archived', tag:'4'})
+  expect(errors).toEqual([])
+  await context.close()
+ }
+
+ // The archive with files is a download of its own, and choosing one to restore sends the file as it is and says what came
+ // back, what was left out and why.
+ if (run('archive')) {
+  let exported = 0, sent = null
+  const {context,page,errors} = await open({width:1440,skills:[skill('code-review')],routes:{
+   '/api/v2/skills/export': () => { exported++; return {status:200,headers:{'Content-Type':'application/gzip'},json:{}} },
+   '/api/v2/skills/import': req => { sent = {method:req.method(), type:req.headers()['content-type'], marker:req.headers()['x-reet-import'], size:req.postDataBuffer()?.length}; return {restored:2, withFiles:1, skipped:['beta'], refused:[{name:'leaky', reason:'reet will not hold its file .env (credential or configuration path)'}]} },
+  }})
+  await page.goto(`${base}/skills`)
+  await page.getByRole('button',{name:/Show bookmarklets and tools/}).click()
+  await page.getByLabel('Format').selectOption('archive')
+  await expect(page.getByLabel('Include local history in the backup')).toHaveCount(0)
+  const download = page.waitForEvent('download')
+  await page.getByRole('button',{name:'Download'}).click()
+  expect((await download).suggestedFilename()).toBe('reet-library.tar.gz')
+  expect(exported).toBe(1)
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button',{name:'Restore from an archive'}).click()
+  await (await chooser).setFiles({name:'reet-library.tar.gz', mimeType:'application/gzip', buffer:Buffer.from('fixture archive')})
+  const confirm = page.getByRole('dialog',{name:'Restore this archive?'})
+  await expect(confirm).toContainText('Any other skill whose name your library already has is left out.')
+  expect(sent, 'nothing is sent before the restore is confirmed').toBe(null)
+  await confirm.getByRole('button',{name:'Restore'}).click()
+  await expect(page.getByRole('status').filter({hasText:'Restored 2 skills, 1 with its files. Left out 1 with a name your library already has: beta. Left out leaky: reet will not hold its file .env (credential or configuration path).'})).toBeVisible()
+  expect(sent).toEqual({method:'POST', type:'application/gzip', marker:'1', size:15})
   expect(errors).toEqual([])
   await context.close()
  }

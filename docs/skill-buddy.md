@@ -12,6 +12,10 @@ instructions. **Add to message** inserts editable text for you to read and send.
 In a native terminal, open **Suggested skills** in its toolbar. Suggestions open
 in a dialog so they do not take space from terminal output. Adding
 guidance inserts without Enter and retains the terminal's paste safeguards.
+A skill you have added shows **Read guidance** and **Remove**. If its guidance has
+changed since, reading it shows the current text with **Add to message** to add
+it again. **Remove** takes it off the session's list; text already in your
+message stays there.
 
 **Pause** stops suggestions for this work in this browser. **Resume** brings
 them back. A failure leaves your draft alone and offers retry.

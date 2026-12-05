@@ -410,6 +410,61 @@ func TestGuidanceAlreadyInTheDraftDoesNotSteerSuggestions(t *testing.T) {
 	}
 }
 
+func TestASessionCanAddASkillAgainAfterItsGuidanceChanges(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	code, session, body := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "opencode", "structured": true, "trust": true, "dir": "/tmp", "title": "Review security"}))
+	if code != 200 {
+		t.Fatalf("create %d %s", code, body)
+	}
+	choose := func(action, revision string) (int, map[string]any) {
+		code, out, _ := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", map[string]any{"sessionId": session["id"], "skillId": "builtin:review", "action": action, "revision": revision})
+		return code, out
+	}
+	code, out := choose("inspect", "")
+	if code != 200 {
+		t.Fatalf("first inspect %d %v", code, out)
+	}
+	old := out["skill"].(map[string]any)["revision"].(string)
+	if out["changed"] == true {
+		t.Fatalf("an unchosen skill reads as changed: %v", out)
+	}
+	if code, out = choose("drafted", old); code != 200 {
+		t.Fatalf("draft %d %v", code, out)
+	}
+	// Nothing has changed yet: the receipt and the library agree.
+	if code, out = choose("inspect", ""); code != 200 || out["changed"] == true {
+		t.Fatalf("an unchanged draft reads as changed %d %v", code, out)
+	}
+	var sk skillbuddy.Skill
+	for _, b := range skillbuddy.Builtins() {
+		if b.ID == "builtin:review" {
+			sk = b
+		}
+	}
+	sk.Instructions = "NEW ADMIN TEXT for review."
+	_, admin, _ := f.do(t, f.cookie, "GET", "/api/v2/admin/system-skills", nil)
+	if code, _, body = f.do(t, f.cookie, "PUT", "/api/v2/admin/system-skills", map[string]any{"version": admin["version"], "skill": sk}); code != 200 {
+		t.Fatalf("change the skill %d %s", code, body)
+	}
+	code, out = choose("inspect", "")
+	skill, _ := out["skill"].(map[string]any)
+	if code != 200 || out["changed"] != true || skill["revision"] == old || !strings.Contains(out["text"].(string), "NEW ADMIN TEXT") {
+		t.Fatalf("inspect %d %v", code, out)
+	}
+	if code, out = choose("drafted", skill["revision"].(string)); code != 200 {
+		t.Fatalf("add again %d %v", code, out)
+	}
+	if !strings.Contains(out["text"].(string), "NEW ADMIN TEXT") {
+		t.Fatalf("adding again gave the old text: %v", out)
+	}
+	if code, out = choose("inspect", ""); code != 200 || out["changed"] == true {
+		t.Fatalf("after adding again it still reads as changed %d %v", code, out)
+	}
+	if code, out = choose("dismissed", ""); code != 200 {
+		t.Fatalf("remove %d %v", code, out)
+	}
+}
+
 func TestReferencesForNamesOnlyAPersonalSkillWithANativeRow(t *testing.T) {
 	rows := []SessionSkill{{Name: "Long", Native: true, Invocation: "Use the Long skill."}, {Name: "other"}}
 	skills := []skillbuddy.Skill{{ID: "library:1", Name: "long", Source: "personal"}, {ID: "library:2", Name: "other", Source: "personal"},

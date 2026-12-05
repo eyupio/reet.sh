@@ -42,10 +42,14 @@
     try {
       const out = await chooseSkill(target, skill.id, remove ? 'dismissed' : target.outcomeId ? 'selected' : 'drafted', skill.revision, reference)
       if (key !== contextKey) return
-      // shortcut: a caller with no `fits` is only checked here, after the server holds "drafted"; give each such caller a `fits`.
-      if (!remove && !target.outcomeId && !(await oninsert?.(out.text))) { error = noRoom; return }
+      if (!remove && !target.outcomeId && !(await oninsert?.(out.text))) {
+        // Nothing reached the message, so no receipt should say it did.
+        try { await chooseSkill(target, skill.id, 'dismissed') } catch { /* the list is read again below */ }
+        if (key === contextKey) { error = fits ? noRoom : 'Nothing was inserted. Check the session, then add the skill again.'; await load(target) }
+        return
+      }
       preview = null
-      note = remove ? 'Removed from this stage.' : target.outcomeId ? 'Selected. These instructions will travel with this stage when it starts.' : 'Added to your message. Read it, then send when ready.'
+      note = remove ? target.outcomeId ? 'Removed from this stage.' : "Removed from this session's list. Text already in your message stays there." : target.outcomeId ? 'Selected. These instructions will travel with this stage when it starts.' : 'Added to your message. Read it, then send when ready.'
       await load(target)
     } catch (e) { if (key === contextKey) error = e instanceof Error ? e.message : 'That choice could not be saved.' }
     finally { busy = false }
@@ -73,7 +77,7 @@
           <article class:chosen={selected(skill)}>
             <div class="skill-info"><span class="origin">{sourceName(skill.source) + (selected(skill) ? ` · ${receiptName(skill.state)}` : '')}</span><h4>{skill.name}</h4><p>{skill.reason}</p>{#if skill.cannotLoad && !selected(skill)}<p>{skill.cannotLoad}</p>{/if}</div>
             {#if skill.source === 'community' || skill.source === 'curated'}<a class="btn quiet small" href={skill.url || '/community'}>Explore</a>
-            {:else if selected(skill) && context.outcomeId && answer?.editable}<button class="text-button" disabled={busy || disabled} onclick={() => void inspect(skill)}>Read guidance</button><button class="text-button" disabled={busy || disabled} onclick={() => void choose(skill, true)}>Remove</button>
+            {:else if answer?.editable && (selected(skill) && context.outcomeId || skill.state === 'drafted' && !context.outcomeId)}<button class="text-button" disabled={busy || disabled} onclick={() => void inspect(skill)}>Read guidance</button><button class="text-button" disabled={busy || disabled} onclick={() => void choose(skill, true)}>Remove</button>
             {:else if skill.cannotLoad && skill.reference && !selected(skill) && context.sessionId && answer?.editable}<button class="btn quiet small" disabled={busy || disabled} onclick={() => void choose(skill, false, true)}>Insert its name</button>
             {:else if !skill.cannotLoad || selected(skill)}<button class="btn quiet small" disabled={busy || disabled} onclick={() => void inspect(skill)}>{selected(skill) ? 'Read guidance' : 'Review skill'}</button>{/if}
           </article>
@@ -84,7 +88,8 @@
     {#if preview}<div class="preview" role="region" aria-label={`Review ${preview.skill.name}`} tabindex="-1">
       <div class="preview-head"><strong>{preview.skill.name}</strong><button class="text-button" onclick={() => preview = null}>Close</button></div>
       <pre>{preview.text}</pre>
-      {#if preview.changed && answer?.editable && !disabled}<p class="hint">This skill has changed since it was chosen. This is its current guidance.</p><button class="btn" disabled={busy} onclick={() => preview && void choose(preview.skill)}>{busy ? 'Saving…' : 'Use the current version'}</button>
+      {#if preview.changed && !context.outcomeId}<p class="hint">This skill changed since you added it. This is its current guidance.</p>{/if}
+      {#if preview.changed && context.outcomeId && answer?.editable && !disabled}<p class="hint">This skill has changed since it was chosen. This is its current guidance.</p><button class="btn" disabled={busy} onclick={() => preview && void choose(preview.skill)}>{busy ? 'Saving…' : 'Use the current version'}</button>
       {:else if selected(preview.skill) && context.outcomeId}<p class="hint">These are the instructions selected for this stage</p>
       {:else if preview.tooLong}<p class="aside">This skill is too long to add as text.</p>
         {#if preview.skill.reference && answer?.editable && !disabled}<p class="aside">Its name asks the agent to use the copy installed on this machine.</p><button class="btn" disabled={busy} onclick={() => preview && void choose(preview.skill, false, true)}>{busy ? 'Saving…' : 'Insert its name'}</button>

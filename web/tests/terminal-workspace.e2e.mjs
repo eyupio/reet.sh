@@ -294,6 +294,10 @@ try{
  await page.getByRole('button',{name:'Suggested skills',exact:true}).click()
  const suggestions=page.getByRole('dialog',{name:'Suggested skills',exact:true})
  await expect(suggestions.getByRole('heading',{name:'Unslop',exact:true})).toBeVisible()
+ // What the person is working on goes with the next request for suggestions.
+ const asked=page.waitForRequest(r=>new URL(r.url()).pathname==='/api/v2/skill-buddy/recommendations'&&r.postDataJSON().task==='review the login form')
+ await suggestions.getByLabel('What are you working on?').fill('review the login form')
+ await asked
  await suggestions.getByRole('button',{name:'Close Suggested skills',exact:true}).click()
  await expect(suggestions).toHaveCount(0)
  expect(websockets).toBe(socketsBeforeSkills);expect(inputs.length).toBe(inputsBeforeSkills)

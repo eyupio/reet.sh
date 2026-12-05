@@ -11,7 +11,7 @@
  import { PromptMenu } from './prompts/promptMenu.svelte'
  import type { TerminalPrompt } from './terminal/api'
  import { CATALOGUE } from './catalogue'
- import { launchEfforts, effortHelp } from './terminal/launchOptions'
+ import { launchEfforts, effortHelp, launchSource } from './terminal/launchOptions'
  import { chatAdapterHint, chatAdapterInstall, HINTED_TOOLS } from './chatAdapter'
  import { accountFor, startHint, type MachineAccounts } from './agentAccounts'
  import { machineAccounts } from './terminal/api'
@@ -350,7 +350,7 @@
  function cancelYolo() { yoloOpen = false; yoloChosen = false; void focusAfter(() => yoloRadio) }
  function startYolo() { if (!yoloCanStart(yoloGateList)) return; yoloChosen = true; yoloOpen = false; edited() }
  // While a request is held, the line says what was asked for, not what the current machine list would offer.
- const sentence = $derived(operation ? launchSentence(operation.launch.tool, operation.launch.dir ?? '', operation.host, !!operation.launch.prompt, !!operation.launch.structured, operation.launch.provider ?? '') : machine && chosenTool ? launchSentence(chosenTool, dir, machine.host, prompt !== '', structured, sourceShown ? chosenSource : '') : '')
+ const sentence = $derived(operation ? launchSentence(operation.launch.tool, operation.launch.dir ?? '', operation.host, !!operation.launch.prompt, !!operation.launch.structured, operation.launch.provider ?? '') : machine && chosenTool ? launchSentence(chosenTool, dir, machine.host, prompt !== '', structured, launchSource(chosenTool, structured, machine.capabilities, chosenSource)) : '')
 
  // The machine's list follows the machine and agent. A read failure is a status line: suggestions, Other and Start stay.
  function failedModels(tool: string, sentence: string, previous: MachineModels | null): MachineModels {
@@ -631,7 +631,8 @@
    if (structured) { launch.structured = true; if (chatNeedsTrust(chosenTool)) launch.trust = true }
    if (model) launch.model = model
    if (effort) launch.effort = effort as NonNullable<LaunchRequest['effort']>
-   if (sourceShown && chosenSource) launch.provider = chosenSource
+   const provider = launchSource(chosenTool, structured, machine?.capabilities, chosenSource)
+   if (provider) launch.provider = provider
    if (dir) launch.dir = dir
    if (prompt) launch.prompt = prompt
    if (yoloChosen && !yoloWhy) launch.yolo = true

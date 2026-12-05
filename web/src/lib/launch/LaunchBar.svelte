@@ -752,7 +752,7 @@
       keptProjects = [...projects]
       if (picked.length > 1) operation = { kind: 'run', body: toSelectionRun(choice, crypto.randomUUID()) }
       else {
-        const req = toCreate(choice, one, crypto.randomUUID(), crypto.randomUUID().replaceAll('-', ''), profile)
+        const req = toCreate(choice, one, crypto.randomUUID(), crypto.randomUUID().replaceAll('-', ''), profile, machines?.find(m => m.agentId === one!.host)?.capabilities)
         if (attachments.length) {
           // The image goes to the machine before the session exists; its path joins the opening prompt.
           busy = true; phase = 'upload'; hadImages = true; failed = false

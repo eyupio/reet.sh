@@ -211,3 +211,34 @@ func TestSessionBacklogIdeaIsAPlaceholderThatCannotStart(t *testing.T) {
 		t.Fatalf("promoted start: %d %s", code, raw)
 	}
 }
+
+func TestBacklogItemTakesAProviderOnlyForAClineChat(t *testing.T) {
+	f := launchAPIFixture(t, clineProviderCaps(true))
+	item := func(extra map[string]any) map[string]any {
+		in := map[string]any{"title": "Source", "prompt": "Review the changes", "agentId": f.agent.ID, "dir": "/tmp", "tool": "cline", "chat": true, "images": []any{}, "version": 0}
+		for k, v := range extra {
+			in[k] = v
+		}
+		return in
+	}
+	for name, in := range map[string]map[string]any{
+		"not a chat":      item(map[string]any{"chat": false, "provider": "cline-pass"}),
+		"not Cline":       item(map[string]any{"tool": "codex", "provider": "cline-pass"}),
+		"not a valid one": item(map[string]any{"provider": "bad source"}),
+	} {
+		code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog", in)
+		if code != 422 || out["field"] != "provider" {
+			t.Fatalf("%s: %d %s", name, code, raw)
+		}
+	}
+	code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog", item(map[string]any{"provider": "cline-pass"}))
+	if code != 201 || out["provider"] != "cline-pass" {
+		t.Fatalf("save: %d %s", code, raw)
+	}
+	if code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog/"+out["id"].(string)+"/start", map[string]any{"version": out["version"], "prompt": out["prompt"]}); code != 200 {
+		t.Fatalf("start: %d %s", code, raw)
+	}
+	if sent := f.sent(); len(sent) != 1 || sent[0].Provider != "cline-pass" {
+		t.Fatalf("the source did not reach the launch: %+v", sent)
+	}
+}

@@ -30,6 +30,12 @@ export function reportedEfforts(tool: string, caps: Capabilities | undefined): s
   return selector ? ['', ...new Set(selector.values.filter(value => value && value !== 'default'))] : ['']
 }
 
+/** The source a Gaffer start carries: the saved default, only for a Cline chat on a machine that negotiated sources.
+ * Every start (Start dialog, launch bar, backlog composer) decides it here. */
+export function launchSource(tool: string, structured: boolean, caps: Capabilities | undefined, source: string): string {
+ return tool === 'cline' && structured && caps?.acpProvider === true ? source : ''
+}
+
 export function effortHelp(tool: string, caps: Capabilities | undefined, chat: boolean): string {
  if (!chat) return effortChoices(tool).length > 1 ? 'Use the agent default, or choose its thinking effort.' : 'This agent’s terminal interface uses its own effort.'
  if (!caps?.acpStartOptions) return 'Update reet on this machine to choose Gaffer effort before starting.'

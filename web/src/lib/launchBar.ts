@@ -1,8 +1,8 @@
 import type { Profile, YoloSetting } from './api'
-import type { BranchesResult, FolderProject, LaunchRequest, TerminalMachine, TerminalSession } from './terminal/api'
+import type { BranchesResult, Capabilities, FolderProject, LaunchRequest, TerminalMachine, TerminalSession } from './terminal/api'
 import { chatNeedsTrust, isChatTool, readiness, structuredAgent } from './terminal/api'
 import { CATALOGUE, agentChoices } from './catalogue'
-import { launchEfforts } from './terminal/launchOptions'
+import { launchEfforts, launchSource } from './terminal/launchOptions'
 import { effortChoices, resolveLaunchDefaults, type ModelFavourite } from './models'
 import { MAX_PROMPT_BYTES, cleanModel, codeSentence, promptTitle, refusalText, titleFor, titleOriginFor, toolName, validateModel, validatePrompt } from './agentLaunch'
 import { hostLabel } from './projects'
@@ -34,7 +34,7 @@ export type LaunchChoice = {
 }
 /** The person's launch defaults from the profile (`defaultBaseBranch`, `worktreesByDefault`, which is true when absent,
  *  and `pullLatestByDefault`, which is false when absent). */
-export type LaunchDefaults = Partial<Pick<Profile, 'defaultBaseBranch' | 'worktreesByDefault' | 'pullLatestByDefault' | 'defaultTool' | 'defaultModel' | 'defaultEffort'>>
+export type LaunchDefaults = Partial<Pick<Profile, 'defaultBaseBranch' | 'worktreesByDefault' | 'pullLatestByDefault' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultClineSource'>>
 export type LaunchProject = Pick<FolderProject, 'id' | 'name' | 'host' | 'machine' | 'dir' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo'>
 export type LaunchMachine = Pick<TerminalMachine, 'agentId' | 'host' | 'ready' | 'capabilities'>
 /** One piece of the sentence: a named slot is a button; slot '' is a plain word between them. */
@@ -358,7 +358,7 @@ export function defaultTitle(prompt: string, fallback = ''): string {
  * One session's create request. `base` only as `baseFor` gives it (pass the profile for several projects), `effort` only for an agent that
  * takes it, `yolo` only when chosen; nothing else is added. The project folder is sent as it is, whatever its name.
  */
-export function toCreate(choice: LaunchChoice, project: LaunchProject | null, requestId: string, runToken: string, profile: LaunchDefaults = {}): LaunchCreate {
+export function toCreate(choice: LaunchChoice, project: LaunchProject | null, requestId: string, runToken: string, profile: LaunchDefaults = {}, caps?: Capabilities): LaunchCreate {
   const chat = choice.chat === true && isChatTool(choice.agent)
   const launch: LaunchRequest = { tool: choice.agent }
   if (chat) { launch.structured = true; if (choice.trust === true && chatNeedsTrust(choice.agent)) launch.trust = true }
@@ -374,6 +374,8 @@ export function toCreate(choice: LaunchChoice, project: LaunchProject | null, re
     if (base) launch.base = base
   }
   if (choice.effort && (chat || takesEffort(choice.agent))) launch.effort = choice.effort
+  const provider = launchSource(choice.agent, chat, caps, profile.defaultClineSource ?? '')
+  if (provider) launch.provider = provider
   if (choice.approvals === 'yolo') launch.yolo = true
   if (launch.tool) launch.titleOrigin = titleOriginFor(choice.prompt)
   return {

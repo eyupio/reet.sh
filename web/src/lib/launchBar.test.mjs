@@ -26,6 +26,7 @@ const source = compile('./launchBar.ts')
   .replace("from './projects'", `from '${projectsModule}'`)
 const { initialChoice, afterLaunch, baseBranchFor, baseFor, sentence, startable, toCreate, defaultTitle, sendKey, projectSlug, startsFromLatest, lastChoice, withProject, withAgent, withHome, summary, toSelectionRun, startedLine, withSelection, runRefusalText, yoloGates, yoloCanStart, chatEffort, effortsFor } = await import(asURL(source))
 const { refusalText } = await import(agentLaunch)
+const { launchSource } = await import(launchOptions)
 const { CATALOGUE } = await import(catalogue)
 // Every enabled agent now takes YOLO, so the case of an agent with no YOLO option switches it off for one call.
 const without = (id, key, fn) => { const entry = CATALOGUE.find(agent => agent.id === id), was = entry[key]; entry[key] = false; try { return fn() } finally { entry[key] = was } }
@@ -630,4 +631,17 @@ test('a fresh worktree starts from GitHub’s latest only when asked to', () => 
   assert.equal(startsFromLatest({ pullLatest: 'inherit' }, { pullLatestByDefault: false }), false)
   assert.equal(startsFromLatest({ pullLatest: 'inherit' }, {}), false)
   assert.equal(startsFromLatest(null, {}), false)
+})
+
+test('a Cline Gaffer start from the launch bar carries the default source', () => {
+  const sourced = { acpProvider: true, acpStartOptions: true }
+  assert.equal(launchSource('cline', true, sourced, 'openrouter'), 'openrouter')
+  assert.equal(launchSource('cline', false, sourced, 'openrouter'), '')
+  assert.equal(launchSource('codex', true, sourced, 'openrouter'), '')
+  assert.equal(launchSource('cline', true, {}, 'openrouter'), '')
+  const saved = { ...profile, defaultClineSource: 'openrouter' }
+  const request = (extra, caps) => toCreate(choice({ agent: 'cline', model: '', projectIds: ['p-reet'], ...extra }), reet, 'r'.repeat(16), 'a'.repeat(16), saved, caps).launch
+  assert.equal(request({ chat: true }, sourced).provider, 'openrouter')
+  assert.equal(request({ chat: true }, {}).provider, undefined)
+  assert.equal(request({ chat: false }, sourced).provider, undefined)
 })

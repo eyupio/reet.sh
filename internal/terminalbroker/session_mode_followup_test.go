@@ -495,31 +495,36 @@ func TestSwitchWithTheChatOffNamesTheSetting(t *testing.T) {
 
 func TestSwitchCarriesTheEffortTheTargetTakes(t *testing.T) {
 	for _, tc := range []struct {
-		name, effort string
-		feature      bool
-		want         string
+		name, tool, effort string
+		feature, live      bool
+		to                 string
+		want               string
 	}{
-		{"carried", "high", true, "high"},
-		{"older machine", "high", false, ""},
-		{"no effort on the row", "", true, ""},
-		{"a level the TUI has no mapping for", "ultra", true, ""},
+		{"carried", "claude", "high", true, false, terminalproto.SessionModeTerminal, "high"},
+		{"older machine", "claude", "high", false, false, terminalproto.SessionModeTerminal, ""},
+		{"no effort on the row", "claude", "", true, false, terminalproto.SessionModeTerminal, ""},
+		{"a level the TUI has no mapping for", "claude", "ultra", true, false, terminalproto.SessionModeTerminal, ""},
+		{"valid but not mapped for the tool", "codex", "xhigh", true, false, terminalproto.SessionModeTerminal, ""},
+		{"to chat with live controls", "claude", "high", true, true, terminalproto.SessionModeChat, "high"},
+		{"to chat without live controls", "claude", "high", true, false, terminalproto.SessionModeChat, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, _, uid, agent, machine := switchFixtureCaps(t, func(c *terminalproto.Capabilities) {
 				c.SessionMode, c.SessionModeAgents, c.SessionModeEffort, c.AgentsV2, c.Launch = true, true, tc.feature, true, true
-				c.Tools = []string{"claude", "opencode"}
-				c.ACPAgents = &[]terminalproto.ACPAgent{{Tool: "claude", Adapter: "claude-agent-acp", State: "available", MinimumVersion: "0.99.1", Model: true, Approval: true, History: true}}
+				c.ACPLiveControls = tc.live
+				c.Tools = []string{tc.tool, "opencode"}
+				c.ACPAgents = &[]terminalproto.ACPAgent{{Tool: tc.tool, Adapter: map[string]string{"claude": "claude-agent-acp", "codex": "codex-acp"}[tc.tool], State: "available", MinimumVersion: map[string]string{"claude": "0.99.1", "codex": "1.13.1"}[tc.tool], Model: true, Approval: true, History: true}}
 			})
 			machine.createID = "5d0a3b57-7c2e-4f58-9d1b-3b8a2c1e9f40"
 			profile, err := b.st.ProfileFor(uid)
 			if err != nil {
 				t.Fatal(err)
 			}
-			profile.ChatAgents = map[string]bool{"claude": true}
+			profile.ChatAgents = map[string]bool{tc.tool: true}
 			if err := b.st.SaveProfileFor(uid, profile); err != nil {
 				t.Fatal(err)
 			}
-			s, err := b.Create(t.Context(), uid, agent, ID(), terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "claude", Structured: true, Trust: true, Dir: "/tmp"})
+			s, err := b.Create(t.Context(), uid, agent, ID(), terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: tc.tool, Structured: true, Trust: true, Dir: "/tmp"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -529,7 +534,13 @@ func TestSwitchCarriesTheEffortTheTargetTakes(t *testing.T) {
 			if err := b.st.SetTerminalChatStateFor(uid, s.ID, 1, 0, "finished", 1, 0); err != nil {
 				t.Fatal(err)
 			}
-			if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+			if tc.to == terminalproto.SessionModeChat {
+				// Put the session in its TUI first; the row keeps its effort.
+				if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := b.SwitchSessionMode(t.Context(), uid, s.ID, tc.to, true); err != nil {
 				t.Fatal(err)
 			}
 			sent := machine.sent()

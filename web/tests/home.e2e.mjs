@@ -523,6 +523,60 @@ try {
   await context.close()
  }
 
+ // A person clears what only needs a look without opening each session: a bell with nothing held open has its own Mark seen,
+ // and Mark all seen (Home and the bell) takes every such session in one press. A session holding an approval is not taken.
+ if (run('Mark all seen clears what only needs a look and leaves what asks')) {
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]) {
+  const {context,page,errors,box} = await home({width,theme,touch:width<1000})
+  const t = Date.now()
+  box.sessions = [
+   session('b1','a1','Refactor the store layer','running',{attention:'waiting',attentionSource:'terminal',bellAt:t-3*HOUR,changedSinceSeen:true}),
+   session('b2','a1','Tidy the release notes','running',{attention:'waiting',attentionSource:'terminal',bellAt:t-2*HOUR,changedSinceSeen:true}),
+   session('f1','a1','Docs pass','exited',{exitCode:2,attention:'failed',attentionSource:'terminal',updatedAt:t-HOUR,changedSinceSeen:true}),
+   session('c1','a1','Fix the build','running',{structured:true,attention:'waiting',attentionSource:'chat',bellAt:t-MIN,changedSinceSeen:true,pendingPermission:{permissionId:'perm-aaaa00000001',title:'go test',command:'go test ./...',queued:0}}),
+  ]
+  await page.goto(base)
+  await expect(waitingItems(page)).toHaveCount(4)
+  // A bell with nothing held open can be marked seen without opening it; the session holding an approval cannot.
+  await expect(waitingItems(page).filter({hasText:'Refactor the store layer'}).getByRole('button',{name:'Mark Refactor the store layer as seen',exact:true})).toBeVisible()
+  await expect(waitingItems(page).filter({hasText:'Fix the build'}).getByRole('button',{name:/as seen$/})).toHaveCount(0)
+  // Home and the bell both say how many one press takes, and the approval is not among them.
+  const homeAll = needs(page).getByRole('button',{name:'Mark 3 seen',exact:true})
+  await expect(homeAll).toBeVisible()
+  await page.getByRole('button',{name:'Needs you: 4',exact:true}).click()
+  const pop = page.getByRole('banner').getByRole('region',{name:'Needs you'})
+  const bellAll = pop.getByRole('button',{name:'Mark 3 seen',exact:true})
+  await expect(bellAll).toBeVisible()
+  expect(await noSideways(page)).toBe(true)
+  if(process.env.REET_UI_SCREENSHOTS)await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/mark-all-seen-bell-${theme}-${width}.png`})
+  await bellAll.click()
+  for (const id of ['b1','b2','f1']) await expect.poll(() => box.writes.some(w => w.path === `/api/v2/terminal/sessions/${id}/seen`)).toBe(true)
+  expect(box.writes.some(w => w.path === '/api/v2/terminal/sessions/c1/seen')).toBe(false)
+  await expect(page.getByRole('button',{name:'Needs you: 1',exact:true})).toBeVisible()
+  await expect(waitingItems(page)).toHaveCount(1)
+  await expect(waitingItems(page).first()).toContainText('Fix the build')
+  // Nothing is left for a bulk press, and the focus did not fall to the page.
+  await expect(pop.getByRole('button',{name:/^Mark .* seen$/})).toHaveCount(0)
+  await expect(needs(page).getByRole('button',{name:/^Mark .* seen$/})).toHaveCount(0)
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false)
+  // When every entry is only a look, the button says all, from Home too.
+  box.sessions = [
+   session('b3','a1','Refactor the store layer','running',{attention:'waiting',attentionSource:'terminal',bellAt:t-3*HOUR,changedSinceSeen:true}),
+   session('b4','a1','Tidy the release notes','running',{attention:'waiting',attentionSource:'terminal',bellAt:t-2*HOUR,changedSinceSeen:true}),
+  ]
+  await page.reload()
+  await expect(waitingItems(page)).toHaveCount(2)
+  if(process.env.REET_UI_SCREENSHOTS)await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/mark-all-seen-home-${theme}-${width}.png`,fullPage:true})
+  await needs(page).getByRole('button',{name:'Mark all seen',exact:true}).click()
+  await expect(waitingItems(page)).toHaveCount(0)
+  await expect(needs(page)).toContainText('Nothing is waiting for you.')
+  await expect(page.getByRole('button',{name:'Needs you: 0',exact:true})).toBeVisible()
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false)
+  expect(errors).toEqual([])
+  await context.close()
+  }
+ }
+
  // A waiting Gaffer chat shows its earliest approval on the Needs you card and in the bell, with Allow once and Deny; an
  // answer is sent to the chat, the card leaves once the session no longer waits, and a cut-short command cannot be allowed.
  if (run('Needs you approvals: Allow once and Deny from the card and the bell')) {

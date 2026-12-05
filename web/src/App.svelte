@@ -204,7 +204,7 @@
   let finishedUnread = $state(0)
   const attention = $derived(waitingEntries.length)
   let onAnswered = $state<(() => void | Promise<void>) | undefined>(undefined)
-  let onMarkSeen = $state<((sessionId: string) => void | Promise<void>) | undefined>(undefined)
+  let onMarkSeen = $state<((...sessionIds: string[]) => void | Promise<void>) | undefined>(undefined)
   let workspaceTitle = $state('')
   // Home spans the page: the project rail on the left and the docked Start an agent at the foot.
   // Home and the Factory hold the project rail as their own left column, so both take the whole width and draw no footer.
@@ -418,9 +418,10 @@
       const owners = sessionOwners(sessions, projects), at = Date.now()
       waitingEntries = whatWaits(sessions, at, owners, hosts, lastOutcomes, lastGoals, lastDesks, lastNewSkills).entries
       onAnswered = () => loadAttention()
-      onMarkSeen = async (sessionId: string) => {
+      onMarkSeen = async (...sessionIds: string[]) => {
         try {
-          await markSessionSeen(sessionId)
+          // shortcut: one request per session (at most the 100 listed); add a bulk route if that ever grows.
+          await Promise.all(sessionIds.map(id => markSessionSeen(id)))
           signalAttentionChanged()
           await loadAttention()
         } catch { /* next poll recovers */ }

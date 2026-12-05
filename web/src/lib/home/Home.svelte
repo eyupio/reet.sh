@@ -32,6 +32,7 @@
   import { offDesks, type DeskRef } from './deskSessions'
   import { listDesks } from '../desks/api'
   import { keepFocusIn } from '../shell/keepFocus'
+  import MarkAllSeen from '../shell/MarkAllSeen.svelte'
   import { deliveryHref, short } from '../gafferOutcome'
   import { floorRoom } from '../gafferFloor'
   import type { GafferOutcome as Outcome, GafferOutcomeSession } from '../api'
@@ -66,7 +67,7 @@
     legacyProject?: string
     onsignedout: (e: unknown) => void
     /** What waits for the person (Factory items, sessions and Gaffer's goals), for the bell and the document title. */
-    onattention?: (entries: WaitingEntry[], onseen: (sessionId: string) => Promise<void>, onanswered: () => Promise<void>) => void
+    onattention?: (entries: WaitingEntry[], onseen: (...sessionIds: string[]) => Promise<void>, onanswered: () => Promise<void>) => void
     /** The Factory pipelines just read, so the app can notice one that finished. */
     onoutcomes?: (outcomes: Outcome[]) => void
   } = $props()
@@ -229,12 +230,13 @@
     if (focusedAt >= 0) keepFocusIn(waitingList, focusedAt, document.querySelector<HTMLElement>('section[aria-label="Waiting for you"] button[aria-expanded]'))
   }
 
-  async function markSeen(sessionId: string) {
-    sessions = (sessions ?? []).map(s => s.id === sessionId ? { ...s, changedSinceSeen: false, attention: s.attention === 'waiting' && !hasPending(s) ? 'working' : s.attention } : s)
+  async function markSeen(...sessionIds: string[]) {
+    const seen = new Set(sessionIds)
+    sessions = (sessions ?? []).map(s => seen.has(s.id) ? { ...s, changedSinceSeen: false, attention: s.attention === 'waiting' && !hasPending(s) ? 'working' : s.attention } : s)
     // The entry leaves at once; the focus does not fall to the body meanwhile.
     void keepWaitingFocus()
     try {
-      await markSessionSeen(sessionId, bounded())
+      await Promise.all(sessionIds.map(id => markSessionSeen(id, bounded())))
       signalAttentionChanged()
       await load(true)
       await keepWaitingFocus()
@@ -248,6 +250,8 @@
   }
 
   const answered = async () => { await load(true); await keepWaitingFocus() }
+  // Mark all seen sits above the list, so the focus it held is not in it: the entries it leaves take it from the first one.
+  const markAllSeen = (...sessionIds: string[]) => { focusedAt = 0; return markSeen(...sessionIds) }
 
   $effect(() => { onattention?.(allWaiting, markSeen, answered) })
 
@@ -666,6 +670,7 @@
       <!-- The guide's own running session hides the workbench, where this link otherwise lives. -->
       {#if guideBack && !showWorkbench}<div class="guide-back"><button type="button" class="btn quiet" onclick={() => void firstRun?.restore()}>Show the first-session guide</button></div>{/if}
       <ListSection name="Waiting for you" count={waiting.length} summary={waitingSummary(waiting, now)} open={waitingOpen} ontoggle={toggleWaiting}>
+        <MarkAllSeen entries={waiting} onseen={markAllSeen} />
         {#if waiting.length}
           <ul class="waiting-list" class:rows={!narrow} class:cards={narrow} bind:this={waitingList}>
             {#each waiting.slice(0, waitingLimit) as entry (entry.id)}<li>{@render waitingEntry(entry)}</li>{/each}

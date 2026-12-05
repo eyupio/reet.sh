@@ -1,6 +1,6 @@
 import type { FolderProject, MachineHealth, TerminalMachine, TerminalSession, SessionState } from './terminal/api'
 import type { GafferGoalOverview, SyncState } from './api'
-import { ATTENTION_WINDOW_MS, attentionRuleOf, isApproval, isBlocked } from './attention'
+import { ATTENTION_WINDOW_MS, attentionRuleOf, hasPending, isApproval, isBlocked } from './attention'
 import { agoLabel } from './time'
 
 // Pure logic for Home on today's data: the fleet strip's cards, the In flight groups and the Needs you list.
@@ -358,7 +358,9 @@ export function needsYou(
         href,
         at,
         age: shortAge(Math.max(0, now - at)),
-        markSeen: false,
+        // A bell with nothing held open has nothing to answer, so a look clears it; an approval, a question or a dialog
+        // stays until it is answered (the attention contract), so marking it seen would only bring it back.
+        markSeen: !hasPending(s),
         worktreeTarget: null,
         ...(s.pendingPermission?.permissionId ? { approval: approvalOf(s.pendingPermission) } : {}),
         ...(s.pendingQuestion?.questionId ? { question: questionOf(s.pendingQuestion) } : {}),

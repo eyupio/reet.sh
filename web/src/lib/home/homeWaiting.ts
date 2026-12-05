@@ -38,6 +38,12 @@ export function homeWaiting(items: FactoryItem[], cards: NeedCard[], goals: Goal
   return entries.sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
 
+/** The sessions among `entries` that a look clears: nothing is held open for the person (a bell, a failure, a stop, a finish
+ *  to review). A Factory decision, a Gaffer goal and new skills have no seen state, and a session holding an approval or a
+ *  question stays until it is answered, so none of those is in it. */
+export const seenable = (entries: readonly WaitingEntry[]): string[] =>
+  entries.flatMap(entry => entry.source === 'session' && entry.card.markSeen ? [entry.card.sessionId] : [])
+
 type Label = 'decision' | 'approval' | 'delivery' | 'merge' | 'question' | 'waiting' | 'stopped' | 'failed' | 'review' | 'gaffer' | 'skills'
 const ORDER: Label[] = ['decision', 'approval', 'delivery', 'merge', 'question', 'waiting', 'stopped', 'failed', 'review', 'gaffer', 'skills']
 const WORDS: Record<Label, [string, string]> = {

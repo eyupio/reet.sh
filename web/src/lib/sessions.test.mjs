@@ -188,6 +188,8 @@ test('session header: agent · model · started, and the decisions line', () => 
   assert.deepEqual(continueChatLaunch({ tool: 'opencode', structured: true, acpSessionId: 'ses_1', state: 'exited', dir: '/home/u/site', projectId: 'p1', model: 'anthropic/claude-sonnet-4-5' }), { tool: 'opencode', dir: '/home/u/site', model: 'anthropic/claude-sonnet-4-5', structured: true, trust: true, resumeAcp: 'ses_1', projectId: 'p1' })
   // A Cline chat reopens through its own stored session id, and only OpenCode carries the plugin trust flag.
   assert.deepEqual(continueChatLaunch({ tool: 'cline', structured: true, acpSessionId: '1793848855723_8zvJS_cli', state: 'exited', dir: '/home/u/site' }), { tool: 'cline', structured: true, resumeAcp: '1793848855723_8zvJS_cli', dir: '/home/u/site' })
+  // A Cline chat continues on the source it last ran on.
+  assert.deepEqual(continueChatLaunch({ tool: 'cline', structured: true, acpSessionId: '1793848855723_8zvJS_cli', state: 'exited', dir: '/home/u/site', provider: 'openrouter' }), { tool: 'cline', structured: true, resumeAcp: '1793848855723_8zvJS_cli', dir: '/home/u/site', provider: 'openrouter' })
   // A chat switched to its TUI and ended there still continues with history.
   assert.deepEqual(continueChatLaunch({ tool: 'cline', structured: false, acpSessionId: '1764950000000_abcde_cli', state: 'exited', dir: '/home/u/reet' }), { tool: 'cline', structured: true, resumeAcp: '1764950000000_abcde_cli', dir: '/home/u/reet' })
   assert.equal(continueChatLaunch({ tool: 'gemini', structured: true, acpSessionId: 'ses_1', state: 'exited', dir: '/home/u/site' }), null)

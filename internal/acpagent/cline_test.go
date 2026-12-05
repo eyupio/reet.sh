@@ -282,18 +282,17 @@ func TestClineSwitchRejectsAnUnlistedProvider(t *testing.T) {
 	}
 }
 
-// A reattach restores what Cline stored and never re-applies a source: this
-// fake refuses every provider switch, so a Start that tried one would fail.
-func TestClineReattachDoesNotReapplyAProvider(t *testing.T) {
+// A load applies the kept source like a new chat does, so one the agent will not
+// switch to refuses the chat rather than reopening it on another source.
+func TestClineLoadRefusesAKeptProviderTheAgentWillNotSwitchTo(t *testing.T) {
 	opts, _ := clineOptions(t, "cline-provider-refused")
 	opts.Resume, opts.Provider = "1793848855723_8zvJS_cli", "cline-pass"
 	session, err := Start(context.Background(), opts)
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !errors.Is(err, ErrProvider) {
+		t.Fatalf("a refused source on load: session=%v err=%v", session, err)
 	}
-	defer session.Close()
-	if got := settingOf(t, session.Controls(), "provider").Current; got != "cline" {
-		t.Fatalf("provider after a reattach: %q", got)
+	if session != nil {
+		session.Close()
 	}
 }
 

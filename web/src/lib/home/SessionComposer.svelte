@@ -83,8 +83,10 @@
   const initial = () => JSON.stringify({ title, prompt, projectId, agentId, dir, tool, model, effort, mode, images, idea, yolo, worktree, base, chat, trust })
   let original = '', confirmClose = $state(false)
 
-  function defaults(project?: FolderProject) {
-    const resolved = resolveLaunchDefaults({ project, account: profile, availableAgents: enabled.map(a => a.id) })
+  function defaults(project?: FolderProject, explicitAgent = '') {
+    const input = { explicitAgent, project, account: profile, availableAgents: enabled.map(a => a.id) }
+    const favouriteDefault = favourites.find(f => f.agentDefault && f.tool === resolveLaunchDefaults(input).agent) ?? null
+    const resolved = resolveLaunchDefaults({ ...input, favouriteDefault })
     tool = resolved.agent; model = resolved.model; effort = resolved.effort
   }
   function chooseProject() {
@@ -303,7 +305,7 @@
           {#if browse && machine}<FolderBrowser agentId={machine.agentId} host={machine.host} session={id} start={dir} chosen={dir} serial={job => job()} onuse={picked => { dir = picked.path; browse = false }} />{/if}
         {/if}
         <div class="section-title">Who’s on the job?</div>
-        <div class="settings"><label class="field"><span>Agent</span><select aria-label="Agent" bind:value={tool} onchange={() => { model = ''; effort = '' }}>{#each enabled as agent}<option value={agent.id}>{agent.name}</option>{/each}</select></label>
+        <div class="settings"><label class="field"><span>Agent</span><select aria-label="Agent" bind:value={tool} onchange={() => defaults(project, tool)}>{#each enabled as agent}<option value={agent.id}>{agent.name}</option>{/each}</select></label>
         <div class="field"><span>Model</span><button type="button" class="picker" bind:this={modelButton} aria-label={`Model: ${model || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={modelOpen} disabled={busy || reading || !tool} onclick={() => modelOpen = !modelOpen}><span class="value">{model || 'Agent default'}</span><span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" /></svg></span></button></div>
         <div class="field"><span>Effort</span><button type="button" class="picker" bind:this={effortButton} aria-label={`Effort: ${effort || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={effortOpen} disabled={busy || reading || !takesEffort && !effort} title={effortHelp(tool, machine?.capabilities, rules.chat)} onclick={() => effortOpen = !effortOpen}><span class="value">{effort || 'Agent default'}</span>{#if takesEffort}<span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" /></svg></span>{/if}</button></div></div>
         <p class="hint effort-hint">{effortHelp(tool, machine?.capabilities, rules.chat)}</p>

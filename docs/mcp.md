@@ -394,6 +394,18 @@ report when the controller holds one: `cpu_percent`, `memory_used_percent`, `dis
 machine is asked anything, and no path, command or session text is included. It is available to every connection,
 and changes nothing.
 
+`reet_get_sync_status` says whether each enrolled machine has caught up with your library: one row per machine with
+its state, the skills that failed there with the reason, and those still waiting, plus the skills found on a machine
+that are not in your library yet (`new_on_machines`). It changes nothing. `reet_sync_action` acts on what it shows:
+`action: "retry"` asks one machine (`agent_id`) to try the named failed skills again, `keep` makes skills found on a
+machine Active (installed on every machine) and `archive` makes them Archived (removed from the machines, with a
+backup). A refusal carries the controller's own sentence.
+
+`reet_forget_machine` removes a machine by its exact name, from `reet_list_machines` or `reet_list_environments`: it
+deletes its scan reports and ends its enrolment, so it stops receiving skills until it is enrolled again. It is a dry
+run until `confirm: true`. On the hosted server the dry run also counts its open sessions and projects, and a machine
+with open sessions is refused unless `force: true`.
+
 ## Active, Archived and Delete
 
 A skill in your library is **Active**, on every machine that follows the

@@ -580,3 +580,24 @@ func TestMCPHostedListWritesAnswerShort(t *testing.T) {
 		t.Fatalf("remove: %+v", rem)
 	}
 }
+
+func TestMCPForgetMachineCountsAnEnrolmentUnderAMergedName(t *testing.T) {
+	s, ts, owner, user := factoryMCPServer(t)
+	token, _ := mcpManual(t, owner, ts, "write")
+	session := mcpSession(t, ts, token)
+	if err := s.st.MergeMachinesFor(user.ID, "laptop", "studio"); err != nil {
+		t.Fatal(err)
+	}
+	// A machine enrolled under a name already merged into studio is enrolled as studio, so removing studio counts it.
+	agent, caps := operatorMachine(t, s, user.ID, "laptop")
+	if _, _, err := s.st.ReserveTerminalCreateFor(user.ID, agent.ID, terminalbroker.ID(), caps.Generation, terminalproto.Create{Title: "Agent run", Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	dry := mcpData(t, session, "reet_forget_machine", map[string]any{"host": "studio"})
+	if dry["enrolled"] != true || dry["live_sessions"] != float64(1) {
+		t.Fatalf("dry run: %+v", dry)
+	}
+	if text := mcpError(t, session, "reet_forget_machine", map[string]any{"host": "studio", "confirm": true}); !strings.Contains(text, "That machine has 1 open session.") {
+		t.Fatal(text)
+	}
+}

@@ -94,7 +94,7 @@ func TestUnsourcedActiveSkillGetsAProblem(t *testing.T) {
 	// A machine that reports it later is a source once Retry clears the problem.
 	agent := reportAgent(t, s, uid, "elitebook")
 	reportOf(t, s, uid, agent, reportT0, installedAt("lonely", "d1"))
-	if n, err := s.RetrySkillCopiesFor(uid, []string{item.id}); err != nil || n != 1 {
+	if n, err := s.RetrySkillCopiesFor(uid, []string{item.id}, false); err != nil || n != 1 {
 		t.Fatalf("retry cleared %d, %v", n, err)
 	}
 	needs, _ := s.SkillsNeedingCopyFor(uid)
@@ -323,7 +323,7 @@ func TestCaptureNeedSkipsMachinesThatCannotBeAsked(t *testing.T) {
 		t.Fatalf("health: %+v", h)
 	}
 	// Once thinkpad reports it in a managed folder, it is the one asked.
-	if _, err := s.RetrySkillCopiesFor(uid, []string{item.id}); err != nil {
+	if _, err := s.RetrySkillCopiesFor(uid, []string{item.id}, false); err != nil {
 		t.Fatal(err)
 	}
 	reportOf(t, s, uid, think, reportT0, installedAt("x", "d1"))
@@ -670,10 +670,92 @@ func TestACaptureWithARefusedFileNamesTheFile(t *testing.T) {
 		t.Fatalf("state=%q problem=%q", got.State, problem)
 	}
 	// Retry asks the machine again at once.
-	if _, err := s.RetrySkillCopiesFor(uid, []string{item.id}); err != nil {
+	if _, err := s.RetrySkillCopiesFor(uid, []string{item.id}, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.RemoteImportFor(uid, req.ID); err == nil {
 		t.Fatal("the waiting review should be forgotten by Retry")
+	}
+}
+
+func TestACaptureLeavesOutTheRefusedFilesOnceAsked(t *testing.T) {
+	s, uid, agent, item, req := capturePreviewing(t, "pdf_tools")
+	files := append(contentFiles("pdf_tools", "body"), skillbundle.ContentFile{Path: "assets/settings.json", Data: []byte("{}")})
+	p := remotePreview(t, files)
+	if err := s.RecordRemotePreviewFor(uid, agent.ID, req.ID, req.Instance, p); err != nil {
+		t.Fatal(err)
+	}
+	if skip, err := s.SkillCopySkipFor(uid, item.id); err != nil || skip != 1 {
+		t.Fatalf("a refused file offers to leave it out: skip=%d err=%v", skip, err)
+	}
+	if h, _ := s.SkillHealthFor(uid, time.Now()); !h[item.id].CanSkipFile {
+		t.Fatalf("health: %+v", h[item.id])
+	}
+	if n, err := s.RetrySkillCopiesFor(uid, []string{item.id}, true); err != nil || n != 1 {
+		t.Fatalf("retry without: n=%d err=%v", n, err)
+	}
+	if skip, _ := s.SkillCopySkipFor(uid, item.id); skip != 2 {
+		t.Fatalf("skip after Copy without it: %d", skip)
+	}
+	if err := s.RequestSkillCaptureFor(uid, item.id, agent.ID, "~/.agents/skills/pdf_tools"); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	if err := s.db.QueryRow(`SELECT id FROM machine_import_requests WHERE user_id=?`, uid).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.RemoteImportFor(uid, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.ClaimRemoteImportFor(uid, agent.ID, again.Instance); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RecordRemotePreviewFor(uid, agent.ID, again.ID, again.Instance, p); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.RemoteImportFor(uid, again.ID)
+	if got.State != "approved" || !reflect.DeepEqual(got.Excluded, []string{"assets/settings.json"}) {
+		t.Fatalf("state=%q excluded=%v", got.State, got.Excluded)
+	}
+	if _, err = s.ClaimRemoteImportFor(uid, agent.ID, got.Instance); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.CommitRemoteImportFor(uid, agent.ID, got.ID, got.Instance, p.SourceDigest, contentFiles("pdf_tools", "body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Revision.Manifest.Files) != 1 || res.Revision.Manifest.Files[0].Path != "SKILL.md" {
+		t.Fatalf("saved: %+v", res.Revision.Manifest.Files)
+	}
+	if skip, _ := s.SkillCopySkipFor(uid, item.id); skip != 2 {
+		t.Fatalf("a later copy leaves the same files out: skip=%d", skip)
+	}
+}
+
+func TestAPlainRetryOrAnotherProblemDoesNotOfferToLeaveAFileOut(t *testing.T) {
+	s, uid, agent, item, req := capturePreviewing(t, "pdf_tools")
+	p := remotePreview(t, contentFiles("pdf_tools", "body"))
+	p.SkillValid = false
+	if err := s.RecordRemotePreviewFor(uid, agent.ID, req.ID, req.Instance, p); err != nil {
+		t.Fatal(err)
+	}
+	if skip, _ := s.SkillCopySkipFor(uid, item.id); skip != 0 {
+		t.Fatalf("an unreadable SKILL.md has no file to leave out: %d", skip)
+	}
+	if _, err := s.db.Exec(`UPDATE library_items SET copy_skip=1 WHERE user_id=? AND id=?`, uid, item.id); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.RetrySkillCopiesFor(uid, []string{item.id}, false); err != nil || n != 1 {
+		t.Fatalf("retry: n=%d err=%v", n, err)
+	}
+	if skip, _ := s.SkillCopySkipFor(uid, item.id); skip != 1 {
+		t.Fatalf("a plain Retry leaves the choice to the person: %d", skip)
+	}
+	if err := s.SetSkillCopyProblemFor(uid, item.id, "The skill is no longer at its original link"); err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := s.SkillHealthFor(uid, time.Now()); h[item.id].CanSkipFile {
+		t.Fatalf("another problem offers no file to leave out: %+v", h[item.id])
 	}
 }

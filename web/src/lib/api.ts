@@ -659,7 +659,8 @@ export async function tagSkills(ids: string[], add: string[], remove: number[]):
 // The Skills page: one API keyed by library item. Likes, notes, tags and lists keep their endpoints, keyed by each
 // row's shelfId.
 export type HealthState = 'ok' | 'installing' | 'removing' | 'failed' | 'offline' | 'blocked' | 'copying' | 'copy-failed' | 'getting' | 'fetch-failed' | 'needs-update' | 'off' | 'untouched'
-export type SkillHealth = { state: HealthState; pending: number; total: number; hosts: string[]; reason?: string; machines: { host: string; agentId?: string; state: string; detail?: string }[] }
+/** canSkipFile: a file reet will not hold stopped the copy, so it can be copied without it. */
+export type SkillHealth = { state: HealthState; pending: number; total: number; hosts: string[]; reason?: string; canSkipFile?: boolean; machines: { host: string; agentId?: string; state: string; detail?: string }[] }
 export type SkillRow = {
   id: string
   shelfId: string
@@ -712,10 +713,13 @@ export async function deleteSkills(ids: string[], opts: { noCopyConfirmed?: bool
 export async function undeleteSkills(ids: string[]): Promise<void> {
   await req('/api/v2/skills/undelete', { method: 'POST', body: json({ ids }) })
 }
-/** Retry a skill whose files could not be fetched or copied into reet. */
-/** Retry a skill reet could not fetch or copy; resolves to how many skills the server cleared to try again. */
-export async function retrySkill(id: string): Promise<number> {
-  const r = await (await req('/api/v2/skills/retry', { method: 'POST', body: json({ items: [id] }) })).json() as { retried?: number }
+/**
+ * Retry a skill reet could not fetch or copy; resolves to how many skills the server cleared to try again. With
+ * withoutBlocked it is Copy without it: the skill is copied, now and later, without the files reet will not hold.
+ */
+export async function retrySkill(id: string, withoutBlocked = false): Promise<number> {
+  const body = withoutBlocked ? { items: [id], withoutBlocked: true } : { items: [id] }
+  const r = await (await req('/api/v2/skills/retry', { method: 'POST', body: json(body) })).json() as { retried?: number }
   return r.retried ?? 0
 }
 /** The Sync page: each machine and what it is doing, and what the machines did, newest first (GET /api/v2/sync/skills). */

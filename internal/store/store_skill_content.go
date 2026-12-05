@@ -28,8 +28,21 @@ const SkillNoSourceProblem = "No machine has a copy and there is no link to get 
 // SkillCopyNeed is a library skill with no content in reet and where its
 // content can come from. Kind is "fetch" (the controller downloads the
 // original) or "capture" (a machine that reports the skill sends its files);
-// AgentID and Folder are set for a capture.
-type SkillCopyNeed struct{ Item, Name, Kind, AgentID, Folder string }
+// AgentID and Folder are set for a capture. WithoutBlocked is set once the
+// person chose to copy it without the files reet will not hold.
+type SkillCopyNeed struct {
+	Item, Name, Kind, AgentID, Folder string
+	WithoutBlocked                    bool
+}
+
+// SkillCopySkip* are what library_items.copy_skip holds: nothing to choose, a file reet will not
+// copy stopped the copy (so the person may leave it out), or the person chose
+// to leave such files out, which stays for later copies of the skill.
+const (
+	SkillCopySkipNone    = 0
+	SkillCopySkipOffered = 1
+	SkillCopySkipChosen  = 2
+)
 
 // managedSkillFolders are the folders machines keep skills in, with the agent
 // each belongs to.
@@ -77,6 +90,14 @@ func (s *Store) migrateSkillContent() error {
 			return err
 		}
 	}
+	if ok, err = hasColumn(s.db, "library_items", "copy_skip"); err != nil {
+		return err
+	}
+	if !ok {
+		if _, err = s.db.Exec(`ALTER TABLE library_items ADD COLUMN copy_skip INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
 	// An earlier build stored the skills.sh page here; that is not the original.
 	if _, err = s.db.Exec(`UPDATE library_items SET origin_ref='' WHERE origin_ref LIKE 'https://www.skills.sh/%'`); err != nil {
 		return err
@@ -105,15 +126,18 @@ func (s *Store) SkillSourceFor(uid int64, item string) (r ref.Ref, ok bool, err 
 // ones with neither. It walks every such skill, so a caller that needs both
 // lists takes them from one plan (MarkSkillsUnsourcedFor takes the second).
 func (s *Store) SkillCopyPlanFor(uid int64) (needs []SkillCopyNeed, unsourced []string, err error) {
-	rows, err := s.db.Query(`SELECT id,name,status,copy_problem FROM library_items WHERE user_id=? AND item_type=? AND deleted_at=0 AND revision_id='' AND copy_problem IN ('',?) ORDER BY lower(name),id`, uid, LibrarySkill, SkillNoSourceProblem)
+	rows, err := s.db.Query(`SELECT id,name,status,copy_problem,copy_skip FROM library_items WHERE user_id=? AND item_type=? AND deleted_at=0 AND revision_id='' AND copy_problem IN ('',?) ORDER BY lower(name),id`, uid, LibrarySkill, SkillNoSourceProblem)
 	if err != nil {
 		return nil, nil, err
 	}
-	type item struct{ id, name, status, problem string }
+	type item struct {
+		id, name, status, problem string
+		skip                      int
+	}
 	var items []item
 	for rows.Next() {
 		var it item
-		if err = rows.Scan(&it.id, &it.name, &it.status, &it.problem); err != nil {
+		if err = rows.Scan(&it.id, &it.name, &it.status, &it.problem, &it.skip); err != nil {
 			break
 		}
 		items = append(items, it)
@@ -147,12 +171,12 @@ func (s *Store) SkillCopyPlanFor(uid int64) (needs []SkillCopyNeed, unsourced []
 			}
 		}
 		if fetch {
-			needs = append(needs, SkillCopyNeed{Item: it.id, Name: it.name, Kind: "fetch"})
+			needs = append(needs, SkillCopyNeed{Item: it.id, Name: it.name, Kind: "fetch", WithoutBlocked: it.skip == SkillCopySkipChosen})
 			continue
 		}
 		switch {
 		case found:
-			needs = append(needs, SkillCopyNeed{Item: it.id, Name: it.name, Kind: "capture", AgentID: agent, Folder: folder})
+			needs = append(needs, SkillCopyNeed{Item: it.id, Name: it.name, Kind: "capture", AgentID: agent, Folder: folder, WithoutBlocked: it.skip == SkillCopySkipChosen})
 		case it.status == SkillActive:
 			unsourced = append(unsourced, it.id)
 		}
@@ -239,8 +263,20 @@ func (s *Store) MarkSkillsUnsourcedFor(uid int64, unsourced []string) (int, erro
 
 // SetSkillCopyProblemFor says why a skill's content could not be fetched or
 // copied. The skill stays where it is: held if Active, and not taken off any
-// machine if Archived.
+// machine if Archived. A problem that is not a refused file takes back the
+// offer to leave one out.
 func (s *Store) SetSkillCopyProblemFor(uid int64, item, problem string) error {
+	return s.setSkillCopyProblem(uid, item, problem, false)
+}
+
+// SetSkillCopyRefusedFor is SetSkillCopyProblemFor for a copy stopped by a
+// file reet will not hold (not the SKILL.md): the person may then copy the
+// skill without it.
+func (s *Store) SetSkillCopyRefusedFor(uid int64, item, problem string) error {
+	return s.setSkillCopyProblem(uid, item, problem, true)
+}
+
+func (s *Store) setSkillCopyProblem(uid int64, item, problem string, refused bool) error {
 	problem = strings.TrimSpace(problem)
 	if len(problem) > 500 {
 		problem = strings.ToValidUTF8(problem[:500], "")
@@ -252,7 +288,7 @@ func (s *Store) SetSkillCopyProblemFor(uid int64, item, problem string) error {
 		if err := privateSkillOwner(tx, uid); err != nil {
 			return err
 		}
-		res, err := tx.Exec(`UPDATE library_items SET copy_problem=? WHERE user_id=? AND id=? AND item_type=? AND deleted_at=0 AND revision_id=''`, problem, uid, item, LibrarySkill)
+		res, err := tx.Exec(`UPDATE library_items SET copy_problem=?,copy_skip=`+copySkipAfterProblem(refused)+` WHERE user_id=? AND id=? AND item_type=? AND deleted_at=0 AND revision_id=''`, problem, uid, item, LibrarySkill)
 		if err != nil {
 			return err
 		}
@@ -263,16 +299,44 @@ func (s *Store) SetSkillCopyProblemFor(uid int64, item, problem string) error {
 	})
 }
 
+// copySkipAfterProblem is the SQL for copy_skip once a copy problem is
+// recorded: a refused file offers to leave it out unless the person already
+// chose to; any other problem takes the offer back.
+func copySkipAfterProblem(refused bool) string {
+	if refused {
+		return fmt.Sprintf("CASE copy_skip WHEN %d THEN %d ELSE %d END", SkillCopySkipChosen, SkillCopySkipChosen, SkillCopySkipOffered)
+	}
+	return fmt.Sprintf("CASE copy_skip WHEN %d THEN %d ELSE copy_skip END", SkillCopySkipOffered, SkillCopySkipNone)
+}
+
+// SkillCopySkipFor is the item's copy_skip: 0 nothing to choose, 1 a refused
+// file stopped its copy, 2 the person chose to copy it without such files.
+func (s *Store) SkillCopySkipFor(uid int64, item string) (int, error) {
+	var skip int
+	err := s.db.QueryRow(`SELECT copy_skip FROM library_items WHERE user_id=? AND id=? AND item_type=? AND deleted_at=0`, uid, item, LibrarySkill).Scan(&skip)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrPrivateSkillMissing
+	}
+	return skip, err
+}
+
 // RetrySkillCopiesFor clears the copy problem of live skills so the next run
 // tries again, and forgets their failed captures so a machine is asked afresh.
-// It returns how many skills it cleared.
-func (s *Store) RetrySkillCopiesFor(uid int64, items []string) (int, error) {
+// With withoutBlocked, a skill whose copy a refused file stopped is copied
+// from now on without the files reet will not hold. It returns how many
+// skills it cleared.
+func (s *Store) RetrySkillCopiesFor(uid int64, items []string, withoutBlocked bool) (int, error) {
 	cleared := 0
 	err := s.withTx(func(tx *sql.Tx) error {
 		if err := privateSkillOwner(tx, uid); err != nil {
 			return err
 		}
 		for _, id := range items {
+			if withoutBlocked {
+				if _, err := tx.Exec(`UPDATE library_items SET copy_skip=? WHERE user_id=? AND id=? AND item_type=? AND deleted_at=0 AND revision_id='' AND copy_problem<>'' AND copy_skip=?`, SkillCopySkipChosen, uid, id, LibrarySkill, SkillCopySkipOffered); err != nil {
+					return err
+				}
+			}
 			res, err := tx.Exec(`UPDATE library_items SET copy_problem='' WHERE user_id=? AND id=? AND item_type=? AND deleted_at=0 AND revision_id='' AND copy_problem<>''`, uid, id, LibrarySkill)
 			if err != nil {
 				return err
@@ -433,7 +497,8 @@ func skillCopyLandedTx(tx *sql.Tx, uid int64, item, originRef string, copied boo
 	if err := refreshHostedTx(tx, uid, item); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE library_items SET copy_problem='' WHERE user_id=? AND id=?`, uid, item); err != nil {
+	// A choice to leave refused files out stays, so a later copy leaves out the same.
+	if _, err := tx.Exec(`UPDATE library_items SET copy_problem='',copy_skip=CASE copy_skip WHEN ? THEN ? ELSE copy_skip END WHERE user_id=? AND id=?`, SkillCopySkipOffered, SkillCopySkipNone, uid, item); err != nil {
 		return err
 	}
 	if originRef != "" {

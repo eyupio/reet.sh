@@ -53,6 +53,16 @@ test('healthLine words every state', () => {
   }
 })
 
+test('Copy without it is offered only beside Retry of a copy that a refused file stopped', () => {
+  assert.equal(page.canCopyWithout(h('fetch-failed', { reason: 'The original has a file reet will not copy: .env (credential or configuration path)', canSkipFile: true })), true)
+  assert.equal(page.canCopyWithout(h('copy-failed', { reason: 'reet will not copy .env on laptop (credential or configuration path)', hosts: ['laptop'], canSkipFile: true })), true)
+  assert.equal(page.canCopyWithout(h('fetch-failed', { reason: 'The skill is no longer at its original link' })), false)
+  assert.equal(page.canCopyWithout(h('copy-failed', { hosts: ['laptop'] })), false)
+  // A copy that landed, or one on its way, has nothing to leave out, whatever the flag says.
+  assert.equal(page.canCopyWithout(h('getting', { canSkipFile: true })), false)
+  assert.equal(page.canCopyWithout(h('ok', { canSkipFile: true })), false)
+})
+
 test('an offline machine waits to install an Active skill and to remove an Archived one', () => {
   const offline = h('offline', { pending: 1, hosts: ['studio'] })
   assert.deepEqual(healthLine(offline, 'active'), { text: "Installing on studio when it's back online", tone: 'work', retry: false })

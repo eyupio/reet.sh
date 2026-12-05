@@ -289,7 +289,8 @@ func (s *server) fetchSkillCopies(uid int64, needs []store.SkillCopyNeed) {
 				return
 			}
 			for i, out := range s.fetchSkills(g.refs) {
-				s.saveSkillCopy(uid, g.needs[i], out.Result, out.Err)
+				res, err := withoutBlocked(out.Result, out.Err, g.needs[i].WithoutBlocked)
+				s.saveSkillCopy(uid, g.needs[i], res, err)
 			}
 		}()
 	}
@@ -301,6 +302,17 @@ func (s *server) fetchSkillCopies(uid int64, needs []store.SkillCopyNeed) {
 func (s *server) copyHostedSkill(uid int64, n store.SkillCopyNeed, r ref.Ref) {
 	_, username, _ := strings.Cut(r.Source, "/")
 	files, err := s.st.PublishedHostedFiles(username, r.Slug)
+	if err == nil && n.WithoutBlocked {
+		// The save refuses what reet will not hold; a person who chose to
+		// copy the skill without it gets the rest.
+		kept := []skillbundle.ContentFile{}
+		for _, f := range files {
+			if skillimport.BlockedReason(f) == "" {
+				kept = append(kept, f)
+			}
+		}
+		files = kept
+	}
 	s.saveSkillCopy(uid, n, skillfetch.Result{Files: files, Origin: r.URL}, err)
 }
 
@@ -318,6 +330,22 @@ func (s *server) fetchSkills(refs []ref.Ref) []skillfetch.Outcome {
 		cancel()
 	}
 	return out
+}
+
+// withoutBlocked is a fetch's answer once the person chose to copy the skill
+// without the files reet will not hold: when allowed and err is such a refusal,
+// the files reet accepts, which skillfetch returns with it, and no error.
+// Otherwise it returns its arguments.
+func withoutBlocked(res skillfetch.Result, err error, allowed bool) (skillfetch.Result, error) {
+	var blocked *skillimport.BlockedError
+	if !allowed || !errors.As(err, &blocked) {
+		return res, err
+	}
+	m, files, e := skillimport.Select(res.Files, nil)
+	if e != nil {
+		return res, err
+	}
+	return skillfetch.Result{Files: files, Manifest: m, Origin: res.Origin}, nil
 }
 
 // saveSkillCopy keeps what a fetch of the skill n returned, or notes why it
@@ -346,10 +374,16 @@ func (s *server) saveSkillCopy(uid int64, n store.SkillCopyNeed, res skillfetch.
 	if errors.Is(err, store.ErrPrivateSkillConflict) || errors.Is(err, store.ErrPrivateSkillMissing) {
 		return // changed under us; the next run looks again
 	}
+	set := s.st.SetSkillCopyProblemFor
 	if problem == "" {
 		problem = skillCopyProblem(err)
+		// A refused file other than the SKILL.md may be left out.
+		var blocked *skillimport.BlockedError
+		if errors.As(err, &blocked) && blocked.Path != "SKILL.md" {
+			set = s.st.SetSkillCopyRefusedFor
+		}
 	}
-	if perr := s.st.SetSkillCopyProblemFor(uid, n.Item, problem); perr != nil && !errors.Is(perr, store.ErrPrivateSkillMissing) {
+	if perr := set(uid, n.Item, problem); perr != nil && !errors.Is(perr, store.ErrPrivateSkillMissing) {
 		log.Printf("skill copies: %v", perr)
 	}
 }
@@ -390,11 +424,14 @@ func skillCopyProblem(err error) string {
 }
 
 // retrySkillCopies is Retry on a skill that could not be fetched or copied.
-// The body is {"items":["<library item id>", ...]}. It clears each skill's
-// problem and runs the copy again.
+// The body is {"items":["<library item id>", ...]}, with "withoutBlocked":true
+// for Copy without it: a skill a refused file stopped is then copied without
+// the files reet will not hold, now and later. It clears each skill's problem
+// and runs the copy again.
 func (s *server) retrySkillCopies(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Items []string `json:"items"`
+		Items          []string `json:"items"`
+		WithoutBlocked bool     `json:"withoutBlocked"`
 	}
 	if !decodeStrictJSON(w, r, skillCopyBodyLimit, &in, "Invalid or oversized retry request.") {
 		return
@@ -404,7 +441,7 @@ func (s *server) retrySkillCopies(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, 400, errInvalidArgument, "items", "supply between 1 and 500 skill ids", "")
 		return
 	}
-	n, err := s.st.RetrySkillCopiesFor(s.uid(r), items)
+	n, err := s.st.RetrySkillCopiesFor(s.uid(r), items, in.WithoutBlocked)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -464,6 +501,15 @@ func (s *server) fetchOriginal(ctx context.Context, uid int64, item string, cach
 	ctx, cancel := context.WithTimeout(ctx, skillFetchTimeout)
 	defer cancel()
 	res, err := s.skillFetcher.Fetch(ctx, r)
+	if err != nil {
+		// A skill copied without the files reet will not hold is updated
+		// without them too.
+		skip, e := s.st.SkillCopySkipFor(uid, item)
+		if e != nil {
+			return none, nil, "", e
+		}
+		res, err = withoutBlocked(res, err, skip == store.SkillCopySkipChosen)
+	}
 	if err != nil {
 		return none, nil, "", fetchError{err}
 	}

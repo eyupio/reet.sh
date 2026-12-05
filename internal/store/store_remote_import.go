@@ -443,6 +443,20 @@ func (s *Store) RecordRemotePreviewFor(uid int64, agent, id, instance string, p 
 			r.State = "approved"
 		}
 		if r.SyncSkillID != "" && !p.Allowed(nil) {
+			// The person chose to copy this skill without the files reet will
+			// not hold: the machine sends the rest.
+			exclude, err := refusedFilesLeftOut(tx, uid, r, p)
+			if err != nil {
+				return err
+			}
+			if exclude != nil {
+				m, e := p.Manifest(exclude)
+				if e != nil {
+					return e
+				}
+				r.Excluded, r.Digest, r.State = exclude, m.Digest, "approved"
+				return writeImport(tx, uid, r)
+			}
 			if !p.SkillValid {
 				r.State, r.Error = "failed", "capture_failed"
 			}
@@ -452,6 +466,37 @@ func (s *Store) RecordRemotePreviewFor(uid int64, agent, id, instance string, p 
 		}
 		return writeImport(tx, uid, r)
 	})
+}
+
+// refusedFilesLeftOut is the sorted paths a capture for a library skill leaves
+// out because the person chose to copy it without the files reet will not hold,
+// or nil when it leaves none out or what remains could still not be copied.
+func refusedFilesLeftOut(tx *sql.Tx, uid int64, r RemoteImport, p skillimport.Preview) ([]string, error) {
+	item, err := libraryAliasID(tx, uid, "shelf", r.SyncSkillID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var skip int
+	if err = tx.QueryRow(`SELECT copy_skip FROM library_items WHERE user_id=? AND id=?`, uid, item).Scan(&skip); err != nil {
+		return nil, err
+	}
+	if skip != SkillCopySkipChosen {
+		return nil, nil
+	}
+	var exclude []string
+	for _, f := range p.Files {
+		if f.Blocked != "" {
+			exclude = append(exclude, f.Path)
+		}
+	}
+	sort.Strings(exclude)
+	if len(exclude) == 0 || !p.Allowed(exclude) {
+		return nil, nil
+	}
+	return exclude, nil
 }
 
 // tellLibraryCopyProblem writes onto the library skill a capture was for why
@@ -473,11 +518,14 @@ func tellLibraryCopyProblem(tx *sql.Tx, uid int64, r RemoteImport, p skillimport
 		return err
 	}
 	problem := "the SKILL.md on " + host + " needs a name that matches the folder, and a description. If it has both, update reet on " + host
+	refused := false
 	if p.SkillValid {
 		var first string
 		blocked := 0
 		for _, f := range p.Files {
 			if f.Blocked != "" {
+				// The SKILL.md cannot be left out, so a refused one offers no choice.
+				refused = f.Path != "SKILL.md" && (blocked == 0 || refused)
 				if blocked == 0 {
 					first = "reet will not copy " + f.Path + " on " + host
 					first += " (" + skillimport.BlockDescription(f.Blocked) + ")"
@@ -493,7 +541,7 @@ func tellLibraryCopyProblem(tx *sql.Tx, uid int64, r RemoteImport, p skillimport
 			problem = strings.Replace(first, " on "+host+" (", " on "+host+" and "+strconv.Itoa(blocked-1)+" more (", 1)
 		}
 	}
-	_, err = tx.Exec(`UPDATE library_items SET copy_problem=? WHERE user_id=? AND id=? AND item_type=? AND deleted_at=0 AND revision_id=''`, problem, uid, item, LibrarySkill)
+	_, err = tx.Exec(`UPDATE library_items SET copy_problem=?,copy_skip=`+copySkipAfterProblem(refused)+` WHERE user_id=? AND id=? AND item_type=? AND deleted_at=0 AND revision_id=''`, problem, uid, item, LibrarySkill)
 	return err
 }
 func (s *Store) ApproveRemoteImportFor(uid int64, id, hash string, exclude []string) (out RemoteImport, err error) {

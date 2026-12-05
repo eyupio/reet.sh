@@ -31,9 +31,19 @@ type stubFetcher struct {
 	mu    sync.Mutex
 	body  string
 	err   error
-	gate  chan struct{} // when set, a fetch waits for it to close
-	name  string        // when set, the front-matter name of the fetched SKILL.md
+	gate  chan struct{}             // when set, a fetch waits for it to close
+	name  string                    // when set, the front-matter name of the fetched SKILL.md
+	files []skillbundle.ContentFile // when set, what the original holds
 	calls int
+}
+
+// setFiles makes Fetch answer as skillfetch does for these files: the files
+// skillimport.BlockedReason accepts, with a *BlockedError naming the first it
+// refuses.
+func (f *stubFetcher) setFiles(files []skillbundle.ContentFile) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.files = files
 }
 
 func (f *stubFetcher) setGate(g chan struct{}) {
@@ -68,7 +78,7 @@ func (f *stubFetcher) set(body string, err error) {
 
 func (f *stubFetcher) Fetch(ctx context.Context, r ref.Ref) (skillfetch.Result, error) {
 	f.mu.Lock()
-	gate, body, err, name := f.gate, f.body, f.err, f.name
+	gate, body, err, name, all := f.gate, f.body, f.err, f.name, f.files
 	f.calls++
 	f.mu.Unlock()
 	if gate != nil {
@@ -77,6 +87,24 @@ func (f *stubFetcher) Fetch(ctx context.Context, r ref.Ref) (skillfetch.Result, 
 		case <-ctx.Done():
 			return skillfetch.Result{}, ctx.Err()
 		}
+	}
+	if all != nil {
+		var kept []skillbundle.ContentFile
+		var blocked error
+		for _, file := range all {
+			if code := skillimport.BlockedReason(file); code != "" {
+				if blocked == nil {
+					blocked = &skillimport.BlockedError{Path: file.Path, Reason: skillimport.BlockDescription(code)}
+				}
+				continue
+			}
+			kept = append(kept, file)
+		}
+		if blocked != nil {
+			return skillfetch.Result{Files: kept, Origin: findSkillsOrigin}, blocked
+		}
+		m, e := skillbundle.FromContents(kept)
+		return skillfetch.Result{Files: kept, Manifest: m, Origin: findSkillsOrigin}, e
 	}
 	if err != nil {
 		return skillfetch.Result{}, err
@@ -186,6 +214,59 @@ func TestAFetchWithARefusedFileNamesTheFile(t *testing.T) {
 	want := "The original has a file reet will not copy: assets/settings.json (credential or configuration path)"
 	if h.State != "fetch-failed" || h.Reason != want {
 		t.Fatalf("health: %+v", h)
+	}
+}
+
+func TestCopyWithoutARefusedFile(t *testing.T) {
+	e := newCopyEnv(t)
+	e.fetch.setFiles([]skillbundle.ContentFile{
+		{Path: "SKILL.md", Data: []byte("---\nname: find-skills\ndescription: d\n---\nbody\n")},
+		{Path: "assets/settings.json", Data: []byte("{}")},
+	})
+	if code, body := do(t, e.srv, "POST", "/api/skills", `{"input":"`+findSkills+`"}`); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	e.settle()
+	if h := e.health(t); h.State != "fetch-failed" || !h.CanSkipFile {
+		t.Fatalf("before: %+v", h)
+	}
+	if code, body := do(t, e.srv, "POST", "/api/v2/skills/retry", `{"items":["`+e.item(t)+`"],"withoutBlocked":true}`); code != 200 || !strings.Contains(body, `"retried":1`) {
+		t.Fatalf("retry: %d %s", code, body)
+	}
+	e.settle()
+	d, err := e.st.DesiredSkillsFor(e.uid, time.Now())
+	if err != nil || len(d.Active) != 1 {
+		t.Fatalf("desired: %+v %v", d, err)
+	}
+	rev, err := e.st.PrivateSkillRevisionFor(e.uid, d.Active[0].Bundle, d.Active[0].Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rev.Files) != 1 || rev.Files[0].Path != "SKILL.md" {
+		t.Fatalf("files: %+v", rev.Files)
+	}
+	if h := e.health(t); h.CanSkipFile {
+		t.Fatalf("after: %+v", h)
+	}
+	// Update from original leaves the same file out: the original compares equal.
+	code, body := do(t, e.srv, "GET", "/api/v2/skills/"+e.item(t)+"/original", "")
+	if code != 200 || !strings.Contains(body, `"state":"equal"`) {
+		t.Fatalf("original: %d %s", code, body)
+	}
+}
+
+func TestAPlainRetryOfARefusedFileStillRefusesIt(t *testing.T) {
+	e := newCopyEnv(t)
+	e.fetch.setFiles([]skillbundle.ContentFile{
+		{Path: "SKILL.md", Data: []byte("---\nname: find-skills\ndescription: d\n---\nbody\n")},
+		{Path: "assets/settings.json", Data: []byte("{}")},
+	})
+	do(t, e.srv, "POST", "/api/skills", `{"input":"`+findSkills+`"}`)
+	e.settle()
+	do(t, e.srv, "POST", "/api/v2/skills/retry", `{"items":["`+e.item(t)+`"]}`)
+	e.settle()
+	if h := e.health(t); h.State != "fetch-failed" || !h.CanSkipFile || !strings.Contains(h.Reason, "assets/settings.json") {
+		t.Fatalf("after a plain Retry: %+v", h)
 	}
 }
 

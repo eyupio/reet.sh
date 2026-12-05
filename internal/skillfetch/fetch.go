@@ -53,7 +53,9 @@ const (
 	maxRedirects      = 5
 )
 
-// Result is a skill's files, checked by skillimport.Select.
+// Result is a skill's files, checked by skillimport.Select. With a
+// *skillimport.BlockedError it holds only the files reet accepts and no
+// manifest.
 type Result struct {
 	Files    []skillbundle.ContentFile
 	Manifest skillbundle.Manifest
@@ -127,6 +129,18 @@ func checked(ctx context.Context, files []skillbundle.ContentFile, origin string
 		return Outcome{Err: err}
 	}
 	m, selected, err := skillimport.Select(files, nil)
+	var blocked *skillimport.BlockedError
+	if errors.As(err, &blocked) {
+		// The files reet accepts come back with the refusal, so a person may
+		// copy the skill without the refused ones; those never leave here.
+		kept := []skillbundle.ContentFile{}
+		for _, f := range files {
+			if skillimport.BlockedReason(f) == "" {
+				kept = append(kept, f)
+			}
+		}
+		return Outcome{Err: err, Result: Result{Files: kept, Origin: origin}}
+	}
 	if err != nil {
 		return Outcome{Err: err}
 	}

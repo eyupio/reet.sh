@@ -209,10 +209,15 @@ func TestFetchRefusesCredentials(t *testing.T) {
 		{name: "r-abc/skills/pdf/SKILL.md", body: "x"},
 		{name: "r-abc/skills/pdf/.env", body: "KEY=sk-abcdefghijklmnopqrstuvwxyz123456"},
 	}))
-	_, err := f.Fetch(context.Background(), ghRef("pdf"))
+	res, err := f.Fetch(context.Background(), ghRef("pdf"))
 	var blocked *skillimport.BlockedError
 	if !errors.As(err, &blocked) {
 		t.Fatalf("err = %v", err)
+	}
+	// The files reet accepts come back with the error, so a person can copy the
+	// skill without the refused one; the refused content never leaves the fetcher.
+	if len(res.Files) != 1 || res.Files[0].Path != "SKILL.md" || res.Origin == "" {
+		t.Fatalf("result with the refusal: %+v", res)
 	}
 }
 

@@ -47,6 +47,11 @@ export function healthLine(h: SkillHealth, status?: SkillRow['status']): { text:
   }
 }
 
+/** Whether a skill's Retry has Copy without it beside it: a file reet will not hold stopped its copy. */
+export function canCopyWithout(h: SkillHealth): boolean {
+  return (h.state === 'fetch-failed' || h.state === 'copy-failed') && h.canSkipFile === true
+}
+
 /** What the page says once Retry asked the machines a skill failed on to try it again. */
 export function retryText(name: string, hosts: string[]): string {
   const where = hosts.length === 1 ? hosts[0] : hosts.length === 2 ? `${hosts[0]} and ${hosts[1]}` : machines(hosts.length)

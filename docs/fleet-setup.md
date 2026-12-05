@@ -83,7 +83,11 @@ allow-apply. Every other machine is left out with a plain reason (see below).
    you then retry it, skip it and continue, or abandon the batch. A machine that was not
    connected when its turn came is skipped (nothing reached it); one whose connection
    dropped after the request went out is a failure, because it may have applied. A retry
-   finds the machine's own completed journal and does not write twice. A controller restart
+   finds the machine's own completed journal and does not write twice. Skipping or abandoning
+   such a machine first asks it whether the copy finished: a plan that no longer matches the
+   reviewed one means something was written, so reet asks for its journal and records the
+   machine as applied (and undoable) instead of skipped. When the machine cannot be asked, it
+   is skipped and the member says to look for the journal on the machine. A controller restart
    resumes the batch.
 4. **Undo.** Each applied machine can be undone from its journal, once, even after the
    batch has finished. The machine refuses if a file changed after the copy. On the
@@ -148,8 +152,8 @@ Open **Setups** and press **Copy to other machines**. You need a signed-in accou
    you to type `copy` only when a chosen machine would widen what agents may do.
 5. Follow the copy. On a failure it stops: **Retry**, **Skip and continue** or **Abandon copy**. Each finished machine has
    **Undo copy**, which puts back the files from the machine's rollback copy, or says that a file changed since and leaves
-   everything as it is. If you reload the page the copy in progress is offered again, and this browser remembers your last
-   finished copy so you can still undo it.
+   everything as it is. If you reload the page the copy in progress is offered again. Past copies are listed on the
+   Setups page under **Recent copies**, newest first, from any browser: **Open** one to follow it or undo a machine.
 
 ## HTTP API
 
@@ -271,6 +275,8 @@ Errors: `400 setup_request_invalid`, `setup_batch_empty`, `setup_batch_duplicate
 
 - `GET /api/v2/setup/fleet/batches/active`: the person's pending, running or stopped batch,
   or `null`.
+- `GET /api/v2/setup/fleet/batches`: `{"batches":[...]}`, the person's recent batches of any state,
+  newest first, at most 20.
 - `GET /api/v2/setup/fleet/batches/{batchId}`: one batch.
 - `POST .../batches/{batchId}/members/{position}/retry` and `.../skip`: for a failed
   machine. `POST .../batches/{batchId}/abandon`: between machines.

@@ -219,6 +219,10 @@ export function setupMemberLabel(member: Pick<FleetSetupMember, 'state' | 'undon
 /** What a member's stored code or reason means, or '' when it says nothing. */
 export function setupMemberNote(member: Pick<FleetSetupMember, 'state' | 'code' | 'reason'>): string {
   if (member.state === 'excluded') return machineExcluded(member) || member.reason || ''
+  // Skipped after a lost answer: the machine could not be asked, so the copy may have finished there.
+  if (member.state === 'skipped' && (member.code === 'connection_lost' || member.code === 'timed_out')) {
+    return "reet couldn't reach that machine to check whether the copy finished. If it did, undo it there: run reet setup journals, then reet setup rollback --journal FILE."
+  }
   switch (member.code) {
     // Skipped: nothing reached the machine.
     case 'offline': return "That machine wasn't connected when its turn came, so nothing was changed on it."

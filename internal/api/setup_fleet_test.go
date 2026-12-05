@@ -447,6 +447,63 @@ func TestSetupFleetStopsOnAChangedMachineAndUndoRefusesAChangedFile(t *testing.T
 	}
 }
 
+func TestSetupFleetListsRecentCopies(t *testing.T) {
+	f := setupFleetFixture(t, 3)
+	for i := 0; i < 3; i++ {
+		f.connect(t, i, machine(planFor(false)))
+	}
+	var ids []string
+	for i, request := range []string{"setup_request_00040", "setup_request_00041"} {
+		review := f.review(t, 0, 1, 2)
+		code, batch, body := f.start(t, request, review.ReadID, "", 1+i)
+		if code != http.StatusCreated {
+			t.Fatalf("start: %d %s", code, body)
+		}
+		f.wait(t, batch.ID, store.SoftwareBatchDone)
+		ids = append(ids, batch.ID)
+	}
+	// Another person's copy is never listed.
+	other, err := f.st.CreateUser("copies-other@example.test", "Other", "owner", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _, err := f.st.EnrollSyncAgent(other.ID, "elsewhere", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []byte(`[]`)
+	foreign, _, err := f.st.CreateSetupBatchFor(other.ID, "", store.SetupBatchSource{AgentID: "src", Host: "source"}, items,
+		[]store.SetupBatchMemberInput{{Position: 0, AgentID: agent.ID, Host: "elsewhere", Fingerprint: "fp"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := f.request(t, f.cookie, http.MethodGet, "/api/v2/setup/fleet/batches", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Batches []store.SetupBatch `json:"batches"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Batches) != 2 || out.Batches[0].ID != ids[1] || out.Batches[1].ID != ids[0] {
+		t.Fatalf("batches: %s", w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), foreign.ID) {
+		t.Fatal("another person's copy was listed")
+	}
+	if out.Batches[0].Members[0].Journal == "" || out.Batches[0].SourceHost != "machine0" {
+		t.Fatalf("a listed copy lacks its journal or source: %+v", out.Batches[0])
+	}
+
+	empty := f.request(t, terminalLogin(t, f.st, other.ID), http.MethodGet, "/api/v2/setup/fleet/batches", "")
+	if empty.Code != http.StatusOK || strings.Contains(empty.Body.String(), ids[0]) {
+		t.Fatalf("another person's list: %d %s", empty.Code, empty.Body.String())
+	}
+}
+
 // A review nobody comes back to is deleted on schedule: its copied text does
 // not wait in memory for a later request.
 func TestSetupFleetDeletesAnAbandonedReadWithoutAnotherRequest(t *testing.T) {

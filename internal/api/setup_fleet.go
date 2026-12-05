@@ -33,6 +33,7 @@ var setupPurgeEvery = 10 * time.Minute
 func (s *server) registerSetupFleetRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/setup/fleet/source", s.terminal(s.setupFleetSource))
 	mux.HandleFunc("POST /api/v2/setup/fleet/batches", s.terminal(s.setupBatchStart))
+	mux.HandleFunc("GET /api/v2/setup/fleet/batches", s.terminal(s.sameOriginRead(s.setupBatchList)))
 	mux.HandleFunc("GET /api/v2/setup/fleet/batches/active", s.terminal(s.sameOriginRead(s.setupBatchActive)))
 	mux.HandleFunc("GET /api/v2/setup/fleet/batches/{batchId}", s.terminal(s.sameOriginRead(s.setupBatchGet)))
 	mux.HandleFunc("POST /api/v2/setup/fleet/batches/{batchId}/members/{position}/retry", s.terminal(s.setupBatchRetry))
@@ -545,6 +546,16 @@ func (s *server) setupBatchActive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, batch)
+}
+
+// setupBatchList lists the person's recent copies, newest first.
+func (s *server) setupBatchList(w http.ResponseWriter, r *http.Request) {
+	batches, err := s.st.RecentSetupBatchesFor(s.uid(r), 20)
+	if err != nil {
+		terminalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"batches": batches})
 }
 
 func (s *server) setupBatchGet(w http.ResponseWriter, r *http.Request) {

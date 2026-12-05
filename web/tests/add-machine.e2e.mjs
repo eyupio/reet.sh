@@ -45,6 +45,7 @@ await page.route('**/api/**',async route=>{
  else if(path==='/api/v2/models')data={machines:[{agentId:'agent-ws',host:'workstation',state:'listed',models:[{id:'anthropic/claude-sonnet-4-5',provider:'anthropic'},{id:'openai/gpt-5',provider:'openai'}],more:false,source:'opencode models',version:'',fetchedAt:Date.now()-3*3600000,checkedAt:Date.now()-3*3600000,reason:'',sentence:''}]}
  else if(path==='/api/v2/machines/health')data={serverNow:Date.now(),machines:[]}
  else if(path==='/api/v2/setup/fleet/batches/active')data=null
+ else if(path==='/api/v2/setup/fleet/batches')data={batches:[]}
  else if(path==='/api/v2/setup/profiles')data={profiles:[]}
  // Read once the new machine is ready, to offer the saved setup; this account has none.
  else if(path==='/api/v2/setup/saved')data={saved:[]}

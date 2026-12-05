@@ -239,6 +239,40 @@ func (s *Store) ActiveSetupBatchFor(uid int64) (SetupBatch, bool, error) {
 	return batch, err == nil, err
 }
 
+// RecentSetupBatchesFor lists the person's setup batches of any state, newest
+// first, at most limit (and never more than 20), so a finished copy can be
+// found and undone from any browser.
+func (s *Store) RecentSetupBatchesFor(uid int64, limit int) ([]SetupBatch, error) {
+	if limit <= 0 || limit > 20 {
+		limit = 20
+	}
+	rows, err := s.db.Query(`SELECT id FROM setup_batches WHERE user_id=? ORDER BY created_at DESC,rowid DESC LIMIT ?`, uid, limit)
+	if err != nil {
+		return nil, err
+	}
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	out := make([]SetupBatch, 0, len(ids))
+	for _, id := range ids {
+		batch, err := loadSetupBatch(s.db, uid, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, batch)
+	}
+	return out, nil
+}
+
 // SetupBatchItems returns the copied items a batch holds, or
 // ErrSetupBatchContentGone once they were deleted.
 func (s *Store) SetupBatchItems(uid int64, batchID string) ([]byte, error) {

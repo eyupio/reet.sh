@@ -236,6 +236,10 @@ export async function createFleetSetupBatch(requestId: string, readId: string, a
 export async function activeFleetSetupBatch(signal?: AbortSignal): Promise<FleetSetupBatch | null> {
   return (await terminalRequest('/api/v2/setup/fleet/batches/active', { signal })).json()
 }
+/** The person's recent copies, newest first and at most 20, finished ones included, so any browser can open and undo one. */
+export async function fleetSetupBatches(signal?: AbortSignal): Promise<FleetSetupBatch[]> {
+  return (await (await terminalRequest('/api/v2/setup/fleet/batches', { signal })).json()).batches ?? []
+}
 export async function fleetSetupBatch(batchId: string, signal?: AbortSignal): Promise<FleetSetupBatch> {
   return (await terminalRequest(`/api/v2/setup/fleet/batches/${encodeURIComponent(batchId)}`, { signal })).json()
 }

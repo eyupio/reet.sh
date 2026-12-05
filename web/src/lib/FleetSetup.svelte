@@ -52,9 +52,11 @@
     confirmLabel,
   } from './fleetSetup'
 
-  let { onclose, timeZone = '', dateFormat = 'locale', saved = '', to = undefined }: { onclose: (copied?: boolean) => void; timeZone?: string; dateFormat?: string; saved?: string; to?: string[] } = $props()
+  let { onclose, timeZone = '', dateFormat = 'locale', saved = '', to = undefined, open = '' }: { onclose: (copied?: boolean) => void; timeZone?: string; dateFormat?: string; saved?: string; to?: string[]; open?: string } = $props()
   const id = $props.id()
-  const LAST = 'reet-fleet-setup-last'
+  // The copy this dialog was opened on; Start another copy lets go of it.
+  // svelte-ignore state_referenced_locally
+  let openId = open
   let dialog = $state<HTMLDialogElement>()
   let confirmDialog = $state<HTMLDialogElement>()
   let undoDialog = $state<HTMLDialogElement>()
@@ -108,10 +110,6 @@
     headline?.focus()
   }
 
-  function remember(next: FleetSetupBatch | null) {
-    try { next ? localStorage.setItem(LAST, next.id) : localStorage.removeItem(LAST) } catch { /* the last copy just isn't remembered */ }
-  }
-
   async function load() {
     loading = true
     error = ''
@@ -120,13 +118,13 @@
       try { savedSetups = await savedFleetSetups() } catch { savedSetups = [] }
       if (source.startsWith('saved:') && !savedSetups.some((item) => `saved:${item.id}` === source)) source = ''
       if (!source.startsWith('saved:') && !machines.some((machine) => machine.agentId === source)) source = (machines.find((machine) => machine.ready) ?? machines[0])?.agentId ?? ''
-      // The dialog unmounts when closed; a copy keeps running without it. A finished one stays reachable so it can be undone.
+      // The dialog unmounts when closed; a copy keeps running without it. A finished one is opened from the Recent copies list on the Setups page, by `open`.
       if (!batch) {
-        try { batch = await activeFleetSetupBatch() } catch { /* the progress panel just stays hidden */ }
-        if (!batch) {
-          let last = ''
-          try { last = localStorage.getItem(LAST) ?? '' } catch { /* nothing remembered */ }
-          if (last) try { batch = await fleetSetupBatch(last) } catch { remember(null) }
+        if (openId) {
+          try { batch = await fleetSetupBatch(openId) } catch (caught) { error = setupErrorMessage(caught, "Couldn't read that copy.") }
+        }
+        if (!batch && !error) {
+          try { batch = await activeFleetSetupBatch() } catch { /* the progress panel just stays hidden */ }
         }
         queuePoll()
       }
@@ -216,7 +214,6 @@
     try {
       batch = await createFleetSetupBatch(crypto.randomUUID(), review.readId, confirming, confirmToSend(typedWord, needsWord))
       startedHere = true
-      remember(batch)
       review = null
       selection = []
       confirmDialog?.close()
@@ -302,7 +299,7 @@
   }
 
   function another() {
-    remember(null)
+    openId = ''
     batch = null
     batchError = ''
     review = null

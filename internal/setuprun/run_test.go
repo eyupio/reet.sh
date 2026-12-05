@@ -3,6 +3,7 @@ package setuprun
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -43,7 +44,9 @@ type fakeBroker struct {
 	calls []terminalproto.SetupFleet
 	hosts []string
 	reply func(host string) (terminalproto.SetupFleetResult, error)
-	host  map[string]string
+	// answer, when set, is used instead of reply and sees the whole request.
+	answer func(host string, in terminalproto.SetupFleet) (terminalproto.SetupFleetResult, error)
+	host   map[string]string
 }
 
 func (b *fakeBroker) SetupFleet(_ context.Context, _ int64, agentID string, in terminalproto.SetupFleet) (terminalproto.SetupFleetResult, error) {
@@ -51,8 +54,11 @@ func (b *fakeBroker) SetupFleet(_ context.Context, _ int64, agentID string, in t
 	b.calls = append(b.calls, in)
 	host := b.host[agentID]
 	b.hosts = append(b.hosts, host)
-	reply := b.reply
+	reply, answer := b.reply, b.answer
 	b.mu.Unlock()
+	if answer != nil {
+		return answer(host, in)
+	}
 	return reply(host)
 }
 
@@ -190,4 +196,110 @@ func TestSetupBatchWithoutItsTextFailsTheMember(t *testing.T) {
 	if len(broker.calls) != 0 {
 		t.Fatal("an expired batch reached a machine")
 	}
+}
+
+// lostFixture stops a two machine batch at machine "one" after a lost
+// connection on its apply. planAnswer answers a plan call to "one"; a later
+// apply to "one" is answered as the machine that already holds the copy.
+func lostFixture(t *testing.T, planAnswer func(in terminalproto.SetupFleet) (terminalproto.SetupFleetResult, error)) (*store.Store, int64, store.SetupBatch, *fakeBroker, *Orchestrator) {
+	t.Helper()
+	st, uid, batch := fixture(t, "one", "two")
+	first := true
+	broker := newBroker(batch, nil)
+	broker.answer = func(host string, in terminalproto.SetupFleet) (terminalproto.SetupFleetResult, error) {
+		switch {
+		case host == "one" && in.Op == terminalproto.SetupOpApply && first:
+			first = false
+			return terminalproto.SetupFleetResult{}, terminalbroker.ErrOffline
+		case in.Op == terminalproto.SetupOpPlan:
+			return planAnswer(in)
+		}
+		return applied(host)
+	}
+	o := New(Config{Store: st, Broker: broker})
+	t.Cleanup(o.Close)
+	o.Start(uid, batch.ID)
+	stopped := waitState(t, st, uid, batch.ID, store.SoftwareBatchStopped)
+	if m := stopped.Members[0]; m.State != store.SoftwareMemberFailed || m.Code != CodeConnectionLost {
+		t.Fatalf("first member: %+v", m)
+	}
+	return st, uid, batch, broker, o
+}
+
+func plansFor(b *fakeBroker, host string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for i, call := range b.calls {
+		if b.hosts[i] == host && call.Op == terminalproto.SetupOpPlan {
+			n++
+		}
+	}
+	return n
+}
+
+func appliesTo(b *fakeBroker, host string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for i, call := range b.calls {
+		if b.hosts[i] == host && call.Op == terminalproto.SetupOpApply {
+			n++
+		}
+	}
+	return n
+}
+
+func TestSkipAfterALostConnectionFindsTheCopyThatLanded(t *testing.T) {
+	t.Run("the copy landed", func(t *testing.T) {
+		st, uid, batch, broker, o := lostFixture(t, func(in terminalproto.SetupFleet) (terminalproto.SetupFleetResult, error) {
+			return terminalproto.SetupFleetResult{Op: in.Op, State: terminalproto.SetupOK, Fingerprint: strings.Repeat("0", 64)}, nil
+		})
+		if err := o.Skip(uid, batch.ID, 0); err != nil {
+			t.Fatal(err)
+		}
+		done := waitState(t, st, uid, batch.ID, store.SoftwareBatchDone)
+		if m := done.Members[0]; m.State != store.SoftwareMemberApplied || m.Journal != "restore-fleet-1" {
+			t.Fatalf("first member: %+v", m)
+		}
+		if m := done.Members[1]; m.State != store.SoftwareMemberApplied {
+			t.Fatalf("second member: %+v", m)
+		}
+		if appliesTo(broker, "one") != 2 {
+			t.Fatalf("applies to one: %d", appliesTo(broker, "one"))
+		}
+	})
+	t.Run("the machine cannot be reached", func(t *testing.T) {
+		st, uid, batch, broker, o := lostFixture(t, func(in terminalproto.SetupFleet) (terminalproto.SetupFleetResult, error) {
+			return terminalproto.SetupFleetResult{}, terminalbroker.ErrNotSent
+		})
+		if err := o.Skip(uid, batch.ID, 0); err != nil {
+			t.Fatal(err)
+		}
+		done := waitState(t, st, uid, batch.ID, store.SoftwareBatchDone)
+		if m := done.Members[0]; m.State != store.SoftwareMemberSkipped || m.Code != CodeConnectionLost || m.Journal != "" {
+			t.Fatalf("first member: %+v", m)
+		}
+		if done.Members[1].State != store.SoftwareMemberApplied {
+			t.Fatalf("second member: %+v", done.Members[1])
+		}
+		if appliesTo(broker, "one") != 1 || plansFor(broker, "one") != 1 {
+			t.Fatalf("applies to one: %d, plans for one: %d", appliesTo(broker, "one"), plansFor(broker, "one"))
+		}
+	})
+	t.Run("the plan is still the reviewed one", func(t *testing.T) {
+		st, uid, batch, broker, o := lostFixture(t, func(in terminalproto.SetupFleet) (terminalproto.SetupFleetResult, error) {
+			return terminalproto.SetupFleetResult{Op: in.Op, State: terminalproto.SetupOK, Fingerprint: "fp-one"}, nil
+		})
+		if err := o.Skip(uid, batch.ID, 0); err != nil {
+			t.Fatal(err)
+		}
+		done := waitState(t, st, uid, batch.ID, store.SoftwareBatchDone)
+		if m := done.Members[0]; m.State != store.SoftwareMemberSkipped || m.Journal != "" {
+			t.Fatalf("first member: %+v", m)
+		}
+		if appliesTo(broker, "one") != 1 || plansFor(broker, "one") != 1 {
+			t.Fatalf("applies to one: %d, plans for one: %d", appliesTo(broker, "one"), plansFor(broker, "one"))
+		}
+	})
 }

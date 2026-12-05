@@ -10,8 +10,8 @@
   import PageHeader from './PageHeader.svelte'
   import CopyButton from './CopyButton.svelte'
   import FleetSetup from './FleetSetup.svelte'
-  import { activeFleetSetupBatch, deleteSavedFleetSetup, offerSavedFleetSetup, reviewSavedFleetSetup, savedFleetSetups, type SavedFleetSetup } from './terminal/api'
-  import { OFFER_TO_NEW_MACHINES, SAVED_KEPT, deleteSavedQuestion, newMachineLine, savedFilesLabel, savedSetupLine, savedSetupReviewRequest, setupErrorMessage } from './fleetSetup'
+  import { activeFleetSetupBatch, deleteSavedFleetSetup, fleetSetupBatches, offerSavedFleetSetup, reviewSavedFleetSetup, savedFleetSetups, type FleetSetupBatch, type SavedFleetSetup } from './terminal/api'
+  import { OFFER_TO_NEW_MACHINES, SAVED_KEPT, deleteSavedQuestion, newMachineLine, savedFilesLabel, savedSetupLine, savedSetupReviewRequest, setupBatchSummary, setupErrorMessage } from './fleetSetup'
   import { setupContents, compareSetups, shellQuote } from './setupProfiles'
   import { formatWhen } from './time'
 
@@ -75,7 +75,11 @@
   let copyTo = $state<string[] | undefined>(undefined)
   // The saved setup being compared with every machine now.
   let comparing = $state('')
+  // The recent copy the dialog opens on, or none.
+  let copyBatch = $state('')
   let copyRunning = $state(false)
+  let recent = $state<FleetSetupBatch[]>([])
+  let recentError = $state('')
   let saved = $state<SavedFleetSetup[]>([])
   let deleteSaved = $state<SavedFleetSetup | null>(null)
   let savedError = $state('')
@@ -88,6 +92,16 @@
       savedError = ''
     } catch (e) {
       savedError = setupErrorMessage(e, "Couldn't read your saved setups.")
+    }
+  }
+
+  async function loadRecent() {
+    if (!canWrite) return
+    try {
+      recent = await fleetSetupBatches()
+      recentError = ''
+    } catch (e) {
+      recentError = setupErrorMessage(e, "Couldn't read your recent copies.")
     }
   }
 
@@ -122,12 +136,14 @@
   async function closedCopy(copied: boolean) {
     const from = copySaved
     copyOpen = false
+    copyBatch = ''
     copyRunning = false
     try { copyRunning = !!(await activeFleetSetupBatch()) } catch { /* the page just does not offer it */ }
     if (copied && from && !copyRunning) {
       try { await reviewSavedFleetSetup(from) } catch { /* the last comparison stays */ }
     }
     await loadSaved()
+    await loadRecent()
   }
 
   async function removeSaved() {
@@ -148,6 +164,7 @@
   onMount(() => {
     void load()
     void loadSaved()
+    void loadRecent()
     // /setups?saved=<id>&to=<agentId> (the Add a machine dialog's link) opens the review of that saved setup with that machine ticked.
     const asked = canWrite ? savedSetupReviewRequest(location.search) : undefined
     if (asked) {
@@ -318,10 +335,10 @@
   title="Setups"
   lede="Keep a portable record of your agent settings and supported memory; your skills come from your library. Review coverage before restoring on another machine."
 >
- {#snippet actions()}{#if canWrite}<button class="btn" type="button" onclick={() => { copySaved = ''; copyTo = undefined; copyOpen = true }}>Copy to other machines</button><button class="btn primary" onclick={() => creating = !creating} aria-expanded={creating}>Create a setup</button>{/if}{/snippet}
+ {#snippet actions()}{#if canWrite}<button class="btn" type="button" onclick={() => { copySaved = ''; copyTo = undefined; copyBatch = ''; copyOpen = true }}>Copy to other machines</button><button class="btn primary" onclick={() => creating = !creating} aria-expanded={creating}>Create a setup</button>{/if}{/snippet}
 </PageHeader>
-{#if copyRunning && !copyOpen}<p class="notice"><span role="status">A setup copy is in progress.</span> <button class="btn quiet" type="button" onclick={() => { copySaved = ''; copyTo = undefined; copyOpen = true }}>Open it</button></p>{/if}
-{#if copyOpen}<FleetSetup {timeZone} {dateFormat} saved={copySaved} to={copyTo} onclose={(copied) => void closedCopy(!!copied)} />{/if}
+{#if copyRunning && !copyOpen}<p class="notice"><span role="status">A setup copy is in progress.</span> <button class="btn quiet" type="button" onclick={() => { copySaved = ''; copyTo = undefined; copyBatch = ''; copyOpen = true }}>Open it</button></p>{/if}
+{#if copyOpen}<FleetSetup {timeZone} {dateFormat} saved={copySaved} to={copyTo} open={copyBatch} onclose={(copied) => void closedCopy(!!copied)} />{/if}
 {#if creating}
  <section class="empty-state"><h2>Create a setup locally</h2><p>Run the wizard on the machine you want to capture. It creates an encrypted snapshot, saves a named profile and offers to sync its metadata here.</p><pre><code>reet setup profile</code></pre><CopyButton text="reet setup profile" label="Copy wizard command" /><p>The snapshot stays local unless you explicitly upload it to S3. Keep its passphrase somewhere you can recover independently.</p><a class="btn quiet" href="/machines#connect-machine">Install or connect the CLI →</a></section>
 {/if}
@@ -341,22 +358,45 @@
               <span class="muted small">{savedFilesLabel(item.items.length)}</span>
               <span class="muted small" data-saved-line>{savedSetupLine(item)}</span>
               {#each (item.machines ?? []).filter((machine) => machine.state === 'differs') as machine (machine.agentId)}
-                <span class="saved-differs small">{machine.host} <button class="btn quiet" type="button" onclick={() => { copySaved = item.id; copyTo = [machine.agentId]; copyOpen = true }}>Review and copy<span class="sr-only"> to {machine.host} from {item.name}</span></button></span>
+                <span class="saved-differs small">{machine.host} <button class="btn quiet" type="button" onclick={() => { copySaved = item.id; copyTo = [machine.agentId]; copyBatch = ''; copyOpen = true }}>Review and copy<span class="sr-only"> to {machine.host} from {item.name}</span></button></span>
               {/each}
               <label class="saved-offer small"><input type="checkbox" checked={item.forNewMachines} onchange={(event) => void offerToNew(item, event.currentTarget.checked)} /> {OFFER_TO_NEW_MACHINES}<span class="sr-only"> ({item.name})</span></label>
               {#each (item.forNewMachines ? (item.newMachines ?? []) : []) as machine (machine.agentId)}
-                <span class="saved-differs small" data-new-machine={machine.host}>{newMachineLine(machine.host)} <button class="btn quiet" type="button" onclick={() => { copySaved = item.id; copyTo = [machine.agentId]; copyOpen = true }}>Review and copy<span class="sr-only"> to {machine.host} from {item.name}</span></button></span>
+                <span class="saved-differs small" data-new-machine={machine.host}>{newMachineLine(machine.host)} <button class="btn quiet" type="button" onclick={() => { copySaved = item.id; copyTo = [machine.agentId]; copyBatch = ''; copyOpen = true }}>Review and copy<span class="sr-only"> to {machine.host} from {item.name}</span></button></span>
               {/each}
             </div>
             <div class="saved-actions">
               <button class="btn" type="button" disabled={comparing !== ''} aria-busy={comparing === item.id} onclick={() => void compareSaved(item.id)}>{comparing === item.id ? 'Comparing…' : 'Compare with machines'}<span class="sr-only"> with {item.name}</span></button>
-              <button class="btn" type="button" onclick={() => { copySaved = item.id; copyTo = undefined; copyOpen = true }}>Copy to machines<span class="sr-only"> from {item.name}</span></button>
+              <button class="btn" type="button" onclick={() => { copySaved = item.id; copyTo = undefined; copyBatch = ''; copyOpen = true }}>Copy to machines<span class="sr-only"> from {item.name}</span></button>
               <button class="btn quiet" type="button" onclick={() => { savedNotice = ''; deleteSaved = item }}>Delete<span class="sr-only"> {item.name}</span></button>
             </div>
           </li>
         {/each}
       </ul>
       <p class="muted small">{SAVED_KEPT}</p>
+    {/if}
+  </section>
+{/if}
+
+{#if canWrite && (recent.length > 0 || recentError)}
+  <section class="saved" aria-label="Recent copies">
+    <h2 class="saved-title">Recent copies</h2>
+    {#if recentError}<p class="notice bad" role="alert">{recentError}</p>{/if}
+    {#if recent.length > 0}
+      <ul class="saved-list">
+        {#each recent as batch (batch.id)}
+          {@const summary = setupBatchSummary(batch)}
+          <li data-recent={batch.id}>
+            <div class="saved-text">
+              <span class="name">From {batch.sourceHost}, <time datetime={new Date(batch.createdAt).toISOString()}>{formatWhen(batch.createdAt, timeZone, dateFormat)}</time></span>
+              <span class="muted small" data-recent-line>{summary.headline}</span>
+            </div>
+            <div class="saved-actions">
+              <button class="btn" type="button" onclick={() => { copySaved = ''; copyTo = undefined; copyBatch = batch.id; copyOpen = true }}>Open<span class="sr-only"> the copy from {batch.sourceHost}</span></button>
+            </div>
+          </li>
+        {/each}
+      </ul>
     {/if}
   </section>
 {/if}

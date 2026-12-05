@@ -45,6 +45,7 @@ async function open(options, world) {
         return world.sourceRefused ?? world.review ?? review()
       },
       '/api/v2/setup/fleet/batches': request => {
+        if (request.method() === 'GET') return { json: { batches: world.recent ?? [] } }
         requests.start.push(request.postDataJSON())
         if (world.startRefused) return world.startRefused
         world.active = world.started
@@ -81,6 +82,15 @@ const openDialog = async (page, shot) => {
   await page.getByRole('button', { name: 'Copy to other machines', exact: true }).waitFor()
   if (shot) await capture(page, shot)
   await page.getByRole('button', { name: 'Copy to other machines', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Copy a setup to other machines' })
+  await expect(dialog).toBeVisible()
+  return dialog
+}
+// A finished copy is found again in the list of recent copies, from any browser, and opened from there.
+const openRecent = async (page, host = 'Studio') => {
+  await page.goto(`${base}/profiles`)
+  const recent = page.getByRole('region', { name: 'Recent copies' })
+  await recent.getByRole('button', { name: new RegExp(`^Open.*${host}`) }).first().click()
   const dialog = page.getByRole('dialog', { name: 'Copy a setup to other machines' })
   await expect(dialog).toBeVisible()
   return dialog
@@ -558,9 +568,8 @@ try {
   if (run('all undone')) {
     for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
       const undone = batch('done', applied(0, 'a-laptop', 'Laptop', { undoneAt: 5 }), applied(1, 'a-build', 'Build server', { undoneAt: 6 }))
-      const { context, page, errors } = await open(shape(width, theme), { active: null, poll: () => undone })
-      await page.addInitScript(() => localStorage.setItem('reet-fleet-setup-last', 'b1'))
-      const dialog = await openDialog(page)
+      const { context, page, errors } = await open(shape(width, theme), { active: null, recent: [undone], poll: () => undone })
+      const dialog = await openRecent(page)
       const status = dialog.getByRole('status').filter({ hasText: 'Copy undone on 2 machines.' })
       await expect(status).toBeVisible()
       await expect(dialog.locator('.overview')).toHaveAttribute('data-state', 'undone')
@@ -574,13 +583,14 @@ try {
     }
   }
 
-  // A finished copy is remembered by this browser, so its machines can still be undone after the page is reloaded.
+  // A finished copy is listed under Recent copies by the controller, so its machines can still be undone after the page is
+  // reloaded, from any browser. Nothing is kept in this browser.
   if (run('remembered')) {
     const done = batch('done', applied(0, 'a-laptop', 'Laptop'), applied(1, 'a-build', 'Build server'))
     const world = {
       review: review(), started: batch('running', member(0, 'a-laptop', 'Laptop', 'running'), member(1, 'a-build', 'Build server', 'pending')),
       // Once it has finished, the controller no longer holds it as the active copy.
-      poll: () => { world.active = null; return done },
+      poll: () => { world.active = null; world.recent = [done]; return done },
       undo: () => ({ status: 409, json: { error: 'raw', code: 'setup_undo_done' } }),
     }
     const { context, page, errors } = await open({ width: 1280 }, world)
@@ -591,8 +601,9 @@ try {
     await page.getByRole('dialog', { name: 'Copy to 2 machines?', exact: true }).getByRole('button', { name: 'Copy to 2 machines', exact: true }).click()
     await expect(dialog.getByRole('status').filter({ hasText: 'Copied to 2 machines.' })).toBeVisible({ timeout: 12000 })
     await page.reload()
-    dialog = await openDialog(page)
+    dialog = await openRecent(page)
     await expect(dialog.getByRole('status').filter({ hasText: 'Copied to 2 machines.' })).toBeVisible()
+    expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('reet-fleet-setup')))).toEqual([])
     await dialog.getByRole('button', { name: 'Undo copy on Laptop' }).click()
     const ask = page.getByRole('dialog', { name: 'Undo the copy on Laptop?', exact: true })
     await ask.getByRole('button', { name: 'Undo copy', exact: true }).click()
@@ -600,6 +611,47 @@ try {
     await ask.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dialog.getByRole('button', { name: 'Start another copy' }).click()
     await expect(dialog.getByRole('button', { name: 'Read setup', exact: true })).toBeVisible()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // The Setups page lists recent copies, newest first, each as "From <host>, <date>" with the sentence that says how it ended
+  // and an Open button; an empty list shows no section. Open starts the dialog on that copy, not on the one in progress.
+  if (run('recent copies')) {
+    for (const width of [390, 1280]) {
+      const done = batch('done', applied(0, 'a-laptop', 'Laptop'), applied(1, 'a-build', 'Build server'))
+      const older = { ...batch('done', applied(0, 'a-laptop', 'Laptop', { undoneAt: 5 })), id: 'b0', sourceHost: 'Laptop', createdAt: 1 }
+      done.createdAt = Date.parse('2026-12-02T09:30:00Z')
+      const world = { review: review(), active: null, recent: [done, older], poll: () => done }
+      const { context, page, errors } = await open(shape(width, 'light'), world)
+      await page.goto(`${base}/profiles`)
+      const recent = page.getByRole('region', { name: 'Recent copies' })
+      await expect(recent).toBeVisible()
+      const rows = recent.locator('li[data-recent]')
+      await expect(rows).toHaveCount(2)
+      await expect(rows.nth(0)).toContainText('From Studio,')
+      await expect(rows.nth(0)).toContainText('Copied to 2 machines.')
+      await expect(rows.nth(1)).toContainText('From Laptop,')
+      await expect(rows.nth(1)).toContainText('Copy undone on 1 machine.')
+      expect(await notOverflowing(page)).toBe(true)
+      if (width === 390) {
+        const box = await rows.nth(0).getByRole('button', { name: /^Open/ }).boundingBox()
+        expect(box.height).toBeGreaterThanOrEqual(44)
+      }
+      await capture(page, `fleet-setup-recent-${width}`)
+      await rows.nth(0).getByRole('button', { name: /^Open/ }).click()
+      const dialog = page.getByRole('dialog', { name: 'Copy a setup to other machines' })
+      await expect(dialog.getByRole('status').filter({ hasText: 'Copied to 2 machines.' })).toBeVisible()
+      await expect(dialog.getByRole('button', { name: 'Undo copy on Laptop' })).toBeVisible()
+      await capture(page, `fleet-setup-recent-open-${width}`)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+    // With nothing to list, the section is not there.
+    const { context, page, errors } = await open(shape(1280, 'light'), { review: review() })
+    await page.goto(`${base}/profiles`)
+    await page.getByRole('button', { name: 'Copy to other machines', exact: true }).waitFor()
+    await expect(page.getByRole('region', { name: 'Recent copies' })).toHaveCount(0)
     expect(errors).toEqual([])
     await context.close()
   }

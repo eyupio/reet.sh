@@ -93,6 +93,10 @@ test('members have a label, a note and an undo only when one can be undone', () 
   // A skipped machine was never reached; a dropped connection may have applied.
   assert.match(f.setupMemberNote({ state: 'skipped', code: 'offline' }), /nothing was changed/)
   assert.match(f.setupMemberNote({ state: 'failed', code: 'connection_lost' }), /may or may not have finished/)
+  // A skipped machine whose answer was lost says where to look, not that nothing changed.
+  for (const code of ['connection_lost', 'timed_out']) {
+    assert.match(f.setupMemberNote({ state: 'skipped', code }), /reet setup journals, then reet setup rollback --journal FILE/)
+  }
   assert.match(f.setupMemberNote({ state: 'failed', code: 'changed' }), /read the source again/)
   assert.match(f.setupMemberNote({ state: 'failed', code: 'not_allowed' }), /allow-apply/)
   assert.match(f.setupMemberNote({ state: 'failed', code: 'content_expired' }), /read the source again/)

@@ -349,7 +349,7 @@ try {
   machine.capabilities.nativeView = false; nativeOn = false
   await openIdle(width, theme)
   await sendDraft(composer, '/compact now')
-  await expect(unlisted).toContainText('use its terminal. This running agent has no shared native terminal.')
+  await expect(unlisted).toContainText('use its terminal. The shared terminal view needs OpenCode 1.19.5 on the machine.')
   await expect(unlisted.getByRole('button')).toHaveCount(0)
   // A restart path: the control says so and opens the header's confirm.
   machine.capabilities.sessionMode = true; machine.capabilities.acpHistory = true; session.acpSessionId = 'ses_fixture00000000000000001'

@@ -22,7 +22,7 @@ var (
 	ErrSessionModeNoSession = errors.New("This session started in the agent’s TUI, so Gaffer cannot pick up its conversation.")
 	// ErrSessionModeTrust is the structured create's trust refusal: the folder
 	// has OpenCode plugins and the switch did not carry the person's trust.
-	ErrSessionModeTrust = errors.New("This folder has OpenCode plugins. Start only in a folder you trust.")
+	ErrSessionModeTrust = errors.New("This folder has agent plugins. Start only in a folder you trust.")
 	// ErrSessionModeFailed means the machine could not start the other mode.
 	// It restored the previous one, or ended the session and says so itself.
 	ErrSessionModeFailed = errors.New("The session could not be switched. Try again, or end it and start a new session.")

@@ -5,6 +5,8 @@ import (
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
+const openCodeViewReason = "The shared terminal view needs OpenCode 1.19.5 on the machine."
+
 // NativeViewInfo is scoped by the same account/session and live connector as
 // attachments. Availability describes this process, not just installed software.
 func (b *Broker) NativeViewInfo(ctx context.Context, uid int64, session string) (terminalproto.NativeViewResult, error) {
@@ -12,7 +14,10 @@ func (b *Broker) NativeViewInfo(ctx context.Context, uid int64, session string) 
 	if err != nil {
 		return terminalproto.NativeViewResult{}, ErrDenied
 	}
-	unavailable := terminalproto.NativeViewResult{Reason: "This agent session has no shared native terminal."}
+	unavailable := terminalproto.NativeViewResult{Reason: openCodeViewReason}
+	if s.Tool != "opencode" {
+		unavailable.Reason = terminalproto.ToolName(s.Tool) + " has no shared terminal view."
+	}
 	if !s.Structured || s.State != terminalproto.Running || s.Tool != "opencode" {
 		return unavailable, nil
 	}
@@ -29,6 +34,9 @@ func (b *Broker) NativeViewInfo(ctx context.Context, uid int64, session string) 
 		return terminalproto.NativeViewResult{}, err
 	}
 	if answer, ok := reply.Body.(*terminalproto.NativeViewResult); ok {
+		if !answer.Available && answer.Reason == "" {
+			answer.Reason = openCodeViewReason
+		}
 		return *answer, nil
 	}
 	return unavailable, nil

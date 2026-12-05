@@ -3,6 +3,7 @@ package terminalbroker
 import (
 	"errors"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
+	"strings"
 	"testing"
 )
 
@@ -68,5 +69,23 @@ func TestNativeViewInfoAndTicketUseTheExistingSession(t *testing.T) {
 	unchanged, err := b.st.TerminalSessionFor(uid, session.ID)
 	if err != nil || !unchanged.Structured || unchanged.ACPSessionID != session.ACPSessionID {
 		t.Fatal("view selection changed the worker identity", err)
+	}
+}
+
+func TestNativeViewUnavailableOnTheMachineCarriesAReason(t *testing.T) {
+	b, _, uid, agent := chatFixtureScript(t, nil, func(c *terminalproto.Capabilities) { c.NativeView = true }, nil, func(m terminalproto.Message) (terminalproto.Body, bool) {
+		switch m.Body.(type) {
+		case terminalproto.NativeView, *terminalproto.NativeView:
+			return terminalproto.NativeViewResult{}, true
+		}
+		return nil, true
+	})
+	session, err := b.Create(t.Context(), uid, agent, ID(), terminalproto.Create{Title: "No view", Cols: 80, Rows: 24, Tool: "opencode", Structured: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := b.NativeViewInfo(t.Context(), uid, session.ID)
+	if err != nil || info.Available || !strings.HasPrefix(info.Reason, "The shared terminal view needs OpenCode") {
+		t.Fatalf("an unavailable view carried no reason: %+v %v", info, err)
 	}
 }

@@ -387,7 +387,7 @@ func TestSwitchToChatNeedsTrustWhenFolderHasPlugins(t *testing.T) {
 	if !errors.Is(err, ErrSessionModeTrust) || !errors.As(err, &trust) || trust.Detail != detail {
 		t.Fatalf("untrusted: %v", err)
 	}
-	if err.Error() != "This folder has OpenCode plugins. Start only in a folder you trust." {
+	if err.Error() != "This folder has agent plugins. Start only in a folder you trust." {
 		t.Fatalf("trust sentence %q", err.Error())
 	}
 	if got := row(t, b, uid, s.ID); got.Structured {

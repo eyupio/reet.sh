@@ -15,14 +15,21 @@ What changed.
   skills, instructions and acceptance criteria do not fit in one opening prompt. Remove a skill from the stage or
   shorten the criteria, then try again.`; a later stage is `unfollowed` with the same words after `The <label> stage was
   not started:`.
-- `GuidanceFits(own, criteria, guidance)` and `stageFixedBytes = 1600` (`internal/gaffer/pathways.go`).
+- `GuidanceFits(own, criteria, guidance)` and `stageFixedBytes = 2000` (`internal/gaffer/pathways.go`).
   `TestTheStageReserveCoversReetsOwnSentences` measures the largest of reet's own sentences (1,124 bytes at the time) so
-  the constant cannot drift under them.
+  the constant cannot drift under them, and `TestTheStageReserveCoversTheWholePromptWithLongNames` measures the whole
+  prompt with no brief: a 400-byte sent-back reason, a usage-limit note, four parts with 80-rune names and four later
+  custom stages with 40-rune names (1,989 bytes).
 - `buddyApply` refuses a choice that does not fit with `<Name> does not fit on this stage: its skills, its own
   instructions and the pipeline's acceptance criteria share one opening prompt. Remove a skill, or choose a shorter
   one.` as the 409's text. The older combined 409 text stays for every other refusal.
 - `addStageSkill` (preferences, crew verify skills) leaves off a skill that does not fit; `pathwayStages` names a pathway
   stage whose prompt and skills cannot share one opening prompt.
+
+Not reserved. 2,000 is the most `GuidanceFits(0, nil, MaxStageGuidanceBytes)` allows, so it is not raised further. It
+does not cover the outcome's images line, nor four long-named parts with more than four later stages whose names are
+40 runes (eight such names reach about 2,160 bytes). A skill can then be accepted on a stage that does not start; the
+stage stops at start with its note, which names the cause.
 
 Left alone. A larger opening prompt (8,000 bytes is `terminalproto.MaxPromptBytes`, a protocol change) and guidance
 sent as a second message are not built.

@@ -26,11 +26,18 @@ const (
 	MaxStageGuidanceBytes = 6000
 )
 
-// stageFixedBytes is what reet's own sentences take of a stage's opening
-// prompt, whatever the stage: its instruction, the boundary, the notes for a
-// stage done again or after a usage limit (the sent-back reason is clipped to
-// 400 bytes when room is short, so it is not counted here) and the lead-ins.
-const stageFixedBytes = 1600
+// stageFixedBytes is what reet's own sentences and a stage's names take of its
+// opening prompt, whatever the stage: its instruction, the boundary, the notes
+// for a stage done again (its sent-back reason kept at 400 bytes) or after a
+// usage limit, the lead-ins, and the names of a part, the other parts and the
+// later stages. It is 2000, the most that GuidanceFits(0, nil,
+// MaxStageGuidanceBytes) allows. It does NOT reserve the outcome's images line,
+// nor the names of a split stage's parts and of more than four later stages
+// when all of them are at their longest (80 and 40 runes: up to about 2160
+// bytes). Where those push a stage over, GuidanceFits can accept a skill that
+// the stage then does not start with; the stage stops at start with its note,
+// which names the cause.
+const stageFixedBytes = 2000
 
 // GuidanceFits reports whether guidance bytes of skills can be sent whole in a
 // stage's opening prompt: within the stage's skill limit, and with the stage's

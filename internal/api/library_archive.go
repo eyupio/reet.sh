@@ -327,9 +327,16 @@ func (s *server) libraryImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refused := []archiveRefusedSkill{}
-	rows := map[string]bool{}
+	rows := map[string]store.Skill{}
 	for _, k := range snap.Skills {
-		rows[k.ID] = true
+		rows[k.ID] = k
+	}
+	// A backup row is one skill: one folder at most may say it is that row.
+	claims := map[string]int{}
+	for _, g := range groups {
+		if _, ok := rows[g.meta.Skill]; ok && g.meta.Skill != "" {
+			claims[g.meta.Skill]++
+		}
 	}
 	// Every check first: a skill that fails one leaves its backup row out too.
 	leftOut := map[string]bool{}
@@ -346,7 +353,17 @@ func (s *server) libraryImport(w http.ResponseWriter, r *http.Request) {
 				g.refusal = archiveSkillRefusal(err)
 			}
 		}
-		g.snapshot = g.meta.Skill != "" && rows[g.meta.Skill]
+		row, ok := rows[g.meta.Skill]
+		g.snapshot = ok && g.meta.Skill != ""
+		if g.refusal == "" && g.snapshot {
+			// The folder must be the row's own: its files are checked under the
+			// folder's name and saved into the item the row restores.
+			if claims[g.meta.Skill] > 1 {
+				g.refusal = "another folder in the archive says it is the same skill"
+			} else if name, err := store.RestoredSkillName(row); err == nil && !store.SameSkillName(name, g.name) {
+				g.refusal = "its backup row is the skill " + name + ", not " + g.name
+			}
+		}
 		if g.refusal != "" {
 			refused = append(refused, archiveRefusedSkill{g.name, g.refusal})
 			if g.snapshot {

@@ -20,19 +20,24 @@ What changed.
   `validatePrivateSkill` runs, file check included, saving nothing); a skill that fails is left out with its backup row.
   The rest go through `RestoreSnapshotFor`, then the normal save (`SetSkillContentFor` for a restored row,
   `SaveLibraryContentFor` with origin kind `restore` otherwise), which checks every file again. A name the library
-  already has is skipped.
-- Files are saved only into an item the import made or one with no files yet. The shelf ids that already resolve to
-  a live item with files are read before the restore; those rows are not restored at all and are reported in
-  `skipped`, so that skill keeps its files, head, status and page. A row that still joins such an item is skipped too. `store.FillSkillOriginFor` records the archive's origin where the item has none, and the
+  already has is skipped. `store.FillSkillOriginFor` records the archive's origin where the item has none, and the
   status is set with no grace. Files are saved before the reply, so they never wait on the copy worker;
   `kickSkillCopies` runs for anything still without files.
+- Files are saved only into an item the import made or one with no files yet. The shelf ids that already resolve to
+  a live item with files are read before the restore; those rows are not restored at all and are reported in
+  `skipped`, so that skill keeps its files, head, status and page. A row that still joins such an item is skipped
+  too.
+- A folder under `skills/` whose `.reet.json` names a `backup.json` row is that row's only when its name is the row's
+  skill name (`store.RestoredSkillName`, compared with `store.SameSkillName`) and no other folder names the same row.
+  Otherwise each such folder is refused with a plain reason and the row is not restored.
 - The Tools page has **Archive with files (.tar.gz)** beside JSON, **Restore from an archive** with a confirm, and the
   notice says how many came back with their files and why any were left out. README and `docs/backups.md` describe both.
 
-Checked. `internal/api/library_archive_test.go` (files across accounts without a fetch, mode, origin and Archived status,
-a name the importing account already has, a skill it already holds with files, a refused file, `..` and absolute
-paths, links, an oversized entry, the size, entry and body limits, a cut-short or foreign file, viewer, signed-out,
-form and cross-site refusals), the two route lists in `machine_auth_test.go` and `operator_tokens_test.go`, `web/src/lib/restoreNotice.test.mjs`,
+Checked. `internal/api/library_archive_test.go` (files across accounts without a fetch, mode, origin and Archived
+status, a name the importing account already has, a skill it already holds with files, a folder not matching its row or
+sharing it, a refused file, `..` and absolute paths, links, an oversized entry, the size, entry and body limits, a
+cut-short or foreign file, viewer, signed-out, form and cross-site refusals), the two route lists in
+`machine_auth_test.go` and `operator_tokens_test.go`, `web/src/lib/restoreNotice.test.mjs`,
 `web/src/lib/libraryArchiveApi.test.mjs` and the `tools` and `archive` sections of `web/tests/first-skills.e2e.mjs`.
 Each new test failed before the change. Tools card looked at in light and dark at 390 px and desktop.
 

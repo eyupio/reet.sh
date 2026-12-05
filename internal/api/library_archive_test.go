@@ -551,3 +551,36 @@ func TestALibraryArchiveLeavesASkillTheLibraryHoldsAsItIs(t *testing.T) {
 		t.Fatalf("files: %+v %v", rev.Files, err)
 	}
 }
+
+// A skill folder is the skill its backup row names only when its name is the
+// row's: a folder of another name is refused, and so is every folder when two
+// claim one row. Neither brings the row back.
+func TestALibraryArchiveFolderMustMatchItsRow(t *testing.T) {
+	backup := []byte(`{"version":2,"skills":[{"id":"local/alpha","status":"active"}]}`)
+	meta := []byte(`{"status":"active","skill":"local/alpha"}`)
+	for name, folders := range map[string][]string{
+		"another name": {"beta"},
+		"two folders":  {"alpha", "ALPHA"},
+	} {
+		e := newCopyEnv(t)
+		entries := []archiveEntry{{name: "backup.json", data: backup}}
+		for _, f := range folders {
+			entries = append(entries,
+				archiveEntry{name: "skills/" + f + "/SKILL.md", data: skillMD(f)},
+				archiveEntry{name: "skills/" + f + "/.reet.json", data: meta})
+		}
+		code, body := postBytes(t, e.srv, "/api/v2/skills/import", tarGz(t, entries...))
+		r := decodeImport(t, code, body)
+		if r.Restored != 0 || r.WithFiles != 0 || len(r.Refused) != len(folders) {
+			t.Fatalf("%s: reply: %+v", name, r)
+		}
+		for i, f := range folders {
+			if r.Refused[i].Name != f || r.Refused[i].Reason == "" {
+				t.Fatalf("%s: refused: %+v", name, r.Refused)
+			}
+		}
+		if got := libraryNames(t, e.st, e.uid); len(got) != 0 {
+			t.Fatalf("%s: something landed: %v", name, got)
+		}
+	}
+}

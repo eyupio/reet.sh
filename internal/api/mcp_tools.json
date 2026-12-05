@@ -3801,6 +3801,126 @@
     }
   },
   {
+    "name": "reet_get_sync_status",
+    "title": "Read whether machines have caught up",
+    "description": "Read whether each enrolled machine has caught up with your library: one row per machine with its state (ok, installing, removing, updating, failed, offline, blocked, paused, needs-update or needs-newer-controller), the skills that failed there with the reason, and those still waiting; plus skills found on a machine that are not in your library yet (new_on_machines). Use it after adding, restoring or archiving a skill to check the change arrived. Does not change anything. Returns {data: object} as structured content and text.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "response_format": {
+          "default": "json",
+          "description": "JSON or a Markdown JSON code block.",
+          "type": "string",
+          "enum": [
+            "json",
+            "markdown"
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "reet_sync_action",
+    "title": "Retry, keep or archive synced skills",
+    "description": "Act on what reet_get_sync_status shows. action=retry asks one machine (agent_id) to try the named failed skills again on its next poll. action=keep makes skills found on a machine Active library skills, which installs them on every machine. action=archive makes them Archived, which removes them from the machines, with a backup. When machines hold different copies of a name, keep needs from: the agent_id whose copy to keep. Returns the names acted on. Returns {data: object} as structured content and text.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "retry",
+            "keep",
+            "archive"
+          ],
+          "description": "retry, keep or archive."
+        },
+        "names": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "description": "Skill names, as reet_get_sync_status gives them."
+        },
+        "agent_id": {
+          "description": "retry only: the machine to ask, its agentId from reet_get_sync_status.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "from": {
+          "description": "keep only: the agent_id whose copy to keep when machines hold different copies.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "response_format": {
+          "default": "json",
+          "description": "JSON or a Markdown JSON code block.",
+          "type": "string",
+          "enum": [
+            "json",
+            "markdown"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "names"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "reet_list_environments",
     "title": "List scanned environments",
     "description": "List machine/agent environments with scan completeness, timestamps and skill counts, most recently seen first. empty_only, agent and seen_within_days narrow the result; compact leaves out each environment’s per-skill content report and keeps its state and a count. This is the scanned inventory, not live machine health: reet_list_machines says which machines are online. Inventories may be stale; complete=false is not proof a missing skill is uninstalled. Does not scan or install anything. Returns {data: object} as structured content and text. Pages contain items, count, total_count, has_more and next_offset.",
@@ -4687,7 +4807,7 @@
   {
     "name": "reet_forget_machine",
     "title": "Forget a machine",
-    "description": "Delete a machine’s scanned environments by exact host name (see reet_list_environments). Dry run by default: returns what would be removed and changes nothing. Set confirm=true to apply. Refuses machines that still list skills unless force=true. Never touches shelf skills, lists or tags; the host name stays aliased so scans cannot resurrect duplicates. Returns {data: object} as structured content and text.",
+    "description": "Remove a machine by exact name (the name in reet_list_machines, or the host in reet_list_environments). This deletes its scan reports and ends its enrolment: it stops receiving skills until it is enrolled again. Dry run by default: returns the reports that would be removed, whether it is enrolled and, on a scoped connection, its open sessions and projects, and changes nothing. Set confirm=true to apply. Refuses a machine whose reports still list skills, or that has open sessions, unless force=true. Files on the machine, library skills, lists and tags are not touched; the name stays aliased so scans cannot bring back duplicates. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4695,7 +4815,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 255,
-          "description": "Exact host name from reet_list_environments."
+          "description": "Exact machine name from reet_list_machines, or host from reet_list_environments."
         },
         "confirm": {
           "default": false,
@@ -4704,7 +4824,7 @@
         },
         "force": {
           "default": false,
-          "description": "Allow forgetting a machine whose environments still list skills.",
+          "description": "Allow removing a machine whose reports still list skills or that has open sessions.",
           "type": "boolean"
         },
         "response_format": {

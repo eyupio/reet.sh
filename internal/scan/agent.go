@@ -269,7 +269,7 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 	servicePrefix := fs.String("service-prefix", "reet", "native service name prefix")
 	remoteStatus := fs.Bool("remote", false, "also request controller status (may wait for the network)")
 	skipTerminalSetup := fs.Bool("skip-terminal-setup", false, "skip the interactive terminal connection wizard after enrollment")
-	allow := fs.Bool("allow-apply", false, "allow this installation to execute plans approved in the web UI")
+	allow := fs.Bool("allow-apply", false, "allow reet to install and remove skills on this machine so it follows your library")
 	ifNeeded := fs.Bool("if-needed", false, "reuse an enrollment for the same site and machine (installer retries)")
 	endSessions := fs.Bool("end-sessions", false, "with lock: also end every session and chat this machine runs")
 	again := fs.Bool("again", false, "enrol this machine again with an enrolment code, keeping every local setting (leaves a personal token behind)")
@@ -409,7 +409,7 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 				return fmt.Errorf("enrolled but could not prepare the shared skills folder: %w", err)
 			}
 		}
-		fmt.Fprintf(out, "Enrolled %s. Private configuration: %s\nRun reet agent run --config %q to report inventories and process approved jobs. Remote apply enabled: %t\n", c.Host, *config, *config, c.AllowApply)
+		fmt.Fprintf(out, "Enrolled %s. Private configuration: %s\nRun reet agent run --config %q to report this machine's skills and follow your library. Remote apply enabled: %t\n", c.Host, *config, *config, c.AllowApply)
 		fmt.Fprintln(out, "Your shared skill library will sync after the first scan, including skills you write in reet. New library skills follow automatically.")
 		if !*skipTerminalSetup {
 			OfferTerminalHostSetup(TerminalSetupOptions{Config: *config, Version: version}, in, out)
@@ -759,15 +759,13 @@ func agentCycle(ctx context.Context, c agentConfig, config string, out io.Writer
 		// A claimed job still runs; the skills report is sent again next cycle.
 		fmt.Fprintln(out, "Skills:", skillErr)
 	}
-	// The controller sends this machine two kinds of job: a scan, and a
-	// binary update. Skills arrive with the desired state above.
+	// The controller sends this machine one kind of job: a binary update.
+	// Skills arrive with the desired state above.
 	j := reply.Job
 	result := agentResult{ID: j.ID, Status: "succeeded"}
 	var operationErr error
 	restartPath := ""
 	switch j.Kind {
-	case "scan":
-		operationErr = scanAll(false)
 	case "update":
 		if c.Locked {
 			// Updating runs code the controller chose; a locked machine refuses.

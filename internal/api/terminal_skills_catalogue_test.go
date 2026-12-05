@@ -1,11 +1,9 @@
 package api
 
 import (
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -61,62 +59,6 @@ func installFixture(t *testing.T) *installFx {
 	return &installFx{srv: srv, st: st, uid: uid, agent: agent, session: created.ID, cookie: cookie, env: env, token: token}
 }
 
-func (f *installFx) post(path, body, cookie, origin string) (int, string) {
-	r := httptest.NewRequest("POST", path, strings.NewReader(body))
-	r.Header.Set("Content-Type", "application/json")
-	if origin != "" {
-		r.Header.Set("Origin", origin)
-	}
-	if cookie != "" {
-		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
-	}
-	w := httptest.NewRecorder()
-	f.srv.ServeHTTP(w, r)
-	return w.Code, w.Body.String()
-}
-
-func (f *installFx) install(body string) (int, string) {
-	return f.post("/api/v2/terminal/sessions/"+f.session+"/skills/install", body, f.cookie, "https://reet.example")
-}
-
-func (f *installFx) raw(t *testing.T, query string, args ...any) {
-	t.Helper()
-	raw, err := sql.Open("sqlite", filepath.Join(f.st.Dir(), "reet.db")+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer raw.Close()
-	if _, err := raw.Exec(query, args...); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func (f *installFx) jobs(t *testing.T) []store.SyncJob {
-	t.Helper()
-	jobs, err := f.st.SyncJobsFor(f.uid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return jobs
-}
-
-type addBody struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
-	Added  bool   `json:"added"`
-	Error  string `json:"error"`
-	Code   string `json:"code"`
-}
-
-func decodeAdd(t *testing.T, raw string) addBody {
-	t.Helper()
-	var b addBody
-	if err := json.Unmarshal([]byte(raw), &b); err != nil {
-		t.Fatal(err, raw)
-	}
-	return b
-}
-
 // itemNamed is the person's live library item called name.
 func (f *installFx) itemNamed(t *testing.T, name string) store.LibraryItem {
 	t.Helper()
@@ -130,117 +72,6 @@ func (f *installFx) itemNamed(t *testing.T, name string) store.LibraryItem {
 		}
 	}
 	return store.LibraryItem{}
-}
-
-// The session picker's Add to your skills makes a published reet skill Active
-// in the library, with its content, so it goes on every machine. Nothing is
-// queued for the one machine.
-func TestPickerAddToYourSkillsMakesActive(t *testing.T) {
-	f := installFixture(t)
-	pdf := f.itemNamed(t, "pdf")
-	if pdf.ID == "" || pdf.RevisionID == "" {
-		t.Fatalf("pdf: %+v", pdf)
-	}
-	if err := f.st.SetSkillStatusFor(f.uid, []string{pdf.ID}, store.SkillArchived, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	code, raw := f.install(`{"skill":"reet:pdf"}`)
-	if b := decodeAdd(t, raw); code != 200 || b.Name != "pdf" || b.Status != "active" || !b.Added {
-		t.Fatalf("add: %d %s", code, raw)
-	}
-	if got := f.itemNamed(t, "pdf"); got.Status != store.SkillActive || got.RevisionID == "" {
-		t.Fatalf("pdf after add: %+v", got)
-	}
-	if jobs := f.jobs(t); len(jobs) != 0 {
-		t.Fatalf("a sync job was queued: %+v", jobs)
-	}
-	// Asking again changes nothing: it is already Active.
-	if code, raw := f.install(`{"skill":"reet:pdf"}`); code != 200 || decodeAdd(t, raw).Added {
-		t.Fatalf("again: %d %s", code, raw)
-	}
-
-	// A skill someone else published on this reet is added Active.
-	other, err := f.st.CreateUser("publisher@example.test", "Publisher", "member", "hash")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = f.st.ClaimPublishingUsername(other.ID, "publisher"); err != nil {
-		t.Fatal(err)
-	}
-	for _, slug := range []string{"slides", "secret"} {
-		if _, err = f.st.SaveHostedSkill(other.ID, store.HostedSkill{Slug: slug, Description: "Shared", Content: "---\nname: " + slug + "\ndescription: Shared\n---\n\nBody", Published: slug == "slides"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	code, raw = f.install(`{"skill":"reet:publisher/slides"}`)
-	if b := decodeAdd(t, raw); code != 200 || b.Name != "slides" || b.Status != "active" || !b.Added {
-		t.Fatalf("add a published skill: %d %s", code, raw)
-	}
-	if got := f.itemNamed(t, "slides"); got.ID == "" || got.Status != store.SkillActive {
-		t.Fatalf("slides: %+v", got)
-	}
-	// A draft someone else has not published is not there to add.
-	code, raw = f.install(`{"skill":"reet:publisher/secret"}`)
-	if b := decodeAdd(t, raw); code != 422 || b.Code != "missing" || b.Error != "This skill is no longer available. Refresh the list." {
-		t.Fatalf("an unpublished skill: %d %s", code, raw)
-	}
-	if code, raw = f.install(`{"skill":"reet:gone"}`); code != 422 || decodeAdd(t, raw).Code != "missing" {
-		t.Fatalf("a missing skill: %d %s", code, raw)
-	}
-	if jobs := f.jobs(t); len(jobs) != 0 {
-		t.Fatalf("a sync job was queued: %+v", jobs)
-	}
-}
-
-func TestTerminalSkillInstallRefusesAForeignSessionAnAnonymousCallerAndAViewer(t *testing.T) {
-	f := installFixture(t)
-	pdf := f.itemNamed(t, "pdf")
-	if err := f.st.SetSkillStatusFor(f.uid, []string{pdf.ID}, store.SkillArchived, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	other, err := f.st.CreateUser("install-other@example.test", "Other", "admin", "hash")
-	if err != nil {
-		t.Fatal(err)
-	}
-	viewer, err := f.st.CreateUser("install-viewer@example.test", "Viewer", "viewer", "hash")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := "/api/v2/terminal/sessions/" + f.session + "/skills/install"
-	const body = `{"skill":"reet:pdf"}`
-	for _, c := range []struct {
-		name, cookie string
-		want         int
-	}{
-		{"foreign", terminalLogin(t, f.st, other.ID), 403},
-		{"anonymous", "", 401},
-		{"viewer", terminalLogin(t, f.st, viewer.ID), 403},
-	} {
-		if code, raw := f.post(path, body, c.cookie, "https://reet.example"); code != c.want {
-			t.Fatalf("%s got %d %s", c.name, code, raw)
-		}
-	}
-	if code, raw := f.post(path, body, f.cookie, "https://evil.example"); code != 403 {
-		t.Fatalf("foreign origin got %d %s", code, raw)
-	}
-	if got := f.itemNamed(t, "pdf"); got.Status != store.SkillArchived {
-		t.Fatalf("a refused call changed pdf: %+v", got)
-	}
-}
-
-func TestTerminalSkillInstallRejectsABadBody(t *testing.T) {
-	f := installFixture(t)
-	for _, body := range []string{
-		`not json`, ``, `{}`, `{"skill":""}`, `{"skill":"pdf"}`, `{"skill":"reet:"}`, `{"skill":"reet:a/"}`, `{"skill":"reet:/b"}`,
-		`{"skill":"reet:a/b/c"}`, `{"skill":"reet:..\\x"}`, `{"skill":"reet:../pdf"}`, `{"skill":"reet:pdf"} {"x":1}`,
-	} {
-		if code, raw := f.install(body); code != 400 {
-			t.Fatalf("%q got %d %s", body, code, raw)
-		}
-	}
-	if len(f.jobs(t)) != 0 {
-		t.Fatal("a bad body queued a job")
-	}
 }
 
 // catalogue reads the session's slash-command catalogue as the browser does.
@@ -352,63 +183,6 @@ func TestTerminalSessionSkillsListsNewOnThisMachine(t *testing.T) {
 	}
 	if s := sessionSkillByName(f.catalogue(t).Skills, "pdf"); s != nil {
 		t.Fatalf("an Archived skill is offered: %+v", s)
-	}
-}
-
-// Adding from the picker a published skill already in the library as Archived
-// brings it back Active, so it goes on every machine again and comes off the
-// removal list.
-func TestPickerAddRestoresAnArchivedPublishedSkill(t *testing.T) {
-	f := installFixture(t)
-	other, err := f.st.CreateUser("archived-publisher@example.test", "Publisher", "member", "hash")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = f.st.ClaimPublishingUsername(other.ID, "publisher"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = f.st.SaveHostedSkill(other.ID, store.HostedSkill{Slug: "slides", Description: "Shared", Content: "---\nname: slides\ndescription: Shared\n---\n\nBody", Published: true}); err != nil {
-		t.Fatal(err)
-	}
-	if code, raw := f.install(`{"skill":"reet:publisher/slides"}`); code != 200 {
-		t.Fatalf("first add: %d %s", code, raw)
-	}
-	f.srv.s.skillCopies.Wait()
-	slides := f.itemNamed(t, "slides")
-	if slides.ID == "" {
-		t.Fatalf("slides was not added: %+v", slides)
-	}
-	// reet's copy of it, as the copy worker fetches it from its public page.
-	copied := []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte("---\nname: slides\ndescription: Shared\n---\n\nBody\n")}}
-	if _, err = f.st.SetSkillContentFor(f.uid, slides.ID, copied, store.PrivateSkillOrigin{Kind: "original", Reference: "http://example.com/publisher/slides"}); err != nil {
-		t.Fatal(err)
-	}
-	archivedAt := time.Now().Add(-time.Minute)
-	if err = f.st.SetSkillStatusFor(f.uid, []string{slides.ID}, store.SkillArchived, archivedAt); err != nil {
-		t.Fatal(err)
-	}
-	code, raw := f.install(`{"skill":"reet:publisher/slides"}`)
-	if b := decodeAdd(t, raw); code != 200 || b.Status != "active" || !b.Added {
-		t.Fatalf("add again: %d %s", code, raw)
-	}
-	if got := f.itemNamed(t, "slides"); got.Status != store.SkillActive {
-		t.Fatalf("slides stayed %s", got.Status)
-	}
-	desired, err := f.st.DesiredSkillsFor(f.uid, time.Now().Add(time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	active := false
-	for _, d := range desired.Active {
-		active = active || d.Name == "slides"
-	}
-	for _, r := range desired.Remove {
-		if r.Name == "slides" {
-			t.Fatalf("slides is still on the removal list: %+v", desired.Remove)
-		}
-	}
-	if !active {
-		t.Fatalf("slides is not sent to the machines: %+v", desired.Active)
 	}
 }
 

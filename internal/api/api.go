@@ -348,14 +348,11 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/skills", s.list)
 	mux.HandleFunc("POST /api/skills", s.requireWriter(s.add))
 	mux.HandleFunc("PATCH /api/skill", s.requireWriter(s.patch))
-	mux.HandleFunc("DELETE /api/skill", s.requireWriter(s.remove))
-	mux.HandleFunc("POST /api/skill/refresh", s.requireWriter(s.refresh))
-	mux.HandleFunc("POST /api/skill/resolve", s.requireWriter(s.resolve))
+	for _, route := range []string{"DELETE /api/skill", "POST /api/skills/remove", "PATCH /api/skills", "POST /api/skill/refresh", "POST /api/skill/resolve", "POST /api/skill/install-copy"} {
+		mux.HandleFunc(route, shelfRouteRemoved)
+	}
 	mux.HandleFunc("POST /api/skill/tags", s.requireWriter(s.skillTags))
-	mux.HandleFunc("PATCH /api/skills", s.requireWriter(s.patchMany))
 	mux.HandleFunc("POST /api/skills/tags", s.requireWriter(s.tagMany))
-	mux.HandleFunc("POST /api/skills/remove", s.requireWriter(s.removeMany))
-	mux.HandleFunc("POST /api/skill/install-copy", s.requireWriter(s.installCopy))
 	mux.HandleFunc("POST /api/import", s.requireWriter(s.importSkills))
 	mux.HandleFunc("GET /api/environments", s.environments)
 	mux.HandleFunc("GET /api/v2/setup/profiles", s.setupProfileList)

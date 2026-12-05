@@ -54,6 +54,7 @@ const (
 	errSkillNotFound        = "skill_not_found"
 	errListNotFound         = "list_not_found"
 	errTagNotFound          = "tag_not_found"
+	errMachineNotFound      = "machine_not_found"
 	errInvalidArgument      = "invalid_argument"
 	errConflict             = "conflict"
 	errInvalidField         = "invalid_field"

@@ -179,6 +179,17 @@ export function eventLabel(e: Event): string {
       if (d.action === 'remove') return `Removed reet's managed OpenCode from ${d.host || 'a machine'}`
       if (d.action === 'rollback') return `Rolled OpenCode back to${d.version ? ` ${d.version}` : ''} on ${d.host || 'a machine'}`
       return `${d.action === 'install' ? 'Installed' : 'Updated'} OpenCode${d.version ? ` ${d.version}` : ''} on ${d.host || 'a machine'}`
+    case 'sync-agent-control': {
+      const on = d.host || 'a machine'
+      switch (d.action) {
+        case 'pause': return `Paused sync on ${on}`
+        case 'resume': return `Resumed sync on ${on}`
+        case 'revoke': return `Revoked the enrolment of ${on}`
+        case 'auto-update-on': return `Turned automatic updates on for ${on}`
+        case 'auto-update-off': return `Turned automatic updates off for ${on}`
+      }
+      return `Changed the settings of ${on}`
+    }
     case 'sync-agent-update': return `Queued a reet update for ${d.name || 'a machine'}`
     case 'sync-agent-auto-update': return `Queued a reet update for ${d.name || 'a machine'} automatically`
     case 'add':
@@ -441,6 +452,7 @@ const CATEGORY_ACTIONS: Record<string, EventCategory> = {
   'software-apply': 'agents',
   'merge-machines': 'agents',
   'forget-machine': 'agents',
+  'sync-agent-control': 'agents',
   'projects-migrated': 'projects',
   'folder-browse': 'projects',
   add: 'skills',

@@ -18,7 +18,7 @@ const now = Date.now()
 const DAY = 86_400_000
 const adminStatus = {
   version: 'v1.4.2', commit: 'fixture', db: { path: '/data/reet.db', size: 1024 },
-  counts: { all: 0, liked: 0, bookmarked: 0, used: 0 }, stages: { use: 0, try: 0, shelf: 0 },
+  counts: { all: 0, liked: 0, active: 0, archived: 0 },
   environments: [], events: [], skillsSh: true, metaLastOK: '', metaLastError: '',
   topics: { lastSynced: '', lastError: '' },
   settings: { refreshEnabled: true, topicsEnabled: true, linkListsEnabled: false, rollupIndividual: true, pruneServerEnvironmentsDays: 0, instanceName: 'Test' },
@@ -621,7 +621,7 @@ try {
     }
     {
       const { seen, routes: fencedRoutes } = moving({ fenced: true, movedTo: 'https://reet.new.example' })
-      fencedRoutes['/api/skills'] = request => request.method() === 'GET' ? { skills: [], counts: { all: 0, used: 0, liked: 0, bookmarked: 0 } }
+      fencedRoutes['/api/skills'] = request => request.method() === 'GET' ? { skills: [], counts: { all: 0, liked: 0, active: 0, archived: 0 } }
         : { status: 423, json: { error: 'This controller has moved, so it no longer accepts changes.', code: 'controller_moved', fenced: true, since: now, movedTo: 'https://reet.new.example' } }
       const { context, page } = await open({ routes: fencedRoutes, status: { user: { id: 3, name: 'Mo', email: 'mo@example.test', role: 'member' } } })
       await page.goto(`${base}/skills`)

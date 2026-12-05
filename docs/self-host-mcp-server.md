@@ -52,10 +52,10 @@ Your client opens reet.sh in a browser. Sign in, check the client name and callb
 
 You return to the client without copying a secret. The connection appears under **Account → MCP access** with its type, state, permission, expiry and last use.
 
-- **Read only** can search shelf metadata and personal notes, tags, inventories, saved sync plans, lists you can access, recent activity and ignored entries.
-- **Read & manage** can also add, edit and remove shelf skills and notes, edit tags, create personal lists, add list skills and unignore entries.
+- **Read only** can search your skills and personal notes, tags, inventories, lists you can access, machines and recent activity.
+- **Read & manage** can also add, edit and remove skills and notes, edit tags, create personal lists and add list skills.
 
-Broader permissions require a new approval in the client. A connection cannot read another person's private shelf, manage credentials, passwords, administration, backups or list sharing, or execute and install skills.
+Broader permissions require a new approval in the client. A connection cannot read another person's private skills, manage credentials, passwords, administration, backups or list sharing, or execute skills. A skill it adds or makes Active is installed on every connected machine.
 
 ## 4. Check it works
 
@@ -109,7 +109,7 @@ List only the proxy's own address, not a whole private range. With Docker's defa
 
 ## Limits
 
-- The MCP server reads and manages the shelf. It does not install or execute skills.
+- The MCP server reads and manages your library. It does not execute skills; the machines install what the library holds.
 - It cannot manage credentials, passwords, administration, backups or list sharing.
 - A browser session alone cannot authenticate the hosted MCP endpoint.
 - OAuth consent is per client. Reducing permissions or revoking access does not delete the skills already on a machine.

@@ -45,11 +45,11 @@ func TestAgentIdentityAnswers403ForARefusalAnd500ForAStorageFailure(t *testing.T
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec(`ALTER TABLE sync_agents RENAME COLUMN keep_synced TO keep_synced_lost`); err != nil {
+	if _, err = db.Exec(`ALTER TABLE sync_agents RENAME COLUMN auto_update TO auto_update_lost`); err != nil {
 		t.Fatal(err)
 	}
 	// The body names no column or table: a storage error is not the caller's to read.
-	if code, body := identity(secret); code != 500 || strings.Contains(body, "missing or revoked") || strings.Contains(body, "keep_synced") {
+	if code, body := identity(secret); code != 500 || strings.Contains(body, "missing or revoked") || strings.Contains(body, "auto_update") {
 		t.Fatalf("storage failure: %d %s", code, body)
 	}
 }

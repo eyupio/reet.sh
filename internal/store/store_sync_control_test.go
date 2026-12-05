@@ -101,9 +101,6 @@ func TestQueueAgentUpdateUsesExistingJobGate(t *testing.T) {
 	if err != nil || job.Kind != "update" || job.Revision != "latest" || job.TargetID != "" {
 		t.Fatalf("update job: %+v %v", job, err)
 	}
-	if _, err = s.QueueSyncJob(uid, a.ID, "scan"); err == nil || !strings.Contains(err.Error(), "laptop follows your library") {
-		t.Fatalf("a scan was queued: %v", err)
-	}
 	if _, err = s.QueueAgentUpdate(uid, a.ID, "not-a-tag"); err == nil {
 		t.Fatal("invalid version accepted")
 	}

@@ -357,12 +357,12 @@ already consented OAuth grant. Clients with other OAuth grant types, private
 client secrets or client-ID metadata documents must use the supported public
 dynamic-registration flow or manual bearer authentication.
 
-The 59 tool definitions are shared with the optional stdio package. For accounts
-with write access, read-only connections discover twenty-two tools and management
-connections all fifty-nine, including the two separately granted context reads,
+The 61 tool definitions are shared with the optional stdio package. For accounts
+with write access, read-only connections discover twenty-three tools and management
+connections all sixty-one, including the two separately granted context reads,
 three management-only worker messaging tools and the twenty-two Factory tools
 (seven reads and fifteen management-only controls).
-Viewer accounts retain eleven read tools.
+Viewer accounts retain twelve read tools.
 Collections support bounded pages and filters. Responses are capped at 25,000
 characters; use smaller pages or more specific filters for large shelves.
 `reet_list_skills` has `compact: true` (or `fields`) for large libraries; it
@@ -393,6 +393,18 @@ report when the controller holds one: `cpu_percent`, `memory_used_percent`, `dis
 `fresh` and `age_ms`. `read_at` is the controller's clock at the read. It is what the Machines page shows: no
 machine is asked anything, and no path, command or session text is included. It is available to every connection,
 and changes nothing.
+
+`reet_get_sync_status` says whether each enrolled machine has caught up with your library: one row per machine with
+its state, the skills that failed there with the reason, and those still waiting, plus the skills found on a machine
+that are not in your library yet (`new_on_machines`). It changes nothing. `reet_sync_action` acts on what it shows:
+`action: "retry"` asks one machine (`agent_id`) to try the named failed skills again, `keep` makes skills found on a
+machine Active (installed on every machine) and `archive` makes them Archived (removed from the machines, with a
+backup). A refusal carries the controller's own sentence.
+
+`reet_forget_machine` removes a machine by its exact name, from `reet_list_machines` or `reet_list_environments`: it
+deletes its scan reports and ends its enrolment, so it stops receiving skills until it is enrolled again. It is a dry
+run until `confirm: true`. On the hosted server the dry run also counts its open sessions and projects, and a machine
+with open sessions is refused unless `force: true`.
 
 ## Active, Archived and Delete
 
@@ -425,16 +437,12 @@ gone with saved sync plans: every connected machine follows the library, so read
 `reet_list_skills` with `status` instead. Calling a removed tool fails as an
 unknown tool. `reet_list_skills` and `reet_bulk_update_skills` take `status` in
 place of `stage`, and `reet_update_skill` takes `status` in place of `used` and
-`bookmarked`. `reet_remove_skill` no longer takes `ignore`.
+`bookmarked`. `reet_remove_skill` no longer takes `ignore`. Skill replies still carry
+`bookmarked` and `used` for the JSON backup; read `status`.
 
 Environment reports can be deleted or merged by ID. Deletes and merges default
 to a dry run and need `confirm: true`. A delete refuses a report that still has skills
-(`environment_has_skills`) or still holds private skill ownership receipts
-(`environment_has_receipts`) unless `force: true`; a forced delete forgets the
-receipts with the report, and pins always go with it. A merge has no `force`: it
-refuses a report that holds private skill pins (`environment_has_pins`) or ownership
-receipts (`environment_has_receipts`) with a 409, and its dry run reports the same
-refusal. Pins, previews and receipts themselves are not available through MCP. Owner
+(`environment_has_skills`) unless `force: true`. A merge has no `force`. Owner
 settings can prune empty `reet-server` reports older than a chosen number of days.
 Local skills can be added to personal lists only; shared or published lists return
 `local_skill_not_allowed_in_list`. Ambiguous display names return

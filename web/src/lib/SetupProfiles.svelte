@@ -16,10 +16,11 @@
 
   let {
     canWrite = true,
+    accounts = false,
     timeZone = '',
     dateFormat = 'locale',
     onerror,
-  }: { canWrite?: boolean; timeZone?: string; dateFormat?: string; onerror?: (e: unknown) => void } = $props()
+  }: { canWrite?: boolean; accounts?: boolean; timeZone?: string; dateFormat?: string; onerror?: (e: unknown) => void } = $props()
 
   let profiles = $state<SetupProfileSummary[]>([])
   let selected = $state<SetupProfileRecord | null>(null)
@@ -73,7 +74,7 @@
   onMount(() => {
     void load()
     // A copy that is still waiting, running or stopped is offered again here, as Fleet software does for its batch.
-    if (canWrite) activeFleetSetupBatch().then((batch) => { copyRunning = !!batch }).catch(() => {})
+    if (canWrite && accounts) activeFleetSetupBatch().then((batch) => { copyRunning = !!batch }).catch(() => {})
   })
 
   async function load() {
@@ -236,8 +237,9 @@
   title="Setups"
   lede="Keep a portable record of your agent settings and supported memory; your skills come from your library. Review coverage before restoring on another machine."
 >
- {#snippet actions()}{#if canWrite}<button class="btn" type="button" onclick={() => copyOpen = true}>Copy to other machines</button><button class="btn primary" onclick={() => creating = !creating} aria-expanded={creating}>Create a setup</button>{/if}{/snippet}
+ {#snippet actions()}{#if canWrite}{#if accounts}<button class="btn" type="button" onclick={() => copyOpen = true}>Copy to other machines</button>{/if}<button class="btn primary" onclick={() => creating = !creating} aria-expanded={creating}>Create a setup</button>{/if}{/snippet}
 </PageHeader>
+{#if canWrite && !accounts}<p class="muted">Copying a setup to other machines needs an account.</p>{/if}
 {#if copyRunning && !copyOpen}<p class="notice"><span role="status">A setup copy is in progress.</span> <button class="btn quiet" type="button" onclick={() => copyOpen = true}>Open it</button></p>{/if}
 {#if copyOpen}<FleetSetup {timeZone} {dateFormat} onclose={() => { copyOpen = false; copyRunning = false; activeFleetSetupBatch().then((batch) => { copyRunning = !!batch }).catch(() => {}) }} />{/if}
 {#if creating}

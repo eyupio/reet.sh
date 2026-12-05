@@ -268,12 +268,11 @@ in memory. It never prints selected values. Opt-in sources such as
 selected; reference names are kept without resolving their values. Component
 classes not yet implemented are listed with their policy, not collected.
 
-This is not a backup or a manifest. Writing snapshots, encryption, key/passphrase
-management, S3 delivery, restore planning, execution, verification and cross-OS
-translation remain unimplemented. Digests cover selected component content only;
+This is not a backup or a manifest. Digests cover selected component content only;
 they are not file digests, repository provenance or proof that a setup can be
-restored. Run `reet setup backup --preview` before `reet setup backup` writes
-anything; writing still returns an explicit not-implemented error.
+restored. Run `reet setup backup --preview` to see the selection first; without
+`--preview` the command writes a passphrase-encrypted snapshot. Cross-OS
+translation and dependency resolution are not performed.
 
 ## Encrypted local setup snapshots (S2b)
 
@@ -353,8 +352,8 @@ profile-referenced snapshot. The object key is
 Configuration is environment-only for this slice: `REET_SETUP_S3_ENDPOINT`,
 `REET_SETUP_S3_BUCKET`, `REET_SETUP_S3_ACCESS_KEY`, `REET_SETUP_S3_SECRET_KEY`, optional
 `REET_SETUP_S3_REGION`, `REET_SETUP_S3_PREFIX` and `REET_SETUP_S3_PATH_STYLE`. Keep those
-values out of shell history and logs. Remote listing, deletion, retention/pruning,
-destination testing, credential escrow and UI are not implemented. A successful upload
+values out of shell history and logs. `reet setup remote list`, `test`, `delete` and `prune` read, check and manage the
+remote objects. Credential escrow is not implemented. A successful upload
 or fetch is not proof that a setup can be restored.
 
 ## Listing and inspecting local snapshots (S2c)
@@ -382,8 +381,7 @@ fails without partial output. Flags must come before the snapshot argument.
 
 Neither command writes, restores or repairs anything. Listing does not prove that a
 snapshot is complete or restorable, and inspection does not verify application health
-or cross-OS compatibility. S3 delivery, restore planning/execution and post-restore
-verification remain unimplemented.
+or cross-OS compatibility.
 
 ## Restore planning (S3)
 
@@ -450,12 +448,12 @@ A journal is written atomically under the snapshot directory (`--dir`,
 and errors, never selected values. If a later write fails, files created by that run
 are removed, replaced files are restored from their rollback copies, and the journal
 records `failed`/`rolled_back` or `rollback_failed`. Successful rollback copies are
-kept for a future rollback command. `--apply` does not run installers, hooks, package
+kept for `reet setup rollback`. `--apply` does not run installers, hooks, package
 managers or authentication, and it does not verify runtime health.
 
-A per-file conflict choice, merge, a rollback command, dependency/version resolution,
-cross-OS translation and post-restore verification remain unimplemented. Applying a
-plan is not the complete setup milestone.
+Dependency and version resolution and cross-OS translation are not performed.
+`reet setup verify` compares the result and `reet setup rollback` reverses it.
+Applying a plan is not the complete setup milestone.
 
 ## Verifying a restored setup (S4b)
 
@@ -516,9 +514,8 @@ the operation is best-effort rather than a filesystem transaction. Rollback copi
 left in place for inspection.
 
 Rollback does not run installers, hooks, package managers or authentication and does
-not verify runtime health. Per-file conflict choices, runtime health checks,
-dependency/version resolution, S3 delivery and cross-OS translation remain
-unimplemented.
+not verify runtime health. Runtime health checks,
+dependency and version resolution and cross-OS translation are not performed.
 
 ## Local health guidance (S4i)
 

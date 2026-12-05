@@ -21,7 +21,7 @@ await context.route('**/api/**',async route=>{
  const r=route.request(),path=new URL(r.url()).pathname,method=r.method();let data={}
  if(path==='/api/v2/auth/status')data={mode:'accounts',user:{id:7,name:'Engineer',email:'engineer@example.test',role:'owner'}}
  else if(path==='/api/v2/profile'){if(method==='PATCH'){profile={...profile,...r.postDataJSON()};mutations.push({kind:'profile',...r.postDataJSON()})}data={profile}}
- else if(path==='/api/skills')data={skills:[],counts:{all:0,used:0,liked:0,bookmarked:0}}
+ else if(path==='/api/skills')data={skills:[],counts:{all:0,liked:0,active:0,archived:0}}
  else if(path==='/api/environments')data={environments:[],machines:[]}
  else if(path==='/api/tags')data={tags:[]}
  else if(path==='/api/v2/lists')data={lists:[],linkEnabled:false}

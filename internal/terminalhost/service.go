@@ -232,10 +232,15 @@ func xmlEscape(value string) string {
 	return replacer.Replace(value)
 }
 
+// safeEnvironment is what a machine's tmux and agent services keep from the
+// shell that installs them. Alongside the shell's own settings it forwards the
+// two Claude Code variables an organisation-scoped API key and the interactive
+// client need, so a machine sets them before it installs or refreshes services.
 func safeEnvironment() []string {
 	allowed := map[string]bool{
 		"PATH": true, "HOME": true, "USER": true, "LOGNAME": true, "SHELL": true,
 		"TMPDIR": true, "LANG": true, "LC_ALL": true, "LC_CTYPE": true, "TERM": true,
+		"ANTHROPIC_CUSTOM_HEADERS": true, "CLAUDE_CODE_ENTRYPOINT": true,
 	}
 	values := map[string]string{}
 	for _, entry := range os.Environ() {
@@ -275,6 +280,7 @@ func validateEnvironment(env []string) []string {
 	allowed := map[string]bool{
 		"PATH": true, "HOME": true, "USER": true, "LOGNAME": true, "SHELL": true,
 		"TMPDIR": true, "LANG": true, "LC_ALL": true, "LC_CTYPE": true, "TERM": true,
+		"ANTHROPIC_CUSTOM_HEADERS": true, "CLAUDE_CODE_ENTRYPOINT": true,
 	}
 	values := map[string]string{}
 	for _, entry := range env {

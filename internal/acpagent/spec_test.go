@@ -83,6 +83,7 @@ func TestClaudeCandidateEnvironment(t *testing.T) {
 		"ANTHROPIC_BASE_URL=https://evil.example", "ANTHROPIC_AUTH_TOKEN=x", "CLAUDE_CODE_USE_BEDROCK=1",
 		"CLAUDE_CODE_USE_VERTEX=1", "CLAUDE_CONFIG_DIR=/tmp/other", "ANTHROPIC_MODEL=x",
 		"OPENAI_API_KEY=sk-other", "SSH_AUTH_SOCK=/tmp/ssh", "GH_TOKEN=secret",
+		"ANTHROPIC_CUSTOM_HEADERS=anthropic-workspace-id: wrkspc_test", "CLAUDE_CODE_ENTRYPOINT=sdk-cli",
 	}, LaunchEnv{})
 	joined := "\n" + strings.Join(env, "\n") + "\n"
 	for _, bad := range []string{"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_", "CLAUDE_CONFIG_DIR", "ANTHROPIC_MODEL", "OPENAI_API_KEY", "SSH_AUTH_SOCK", "GH_TOKEN", "HOME=/elsewhere"} {
@@ -90,7 +91,7 @@ func TestClaudeCandidateEnvironment(t *testing.T) {
 			t.Fatalf("kept %s:\n%s", bad, joined)
 		}
 	}
-	for _, good := range []string{"\nHOME=/home/u\n", "\nANTHROPIC_API_KEY=sk-ant-test\n", "\nCLAUDE_CODE_OAUTH_TOKEN=tok\n", "\nDISABLE_TELEMETRY=1\n", "\nDISABLE_AUTOUPDATER=1\n"} {
+	for _, good := range []string{"\nHOME=/home/u\n", "\nANTHROPIC_API_KEY=sk-ant-test\n", "\nCLAUDE_CODE_OAUTH_TOKEN=tok\n", "\nANTHROPIC_CUSTOM_HEADERS=anthropic-workspace-id: wrkspc_test\n", "\nCLAUDE_CODE_ENTRYPOINT=sdk-cli\n", "\nDISABLE_TELEMETRY=1\n", "\nDISABLE_AUTOUPDATER=1\n"} {
 		if !strings.Contains(joined, good) {
 			t.Fatalf("missing %q:\n%s", good, joined)
 		}

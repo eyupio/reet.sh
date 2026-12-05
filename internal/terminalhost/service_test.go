@@ -170,6 +170,8 @@ func TestValidateEnvironmentAllowsOnlySafeKeys(t *testing.T) {
 	got := validateEnvironment([]string{
 		"PATH=/bin", "HOME=/home/tester", "REET_TOKEN=secret", "SSH_AUTH_SOCK=/tmp/x",
 		"LANG=en_GB.UTF-8", "WITH\nNEWLINE=x", "NOEQUALS",
+		"ANTHROPIC_CUSTOM_HEADERS=anthropic-workspace-id: wrkspc_test",
+		"CLAUDE_CODE_ENTRYPOINT=sdk-cli",
 	})
 	joined := strings.Join(got, ",")
 	if strings.Contains(joined, "secret") || strings.Contains(joined, "SSH_AUTH_SOCK") || strings.Contains(joined, "NOEQUALS") || strings.Contains(joined, "NEWLINE") {
@@ -177,6 +179,20 @@ func TestValidateEnvironmentAllowsOnlySafeKeys(t *testing.T) {
 	}
 	if !strings.Contains(joined, "PATH=/bin") || !strings.Contains(joined, "LANG=en_GB.UTF-8") {
 		t.Fatalf("safe environment missing: %v", got)
+	}
+	// An organisation-scoped Claude Code key needs the workspace header, and the
+	// client's classification is set through the entrypoint, so both survive.
+	if !strings.Contains(joined, "ANTHROPIC_CUSTOM_HEADERS=anthropic-workspace-id: wrkspc_test") || !strings.Contains(joined, "CLAUDE_CODE_ENTRYPOINT=sdk-cli") {
+		t.Fatalf("claude variables missing: %v", got)
+	}
+}
+
+func TestSafeEnvironmentForwardsClaudeVariables(t *testing.T) {
+	t.Setenv("ANTHROPIC_CUSTOM_HEADERS", "anthropic-workspace-id: wrkspc_test")
+	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")
+	joined := strings.Join(safeEnvironment(), ",")
+	if !strings.Contains(joined, "ANTHROPIC_CUSTOM_HEADERS=anthropic-workspace-id: wrkspc_test") || !strings.Contains(joined, "CLAUDE_CODE_ENTRYPOINT=sdk-cli") {
+		t.Fatalf("claude variables not forwarded: %v", joined)
 	}
 }
 

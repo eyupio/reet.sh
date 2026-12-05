@@ -354,25 +354,82 @@ already requested stop. Files and operation receipts remain.
 
 **Skills** opens a picker for the session's machine and agent. It sits beside
 Attach image in Gaffer composer and next to Commands in the agent TUI
-toolbar, where it appears for agent sessions only. It lists three groups:
+toolbar, where it appears for agent sessions only. A skill row is insertable
+only when the session's agent can load that skill, so the picker lists up to
+three groups:
 
-- skills on the machine for this session's agent, which you can insert (the
-  shared `.agents/skills` folder counts for every agent);
-- skills on the machine for other agents, shown dimmed and not insertable;
-- reet skills that are not installed on the machine: a private draft or a
-  published one, each with an **Install** button (see below).
+- **On this machine for** the session's agent: skills in a folder that agent
+  reads, which you can insert;
+- **On this machine for other agents**: skills in a folder this agent does not
+  read, shown dimmed and not insertable;
+- **New on this machine**: skills reet found there and has not kept yet. Each
+  has a **Keep** button, which takes that machine's copy into your library and
+  puts it on every machine. **Review new skills on the Skills page** opens the
+  list.
 
-Picking a skill inserts `Use the {name} skill.`. In Gaffer the text goes
-into the message box for you to edit and send. In the agent TUI it is typed into
-the terminal without Enter. Nothing is sent until you press Enter. An insertion
-that would make Gaffer message longer than 2,000 bytes is refused with a
-message and your draft is left as it was. A skill whose name has unusual
-characters (a line break, a control character, or more than 80 characters) is
-listed but cannot be inserted. Skills installed in a project folder are listed
-only for sessions running in that project, or in a folder inside it. The folders are compared as written, so a session started through a symlinked path does not see skills from the real folder (or the other way round); start it from the path the machine scanned. In the reet
-TUI the button is disabled, with the reason, while the agent is working, a
-message is sending, the connection is not live or the session has ended. In the
-agent TUI it is disabled only while the terminal is not live.
+Which folders count depends on the agent:
+
+| Agent | Skills folders it reads |
+| --- | --- |
+| Claude Code | its own (`~/.claude/skills`) only |
+| OpenCode in the terminal | its own, the shared `~/.agents/skills` and Claude Code's |
+| OpenCode in Gaffer (a chat) | its own only |
+| Antigravity 1.5.16 or newer | its own and the shared folder |
+| Antigravity before 1.5.16 | its own only; the picker says to update it |
+| Antigravity, version not known | its own and the shared folder, with a note that reet cannot tell which version runs |
+| Codex, Cline, Copilot and the other agents | their own and the shared folder |
+
+A skill in a project folder is listed by the same rule, for sessions running in
+that project or in a folder inside it. When the agent reads fewer folders than
+the machine holds skills in, a note above the freshness line says why.
+
+Three lines can appear at the bottom of the picker, above the line saying when
+the machine's skills were last read:
+
+- A note from the table above, such as "In a chat OpenCode loads only its own
+  skills folder."
+- "N Active skills are not on this machine for this agent yet." names Active
+  skills of yours that have not arrived, with the reason from the machine's
+  state on the Sync page (being installed, machine offline, writing not
+  allowed, sync paused, sync failed, or reet needs updating) and an **Open
+  Sync** link. When the skill is installed but in a folder the agent does not
+  read, it says so.
+- "N skills changed on this machine since this session started." counts skills
+  the machine reported installed or removed after the session began, and says
+  what the agent needs to see them.
+
+After a change on the machine, a running agent needs:
+
+| Agent | After a skill is installed or removed |
+| --- | --- |
+| Claude Code, Codex and Cline | nothing; they pick it up while running |
+| OpenCode | the session restarted |
+| Copilot and Antigravity | `/skills reload` in the session |
+| Pi | `/reload` in the session |
+
+Picking a skill inserts `Use the {name} skill.`, or
+`Use the <name> skill: <its description>.` when the skill has a description, cut
+to one line of at most 280 characters, so the agent gets the skill's own
+context. In Gaffer the text goes into the message box for you to edit and
+send. In the agent TUI it is typed into the terminal without Enter. Nothing is
+sent until you press Enter. An insertion that would make Gaffer message longer
+than 2,000 bytes is refused with a message and your draft is left as it was; a
+personal skill too long for that is offered as **Insert its name** instead
+when the machine has a copy the agent loads, a sentence asking the agent to use
+the installed copy. A skill whose name has unusual characters (a line break, a
+control character, or more than 80 characters) is listed but cannot be
+inserted. Skills installed in a project folder are listed only for sessions
+running in that project, or in a folder inside it. The folders are compared as
+written, so a session started through a symlinked path does not see skills from
+the real folder (or the other way round); start it from the path the machine
+scanned. In the reet TUI the button is disabled, with the reason, while the
+agent is working, a message is sending, the connection is not live or the
+session has ended. In the agent TUI it is disabled only while the terminal is
+not live.
+
+Inserting a skill that is in your library records it for the session. The next
+session in the same project suggests the skills used there before first, with
+the reason "Used in this project before.".
 
 In Gaffer only, typing `/` as the first character of the composer opens the
 picker too. The agent TUI has no `/` trigger because the agent owns that key.
@@ -380,57 +437,9 @@ picker too. The agent TUI has no `/` trigger because the agent owns that key.
 The list is as fresh as the machine's last scan, and the picker says when that
 was.
 
-### Installing a written or published skill
-
-A written reet skill that is not on the machine has an **Install** button in
-the picker, whether it is a private draft or published. A draft's source line
-says **Your skill · private draft** and its bytes come from the controller's
-private revision, never a public URL. A skill whose name is already installed
-on the machine for a different agent is listed once, under the other agents,
-and has no Install button.
-
-Pressing **Install** first asks you to confirm what will be added and where.
-reet then asks the machine to preview the install and shows you the plan. Only
-a plan that adds nothing but that one skill offers **Approve and install** in
-the picker. Anything else, such as a replacement, a removal or another skill, is
-handed to the Sync page. The machine writes the files after you approve; nothing
-is written before that. The same steps work in Gaffer and the agent TUI;
-in the agent TUI nothing is typed into the terminal.
-
-The skill goes into the session agent's own skills folder in the home
-directory (for Claude, `~/.claude/skills`), so it is available to every
-project on that machine. It is not written into the session's project folder.
-Only Claude, OpenCode, Cursor and `.agents` folders can be installed to. Codex
-and Cline sessions get a message saying the skill can't be installed from reet
-yet.
-
-An install that does not finish leaves the machine's saved skill list as it
-was: pressing **Cancel** in the picker, cancelling it from the Needs you list
-or the Sync page, and an install that fails all take the skill back out (or
-remove the saved list if the install created it). **Retry** after a failure
-runs the install again. An install that has started can't be cancelled. If an
-install fails after the machine started writing, some of the skill's files may
-already be on disk even though the saved list no longer mentions the skill; the
-next preview for that folder shows them.
-
-While an install waits for you to review it, Keep synced holds off on that
-machine, the Sync page's Run skips that folder, and the folder's saved list
-can't be changed until you approve or cancel the install. Merging that folder's
-environment into another cancels the waiting install (the merge preview counts
-it), and is refused while an install is already running.
-
-reet refuses the install, and says why, when:
-
-- the machine is not connected to reet;
-- reet has not scanned that skills folder recently;
-- the machine's skills follow another machine;
-- another install or sync job is waiting on that machine;
-- the skill is already installed there;
-- the skill is not published.
-
-A stale saved entry with the same name, for a skill that is not on the machine, does not block an install: the chosen skill takes its place in the saved list, the plan is still shown for approval, and Cancel puts the old entry back.
-
-The text a picker inserts is `Use the <name> skill: <its description>.`, with the description cut to one line of at most 280 characters, so the agent gets the skill's own context.
+reet does not install a skill from the picker. A skill is put on a machine from
+the Skills page or the Sync page, which show the plan before anything is
+written.
 
 ## Actions and keyboard
 

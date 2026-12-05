@@ -68,7 +68,9 @@ Personal and project instructions continue to apply.
 ## Dynamic lookup from an agent
 
 Connect the agent to reet's hosted MCP server through **Account → MCP access**.
-Two tools provide progressive loading:
+reet does not connect the sessions it starts to its MCP server. A chat is started
+with no MCP servers from reet; a terminal session uses what the agent's own
+configuration lists. Two tools provide progressive loading:
 
 1. `reet_recommend_skills`: pass the task and optional Factory stage; receive
    up to four metadata matches with reasons. A skill is matched on the words

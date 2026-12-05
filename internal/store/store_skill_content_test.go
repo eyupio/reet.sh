@@ -614,3 +614,53 @@ func TestMachineCaptureReusesTheSkillsBundle(t *testing.T) {
 		t.Fatalf("the item moved to another bundle: %+v, was %+v", again, item)
 	}
 }
+
+// A database from before the fix can hold failed and completed captures for
+// one name. Asking again for an item with no content ignores the completed one
+// (it belonged to an item kept earlier) and removes it, but keeps counting the
+// failed one.
+func TestCaptureIgnoresFinishedRequestsOfAnEarlierItem(t *testing.T) {
+	s, uid, agent, _ := observationFixture(t)
+	if err := s.SetAgentSkillsProtocolFor(uid, agent.ID, CurrentSkillsProtocol); err != nil {
+		t.Fatal(err)
+	}
+	m, err := skillbundle.FromContents(machineImportFixture(t).Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportOf(t, s, uid, agent.ID, time.Now(), unknownOn("demo", m.Digest))
+	kept, err := s.KeepNewSkillsFor(uid, []string{"demo"}, SkillActive, "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := kept[0]
+	if _, err = s.ClaimRemoteImportFor(uid, agent.ID, strings.Repeat("a", 48)); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"failed", "completed"} {
+		if _, err = s.db.Exec(`INSERT INTO machine_import_requests(id,user_id,agent_id,request_key,state,data,created_at) VALUES(?,?,?,?,?,?,?)`,
+			"old_"+state, uid, agent.ID, "old_key_"+state, state, `{"syncSkillId":"local/demo"}`, time.Now().UnixMilli()-1000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = s.RequestSkillCaptureFor(uid, k.Item, k.AgentID, k.Folder+"/"+k.Name); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	rows, err := s.db.Query(`SELECT state,count(*) FROM machine_import_requests WHERE user_id=? AND json_extract(data,'$.syncSkillId')='local/demo' GROUP BY state`, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var state string
+		var n int
+		if err := rows.Scan(&state, &n); err != nil {
+			t.Fatal(err)
+		}
+		counts[state] = n
+	}
+	if counts["queued"] != 1 || counts["completed"] != 0 || counts["failed"] != 1 {
+		t.Fatalf("requests for local/demo by state: %v", counts)
+	}
+}

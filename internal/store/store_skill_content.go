@@ -317,8 +317,14 @@ func (s *Store) RequestSkillCaptureFor(uid int64, item, agentID, p string) error
 	if !found {
 		return ErrSkillNoCaptureSource
 	}
+	// This item has no content, so a completed capture of the name belongs to
+	// an item kept (and since deleted) earlier: it is history, not a reason to
+	// skip the machine's files now.
+	if _, err = s.db.Exec(`DELETE FROM machine_import_requests WHERE user_id=? AND state='completed' AND json_extract(data,'$.syncSkillId')=?`, uid, skill); err != nil {
+		return err
+	}
 	var active, ended int
-	if err = s.db.QueryRow(`SELECT COALESCE(SUM(state IN ('queued','previewing','reviewing','approved','uploading','completed')),0),COALESCE(SUM(state IN ('failed','expired','cancelled')),0) FROM machine_import_requests WHERE user_id=? AND json_extract(data,'$.syncSkillId')=?`, uid, skill).Scan(&active, &ended); err != nil {
+	if err = s.db.QueryRow(`SELECT COALESCE(SUM(state IN ('queued','previewing','reviewing','approved','uploading')),0),COALESCE(SUM(state IN ('failed','expired','cancelled')),0) FROM machine_import_requests WHERE user_id=? AND json_extract(data,'$.syncSkillId')=?`, uid, skill).Scan(&active, &ended); err != nil {
 		return err
 	}
 	if active > 0 {

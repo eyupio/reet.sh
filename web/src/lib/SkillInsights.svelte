@@ -11,7 +11,7 @@
   const shown = $derived(records.filter(r => filter === 'all' || (filter === 'factory' ? r.scope.startsWith('factory:') : r.scope.startsWith('session:'))))
   const ranked = $derived.by(() => {
     const map = new Map<string, { name: string; source: string; count: number }>()
-    for (const r of shown) if (['drafted', 'selected', 'prepared'].includes(r.skill.state ?? '')) {
+    for (const r of shown) if (['drafted', 'selected', 'prepared', 'sent'].includes(r.skill.state ?? '')) {
       const row = map.get(r.skill.id) ?? { name: r.skill.name, source: r.skill.source, count: 0 }; row.count++; map.set(r.skill.id, row)
     }
     return [...map.values()].sort((a, b) => b.count - a.count).slice(0, 6)

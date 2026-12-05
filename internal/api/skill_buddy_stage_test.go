@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
+	"github.com/eyupio/reet.sh/internal/sealed"
 	"github.com/eyupio/reet.sh/internal/skillbuddy"
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -192,7 +193,7 @@ func TestInspectGivesTheCurrentTextOfAChangedSkill(t *testing.T) {
 	// A stage that is not editable shows the stored text as before.
 	o, _ = f.st.GafferOutcomeFor(f.uid, o.ID)
 	if _, err := f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(n *store.GafferOutcome) bool {
-		n.Sessions[0].Stages[1].State = "running"
+		n.Sessions[0].Stages[1].State = "done"
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -374,7 +375,7 @@ func TestInspectOfAHeldSkillWithNoReceiptSaysWhenItChanged(t *testing.T) {
 	}
 	// Once the stage can no longer change, the held text is what it shows.
 	if _, err := f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(n *store.GafferOutcome) bool {
-		n.Sessions[0].Stages[1].State = "running"
+		n.Sessions[0].Stages[1].State = "done"
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -448,11 +449,78 @@ func TestAFullStageSaysItHasTwoSkills(t *testing.T) {
 	if code != 409 || !strings.Contains(raw, "This stage already has two skills. Remove one, then choose small-two.") {
 		t.Fatalf("third skill: %d %s", code, raw)
 	}
-	delete(ctx, "skillId")
-	delete(ctx, "action")
-	_, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", ctx)
-	if strings.Contains(raw, third) && !strings.Contains(raw, "This stage already has two skills. Remove one to use this.") {
-		t.Fatalf("the unchosen row does not say why: %s", raw)
+	// The third skill is pinned for the review stage, so it is offered, and its row says why it cannot be used.
+	if _, err := f.st.SaveSkillPreferencesFor(f.uid, skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{{SkillID: third, Stage: "review"}}}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 1})
+	if cannot, found := cannotLoadOf(t, raw, third); !found || cannot != "This stage already has two skills. Remove one to use this." {
+		t.Fatalf("the unchosen row: found %v, cannotLoad %q: %s", found, cannot, raw)
+	}
+}
+
+// cannotLoadOf is what a recommendation row says about why its skill cannot be used.
+func cannotLoadOf(t *testing.T, raw, id string) (cannot string, found bool) {
+	t.Helper()
+	var got struct {
+		Skills []struct{ ID, CannotLoad string } `json:"skills"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, sk := range got.Skills {
+		if sk.ID == id {
+			return sk.CannotLoad, true
+		}
+	}
+	return "", false
+}
+
+// A stage that is done or archived cannot have a skill removed, so its rows do
+// not say "Remove one to use this." or offer a choice that is refused anyway.
+func TestADoneStageDoesNotTellYouToRemoveASkill(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	o := reviewStageOutcome(t, f, strings.Repeat("5", 32))
+	small := stageLibrarySkill(t, f.st, "small-one", "Check the edges.")
+	third := stageLibrarySkill(t, f.st, "small-two", "Check the corners.")
+	ctx := map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 1, "skillId": small, "action": "selected"}
+	if code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", ctx); code != 200 {
+		t.Fatalf("second skill %d %s", code, raw)
+	}
+	if _, err := f.st.SaveSkillPreferencesFor(f.uid, skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{{SkillID: third, Stage: "review"}}}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() string {
+		_, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 1})
+		return raw
+	}
+	if cannot, found := cannotLoadOf(t, read(), third); !found || cannot == "" {
+		t.Fatalf("while the stage can be changed the row says why: found %v %q", found, cannot)
+	}
+	for name, change := range map[string]func(*store.GafferOutcome){
+		"done":              func(o *store.GafferOutcome) { o.Sessions[0].Stage = 1; o.Sessions[0].Stages[1].State = "done" },
+		"archived pipeline": func(o *store.GafferOutcome) { o.Sessions[0].ArchivedAt = 1 },
+		"archived outcome":  func(o *store.GafferOutcome) { o.ArchivedAt = 1 },
+	} {
+		now, err := f.st.GafferOutcomeFor(f.uid, o.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.st.UpdateGafferOutcomeFor(f.uid, o.ID, now.Revision, func(o *store.GafferOutcome) bool { change(o); return true }); err != nil {
+			t.Fatal(err)
+		}
+		raw := read()
+		if cannot, found := cannotLoadOf(t, raw, third); found && cannot != "" {
+			t.Fatalf("%s: a stage that cannot be changed says %q", name, cannot)
+		}
+		// Put it back for the next case.
+		now, _ = f.st.GafferOutcomeFor(f.uid, o.ID)
+		if _, err = f.st.UpdateGafferOutcomeFor(f.uid, o.ID, now.Revision, func(o *store.GafferOutcome) bool {
+			o.ArchivedAt, o.Sessions[0].ArchivedAt, o.Sessions[0].Stage, o.Sessions[0].Stages[1].State = 0, 0, 0, "pending"
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -462,5 +530,171 @@ func TestABuiltInSkillThatIsGoneSaysSo(t *testing.T) {
 	var refused skillCannotLoad
 	if !errors.As(err, &refused) || refused.Error() != "That built-in skill is switched off or no longer exists." {
 		t.Fatalf("load: %v", err)
+	}
+}
+
+// inHandOutcome is an outcome whose one pipeline "a" is at its first stage,
+// code, in the state given, with a review stage to come.
+func inHandOutcome(t *testing.T, f *launchAPI, id, state string, change func(*store.GafferOutcome)) store.GafferOutcome {
+	t.Helper()
+	o, err := f.st.CreateGafferOutcomeFor(f.uid, store.GafferOutcome{ID: id, Objective: "Ship the fix", Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Fix login", Prompt: "Fix login and verify it", Stages: []store.GafferOutcomeStage{{Kind: "code"}, {Kind: "review"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err = f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool {
+		row := &o.Sessions[0]
+		o.State, row.State, row.Stage = "following", "following", 0
+		row.Stages[0].State, row.Stages[1].State = state, "pending"
+		if change != nil {
+			change(o)
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
+func TestTheStageInHandTakesASkillForItsNextStart(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	for i, c := range []struct {
+		name, state         string
+		change              func(*store.GafferOutcome)
+		code                int
+		said                string
+		editable, nextStart bool
+	}{
+		{"pending", "pending", nil, 200, "", true, false},
+		{"running", "running", nil, 200, "", true, true},
+		{"done", "done", nil, 409, "This stage is done, so its skills cannot be changed.", false, true},
+		{"archived pipeline", "pending", func(o *store.GafferOutcome) { o.Sessions[0].ArchivedAt = 1 }, 409, "This pipeline is archived. Bring it back before changing its skills.", false, false},
+		{"archived outcome", "pending", func(o *store.GafferOutcome) { o.ArchivedAt = 1 }, 409, "This outcome is archived. Bring it back before changing its skills.", false, false},
+	} {
+		o := inHandOutcome(t, f, strings.Repeat(string(rune('1'+i)), 32), c.state, c.change)
+		ctx := map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 0}
+		_, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", ctx)
+		var got struct{ Editable, NextStart, Live bool }
+		if err := json.Unmarshal([]byte(raw), &got); err != nil || got.Editable != c.editable || got.NextStart != c.nextStart || got.Live {
+			t.Fatalf("%s: the answer: %+v %v %s", c.name, got, err, raw)
+		}
+		ctx["skillId"], ctx["action"] = "builtin:review", "selected"
+		code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", ctx)
+		if code != c.code || !strings.Contains(raw, c.said) {
+			t.Fatalf("%s: choose %d %s, want %d with %q", c.name, code, raw, c.code, c.said)
+		}
+		now, _ := f.st.GafferOutcomeFor(f.uid, o.ID)
+		if held := len(now.Sessions[0].Stages[0].SkillGuidance); (c.code == 200) != (held == 1) {
+			t.Fatalf("%s: the stage holds %d skills after a %d", c.name, held, code)
+		}
+		// Taking it off follows the same rule.
+		ctx["action"] = "dismissed"
+		if code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", ctx); c.code == 200 && code != 200 {
+			t.Fatalf("%s: remove %d %s", c.name, code, raw)
+		}
+	}
+}
+
+// liveStage is a running stage in hand with a session a person has let Gaffer
+// message, on a controller whose worker channel is a fake that queues.
+func liveStage(t *testing.T, f *launchAPI) (store.GafferOutcome, string, string, store.WorkerGrant) {
+	t.Helper()
+	// The fixture's controller has no key to seal a provider with: give it one, and a worker channel that queues.
+	seal, _ := sealed.NewSealer(strings.Repeat("gaffer-test-", 8), "test")
+	svc := gaffer.New(f.st, seal)
+	t.Cleanup(svc.Close)
+	svc.SetWorker(&workerAPIFake{st: f.st}, f.srv.s.terminalEnabled)
+	f.srv.s.gafferProviders = svc
+	code, session, raw := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "opencode", "structured": true, "trust": true, "dir": "/tmp", "title": "Fix login"}))
+	if code != 200 {
+		t.Fatalf("create session %d %s", code, raw)
+	}
+	sid := session["id"].(string)
+	provider, err := f.srv.s.gafferProviders.Save(gaffer.Principal{UserID: f.uid, CanUseLocal: true}, gaffer.Input{Name: "Brains", Kind: "openai_compatible", BaseURL: "http://127.0.0.1:9", LocalOnly: true, Enabled: true, MakeDefault: true, Model: "fake-model", AllowStatus: true, AllowSessions: true, AllowCode: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv, err := f.st.CreateGafferConversationFor(f.uid, store.GafferConversation{ID: strings.Repeat("9", 32), SessionID: sid, ProviderID: provider.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := f.srv.s.gafferProviders.ConfigureWorker(f.uid, "gaffer", conv.ID, sid, store.WorkerGrant{Enabled: true, ProviderID: provider.ID, ProviderRevision: provider.Revision, Model: "fake-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := inHandOutcome(t, f, strings.Repeat("a", 32), "running", func(o *store.GafferOutcome) {
+		o.Sessions[0].SessionID, o.Sessions[0].ConversationID = sid, conv.ID
+	})
+	return o, sid, conv.ID, grant.Grant
+}
+
+func TestASkillSentToTheRunningSessionIsKeptOnTheStage(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	o, sid, conv, grant := liveStage(t, f)
+	ctx := map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 0}
+	_, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", ctx)
+	var seen struct{ Editable, NextStart, Live bool }
+	if err := json.Unmarshal([]byte(raw), &seen); err != nil || !seen.Editable || !seen.NextStart || !seen.Live {
+		t.Fatalf("a running stage with a session: %+v %v %s", seen, err, raw)
+	}
+	ctx["skillId"], ctx["action"], ctx["requestId"] = "builtin:review", "sent", strings.Repeat("1", 32)
+	code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", ctx)
+	if code != 200 {
+		t.Fatalf("send %d %s", code, raw)
+	}
+	review := reviewBuiltin()
+	queue, err := f.st.TerminalQueueFor(f.uid, sid)
+	if err != nil || len(queue) == 0 || queue[len(queue)-1].Text != skillbuddy.Prompt(review) {
+		t.Fatalf("the worker's queue: %+v %v", queue, err)
+	}
+	now, _ := f.st.GafferOutcomeFor(f.uid, o.ID)
+	if held := now.Sessions[0].Stages[0].SkillGuidance; len(held) != 1 || held[0].ID != "builtin:review" {
+		t.Fatalf("the stage holds %+v", held)
+	}
+	records, _ := f.st.SkillBuddyRecordsFor(f.uid, "factory:"+o.ID+":a:0")
+	var sent *store.SkillBuddyRecord
+	for i := range records {
+		if records[i].Skill.ID == "builtin:review" {
+			sent = &records[i]
+		}
+	}
+	if sent == nil || sent.Skill.State != "sent" || sent.SessionID != sid {
+		t.Fatalf("the receipt: %+v", sent)
+	}
+	events, _ := f.st.ListEventsFor(f.uid, 20, "")
+	told := false
+	for _, e := range events {
+		told = told || e.Action == "gaffer-pipeline-agent-told" && strings.Contains(e.Detail, `"skill":"builtin:review"`)
+	}
+	if !told {
+		t.Fatalf("no event says a skill was sent: %+v", events)
+	}
+	// The page then shows it as sent, and it is still the stage's own.
+	_, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 0})
+	if state, _, found := recommendationRow(t, raw, "builtin:review"); !found || state != "sent" {
+		t.Fatalf("the row after sending: %v %q %s", found, state, raw)
+	}
+	// A request with no id of its own is refused before anything changes.
+	ctx["skillId"], ctx["requestId"] = "builtin:test", "short"
+	if code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", ctx); code != 400 {
+		t.Fatalf("no request id: %d %s", code, raw)
+	}
+	// When the worker cannot be messaged the skill is still kept for the next start, and the answer says so.
+	if _, err = f.srv.s.gafferProviders.ConfigureWorker(f.uid, "gaffer", conv, sid, store.WorkerGrant{Enabled: false, Revision: grant.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	ctx["requestId"] = strings.Repeat("2", 32)
+	code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", ctx)
+	if code < 400 || !strings.Contains(raw, " is kept for this stage's next start, but could not be sent to the running session: ") {
+		t.Fatalf("a worker that cannot be messaged: %d %s", code, raw)
+	}
+	now, _ = f.st.GafferOutcomeFor(f.uid, o.ID)
+	if held := now.Sessions[0].Stages[0].SkillGuidance; len(held) != 2 {
+		t.Fatalf("the stage holds %+v", held)
+	}
+	// A stage with no running session has nothing to send to.
+	pending := inHandOutcome(t, f, strings.Repeat("b", 32), "pending", nil)
+	if code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", map[string]any{"outcomeId": pending.ID, "pipeline": "a", "stage": 0, "skillId": "builtin:review", "action": "sent", "requestId": strings.Repeat("3", 32)}); code != 409 || !strings.Contains(raw, "no running session") {
+		t.Fatalf("a stage that is not running: %d %s", code, raw)
 	}
 }

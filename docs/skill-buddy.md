@@ -34,7 +34,7 @@ The panel lists what the stage holds, however the skill got there: chosen on
 the page, set by a pathway, or attached at approval from a pin, a tag or the
 crew's verify skills. An outcome made before skills left receipts shows them
 too, because the stage's own record decides what is listed. **Remove** takes a
-held skill off while the stage can still be changed, that is until it starts.
+held skill off while the stage can still be changed, that is until the stage is done.
 When a skill has been edited since it was chosen, **Read guidance** shows its
 current text with **Use the current version**, which replaces the held copy
 with it; the stage never holds two copies.
@@ -51,8 +51,18 @@ the crew's verify skills; then pins, then tag matches.
 | A pin or a tag | When the stage is approved, for a stage with no skills of its own. A stage added later starts with none, and its panel offers the pin in one step. | The pin is skipped. |
 | The crew's verify skills | When the pipeline is approved, for a verify stage with no skills of its own. | Saving the crew with a skill that cannot be used is refused. A skill archived since is left off. |
 
-A stage that has started cannot have its opening prompt rewritten. Follow its
-session link and add guidance there. A completed stage remains readable.
+A stage that has started cannot have its opening prompt rewritten, but the stage
+in hand can still take a skill for its next start (when it is tried again or sent
+back): **Use for this stage** says so, and a session that is already running
+keeps what it started with. When the stage is running with a session, the
+preview also has **Send to the running session**, which gives the stage the skill
+and sends the same guidance to that session as an instruction. The skill is then
+shown as sent to the running session, and as prepared once a later start carries
+it. A completed stage remains readable, and a done or archived stage cannot be
+changed; a skill it has no room for is then not marked as needing a skill removed.
+Over MCP, `reet_choose_stage_skill` changes the stage in hand for its next start
+and takes `part` to name one part of a split stage; it does not send to a running
+session.
 
 ## Integrated Unslop
 

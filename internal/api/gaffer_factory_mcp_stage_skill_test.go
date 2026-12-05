@@ -213,9 +213,9 @@ func TestMCPChooseStageSkillRefusesWhatIsNotAsItWasRead(t *testing.T) {
 }
 
 // What the Factory page refuses, a client is refused in a sentence it can read,
-// and nothing is changed: a stage that has started or is in hand, one the
-// pipeline lacks, the parts of a split stage that share a name, an archived
-// outcome and an outcome on YOLO.
+// and nothing is changed: a stage that is done, one the pipeline lacks, the
+// parts of a split stage when none is named, an archived outcome or pipeline
+// and an outcome on YOLO.
 func TestMCPChooseStageSkillRefusesWhatTheFactoryPageRefuses(t *testing.T) {
 	t.Parallel()
 	m := newCrewMachine(t)
@@ -227,14 +227,14 @@ func TestMCPChooseStageSkillRefusesWhatTheFactoryPageRefuses(t *testing.T) {
 		change func(*store.GafferOutcome)
 		said   string
 	}{
-		"a stage that is done":       {"following", 1, "code", nil, "That stage has already started, so its skills cannot be changed."},
-		"the stage in hand":          {"following", 1, "test", nil, "That stage is the stage in hand"},
+		"a stage that is done":       {"following", 1, "code", nil, "This stage is done, so its skills cannot be changed."},
 		"a stage it does not have":   {"following", 0, "design", nil, "That pipeline has no “design” stage. Its stages are: code, test, pr."},
 		"a stage with no name given": {"following", 0, "", nil, "Pass stage"},
 		"a pipeline on YOLO":         {"following", 0, "test", func(o *store.GafferOutcome) { o.Yolo = true }, "runs on YOLO"},
-		"a split stage":              {"following", 0, "test", func(o *store.GafferOutcome) { o.Sessions[0].Stages[2].Kind = "test" }, "More than one stage of that pipeline is called “test”"},
+		"a split stage":              {"following", 0, "test", func(o *store.GafferOutcome) { o.Sessions[0].Stages[2].Kind = "test" }, "More than one stage of that pipeline is called “test”. Pass part, one of: "},
 		"an archived outcome":        {"following", 0, "pr", func(o *store.GafferOutcome) { o.ArchivedAt = 1 }, "That outcome is archived"},
-		"a pipeline that is done":    {"done", 2, "pr", func(o *store.GafferOutcome) { o.Sessions[0].Stages[2].State = "done" }, "That stage has already started"},
+		"an archived pipeline":       {"following", 0, "pr", func(o *store.GafferOutcome) { o.Sessions[0].ArchivedAt = 1 }, "This pipeline is archived. Bring it back before changing its skills."},
+		"a pipeline that is done":    {"done", 2, "pr", func(o *store.GafferOutcome) { o.Sessions[0].Stages[2].State = "done" }, "This stage is done, so its skills cannot be changed."},
 	} {
 		n++
 		o := stagePipeline(t, m, fmt.Sprintf("%x", n+8), threeStages(), c.state, c.at, c.change)
@@ -247,5 +247,52 @@ func TestMCPChooseStageSkillRefusesWhatTheFactoryPageRefuses(t *testing.T) {
 			t.Fatalf("%s: removing was accepted", name)
 		}
 		unchanged(t, m, o, name+" (remove)")
+	}
+}
+
+// The stage in hand takes a skill for its next start over MCP, as the page lets
+// it, and its running session is left alone.
+func TestMCPChooseStageSkillTakesTheStageInHand(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	o := stagePipeline(t, m, "e", threeStages(), "following", 0, nil)
+	out, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_choose_stage_skill", skillArgs(o, "code", "builtin:review", "use", nil))
+	if err != nil || out["applied"] != true {
+		t.Fatalf("the stage in hand: %v %v", out, err)
+	}
+	stage := out["stage"].(map[string]any)
+	if stage["in_hand"] != true || stage["state"] != "running" || !reflect.DeepEqual(skillIDs(stage), []string{"builtin:review"}) {
+		t.Fatalf("the stage in the answer: %v", stage)
+	}
+}
+
+// The parts of a split stage share a name; part says which of them is meant.
+func TestChooseStageSkillByPart(t *testing.T) { // Review Focus 5
+	t.Parallel()
+	m := newCrewMachine(t)
+	stages := []store.GafferOutcomeStage{
+		{Kind: "code", Part: "api", Brief: "The endpoint.", Tool: "opencode", RequestID: strings.Repeat("1", 32)},
+		{Kind: "code", Part: "web", Brief: "The button.", Tool: "opencode", RequestID: strings.Repeat("2", 32)},
+		{Kind: "pr", Tool: "opencode", RequestID: strings.Repeat("3", 32)},
+	}
+	o := stagePipeline(t, m, "f", stages, "following", 0, nil)
+	_, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_choose_stage_skill", skillArgs(o, "code", "builtin:review", "use", nil))
+	want := "More than one stage of that pipeline is called “code”. Pass part, one of: api, web. Nothing was changed."
+	if err == nil || err.Error() != want {
+		t.Fatalf("without part: %v", err)
+	}
+	unchanged(t, m, o, "a choice with no part")
+	if _, err = m.s.executeMCPFactory(context.Background(), m.write, "reet_choose_stage_skill", skillArgs(o, "code", "builtin:review", "use", map[string]any{"part": "mobile"})); err == nil || !strings.Contains(err.Error(), "Pass part, one of: api, web.") {
+		t.Fatalf("a part it lacks: %v", err)
+	}
+	unchanged(t, m, o, "a choice of a part it lacks")
+	out, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_choose_stage_skill", skillArgs(o, "code", "builtin:review", "use", map[string]any{"part": "web"}))
+	if err != nil || out["applied"] != true {
+		t.Fatalf("with part: %v %v", out, err)
+	}
+	now, _ := m.s.st.GafferOutcomeFor(m.user.ID, o.ID)
+	got := now.Sessions[0].Stages
+	if len(got[1].SkillGuidance) != 1 || got[1].SkillGuidance[0].ID != "builtin:review" || len(got[0].SkillGuidance) != 0 {
+		t.Fatalf("the web part holds %+v, the api part %+v", got[1].SkillGuidance, got[0].SkillGuidance)
 	}
 }

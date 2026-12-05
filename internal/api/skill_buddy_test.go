@@ -207,7 +207,7 @@ func TestSkillLoadSaysWhichIdsItTakes(t *testing.T) {
 	}
 }
 
-func TestSkillBuddyFutureStagePinsReviewedGuidanceAndRefusesRunningStage(t *testing.T) {
+func TestSkillBuddyFutureStagePinsReviewedGuidanceAndRefusesADoneStage(t *testing.T) {
 	f := launchAPIFixture(t, chatCaps())
 	o, err := f.st.CreateGafferOutcomeFor(f.uid, store.GafferOutcome{ID: strings.Repeat("b", 32), Objective: "Ship the fix", Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Fix login", Prompt: "Fix login and verify it", Stages: []store.GafferOutcomeStage{{Kind: "code"}, {Kind: "review"}}}}})
 	if err != nil {
@@ -256,12 +256,22 @@ func TestSkillBuddyFutureStagePinsReviewedGuidanceAndRefusesRunningStage(t *test
 	if len(o.Sessions[0].Stages[1].SkillGuidance) != 0 {
 		t.Fatal("removed guidance retained")
 	}
+	// The stage in hand takes a skill for its next start while it is not done; a done stage does not.
 	body["stage"] = 0
 	body["skillId"] = "builtin:code"
 	body["revision"] = "1"
-	code, _, _ = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", body)
-	if code != 409 {
-		t.Fatalf("current stage rewritten %d", code)
+	body["action"] = "selected"
+	code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", body)
+	if code != 200 {
+		t.Fatalf("the stage in hand refused a skill for its next start: %d %s", code, raw)
+	}
+	o, _ = f.st.GafferOutcomeFor(f.uid, o.ID)
+	if _, err = f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool { o.Sessions[0].Stages[0].State = "done"; return true }); err != nil {
+		t.Fatal(err)
+	}
+	code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", body)
+	if code != 409 || !strings.Contains(raw, "This stage is done, so its skills cannot be changed.") {
+		t.Fatalf("a done stage rewritten %d %s", code, raw)
 	}
 }
 

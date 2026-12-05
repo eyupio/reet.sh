@@ -8,7 +8,7 @@
   let sequence = 0
   // A removed skill stays listed so it can be chosen again.
   const shown = $derived(answer?.skills ?? [])
-  const selected = (s: BuddySkill) => ['selected', 'prepared', 'drafted'].includes(s.state ?? '')
+  const selected = (s: BuddySkill) => ['selected', 'prepared', 'sent', 'drafted'].includes(s.state ?? '')
   const contextKey = $derived(JSON.stringify([context.sessionId, context.outcomeId, context.pipeline, context.stage]))
   $effect(() => { const key = contextKey; untrack(() => { preview = null; answer = null; error = ''; note = ''; try { paused = localStorage.getItem(`reet-skill-buddy:${key}`) === 'paused' } catch { paused = false } }) })
   $effect(() => {
@@ -33,21 +33,25 @@
     finally { busy = false }
   }
   const noRoom = 'There is not enough room in this message. Shorten it, then add the skill again.'
-  async function choose(skill: BuddySkill, remove = false) {
+  // A skill sent to the running session names its request, so asking again does not send it twice.
+  const requestId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+  async function choose(skill: BuddySkill, remove = false, send = false) {
     if (busy) return
     // Refuse before the choice is saved: the server records "drafted" as soon as it is posted.
     if (!remove && !context.outcomeId && preview && fits?.(preview.text) === false) { error = noRoom; note = ''; return }
     busy = true; error = ''; note = ''
     const key = contextKey, target = { ...context }
     try {
-      const out = await chooseSkill(target, skill.id, remove ? 'dismissed' : target.outcomeId ? 'selected' : 'drafted', skill.revision)
+      const out = await chooseSkill(target, skill.id, remove ? 'dismissed' : send ? 'sent' : target.outcomeId ? 'selected' : 'drafted', skill.revision, send ? requestId() : '')
       if (key !== contextKey) return
       // shortcut: a caller with no `fits` is only checked here, after the server holds "drafted"; give each such caller a `fits`.
       if (!remove && !target.outcomeId && !(await oninsert?.(out.text))) { error = noRoom; return }
       preview = null
-      note = remove ? 'Removed from this stage.' : target.outcomeId ? 'Selected. These instructions will travel with this stage when it starts.' : 'Added to your message. Read it, then send when ready.'
+      note = remove ? 'Removed from this stage.' : send ? 'Sent to the running session, and kept for this stage if it starts again.' : target.outcomeId ? (answer?.nextStart ? 'Selected. Used when this stage starts again; a session that is already running keeps what it started with.' : 'Selected. These instructions will travel with this stage when it starts.') : 'Added to your message. Read it, then send when ready.'
       await load(target)
-    } catch (e) { if (key === contextKey) error = e instanceof Error ? e.message : 'That choice could not be saved.' }
+    } catch (e) {
+      if (key === contextKey) { error = e instanceof Error ? e.message : 'That choice could not be saved.'; if (send) { preview = null; await load(target) } }
+    }
     finally { busy = false }
   }
 </script>
@@ -84,10 +88,10 @@
       <div class="preview-head"><strong>{preview.skill.name}</strong><button class="text-button" onclick={() => preview = null}>Close</button></div>
       <pre>{preview.text}</pre>
       {#if preview.changed && answer?.editable && !disabled}<p class="hint">This skill has changed since it was chosen. This is its current guidance.</p><button class="btn" disabled={busy} onclick={() => preview && void choose(preview.skill)}>{busy ? 'Saving…' : 'Use the current version'}</button>
-      {:else if selected(preview.skill) && context.outcomeId}<p class="hint">These are the instructions selected for this stage</p>
+      {:else if selected(preview.skill) && context.outcomeId}<p class="hint">These are the instructions selected for this stage</p>{#if answer?.live && answer?.editable && !disabled && preview.skill.state !== 'sent'}<button class="btn" disabled={busy} onclick={() => preview && void choose(preview.skill, false, true)}>{busy ? 'Sending…' : 'Send to the running session'}</button>{/if}
       {:else if preview.tooLong}<p class="hint">This skill is too long to add to a message. If it is installed on this machine, type / in the message box to use it.</p>
-      {:else if answer?.editable && !disabled}<button class="btn" disabled={busy} onclick={() => preview && void choose(preview.skill)}>{busy ? 'Saving…' : context.outcomeId ? 'Use for this stage' : 'Add to message'}</button>
-      {:else}<p class="hint">{context.outcomeId ? 'This stage has already started.' : 'This session is not running.'}{#if sessionHref} <a href={sessionHref}>Open its session to add guidance.</a>{/if}</p>{/if}
+      {:else if answer?.editable && !disabled}<button class="btn" disabled={busy} onclick={() => preview && void choose(preview.skill)}>{busy ? 'Saving…' : context.outcomeId ? 'Use for this stage' : 'Add to message'}</button>{#if context.outcomeId && answer?.live}<button class="btn quiet" disabled={busy} onclick={() => preview && void choose(preview.skill, false, true)}>{busy ? 'Sending…' : 'Send to the running session'}</button>{/if}
+      {:else}<p class="hint">{context.outcomeId ? (answer?.refusal || 'This stage is done.') : 'This session is not running.'}{#if sessionHref} <a href={sessionHref}>Open its session to add guidance.</a>{/if}</p>{/if}
     </div>{/if}
     {#if note}<p class="success" role="status">{note}</p>{/if}
     <footer><span>{context.outcomeId ? 'Suggestions adapt to each stage.' : 'Only selected instructions enter your message.'}</span><a href="/skill-insights">Skill insights →</a></footer>
@@ -105,5 +109,5 @@
   .buddy.folded .heading p{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .buddy.folded .text-button{min-height:32px;min-width:0;padding:4px 6px;font-size:14px}
   .buddy{border:1px solid var(--line);border-radius:12px;background:var(--card);overflow:hidden;color:var(--ink);font:14px/1.5 var(--sans)}
-  header{display:flex;align-items:center;gap:10px;padding:12px 16px;background:var(--card)}.heading{flex:1;min-width:0}h3,h4,p{margin:0}h3{font-size:14px;font-weight:500}.heading p,.hint,footer{color:var(--muted);font-size:14px}.text-button{min-height:44px;min-width:44px;border:0;background:transparent;color:var(--accent);font:inherit;padding:8px;cursor:pointer}.text-button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.matches{padding:0 16px}article{display:flex;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}article:first-child{border:0}.skill-info{flex:1;min-width:0}.origin{font-size:14px;color:var(--muted)}h4{font-size:14px;margin:2px 0}.skill-info p{color:var(--muted);font-size:14px}.small{min-height:44px;display:inline-flex;align-items:center;justify-content:center;font-size:14px;white-space:nowrap;padding:8px 12px}.chosen h4{color:var(--accent)}.hint,.problem,.success{padding:12px 16px}.problem{color:var(--bad)}.success{color:var(--accent)}footer{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap}footer a{min-height:44px;display:inline-flex;align-items:center;color:var(--accent)}.more{margin:0 8px 5px}.preview{margin:0 12px 12px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}.preview-head{display:flex;justify-content:space-between;align-items:center}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font:14px/1.6 var(--sans)}button:disabled{opacity:.5;cursor:default}@media(max-width:420px){header{padding:12px}.matches{padding:0 12px}article{gap:6px}.small{padding:6px}.origin{font-size:14px}}
+  header{display:flex;align-items:center;gap:10px;padding:12px 16px;background:var(--card)}.heading{flex:1;min-width:0}h3,h4,p{margin:0}h3{font-size:14px;font-weight:500}.heading p,.hint,footer{color:var(--muted);font-size:14px}.text-button{min-height:44px;min-width:44px;border:0;background:transparent;color:var(--accent);font:inherit;padding:8px;cursor:pointer}.text-button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.matches{padding:0 16px}article{display:flex;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}article:first-child{border:0}.skill-info{flex:1;min-width:0}.origin{font-size:14px;color:var(--muted)}h4{font-size:14px;margin:2px 0}.skill-info p{color:var(--muted);font-size:14px}.small{min-height:44px;display:inline-flex;align-items:center;justify-content:center;font-size:14px;white-space:nowrap;padding:8px 12px}.chosen h4{color:var(--accent)}.hint,.problem,.success{padding:12px 16px}.problem{color:var(--bad)}.success{color:var(--accent)}footer{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap}footer a{min-height:44px;display:inline-flex;align-items:center;color:var(--accent)}.more{margin:0 8px 5px}.preview{margin:0 12px 12px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}.preview-head{display:flex;justify-content:space-between;align-items:center}.preview .btn{margin:8px 8px 0 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font:14px/1.6 var(--sans)}button:disabled{opacity:.5;cursor:default}@media(max-width:420px){header{padding:12px}.matches{padding:0 12px}article{gap:6px}.small{padding:6px}.origin{font-size:14px}}
 </style>

@@ -29,6 +29,9 @@ try{
    '/api/v2/skill-buddy/recommendations':r=>{const body=r.postDataJSON();
     // The review stage was sent back: it holds a skill its earlier start already prepared, edited since.
     if(body.stage===2)return{skills:[{...review,instructions:undefined,state:'prepared'}],stage:'review',editable:true,scope:`factory:outcome:a:2`}
+    // The code stage is in hand and running with a session: a choice reaches its next start, and a skill can be sent to the session.
+    if(body.stage===0){const last=choices.filter(c=>c.stage===0&&['selected','sent','dismissed'].includes(c.action)).at(-1)
+     return{skills:[{...unslop,instructions:undefined,state:last?.action==='sent'?'sent':last?.action==='selected'?'selected':'dismissed'}],stage:'code',editable:true,nextStart:true,live:true,scope:'factory:outcome:a:0'}}
     return{skills:[{...unslop,instructions:undefined,state:choices.some(c=>c.action==='selected')?'selected':'dismissed'},{...unslop,id:'library:big-audit',name:'Big audit',source:'personal',revision:'r1',reason:'Matches audit in this task.',instructions:undefined,cannotLoad:tooLarge}],stage:stages[body.stage??0].kind,editable:(body.stage??0)>0,scope:`factory:outcome:a:${body.stage??0}`,warnings:['The pin for library:archived-skill was skipped: that skill is not available here.']}},
    '/api/v2/skill-buddy/choose':r=>{const body=r.postDataJSON();choices.push(body)
     if(body.action==='inspect'&&body.skillId==='builtin:review')return{text:'Trace changed behaviour, then report findings with evidence.',skill:{...review,revision:'2'},changed:true}
@@ -103,6 +106,28 @@ try{
   await buddy.getByRole('button',{name:'Remove',exact:true}).click()
   await expect(buddy.getByRole('status')).toContainText('Removed from this stage.')
   expect(choices.at(-1)).toMatchObject({outcomeId:outcome.id,pipeline:'a',stage:2,skillId:'builtin:review',action:'dismissed'})
+  // The stage in hand takes a skill for its next start, and a running session can be sent one.
+  await w.page.locator('.detail .stages button').nth(0).click()
+  await w.page.keyboard.press('Escape')
+  await expect(buddy.getByRole('heading',{name:'Skills for code'})).toBeVisible()
+  const hand=buddy.getByRole('button',{name:'See skills',exact:true})
+  if(await hand.count())await hand.click()
+  await buddy.getByRole('button',{name:'Review skill',exact:true}).click()
+  await expect(buddy.getByRole('button',{name:'Send to the running session',exact:true})).toBeVisible()
+  await buddy.screenshot({path:`${shots}/factory-in-hand-${width}-${theme}.png`})
+  await buddy.getByRole('button',{name:'Use for this stage'}).click()
+  await expect(buddy.getByRole('status')).toHaveText('Selected. Used when this stage starts again; a session that is already running keeps what it started with.')
+  expect(choices.at(-1)).toMatchObject({outcomeId:outcome.id,pipeline:'a',stage:0,skillId:'builtin:unslop',action:'selected'})
+  expect(choices.at(-1).requestId).toBeUndefined()
+  await buddy.getByRole('button',{name:'Read guidance',exact:true}).click()
+  if(width<500)expect((await buddy.getByRole('button',{name:'Send to the running session',exact:true}).boundingBox()).height).toBeGreaterThanOrEqual(44)
+  await buddy.getByRole('button',{name:'Send to the running session',exact:true}).click()
+  await expect(buddy.getByRole('status')).toHaveText('Sent to the running session, and kept for this stage if it starts again.')
+  expect(choices.at(-1)).toMatchObject({outcomeId:outcome.id,pipeline:'a',stage:0,skillId:'builtin:unslop',action:'sent'})
+  expect(choices.at(-1).requestId).toMatch(/^[0-9a-f]{32}$/)
+  await expect(buddy.locator('.origin').first()).toHaveText('Reet built-in · Sent to the running session')
+  expect(await w.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  await w.page.screenshot({path:`${shots}/factory-sent-${width}-${theme}.png`,fullPage:true})
   expect(w.errors).toEqual([])
   await w.context.close()
  }

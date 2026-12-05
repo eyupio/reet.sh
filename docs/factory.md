@@ -229,7 +229,7 @@ on, every agent, backup, model and effort in the crew must be one the project's 
 refused and nothing starts; the crew is for that outcome only, your saved crew is never changed, and Activity records
 that the connection chose the crew. With it off, the crew is not applied, the saved crew decides, and the answer says
 so. The same switch lets the connection change the agent, model and effort of a stage that has not started with
-`reet_set_pipeline_stage`, under the same limits, and choose or remove a skill on a stage that has not started with
+`reet_set_pipeline_stage`, under the same limits, and choose or remove a skill on a stage that is not done with
 `reet_choose_stage_skill`; without it those tools are refused and nothing changes. Making a connection read-only turns
 the switch off.
 
@@ -801,7 +801,7 @@ reads need a writer account; the rest also need a management connection.
 - `reet_retry_pipeline` tries a pipeline that did not start, or stopped, again.
 - `reet_set_pipeline_merge` makes a pipeline wait for your approval before merging. It cannot do the opposite.
 - `reet_set_pipeline_stage` changes the agent, model and effort of one stage that has not started, or of the stage in hand for its next start, as the stage panel does. It needs your permission to choose the crew (see below), `seen_updated_at` from the read it is made on, and an agent, model and effort the project's machine can run. A stage that is done, one of a pathway or split into parts, and an outcome on YOLO are refused.
-- `reet_choose_stage_skill` gives one stage that has not started a skill from `reet_recommend_skills`, or takes one off, as **Use for this stage** and remove do on the Factory page. It needs your permission to choose the crew (see above), `seen_updated_at` from the read it is made on, at most two skills a stage, and a skill that can be loaded. A stage that has started or is in hand, the parts of a split stage, an archived outcome and an outcome on YOLO are refused.
+- `reet_choose_stage_skill` gives one stage that is not done a skill from `reet_recommend_skills`, or takes one off, as **Use for this stage** and remove do on the Factory page; the stage in hand takes it for its next start, and `part` names the part of a split stage. It needs your permission to choose the crew (see above), `seen_updated_at` from the read it is made on, at most two skills a stage, and a skill that can be loaded. A stage that is done, an archived outcome or pipeline and an outcome on YOLO are refused.
 - `reet_approve_pipeline_merge` records your approval for a pipeline that is Ready to merge. The connection needs your permission to approve merges; see below.
 - `reet_report_outcome` asks Gaffer's model for one report.
 - `reet_stop_outcome` stops an outcome. Sessions already running keep running.

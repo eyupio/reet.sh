@@ -457,6 +457,12 @@ func TestPathwayProblemsUseAPersonsWords(t *testing.T) {
 	if strings.Contains(view.Problems[0], "private skill unavailable") || !strings.HasSuffix(view.Problems[0], "This skill needs an Active saved copy in your library first.") {
 		t.Fatalf("problem: %s", view.Problems[0])
 	}
+	// A library skill that is no longer there is refused when the pathway is saved, in the same words and with no storage error.
+	gone := "library:" + strings.Repeat("f", 32)
+	code, got = gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/pathways", `{"name":"Gone","enabled":true,"stages":[{"kind":"code","skills":["`+gone+`"]}]}`)
+	if code != 422 || !strings.Contains(got, "That skill is no longer in your library.") || strings.Contains(got, "private skill") || strings.Contains(got, "sql") {
+		t.Fatalf("a skill that is gone: %d %s", code, got)
+	}
 }
 
 // startWithStages starts one pipeline with criteria and the given stages, and

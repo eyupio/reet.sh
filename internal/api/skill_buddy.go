@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -20,6 +21,9 @@ type buddyContext struct {
 	SkillID   string `json:"skillId"`
 	Action    string `json:"action"`
 	Revision  string `json:"revision"`
+	// RequestID is the stable 32-character id of a skill sent to a running
+	// session, so asking again does not send it twice. Only that action reads it.
+	RequestID string `json:"requestId"`
 }
 
 func (s *server) registerSkillBuddy(mux *http.ServeMux) {
@@ -36,12 +40,22 @@ func (s *server) registerSkillBuddy(mux *http.ServeMux) {
 // what its worker is sent), own the bytes of the stage's own prompt and brief,
 // and criteria the pipeline's acceptance criteria. All three are empty for a
 // session.
+//
+// A Factory stage can be changed until it is done: one still to come takes a
+// skill for its start, and the stage in hand for its next start (tried again or
+// sent back). nextStart says the stage is the one in hand and has started or
+// is about to, so a change reaches only a start that has not happened; live
+// says it is also running, with a session a skill can be sent to. refusal is
+// why a stage that cannot be changed cannot, in the words the page shows.
 type buddyPlace struct {
-	scope, stage, task string
-	editable           bool
-	held               []skillbuddy.Skill
-	own                int
-	criteria           []string
+	scope, stage, task   string
+	editable             bool
+	nextStart, live      bool
+	refusal              string
+	label, workerSession string
+	held                 []skillbuddy.Skill
+	own                  int
+	criteria             []string
 }
 
 func (s *server) buddyScope(uid int64, in buddyContext) (at buddyPlace, err error) {
@@ -95,7 +109,20 @@ func (s *server) buddyScope(uid int64, in buddyContext) (at buddyPlace, err erro
 			if st.Kind == gaffer.CustomStage {
 				at.stage, at.task = "", at.task+" "+st.Name+" "+st.Prompt
 			}
-			at.editable = o.ArchivedAt == 0 && st.State == "pending" && in.Stage > p.Stage
+			switch {
+			case o.ArchivedAt != 0:
+				at.refusal = "This outcome is archived. Bring it back before changing its skills."
+			case p.ArchivedAt != 0:
+				at.refusal = "This pipeline is archived. Bring it back before changing its skills."
+			case st.State == "done" || in.Stage < p.Stage:
+				at.refusal = "This stage is done, so its skills cannot be changed."
+			}
+			at.editable = at.refusal == ""
+			at.nextStart = in.Stage == p.Stage && st.State != "pending"
+			at.label = st.Label()
+			if at.nextStart && at.editable && st.State == "running" && p.SessionID != "" && p.ConversationID != "" {
+				at.live, at.workerSession = true, p.SessionID
+			}
 			at.held = st.SkillGuidance
 			at.own = len(st.Prompt) + len(st.Brief)
 			for _, c := range p.Criteria {
@@ -227,7 +254,9 @@ func (s *server) buddyLoad(uid int64, id string) (skillbuddy.Skill, error) {
 // personal skill that cannot be loaded, and, on a Factory stage, a skill the
 // stage does not hold and has no room for.
 func (s *server) buddyFlagUnloadable(uid int64, skills []skillbuddy.Skill, at buddyPlace) {
-	factory := strings.HasPrefix(at.scope, "factory:")
+	// A stage that cannot be changed, being done or archived, has no skill to remove or add, so what a skill
+	// would need room for is not said.
+	factory := strings.HasPrefix(at.scope, "factory:") && at.editable
 	held := map[string]bool{}
 	size := 0
 	for _, sk := range at.held {
@@ -315,7 +344,7 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case held[recommendations[i].ID]:
 				recommendations[i].State = heldState(rec.Skill.State)
-			case recommendations[i].State == "selected" || recommendations[i].State == "prepared":
+			case recommendations[i].State == "selected" || recommendations[i].State == "prepared" || recommendations[i].State == "sent":
 				recommendations[i].State = "suggested"
 			}
 		}
@@ -345,13 +374,17 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, 200, map[string]any{"skills": recommendations, "stage": stage, "editable": editable, "scope": scope, "warnings": resolved.Warnings, "usedDefault": resolved.UsedDefault})
+	answer := map[string]any{"skills": recommendations, "stage": stage, "editable": editable, "nextStart": at.nextStart, "live": at.live, "scope": scope, "warnings": resolved.Warnings, "usedDefault": resolved.UsedDefault}
+	if at.refusal != "" {
+		answer["refusal"] = at.refusal
+	}
+	writeJSON(w, 200, answer)
 }
 
 // heldState is how a skill a stage holds reads: as its receipt says when that
-// is selected or prepared, otherwise selected.
+// is prepared or sent, otherwise selected.
 func heldState(receipt string) string {
-	if receipt == "prepared" {
+	if receipt == "prepared" || receipt == "sent" {
 		return receipt
 	}
 	return "selected"
@@ -386,7 +419,7 @@ func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			for _, rec := range records {
-				if rec.Skill.ID == in.SkillID && rec.Skill.Instructions != "" && (rec.Skill.State == "selected" || rec.Skill.State == "prepared" || rec.Skill.State == "drafted") {
+				if rec.Skill.ID == in.SkillID && rec.Skill.Instructions != "" && (rec.Skill.State == "selected" || rec.Skill.State == "prepared" || rec.Skill.State == "sent" || rec.Skill.State == "drafted") {
 					copied := rec.Skill
 					stored = &copied
 					break
@@ -420,16 +453,20 @@ func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {
 		if in.SessionID != "" {
 			writeErr(w, 409, "This session is not running. Continue it before adding guidance.")
 		} else {
-			writeErr(w, 409, "This stage has already started. Open its session to add guidance.")
+			writeErr(w, 409, at.refusal)
 		}
 		return
 	}
-	if in.Action != "drafted" && in.Action != "selected" && in.Action != "dismissed" {
+	if in.Action != "drafted" && in.Action != "selected" && in.Action != "dismissed" && in.Action != "sent" {
 		writeErr(w, 400, "Choose or dismiss a skill.")
 		return
 	}
-	if in.OutcomeID != "" && in.Action == "drafted" || in.SessionID != "" && in.Action == "selected" {
+	if in.OutcomeID != "" && in.Action == "drafted" || in.SessionID != "" && (in.Action == "selected" || in.Action == "sent") {
 		writeErr(w, 400, "Invalid skill action for this work.")
+		return
+	}
+	if in.Action == "sent" {
+		s.buddySend(w, r, uid, in, at)
 		return
 	}
 	sk, text, refused := s.buddyApply(uid, in, scope, stage)
@@ -438,6 +475,65 @@ func (s *server) buddyChoose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"text": text, "skill": sk})
+}
+
+// outcomeErrorWords is the status and sentence gafferOutcomeError answers err with.
+func outcomeErrorWords(err error) (int, string) {
+	rec := &answerRecorder{header: http.Header{}, code: 200}
+	gafferOutcomeError(rec, err)
+	var out struct {
+		Error string `json:"error"`
+	}
+	_ = json.Unmarshal(rec.body, &out)
+	return rec.code, out.Error
+}
+
+// answerRecorder keeps what a handler would have written.
+type answerRecorder struct {
+	header http.Header
+	code   int
+	body   []byte
+}
+
+func (a *answerRecorder) Header() http.Header  { return a.header }
+func (a *answerRecorder) WriteHeader(code int) { a.code = code }
+func (a *answerRecorder) Write(b []byte) (int, error) {
+	a.body = append(a.body, b...)
+	return len(b), nil
+}
+
+// buddySend gives the stage in hand a skill for its next start and sends the
+// same guidance to the session that is running it now. The stage keeps the
+// skill whether or not the session could be told, and the answer says which.
+func (s *server) buddySend(w http.ResponseWriter, r *http.Request, uid int64, in buddyContext, at buddyPlace) {
+	if len(in.RequestID) != 32 || strings.Trim(in.RequestID, "0123456789abcdef") != "" {
+		writeErr(w, 400, "Use a stable 32-character request ID.")
+		return
+	}
+	if !at.live {
+		writeErr(w, 409, "This stage has no running session to send a skill to. Use it for the stage's next start instead.")
+		return
+	}
+	kept := in
+	kept.Action = "selected"
+	sk, text, refused := s.buddyApply(uid, kept, at.scope, at.stage)
+	if refused != nil {
+		writeErr(w, refused.code, refused.text)
+		return
+	}
+	m, err := s.gafferProviders.TellPipelineAgentAsSeen(r.Context(), uid, in.OutcomeID, in.Pipeline, in.RequestID, text, &gaffer.StageSeen{Name: at.label, Index: in.Stage})
+	if err != nil {
+		code, why := outcomeErrorWords(err)
+		writeErr(w, code, sk.Name+" is kept for this stage's next start, but could not be sent to the running session: "+why)
+		return
+	}
+	s.eventRequest(r, "gaffer-pipeline-agent-told", "", map[string]any{"outcome": in.OutcomeID, "pipeline": in.Pipeline, "message": m.ID, "state": m.State, "skill": sk.ID})
+	if err = s.st.SkillBuddySentFor(uid, at.scope, sk.ID, at.workerSession); err != nil {
+		writeErr(w, 500, sk.Name+" was sent and is kept for this stage, but its receipt could not be saved. Refresh before trying again.")
+		return
+	}
+	sk.State = "sent"
+	writeJSON(w, 200, map[string]any{"text": text, "skill": sk, "sent": true})
 }
 
 // buddyRefusal is a choice that was not made, with the status the page's route
@@ -514,11 +610,11 @@ func (s *server) buddyApply(uid int64, in buddyContext, scope, stage string) (sk
 			_, e = s.st.UpdateGafferOutcomeFor(uid, o.ID, o.Revision, func(next *store.GafferOutcome) bool {
 				for i := range next.Sessions {
 					p := &next.Sessions[i]
-					if p.Key != in.Pipeline || in.Stage <= p.Stage || in.Stage >= len(p.Stages) {
+					if p.Key != in.Pipeline || in.Stage < p.Stage || in.Stage >= len(p.Stages) {
 						continue
 					}
 					st := &p.Stages[in.Stage]
-					if st.State != "pending" {
+					if st.State == "done" || p.ArchivedAt != 0 || next.ArchivedAt != 0 {
 						return false
 					}
 					guidance := []skillbuddy.Skill{}

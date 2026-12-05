@@ -465,7 +465,7 @@ export type TemplatePipeline = { title: string; prompt: string; autoMerge: boole
 export type TemplateContent = { name: string; description: string; objective: string; maxReviews: number; hours: number; pipelines: TemplatePipeline[] }
 export type TemplateSummary = { id: string; version: number; name: string; description: string; pipelines: number; createdAt: number; updatedAt: number; lastUsedVersion?: number; /** When the newest outcome started from it was made; 0 when none is kept. */ lastUsedAt?: number }
 /** A skill the template names that is no longer approved at its revision. `key` is what a launch sends to start without it. */
-export type TemplateSkillGap = { pipeline: number; stage: number; id: string; name: string; revision: string; status: 'changed' | 'unavailable'; key: string }
+export type TemplateSkillGap = { pipeline: number; stage: number; id: string; name: string; revision: string; status: 'changed' | 'unavailable'; key: string; /** The revision approved now, for a `changed` gap. */ current?: string }
 export type Template = { id: string; version: number; latest: number; versions: number[]; requestId: string; outcomeId: string; createdAt: number; lastUsedVersion?: number; lastUsedAt?: number; content: TemplateContent; skillGaps?: TemplateSkillGap[] }
 export type TemplateDiff = {
   from: number; to: number; changed: boolean; nameChanged: boolean; descriptionChanged: boolean; objectiveChanged: boolean; limitsChanged: boolean

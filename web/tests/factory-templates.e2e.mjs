@@ -507,6 +507,39 @@ try{
         // The template's own page tells of the gap too.
       }finally{await w.context.close()}
     }
+    // 6b. A changed skill can be moved to its current version from the template's page: one new version, the same plan, and nothing for a skill that is gone.
+    {
+      const {f,w,page}=await open(width,theme,{gaps:[{...GAP,current:'rev2bbbb2222'},GAP2]})
+      try{
+        const dialog=await openTemplates(page)
+        await dialog.getByRole('button',{name:'CSV export',exact:true}).click()
+        const move=dialog.getByRole('button',{name:'Use the current version of these skills',exact:true})
+        await expect(move).toBeVisible()
+        if(width<500)expect((await move.boundingBox()).height).toBeGreaterThanOrEqual(44)
+        await shot(page,'template-move-skills',width,theme)
+        await noOverflow(page);await dialogFits(page)
+        f.box.gaps=[GAP2]
+        await move.click()
+        const saved=dialog.getByRole('status').filter({hasText:'Saved as version 4.'})
+        await expect(saved).toHaveText('Saved as version 4. It now uses the current version of “Go tests”.')
+        expect(f.box.edits).toHaveLength(1)
+        expect(f.box.edits[0].baseVersion).toBe(3)
+        expect(f.box.edits[0].content.pipelines[0].stages[0].skills[0].revision).toBe('rev2bbbb2222')
+        expect(f.box.edits[0].content.pipelines[1].stages[0].skills[0].revision).toBe('rev9zzzz9999')
+        await expect(move).toHaveCount(0)
+        await shot(page,'template-moved-skills',width,theme)
+      }finally{await w.context.close()}
+    }
+    // 6c. Starting from a template with a changed skill says where to move it.
+    {
+      const {w,page}=await open(width,theme,{gaps:[{...GAP,current:'rev2bbbb2222'}]})
+      try{
+        const dialog=await openTemplates(page)
+        await dialog.getByRole('button',{name:'Use CSV export',exact:true}).click()
+        await expect(outcomeDialog(page).getByText('To keep a changed skill, open the template and choose Use the current version of these skills.')).toBeVisible()
+        await noOverflow(page)
+      }finally{await w.context.close()}
+    }
     // 7. A launch lost in the post is sent again with the same request ID.
     {
       const {f,w,page}=await open(width,theme)

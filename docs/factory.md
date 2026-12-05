@@ -731,6 +731,12 @@ switched off, the stage says so and the start waits until you tick **Start witho
 are left out. If the approved skills change while you are looking, the refusal brings the current list and reet asks
 again; your other choices stay.
 
+To keep a skill that has a newer approved revision, open the template and choose **Use the current version of these
+skills** (offered on the latest version). That saves a new version with the same plan and each such skill moved to the
+revision approved now; it says `Saved as version {n}. It now uses the current version of {names}.` A skill that is no
+longer available is not touched: remove it by starting without it, or approve it again first. Outcomes already started
+keep the skills they used.
+
 **On the outcome.** An outcome started from a template says **From template {name}, version {n}** under its title, with the
 name the template had when the outcome started, and links to the template. If the template has since been deleted, or that
 version is no longer kept, it says so and keeps the name. Editing

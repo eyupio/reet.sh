@@ -11,7 +11,7 @@
   import TemplatePlan from './TemplatePlan.svelte'
   import TemplateChanges from './TemplateChanges.svelte'
   import { attemptIds, mayHaveArrived } from './delivery'
-  import { conflictWords, newerThanLastUsed, usedWords } from './templates'
+  import { changedSkillNames, conflictWords, movedWords, newerThanLastUsed, usedWords, withCurrentSkills } from './templates'
 
   let { openId = '', timeZone = '', dateFormat = 'locale', onuse, onclose }: { openId?: string; timeZone?: string; dateFormat?: string; onuse: (id: string, version: number) => void; onclose: () => void } = $props()
   const uid = $props.id()
@@ -80,6 +80,27 @@
     } finally { saving = false }
   }
 
+  // Moving the skills a template holds to the revision approved now makes a new version, with the same request ID kept while the same move is tried again.
+  async function moveSkills() {
+    const one = current
+    if (!one || saving || one.version !== one.latest) return
+    const names = changedSkillNames(one.skillGaps ?? [])
+    if (!names.length) return
+    saving = true
+    const body = { baseVersion: one.latest, content: withCurrentSkills(one.content, one.skillGaps ?? []) }
+    try {
+      current = await editGafferTemplate(one.id, { ...body, requestId: ids.idFor(JSON.stringify(body)) }, life.signal)
+      ids.clear(); say(movedWords(current.version, names)); void compare(); void loadList()
+      await tick(); noticeEl?.focus({ preventScroll: true }); if (noticeEl?.closest('dialog')) reveal(noticeEl, noticeEl.closest('dialog')!)
+    } catch (e) {
+      if (life.signal.aborted) return
+      const code = e instanceof ApiError ? e.code : ''
+      if (!mayHaveArrived(e)) ids.clear()
+      if (code === 'template_changed') { await open(one.id, 0, false); say(conflictWords(code, '', current?.latest ?? 0).replace(/ This now saves as version \d+\./, ' Check the skills, then try again.'), true) }
+      else say((e instanceof Error && e.message ? conflictWords(code, e.message) : 'The template was not saved.') + (mayHaveArrived(e) ? ' It may not have arrived. Trying again is safe: it is saved once.' : ''), true)
+    } finally { saving = false }
+  }
+
   let deleting = $state(false), removing = $state(false)
   async function remove() {
     const one = current
@@ -122,6 +143,10 @@
         {#if editProblem}<p class={editConflict ? 'notice' : 'warning'} role="alert">{editProblem}</p>{/if}
         <div class="actions"><button class="btn primary" type="submit" disabled={saving || !name.trim()}>{saving ? 'Saving…' : `Save as version ${one.latest + 1}`}</button><button class="btn quiet" type="button" disabled={saving} onclick={() => (editing = false)}>Cancel</button></div>
       </form>{/if}
+      {#if one.version === one.latest && changedSkillNames(one.skillGaps ?? []).length}<div class="moves">
+        <p class="hint">{changedSkillNames(one.skillGaps ?? []).length === 1 ? 'A skill' : 'Some skills'} in this plan {changedSkillNames(one.skillGaps ?? []).length === 1 ? 'has' : 'have'} a newer approved version. A run from this version starts without {changedSkillNames(one.skillGaps ?? []).length === 1 ? 'it' : 'them'}.</p>
+        <button class="btn" type="button" disabled={saving || removing} onclick={() => void moveSkills()}>{saving ? 'Saving…' : 'Use the current version of these skills'}</button>
+      </div>{/if}
       <TemplatePlan content={one.content} gaps={one.skillGaps} />
       {#if one.versions.length > 1}<section class="compare" aria-label="Compare versions">
         <h4>Compare versions</h4>
@@ -161,7 +186,7 @@
   .none{position:absolute;width:1px;height:1px;padding:0;border:0;margin:-1px;overflow:hidden;clip-path:inset(50%)}
   .head{display:grid;gap:4px}.head h3{margin:0;font:600 1.1rem/1.3 var(--sans);overflow-wrap:anywhere}.head h3:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   h4{margin:0;font:600 1rem/1.3 var(--sans)}
-  .bar{display:flex}.actions{display:flex;flex-wrap:wrap;gap:8px}.btn{min-height:44px}
+  .moves{display:grid;gap:8px;justify-items:start}.bar{display:flex}.actions{display:flex;flex-wrap:wrap;gap:8px}.btn{min-height:44px}
   .list{list-style:none;margin:0;padding:0;display:grid;gap:8px}.list li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;min-width:0}.what{display:grid;gap:2px;min-width:0}
   .open{border:0;background:none;padding:0;min-height:44px;justify-self:start;text-align:left;font:600 1rem var(--sans);color:var(--accent-text);cursor:pointer;overflow-wrap:anywhere}
   .field,.pair label{display:grid;gap:6px;font-weight:600;min-width:0}.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}

@@ -282,17 +282,21 @@ func TestClineSwitchRejectsAnUnlistedProvider(t *testing.T) {
 	}
 }
 
-// A load applies the kept source like a new chat does, so one the agent will not
-// switch to refuses the chat rather than reopening it on another source.
-func TestClineLoadRefusesAKeptProviderTheAgentWillNotSwitchTo(t *testing.T) {
+// On a load the kept source is a preference: a source Cline will not switch to
+// leaves the chat on the one Cline restored, and the kept model is not applied.
+func TestClineLoadGoesOnWhenClineWillNotSwitchToTheKeptSource(t *testing.T) {
 	opts, _ := clineOptions(t, "cline-provider-refused")
-	opts.Resume, opts.Provider = "1793848855723_8zvJS_cli", "cline-pass"
+	opts.Resume, opts.Provider, opts.Model = "1793848855723_8zvJS_cli", "cline-pass", "cline-pass/deepseek-v4"
 	session, err := Start(context.Background(), opts)
-	if err == nil || !errors.Is(err, ErrProvider) {
-		t.Fatalf("a refused source on load: session=%v err=%v", session, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if session != nil {
-		session.Close()
+	defer session.Close()
+	if got := settingOf(t, session.Controls(), "provider").Current; got != "cline" {
+		t.Fatalf("provider after the load: %q", got)
+	}
+	if session.Model() == "cline-pass/deepseek-v4" {
+		t.Fatalf("the kept model was applied to another source: %q", session.Model())
 	}
 }
 

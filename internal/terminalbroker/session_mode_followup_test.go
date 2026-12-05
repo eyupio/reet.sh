@@ -690,3 +690,51 @@ func TestSwitchToTerminalOfAFailedChatAfterARestart(t *testing.T) {
 		t.Fatal("nothing was sent")
 	}
 }
+
+func TestSwitchCarriesTheSourceOnlyToTheChatOnAMachineThatKeepsIt(t *testing.T) {
+	for _, tc := range []struct {
+		to, want string
+		keep     bool
+	}{
+		{terminalproto.SessionModeTerminal, "", true},
+		{terminalproto.SessionModeChat, "", false},
+		{terminalproto.SessionModeChat, "openrouter", true},
+	} {
+		t.Run(tc.to+map[bool]string{false: "/without", true: "/with"}[tc.keep], func(t *testing.T) {
+			b, _, uid, agent, machine := switchFixtureCaps(t, func(c *terminalproto.Capabilities) {
+				c.SessionMode, c.SessionModeAgents, c.AgentsV2, c.Launch = true, true, true, true
+				c.ACPLiveControls, c.ACPProvider, c.ACPProviderKeep = true, true, tc.keep
+				c.Tools = []string{"cline"}
+				c.ACPAgents = &[]terminalproto.ACPAgent{{Tool: "cline", Adapter: "cline", State: "available", MinimumVersion: "3.0.74", Model: true, Approval: true, History: true}}
+			})
+			machine.createID = "1793848855723_8zvJS_cli"
+			s, err := b.Create(t.Context(), uid, agent, ID(), terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "cline", Structured: true, Dir: "/tmp"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := b.st.RecordTerminalProviderFor(uid, s.ID, "openrouter"); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.st.SetTerminalChatStateFor(uid, s.ID, 1, 0, "finished", 1, 0); err != nil {
+				t.Fatal(err)
+			}
+			if tc.to == terminalproto.SessionModeChat {
+				if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := b.SwitchSessionMode(t.Context(), uid, s.ID, tc.to, true); err != nil {
+				t.Fatal(err)
+			}
+			var last *terminalproto.SessionMode
+			for _, m := range machine.sent() {
+				if in, ok := m.Body.(*terminalproto.SessionMode); ok {
+					last = in
+				}
+			}
+			if last == nil || last.To != tc.to || last.Provider != tc.want {
+				t.Fatalf("sent %+v, want provider %q", last, tc.want)
+			}
+		})
+	}
+}

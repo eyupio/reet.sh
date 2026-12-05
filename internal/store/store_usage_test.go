@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -290,5 +291,63 @@ func TestUsageCountsASessionOnceThoughItsAgentChanged(t *testing.T) {
 	// Outside the range, none.
 	if got, err := s.UsageFor(uid, base+usageDay, base+2*usageDay, 200); err != nil || got.SessionCount != 0 {
 		t.Fatalf("an empty range: %+v %v", got, err)
+	}
+}
+
+func TestUsageGroupsByModelMachineAndProject(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	desk, dc := terminalAgent(t, s, uid, "desk")
+	proj, err := s.CreateFolderProjectFor(uid, FolderProject{Host: a.ID, Dir: "/work/app", Name: "App"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := usageSession(t, s, uid, a, c, "claude", "made-up-small", "First")
+	second := usageSession(t, s, uid, a, c, "claude", "", "Second")
+	third := usageSession(t, s, uid, desk, dc, "codex", "made-up-small", "Third")
+	if _, err := s.db.Exec(`UPDATE terminal_sessions SET project_id=? WHERE id=?`, proj.ID, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC).UnixMilli()
+	for _, e := range []struct {
+		id         string
+		in, out, c int64
+		at         int64
+	}{{first.ID, 100, 10, 50, base + 1}, {second.ID, 200, 20, 0, base + 3}, {first.ID, 1, 1, 1, base + 2}, {third.ID, 7, 3, 0, base + 4}, {third.ID, 9, 9, 9, base + usageDay}} {
+		if err := s.addTerminalSessionUsageAt(uid, e.id, e.in, e.out, e.c, 0, 0, e.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`DELETE FROM terminal_sessions WHERE id=?`, third.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM sync_agents WHERE id=?`, desk.ID); err != nil {
+		t.Fatal(err)
+	}
+	from, to := time.UnixMilli(base), time.UnixMilli(base+usageDay)
+	for by, want := range map[string]map[string]UsageGroup{
+		"agent":   {"claude": {Name: "Claude Code", Input: 301, Output: 31, Cached: 51, Turns: 3}, "codex": {Name: "Codex", Input: 7, Output: 3, Turns: 1}},
+		"model":   {"made-up-small": {Name: "made-up-small", Input: 108, Output: 14, Cached: 51, Turns: 3}, "": {Name: "No model", Input: 200, Output: 20, Turns: 1}},
+		"machine": {a.ID: {Name: "laptop", Input: 301, Output: 31, Cached: 51, Turns: 3}, desk.ID: {Name: "desk", Input: 7, Output: 3, Turns: 1}},
+		"project": {proj.ID: {Name: "App", Input: 101, Output: 11, Cached: 51, Turns: 2}, "": {Name: "No project", Input: 207, Output: 23, Turns: 2}},
+	} {
+		got, err := s.UsageGroupsFor(uid, from, to, by)
+		if err != nil {
+			t.Fatalf("%s: %v", by, err)
+		}
+		var in, out, ca, turns int64
+		for _, g := range got {
+			w, ok := want[g.Key]
+			w.Key = g.Key
+			if !ok || g != w {
+				t.Errorf("%s: group %+v, want %+v (known %v)", by, g, w, ok)
+			}
+			in, out, ca, turns = in+g.Input, out+g.Output, ca+g.Cached, turns+g.Turns
+		}
+		if len(got) != len(want) || in != 308 || out != 34 || ca != 51 || turns != 4 {
+			t.Errorf("%s: %d groups, sums %d %d %d %d: %+v", by, len(got), in, out, ca, turns, got)
+		}
+	}
+	if _, err := s.UsageGroupsFor(uid, from, to, "colour"); !errors.Is(err, terminalproto.ErrInvalid) {
+		t.Fatalf("unknown grouping: %v", err)
 	}
 }

@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"time"
+
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // A dated record of what the agents reported using, for the Usage page.
@@ -271,6 +273,64 @@ func (s *Store) UsageFor(uid, from, to int64, limit int) (UsageReport, error) {
 			return out, err
 		}
 		out.Gaffer = append(out.Gaffer, g)
+	}
+	return out, rows.Err()
+}
+
+// UsageGroup is what the reports in a range add up to under one agent, model,
+// machine or project. Key is what the reports share (empty for none); Name is
+// the words for it, which for a machine or project is the last the store has.
+type UsageGroup struct {
+	Key, Name                    string
+	Input, Output, Cached, Turns int64
+}
+
+// UsageGroupsFor sums an account's reports in [from, to) by "agent", "model",
+// "machine" or "project", largest first. Any other value is ErrInvalid. The
+// sums of every grouping equal the ungrouped total.
+func (s *Store) UsageGroupsFor(uid int64, from, to time.Time, by string) ([]UsageGroup, error) {
+	var key, name string
+	switch by {
+	case "agent":
+		key, name = `e.tool`, `''`
+	case "model":
+		key, name = `e.model`, `e.model`
+	case "machine":
+		key = `e.agent_id`
+		name = `COALESCE(NULLIF((SELECT a.host FROM sync_agents a WHERE a.id=e.agent_id AND a.user_id=e.user_id),''),
+			(SELECT k2.host FROM terminal_usage_sessions k2 WHERE k2.user_id=e.user_id AND k2.host<>'' AND k2.session_id IN
+				(SELECT x.session_id FROM terminal_usage_events x WHERE x.user_id=e.user_id AND x.agent_id=e.agent_id)
+				ORDER BY k2.updated_at DESC LIMIT 1), '')`
+	case "project":
+		key = `COALESCE(t.project_id, k.project_id, '')`
+		name = `COALESCE((SELECT p.name FROM folder_projects p WHERE p.user_id=e.user_id AND p.id=` + key + `), '')`
+	default:
+		return nil, terminalproto.ErrInvalid
+	}
+	rows, err := s.db.Query(`SELECT `+key+`, `+name+`, SUM(e.input_tokens), SUM(e.output_tokens), SUM(e.cached_tokens), COUNT(*)
+		FROM terminal_usage_events e
+		LEFT JOIN terminal_sessions t ON t.id=e.session_id AND t.user_id=e.user_id
+		LEFT JOIN terminal_usage_sessions k ON k.user_id=e.user_id AND k.session_id=e.session_id
+		WHERE e.user_id=? AND e.at>=? AND e.at<? GROUP BY 1 ORDER BY SUM(e.input_tokens+e.output_tokens) DESC, 1`, uid, from.UnixMilli(), to.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []UsageGroup{}
+	for rows.Next() {
+		var g UsageGroup
+		if err := rows.Scan(&g.Key, &g.Name, &g.Input, &g.Output, &g.Cached, &g.Turns); err != nil {
+			return nil, err
+		}
+		switch {
+		case by == "agent":
+			g.Name = terminalproto.ToolName(g.Key)
+		case g.Name == "" && by == "model":
+			g.Name = "No model"
+		case g.Name == "":
+			g.Name = "No " + by
+		}
+		out = append(out, g)
 	}
 	return out, rows.Err()
 }

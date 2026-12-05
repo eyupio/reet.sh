@@ -1,11 +1,13 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 	_ "time/tzdata"
 
+	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -72,6 +74,23 @@ type usageSession struct {
 	ContextSize int64   `json:"contextSize"`
 }
 
+type usageGroup struct {
+	Key    string `json:"key"`
+	Name   string `json:"name"`
+	Input  int64  `json:"input"`
+	Output int64  `json:"output"`
+	Cached int64  `json:"cached"`
+	Turns  int64  `json:"turns"`
+}
+
+func usageGroups(in []store.UsageGroup) []usageGroup {
+	out := make([]usageGroup, 0, len(in))
+	for _, g := range in {
+		out = append(out, usageGroup(g))
+	}
+	return out
+}
+
 func usageReports(tool string) string {
 	switch {
 	case terminalproto.ReviewedChatTool(tool):
@@ -83,8 +102,21 @@ func usageReports(tool string) string {
 }
 
 func (s *server) usage(w http.ResponseWriter, r *http.Request) {
-	from, to, zone, ok := readUsageRange(w, r, false)
+	from, to, zone, ok := readUsageRange(w, r, false, "by")
 	if !ok {
+		return
+	}
+	by := "agent"
+	if r.URL.Query().Has("by") {
+		by = r.URL.Query().Get("by")
+	}
+	groups, err := s.st.UsageGroupsFor(s.uid(r), time.UnixMilli(from), time.UnixMilli(to), by)
+	if errors.Is(err, terminalproto.ErrInvalid) {
+		writeErr(w, http.StatusUnprocessableEntity, "usage can be grouped by agent, model, machine or project")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "usage could not be read")
 		return
 	}
 	report, err := s.st.UsageFor(s.uid(r), from, to, usageSessionsMax)
@@ -122,7 +154,7 @@ func (s *server) usage(w http.ResponseWriter, r *http.Request) {
 	}
 	// sessionCount is each session that reported in the range once; the
 	// agents' own counts add a session whose agent changed under each.
-	answer := map[string]any{"from": from, "to": to, "since": report.Since, "sessionCount": report.SessionCount, "agents": agents, "gaffer": gaffer, "sessions": sessions, "more": report.More}
+	answer := map[string]any{"from": from, "to": to, "since": report.Since, "sessionCount": report.SessionCount, "agents": agents, "gaffer": gaffer, "sessions": sessions, "more": report.More, "by": by, "groups": usageGroups(groups)}
 	if r.URL.Query().Has("tz") {
 		days, err := s.st.UsageDays(s.uid(r), from, to, zone)
 		if err != nil {
@@ -136,8 +168,8 @@ func (s *server) usage(w http.ResponseWriter, r *http.Request) {
 
 // readUsageRange also accepts the old unbounded source URLs. Bounds on a
 // new request are the profile's calendar interval, with daily buckets in tz.
-func readUsageRange(w http.ResponseWriter, r *http.Request, allowUnbounded bool) (from, to int64, zone *time.Location, ok bool) {
-	q, valid := machineQuery(r, "from", "to", "tz")
+func readUsageRange(w http.ResponseWriter, r *http.Request, allowUnbounded bool, also ...string) (from, to int64, zone *time.Location, ok bool) {
+	q, valid := machineQuery(r, append([]string{"from", "to", "tz"}, also...)...)
 	if !valid {
 		writeErr(w, http.StatusBadRequest, "invalid usage range")
 		return 0, 0, nil, false

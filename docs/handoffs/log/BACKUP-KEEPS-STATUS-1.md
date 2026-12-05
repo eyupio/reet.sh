@@ -16,6 +16,6 @@ What changed.
   without files (`web/src/lib/restoreNotice.ts`). README's sentence about it follows.
 
 Checked. New tests in `internal/store/store_users_restore_test.go`, `TestRestoreSaysWhichSkillsItLeftOut` and
-`web/src/lib/restoreNotice.test.mjs`; each failed first for the reasons above.
+`web/src/lib/restoreNotice.test.mjs`; each failed before the change.
 
 Not checked. Not a backup with files: a later change adds an export that holds them.

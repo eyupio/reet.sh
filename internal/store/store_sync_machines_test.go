@@ -278,3 +278,27 @@ func TestSyncMachinesCarryNotesAndTheAntigravityVersion(t *testing.T) {
 		t.Errorf("stale note: %+v", r)
 	}
 }
+
+// A machine whose home folder another connector keeps reads as blocked, and
+// says why.
+func TestSyncMachineBlockedByAnotherEnrolment(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	savedWrittenSkill(t, s, uid, "seo-audit", false)
+	id := reportAgent(t, s, uid, "twin")
+	if err := s.RecordSkillReportFor(uid, id, SkillReport{Version: "v1", Blocked: "other-enrolment"}, reportT0); err != nil {
+		t.Fatal(err)
+	}
+	at := reportT0.Add(time.Minute)
+	m := syncMachineOf(t, s, uid, "twin", at)
+	if m.State != "blocked" || m.Blocked != "other-enrolment" {
+		t.Fatalf("machine %+v", m)
+	}
+	if len(m.Waiting) != 1 || m.Waiting[0] != "seo-audit" {
+		t.Fatalf("waiting %+v", m.Waiting)
+	}
+	var blocked string
+	if err := s.db.QueryRow(`SELECT blocked FROM machine_skill_reports WHERE agent_id=?`, id).Scan(&blocked); err != nil || blocked != "other-enrolment" {
+		t.Fatalf("kept %q: %v", blocked, err)
+	}
+}

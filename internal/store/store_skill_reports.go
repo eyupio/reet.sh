@@ -24,7 +24,8 @@ type SkillReportEntry struct{ Folder, Name, State, Digest, Detail, Backup string
 
 // SkillReport is what a machine did on its last reconcile. State is one of
 // installed, removed, failed, unknown or edited; Blocked is "",
-// "allow-apply" or "locked" (the machine is locked there).
+// "allow-apply", "locked" (the machine is locked there) or "other-enrolment"
+// (another connector keeps this home folder's skills).
 type SkillReport struct {
 	Version, Blocked string
 	Entries          []SkillReportEntry
@@ -209,7 +210,7 @@ func (s *Store) RecordSkillReportFor(uid int64, agentID string, rep SkillReport,
 			return err
 		}
 		blocked := ""
-		if rep.Blocked == "allow-apply" || rep.Blocked == "locked" {
+		if skillBlockedValue(rep.Blocked) {
 			blocked = rep.Blocked
 		}
 		if _, err = tx.Exec(`INSERT INTO machine_skill_reports(user_id,agent_id,version,blocked,notes) VALUES(?,?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET version=excluded.version,blocked=excluded.blocked,notes=excluded.notes`, uid, agentID, cleanReportText(rep.Version, 128), blocked, joinSkillNotes(rep.Notes)); err != nil {
@@ -374,6 +375,11 @@ func forgetDeletedSkillsTx(tx *sql.Tx, uid, at int64) error {
 	return nil
 }
 
+// skillBlockedValue is whether b is a reason a machine leaves skills alone.
+func skillBlockedValue(b string) bool {
+	return b == "allow-apply" || b == "locked" || b == "other-enrolment"
+}
+
 type healthMachine struct {
 	id, host string
 	lastSeen int64
@@ -459,7 +465,7 @@ func skillHealth(q privateSkillQuery, uid int64, now time.Time) (map[string]Skil
 		if err = rows.Scan(&m.id, &m.host, &m.lastSeen, &blocked); err != nil {
 			break
 		}
-		m.blocked = blocked == "allow-apply" || blocked == "locked"
+		m.blocked = skillBlockedValue(blocked)
 		machines = append(machines, m)
 	}
 	if err == nil {

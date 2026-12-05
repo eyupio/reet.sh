@@ -3497,3 +3497,127 @@ func TestReconcileReportsAPartlyRemovedSkillAsFailed(t *testing.T) {
 		t.Fatalf("the backup: %v", err)
 	}
 }
+
+// A second connector on one home folder leaves the skills to the one that keeps
+// them: it reports that, changes nothing, and takes the folder over once the
+// other's settings file is gone.
+func TestAgentCycleLeavesAHomeAnotherEnrolmentKeeps(t *testing.T) {
+	srv := newSkillController(t)
+	config := enrolledMachine(t, srv.URL)
+	home := loaded(t, config).Home
+	other := filepath.Join(t.TempDir(), "agent.json") // a second connector's settings file, present on disk
+	if err := os.WriteFile(other, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mkdirs(t, home, ".agents")
+	owner := filepath.Join(home, ".agents", ".reet-owner")
+	if err := os.WriteFile(owner, []byte(other+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a, aFiles := skillBundle(t, "alpha", "first")
+	a.Bundle, a.Revision = strings.Repeat("1", 32), strings.Repeat("2", 32)
+	srv.serve(t, a, aFiles)
+	srv.setDesired(&store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}})
+	if err := skillCycle(t, config); err != nil {
+		t.Fatal(err)
+	}
+	rep := srv.lastReport(t)
+	if rep.Blocked != "other-enrolment" {
+		t.Fatalf("report %+v", rep)
+	}
+	for _, e := range rep.Entries {
+		if strings.Contains(e.Name, ".reet-owner") {
+			t.Fatalf("the owner file is listed: %+v", e)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".agents", "skills", "alpha")); !os.IsNotExist(err) {
+		t.Fatalf("alpha was installed by the connector that does not keep this home: %v", err)
+	}
+	if got := fileBytes(t, owner); string(got) != other+"\n" {
+		t.Fatalf("the owner file changed: %q", got)
+	}
+
+	// The other connector's settings file is gone: this one takes over.
+	if err := os.Remove(other); err != nil {
+		t.Fatal(err)
+	}
+	if err := skillCycle(t, config); err != nil {
+		t.Fatal(err)
+	}
+	if rep := srv.lastReport(t); rep.Blocked != "" {
+		t.Fatalf("report %+v", rep)
+	}
+	if got := folderDigest(t, filepath.Join(home, ".agents", "skills", "alpha")); got != a.Digest {
+		t.Fatal("alpha was not installed once the other connector's settings were gone")
+	}
+	if got := strings.TrimSpace(string(fileBytes(t, owner))); got != config {
+		t.Fatalf("the owner file holds %q, want %q", got, config)
+	}
+	// Neither the clean-up of a later pass nor the listing touches the file.
+	if err := skillCycle(t, config); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(fileBytes(t, owner))); got != config {
+		t.Fatalf("the owner file holds %q after another pass", got)
+	}
+	for _, e := range srv.lastReport(t).Entries {
+		if strings.Contains(e.Name, ".reet-owner") {
+			t.Fatalf("the owner file is listed: %+v", e)
+		}
+	}
+}
+
+// A machine that may not write makes nothing on the home folder, not even
+// ~/.agents for the owner file.
+func TestAgentCycleWithoutAllowApplyMakesNoOwnerFile(t *testing.T) {
+	srv := newSkillController(t)
+	config := enrolledMachine(t, srv.URL)
+	c := loaded(t, config)
+	c.AllowApply = false
+	if err := writePrivate(config, c); err != nil {
+		t.Fatal(err)
+	}
+	a, aFiles := skillBundle(t, "alpha", "first")
+	a.Bundle, a.Revision = strings.Repeat("1", 32), strings.Repeat("2", 32)
+	srv.serve(t, a, aFiles)
+	srv.setDesired(&store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}})
+	if err := skillCycle(t, config); err != nil {
+		t.Fatal(err)
+	}
+	if rep := srv.lastReport(t); rep.Blocked != "allow-apply" {
+		t.Fatalf("report %+v", rep)
+	}
+	if _, err := os.Lstat(filepath.Join(c.Home, ".agents")); !os.IsNotExist(err) {
+		t.Fatalf("~/.agents was made on a machine that may not write: %v", err)
+	}
+}
+
+// A link where the owner file should be is not followed or written through,
+// and the pass changes no skill and reports no skills.
+func TestAgentCycleStopsWhenTheOwnerFileIsALink(t *testing.T) {
+	srv := newSkillController(t)
+	config := enrolledMachine(t, srv.URL)
+	home := loaded(t, config).Home
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.WriteFile(elsewhere, []byte("untouched"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, elsewhere, filepath.Join(home, ".agents", ".reet-owner"))
+	a, aFiles := skillBundle(t, "alpha", "first")
+	a.Bundle, a.Revision = strings.Repeat("1", 32), strings.Repeat("2", 32)
+	srv.serve(t, a, aFiles)
+	srv.setDesired(&store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}})
+	err := skillCycle(t, config)
+	if err == nil || !strings.Contains(err.Error(), ".reet-owner") {
+		t.Fatalf("err %v", err)
+	}
+	if string(fileBytes(t, elsewhere)) != "untouched" {
+		t.Fatal("the owner file was written through a link")
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".agents", "skills", "alpha")); !os.IsNotExist(err) {
+		t.Fatalf("a skill was installed although the owner could not be read: %v", err)
+	}
+	if _, _, reports, _ := srv.counts(); reports != 0 {
+		t.Fatalf("%d reports were sent", reports)
+	}
+}

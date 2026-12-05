@@ -17,7 +17,7 @@ type SyncFailure struct {
 // SyncMachine is one machine's row on the Sync page. State is, first that
 // applies: paused (left alone by the person), needs-newer-controller (its reet
 // is newer than this controller), needs-update (its reet is older than the
-// skills protocol), blocked (allow-apply is off, or the machine is locked), failed, offline, updating
+// skills protocol), blocked (allow-apply is off, the machine is locked, or another connector keeps its home folder), failed, offline, updating
 // (installing and removing), installing, removing, or ok. A machine off the
 // skills protocol, or paused, gets no skill work, so it lists none. Failed and
 // Waiting are by name; Waiting holds the skills it has still to install or
@@ -38,6 +38,9 @@ type SyncMachine struct {
 	// Reach says which agents read the skills this machine holds. Empty for a
 	// machine that holds none, or that is paused or off the skills protocol.
 	Reach []SkillReach `json:"reach"`
+	// Blocked says why a blocked machine leaves skills alone: allow-apply,
+	// locked or other-enrolment. Empty when it is not blocked.
+	Blocked string `json:"blocked"`
 }
 
 // skillRetrying is the state a failed row takes when someone asks for it to be
@@ -92,6 +95,7 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 	}
 	out := []SyncMachine{}
 	blocked := map[string]bool{}
+	why := map[string]string{}
 	notes := map[string][]string{}
 	for rows.Next() {
 		m := SyncMachine{Failed: []SyncFailure{}, Waiting: []string{}, Reach: []SkillReach{}}
@@ -100,7 +104,8 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 			break
 		}
 		m.Online = now.UnixMilli()-m.LastSeen <= skillOfflineAfter.Milliseconds()
-		blocked[m.AgentID] = b == "allow-apply" || b == "locked"
+		blocked[m.AgentID] = skillBlockedValue(b)
+		why[m.AgentID] = b
 		notes[m.AgentID] = splitSkillNotes(n)
 		out = append(out, m)
 	}
@@ -218,7 +223,7 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 		slices.SortFunc(m.Waiting, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 		switch {
 		case blocked[m.AgentID]:
-			m.State = "blocked"
+			m.State, m.Blocked = "blocked", why[m.AgentID]
 		case len(m.Failed) > 0:
 			m.State = "failed"
 		case !m.Online:

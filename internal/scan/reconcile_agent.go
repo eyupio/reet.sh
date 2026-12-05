@@ -258,7 +258,17 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 		}
 	}
 	var rep store.SkillReport
+	foreign := false
 	if local.AllowApply && !local.Locked {
+		ours, err := homeOwner(c.Home, config)
+		if err != nil {
+			// Which connector keeps this folder is not known, so nothing is
+			// changed and nothing is reported; the next pass asks again.
+			return errors.Join(append(errs, err)...)
+		}
+		foreign = !ours
+	}
+	if local.AllowApply && !local.Locked && !foreign {
 		installed := readInstalledSkills(config, now, out)
 		// Each edit or removal is kept the moment its backup is made, so an
 		// agent stopped before the report still reports it.
@@ -283,6 +293,14 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 		}
 	} else {
 		rep = skillInventory(c.Home, *d, c.Projects)
+	}
+	if foreign {
+		rep.Blocked = "other-enrolment"
+		for i := range rep.Entries {
+			if rep.Entries[i].Detail == "allow-apply is off" {
+				rep.Entries[i].Detail = "another reet connector keeps this home folder"
+			}
+		}
 	}
 	if local.Locked {
 		// Installs wait for the owner to unlock, even with allow-apply on.
@@ -312,10 +330,84 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 			undelivered = append(undelivered, fromTilde(c.Home, u.Backup))
 		}
 	}
-	if local.AllowApply {
+	if local.AllowApply && !foreign {
 		errs = append(errs, pruneBackups(c.Home, now, c.Projects, undelivered...))
 	}
 	return errors.Join(errs...)
+}
+
+// homeOwnerFile names, in one line, the settings file of the connector that
+// keeps a home folder's skills in step with a library.
+const homeOwnerFile = ".agents/.reet-owner"
+
+// homeOwner says whether the connector with settings file config keeps home's
+// skills. Two connectors on one home folder would each undo the other, so the
+// first to write ~/.agents/.reet-owner keeps it. A file that names this one, or
+// one that is empty or names a settings file that is gone, is taken over; one
+// that names another settings file that exists is left alone. Only a connector
+// that may write calls this: it makes ~/.agents when the file is missing. A
+// link in place of the file is neither followed nor written through; it is an
+// error, and so is anything else that is not a plain file.
+func homeOwner(home, config string) (ours bool, err error) {
+	path := filepath.Join(home, filepath.FromSlash(homeOwnerFile))
+	st, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return false, fmt.Errorf("could not read %s: %w", path, err)
+	case !st.Mode().IsRegular():
+		return false, fmt.Errorf("%s is not a plain file, so reet cannot tell which connector keeps this home folder", path)
+	default:
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return false, fmt.Errorf("could not read %s: %w", path, err)
+		}
+		named := strings.TrimSpace(string(b))
+		if named == config || named != "" && sameFile(named, config) {
+			return true, nil
+		}
+		if named != "" && filepath.IsAbs(named) {
+			if _, err := os.Stat(named); err == nil {
+				return false, nil
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return false, fmt.Errorf("could not check the settings file %s names: %w", path, err)
+			}
+		}
+	}
+	if err = os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return false, fmt.Errorf("could not write %s: %w", path, err)
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".reet-owner-*")
+	if err != nil {
+		return false, fmt.Errorf("could not write %s: %w", path, err)
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.WriteString(config + "\n"); err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(f.Name(), 0644)
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		return false, fmt.Errorf("could not write %s: %w", path, err)
+	}
+	return true, nil
+}
+
+// sameFile is whether a and b are the same file on disk, however each is spelled.
+func sameFile(a, b string) bool {
+	sa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	sb, err := os.Stat(b)
+	return err == nil && os.SameFile(sa, sb)
 }
 
 // customConfigNotes are the report's notes for a Claude Code or OpenCode

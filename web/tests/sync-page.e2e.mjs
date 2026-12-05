@@ -200,11 +200,11 @@ try {
  // A blocked machine says why: allow-apply being off, or its owner having locked it, which only the agent list can tell apart.
  if (run('blocked')) {
   const w = world()
-  w.machines = [machine('a-lock', 'vault', 'blocked', {waiting:['seo-bing']}), machine('a-apply', 'bench', 'blocked')]
-  const agents = [{id:'a-lock', host:'vault', version:'1.4.0', lastSeen:now, paused:false, autoUpdate:false, locked:true}, {id:'a-apply', host:'bench', version:'1.4.0', lastSeen:now, paused:false, autoUpdate:false, locked:false}]
+  w.machines = [machine('a-lock', 'vault', 'blocked', {waiting:['seo-bing']}), machine('a-apply', 'bench', 'blocked'), machine('a-twin', 'twin', 'blocked', {blocked:'other-enrolment'})]
+  const agents = [{id:'a-lock', host:'vault', version:'1.4.0', lastSeen:now, paused:false, autoUpdate:false, locked:true}, {id:'a-apply', host:'bench', version:'1.4.0', lastSeen:now, paused:false, autoUpdate:false, locked:false}, {id:'a-twin', host:'twin', version:'1.4.0', lastSeen:now, paused:false, autoUpdate:false, locked:false}]
   for (const [width, theme] of [[1280, 'light'], [390, 'dark']]) {
    const {context, page, errors} = await open({width, height:width < 600 ? 844 : 800, theme, touch:width < 600, scale:2, sync:{...sync, agents}}, w)
-   const vault = row(page, 'vault'), bench = row(page, 'bench')
+   const vault = row(page, 'vault'), bench = row(page, 'bench'), twin = row(page, 'twin')
    await expect(vault.locator('.health')).toHaveText('Locked, waiting')
    await expect(vault.locator('.health')).toHaveAttribute('data-tone', 'off')
    await expect(vault).not.toContainText("Can't write skills here")
@@ -216,6 +216,8 @@ try {
    await expect(bench.locator('p.why')).toContainText('Run reet agent allow-apply on on bench.')
    expect(await page.evaluate(() => document.body.innerText.includes('`')), 'a literal backtick').toBe(false)
    await expect(bench).not.toContainText('unlock')
+   await expect(twin.locator('p.why')).toHaveText("Another reet connector on twin already keeps this home folder's skills in step with a library, so this one leaves them alone. Stop one of the two there, then remove its machine here.")
+   await expect(twin).not.toContainText('allow-apply')
    if (process.env.REET_E2E_SHOTS) await page.screenshot({path:`${process.env.REET_E2E_SHOTS}/skills-blocked-locked-${width}-${theme}.png`})
    expect(errors).toEqual([])
    await context.close()

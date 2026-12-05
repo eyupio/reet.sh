@@ -722,7 +722,7 @@ export async function retrySkill(id: string): Promise<number> {
 export type SyncMachineState = 'ok' | 'installing' | 'removing' | 'updating' | 'failed' | 'offline' | 'blocked' | 'paused' | 'needs-update' | 'needs-newer-controller'
 /** Whether one agent reads the skills a machine holds; note says why when it is not plainly reached. */
 export type SkillReach = { tool: string; label: string; state: 'reached' | 'partly' | 'not'; note: string }
-export type SyncMachine = { agentId: string; host: string; paused: boolean; online: boolean; protocol: number; state: SyncMachineState; failed: { name: string; detail: string }[]; waiting: string[]; lastSeen: number; /** false when it is enrolled but has no card on Machines */ listed?: boolean; /** which agents read this machine's skills; empty when it holds none */ reach?: SkillReach[] }
+export type SyncMachine = { agentId: string; host: string; paused: boolean; online: boolean; protocol: number; state: SyncMachineState; failed: { name: string; detail: string }[]; waiting: string[]; lastSeen: number; /** false when it is enrolled but has no card on Machines */ listed?: boolean; /** which agents read this machine's skills; empty when it holds none */ reach?: SkillReach[]; /** why a blocked machine leaves skills alone */ blocked?: 'allow-apply' | 'locked' | 'other-enrolment' | '' }
 export type SkillActivity = { at: number; host: string; name: string; action: string; detail: string }
 export type SyncSkills = { machines: SyncMachine[]; activity: SkillActivity[]; work: SkillWork; active: number }
 export async function loadSyncSkills(signal?: AbortSignal): Promise<SyncSkills> {

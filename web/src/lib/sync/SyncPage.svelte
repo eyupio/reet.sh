@@ -178,7 +178,7 @@
                     {#each m.failed as f (f.name)}<li><strong>{f.name}</strong>{f.detail ? `: ${f.detail}` : ''}</li>{/each}
                   </ul>
                 {:else if m.state === 'blocked'}
-                  <p class="why">{#if locked.has(m.agentId)}<Sentence text={LOCKED_SENTENCE} />{:else}reet isn't allowed to change skills here. Run <code>reet agent allow-apply on</code> on {m.host}.{/if}</p>
+                  <p class="why">{#if m.blocked === 'other-enrolment'}Another reet connector on {m.host} already keeps this home folder's skills in step with a library, so this one leaves them alone. Stop one of the two there, then remove its machine here.{:else if locked.has(m.agentId)}<Sentence text={LOCKED_SENTENCE} />{:else}reet isn't allowed to change skills here. Run <code>reet agent allow-apply on</code> on {m.host}.{/if}</p>
                 {/if}
                 {#if ['ok', 'installing', 'updating', 'failed'].includes(m.state)}
                   {@const reach = reachText(m.reach ?? [])}

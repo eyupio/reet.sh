@@ -287,6 +287,29 @@ func TestSwapRefusesPromptWhileTerminalToChat(t *testing.T) {
 	}
 }
 
+// A create or end has let go of its session id by the time its answer is sent,
+// so a client that has the answer can swap at once and is never refused for a
+// hold the answered request still had.
+func TestCreateAndEndReleaseTheSessionBeforeAnswering(t *testing.T) {
+	r := newSwapRig(t)
+	held := map[string]int{}
+	r.out.before = func(m terminalproto.Message) {
+		r.sup.mu.Lock()
+		defer r.sup.mu.Unlock()
+		held[m.RequestID] = r.sup.holds[m.SessionID]
+	}
+	r.openChat(t)
+	r.send(t, "request-end-0000001", &terminalproto.End{})
+	r.reply(t, "request-end-0000001")
+	r.sup.mu.Lock()
+	defer r.sup.mu.Unlock()
+	for _, id := range []string{"request-open-000001", "request-end-0000001"} {
+		if n, ok := held[id]; !ok || n != 0 {
+			t.Errorf("%s was answered with %d holds on the session (seen: %v), want 0", id, n, ok)
+		}
+	}
+}
+
 // A control connection closed while a terminal-to-chat swap on the real tmux
 // manager is starting the chat still lets the swap finish: the chat runs and
 // the terminal is gone.
@@ -319,7 +342,9 @@ func TestSwapSurvivesConnectionCleanupTerminalToChat(t *testing.T) {
 	select {
 	case <-entered:
 	case <-time.After(30 * time.Second):
-		t.Fatal("the swap never reached the chat start")
+		r.out.mu.Lock()
+		defer r.out.mu.Unlock()
+		t.Fatalf("the swap never reached the chat start; it sent %#v", r.out.msgs)
 	}
 	drop()
 	cleaned := make(chan struct{})

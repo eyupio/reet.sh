@@ -101,9 +101,14 @@ func (f *fakeChat) Done() <-chan struct{} { return f.done }
 type sent struct {
 	mu   sync.Mutex
 	msgs []terminalproto.Message
+	// before, when set, runs on each message just before it is recorded.
+	before func(terminalproto.Message)
 }
 
 func (s *sent) send(_ context.Context, m terminalproto.Message) error {
+	if s.before != nil {
+		s.before(m)
+	}
 	s.mu.Lock()
 	s.msgs = append(s.msgs, m)
 	s.mu.Unlock()

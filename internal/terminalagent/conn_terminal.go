@@ -4,6 +4,7 @@ package terminalagent
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/agentsoftware"
@@ -22,7 +23,8 @@ func (r *agentReq) handleShellCreate(op *terminalproto.Create) error {
 	r.held = false
 	go func(in terminalproto.Create) {
 		defer r.wg.Done()
-		defer chats.sup.unhold(msg.SessionID)
+		unhold := sync.OnceFunc(func() { chats.sup.unhold(msg.SessionID) })
+		defer unhold()
 		createCtx := callCtx
 		if features.Has(terminalproto.BaseFreshFeature) {
 			// A worktree this create makes starts from the base as
@@ -49,6 +51,7 @@ func (r *agentReq) handleShellCreate(op *terminalproto.Create) error {
 			release, err := lockSoftwareRead(createCtx)
 			if err != nil {
 				r.reply.Body = result(err)
+				unhold()
 				_ = send(callCtx, r.reply)
 				return
 			}
@@ -73,6 +76,7 @@ func (r *agentReq) handleShellCreate(op *terminalproto.Create) error {
 				Base:         s.Base,
 			}.ForFeatures(r.featureHeader)
 		}
+		unhold()
 		_ = send(callCtx, r.reply)
 	}(*op)
 	return nil

@@ -28,7 +28,10 @@ permissions:
 
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('pr-{0}-{1}', github.workflow, github.event.pull_request.number) || format('push-{0}-{1}', github.workflow, github.ref) }}
-  cancel-in-progress: true
+  # A newer push to a pull request replaces its older run. A push to main does not: a run takes about 45 minutes and merges
+  # come faster, so cancelling made three in a row stop before `publish` and left dev without its image. One run waits behind
+  # the one running and a newer one replaces it, so the newest commit on main always publishes.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The suite is split so it runs on several runners at once. `checks` is the web check, the MCP tests and go vet;

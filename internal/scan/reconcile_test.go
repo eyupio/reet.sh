@@ -4000,3 +4000,49 @@ func TestReconcileForgetsAReplacedEditAfterAnHour(t *testing.T) {
 		t.Fatal("reet's copy is not back after the hour")
 	}
 }
+
+// An edit made during the fetch that can go neither into a backup nor back
+// where it was is kept in a folder no later pass clears, and the report says
+// where.
+func TestReconcileKeepsAnEditThatCanGoNowhere(t *testing.T) {
+	home := t.TempDir()
+	first, firstFiles := skillBundle(t, "beta", "first")
+	second, secondFiles := skillBundle(t, "beta", "second")
+	stub := &stubBundles{files: map[string][]skillbundle.ContentFile{"beta": firstFiles}}
+	_, installed := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v1", Active: []store.DesiredSkill{first}}, map[string]string{}, stub.fetch, reconcileNow)
+	stub.files["beta"] = secondFiles
+	if err := os.WriteFile(filepath.Join(home, ".agents", ".reet-backups"), []byte("not a folder"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	live := filepath.Join(home, ".agents", "skills", "beta")
+	stub.onFetch = func() {
+		if err := os.WriteFile(filepath.Join(live, "notes.md"), []byte("my work"), 0644); err != nil {
+			t.Error(err)
+		}
+	}
+	wasRename := renameEntry
+	t.Cleanup(func() { renameEntry = wasRename })
+	renameEntry = func(src, dest string) error {
+		if dest == live && strings.Contains(src, ".reet-kept-") { // another process takes the name before the put-back
+			if err := os.WriteFile(dest, []byte("appeared"), 0644); err != nil {
+				t.Error(err)
+			}
+		}
+		return wasRename(src, dest)
+	}
+	state := store.DesiredState{Version: "v2", Active: []store.DesiredSkill{second}}
+	rep, _ := reconcileSkills(context.Background(), home, state, installed, stub.fetch, reconcileNow.Add(time.Hour))
+	e := entryOf(t, rep, "~/.agents/skills", "beta")
+	kept, _ := filepath.Glob(filepath.Join(home, ".agents", ".reet-kept-*", "beta", "notes.md"))
+	if len(kept) != 1 || string(fileBytes(t, kept[0])) != "my work" {
+		t.Fatalf("the edit was not kept: %v (entry %+v)", kept, e)
+	}
+	if e.State != "failed" || !strings.Contains(e.Detail, "the copy that was there stays in ~/.agents/.reet-kept-") {
+		t.Fatalf("entry %+v", e)
+	}
+	stub.onFetch = nil
+	reconcileSkills(context.Background(), home, state, installed, stub.fetch, reconcileNow.Add(2*time.Hour))
+	if _, err := os.Stat(kept[0]); err != nil {
+		t.Fatal("a later pass removed the kept edit:", err)
+	}
+}

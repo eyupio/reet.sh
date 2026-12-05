@@ -51,3 +51,8 @@ cannot be made, the copy is put back and the install fails as for any failed bac
 the read and the move no longer stands. `TestReconcileBacksUpAnEditMadeWhileTheUpdateWasFetched` failed first
 (`installed`, no backup) and passes; `TestReconcilePutsBackAnEditMadeDuringTheFetchThatCannotBeBackedUp` failed first
 (`installed`) and passes.
+
+Second follow-up. When an edit made during the fetch can go neither into a backup nor back where it was (the backups
+folder cannot be made and the name was taken meanwhile), the private folder that holds it is renamed from
+`.reet-private-old-*` to `.reet-kept-*` before the put-back is tried, so the next pass's clean-up of `.reet-private-*`
+does not remove someone's work; the failure names that folder. `TestReconcileKeepsAnEditThatCanGoNowhere` covers it.

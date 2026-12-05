@@ -523,6 +523,12 @@ func (r *reconciler) activeSkill(f *folderRun, a store.DesiredSkill, matches []s
 			if dest == "" {
 				// Nothing was moved: the copy goes back where it was, and the
 				// install fails as for any copy that cannot be backed up.
+				// Should it not go back either, it must outlive the next
+				// pass, which clears every .reet-private-* folder: the
+				// folder that holds it takes a name that is kept.
+				if kept := keptName(filepath.Dir(aside)); os.Rename(filepath.Dir(aside), kept) == nil {
+					aside = filepath.Join(kept, filepath.Base(aside))
+				}
 				r.failInstall(f, a, "could not back up "+name+": "+err.Error(), append(moved, movedCopy{original: original, backup: aside}), edits)
 				// Only an empty folder goes; a copy that could not go back stays.
 				_ = os.Remove(filepath.Dir(aside))
@@ -848,6 +854,12 @@ func (r *reconciler) setAside(staging, name, p string) (string, error) {
 	}
 	delete(r.digests, p)
 	return aside, nil
+}
+
+// keptName is the name a private set-aside folder takes when the edited copy
+// in it can go neither into a backup nor back: one no clean-up removes.
+func keptName(dir string) string {
+	return filepath.Join(filepath.Dir(dir), strings.Replace(filepath.Base(dir), ".reet-private-old-", ".reet-kept-", 1))
 }
 
 // readAgain reads the digests of a copy set aside at p, never from what the

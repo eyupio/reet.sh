@@ -435,7 +435,8 @@ receipts with the report, and pins always go with it. A merge has no `force`: it
 refuses a report that holds private skill pins (`environment_has_pins`) or ownership
 receipts (`environment_has_receipts`) with a 409, and its dry run reports the same
 refusal. Pins, previews and receipts themselves are not available through MCP. Owner
-settings can prune empty `reet-server` reports older than a chosen number of days.
+settings prune empty `reet-server` reports after one day unless an administrator sets another number
+of days, or 0 to keep them.
 Local skills can be added to personal lists only; shared or published lists return
 `local_skill_not_allowed_in_list`. Ambiguous display names return
 `ambiguous_skill_id` with the exact candidate IDs.

@@ -143,8 +143,8 @@
         <label class="check"><input type="checkbox" bind:checked={form.refreshEnabled} /> Six-hourly metadata refresh</label>
         <label class="check"><input type="checkbox" bind:checked={form.topicsEnabled} /> Daily skills.sh topic seed</label>
         <label class="field">
-          <span>Prune empty reet-server reports older than (days)</span>
-          <input type="number" min="0" max="3650" bind:value={form.pruneServerEnvironmentsDays} placeholder="0 = off" />
+          <span>Prune empty reet-server reports older than (days; 1 unless changed, 0 keeps them)</span>
+          <input type="number" min="0" max="3650" bind:value={form.pruneServerEnvironmentsDays} placeholder="0 = keep" />
         </label>
       </fieldset>
       <fieldset>

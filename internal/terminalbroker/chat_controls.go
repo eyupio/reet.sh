@@ -74,6 +74,13 @@ func (b *Broker) ChatControl(ctx context.Context, uid int64, session string, in 
 				return *answer, err
 			}
 		}
+		// A confirmed model that differs from the stored one (a set, or the agent changing its own) leaves the
+		// stored context size describing the old model's window.
+		if row, rerr := b.st.TerminalSessionFor(uid, session); rerr == nil && answer.Controls.Model != "" && row.Model != answer.Controls.Model {
+			if err = b.st.ClearTerminalSessionContext(uid, session); err != nil {
+				return *answer, err
+			}
+		}
 		if err = b.st.RecordTerminalControlsFor(uid, session, answer.Controls.Model, effort); err != nil {
 			return *answer, err
 		}

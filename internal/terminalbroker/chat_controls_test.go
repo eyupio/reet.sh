@@ -229,3 +229,32 @@ func TestStructuredCreateForAnAgentWithNoChatSaysSo(t *testing.T) {
 		t.Fatalf("unknown tool: err = %v, want %v", err, ErrToolUnavailable)
 	}
 }
+
+func TestAConfirmedModelChangeForgetsTheContextSize(t *testing.T) {
+	model := "provider/current"
+	b, _, uid, s := liveControlsFixture(t, func(m terminalproto.Message) (terminalproto.Body, bool) {
+		if c, ok := m.Body.(*terminalproto.ACPControl); ok {
+			if c.Action == "set" && c.ConfigID == "model" {
+				model = c.Value
+			}
+			return terminalproto.ACPControlResult{Controls: terminalproto.ACPControls{Model: model, Options: []terminalproto.ACPSetting{{ID: "effort", Category: "thought_level", Current: "high", Values: []string{"low", "high"}}}}}, true
+		}
+		return nil, true
+	})
+	if err := b.st.AddTerminalSessionUsage(uid, s.ID, 10, 5, 0, 300, 1000); err != nil {
+		t.Fatal(err)
+	}
+	// An effort-only set leaves the model, so the context stays.
+	if _, err := b.ChatControl(t.Context(), uid, s.ID, terminalproto.ACPControl{Action: "set", ConfigID: "effort", Value: "low"}); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := b.st.TerminalSessionUsageFor(uid, s.ID); u.ContextSize != 1000 || u.ContextUsed != 300 {
+		t.Fatalf("context cleared by an effort set: %+v", u)
+	}
+	if _, err := b.ChatControl(t.Context(), uid, s.ID, terminalproto.ACPControl{Action: "set", ConfigID: "model", Value: "provider/other"}); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := b.st.TerminalSessionUsageFor(uid, s.ID); u.ContextSize != 0 || u.ContextUsed != 0 || u.InputTokens != 10 || u.OutputTokens != 5 {
+		t.Fatalf("after a model change: %+v", u)
+	}
+}

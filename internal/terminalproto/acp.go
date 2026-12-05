@@ -462,11 +462,14 @@ const (
 // the structured chat. Cols and Rows size the terminal and are ignored for chat (current controllers send zero).
 // Trust applies only when switching to chat.
 type SessionMode struct {
-	To           string `json:"to"`
-	Tool         string `json:"tool"`
-	Dir          string `json:"dir"`
-	Model        string `json:"model,omitempty"`
-	Effort       string `json:"effort,omitempty"`
+	To     string `json:"to"`
+	Tool   string `json:"tool"`
+	Dir    string `json:"dir"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// Provider is a Cline chat's source, sent only to a machine that negotiated acp-provider-keep-v1, and only for
+	// a switch that opens the chat.
+	Provider     string `json:"provider,omitempty"`
 	Yolo         bool   `json:"yolo,omitempty"`
 	ACPSessionID string `json:"acpSessionId"`
 	Title        string `json:"title,omitempty"`
@@ -489,7 +492,8 @@ func (m SessionMode) valid() bool {
 		return false
 	}
 	return ValidACPSessionIDFor(m.Tool, m.ACPSessionID) && ValidDir(m.Dir) &&
-		(m.Model == "" || ValidModel(m.Model)) && (m.Title == "" || ValidTitle(m.Title)) && ValidEffort(m.Effort)
+		(m.Model == "" || ValidModel(m.Model)) && (m.Title == "" || ValidTitle(m.Title)) && ValidEffort(m.Effort) &&
+		(m.Provider == "" || m.To == SessionModeChat && ToolTakesProvider(m.Tool) && ValidProvider(m.Provider))
 }
 
 // ChatReattach asks the machine to start the tool's chat again with
@@ -497,10 +501,12 @@ func (m SessionMode) valid() bool {
 // keeps its row and transcript. It carries the row's launch data, like
 // SessionMode, so the machine does not depend on its own restart registry.
 type ChatReattach struct {
-	Tool         string `json:"tool"`
-	Dir          string `json:"dir"`
-	Model        string `json:"model,omitempty"`
-	Effort       string `json:"effort,omitempty"`
+	Tool   string `json:"tool"`
+	Dir    string `json:"dir"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// Provider is a Cline chat's source, sent only to a machine that negotiated acp-provider-keep-v1.
+	Provider     string `json:"provider,omitempty"`
 	Yolo         bool   `json:"yolo,omitempty"`
 	ACPSessionID string `json:"acpSessionId"`
 	Title        string `json:"title,omitempty"`
@@ -509,7 +515,7 @@ type ChatReattach struct {
 
 func (ChatReattach) kind() string { return "chat_reattach" }
 func (m ChatReattach) valid() bool {
-	return (m.Effort == "" || ValidModel(m.Effort)) && ValidACPSessionIDFor(m.Tool, m.ACPSessionID) && ValidDir(m.Dir) &&
+	return (m.Effort == "" || ValidModel(m.Effort)) && (m.Provider == "" || ToolTakesProvider(m.Tool) && ValidProvider(m.Provider)) && ValidACPSessionIDFor(m.Tool, m.ACPSessionID) && ValidDir(m.Dir) &&
 		(m.Model == "" || ValidModel(m.Model)) && (m.Title == "" || ValidTitle(m.Title))
 }
 

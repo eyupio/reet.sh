@@ -198,6 +198,9 @@ type Capabilities struct {
 	// live controls: the connector may report a provider setting and take a
 	// provider on a structured Cline create.
 	ACPProvider bool `json:"acpProvider,omitempty"`
+	// ACPProviderKeep is set with ACPProvider on a connection that negotiated acp-provider-keep-v1: a reattach or
+	// a switch to a chat may then carry the session's provider.
+	ACPProviderKeep bool `json:"acpProviderKeep,omitempty"`
 	// ACPCommands is set on a connection that negotiated acp-commands-v1 and
 	// live controls: the "commands" control then reads the agent's slash
 	// commands.
@@ -302,6 +305,9 @@ func (c Capabilities) Validate() error {
 	if c.ACPProvider {
 		features = append(features, ACPProviderFeature)
 	}
+	if c.ACPProviderKeep {
+		features = append(features, ACPProviderKeepFeature)
+	}
 	if c.ACPCommands {
 		features = append(features, ACPCommandsFeature)
 	}
@@ -405,6 +411,9 @@ func (c Capabilities) ValidateFor(features string) error {
 	}
 	validProvider := SupportsACPProvider(features) && c.ACPLiveControls
 	if c.ACPProvider && !validProvider {
+		return ErrInvalid
+	}
+	if c.ACPProviderKeep && !(SupportsACPProviderKeep(features) && c.ACPProvider) {
 		return ErrInvalid
 	}
 	if c.ACPCommands && !(SupportsACPCommands(features) && c.ACPLiveControls) {

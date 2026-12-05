@@ -166,3 +166,21 @@ func TestProviderCapabilityNeedsItsFeatureAndLiveControls(t *testing.T) {
 		t.Fatal("provider accepted without live controls")
 	}
 }
+
+func TestProviderKeepCapabilityNeedsItsFeatureAndTheProvider(t *testing.T) {
+	c := Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "dev", TerminalEnabled: true, TerminalControl: true, ACP: true, ACPLiveControls: true, ACPProvider: true, ACPProviderKeep: true, Readiness: Ready}
+	live := ACPFeature + "," + ACPLiveControlsFeature + "," + ACPProviderFeature
+	if c.ValidateFor(live) == nil {
+		t.Fatal("provider keep advertised on a connection that did not negotiate it")
+	}
+	if err := c.ValidateFor(live + "," + ACPProviderKeepFeature); err != nil {
+		t.Fatal(err)
+	}
+	if !SupportsACPProviderKeep("a,"+ACPProviderKeepFeature) || SupportsACPProviderKeep("a,b") {
+		t.Fatal("feature token not recognised")
+	}
+	c.ACPProvider = false
+	if c.Validate() == nil {
+		t.Fatal("provider keep accepted without the provider")
+	}
+}

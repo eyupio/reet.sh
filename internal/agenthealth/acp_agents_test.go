@@ -486,6 +486,13 @@ func TestACPProviderCapabilityNeedsLiveControlsAndItsFeature(t *testing.T) {
 	if !c.ACPProvider || c.ValidateFor(terminalFeatures(cfg)) != nil {
 		t.Fatalf("provider missing or not negotiated: %+v", c)
 	}
+	if capabilitiesFor(cfg, true, terminalproto.Ready).ACPProviderKeep {
+		t.Fatal("provider keep claimed without its feature")
+	}
+	negotiateFeatures(&cfg, live+","+terminalproto.ACPProviderFeature+","+terminalproto.ACPProviderKeepFeature)
+	if c := capabilitiesFor(cfg, true, terminalproto.Ready); !c.ACPProviderKeep || c.ValidateFor(terminalFeatures(cfg)) != nil {
+		t.Fatalf("provider keep missing or not negotiated: %+v", c)
+	}
 	negotiateFeatures(&cfg, terminalproto.LaunchFeature+","+terminalproto.ACPFeature+","+terminalproto.ACPProviderFeature)
 	if capabilitiesFor(cfg, true, terminalproto.Ready).ACPProvider {
 		t.Fatal("provider claimed without live controls")

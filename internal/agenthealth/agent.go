@@ -102,6 +102,7 @@ type AgentConfig struct {
 	acpLiveControls    bool
 	acpStartOptions    bool
 	acpProvider        bool
+	acpProviderKeep    bool
 	acpCommands        bool
 	acpPreviews        bool
 	acpAgentMode       bool
@@ -1139,6 +1140,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.acpLiveControls = terminalproto.SupportsACPLiveControls(advertised)
 	cfg.acpStartOptions = terminalproto.SupportsACPStartOptions(advertised)
 	cfg.acpProvider = terminalproto.SupportsACPProvider(advertised)
+	cfg.acpProviderKeep = cfg.acpProvider && cfg.acpLiveControls && terminalproto.SupportsACPProviderKeep(advertised)
 	cfg.acpCommands = terminalproto.SupportsACPCommands(advertised)
 	cfg.acpPreviews = terminalproto.SupportsACPPreviews(advertised)
 	cfg.acpAgentMode = terminalproto.SupportsACPAgentMode(advertised)
@@ -1288,6 +1290,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.acpProvider {
 		features = append(features, terminalproto.ACPProviderFeature)
+	}
+	if cfg.acpProviderKeep {
+		features = append(features, terminalproto.ACPProviderKeepFeature)
 	}
 	if cfg.acpCommands {
 		features = append(features, terminalproto.ACPCommandsFeature)
@@ -1578,6 +1583,7 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		ACPLiveControls: acp && cfg.acpLiveControls,
 		ACPStartOptions: acp && cfg.acpLiveControls && cfg.acpStartOptions,
 		ACPProvider:     acp && cfg.acpLiveControls && cfg.acpProvider,
+		ACPProviderKeep: acp && cfg.acpLiveControls && cfg.acpProvider && cfg.acpProviderKeep,
 		ACPCommands:     acp && cfg.acpLiveControls && cfg.acpCommands,
 		ACPPreviews:     acp && cfg.acpPreviews,
 		// Only when a descriptor lists a mode, so the flag never appears without one.

@@ -739,3 +739,35 @@ func TestASkillTheWorkerCannotTakeIsNotReportedAsSent(t *testing.T) {
 		}
 	}
 }
+
+func TestAHeldSkillThatIsSwitchedOffIsMarked(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	read := func(o store.GafferOutcome) string {
+		_, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 1})
+		return raw
+	}
+	o := reviewStageOutcome(t, f, strings.Repeat("7", 32))
+	if cannot, found := cannotLoadOf(t, read(o), "builtin:review"); !found || cannot != "" {
+		t.Fatalf("a held built-in skill that loads is marked: found %v %q", found, cannot)
+	}
+	off := reviewBuiltin()
+	off.Disabled = true
+	config, _ := json.Marshal(buddySystemConfig{Version: 1, Overrides: []skillbuddy.Skill{off}})
+	if err := f.st.SetSetting(buddySystemKey, string(config)); err != nil {
+		t.Fatal(err)
+	}
+	want := "Switched off since it was chosen. The stage still holds its copy; remove it if it should not be sent."
+	if cannot, found := cannotLoadOf(t, read(o), "builtin:review"); !found || cannot != want {
+		t.Fatalf("switched off: found %v %q", found, cannot)
+	}
+
+	o2, held := heldLibraryStage(t, f, strings.Repeat("8", 32), "")
+	if cannot, _ := cannotLoadOf(t, read(o2), held.ID); cannot != "" {
+		t.Fatalf("a held library skill that loads is marked: %q", cannot)
+	}
+	archiveLibrarySkill(t, f, held.ID)
+	want = "No longer Active in your library. The stage still holds its copy; remove it if it should not be sent."
+	if cannot, found := cannotLoadOf(t, read(o2), held.ID); !found || cannot != want {
+		t.Fatalf("archived: found %v %q", found, cannot)
+	}
+}

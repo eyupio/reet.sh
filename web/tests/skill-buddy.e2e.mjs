@@ -8,6 +8,7 @@ await mkdir(shots,{recursive:true})
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']})
 const now=Date.now()
 const tooLarge='This skill is too large for inline guidance. Use its installed version through Skills.'
+const switchedOff='Switched off since it was chosen. The stage still holds its copy; remove it if it should not be sent.'
 const unslop={id:'builtin:unslop',name:'Unslop',description:'Polish existing UX and UI while keeping the product character.',source:'builtin',revision:'reet-adaptation-1',reason:'Matches unslop, ux and ui in this task.',stage:'design',stages:['design','code','review'],instructions:'Inspect the UI. Preserve its character. Improve spacing, colour, icons, copy, type and layout. Check mobile, dark mode and keyboard access. Adapted from Unslop by Damir Sokolovsky, CC BY 4.0.'}
 const review={...unslop,id:'builtin:review',name:'Review the real behaviour',stage:'review',revision:'1',instructions:'Trace changed behaviour and report concrete findings.'}
 const records=Array.from({length:12},(_,i)=>({scope:i<6?`factory:outcome:a:${i}`:`session:s${i}`,sessionId:`s${i}`,stage:['design','code','review','test'][i%4],skill:{...(i%3?unslop:review),state:i%4===0?'suggested':i%3===0?'prepared':i%2===0?'selected':'drafted'},at:now-i*3600000}))
@@ -28,7 +29,7 @@ try{
    // Unslop starts removed from the stage: it must still be listed and selectable again.
    '/api/v2/skill-buddy/recommendations':r=>{const body=r.postDataJSON();
     // The review stage was sent back: it holds a skill its earlier start already prepared, edited since.
-    if(body.stage===2)return{skills:[{...review,instructions:undefined,state:'prepared'}],stage:'review',editable:true,scope:`factory:outcome:a:2`}
+    if(body.stage===2)return{skills:[{...review,instructions:undefined,state:'prepared',cannotLoad:switchedOff}],stage:'review',editable:true,scope:`factory:outcome:a:2`}
     // The code stage is in hand and running with a session: a choice reaches its next start, and a skill can be sent to the session.
     if(body.stage===0){const last=choices.filter(c=>c.stage===0&&['selected','sent','dismissed'].includes(c.action)).at(-1)
      return{skills:[{...unslop,instructions:undefined,state:last?.action==='sent'?'sent':last?.action==='selected'?'selected':'dismissed'}],stage:'code',editable:true,nextStart:true,live:true,scope:'factory:outcome:a:0'}}
@@ -92,6 +93,8 @@ try{
   const open=buddy.getByRole('button',{name:'See skills',exact:true})
   if(await open.count())await open.click()
   await expect(buddy.locator('.origin').first()).toHaveText('Reet built-in · Opening prompt prepared')
+  // A held skill that is switched off since says so, and keeps its Remove.
+  await expect(buddy.getByText(switchedOff)).toBeVisible()
   const remove=buddy.getByRole('button',{name:'Remove',exact:true})
   await expect(remove).toBeVisible()
   if(width<500)expect((await remove.boundingBox()).height).toBeGreaterThanOrEqual(44)

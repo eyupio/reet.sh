@@ -351,6 +351,13 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 	}
 	s.buddyFlagUnloadable(uid, recommendations, at)
 	if factory {
+		// A held skill that no longer loads is marked, whatever the resolver said of it: the stage still holds
+		// and sends its copy, so the row says so rather than offering nothing.
+		for i := range recommendations {
+			if held[recommendations[i].ID] {
+				s.buddyMarkHeld(uid, &recommendations[i])
+			}
+		}
 		// A held skill the resolver did not suggest is listed from the stage.
 		listed := map[string]bool{}
 		for _, sk := range recommendations {
@@ -362,6 +369,7 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 			}
 			sk.Instructions = ""
 			sk.State = heldState(byID[sk.ID].Skill.State)
+			s.buddyMarkHeld(uid, &sk)
 			recommendations = append(recommendations, sk)
 		}
 	} else {
@@ -379,6 +387,25 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 		answer["refusal"] = at.refusal
 	}
 	writeJSON(w, 200, answer)
+}
+
+// buddyMarkHeld says on a held row why its skill is no longer available to load. A skill that is only too large
+// to paste is not marked: the stage holds it, and it still loads.
+func (s *server) buddyMarkHeld(uid int64, sk *skillbuddy.Skill) {
+	sk.CannotLoad = ""
+	_, err := s.buddyLoad(uid, sk.ID)
+	if err == nil {
+		return
+	}
+	var refused skillCannotLoad
+	if errors.As(err, &refused) && strings.HasPrefix(refused.Error(), "This skill is too large") {
+		return
+	}
+	if strings.HasPrefix(sk.ID, "builtin:") {
+		sk.CannotLoad = "Switched off since it was chosen. The stage still holds its copy; remove it if it should not be sent."
+		return
+	}
+	sk.CannotLoad = "No longer Active in your library. The stage still holds its copy; remove it if it should not be sent."
 }
 
 // heldState is how a skill a stage holds reads: as its receipt says when that

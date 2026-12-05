@@ -37,7 +37,8 @@ too, because the stage's own record decides what is listed. **Remove** takes a
 held skill off while the stage can still be changed, that is until the stage is done.
 When a skill has been edited since it was chosen, **Read guidance** shows its
 current text with **Use the current version**, which replaces the held copy
-with it; the stage never holds two copies.
+with it; the stage never holds two copies. A held skill that has since been switched off, or is no longer Active
+in your library, is marked so, and the stage still sends its copy until you press **Remove**.
 
 Five places can give a stage its skills. For a stage with no skills of its own,
 the order is: what the plan, pathway or template gave it; for a verify stage,
@@ -139,7 +140,8 @@ to the whole session. Current insights do not claim time, money or token savings
 ## Maintain system skills
 
 An owner or administrator opens **Instance administration → System skills**.
-Inspect or edit a skill, choose its Factory stages, disable it, or add one.
+Inspect or edit a skill, choose the Factory stages it is suggested for (it can still be chosen for any stage), disable it,
+or add one.
 Use keywords for broad matching or comma-separated task phrases for focused
 suggestions. Task phrases match consecutive words in the task and replace
 keyword matching when configured. Inline guidance is limited to 1,000 bytes so it fits beside the person's

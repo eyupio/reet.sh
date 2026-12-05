@@ -32,11 +32,8 @@ func TestFleetAllowlistDropsModelDefaultsAndCommandFields(t *testing.T) {
 			t.Errorf("%s %s: %v, want %v", c.agent, c.base, got, c.want)
 		}
 	}
-	// The portable policy still takes a model; the fleet one never does.
+	// The fleet allowlist never takes a model default.
 	model := []byte(`{"model":"m","permissions":{"allow":["Read"]}}`)
-	if err := ValidatePortableSettings("claude", "json", "settings.json", model); err != nil {
-		t.Fatalf("portable: %v", err)
-	}
 	if err := ValidateFleetSettings("claude", "json", "settings.json", model); err == nil {
 		t.Fatal("the fleet allowlist took a model default")
 	}

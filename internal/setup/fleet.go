@@ -86,7 +86,7 @@ func fleetSettingsPolicy(agent, base string) ComponentExportPolicy {
 	return policy
 }
 
-// ValidateFleetSettings is ValidatePortableSettings with the fleet allowlist:
+// ValidateFleetSettings checks a settings file against the fleet allowlist:
 // every field must be one a fleet copy carries.
 func ValidateFleetSettings(agent, format, base string, data []byte) error {
 	return validateSettingsPolicy(fleetSettingsPolicy(agent, base), agent, format, data)

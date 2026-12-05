@@ -75,6 +75,9 @@ type PrivateSkillWrite struct {
 	ItemType     string                    `json:"itemType,omitempty"`
 	Format       string                    `json:"format,omitempty"`
 	Application  string                    `json:"application,omitempty"`
+	// copyRule is set by the store, never by a request: an edit of a skill
+	// reet holds as a copy keeps the loose name rule the copy was made under.
+	copyRule bool
 }
 type PrivateSkillResult struct {
 	ItemID   string               `json:"itemId,omitempty"`
@@ -171,7 +174,9 @@ func validatePrivateSkill(in PrivateSkillWrite) (skillbundle.Manifest, error) {
 	// writes or forks keeps the hosted rule, which publishing needs.
 	libraryCopy := false
 	switch in.Origin.Kind {
-	case "user", "fork", "edit":
+	case "user", "fork":
+	case "edit":
+		libraryCopy = in.copyRule && (in.ItemType == LibrarySkill || in.ItemType == "")
 	case "import", "original", "capture", "use-version", "restore":
 		libraryCopy = in.ItemType == LibrarySkill || in.ItemType == ""
 	default:

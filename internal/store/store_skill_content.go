@@ -385,6 +385,18 @@ func (s *Store) setSkillContent(uid int64, item string, files []skillbundle.Cont
 	}
 	var before string // the item's revision before this write
 	write := PrivateSkillWrite{RequestID: "content_" + id, ExpectedBase: &head, Name: name, Origin: origin, Files: files}
+	if origin.Kind == "edit" && bundle != "" {
+		// An edit of a skill that began as a copy keeps the copy's name rule.
+		var first string
+		e := s.db.QueryRow(`SELECT json_extract(origin,'$.kind') FROM private_skill_revisions WHERE user_id=? AND bundle_id=? AND parent=''`, uid, bundle).Scan(&first)
+		if e != nil && !errors.Is(e, sql.ErrNoRows) {
+			return PrivateSkillResult{}, e
+		}
+		switch first {
+		case "import", "original", "capture", "use-version", "restore":
+			write.copyRule = true
+		}
+	}
 	return s.savePrivateSkillRevisionWithReceipt(uid, bundle, write, func(tx *sql.Tx) error {
 		var live int
 		if err := tx.QueryRow(`SELECT count(*) FROM library_items WHERE user_id=? AND id=? AND deleted_at=0`, uid, item).Scan(&live); err != nil {

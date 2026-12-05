@@ -543,3 +543,57 @@ func TestASaveOverAnOlderRefusedFileNamesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAnEditOfALibraryCopyKeepsTheCopyRule(t *testing.T) {
+	s, uid, a, _ := observationFixture(t)
+	base := ""
+	md := "---\nname: pdf_tools\ndescription: d\n---\nbody\n"
+	files := []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte(md)}}
+	m, err := skillbundle.FromContents(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.SaveMachineSkillImportFor(uid, a.ID, MachineSkillImport{SchemaVersion: 1, RequestID: "machine_import_000020", ExpectedBase: &base, Agent: "agents", Name: "pdf_tools", Digest: m.Digest, Files: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var item string
+	if err = s.db.QueryRow(`SELECT id FROM library_items WHERE user_id=? AND name='pdf_tools'`, uid).Scan(&item); err != nil {
+		t.Fatal(err)
+	}
+	edited := []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte(md + "one more line\n")}}
+	if _, err = s.SetSkillContentFromFor(uid, item, edited, PrivateSkillOrigin{Kind: "edit"}, out.Revision.ID); err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+}
+
+func TestAnEditOfAWrittenSkillKeepsTheStrictRule(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	item := savedWrittenSkill(t, s, uid, "notes", false)
+	loose := []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte("---\nname: Demo Skill\ndescription: d\n---\nbody\n")}}
+	_, err := s.SetSkillContentFromFor(uid, item.id, loose, PrivateSkillOrigin{Kind: "edit"}, item.revision)
+	if !errors.Is(err, ErrPrivateSkillInvalid) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAnEditOverACopyStillRefusesAFileACopyRefuses(t *testing.T) {
+	s, uid, a, _ := observationFixture(t)
+	base := ""
+	md := "---\nname: pdf_tools\ndescription: d\n---\nbody\n"
+	files := []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte(md)}}
+	m, _ := skillbundle.FromContents(files)
+	out, err := s.SaveMachineSkillImportFor(uid, a.ID, MachineSkillImport{SchemaVersion: 1, RequestID: "machine_import_000021", ExpectedBase: &base, Agent: "agents", Name: "pdf_tools", Digest: m.Digest, Files: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var item string
+	_ = s.db.QueryRow(`SELECT id FROM library_items WHERE user_id=? AND name='pdf_tools'`, uid).Scan(&item)
+	bad := append(files, skillbundle.ContentFile{Path: "assets/settings.json", Data: []byte("{}")})
+	_, err = s.SetSkillContentFromFor(uid, item, bad, PrivateSkillOrigin{Kind: "edit"}, out.Revision.ID)
+	var blocked *skillimport.BlockedError
+	if !errors.As(err, &blocked) {
+		t.Fatalf("err = %v", err)
+	}
+}

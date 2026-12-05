@@ -78,10 +78,11 @@ func (s *Service) retryPipeline(uid int64, id, key string, revision int64, only 
 	// A session that has ended, been lost or been removed cannot be followed
 	// again: its step is asked for afresh, in the folder the pipeline works in.
 	dead, orphan := "", ""
+	var deadStage store.GafferOutcomeStage
 	if current, err := s.store.GafferOutcomeFor(uid, id); err == nil {
 		for _, piece := range current.Sessions {
 			if piece.Key == key && piece.SessionID != "" && (piece.SessionID == restart || !s.sessionRunning(uid, piece.SessionID)) {
-				dead, orphan = piece.SessionID, piece.ConversationID
+				dead, orphan, deadStage = piece.SessionID, piece.ConversationID, s.stageWithUsage(uid, piece)
 			}
 		}
 	}
@@ -113,6 +114,7 @@ func (s *Service) retryPipeline(uid int64, id, key string, revision int64, only 
 					row.SessionID, row.ConversationID = "", ""
 					if staged {
 						row.Stages[row.Stage].SessionID, row.Stages[row.Stage].ConversationID = "", ""
+						carryUsage(&row.Stages[row.Stage], deadStage)
 						// The approval was of the merge that session was doing. A new
 						// one is asked for at Ready to merge, unless a launch may
 						// still be running that the approval was for.
@@ -844,6 +846,7 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 	found := false
 	var refused error
 	abandoned, leftConversation := "", ""
+	held := s.stageWithUsage(uid, *piece)
 	if s.beforeBackWrite != nil {
 		s.beforeBackWrite()
 	}
@@ -875,7 +878,12 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 			}
 			for j := target; j < len(row.Stages); j++ {
 				// A stage done again is asked for under a new request, so it gets a session of its own.
+				prev := row.Stages[j]
+				if j == row.Stage && prev.SessionID == held.SessionID {
+					prev = held
+				}
 				row.Stages[j] = store.GafferOutcomeStage{Kind: row.Stages[j].Kind, Name: row.Stages[j].Name, Prompt: row.Stages[j].Prompt, Tool: row.Stages[j].Tool, Model: row.Stages[j].Model, Effort: askedEffort(row.Stages[j]), Provider: row.Stages[j].Provider, Tier: row.Stages[j].Tier, TierWhy: row.Stages[j].TierWhy, TierWhyFrom: row.Stages[j].TierWhyFrom, TierFrom: row.Stages[j].TierFrom, FromCrew: row.Stages[j].FromCrew, Part: row.Stages[j].Part, Brief: row.Stages[j].Brief, SkillGuidance: row.Stages[j].SkillGuidance, Backup: row.Stages[j].Backup, More: row.Stages[j].More, First: row.Stages[j].First, Balanced: row.Stages[j].Balanced, State: "pending", RequestID: fresh[j]}
+				carryUsage(&row.Stages[j], prev)
 			}
 			row.Stages[target].SentBack = why(from)
 			raiseTier(&row.Stages[target], crew, o.Trust, o.Yolo)

@@ -33,6 +33,33 @@ func (s *Service) stageAgentUsage(uid int64, piece store.GafferOutcomeSession, a
 	return total, true
 }
 
+// carriedUsage is what a stage's agents have used so far, which a stage done
+// again keeps as its earlier usage.
+func carriedUsage(prev store.GafferOutcomeStage) (in, out, cached int64) { return prev.AgentTotals() }
+
+// carryUsage records prev's usage as the earlier usage of next, the stage that
+// replaces it.
+func carryUsage(next *store.GafferOutcomeStage, prev store.GafferOutcomeStage) {
+	next.EarlierInputTokens, next.EarlierOutputTokens, next.EarlierCachedTokens = carriedUsage(prev)
+	next.AgentUsageReported = next.AgentUsageReported || prev.AgentUsageReported || next.EarlierInputTokens+next.EarlierOutputTokens+next.EarlierCachedTokens > 0
+}
+
+// stageWithUsage is the stage in hand with what its session has used so far,
+// which is read live and not kept until the stage is handed over.
+func (s *Service) stageWithUsage(uid int64, piece store.GafferOutcomeSession) store.GafferOutcomeStage {
+	if piece.Stage < 0 || piece.Stage >= len(piece.Stages) {
+		return store.GafferOutcomeStage{}
+	}
+	stage := piece.Stages[piece.Stage]
+	if stage.State == "done" {
+		return stage
+	}
+	if used, ok := s.stageAgentUsage(uid, piece, piece.Stage); ok {
+		stage.AgentInputTokens, stage.AgentOutputTokens, stage.AgentCachedTokens, stage.AgentUsageReported = used.InputTokens, used.OutputTokens, used.CachedTokens, true
+	}
+	return stage
+}
+
 // withAgentUsage fills in, for reading, what the stage in hand of each
 // pipeline has used so far and how full its agent's context is. Finished
 // stages already carry the figures kept at their hand-over.

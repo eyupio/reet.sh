@@ -90,6 +90,12 @@ type GafferOutcomeStage struct {
 	AgentOutputTokens  int64 `json:"agentOutputTokens,omitempty"`
 	AgentCachedTokens  int64 `json:"agentCachedTokens,omitempty"`
 	AgentUsageReported bool  `json:"agentUsageReported,omitempty"`
+	// What earlier attempts of this stage used, kept when it is sent back, run
+	// again on a backup or moved on after a usage limit. A stage with some is
+	// AgentUsageReported, as it has usage from before its new attempt reports.
+	EarlierInputTokens  int64 `json:"earlierInputTokens,omitempty"`
+	EarlierOutputTokens int64 `json:"earlierOutputTokens,omitempty"`
+	EarlierCachedTokens int64 `json:"earlierCachedTokens,omitempty"`
 	ContextUsed        int64 `json:"contextUsed,omitempty"`
 	ContextSize        int64 `json:"contextSize,omitempty"`
 	// AgentState and AgentActiveAt are what the stage in hand's session last
@@ -992,4 +998,9 @@ func (s *Store) LinkTerminalSessionProjectFor(uid int64, sessionID, projectID st
 		return ErrNotFound
 	}
 	return nil
+}
+
+// AgentTotals is everything the stage's agents have used: earlier attempts and this one.
+func (st GafferOutcomeStage) AgentTotals() (in, out, cached int64) {
+	return st.EarlierInputTokens + st.AgentInputTokens, st.EarlierOutputTokens + st.AgentOutputTokens, st.EarlierCachedTokens + st.AgentCachedTokens
 }

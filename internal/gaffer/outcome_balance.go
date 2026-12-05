@@ -283,6 +283,7 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 		if err != nil {
 			return o, err
 		}
+		held := s.stageWithUsage(uid, piece)
 		why := fmt.Sprintf("The working model reached its usage limit. This stage is continuing on %s in the same folder and branch.", agentWords(*replacement))
 		updated, err := s.store.ReplaceGafferOutcomeWorkerFor(uid, id, revision, session, piece.ConversationID, why, func(current *store.GafferOutcome) bool {
 			settleStoppedOutcome(current)
@@ -302,6 +303,7 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 			next.AppliedTool, next.AppliedModel, next.AppliedEffort, next.AppliedAt = "", "", "", 0
 			next.ChoiceCheck, next.ChoiceNote, next.EffortNotOffered = "", "", ""
 			next.UsageFailover, next.Balanced = true, why
+			carryUsage(next, held)
 			current.State, current.Note = "starting", ""
 			return true
 		})

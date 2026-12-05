@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/coder/websocket"
 	"github.com/eyupio/reet.sh/internal/privateconn"
+	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"net/http"
@@ -288,13 +289,29 @@ func TestCreateOnAFullMachineSaysTheSessionLimit(t *testing.T) {
 // own code and sentence, all 409.
 func TestLaunchRefusalSentences(t *testing.T) {
 	// A refusal the machine itself sends is the agent's version floor.
-	f := launchAPIFixture(t, launchCaps("codex"))
+	current := launchCaps("codex")
+	current.AgentsV2 = true
+	f := launchAPIFixture(t, current)
 	f.reply = func(terminalproto.Create) terminalproto.Body {
 		return terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}
 	}
 	status, out, _ := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "codex", "model": "gpt-5"}))
 	if status != 409 || out["code"] != "launch_tool_too_old" || out["error"] != "Update Codex on that machine to use that option." {
 		t.Fatalf("tool too old: %d %v", status, out)
+	}
+	if got := memberSentence(store.RunMember{Tool: "codex", State: store.RunMemberFailed, Code: "launch_tool_too_old"}); got != "Update Codex on that machine to use that option." {
+		t.Fatal(got)
+	}
+	// A machine without agents-v2 that refuses keeps asking for a reet update.
+	old := launchCaps("claude")
+	old.AgentsV2 = false
+	f = launchAPIFixture(t, old)
+	f.reply = func(terminalproto.Create) terminalproto.Body {
+		return terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}
+	}
+	status, out, _ = f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "claude", "model": "sonnet"}))
+	if status != 409 || out["code"] != "launch_option_unsupported" || out["error"] != "Update reet on that machine to use that option." {
+		t.Fatalf("old machine: %d %v", status, out)
 	}
 	// Effort beyond high needs a machine with effort-levels-v1.
 	caps := launchCaps("claude")

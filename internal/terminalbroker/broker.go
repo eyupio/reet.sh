@@ -978,6 +978,16 @@ func (p *Peer) Synchronize(ctx context.Context) error {
 	return nil
 }
 
+// machineRefusedOption is the error for a machine's launch_option_unsupported
+// answer. Only a machine with agents-v2 can have refused for the agent's
+// version; an older one keeps the plain refusal, which asks for a reet update.
+func (b *Broker) machineRefusedOption(uid int64, agent string) error {
+	if caps, err := b.st.RemoteCapabilitiesFor(uid, agent); err == nil && caps.Capabilities.AgentsV2 {
+		return ErrLaunchToolTooOld
+	}
+	return ErrLaunchOptionUnsupported
+}
+
 var (
 	// ErrLaunchUnsupported means the machine did not negotiate launch-v1; the
 	// launch fields were not sent and nothing was reserved.
@@ -1264,7 +1274,7 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 			if op, err := b.st.TerminalOperationFor(uid, agent, "create", request); err == nil && op.State == "failed" {
 				switch op.Code {
 				case terminalproto.LaunchOptionUnsupported:
-					return s, false, ErrLaunchToolTooOld
+					return s, false, b.machineRefusedOption(uid, agent)
 				case terminalproto.YoloRefused:
 					return s, false, ErrYoloRefused
 				case terminalproto.LaunchFailed:
@@ -1348,7 +1358,7 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		err = b.st.FailTerminalCreateWithResultFor(uid, agent, request, p.Generation, *r)
 		switch r.Code {
 		case terminalproto.LaunchOptionUnsupported:
-			refusal = ErrLaunchToolTooOld
+			refusal = b.machineRefusedOption(uid, agent)
 		case terminalproto.YoloRefused:
 			refusal = ErrYoloRefused
 		case terminalproto.LaunchFailed:

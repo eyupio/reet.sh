@@ -20,6 +20,8 @@ func TestTerminalEffortLevelsNeedTheFeatureAndTheAgent(t *testing.T) {
 		{true, "codex", "max", ErrLaunchOptionUnsupported},
 		{false, "claude", "high", nil},
 		{false, "opencode", "high", ErrLaunchOptionUnsupported},
+		// No mapping beats a missing feature: updating reet would not help.
+		{false, "codex", "max", ErrLaunchOptionUnsupported},
 	} {
 		b, _, uid, agent := chatFixtureCaps(t, nil, func(c *terminalproto.Capabilities) {
 			c.AgentsV2, c.EffortLevels, c.Tools = true, tc.levels, []string{"claude", "codex", "opencode"}

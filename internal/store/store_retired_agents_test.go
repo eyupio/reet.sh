@@ -156,7 +156,7 @@ func TestRetiredAgentIsClearedFromSavedPrompts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, err := s.SaveTerminalPromptFor(uid, "", TerminalPromptWrite{Title: "Old", Body: "x"})
+	old, err := s.SaveTerminalPromptFor(uid, "", TerminalPromptWrite{Title: "Old", Body: "x", Model: "pro", Effort: "low"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,6 +171,9 @@ func TestRetiredAgentIsClearedFromSavedPrompts(t *testing.T) {
 		}
 		for _, p := range list {
 			want := map[string]string{keep.ID: "claude", old.ID: ""}[p.ID]
+			if p.Tool == "" && (p.Model != "" || p.Effort != "") {
+				t.Fatalf("pass %d: %s kept model %q effort %q", pass, p.Title, p.Model, p.Effort)
+			}
 			if p.Tool != want {
 				t.Fatalf("pass %d: %s has agent %q, want %q", pass, p.Title, p.Tool, want)
 			}

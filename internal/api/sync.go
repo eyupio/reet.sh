@@ -92,9 +92,20 @@ func (s *server) forgetMachine(w http.ResponseWriter, r *http.Request) {
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
 	host := r.URL.Query().Get("host")
-	if err := s.st.ForgetMachineFor(s.uid(r), host); err != nil {
+	uid := s.uid(r)
+	ids, err := s.st.MachineAgentIDsFor(uid, host)
+	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
+	}
+	if err := s.st.ForgetMachineFor(uid, host); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if s.terminals != nil {
+		for _, id := range ids {
+			s.terminals.Revoke(uid, id)
+		}
 	}
 	s.eventRequest(r, "forget-machine", "", map[string]string{"host": host})
 	s.syncState(w, r)

@@ -1,9 +1,14 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 func TestMachineMaintenanceAndLegacyImports(t *testing.T) {
@@ -63,5 +68,26 @@ func TestMachineMaintenanceAndLegacyImports(t *testing.T) {
 	envs, _ = st.SyncEnvironmentsFor(user.ID)
 	if len(envs) != 0 {
 		t.Fatal("machine reports remain")
+	}
+}
+
+func TestRemovingAMachineClosesItsLiveConnection(t *testing.T) {
+	srv, st, agent, _, _ := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	cookie := terminalLogin(t, st, uid)
+	record, _ := st.BeginRemoteConnectionFor(uid, agent.ID, terminalbroker.ID(), worktreeCaps("claude"))
+	p, err := srv.s.terminals.Connect(uid, agent.ID, record.Generation, true, func(context.Context, terminalproto.Message) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("DELETE", "/api/v2/machines?host="+agent.Host, nil)
+	r.Header.Set("Origin", "https://reet.example")
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, r)
+	select {
+	case <-p.Done():
+	default:
+		t.Errorf("%d: the removed machine's control connection is still open", w.Code)
 	}
 }

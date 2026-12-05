@@ -41,23 +41,43 @@ type AccountRefresher func(ctx context.Context, uid int64, machine string) error
 // none set, balancing uses the kept reading as it is.
 func (s *Service) SetAccountRefresher(r AccountRefresher) { s.refresher.Store(&r) }
 
-// refreshStale asks for a new reading when the kept one is old, outside every
-// lock, and ignores the answer: an error leaves the old reading in use. The
-// attempts are kept one per machine of an account, so they do not pile up.
+// refreshStale asks for a new reading when the kept one is old or missing
+// (checkedAt 0), and ignores the answer: an error leaves the old reading in
+// use. The call runs detached with the machine call's own time limit, so a
+// slow answer is still kept for the next stage; the balancer waits at most
+// balanceRefreshWait for it. Only the slot check holds a lock. One slot is
+// kept per machine of an account, so they do not pile up. The slot is used
+// even for an offline machine: the refresher answers that at once. Age is
+// the reading's CheckedAt, when the machine last answered, not a single
+// account's LimitsAt, which planLeft still judges separately.
 func (s *Service) refreshStale(uid int64, machine string, checkedAt int64) bool {
 	r := s.refresher.Load()
 	now := time.Now()
-	if r == nil || *r == nil || now.Sub(time.UnixMilli(checkedAt)) <= balanceRefreshAfter {
+	if r == nil || *r == nil || checkedAt > 0 && now.Sub(time.UnixMilli(checkedAt)) <= balanceRefreshAfter {
 		return false
 	}
 	key := strconv.FormatInt(uid, 10) + "/" + machine
-	if last, ok := s.refreshed.Load(key); ok && now.Sub(last.(time.Time)) < balanceRefreshEvery {
+	s.refreshMu.Lock()
+	if last, ok := s.refreshed[key]; ok && now.Sub(last) < balanceRefreshEvery {
+		s.refreshMu.Unlock()
 		return false
 	}
-	s.refreshed.Store(key, now)
-	ctx, cancel := context.WithTimeout(context.Background(), balanceRefreshWait)
-	defer cancel()
-	_ = (*r)(ctx, uid, machine)
+	if s.refreshed == nil {
+		s.refreshed = map[string]time.Time{}
+	}
+	s.refreshed[key] = now
+	s.refreshMu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = (*r)(context.Background(), uid, machine)
+	}()
+	wait := time.NewTimer(balanceRefreshWait)
+	defer wait.Stop()
+	select {
+	case <-done:
+	case <-wait.C:
+	}
 	return true
 }
 
@@ -211,12 +231,14 @@ func (s *Service) balanceStage(o store.GafferOutcome, stage store.GafferOutcomeS
 	out.Tool, out.Model, out.Effort, out.Provider = first.Tool, first.Model, first.Effort, first.Provider
 	out.First, out.Balanced = nil, ""
 	kept, ok, err := s.store.MachineAccountsFor(o.OwnerID, o.AgentID)
-	if err == nil && ok {
+	if err == nil {
 		if s.refreshStale(o.OwnerID, o.AgentID, kept.CheckedAt) {
-			if again, ok2, err2 := s.store.MachineAccountsFor(o.OwnerID, o.AgentID); err2 == nil && ok2 {
-				kept = again
+			if again, ok2, err2 := s.store.MachineAccountsFor(o.OwnerID, o.AgentID); err2 == nil {
+				kept, ok = again, ok2
 			}
 		}
+	}
+	if err == nil && ok {
 		// The backups are tried in the order the person gave them: the first
 		// one with more of its plan left than the first choice does the stage.
 		for _, spare := range spares {

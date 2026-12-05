@@ -188,7 +188,8 @@ type Service struct {
 	endTried sync.Map
 	// refresher and refreshed: see refreshStale.
 	refresher atomic.Pointer[AccountRefresher]
-	refreshed sync.Map
+	refreshMu sync.Mutex
+	refreshed map[string]time.Time
 	// rebalancing is held for a pass of rebalanceStopped.
 	rebalancing   sync.Mutex
 	workerEnabled func() bool

@@ -1013,7 +1013,8 @@
             "claude",
             "codex",
             "opencode",
-            "cline"
+            "cline",
+            "antigravity"
           ]
         },
         "model": {
@@ -1227,7 +1228,8 @@
             "claude",
             "codex",
             "opencode",
-            "cline"
+            "cline",
+            "antigravity"
           ],
           "description": "The outcome’s own agent. It does a stage only when the user has no saved crew for that stage’s tier; a saved crew decides the others, and reet_get_factory_outcome shows who runs each. It must be able to run a chat on the project’s machine."
         },
@@ -1802,7 +1804,8 @@
             "claude",
             "codex",
             "opencode",
-            "cline"
+            "cline",
+            "antigravity"
           ],
           "description": "The coding agent that does this stage. It must be able to run a chat on the project’s machine."
         },
@@ -3585,7 +3588,7 @@
   {
     "name": "reet_list_machines",
     "title": "List machines and their health",
-    "description": "List the machines enrolled to this account, one row each: id, name, online (connected to this controller now), locked, paused, terminal_access (on or off), version and commit of its build, last_seen, live_sessions (sessions on it not yet closed; none for a read-only account) and health, its last report when it has sent one: cpu_percent, memory_used_percent, disk_free_bytes, uptime_seconds, fresh and age_ms. health is absent when the controller holds no report for the machine. read_at is the controller’s clock at this read, in epoch milliseconds like last_seen. No machine is asked anything: this is what the controller already knows. No file path, command or session text is included. Does not change anything. Returns {data: object} as structured content and text. Pages contain items, count, total_count, has_more and next_offset.",
+    "description": "List the machines enrolled to this account, one row each: id, name, online (control connection to this controller now), locked, paused, terminal_access (on or off), version and commit of its build, last_seen, live_sessions (sessions on it not yet closed; none for a read-only account), aliases (names merged into this machine), enrolled_via (code, session, token or open), sync (online: polled in the last five minutes, state and failed: how many skills failed), tools (agents found on the machine), chat_tools (those with a chat adapter available) and health, its last report when it has sent one: cpu_percent, memory_used_percent, disk_free_bytes, uptime_seconds, fresh and age_ms. health is absent when the controller holds no report for the machine. read_at is the controller’s clock at this read, in epoch milliseconds like last_seen. No machine is asked anything: this is what the controller already knows. No file path, command or session text is included. Does not change anything. Returns {data: object} as structured content and text. Pages contain items, count, total_count, has_more and next_offset.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3652,6 +3655,51 @@
                     "type": "integer",
                     "minimum": -9007199254740991,
                     "maximum": 9007199254740991
+                  },
+                  "aliases": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "enrolled_via": {
+                    "type": "string"
+                  },
+                  "sync": {
+                    "type": "object",
+                    "properties": {
+                      "online": {
+                        "type": "boolean"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "failed": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "online",
+                      "state",
+                      "failed"
+                    ],
+                    "additionalProperties": {
+                      "$ref": "#/$defs/__schema0"
+                    }
+                  },
+                  "tools": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "chat_tools": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 },
                 "required": [
@@ -3662,10 +3710,15 @@
                   "paused",
                   "terminal_access",
                   "last_seen",
-                  "live_sessions"
+                  "live_sessions",
+                  "aliases",
+                  "enrolled_via",
+                  "sync",
+                  "tools",
+                  "chat_tools"
                 ],
                 "additionalProperties": {
-                  "$ref": "#/$defs/__schema0"
+                  "$ref": "#/$defs/__schema1"
                 }
               }
             },
@@ -3719,7 +3772,7 @@
             "read_at"
           ],
           "additionalProperties": {
-            "$ref": "#/$defs/__schema1"
+            "$ref": "#/$defs/__schema2"
           }
         }
       },
@@ -3787,6 +3840,37 @@
               },
               "additionalProperties": {
                 "$ref": "#/$defs/__schema1"
+              }
+            }
+          ]
+        },
+        "__schema2": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema2"
+              }
+            },
+            {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/__schema2"
               }
             }
           ]
@@ -4856,8 +4940,8 @@
   },
   {
     "name": "reet_merge_machines",
-    "title": "Merge two machines",
-    "description": "Merge one machine name into another so a renamed host is not counted twice. Dry run by default; set confirm=true to apply. Moves environments and aliases from the source host to the target host; skills, lists and tags are unchanged. Returns {data: object} as structured content and text.",
+    "title": "Merge or rename a machine",
+    "description": "Merge one machine name into another, or rename a machine by giving a new name as `to` (the answer then has rename: true; a name written in another case, or a name that is another name of a machine, is a merge). A renamed host is then not counted twice. Dry run by default; set confirm=true to apply. Moves environments and aliases from the source host to the target host; skills, lists and tags are unchanged. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4871,7 +4955,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 255,
-          "description": "Host name to keep."
+          "description": "Host name to keep, or a new name to rename the machine to."
         },
         "confirm": {
           "default": false,
@@ -4910,6 +4994,9 @@
             "to": {
               "type": "string"
             },
+            "rename": {
+              "type": "boolean"
+            },
             "applied": {
               "type": "boolean"
             }
@@ -4918,6 +5005,7 @@
             "dry_run",
             "from",
             "to",
+            "rename",
             "applied"
           ],
           "additionalProperties": false

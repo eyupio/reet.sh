@@ -12,7 +12,7 @@
   import type { MachineHealth } from './terminal/api'
   import type { Machine, SyncAgent, SyncEnvironment, SyncJob, SyncSkills, SyncState } from './api'
   import { controlSyncAgent, controlSyncJob, forgetEnvironment, forgetMachine, updateSyncAgent } from './api'
-  import { agentBuild, agentGroups, agentUpdateState, agentUpdateTarget, groupLabel, machineMatchesSearch, updateJobFor } from './machines'
+  import { agentBuild, agentOnline, agentGroups, agentUpdateState, agentUpdateTarget, groupLabel, machineMatchesSearch, REMOVE_MACHINE_BODY, REMOVE_TOKEN_NOTE, updateJobFor } from './machines'
   import { machineStatus, scanOnlyAgents, supportedAgents } from './machineSetup'
   import MachineCommands from './MachineCommands.svelte'
   import { reenrolCommand } from './machineJoin'
@@ -83,7 +83,7 @@
   // What a change made from the settings dialog came to, said inside it: the page's toasts sit behind the modal.
   let settingsLine = $state<{ text: string; bad: boolean } | null>(null)
   let review = $state<{ agentId: string; initial: 'dev' | 'latest' } | null>(null)
-  const settingsMachine = $derived(machines.find((machine) => machine.host === settingsHost))
+  const settingsMachine = $derived(machines.find((machine) => sameHost(machine.host, settingsHost)))
   const toneRank: Record<string, number> = { action: 0, review: 1, working: 2, attention: 3, setup: 4, synced: 5 }
   function fleetGroup(machine: Machine): 'attention' | 'working' | 'synced' {
     const tone = machineSkillStatus(machine, skills).tone
@@ -91,7 +91,7 @@
   }
   // A just-added machine stays visible even while a search or status filter that does not name it is active.
   const filteredMachines = $derived(machines.filter((machine) =>
-    (!fleetQuery.trim() || machineMatchesSearch(machine, fleetQuery) || machine.host === highlight) &&
+    (!fleetQuery.trim() || machineMatchesSearch(machine, fleetQuery) || sameHost(machine.host, highlight)) &&
     (fleetFilter === 'all' || fleetGroup(machine) === fleetFilter)))
   const shownMachines = $derived([...filteredMachines].sort((a, b) =>
     (toneRank[machineSkillStatus(a, skills).tone] ?? 9) - (toneRank[machineSkillStatus(b, skills).tone] ?? 9) ||
@@ -173,6 +173,7 @@
     return () => onjoin(source.opener)
   }
 
+  const sameHost = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
   function fresh(group: SyncEnvironment): boolean {
     return group.scannedAt > Date.now() - 14 * 86400000
   }
@@ -188,14 +189,14 @@
   }
   function agentTone(agent: SyncAgent): 'online' | 'paused' | 'offline' {
     if (agent.paused) return 'paused'
-    return agent.lastSeen > Date.now() - 90000 ? 'online' : 'offline'
+    return agentOnline(agent, Date.now()) ? 'online' : 'offline'
   }
   function stateLabel(machine: Machine): string {
     return ({ current: 'Inventory current', stale: 'Scan is out of date', partial: 'Scan needs attention', empty: 'No agent inventory' })[machineStatus(machine)]
   }
   function agentState(agent: SyncAgent): string {
     if (agent.paused) return 'Sync paused'
-    return agent.lastSeen > Date.now() - 90000 ? 'Sync agent online' : 'Sync agent offline'
+    return agentOnline(agent, Date.now()) ? 'Sync agent online' : 'Sync agent offline'
   }
   function agentSeen(agent: SyncAgent): string {
     return formatWhen(agent.lastSeen, timeZone, dateFormat)
@@ -305,9 +306,10 @@
     }
   }
   function askForgetMachine(machine: Machine) {
+    const body = REMOVE_MACHINE_BODY
     confirm = {
       title: `Remove ${machine.host}?`,
-      body: 'This removes its inventory reports and its enrolment, and ends its sessions and desk panes here. Files on the machine stay. Enrol it again to bring it back.',
+      body: agentFor(machine)?.legacyToken ? `${body} ${REMOVE_TOKEN_NOTE}` : body,
       confirmLabel: 'Remove machine',
       danger: true,
       action: async () => { if (await run(`forget-${machine.host}`, () => forgetMachine(machine.host))) onnotice(`Removed ${machine.host}. Files on the machine are unchanged.`) },
@@ -316,7 +318,7 @@
   function askForgetGroup(group: SyncEnvironment, machine: Machine) {
     confirm = {
       title: `Forget ${groupLabel(group)} on ${machine.host}?`,
-      body: 'This removes this agent report and its saved sync reference. Installed files and library entries stay. A future scan can report it again.',
+      body: 'This removes this agent report and its saved sync reference. Installed files and library entries stay. A machine that is still connected reports it again at its next scan, within about a minute.',
       confirmLabel: 'Forget install location',
       danger: true,
       action: async () => { if (await run(`forget-${group.id}`, () => forgetEnvironment(group.id))) onnotice(`Forgot ${groupLabel(group)}. Installed files are unchanged.`) },
@@ -377,13 +379,13 @@
       {@const locked = isLocked(enrolled)}
       {@const sync = machineSkillStatus(machine, skills, locked ? 'Skills wait until it is unlocked there.' : '')}
       {@const running = locked && enrolled ? runningLine(runningOnMachine(liveSessions, enrolled.id)) : ''}
-      <article class="machine" class:just-added={highlight === machine.host} aria-labelledby={`machine-${encodeURIComponent(machine.host)}`} oncontextmenu={cardContextMenu}>
+      <article class="machine" class:just-added={sameHost(highlight, machine.host)} aria-labelledby={`machine-${encodeURIComponent(machine.host)}`} oncontextmenu={cardContextMenu}>
         <header class="machine-head">
           <div class="identity">
             {#if locked}<span class="mark head-mark" aria-hidden="true">!</span>{:else}<span class="dot {enrolled ? (agentTone(enrolled) === 'online' ? 'current' : agentTone(enrolled)) : 'empty'}" aria-hidden="true"></span>{/if}
             <div>
               <h3 id={`machine-${encodeURIComponent(machine.host)}`} title={machine.host}>{machine.host}</h3>
-              {#if highlight === machine.host}<p class="added-note">Just added. Active skills follow automatically</p>{/if}
+              {#if sameHost(highlight, machine.host)}<p class="added-note">Just added. Active skills follow automatically</p>{/if}
               {#if machine.aliases?.length}<p class="alias">Also known as {machine.aliases.join(', ')}</p>{/if}
             </div>
           </div>
@@ -530,7 +532,7 @@
   <MachineSettings
     machine={settingsMachine}
     agent={enrolled}
-    terminal={terminals?.find((item) => item.host === settingsMachine.host)}
+    terminal={terminals?.find((item) => sameHost(item.host, settingsMachine.host))}
     releases={snapshot.releases}
     busy={!!busy}
     line={settingsLine}

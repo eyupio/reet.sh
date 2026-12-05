@@ -4,13 +4,14 @@ set -eu
 
 usage() {
   cat <<'EOF'
-Usage: install.sh [--version VERSION] [--dir DIRECTORY] [--server URL --name NAME]
+Usage: install.sh [--version VERSION] [--dir DIRECTORY] [--server URL --name NAME [--terminal]]
 
 Install reet for Linux or macOS (amd64 or arm64) from GitHub Releases.
   --version VERSION  Install a specific release, e.g. v1.2.3 or dev (default: REET_VERSION or latest)
   --dir DIRECTORY    Install directory (default: REET_INSTALL_DIR or ~/.local/bin)
   --server URL       Connect to this Reet site and enable shared-library sync
   --name NAME        Machine name on that site (required with --server)
+  --terminal         Also let this site start sessions on this machine (needs tmux 3.2 or newer)
 
 With --server, enrolment uses REET_ENROL_CODE if set; otherwise an older personal
 token already in REET_TOKEN or saved by reet, with a warning; otherwise it asks
@@ -42,12 +43,14 @@ version=${REET_VERSION:-latest}
 install_dir=${REET_INSTALL_DIR:-"${HOME:?HOME is not set}/.local/bin"}
 server_url=
 machine_name=
+with_terminal=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --version|--dir|--server|--name)
       [ "$#" -ge 2 ] && [ -n "$2" ] || fail "$1 requires a value"
       case "$1" in --version) version=$2 ;; --dir) install_dir=$2 ;; --server) server_url=$2 ;; --name) machine_name=$2 ;; esac
       shift 2 ;;
+    --terminal) with_terminal=true; shift ;;
     -h|--help) usage; exit 0 ;;
     *) fail "unknown option: $1 (use --help)" ;;
   esac
@@ -55,6 +58,7 @@ done
 if [ -n "$server_url" ] || [ -n "$machine_name" ]; then
   [ -n "$server_url" ] && [ -n "$machine_name" ] || fail '--server and --name must be supplied together'
 fi
+[ "$with_terminal" = false ] || [ -n "$server_url" ] || fail '--terminal needs --server and --name'
 requested_version=$version
 
 case "$(uname -s)" in
@@ -164,8 +168,21 @@ if [ -n "$server_url" ]; then
   connect_machine() {
     "$install_dir/reet" configure --url "$server_url" --version "$requested_version"
     "$install_dir/reet" agent enroll --server "$server_url" --env "$machine_name" --allow-apply --if-needed --skip-terminal-setup
-    if "$install_dir/reet" agent service install --sync-only; then
-      printf 'Automatic startup is configured for skill sync.\n'
+    sync_only=--sync-only
+    if [ "$with_terminal" = true ]; then
+      if "$install_dir/reet" agent terminal enable; then
+        sync_only=
+      else
+        printf 'Sessions were not turned on: reet needs tmux 3.2 or newer. Install it, then run reet agent terminal setup.\n'
+      fi
+    fi
+    # shellcheck disable=SC2086
+    if "$install_dir/reet" agent service install $sync_only; then
+      if [ -z "$sync_only" ]; then
+        printf 'Automatic startup is configured for skill sync and sessions.\n'
+      else
+        printf 'Automatic startup is configured for skill sync.\n'
+      fi
     else
       printf 'Native service setup was unavailable. Starting in the background; run reet agent run again after login or reboot.\n'
       "$install_dir/reet" agent restart

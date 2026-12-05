@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 const MaxContextBytes = 16 << 10
@@ -337,9 +338,7 @@ func (s *Service) contextSnapshot(uid int64, session string, flags store.Context
 	}
 	if flags.Status {
 		worker := row.Tool
-		switch worker {
-		case "claude", "codex", "opencode", "cline", "antigravity":
-		default:
+		if !terminalproto.ReviewedChatTool(worker) {
 			worker = "unknown"
 		}
 		x.Session = &ContextSession{ID: row.ID, State: string(row.State), Worker: worker, UpdatedAt: row.UpdatedAt}

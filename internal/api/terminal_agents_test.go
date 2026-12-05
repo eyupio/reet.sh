@@ -283,24 +283,34 @@ func TestCreateOnAFullMachineSaysTheSessionLimit(t *testing.T) {
 	}
 }
 
-// TestLaunchOptionRefusedByCurrentMachineSaysOption covers a refusal the
-// machine itself sends: an up-to-date machine is not told to update.
-func TestLaunchOptionRefusedByCurrentMachineSaysOption(t *testing.T) {
-	for _, v2 := range []bool{true, false} {
-		caps := launchCaps("claude")
-		caps.AgentsV2 = v2
-		f := launchAPIFixture(t, caps)
-		f.reply = func(terminalproto.Create) terminalproto.Body {
-			return terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}
-		}
-		status, out, _ := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "claude", "model": "sonnet"}))
-		want := "Update reet on that machine to use that option."
-		if v2 {
-			want = "That agent doesn't take that option."
-		}
-		if status != 409 || out["code"] != "launch_option_unsupported" || out["error"] != want {
-			t.Fatalf("v2=%v: %d %v", v2, status, out)
-		}
+// TestLaunchRefusalSentences: a launch option refused for the machine's reet,
+// for the agent's version or for the agent having no such option each has its
+// own code and sentence, all 409.
+func TestLaunchRefusalSentences(t *testing.T) {
+	// A refusal the machine itself sends is the agent's version floor.
+	f := launchAPIFixture(t, launchCaps("codex"))
+	f.reply = func(terminalproto.Create) terminalproto.Body {
+		return terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}
+	}
+	status, out, _ := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "codex", "model": "gpt-5"}))
+	if status != 409 || out["code"] != "launch_tool_too_old" || out["error"] != "Update Codex on that machine to use that option." {
+		t.Fatalf("tool too old: %d %v", status, out)
+	}
+	// Effort beyond high needs a machine with effort-levels-v1.
+	caps := launchCaps("claude")
+	caps.AgentsV2, caps.EffortLevels = true, false
+	f = launchAPIFixture(t, caps)
+	status, out, _ = f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "claude", "effort": "max"}))
+	if status != 409 || out["code"] != "launch_option_needs_update" || out["error"] != "Update reet on that machine to use that option." {
+		t.Fatalf("needs reet: %d %v", status, out)
+	}
+	// An agent with no mapping for the option.
+	caps = launchCaps("opencode")
+	caps.AgentsV2 = true
+	f = launchAPIFixture(t, caps)
+	status, out, _ = f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "opencode", "effort": "high"}))
+	if status != 409 || out["code"] != "launch_option_unsupported" || out["error"] != "That agent doesn't take that option." {
+		t.Fatalf("no option: %d %v", status, out)
 	}
 }
 

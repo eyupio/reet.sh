@@ -313,6 +313,8 @@ test('project slug is a valid worktree slug', () => {
 test('refusals for options and disabled agents', () => {
   assert.equal(refusalText(409, 'launch_option_unsupported', "That agent doesn't take that option."), "That agent doesn't take that option.")
   assert.equal(refusalText(409, 'launch_option_unsupported', 'Update reet on that machine to use that option.'), 'Update reet on that machine to use that option.')
+  assert.equal(refusalText(409, 'launch_option_needs_update', 'x'), 'Update reet on that machine to use that option.')
+  assert.equal(refusalText(409, 'launch_tool_too_old', 'Update Codex on that machine to use that option.'), 'Update Codex on that machine to use that option.')
   assert.equal(refusalText(422, 'tool_unavailable', "reet doesn't start this agent yet."), "reet doesn't start this agent yet.")
 })
 

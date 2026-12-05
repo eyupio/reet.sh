@@ -17,7 +17,7 @@ func TestStructuredStartupEffortRequiresStartupOptionsNotTerminalPresets(t *test
 			})
 			s, err := b.Create(t.Context(), uid, agent, ID(), terminalproto.Create{Title: "Effort", Cols: 100, Rows: 30, Tool: "opencode", Structured: true, Trust: true, Dir: "/tmp", Model: "provider/model", Effort: "ultra"})
 			if !live {
-				if !errors.Is(err, ErrLaunchOptionUnsupported) {
+				if !errors.Is(err, ErrLaunchOptionNeedsReet) {
 					t.Fatal("legacy machine admitted effort", err)
 				}
 				return
@@ -92,7 +92,7 @@ func TestProviderRequiresTheNegotiatedCapability(t *testing.T) {
 			create := terminalproto.Create{Title: "Source", Cols: 100, Rows: 30, Tool: "cline", Structured: true, Dir: "/tmp", Provider: "cline-pass"}
 			_, err := b.Create(t.Context(), uid, agent, ID(), create)
 			if !supported {
-				if !errors.Is(err, ErrLaunchOptionUnsupported) {
+				if !errors.Is(err, ErrLaunchOptionNeedsReet) {
 					t.Fatal("a machine without acp-provider-v1 admitted a provider", err)
 				}
 				return

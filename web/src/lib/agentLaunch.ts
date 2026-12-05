@@ -298,6 +298,9 @@ export function refusalText(status: number, code?: string, message?: string): st
   if (status === 409 && c === 'launch_unsupported') return 'Update reet on that machine to start agents.'
   // The server words these: the update sentence when the machine lacks agents-v2, else that the agent has no such option.
   if (c === 'launch_option_unsupported') return msg.startsWith('update reet') ? 'Update reet on that machine to use that option.' : "That agent doesn't take that option."
+  if (c === 'launch_option_needs_update') return 'Update reet on that machine to use that option.'
+  // The server names the agent, so its sentence is shown as it is.
+  if (c === 'launch_tool_too_old') return message || 'Update the agent on that machine to use that option.'
   if (c === 'resume_unsupported') return 'Update reet on that machine to continue sessions.'
   if (c === 'tool_unavailable') return "reet doesn't start this agent yet."
   if (status === 422 && c === 'tool_not_installed') return "That agent isn't installed on that machine."

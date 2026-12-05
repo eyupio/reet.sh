@@ -982,9 +982,15 @@ var (
 	// ErrLaunchUnsupported means the machine did not negotiate launch-v1; the
 	// launch fields were not sent and nothing was reserved.
 	ErrLaunchOptionUnsupported = errors.New("machine does not support that launch option")
-	ErrYoloNotAllowed          = errors.New("YOLO sessions are not allowed for this account")
-	ErrYoloRefused             = errors.New("YOLO sessions are not allowed")
-	ErrLaunchUnsupported       = errors.New("machine does not support starting agents")
+	// ErrLaunchOptionNeedsReet means the machine's reet has not negotiated the
+	// feature the option needs; updating reet there helps.
+	ErrLaunchOptionNeedsReet = errors.New("machine's reet is too old for that launch option")
+	// ErrLaunchToolTooOld means the controller's checks passed and the machine
+	// still refused the option, which only the agent's version floor causes.
+	ErrLaunchToolTooOld  = errors.New("the agent on that machine is too old for that launch option")
+	ErrYoloNotAllowed    = errors.New("YOLO sessions are not allowed for this account")
+	ErrYoloRefused       = errors.New("YOLO sessions are not allowed")
+	ErrLaunchUnsupported = errors.New("machine does not support starting agents")
 	// ErrResumeUnsupported means the machine did not negotiate resume-v1; the
 	// resume field was not sent and nothing was reserved.
 	ErrResumeUnsupported = errors.New("machine does not support continuing sessions")
@@ -1132,6 +1138,14 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		if in.Yolo && !caps.Capabilities.Yolo {
 			return store.TerminalSession{}, false, ErrYoloRefused
 		}
+		// An option no version of the agent takes is refused before any version
+		// check, so it is never answered with "update reet".
+		badEffort := !in.Structured && !terminalproto.ToolTakesEffortLevel(in.Tool, in.Effort)
+		badModel := in.Model != "" && !terminalproto.ToolTakesModel(in.Tool)
+		badProvider := in.Provider != "" && !(in.Structured && terminalproto.ToolTakesProvider(in.Tool))
+		if badEffort || badModel || badProvider {
+			return store.TerminalSession{}, false, ErrLaunchOptionUnsupported
+		}
 		needsV2 := in.Base != "" || (!in.Structured && in.Effort != "") ||
 			(in.Tool != "" && !terminalproto.ValidTool(in.Tool))
 		if needsV2 && !caps.Capabilities.AgentsV2 {
@@ -1141,22 +1155,17 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		// by the machine after a session is reserved.
 		needsStartOptions := in.Structured && in.Effort != ""
 		if needsStartOptions && !caps.Capabilities.ACPStartOptions {
-			return store.TerminalSession{}, false, ErrLaunchOptionUnsupported
+			return store.TerminalSession{}, false, ErrLaunchOptionNeedsReet
 		}
 		// A provider is a Cline chat's billing source. It is sent only to a
 		// machine that negotiated acp-provider-v1, and only for a chat.
-		if in.Provider != "" && !(caps.Capabilities.ACPProvider && in.Structured && terminalproto.ToolTakesProvider(in.Tool)) {
-			return store.TerminalSession{}, false, ErrLaunchOptionUnsupported
+		if in.Provider != "" && !caps.Capabilities.ACPProvider {
+			return store.TerminalSession{}, false, ErrLaunchOptionNeedsReet
 		}
 		// A level beyond low, medium and high goes only to a machine that
 		// negotiated effort-levels-v1; an older one refuses it as invalid.
 		if !in.Structured && !terminalproto.BasicEffort(in.Effort) && !caps.Capabilities.EffortLevels {
-			return store.TerminalSession{}, false, ErrLaunchOptionUnsupported
-		}
-		badEffort := !in.Structured && !terminalproto.ToolTakesEffortLevel(in.Tool, in.Effort)
-		badModel := in.Model != "" && !terminalproto.ToolTakesModel(in.Tool)
-		if badEffort || badModel {
-			return store.TerminalSession{}, false, ErrLaunchOptionUnsupported
+			return store.TerminalSession{}, false, ErrLaunchOptionNeedsReet
 		}
 		// A peer without resume-v1 is never sent the resume field.
 		if in.Resume && !caps.Capabilities.Resume {
@@ -1255,7 +1264,7 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 			if op, err := b.st.TerminalOperationFor(uid, agent, "create", request); err == nil && op.State == "failed" {
 				switch op.Code {
 				case terminalproto.LaunchOptionUnsupported:
-					return s, false, ErrLaunchOptionUnsupported
+					return s, false, ErrLaunchToolTooOld
 				case terminalproto.YoloRefused:
 					return s, false, ErrYoloRefused
 				case terminalproto.LaunchFailed:
@@ -1339,7 +1348,7 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		err = b.st.FailTerminalCreateWithResultFor(uid, agent, request, p.Generation, *r)
 		switch r.Code {
 		case terminalproto.LaunchOptionUnsupported:
-			refusal = ErrLaunchOptionUnsupported
+			refusal = ErrLaunchToolTooOld
 		case terminalproto.YoloRefused:
 			refusal = ErrYoloRefused
 		case terminalproto.LaunchFailed:

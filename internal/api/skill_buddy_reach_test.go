@@ -73,7 +73,7 @@ func TestALargeSkillIsHeldByReference(t *testing.T) {
 	if err != nil || sk.Mode != skillbuddy.ModeInstalled || sk.Instructions != "" || sk.Files != 1 || sk.Name != "big-audit" || sk.Revision == "" {
 		t.Fatalf("a large skill on a stage: %+v %v", sk, err)
 	}
-	// A session, reet_load_skill and the pathway shelf still refuse it, with the skill beside the refusal.
+	// A session and reet_load_skill still refuse it, with the skill beside the refusal.
 	loaded, err := f.srv.s.buddyLoad(f.uid, big)
 	var refused skillCannotLoad
 	if !errors.As(err, &refused) || !strings.HasPrefix(refused.Error(), "This skill is too large") || loaded.Mode != skillbuddy.ModeInstalled || loaded.Instructions != "" {
@@ -352,5 +352,45 @@ func TestAMatchedLargeSkillIsAttachedOnlyWhereItsAgentCanReadIt(t *testing.T) {
 	f.srv.s.resolveStageSkills(f.uid, "Export the data", opencode, stageWhere{host: f.agent.Host, tool: "opencode"})
 	if got := verifyOf(opencode).Skills; len(got) != 0 {
 		t.Fatalf("a skill installed for Claude Code was attached for OpenCode: %+v", got)
+	}
+}
+
+// A matched large skill is judged for the agent that will start its stage. A
+// stage that names no agent takes its tier's from the person's crew, and the
+// outcome's only when that tier names none: a review stage is heavy, so a
+// skill installed for Claude Code alone is not attached when the heavy tier is
+// Codex, though the outcome's agent is Claude Code, and is attached the other
+// way round. A stage that names its own agent is judged for that one.
+func TestAMatchedLargeSkillIsJudgedForTheAgentItsStageStartsWith(t *testing.T) {
+	f := launchAPIFixture(t, startCaps())
+	big := librarySkillWithFiles(t, f.st, f.uid, "review-audit", bigBody)
+	installOnMachine(t, f, f.agent.Host, "claude", "review-audit")
+	if err := f.st.AddSkillTagsFor(f.uid, "local/review-audit", []string{skillbuddy.TagStage + "review"}); err != nil {
+		t.Fatal(err)
+	}
+	review := func(outcomeTool, heavy, own string) []skillbuddy.Skill {
+		t.Helper()
+		if _, err := f.st.SetGafferCrewFor(f.uid, store.GafferCrew{Heavy: store.GafferCrewTier{Tool: heavy}}); err != nil {
+			t.Fatal(err)
+		}
+		sessions := []gaffer.OutcomeSession{{Title: "Export", Prompt: "Add the export endpoint.", Stages: []gaffer.OutcomeStageInput{{Kind: "code"}, {Kind: "review", Tool: own}}}}
+		f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, stageWhere{host: f.agent.Host, tool: outcomeTool})
+		return sessions[0].Stages[1].Skills
+	}
+	if got := review("claude", "codex", ""); len(got) != 0 {
+		t.Fatalf("a skill installed for Claude Code only was attached to a stage Codex will start: %+v", got)
+	}
+	if got := review("codex", "claude", ""); len(got) != 1 || got[0].ID != big || got[0].Mode != skillbuddy.ModeInstalled {
+		t.Fatalf("a skill installed for the heavy tier's Claude Code was not attached: %+v", got)
+	}
+	if got := review("codex", "codex", "claude"); len(got) != 1 || got[0].ID != big {
+		t.Fatalf("a stage naming Claude Code was not judged for it: %+v", got)
+	}
+	if got := review("claude", "claude", "codex"); len(got) != 0 {
+		t.Fatalf("a stage naming Codex was judged for its tier's agent: %+v", got)
+	}
+	// A tier the crew leaves unset falls back to the outcome's agent.
+	if got := review("claude", "", ""); len(got) != 1 || got[0].ID != big {
+		t.Fatalf("a stage with no tier agent was not judged for the outcome's: %+v", got)
 	}
 }

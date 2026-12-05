@@ -26,8 +26,11 @@ var errSessionToolRefused = errors.New("A Factory stage's connection can only lo
 // and returns the server for its create and the connection's id. It makes
 // none (nil, 0) for a create that is not a chat, a request already recorded
 // (its first start had its own), a machine that did not negotiate
-// session-mcp, an account whose MCP access is off, or when the connection
-// could not be made: the chat then starts without reet's tools, as before.
+// session-mcp, an account whose MCP access is off, a controller whose public
+// origin is not HTTPS, or when the connection could not be made: the chat then
+// starts without reet's tools, as before. Plain HTTP is refused even on
+// loopback: a machine that reaches the controller another way would be told to
+// send the token to its own localhost, where another program may listen.
 // The token is returned once, here, and is never logged or stored; only its
 // hash is.
 func (s *server) sessionMCPFor(uid int64, agentID, requestID, title string, create terminalproto.Create) (*terminalproto.SessionMCP, int64) {
@@ -42,7 +45,7 @@ func (s *server) sessionMCPFor(uid int64, agentID, requestID, title string, crea
 		return nil, 0
 	}
 	origin := strings.TrimRight(s.publicOrigin(), "/")
-	if origin == "" {
+	if !strings.HasPrefix(strings.ToLower(origin), "https://") {
 		return nil, 0
 	}
 	raw, err := auth.NewToken()

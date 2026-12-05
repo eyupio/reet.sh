@@ -57,3 +57,9 @@ Tests. `TestSessionRequestPassesTheEntryOnlyWhenAsked`, `TestStartPassesReetsMCP
 Not built. A reattached or swapped chat gets no tools (its create is rebuilt on the machine); a pending create re-sent
 after a reconnect is re-sent from its stored parameters, without the server. Whether an agent writes the server it was
 given into its own session store is the agent's: the token ends with the session and within 24 hours.
+
+Review fix (Judge a matched large skill for the agent that will start the stage). `sessionMCPFor` makes no connection
+when the controller's public origin is not HTTPS, loopback HTTP included (`http://localhost:8080` is allowed for
+terminals): a machine that reaches the controller another way would be told to send the token to its own localhost,
+where another local program may listen. The stage then starts without the two tools, as on an older machine. Test: two
+plain-HTTP origins in `TestASessionConnectionIsMadeOnlyWhereItCanBeUsed`.

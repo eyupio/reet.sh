@@ -3,6 +3,7 @@ package api
 import (
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/skillbuddy"
+	"github.com/eyupio/reet.sh/internal/store"
 )
 
 // resolveStageSkills fills stages the person left with no skills from their
@@ -25,7 +26,13 @@ func (s *server) resolveStageSkills(uid int64, objective string, sessions []gaff
 	for i := range sessions {
 		sessions[i].Stages = gaffer.WithVerifyStage(sessions[i].Stages, len(sessions[i].Criteria) > 0)
 	}
-	if crew, err := s.st.GafferCrewFor(uid); err == nil && len(crew.VerifySkills) > 0 {
+	crew, err := s.st.GafferCrewFor(uid)
+	if err == nil {
+		// A stage that names no agent takes its tier's from the saved crew.
+		// A work order's crew has already named its stages' agents.
+		where.crew = crew
+	}
+	if err == nil && len(crew.VerifySkills) > 0 {
 		for i := range sessions {
 			for j := range sessions[i].Stages {
 				if st := &sessions[i].Stages[j]; st.Kind == "verify" && len(st.Skills) == 0 {
@@ -75,10 +82,14 @@ func (s *server) resolveStageSkills(uid int64, objective string, sessions []gaff
 }
 
 // stageWhere is where an outcome's stages will run, as far as it is known when
-// their skills are settled: the machine's alias-resolved host and the
-// outcome's agent. A stage's own Tool wins over tool. Empty where nothing is
+// their skills are settled: the machine's alias-resolved host, the outcome's
+// agent and the person's crew. A stage's agent is what gaffer.StageAgent says:
+// its own Tool, else its tier's in crew, else tool. Empty where nothing is
 // known yet.
-type stageWhere struct{ host, tool string }
+type stageWhere struct {
+	host, tool string
+	crew       store.GafferCrew
+}
 
 // outcomeWhere is the stageWhere of an outcome started in project with tool.
 func (s *server) outcomeWhere(uid int64, project, tool string) stageWhere {
@@ -118,11 +129,7 @@ func (s *server) addStageSkill(uid int64, st *gaffer.OutcomeStageInput, id strin
 		return
 	}
 	if matchedAt != nil && sk.Mode == skillbuddy.ModeInstalled {
-		tool := st.Tool
-		if tool == "" {
-			tool = matchedAt.tool
-		}
-		if s.stageSkillReachOn(uid, matchedAt.host, tool, sk.Name) != "" {
+		if s.stageSkillReachOn(uid, matchedAt.host, gaffer.StageAgent(*st, matchedAt.crew, matchedAt.tool), sk.Name) != "" {
 			return
 		}
 	}

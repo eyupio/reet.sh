@@ -208,6 +208,19 @@ func TestASessionConnectionIsMadeOnlyWhereItCanBeUsed(t *testing.T) {
 	if sent := off.sent(); len(sent) != 1 || sent[0].MCP != nil {
 		t.Fatalf("a stage with MCP access off was sent reet's MCP server: %+v", sent)
 	}
+	// A controller whose public origin is plain HTTP, loopback included, gives
+	// no stage a connection: a machine that reaches it another way would send
+	// the token to its own localhost, where another program may listen.
+	for _, origin := range []string{"http://localhost:8080", "http://127.0.0.1:8080"} {
+		plain := sessionMCPFixture(t, false)
+		if err := plain.srv.ConfigureTerminalOrigin(origin); err != nil {
+			t.Fatal(err)
+		}
+		startStage(t, plain)
+		if sent := plain.sent(); len(sent) != 1 || sent[0].MCP != nil {
+			t.Fatalf("a stage on a controller at %s was sent reet's MCP server: %+v", origin, sent)
+		}
+	}
 	// A create the machine refuses leaves no connection that works.
 	refused := sessionMCPFixture(t, false)
 	refused.mu.Lock()

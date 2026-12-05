@@ -205,8 +205,11 @@ func (s *server) gafferPathwayDelete(w http.ResponseWriter, r *http.Request) {
 
 // gafferPathwaySkills lists what a pathway stage can load for the account: the
 // built-ins that are on and its Active library skills, each with the bytes it
-// adds to a stage's guidance. A skill that cannot be loaded is left out; a
-// failed read is a 500, so no skill is called gone that is not.
+// adds to a stage's guidance. A skill too large to paste, or with files beside
+// its SKILL.md, is listed as a stage holds it: by reference, at the size of the
+// sentence that points the agent at its installed copy. A skill that cannot be
+// loaded is left out; a failed read is a 500, so no skill is called gone that
+// is not.
 func (s *server) gafferPathwaySkills(w http.ResponseWriter, r *http.Request) {
 	uid := s.uid(r)
 	catalogue, err := s.buddyCatalogue(uid)
@@ -240,5 +243,6 @@ func (s *server) gafferPathwaySkills(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"skills": out})
 }
 
-// pathwaySkillLoad loads a skill for the shelf; a test stands in a failing read.
-var pathwaySkillLoad = func(s *server, uid int64, id string) (skillbuddy.Skill, error) { return s.buddyLoad(uid, id) }
+// pathwaySkillLoad loads a skill for the shelf as a stage holds it; a test
+// stands in a failing read.
+var pathwaySkillLoad = func(s *server, uid int64, id string) (skillbuddy.Skill, error) { return s.stageSkill(uid, id) }

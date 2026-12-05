@@ -350,14 +350,10 @@ func TestPathwaySkillsListsWhatAStageCanLoad(t *testing.T) {
 }
 
 // A skill is left out of the shelf only when it cannot be loaded (switched
-// off, too large); a failed read answers 500, so the editor never calls a
-// skill gone that is not.
+// off); a failed read answers 500, so the editor never calls a skill gone that
+// is not.
 func TestPathwaySkillsLeavesOutOnlyWhatCannotLoad(t *testing.T) {
 	st, srv, owner := templateServer(t)
-	base := ""
-	if _, err := st.SaveLibraryContentFor(1, "", store.PrivateSkillWrite{RequestID: strings.Repeat("b", 32), ExpectedBase: &base, Name: "huge", Files: []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte("---\nname: huge\ndescription: Too long\n---\n" + strings.Repeat("x", 13000))}}}); err != nil {
-		t.Fatal(err)
-	}
 	off, err := json.Marshal(buddySystemConfig{Version: 1, Overrides: []skillbuddy.Skill{{ID: "builtin:review", Name: "Review", Source: "builtin", Disabled: true}}})
 	if err != nil {
 		t.Fatal(err)
@@ -366,7 +362,7 @@ func TestPathwaySkillsLeavesOutOnlyWhatCannotLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, got := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/pathways/skills", "")
-	if code != 200 || strings.Contains(got, `"huge"`) || strings.Contains(got, `"builtin:review"`) || !strings.Contains(got, `"builtin:`) {
+	if code != 200 || strings.Contains(got, `"builtin:review"`) || !strings.Contains(got, `"builtin:`) {
 		t.Fatalf("unloadable skills: %d %s", code, got)
 	}
 	was := pathwaySkillLoad
@@ -376,6 +372,50 @@ func TestPathwaySkillsLeavesOutOnlyWhatCannotLoad(t *testing.T) {
 	}
 	if code, got := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/pathways/skills", ""); code != 500 || strings.Contains(got, "skills\":") {
 		t.Fatalf("a failed read: %d %s", code, got)
+	}
+}
+
+// A skill too large to paste, or with files beside its SKILL.md, is on the
+// shelf: a pathway saves it and a stage holds it by reference, so it counts
+// the bytes of the sentence that points the agent at its installed copy.
+func TestPathwaySkillsListALargeSkillAtItsByReferenceSize(t *testing.T) {
+	st, srv, owner := templateServer(t)
+	base := ""
+	if _, err := st.SaveLibraryContentFor(1, "", store.PrivateSkillWrite{RequestID: strings.Repeat("b", 32), ExpectedBase: &base, Name: "huge", Files: []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte("---\nname: huge\ndescription: Too long\n---\n" + strings.Repeat("x", 13000))}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveLibraryContentFor(1, "", store.PrivateSkillWrite{RequestID: strings.Repeat("c", 32), ExpectedBase: &base, Name: "bundled", Files: []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte("---\nname: bundled\ndescription: Has notes\n---\n" + strings.Repeat("y", 4000))}, {Path: "notes.md", Data: []byte("Notes.\n")}}}); err != nil {
+		t.Fatal(err)
+	}
+	code, got := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/pathways/skills", "")
+	if code != 200 {
+		t.Fatalf("skills: %d %s", code, got)
+	}
+	var out struct {
+		Skills []struct {
+			ID, Name string
+			Bytes    int
+		}
+	}
+	if err := json.Unmarshal([]byte(got), &out); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, row := range out.Skills {
+		if row.Name != "huge" && row.Name != "bundled" {
+			continue
+		}
+		seen[row.Name] = true
+		sk, err := (&server{st: st}).stageSkill(1, row.ID)
+		if err != nil || sk.Mode != skillbuddy.ModeInstalled {
+			t.Fatalf("%s on a stage: %+v %v", row.Name, sk, err)
+		}
+		if want := len(skillbuddy.Prompt(sk)); row.Bytes != want || row.Bytes > 1000 {
+			t.Fatalf("%s counts %d bytes, want its by-reference sentence's %d", row.Name, row.Bytes, want)
+		}
+	}
+	if !seen["huge"] || !seen["bundled"] {
+		t.Fatalf("a large or multi-file skill is missing from the shelf: %s", got)
 	}
 }
 

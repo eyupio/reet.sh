@@ -76,3 +76,17 @@ stage's own `Tool`, else the outcome's, and is otherwise skipped as a skill that
 attached unchecked (`skillbuddy.PinnedReason`, new, tells it apart): its stage's agent may be chosen later and the
 launch judges it. With no machine or agent known yet, a matched large skill is skipped. Pathway and crew saves accept a
 large or multi-file skill, since the launch check covers reach. Test: `TestAMatchedLargeSkillIsAttachedOnlyWhereItsAgentCanReadIt`.
+
+Second review fix (Judge a matched large skill for the agent that will start the stage). At approval a stage that
+takes its agent from a crew tier has no `Tool` yet, so the reach of a matched large skill was judged for the outcome's
+agent, not the tier's. `gaffer.StageAgent(stage, crew, tool)` (new, beside `DefaultStageTier`) names the agent a start
+gives a stage: its own `Tool`, else its tier's (its kind's default tier when it names none) from the crew, else the
+outcome's. `stageWhere` carries the saved crew (`resolveStageSkills` reads it), and `addStageSkill` judges reach for
+`StageAgent`. A work order's crew is already on its stages' `Tool` (`applyWorkOrderCrew` runs before
+`resolveStageSkills`), and a template launch loads its own skills without the resolver, so the saved crew is the only
+crew this needs. The pathway shelf (`pathwaySkillLoad`) now uses `stageSkill`, not `buddyLoad`: a SKILL.md over 12,000
+bytes or a multi-file skill is listed, at the size of the sentence that names its installed copy (about 300 bytes), as
+a pathway save accepts it and a stage holds it; the line above that says the shelf keeps `buddyLoad` no longer holds.
+Tests: `TestStageAgentIsTheAgentTheStartGivesTheStage` (gaffer, against `outcomePieces`),
+`TestAMatchedLargeSkillIsJudgedForTheAgentItsStageStartsWith`, `TestPathwaySkillsListALargeSkillAtItsByReferenceSize`
+(api).

@@ -302,6 +302,25 @@ func DefaultStageTier(kind string) string {
 	return "light"
 }
 
+// StageAgent is the agent a stage will start with, as a start settles it:
+// the stage's own, else its tier's (its kind's default tier when it names
+// none) from crew, else the outcome's tool. A caller judging what that agent
+// can read before the start asks this rather than the stage's Tool, which is
+// empty for a stage that takes its agent from the crew.
+func StageAgent(stage OutcomeStageInput, crew store.GafferCrew, tool string) string {
+	if stage.Tool != "" {
+		return stage.Tool
+	}
+	tier := stage.Tier
+	if tier == "" {
+		tier = DefaultStageTier(stage.Kind)
+	}
+	if member := crew.Tier(tier); member.Tool != "" {
+		return member.Tool
+	}
+	return tool
+}
+
 // StageKinds is the order a pipeline runs in. A pipeline may leave stages
 // out, never reorder them.
 // StageKinds is the canonical skillbuddy stage list, kept as an alias for

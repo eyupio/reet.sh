@@ -664,3 +664,61 @@ func TestCaptureIgnoresFinishedRequestsOfAnEarlierItem(t *testing.T) {
 		t.Fatalf("requests for local/demo by state: %v", counts)
 	}
 }
+
+// When the machine has failed to send a copy three times, the page says why,
+// and for a copy reet could not read, what in it stopped that.
+func TestCaptureProblemSaysWhy(t *testing.T) {
+	s, uid, agent, _ := observationFixture(t)
+	if err := s.SetAgentSkillsProtocolFor(uid, agent.ID, CurrentSkillsProtocol); err != nil {
+		t.Fatal(err)
+	}
+	m, err := skillbundle.FromContents(machineImportFixture(t).Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportOf(t, s, uid, agent.ID, time.Now(), unknownOn("demo", m.Digest))
+	kept, err := s.KeepNewSkillsFor(uid, []string{"demo"}, SkillActive, "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := kept[0]
+	grant, err := s.PrepareContentObservationFor(uid, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := observationReport(grant)
+	report.Scopes[0].Complete = false
+	report.Scopes[0].Skills[0].Complete = false
+	report.Scopes[0].Skills[0].Digest = ""
+	report.Scopes[0].Skills[0].Issues = []string{"symlink"}
+	if err = s.RecordContentObservationFor(uid, agent.ID, report); err != nil {
+		t.Fatal(err)
+	}
+	instance := strings.Repeat("a", 48)
+	if _, err = s.ClaimRemoteImportFor(uid, agent.ID, instance); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < libraryCaptureAttempts; i++ {
+		if err = s.RequestSkillCaptureFor(uid, k.Item, k.AgentID, k.Folder+"/"+k.Name); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		if err = s.db.QueryRow(`SELECT id FROM machine_import_requests WHERE user_id=? AND state NOT IN ('failed','expired','cancelled')`, uid).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.FailRemoteImportFor(uid, agent.ID, id, instance, "capture_failed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = s.RequestSkillCaptureFor(uid, k.Item, k.AgentID, k.Folder+"/"+k.Name); err != nil {
+		t.Fatal(err)
+	}
+	var problem string
+	if err = s.db.QueryRow(`SELECT copy_problem FROM library_items WHERE user_id=? AND id=?`, uid, k.Item).Scan(&problem); err != nil {
+		t.Fatal(err)
+	}
+	want := "laptop did not send its files after 3 tries: reet couldn't read it (it holds a link)"
+	if problem != want {
+		t.Fatalf("copy problem %q, want %q", problem, want)
+	}
+}

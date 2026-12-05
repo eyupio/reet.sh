@@ -423,6 +423,24 @@ func TestReconcileReplacesEditedCopy(t *testing.T) {
 	}
 }
 
+// A copy reet cannot read is replaced all the same, and the page says why it
+// could not be read: here, a link inside it.
+func TestReconcileSaysWhyACopyCouldNotBeRead(t *testing.T) {
+	home := t.TempDir()
+	a, aFiles := skillBundle(t, "alpha", "first")
+	stub := &stubBundles{files: map[string][]skillbundle.ContentFile{"alpha": aFiles}}
+	d := store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}}
+	_, installed := reconcileSkills(context.Background(), home, d, map[string]string{}, stub.fetch, reconcileNow.Add(-time.Hour))
+	live := filepath.Join(home, ".agents", "skills", "alpha")
+	mkdirs(t, live, "docs")
+	symlink(t, "/etc", filepath.Join(live, "docs", "latest"))
+	dateTree(t, live, reconcileNow.Add(-2*time.Minute))
+	rep, _ := reconcileSkills(context.Background(), home, d, installed, stub.fetch, reconcileNow)
+	if e := entryOf(t, rep, "~/.agents/skills", "alpha"); e.State != "edited" || e.Detail != "reet could not read this copy: it holds a link at docs/latest" {
+		t.Fatalf("%+v", e)
+	}
+}
+
 const (
 	settlingSentence      = "Changed on this machine less than a minute ago. reet replaces it with your library's copy once it has been still for a minute."
 	keepsChangingSentence = "Changed again on this machine after reet replaced it. Press Retry to replace it once more (the changed copy is backed up first), or stop whatever writes into this skill's folder."

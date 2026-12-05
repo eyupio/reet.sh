@@ -513,6 +513,9 @@ func (r *reconciler) activeSkill(f *folderRun, a store.DesiredSkill, matches []s
 			e := store.SkillReportEntry{Folder: f.label, Name: name, State: "edited", Digest: a.Digest, Backup: r.tilde(dest)}
 			if was.all == "" {
 				e.Detail = "reet could not read this copy"
+				if was.why != "" {
+					e.Detail += ": " + was.why
+				}
 			}
 			edits = append(edits, e)
 			r.tell(e)

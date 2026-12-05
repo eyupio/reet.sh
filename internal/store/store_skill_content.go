@@ -2,12 +2,14 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/eyupio/reet.sh/internal/contentobs"
 	"github.com/eyupio/reet.sh/internal/ref"
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 )
@@ -331,7 +333,11 @@ func (s *Store) RequestSkillCaptureFor(uid int64, item, agentID, p string) error
 		return nil
 	}
 	if ended >= libraryCaptureAttempts {
-		return s.SetSkillCopyProblemFor(uid, item, fmt.Sprintf("%s did not send its files after %d tries", host, ended))
+		problem := fmt.Sprintf("%s did not send its files after %d tries", host, ended)
+		if why := s.captureFailureWhy(uid, agentID, kind, skill, slug); why != "" {
+			problem += ": " + why
+		}
+		return s.SetSkillCopyProblemFor(uid, item, problem)
 	}
 	// A skill copied from a machine is a machine skill, whatever it was
 	// before reet knew where it came from.
@@ -341,6 +347,39 @@ func (s *Store) RequestSkillCaptureFor(uid int64, item, agentID, p string) error
 	key := "capture_" + secretHash(skill+"\x00"+string(rune('0'+ended)))
 	_, err = s.CreateRemoteImportFor(uid, RemoteImportCreate{RequestKey: key, AgentID: agentID, EnvironmentID: environment, Name: slug, SyncSkillID: skill})
 	return err
+}
+
+// captureFailureWhy words the newest failed capture of a skill, and for a
+// copy reet could not read, adds in brackets what in it stopped that, as the
+// machine's last content observation of that agent's folder reported it. It
+// returns "" when no capture failed with a reason.
+func (s *Store) captureFailureWhy(uid int64, agentID, kind, skill, slug string) string {
+	var code string
+	err := s.db.QueryRow(`SELECT COALESCE(json_extract(data,'$.error'),'') FROM machine_import_requests WHERE user_id=? AND state='failed' AND json_extract(data,'$.syncSkillId')=? ORDER BY created_at DESC LIMIT 1`, uid, skill).Scan(&code)
+	if err != nil {
+		return ""
+	}
+	why := remoteImportFailure[code]
+	if why == "" {
+		why = "it could not be read"
+	}
+	if code != "capture_failed" {
+		return why
+	}
+	var raw string
+	if err = s.db.QueryRow(`SELECT skills FROM content_observation_scopes WHERE agent_id=? AND user_id=? AND agent=? AND project=''`, agentID, uid, kind).Scan(&raw); err != nil {
+		return why
+	}
+	var skills []contentobs.Skill
+	if json.Unmarshal([]byte(raw), &skills) != nil {
+		return why
+	}
+	for _, sk := range skills {
+		if sk.Name == slug && len(sk.Issues) > 0 {
+			return why + " (" + skillbundle.IssueWords(sk.Issues[0], "") + ")"
+		}
+	}
+	return why
 }
 
 // SetSkillContentFor saves files as a new revision of a library skill and

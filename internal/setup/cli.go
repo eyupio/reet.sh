@@ -39,7 +39,7 @@ func Run(args []string, out io.Writer, remote ...ProfileRemote) error {
        reet setup fetch --s3 [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR]
        reet setup remote (list [--json] | test [--json] | delete --yes [--json] SNAPSHOT | prune --keep N [--apply] [--json])
        reet setup profile (save [--exclude-kind KIND] [--exclude-source PATH] [--json] [--dir DIR] [--password-file FILE] NAME SNAPSHOT | list [--json] [--dir DIR] | show [--json] [--dir DIR] [--revision N] NAME | remove [--yes] [--dir DIR] NAME | rename [--dir DIR] OLD NEW | push [--server URL] [--token TOKEN] NAME | pull [--server URL] [--token TOKEN] NAME)
-       reet setup prune --keep N [--apply] [--json] [--dir DIR]
+       reet setup prune [--keep N] [--journals-older-than DAYS] [--apply] [--json] [--dir DIR]
        reet setup support [--json]
 
 Discover known agent setup locations and executables locally.
@@ -940,18 +940,31 @@ func runPrune(args []string, out io.Writer) error {
 	apply := f.Bool("apply", false, "delete the planned snapshots; default is a dry run")
 	asJSON := f.Bool("json", false, "write a versioned JSON prune result")
 	dir := f.String("dir", "", "prune snapshots here (default REET_SETUP_DIR or the user config directory)")
+	journalDays := f.Int("journals-older-than", 0, "also remove undone restore journals, and finished ones older than this many days (0 leaves journals alone)")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
 	}
-	if f.NArg() != 0 || *keep < 1 {
-		return fmt.Errorf("usage: reet setup prune --keep N [--apply] [--json] [--dir DIR]")
+	if f.NArg() != 0 || *journalDays < 0 || (*keep < 1 && *journalDays < 1) {
+		return fmt.Errorf("usage: reet setup prune [--keep N] [--journals-older-than DAYS] [--apply] [--json] [--dir DIR]")
 	}
-	result, err := PruneSetupSnapshots(*dir, *keep, *apply)
-	if err != nil {
-		return err
+	var result SetupPruneResult
+	if *keep >= 1 {
+		var err error
+		if result, err = PruneSetupSnapshots(*dir, *keep, *apply); err != nil {
+			return err
+		}
+	} else {
+		result = SetupPruneResult{SchemaVersion: setupPruneSchemaVersion, Dir: *dir, Applied: *apply, Protected: []SetupPruneProtected{}, WouldRemove: []string{}, Removed: []string{}, Limitations: []string{}}
+	}
+	if *journalDays > 0 {
+		journals, err := PruneRestoreJournals(*dir, time.Duration(*journalDays)*24*time.Hour, *apply)
+		if err != nil {
+			return err
+		}
+		result.Journals = journals
 	}
 	if *asJSON {
 		return writeJSON(out, result)

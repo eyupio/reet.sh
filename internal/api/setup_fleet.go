@@ -719,6 +719,9 @@ func (s *server) setupBatchUndo(w http.ResponseWriter, r *http.Request) {
 	s.event(uid, eventSource(r), "setup-batch-undo", "", detail)
 	if result.State != terminalproto.SetupOK {
 		status, code, sentence := setupRefusal(result.Reason, result.Agent, result.Name)
+		if result.Reason == terminalproto.SetupReasonWrite || result.Reason == terminalproto.SetupReasonDamaged {
+			status, code, sentence = http.StatusBadGateway, "setup_undo_incomplete", "Some files on that machine could not be put back. Press Undo again to finish. If it keeps failing, run reet setup journals there."
+		}
 		writeErrCode(w, status, code, "", sentence, "")
 		return
 	}

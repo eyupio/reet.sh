@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
+	"time"
 )
 
 const setupPruneSchemaVersion = 1
@@ -24,6 +27,7 @@ type SetupPruneResult struct {
 	Protected     []SetupPruneProtected `json:"protected,omitempty"`
 	WouldRemove   []string              `json:"would_remove,omitempty"`
 	Removed       []string              `json:"removed,omitempty"`
+	Journals      []string              `json:"journals,omitempty"`
 	Limitations   []string              `json:"limitations"`
 }
 
@@ -80,7 +84,11 @@ func renderSetupPrune(out io.Writer, result SetupPruneResult) error {
 	if result.Applied {
 		mode = "Removed"
 	}
-	if _, err := fmt.Fprintf(out, "Setup snapshot prune (%s)\n  %d total, keeping %d new\n", result.Dir, result.Total, result.Keep); err != nil {
+	if result.Keep > 0 {
+		if _, err := fmt.Fprintf(out, "Setup snapshot prune (%s)\n  %d total, keeping %d new\n", result.Dir, result.Total, result.Keep); err != nil {
+			return err
+		}
+	} else if _, err := fmt.Fprintln(out, "Setup journal prune"); err != nil {
 		return err
 	}
 	for _, path := range result.WouldRemove {
@@ -98,7 +106,16 @@ func renderSetupPrune(out io.Writer, result SetupPruneResult) error {
 			return err
 		}
 	}
-	if len(result.WouldRemove) == 0 && len(result.Removed) == 0 {
+	for _, path := range result.Journals {
+		verb := "would remove journal"
+		if result.Applied {
+			verb = "removed journal"
+		}
+		if _, err := fmt.Fprintf(out, "  %s %q\n", verb, path); err != nil {
+			return err
+		}
+	}
+	if len(result.WouldRemove) == 0 && len(result.Removed) == 0 && len(result.Journals) == 0 {
 		if _, err := fmt.Fprintln(out, "Nothing to prune."); err != nil {
 			return err
 		}
@@ -107,6 +124,56 @@ func renderSetupPrune(out io.Writer, result SetupPruneResult) error {
 		if _, err := fmt.Fprintf(out, "\n%s\n", note); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// PruneRestoreJournals plans or removes restore journals, each with its rollback copies, that are no longer needed:
+// undone ones, and completed or failed ones that finished more than olderThan ago. A journal of an undo that failed
+// part way is kept, as it is the only way to finish it.
+func PruneRestoreJournals(dir string, olderThan time.Duration, apply bool) ([]string, error) {
+	list, err := ListRestoreJournals(dir)
+	if err != nil {
+		return nil, err
+	}
+	removed := []string{}
+	now := time.Now().UTC()
+	for _, journal := range list.Journals {
+		finished := journal.StartedAt
+		if journal.FinishedAt != nil {
+			finished = *journal.FinishedAt
+		}
+		switch journal.State {
+		case "rolled_back":
+		case "completed", "failed":
+			if now.Sub(finished) <= olderThan {
+				continue
+			}
+		default:
+			continue
+		}
+		if apply {
+			if err := removeRestoreJournal(journal.Path); err != nil {
+				return removed, err
+			}
+		}
+		removed = append(removed, journal.Path)
+	}
+	return removed, nil
+}
+
+func removeRestoreJournal(path string) error {
+	copies, err := filepath.Glob(filepath.Join(filepath.Dir(path), strings.TrimSuffix(filepath.Base(path), ".json")+"-*.bak"))
+	if err != nil {
+		return err
+	}
+	for _, copyPath := range copies {
+		if err := os.Remove(copyPath); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove %q: %w", copyPath, err)
+		}
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove %q: %w", path, err)
 	}
 	return nil
 }

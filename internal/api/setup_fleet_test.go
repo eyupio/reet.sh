@@ -678,3 +678,45 @@ func TestSetupFleetSaysWhenAMachineRunsWindows(t *testing.T) {
 		t.Fatalf("windows source: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestSetupFleetUndoThatStopsPartWayCanBePressedAgain(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	f.connect(t, 0, machine(planFor(false)))
+	var mu sync.Mutex
+	failures := []string{terminalproto.SetupReasonWrite, terminalproto.SetupReasonDamaged}
+	f.connect(t, 1, func(in terminalproto.SetupFleet) terminalproto.SetupFleetResult {
+		if in.Op == terminalproto.SetupOpRollback {
+			mu.Lock()
+			defer mu.Unlock()
+			if len(failures) > 0 {
+				reason := failures[0]
+				failures = failures[1:]
+				return terminalproto.SetupFleetResult{Op: in.Op, State: terminalproto.SetupFailed, Reason: reason}
+			}
+		}
+		return machine(planFor(false))(in)
+	})
+	review := f.review(t, 0, 1)
+	code, batch, body := f.start(t, "setup_request_00040", review.ReadID, "", 1)
+	if code != http.StatusCreated {
+		t.Fatalf("start: %d %s", code, body)
+	}
+	f.wait(t, batch.ID, store.SoftwareBatchDone)
+	undo := "/api/v2/setup/fleet/batches/" + batch.ID + "/members/0/undo"
+	for i := 0; i < 2; i++ {
+		w := f.request(t, f.cookie, http.MethodPost, undo, "")
+		if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "setup_undo_incomplete") ||
+			!strings.Contains(w.Body.String(), "Press Undo again to finish. If it keeps failing, run reet setup journals there.") {
+			t.Fatalf("undo that stopped part way (%d): %d %s", i, w.Code, w.Body.String())
+		}
+		if b, _ := f.st.SetupBatchFor(f.uid, batch.ID); b.Members[0].UndoneAt != 0 {
+			t.Fatal("an undo that stopped part way was recorded as done")
+		}
+	}
+	if w := f.request(t, f.cookie, http.MethodPost, undo, ""); w.Code != http.StatusOK {
+		t.Fatalf("the second press: %d %s", w.Code, w.Body.String())
+	}
+	if b, _ := f.st.SetupBatchFor(f.uid, batch.ID); b.Members[0].UndoneAt == 0 {
+		t.Fatal("the finished undo was not recorded")
+	}
+}

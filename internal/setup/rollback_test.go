@@ -175,3 +175,67 @@ func TestRollbackRestoreCLI(t *testing.T) {
 		t.Fatal("rollback without a journal was accepted")
 	}
 }
+
+func TestRollbackCanBeFinishedAfterItFailedPartWay(t *testing.T) {
+	selection, report, home, claude := rollbackFixture(t)
+	codex := filepath.Join(home, ".codex", "config.toml")
+	writeConfig(t, codex, "model = 'KEEP-CODEX'\n")
+	report, err := discover(fixtureWithHome(t, home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := planForSelection(t, selection, report)
+	result, err := ApplyRestorePlan(plan, RestoreApplyOptions{JournalDir: t.TempDir(), Conflict: "replace"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Replaced) != 2 {
+		t.Fatalf("both files should be replaced: %+v", result)
+	}
+	journal, _, err := loadRestoreJournal(result.JournalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The undo works from the last action backwards, so break the first action's directory: the rest is put back
+	// first and the undo stops part way. A symlinked directory stops a write even for root.
+	broken := filepath.Dir(journal.Actions[0].Destination)
+	aside := broken + ".aside"
+	if err := os.Rename(broken, aside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(aside, broken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RollbackJournal(result.JournalPath, RestoreRollbackOptions{}); err == nil {
+		t.Fatal("the undo should fail while a directory cannot be written")
+	}
+	failed, _, err := loadRestoreJournal(result.JournalPath)
+	if err != nil || failed.State != "rollback_failed" {
+		t.Fatalf("journal state after the failure: %+v %v", failed, err)
+	}
+	if failed.Actions[0].State != "replaced" || failed.Actions[0].Error == "" || failed.Actions[1].State != "rolled_back" {
+		t.Fatalf("the failure should keep the failed action's own state and the finished one: %+v", failed.Actions)
+	}
+	if err := os.Remove(broken); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(aside, broken); err != nil {
+		t.Fatal(err)
+	}
+	finished, err := RollbackJournal(result.JournalPath, RestoreRollbackOptions{})
+	if err != nil {
+		t.Fatalf("the undo could not be finished: %v", err)
+	}
+	if len(finished.Restored) != 1 {
+		t.Fatalf("only the file left over should be put back this time: %+v", finished)
+	}
+	for path, want := range map[string]string{claude: `{"model":"KEEP-CLAUDE"}`, codex: "model = 'KEEP-CODEX'\n"} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != want {
+			t.Fatalf("%s holds %q (%v), want %q", path, data, err, want)
+		}
+	}
+	done, _, err := loadRestoreJournal(result.JournalPath)
+	if err != nil || done.State != "rolled_back" {
+		t.Fatalf("journal state after finishing: %+v %v", done, err)
+	}
+}

@@ -103,7 +103,7 @@ func rollbackJournal(journalPath string, journal restoreJournal, opts RestoreRol
 		result.CompletedAt = time.Now().UTC()
 		return result, nil
 	}
-	if journal.State != "completed" {
+	if journal.State != "completed" && journal.State != "rollback_failed" {
 		return RestoreRollbackResult{}, fmt.Errorf("the restore journal is %s, not a completed apply", journal.State)
 	}
 	journalDir := filepath.Clean(filepath.Dir(journalPath))
@@ -111,6 +111,9 @@ func rollbackJournal(journalPath string, journal restoreJournal, opts RestoreRol
 	for i, action := range journal.Actions {
 		switch action.State {
 		case "created", "replaced":
+		case "rolled_back":
+			// Put back by an earlier undo that stopped part way.
+			continue
 		case "skipped":
 			result.Skipped = append(result.Skipped, action.Destination)
 			continue
@@ -194,7 +197,6 @@ func rollbackJournal(journalPath string, journal restoreJournal, opts RestoreRol
 
 func rollbackFailure(journalPath string, journal restoreJournal, target rollbackTarget, cause error) (RestoreRollbackResult, error) {
 	journal.State = "rollback_failed"
-	journal.Actions[target.index].State = "rollback_failed"
 	journal.Actions[target.index].Error = cause.Error()
 	finished := time.Now().UTC()
 	journal.FinishedAt = &finished

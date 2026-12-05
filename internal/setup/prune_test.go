@@ -104,3 +104,56 @@ func TestSetupPruneCLI(t *testing.T) {
 		t.Fatal("CLI prune did not remove oldest")
 	}
 }
+
+func TestPruneRestoreJournalsRemovesUndoneAndOldOnes(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	mk := func(name, state string, finished time.Time) (string, string) {
+		path := filepath.Join(dir, "restore-"+name+".json")
+		journal := restoreJournal{
+			SchemaVersion: restoreJournalSchemaVersion, SnapshotID: name, PlanFingerprint: "test", State: state,
+			StartedAt: finished, FinishedAt: &finished,
+			Actions: []restoreJournalAction{{Destination: "/tmp/" + name, State: "replaced", Backup: restoreBackupPath(path, 0)}},
+		}
+		if err := writeRestoreJournal(path, journal); err != nil {
+			t.Fatal(err)
+		}
+		bak := restoreBackupPath(path, 0)
+		if err := os.WriteFile(bak, []byte("copy"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path, bak
+	}
+	undone, undoneBak := mk("undone", "rolled_back", now.Add(-24*time.Hour))
+	old, oldBak := mk("old", "completed", now.Add(-100*24*time.Hour))
+	fresh, freshBak := mk("fresh", "completed", now)
+	// Not a journal state to clear: a failed undo still holds the only way back.
+	stuck, stuckBak := mk("stuck", "rollback_failed", now.Add(-200*24*time.Hour))
+
+	dry, err := PruneRestoreJournals(dir, 90*24*time.Hour, false)
+	if err != nil || len(dry) != 2 {
+		t.Fatalf("a dry run should name two journals: %v %v", dry, err)
+	}
+	for _, p := range []string{undone, undoneBak, old, oldBak} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("a dry run removed %s", p)
+		}
+	}
+	removed, err := PruneRestoreJournals(dir, 90*24*time.Hour, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(removed) != 2 {
+		t.Fatalf("removed %v", removed)
+	}
+	for _, p := range []string{undone, undoneBak, old, oldBak} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s should be gone (%v)", p, err)
+		}
+	}
+	for _, p := range []string{fresh, freshBak, stuck, stuckBak} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("%s should remain: %v", p, err)
+		}
+	}
+}

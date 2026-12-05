@@ -146,6 +146,8 @@ func setupFleet(home string, req terminalproto.SetupFleet) terminalproto.SetupFl
 			return fail(err)
 		}
 		out.Journal, out.Fingerprint = journal, req.Fingerprint
+		// Old journals are housekeeping: a failure to clear them must not fail a copy that worked.
+		_, _ = setup.PruneRestoreJournals(journals, 90*24*time.Hour, true)
 	case terminalproto.SetupOpRollback:
 		if _, err := setup.RollbackFleet(journals, req.Journal); err != nil {
 			return fail(err)

@@ -355,6 +355,7 @@ export function setupErrorMessage(error: unknown, fallback: string): string {
     case 'setup_undo_done': return 'That copy was already undone.'
     case 'setup_undo_unavailable': return 'That machine has no applied copy to undo.'
     case 'setup_changed': return 'A file on that machine changed after the copy, so reet left it alone. Nothing was changed.'
+    case 'setup_undo_incomplete': return 'Some files on that machine could not be put back. Press Undo again to finish. If it keeps failing, run reet setup journals there.'
     case 'setup_no_journal': return "That machine no longer has the copy's journal, so it can't be undone from here."
   }
   return message || fallback

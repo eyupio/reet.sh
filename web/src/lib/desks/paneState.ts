@@ -94,7 +94,7 @@ export const PANE_CARDS: Record<Exclude<PaneState, 'live'>, CardRow> = {
   empty: { tag: 'Not started', heading: c => `${where(c)} · ${c.dir}`, body: () => '', actions: () => [{ label: 'Start', kind: 'start' }] },
 }
 
-const AGENTS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', cline: 'Cline', opencode: 'OpenCode', antigravity: 'Google Antigravity (AGY)' }
+const AGENTS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', cline: 'Cline', opencode: 'OpenCode', antigravity: 'Google Antigravity (AGY)', copilot: 'GitHub Copilot' }
 /** The agent's name as people know it; `The agent` when the session is no longer listed. */
 export const agentName = (tool: string | undefined) => (tool ? AGENTS[tool] ?? tool : 'The agent')
 

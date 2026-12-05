@@ -124,5 +124,6 @@ test('a folder is shown from home', () => {
 test('agent names', () => {
   assert.equal(p.agentName('claude'), 'Claude Code')
   assert.equal(p.agentName(undefined), 'The agent')
+  assert.equal(p.agentName('copilot'), 'GitHub Copilot')
   assert.equal(p.agentName('other'), 'other')
 })

@@ -8,11 +8,6 @@ import type { TerminalMachine } from './terminal/api'
 // connector (docs/terminal-launch.md), which both check again; nothing here says an agent is signed in or working.
 
 export const MAX_PROMPT_BYTES = 8000
-export const TOOLS: { id: string; name: string }[] = [
-  { id: 'claude', name: 'Claude Code' },
-  { id: 'codex', name: 'Codex' },
-  { id: 'opencode', name: 'OpenCode' },
-]
 // These take the prompt as an operand and could read a one-word prompt as a subcommand.
 const NEEDS_TWO_WORDS = new Set(['claude', 'codex', 'cline'])
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}$/

@@ -526,15 +526,11 @@ func TestBuiltinSkillsServedPublicly(t *testing.T) {
 	}
 }
 
-// The index of a page says which of its files are executable, so a copy made from it can run them; a page with none
-// carries no such field.
-func TestHostedIndexNamesTheExecutableFiles(t *testing.T) {
-	srv, st := newAccountsSrvStore(t, "")
-	alice, _ := st.CreateUser("author@example.com", "Author", "member", "hash")
-	if err := st.ClaimPublishingUsername(alice.ID, "alice"); err != nil {
-		t.Fatal(err)
-	}
-	agent, _, err := st.EnrollSyncAgent(alice.ID, "laptop", "test")
+// keptSkillWithAScript keeps a machine's skill "demo" for uid, one of whose files is an executable script, and returns
+// its library item. It is not published.
+func keptSkillWithAScript(t *testing.T, st *store.Store, uid int64) string {
+	t.Helper()
+	agent, _, err := st.EnrollSyncAgent(uid, "laptop", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -546,18 +542,18 @@ func TestHostedIndexNamesTheExecutableFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = st.TouchEnvironmentFor(alice.ID, "laptop", "agents", "", ""); err != nil {
+	if err = st.TouchEnvironmentFor(uid, "laptop", "agents", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err = st.RecordInventoryFor(alice.ID, store.EnvironmentIDFor(alice.ID, "laptop", "agents", ""), true, store.MachineInfo{}); err != nil {
+	if err = st.RecordInventoryFor(uid, store.EnvironmentIDFor(uid, "laptop", "agents", ""), true, store.MachineInfo{}); err != nil {
 		t.Fatal(err)
 	}
 	base := ""
-	out, err := st.SaveMachineSkillImportFor(alice.ID, agent.ID, store.MachineSkillImport{SchemaVersion: 1, RequestID: "machine_import_000001", ExpectedBase: &base, Agent: "agents", Name: "demo", Digest: m.Digest, Files: files})
+	out, err := st.SaveMachineSkillImportFor(uid, agent.ID, store.MachineSkillImport{SchemaVersion: 1, RequestID: "machine_import_000001", ExpectedBase: &base, Agent: "agents", Name: "demo", Digest: m.Digest, Files: files})
 	if err != nil {
 		t.Fatal(err)
 	}
-	library, err := st.LibraryFor(alice.ID)
+	library, err := st.LibraryFor(uid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,10 +566,22 @@ func TestHostedIndexNamesTheExecutableFiles(t *testing.T) {
 	if item == "" {
 		t.Fatal("the kept skill is not in the library")
 	}
-	if _, err = st.PublishSkillFor(alice.ID, item, true); err != nil {
+	return item
+}
+
+// The index of a page says which of its files are executable, so a copy made from it can run them; a page with none
+// carries no such field.
+func TestHostedIndexNamesTheExecutableFiles(t *testing.T) {
+	srv, st := newAccountsSrvStore(t, "")
+	alice, _ := st.CreateUser("author@example.com", "Author", "member", "hash")
+	if err := st.ClaimPublishingUsername(alice.ID, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = st.SaveHostedSkill(alice.ID, store.HostedSkill{Slug: "plain", Content: "---\nname: plain\ndescription: d\n---\nbody\n", Published: true}); err != nil {
+	item := keptSkillWithAScript(t, st, alice.ID)
+	if _, err := st.PublishSkillFor(alice.ID, item, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveHostedSkill(alice.ID, store.HostedSkill{Slug: "plain", Content: "---\nname: plain\ndescription: d\n---\nbody\n", Published: true}); err != nil {
 		t.Fatal(err)
 	}
 	index := func(slug string) string {
@@ -589,7 +597,7 @@ func TestHostedIndexNamesTheExecutableFiles(t *testing.T) {
 			Executable []string
 		}
 	}
-	if err = json.Unmarshal([]byte(index("demo")), &got); err != nil || len(got.Skills) != 1 || strings.Join(got.Skills[0].Executable, ",") != "scripts/run.sh" || len(got.Skills[0].Files) != 2 {
+	if err := json.Unmarshal([]byte(index("demo")), &got); err != nil || len(got.Skills) != 1 || strings.Join(got.Skills[0].Executable, ",") != "scripts/run.sh" || len(got.Skills[0].Files) != 2 {
 		t.Fatalf("index = %s", index("demo"))
 	}
 	if strings.Contains(index("plain"), "executable") {

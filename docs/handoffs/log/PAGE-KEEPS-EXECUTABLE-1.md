@@ -14,15 +14,17 @@ What changed.
   built-in skill, and a page with no script, have no such field.
 - `wellKnown` (`internal/skillfetch/fetch.go`) reads `executable` and marks those files. A name that is not among
   `files` is ignored, and an index without the field reads as before.
+- The index of a public list (`listIndexEntries`) carries the same `executable` field for each hosted skill, omitted when
+  empty. A list's skills are fetched from their own pages, so `wellKnown` is the only reader and needed no change.
 
 Checked.
 
 - `TestPublishedFilesKeepExecutable` (store), `TestFetchWellKnownKeepsExecutable` (skillfetch) and
   `TestHostedIndexNamesTheExecutableFiles` (api, also checks a page with no script has no field) failed first, on the
   modes being false and the field missing, and pass.
+- `TestListIndexNamesTheExecutableFiles` failed with an empty field for `demo` and passes; the skill with no script names
+  none, and the entry equals the skill's own.
 
 Not checked.
 
-- The index of a public list (`listIndexEntries`) still names files only, so a skill added through a list address does
-  not carry modes.
 - Not tried against a real `npx skills` client, which ignores the field.

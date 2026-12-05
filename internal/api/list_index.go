@@ -23,6 +23,7 @@ const maxListIndexSkills = 200
 type listIndexEntry struct {
 	Name, Description string
 	Files             []string // nil unless the entries were asked for with their files
+	Executable        []string // the files that are scripts, with Files; empty for none
 	Username          string
 }
 
@@ -85,8 +86,15 @@ func (s *server) listIndexEntries(r *http.Request, skills []store.ListSkill, wit
 		if !store.ValidHostedName(sk.Slug) || strings.TrimSpace(sk.Description) == "" {
 			continue
 		}
+		var exec []string
+		if _, builtin := builtinSkill(username, sk.Slug); withFiles && !builtin {
+			// The same field the skill's own index carries, so a copy made through the list keeps its scripts runnable.
+			if exec, err = s.st.PublishedHostedExecutable(username, sk.Slug); err != nil {
+				return nil, err
+			}
+		}
 		taken[sk.Slug] = true
-		entries = append(entries, listIndexEntry{Name: sk.Slug, Description: sk.Description, Files: sk.Files, Username: username})
+		entries = append(entries, listIndexEntry{Name: sk.Slug, Description: sk.Description, Files: sk.Files, Executable: exec, Username: username})
 	}
 	return entries, nil
 }
@@ -132,7 +140,11 @@ func (s *server) listIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	skills := make([]any, len(entries))
 	for i, e := range entries {
-		skills[i] = map[string]any{"name": e.Name, "description": e.Description, "files": e.Files}
+		entry := map[string]any{"name": e.Name, "description": e.Description, "files": e.Files}
+		if len(e.Executable) > 0 {
+			entry["executable"] = e.Executable
+		}
+		skills[i] = entry
 	}
 	writeJSON(w, 200, map[string]any{"skills": skills})
 }

@@ -2729,8 +2729,6 @@ try {
   {
     reset()
     sessions = [running('sess-free', 'free'), ...sessions]
-    // Sessions lists a desk session only when it needs you, so the two moved from here are waiting.
-    sessions = sessions.map(s => s.id === 'sess-db' || s.id === 'sess-deploy' ? { ...s, attention: 'waiting', attentionSource: 'terminal', changedSinceSeen: true, bellAt: now } : s)
     await page.goto(`${base}/sessions?view=list`)
     const row = title => page.locator('.session-row').filter({ has: page.locator('.title', { hasText: new RegExp(`^${title}$`) }) })
     await row('free').getByRole('button', { name: 'Actions for free' }).click()
@@ -2764,88 +2762,29 @@ try {
     // It is on a desk and does not need anyone, so Sessions no longer lists it.
     await expect(row('free')).toHaveCount(0)
 
-    // One already on a desk is moved: taken off its old pane first, then added.
-    patched = []
-    await row('db').getByRole('button', { name: 'Actions for db' }).click()
-    await page.getByRole('menuitem', { name: 'Add to a desk…' }).click()
-    await expect(dialog).toContainText('It is on “prod deploy” now.')
-    await expect(dialog.getByRole('combobox', { name: 'Desk' })).toHaveValue('desk-dev')
-    await expect(dialog.getByRole('radio', { name: 'A new tab' })).toBeChecked()
-    await dialog.getByRole('button', { name: 'Move here' }).click()
-    await expect(page.getByText('Sorted. “db” moved to “zoomies dev”.')).toBeVisible()
-    expect(patched).toEqual(['desk-prod', 'desk-dev'])
-    expect(desks.get('desk-prod').doc.tabs.find(t => t.id === 'tab-db').panes['pane-db'].session).toBe('')
-    expect(Object.values(desks.get('desk-dev').doc.tabs[0].panes)[0]).toMatchObject({ session: 'sess-db', name: 'db' })
-    await expect(row('db').getByRole('link', { name: 'On the desk zoomies dev' })).toBeVisible()
-
-    // When the add fails after the old pane let go, it says so; nothing is guessed.
-    patched = []
-    patchFail.add('desk-split')
-    await row('deploy').getByRole('button', { name: 'Actions for deploy' }).click()
-    await page.getByRole('menuitem', { name: 'Add to a desk…' }).click()
-    await dialog.getByRole('combobox', { name: 'Desk' }).selectOption('desk-split')
-    await expect(dialog.getByRole('radio', { name: 'deploy' })).toBeChecked()
-    await expect(dialog.getByRole('radio', { name: /^nine/ })).toBeDisabled()
-    await dialog.getByRole('button', { name: 'Move here' }).click()
-    await expect(dialog.getByRole('alert')).toContainText('It was taken off “prod deploy” but could not be added to “split desk”, so it is on neither desk.')
-    expect(patched).toEqual(['desk-prod', 'desk-split'])
-    expect(desks.get('desk-prod').doc.tabs.find(t => t.id === 'tab-deploy').panes['pane-deploy'].session).toBe('')
-    // The page reads the desks again, so the row no longer names the desk it was taken off; the dialog now offers Add.
-    await expect(row('deploy').getByRole('link', { name: /^On the desk/ })).toHaveCount(0)
-    await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeVisible()
-    await dialog.getByRole('button', { name: 'Cancel' }).click()
     console.log('ok - Add to a desk puts a running session in a new pane')
   }
 
-  // ── a session on a desk that needs you shows the desk's name in Sessions ──
+  // ── Sessions lists no session that is on a desk, whatever its state ──
   {
     reset()
     sessions = [running('sess-free', 'free'), ...sessions]
-    // Only the desk session that needs you is listed here; the quiet ones belong to the desk alone.
+    // The desk session that needs you is not listed either: the desk is where it is seen.
     sessions = sessions.map(s => s.id === 'sess-logs' ? { ...s, attention: 'waiting', attentionSource: 'terminal', changedSinceSeen: true, bellAt: now } : s)
-    // A desk whose only session is not listed here is not read.
-    desks.set('desk-ghost', deskOf('desk-ghost', 'ghost', [tabOf('tab-g', 'g', '', paneOf('pane-g', 'g', 'sess-ghost', '/home/dev'))], { position: 5 }))
     const reads = []
     const note = request => { const p = new URL(request.url()).pathname; if (p.startsWith('/api/v2/desks')) reads.push(p) }
     page.on('request', note)
     await page.goto(`${base}/sessions?view=list`)
     const row = title => page.locator('.session-row').filter({ has: page.locator('.title', { hasText: new RegExp(`^${title}$`) }) })
-    const chip = row('logs').getByRole('link', { name: 'On the desk prod deploy' })
-    await expect(chip).toHaveText('prod deploy')
-    await expect(chip).toHaveAttribute('href', '/desks/desk-prod#pane-logs')
-    // The quiet desk sessions are not on this page.
-    await expect(row('a')).toHaveCount(0)
-    await expect(row('b')).toHaveCount(0)
-    await expect(row('free').getByRole('link')).toHaveCount(1)
-    // The desk pane's colour (else its tab's) colours the row when the browser has no choice of its own.
-    await expect(row('logs')).toHaveClass(/coloured/)
-    await expect(row('logs').locator('.colour-name')).toHaveText('Blue')
+    await expect(row('free')).toBeVisible()
+    for (const title of ['logs', 'a', 'b']) await expect(row(title)).toHaveCount(0)
+    await expect(page.getByRole('link', { name: /^On the desk/ })).toHaveCount(0)
     await page.waitForLoadState('networkidle')
-    // The list for the page's sessions, again for the pane and colour of what it lists, and once for the bell, which
-    // marks the waiting desk session with its desk. Only that desk is read, and none of the empty desk, the quiet
-    // desk's or the ghost desk's.
-    expect(reads.filter(p => p === '/api/v2/desks')).toHaveLength(3)
-    expect([...new Set(reads.filter(p => p !== '/api/v2/desks'))]).toEqual(['/api/v2/desks/desk-prod'])
+    // The desk list is all it reads: no desk is opened to place a session on it.
+    expect(reads).toContain('/api/v2/desks')
+    expect(reads.filter(p => p !== '/api/v2/desks')).toEqual([])
     page.off('request', note)
-    if (shots) {
-      for (const theme of ['light', 'dark']) {
-        await page.setViewportSize({ width: 1440, height: 900 })
-        await page.emulateMedia({ colorScheme: theme })
-        await page.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme)
-        await page.waitForTimeout(300)
-        await page.screenshot({ path: `${shots}/sessions-desk-chip-${theme}.png` })
-      }
-      await page.emulateMedia({ colorScheme: 'light' })
-      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
-      await page.setViewportSize({ width: 1360, height: 860 })
-    }
-    // The chip opens the desk at that pane.
-    await chip.click()
-    await expect(page.getByRole('heading', { name: 'prod deploy', level: 1 })).toBeVisible()
-    await expect(tab('logs')).toHaveAttribute('aria-selected', 'true')
-    await expect(pane('pane-logs')).toHaveAttribute('aria-current', 'true')
-    await expect(page).toHaveURL(`${base}/desks/desk-prod`)
-    console.log("ok - a session on a desk shows the desk's name in Sessions")
+    console.log('ok - Sessions lists no session that is on a desk')
   }
 
   // ── Add a running session… puts one in a new tab, and moves one from another desk ──
@@ -2880,6 +2819,17 @@ try {
     // The pane it left is closed and its neighbour takes the space: a move leaves no hole.
     expect(desks.get('desk-split').doc.tabs[0].panes['pane-a']).toBeUndefined()
     expect(desks.get('desk-split').doc.tabs[0].root).toEqual({ split: 'down', ratio: 0.5, a: leaf('pane-b'), b: leaf('pane-c') })
+    // When the add fails after the old pane let go, it says so; nothing is guessed.
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: 'Add a running session…' }).click()
+    await dialog.getByRole('radio', { name: /^b studio · on “split desk”/ }).check()
+    patchFail.add('desk-prod'); patched = []
+    await dialog.getByRole('button', { name: 'Move here' }).click()
+    await expect(dialog.getByRole('alert')).toContainText('It was taken off “split desk” but could not be added to “prod deploy”, so it is on neither desk.')
+    expect(patched).toEqual(['desk-split', 'desk-prod'])
+    expect(desks.get('desk-split').doc.tabs[0].panes['pane-b']).toBeUndefined()
+    patchFail.delete('desk-prod')
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
     expect(creates).toEqual([])
     console.log('ok - Add a running session puts one in a new tab, and moves one from another desk')
   }

@@ -19,7 +19,7 @@
   import CopyButton from '../CopyButton.svelte'
   import { createTerminal, folderProjectList, machineHealth, readiness, terminalMachines, terminalSessions, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type TerminalMachine, type TerminalSession } from './api'
   import type { ProjectColour } from '../projectColour'
-  import { needingIds, needsYou, projectRunning, sessionOwners, sessionTabTitle } from '../home'
+  import { projectRunning, sessionTabTitle } from '../home'
   import { offDesks, type DeskRef } from '../home/deskSessions'
   import { listDesks } from '../desks/api'
   import MachineHealthStrip from './MachineHealthStrip.svelte'
@@ -110,7 +110,7 @@
   function setPanelResizing(active:boolean){resizing=active}
   let machines = $state<TerminalMachine[]>([]), sessions = $state<TerminalSession[]>([])
   // The desks, read with the rest of the inventory: a session on a desk leaves the workspace lists, as it leaves Home and
-  // the Sessions page, and only one that needs the person stays. A failed read keeps the last list and says nothing.
+  // the Sessions page, whatever its state. A failed read keeps the last list and says nothing.
   let desks = $state<DeskRef[] | undefined>(), now = $state(Date.now())
   // The folder projects, read with the rest of the workspace inventory, for the panel's Projects list and the tab title.
   let projects = $state<FolderProject[] | undefined>()
@@ -204,13 +204,10 @@
   let refreshRequest: AbortController | undefined
   const machine = $derived(machines.find(item=>item.agentId===selectedAgent))
   const ownSessions = $derived(sessions.filter(item=>item.agentId===selectedAgent))
-  // The sessions listed in the workspace: the needing set is read exactly as the Sessions page does, so a desk session
-  // only stays when it needs the person. With no desks read, every session is listed (as before desks). The stages the
-  // Factory has finished with are left out too: their pipeline is the item that says what became of them, and the stage
-  // in hand stays.
-  const cards = $derived(needsYou(sessions, now, sessionOwners(sessions, projects ?? []), machines))
-  const needing = $derived(needingIds(cards))
-  const listed = $derived(offFinishedFactory(offDesks(sessions, desks, needing), factory))
+  // The sessions listed in the workspace: a desk session is never one, whatever its state (the desk is where it is seen).
+  // With no desks read, every session is listed (as before desks). The stages the Factory has finished with are left out
+  // too: their pipeline is the item that says what became of them, and the stage in hand stays.
+  const listed = $derived(offFinishedFactory(offDesks(sessions, desks), factory))
   const listedOwn = $derived(listed.filter(item=>item.agentId===selectedAgent))
   const listedActive = $derived(listed.filter(item=>['creating','running','end_requested'].includes(item.state)))
   // What the "nothing open" screen offers to jump back into: the chosen machine's running sessions, or every machine's

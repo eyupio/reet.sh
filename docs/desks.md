@@ -6,7 +6,7 @@ in any browser. Each shell pane keeps the folder its shell is in and, on a machi
 history, so a shell lost to a restart comes back in the same place with the same history at one press.
 
 A desk's terminals are ordinary sessions: they count towards the session limits and they keep running when the desk is
-closed. Sessions lists one only when it needs you; otherwise the desk is where you see it. Opening a desk never starts a shell. A shell starts only from **New tab**, a split,
+closed. Sessions does not list one, whatever state it is in: the desk is where you see it. Opening a desk never starts a shell. A shell starts only from **New tab**, a split,
 or a press on a pane (**Reopen**, **Start**, **Reopen all**, **Continue**).
 
 ## The Desks tab
@@ -17,7 +17,7 @@ Machines, More). It is marked as the current page on `/desks` and on an open des
 
 - `/desks` opens the desk you last opened in this browser, if it is still there; otherwise the list. The only thing a
   desk keeps in the browser is that one id (`reet.desks.last.<account>` in local storage).
-- `/desks/<id>` opens a desk. `/desks/<id>#<pane>` opens it at that pane (the desk chip in Sessions uses this).
+- `/desks/<id>` opens a desk. `/desks/<id>#<pane>` opens it at that pane.
 - **The list** shows each desk as a card: its name and colour, its tab and pane counts, the machines it spans, and pills
   for shells that need you, live shells and panes to reopen. **New desk** makes an empty desk named "Desk" (then
   "Desk 2", and so on) and opens it. **From a template ▾** lists your templates. Each card's menu has Open, Rename,
@@ -410,19 +410,17 @@ Templates count towards the 50 desks.
 ## Adding what is already running
 
 - **Add to a desk…** is in a running session's actions menu on Sessions and on Home (not for a chat). Choose a desk and
-  a tab of it, or **A new tab**; the session goes in a new pane beside that tab's focused pane. A session that is
-  already on a desk is offered as **Move here**: "It is on “`<desk>`” now. Moving it closes its pane on that desk; a
-  tab’s only pane stays, empty." The old pane's neighbours take its space. If the move takes it off the old desk but cannot add it to the new one, the dialog says it is on
-  neither desk and still running in Sessions.
+  a tab of it, or **A new tab**; the session goes in a new pane beside that tab's focused pane.
 - **Add a running session…** in a desk's **+** menu does the same from the desk's side, into a new tab, listing the
-  running sessions that are not already on this desk.
-- **The desk chip.** Sessions shows the desk a session that needs you is on as a chip after the row's words; it opens
-  the desk at that pane.
-- **Home leaves desk sessions out, in every state.** A session on a desk is not in Home's Continue working, its
-  planning board, its count of open sessions, **Waiting for you**, the bell or the tab title; the desk is where you see
-  it and recover it. Sessions leaves it out too, apart from one that needs you (an approval, a question, a failure, work
-  to review), which it lists with the desk chip. A template's sessions do not count, and a Factory pipeline's session
-  shows as its pipeline. If the desks cannot be read, Home and Sessions show every session as they would without desks.
+  running sessions that are not already on this desk. A session that is already on another desk is offered as **Move
+  here**: "It is on “`<desk>`” now. Moving it closes its pane on that desk; a tab’s only pane stays, empty." The old
+  pane's neighbours take its space. If the move takes it off the old desk but cannot add it to the new one, the dialog
+  says it is on neither desk and still running in Sessions.
+- **Home and Sessions leave desk sessions out, in every state.** A session on a desk is not in Home's Continue working,
+  its planning board, its count of open sessions, **Waiting for you**, the bell or the tab title, and not in the Sessions
+  page or its session panel; the desk is where you see it and recover it, even when it needs you (an approval, a
+  question, a failure, work to review). A template's sessions do not count, and a Factory pipeline's session shows as
+  its pipeline. If the desks cannot be read, Home and Sessions show every session as they would without desks.
 
 A session can be in only one pane across all your desks.
 

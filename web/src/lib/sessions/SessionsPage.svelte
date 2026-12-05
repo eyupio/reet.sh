@@ -11,8 +11,8 @@
   import { offDesks, type DeskRef } from '../home/deskSessions'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
   import { PROJECT_COLOURS, projectColourHex } from '../projectColour'
-  import { getDesk, listDesks } from '../desks/api'
-  import { agentChoicesOf, deskPlaces, sessionColourOf, filterSessions, filtersOn, offlineSentence, rowMeta, searchSessions, sessionGroups, stateBucket, tabFromMenu, type DeskPlace, type MachineName, type SessionFilter, type SessionSort, type StateFilter } from '../sessions'
+  import { listDesks } from '../desks/api'
+  import { agentChoicesOf, sessionColourOf, filterSessions, filtersOn, offlineSentence, rowMeta, searchSessions, sessionGroups, stateBucket, tabFromMenu, type MachineName, type SessionFilter, type SessionSort, type StateFilter } from '../sessions'
   import { folderProjectList, listProjectGroups, machineHealth, sessionHref, terminalMachines, terminalSessions, TerminalError,
     type FolderProject, type MachineHealth, type ProjectGroup, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import SessionActions from './SessionActions.svelte'
@@ -21,7 +21,7 @@
   // The Sessions page (/sessions): every session across machines from the account-wide listing, grouped as Home groups them
   // (the Group by choice is Home's), with search, filters and each session's actions menu; the projects come below with
   // Add a project. Read again every 15 seconds while in view. A read that fails keeps the last list and says so. Sessions on
-  // a desk are listed here only when they need the person (the desk is where they are seen), as on Home. Only the
+  // a desk are never listed here, whatever their state (the desk is where they are seen), as on Home. Only the
   // Group by choice is stored (Home's key); the search and filters live on this page only. On a tablet or phone the projects
   // are the full project rail (the phone rail, moved here from Home): its menus, Select and the state words.
   // The bell and the title count by the app's one rule (App reads it on this page as on every page but Home); this page
@@ -59,8 +59,8 @@
   const { order, colors } = savedPanel()
 
   let sessions = $state<TerminalSession[] | undefined>()
-  // The desks, read with the sessions: a session on a desk leaves this page, as it leaves Home's lists, and only one that
-  // needs the person stays. A failed read keeps the last list (no problem line): without desks every session shows.
+  // The desks, read with the sessions: a session on a desk leaves this page, as it leaves Home's lists, whatever its state.
+  // A failed read keeps the last list (no problem line): without desks every session shows.
   let desks = $state<DeskRef[] | undefined>()
   // Which sessions are part of a Factory pipeline, read with the sessions so a stage the Factory has finished with can
   // leave the list: its pipeline is the item that says what became of it. A failed read keeps the last map.
@@ -100,33 +100,14 @@
   })
   // A machine the health report says is not connected is offline; with no report nothing is called offline.
   const offline = $derived(new Set((health ?? []).filter(m => m.state !== 'connected').map(m => m.agentId)))
-  // Which desk each session is on, read once as the page opens (and again after Add to a desk): the desks list names the
-  // sessions each desk holds, and only the desks holding one are read for the pane and its colour.
-  // Only the desks holding a session this page lists are read; a read that finishes after a newer one started is dropped.
-  let places = $state<Map<string, DeskPlace>>(new Map())
-  let placesRead = 0
-  async function loadPlaces() {
-    const mine = ++placesRead
-    try {
-      // Read the desks fresh: an Add to or a move between desks changes what each holds before the page's next poll.
-      const list = await listDesks(bounded())
-      if (life.signal.aborted || mine !== placesRead) return
-      desks = list
-      const listedIds = new Set((listed ?? []).map(s => s.id))
-      const holding = list.filter(d => !d.template && d.sessions.some(id => listedIds.has(id)))
-      const read = await Promise.allSettled(holding.map(d => getDesk(d.id)))
-      if (life.signal.aborted || mine !== placesRead) return
-      places = deskPlaces(read.flatMap(r => r.status === 'fulfilled' ? [r.value] : []))
-    } catch { /* the rows show no desk; nothing else depends on it */ }
-  }
-  const colourOf = (s: TerminalSession) => sessionColourOf(s, colors, places.get(s.id)?.colour, projects ?? [])
+  const colourOf = (s: TerminalSession) => sessionColourOf(s, colors, projects ?? [])
   const colourName = (id: string) => PROJECT_COLOURS.find(c => c.id === id)?.name ?? ''
   const cards = $derived(needsYou(sessions ?? [], now, sessionOwners(sessions ?? [], projects ?? []), machines))
   // By the bell's rule: a session that only finished is not "Needs you".
   const needing = $derived(needingIds(cards))
-  // A session on a (non-template) desk belongs to the desk, not this page: it is listed here only when it needs the person.
+  // A session on a (non-template) desk belongs to the desk, not this page, whatever its state.
   // With no desks read (a failed read, or before the first one) every session is listed, as it was before desks.
-  const deskless = $derived(offDesks(sessions ?? [], desks, needing))
+  const deskless = $derived(offDesks(sessions ?? [], desks))
   const listed = $derived(offFinishedFactory(deskless, factory))
 
   const shown = $derived(filterSessions(searchSessions(listed, projects ?? [], machines, query), filter, needing, colourOf))
@@ -192,10 +173,6 @@
       if (o.status === 'fulfilled') factory = factoryMembers(o.value)
       failed = bad
       now = Date.now()
-      // A session already on a desk that starts needing the person enters the list now: read its desk for the chip, pane
-      // and colour, as the first read does for one that was already waiting.
-      const held = new Set((desks ?? []).flatMap(m => m.template ? [] : m.sessions))
-      if ((sessions ?? []).some(s => held.has(s.id) && needing.has(s.id) && !places.has(s.id))) void loadPlaces()
     } finally {
       if (mine === generation) { loading = false; checking = false }
     }
@@ -367,7 +344,7 @@
   {:else if sessions !== undefined}
     {#if listed.length === 0}
       {#if (sessions ?? []).length === 0}<div class="first-machine"><h2>No sessions yet</h2><p>Start an agent or a terminal on one of your machines and it will be listed here.</p><a class="btn primary" href="/#launch" aria-label="New session">Start a session</a></div>
-      {:else}<p class="none">{deskless.length === 0 ? 'All your sessions are on desks. Open Desks to see them' : deskless.length === (sessions ?? []).length ? 'All your sessions are finished Factory stages. Open the Factory to see them' : 'All your sessions are on desks or are finished Factory stages. Open Desks or the Factory to see them'}; any that need you will be listed here too.</p>{/if}
+      {:else}<p class="none">{deskless.length === 0 ? 'All your sessions are on desks. Open Desks to see them.' : deskless.length === (sessions ?? []).length ? 'All your sessions are finished Factory stages. Open the Factory to see them.' : 'All your sessions are on desks or are finished Factory stages. Open Desks or the Factory to see them.'}</p>{/if}
     {:else if groups.length === 0}
       <p class="none">{filter.state === 'needs' ? 'No session needs you right now.' : on > 0 && !query.trim() ? 'No sessions match these filters.' : 'No sessions match.'}</p>
     {:else}
@@ -395,10 +372,6 @@
                     <span class="word" title={held ? HELD_SENTENCE : stoppedWaiting(s) ? STOPPED_LINE : word.source}>{#if held}{statusLabel('working', true)}<span class="vh">. {HELD_SENTENCE}</span>{:else}{word.word}{#if stoppedWaiting(s)}<span class="vh">. {STOPPED_LINE}</span>{/if}{/if}{#if offline.has(s.agentId)}{' '}<span class="lk">· last known</span>{/if}</span>
                     <span class="age"><span class="vh">changed </span>{shortAge(Math.max(0, now - s.updatedAt))}<span class="vh"> ago</span></span>
                   </a>
-                  {#if places.get(s.id)}
-                    {@const place = places.get(s.id)!}
-                    <a class="desk-chip" href={`/desks/${encodeURIComponent(place.desk)}#${encodeURIComponent(place.pane)}`} title={`On the desk ${place.name}`} aria-label={`On the desk ${place.name}`}><span class="desk-icon" aria-hidden="true"></span><span class="desk-name">{place.name}</span></a>
-                  {/if}
                   <button type="button" class="more" aria-label={`Actions for ${s.title}`} aria-haspopup="menu" aria-expanded={openActionsFor === s.id} onclick={event => openMenu(event, s)} oncontextmenu={event => openMenu(event, s)} onkeydown={event => { if (menuKeyOpens(event)) openMenu(event, s) }}>
                     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="12" cy="19" r="1.6" /></svg>
                   </button>
@@ -463,7 +436,7 @@
   </div>
 {/if}
 <SessionActions bind:this={actions} machines={machines} {offline} {terminals} {removeDefault} {factorySessionEndDefault}
-  onsignedout={signOut} onchanged={() => load(true)} ondesks={() => void loadPlaces()} onnotice={(n) => (notice = n)}
+  onsignedout={signOut} onchanged={() => load(true)} ondesks={() => void load(true)} onnotice={(n) => (notice = n)}
   onopen={(item) => (openActionsFor = item.id)} onclose={() => (openActionsFor = '')} />
 {#if commandsOpen}<CommandLibrary onclose={() => void closeCommands()} />{/if}
 {#if worktreesFor}
@@ -576,13 +549,6 @@
   .session-row[data-status='waiting'], .session-row[data-status='working'], .session-row[data-status='starting'], .session-row[data-status='failed'] { background: color-mix(in srgb, var(--status) 5%, transparent); }
   .session-row[data-status='waiting'] .title, .session-row[data-status='working'] .title, .session-row[data-status='failed'] .title { color: var(--status); }
   .age { flex: none; min-width: 28px; text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--muted); }
-  /* The desk a session is on: a chip after the row's words, opening the desk at that pane. */
-  .desk-chip { flex: none; align-self: center; display: inline-flex; align-items: center; gap: 6px; max-width: 160px; min-height: 30px; padding: 0 10px; margin-left: 4px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--ink-soft); font-size: 14px; text-decoration: none; }
-  .desk-chip:hover { background: var(--tint); color: var(--ink); }
-  .desk-chip:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }
-  .desk-icon { width: 10px; height: 8px; flex: none; border: 1.5px solid currentColor; border-radius: 2px; background: linear-gradient(currentColor, currentColor) 50% 0 / 1.5px 100% no-repeat; }
-  .desk-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  @media (pointer: coarse) { .desk-chip { min-height: 44px; } }
   .more { flex: none; width: 44px; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
   .more:hover { color: var(--accent-text); background: var(--tint); }
   .more svg { width: 18px; height: 18px; }
@@ -628,7 +594,6 @@
     /* A long title wraps to a second line instead of disappearing behind an ellipsis. */
     .line { align-items: flex-start; }
     .title { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
-    .desk-chip { max-width: 96px; padding: 0 8px; }
     .lk { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     /* The colour's name is still read out; the strip shows it. */
     .colour-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

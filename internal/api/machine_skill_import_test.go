@@ -103,7 +103,7 @@ func TestMachineSkillImportAPIContractAndIsolation(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
-func TestMachineSkillImportRequiresAccountsMode(t *testing.T) {
+func TestMachineSkillImportWorksInEverySignInMode(t *testing.T) {
 	for _, mode := range []AuthMode{AuthNone, AuthToken} {
 		srv, _, a, key, _ := privateFixture(t, mode, "shared-token")
 		r := httptest.NewRequest("GET", "https://reet.example/api/v2/sync/skill-import", nil)
@@ -112,8 +112,17 @@ func TestMachineSkillImportRequiresAccountsMode(t *testing.T) {
 		r.Header.Set("X-Reet-Agent-Key", key)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, r)
-		if w.Code != 403 {
+		if w.Code != 200 {
 			t.Fatal(mode, w.Code, w.Body.String())
+		}
+		r = httptest.NewRequest("GET", "https://reet.example/api/v2/sync/skill-import", nil)
+		r.Header.Set("X-Reet-Token", "shared-token")
+		r.Header.Set("X-Reet-Agent", a.ID)
+		r.Header.Set("X-Reet-Agent-Key", "not-its-secret")
+		w = httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Fatal(mode, "wrong secret", w.Code, w.Body.String())
 		}
 	}
 }

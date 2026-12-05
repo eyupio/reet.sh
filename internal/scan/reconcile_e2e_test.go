@@ -358,3 +358,70 @@ func agentTestRequest(t *testing.T, server, method, path, body string) (int, str
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(b)
 }
+
+// TestMachinesInstallSkillsWithoutAccounts runs the install path in the two
+// sign-in modes that have no accounts: the machine fetches its skills with its
+// own secret (and, with a shared token, that token), while the browser's
+// private skill routes stay closed.
+func TestMachinesInstallSkillsWithoutAccounts(t *testing.T) {
+	for _, mode := range []api.AuthMode{api.AuthNone, api.AuthToken} {
+		t.Run(string(mode), func(t *testing.T) {
+			token := ""
+			if mode == api.AuthToken {
+				token = "e2e-owner"
+			}
+			t.Setenv("REET_TOKEN", token)
+			t.Setenv("XDG_CONFIG_HOME", "")
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			st, err := storetest.Open(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			uid, _ := st.DefaultOwner()
+			dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "offline", 500) }))
+			settled := func() time.Time { return time.Now().Add(-store.SkillGrace - time.Second) }
+			h := api.New(st, meta.Fetcher{Client: dead.Client(), PageBase: dead.URL + "/", APIBase: dead.URL}, token, api.WithAuthMode(mode), api.WithSkillFetcher(e2eFetcher{}), api.WithSkillClock(settled))
+			srv := httptest.NewServer(h)
+			t.Cleanup(func() { srv.Close(); h.Close(); st.Close(); dead.Close() })
+
+			home := t.TempDir()
+			config := filepath.Join(home, ".config", "reet", "agent.json")
+			t.Setenv("HOME", home)
+			if err := RunAgent([]string{"enroll", "--server", srv.URL, "--token", "e2e-owner", "--env", "studio", "--config", config, "--allow-apply", "--skip-terminal-setup"}, io.Discard, "test"); err != nil {
+				t.Fatal(err)
+			}
+			code, body := agentTestRequest(t, srv.URL, "POST", "/api/skills", `{"input":"https://www.skills.sh/vercel-labs/skills/find-skills"}`)
+			if code != 200 {
+				t.Fatalf("add: %d %s", code, body)
+			}
+			var item string
+			for deadline := time.Now().Add(10 * time.Second); item == ""; {
+				d, err := st.DesiredSkillsFor(uid, time.Now())
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, a := range d.Active {
+					if a.Name == "find-skills" {
+						item = a.Item
+					}
+				}
+				if item == "" && time.Now().After(deadline) {
+					t.Fatalf("the controller never got the skill's files: %+v", d)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if err := RunAgent([]string{"run", "--once", "--config", config}, io.Discard, "test"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(filepath.Join(home, ".agents", "skills", "find-skills", "SKILL.md")); err != nil {
+				t.Fatal("not installed:", err)
+			}
+			if h, _ := st.SkillHealthFor(uid, time.Now()); h[item].State != "ok" {
+				t.Fatalf("health %+v", h[item])
+			}
+			if code, _ := agentTestRequest(t, srv.URL, "GET", "/api/v2/skill-bundles", ""); code != 403 {
+				t.Fatal("the browser route opened:", code)
+			}
+		})
+	}
+}

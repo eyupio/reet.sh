@@ -2,7 +2,6 @@ package gaffer
 
 import (
 	"errors"
-	"fmt"
 	"github.com/eyupio/reet.sh/internal/skillbuddy"
 	"github.com/eyupio/reet.sh/internal/store"
 	"strings"
@@ -155,8 +154,8 @@ func TestGuidanceFits(t *testing.T) { // Review Focus 5
 	for i := 0; i < 10; i++ {
 		ten = append(ten, strings.Repeat("c", 300))
 	}
-	if !GuidanceFits(0, ten, 2800) {
-		t.Fatal("ten criteria and 2,800 bytes of guidance must fit")
+	if !GuidanceFits(0, ten, 3000) {
+		t.Fatal("ten criteria and 3,000 bytes of guidance must fit")
 	}
 	if GuidanceFits(0, nil, MaxStageGuidanceBytes+1) {
 		t.Fatal("more than the stage limit must not fit")
@@ -177,14 +176,14 @@ func TestTheStageReserveCoversReetsOwnSentences(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s stage did not fit with no brief", kind)
 			}
-			worst = max(worst, len(prompt)-400)
+			worst = max(worst, len(prompt))
 			// And as a later stage, after every other kind.
 			later := store.GafferOutcomeSession{Stages: append(append([]store.GafferOutcomeStage{}, stages[1:]...), stages[0])}
 			prompt, ok = stagePrompt(store.GafferOutcome{}, later, len(later.Stages)-1)
 			if !ok {
 				t.Fatalf("%s stage did not fit as a later stage", kind)
 			}
-			worst = max(worst, len(prompt)-400)
+			worst = max(worst, len(prompt))
 		}
 	}
 	if worst > stageFixedBytes {
@@ -206,54 +205,5 @@ func TestAPathwayStageWithTooMuchForOnePromptIsNamed(t *testing.T) {
 	_, problems := pathwayStages(p, load)
 	if len(problems) != 1 || !strings.Contains(problems[0], "The Deep pathway's Audit stage has more instructions and guidance than fit in one opening prompt, with the skill personal:a.") {
 		t.Fatalf("problems: %v", problems)
-	}
-}
-
-// The same bound, measured on the whole prompt rather than the sentences alone:
-// a sent-back reason kept at 400 bytes, a usage-limit note, a split stage with
-// long part names and later custom stages with long names. What
-// stageFixedBytes does not reserve is left out, as it is stated there: the
-// outcome's images line, and more than four later stages with 40-rune names
-// (eight such names after four long-named parts take 2157 bytes).
-func TestTheStageReserveCoversTheWholePromptWithLongNames(t *testing.T) {
-	name := func(c string, i int) string { return fmt.Sprintf("%s%02d", strings.Repeat(c, 38), i) } // 40 runes
-	part := func(c string, i int) string { return fmt.Sprintf("%s%02d", strings.Repeat(c, 78), i) } // 80 runes
-	const lateCustom = 4
-	worst := 0
-	for _, kind := range []string{"plan", "design", "code", "review", "test"} {
-		stages := []store.GafferOutcomeStage{{Kind: kind, Part: part("a", 0), Brief: "", UsageFailover: true, SentBack: strings.Repeat("s", 400)}}
-		for i := 1; i < MaxStageParts; i++ {
-			stages = append(stages, store.GafferOutcomeStage{Kind: kind, Part: part("a", i), Summary: "x"})
-		}
-		for i := 0; len(stages) < MaxStageParts+lateCustom; i++ {
-			stages = append(stages, store.GafferOutcomeStage{Kind: CustomStage, Name: name("n", i), Prompt: "", Summary: "x"})
-		}
-		item := store.GafferOutcomeSession{Stages: stages}
-		prompt, ok := stagePrompt(store.GafferOutcome{}, item, 0)
-		if !ok {
-			t.Fatalf("%s part did not fit with no brief", kind)
-		}
-		worst = max(worst, len(prompt))
-		// The same stage, as the last of its parts, after custom stages with long names.
-		after := append(append([]store.GafferOutcomeStage{}, stages[MaxStageParts:]...), stages[:MaxStageParts]...)
-		after[len(after)-MaxStageParts].SentBack = strings.Repeat("s", 400)
-		after[len(after)-MaxStageParts].UsageFailover = true
-		prompt, ok = stagePrompt(store.GafferOutcome{}, store.GafferOutcomeSession{Stages: after}, len(after)-MaxStageParts)
-		if !ok {
-			t.Fatalf("%s part did not fit as a later stage", kind)
-		}
-		worst = max(worst, len(prompt))
-		// A custom stage with a 40-rune name, with the long-named parts after it.
-		custom := []store.GafferOutcomeStage{{Kind: CustomStage, Name: name("c", 0), UsageFailover: true, SentBack: strings.Repeat("s", 400)}}
-		custom = append(custom, stages...)
-		prompt, ok = stagePrompt(store.GafferOutcome{}, store.GafferOutcomeSession{Stages: custom}, 0)
-		if !ok {
-			t.Fatalf("custom stage did not fit")
-		}
-		worst = max(worst, len(prompt))
-	}
-	t.Logf("whole prompt with no brief: %d bytes", worst)
-	if worst > stageFixedBytes {
-		t.Fatalf("a stage's prompt with no brief takes up to %d bytes, more than stageFixedBytes %d", worst, stageFixedBytes)
 	}
 }

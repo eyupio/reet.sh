@@ -432,7 +432,7 @@ var hostedPage = template.Must(template.New("hosted").Parse(`<!doctype html>
 <body><header class="top"><div class="w"><a class="brand" href="/"><svg width="30" height="30" viewBox="0 0 100 100" aria-hidden="true"><mask id="rose"><rect width="100" height="100" fill="#fff"/><g transform="translate(50,41) scale(0.44)"><path d="M-9,-12H9L19,-45L0,-34L-19,-45Z" transform="rotate(0)" fill="#000" stroke="#000" stroke-width="5" stroke-linejoin="round"/><path d="M-9,-12H9L19,-45L0,-34L-19,-45Z" transform="rotate(72)" fill="#000" stroke="#000" stroke-width="5" stroke-linejoin="round"/><path d="M-9,-12H9L19,-45L0,-34L-19,-45Z" transform="rotate(144)" fill="#000" stroke="#000" stroke-width="5" stroke-linejoin="round"/><path d="M-9,-12H9L19,-45L0,-34L-19,-45Z" transform="rotate(216)" fill="#000" stroke="#000" stroke-width="5" stroke-linejoin="round"/><path d="M-9,-12H9L19,-45L0,-34L-19,-45Z" transform="rotate(288)" fill="#000" stroke="#000" stroke-width="5" stroke-linejoin="round"/><circle r="13" fill="#000"/><circle r="7.5" fill="#fff"/></g></mask><path mask="url(#rose)" fill="currentColor" stroke="currentColor" stroke-width="6" stroke-linejoin="round" d="M24,10H76V90L50,70L24,90Z"/><circle cx="50" cy="41" r="3.3" fill="var(--accent-text)"/></svg><span>reet<span class="dot">.sh</span></span></a><nav aria-label="Site"><a href="/community">Community</a><a href="/hosting">Host your own skills</a></nav></div></header>
 <div class="w page"><div class="spine-col" aria-hidden="true"><div class="spine"><svg width="44" height="44" viewBox="-50 -50 100 100"><path d="M-9,-12H9L19,-45L0,-34L-19,-45Z" transform="rotate(0)" stroke-width="5" stroke-linejoin="round"/><path d="M-9,-12H9L19,-45L0,-34L-19,-45Z" transform="rotate(72)" stroke-width="5" stroke-linejoin="round"/><path d="M-9,-12H9L19,-45L0,-34L-19,-45Z" transform="rotate(144)" stroke-width="5" stroke-linejoin="round"/><path d="M-9,-12H9L19,-45L0,-34L-19,-45Z" transform="rotate(216)" stroke-width="5" stroke-linejoin="round"/><path d="M-9,-12H9L19,-45L0,-34L-19,-45Z" transform="rotate(288)" stroke-width="5" stroke-linejoin="round"/><circle r="13"/><circle class="heart" r="7.5"/></svg><span class="spine-text">Published by {{.Username}}</span><span class="spine-foot">SKILL.md</span></div></div>
 <main><nav class="crumbs" aria-label="Breadcrumb"><a href="/">reet.sh</a><span aria-hidden="true">/</span><a href="/community">Community</a><span aria-hidden="true">/</span><span>{{.Username}}</span><span aria-hidden="true">/</span><span aria-current="page">{{.Skill.Slug}}</span></nav>
-<h1>{{.Skill.Slug}}</h1><p class="by">Published by {{.Username}} · updated <time datetime="{{.Updated}}">{{.UpdatedOn}}</time></p>{{if .Skill.Description}}<p class="desc">{{.Skill.Description}}</p>{{end}}{{if .ImportedFrom}}<p class="by">Imported from {{.ImportedFrom}} · <a href="{{.ImportedFrom}}" rel="nofollow noopener noreferrer">see the original</a></p>{{end}}
+<h1>{{.Skill.Slug}}</h1><p class="by">Published by {{.Username}}{{if .Updated}} · updated <time datetime="{{.Updated}}">{{.UpdatedOn}}</time>{{end}}</p>{{if .Skill.Description}}<p class="desc">{{.Skill.Description}}</p>{{end}}{{if .ImportedFrom}}<p class="by">Imported from {{.ImportedFrom}} · <a href="{{.ImportedFrom}}" rel="nofollow noopener noreferrer">see the original</a></p>{{end}}
 <section class="take" aria-labelledby="take"><div class="take-top"><h2 id="take">Take it down</h2><div class="switch" role="tablist" aria-label="Use it by" data-switch hidden><button type="button" role="tab" id="show-install" aria-controls="way-install" data-show="install">Install it</button><button type="button" role="tab" id="show-prompt" aria-controls="way-prompt" data-show="prompt">Use it without installing</button></div></div>
 <div class="way" id="way-install" role="tabpanel" aria-labelledby="show-install" data-way="install"><h3>Install it</h3><p>Adds it to every agent the skills command finds on this machine.</p><div class="line"><code>{{.Command}}</code><button type="button" class="btn" data-copy hidden>Copy</button></div></div>
 <div class="way" id="way-prompt" role="tabpanel" aria-labelledby="show-prompt" data-way="prompt"><h3>Use it without installing</h3><p>Paste this into your agent's prompt. It fetches the skill for this one session; nothing is installed.</p><div class="line"><code>{{.Prompt}}</code><button type="button" class="btn" data-copy hidden>Copy</button></div></div></section>
@@ -463,20 +463,28 @@ func (s *server) hostedPublic(w http.ResponseWriter, r *http.Request) {
 	if at := r.PathValue("at"); at != "" {
 		p = at // the address it was read at, for its links, prompt and install command
 	}
-	updated := time.UnixMilli(sk.UpdatedAt).UTC().Format(time.RFC3339)
+	// A skill shipped in the binary has no saved update time (zero): say nothing rather than 1 January 1970.
+	updated, updatedOn := "", ""
+	if sk.UpdatedAt > 0 {
+		updated = time.UnixMilli(sk.UpdatedAt).UTC().Format(time.RFC3339)
+		updatedOn = time.UnixMilli(sk.UpdatedAt).UTC().Format("2 Jan 2006")
+	}
+	code := map[string]any{
+		"@type":          "SoftwareSourceCode",
+		"name":           sk.Slug,
+		"description":    sk.Description,
+		"url":            canonical,
+		"codeRepository": canonical + "/SKILL.md",
+		"author":         map[string]any{"@type": "Person", "name": r.PathValue("username")},
+		"isPartOf":       map[string]any{"@type": "WebSite", "name": "reet.sh", "url": origin + "/"},
+	}
+	if updated != "" {
+		code["dateModified"] = updated
+	}
 	structured, err := json.Marshal(map[string]any{
 		"@context": "https://schema.org",
 		"@graph": []any{
-			map[string]any{
-				"@type":          "SoftwareSourceCode",
-				"name":           sk.Slug,
-				"description":    sk.Description,
-				"url":            canonical,
-				"codeRepository": canonical + "/SKILL.md",
-				"dateModified":   updated,
-				"author":         map[string]any{"@type": "Person", "name": r.PathValue("username")},
-				"isPartOf":       map[string]any{"@type": "WebSite", "name": "reet.sh", "url": origin + "/"},
-			},
+			code,
 			map[string]any{
 				"@type": "BreadcrumbList",
 				"itemListElement": []any{
@@ -500,7 +508,7 @@ func (s *server) hostedPublic(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// Its own stylesheet, fonts and one script, all from this origin; nothing inline runs.
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-	_ = hostedPage.Execute(w, map[string]any{"ImportedFrom": importedFrom, "Skill": sk, "Username": r.PathValue("username"), "Path": p, "Files": files, "Command": "npx " + ref.SkillsCLI + " add " + origin + p, "Prompt": hostedUsePrompt(origin+p, sk.Slug), "Origin": origin, "Canonical": canonical, "Updated": updated, "UpdatedOn": time.UnixMilli(sk.UpdatedAt).UTC().Format("2 Jan 2006"), "StructuredData": template.JS(structured)})
+	_ = hostedPage.Execute(w, map[string]any{"ImportedFrom": importedFrom, "Skill": sk, "Username": r.PathValue("username"), "Path": p, "Files": files, "Command": "npx " + ref.SkillsCLI + " add " + origin + p, "Prompt": hostedUsePrompt(origin+p, sk.Slug), "Origin": origin, "Canonical": canonical, "Updated": updated, "UpdatedOn": updatedOn, "StructuredData": template.JS(structured)})
 }
 
 func (s *server) parseSkillInput(r *http.Request, input string) (ref.Ref, error) {

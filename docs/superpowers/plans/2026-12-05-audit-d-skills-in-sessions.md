@@ -163,7 +163,7 @@ is announced, and `unknownCommand('/review now', [{name: 'plan', …}], [thatSki
 Run: `go test ./internal/api -run 'TestSessionReads|TestBuildSessionSkills|TestTerminalSessionSkills' -count=1`
 Expected: FAIL to build with "undefined: sessionReads". (The deleted-skill test alone fails today with "a deleted
 skill is still offered: 200 [{ID:a/b/pdf …}]"; it was run that way against `61002e2`.)
-Run: `cd web && node --test src/lib/terminal/skills.test.mjs`. Expected: FAIL in the two edited tests.
+Run: `cd web && node src/lib/terminal/skills.test.mjs`. Expected: FAIL in the two edited tests.
 
 - [ ] **Step 3: Implement**
 
@@ -198,7 +198,7 @@ not `invocation`. `SkillPicker.svelte` shows `data.note`, when set, as `<p class
 - [ ] **Step 4: Run the tests and see them pass**
 
 Run: `go test ./internal/api ./internal/store -run 'Skills|InstalledSkills' -count=1` and
-`cd web && node --test src/lib/terminal/skills.test.mjs`. Expected: PASS
+`cd web && node src/lib/terminal/skills.test.mjs`. Expected: PASS
 
 - [ ] **Step 5: Notes and commit**
 
@@ -373,7 +373,7 @@ has no machine, so it still offers a skill reet holds no copy of.
 - [ ] **Step 4: Run the tests and see them pass**
 
 Run: `go test ./internal/api -run 'MachineSkills|TerminalSessionSkills' -count=1`,
-`cd web && node --test src/lib/terminal/skills.test.mjs`, then the `start-agent` browser suite. Expected: PASS
+`cd web && node src/lib/terminal/skills.test.mjs`, then the `start-agent` browser suite. Expected: PASS
 
 - [ ] **Step 5: Notes and commit**
 
@@ -462,7 +462,7 @@ shows both as `<p class="note" role="status">` above the "were read" line, the f
 - [ ] **Step 4: Run the tests and see them pass**
 
 Run: `go test ./internal/store ./internal/api -run 'SkillsChangedOnMachine|ReloadNote|MachineSkills' -count=1` and
-`cd web && node --test src/lib/terminal/skills.test.mjs`. Expected: PASS
+`cd web && node src/lib/terminal/skills.test.mjs`. Expected: PASS
 
 - [ ] **Step 5: Notes and commit**
 

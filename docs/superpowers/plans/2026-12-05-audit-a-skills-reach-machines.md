@@ -346,7 +346,7 @@ another folder, `srv.lastReport(t).Notes` equals `[]string{"custom-xdg-config-ho
 
 - [ ] **Step 2: Run them and see them fail**
 
-Run: `go test ./internal/store -run 'TestSkillReach|TestSyncMachinesCarryReach' -count=1; (cd web && node --test src/lib/sync/syncPage.test.mjs)`
+Run: `go test ./internal/store -run 'TestSkillReach|TestSyncMachinesCarryReach' -count=1; (cd web && node src/lib/sync/syncPage.test.mjs)`
 Expected: FAIL (undefined `skillReach`; `reachText` is not a function)
 
 - [ ] **Step 3: Implement**
@@ -362,7 +362,7 @@ note wrapping.
 
 - [ ] **Step 4: Run the tests and see them pass**
 
-Run: `go test ./internal/store -run 'Skill|SyncMachines' -count=1 && go test ./internal/scan -run 'AgentCycle|SkillReport' -count=1 && (cd web && node --test src/lib/sync/syncPage.test.mjs)` and the browser suite `web/tests/sync-page.e2e.mjs`
+Run: `go test ./internal/store -run 'Skill|SyncMachines' -count=1 && go test ./internal/scan -run 'AgentCycle|SkillReport' -count=1 && (cd web && node src/lib/sync/syncPage.test.mjs)` and the browser suite `web/tests/sync-page.e2e.mjs`
 Expected: PASS
 
 - [ ] **Step 5: Notes and commit**

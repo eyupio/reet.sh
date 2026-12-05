@@ -216,6 +216,7 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 		return ErrSessionModeFailed
 	}
 	if to == terminalproto.SessionModeChat {
+		b.resetSwitchedAgentMode(uid, s)
 		b.restoreSwitchedChat(uid, s)
 	} else {
 		b.closeChat(uid, session)
@@ -321,7 +322,9 @@ func (p *Peer) adoptSessionMode(s store.TerminalSession, observed terminalproto.
 		return s
 	}
 	s.Structured = structured
-	if !structured {
+	if structured {
+		p.b.resetSwitchedAgentMode(p.key.uid, s)
+	} else {
 		p.b.closeChat(p.key.uid, s.ID)
 	}
 	return s
@@ -359,5 +362,12 @@ func (p *Peer) adoptLateChat(session string, changed *terminalproto.SessionChang
 		return
 	}
 	s.Structured = true
+	p.b.resetSwitchedAgentMode(p.key.uid, s)
 	p.b.restoreSwitchedChat(p.key.uid, s)
+}
+
+// resetSwitchedAgentMode stores the mode a chat opened by a switch really
+// starts in: the adapter ignores the mode the row was last left in.
+func (b *Broker) resetSwitchedAgentMode(uid int64, s store.TerminalSession) {
+	_ = b.st.RecordTerminalAgentModeFor(uid, s.ID, b.startAgentMode(uid, s.AgentID, s.Tool))
 }

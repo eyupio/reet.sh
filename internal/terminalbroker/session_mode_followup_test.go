@@ -418,3 +418,23 @@ func TestSwitchLostReplyLeavesRowAndRing(t *testing.T) {
 		})
 	}
 }
+
+func TestSwitchToChatResetsTheAgentModeToTheStartMode(t *testing.T) {
+	b, _, uid, agent, _ := switchFixtureCaps(t, func(c *terminalproto.Capabilities) {
+		c.SessionMode = true
+		c.ACPAgentMode = true
+		c.ACPAgents = &[]terminalproto.ACPAgent{{Tool: "opencode", Adapter: "opencode", State: "available", MinimumVersion: "1.19.5", History: true, Modes: []string{"act", "plan"}}}
+	})
+	s := switchChat(t, b, uid, agent)
+	if err := b.st.RecordTerminalAgentModeFor(uid, s.ID, "plan"); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{terminalproto.SessionModeTerminal, terminalproto.SessionModeChat} {
+		if err := b.SwitchSessionMode(t.Context(), uid, s.ID, to, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := row(t, b, uid, s.ID).AgentMode; got != "act" {
+		t.Fatalf("agent mode after the round trip = %q, want the start mode act", got)
+	}
+}

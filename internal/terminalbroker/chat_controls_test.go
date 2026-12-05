@@ -224,4 +224,8 @@ func TestStructuredCreateForAnAgentWithNoChatSaysSo(t *testing.T) {
 	if !errors.Is(err, ErrNoChatForTool) {
 		t.Fatalf("err = %v, want %v", err, ErrNoChatForTool)
 	}
+	_, err = b.Create(t.Context(), uid, agent, ID(), terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "nosuchagent", Structured: true, Trust: true, Dir: "/tmp"})
+	if !errors.Is(err, ErrToolUnavailable) {
+		t.Fatalf("unknown tool: err = %v, want %v", err, ErrToolUnavailable)
+	}
 }

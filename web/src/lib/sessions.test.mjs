@@ -371,3 +371,16 @@ test('a model of default is labelled Agent default wherever a model is shown', (
   assert.equal(rowMeta({ tool: 'claude', model: 'default' }), 'Claude Code · Agent default')
   assert.equal(headerMeta({ tool: 'claude', model: 'default' }, 0, 0), 'Claude Code · Agent default · started just now')
 })
+
+const { modelLabel } = await import(models)
+
+test('a search for agent default finds a session on the adapter default', () => {
+  assert.equal(searchSessions([{ ...sessions[0], model: 'default' }], [], [], 'agent default').length, 1)
+})
+
+test('modelLabel names the adapter default and leaves other values alone', () => {
+  assert.equal(modelLabel('default'), 'Agent default')
+  assert.equal(modelLabel('sonnet'), 'sonnet')
+  assert.equal(modelLabel(''), '')
+  assert.equal(modelLabel(undefined), '')
+})

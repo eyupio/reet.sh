@@ -21,8 +21,13 @@ What changed.
 - This task: a Gaffer start for an agent with no chat (Copilot) now answers 422, code `no_chat_for_tool`, "GitHub
   Copilot has no Gaffer chat. Start it in its TUI." instead of asking for a reet update. The check sits before launch
   validation, which would otherwise have called the request malformed. The model label for the adapter's own default
-  (`default`) reads "Agent default" in the session card, row and header text, hover card, prompt dialog and the chat's
-  model control (`modelLabel` in `web/src/lib/models.ts`); what is sent to the server is unchanged.
+  (`default`) reads "Agent default" wherever a model is shown as text (`modelLabel` in `web/src/lib/models.ts`): the
+  session card, row, header and hover card, the sidebar tooltip, the prompt dialog, the board's cards and Model filter,
+  the in-flight list, the run view, the Usage page, the switch dialog and the chat's model control. A search for "agent
+  default" finds such a session. What is sent to the server, stored or used as a key is unchanged. Left as the raw
+  value on purpose: the Gaffer outcome words in `gafferOutcome.ts` (a self-contained module that its tests load
+  alone), the saved-prompt suggestion line and the Activity wording for starring a model, which print what a person
+  typed.
 
 Why. The audit found a Cline chat that came back on a different source from the one it was started on, controls that
 cleared more than they had changed, a restart that forgot a change the agent made itself, and a refusal that sent a

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { gafferTooltip } from '../gafferTooltip'
+  import { modelLabel } from '../models'
   import { onMount, tick } from 'svelte'
   import { shell } from '../dialogShell'
   import { yoloSandboxOffNotice } from '../launch/yoloWording'
@@ -62,7 +63,7 @@
       <li>One process is stopped and another started: anything the agent was doing in {to === 'chat' ? `the ${from}` : from} is stopped with it.</li>
       {#if to === 'chat'}
         <li>Terminal scrollback is not kept. Gaffer rebuilds the conversation from the agent's history.</li>
-        {#if model}<li>Gaffer opens on {model}, the model this chat last used in Gaffer. A model chosen in the {agentTui} is not kept.</li>{/if}
+        {#if model}<li>Gaffer opens on {modelLabel(model)}, the model this chat last used in Gaffer. A model chosen in the {agentTui} is not kept.</li>{/if}
       {:else}
         <li>Terminal scrollback is not kept: the {agentTui} starts on a fresh screen with the conversation loaded.</li>
         <li>You can switch back to Gaffer from this session's header.</li>

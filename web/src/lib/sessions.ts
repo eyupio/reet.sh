@@ -38,7 +38,7 @@ export function stateBucket(s: Pick<TerminalSession, 'state'>): Exclude<StateFil
 /** The words a search looks in: title, agent (its name and id), model, branch, project and machine. */
 function haystack(s: TerminalSession, projects: Pick<FolderProject, 'id' | 'name'>[], machines: MachineName[]): string {
   const project = s.projectId ? projects.find(p => p.id === s.projectId)?.name : ''
-  return [s.title, s.tool ? toolName(s.tool) : '', s.tool, s.model, s.worktreeBranch, project, hostLabel(s.agentId, machines)].filter(Boolean).join('\n').toLowerCase()
+  return [s.title, s.tool ? toolName(s.tool) : '', s.tool, s.model, modelLabel(s.model), s.worktreeBranch, project, hostLabel(s.agentId, machines)].filter(Boolean).join('\n').toLowerCase()
 }
 
 /** Sessions matching every word of the query in any of their words; an empty query matches all. */

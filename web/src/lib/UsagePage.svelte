@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
   import PageHeader from './PageHeader.svelte'
+  import { modelLabel } from './models'
   import Skeleton from './Skeleton.svelte'
   import AgentMark from './AgentMark.svelte'
   import OpencodeUsage from './OpencodeUsage.svelte'
@@ -252,7 +253,7 @@
         <ul class="models">
           {#each view.gaffer as row (`${row.provider}/${row.model}`)}
             <li>
-              <span class="model">{row.provider}{#if row.model}{` · ${row.model}`}{/if}</span>
+              <span class="model">{row.provider}{#if row.model}{` · ${modelLabel(row.model)}`}{/if}</span>
               <span class="num">{tokens(row.input + row.output)} {row.input + row.output === 1 ? 'token' : 'tokens'}</span>
               <span class="detail">{row.replies.toLocaleString('en-GB')} {row.replies === 1 ? 'reply' : 'replies'} · Input {tokens(row.input)} · Output {tokens(row.output)}</span>
             </li>
@@ -278,7 +279,7 @@
                 {#if row.factory}<span class="mark">Factory</span>{/if}
               </p>
               {#if row.archived}<p class="removed">Removed from history</p>{/if}
-              <p class="meta">{nameOf(row.tool)}{row.model ? ` · ${row.model}` : ''}{row.host ? ` · ${row.host}` : ''}</p>
+              <p class="meta">{nameOf(row.tool)}{row.model ? ` · ${modelLabel(row.model)}` : ''}{row.host ? ` · ${row.host}` : ''}</p>
               <dl>
                 <div><dt>Tokens</dt><dd class="num">{tokens(row.input + row.output)}</dd></div>
                 <div><dt>Context</dt><dd class="num">{context || '—'}</dd></div>
@@ -303,7 +304,7 @@
                     {#if row.archived}<span class="removed">removed from history</span>{/if}
                   </th>
                   <td>{nameOf(row.tool)}</td>
-                  <td class="model">{row.model || '—'}</td>
+                  <td class="model">{modelLabel(row.model) || '—'}</td>
                   <td>{row.host || '—'}</td>
                   <td class="num">{tokens(row.input + row.output)}</td>
                   <td class="num">{contextLeftText(row) || '—'}</td>

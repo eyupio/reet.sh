@@ -1,6 +1,7 @@
 <script lang="ts">
  import { onMount, untrack } from 'svelte'
  import { UnauthorizedError } from './api'
+ import { modelLabel } from './models'
  import { getRun, TerminalError, type TerminalMachine, type TerminalSession } from './terminal/api'
  import { toolName } from './agentLaunch'
  import WorktreeDialog from './WorktreeDialog.svelte'
@@ -96,7 +97,7 @@
    <li id={`${id}-m-${m.position}`} tabindex="-1" data-state={m.state}>
     <div class="what">
      <p class="where"><strong>{hostOf(m.host)}</strong> <span class="mono">{m.dir}</span></p>
-     <p class="meta">{toolName(m.tool)} · {m.model || 'Agent default'}{m.attempt > 1 ? ` · attempt ${m.attempt}` : ''}</p>
+     <p class="meta">{toolName(m.tool)} · {modelLabel(m.model) || 'Agent default'}{m.attempt > 1 ? ` · attempt ${m.attempt}` : ''}</p>
      <p class="line" class:bad={m.state === 'failed'}><span class="dot" aria-hidden="true"></span>{memberLine(m)}</p>
      {#if m.worktreeBranch || m.worktreePath}<p class="meta">Worktree <span class="mono">{m.worktreePath || 'folder not reported'}</span>{#if m.worktreeBranch}{' on '}<span class="mono">{m.worktreeBranch}</span>{/if}</p>{/if}
      {#if m.sharesCheckout && m.state !== 'failed'}<p class="warn">No worktree: this agent works in the saved folder itself, so any other session there shares that checkout.</p>{/if}

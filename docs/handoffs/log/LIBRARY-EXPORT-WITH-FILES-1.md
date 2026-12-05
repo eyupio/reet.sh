@@ -9,6 +9,9 @@ What changed.
   JSON export without the event log) and, for each library skill reet holds files of, its current files under
   `skills/<name>/` (mode 0755 for an executable file, 0644 otherwise) with `skills/<name>/.reet.json` holding its status,
   origin, origin reference and the backup row it is, if any.
+- The archive is streamed as it is built, with no `Content-Length`; its headers go out with its first bytes. A failure
+  before then is a plain 500; after it the handler panics with `http.ErrAbortHandler`, so the download breaks off and
+  what arrived lacks the gzip trailer, never passing for a whole archive.
 - `POST /api/v2/skills/import` takes that archive as an `application/gzip` body with the `X-Reet-Import` header (the
   auth middleware exempts exactly that from the JSON check, as it does the sealed-copy upload) and answers
   `{"restored", "withFiles", "skipped", "refused": [{"name", "reason"}]}`. Both routes are `requireWriter`, as
@@ -38,11 +41,11 @@ What changed.
 Checked. `internal/api/library_archive_test.go` (files across accounts without a fetch, mode, origin and Archived
 status, a name the importing account already has, a skill it already holds with files, a folder not matching its row or
 sharing it, a refused file, `..` and absolute paths, links, an oversized entry, the size, entry and body limits, entries
-passed over and data after the end counted against them, a cut-short or foreign file, viewer, signed-out, form and
-cross-site refusals), the two route lists in `machine_auth_test.go` and `operator_tokens_test.go`,
-`web/src/lib/restoreNotice.test.mjs`, `web/src/lib/libraryArchiveApi.test.mjs` and the `tools` and `archive` sections of
-`web/tests/first-skills.e2e.mjs`. Each new test failed before the change. Tools card looked at in light and dark at 390
-px and desktop.
+passed over and data after the end counted against them, a cut-short or foreign file, a streamed export and one that
+breaks off, viewer, signed-out, form and cross-site refusals), the two route lists in `machine_auth_test.go` and
+`operator_tokens_test.go`, `web/src/lib/restoreNotice.test.mjs`, `web/src/lib/libraryArchiveApi.test.mjs` and the
+`tools` and `archive` sections of `web/tests/first-skills.e2e.mjs`. Each new test failed before the change. Tools card
+looked at in light and dark at 390 px and desktop.
 
 Not checked. Earlier versions, public pages, lists and scheduled exports do not travel. If the save of a restored
 backup row's files fails after the checks passed (the account's storage limit), the row stays restored without files

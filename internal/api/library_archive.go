@@ -2,7 +2,6 @@ package api
 
 import (
 	"archive/tar"
-	"bytes"
 	"compress/gzip"
 	"crypto/rand"
 	"encoding/hex"
@@ -10,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -71,8 +71,8 @@ func (s *server) libraryExport(w http.ResponseWriter, r *http.Request) {
 		writeFault(w, "library export", err)
 		return
 	}
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
+	out := &archiveResponse{w: w}
+	gz := gzip.NewWriter(out)
 	tw := tar.NewWriter(gz)
 	at := time.Now()
 	add := func(name string, mode int64, data []byte) error {
@@ -128,15 +128,33 @@ func (s *server) libraryExport(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = gz.Close()
 	}
-	if err != nil {
+	if err != nil && !out.started {
 		writeFault(w, "library export", err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/gzip")
-	w.Header().Set("Content-Disposition", `attachment; filename="reet-library.tar.gz"`)
-	w.Header().Set("Content-Length", fmt.Sprint(buf.Len()))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(buf.Bytes())
+	if err != nil {
+		// Part of the archive is already sent: break the download off, so
+		// what arrived cannot pass for a whole archive.
+		log.Printf("library export: %v", err)
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// archiveResponse sends the archive's headers with its first bytes, so a
+// failure before then is still a plain error.
+type archiveResponse struct {
+	w       http.ResponseWriter
+	started bool
+}
+
+func (a *archiveResponse) Write(p []byte) (int, error) {
+	if !a.started {
+		a.started = true
+		a.w.Header().Set("Content-Type", "application/gzip")
+		a.w.Header().Set("Content-Disposition", `attachment; filename="reet-library.tar.gz"`)
+		a.w.WriteHeader(http.StatusOK)
+	}
+	return a.w.Write(p)
 }
 
 // archiveSkill is one skills/<name>/ folder of an archive.

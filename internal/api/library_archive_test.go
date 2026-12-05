@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -630,3 +631,40 @@ func TestALibraryArchiveCountsWhatItPassesOver(t *testing.T) {
 		t.Fatalf("something landed: %v", got)
 	}
 }
+
+// The archive is sent as it is built, without a length. A failure part-way
+// never ends in a file that looks whole: before anything is sent it is a
+// plain error, after that the download breaks off.
+func TestALibraryArchiveIsStreamedAndBreaksOffOnAFailure(t *testing.T) {
+	e := newReconcileEnv(t)
+	big := make([]byte, 2<<20)
+	_, _ = rand.Read(big)
+	savedSkill(t, e.st, e.uid, "aaa-big", "user", skillbundle.ContentFile{Path: "big.bin", Data: big})
+	broken := savedSkill(t, e.st, e.uid, "zzz-broken", "user")
+	get := func() (*http.Response, []byte, error) {
+		req, _ := http.NewRequest("GET", e.srv.URL+"/api/v2/skills/export", nil)
+		req.Header.Set("X-Reet-Token", "fixture-owner")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		return resp, b, err
+	}
+	resp, b, err := get()
+	if err != nil || resp.StatusCode != 200 || resp.ContentLength != -1 || len(readArchive(t, b)) != 6 {
+		t.Fatalf("export: %d length=%d err=%v", resp.StatusCode, resp.ContentLength, err)
+	}
+	if _, err := e.db(t).Exec(`UPDATE library_items SET revision_id='rev_gone' WHERE id=?`, broken); err != nil {
+		t.Fatal(err)
+	}
+	resp, _, err = get()
+	if resp.StatusCode == 200 && err == nil {
+		t.Fatal("a failed export ended as a whole download")
+	}
+	if resp.StatusCode != 200 {
+		t.Fatalf("the failure came before anything was sent (%d): the test needs it after", resp.StatusCode)
+	}
+}
+

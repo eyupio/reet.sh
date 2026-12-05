@@ -200,3 +200,11 @@ test('an operator token\'s calls read as what it did, under its name', () => {
   assert.equal(eventLabel(event('operator-token-revoke', { id: 3 })), 'Revoked an operator token')
   for (const action of ['operator-call', 'operator-token-create', 'operator-token-revoke']) assert.equal(eventCategory(event(action)), 'admin')
 })
+test('machine control events name the machine', () => {
+  assert.equal(eventLabel(event('sync-agent-control', { host: 'laptop', action: 'pause' })), 'Paused sync on laptop')
+  assert.equal(eventLabel(event('sync-agent-control', { host: 'laptop', action: 'resume' })), 'Resumed sync on laptop')
+  assert.equal(eventLabel(event('sync-agent-control', { host: 'laptop', action: 'revoke' })), 'Revoked the enrolment of laptop')
+  assert.equal(eventLabel(event('sync-agent-control', { host: 'laptop', action: 'auto-update-on' })), 'Turned automatic updates on for laptop')
+  assert.equal(eventLabel(event('sync-agent-control', { action: 'auto-update-off' })), 'Turned automatic updates off for a machine')
+  assert.equal(eventCategory(event('sync-agent-control', { action: 'resume' })), 'agents')
+})

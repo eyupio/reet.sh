@@ -123,9 +123,26 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	// The host is read before the change, as a revoke deletes the row. An id that is not one of this
+	// account's machines changes nothing, so it leaves no record.
+	host, mine := "", false
+	if agents, err := s.st.SyncAgentsFor(s.uid(r)); err == nil {
+		for _, a := range agents {
+			if a.ID == in.ID {
+				host, mine = a.Host, true
+			}
+		}
+	}
 	if err := s.st.ControlSyncAgent(s.uid(r), in.ID, in.Action); err != nil {
 		writeErr(w, 400, err.Error())
 		return
+	}
+	// The keep-sync actions are not recorded: they have no label, and a later change removes them.
+	switch in.Action {
+	case "pause", "resume", "revoke", "auto-update-on", "auto-update-off":
+		if mine {
+			s.eventRequest(r, "sync-agent-control", "", map[string]string{"agent": in.ID, "host": host, "action": in.Action})
+		}
 	}
 	if in.Action == "revoke" {
 		s.terminals.Revoke(s.uid(r), in.ID)

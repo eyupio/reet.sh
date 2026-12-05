@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/auth"
@@ -69,5 +70,26 @@ func TestSyncControlsRequireAccountAndEnrollment(t *testing.T) {
 	st.RevokeAPIToken(uid, ownerToken.ID)
 	if code, _ := call("POST", "/api/v2/sync/poll", `{}`, "fixture-owner", "X-Reet-Agent", enrolled.Agent.ID, "X-Reet-Agent-Key", enrolled.Secret); code != 401 {
 		t.Fatal("revoked personal token accepted", code)
+	}
+}
+
+func TestMachineControlLeavesAnActivityRecord(t *testing.T) {
+	ts, st, browser, uid := mcpAccounts(t)
+	a, _, err := st.EnrollSyncAgent(uid, "laptop", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := st.ListEventsFor(uid, 50, "")
+	mcpJSON(t, browser, ts, "PATCH", "/api/v2/sync/agents", map[string]any{"id": "nope", "action": "pause"}, 200)
+	mcpJSON(t, browser, ts, "PATCH", "/api/v2/sync/agents", map[string]any{"id": a.ID, "action": "pause"}, 200)
+	after, _ := st.ListEventsFor(uid, 50, "")
+	if len(after) != len(before)+1 || after[0].Action != "sync-agent-control" || !strings.Contains(after[0].Detail, `"host":"laptop"`) || !strings.Contains(after[0].Detail, `"action":"pause"`) {
+		t.Fatalf("events: %d then %d, newest %+v", len(before), len(after), after[0])
+	}
+	// A revoke deletes the row, but the record still names the machine.
+	mcpJSON(t, browser, ts, "PATCH", "/api/v2/sync/agents", map[string]any{"id": a.ID, "action": "revoke"}, 200)
+	last, _ := st.ListEventsFor(uid, 50, "")
+	if len(last) != len(after)+1 || !strings.Contains(last[0].Detail, `"host":"laptop"`) || !strings.Contains(last[0].Detail, `"action":"revoke"`) {
+		t.Fatalf("after revoke: %+v", last[0])
 	}
 }

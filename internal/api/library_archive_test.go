@@ -480,3 +480,74 @@ func TestALibraryArchiveIsGuardedAsARestoreIs(t *testing.T) {
 		t.Fatalf("owner export: %d %s", code, body)
 	}
 }
+
+// rewriteArchive unpacks an archive, lets change pick each file's new data
+// (nil leaves it out) and packs it again in the same order.
+func rewriteArchive(t *testing.T, archive []byte, change func(name string, data []byte) []byte) []byte {
+	t.Helper()
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(gz)
+	var out []archiveEntry
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if data = change(h.Name, data); data != nil {
+			out = append(out, archiveEntry{name: h.Name, mode: h.Mode, data: data})
+		}
+	}
+	return tarGz(t, out...)
+}
+
+// A skill the library already holds with its files is left exactly as it is:
+// the archive's files, status and notes for it are not taken, and it is named
+// as left out.
+func TestALibraryArchiveLeavesASkillTheLibraryHoldsAsItIs(t *testing.T) {
+	e := newCopyEnv(t)
+	do(t, e.srv, "POST", "/api/skills", `{"input":"`+findSkills+`"}`)
+	e.settle()
+	before := libraryItemNamed(t, e.st, e.uid, "find-skills", "")
+	if before.RevisionID == "" {
+		t.Fatalf("no files to begin with: %+v", before)
+	}
+	shelf := ""
+	for _, a := range before.Aliases {
+		if a.Kind == "shelf" {
+			shelf = a.Reference
+		}
+	}
+	archive := rewriteArchive(t, getBytes(t, e.srv, "/api/v2/skills/export"), func(name string, data []byte) []byte {
+		if name == "skills/find-skills/SKILL.md" {
+			return append(data, []byte("Something else entirely.\n")...)
+		}
+		return data
+	})
+	if err := e.st.SetSkillStatusFor(e.uid, []string{before.ID}, store.SkillArchived, time.Now().Add(-store.SkillGrace)); err != nil {
+		t.Fatal(err)
+	}
+	held := libraryItemNamed(t, e.st, e.uid, "find-skills", "")
+	code, body := postBytes(t, e.srv, "/api/v2/skills/import", archive)
+	r := decodeImport(t, code, body)
+	if r.Restored != 0 || r.WithFiles != 0 || len(r.Skipped) != 1 || r.Skipped[0] != shelf || len(r.Refused) != 0 {
+		t.Fatalf("reply: %+v (shelf %s)", r, shelf)
+	}
+	after := libraryItemNamed(t, e.st, e.uid, "find-skills", "")
+	if after.ID != held.ID || after.RevisionID != held.RevisionID || after.Digest != held.Digest || after.Status != store.SkillArchived || after.Version != held.Version {
+		t.Fatalf("the skill changed: %+v -> %+v", held, after)
+	}
+	rev, err := e.st.PrivateSkillRevisionFor(e.uid, after.BundleID, after.RevisionID)
+	if err != nil || len(rev.Files) != 1 || strings.Contains(string(rev.Files[0].Data), "Something else") {
+		t.Fatalf("files: %+v %v", rev.Files, err)
+	}
+}

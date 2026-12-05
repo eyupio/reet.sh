@@ -136,7 +136,7 @@ try {
   await page.getByRole('button',{name:'Restore from an archive'}).click()
   await (await chooser).setFiles({name:'reet-library.tar.gz', mimeType:'application/gzip', buffer:Buffer.from('fixture archive')})
   const confirm = page.getByRole('dialog',{name:'Restore this archive?'})
-  await expect(confirm).toContainText('Any other skill whose name your library already has is left out.')
+  await expect(confirm).toContainText('A skill your library already has stays exactly as it is and is left out.')
   expect(sent, 'nothing is sent before the restore is confirmed').toBe(null)
   await confirm.getByRole('button',{name:'Restore'}).click()
   await expect(page.getByRole('status').filter({hasText:'Restored 2 skills, 1 with its files. Left out 1 with a name your library already has: beta. Left out leaky: reet will not hold its file .env (credential or configuration path).'})).toBeVisible()

@@ -196,7 +196,7 @@
   {#if pendingArchive}
     <ConfirmDialog
       title="Restore this archive?"
-      body="Its skills join your library with their files and the status each had. A skill added from the same link that is already here takes the archive's files as a new version. Any other skill whose name your library already has is left out."
+      body="Its skills join your library with their files and the status each had. A skill your library already has stays exactly as it is and is left out. Only one still waiting for its files takes them from the archive."
       confirmLabel="Restore"
       danger
       onconfirm={runArchiveRestore}

@@ -786,8 +786,9 @@ another, without fetching anything. The import takes up to 256 MiB, unpacks in
 memory only, refuses an archive with a path outside its folders or a damaged
 one, checks every file as any save does, and lands each skill whole or not at
 all: one whose name the library already has, or whose files reet will not hold,
-is left out and named in the reply. Earlier versions and public pages stay
-behind.
+is left out and named in the reply. A skill already in the library keeps its
+own files, status and page; only one still waiting for its files takes them
+from the archive. Earlier versions and public pages stay behind.
 
 Both are useful for moving between instances and for reading the data with
 other tools. Neither is encrypted, so treat them accordingly.

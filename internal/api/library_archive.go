@@ -305,8 +305,9 @@ type archiveRefusedSkill struct {
 // libraryImport brings an archive into the caller's library. Each skill lands
 // whole or not at all: its files are checked before anything of it is
 // restored, and saved through the library's own save, which checks them
-// again. A skill of a name the library already has is left out, as a JSON
-// restore leaves it out.
+// again. Files are saved only into an item the import made or one that has
+// no files yet: a skill the library already holds with files is left exactly
+// as it is and named as skipped, and so is a name the library already has.
 func (s *server) libraryImport(w http.ResponseWriter, r *http.Request) {
 	uid := s.uid(r)
 	r.Body = http.MaxBytesReader(w, r.Body, libraryArchiveMaxBody)
@@ -353,9 +354,33 @@ func (s *server) libraryImport(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// A skill the library already holds with its files is left as it is:
+	// neither its row nor its files are taken from the archive.
+	items, err := s.st.LibraryFor(uid)
+	if err != nil {
+		writeFault(w, "library import", err)
+		return
+	}
+	held, heldShelf := map[string]bool{}, map[string]bool{}
+	for _, it := range items {
+		if it.RevisionID == "" {
+			continue
+		}
+		held[it.ID] = true
+		for _, a := range it.Aliases {
+			if a.Kind == "shelf" {
+				heldShelf[a.Reference] = true
+			}
+		}
+	}
+	var alreadyHeld []string
 	kept := snap.Skills[:0:0]
 	for _, k := range snap.Skills {
-		if !leftOut[k.ID] {
+		switch {
+		case leftOut[k.ID]:
+		case heldShelf[k.ID]:
+			alreadyHeld = append(alreadyHeld, k.ID)
+		default:
 			kept = append(kept, k)
 		}
 	}
@@ -365,15 +390,16 @@ func (s *server) libraryImport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	restored := len(snap.Skills) - len(skipped)
+	skipped = append(alreadyHeld, skipped...)
 	if skipped == nil {
 		skipped = []string{}
 	}
-	restored := len(snap.Skills) - len(skipped)
 	wasSkipped := map[string]bool{}
 	for _, id := range skipped {
 		wasSkipped[id] = true
 	}
-	items, err := s.st.LibraryFor(uid)
+	items, err = s.st.LibraryFor(uid)
 	if err != nil {
 		writeFault(w, "library import", err)
 		return
@@ -399,6 +425,12 @@ func (s *server) libraryImport(w http.ResponseWriter, r *http.Request) {
 			it, ok := byShelf[g.meta.Skill]
 			if !ok {
 				refused = append(refused, archiveRefusedSkill{g.name, "its backup row did not come back"})
+				continue
+			}
+			if held[it.ID] {
+				// The row joined a skill the library already held with files: those stay.
+				skipped = append(skipped, g.meta.Skill)
+				restored--
 				continue
 			}
 			item = it.ID

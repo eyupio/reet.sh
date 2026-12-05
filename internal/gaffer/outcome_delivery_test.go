@@ -1231,8 +1231,9 @@ func TestGafferAcceptsADeliveryEveryCriterionOfWhichPassed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// delivery_review comes first and Gaffer's decision a moment later, so only the state it leads to is waited for.
 	p := driveStages(t, r, created.ID, func(p store.GafferOutcomeSession) bool {
-		return p.State == "ready_to_merge" || p.State == "delivery_review"
+		return p.State == "ready_to_merge"
 	})
 	if p.State != "ready_to_merge" || !p.DeliveryAccepted || p.MergeApproved || len(p.Deliveries) != 1 {
 		t.Fatalf("not accepted by Gaffer: state %s note %q deliveries %+v", p.State, p.Note, p.Deliveries)

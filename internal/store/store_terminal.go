@@ -98,7 +98,10 @@ func (s *Store) migrateTerminal() error {
 	if err := s.migratePush(); err != nil {
 		return err
 	}
-	return s.migrateTitleOrigin()
+	if err := s.migrateTitleOrigin(); err != nil {
+		return err
+	}
+	return s.migrateTerminalProvider()
 }
 
 func (s *Store) migrateTerminalTables() error {
@@ -382,9 +385,12 @@ type TerminalSession struct {
 	// Launch metadata for the listing. Effort is the requested launch level;
 	// Yolo records the person's confirmation for this session. ProjectID is null
 	// for a session started outside a folder project.
-	Tool      string  `json:"tool"`
-	Model     string  `json:"model"`
-	Effort    string  `json:"effort"`
+	Tool   string `json:"tool"`
+	Model  string `json:"model"`
+	Effort string `json:"effort"`
+	// Provider is the source a Cline chat runs on (its provider), kept so a reconnect, restart, continue or switch
+	// brings the chat back on it. Empty for any other session, and for a chat that never had one recorded.
+	Provider  string  `json:"provider"`
 	Yolo      bool    `json:"yolo"`
 	ProjectID *string `json:"projectId"`
 	// PromptExcerpt is the first 300 characters of the opening prompt and
@@ -459,14 +465,14 @@ type PendingPermission struct {
 	Queued       int    `json:"queued,omitempty"`
 }
 
-const terminalSessionCols = `id,agent_id,title,state,created_at,updated_at,exit_code,worktree_path,worktree_repo,worktree_branch,base_relation,base_start,base_name,CASE WHEN worktree_path<>'' THEN worktree_path ELSE dir END,tool,model,effort,yolo,project_id,structured,acp_session_id,activity_at,bell_at,attention_observed,EXISTS(SELECT 1 FROM terminal_operations o WHERE o.session_id=terminal_sessions.id AND o.user_id=terminal_sessions.user_id AND o.agent_id=terminal_sessions.agent_id AND o.kind='end' AND o.parameters='{"removeHistory":true}'),completed_at,chat_status,held_since,agent_mode,substr(prompt,1,300),length(prompt)>300,live_dir,live_dir_at`
+const terminalSessionCols = `id,agent_id,title,state,created_at,updated_at,exit_code,worktree_path,worktree_repo,worktree_branch,base_relation,base_start,base_name,CASE WHEN worktree_path<>'' THEN worktree_path ELSE dir END,tool,model,effort,yolo,project_id,structured,acp_session_id,activity_at,bell_at,attention_observed,EXISTS(SELECT 1 FROM terminal_operations o WHERE o.session_id=terminal_sessions.id AND o.user_id=terminal_sessions.user_id AND o.agent_id=terminal_sessions.agent_id AND o.kind='end' AND o.parameters='{"removeHistory":true}'),completed_at,chat_status,held_since,agent_mode,substr(prompt,1,300),length(prompt)>300,live_dir,live_dir_at,provider`
 
 func readTerminal(row interface{ Scan(...any) error }) (TerminalSession, error) {
 	var t TerminalSession
 	var exit sql.NullInt64
 	var project sql.NullString
 	var attentionObserved int
-	err := row.Scan(&t.ID, &t.AgentID, &t.Title, &t.State, &t.CreatedAt, &t.UpdatedAt, &exit, &t.WorktreePath, &t.WorktreeRepo, &t.WorktreeBranch, &t.BaseRelation, &t.BaseStart, &t.BaseName, &t.Dir, &t.Tool, &t.Model, &t.Effort, &t.Yolo, &project, &t.Structured, &t.ACPSessionID, &t.ActivityAt, &t.BellAt, &attentionObserved, &t.RemoveHistory, &t.CompletedAt, &t.ChatStatus, &t.HeldSince, &t.AgentMode, &t.PromptExcerpt, &t.PromptMore, &t.LiveDir, &t.LiveDirAt)
+	err := row.Scan(&t.ID, &t.AgentID, &t.Title, &t.State, &t.CreatedAt, &t.UpdatedAt, &exit, &t.WorktreePath, &t.WorktreeRepo, &t.WorktreeBranch, &t.BaseRelation, &t.BaseStart, &t.BaseName, &t.Dir, &t.Tool, &t.Model, &t.Effort, &t.Yolo, &project, &t.Structured, &t.ACPSessionID, &t.ActivityAt, &t.BellAt, &attentionObserved, &t.RemoveHistory, &t.CompletedAt, &t.ChatStatus, &t.HeldSince, &t.AgentMode, &t.PromptExcerpt, &t.PromptMore, &t.LiveDir, &t.LiveDirAt, &t.Provider)
 	t.AttentionObserved = attentionObserved != 0
 	if exit.Valid {
 		n := int(exit.Int64)
@@ -765,6 +771,9 @@ func (s *Store) ReserveTerminalCreateFor(uid int64, agentID, requestID string, g
 			return ErrTerminalNotReady
 		}
 		t = TerminalSession{ID: syncID(), AgentID: agentID, Title: in.Title, State: terminalproto.Creating, CreatedAt: now(), UpdatedAt: now(), Tool: in.Tool, Model: in.Model, Effort: in.Effort, Yolo: in.Yolo, Dir: in.Dir, Structured: in.Structured, ACPSessionID: in.ResumeACP}
+		if in.Structured && terminalproto.ToolTakesProvider(in.Tool) && terminalproto.ValidProvider(in.Provider) {
+			t.Provider = in.Provider
+		}
 		if project.Valid {
 			t.ProjectID = &project.String
 		}
@@ -774,7 +783,7 @@ func (s *Store) ReserveTerminalCreateFor(uid int64, agentID, requestID string, g
 		}
 		// The prompt is written here and nowhere else, so a retry (which returns
 		// the recorded session above) can never change it.
-		if _, err := tx.Exec(`INSERT INTO terminal_sessions(id,user_id,agent_id,title,state,created_at,updated_at,tool,model,effort,yolo,project_id,dir,structured,acp_session_id,prompt,title_origin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, t.ID, uid, agentID, t.Title, t.State, t.CreatedAt, t.UpdatedAt, t.Tool, t.Model, t.Effort, t.Yolo, project, t.Dir, t.Structured, t.ACPSessionID, in.Prompt, origin); err != nil {
+		if _, err := tx.Exec(`INSERT INTO terminal_sessions(id,user_id,agent_id,title,state,created_at,updated_at,tool,model,effort,yolo,project_id,dir,structured,acp_session_id,prompt,title_origin,provider) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, t.ID, uid, agentID, t.Title, t.State, t.CreatedAt, t.UpdatedAt, t.Tool, t.Model, t.Effort, t.Yolo, project, t.Dir, t.Structured, t.ACPSessionID, in.Prompt, origin, t.Provider); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(`INSERT INTO terminal_operations(request_id,user_id,agent_id,session_id,kind,state,parameters,created_at,updated_at) VALUES(?,?,?,?,'create','pending',?,?,?)`, requestID, uid, agentID, t.ID, string(parameters), t.CreatedAt, t.UpdatedAt); err != nil {

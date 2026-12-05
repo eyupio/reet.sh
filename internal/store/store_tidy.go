@@ -564,6 +564,19 @@ func (s *Store) FindDuplicatesFor(userID int64) ([]DuplicateGroup, error) {
 		if len(ids) < 2 {
 			return
 		}
+		// Rows that are already one library item are not duplicates.
+		if item := members[0].LibraryItemID; item != "" {
+			one := true
+			for _, sk := range members {
+				if sk.LibraryItemID != item {
+					one = false
+					break
+				}
+			}
+			if one {
+				return
+			}
+		}
 		sort.Strings(ids)
 		signature := strings.Join(ids, "\x00")
 		if seen[signature] {

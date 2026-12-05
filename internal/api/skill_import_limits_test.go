@@ -113,3 +113,45 @@ func TestAnImportSkipsANameLongerThanALibrarySkillCanHave(t *testing.T) {
 		t.Fatalf("library holds %d names, want the name that fits and short-one", len(names))
 	}
 }
+
+// A scan reports a skill reet installed under its folder name. It is a sighting
+// of the library skill, not a new row, and not a duplicate of it.
+func TestAScanOfASkillReetInstalledCountsOnItsLibraryRow(t *testing.T) {
+	e := newCopyEnv(t)
+	do(t, e.srv, "POST", "/api/skills", `{"input":"`+findSkills+`"}`)
+	e.settle()
+	body := `{"machine":{"host":"laptop"},"items":[{"name":"find-skills","host":"laptop","agent":"claude","path":"~/.claude/skills"}]}`
+	if code, text := do(t, e.srv, "POST", "/api/import", body); code != 200 || !strings.Contains(text, `"created":0`) {
+		t.Fatalf("%d %s", code, text)
+	}
+	own, _, _ := e.st.GetFor(e.uid, "vercel-labs/skills/find-skills")
+	_, twin, _ := e.st.GetFor(e.uid, "local/find-skills")
+	groups, _ := e.st.FindDuplicatesFor(e.uid)
+	if len(own.Environments) != 1 || twin || len(groups) != 0 {
+		t.Fatalf("envs=%d twin=%v duplicates=%d", len(own.Environments), twin, len(groups))
+	}
+}
+
+// An instance upgraded from earlier code already holds the twin row and its
+// sighting when the first scan after the fix arrives.
+func TestAScanMovesAnExistingTwinSightingToTheLibraryRow(t *testing.T) {
+	e := newCopyEnv(t)
+	do(t, e.srv, "POST", "/api/skills", `{"input":"`+findSkills+`"}`)
+	e.settle()
+	if _, err := e.st.UpsertLocalFor(e.uid, "find-skills", store.Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.RecordEnvironmentFor(e.uid, "local/find-skills", "laptop", "claude", "", "~/.claude/skills", ""); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"machine":{"host":"laptop"},"items":[{"name":"find-skills","host":"laptop","agent":"claude","path":"~/.claude/skills"}]}`
+	if code, text := do(t, e.srv, "POST", "/api/import", body); code != 200 {
+		t.Fatalf("%d %s", code, text)
+	}
+	own, _, _ := e.st.GetFor(e.uid, "vercel-labs/skills/find-skills")
+	twin, _, _ := e.st.GetFor(e.uid, "local/find-skills")
+	groups, _ := e.st.FindDuplicatesFor(e.uid)
+	if len(own.Environments) != 1 || len(twin.Environments) != 0 || len(groups) != 0 {
+		t.Fatalf("envs=%d twin envs=%d duplicates=%d", len(own.Environments), len(twin.Environments), len(groups))
+	}
+}

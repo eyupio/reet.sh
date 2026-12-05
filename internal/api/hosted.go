@@ -527,6 +527,9 @@ func (s *server) parseSkillInput(r *http.Request, input string) (ref.Ref, error)
 	rf, err := ref.ParseAt(input, r.Host)
 	if err == nil && rf.SourceType == "hosted" {
 		_, username, _ := strings.Cut(rf.Source, "/")
+		if _, ok := builtinSkill(username, rf.Slug); ok {
+			return rf, nil
+		}
 		if _, err := s.st.PublishedHostedSkill(username, rf.Slug); err != nil {
 			return ref.Ref{}, errors.New("published skill not found")
 		}

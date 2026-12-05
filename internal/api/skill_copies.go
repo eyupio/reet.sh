@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -301,7 +303,7 @@ func (s *server) fetchSkillCopies(uid int64, needs []store.SkillCopyNeed) {
 // no slot is taken; its link is the skill's origin, as a site's is.
 func (s *server) copyHostedSkill(uid int64, n store.SkillCopyNeed, r ref.Ref) {
 	_, username, _ := strings.Cut(r.Source, "/")
-	files, err := s.st.PublishedHostedFiles(username, r.Slug)
+	files, err := s.hostedPageFiles(username, r.Slug)
 	if err == nil && n.WithoutBlocked {
 		// The save refuses what reet will not hold; a person who chose to
 		// copy the skill without it gets the rest.
@@ -314,6 +316,21 @@ func (s *server) copyHostedSkill(uid int64, n store.SkillCopyNeed, r ref.Ref) {
 		files = kept
 	}
 	s.saveSkillCopy(uid, n, skillfetch.Result{Files: files, Origin: r.URL}, err)
+}
+
+// hostedPageFiles is the files of the page username/slug on this server: the
+// built-in skill's when the page is one shipped in the binary, else the
+// published skill's.
+func (s *server) hostedPageFiles(username, slug string) ([]skillbundle.ContentFile, error) {
+	sk, ok := builtinSkill(username, slug)
+	if !ok {
+		return s.st.PublishedHostedFiles(username, slug)
+	}
+	files := []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte(sk.Content)}}
+	for _, path := range slices.Sorted(maps.Keys(sk.Files)) {
+		files = append(files, skillbundle.ContentFile{Path: path, Data: sk.Files[path]})
+	}
+	return files, nil
 }
 
 // fetchSkills fetches refs, which are one skill or several of one repository.
@@ -479,9 +496,7 @@ func (s *server) fetchOriginal(ctx context.Context, uid int64, item string, cach
 	if err != nil {
 		return none, nil, "", err
 	}
-	// A skill published here is copied from its page, not downloaded, so it has
-	// no original to update from.
-	if !ok || r.SourceType == "hosted" || li.ItemType != store.LibrarySkill {
+	if !ok || li.ItemType != store.LibrarySkill {
 		return none, nil, "", errNoOriginal
 	}
 	var current *skillbundle.Manifest
@@ -513,7 +528,18 @@ func (s *server) fetchOriginal(ctx context.Context, uid int64, item string, cach
 	}
 	ctx, cancel := context.WithTimeout(ctx, skillFetchTimeout)
 	defer cancel()
-	res, err := s.skillFetcher.Fetch(ctx, r)
+	var res skillfetch.Result
+	if r.SourceType == "hosted" {
+		// A page on this server is read, not downloaded.
+		_, username, _ := strings.Cut(r.Source, "/")
+		res.Files, err = s.hostedPageFiles(username, r.Slug)
+		if err == nil {
+			res.Origin = r.URL
+			res.Manifest, err = skillbundle.FromContents(res.Files)
+		}
+	} else {
+		res, err = s.skillFetcher.Fetch(ctx, r)
+	}
 	if err != nil {
 		// A skill copied without the files reet will not hold is updated
 		// without them too.

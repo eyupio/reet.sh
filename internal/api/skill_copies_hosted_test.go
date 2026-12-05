@@ -63,9 +63,9 @@ func TestForeignHostedSkillGetsTheFilesOfItsPublishedPage(t *testing.T) {
 	if n := e.fetch.callCount(); n != 0 {
 		t.Fatalf("a page of this server is not downloaded: %d fetches", n)
 	}
-	// There is no original to download for it.
-	if code, _ := do(t, e.srv, "GET", "/api/v2/skills/"+d.Active[0].Item+"/original", ""); code != 404 {
-		t.Fatalf("original of a hosted skill: %d", code)
+	// Its original is the page, which is read, not downloaded.
+	if code, body := do(t, e.srv, "GET", "/api/v2/skills/"+d.Active[0].Item+"/original", ""); code != 200 {
+		t.Fatalf("original of a hosted skill: %d %s", code, body)
 	}
 }
 
@@ -91,5 +91,41 @@ func TestForeignHostedSkillUnpublishedBeforeTheCopySaysSo(t *testing.T) {
 	}
 	if d, _ := e.st.DesiredSkillsFor(e.uid, time.Now()); len(d.Active) != 0 {
 		t.Fatalf("nothing is saved: %+v", d)
+	}
+}
+
+func TestASkillFromAPageHereFollowsTheAuthorsUpdate(t *testing.T) {
+	e := newCopyEnv(t)
+	link, bob := publishAsBob(t, e)
+	if code, body := do(t, e.srv, "POST", "/api/skills", `{"input":"`+link+`"}`); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	e.settle()
+	sk := store.HostedSkill{Slug: "reet-demo", Content: strings.Replace(hostedDemo, "\n---\n", "\n---\nA new line\n", 1), Published: true}
+	if _, err := e.st.SaveHostedSkill(bob, sk); err != nil {
+		t.Fatal(err)
+	}
+	code, body := do(t, e.srv, "GET", "/api/v2/skills/"+e.item(t)+"/original", "")
+	if code != 200 || !strings.Contains(body, `"SKILL.md"`) {
+		t.Fatalf("%d %s", code, body)
+	}
+	if n := e.fetch.callCount(); n != 0 {
+		t.Fatalf("a page of this server is not downloaded: %d fetches", n)
+	}
+}
+
+func TestABuiltInSkillCanBeAddedFromItsPage(t *testing.T) {
+	e := newCopyEnv(t)
+	code, body := do(t, e.srv, "POST", "/api/skills", `{"input":"`+e.srv.URL+`/eyupio/reet-api-design"}`)
+	if code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	e.settle()
+	if h := e.health(t); h.State == "getting" || h.State == "fetch-failed" || h.State == "copy-failed" {
+		t.Fatalf("health: %+v", h)
+	}
+	d, err := e.st.DesiredSkillsFor(e.uid, time.Now())
+	if err != nil || len(d.Active) != 1 || d.Active[0].Name != "reet-api-design" || d.Active[0].Revision == "" {
+		t.Fatalf("desired: %+v %v", d, err)
 	}
 }

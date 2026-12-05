@@ -1,5 +1,8 @@
 import type { Environment, Machine, ReleaseInfo, SyncAgent, SyncEnvironment, SyncJob, SyncSkill } from './api'
 
+/** The one sentence set every Remove machine confirmation shows. */
+export const REMOVE_MACHINE_BODY = 'This removes its inventory reports, its enrolment and its session history here. reet first ends the sessions running on it; if the machine is offline or does not answer, they keep running there until you stop them on the machine. Files and worktrees on the machine stay. Enrolling it again adds it as a new machine, and its projects then need that machine chosen again.'
+
 /** Added to the remove-machine confirmation for a machine enrolled with a personal token. */
 export const REMOVE_TOKEN_NOTE = 'This machine was enrolled with a personal token, which stays on its disk and still works for your account. Revoke it under Account, API tokens.'
 

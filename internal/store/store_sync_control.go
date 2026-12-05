@@ -312,6 +312,10 @@ func revokeSyncAgentTx(tx *sql.Tx, uid int64, id string) error {
 	if err := clearDeskSessionsForAgentTx(tx, uid, id); err != nil {
 		return err
 	}
+	// The transcripts of the machine's sessions go with it; usage rows stay as they are.
+	if _, err := tx.Exec(`DELETE FROM terminal_chat_events WHERE user_id=? AND session_id IN (SELECT id FROM terminal_sessions WHERE user_id=? AND agent_id=?)`, uid, uid, id); err != nil {
+		return err
+	}
 	_, err := tx.Exec(`DELETE FROM sync_agents WHERE id=? AND user_id=?`, id, uid)
 	return err
 }

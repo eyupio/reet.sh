@@ -1,8 +1,6 @@
 ## REMOVE-MACHINE-CUT-1: Remove machine now ends a machine exactly as Revoke does (5 December 2026)
 
-Why. Remove machine and Revoke should end a machine the same way. Revoke closed the machine's live connection straight
-away; Remove machine deleted the machine and its enrolment but left the connection open until the machine next
-reconnected.
+Why. Remove machine and Revoke should end a machine the same way.
 
 What changed.
 

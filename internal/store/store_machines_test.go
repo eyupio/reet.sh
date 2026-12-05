@@ -192,3 +192,20 @@ func TestTheStoredSecretHashIsWhatTheMachineComputesForItsProof(t *testing.T) {
 		t.Fatal("a disabled account's machine has a usable record")
 	}
 }
+
+func TestRemovingAMachineRemovesItsTranscripts(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	sess := createTerminal(t, s, uid, a, c)
+	_ = s.AppendTerminalChatEventFor(uid, sess.ID, 1, 1, []byte(`{"kind":"user","text":"hello"}`))
+	if ids, err := s.MachineAgentIDsFor(uid, "laptop"); err != nil || len(ids) != 1 || ids[0] != a.ID {
+		t.Fatal(ids, err)
+	}
+	if err := s.ForgetMachineFor(uid, "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	var events int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM terminal_chat_events WHERE user_id=?`, uid).Scan(&events)
+	if events != 0 {
+		t.Fatalf("transcript rows left behind: %d", events)
+	}
+}

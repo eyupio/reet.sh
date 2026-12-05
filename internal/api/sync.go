@@ -1,11 +1,15 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"slices"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/agentupdate"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
 )
 
 func (s *server) syncState(w http.ResponseWriter, r *http.Request) {
@@ -88,9 +92,28 @@ func (s *server) mergeMachines(w http.ResponseWriter, r *http.Request) {
 	s.eventRequest(r, "merge-machines", "", map[string]string{"from": in.From, "to": in.To})
 	s.syncState(w, r)
 }
+
+// endMachineSessions asks the machine to end each live session of the given enrolments, so removing the machine does
+// not leave them running there. A machine that is offline has no peer and is not waited for; what has not answered
+// in 15 seconds is removed anyway. Errors are ignored: the removal goes ahead either way.
+func (s *server) endMachineSessions(ctx context.Context, uid int64, agents []string) {
+	if s.terminals == nil || len(agents) == 0 {
+		return
+	}
+	sessions, err := s.st.TerminalSessionsFor(uid)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	for _, t := range sessions {
+		if slices.Contains(agents, t.AgentID) && t.State.ReservesQuota() {
+			_, _ = s.terminals.End(ctx, uid, t.ID, terminalbroker.ID())
+		}
+	}
+}
+
 func (s *server) forgetMachine(w http.ResponseWriter, r *http.Request) {
-	s.importMu.Lock()
-	defer s.importMu.Unlock()
 	host := r.URL.Query().Get("host")
 	uid := s.uid(r)
 	ids, err := s.st.MachineAgentIDsFor(uid, host)
@@ -98,6 +121,10 @@ func (s *server) forgetMachine(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	// Before the import lock: the machine's answers must not wait behind an import.
+	s.endMachineSessions(r.Context(), uid, ids)
+	s.importMu.Lock()
+	defer s.importMu.Unlock()
 	if err := s.st.ForgetMachineFor(uid, host); err != nil {
 		writeErr(w, 400, err.Error())
 		return

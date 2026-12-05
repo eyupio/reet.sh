@@ -1,8 +1,7 @@
 ## TOKEN-REVOKE-MACHINES-1: A machine enrolled with a personal token follows that token on every connection (5 December 2026)
 
-Why. The public routes already require a machine enrolled with a personal token to send a live token. Its private
-connections (hello, control and terminal data) now follow the same rule, and revoking tokens reconnects such machines so
-the rule is applied.
+Why. A machine enrolled with a personal token sends a live token of its account on every connection, and revoking
+tokens reconnects such machines so each one is checked again.
 
 What changed.
 

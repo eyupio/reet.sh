@@ -12,7 +12,7 @@
   import type { MachineHealth } from './terminal/api'
   import type { Machine, SyncAgent, SyncEnvironment, SyncJob, SyncSkills, SyncState } from './api'
   import { controlSyncAgent, controlSyncJob, forgetEnvironment, forgetMachine, updateSyncAgent } from './api'
-  import { agentBuild, agentGroups, agentUpdateState, agentUpdateTarget, groupLabel, machineMatchesSearch, REMOVE_TOKEN_NOTE, updateJobFor } from './machines'
+  import { agentBuild, agentGroups, agentUpdateState, agentUpdateTarget, groupLabel, machineMatchesSearch, REMOVE_MACHINE_BODY, REMOVE_TOKEN_NOTE, updateJobFor } from './machines'
   import { machineStatus, scanOnlyAgents, supportedAgents } from './machineSetup'
   import MachineCommands from './MachineCommands.svelte'
   import { reenrolCommand } from './machineJoin'
@@ -305,7 +305,7 @@
     }
   }
   function askForgetMachine(machine: Machine) {
-    const body = 'This removes its inventory reports and its enrolment, and ends its sessions and desk panes here. Files on the machine stay. Enrol it again to bring it back.'
+    const body = REMOVE_MACHINE_BODY
     confirm = {
       title: `Remove ${machine.host}?`,
       body: agentFor(machine)?.legacyToken ? `${body} ${REMOVE_TOKEN_NOTE}` : body,

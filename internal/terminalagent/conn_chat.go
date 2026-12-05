@@ -5,6 +5,7 @@ package terminalagent
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/terminalhost"
@@ -24,7 +25,9 @@ func (r *agentReq) handleChatCreate(op *terminalproto.Create) error {
 	r.held = false
 	go func(in terminalproto.Create) {
 		defer chats.sup.wg.Done()
-		defer chats.sup.unhold(msg.SessionID)
+		// The hold ends before the answer is sent: a swap or end the controller sends on seeing it must not meet it.
+		unhold := sync.OnceFunc(func() { chats.sup.unhold(msg.SessionID) })
+		defer unhold()
 		changed, err := chats.open(msg.RequestID, msg.SessionID, in, r.features.Has(terminalproto.BaseFreshFeature))
 		if callCtx.Err() != nil {
 			return
@@ -34,6 +37,7 @@ func (r *agentReq) handleChatCreate(op *terminalproto.Create) error {
 		} else {
 			r.reply.Body = changed.ForFeatures(r.featureHeader)
 		}
+		unhold()
 		_ = r.send(callCtx, r.reply)
 	}(*op)
 	return nil
@@ -52,7 +56,9 @@ func (r *agentReq) handleChatReattach(op *terminalproto.ChatReattach) error {
 	r.held = false
 	go func(in terminalproto.ChatReattach) {
 		defer chats.sup.wg.Done()
-		defer chats.sup.unhold(msg.SessionID)
+		// The hold ends before the answer is sent: a swap or end the controller sends on seeing it must not meet it.
+		unhold := sync.OnceFunc(func() { chats.sup.unhold(msg.SessionID) })
+		defer unhold()
 		changed, err := chats.reattach(msg.RequestID, msg.SessionID, in)
 		if callCtx.Err() != nil {
 			return
@@ -65,6 +71,7 @@ func (r *agentReq) handleChatReattach(op *terminalproto.ChatReattach) error {
 		} else {
 			r.reply.Body = changed.ForFeatures(r.featureHeader)
 		}
+		unhold()
 		_ = r.send(callCtx, r.reply)
 	}(*op)
 	return nil
@@ -81,7 +88,9 @@ func (r *agentReq) handleChatEnd() error {
 	r.held = false
 	go func() {
 		defer chats.sup.wg.Done()
-		defer chats.sup.unhold(msg.SessionID)
+		// The hold ends before the answer is sent: a swap or end the controller sends on seeing it must not meet it.
+		unhold := sync.OnceFunc(func() { chats.sup.unhold(msg.SessionID) })
+		defer unhold()
 		changed, err := chats.end(msg.SessionID)
 		if callCtx.Err() != nil {
 			return
@@ -91,6 +100,7 @@ func (r *agentReq) handleChatEnd() error {
 		} else {
 			r.reply.Body = changed
 		}
+		unhold()
 		_ = r.send(callCtx, r.reply)
 	}()
 	return nil

@@ -227,6 +227,27 @@ func TestListShellsYieldsBetweenRetries(t *testing.T) {
 	}
 }
 
+// A swap sent on seeing a chat create's reply is accepted. The create has finished by then, so its goroutine,
+// which is still on its way out, must not leave the session held and the swap answered busy.
+func TestSwapRightAfterChatCreateReplyIsNotRefused(t *testing.T) {
+	r := newSwapRig(t)
+	createReturns, createOnce := make(chan struct{}), sync.Once{}
+	t.Cleanup(func() { createOnce.Do(func() { close(createReturns) }) })
+	r.out.after = func(m terminalproto.Message) {
+		if m.RequestID == "request-open-000001" {
+			<-createReturns
+		}
+	}
+	r.openChat(t)
+	body := toTerminal(r.home)
+	r.send(t, "request-swap-000001", &body)
+	got := r.reply(t, "request-swap-000001")
+	if changed, ok := got.(terminalproto.SessionChanged); !ok || changed.State != terminalproto.Running {
+		t.Fatalf("swap sent right after the create's reply answered %#v, want running", got)
+	}
+	createOnce.Do(func() { close(createReturns) })
+}
+
 // A prompt that arrives while a chat-to-terminal swap is closing the chat is
 // refused busy and never reaches the old process; the swap still finishes.
 func TestSwapRefusesPromptWhileChatToTerminal(t *testing.T) {
@@ -294,7 +315,15 @@ func TestSwapSurvivesConnectionCleanupTerminalToChat(t *testing.T) {
 	opts, home := realTmux(t, "#!/bin/sh\nexec sleep 600\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	r := &swapRig{out: &sent{}, home: home}
+	// The terminal create's goroutine is held between its reply and its return, as a loaded machine can leave it.
+	// A swap sent on seeing that reply must still be accepted.
+	createReturns, createOnce := make(chan struct{}), sync.Once{}
+	t.Cleanup(func() { createOnce.Do(func() { close(createReturns) }) })
+	r := &swapRig{out: &sent{after: func(m terminalproto.Message) {
+		if m.RequestID == "request-tui-0000001" {
+			<-createReturns
+		}
+	}}, home: home}
 	r.sup = newChatSupervisor(ctx, opts)
 	r.sup.lookPath = func(string) (string, error) { return "/bin/true", nil }
 	gate, entered := make(chan struct{}), make(chan struct{}, 1)
@@ -321,6 +350,7 @@ func TestSwapSurvivesConnectionCleanupTerminalToChat(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the swap never reached the chat start")
 	}
+	createOnce.Do(func() { close(createReturns) })
 	drop()
 	cleaned := make(chan struct{})
 	go func() { cleanup(); close(cleaned) }()

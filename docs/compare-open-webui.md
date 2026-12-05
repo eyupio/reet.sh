@@ -41,7 +41,7 @@ reet.sh does not try to be a general chat front end for every model. Open WebUI 
 - **Machine-first, not chat-first.** The inventory, sessions, sync plans and backups are the product.
 - **Outbound agents.** A connected machine dials the controller; there is no inbound port or VPN mesh to open for reet itself.
 - **Review before change.** A sync plan is shown before files are written, and the machine checks the plan again before applying it.
-- **Self-hosted and small.** One Go binary, one SQLite file, no telemetry by default. There is no reet-hosted control plane for your fleet.
+- **Self-hosted and small.** One Go binary, one SQLite file, no telemetry by default. You run it yourself, or have [reet cloud](cloud.md) run it for you.
 
 ## When Open WebUI is the better answer
 

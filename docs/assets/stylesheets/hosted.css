@@ -1,0 +1,933 @@
+/* The hosted offer: the home page's fork between running reet.sh yourself and reet cloud, and the /cloud/ page.
+   Colours come only from the site tokens, so light and dark switch by themselves. The fork reads fine with no
+   script; hosted.js turns its divider into a separator a reader can move. */
+
+/* ---------- shared type and parts ---------- */
+.hosted-h1 {
+  margin: 0;
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: clamp(38px, 4vw, 57px);
+  line-height: 1.06;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+}
+.hosted-h1 span {
+  display: block;
+  text-wrap: balance;
+}
+.hosted-h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: clamp(30px, 2.9vw, 40px);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.hosted-lede {
+  text-wrap: pretty;
+  max-width: 62ch;
+  font-size: 18px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.hosted-price {
+  max-width: 46ch;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.hosted-price a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.hosted-price a:hover {
+  color: var(--accent);
+}
+.hosted-price strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+.hosted-inline {
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+.hosted-inline:hover {
+  color: var(--accent);
+}
+.hosted-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  font: 600 12px/1 var(--sans);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.hosted-pill-us {
+  background: var(--ink);
+  color: var(--paper);
+}
+.hosted-hero code,
+.hosted-table code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--soft);
+  font: 12.5px var(--mono);
+  color: var(--ink);
+}
+
+/* ---------- home: the fork ---------- */
+.hosted-hero {
+  padding-block: 32px 40px;
+}
+.hosted-hero .hosted-lede {
+  max-width: none;
+}
+.hosted-hero-head {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 24px;
+}
+.hosted-fork {
+  --split: 46; /* percent of the width given to the left door; a script may change it, 38 to 62 */
+  display: grid;
+  grid-template-columns: minmax(0, calc(var(--split) * 1% - 36px)) 72px minmax(0, 1fr);
+  padding: 28px 40px 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.hosted-fork.hosted-dragging {
+  user-select: none;
+}
+.hosted-door {
+  display: grid;
+  grid-row: 1 / span 7;
+  grid-template-rows: subgrid;
+  min-width: 0;
+}
+.hosted-door > * {
+  min-width: 0;
+}
+.hosted-door-self {
+  grid-column: 1;
+}
+.hosted-door-cloud {
+  grid-column: 3;
+}
+.hosted-door h2 {
+  margin: 0 0 12px;
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: clamp(28px, 2.7vw, 38px);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.hosted-door-desc {
+  margin: 0 0 22px;
+  max-width: 52ch;
+  line-height: 1.55;
+}
+.hosted-door-act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  margin-bottom: 16px;
+}
+.hosted-door-act .text-link {
+  font-size: 14px;
+}
+.hosted-door-extra {
+  margin-bottom: 22px;
+}
+.hosted-cmd {
+  margin: 0;
+  padding: 10px 14px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: 12px/1.7 var(--mono);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.hosted-cmd code {
+  padding: 0;
+  background: none;
+  font: inherit;
+  user-select: all;
+}
+.hosted-ps {
+  color: var(--muted);
+  user-select: none;
+}
+.hosted-cmd:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* the You / Us ledger */
+.hosted-ledger {
+  display: grid;
+  grid-row: 5 / span 3;
+  grid-template-rows: subgrid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hosted-ledger li {
+  display: grid;
+  grid-template-columns: 44px 84px minmax(0, 1fr);
+  grid-template-areas: "who what how";
+  align-items: baseline;
+  column-gap: 16px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.hosted-ledger .hosted-pill {
+  grid-area: who;
+}
+.hosted-what {
+  grid-area: what;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.hosted-how {
+  grid-area: how;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* the divider: a fixed hairline with a puck; a script may make it a separator you can move */
+.hosted-divider {
+  position: relative;
+  display: flex;
+  grid-column: 2;
+  grid-row: 1 / span 7;
+  align-items: center;
+  justify-content: center;
+  touch-action: pan-y;
+  outline: 0;
+}
+.hosted-divider::before {
+  content: "";
+  position: absolute;
+  inset: -28px auto -28px 50%;
+  width: 1px;
+  background: var(--line);
+}
+.hosted-divider[tabindex] {
+  cursor: col-resize;
+}
+.hosted-fork:not(.hosted-live) .hosted-puck {
+  display: none;
+}
+.hosted-puck {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink);
+}
+.hosted-puck .icon {
+  width: 18px;
+  height: 18px;
+}
+.hosted-divider[tabindex]:hover .hosted-puck,
+.hosted-dragging .hosted-puck {
+  border-color: var(--ink);
+}
+.hosted-divider:focus-visible .hosted-puck {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.hosted-or {
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  padding: 6px 0;
+  transform: translateX(-50%);
+  background: var(--surface);
+  font: 500 13px/1 var(--sans);
+  color: var(--muted);
+}
+
+/* the one shared row */
+.hosted-shared {
+  grid-column: 1 / -1;
+  grid-row: 8;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 28px;
+  margin: 28px -40px 0;
+  padding: 18px 40px;
+  background: var(--soft);
+  border-top: 1px solid var(--line);
+}
+.hosted-shared h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: 20px;
+  line-height: 1.2;
+  color: var(--ink);
+}
+.hosted-shared ul {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+  color: var(--ink);
+}
+.hosted-shared li + li::before {
+  content: "·";
+  margin: 0 10px;
+  color: var(--muted);
+}
+
+/* ---------- home: the second screen ---------- */
+.hosted-proof {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  grid-template-areas: "head shot";
+  align-items: start;
+  gap: 40px 64px;
+  padding-block: 88px 112px;
+}
+.hosted-proof-head {
+  grid-area: head;
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+.hosted-proof-head .hosted-lede {
+  font-size: 17px;
+}
+.hosted-shotcol {
+  grid-area: shot;
+  min-width: 0;
+}
+.hosted-strip h3 {
+  margin: 0 0 8px;
+}
+.hosted-shot {
+  margin: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.hosted-shot-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--muted);
+}
+.hosted-tag {
+  padding: 2px 10px;
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.hosted-shot-crop {
+  height: clamp(360px, 36vw, 520px);
+  overflow: hidden;
+}
+.hosted-shot-crop img {
+  width: 100%;
+  height: auto;
+}
+.hosted-shot-crop picture {
+  display: block;
+}
+.hosted-shot-crop picture.screen-dark {
+  display: none;
+}
+[data-md-color-scheme="slate"] .hosted-shot-crop picture.screen-light {
+  display: none;
+}
+[data-md-color-scheme="slate"] .hosted-shot-crop picture.screen-dark {
+  display: block;
+}
+.hosted-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 28px;
+  border-top: 1px solid var(--line);
+}
+.hosted-strip > div {
+  padding: 20px 28px 0 0;
+}
+.hosted-strip > div + div {
+  padding: 20px 0 0 28px;
+  border-left: 1px solid var(--line);
+}
+.hosted-strip h3 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.hosted-strip p {
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* ---------- page: the hosted offer ---------- */
+.hosted-pagehero {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  align-items: start;
+  gap: 72px;
+  padding-block: 64px 72px;
+}
+.hosted-pagehero-copy {
+  display: grid;
+  gap: 20px;
+  justify-items: start;
+}
+.hosted-pagehero-copy .hosted-h1 {
+  font-size: clamp(38px, 3.9vw, 56px);
+}
+.hosted-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 28px;
+}
+.hosted-cta .text-link {
+  font-size: 14px;
+}
+.hosted-pagehero-copy .hosted-cta {
+  margin-top: 8px;
+}
+.hosted-free {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+/* the "ours" boundary */
+.hosted-map {
+  display: grid;
+  margin: 0;
+  padding-top: 13px;
+  min-width: 0;
+}
+.hosted-ours {
+  position: relative;
+  padding: 30px 28px 6px;
+  border: 1.5px dashed var(--muted);
+  border-radius: 14px;
+}
+.hosted-ours-label {
+  position: absolute;
+  top: -14px;
+  left: 22px;
+  padding: 0 10px;
+  background: var(--paper);
+  font: 600 14px/28px var(--sans);
+  color: var(--ink);
+}
+.hosted-ours-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 20px;
+}
+.hosted-ours-head img {
+  width: 34px;
+  height: 34px;
+}
+.hosted-ours-head p {
+  display: grid;
+  margin: 0;
+}
+.hosted-ours-head strong {
+  font-family: var(--serif);
+  font-size: 20px;
+  line-height: 1.2;
+  color: var(--ink);
+}
+.hosted-ours-head span {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.hosted-ours-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 32px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hosted-ours-list li {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 14px 0 16px;
+  border-top: 1px solid var(--line);
+}
+.hosted-ours-list strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.hosted-ours-list span {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* machines below the boundary, dialling out */
+.hosted-dial {
+  position: relative;
+  height: 88px;
+}
+.hosted-dial-arrows {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  justify-items: center;
+  height: 100%;
+  color: var(--ink);
+}
+.hosted-dial-arrows svg {
+  display: block;
+}
+.hosted-dial-label {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 4px 12px;
+  background: var(--paper);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.hosted-machines {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hosted-machines li {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--ink);
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.hosted-map figcaption {
+  margin-top: 16px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* page sections */
+.hosted-sec {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  gap: 24px 64px;
+  margin-top: 72px;
+  padding-block: 72px 0;
+  border-top: 1px solid var(--line);
+}
+.hosted-pagehero + .hosted-sec {
+  margin-top: 0;
+}
+.hosted-end {
+  padding-bottom: 96px;
+}
+.hosted-sec-head {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+}
+.hosted-sec-head p {
+  font-size: 16px;
+  line-height: 1.55;
+  max-width: 34ch;
+}
+.hosted-sec-body {
+  min-width: 0;
+}
+.hosted-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.hosted-table thead th {
+  padding: 0 24px 14px 0;
+  border-bottom: 1.5px solid var(--ink);
+  text-align: left;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.hosted-table tbody th {
+  width: 120px;
+  padding: 20px 20px 20px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.hosted-table td {
+  padding: 20px 24px 20px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.hosted-cell {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  column-gap: 14px;
+  align-items: baseline;
+}
+.hosted-yours {
+  margin-top: 24px;
+  font-size: 15px;
+}
+.hosted-yours strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.hosted-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 40px 48px;
+  align-content: start;
+}
+.hosted-two h3 {
+  margin: 0 0 8px;
+  padding-bottom: 14px;
+  border-bottom: 1.5px solid var(--ink);
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: 22px;
+  line-height: 1.2;
+  color: var(--ink);
+}
+.hosted-checks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hosted-checks li {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 0 10px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.hosted-mark {
+  font-size: 15px;
+  line-height: 1.5;
+  font-weight: 600;
+  color: var(--ink);
+}
+.hosted-checks-no .hosted-mark {
+  color: var(--muted);
+}
+.hosted-checks strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.hosted-checks li > span:last-child {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.hosted-path {
+  margin: 0 0 28px;
+}
+.hosted-path ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hosted-path li:not(.hosted-path-arrow) {
+  padding: 14px 18px;
+  background: var(--surface);
+  border: 1px solid var(--ink);
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.hosted-path-arrow {
+  display: flex;
+  color: var(--ink);
+}
+.hosted-path figcaption {
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.hosted-facts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.hosted-facts li {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 16px;
+  color: var(--ink);
+}
+.hosted-end .hosted-sec-body {
+  display: grid;
+  gap: 18px;
+  align-content: start;
+  justify-items: start;
+}
+
+/* ---------- smaller screens ---------- */
+@media (max-width: 1100px) {
+  .hosted-ledger li {
+    grid-template-columns: 44px minmax(0, 1fr);
+    grid-template-areas: "who what" "who how";
+    row-gap: 2px;
+  }
+  .hosted-pagehero {
+    gap: 48px;
+  }
+  .hosted-proof {
+    column-gap: 40px;
+  }
+}
+@media (max-width: 860px) {
+  .hosted-hero {
+    padding-block: 28px 32px;
+  }
+  .hosted-fork {
+    display: block;
+    padding: 24px 20px 0;
+  }
+  .hosted-door {
+    display: block;
+    grid-column: auto;
+    grid-row: auto;
+  }
+  .hosted-door-cloud {
+    margin-top: 36px;
+    padding-top: 32px;
+    border-top: 1px solid var(--line);
+  }
+  .hosted-door-extra {
+    margin-bottom: 22px;
+  }
+  .hosted-ledger {
+    display: block;
+  }
+  .hosted-divider {
+    display: none;
+  }
+  .hosted-shared {
+    margin: 32px -20px 0;
+    padding: 18px 20px;
+  }
+  .hosted-proof {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "head" "shot";
+    padding-block: 64px 72px;
+  }
+  .hosted-shot-crop {
+    height: 300px;
+  }
+  .hosted-pagehero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 48px;
+    padding-block: 40px 48px;
+  }
+  .hosted-sec {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    margin-top: 56px;
+    padding-block: 56px 0;
+  }
+  .hosted-end {
+    padding-bottom: 72px;
+  }
+  .hosted-sec-head p {
+    max-width: none;
+  }
+}
+@media (max-width: 640px) {
+  .hosted-h1,
+  .hosted-pagehero-copy .hosted-h1 {
+    font-size: clamp(32px, 8.8vw, 44px);
+  }
+  .hosted-shared {
+    display: block;
+  }
+  .hosted-shared h2 {
+    margin-bottom: 6px;
+  }
+  .hosted-shared ul {
+    display: grid;
+    gap: 2px;
+  }
+  .hosted-shared li + li::before {
+    content: none;
+  }
+  .hosted-lede {
+    font-size: 17px;
+  }
+  .hosted-door h2 {
+    font-size: 30px;
+  }
+  .hosted-shot-bar {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    padding: 10px 12px;
+  }
+  .hosted-shot-crop {
+    height: 380px;
+  }
+  .hosted-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hosted-strip > div,
+  .hosted-strip > div + div {
+    padding: 18px 0 0;
+    border-left: 0;
+  }
+  .hosted-ours {
+    padding: 28px 18px 4px;
+  }
+  .hosted-ours-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hosted-dial-label {
+    font-size: 12px;
+    padding: 4px 8px;
+  }
+  .hosted-machines {
+    gap: 8px;
+  }
+  .hosted-machines li {
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 6px;
+    font-size: 13px;
+  }
+  .hosted-table thead {
+    display: none;
+  }
+  .hosted-table,
+  .hosted-table tbody,
+  .hosted-table tr,
+  .hosted-table th,
+  .hosted-table td {
+    display: block;
+    width: auto;
+  }
+  .hosted-table tbody th {
+    padding: 20px 0 8px;
+    border-bottom: 0;
+  }
+  .hosted-table td {
+    padding: 8px 0;
+    border-bottom: 0;
+  }
+  .hosted-table tr {
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 12px;
+  }
+  .hosted-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hosted-path ol {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .hosted-path-arrow {
+    justify-content: center;
+    transform: rotate(90deg);
+    width: 20px;
+    align-self: center;
+  }
+}
+@media (pointer: coarse) {
+  .hosted-hero .text-link,
+  .hosted-cta .text-link,
+  .hosted-inline {
+    min-height: 44px;
+  }
+  .hosted-cta .text-link,
+  .hosted-door-act .text-link {
+    display: inline-flex;
+    align-items: center;
+  }
+  .hosted-inline {
+    display: inline-flex;
+    align-items: center;
+  }
+  .hosted-puck {
+    width: 44px;
+    height: 44px;
+  }
+  .hosted-cmd {
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hosted-fork {
+    scroll-behavior: auto;
+  }
+}

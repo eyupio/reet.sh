@@ -87,12 +87,15 @@ extra_css:
   - assets/stylesheets/reet.css
   - assets/stylesheets/mkdocs.css
   - assets/stylesheets/landing.css
+  - assets/stylesheets/hosted.css
 
 extra_javascript:
   - assets/javascripts/reet.js
+  - assets/javascripts/hosted.js
 
 hooks:
   - hooks/docs.py
+  - hooks/hosted.py
 
 # Keep design notes, research, handoffs and implementation slices out of the
 # public site. The pages listed in nav are the curated public set.
@@ -207,3 +210,4 @@ nav:
   - Open WebUI: compare-open-webui.md
   - LibreChat: compare-librechat.md
   - GOAT: compare-goat.md
+- reet cloud: cloud.md

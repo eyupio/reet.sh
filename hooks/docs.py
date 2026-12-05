@@ -286,6 +286,7 @@ def on_page_markdown(markdown, page, config, files):
         "guides" if source in guides or source.startswith("guides/")
         else "compare" if source.startswith(("compare/", "compare-"))
         else "skills" if source.startswith(("skills/", SKILLS_OWNER + "/"))
+        else "cloud" if source == "cloud.md"
         else "docs"
     )
     if not page.meta.get("description"):
@@ -325,6 +326,7 @@ def on_page_context(context, page, config, nav, **kwargs):
         "guides": ("guides/", "Field guide"),
         "compare": ("compare/", "Compare"),
         "skills": ("skills/", "Skills"),
+        "cloud": ("cloud/", "reet cloud"),
         "docs": ("documentation/", "Documentation"),
     }[section]
     crumbs = [{"@type": "ListItem", "position": 1, "name": "Home", "item": base}]
@@ -333,7 +335,7 @@ def on_page_context(context, page, config, nav, **kwargs):
             crumbs.append({"@type": "ListItem", "position": 2, "name": label, "item": base + hub})
         crumbs.append({"@type": "ListItem", "position": len(crumbs) + 1, "name": page.meta.get("skill") or page.title, "item": page.canonical_url})
     graph = [{
-        "@type": "WebPage" if page.is_homepage or page.meta.get("layout") in ["hub", "guides", "compare"] else "TechArticle",
+        "@type": "WebPage" if page.is_homepage or page.meta.get("layout") in ["hub", "guides", "compare", "hosted"] else "TechArticle",
         "@id": page.canonical_url,
         "url": page.canonical_url,
         "name": page.title,

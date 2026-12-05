@@ -43,7 +43,7 @@
   <div id="reet-navigation" class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation">
     <div class="md-sidebar__scrollwrap"><div class="md-sidebar__inner">{% include "partials/nav.html" %}</div></div>
   </div>
-  {% if layout not in ['home', 'hub', 'guides', 'compare', 'article', 'skill', 'skills'] %}
+  {% if layout not in ['home', 'hosted', 'hub', 'guides', 'compare', 'article', 'skill', 'skills'] %}
   <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc"><div class="md-sidebar__scrollwrap"><div class="md-sidebar__inner">{% include "partials/toc.html" %}</div></div></div>
   {% endif %}
 {% endblock %}
@@ -51,6 +51,8 @@
 {% block container %}
   {% if layout == 'home' %}
     <div class="site-home" data-md-component="content" id="main">{{ page.content }}</div>
+  {% elif layout == 'hosted' %}
+    <div class="site-home site-hosted" data-md-component="content" id="main">{{ page.content }}</div>
   {% elif layout == 'hub' %}
     <div class="site-hub" data-md-component="content" id="main">{% include "partials/docs-hub.html" %}</div>
   {% elif layout == 'guides' %}

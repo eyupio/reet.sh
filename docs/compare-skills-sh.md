@@ -45,7 +45,7 @@ That keeps public discovery separate from the private decision about what runs w
 
 ## Where reet.sh is deliberately different
 
-- **You host it.** One Go binary and one SQLite file, on your hardware or a VPS you control. There is no reet-hosted control plane for your fleet.
+- **You choose who hosts it.** One Go binary and one SQLite file, on your hardware or a VPS you control, or hosted for you by [reet cloud](cloud.md).
 - **Review is part of the flow.** A saved selection is not an install. The machine returns a concrete plan, and a person approves it.
 - **The library is private by default.** Personal notes, machine inventories and team lists are not published with a public skill page.
 - **No telemetry.** reet does not send usage data by default.

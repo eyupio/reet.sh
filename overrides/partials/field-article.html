@@ -13,5 +13,5 @@
     {% if related_pages %}<nav class="doc-next" aria-label="Related guides"><span class="eyebrow">KEEP GOING</span>{% for related in related_pages %}<a href="{{ related.url | url }}"><div><span>{{ related.meta.topic | default('DOCUMENTATION') }}</span><strong>{{ related.meta.card_title | default(related.title) }}</strong></div>{{ icon('arrow') }}</a>{% endfor %}</nav>{% endif %}
     {% include "partials/page-tools.html" %}
   </article>
-  <aside class="article-side-note"><span class="eyebrow">MADE FOR YOUR SETUP</span>{{ icon('server') }}<h3>Your server.<br>Your session.</h3><p>No Reet-hosted control plane. Run the controller on infrastructure you choose.</p><a class="text-link" href="{{ 'quick-start/' | url }}">Set up Reet {{ icon('arrow') }}</a></aside>
+  <aside class="article-side-note"><span class="eyebrow">MADE FOR YOUR SETUP</span>{{ icon('server') }}<h3>Your server.<br>Your session.</h3><p>Run the controller on infrastructure you choose, or have <a href="{{ 'cloud/' | url }}">reet cloud</a> run it for you.</p><a class="text-link" href="{{ 'quick-start/' | url }}">Set up Reet {{ icon('arrow') }}</a></aside>
 </div>

@@ -31,7 +31,7 @@ func Run(args []string, out io.Writer, remote ...ProfileRemote) error {
        reet setup backup [--password-file FILE] [--dir DIR] [--json] [--project PATH] [--probe-versions] [--inspect-installation] [--include-credentials] [--s3]
        reet setup list [--json] [--dir DIR]
        reet setup inspect [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE]
-       reet setup restore [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH] [--probe-versions] [--inspect-installation] [--apply] [--resume JOURNAL] [--on-conflict skip|replace] [--conflict PATH=skip|replace]...
+       reet setup restore [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH] [--probe-versions] [--inspect-installation] [--apply] [--resume JOURNAL] [--on-conflict merge|skip|replace] [--conflict PATH=merge|skip|replace]...
        reet setup verify [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH] [--probe-versions] [--inspect-installation]
        reet setup rollback (--journal FILE | --last) [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH]
        reet setup journals [--json] [--dir DIR]
@@ -50,7 +50,7 @@ Use --export-policy to declare component and field selection for future encrypte
 --preview shows the policy-driven selection without writing an archive.
 Without --preview, write a passphrase-encrypted local setup snapshot.
 list and inspect read clear headers; inspect opens the payload only with a passphrase.
-restore previews a mapped plan; --apply creates or replaces conflicts when chosen, with optional per-path choices.
+restore previews a mapped plan; --apply creates files, and merges into, skips or replaces a file that already exists, as chosen.
 verify compares the selected fields in the destination without repairing them.
 rollback reverses a completed create/replace journal after checking it against the snapshot; --last picks the newest completed one. --journal FILE alone checks the journal's own digests, as for a copy made from another machine.
 journals lists local apply/rollback records without opening snapshots.
@@ -309,9 +309,9 @@ func runRestore(args []string, out io.Writer) error {
 	inspectInstallation := f.Bool("inspect-installation", false, "compare bounded local Node package evidence before planning")
 	apply := f.Bool("apply", false, "apply the plan; conflicts need --on-conflict")
 	resume := f.String("resume", "", "resume this running restore journal; implies --apply")
-	onConflict := f.String("on-conflict", "", "for conflicting destinations: skip or replace; default refuses the run")
+	onConflict := f.String("on-conflict", "", "for conflicting destinations: merge, skip or replace; default refuses the run")
 	conflicts := conflictChoicesFlag{}
-	f.Var(conflicts, "conflict", "per-destination conflict policy PATH=skip|replace; repeat for several")
+	f.Var(conflicts, "conflict", "per-destination conflict policy PATH=merge|skip|replace; repeat for several")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -324,7 +324,7 @@ func runRestore(args []string, out io.Writer) error {
 		return runRestoreWizard(out, *dir, *project, *machine, restoreWizardOptions{PasswordFile: *passwordFile, Revision: *revision, ProbeVersions: *probeVersions, InspectInstallation: *inspectInstallation})
 	}
 	if (*profile == "") == (f.NArg() != 1) {
-		return fmt.Errorf("usage: reet setup restore [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH] [--probe-versions] [--inspect-installation] [--apply] [--resume JOURNAL] [--on-conflict skip|replace] [--conflict PATH=skip|replace]...")
+		return fmt.Errorf("usage: reet setup restore [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH] [--probe-versions] [--inspect-installation] [--apply] [--resume JOURNAL] [--on-conflict merge|skip|replace] [--conflict PATH=merge|skip|replace]...")
 	}
 	if *resume != "" {
 		*apply = true
@@ -1353,10 +1353,10 @@ func (c conflictChoicesFlag) Set(value string) error {
 	path = strings.TrimSpace(path)
 	policy = strings.ToLower(strings.TrimSpace(policy))
 	if !ok || path == "" {
-		return errors.New("conflict choice must be PATH=skip|replace")
+		return errors.New("conflict choice must be PATH=merge|skip|replace")
 	}
-	if policy != "skip" && policy != "replace" {
-		return fmt.Errorf("conflict choice for %q must be skip or replace", path)
+	if policy != "merge" && policy != "skip" && policy != "replace" {
+		return fmt.Errorf("conflict choice for %q must be merge, skip or replace", path)
 	}
 	if _, exists := c[path]; exists {
 		return fmt.Errorf("duplicate conflict choice for %q", path)

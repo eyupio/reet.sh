@@ -106,6 +106,7 @@ func TestRestoreWizardReviewsPathsAndChoicesBeforeApplying(t *testing.T) {
 	}{
 		{"cancel after review", "replace\nn\n", false, false},
 		{"replace and verify", "replace\ny\n", true, true},
+		{"merge and verify", "merge\ny\n", true, true},
 		{"skip reports incomplete verification", "skip\ny\n", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -149,7 +150,7 @@ func TestRestoreWizardReviewsPathsAndChoicesBeforeApplying(t *testing.T) {
 			if pathAt < 0 || confirmAt < pathAt {
 				t.Fatalf("confirmation preceded destination review: %s", text)
 			}
-			if !strings.Contains(text, "skip, replace or cancel") {
+			if !strings.Contains(text, "merge, skip, replace or cancel") {
 				t.Fatal("per-path conflict choice missing")
 			}
 			data, _ := os.ReadFile(dest)

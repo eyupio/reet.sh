@@ -440,7 +440,7 @@ func TestApplyRestorePlanRefusesBlockedActionWithSkip(t *testing.T) {
 func TestApplyRestorePlanRejectsUnknownConflictPolicy(t *testing.T) {
 	selection, report, _ := applyFixture(t)
 	plan := planForSelection(t, selection, report)
-	if _, err := ApplyRestorePlan(plan, RestoreApplyOptions{JournalDir: t.TempDir(), Conflict: "merge"}); err == nil {
+	if _, err := ApplyRestorePlan(plan, RestoreApplyOptions{JournalDir: t.TempDir(), Conflict: "overwrite"}); err == nil {
 		t.Fatal("unknown conflict policy accepted")
 	}
 }
@@ -486,7 +486,7 @@ func TestApplyRestorePlanRejectsBadPerFileChoices(t *testing.T) {
 	plan := planForSelection(t, selection, updated)
 	for _, choices := range []map[string]string{
 		{filepath.Join(home, "unknown.json"): "skip"},
-		{path: "merge"},
+		{path: "overwrite"},
 		{filepath.Join(home, ".codex", "config.toml"): "skip"},
 	} {
 		if _, err := ApplyRestorePlan(plan, RestoreApplyOptions{JournalDir: t.TempDir(), Conflicts: choices}); err == nil {
@@ -626,5 +626,51 @@ func TestResumeRestorePlanRefusesChangedAppliedAction(t *testing.T) {
 	}
 	if data, err := os.ReadFile(action.Destination); err != nil || string(data) != `{"model":"CHANGED"}` {
 		t.Fatal("failed resume changed the destination")
+	}
+}
+
+func TestApplyRestorePlanMergeKeepsDestinationFields(t *testing.T) {
+	selection, _, home := applyFixture(t)
+	path := filepath.Join(home, ".claude.json")
+	writeConfig(t, path, `{"model":"KEEP","oauthAccount":{"emailAddress":"someone@example.test"},"mcpServers":{"mine":{"command":"mine"}},"numStartups":41}`)
+	updated, err := discover(fixtureWithHome(t, home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := ApplyRestorePlan(planForSelection(t, selection, updated), RestoreApplyOptions{JournalDir: t.TempDir(), Conflict: "merge"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Replaced) != 1 || len(result.Backups) != 1 {
+		t.Fatalf("wrong apply result: %+v", result)
+	}
+	object, err := parseSource(mustRead(t, path), "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if object["model"] != "MODEL" || object["oauthAccount"] == nil || object["numStartups"] == nil {
+		t.Fatalf("merge lost or kept the wrong fields: %#v", object)
+	}
+	servers, ok := object["mcpServers"].(map[string]any)
+	if !ok || servers["mine"] == nil || servers["local"] == nil {
+		t.Fatalf("merge did not keep both servers: %#v", object["mcpServers"])
+	}
+}
+
+func TestApplyRestorePlanMergeRefusesABrokenDestination(t *testing.T) {
+	selection, _, home := applyFixture(t)
+	path := filepath.Join(home, ".claude.json")
+	const broken = `{"model":"KEEP","model":`
+	writeConfig(t, path, broken)
+	updated, err := discover(fixtureWithHome(t, home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ApplyRestorePlan(planForSelection(t, selection, updated), RestoreApplyOptions{JournalDir: t.TempDir(), Conflict: "merge"})
+	if err == nil || !strings.Contains(err.Error(), "cannot merge into") {
+		t.Fatalf("a broken destination was merged into: %v", err)
+	}
+	if string(mustRead(t, path)) != broken {
+		t.Fatal("the destination was changed")
 	}
 }

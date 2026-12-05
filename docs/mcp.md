@@ -425,16 +425,12 @@ gone with saved sync plans: every connected machine follows the library, so read
 `reet_list_skills` with `status` instead. Calling a removed tool fails as an
 unknown tool. `reet_list_skills` and `reet_bulk_update_skills` take `status` in
 place of `stage`, and `reet_update_skill` takes `status` in place of `used` and
-`bookmarked`. `reet_remove_skill` no longer takes `ignore`.
+`bookmarked`. `reet_remove_skill` no longer takes `ignore`. Skill replies still carry
+`bookmarked` and `used` for the JSON backup; read `status`.
 
 Environment reports can be deleted or merged by ID. Deletes and merges default
 to a dry run and need `confirm: true`. A delete refuses a report that still has skills
-(`environment_has_skills`) or still holds private skill ownership receipts
-(`environment_has_receipts`) unless `force: true`; a forced delete forgets the
-receipts with the report, and pins always go with it. A merge has no `force`: it
-refuses a report that holds private skill pins (`environment_has_pins`) or ownership
-receipts (`environment_has_receipts`) with a 409, and its dry run reports the same
-refusal. Pins, previews and receipts themselves are not available through MCP. Owner
+(`environment_has_skills`) unless `force: true`. A merge has no `force`. Owner
 settings can prune empty `reet-server` reports older than a chosen number of days.
 Local skills can be added to personal lists only; shared or published lists return
 `local_skill_not_allowed_in_list`. Ambiguous display names return

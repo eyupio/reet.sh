@@ -10,7 +10,7 @@ stdio bridge for clients that need a subprocess. With a scoped MCP token, it
 forwards to the hosted endpoint, preserving permissions and lifecycle controls.
 It does not open SQLite or run shell/install commands.
 
-Requires Node.js 22 or newer and a running reet.sh instance. Go 1.26 or newer is
+Requires Node.js 22 or newer and a running reet.sh instance. Go 1.27 or newer is
 needed **only for the integration tests**, which compile the real API fixture.
 
 ## Optional stdio bridge
@@ -83,7 +83,7 @@ defaults, mutation hints and return information. Successful calls return
 | `rename_tag`, `delete_tag` | Rename a tag, or delete it from this account after a dry run and confirmation. |
 | `list_machines` | List enrolled machines: online or not, locked, paused, terminal access, build, last seen, open sessions and the last health report. Needs a scoped MCP connection to a reet server. Read-only. |
 | `list_environments`, `get_environment` | Read scan summaries and paginated inventories, including scan time and completeness, most recently seen first. Filter by `empty_only`, `agent` and `seen_within_days`; `compact: true` leaves out the per-skill content report. |
-| `delete_environment`, `merge_environments` | Preview and apply environment-report deletion or merge. Defaults to dry run; deletion refuses non-empty reports, and reports that hold ownership records, unless `force`; merge refuses reports that hold private skill pins or ownership records. |
+| `delete_environment`, `merge_environments` | Preview and apply environment-report deletion or merge. Defaults to dry run; deletion refuses non-empty reports unless `force`. |
 | `list_lists`, `get_list` | Find accessible lists and read skills, list notes and permissions. |
 | `create_list`, `update_list`, `delete_list` | Create a personal list, rename/describe it, or delete it after a dry run and confirmation. |
 | `add_list_skill`, `add_list_skills`, `remove_list_skill` | Add one or many skills (including `local/...` on personal lists) and remove one. Pass `id` for a shelf skill or `input` for an `owner/repo/skill` reference; `add_list_skill` requires exactly one. |
@@ -190,8 +190,7 @@ permission, missing-resource, rate-limit, connectivity and JSON response problem
 Raw server error bodies and credential values are not returned. Check server
 logs for validation details. Structured failures return `code`, `field`,
 `message` and `hint`, for example `local_skill_not_allowed_in_list`,
-`ambiguous_skill_id`, `environment_has_skills`, `environment_has_receipts`,
-`environment_has_pins` or `confirm_required`. A failed write
+`ambiguous_skill_id`, `environment_has_skills` or `confirm_required`. A failed write
 request may have reached the server before a connection failure: inspect the
 current state before retrying a create operation.
 

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/skillbundle"
+	"github.com/eyupio/reet.sh/internal/skillimport"
 	"github.com/eyupio/reet.sh/internal/store"
 )
 
@@ -2372,6 +2373,7 @@ type skillController struct {
 	attempts     int
 	reports      []store.SkillReport
 	fetches      int
+	work         *store.RemoteImport // the file request the work route answers with, when set
 }
 
 type polled struct{ protocol, skillsVersion string }
@@ -2397,6 +2399,10 @@ func newSkillController(t *testing.T) *skillController {
 				reply["retry"], c.retry = c.retry, nil
 			}
 			json.NewEncoder(w).Encode(reply)
+		case r.URL.Path == "/api/v2/sync/skill-import/work" && c.work != nil:
+			json.NewEncoder(w).Encode(map[string]any{"schemaVersion": skillimport.RemoteVersion, "work": c.work})
+		case r.URL.Path == "/api/v2/sync/skill-import/failure" && c.work != nil:
+			json.NewEncoder(w).Encode(map[string]any{})
 		case r.URL.Path == "/api/v2/sync/skills/report":
 			c.attempts++
 			var rep store.SkillReport
@@ -3733,5 +3739,39 @@ func TestAgentCycleStopsWhenTheOwnerFileIsALink(t *testing.T) {
 	}
 	if _, _, reports, _ := srv.counts(); reports != 0 {
 		t.Fatalf("%d reports were sent", reports)
+	}
+}
+
+func TestAgentCyclePollsAfterAFileRequestStep(t *testing.T) {
+	srv := newSkillController(t)
+	srv.work = &store.RemoteImport{ID: "r1", Instance: "another-process"}
+	config := enrolledMachine(t, srv.URL)
+	if err := skillCycle(t, config); err != nil {
+		t.Fatal(err)
+	}
+	if polls, _, _, _ := srv.counts(); polls != 1 {
+		t.Fatalf("%d polls, want 1", polls)
+	}
+}
+
+// Names that differ only in case or Unicode form share one wait, as they share
+// one folder entry on a machine.
+func TestWaitsFoldNamesByCaseAndUnicodeForm(t *testing.T) {
+	r := &reconciler{home: "/h", now: time.Now()}
+	f := &folderRun{rel: ".agents/skills"}
+	decomposed := store.DesiredSkill{Name: "café", Digest: "d1"}
+	r.failedInstall(f, decomposed, "no space")
+	r.replacedEdit(f, decomposed)
+	t.Cleanup(func() { endWaits("/h", []string{"café"}) })
+	same := store.DesiredSkill{Name: "CAFÉ", Digest: "d1"}
+	if _, ok := r.waiting(f, same); !ok {
+		t.Fatal("a name in another Unicode form and case did not share the install wait")
+	}
+	if _, ok := r.editWait(f, same, "x"); !ok {
+		t.Fatal("a name in another Unicode form and case did not share the replaced edit")
+	}
+	endWaits("/h", []string{"café"})
+	if _, ok := r.waiting(f, same); ok {
+		t.Fatal("Retry in another Unicode form left the wait")
 	}
 }

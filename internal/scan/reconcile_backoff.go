@@ -23,7 +23,7 @@ type installBackoff struct {
 	next           time.Time
 }
 
-// installBackoffs remembers, per home and lower-case name, an install that
+// installBackoffs remembers, per home and folded name, an install that
 // failed, so a bundle that cannot be installed is not fetched every cycle.
 // It lasts as long as the process; a restarted agent tries at once.
 var installBackoffs = struct {
@@ -40,7 +40,7 @@ var editReplaced = struct {
 }{m: map[string]string{}}
 
 func (r *reconciler) waitKey(f *folderRun, a store.DesiredSkill) string {
-	return r.home + "\x00" + f.rel + "\x00" + strings.ToLower(a.Name)
+	return r.home + "\x00" + f.rel + "\x00" + skillKey(a.Name)
 }
 
 // waiting says whether a's install in this folder failed lately for this
@@ -82,7 +82,7 @@ func (r *reconciler) recovered(f *folderRun, a store.DesiredSkill) {
 func (r *reconciler) forgetWaits(active []store.DesiredSkill) {
 	still := map[string]bool{}
 	for _, a := range active {
-		still[strings.ToLower(a.Name)] = true
+		still[skillKey(a.Name)] = true
 	}
 	dropWaits(func(home, name string) bool { return home == r.home && !still[name] })
 }
@@ -92,13 +92,13 @@ func (r *reconciler) forgetWaits(active []store.DesiredSkill) {
 func endWaits(home string, names []string) {
 	retry := map[string]bool{}
 	for _, n := range names {
-		retry[strings.ToLower(n)] = true
+		retry[skillKey(n)] = true
 	}
 	dropWaits(func(h, name string) bool { return h == home && retry[name] })
 }
 
 // dropWaits drops every failed install and replaced edit whose home and
-// lower-case name match.
+// folded name match.
 func dropWaits(match func(home, name string) bool) {
 	matches := func(key string) bool {
 		home, rest, _ := strings.Cut(key, "\x00")

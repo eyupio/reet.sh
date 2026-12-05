@@ -1046,3 +1046,21 @@ func TestLibrarySkillsWithoutShelfFor(t *testing.T) {
 		t.Fatalf("after archive and delete: %+v %v", got, err)
 	}
 }
+
+// A name typed with a combining accent and the same name typed with the one
+// precomposed letter are one name to every machine.
+func TestSkillNamesDifferingOnlyInUnicodeFormAreOne(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	insertDesiredItem(t, s, uid, "item-1", LibrarySkill, "café", SkillActive, "rev-1")
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for _, name := range []string{"café", "CAFÉ"} {
+		if taken, err := skillNameTakenTx(tx, uid, LibrarySkill, name, ""); err != nil || !taken {
+			t.Fatalf("%q taken = %v, %v", name, taken, err)
+		}
+	}
+}

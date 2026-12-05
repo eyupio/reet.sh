@@ -689,15 +689,22 @@ func agentCycle(ctx context.Context, c agentConfig, config string, out io.Writer
 	c.Locked = lockedNow(config)()
 	handled, err := processRemoteImport(ctx, c, version)
 	if handled {
-		return err
-	}
-	// A controller that has moved refuses every request that follows too,
-	// so the cycle ends here with the one reason.
-	if _, moved := movedTo(err); moved {
-		return err
-	}
-	if err != nil {
-		fmt.Fprintln(out, "Skill import channel unavailable; continuing inventory and sync work.")
+		// A step that went through does not end the cycle: the poll below is
+		// how the machine keeps its library's skills. Only a failed one does.
+		// The step is done and the controller has moved on from it, so the
+		// poll cannot run it a second time; this cycle polls once.
+		if err != nil {
+			return err
+		}
+	} else {
+		// A controller that has moved refuses every request that follows too,
+		// so the cycle ends here with the one reason.
+		if _, moved := movedTo(err); moved {
+			return err
+		}
+		if err != nil {
+			fmt.Fprintln(out, "Skill import channel unavailable; continuing inventory and sync work.")
+		}
 	}
 	// The controller sends the skills this machine should have only when they
 	// differ from the version it last received; the copy kept then is what

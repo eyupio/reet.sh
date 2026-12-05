@@ -1,9 +1,8 @@
 ## FLEET-SETUP-CHECKS-1: a setup copy checks its files for more credential shapes and says what the check covers (5 December 2026)
 
 Why. The setup copy page said "Credentials ... are never copied", which read as a promise about every credential. What
-reet does is check each file for shapes it knows and refuse the read when one matches. The check knew private key blocks
-and a short list of token shapes; people also keep other tokens, and passwords written into an approved command or an
-address, in the files a copy carries. The page now says what the check does, and the check knows more shapes.
+reet does is check each file for shapes it knows and refuse the read when one matches. The page now says that, and the
+check knows more shapes.
 
 What changed.
 

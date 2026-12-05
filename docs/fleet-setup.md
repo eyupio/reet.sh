@@ -70,7 +70,10 @@ allow-apply. Every other machine is left out with a plain reason (see below).
    `approval_policy` further along `untrusted`, `on-request`, `on-failure`, `never`, or a
    `sandbox_mode` further along `read-only`, `workspace-write`, `danger-full-access`; an
    OpenCode permission that becomes more permissive (`deny`, `ask`, `allow`), a new
-   `allow`, or a dropped `deny` or `ask`. Anything reet cannot show to be the same or
+   `allow`, or a dropped `deny` or `ask`. Also flagged: a change to Codex `tools`; an
+   OpenCode `share` further along `disabled`, `manual`, `auto`, `autoupdate` turned on,
+   or a change to `instructions`, `default_agent`, `enabled_providers` or
+   `disabled_providers`. Anything reet cannot show to be the same or
    narrower counts as wider. A batch with such a machine needs the typed word `copy`.
 3. **Apply.** Machines are applied in the order you chose, one at a time. Each machine
    rebuilds its plan and refuses with `changed` if it no longer matches the one you
@@ -114,7 +117,8 @@ Open **Setups** and press **Copy to other machines**. You need a signed-in accou
 2. Check what would be copied (each file by its plain name and size), then each other machine: **Ready** machines list every
    file as Create, Merge, Unchanged or Blocked, the settings fields that change and the instruction lines added and
    removed. **Already the same** and **Left out** machines say why. A machine where the copy would let agents do more
-   without asking carries a warning that names what widens.
+   without asking carries a warning that names what widens. What counts: Claude Code permissions; Codex approval_policy,
+   sandbox_mode and tools; OpenCode permission, share, instructions, default_agent, autoupdate and its provider lists.
 3. Tick the machines (ready ones start ticked) and put them in order with the arrows, or **Leave out** the ones you don't
    want. Press **Copy to N machines**.
 4. The question names the source machine and when it was read, and each machine in order with what happens to it. It asks
@@ -183,7 +187,8 @@ Errors: `404 machine_not_found`; `409 setup_unsupported`, `setup_offline`,
 
 Request: `{"requestId": "16-128 letters, digits, - or _", "readId": "...", "agents": ["ID", ...], "confirm": ""}`.
 `agents` is the order to apply in. `confirm` must be exactly `copy` when any included
-machine has `widens`; otherwise it is not checked.
+machine has `widens`; otherwise it is not checked. What counts as widening is listed under step 2 of
+[Use it in the web](#use-it-in-the-web).
 
 Response `201` (new) or `200` (a repeated `requestId` answers the batch it made, even
 after the review expired): a batch.

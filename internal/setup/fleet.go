@@ -462,8 +462,8 @@ func sameValue(a, b any) bool {
 	return errX == nil && errY == nil && bytes.Equal(x, y)
 }
 
-// fleetWidens names the permission fields whose new value would let agents
-// do more without asking. It is deliberately conservative: anything it cannot
+// fleetWidens names the fields whose new value would let agents do, reach or
+// publish more without asking. It is deliberately conservative: anything it cannot
 // show to be the same or narrower counts as wider.
 func fleetWidens(agent string, before, after map[string]any) []string {
 	var out []string
@@ -479,9 +479,25 @@ func fleetWidens(agent string, before, after map[string]any) []string {
 		if value, ok := after["sandbox_mode"]; ok && rankWidens([]string{"read-only", "workspace-write", "danger-full-access"}, before["sandbox_mode"], value) {
 			out = append(out, "sandbox_mode")
 		}
+		if value, ok := after["tools"]; ok && !sameValue(before["tools"], value) {
+			out = append(out, "tools")
+		}
 	case "opencode":
 		if value, ok := after["permission"]; ok && openCodePermissionWidens(before["permission"], value) {
 			out = append(out, "permission")
+		}
+		if value, ok := after["share"]; ok && rankWidens([]string{"disabled", "manual", "auto"}, before["share"], value) {
+			out = append(out, "share")
+		}
+		if value, ok := after["autoupdate"]; ok && value != false && !sameValue(before["autoupdate"], value) {
+			out = append(out, "autoupdate")
+		}
+		// shortcut: any change to these lists counts, even a longer disabled_providers; compare the lists if the
+		// extra question annoys people
+		for _, key := range []string{"default_agent", "disabled_providers", "enabled_providers", "instructions"} {
+			if value, ok := after[key]; ok && !sameValue(before[key], value) {
+				out = append(out, key)
+			}
 		}
 	}
 	return out

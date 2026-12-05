@@ -175,6 +175,7 @@ export function machineExcluded(machine: Pick<FleetSetupMachine, 'code' | 'reaso
     case 'same_machine': return 'This is the machine the setup was read from.'
     case 'not_enrolled': return "That machine isn't enrolled."
     case 'unsupported': return 'Update reet on that machine to copy a setup to it.'
+    case 'platform': return 'Setup copies work on Linux and macOS machines. That one runs Windows.'
     case 'terminal_off': return 'Terminal access is off on that machine.'
     case 'locked': return 'That machine is locked.'
     case 'not_allowed': return "That machine doesn't allow setup changes. Run reet agent allow-apply on there to allow them."
@@ -322,6 +323,7 @@ export function setupErrorMessage(error: unknown, fallback: string): string {
   const { code, message } = (error ?? {}) as { code?: string; message?: string }
   switch (code) {
     case 'machine_not_found': return "That machine isn't enrolled."
+    case 'setup_platform': return 'Setup copies work on Linux and macOS machines. That one runs Windows.'
     case 'setup_unsupported': return 'That machine needs a newer reet, with terminal access on, for this. Update reet there and try again.'
     case 'setup_offline': return "That machine isn't connected. Try again when it reconnects."
     case 'setup_terminal_off': return 'Terminal access is off on that machine.'

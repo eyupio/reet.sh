@@ -331,6 +331,10 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 		host, source = saved.SourceHost, store.SetupBatchSource{Host: saved.SourceHost, ReadAt: saved.ReadAt}
 	} else {
 		caps, err := s.st.RemoteCapabilitiesFor(uid, in.AgentID)
+		if err == nil && caps.Capabilities.OS == "windows" {
+			writeErrCode(w, http.StatusConflict, "setup_platform", "", setupWindowsSentence, "")
+			return
+		}
 		if err != nil || !caps.Capabilities.SetupRead {
 			writeErrCode(w, http.StatusConflict, "setup_unsupported", "", "Update reet on that machine, and turn on its terminal access, to copy its setup.", "")
 			return
@@ -438,6 +442,9 @@ func (s *server) reviewSetup(ctx context.Context, uid int64, hosts map[string]st
 	return machines
 }
 
+// setupWindowsSentence is said of a machine that runs Windows, as a source or a target.
+const setupWindowsSentence = "Setup copies work on Linux and macOS machines. That one runs Windows."
+
 // reviewSetupTarget asks one target for its plan, or says plainly why it is
 // left out.
 func (s *server) reviewSetupTarget(ctx context.Context, uid int64, hosts map[string]string, sourceID, agentID string, items []terminalproto.SetupItem) setupMachine {
@@ -454,6 +461,8 @@ func (s *server) reviewSetupTarget(ctx context.Context, uid int64, hosts map[str
 	}
 	caps, err := s.st.RemoteCapabilitiesFor(uid, agentID)
 	switch {
+	case err == nil && caps.Capabilities.OS == "windows":
+		return exclude("platform", setupWindowsSentence)
 	case err != nil:
 		return exclude("unsupported", "Update reet on that machine to copy setup to it.")
 	case caps.Capabilities.Locked:

@@ -38,6 +38,25 @@ secret written into a command or an address. The check knows shapes, not secrets
 what would be copied before you start. The machine checks before it sends anything, and
 the controller checks again; the refusal names the agent and file, never the text.
 
+## Which agents and platforms a copy covers
+
+A fleet setup copy needs Linux or macOS on both machines. A machine that runs Windows is
+refused as a source (`409 setup_platform`) and left out as a target (code `platform`),
+both with `Setup copies work on Linux and macOS machines. That one runs Windows.`
+
+`reet setup support` prints the same table, and `--json` adds `fleet_copy` to each row.
+
+| Agent | Settings | MCP | Instructions | Fleet copy |
+| --- | --- | --- | --- | --- |
+| Claude Code | supported | supported | supported | supported |
+| Codex | supported | supported | supported | supported |
+| OpenCode | supported | supported | supported | supported |
+| Pi | supported | unsupported | supported | supported |
+| Cursor | unsupported | supported | supported | unsupported |
+| Cline | unsupported | unsupported | unsupported | unsupported |
+| Antigravity | unsupported | unsupported | unsupported | unsupported |
+| GitHub Copilot | unsupported | unsupported | unsupported | unsupported |
+
 ## Who may copy, and to which machines
 
 Anyone signed in to the browser except a viewer (owners, admins and members) may copy

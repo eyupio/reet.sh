@@ -1207,7 +1207,7 @@ func runSupport(args []string, out io.Writer) error {
 		return err
 	}
 	for _, row := range matrix.Agents {
-		if _, err := fmt.Fprintf(out, "\n%s (%s)\n  settings=%s mcp=%s instructions=%s skills=%s\n  memory=%s history=%s credentials=%s restore=%s\n  %s\n", row.Name, row.AgentID, row.Settings, row.MCP, row.Instructions, row.Skills, row.Memory, row.History, row.Credentials, row.Restore, row.Notes); err != nil {
+		if _, err := fmt.Fprintf(out, "\n%s (%s)\n  settings=%s mcp=%s instructions=%s skills=%s\n  memory=%s history=%s credentials=%s restore=%s fleet_copy=%s\n  %s\n", row.Name, row.AgentID, row.Settings, row.MCP, row.Instructions, row.Skills, row.Memory, row.History, row.Credentials, row.Restore, row.FleetCopy, row.Notes); err != nil {
 			return err
 		}
 	}

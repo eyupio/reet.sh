@@ -645,3 +645,36 @@ func TestSetupFleetReviewNamesFilesTheSourceLeftOut(t *testing.T) {
 		t.Fatalf("nothing: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestSetupFleetSaysWhenAMachineRunsWindows(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	f.connect(t, 0, machine(planFor(false)))
+	f.connect(t, 1, machine(planFor(false)))
+	a, _, err := f.st.EnrollSyncAgent(f.uid, "winbox", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps := setupTestCapabilities(true)
+	caps.OS, caps.Readiness = "windows", terminalproto.Unsupported // a Windows machine can never report Ready
+	record, err := f.st.BeginRemoteConnectionFor(f.uid, a.ID, terminalbroker.ID(), caps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.agents = append(f.agents, a)
+	f.generations = append(f.generations, record.Generation)
+	f.connect(t, 2, machine(planFor(false)))
+	const sentence = "Setup copies work on Linux and macOS machines. That one runs Windows."
+	review := f.review(t, 0, 1, 2)
+	for _, m := range review.Machines {
+		if m.Host == "winbox" && (m.State != "excluded" || m.Code != "platform" || m.Reason != sentence) {
+			t.Fatalf("windows target: %+v", m)
+		}
+		if m.Host == "machine1" && m.State != "ready" {
+			t.Fatalf("linux target: %+v", m)
+		}
+	}
+	w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"agentId":%q}`, a.ID))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "setup_platform") || !strings.Contains(w.Body.String(), sentence) {
+		t.Fatalf("windows source: %d %s", w.Code, w.Body.String())
+	}
+}

@@ -46,7 +46,7 @@ test('widening names the fields, and counts of changed lines read plainly', () =
 })
 
 test('every exclusion has a plain reason, and an unknown one keeps the controller\'s own', () => {
-  for (const code of ['same_machine', 'not_enrolled', 'unsupported', 'terminal_off', 'locked', 'not_allowed', 'offline', 'busy', 'plan_failed', 'unchanged']) {
+  for (const code of ['same_machine', 'not_enrolled', 'unsupported', 'platform', 'terminal_off', 'locked', 'not_allowed', 'offline', 'busy', 'plan_failed', 'unchanged']) {
     assert.ok(f.machineExcluded({ code, reason: 'controller sentence' }).length > 10, code)
     assert.notEqual(f.machineExcluded({ code, reason: 'controller sentence' }), 'controller sentence', code)
   }
@@ -154,7 +154,7 @@ test('the batch reads as one sentence', () => {
 })
 
 test('every error code in the reference becomes a plain sentence', () => {
-  const codes = ['machine_not_found', 'setup_unsupported', 'setup_offline', 'setup_terminal_off', 'setup_locked', 'setup_busy', 'setup_nothing', 'setup_too_large', 'setup_credential', 'setup_read_invalid', 'setup_failed', 'setup_timed_out',
+  const codes = ['machine_not_found', 'setup_unsupported', 'setup_platform', 'setup_offline', 'setup_terminal_off', 'setup_locked', 'setup_busy', 'setup_nothing', 'setup_too_large', 'setup_credential', 'setup_read_invalid', 'setup_failed', 'setup_timed_out',
     'setup_request_invalid', 'setup_batch_empty', 'setup_batch_duplicate', 'setup_batch_source_only', 'setup_batch_in_progress', 'setup_read_expired', 'request_id_required', 'setup_confirm_required',
     'setup_batch_not_found', 'setup_batch_member_not_failed', 'setup_batch_finished', 'setup_batch_running', 'software_batch_position_invalid',
     'setup_undo_done', 'setup_undo_unavailable', 'setup_changed', 'setup_no_journal', 'setup_not_allowed']

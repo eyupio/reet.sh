@@ -544,6 +544,13 @@ func skillHealth(q privateSkillQuery, uid int64, now time.Time) (map[string]Skil
 			continue
 		}
 		h.Total = len(machines)
+		if status == SkillArchived && revision != "" && !removalNames[lname] && len(hostsOf[lname]) > 0 {
+			// Saved in reet and left alone on the machines that have it, as a reviewed import is.
+			h.State = "untouched"
+			h.Hosts = append(h.Hosts, hostsOf[lname]...)
+			out[id] = h
+			continue
+		}
 		if len(machines) == 0 {
 			h.State = "off"
 			out[id] = h

@@ -11,6 +11,8 @@ is implemented separately; read [browser skill import](browser-skill-import.md)
 for its protocol, review/approval and private revision history. S4 file apply
 remains a separate later stage.
 
+A new skill lands Archived: reet holds a copy and installs or removes nothing until you restore it on the Skills page.
+
 ## Use
 
 The controller and CLI both need this feature. The enrollment must belong to the

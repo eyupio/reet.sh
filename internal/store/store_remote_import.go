@@ -592,7 +592,7 @@ func (s *Store) CommitRemoteImportFor(uid int64, agent, id, instance, sourceDige
 		return s.commitUseVersion(uid, agent, instance, r, files)
 	}
 	in := MachineSkillImport{SchemaVersion: 1, RequestID: "remote_" + r.ID, BundleID: r.BundleID, ExpectedBase: &r.ExpectedBase, Agent: r.Agent, Project: r.Project, Name: r.Name, Digest: r.Digest, Files: files}
-	return s.saveMachineSkillImportFor(uid, agent, in, func(tx *sql.Tx) error {
+	return s.saveMachineSkillImportFor(uid, agent, in, r.SyncSkillID == "" && r.DestinationID == "" && r.BundleID == "", func(tx *sql.Tx) error {
 		current, err := readImport(tx, uid, id)
 		if err != nil {
 			return err

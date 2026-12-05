@@ -40,6 +40,8 @@ export function healthLine(h: SkillHealth, status?: SkillRow['status']): { text:
       return line(hosts.length === 0 ? 'Update reet on your machines to keep their skills in sync' : hosts.length === 1 ? `Update reet on ${hosts[0]} to keep its skills in sync` : `Update reet on ${hosts.length} machines to keep their skills in sync`, 'bad')
     case 'off':
       return line('Off every machine', 'off')
+    case 'untouched':
+      return line(`Saved in reet, not installed. Still on ${where}.`, 'off')
     default:
       return line('Checking', 'work')
   }
@@ -82,7 +84,7 @@ export function focusAfterRemoval(order: string[], removed: string[]): string | 
  * copying or could not copy, which stays on its machine until it is deleted.
  */
 export function onMachines(r: Pick<SkillRow, 'status' | 'health'>): boolean {
-  return r.status !== 'archived' || ['removing', 'offline', 'failed', 'blocked', 'copying', 'copy-failed', 'needs-update'].includes(r.health?.state)
+  return r.status !== 'archived' || ['removing', 'offline', 'failed', 'blocked', 'copying', 'copy-failed', 'needs-update', 'untouched'].includes(r.health?.state)
 }
 
 function nameList(names: string[]): string {

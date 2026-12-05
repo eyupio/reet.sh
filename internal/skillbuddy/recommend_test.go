@@ -1,6 +1,10 @@
 package skillbuddy
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -183,5 +187,39 @@ func TestTheVerbGoNamesNoTopic(t *testing.T) {
 		if !has(task) {
 			t.Errorf("%q no longer suggests builtin:go", task)
 		}
+	}
+}
+
+// A default's text is what every instance recommends and every session pins. A change to it must come with a new
+// revision, so work that chose the old text can tell it has since changed.
+func TestADefaultsTextCannotChangeWithoutANewRevision(t *testing.T) {
+	raw, err := os.ReadFile("testdata/default_revisions.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recorded []struct{ ID, Revision, SHA256 string }
+	if err := json.Unmarshal(raw, &recorded); err != nil {
+		t.Fatal(err)
+	}
+	known := map[string]struct{ Revision, SHA256 string }{}
+	for _, r := range recorded {
+		known[r.ID] = struct{ Revision, SHA256 string }{r.Revision, r.SHA256}
+	}
+	for _, sk := range Builtins() {
+		sum := sha256.Sum256([]byte(sk.Instructions))
+		got := hex.EncodeToString(sum[:])
+		want, ok := known[sk.ID]
+		switch {
+		case !ok:
+			t.Errorf("%s is not in testdata/default_revisions.json: add its revision and instructions hash", sk.ID)
+		case want.Revision == sk.Revision && want.SHA256 != got:
+			t.Errorf("%s changed its instructions without a new revision: change the revision in defaults.json, then update testdata/default_revisions.json", sk.ID)
+		case want.Revision != sk.Revision:
+			t.Errorf("%s has a new revision: update testdata/default_revisions.json", sk.ID)
+		}
+		delete(known, sk.ID)
+	}
+	for id := range known {
+		t.Errorf("%s is in testdata/default_revisions.json but is no longer a default", id)
 	}
 }

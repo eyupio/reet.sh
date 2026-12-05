@@ -519,3 +519,26 @@ func TestSkillsUsedInAProjectLeadItsNextSession(t *testing.T) {
 		t.Fatalf("a session outside the project was led by it: %v", got)
 	}
 }
+
+func TestADisabledSystemSkillSaysItIsSwitchedOff(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	code, session, body := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "opencode", "structured": true, "trust": true, "dir": "/tmp", "title": "Review security"}))
+	if code != 200 {
+		t.Fatalf("create %d %s", code, body)
+	}
+	var sk skillbuddy.Skill
+	for _, b := range skillbuddy.Builtins() {
+		if b.ID == "builtin:review" {
+			sk = b
+		}
+	}
+	sk.Disabled = true
+	_, admin, _ := f.do(t, f.cookie, "GET", "/api/v2/admin/system-skills", nil)
+	if code, _, body = f.do(t, f.cookie, "PUT", "/api/v2/admin/system-skills", map[string]any{"version": admin["version"], "skill": sk}); code != 200 {
+		t.Fatalf("switch off %d %s", code, body)
+	}
+	code, _, body = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", map[string]any{"sessionId": session["id"], "skillId": "builtin:review", "action": "inspect"})
+	if code != 400 || !strings.Contains(body, "An administrator switched this system skill off.") {
+		t.Fatalf("inspect a switched-off skill %d %s", code, body)
+	}
+}

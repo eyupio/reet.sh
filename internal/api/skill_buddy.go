@@ -186,7 +186,10 @@ func (s *server) buddyLoad(uid int64, id string) (skillbuddy.Skill, error) {
 		return skillbuddy.Skill{}, err
 	}
 	for _, sk := range system {
-		if sk.ID == id && !sk.Disabled && sk.Source == "builtin" {
+		if sk.ID == id && sk.Source == "builtin" {
+			if sk.Disabled {
+				return skillbuddy.Skill{}, skillCannotLoad("An administrator switched this system skill off.")
+			}
 			return sk, nil
 		}
 	}

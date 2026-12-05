@@ -231,7 +231,7 @@ func TestALibraryArchiveKeepsAKeptSkillsModeOriginAndArchivedStatus(t *testing.T
 	if h := entries["skills/deploy-tool/SKILL.md"]; h == nil || h.Mode != 0o644 {
 		t.Fatalf("SKILL.md in the archive: %+v", h)
 	}
-	if entries["backup.json"] == nil || entries["skills/deploy-tool/.reet.json"] == nil {
+	if entries["backup.json"] == nil || entries["skills/deploy-tool.reet.json"] == nil {
 		t.Fatalf("entries: %v", entries)
 	}
 	code, body := postBytes(t, b.srv, "/api/v2/skills/import", archive, "X-Reet-Token", "fixture-owner")
@@ -568,7 +568,7 @@ func TestALibraryArchiveFolderMustMatchItsRow(t *testing.T) {
 		for _, f := range folders {
 			entries = append(entries,
 				archiveEntry{name: "skills/" + f + "/SKILL.md", data: skillMD(f)},
-				archiveEntry{name: "skills/" + f + "/.reet.json", data: meta})
+				archiveEntry{name: "skills/" + f + ".reet.json", data: meta})
 		}
 		code, body := postBytes(t, e.srv, "/api/v2/skills/import", tarGz(t, entries...))
 		r := decodeImport(t, code, body)
@@ -668,3 +668,37 @@ func TestALibraryArchiveIsStreamedAndBreaksOffOnAFailure(t *testing.T) {
 	}
 }
 
+// A skill may hold a file of any name reet accepts, the archive's own note
+// name included: it travels as one of the skill's files, beside other skills.
+func TestALibraryArchiveCarriesASkillsOwnFileOfTheNotesName(t *testing.T) {
+	e := newReconcileEnv(t)
+	own := []byte("{\"mine\":true}\n")
+	savedSkill(t, e.st, e.uid, "alpha", "user", skillbundle.ContentFile{Path: ".reet.json", Data: own})
+	savedSkill(t, e.st, e.uid, "beta", "user")
+	hash, _ := auth.HashPassword("long-enough-password")
+	member, err := e.st.CreateUser("member@example.com", "Member", "member", hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.st.CreateAPIToken(member.ID, "member", auth.HashToken("member-token")); err != nil {
+		t.Fatal(err)
+	}
+	archive := getBytes(t, e.srv, "/api/v2/skills/export", "X-Reet-Token", "fixture-owner")
+	code, body := postBytes(t, e.srv, "/api/v2/skills/import", archive, "X-Reet-Token", "member-token")
+	r := decodeImport(t, code, body)
+	if r.Restored != 2 || r.WithFiles != 2 || len(r.Skipped) != 0 || len(r.Refused) != 0 {
+		t.Fatalf("reply: %+v", r)
+	}
+	got := libraryItemNamed(t, e.st, member.ID, "alpha", "")
+	rev, err := e.st.PrivateSkillRevisionFor(member.ID, got.BundleID, got.RevisionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	for _, f := range rev.Files {
+		files[f.Path] = string(f.Data)
+	}
+	if len(files) != 2 || files[".reet.json"] != string(own) {
+		t.Fatalf("files: %v", files)
+	}
+}

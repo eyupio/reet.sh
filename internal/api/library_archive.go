@@ -21,8 +21,9 @@ import (
 
 // A library archive is a gzip tar: backup.json (the JSON export, without the
 // event log) and, for each library skill reet holds files of, its current
-// files under skills/<name>/ with skills/<name>/.reet.json saying its status,
-// how it arrived and which backup row it is.
+// files under skills/<name>/, and skills/<name>.reet.json beside that folder
+// saying its status, how it arrived and which backup row it is. The note sits
+// outside the folder so that it can never be one of the skill's own files.
 const (
 	libraryArchivePath   = "/api/v2/skills/import"
 	libraryArchiveBackup = "backup.json"
@@ -119,7 +120,7 @@ func (s *server) libraryExport(w http.ResponseWriter, r *http.Request) {
 		}
 		if err == nil {
 			data, _ := json.Marshal(meta)
-			err = add(dir+libraryArchiveMeta, 0o644, data)
+			err = add(libraryArchiveSkills+it.Name+libraryArchiveMeta, 0o644, data)
 		}
 	}
 	if err == nil {
@@ -250,7 +251,8 @@ func readLibraryArchive(body io.Reader) (backup []byte, skills []*archiveSkill, 
 			continue
 		}
 		var group *archiveSkill
-		var file string
+		var file string // "" for the skill's notes
+		var meta bool
 		limit := skillbundle.MaxBytes
 		switch {
 		case h.Name == libraryArchiveBackup:
@@ -260,12 +262,19 @@ func readLibraryArchive(body io.Reader) (backup []byte, skills []*archiveSkill, 
 			limit = libraryArchiveMaxBackup
 		case strings.HasPrefix(h.Name, libraryArchiveSkills):
 			rest := strings.TrimPrefix(h.Name, libraryArchiveSkills)
-			i := strings.Index(rest, "/")
-			if i <= 0 || i == len(rest)-1 {
+			var name string
+			if i := strings.Index(rest, "/"); i < 0 {
+				// skills/<name>.reet.json, beside its folder: never one of the skill's files.
+				n, ok := strings.CutSuffix(rest, libraryArchiveMeta)
+				if !ok || n == "" {
+					continue
+				}
+				name, meta = n, true
+			} else if i == 0 || i == len(rest)-1 {
 				continue
+			} else {
+				name, file = rest[:i], rest[i+1:]
 			}
-			name := rest[:i]
-			file = rest[i+1:]
 			if group = byName[name]; group == nil {
 				group = &archiveSkill{name: name, seen: map[string]bool{}}
 				byName[name] = group
@@ -291,7 +300,7 @@ func readLibraryArchive(body io.Reader) (backup []byte, skills []*archiveSkill, 
 		switch {
 		case group == nil:
 			backup = data
-		case file == libraryArchiveMeta:
+		case meta:
 			group.metaBad = json.Unmarshal(data, &group.meta) != nil
 		default:
 			group.files = append(group.files, skillbundle.ContentFile{Path: file, Data: data, Executable: h.Mode&0o111 != 0})
@@ -374,7 +383,7 @@ func (s *server) libraryImport(w http.ResponseWriter, r *http.Request) {
 		case !store.ValidLibrarySkillName(g.name):
 			g.refusal = "its name is not one reet can hold"
 		case g.metaBad:
-			g.refusal = "its " + libraryArchiveMeta + " is not one reet wrote"
+			g.refusal = "its " + g.name + libraryArchiveMeta + " is not one reet wrote"
 		case len(g.files) == 0:
 			g.refusal = "it has no files"
 		default:

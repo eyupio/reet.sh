@@ -41,8 +41,8 @@ var CodexCandidate = Spec{
 	// leaves the sandbox and the one where an automatic reviewer decides. Never
 	// "agent-full-access".
 	ChoosableModes: []string{"read-only", "agent"},
-	// Measured from codex-acp 1.13.1 (2 November 2026). These are descriptive
-	// only; no effort or other option control is offered yet. The effort values
+	// Measured from codex-acp 1.13.1 (2 November 2026). These are what
+	// the descriptor reports as the chat's controls. The effort values
 	// depend on the model (probe report, "Codex parity probes"); the adapters
 	// measured on 9 November carry no effort in a model id.
 	Options: []terminalproto.ACPAgentOption{

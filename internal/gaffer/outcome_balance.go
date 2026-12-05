@@ -96,8 +96,8 @@ type planFigure struct {
 // planLeft reads an agent's plan from a machine's last answer. A window that
 // covers one model counts only for a stage on that model, beside any window
 // for the whole plan. A plan whose windows are all for something no model's
-// name holds (Copilot's are Premium, Chat and Completions) is judged by its
-// tightest window: it has figures, and the least left is the safe reading.
+// name holds is judged by its tightest window: it has figures, and the least
+// left is the safe reading.
 func planLeft(accounts []terminalproto.AgentAccount, tool, model string, now time.Time) planFigure {
 	for _, account := range accounts {
 		if account.Tool != tool || account.State != terminalproto.AccountSignedIn {

@@ -186,7 +186,7 @@ type Spec struct {
 // repository's .claude/settings.json and settings.local.json cannot add hooks,
 // widen permissions or change the mode. Without it the adapter reads user,
 // project and local settings and runs a repository's hooks with no approval card.
-// It is not attached to any registered profile: Claude stays disabled.
+// ClaudeCandidate (claude.go) carries it.
 var ClaudeSessionMeta = map[string]any{
 	"claudeCode": map[string]any{"options": map[string]any{"settingSources": []string{"user"}}},
 }

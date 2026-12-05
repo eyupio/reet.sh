@@ -359,8 +359,8 @@ toolbar, where it appears for agent sessions only. It lists three groups:
 - skills on the machine for this session's agent, which you can insert (the
   shared `.agents/skills` folder counts for every agent);
 - skills on the machine for other agents, shown dimmed and not insertable;
-- reet skills that are not installed on the machine: a private draft or a
-  published one, each with an **Install** button (see below).
+- skills on the machine that are new to reet, each with a **Keep** button (see
+  below).
 
 Picking a skill inserts `Use the {name} skill.`. In Gaffer the text goes
 into the message box for you to edit and send. In the agent TUI it is typed into
@@ -380,55 +380,14 @@ picker too. The agent TUI has no `/` trigger because the agent owns that key.
 The list is as fresh as the machine's last scan, and the picker says when that
 was.
 
-### Installing a written or published skill
+### Keeping a new skill
 
-A written reet skill that is not on the machine has an **Install** button in
-the picker, whether it is a private draft or published. A draft's source line
-says **Your skill · private draft** and its bytes come from the controller's
-private revision, never a public URL. A skill whose name is already installed
-on the machine for a different agent is listed once, under the other agents,
-and has no Install button.
-
-Pressing **Install** first asks you to confirm what will be added and where.
-reet then asks the machine to preview the install and shows you the plan. Only
-a plan that adds nothing but that one skill offers **Approve and install** in
-the picker. Anything else, such as a replacement, a removal or another skill, is
-handed to the Sync page. The machine writes the files after you approve; nothing
-is written before that. The same steps work in Gaffer and the agent TUI;
-in the agent TUI nothing is typed into the terminal.
-
-The skill goes into the session agent's own skills folder in the home
-directory (for Claude, `~/.claude/skills`), so it is available to every
-project on that machine. It is not written into the session's project folder.
-Only Claude, OpenCode, Cursor and `.agents` folders can be installed to. Codex
-and Cline sessions get a message saying the skill can't be installed from reet
-yet.
-
-An install that does not finish leaves the machine's saved skill list as it
-was: pressing **Cancel** in the picker, cancelling it from the Needs you list
-or the Sync page, and an install that fails all take the skill back out (or
-remove the saved list if the install created it). **Retry** after a failure
-runs the install again. An install that has started can't be cancelled. If an
-install fails after the machine started writing, some of the skill's files may
-already be on disk even though the saved list no longer mentions the skill; the
-next preview for that folder shows them.
-
-While an install waits for you to review it, Keep synced holds off on that
-machine, the Sync page's Run skips that folder, and the folder's saved list
-can't be changed until you approve or cancel the install. Merging that folder's
-environment into another cancels the waiting install (the merge preview counts
-it), and is refused while an install is already running.
-
-reet refuses the install, and says why, when:
-
-- the machine is not connected to reet;
-- reet has not scanned that skills folder recently;
-- the machine's skills follow another machine;
-- another install or sync job is waiting on that machine;
-- the skill is already installed there;
-- the skill is not published.
-
-A stale saved entry with the same name, for a skill that is not on the machine, does not block an install: the chosen skill takes its place in the saved list, the plan is still shown for approval, and Cancel puts the old entry back.
+A skill that is on the machine but new to reet is listed under **New on this
+machine**, with a **Keep** button. **Keep** opens a short panel that says reet
+keeps that machine's copy in your library and puts it on every machine; **Keep**
+there confirms it and **Cancel** closes it. A link opens the Skills page's review
+of new skills, where a skill can also be archived and differing copies compared.
+Nothing is written to the machine or typed into the terminal.
 
 The text a picker inserts is `Use the <name> skill: <its description>.`, with the description cut to one line of at most 280 characters, so the agent gets the skill's own context.
 

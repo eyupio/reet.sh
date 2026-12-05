@@ -1,0 +1,1 @@
+- **Trust warnings name the right thing**: the warning that a folder has plugins no longer says "OpenCode plugins" for every agent. Starting a Google Antigravity chat, or reconnecting any chat, names agent plugins or the agent that has them.

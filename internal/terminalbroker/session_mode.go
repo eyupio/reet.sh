@@ -17,11 +17,11 @@ var (
 	// ErrSessionModeUnsupported means the machine did not negotiate
 	// session-mode-v1, so it was not asked.
 	ErrSessionModeUnsupported = errors.New("Update reet on this machine to switch between Gaffer and the agent’s TUI.")
-	// ErrSessionModeNoSession means the row has no OpenCode session id to
-	// load, because the session began in the OpenCode TUI.
+	// ErrSessionModeNoSession means the row has no agent session id to
+	// load, because the session began in the agent's TUI.
 	ErrSessionModeNoSession = errors.New("This session started in the agent’s TUI, so Gaffer cannot pick up its conversation.")
 	// ErrSessionModeTrust is the structured create's trust refusal: the folder
-	// has OpenCode plugins and the switch did not carry the person's trust.
+	// has OpenCode plugins or AGY hooks and the switch did not carry the person's trust.
 	ErrSessionModeTrust = errors.New("This folder has agent plugins. Start only in a folder you trust.")
 	// ErrSessionModeFailed means the machine could not start the other mode.
 	// It restored the previous one, or ended the session and says so itself.
@@ -30,8 +30,8 @@ var (
 	// longer running: the machine could neither start the other mode nor
 	// restore the previous one, so trying again cannot help.
 	ErrSessionModeEnded = errors.New("The session could not be switched and has ended. Start a new session or continue it with history.")
-	// ErrSessionModeNoConversation means a chat has no recorded OpenCode
-	// session id, which the OpenCode TUI needs to open the conversation.
+	// ErrSessionModeNoConversation means a chat has no recorded agent
+	// session id, which the agent's TUI needs to open the conversation.
 	ErrSessionModeNoConversation = errors.New("This session has no saved conversation yet, so it cannot move to the agent’s TUI.")
 )
 
@@ -42,7 +42,7 @@ type sessionModeTrustError struct{ trust *ACPTrustError }
 func (e sessionModeTrustError) Error() string   { return ErrSessionModeTrust.Error() }
 func (e sessionModeTrustError) Unwrap() []error { return []error{ErrSessionModeTrust, e.trust} }
 
-// The terminal size a switch to the OpenCode TUI starts with, the same a
+// The terminal size a switch to the agent's TUI starts with, the same a
 // create uses by default (the web's createTerminal and project runs); the
 // first attachment resizes it.
 const (
@@ -105,10 +105,10 @@ func (b *Broker) chatBusy(uid int64, session string) bool {
 	return l.running || len(l.pending) > 0 || len(l.questions) > 0
 }
 
-// SwitchSessionMode moves a running OpenCode session between Gaffer
-// (chat) and the OpenCode TUI (terminal) under the same row. The machine is
-// asked only when it negotiated session-mode-v1, the row has the OpenCode
-// session id to carry across, and the chat is idle. The row and its rings
+// SwitchSessionMode moves a running session of a chat agent between Gaffer
+// (chat) and the agent's TUI (terminal) under the same row. The machine is
+// asked only when it negotiated session-mode-v1 for that agent, the row has the
+// agent's session id to carry across, and the chat is idle. The row and its rings
 // change only after the machine acknowledges the switch.
 func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to string, trust bool) error {
 	if to != terminalproto.SessionModeTerminal && to != terminalproto.SessionModeChat {
@@ -269,7 +269,7 @@ func switchable(s store.TerminalSession, to string) (done bool, err error) {
 }
 
 // switchReady refuses a switch the row cannot make: either mode needs the
-// OpenCode session id, and a YOLO session moving to the OpenCode TUI is a
+// agent session id, and a YOLO session moving to the agent's TUI is a
 // YOLO launch the account must still allow, and a YOLO session needs the
 // machine's YOLO switch on.
 func (b *Broker) switchReady(uid int64, s store.TerminalSession, to string, caps terminalproto.Capabilities) error {
@@ -335,9 +335,9 @@ func sessionModeAck(reply terminalproto.Message) error {
 }
 
 // adoptSessionMode makes a running row's mode follow the machine's reconcile
-// snapshot: a reported OpenCode session id is a chat, and on a connection
+// snapshot: a reported agent session id is a chat, and on a connection
 // that negotiated session-mode-v1 a structured row with a known id reported
-// without one is the OpenCode TUI. Closed rows are never touched, and the
+// without one is the agent's TUI. Closed rows are never touched, and the
 // stored acp_session_id is never cleared. It returns the row as adopted.
 func (p *Peer) adoptSessionMode(s store.TerminalSession, observed terminalproto.SessionSnapshot, sessionMode bool) store.TerminalSession {
 	if observed.State != terminalproto.Running {
@@ -365,7 +365,7 @@ func (p *Peer) adoptSessionMode(s store.TerminalSession, observed terminalproto.
 }
 
 // adoptLateChat settles a row whose switch to chat was answered after the
-// call gave up: a running answer with an OpenCode session id, for a running
+// call gave up: a running answer with an agent session id, for a running
 // terminal row on a connection that negotiated session-mode-v1, means the
 // machine runs the chat. Closed rows and the stored id are never touched, and
 // nothing is adopted while a switch of the session is in flight.

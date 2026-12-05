@@ -566,7 +566,8 @@ python3 -I scripts/probe-codex-lifecycle.py options --workspace /path/to/probe
 questions). The profile applies a chosen model by switching to it and reading it back, before any chosen effort. A machine with no Codex folder is told to sign in
 instead of seeing "the agent exited". YOLO answers Codex permission cards only in `read-only` (in `agent` mode the probe saw no request at all for the escalation, so a card that does arrive is left to the person, including one already waiting when YOLO is switched on).
 
-**Still not measured:** a signed-in turn, a real model accepting an image, the lists a real account is offered, and whether a Codex chat's id opens in `codex resume`.
+**Still not measured:** a signed-in turn, a real model accepting an image, the lists a real account is offered, and whether a Codex chat's id opens in the interactive `codex resume`
+(the non-interactive `codex exec resume` is measured, in the Codex terminal probes below).
 These wait for Run B in [Device checks](../../device-checks.md).
 
 ## Codex terminal probes (9 November 2026)

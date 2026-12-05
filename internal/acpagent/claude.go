@@ -5,9 +5,8 @@ package acpagent
 import "github.com/eyupio/reet.sh/internal/terminalproto"
 
 // ClaudeCandidate is the measured launch profile for the Claude Code ACP
-// adapter (SC2 probe, 31 October 2026). It is deliberately NOT in the agents
-// registry: Claude stays disabled until the remaining gates in the probe report
-// are closed and the descriptor/launch gates admit the tool.
+// adapter (SC2 probe, 31 October 2026). Lookup returns it beside the agents
+// registry, and the descriptor and launch gates admit the tool.
 //
 // The command is the adapter, not the Claude CLI: the CLI does not take ACP
 // arguments. The adapter pulls in its own native binary.
@@ -23,9 +22,9 @@ var ClaudeCandidate = Spec{
 	StartMode:   "default",
 	RequireMode: "default",
 	// Measured from claude-agent-acp 0.99.1 (2 November 2026). These are
-	// descriptive only; no effort or model-config control is offered yet. The
-	// effort values are the ones that adapter reported for its default model,
-	// and can differ for another model.
+	// what the descriptor reports as the chat's controls. The effort values are
+	// the ones that adapter reported for its default model, and can differ for
+	// another model.
 	Options: []terminalproto.ACPAgentOption{
 		{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"default", "low", "medium", "high", "xhigh", "max"}},
 		{ID: "fast", Category: terminalproto.AgentOptionModelConfig, Values: []string{"on", "off"}},

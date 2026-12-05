@@ -20,8 +20,8 @@ import (
 
 // chatRecord is one structured chat the connector should try to reopen after
 // its own process restarts (an upgrade, a crash or a reboot). It is written
-// beside the terminal state, private to the agent's OS user. The OpenCode
-// store holds the conversation; this only remembers which conversation belongs
+// beside the terminal state, private to the agent's OS user. The agent's
+// own store holds the conversation; this only remembers which conversation belongs
 // to which reet session and how it was started.
 type chatRecord struct {
 	WorktreePath string `json:"worktreePath,omitempty"`
@@ -54,7 +54,7 @@ type chatRegistryFile struct {
 // history, not work to reopen.
 const maxChatResumeAge = 7 * 24 * time.Hour
 
-// maxChatResumeAttempts bounds repeated failed reopens so a broken OpenCode
+// maxChatResumeAttempts bounds repeated failed reopens so a broken agent
 // store is not retried on every connector start forever.
 const maxChatResumeAttempts = 3
 
@@ -357,7 +357,7 @@ func (s *chatSupervisor) touchRecord(id string, yolo bool) {
 	}
 }
 
-// forgetRecord removes a chat the person ended or handed to the OpenCode TUI.
+// forgetRecord removes a chat the person ended or handed to the agent's TUI.
 func (s *chatSupervisor) forgetRecord(id string) {
 	if s.registry != nil {
 		s.registry.remove(id)
@@ -386,7 +386,7 @@ func (s *chatSupervisor) chatBinary(tool string) (acpagent.Spec, string, error) 
 }
 
 // resumePersisted reopens the chats this connector was running when its
-// previous process stopped. OpenCode keeps the conversation; reet only needs
+// previous process stopped. The agent keeps the conversation; reet only needs
 // to start its ACP process again with session/load and the same reet session
 // id, so a controller reconnect adopts the row instead of marking it lost.
 func (s *chatSupervisor) resumePersisted() {

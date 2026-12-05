@@ -106,7 +106,7 @@ func ListsModels(tool string) bool {
 }
 
 // InstalledTools lists sorted, confirmed preset ids found on PATH. With no v2
-// argument it retains the old four-tool contract for existing callers.
+// argument it retains the old three-tool contract for existing callers.
 func InstalledTools(lookPath func(string) (string, error), v2 ...bool) []string {
 	return installedTools("", lookPath, v2...)
 }

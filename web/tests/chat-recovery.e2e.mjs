@@ -17,7 +17,7 @@ const requests = []
 const reattachCalls = []
 // The raw body of each reattach request, to tell a trusted reconnect from any other.
 const reattachBodies = []
-const TRUST_SENTENCE = 'This folder has OpenCode plugins, which run as code on this machine, so reet did not reconnect automatically. Reconnect only if you trust it.'
+const TRUST_SENTENCE = 'This folder has agent plugins, which run as code on this machine, so reet did not reconnect automatically. Reconnect only if you trust it.'
 const TRUST_DETAIL = 'This folder has agent extensions: .opencode/plugins/x.js. Start a chat only in a folder you trust.'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
 const { context, page, errors } = await openWorkspace(browser, {

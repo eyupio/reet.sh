@@ -651,8 +651,7 @@ func yoloAnswers(tool string, process chatProcess) bool {
 
 // reportedACP is the native session id sent to the controller. It is sent only
 // on a connection that negotiated history and only for a tool whose descriptor
-// offers it: Claude's UUID does not fit the wire's id format and its replay is
-// unverified, so reporting it would break the notices that carry it.
+// offers it, which every reviewed agent's does.
 func reportedACP(tool, acpID string, history bool) string {
 	if !history || !acpagent.Describe(tool, true, "").History {
 		return ""

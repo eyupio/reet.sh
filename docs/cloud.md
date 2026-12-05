@@ -101,7 +101,7 @@ layout: hosted
 <h3>Not included, and still yours</h3>
 <ul class="hosted-checks hosted-checks-no">
 <li><span class="hosted-mark" aria-hidden="true">✕</span><span><strong>Your machines</strong>The laptops, servers and home lab boxes your agents run on. Your compute, on your bill.</span></li>
-<li><span class="hosted-mark" aria-hidden="true">✕</span><span><strong>Your agent accounts</strong>Claude Code, Codex and OpenCode, with their subscriptions or API usage, on your own bill.</span></li>
+<li><span class="hosted-mark" aria-hidden="true">✕</span><span><strong>Your agent accounts</strong>Claude Code, Codex, OpenCode, Cline, Google Antigravity and GitHub Copilot, with their subscriptions or API usage, on your own bill.</span></li>
 <li><span class="hosted-mark" aria-hidden="true">✕</span><span><strong>Your skills and setups</strong>They stay with you, along with your own users and tokens.</span></li>
 </ul>
 </div>

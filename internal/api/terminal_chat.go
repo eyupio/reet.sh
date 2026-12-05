@@ -377,7 +377,7 @@ func (s *server) terminalSessionModeError(w http.ResponseWriter, err error) {
 //
 // The body is optional: none, null or {} reconnect without trust, and
 // {"trust":true} is a person's explicit confirmation that they trust the
-// chat's folder (it may load OpenCode plugins). Trust applies to this request
+// chat's folder (it may load agent plugins). Trust applies to this request
 // only and is never stored by the controller (the machine keeps a started
 // chat's trust in its restart record, see docs/structured-sessions.md).
 func (s *server) terminalChatReattach(w http.ResponseWriter, r *http.Request) {
@@ -412,7 +412,7 @@ func (s *server) terminalReattachError(w http.ResponseWriter, err error) {
 	case errors.As(err, &trust):
 		// Ruling R10: the browser shows the plugin files and offers an
 		// explicit trusted reconnect or Continue with history, not a retry.
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "This folder has OpenCode plugins, which run as code on this machine, so reet did not reconnect automatically. Reconnect only if you trust it.", "code": "chat_reattach_trust", "detail": trust.Detail})
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "This folder has agent plugins, which run as code on this machine, so reet did not reconnect automatically. Reconnect only if you trust it.", "code": "chat_reattach_trust", "detail": trust.Detail})
 	case errors.Is(err, terminalbroker.ErrReattachUnsupported):
 		writeErrCode(w, 409, "chat_reattach_unsupported", "", err.Error(), "")
 	case errors.Is(err, terminalbroker.ErrACPUnsupported):

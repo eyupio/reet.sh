@@ -420,7 +420,7 @@ func (s *server) terminalCreateError(w http.ResponseWriter, err error, uid int64
 	}
 	var trust *terminalbroker.ACPTrustError
 	if errors.As(err, &trust) {
-		message := "This folder has OpenCode plugins. Start only in a folder you trust."
+		message := "This folder has " + terminalproto.ToolName(tool) + " plugins. Start only in a folder you trust."
 		if tool == "antigravity" {
 			message = "AGY workspace hooks and customizations may run. Start only in a folder you trust."
 		}

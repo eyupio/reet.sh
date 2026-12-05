@@ -304,7 +304,7 @@ export function refusalText(status: number, code?: string, message?: string): st
   if (c === 'no_chat_for_tool') return message || 'That agent has no Gaffer chat. Start it in its TUI.'
   if (c === 'acp_version') return message || 'Gaffer needs a newer agent on that machine.'
   if (c === 'acp_unavailable') return message || 'Gaffer is not available on that machine.'
-  if (c === 'acp_trust_required') return message || 'This folder has OpenCode plugins. Start Gaffer only in a folder you trust.'
+  if (c === 'acp_trust_required') return message || 'This folder has agent plugins. Start Gaffer only in a folder you trust.'
   if (c === 'acp_resume_not_found') return message || "That reet session's history is no longer available."
   if (c === 'shell_dir_unsupported') return message || 'Update reet on that machine to open a terminal in that folder.'
   if (c === 'acp_history_unsupported') return message || 'Update reet on that machine to reopen reet sessions with their history.'

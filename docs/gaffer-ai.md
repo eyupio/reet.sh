@@ -361,8 +361,8 @@ split by agent where more than one worked on it. **Context left** shows, for the
 stage in hand, how much of that agent's context window remains, and turns amber
 at 15% or less. Both read **Not reported** for an agent that says nothing; reet
 never estimates. They need the machine's reet updated as well as the
-controller, and they do not include your plan's or provider's own quota, which
-agents do not tell reet.
+controller, and they are not your plan's allowance, which
+[agent sign-ins and plan limits](agent-accounts.md) show.
 
 Budgets are per stage: each stage gets the outcome's review budget and hours
 afresh, and the page shows what is left of the stage in hand. A stage that uses

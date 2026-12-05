@@ -80,8 +80,7 @@ that only supports AGY terminals continues to offer the terminal UI.
 - A chosen model is applied and confirmed through ACP before the opening
   prompt. Effort choices depend on the model; the agent must confirm the choice.
 - Image attachments and continuing a closed chat with its stored history are
-  supported. Reconnecting a lost chat in place and switching a live chat to its
-  terminal UI remain OpenCode-only.
+  supported. A live chat can be switched to its terminal UI, as for the other agents. Reconnecting a lost chat in place is not offered for AGY.
 - Sign in with `agy` on the machine first. Reet uses that login and does not
   start OAuth or change accounts. A missing login is reported with that step.
 - Stop during a running tool ends the AGY chat and retires its process group,
@@ -494,7 +493,7 @@ The route answers 204, or an error with one of these codes:
 | `chat_reattach_yolo_not_allowed` | 409 | "An owner or admin can allow YOLO for this account in Settings." | no |
 | `chat_reattach_yolo_refused` | 409 | "YOLO is turned off on this machine, so this YOLO chat cannot be reconnected." | no |
 | `chat_reattach_capacity` | 409 | "This machine has reached its session limit." | no |
-| `chat_reattach_trust` | 409 | "This folder has OpenCode plugins, which run as code on this machine, so reet did not reconnect automatically. Reconnect only if you trust it." with a `detail` naming the plugin files | no; **Trust this folder and reconnect** and Continue with history are offered |
+| `chat_reattach_trust` | 409 | "This folder has agent plugins, which run as code on this machine, so reet did not reconnect automatically. Reconnect only if you trust it." with a `detail` naming the plugin files | no; **Trust this folder and reconnect** and Continue with history are offered |
 | `chat_reattach_failed` | 502 | "The machine did not bring this chat back. Try again, or start a new chat." | yes |
 
 A wait that times out or finds the machine offline answers 503 "Reconnecting took too long. Try again.". A YOLO chat is a
@@ -595,7 +594,7 @@ the mode as it was.
 
 The primary **Chat / Terminal** header control is a view change, independent of runtime mode. For a supported chat, it attaches a disposable native client to the existing worker and conversation. Returning to Chat preserves its draft and stream. Closing the terminal client leaves the worker running. Service credentials remain local to the connector.
 
-The separate **Restart in another interface** control in Session actions uses the legacy mode-change API. It stops one process and starts another on the same saved conversation, requires confirmation, loses terminal scrollback and can take a few minutes. The restrictions below apply to that explicit restart operation, not the primary view switch.
+When the shared terminal view is not available, the header's **Terminal** button (and **Chat**, from the agent's TUI) switches with a confirmation instead. It stops one process and starts another on the same saved conversation, loses terminal scrollback and can take a few minutes. The restrictions below apply to that switch, not to the shared view.
 
 - **Only reet-started sessions return to Gaffer.** Going to Gaffer needs the agent's session id, which reet
   records only for a session that started (or has been) in Gaffer. A session started in the agent's TUI keeps the
@@ -627,8 +626,9 @@ The separate **Restart in another interface** control in Session actions uses th
   previous one and the switch reports "The session could not be switched. Try again, or end it and start a new
   session." When neither mode could be left running, the machine ends the session and the switch reports "The session
   could not be switched and has ended. Start a new session or continue it with history."
-- **Gaffer is as durable as any chat.** A session in the OpenCode TUI runs in tmux and survives an agent restart;
-  once switched to Gaffer it ends if the agent process restarts (its OpenCode id can still be continued).
+- **Gaffer is as durable as any chat.** A session in the agent's TUI runs in tmux; once switched to Gaffer it is a chat
+  like any other, so a restart of reet on the machine reopens it from its restart record (see
+  [Recovery after a connector restart or reboot](#recovery-after-a-connector-restart-or-reboot)).
 - **Folder trust when returning to Gaffer.** OpenCode project plugins run when Gaffer opens the session. If
   the folder has `.opencode` plugins and the request does not carry the person's trust, the machine refuses it before
   stopping anything: the OpenCode TUI keeps running untouched. The dialog then shows the plugin warning and an **I trust
@@ -700,9 +700,10 @@ lost, so a session survives an upgrade or a reboot rather than asking for a new 
 - **The model is chosen at launch.** **Agent default** uses OpenCode's configured model. A chosen model is passed in
   `OPENCODE_CONFIG_CONTENT`. New and loaded chats must report exactly one valid model matching that choice; missing, empty, ambiguous or mismatched read-back refuses startup before the opening prompt. A definite failed chat create clears its unconfirmed model metadata while keeping the refusal receipt for replay. Agent-default launches keep their existing behaviour.
   Thinking remains OpenCode's own. Continuing a chat keeps the model recorded on the closed session.
-- **Switching TUI is for a running, idle OpenCode session** on a `session-mode-v1` machine, and only a session reet
-  started in Gaffer can return to it. Terminal scrollback is not carried over, a switch can take a few minutes, and
-  a session in Gaffer is lost if the agent process restarts.
+- **Switching TUI is for a running, idle session of an agent that has a Gaffer chat** on a `session-mode-v1` machine
+  (`session-mode-agents-v1` for any agent but OpenCode), and only a session reet started in Gaffer can return to it.
+  Terminal scrollback is not carried over and a switch can take a few minutes. A restart of reet on the machine reopens a
+  session in Gaffer from its restart record.
 - **Approval mode can change while a structured chat runs**, on a connector that negotiated `acp-approval-v1`. The
   per-session approval card and the Ask me/YOLO switch are described above. A terminal session cannot change the flags
   it was launched with.

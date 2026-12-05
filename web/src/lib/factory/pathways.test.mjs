@@ -120,6 +120,8 @@ test('every rule the server applies is reported with where it is', () => {
   assert.match(p.pathwayProblems({ ...pathway(), stages: of('code', 'merge') }, shelf).stages.find(s => s.field === 'order').text, /PR stage before/)
 
   assert.match(at(stagesOf({ kind: 'code', skills: ['gone'] }), 'skills')[0].text, /no longer/)
+  assert.match(at(stagesOf({ kind: 'code', skills: ['gone'], skillNames: { gone: 'Audit notes' } }), 'skills')[0].text, /^The skill Audit notes is no longer available/)
+  assert.match(at(stagesOf({ kind: 'code', skills: ['gone'], skillNames: { other: 'Other' } }), 'skills')[0].text, /^The skill gone is no longer available/)
   assert.equal(p.pathwayProblems(stagesOf({ kind: 'code', skills: ['gone'] }), null).stages.length, 0)
   assert.match(at(stagesOf({ kind: 'code', skills: ['a', 'b', 'big'] }), 'skills')[0].text, /2 skills/)
   assert.match(at(stagesOf({ kind: 'code', skills: ['a', 'big'] }), 'skills')[0].text, /6,000 bytes/)

@@ -365,8 +365,8 @@ A pipeline runs through the stages you ticked, in this order: **Plan**, **Design
   sent back to it. When Gaffer hands the stage over, each verdict becomes evidence in the
   [delivery review](#delivery-review), by **Gaffer verify**, at the commit the machine reports then.
 - The verify agent runs with the skills chosen for it, the most specific first: the pipeline's own, then its
-  pathway's verify stage's, then **Verify skills** in [your Factory crew](#your-factory-crew) (up to 2). With none of
-  the three it runs on its instruction alone.
+  pathway's verify stage's, then **Verify skills** in [your Factory crew](#your-factory-crew) (up to 2), then a
+  skill you pinned or tagged for verify. With none of these it runs on its instruction alone.
 
 - Every stage runs in an agent session of its own, in the pipeline's folder and branch. It starts from that stage's
   instruction and the handover of the stage before. The earlier stage's session is ended and its history kept.

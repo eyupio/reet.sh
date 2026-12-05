@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/sealed"
@@ -76,6 +77,13 @@ func (s *server) gafferCrewPut(w http.ResponseWriter, r *http.Request) {
 	}
 	if !decodeStrictJSON(w, r, 8<<10, &in, "That crew is invalid.") {
 		return
+	}
+	load := s.templateSkills(s.uid(r))
+	for _, id := range in.VerifySkills {
+		if _, err := load(strings.TrimSpace(id)); err != nil {
+			gafferError(w, &gaffer.Invalid{Field: "crew", Message: "A verify skill cannot be used: " + err.Error()})
+			return
+		}
 	}
 	crew, err := s.gafferProviders.SaveCrew(s.uid(r), store.GafferCrew{Light: in.Light, Standard: in.Standard, Heavy: in.Heavy, BalanceBelow: in.BalanceBelow, GafferDecides: in.GafferDecides, VerifySkills: in.VerifySkills, AcceptDeliveriesMyself: in.AcceptDeliveriesMyself})
 	if err != nil {

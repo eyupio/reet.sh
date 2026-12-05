@@ -493,7 +493,7 @@ export async function launchGafferTemplate(id: string, input: TemplateLaunchInpu
 /** Removes the template and every version; `latest` is the newest version the person saw. Outcomes already started are untouched. */
 export async function deleteGafferTemplate(id: string, latest: number, signal?: AbortSignal): Promise<void> { await req(`${templatePath(id)}?version=${latest}`, { method: 'DELETE', signal }) }
 export type PathwayAgent = { tool: string; model?: string; effort?: string; provider?: string }
-export type PathwayStage = { kind: string; name?: string; prompt?: string; tier?: CrewTier; agent?: PathwayAgent; skills?: string[] }
+export type PathwayStage = { kind: string; name?: string; prompt?: string; tier?: CrewTier; agent?: PathwayAgent; skills?: string[]; /** Each skill's name when the pathway was last saved; the server sets it. */ skillNames?: Record<string, string> }
 /** A person's saved line of stages. `problems` is what would refuse a start on it now; the server sends it and ignores it on a save. */
 export type Pathway = { id: string; name: string; description: string; enabled: boolean; stages: PathwayStage[]; createdAt: number; updatedAt: number; problems?: string[] }
 export type PathwaySkill = { id: string; name: string; description: string; bytes: number }

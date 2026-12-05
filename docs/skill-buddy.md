@@ -39,6 +39,18 @@ When a skill has been edited since it was chosen, **Read guidance** shows its
 current text with **Use the current version**, which replaces the held copy
 with it; the stage never holds two copies.
 
+Five places can give a stage its skills. For a stage with no skills of its own,
+the order is: what the plan, pathway or template gave it; for a verify stage,
+the crew's verify skills; then pins, then tag matches.
+
+| Holder | When its text is fixed | A skill that is missing or archived |
+| --- | --- | --- |
+| A stage's own choice, made in the Skills panel | When you choose it. The stage holds that copy until you use the current version. | The stage keeps the copy it holds; **Remove** still works. |
+| A pathway | When a stage starts: the skill is read as it is then. The pathway keeps each skill's name from when it was saved. | The pathway is refused at a start and shows a problem that names the skill. Saving it with a skill that cannot be used is refused. |
+| A template | When the template was saved. A pin or tag made since does not reach it. | The template lists it as a skill gap, naming it. |
+| A pin or a tag | When the stage is approved, for a stage with no skills of its own. A stage added later starts with none, and its panel offers the pin in one step. | The pin is skipped. |
+| The crew's verify skills | When the pipeline is approved, for a verify stage with no skills of its own. | Saving the crew with a skill that cannot be used is refused. A skill archived since is left off. |
+
 A stage that has started cannot have its opening prompt rewritten. Follow its
 session link and add guidance there. A completed stage remains readable.
 

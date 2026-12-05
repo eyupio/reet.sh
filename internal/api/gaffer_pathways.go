@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/skillbuddy"
 	"github.com/eyupio/reet.sh/internal/store"
 )
@@ -79,6 +80,34 @@ func (s *server) gafferPathway(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.pathwayView(uid, p))
 }
 
+// checkPathwaySkills loads every skill a pathway's stages name the way a start
+// would, so a skill that cannot be used is refused when the pathway is saved,
+// and sets each stage's skillNames from what loaded. The names the client sent
+// are replaced.
+func (s *server) checkPathwaySkills(uid int64, p *store.GafferPathway) error {
+	load := s.templateSkills(uid)
+	for i := range p.Stages {
+		st := &p.Stages[i]
+		st.SkillNames = nil
+		for _, id := range st.Skills {
+			id = strings.TrimSpace(id)
+			sk, err := load(id)
+			if err != nil {
+				label := st.Kind
+				if st.Name != "" {
+					label = st.Name
+				}
+				return &gaffer.Invalid{Field: "stages", Message: "The " + label + " stage's skill cannot be used: " + err.Error() + " Remove it from the stage."}
+			}
+			if st.SkillNames == nil {
+				st.SkillNames = map[string]string{}
+			}
+			st.SkillNames[id] = sk.Name
+		}
+	}
+	return nil
+}
+
 func (s *server) gafferPathwayCreate(w http.ResponseWriter, r *http.Request) {
 	var in store.GafferPathway
 	if !decodeStrictJSON(w, r, 128<<10, &in, "That pathway is invalid or too large.") {
@@ -86,6 +115,10 @@ func (s *server) gafferPathwayCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	uid := s.uid(r)
 	in.ID, in.CreatedAt, in.UpdatedAt = "", 0, 0
+	if err := s.checkPathwaySkills(uid, &in); err != nil {
+		gafferPathwayError(w, err)
+		return
+	}
 	saved, err := s.gafferProviders.SavePathway(uid, in, 0)
 	if err != nil {
 		gafferPathwayError(w, err)
@@ -107,6 +140,10 @@ func (s *server) gafferPathwayEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.ID = r.PathValue("id")
+	if err := s.checkPathwaySkills(uid, &in); err != nil {
+		gafferPathwayError(w, err)
+		return
+	}
 	saved, err := s.gafferProviders.SavePathway(uid, in, readAt)
 	if err != nil {
 		gafferPathwayError(w, err)

@@ -214,24 +214,33 @@ func pathwayStages(p store.GafferPathway, load SkillLoader) ([]OutcomeStageInput
 		for _, id := range st.Skills {
 			sk, err := load(id)
 			if err != nil {
-				problems = append(problems, fmt.Sprintf("The %s pathway cannot use the skill %s in its %s stage: %s", p.Name, id, label, err.Error()))
+				problems = append(problems, fmt.Sprintf("The %s pathway cannot use the skill %s in its %s stage: %s", p.Name, skillLabel(st, id), label, err.Error()))
 				continue
 			}
 			sk.State = "selected"
 			size += len(skillbuddy.Prompt(sk))
 			in.Skills = append(in.Skills, sk)
 			if size > MaxStageGuidanceBytes {
-				problems = append(problems, fmt.Sprintf("The %s pathway's %s stage has more guidance than fits in 6,000 bytes, with the skill %s. Use shorter skills.", p.Name, label, id))
+				problems = append(problems, fmt.Sprintf("The %s pathway's %s stage has more guidance than fits in 6,000 bytes, with the skill %s. Use shorter skills.", p.Name, label, skillLabel(st, id)))
 				break
 			}
 			if !GuidanceFits(len(st.Prompt), nil, size) {
-				problems = append(problems, fmt.Sprintf("The %s pathway's %s stage has more instructions and guidance than fit in one opening prompt, with the skill %s. Shorten the stage's prompt or use shorter skills.", p.Name, label, id))
+				problems = append(problems, fmt.Sprintf("The %s pathway's %s stage has more instructions and guidance than fit in one opening prompt, with the skill %s. Shorten the stage's prompt or use shorter skills.", p.Name, label, skillLabel(st, id)))
 				break
 			}
 		}
 		out[i] = in
 	}
 	return out, problems
+}
+
+// skillLabel is a stage's skill by the name it had when the pathway was saved,
+// or its id when none was kept.
+func skillLabel(st store.GafferPathwayStage, id string) string {
+	if name := st.SkillNames[id]; name != "" {
+		return name
+	}
+	return id
 }
 
 // PathwayProblems lists what would refuse a start on p, for the "!" mark in

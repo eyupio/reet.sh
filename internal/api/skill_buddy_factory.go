@@ -11,12 +11,16 @@ import (
 // with no preferences keeps exactly the stages it approved.
 //
 // A pipeline with criteria is given its verify stage here, where skills can be
-// loaded, and a verify stage with none takes the person's verify skills from
-// their crew. Its pipeline's or pathway's own choice came first.
+// loaded, so a pin or tag can reach it, and a verify stage with none takes the
+// person's verify skills from their crew. The order for a stage with no skills
+// of its own: what the plan, pathway or template gave it; the crew's verify
+// skills, for a verify stage; then pins, then tag matches.
 func (s *server) resolveStageSkills(uid int64, objective string, sessions []gaffer.OutcomeSession) {
+	for i := range sessions {
+		sessions[i].Stages = gaffer.WithVerifyStage(sessions[i].Stages, len(sessions[i].Criteria) > 0)
+	}
 	if crew, err := s.st.GafferCrewFor(uid); err == nil && len(crew.VerifySkills) > 0 {
 		for i := range sessions {
-			sessions[i].Stages = gaffer.WithVerifyStage(sessions[i].Stages, len(sessions[i].Criteria) > 0)
 			for j := range sessions[i].Stages {
 				if st := &sessions[i].Stages[j]; st.Kind == "verify" && len(st.Skills) == 0 {
 					size := 0

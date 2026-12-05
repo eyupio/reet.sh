@@ -799,3 +799,29 @@ func TestClosedChatRingIsUnloadedAndLoadsAgain(t *testing.T) {
 		t.Fatalf("reloaded transcript: %d events, want %d", len(after), len(before))
 	}
 }
+
+func TestUsageFromAnotherMachineOfTheAccountIsDropped(t *testing.T) {
+	b, a, uid, agent := chatFixture(t)
+	s := chatSession(t, b, uid, agent)
+	other, _, err := b.st.EnrollSyncAgent(uid, "other", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := b.st.BeginRemoteConnectionFor(uid, other.ID, ID(), terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "test", HealthEnabled: true, TerminalEnabled: true, TerminalControl: true, Launch: true, Tools: []string{"opencode"}, Readiness: terminalproto.Ready, ACP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bPeer, err := b.Connect(uid, other.ID, record.Generation, true, func(context.Context, terminalproto.Message) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := terminalproto.ACPEvent{Kind: "usage", Usage: &terminalproto.ACPUsage{InputTokens: 10, OutputTokens: 5}}
+	receive(t, bPeer, s.ID, usage)
+	if u, _ := b.st.TerminalSessionUsageFor(uid, s.ID); u.Reported || u.InputTokens != 0 || u.OutputTokens != 0 {
+		t.Fatalf("another machine's report was stored: %+v", u)
+	}
+	receive(t, a, s.ID, usage)
+	if u, _ := b.st.TerminalSessionUsageFor(uid, s.ID); u.InputTokens != 10 || u.OutputTokens != 5 {
+		t.Fatalf("the running machine's report was not stored: %+v", u)
+	}
+}

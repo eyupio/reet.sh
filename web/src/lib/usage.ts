@@ -24,7 +24,13 @@ export type UsageAgent = { tool: string; name: string; reports: 'chat' | 'termin
 export type UsageGaffer = { provider: string; model: string; input: number; output: number; replies: number }
 export type UsageDay = { date: string; input: number; output: number; reports: number }
 export type UsageSession = { id: string; title: string; tool: string; model: string; agentId: string; host: string; projectId: string | null; structured: boolean; state: string; archived: boolean; factory: boolean; input: number; output: number; cached: number; lastAt: number; contextUsed: number; contextSize: number }
-export type UsageAnswer = { from: number; to: number; since: number; /** Each session that reported in the range, once (a session whose agent changed is under each agent in `agents`). */ sessionCount?: number; agents: UsageAgent[]; gaffer: UsageGaffer[]; sessions: UsageSession[]; days?: UsageDay[]; more: boolean }
+export type UsageGroupBy = 'agent' | 'model' | 'machine' | 'project'
+export const GROUPINGS: { id: UsageGroupBy; label: string }[] = [
+  { id: 'agent', label: 'Agent' }, { id: 'model', label: 'Model' }, { id: 'machine', label: 'Machine' }, { id: 'project', label: 'Project' },
+]
+/** What the reports in the range add up to under one model, machine or project (`key` is empty for none). */
+export type UsageGroup = { key: string; name: string; input: number; output: number; cached: number; turns: number }
+export type UsageAnswer = { from: number; by?: UsageGroupBy; groups?: UsageGroup[]; to: number; since: number; /** Each session that reported in the range, once (a session whose agent changed is under each agent in `agents`). */ sessionCount?: number; agents: UsageAgent[]; gaffer: UsageGaffer[]; sessions: UsageSession[]; days?: UsageDay[]; more: boolean }
 
 /** One machine as the page knows it: whether it reads sign-ins, whether terminal access is off, and its last answer. */
 export type MachinePlanRead = { agentId?: string; host: string; reads: boolean; terminalOff: boolean; answer: MachineAccounts | null; error?: boolean }
@@ -101,7 +107,7 @@ export function agentTokens(agent: UsageAgent): { figure: string; line: string; 
   const total = spent(agent)
   if (!total && !agent.cached && !agent.sessions) return { figure: '', line: 'No tokens reported in this period.', detail: '' }
   const factory = agent.factoryStages ? ` · ${plural(agent.factoryStages, 'Factory stage')}` : ''
-  const detail = [`Input ${tokens(agent.input || 0)}`, `Output ${tokens(agent.output || 0)}`, ...(agent.cached ? [`Cached ${tokens(agent.cached)}`] : [])].join(' · ')
+  const detail = [`Input ${tokens(agent.input || 0)}`, `Output ${tokens(agent.output || 0)}`, ...(agent.cached ? [`Cached (read and written) ${tokens(agent.cached)}`] : [])].join(' · ')
   const used = { figure: `${tokens(total)} ${total === 1 ? 'token' : 'tokens'}`, line: `${plural(agent.sessions, 'session')}${factory}`, detail }
   return agent.reports === 'retired' ? { ...used, note: `reet no longer starts ${agent.name}. These figures are from sessions it ran before.` } : used
 }

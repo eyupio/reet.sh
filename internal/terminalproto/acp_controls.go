@@ -57,6 +57,21 @@ func SupportsACPProvider(features string) bool {
 	return false
 }
 
+// ACPProviderKeepFeature lets a controller keep a Cline chat's source (provider) with the session: the chat
+// reattach and session switch messages then carry it (ChatReattach.Provider, SessionMode.Provider), so the chat
+// comes back on it. A connector without it is never sent the field.
+const ACPProviderKeepFeature = "acp-provider-keep-v1"
+
+// SupportsACPProviderKeep reports whether the peer negotiated acp-provider-keep-v1.
+func SupportsACPProviderKeep(features string) bool {
+	for _, f := range strings.Split(features, ",") {
+		if strings.TrimSpace(f) == ACPProviderKeepFeature {
+			return true
+		}
+	}
+	return false
+}
+
 func SupportsACPStartOptions(features string) bool {
 	for _, f := range strings.Split(features, ",") {
 		if strings.TrimSpace(f) == ACPStartOptionsFeature {

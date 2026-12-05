@@ -295,6 +295,12 @@ func TestSessionModeAgentsFeatureAndSwitchableTools(t *testing.T) {
 	if !old.SessionModeFor("opencode") || old.SessionModeFor("claude") || old.SessionModeFor("antigravity") {
 		t.Fatal("a connector without session-mode-agents-v1 may only be asked for OpenCode")
 	}
+	if !SupportsSessionModeEffort("session-mode-v1,"+SessionModeEffortFeature) || SupportsSessionModeEffort("session-mode-v1") {
+		t.Fatal("session mode effort feature negotiation")
+	}
+	if err := (Capabilities{SessionModeEffort: true}).Validate(); err == nil {
+		t.Fatal("session-mode-effort without session mode accepted")
+	}
 	if err := (Capabilities{SessionModeAgents: true}).Validate(); err == nil {
 		t.Fatal("session-mode-agents without session mode accepted")
 	}

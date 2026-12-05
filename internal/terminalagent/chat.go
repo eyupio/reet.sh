@@ -47,6 +47,7 @@ type chatSession struct {
 	dir       string
 	model     string
 	effort    string
+	provider  string
 	acpID     string
 	state     terminalproto.SessionState
 	exit      *int
@@ -607,6 +608,9 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 				cs.effort = o.Current
 			}
 		}
+		if p := providerOf(state.Options); p != "" {
+			cs.provider = p
+		}
 		h.sup.mu.Unlock()
 	}
 	h.sup.remember(cs)
@@ -1094,6 +1098,10 @@ func isQuestionKind(kind string) bool {
 }
 
 func (s *chatSupervisor) publish(cs *chatSession, event acpagent.Event) {
+	if event.Kind == "settings" {
+		s.followAgentControls(cs)
+		return
+	}
 	if event.Kind == "preview" {
 		s.mu.Lock()
 		skip := cs.quiet || s.link != nil && !s.link.previews

@@ -845,7 +845,8 @@ the outcome, the approval is withdrawn: **Try again** brings the pipeline back t
 - With **Have Gaffer report across this outcome by itself** ticked, Gaffer reports at most six times for an outcome
   and never within ten minutes of the last.
 - An account keeps its thirty newest outcomes. An older one is dropped only when nothing in it is still moving.
-- The Factory counts tokens and attaches no price to them.
+- The Factory counts tokens and attaches no price to them. Only some agents report tokens in a chat; which, is in
+  [usage.md](usage.md).
 
 For how Gaffer reviews a stage, what it is sent, token counts and the activity log, see
 [Gaffer](gaffer-ai.md#the-factory).

@@ -1,6 +1,6 @@
 import type { TerminalMachine } from './terminal/api'
 
-export type CatalogueAgent = { id: string; name: string; models: string[]; effort: boolean; /** Levels beyond low, medium and high the terminal CLI takes, offered only by a machine with effort-levels-v1. */ moreEfforts?: string[]; enabled: boolean; resume?: boolean; yolo?: boolean; disabledReason?: string }
+export type CatalogueAgent = { id: string; name: string; models: string[]; effort: boolean; /** False when the agent's chat (Gaffer) has no effort setting, though its terminal does; mirrors terminalproto.ChatTakesEffort. */ chatEffort?: boolean; /** Levels beyond low, medium and high the terminal CLI takes, offered only by a machine with effort-levels-v1. */ moreEfforts?: string[]; enabled: boolean; resume?: boolean; yolo?: boolean; disabledReason?: string }
 // The one table of tool names and model hints (agentLaunch.ts reads it; it must not import agentLaunch back). Display suggestions only: the connector owns executable names and arguments.
 export const CATALOGUE: CatalogueAgent[] = [
   { id: 'claude', name: 'Claude Code', models: ['sonnet', 'opus', 'haiku'], effort: true, moreEfforts: ['xhigh', 'max'], enabled: true, resume: true, yolo: true },
@@ -8,7 +8,7 @@ export const CATALOGUE: CatalogueAgent[] = [
   { id: 'opencode', name: 'OpenCode', models: [], effort: false, enabled: true, resume: true, yolo: true },
   { id: 'pi', name: 'Pi', models: [], effort: false, enabled: false, disabledReason: "reet doesn't start this agent yet." },
   { id: 'cursor', name: 'Cursor Agent', models: [], effort: false, enabled: false, disabledReason: "reet doesn't start this agent yet." },
-  { id: 'cline', name: 'Cline', models: [], effort: true, enabled: true, yolo: true },
+  { id: 'cline', name: 'Cline', models: [], effort: true, chatEffort: false, enabled: true, yolo: true },
   { id: 'antigravity', name: 'Google Antigravity (AGY)', models: [], effort: true, enabled: true, yolo: true },
   { id: 'copilot', name: 'GitHub Copilot', models: [], effort: true, enabled: true, yolo: true },
 ]

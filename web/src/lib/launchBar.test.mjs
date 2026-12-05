@@ -15,6 +15,7 @@ const terminalApi = asURL(compile('./terminal/api.ts'))
 const projectsModule = asURL(compile('./projects.ts').replace("from './agentLaunch'", `from '${agentLaunch}'`))
 const models = asURL(compile('./models.ts').replace("from './catalogue'", `from '${catalogue}'`))
 const launchOptions = asURL(compile('./terminal/launchOptions.ts')
+  .replace("from '../catalogue'", `from '${catalogue}'`)
   .replace("from '../models'", `from '${models}'`)
   .replaceAll("from './api'", `from '${terminalApi}'`))
 const source = compile('./launchBar.ts')
@@ -26,6 +27,7 @@ const source = compile('./launchBar.ts')
   .replace("from './projects'", `from '${projectsModule}'`)
 const { initialChoice, afterLaunch, baseBranchFor, baseFor, sentence, startable, toCreate, defaultTitle, sendKey, projectSlug, startsFromLatest, lastChoice, withProject, withAgent, withHome, summary, toSelectionRun, startedLine, withSelection, runRefusalText, yoloGates, yoloCanStart, chatEffort, effortsFor } = await import(asURL(source))
 const { refusalText } = await import(agentLaunch)
+const { launchSource, launchEfforts } = await import(launchOptions)
 const { CATALOGUE } = await import(catalogue)
 // Every enabled agent now takes YOLO, so the case of an agent with no YOLO option switches it off for one call.
 const without = (id, key, fn) => { const entry = CATALOGUE.find(agent => agent.id === id), was = entry[key]; entry[key] = false; try { return fn() } finally { entry[key] = was } }
@@ -89,21 +91,21 @@ test('thinking shows only for an agent that takes effort', () => {
 })
 
 test('a Gaffer chat keeps a thinking level the machine can start, even when the descriptor omits it', () => {
-  const clineChat = machine('m-studio', 'studio', { tools: ['cline'], acp: true, acpStartOptions: true,
-    acpAgents: [{ tool: 'cline', adapter: 'cline', state: 'available', modes: ['act', 'plan'] }] })
+  const ocChat = machine('m-studio', 'studio', { tools: ['opencode'], acp: true, acpStartOptions: true,
+    acpAgents: [{ tool: 'opencode', adapter: 'opencode', state: 'available', modes: ['act', 'plan'] }] })
   // The descriptor lists no thought-level option, but the machine can carry one at start, so the chat keeps the
   // level the live session may report instead of silently dropping it.
-  const opened = initialChoice([{ ...reet, defaultTool: 'cline', defaultEffort: 'high' }], profile, { machines: [clineChat] })
-  assert.equal(opened.chat, true)
-  assert.equal(opened.effort, 'high')
-  // Without Gaffer the same default is the terminal's own choice and is kept.
+  assert.equal(chatEffort(choice({ agent: 'opencode', chat: true, effort: 'high' }), 'm-studio', [ocChat]), 'high')
+  // A level outside the start levels is dropped, and so is any level on a machine without start options.
+  assert.equal(chatEffort(choice({ agent: 'opencode', chat: true, effort: 'max' }), 'm-studio', [ocChat]), '')
+  const noStart = { ...ocChat, capabilities: { ...ocChat.capabilities, acpStartOptions: false } }
+  assert.equal(chatEffort(choice({ agent: 'opencode', chat: true, effort: 'high' }), 'm-studio', [noStart]), '')
+  // Cline's chat has no effort: a saved default is kept for its terminal and dropped for Gaffer.
+  const clineChat = machine('m-studio', 'studio', { tools: ['cline'], acp: true, acpStartOptions: true,
+    acpAgents: [{ tool: 'cline', adapter: 'cline', state: 'available', modes: ['act', 'plan'] }] })
   assert.equal(initialChoice([{ ...reet, defaultTool: 'cline', defaultEffort: 'high' }], profile, { machines: [] }).effort, 'high')
   assert.equal(chatEffort(choice({ agent: 'cline', chat: false, effort: 'high' }), 'm-studio', [clineChat]), 'high')
-  assert.equal(chatEffort(choice({ agent: 'cline', chat: true, effort: 'high' }), 'm-studio', [clineChat]), 'high')
-  // A level outside the start levels is dropped, and so is any level on a machine without start options.
-  assert.equal(chatEffort(choice({ agent: 'cline', chat: true, effort: 'max' }), 'm-studio', [clineChat]), '')
-  const noStart = { ...clineChat, capabilities: { ...clineChat.capabilities, acpStartOptions: false } }
-  assert.equal(chatEffort(choice({ agent: 'cline', chat: true, effort: 'high' }), 'm-studio', [noStart]), '')
+  assert.equal(chatEffort(choice({ agent: 'cline', chat: true, effort: 'high' }), 'm-studio', [clineChat]), '')
   // A descriptor that does offer the value keeps it, and still refuses one it does not offer.
   const codexChat = machine('m-studio', 'studio', { tools: ['codex'], acp: true, acpStartOptions: true,
     acpAgents: [{ tool: 'codex', adapter: 'codex-acp', state: 'available', options: [{ id: 'reasoning_effort', category: 'thought_level', values: ['low', 'high'] }] }] })
@@ -313,6 +315,8 @@ test('project slug is a valid worktree slug', () => {
 test('refusals for options and disabled agents', () => {
   assert.equal(refusalText(409, 'launch_option_unsupported', "That agent doesn't take that option."), "That agent doesn't take that option.")
   assert.equal(refusalText(409, 'launch_option_unsupported', 'Update reet on that machine to use that option.'), 'Update reet on that machine to use that option.')
+  assert.equal(refusalText(409, 'launch_option_needs_update', 'x'), 'Update reet on that machine to use that option.')
+  assert.equal(refusalText(409, 'launch_tool_too_old', 'Update Codex on that machine to use that option.'), 'Update Codex on that machine to use that option.')
   assert.equal(refusalText(422, 'tool_unavailable', "reet doesn't start this agent yet."), "reet doesn't start this agent yet.")
 })
 
@@ -628,4 +632,22 @@ test('a fresh worktree starts from GitHub’s latest only when asked to', () => 
   assert.equal(startsFromLatest({ pullLatest: 'inherit' }, { pullLatestByDefault: false }), false)
   assert.equal(startsFromLatest({ pullLatest: 'inherit' }, {}), false)
   assert.equal(startsFromLatest(null, {}), false)
+})
+
+test('a Cline Gaffer start from the launch bar carries the default source', () => {
+  const sourced = { acpProvider: true, acpStartOptions: true }
+  assert.equal(launchSource('cline', true, sourced, 'openrouter'), 'openrouter')
+  assert.equal(launchSource('cline', false, sourced, 'openrouter'), '')
+  assert.equal(launchSource('codex', true, sourced, 'openrouter'), '')
+  assert.equal(launchSource('cline', true, {}, 'openrouter'), '')
+  const saved = { ...profile, defaultClineSource: 'openrouter' }
+  const request = (extra, caps) => toCreate(choice({ agent: 'cline', model: '', projectIds: ['p-reet'], ...extra }), reet, 'r'.repeat(16), 'a'.repeat(16), saved, caps).launch
+  assert.equal(request({ chat: true }, sourced).provider, 'openrouter')
+  assert.equal(request({ chat: true }, {}).provider, undefined)
+  assert.equal(request({ chat: false }, sourced).provider, undefined)
+})
+
+test('a Cline Gaffer start offers no effort and drops a default one', () => {
+  const caps = { acpStartOptions: true, acpAgents: [{ tool: 'cline', state: 'available' }] }
+  assert.deepEqual(launchEfforts('cline', caps, true), [''])
 })

@@ -26,6 +26,7 @@ func (s *Store) retireAgents() error {
 				{`UPDATE user_profiles SET default_tool='', default_model='', default_effort='' WHERE default_tool=?`, []any{tool}},
 				{`UPDATE folder_projects SET default_tool='', default_model='', default_effort='', version=version+1, updated_at=? WHERE default_tool=?`, []any{at, tool}},
 				{`UPDATE session_backlog SET body=json_set(body,'$.tool','','$.model','','$.effort',''), version=version+1, updated_at=? WHERE json_extract(body,'$.tool')=?`, []any{at, tool}},
+				{`UPDATE terminal_prompts SET tool='', model='', effort='', revision=revision+1, updated_at=? WHERE tool=?`, []any{at, tool}},
 				{`DELETE FROM model_favourites WHERE tool=?`, []any{tool}},
 				{`DELETE FROM machine_agent_models WHERE tool=?`, []any{tool}},
 			} {

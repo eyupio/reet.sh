@@ -209,6 +209,8 @@ func TestSelectionRunRefusalsBeforeSendingAreDefinite(t *testing.T) {
 		{terminalbroker.ErrYoloRefused, CodeYoloRefused},
 		// The machine's capabilities are not known here: the option is put down to its version.
 		{terminalbroker.ErrLaunchOptionUnsupported, CodeOptionNeedsUpdate},
+		{terminalbroker.ErrLaunchOptionNeedsReet, CodeOptionNeedsUpdate},
+		{terminalbroker.ErrLaunchToolTooOld, CodeLaunchToolTooOld},
 		{terminalbroker.ErrToolUnavailable, CodeToolUnavailable},
 		{terminalbroker.ErrToolNotInstalled, CodeToolNotInstalled},
 		{store.ErrProjectFolderMismatch, CodeProjectMoved},

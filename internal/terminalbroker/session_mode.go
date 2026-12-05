@@ -22,7 +22,7 @@ var (
 	ErrSessionModeNoSession = errors.New("This session started in the agent’s TUI, so Gaffer cannot pick up its conversation.")
 	// ErrSessionModeTrust is the structured create's trust refusal: the folder
 	// has OpenCode plugins and the switch did not carry the person's trust.
-	ErrSessionModeTrust = errors.New("This folder has OpenCode plugins. Start only in a folder you trust.")
+	ErrSessionModeTrust = errors.New("This folder has agent plugins. Start only in a folder you trust.")
 	// ErrSessionModeFailed means the machine could not start the other mode.
 	// It restored the previous one, or ended the session and says so itself.
 	ErrSessionModeFailed = errors.New("The session could not be switched. Try again, or end it and start a new session.")
@@ -121,11 +121,20 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if done, err := switchable(s, to); done || err != nil {
 		return err
 	}
+	// A chat turned off cannot be opened, but a running one can always leave for its TUI, so
+	// that direction reads the machine's own record, not the one with the chat masked.
+	if to == terminalproto.SessionModeChat && b.st.ChatOffFor(uid, s.Tool) {
+		return ErrChatOff
+	}
 	p, err := b.peer(uid, s.AgentID, true)
 	if err != nil {
 		return err
 	}
-	caps, err := b.st.RemoteCapabilitiesFor(uid, s.AgentID)
+	read := b.st.RemoteCapabilitiesFor
+	if to == terminalproto.SessionModeTerminal {
+		read = b.st.RemoteCapabilitiesRawFor
+	}
+	caps, err := read(uid, s.AgentID)
 	if err != nil || caps.Generation != p.Generation {
 		return ErrOffline
 	}
@@ -134,7 +143,7 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if !supported {
 		return ErrSessionModeUnsupported
 	}
-	if err := b.switchReady(s, to); err != nil {
+	if err := b.switchReady(uid, s, to, caps.Capabilities); err != nil {
 		return err
 	}
 	afterSessionModeRead()
@@ -150,7 +159,7 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if done, err := switchable(s, to); done || err != nil {
 		return err
 	}
-	if err := b.switchReady(s, to); err != nil {
+	if err := b.switchReady(uid, s, to, caps.Capabilities); err != nil {
 		return err
 	}
 	if s.Structured && b.chatBusy(uid, session) {
@@ -161,8 +170,20 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if to == terminalproto.SessionModeTerminal {
 		in.Cols, in.Rows = switchCols, switchRows
 	}
-	if terminalproto.ValidModel(s.Model) {
+	// The TUI has no model called "default": the chat adapter's placeholder is left out.
+	if terminalproto.ValidModel(s.Model) && !(to == terminalproto.SessionModeTerminal && s.Model == terminalproto.AdapterDefaultModel) {
 		in.Model = s.Model
+	}
+	// Only a machine that negotiated the feature is sent the field, and only a level the target takes.
+	if caps.Capabilities.SessionModeEffort && terminalproto.ValidEffort(s.Effort) {
+		if to == terminalproto.SessionModeTerminal && terminalproto.ToolTakesEffortLevel(s.Tool, s.Effort) ||
+			to == terminalproto.SessionModeChat && caps.Capabilities.ACPLiveControls {
+			in.Effort = s.Effort
+		}
+	}
+	// A switch to the terminal sends none: the TUI keeps its own source, and the row keeps ours for the way back.
+	if to == terminalproto.SessionModeChat && caps.Capabilities.ACPProviderKeep && terminalproto.ToolTakesProvider(s.Tool) && terminalproto.ValidProvider(s.Provider) {
+		in.Provider = s.Provider
 	}
 	if terminalproto.ValidTitle(s.Title) {
 		in.Title = s.Title
@@ -216,7 +237,9 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 		return ErrSessionModeFailed
 	}
 	if to == terminalproto.SessionModeChat {
+		b.resetSwitchedAgentMode(uid, s)
 		b.restoreSwitchedChat(uid, s)
+		b.startChatQueue(uid, session)
 	} else {
 		b.closeChat(uid, session)
 	}
@@ -247,8 +270,9 @@ func switchable(s store.TerminalSession, to string) (done bool, err error) {
 
 // switchReady refuses a switch the row cannot make: either mode needs the
 // OpenCode session id, and a YOLO session moving to the OpenCode TUI is a
-// YOLO launch the account must still allow.
-func (b *Broker) switchReady(s store.TerminalSession, to string) error {
+// YOLO launch the account must still allow, and a YOLO session needs the
+// machine's YOLO switch on.
+func (b *Broker) switchReady(uid int64, s store.TerminalSession, to string, caps terminalproto.Capabilities) error {
 	if !terminalproto.ValidACPSessionIDFor(s.Tool, s.ACPSessionID) {
 		if to == terminalproto.SessionModeChat {
 			return ErrSessionModeNoSession
@@ -256,9 +280,20 @@ func (b *Broker) switchReady(s store.TerminalSession, to string) error {
 		// A chat whose id was never recorded cannot be opened in the TUI.
 		return ErrSessionModeNoConversation
 	}
+	// Every agent but OpenCode stores its conversation at the first finished turn,
+	// so a chat with none has nothing for the TUI to resume.
+	// shortcut: a restart during a turn that then fails forgets earlier finished turns, so that chat is refused until its next turn finishes; and a first-turn failure is let through after a restart. Keep a stored marker if either bites.
+	if to == terminalproto.SessionModeTerminal && s.Tool != "opencode" &&
+		(s.CompletedAt == 0 || s.ChatStatus == "failed" && !b.chatFinishedATurn(uid, s.ID)) {
+		return ErrSessionModeNoConversation
+	}
 	terminalYolo := to == terminalproto.SessionModeTerminal && s.Yolo
 	if terminalYolo && !b.yoloAllowed() {
 		return ErrYoloNotAllowed
+	}
+	// The machine's own YOLO switch decides in either direction.
+	if s.Yolo && !caps.Yolo {
+		return ErrYoloRefused
 	}
 	return nil
 }
@@ -321,7 +356,9 @@ func (p *Peer) adoptSessionMode(s store.TerminalSession, observed terminalproto.
 		return s
 	}
 	s.Structured = structured
-	if !structured {
+	if structured {
+		p.b.resetSwitchedAgentMode(p.key.uid, s)
+	} else {
 		p.b.closeChat(p.key.uid, s.ID)
 	}
 	return s
@@ -359,5 +396,13 @@ func (p *Peer) adoptLateChat(session string, changed *terminalproto.SessionChang
 		return
 	}
 	s.Structured = true
+	// The ring first: a reader that sees the row as a chat must find its ring, and the store write is slow.
 	p.b.restoreSwitchedChat(p.key.uid, s)
+	p.b.resetSwitchedAgentMode(p.key.uid, s)
+}
+
+// resetSwitchedAgentMode stores the mode a chat opened by a switch really
+// starts in: the adapter ignores the mode the row was last left in.
+func (b *Broker) resetSwitchedAgentMode(uid int64, s store.TerminalSession) {
+	_ = b.st.RecordTerminalAgentModeFor(uid, s.ID, b.startAgentMode(uid, s.AgentID, s.Tool))
 }

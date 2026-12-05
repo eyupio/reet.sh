@@ -628,27 +628,35 @@ export function factoryBadge(member: FactoryMember): string {
 
 // What the working agents report using. An agent says how many tokens a turn took and how full its context window is;
 // reet adds the turns up per stage and attaches no price. An agent that reports nothing is said to, never shown as zero.
-type AgentStage = { tool: string; state?: string; agentInputTokens?: number; agentOutputTokens?: number; agentCachedTokens?: number; agentUsageReported?: boolean; contextUsed?: number; contextSize?: number }
+type AgentStage = { tool: string; state?: string; agentInputTokens?: number; agentOutputTokens?: number; agentCachedTokens?: number; agentUsageReported?: boolean; earlierInputTokens?: number; earlierOutputTokens?: number; earlierCachedTokens?: number; contextUsed?: number; contextSize?: number }
 export type AgentUsage = { tokens: number; cached: number; reported: boolean }
-const stageTokens = (stage: AgentStage) => (stage.agentInputTokens ?? 0) + (stage.agentOutputTokens ?? 0)
+/** This attempt and the earlier ones of a stage done again. */
+const stageTokens = (stage: AgentStage) => (stage.agentInputTokens ?? 0) + (stage.agentOutputTokens ?? 0) + (stage.earlierInputTokens ?? 0) + (stage.earlierOutputTokens ?? 0)
+const stageCached = (stage: AgentStage) => (stage.agentCachedTokens ?? 0) + (stage.earlierCachedTokens ?? 0)
 /** Input and output tokens the agents of one pipeline reported, with cached tokens counted apart. */
 export function pipelineAgentUsage(piece: { stages?: AgentStage[] }): AgentUsage {
   const out: AgentUsage = { tokens: 0, cached: 0, reported: false }
   for (const stage of piece.stages ?? []) {
     if (!stage.agentUsageReported) continue
-    out.reported = true; out.tokens += stageTokens(stage); out.cached += stage.agentCachedTokens ?? 0
+    out.reported = true; out.tokens += stageTokens(stage); out.cached += stageCached(stage)
   }
   return out
 }
 /** The same across an outcome, split by agent, largest first. */
-export function outcomeAgentUsage(pieces: { stages?: AgentStage[] }[]): { total: AgentUsage; byAgent: { tool: string; tokens: number }[] } {
+export function outcomeAgentUsage(pieces: { stages?: AgentStage[] }[]): { total: AgentUsage; byAgent: { tool: string; tokens: number; name?: string }[] } {
   const total: AgentUsage = { tokens: 0, cached: 0, reported: false }, by = new Map<string, number>()
+  let earlier = 0
   for (const piece of pieces) for (const stage of piece.stages ?? []) {
     if (!stage.agentUsageReported) continue
-    total.reported = true; total.tokens += stageTokens(stage); total.cached += stage.agentCachedTokens ?? 0
-    by.set(stage.tool, (by.get(stage.tool) ?? 0) + stageTokens(stage))
+    total.reported = true; total.tokens += stageTokens(stage); total.cached += stageCached(stage)
+    // Earlier attempts may have been another agent's, so they are no agent's row.
+    const before = (stage.earlierInputTokens ?? 0) + (stage.earlierOutputTokens ?? 0)
+    earlier += before
+    by.set(stage.tool, (by.get(stage.tool) ?? 0) + stageTokens(stage) - before)
   }
-  return { total, byAgent: [...by].map(([tool, tokens]) => ({ tool, tokens })).sort((a, b) => b.tokens - a.tokens || a.tool.localeCompare(b.tool)) }
+  const byAgent: { tool: string; tokens: number; name?: string }[] = [...by].map(([tool, tokens]) => ({ tool, tokens })).sort((a, b) => b.tokens - a.tokens || a.tool.localeCompare(b.tool))
+  if (earlier > 0) byAgent.push({ tool: '', name: 'Earlier attempts', tokens: earlier })
+  return { total, byAgent }
 }
 /** A token count in a few characters: 1,234, 12k, 1.2M. */
 export const compactTokens = (n: number): string => n >= 999_500 ? `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M` : n >= 10_000 ? `${Math.round(n / 1000)}k` : n.toLocaleString('en-GB')

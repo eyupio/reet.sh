@@ -160,6 +160,24 @@ func TestClineAppliesAChosenProviderBeforeTheModel(t *testing.T) {
 	}
 }
 
+// A chat reopened with a kept source applies it first, as a new one does.
+func TestClineLoadAppliesTheKeptProviderBeforeTheModel(t *testing.T) {
+	opts, _ := clineOptions(t, "cline")
+	opts.Provider, opts.Model = "cline-pass", "cline-pass/deepseek-v4"
+	opts.Resume = "1793848855723_8zvJS_cli"
+	session, err := Start(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if got := settingOf(t, session.Controls(), "provider").Current; got != "cline-pass" {
+		t.Fatalf("provider after load: %q", got)
+	}
+	if session.Model() != "cline-pass/deepseek-v4" {
+		t.Fatalf("model after load: %q", session.Model())
+	}
+}
+
 // A switch replaces the model catalogue with the new source's list and moves the
 // current model to one of its entries.
 func TestClineProviderSwitchSwapsTheModelCatalogue(t *testing.T) {
@@ -264,18 +282,21 @@ func TestClineSwitchRejectsAnUnlistedProvider(t *testing.T) {
 	}
 }
 
-// A reattach restores what Cline stored and never re-applies a source: this
-// fake refuses every provider switch, so a Start that tried one would fail.
-func TestClineReattachDoesNotReapplyAProvider(t *testing.T) {
+// On a load the kept source is a preference: a source Cline will not switch to
+// leaves the chat on the one Cline restored, and the kept model is not applied.
+func TestClineLoadGoesOnWhenClineWillNotSwitchToTheKeptSource(t *testing.T) {
 	opts, _ := clineOptions(t, "cline-provider-refused")
-	opts.Resume, opts.Provider = "1793848855723_8zvJS_cli", "cline-pass"
+	opts.Resume, opts.Provider, opts.Model = "1793848855723_8zvJS_cli", "cline-pass", "cline-pass/deepseek-v4"
 	session, err := Start(context.Background(), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer session.Close()
 	if got := settingOf(t, session.Controls(), "provider").Current; got != "cline" {
-		t.Fatalf("provider after a reattach: %q", got)
+		t.Fatalf("provider after the load: %q", got)
+	}
+	if session.Model() == "cline-pass/deepseek-v4" {
+		t.Fatalf("the kept model was applied to another source: %q", session.Model())
 	}
 }
 

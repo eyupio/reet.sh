@@ -109,6 +109,15 @@ func TestUsageRefusesBadRangesAndOtherPeople(t *testing.T) {
 			t.Fatalf("%s: %d %s", path, code, body)
 		}
 	}
+	// An unknown grouping is a 422 in the same shape; the known ones answer with groups.
+	if code, out, body := f.do(t, f.cookie, "GET", usageURL(now-day, now)+"&by=colour", nil); code != http.StatusUnprocessableEntity || out["error"] == nil {
+		t.Fatalf("unknown grouping: %d %s", code, body)
+	}
+	for _, by := range []string{"agent", "model", "machine", "project"} {
+		if code, out, body := f.do(t, f.cookie, "GET", usageURL(now-day, now)+"&by="+by, nil); code != 200 || out["by"] != by || out["groups"] == nil {
+			t.Fatalf("by %s: %d %s", by, code, body)
+		}
+	}
 	// 92 days is the longest range.
 	if code, _, body := f.do(t, f.cookie, "GET", usageURL(now-92*day, now), nil); code != 200 {
 		t.Fatalf("92 days: %d %s", code, body)

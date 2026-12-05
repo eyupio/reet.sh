@@ -298,11 +298,15 @@ export function refusalText(status: number, code?: string, message?: string): st
   if (status === 409 && c === 'launch_unsupported') return 'Update reet on that machine to start agents.'
   // The server words these: the update sentence when the machine lacks agents-v2, else that the agent has no such option.
   if (c === 'launch_option_unsupported') return msg.startsWith('update reet') ? 'Update reet on that machine to use that option.' : "That agent doesn't take that option."
+  if (c === 'launch_option_needs_update') return 'Update reet on that machine to use that option.'
+  // The server names the agent, so its sentence is shown as it is.
+  if (c === 'launch_tool_too_old') return message || 'Update the agent on that machine to use that option.'
   if (c === 'resume_unsupported') return 'Update reet on that machine to continue sessions.'
   if (c === 'tool_unavailable') return "reet doesn't start this agent yet."
   if (status === 422 && c === 'tool_not_installed') return "That agent isn't installed on that machine."
   if (status === 422 && c === 'folder_unavailable') return "That folder isn't available on that machine."
   if (status === 422 && c === 'prompt_unsupported') return 'Write the opening prompt as at least two words.'
+  if (c === 'no_chat_for_tool') return message || 'That agent has no Gaffer chat. Start it in its TUI.'
   if (c === 'acp_version') return message || 'Gaffer needs a newer agent on that machine.'
   if (c === 'acp_unavailable') return message || 'Gaffer is not available on that machine.'
   if (c === 'acp_trust_required') return message || 'This folder has OpenCode plugins. Start Gaffer only in a folder you trust.'

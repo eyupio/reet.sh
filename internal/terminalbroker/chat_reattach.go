@@ -162,6 +162,9 @@ func (b *Broker) reattachChat(ctx context.Context, uid int64, session string, tr
 	if terminalproto.ValidModel(s.Model) {
 		in.Model = s.Model
 	}
+	if caps.Capabilities.ACPProviderKeep && terminalproto.ToolTakesProvider(s.Tool) && terminalproto.ValidProvider(s.Provider) {
+		in.Provider = s.Provider
+	}
 	if terminalproto.ValidTitle(s.Title) {
 		in.Title = s.Title
 	}

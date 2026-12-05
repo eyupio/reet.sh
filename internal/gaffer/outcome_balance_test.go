@@ -2,7 +2,11 @@ package gaffer
 
 import (
 	"context"
+	"errors"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -412,5 +416,131 @@ func TestFactoryWorkerUsageLimit(t *testing.T) {
 				t.Fatal("the backup was launched more than once")
 			}
 		})
+	}
+}
+
+// Antigravity's Other models window applies to a model no other labelled
+// window names. A machine not yet updated sends its Gemini windows unlabelled,
+// and those apply to every model.
+func TestOtherModelsWindowAppliesToAModelNoWindowNames(t *testing.T) {
+	now := time.Now()
+	for name, c := range map[string]struct {
+		limits []terminalproto.AccountLimit
+		model  string
+		left   int
+	}{
+		"non-Gemini model":          {[]terminalproto.AccountLimit{window("session", 10, "Gemini"), window("session", 95, terminalproto.AccountLimitOtherModels)}, "claude-sonnet-5", 5},
+		"Gemini model":              {[]terminalproto.AccountLimit{window("session", 10, "Gemini"), window("session", 95, terminalproto.AccountLimitOtherModels)}, "gemini-3-pro", 90},
+		"older machine, non-Gemini": {[]terminalproto.AccountLimit{window("session", 10, ""), window("session", 95, terminalproto.AccountLimitOtherModels)}, "claude-sonnet-5", 5},
+		// Nothing says the unlabelled window is Gemini's, so the safe reading is the tighter one.
+		"older machine, Gemini": {[]terminalproto.AccountLimit{window("session", 10, ""), window("session", 95, terminalproto.AccountLimitOtherModels)}, "gemini-3-pro", 5},
+	} {
+		got := planLeft([]terminalproto.AgentAccount{planAccount("antigravity", now, c.limits...)}, "antigravity", c.model, now)
+		if !got.known || got.left != c.left {
+			t.Errorf("%s: left = %+v, want %d", name, got, c.left)
+		}
+	}
+}
+
+// A reading older than half an hour is asked for again before a stage is
+// judged on it, and a machine is asked once in ten minutes, not on each look.
+func TestBalancingRefreshesAStaleReadingOnce(t *testing.T) {
+	r := outcomeFixture(t)
+	old := time.Now().Add(-2 * time.Hour)
+	if err := r.st.SaveMachineAccountsFor(r.p.UserID, r.project.Host, []terminalproto.AgentAccount{planAccount("opencode", old, window("week", 20, ""))}, old.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	r.s.SetAccountRefresher(func(_ context.Context, uid int64, machine string) error {
+		asked = append(asked, strconv.FormatInt(uid, 10)+"/"+machine)
+		return errors.New("machine did not answer")
+	})
+	stage := store.GafferOutcomeStage{Kind: "code", Tool: "opencode", Model: "cheap/coder", Backup: &store.GafferStageAgent{Tool: "opencode", Model: "other/coder"}}
+	o := store.GafferOutcome{OwnerID: r.p.UserID, AgentID: r.project.Host}
+	r.s.balanceStage(o, stage)
+	r.s.balanceStage(o, stage)
+	if want := strconv.FormatInt(r.p.UserID, 10) + "/" + r.project.Host; len(asked) != 1 || asked[0] != want {
+		t.Fatalf("refreshed %v, want once for %s", asked, want)
+	}
+}
+
+func refreshRig(t *testing.T, at *time.Time, plan terminalproto.AgentAccount) (*outcomeRig, store.GafferOutcome, store.GafferOutcomeStage) {
+	r := outcomeFixture(t)
+	if at != nil {
+		if err := r.st.SaveMachineAccountsFor(r.p.UserID, r.project.Host, []terminalproto.AgentAccount{plan}, at.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stage := store.GafferOutcomeStage{Kind: "code", Tool: "opencode", Model: "cheap/coder", Backup: &store.GafferStageAgent{Tool: "opencode", Model: "other/coder"}}
+	return r, store.GafferOutcome{OwnerID: r.p.UserID, AgentID: r.project.Host}, stage
+}
+
+func TestBalancingDoesNotRefreshAFreshReadingOrWithoutARefresher(t *testing.T) {
+	now := time.Now()
+	r, o, stage := refreshRig(t, &now, planAccount("opencode", now, window("week", 20, "")))
+	calls := 0
+	r.s.SetAccountRefresher(func(context.Context, int64, string) error { calls++; return nil })
+	r.s.balanceStage(o, stage)
+	if calls != 0 {
+		t.Fatalf("a fresh reading was refreshed %d times", calls)
+	}
+	old := now.Add(-2 * time.Hour)
+	r, o, stage = refreshRig(t, &old, planAccount("opencode", old, window("week", 20, "")))
+	if _, changed := r.s.balanceStage(o, stage); changed {
+		t.Fatal("moved on a stale reading without a refresher")
+	}
+}
+
+func TestBalancingRefreshesAMissingReadingAndBalancesOnTheNewRow(t *testing.T) {
+	r, o, stage := refreshRig(t, nil, terminalproto.AgentAccount{})
+	r.s.SetAccountRefresher(func(_ context.Context, uid int64, machine string) error {
+		now := time.Now()
+		return r.st.SaveMachineAccountsFor(uid, machine, []terminalproto.AgentAccount{planAccount("opencode", now, window("week", 20, ""), window("week", 91, "cheap"))}, now.UnixMilli())
+	})
+	if moved, changed := r.s.balanceStage(o, stage); !changed || moved.Model != "other/coder" {
+		t.Fatalf("not balanced on the new reading: %v %+v", changed, moved)
+	}
+}
+
+// A machine slower than the balancer's wait is not waited for, and its late
+// answer is still kept.
+func TestBalancingLeavesASlowRefreshRunning(t *testing.T) {
+	r, o, _ := refreshRig(t, nil, terminalproto.AgentAccount{})
+	release, done := make(chan struct{}), make(chan struct{})
+	r.s.SetAccountRefresher(func(ctx context.Context, uid int64, machine string) error {
+		defer close(done)
+		<-release
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		now := time.Now()
+		return r.st.SaveMachineAccountsFor(uid, machine, []terminalproto.AgentAccount{planAccount("opencode", now, window("week", 20, ""))}, now.UnixMilli())
+	})
+	if r.s.refreshStale(o.OwnerID, o.AgentID, 0) != true {
+		t.Fatal("no refresh asked")
+	}
+	close(release)
+	<-done
+	if _, ok, _ := r.st.MachineAccountsFor(o.OwnerID, o.AgentID); !ok {
+		t.Fatal("the late answer was not kept")
+	}
+}
+
+func TestTwoStageStartsRefreshAMachineOnce(t *testing.T) {
+	r, o, stage := refreshRig(t, nil, terminalproto.AgentAccount{})
+	var calls atomic.Int32
+	r.s.SetAccountRefresher(func(context.Context, int64, string) error {
+		calls.Add(1)
+		time.Sleep(50 * time.Millisecond)
+		return nil
+	})
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() { defer wg.Done(); r.s.balanceStage(o, stage) }()
+	}
+	wg.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("refreshed %d times", calls.Load())
 	}
 }

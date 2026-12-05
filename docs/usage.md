@@ -49,8 +49,11 @@ rolling window. The card shows the exact interval in UTC. That scope can include
 The figures are the agents' own counts, passed on as numbers. reet attaches no price.
 
 - **They start when this version is installed.** Nothing before it was dated, so earlier use is not in any period.
-- **Only chats report.** Claude Code, Codex, OpenCode, Cline and Google Antigravity report tokens in a chat. Plain
-  terminals, GitHub Copilot and machines whose reet does not report usage count nothing.
+- **Only chats report.** Claude Code, Codex and OpenCode report tokens in a chat. A Cline chat is not known to report
+  any; Cline's figures here come from Cline's own history on the controller's host. Whether a Google Antigravity chat
+  reports is not measured. Plain terminals, GitHub Copilot and machines whose reet does not report usage count nothing.
+- **A chat's input does not include cached tokens.** Cline's and Ollama's history figures do.
+- **A turn that ends in an error or a timeout reports no tokens.**
 - **A report made while a machine is disconnected from the controller is lost.** Reports are not queued.
 - **Factory marks rely on the pipelines the controller keeps** (the latest 30). A stage's session from an older
   pipeline is still counted, but is no longer marked Factory or counted as a Factory stage.

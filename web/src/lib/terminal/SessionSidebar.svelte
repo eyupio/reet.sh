@@ -5,6 +5,7 @@
  import {terminalArchivable,terminalClosed,type FolderProject,type TerminalMachine,type TerminalSession} from './api'
  import TerminalIcon from './TerminalIcon.svelte'
  import { toolName } from '../agentLaunch'
+ import { modelLabel } from '../models'
  import { PROJECT_COLOURS as palette, projectColour, projectColourHex, type ProjectColour } from '../projectColour'
  import { PROJECT_CAP, NO_PROJECT, orderProjectGroups, projectGroupKey, needCount, needLabel, needsInput, sanitiseCollapsed, sessionMark, statusLine, toggleCollapsed, visibleProjects } from './panelState'
  import { heldWork, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
@@ -69,7 +70,7 @@
  const rowNeed=(item:TerminalSession)=>needsInput(item)?`needs you, ${needsInput(item)}`:needsPerson(item)?'needs you':rowWord(item)
  // The row's native tooltip carries what the row has no space for: its project, branch and agent/model. It waits for the
  // pointer to rest, so it never covers the list the way a card that opened on every hover did.
- const rowTitle=(item:TerminalSession)=>`${item.title}\n${projectOf(item)?`${projectOf(item)!.name} · `:''}${machineName(item.agentId)} · ${rowNeed(item)}${item.tool?`\n${toolName(item.tool)}${item.model?` · ${item.model}`:''}`:''}${item.worktreeBranch?`\n${item.worktreeBranch}`:''}`
+ const rowTitle=(item:TerminalSession)=>`${item.title}\n${projectOf(item)?`${projectOf(item)!.name} · `:''}${machineName(item.agentId)} · ${rowNeed(item)}${item.tool?`\n${toolName(item.tool)}${item.model?` · ${modelLabel(item.model)}`:''}`:''}${item.worktreeBranch?`\n${item.worktreeBranch}`:''}`
  const initial=(title:string)=>(Array.from(title.trim())[0]??'?').toLocaleUpperCase()
  function groupKey(item:TerminalSession){return group==='project'?projectGroupKey(item):group==='machine'?item.agentId:group==='status'?item.state:group==='colour'?(colors[item.id]||'none'):''}
  const groups=$derived.by(()=>{const out=new Map<string,{key:string;title:string;items:TerminalSession[]}>();for(const item of sorted){const key=groupKey(item);if(!out.has(key))out.set(key,{key,title:group==='project'?(key===NO_PROJECT?'No project':projects?.find(p=>p.id===key)?.name||'Unknown project'):group==='machine'?machineName(key):group==='status'?key.replaceAll('_',' '):group==='colour'?(palette.find(c=>c.id===key)?.name||'No colour'):'',items:[]});out.get(key)!.items.push(item)}if(group==='machine')for(const machine of machines){if(!out.has(machine.agentId)&&(!query||machine.host.toLowerCase().includes(query.toLowerCase())))out.set(machine.agentId,{key:machine.agentId,title:machine.host,items:[]})}if(group==='project'){return orderProjectGroups([...out.values()],(projects??[]).map(p=>p.id))}return [...out.values()]})

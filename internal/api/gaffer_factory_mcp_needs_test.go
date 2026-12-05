@@ -197,3 +197,21 @@ func TestFactoryMCPReadsCarryTheirTimeAndAClippedObjective(t *testing.T) {
 		t.Fatalf("the whole objective: %v", err)
 	}
 }
+
+// A stage done again shows what its earlier attempts used with the new one's.
+func TestFactoryMCPStageTokensIncludeEarlierAttempts(t *testing.T) {
+	t.Parallel()
+	s, user, write := factoryMCPFixture(t)
+	rec := factoryRecord(t, s, user.ID, "g", "following", func(p *store.GafferOutcomeSession) {
+		p.Stages = []store.GafferOutcomeStage{{Kind: "code", Tool: "opencode", State: "running", AgentInputTokens: 300, AgentOutputTokens: 50, AgentCachedTokens: 5, EarlierInputTokens: 1000, EarlierOutputTokens: 200, EarlierCachedTokens: 40, AgentUsageReported: true}}
+		p.Stage = 0
+	})
+	one, err := s.executeMCPFactory(context.Background(), write, "reet_get_factory_outcome", map[string]any{"outcome_id": rec.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := pipelinesOf(t, one["outcome"])[0]["stages"].([]map[string]any)[0]
+	if stage["agent_tokens"] != int64(1550) || stage["agent_cached_tokens"] != int64(45) {
+		t.Fatalf("stage view: %v", stage)
+	}
+}

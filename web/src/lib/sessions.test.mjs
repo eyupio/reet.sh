@@ -13,10 +13,11 @@ const agentLaunch = asURL(compile('./agentLaunch.ts')
   .replace("from './clineSource'", `from '${asURL(compile('./clineSource.ts'))}'`))
 const attention = asURL(compile('./attention.ts'))
 const home = asURL(compile('./home.ts').replace("from './attention'", `from '${attention}'`).replace("from './time'", `from '${asURL(compile('./time.ts'))}'`))
+const models = asURL(compile('./models.ts').replace("from './catalogue'", `from '${catalogue}'`))
 const colour = asURL(compile('./projectColour.ts'))
 const projectsModule = asURL(compile('./projects.ts').replace("from './agentLaunch'", `from '${agentLaunch}'`))
 const api = asURL(compile('./terminal/api.ts'))
-const source = compile('./sessions.ts').replace("from './home'", `from '${home}'`).replace("from './agentLaunch'", `from '${agentLaunch}'`).replace("from './catalogue'", `from '${catalogue}'`).replace("from './projectColour'", `from '${colour}'`).replace("from './projects'", `from '${projectsModule}'`).replaceAll("from './terminal/api'", `from '${api}'`)
+const source = compile('./sessions.ts').replace("from './home'", `from '${home}'`).replace("from './agentLaunch'", `from '${agentLaunch}'`).replace("from './catalogue'", `from '${catalogue}'`).replace("from './models'", `from '${models}'`).replace("from './projectColour'", `from '${colour}'`).replace("from './projects'", `from '${projectsModule}'`).replaceAll("from './terminal/api'", `from '${api}'`)
 const { sessionColourOf, searchSessions, filterSessions, filtersOn, agentChoicesOf, sessionGroups, offlineSentence, rowMeta, sortSessions, stateBucket, worktreeTargetOf, continueLaunch, canContinue, continueChatLaunch, canContinueChat, canReattachChat, MAX_TABS, openTab, closeTab, startedAgo, headerMeta, decisionsLine, changedList, switchModeState, switchWhy, terminalWay, chatWay } = await import(asURL(source))
 
 const NOW = 1_800_000_000_000
@@ -187,6 +188,10 @@ test('session header: agent · model · started, and the decisions line', () => 
   assert.deepEqual(continueChatLaunch({ tool: 'opencode', structured: true, acpSessionId: 'ses_1', state: 'exited', dir: '/home/u/site', projectId: 'p1', model: 'anthropic/claude-sonnet-4-5' }), { tool: 'opencode', dir: '/home/u/site', model: 'anthropic/claude-sonnet-4-5', structured: true, trust: true, resumeAcp: 'ses_1', projectId: 'p1' })
   // A Cline chat reopens through its own stored session id, and only OpenCode carries the plugin trust flag.
   assert.deepEqual(continueChatLaunch({ tool: 'cline', structured: true, acpSessionId: '1793848855723_8zvJS_cli', state: 'exited', dir: '/home/u/site' }), { tool: 'cline', structured: true, resumeAcp: '1793848855723_8zvJS_cli', dir: '/home/u/site' })
+  // A Cline chat continues on the source it last ran on.
+  assert.deepEqual(continueChatLaunch({ tool: 'cline', structured: true, acpSessionId: '1793848855723_8zvJS_cli', state: 'exited', dir: '/home/u/site', provider: 'openrouter' }), { tool: 'cline', structured: true, resumeAcp: '1793848855723_8zvJS_cli', dir: '/home/u/site', provider: 'openrouter' })
+  // A chat switched to its TUI and ended there still continues with history.
+  assert.deepEqual(continueChatLaunch({ tool: 'cline', structured: false, acpSessionId: '1764950000000_abcde_cli', state: 'exited', dir: '/home/u/reet' }), { tool: 'cline', structured: true, resumeAcp: '1764950000000_abcde_cli', dir: '/home/u/reet' })
   assert.equal(continueChatLaunch({ tool: 'gemini', structured: true, acpSessionId: 'ses_1', state: 'exited', dir: '/home/u/site' }), null)
   assert.equal(continueChatLaunch({ tool: 'opencode', structured: true, acpSessionId: 'ses_1', state: 'running', dir: '/home/u/site' }), null)
   assert.deepEqual(continueChatLaunch({ tool: 'opencode', structured: true, acpSessionId: 'ses_1', state: 'exited' }), { tool: 'opencode', structured: true, trust: true, resumeAcp: 'ses_1' })
@@ -343,4 +348,39 @@ test('chatWay: a TUI session that can switch restarts in Gaffer from the header,
   assert.deepEqual(chatWay(to(false, 'chat', 'Only a running session can switch.'), false), { way: 'none', reason: 'Only a running session can switch.' })
   assert.deepEqual(chatWay(to(false, 'chat'), false), { way: 'none', reason: 'This terminal session has no shared conversation view.' })
   assert.equal(chatWay(to(true, 'terminal'), false).way, 'none')
+})
+
+test('a running chat can leave for its TUI though its descriptor is masked', () => {
+  const chat = session('s8', 'm-studio', 'Gated', { tool: 'claude', structured: true, state: 'running', acpSessionId: 'c0ffee00-0000-4000-8000-000000000001' })
+  const caps = { sessionMode: true, sessionModeAgents: true, tools: ['claude'], acpAgents: [{ tool: 'claude', state: 'unverified' }] }
+  assert.equal(switchModeState(chat, caps, false).enabled, true)
+})
+
+test('continue keeps an effort beyond high for an agent that takes it', () => {
+  const exited = session('s7', 'm-studio', 'Deep', { tool: 'claude', dir: '/home/u/reet', state: 'exited', exitCode: 0, effort: 'xhigh' })
+  assert.equal(continueLaunch(exited, projects).effort, 'xhigh')
+  assert.equal(continueLaunch({ ...exited, tool: 'codex' }, projects).effort, undefined)
+})
+
+test('continue with history keeps the chat effort', () => {
+  const closed = session('s10', 'm-studio', 'Chat', { tool: 'codex', structured: true, state: 'ended', acpSessionId: '0190a5c8-0000-7000-8000-000000000001', effort: 'high' })
+  assert.equal(continueChatLaunch(closed).effort, 'high')
+})
+
+test('a model of default is labelled Agent default wherever a model is shown', () => {
+  assert.equal(rowMeta({ tool: 'claude', model: 'default' }), 'Claude Code · Agent default')
+  assert.equal(headerMeta({ tool: 'claude', model: 'default' }, 0, 0), 'Claude Code · Agent default · started just now')
+})
+
+const { modelLabel } = await import(models)
+
+test('a search for agent default finds a session on the adapter default', () => {
+  assert.equal(searchSessions([{ ...sessions[0], model: 'default' }], [], [], 'agent default').length, 1)
+})
+
+test('modelLabel names the adapter default and leaves other values alone', () => {
+  assert.equal(modelLabel('default'), 'Agent default')
+  assert.equal(modelLabel('sonnet'), 'sonnet')
+  assert.equal(modelLabel(''), '')
+  assert.equal(modelLabel(undefined), '')
 })

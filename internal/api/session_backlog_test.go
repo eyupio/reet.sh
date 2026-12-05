@@ -211,3 +211,74 @@ func TestSessionBacklogIdeaIsAPlaceholderThatCannotStart(t *testing.T) {
 		t.Fatalf("promoted start: %d %s", code, raw)
 	}
 }
+
+func TestBacklogItemTakesAProviderOnlyForAClineChat(t *testing.T) {
+	f := launchAPIFixture(t, clineProviderCaps(true))
+	item := func(extra map[string]any) map[string]any {
+		in := map[string]any{"title": "Source", "prompt": "Review the changes", "agentId": f.agent.ID, "dir": "/tmp", "tool": "cline", "chat": true, "images": []any{}, "version": 0}
+		for k, v := range extra {
+			in[k] = v
+		}
+		return in
+	}
+	for name, in := range map[string]map[string]any{
+		"not a chat":      item(map[string]any{"chat": false, "provider": "cline-pass"}),
+		"not Cline":       item(map[string]any{"tool": "codex", "provider": "cline-pass"}),
+		"not a valid one": item(map[string]any{"provider": "bad source"}),
+	} {
+		code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog", in)
+		if code != 422 || out["field"] != "provider" {
+			t.Fatalf("%s: %d %s", name, code, raw)
+		}
+	}
+	code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog", item(map[string]any{"provider": "cline-pass"}))
+	if code != 201 || out["provider"] != "cline-pass" {
+		t.Fatalf("save: %d %s", code, raw)
+	}
+	if code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog/"+out["id"].(string)+"/start", map[string]any{"version": out["version"], "prompt": out["prompt"]}); code != 200 {
+		t.Fatalf("start: %d %s", code, raw)
+	}
+	if sent := f.sent(); len(sent) != 1 || sent[0].Provider != "cline-pass" {
+		t.Fatalf("the source did not reach the launch: %+v", sent)
+	}
+}
+
+func TestBacklogClineChatCarriesNoEffort(t *testing.T) {
+	f := launchAPIFixture(t, clineProviderCaps(false))
+	in := map[string]any{"title": "Cline", "prompt": "Review the changes", "agentId": f.agent.ID, "dir": "/tmp", "tool": "cline", "chat": true, "effort": "high", "images": []any{}, "version": 0}
+	code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog", in)
+	if code != 201 || out["effort"] != "" {
+		t.Fatalf("save %d %s", code, raw)
+	}
+	// An item saved before this held an effort still starts, without it.
+	old, err := f.st.SaveSessionDraftFor(f.uid, store.SessionDraft{Title: "Old", Prompt: "Review the changes", AgentID: f.agent.ID, Dir: "/tmp", Tool: "cline", Effort: "high", Chat: true, Version: 0}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog/"+old.ID+"/start", map[string]any{"version": old.Version, "prompt": old.Prompt}); code != 200 {
+		t.Fatalf("start %d %s", code, raw)
+	}
+	if sent := f.sent(); len(sent) != 1 || sent[0].Effort != "" || !sent[0].Structured {
+		t.Fatalf("the effort reached the launch: %+v", sent)
+	}
+}
+
+func TestBacklogRefusesAnEffortTheAgentHasNoMappingFor(t *testing.T) {
+	f := launchAPIFixture(t, clineProviderCaps(false))
+	item := func(tool, effort string, chat bool) map[string]any {
+		return map[string]any{"title": "Effort", "prompt": "Review the changes", "agentId": f.agent.ID, "dir": "/tmp", "tool": tool, "effort": effort, "chat": chat, "images": []any{}, "version": 0}
+	}
+	code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog", item("opencode", "high", false))
+	if code != 422 || out["field"] != "effort" {
+		t.Fatalf("opencode terminal with high: %d %s", code, raw)
+	}
+	for name, in := range map[string]map[string]any{
+		"no effort":        item("opencode", "", false),
+		"an effort it has": item("claude", "high", false),
+		"a chat":           item("opencode", "high", true),
+	} {
+		if code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog", in); code != 201 {
+			t.Fatalf("%s: %d %s", name, code, raw)
+		}
+	}
+}

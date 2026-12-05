@@ -1186,7 +1186,7 @@ try {
 
  if (run('toggle switches a live chat to the OpenCode TUI and back')) {
   // The chat reports a finished turn; once in the OpenCode TUI the row's word comes from terminal activity.
-  const {context,page,errors,box} = await open({sessions:[...sessions(), ...opencodeSessions().map(x => x.id === 's9' ? {...x, attention:'quiet', attentionSource:'chat'} : x)], machines:switchMachines(), chat:true})
+  const {context,page,errors,box} = await open({sessions:[...sessions(), ...opencodeSessions().map(x => x.id === 's9' ? {...x, model:'gpt-5.5', attention:'quiet', attentionSource:'chat'} : x)], machines:switchMachines(), chat:true})
   // The switch is held until the test lets it finish, as the machine takes its time stopping one process and starting the other.
   let finish
   box.mode = () => new Promise(resolve => { finish = resolve })
@@ -1242,6 +1242,8 @@ try {
   await tuiSelect(page).selectOption('chat')
   const back = page.getByRole('alertdialog',{name:'Switch to Gaffer?'})
   await expect(back).toContainText('scrollback is not kept')
+  await expect(back).not.toContainText('ends if reet')
+  await expect(back).toContainText('Gaffer opens on gpt-5.5')
   await back.getByRole('button',{name:'Switch to Gaffer'}).click()
   await expect(tuiSelect(page)).toHaveValue('chat')
   await expect(page.locator('.chat-pane')).toBeVisible()
@@ -1430,7 +1432,7 @@ try {
  if (run('trust confirmation is required to return to Gaffer when the folder has plugins')) {
   const {context,page,errors,box} = await open({sessions:[...sessions(), ...opencodeSessions()], machines:switchMachines(), chat:true})
   const PLUGINS = 'This folder has agent extensions: .opencode/plugin/audit.ts. Start a chat only in a folder you trust.'
-  box.mode = body => body.trust ? null : {status:409, json:{error:'This folder has OpenCode plugins. Start only in a folder you trust.', code:'acp_trust_required', detail:PLUGINS}}
+  box.mode = body => body.trust ? null : {status:409, json:{error:'This folder has agent plugins. Start only in a folder you trust.', code:'acp_trust_required', detail:PLUGINS}}
   await page.goto(`${base}/sessions?agent=a1&session=s8`)
   await openActions(page)
   await expect(tuiSelect(page)).toHaveValue('terminal')

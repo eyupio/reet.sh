@@ -438,29 +438,37 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 	// this session can be announced or receive its opening prompt. An adapter
 	// that ignores a model at session/new (Cline) applies it by a confirmed
 	// switch instead; an unconfirmed switch still refuses the chat.
-	if opts.Provider != "" && opts.Resume == "" {
+	// On a load the kept source is a preference: if Cline will not switch to it the chat reopens on the source
+	// Cline restored, without the kept model (it is named for the kept source).
+	keptSourceLost := false
+	if opts.Provider != "" {
 		providerID, providerNow := "", ""
 		for _, o := range s.Controls().Options {
 			if o.Category == "provider" {
 				providerID, providerNow = o.ID, o.Current
 			}
 		}
-		if providerID == "" {
+		if providerID == "" && opts.Resume == "" {
 			s.Close()
 			return nil, ErrProvider
 		}
 		// Already on the chosen source: nothing to switch, nothing to confirm.
-		if providerNow != opts.Provider {
+		if providerID != "" && providerNow != opts.Provider {
 			if err := s.SetOption(newCtx, providerID, opts.Provider); err != nil {
-				s.Close()
-				if errors.Is(err, ErrControl) {
-					return nil, ErrProviderUnconfirmed
+				if opts.Resume == "" {
+					s.Close()
+					if errors.Is(err, ErrControl) {
+						return nil, ErrProviderUnconfirmed
+					}
+					return nil, ErrProvider
 				}
-				return nil, ErrProvider
+				keptSourceLost = true
 			}
+		} else if providerID == "" {
+			keptSourceLost = true
 		}
 	}
-	if opts.Model != "" {
+	if opts.Model != "" && !keptSourceLost {
 		// Startup has no omitted-list exception, including for OpenCode.
 		confirmed, ok := acknowledgedModel(raw, opts.Model, false)
 		switch {
@@ -475,7 +483,7 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 			return nil, ErrModel
 		}
 	}
-	if opts.Model != "" && s.Model() != opts.Model {
+	if opts.Model != "" && !keptSourceLost && s.Model() != opts.Model {
 		s.Close()
 		return nil, ErrModel
 	}
@@ -502,6 +510,9 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 	}
 	if !opened {
 		s.markInterrupted()
+	}
+	if keptSourceLost {
+		s.emit(Event{Kind: "notice", Text: "Cline did not switch back to the source this chat used, so it reopened on the source Cline has."})
 	}
 	s.emit(Event{Kind: "status", State: "idle", Detail: s.Model()})
 	s.startNativeView()
@@ -780,6 +791,8 @@ func (s *Session) handleUpdate(raw json.RawMessage) {
 		}
 		if json.Unmarshal(raw, &envelope) == nil {
 			s.updateSettings(envelope.Update)
+			// Tells the host the agent changed its own options, so it can keep its restart record.
+			s.emit(Event{Kind: "settings"})
 		}
 	case "available_commands_update":
 		// Each announcement replaces the list; agents repeat it on load and

@@ -70,3 +70,20 @@ func TestCommandsActionNeedsItsFeature(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A provider on a reattach or a switch arrives only on a generation that negotiated acp-provider-keep-v1.
+func TestProviderOnReattachOrSwitchNeedsItsFeature(t *testing.T) {
+	live := terminalproto.LaunchFeature + "," + terminalproto.ACPFeature + "," + terminalproto.ACPHistoryFeature + "," + terminalproto.ChatReattachFeature + "," + terminalproto.SessionModeFeature
+	id := "1793848855723_8zvJS_cli"
+	for name, body := range map[string]terminalproto.Body{
+		"reattach": &terminalproto.ChatReattach{Tool: "cline", Dir: "/tmp", ACPSessionID: id, Provider: "openrouter"},
+		"switch":   &terminalproto.SessionMode{To: terminalproto.SessionModeChat, Tool: "cline", Dir: "/tmp", ACPSessionID: id, Provider: "openrouter"},
+	} {
+		if bodyFeatureError(body, terminalproto.ParseFeatures(live)) == nil {
+			t.Fatalf("%s: a provider was accepted without acp-provider-keep-v1", name)
+		}
+		if err := bodyFeatureError(body, terminalproto.ParseFeatures(live+","+terminalproto.ACPProviderKeepFeature)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}

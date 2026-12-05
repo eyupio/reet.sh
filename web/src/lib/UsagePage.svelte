@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
   import PageHeader from './PageHeader.svelte'
+  import { modelLabel } from './models'
   import Skeleton from './Skeleton.svelte'
   import AgentMark from './AgentMark.svelte'
   import OpencodeUsage from './OpencodeUsage.svelte'
@@ -13,8 +14,8 @@
   import { formatWhen } from './time'
   import { chatToolName, terminalMachines, TerminalError, usageFor } from './terminal/api'
   import {
-    PERIODS, USAGE_VIEWS, agentPlans, agentTokens, contextLeftText, dayLabel, keepPeriod, periodRange, planLines, planNote, planSentence, readPeriod, usageView,
-    sessionHref, sessionTitle, tokens, totalsLine, type MachinePlanRead, type UsageAnswer, type UsagePeriod, type UsageView,
+    GROUPINGS, PERIODS, USAGE_VIEWS, agentPlans, agentTokens, contextLeftText, dayLabel, keepPeriod, periodRange, planLines, planNote, planSentence, readPeriod, usageView,
+    sessionHref, sessionTitle, tokens, totalsLine, type MachinePlanRead, type UsageAnswer, type UsageGroupBy, type UsagePeriod, type UsageView,
   } from './usage'
 
   let { userId = 0, timeZone = '', dateFormat = 'locale', onsignedout }: {
@@ -28,6 +29,7 @@
 
   let period = $state<UsagePeriod>(untrack(() => readPeriod(store(), userId)))
   let selected = $state<UsageView>(untrack(currentView))
+  let by = $state<UsageGroupBy>('agent')
   let answer = $state<UsageAnswer | null>(null), answerPeriod = $state<UsagePeriod | null>(null)
   let loading = $state(true), failed = $state(false)
   let machines = $state<MachinePlanRead[] | null>(null), machinesFailed = $state(false), plansLoading = $state(false)
@@ -58,7 +60,7 @@
     if (!quiet) loading = true
     const asked = period, range = periodRange(asked, timeZone, Date.now())
     try {
-      const next = await usageFor(range.from, range.to, AbortSignal.any([life.signal, mine.signal]), timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
+      const next = await usageFor(range.from, range.to, AbortSignal.any([life.signal, mine.signal]), timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', by)
       if (turn !== sequence) return
       answer = next; answerPeriod = asked; failed = false; readAt = Date.now()
     } catch (e) {
@@ -102,6 +104,15 @@
     now = Date.now()
     if (selected === 'activity') void load()
   }
+
+  function group(next: UsageGroupBy) {
+    if (next === by) return
+    by = next
+    void load()
+  }
+
+  /** A model's stored name in words; machines and projects arrive named, or as "No machine" and "No project". */
+  const groupName = (name: string) => by === 'model' ? (name === 'No model' ? name : modelLabel(name)) : name
 
   function show(next: UsageView) {
     if (next === selected) return
@@ -153,6 +164,13 @@
       {/each}
     </div>
     <p>{dates}</p>
+    {#if selected === 'activity'}
+      <div class="periods" role="group" aria-label="Group by">
+        {#each GROUPINGS as choice (choice.id)}
+          <button type="button" class="period" aria-pressed={by === choice.id} onclick={() => group(choice.id)}>{choice.label}</button>
+        {/each}
+      </div>
+    {/if}
   </div>
 {/if}
 
@@ -233,6 +251,26 @@
         </table>
       </details>
     {/if}
+    {#if view.by && view.by !== 'agent' && view.by === by}
+      <section class="agents" data-usage-groups={view.by} aria-labelledby="usage-groups">
+        <h2 id="usage-groups">Reported tokens by {by}</h2>
+        {#if view.groups?.length}
+          <ul class="agent-rows">
+            {#each view.groups as row (row.key)}
+              <li data-usage-group={row.key}>
+                <h3>{groupName(row.name)}</h3>
+                <div data-tokens>
+                  <strong data-figure>{tokens(row.input + row.output)} {row.input + row.output === 1 ? 'token' : 'tokens'}</strong>
+                  <p class="detail">{row.turns.toLocaleString('en-GB')} {row.turns === 1 ? 'report' : 'reports'} · Input {tokens(row.input)} · Output {tokens(row.output)}{row.cached ? ` · Cached (read and written) ${tokens(row.cached)}` : ''}</p>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="line">No tokens were reported in this period.</p>
+        {/if}
+      </section>
+    {:else}
     <section class="agents" aria-labelledby="usage-agents">
       <h2 id="usage-agents">Agent activity in reet</h2>
       {#if active.length}
@@ -245,6 +283,7 @@
         </details>
       {/if}
     </section>
+    {/if}
 
     <section class="card gaffer" data-usage-gaffer aria-labelledby="usage-gaffer">
       <h2 id="usage-gaffer">Gaffer’s model requests</h2>
@@ -252,7 +291,7 @@
         <ul class="models">
           {#each view.gaffer as row (`${row.provider}/${row.model}`)}
             <li>
-              <span class="model">{row.provider}{#if row.model}{` · ${row.model}`}{/if}</span>
+              <span class="model">{row.provider}{#if row.model}{` · ${modelLabel(row.model)}`}{/if}</span>
               <span class="num">{tokens(row.input + row.output)} {row.input + row.output === 1 ? 'token' : 'tokens'}</span>
               <span class="detail">{row.replies.toLocaleString('en-GB')} {row.replies === 1 ? 'reply' : 'replies'} · Input {tokens(row.input)} · Output {tokens(row.output)}</span>
             </li>
@@ -278,7 +317,7 @@
                 {#if row.factory}<span class="mark">Factory</span>{/if}
               </p>
               {#if row.archived}<p class="removed">Removed from history</p>{/if}
-              <p class="meta">{nameOf(row.tool)}{row.model ? ` · ${row.model}` : ''}{row.host ? ` · ${row.host}` : ''}</p>
+              <p class="meta">{nameOf(row.tool)}{row.model ? ` · ${modelLabel(row.model)}` : ''}{row.host ? ` · ${row.host}` : ''}</p>
               <dl>
                 <div><dt>Tokens</dt><dd class="num">{tokens(row.input + row.output)}</dd></div>
                 <div><dt>Context</dt><dd class="num">{context || '—'}</dd></div>
@@ -303,7 +342,7 @@
                     {#if row.archived}<span class="removed">removed from history</span>{/if}
                   </th>
                   <td>{nameOf(row.tool)}</td>
-                  <td class="model">{row.model || '—'}</td>
+                  <td class="model">{modelLabel(row.model) || '—'}</td>
                   <td>{row.host || '—'}</td>
                   <td class="num">{tokens(row.input + row.output)}</td>
                   <td class="num">{contextLeftText(row) || '—'}</td>

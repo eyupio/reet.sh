@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import { toolName } from '../agentLaunch'
+  import { modelLabel } from '../models'
   import { hostLabel } from '../projects'
   import { sessionHref, type MachineHealth, type TerminalMachine } from '../terminal/api'
   import { GROUP_CHOICES, shortAge, stateWord, type GroupBy, type Group, type HomeSession, type SessionOwner } from '../home'
@@ -120,7 +121,7 @@
                 <button type="button" class="more" aria-label={`Actions for ${s.title}`} aria-haspopup="menu" onclick={event => { hideCard(); void actions?.openMenu(event, s) }}><span aria-hidden="true">···</span></button>
                 </div>
                 <div class="item-details" hidden={!expanded.includes(s.id)} id={`${id}-${s.id}-details`}>
-                  <p>{s.tool ? toolName(s.tool) : 'Terminal'}{s.model ? ` · ${s.model}` : ''}{s.yolo ? ' · YOLO' : ''}</p>
+                  <p>{s.tool ? toolName(s.tool) : 'Terminal'}{s.model ? ` · ${modelLabel(s.model)}` : ''}{s.yolo ? ' · YOLO' : ''}</p>
                   <p>{hostOf(s.agentId)}{s.dir ? ` · ${s.dir}` : ''}</p>
                   {#if s.worktreeBranch}<p><code>{s.worktreeBranch}</code></p>{/if}
                   {#if s.promptExcerpt}<p>{s.promptExcerpt}{s.promptMore ? '…' : ''}</p>{/if}

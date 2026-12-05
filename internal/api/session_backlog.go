@@ -82,6 +82,7 @@ type backlogInput struct {
 	Tool      string             `json:"tool"`
 	Model     string             `json:"model"`
 	Effort    string             `json:"effort"`
+	Provider  string             `json:"provider"`
 	Idea      bool               `json:"idea"`
 	Yolo      bool               `json:"yolo"`
 	Worktree  bool               `json:"worktree"`
@@ -97,7 +98,7 @@ func (s *server) sessionBacklogSave(w http.ResponseWriter, r *http.Request) {
 	if !backlogBody(w, r, &in) {
 		return
 	}
-	d := store.SessionDraft{ID: r.PathValue("id"), Title: strings.TrimSpace(in.Title), Prompt: in.Prompt, AgentID: in.AgentID, ProjectID: in.ProjectID, Dir: in.Dir, Tool: in.Tool, Model: strings.TrimSpace(in.Model), Effort: in.Effort, Idea: in.Idea, Yolo: in.Yolo, Worktree: in.Worktree, Base: strings.TrimSpace(in.Base), Chat: in.Chat, Trust: in.Trust, Images: in.Images, Version: in.Version}
+	d := store.SessionDraft{ID: r.PathValue("id"), Title: strings.TrimSpace(in.Title), Prompt: in.Prompt, AgentID: in.AgentID, ProjectID: in.ProjectID, Dir: in.Dir, Tool: in.Tool, Model: strings.TrimSpace(in.Model), Effort: in.Effort, Provider: strings.TrimSpace(in.Provider), Idea: in.Idea, Yolo: in.Yolo, Worktree: in.Worktree, Base: strings.TrimSpace(in.Base), Chat: in.Chat, Trust: in.Trust, Images: in.Images, Version: in.Version}
 	bad := func(message string) { writeJSON(w, 422, map[string]string{"error": message}) }
 	emptyIdea := d.Title == "" && d.Prompt == ""
 	if d.Idea && emptyIdea {
@@ -116,6 +117,10 @@ func (s *server) sessionBacklogSave(w http.ResponseWriter, r *http.Request) {
 	validEffort := terminalproto.ValidEffort(d.Effort)
 	if d.Chat {
 		validEffort = d.Effort == "" || terminalproto.ValidModel(d.Effort)
+	}
+	// A chat with no effort setting is stored without one.
+	if d.Chat && !terminalproto.ChatTakesEffort(d.Tool) {
+		d.Effort = ""
 	}
 	validTool := terminalproto.ValidToolV2(d.Tool) && validEffort
 	validModel := d.Model == "" || terminalproto.ValidModel(d.Model)
@@ -164,6 +169,14 @@ func (s *server) sessionBacklogSave(w http.ResponseWriter, r *http.Request) {
 	trustWithoutChat := d.Trust && (!d.Chat || d.Tool != "opencode" && d.Tool != "antigravity")
 	if chatTool || trustWithoutChat {
 		bad("Choose an agent with Gaffer support. Folder trust applies only to an OpenCode or Google Antigravity chat.")
+		return
+	}
+	if !d.Chat && !terminalproto.ToolTakesEffortLevel(d.Tool, d.Effort) {
+		writeErrCode(w, 422, errInvalidField, "effort", "That agent doesn't take that effort.", "")
+		return
+	}
+	if d.Provider != "" && (!d.Chat || !terminalproto.ToolTakesProvider(d.Tool) || !terminalproto.ValidProvider(d.Provider)) {
+		writeErrCode(w, 422, errInvalidField, "provider", "Choose a Cline billing source only for a Cline Gaffer chat, or leave it to Cline’s own.", "")
 		return
 	}
 	if len(d.Images) > 4 {
@@ -273,6 +286,13 @@ func (s *server) sessionBacklogStart(w http.ResponseWriter, r *http.Request) {
 	}
 	if d.Chat {
 		launch["structured"] = true
+		// Items saved before a chat's lack of effort was known may still hold one.
+		if !terminalproto.ChatTakesEffort(d.Tool) {
+			delete(launch, "effort")
+		}
+		if d.Provider != "" {
+			launch["provider"] = d.Provider
+		}
 		if d.Trust {
 			launch["trust"] = true
 		}

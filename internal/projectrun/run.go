@@ -91,6 +91,9 @@ const (
 	// CodeOptionNeedsUpdate: an option (base, effort, YOLO) refused because
 	// the machine has not negotiated agents-v2; updating reet there helps.
 	CodeOptionNeedsUpdate = "option_needs_update"
+	// CodeLaunchToolTooOld: the machine's reet takes the option but the agent
+	// there is too old for it.
+	CodeLaunchToolTooOld = "launch_tool_too_old"
 	// CodeProjectMoved: the member's folder project was removed, or moved to
 	// another machine or folder, since the run started; the session is not
 	// put in it.
@@ -669,6 +672,10 @@ func (o *Orchestrator) classify(uid int64, m store.RunMember, request string, se
 			return CodeLaunchOptionUnsupported, true
 		}
 		return CodeOptionNeedsUpdate, true
+	case errors.Is(err, terminalbroker.ErrLaunchOptionNeedsReet):
+		return CodeOptionNeedsUpdate, true
+	case errors.Is(err, terminalbroker.ErrLaunchToolTooOld):
+		return CodeLaunchToolTooOld, true
 	case errors.Is(err, terminalbroker.ErrToolUnavailable):
 		return CodeToolUnavailable, true
 	case errors.Is(err, terminalbroker.ErrToolNotInstalled):

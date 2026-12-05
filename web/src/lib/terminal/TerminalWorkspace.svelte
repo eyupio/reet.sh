@@ -10,7 +10,7 @@
   import { nativeTerminalView, type NativeViewInfo } from './api'
   import { onMount, tick, untrack } from 'svelte'
   import {getProfile,getSyncState,saveProfile,type Machine} from '../api'
-  import { titleFor, validateDir } from '../agentLaunch'
+  import { titleFor, toolName, validateDir } from '../agentLaunch'
   import StartAgentDialog from '../StartAgentDialog.svelte'
   import AddProjectDialog from '../home/AddProjectDialog.svelte'
   import SessionSidebar from './SessionSidebar.svelte'
@@ -226,7 +226,7 @@
     const key=nativeKey
     if(!key){nativeInfo={key,pending:false,info:{available:false}};return}
     const [id,state,,supported,ready]=JSON.parse(key)
-    if(state!=='running'||!supported||!ready){nativeInfo={key,pending:false,info:{available:false,reason:'This running agent has no shared native terminal. Update reet on the machine and start a supported OpenCode chat.'}};return}
+    if(state!=='running'||!supported||!ready){nativeInfo={key,pending:false,info:{available:false,reason:session?.tool!=='opencode'?`${toolName(session?.tool)} has no shared terminal view.`:state!=='running'||!ready?'The shared terminal view opens only while the session is running and its machine is connected.':'Update reet on the machine to use the shared terminal view.'}};return}
     const request=new AbortController()
     nativeInfo={key,pending:true,info:{available:false}}
     void nativeTerminalView(id,request.signal).then(info=>{if(!request.signal.aborted)nativeInfo={key,pending:false,info}}).catch(()=>{if(!request.signal.aborted)nativeInfo={key,pending:false,info:{available:false,reason:'Could not check the native terminal. Reconnect the machine or reload this session.'}}})

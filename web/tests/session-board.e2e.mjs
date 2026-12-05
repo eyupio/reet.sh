@@ -119,6 +119,23 @@ try {
     await expect(page.getByRole('status').filter({ hasText: 'Couldn’t read your favourite models just now.' })).toBeVisible()
     await context.close()
   }
+  // A favourite marked as an agent's default outranks the project's model, and an agent change re-resolves instead of blanking.
+  {
+    const favourites = { version: 1, favourites: [{ tool: 'codex', model: 'gpt-5.5', agentDefault: true, effort: 'high' }] }
+    const { page, context } = await workspace(1440, 'light', false, '/', { '/api/v2/profile/model-favourites': favourites })
+    await openComposer(page)
+    const composer = page.getByRole('dialog')
+    await composer.getByLabel('Project', { exact: true }).selectOption('p1')
+    await expect(composer.getByRole('button', { name: 'Model: sonnet', exact: true })).toBeVisible()
+    for (const agent of ['codex', 'claude', 'codex']) {
+      await composer.getByLabel('Agent', { exact: true }).selectOption(agent)
+      if (agent === 'codex') {
+        await expect(composer.getByRole('button', { name: 'Model: gpt-5.5', exact: true })).toBeVisible()
+        await expect(composer.getByRole('button', { name: 'Effort: high', exact: true })).toBeVisible()
+      } else await expect(composer.getByRole('button', { name: 'Model: sonnet', exact: true })).toBeVisible()
+    }
+    await context.close()
+  }
   // Existing Sessions links and project handoffs open the launch modal, while a normal Home visit keeps the board as the
   // primary view and a chosen project narrows it.
   for (const [entry, projectLabel, focused, width, launches] of [

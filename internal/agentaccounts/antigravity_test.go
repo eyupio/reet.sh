@@ -44,8 +44,8 @@ func TestAntigravitySignInAndLimits(t *testing.T) {
 		f.antigravity.answer(200, antigravityUsage)
 		a = f.one("antigravity", true, false)
 		wantLimits := []terminalproto.AccountLimit{
-			{Kind: terminalproto.AccountLimitSession, UsedPercent: 25, ResetsAt: time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC).UnixMilli()},
-			{Kind: terminalproto.AccountLimitWeek, UsedPercent: 60, ResetsAt: time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC).UnixMilli()},
+			{Kind: terminalproto.AccountLimitSession, Label: "Gemini", UsedPercent: 25, ResetsAt: time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC).UnixMilli()},
+			{Kind: terminalproto.AccountLimitWeek, Label: "Gemini", UsedPercent: 60, ResetsAt: time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC).UnixMilli()},
 			// A bucket that does not say what is left has none left.
 			{Kind: terminalproto.AccountLimitSession, Label: "Other models", UsedPercent: 0},
 			{Kind: terminalproto.AccountLimitWeek, Label: "Other models", UsedPercent: 100, ResetsAt: time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC).UnixMilli()},

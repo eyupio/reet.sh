@@ -77,3 +77,10 @@ func (s *Store) TerminalSessionUsageFor(uid int64, session string) (TerminalSess
 	u.Reported = err == nil
 	return u, err
 }
+
+// ClearTerminalSessionContext forgets a session's context figures, which belong to the model that reported them,
+// and keeps its token totals. The next context report from the agent replaces them.
+func (s *Store) ClearTerminalSessionContext(uid int64, session string) error {
+	_, err := s.db.Exec(`UPDATE terminal_session_usage SET context_used=0,context_size=0 WHERE user_id=? AND session_id=?`, uid, session)
+	return err
+}

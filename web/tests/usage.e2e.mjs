@@ -54,7 +54,7 @@ function figures(from, to, { since = now - 20 * day, more = false } = {}) {
 async function open({ width = 1440, height = 900, touch = false, theme = 'light', machines = [machine('a1', 'studio'), machine('a2', 'laptop')], plans = { a1: accounts([claudePlan, codexKey, opencodePlan, copilotPlan, agyPlan, clinePlan, ollamaPlan]), a2: accounts([]) }, usage = (from, to) => figures(from, to), scale } = {}) {
   const asked = [], reads = [], sourceReads = []
   const opened = await openWorkspace(browser, { width, height, touch, theme, scale, terminalStatus: active, terminalMachines: machines, sessionFocus: false, routes: {
-    '/api/v2/usage': request => { const q = new URL(request.url()).searchParams, from = Number(q.get('from')), to = Number(q.get('to')); asked.push({ from, to }); return usage(from, to, asked.length) },
+    '/api/v2/usage': request => { const q = new URL(request.url()).searchParams, from = Number(q.get('from')), to = Number(q.get('to')); const by = q.get('by'); asked.push({ from, to, by }); return usage(from, to, asked.length, by) },
     '/api/v2/ollama/usage': request => ollama(new URL(request.url()).searchParams.get('range')),
     '/api/v2/usage/opencode': request => { sourceReads.push({ tool: 'opencode', query: new URL(request.url()).search }); return opencodeUsage },
     '/api/v2/usage/cline': request => {
@@ -210,7 +210,7 @@ try {
     await expect(block(page, 'claude').locator('[data-tokens] .line')).toHaveText('14 sessions · 3 Factory stages')
     // OpenCode, with no plan on this account's other fixture, still has its own figure for the period.
     await expect(block(page, 'opencode').locator('[data-tokens] [data-figure]')).toHaveText('400k tokens')
-    await expect(block(page, 'claude').locator('[data-tokens] .detail')).toHaveText('Input 1.1M · Output 100k · Cached 900k')
+    await expect(block(page, 'claude').locator('[data-tokens] .detail')).toHaveText('Input 1.1M · Output 100k · Cached (read and written) 900k')
     // Remembered across a reload, per account.
     await page.reload()
     await expect(page.getByRole('group', { name: 'Period' }).getByRole('button', { name: '7 days' })).toHaveAttribute('aria-pressed', 'true')
@@ -220,6 +220,33 @@ try {
     await group.getByRole('button', { name: '30 days' }).click()
     await expect(totals).toHaveText(/^1\.6M tokens across 21 sessions · counted since \d{1,2} [A-Z][a-z]{2}$/)
     await context.close()
+  }
+
+  if (run('group by')) {
+    for (const [width, touch, theme] of [[1440, false, 'light'], [390, true, 'dark']]) {
+      const groups = { model: [{ key: 'default', name: 'default', input: 60_000, output: 5_000, cached: 2_000, turns: 4 }, { key: '', name: 'No model', input: 1_000, output: 0, cached: 0, turns: 1 }] }
+      const { page, context, asked } = await open({ width, touch, theme, usage: (from, to, n, by) => ({ ...figures(from, to), by, groups: groups[by] ?? [] }) })
+      await page.goto(`${base}/usage?view=activity`)
+      const group = page.getByRole('group', { name: 'Group by' })
+      await expect(group.getByRole('button', { name: 'Agent' })).toHaveAttribute('aria-pressed', 'true')
+      await expect(block(page, 'claude')).toBeVisible()
+      await group.getByRole('button', { name: 'Model' }).click()
+      await expect(group.getByRole('button', { name: 'Model' })).toHaveAttribute('aria-pressed', 'true')
+      const rows = page.locator('[data-usage-groups=model] [data-usage-group]')
+      await expect(rows).toHaveCount(2)
+      await expect(rows.first()).toContainText('Agent default')
+      await expect(rows.first()).toContainText('65k tokens')
+      await expect(rows.first()).toContainText('Cached (read and written) 2,000')
+      await expect(rows.last()).toContainText('No model')
+      await expect(block(page, 'claude')).toHaveCount(0)
+      expect(asked.at(-1).by).toBe('model')
+      await group.getByRole('button', { name: 'Project' }).click()
+      await expect(page.locator('[data-usage-groups=project]')).toContainText('No tokens were reported in this period.')
+      if (touch) expect(await group.getByRole('button', { name: 'Agent' }).evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
+      expect(await noSideways(page)).toBe(true)
+      await page.screenshot({ path: `${shots}/group-by-${width}-${theme}.png` })
+      await context.close()
+    }
   }
 
   if (run('sessions')) {

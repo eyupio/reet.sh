@@ -32,6 +32,8 @@ type chatRecord struct {
 	Dir          string `json:"dir"`
 	Model        string `json:"model"`
 	Effort       string `json:"effort,omitempty"`
+	// Provider is a Cline chat's source, applied before the model when the chat is reopened.
+	Provider string `json:"provider,omitempty"`
 	// Mode is the agent mode the person last switched the chat to; "" is the
 	// mode the agent starts in.
 	Mode      string `json:"mode,omitempty"`
@@ -95,6 +97,7 @@ func (r *chatRegistry) valid(rec chatRecord) bool {
 		terminalproto.ValidTitle(rec.Title) &&
 		(rec.Model == "" || terminalproto.ValidModel(rec.Model)) &&
 		(rec.Effort == "" || terminalproto.ValidModel(rec.Effort)) &&
+		(rec.Provider == "" || terminalproto.ToolTakesProvider(rec.Tool) && terminalproto.ValidProvider(rec.Provider)) &&
 		(rec.Mode == "" || terminalproto.ValidAgentMode(rec.Mode)) &&
 		terminalproto.ReviewedChatTool(rec.Tool) &&
 		acpagent.Describe(rec.Tool, true, "").History &&
@@ -188,14 +191,16 @@ func (r *chatRegistry) setMode(id, mode string) {
 	r.saveLocked()
 }
 
-// setControls never recreates a record removed by End or mode handoff.
-func (r *chatRegistry) setControls(id string, state terminalproto.ACPControls) {
+// setControls never recreates a record removed by End or mode handoff, and
+// never stores a value the record would be dropped for on the next load.
+func (r *chatRegistry) setControls(id string, state terminalproto.ACPControls) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rec, ok := r.chats[id]
 	if !ok {
-		return
+		return false
 	}
+	before := rec
 	rec.Model = state.Model
 	rec.Effort = ""
 	for _, o := range state.Options {
@@ -203,9 +208,61 @@ func (r *chatRegistry) setControls(id string, state terminalproto.ACPControls) {
 			rec.Effort = o.Current
 		}
 	}
+	if p := providerOf(state.Options); p != "" {
+		rec.Provider = p
+	}
+	if !r.valid(rec) {
+		return false
+	}
+	// Agents repeat option updates at every turn; an unchanged record is not rewritten.
+	if rec == before {
+		return true
+	}
 	rec.UpdatedAt = time.Now().UnixMilli()
 	r.chats[id] = rec
 	r.saveLocked()
+	return true
+}
+
+// followAgentControls keeps the restart record on a model, effort or source the
+// agent changed itself. A set reet sent holds cs.changing (under s.mu) until it
+// has written the record, so an update in that window is left to it; checking
+// again under s.mu before the write keeps a set that began meanwhile from being
+// overwritten by this older read.
+func (s *chatSupervisor) followAgentControls(cs *chatSession) {
+	s.mu.Lock()
+	process, busy := cs.process, cs.changing || cs.quiet
+	s.mu.Unlock()
+	controls, ok := process.(liveChatControls)
+	if !ok || busy || s.registry == nil {
+		return
+	}
+	state := controls.Controls()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cs.changing || cs.quiet || !s.registry.setControls(cs.id, state) {
+		return
+	}
+	cs.model = state.Model
+	cs.effort = ""
+	for _, o := range state.Options {
+		if o.Category == "thought_level" {
+			cs.effort = o.Current
+		}
+	}
+	if p := providerOf(state.Options); p != "" {
+		cs.provider = p
+	}
+}
+
+// providerOf is the source a chat's options report, "" when they list none.
+func providerOf(options []terminalproto.ACPSetting) string {
+	for _, o := range options {
+		if o.Category == "provider" {
+			return o.Current
+		}
+	}
+	return ""
 }
 
 // seen refreshes when a recorded chat last did something, so an active chat is
@@ -278,7 +335,7 @@ func (s *chatSupervisor) remember(cs *chatSession) {
 	}
 	s.mu.Lock()
 	rec := chatRecord{
-		ID: cs.id, Title: cs.title, Tool: cs.tool, Dir: cs.dir, Model: cs.model, Effort: cs.effort,
+		ID: cs.id, Title: cs.title, Tool: cs.tool, Dir: cs.dir, Model: cs.model, Effort: cs.effort, Provider: cs.provider,
 		Yolo: cs.yolo, Trust: cs.trust, ACPSID: cs.acpID,
 		WorktreePath: cs.worktreePath, WorktreeRepo: cs.worktreeRepo,
 	}
@@ -366,7 +423,7 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 		yolo = false
 	}
 
-	cs := &chatSession{id: rec.ID, title: rec.Title, tool: rec.Tool, dir: dir, model: rec.Model, effort: rec.Effort, acpID: rec.ACPSID,
+	cs := &chatSession{id: rec.ID, title: rec.Title, tool: rec.Tool, dir: dir, model: rec.Model, effort: rec.Effort, provider: rec.Provider, acpID: rec.ACPSID,
 		state: terminalproto.Running, busy: true, yolo: yolo, trust: rec.Trust, worktreePath: rec.WorktreePath, worktreeRepo: rec.WorktreeRepo}
 	s.mu.Lock()
 	if s.closed {
@@ -392,7 +449,7 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 	var restored atomic.Bool
 	process, err := s.start(startCtx, acpagent.Options{
 		NativeTerminal: rec.Tool == "opencode",
-		Agent:          spec, Binary: binary, Dir: dir, Home: s.opts.Home, Model: rec.Model, Effort: rec.Effort, Trust: rec.Trust, Resume: rec.ACPSID,
+		Agent:          spec, Binary: binary, Dir: dir, Home: s.opts.Home, Model: rec.Model, Effort: rec.Effort, Provider: rec.Provider, Trust: rec.Trust, Resume: rec.ACPSID,
 		BaseEnv: os.Environ(),
 		OnEvent: func(event acpagent.Event) {
 			if restored.Load() {
@@ -447,7 +504,7 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 	s.mu.Unlock()
 
 	s.registry.remember(chatRecord{ID: rec.ID, Title: rec.Title, Tool: rec.Tool, Dir: rec.Dir,
-		Model: rec.Model, Effort: rec.Effort, Mode: rec.Mode, Yolo: yolo, Trust: rec.Trust, ACPSID: acpID, WorktreePath: rec.WorktreePath, WorktreeRepo: rec.WorktreeRepo})
+		Model: rec.Model, Effort: rec.Effort, Provider: rec.Provider, Mode: rec.Mode, Yolo: yolo, Trust: rec.Trust, ACPSID: acpID, WorktreePath: rec.WorktreePath, WorktreeRepo: rec.WorktreeRepo})
 	s.announceRunning(cs)
 	s.publish(cs, acpagent.Event{Kind: "notice",
 		Text: "This chat was restored after reet restarted on the machine. A reply that was still running then was stopped."})

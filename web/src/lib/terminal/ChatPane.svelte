@@ -10,7 +10,8 @@
  import { chatToolName, TerminalError, setAgentMode, chatAnswer, chatCancel, chatQuestionAnswer, chatModel, machineModels, chatPrompt, chatURL, getSessionSkills, chatCommands, launchUpload, terminalClosed, type TerminalSession } from './api'
  import { addModelFavourite, ApiError, getProfile, listModelFavourites, saveProfile, setModelFavouriteDefault, setModelFavouriteDefaultEffort } from '../api'
  import { creditGuidance, sourceChoices, sourceLabel } from '../clineSource'
- import { defaultLabel, effortChoices, modelOptions, modelStatus, type MachineModels, type ModelFavourite } from '../models'
+ import { CATALOGUE } from '../catalogue'
+ import { defaultLabel, effortChoices, modelLabel, modelOptions, modelStatus, type MachineModels, type ModelFavourite } from '../models'
  import { modelSuggestions, validateModel } from '../agentLaunch'
  import SlotPicker, { type SlotOption } from '../launch/SlotPicker.svelte'
 import Toast from '../Toast.svelte'
@@ -133,7 +134,7 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
    if (selectedModel === previous) selectedModel = currentModel
    // A refused change leaves the picker on the model the session is really on.
    if (answer.error) { feedback = answer.error; selectedModel = currentModel }
-   else flash('Session setting updated.')
+   else { flash('Session setting updated.'); if (usageLife) void readUsage(session.id, usageLife.signal) } // a model or source set makes the controller forget the context size
   } catch (e) {
    runtime = null; currentModel = ''; selectedModel = previous
    feedback = e instanceof TerminalError ? e.message : 'The agent did not confirm that setting.'
@@ -165,8 +166,9 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
   catch (e) { modeOverride = ''; throw e }
  }
   const agentDefault = $derived(favourites.find(f => f.tool === tool && f.agentDefault)?.model ?? '')
-  // The level worth saving beside the default model: one this agent's launches take ("default" and the like are not).
-  const savableEffort = $derived(liveEffort && effortChoices(tool, true).includes(liveEffort.current) ? liveEffort.current : '')
+  // The level worth saving beside the default model: any set level this agent's chat or launches take ("default" is not one).
+  // The server keeps what it can; toggleDefault says when that is less than this.
+  const savableEffort = $derived(liveEffort && liveEffort.current && liveEffort.current !== 'default' && (CATALOGUE.find(a => a.id === tool)?.chatEffort !== false || effortChoices(tool, true).includes(liveEffort.current)) ? liveEffort.current : '')
   const savedEffort = $derived(favourites.find(f => f.tool === tool && f.agentDefault)?.effort ?? '')
   const selectedIsDefault = $derived(!!selectedModel.trim() && selectedModel.trim() === agentDefault && (!savableEffort || savableEffort === savedEffort))
   const selectedIsFavourite = $derived(favourites.some(f => f.tool === tool && f.model === selectedModel.trim()))
@@ -228,9 +230,15 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
    if (!wasDefault && !selectedIsFavourite) await addModelFavourite(tool, model)
    let answer = await setModelFavouriteDefault(tool, wasDefault ? '' : model)
    // Clearing the default clears its effort with it; making it saves the level this chat is running beside the model.
-   if (effort) answer = await setModelFavouriteDefaultEffort(tool, effort)
+   let refused = false
+   if (effort) {
+    try { answer = await setModelFavouriteDefaultEffort(tool, effort) }
+    catch (e) { if (e instanceof ApiError && e.code === 'invalid_effort') refused = true; else throw e }
+   }
    if (answer?.favourites) favourites = answer.favourites
-   flash(wasDefault ? `Cleared the default for ${tool}.` : `New ${tool} sessions use ${model}${effort ? ` at ${effort} effort` : ''}.`)
+   const kept = answer?.favourites?.find(f => f.tool === tool && f.agentDefault)?.effort ?? ''
+   if (!wasDefault && effort && (refused || kept !== effort)) flash(`Saved the model as the default. reet could not keep ${effort} as a default for ${toolName}.`)
+   else flash(wasDefault ? `Cleared the default for ${tool}.` : `New ${tool} sessions use ${model}${effort ? ` at ${effort} effort` : ''}.`)
   } catch (e) {
    flash(e instanceof ApiError ? e.message : 'Couldn’t update the agent default just now. Try again.', true)
   } finally { favouriteBusy = false }
@@ -1093,8 +1101,8 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
      </div>{/if}
       {#if modelAvailable}<div class="model-controls" data-keeps-focus>
        <label for={`${session.id}-model`}>Chat model</label>
-       <button id={`${session.id}-model`} type="button" class="model-picker" title="Model for messages sent from Chat. Terminal has its own native model controls." bind:this={modelButton} aria-label={`Model: ${selectedModel.trim() || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={modelOpen} disabled={modelBlocked} onclick={() => modelOpen = !modelOpen}>
-        <span class="value">{selectedModel.trim() || 'Agent default'}</span>
+       <button id={`${session.id}-model`} type="button" class="model-picker" title="Model for messages sent from Chat. Terminal has its own native model controls." bind:this={modelButton} aria-label={`Model: ${modelLabel(selectedModel.trim()) || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={modelOpen} disabled={modelBlocked} onclick={() => modelOpen = !modelOpen}>
+        <span class="value">{modelLabel(selectedModel.trim()) || 'Agent default'}</span>
         {#if changingModel}<span class="chev" aria-hidden="true">…</span>{:else}<span class="chev" aria-hidden="true">▾</span>{/if}
        </button>
        <button type="button" class="star" class:on={selectedIsDefault} disabled={!selectedModel.trim() || favouriteBusy || chat.connection !== 'open'} aria-pressed={selectedIsDefault} aria-label={defaultLabel(tool, selectedModel.trim(), selectedIsDefault)} title={selectedIsDefault ? `Default for new ${tool} sessions${savedEffort ? ` (${savedEffort} effort)` : ''}. Click to clear.` : `Make this the default for new ${tool} sessions${savableEffort ? `, at ${savableEffort} effort` : ''}`} onclick={() => void toggleDefault()}>

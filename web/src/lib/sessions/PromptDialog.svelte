@@ -5,6 +5,7 @@
   import type { TerminalSession } from '../terminal/api'
   import PromptMessage from './PromptMessage.svelte'
   import { startLabel } from './runClock'
+  import { modelLabel } from '../models'
 
   // The parent decides what the text is and whether it is the whole prompt: `ready` means it is, `loading` and `failed`
   // mean it is only the excerpt so far, `none` means the server kept no text at all. Copy is offered only for the whole
@@ -29,7 +30,7 @@
   </header>
   <div class="chips" role="group" aria-label="How the session was started">
     {#if session.tool}<span class="chip">{session.tool}</span>{/if}
-    {#if session.model}<span class="chip">{session.model}</span>{/if}
+    {#if session.model}<span class="chip">{modelLabel(session.model)}</span>{/if}
     {#if session.effort}<span class="chip">{session.effort}</span>{/if}
     <span class="chip">Started {startLabel(session.createdAt, now)}</span>
     {#if session.yolo}<span class="chip warn">YOLO</span>{/if}

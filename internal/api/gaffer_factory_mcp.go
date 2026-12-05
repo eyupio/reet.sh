@@ -339,9 +339,10 @@ func (s *server) mcpOutcome(ctx context.Context, uid int64, o store.GafferOutcom
 				item["agent_active_at"] = stage.AgentActiveAt
 			}
 			if stage.AgentUsageReported {
-				item["agent_tokens"] = stage.AgentInputTokens + stage.AgentOutputTokens
-				if stage.AgentCachedTokens > 0 {
-					item["agent_cached_tokens"] = stage.AgentCachedTokens
+				in, out, cached := stage.AgentTotals()
+				item["agent_tokens"] = in + out
+				if cached > 0 {
+					item["agent_cached_tokens"] = cached
 				}
 			}
 			if stage.ContextSize > 0 {

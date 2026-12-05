@@ -198,6 +198,9 @@ type Capabilities struct {
 	// live controls: the connector may report a provider setting and take a
 	// provider on a structured Cline create.
 	ACPProvider bool `json:"acpProvider,omitempty"`
+	// ACPProviderKeep is set with ACPProvider on a connection that negotiated acp-provider-keep-v1: a reattach or
+	// a switch to a chat may then carry the session's provider.
+	ACPProviderKeep bool `json:"acpProviderKeep,omitempty"`
 	// ACPCommands is set on a connection that negotiated acp-commands-v1 and
 	// live controls: the "commands" control then reads the agent's slash
 	// commands.
@@ -225,6 +228,9 @@ type Capabilities struct {
 	// SessionModeAgents is sent only with SessionMode, when session-mode-agents-v1 was negotiated: agents other
 	// than OpenCode can then switch too.
 	SessionModeAgents bool `json:"sessionModeAgents,omitempty"`
+	// SessionModeEffort is sent only with SessionMode, when session-mode-effort-v1 was negotiated: a switch can then
+	// carry the session's effort level.
+	SessionModeEffort bool `json:"sessionModeEffort,omitempty"`
 	// NativeView is negotiated separately from the process-replacing session mode operation.
 	NativeView bool `json:"nativeView,omitempty"`
 	// ChatReattach is sent only when chat-reattach-v1 was negotiated; a lost
@@ -298,6 +304,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.ACPProvider {
 		features = append(features, ACPProviderFeature)
+	}
+	if c.ACPProviderKeep {
+		features = append(features, ACPProviderKeepFeature)
 	}
 	if c.ACPCommands {
 		features = append(features, ACPCommandsFeature)
@@ -402,6 +411,9 @@ func (c Capabilities) ValidateFor(features string) error {
 	}
 	validProvider := SupportsACPProvider(features) && c.ACPLiveControls
 	if c.ACPProvider && !validProvider {
+		return ErrInvalid
+	}
+	if c.ACPProviderKeep && !(SupportsACPProviderKeep(features) && c.ACPProvider) {
 		return ErrInvalid
 	}
 	if c.ACPCommands && !(SupportsACPCommands(features) && c.ACPLiveControls) {
@@ -522,7 +534,7 @@ func (c Capabilities) ValidateFor(features string) error {
 	if c.SessionMode && !(c.ACP && c.ACPHistory && c.Launch) {
 		return ErrInvalid
 	}
-	if c.SessionModeAgents && !c.SessionMode {
+	if (c.SessionModeAgents || c.SessionModeEffort) && !c.SessionMode {
 		return ErrInvalid
 	}
 	if c.ChatReattach && !(c.ACP && c.ACPHistory) {

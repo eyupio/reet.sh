@@ -5,6 +5,10 @@ import (
 	"strings"
 )
 
+// AdapterDefaultModel is the placeholder model name a chat adapter reports when
+// it has no model of its own. No CLI takes it as a real model.
+const AdapterDefaultModel = "default"
+
 // AgentsFeature negotiates the expanded agent catalogue and launch fields.
 const AgentsFeature = "agents-v2"
 
@@ -109,6 +113,11 @@ func ValidToolV2(id string) bool {
 // ToolTakesProvider reports whether a structured chat of this agent can start
 // on a chosen provider. Only Cline reports one.
 func ToolTakesProvider(id string) bool { return id == "cline" }
+
+// ChatTakesEffort reports whether a structured chat of this agent has an
+// effort setting. Cline's chat has none, and a tool with no reviewed chat has
+// no chat at all. web/src/lib/catalogue.ts mirrors it as chatEffort.
+func ChatTakesEffort(id string) bool { return id != "cline" && ReviewedChatTool(id) }
 
 // ToolTakesEffort reports whether the agent's preset maps an effort level.
 func ToolTakesEffort(id string) bool { return len(agentOptions[id].efforts) > 0 }

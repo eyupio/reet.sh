@@ -151,7 +151,7 @@ export function createServer(client: ReetClient, forwarder?: MCPForwarder): McpS
     objective: z.string().min(1).max(4000).optional().describe('What the user wants done, in their words. Required unless work_order is given.'),
     project_id: z.string().min(1).max(128).describe('Exact id from reet_list_factory_projects.'),
     agent: z.enum(['claude', 'codex', 'opencode', 'cline']).describe('The outcome’s own agent. It does a stage only when the user has no saved crew for that stage’s tier; a saved crew decides the others, and reet_get_factory_outcome shows who runs each. It must be able to run a chat on the project’s machine.'),
-    model: z.string().max(200).optional().describe('The model every stage runs on, as that agent names it. Omit for the agent’s default. A name the agent does not offer stops the pipeline at launch.'),
+    model: z.string().max(200).optional().describe('The model for the stages the outcome’s own agent does (see agent), as that agent names it; a saved crew’s model decides the others. Omit for the agent’s default. A name the agent does not offer stops the pipeline at launch.'),
     pipelines: pipelineList.optional().describe('One to five pipelines. Required unless work_order is given.'),
     pathway,
     work_order: workOrder,

@@ -541,9 +541,9 @@ func TestSwitchCarriesTheEffortTheTargetTakes(t *testing.T) {
 }
 
 // switchClaudeFixture is a claude chat row on a machine that can switch it.
-func switchClaudeFixture(t *testing.T) (*Broker, int64, string, *switchMachine, store.TerminalSession) {
+func switchClaudeFixture(t *testing.T) (*Broker, *Peer, int64, string, *switchMachine, store.TerminalSession) {
 	t.Helper()
-	b, _, uid, agent, machine := switchFixtureCaps(t, func(c *terminalproto.Capabilities) {
+	b, p, uid, agent, machine := switchFixtureCaps(t, func(c *terminalproto.Capabilities) {
 		c.SessionMode, c.SessionModeAgents, c.AgentsV2, c.Launch = true, true, true, true
 		c.Tools = []string{"claude", "opencode"}
 		c.ACPAgents = &[]terminalproto.ACPAgent{{Tool: "claude", Adapter: "claude-agent-acp", State: "available", MinimumVersion: "0.99.1", Model: true, Approval: true, History: true}}
@@ -561,13 +561,13 @@ func switchClaudeFixture(t *testing.T) (*Broker, int64, string, *switchMachine, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b, uid, agent, machine, s
+	return b, p, uid, agent, machine, s
 }
 
 func TestSwitchToTerminalLeavesOutTheAdapterDefaultModel(t *testing.T) {
 	for _, tc := range []struct{ model, want string }{{"default", ""}, {"sonnet", "sonnet"}} {
 		t.Run(tc.model, func(t *testing.T) {
-			b, uid, _, machine, s := switchClaudeFixture(t)
+			b, _, uid, _, machine, s := switchClaudeFixture(t)
 			if err := b.st.RecordTerminalControlsFor(uid, s.ID, tc.model, ""); err != nil {
 				t.Fatal(err)
 			}
@@ -586,7 +586,7 @@ func TestSwitchToTerminalLeavesOutTheAdapterDefaultModel(t *testing.T) {
 }
 
 func TestSwitchToTerminalRefusedBeforeTheFirstFinishedTurn(t *testing.T) {
-	b, uid, _, machine, s := switchClaudeFixture(t)
+	b, _, uid, _, machine, s := switchClaudeFixture(t)
 	err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false)
 	if !errors.Is(err, ErrSessionModeNoConversation) {
 		t.Fatalf("err = %v, want ErrSessionModeNoConversation", err)
@@ -608,5 +608,38 @@ func TestSwitchToTerminalRefusedBeforeTheFirstFinishedTurn(t *testing.T) {
 	}
 	if err := b.SwitchSessionMode(t.Context(), uid, oc.ID, terminalproto.SessionModeTerminal, false); err != nil {
 		t.Fatalf("an opencode chat: %v", err)
+	}
+}
+
+func TestSwitchToTerminalAfterAFailedTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		finished bool
+	}{{"first turn failed", false}, {"an earlier turn finished", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, p, uid, _, machine, s := switchClaudeFixture(t)
+			if tc.finished {
+				receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "status", State: "working"})
+				receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "status", State: "idle"})
+			}
+			receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "status", State: "working"})
+			receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "status", State: "error", Detail: "boom"})
+			if !eventually(t, func() bool { r := row(t, b, uid, s.ID); return r.ChatStatus == "failed" && r.CompletedAt != 0 }) {
+				t.Fatalf("the failed turn did not stamp the row: %+v", row(t, b, uid, s.ID))
+			}
+			err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false)
+			if tc.finished {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrSessionModeNoConversation) {
+				t.Fatalf("err = %v, want ErrSessionModeNoConversation", err)
+			}
+			if len(machine.sent()) != 0 || !row(t, b, uid, s.ID).Structured {
+				t.Fatal("refused switch reached the machine or changed the row")
+			}
+		})
 	}
 }

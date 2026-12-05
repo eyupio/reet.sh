@@ -143,7 +143,7 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if !supported {
 		return ErrSessionModeUnsupported
 	}
-	if err := b.switchReady(s, to, caps.Capabilities); err != nil {
+	if err := b.switchReady(uid, s, to, caps.Capabilities); err != nil {
 		return err
 	}
 	afterSessionModeRead()
@@ -159,7 +159,7 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if done, err := switchable(s, to); done || err != nil {
 		return err
 	}
-	if err := b.switchReady(s, to, caps.Capabilities); err != nil {
+	if err := b.switchReady(uid, s, to, caps.Capabilities); err != nil {
 		return err
 	}
 	if s.Structured && b.chatBusy(uid, session) {
@@ -267,7 +267,7 @@ func switchable(s store.TerminalSession, to string) (done bool, err error) {
 // OpenCode session id, and a YOLO session moving to the OpenCode TUI is a
 // YOLO launch the account must still allow, and a YOLO session needs the
 // machine's YOLO switch on.
-func (b *Broker) switchReady(s store.TerminalSession, to string, caps terminalproto.Capabilities) error {
+func (b *Broker) switchReady(uid int64, s store.TerminalSession, to string, caps terminalproto.Capabilities) error {
 	if !terminalproto.ValidACPSessionIDFor(s.Tool, s.ACPSessionID) {
 		if to == terminalproto.SessionModeChat {
 			return ErrSessionModeNoSession
@@ -277,7 +277,9 @@ func (b *Broker) switchReady(s store.TerminalSession, to string, caps terminalpr
 	}
 	// Every agent but OpenCode stores its conversation at the first finished turn,
 	// so a chat with none has nothing for the TUI to resume.
-	if to == terminalproto.SessionModeTerminal && s.Tool != "opencode" && s.CompletedAt == 0 {
+	// shortcut: a restart during a turn that then fails forgets earlier finished turns, so that chat is refused until its next turn finishes; keep a stored marker if that bites.
+	if to == terminalproto.SessionModeTerminal && s.Tool != "opencode" &&
+		(s.CompletedAt == 0 || s.ChatStatus == "failed" && !b.chatFinishedATurn(uid, s.ID)) {
 		return ErrSessionModeNoConversation
 	}
 	terminalYolo := to == terminalproto.SessionModeTerminal && s.Yolo

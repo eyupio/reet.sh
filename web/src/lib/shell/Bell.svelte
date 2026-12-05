@@ -5,7 +5,9 @@
   import { short } from '../gafferOutcome'
   import { needStatus } from '../sessionStatus'
   import { keepFocusIn } from './keepFocus'
+  import { questionSentence } from '../terminal/terminalQuestion'
   import Approval from './Approval.svelte'
+  import MarkAllSeen from './MarkAllSeen.svelte'
 
   // The top bar's Needs you bell (spec: Information architecture and navigation). It lists everything that waits for the
   // person, by the same rule as Home's Waiting for you, and its badge is the number listed, so the two never disagree.
@@ -13,7 +15,7 @@
   // its agent holds is answered here too). When nothing needs the person it carries no badge and stays muted.
   let { entries = [], onseen, onanswered }: {
     entries?: WaitingEntry[]
-    onseen?: (sessionId: string) => void | Promise<void>
+    onseen?: (...sessionIds: string[]) => void | Promise<void>
     onanswered?: () => void | Promise<void>
   } = $props()
   const count = $derived(entries.length)
@@ -71,7 +73,10 @@
     {#if count > 0}<span class="badge" aria-hidden="true">{badge}</span>{/if}
   </button>
   <div class="panel" id={panelId} role="region" aria-label="Needs you" hidden={!open}>
-    <p class="heading">Needs you</p>
+    <div class="head">
+      <p class="heading">Needs you</p>
+      <MarkAllSeen {entries} onseen={(...ids) => settled(0, () => onseen?.(...ids))} />
+    </div>
     {#if entries.length === 0}
       <p class="empty">Nothing needs you.</p>
     {:else}
@@ -113,6 +118,8 @@
             {#if where}<span class="where">{where}</span>{/if}
             {#if answers && card.question}
               <span class="ask">{card.question.message}{#if card.question.queued > 0}<span class="more"> · {card.question.queued} more waiting</span>{/if}</span>
+            {:else if card.terminal}
+              <span class="ask">{questionSentence(card.terminal)}</span>
             {/if}
             {#if card.approval}<Approval sessionId={card.sessionId} approval={card.approval} onanswered={() => settled(index, onanswered)} compact />{/if}
             <div class="actions">
@@ -146,11 +153,13 @@
   .panel {
     position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; width: min(320px, calc(100vw - 32px));
     max-height: min(50dvh, 360px); overflow-y: auto;
-    padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card-raised);
+    padding: 0 16px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card-raised);
     box-shadow: 0 12px 28px color-mix(in srgb, var(--bg) 70%, transparent);
   }
   .panel[hidden] { display: none; }
-  .heading { margin: 0 0 8px; font: 600 1rem/1.3 var(--serif); color: var(--ink); }
+  /* The heading and Mark all seen stay in view while a long list scrolls beneath them. */
+  .head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 12px 0 8px; background: var(--card-raised); }
+  .heading { margin: 0; font: 600 1rem/1.3 var(--serif); color: var(--ink); }
   .empty { margin: 0; color: var(--muted); font-size: 0.875rem; }
   .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
   .item { display: flex; flex-direction: column; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--line-soft); }

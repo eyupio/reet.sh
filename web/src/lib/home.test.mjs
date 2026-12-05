@@ -262,6 +262,16 @@ test('a terminal dialog is carried on its card as a question, seen or not', () =
   assert.deepEqual(cards[0].reasons, ['question'])
 })
 
+test('only a waiting session with nothing held open can be marked seen', () => {
+  const waiting = over => session('w1', 'a1', 'running', { attention: 'waiting', attentionSource: 'terminal', bellAt: NOW - MIN, changedSinceSeen: true, ...over })
+  const seen = over => needsYou([waiting(over)], NOW)[0].markSeen
+  assert.equal(seen({}), true)
+  // An approval, a question and a terminal dialog stay until answered, so a look would only bring them back.
+  assert.equal(seen({ pendingPermission: { permissionId: 'p1', title: 'go test' } }), false)
+  assert.equal(seen({ pendingQuestion: { questionId: 'q1', message: 'Which?' } }), false)
+  assert.equal(seen({ terminalQuestion: { question: 'Which database?', options: [{ index: 1, label: 'Postgres' }], fingerprint: 'f1' } }), false)
+})
+
 test('a terminal dialog with a yes and a no is an approval card, like the other approvals', () => {
   const dialog = { question: 'Run it?', options: [{ index: 1, label: 'Yes' }, { index: 2, label: 'No, and tell Claude what to do differently (esc)' }], fingerprint: 'f1' }
   const [card] = needsYou([session('t1', 'a1', 'running', { attention: 'waiting', attentionSource: 'terminal', changedSinceSeen: true, terminalQuestion: dialog })], NOW)
@@ -346,7 +356,7 @@ test('bell count equals queue length', () => {
   ]
   const cards = needsYou(sessions, NOW, owners, machines)
   assert.deepEqual(cards.map(c => [c.sessionId, c.kind, c.label, c.where, c.age, c.markSeen]), [
-    ['s1', 'waiting', 'Waiting for you', 'site · studio', '2m', false],
+    ['s1', 'waiting', 'Waiting for you', 'site · studio', '2m', true],
     ['s2', 'failed', 'Exited with an error', 'studio', '5m', true],
     ['s3', 'review', 'Ready to review', 'studio', '10m', true],
   ])

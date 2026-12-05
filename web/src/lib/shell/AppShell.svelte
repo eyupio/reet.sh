@@ -23,7 +23,7 @@
     tabs: Tab[]
     /** What waits for the person: the bell lists it and its badge counts it. */
     waiting?: WaitingEntry[]
-    onseen?: (sessionId: string) => void | Promise<void>
+    onseen?: (...sessionIds: string[]) => void | Promise<void>
     /** Called after an approval on a card was answered, so the lists are read again. */
     onanswered?: () => void | Promise<void>
     compact: boolean

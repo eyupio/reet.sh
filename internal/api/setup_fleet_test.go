@@ -532,3 +532,74 @@ func TestSetupFleetDeletesAnAbandonedReadWithoutAnotherRequest(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestSetupFleetCopiesOnlyTheChosenFiles(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	var mu sync.Mutex
+	var planned, applied int
+	f.connect(t, 0, machine(planFor(false)))
+	f.connect(t, 1, func(in terminalproto.SetupFleet) terminalproto.SetupFleetResult {
+		mu.Lock()
+		if in.Op == terminalproto.SetupOpPlan {
+			planned = len(in.Items)
+		}
+		if in.Op == terminalproto.SetupOpApply {
+			applied = len(in.Items)
+		}
+		mu.Unlock()
+		return machine(planFor(false))(in)
+	})
+	post := func(body string) *httptest.ResponseRecorder {
+		return f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", body)
+	}
+	w := post(fmt.Sprintf(`{"agentId":%q,"targets":[%q],"items":[{"agent":"claude","kind":"instructions","name":"CLAUDE.md"}]}`, f.agents[0].ID, f.agents[1].ID))
+	if w.Code != http.StatusOK {
+		t.Fatalf("source: %d %s", w.Code, w.Body.String())
+	}
+	var review setupReview
+	if err := json.Unmarshal(w.Body.Bytes(), &review); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	gotPlanned := planned
+	mu.Unlock()
+	if len(review.Items) != 1 || review.Items[0].Name != "CLAUDE.md" || gotPlanned != 1 {
+		t.Fatalf("review items %+v, planned %d", review.Items, gotPlanned)
+	}
+	code, batch, body := f.start(t, "setup_request_00700", review.ReadID, "", 1)
+	if code != http.StatusCreated {
+		t.Fatalf("start: %d %s", code, body)
+	}
+	f.wait(t, batch.ID, "done")
+	mu.Lock()
+	gotApplied := applied
+	mu.Unlock()
+	if gotApplied != 1 {
+		t.Fatalf("applied %d files, want 1", gotApplied)
+	}
+	// A list that matches nothing is refused, as is one with a repeated or unknown field.
+	for _, items := range []string{`[]`, `[{"agent":"claude","kind":"instructions","name":"nope.md"}]`} {
+		w := post(fmt.Sprintf(`{"agentId":%q,"items":%s}`, f.agents[0].ID, items))
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"setup_request_invalid"`) || !strings.Contains(w.Body.String(), "Choose at least one file to copy.") {
+			t.Fatalf("items %s: %d %s", items, w.Code, w.Body.String())
+		}
+	}
+	// Leaving "items" out copies everything, as before.
+	if all := f.review(t, 0, 1); len(all.Items) != 2 {
+		t.Fatalf("unfiltered review: %+v", all.Items)
+	}
+}
+
+func TestFilterSetupItemsKeepsOrderAndIgnoresUnknownKeys(t *testing.T) {
+	items := sourceItems()
+	got := filterSetupItems(items, []setupItemKey{{"claude", "settings", "settings.json"}, {"claude", "settings", "gone.json"}})
+	if len(got) != 1 || got[0].Name != "settings.json" {
+		t.Fatalf("got %+v", got)
+	}
+	if got := filterSetupItems(items, []setupItemKey{{"claude", "settings", "settings.json"}, {"claude", "instructions", "CLAUDE.md"}}); len(got) != 2 || got[0].Name != "CLAUDE.md" {
+		t.Fatalf("order: %+v", got)
+	}
+	if got := filterSetupItems(items, nil); len(got) != 0 {
+		t.Fatalf("empty keep: %+v", got)
+	}
+}

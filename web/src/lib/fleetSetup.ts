@@ -204,6 +204,16 @@ export function copyButton(count: number): string {
   return `Copy to ${machinesLabel(count)}`
 }
 
+/** The key that tells one file of a read from another. */
+export function setupItemId(item: Pick<FleetSetupItem, 'agent' | 'kind' | 'name'>): string {
+  return `${item.agent}\u0000${item.kind}\u0000${item.name}`
+}
+
+/** The action that replaces Copy while the ticked files differ from the ones reviewed. */
+export function reviewAgainButton(count: number): string {
+  return `Review again with ${count} ${count === 1 ? 'file' : 'files'}`
+}
+
 /** One line for a machine's place in the batch. */
 export function setupMemberLabel(member: Pick<FleetSetupMember, 'state' | 'undoneAt'>): string {
   switch (member.state) {

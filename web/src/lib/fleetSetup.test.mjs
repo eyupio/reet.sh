@@ -76,6 +76,9 @@ test('the typed word is needed only when a chosen machine widens, and the reques
   assert.equal(f.confirmToSend('nope', true), undefined)
   assert.equal(f.copyButton(1), 'Copy to 1 machine')
   assert.equal(f.copyButton(3), 'Copy to 3 machines')
+  assert.equal(f.reviewAgainButton(1), 'Review again with 1 file')
+  assert.equal(f.reviewAgainButton(2), 'Review again with 2 files')
+  assert.notEqual(f.setupItemId({ agent: 'a', kind: 'b', name: 'c' }), f.setupItemId({ agent: 'a', kind: 'bc', name: '' }))
 })
 
 test('members have a label, a note and an undo only when one can be undone', () => {

@@ -17,6 +17,7 @@
     type FleetSetupBatch,
     type FleetSetupMachine,
     type FleetSetupMember,
+    type FleetSetupItem,
     type FleetSetupReview,
     type SavedFleetSetup,
     type TerminalMachine,
@@ -50,6 +51,8 @@
     fileChip,
     widenEntries,
     confirmLabel,
+    reviewAgainButton,
+    setupItemId,
   } from './fleetSetup'
 
   let { onclose, timeZone = '', dateFormat = 'locale', saved = '', to = undefined, open = '' }: { onclose: (copied?: boolean) => void; timeZone?: string; dateFormat?: string; saved?: string; to?: string[]; open?: string } = $props()
@@ -74,6 +77,10 @@
   let reading = $state(false)
   let readError = $state('')
   let selection = $state<string[]>([])
+  // Every file the setup holds, and which of them are ticked. The review covers `review.items`; when the ticks differ the
+  // person reviews again, and the files left unticked stay listed so they can be brought back.
+  let allItems = $state<FleetSetupItem[]>([])
+  let ticked = $state<string[]>([])
   let batch = $state<FleetSetupBatch | null>(null)
   // A copy was started from this dialog, so what the machines now hold has changed.
   let startedHere = false
@@ -100,6 +107,8 @@
   const confirmMachines = $derived(confirming.map(byId).filter((machine): machine is FleetSetupMachine => !!machine))
   const needsWord = $derived(anyWidens(confirmMachines))
   const ready = $derived(readyMachines(review?.machines ?? []))
+  const reviewedKeys = $derived((review?.items ?? []).map(setupItemId))
+  const itemsChanged = $derived(ticked.length !== reviewedKeys.length || ticked.some((key) => !reviewedKeys.includes(key)))
   const batchActive = $derived(!!batch && batch.state !== 'done' && batch.state !== 'abandoned')
   const summary = $derived(batch ? setupBatchSummary(batch) : null)
   const widening = $derived(confirmMachines.filter((machine) => machine.widens))
@@ -144,17 +153,23 @@
     }
   }
 
-  async function read() {
+  // `only` is the files to copy; left out, every file the source holds is reviewed.
+  async function read(only?: FleetSetupItem[]) {
     if (reading || !source) return
     reading = true
     readError = ''
     try {
       saveName = ''; saveError = ''; saveClash = false; savedLine = ''
-      review = savedSource ? await reviewSavedFleetSetup(savedSource.id, to) : await readFleetSetup(source)
+      const items = only?.map(({ agent, kind, name }) => ({ agent, kind, name }))
+      review = savedSource ? await reviewSavedFleetSetup(savedSource.id, to, undefined, items) : await readFleetSetup(source, undefined, undefined, items)
       selection = readyMachines(review.machines).map((machine) => machine.agentId)
+      if (!only) allItems = review.items
+      ticked = review.items.map(setupItemId)
     } catch (caught) {
       review = null
       selection = []
+      allItems = []
+      ticked = []
       readError = setupErrorMessage(caught, "Couldn't read that machine's setup.")
     } finally {
       reading = false
@@ -183,6 +198,10 @@
     } finally {
       saving = false
     }
+  }
+
+  function tickItem(key: string) {
+    ticked = ticked.includes(key) ? ticked.filter((other) => other !== key) : [...ticked, key]
   }
 
   function toggle(agentId: string) {
@@ -447,8 +466,12 @@
           <section class="review" aria-label="What would be copied">
             <h3>{review.source.savedName ? `Saved setup ${review.source.savedName}, from ${review.source.host}` : `From ${review.source.host}`}, read {when(review.source.readAt)}</h3>
             <ul class="items">
-              {#each review.items as item (item.agent + item.kind + item.name)}
-                <li><span>{setupItemName(item)}</span><small>{sizeLabel(item.bytes)}</small></li>
+              {#each allItems as item, index (setupItemId(item))}
+                <li>
+                  <input id={`${id}-item-${index}`} type="checkbox" checked={ticked.includes(setupItemId(item))} onchange={() => tickItem(setupItemId(item))} disabled={reading} />
+                  <label for={`${id}-item-${index}`}>{setupItemName(item)}</label>
+                  <small>{sizeLabel(item.bytes)}</small>
+                </li>
               {/each}
             </ul>
             <p class="never">{NEVER_COPIED}</p>
@@ -458,7 +481,7 @@
               <div class="field"><label for={`${id}-save-name`}>Save this setup on the controller</label>
                 <input id={`${id}-save-name`} type="text" maxlength="64" autocomplete="off" placeholder="Name" aria-label="Name" bind:value={saveName} disabled={saving} oninput={() => { saveClash = false; saveError = '' }} />
               </div>
-              <button class="btn" type="submit" disabled={saving || !saveName.trim()} aria-busy={saving}>{saving ? 'Saving…' : 'Save setup'}</button>
+              <button class="btn" type="submit" disabled={saving || itemsChanged || !saveName.trim()} aria-busy={saving}>{saving ? 'Saving…' : 'Save setup'}</button>
             </form>
             {#if saveError}<p class="error" role="alert">{saveError}{#if saveClash} <button class="btn quiet" type="button" disabled={saving} onclick={() => void save(true)}>Save over it</button>{/if}</p>{/if}
             {#if savedLine}<p class="hint" role="status">{savedLine} {SAVED_KEPT}</p>{/if}
@@ -522,10 +545,15 @@
       {/if}
     {/if}
     </div>
-    {#if review && !batch && !loading && !error && ready.length > 0}
+    {#if review && !batch && !loading && !error && (itemsChanged || ready.length > 0)}
       <div class="bar" data-shell-foot>
-        <p class="hint">{chosen.length === 0 ? 'Tick at least one machine above.' : "A machine that isn't connected when its turn comes is skipped."}</p>
-        {#if chosen.length > 0}<button class="btn primary" type="button" onclick={() => void ask()}>{copyButton(chosen.length)}</button>{/if}
+        {#if itemsChanged}
+          <p class="hint">{ticked.length === 0 ? 'Tick at least one file.' : 'The machines below still show the files reviewed before. Review again to see what the files you ticked would change.'}</p>
+          {#if ticked.length > 0}<button class="btn primary" type="button" disabled={reading} aria-busy={reading} onclick={() => void read(allItems.filter((item) => ticked.includes(setupItemId(item))))}>{reviewAgainButton(ticked.length)}</button>{/if}
+        {:else}
+          <p class="hint">{chosen.length === 0 ? 'Tick at least one machine above.' : "A machine that isn't connected when its turn comes is skipped."}</p>
+          {#if chosen.length > 0}<button class="btn primary" type="button" onclick={() => void ask()}>{copyButton(chosen.length)}</button>{/if}
+        {/if}
       </div>
     {/if}
   </div>
@@ -616,7 +644,8 @@
   .save .btn { flex: none; min-height: 40px; }
   .field input { height: 40px; padding: 0 10px; border: 1px solid var(--line-deep); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; }
   .items, .rows, .files, .members, .ordered { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-  .items li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 0.875rem; }
+  .items li { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 0.875rem; }
+  .items label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .items small { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .rows > li, .members > li, .ordered > li { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
   .rows > li[data-state='excluded'], .rows > li[data-state='unchanged'] { opacity: 0.85; }
@@ -711,6 +740,7 @@
   @media (pointer: coarse) {
     .actions .btn, .foot .btn, .bar .btn, .btn.quiet, .icon, .source-row .btn, .overview .btn, .confirm-actions .btn, .save .btn, .field select, .field input, .typed-confirm input { min-height: 44px; }
     .icon, .icon.small { width: 44px; height: 44px; }
+    .items label { min-height: 44px; display: flex; align-items: center; }
     .btn.quiet { min-width: 44px; }
     .row-head label { min-height: 44px; display: flex; align-items: center; }
     .row-head input { width: 22px; height: 22px; }

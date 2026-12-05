@@ -349,3 +349,37 @@ func TestSavedSetupIsOfferedToMachinesItWasNeverComparedWith(t *testing.T) {
 		t.Fatalf("viewer: %d", w.Code)
 	}
 }
+
+func TestSetupFleetCopiesOnlyTheChosenFilesOfASavedSetupAndSavesOnlyThose(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	f.connect(t, 0, machine(planFor(false)))
+	f.connect(t, 1, machine(planFor(false)))
+	saved := saveReview(t, f, f.review(t, 0, 1), "work")
+	chosen := `[{"agent":"claude","kind":"settings","name":"settings.json"}]`
+	w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"savedId":%q,"items":%s}`, saved.ID, chosen))
+	if w.Code != http.StatusOK {
+		t.Fatalf("source: %d %s", w.Code, w.Body.String())
+	}
+	var review setupReview
+	if err := json.Unmarshal(w.Body.Bytes(), &review); err != nil {
+		t.Fatal(err)
+	}
+	if len(review.Items) != 1 || review.Items[0].Name != "settings.json" {
+		t.Fatalf("items: %+v", review.Items)
+	}
+	// Saving from the filtered review keeps only the chosen file.
+	again := saveReview(t, f, review, "just settings")
+	var held []terminalproto.SetupItem
+	_, raw, err := f.st.SavedSetupItemsFor(f.uid, again.ID)
+	if err != nil || json.Unmarshal(raw, &held) != nil || len(held) != 1 || held[0].Name != "settings.json" {
+		t.Fatalf("saved items: %+v %v", held, err)
+	}
+	// The original keeps both files.
+	_, raw, err = f.st.SavedSetupItemsFor(f.uid, saved.ID)
+	if err != nil || json.Unmarshal(raw, &held) != nil || len(held) != 2 {
+		t.Fatalf("original items: %+v %v", held, err)
+	}
+	if w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"savedId":%q,"items":[]}`, saved.ID)); w.Code != http.StatusBadRequest {
+		t.Fatalf("empty choice: %d %s", w.Code, w.Body.String())
+	}
+}

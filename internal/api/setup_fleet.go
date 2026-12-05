@@ -204,6 +204,29 @@ func setupCallError(w http.ResponseWriter, err error, unsupported string) {
 	}
 }
 
+// setupItemKey names one file of a read: the agent, the kind and the name.
+type setupItemKey struct {
+	Agent string `json:"agent"`
+	Kind  string `json:"kind"`
+	Name  string `json:"name"`
+}
+
+// filterSetupItems keeps the items named in keep, in their original order.
+// Keys that match no item are ignored.
+func filterSetupItems(items []terminalproto.SetupItem, keep []setupItemKey) []terminalproto.SetupItem {
+	want := make(map[setupItemKey]bool, len(keep))
+	for _, k := range keep {
+		want[k] = true
+	}
+	kept := make([]terminalproto.SetupItem, 0, len(items))
+	for _, item := range items {
+		if want[setupItemKey{item.Agent, item.Kind, item.Name}] {
+			kept = append(kept, item)
+		}
+	}
+	return kept
+}
+
 // setupFleetSource reads the source machine and reviews a plan for each
 // target. Nothing is written anywhere.
 func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
@@ -212,6 +235,8 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 		AgentID string   `json:"agentId"`
 		SavedID string   `json:"savedId"`
 		Targets []string `json:"targets"`
+		// Items, when present, names the files to copy; absent means every file read.
+		Items *[]setupItemKey `json:"items"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(r.Body, 16<<10))
 	decoder.DisallowUnknownFields()
@@ -315,13 +340,26 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 		items, source = result.Items, store.SetupBatchSource{AgentID: in.AgentID, Host: host, ReadAt: readAt}
 	}
 
+	// The choice narrows the read before any plan is asked for, so the plans,
+	// the fingerprints and the held read all cover the chosen files only.
+	filtered := false
+	if in.Items != nil {
+		items = filterSetupItems(items, *in.Items)
+		if len(items) == 0 {
+			writeErrCode(w, http.StatusBadRequest, "setup_request_invalid", "items", "Choose at least one file to copy.", "")
+			return
+		}
+		filtered = true
+	}
+
 	read := setupRead{uid: uid, source: source, items: items, machines: map[string]setupMachine{}, expires: time.Now().Add(setupReadTTL)}
 	machines := s.reviewSetup(r.Context(), uid, hosts, source.AgentID, items, targets)
 	for _, m := range machines {
 		read.machines[m.AgentID] = m
 	}
-	if in.SavedID != "" {
+	if in.SavedID != "" && !filtered {
 		// Remember how each machine stood, so the Setups page can say which differ.
+		// A review of only some files would make every machine look different.
 		if err := s.st.SetSavedSetupMachinesFor(uid, saved.ID, savedMachineRows(read.machines), false); err != nil {
 			log.Printf("saved setup %s: remember machines: %v", saved.ID, err)
 		}

@@ -42,7 +42,7 @@ async function open(options, world) {
     routes: {
       '/api/v2/setup/fleet/source': request => {
         requests.source.push(request.postDataJSON())
-        return world.sourceRefused ?? world.review ?? review()
+        return world.sourceRefused ?? (world.reviewFor ? world.reviewFor(request.postDataJSON()) : world.review) ?? review()
       },
       '/api/v2/setup/fleet/batches': request => {
         if (request.method() === 'GET') return { json: { batches: world.recent ?? [] } }
@@ -213,6 +213,75 @@ try {
     }
   }
 
+  // Choose which files to copy: every file starts ticked, unticking one changes the one button to Review again with the
+  // files that are left, and the second review request names them. A saved setup is reviewed the same way.
+  if (run('choose')) {
+    for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
+      const all = review()
+      const chosen = [all.items[0], all.items[2]]
+      const world = {
+        saved: [savedSetup('s1', 'work')],
+        reviewFor: body => (body.items ? review({ readId: 'read-2', items: all.items.filter(item => body.items.some(key => key.name === item.name)), machines: [laptop(false), build()] }) : all),
+        started: batch('running', member(0, 'a-laptop', 'Laptop', 'running'), member(1, 'a-build', 'Build server', 'pending')),
+        poll: () => batch('done', applied(0, 'a-laptop', 'Laptop'), applied(1, 'a-build', 'Build server')),
+      }
+      const { context, page, errors, requests } = await open(shape(width, theme), world)
+      const dialog = await openDialog(page)
+      await readSource(dialog)
+      expect(requests.source).toEqual([{ agentId: 'a-studio' }])
+      const copied = dialog.getByRole('region', { name: 'What would be copied' })
+      const boxes = copied.getByRole('checkbox')
+      await expect(boxes).toHaveCount(3)
+      for (const box of await boxes.all()) await expect(box).toBeChecked()
+      await expect(dialog.getByRole('button', { name: 'Copy to 2 machines', exact: true })).toBeVisible()
+      await expect(dialog.getByRole('button', { name: /^Review again with/ })).toHaveCount(0)
+      if (width === 390) {
+        const small = await copied.locator('.items label').evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().height)).filter(height => height < 44))
+        expect(small).toEqual([])
+      }
+      // Unticking a file swaps the copy button for a review of the files that are left.
+      await copied.getByRole('checkbox', { name: 'Claude Code settings (settings.json)' }).uncheck()
+      const again = dialog.getByRole('button', { name: 'Review again with 2 files', exact: true })
+      await expect(again).toBeVisible()
+      await expect(again).toBeInViewport({ ratio: 1 })
+      await expect(dialog.getByRole('button', { name: /^Copy to/ })).toHaveCount(0)
+      await copied.getByRole('checkbox', { name: 'Claude Code settings (settings.json)' }).check()
+      await expect(dialog.getByRole('button', { name: 'Copy to 2 machines', exact: true })).toBeVisible()
+      await copied.getByRole('checkbox', { name: 'Claude Code settings (settings.json)' }).uncheck()
+      await capture(page, `fleet-setup-choose-${width}-${theme}`)
+      await again.click()
+      await expect.poll(() => requests.source.length).toBe(2)
+      expect(requests.source[1]).toEqual({ agentId: 'a-studio', items: [{ agent: 'claude', kind: 'instructions', name: 'CLAUDE.md' }, { agent: 'codex', kind: 'settings', name: 'config.toml' }] })
+      // The unticked file stays in the list, unticked, so it can be brought back.
+      await expect(boxes).toHaveCount(3)
+      await expect(copied.getByRole('checkbox', { name: 'Claude Code settings (settings.json)' })).not.toBeChecked()
+      await expect(dialog.getByRole('button', { name: 'Copy to 2 machines', exact: true })).toBeVisible()
+      await dialog.getByRole('button', { name: 'Copy to 2 machines', exact: true }).click()
+      const confirm = page.getByRole('dialog', { name: 'Copy to 2 machines?', exact: true })
+      await confirm.getByRole('button', { name: 'Copy to 2 machines', exact: true }).click()
+      await expect.poll(() => requests.start.length).toBe(1)
+      expect(requests.start[0]).toMatchObject({ readId: 'read-2' })
+      await expect(dialog.getByRole('status').filter({ hasText: 'Copied to 2 machines.' })).toBeVisible({ timeout: 12000 })
+      expect(chosen).toHaveLength(2)
+      expect(await notOverflowing(page)).toBe(true)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+    // With every file unticked there is nothing to review.
+    {
+      const { context, page, errors, requests } = await open(shape(1280, 'light'), { review: review() })
+      const dialog = await openDialog(page)
+      await readSource(dialog)
+      const copied = dialog.getByRole('region', { name: 'What would be copied' })
+      for (const box of await copied.getByRole('checkbox').all()) await box.uncheck()
+      await expect(dialog.getByRole('button', { name: /^Review again with/ })).toHaveCount(0)
+      await expect(dialog).toContainText('Tick at least one file.')
+      expect(requests.source).toHaveLength(1)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
   // Save the reviewed setup under a name, see the name clash and save over it, then delete it from the Setups page. The
   // text is never in an answer: the list carries names and sizes only.
   if (run('saved')) {
@@ -248,7 +317,7 @@ try {
       await save.click()
       await expect(copied.getByRole('alert')).toContainText('Give the setup a name of up to 64 characters.')
       if (width === 390) {
-        const small = await copied.locator('button, input').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => ({ name: (node.textContent || node.getAttribute('aria-label') || node.tagName).trim().slice(0, 30), height: Math.round(node.getBoundingClientRect().height), width: Math.round(node.getBoundingClientRect().width) })).filter(box => box.height < 44 || box.width < 44))
+        const small = await copied.locator('button, input:not([type=checkbox])').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => ({ name: (node.textContent || node.getAttribute('aria-label') || node.tagName).trim().slice(0, 30), height: Math.round(node.getBoundingClientRect().height), width: Math.round(node.getBoundingClientRect().width) })).filter(box => box.height < 44 || box.width < 44))
         expect(small).toEqual([])
       }
       expect(await notOverflowing(page)).toBe(true)

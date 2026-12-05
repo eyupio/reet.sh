@@ -431,14 +431,16 @@ MCP tools; "shelf" and "library" name the same collection.
 ## Decisions the plans assume
 
 The plans are written for the first answer in each row. Each plan marks the tasks that change with the other answer.
+On 5 December 2026 the owner chose the first answer in every row; for D5 the per-session entry is built, as the last
+task of plan E.
 
-| | Question | Assumed | The other answer |
+| | Question | Chosen | The other answer |
 | --- | --- | --- | --- |
 | D1 | Should the controller keep setups? (C-1) | Yes: saved setups, applied without the source online, offered when a machine enrols, compared with machines later. | No: only the wording and the upload path are fixed. |
 | D2 | Where does a reviewed machine import land? (B-3) | Archived, as its dialog says, with a clear step to make it Active. | Active, and the dialog and docs are corrected. |
 | D3 | Which folders does reet write? (A-2, A-9, D-1) | The skills folder of every agent it finds installed, created if missing, and the pages show which agents receive skills. | Only folders that exist, said plainly. |
 | D4 | How do large skills reach a session or stage? (E-3, D-7) | By reference to the installed copy, offered only where the machine and agent have it. | Limits are raised; supporting files stay behind. |
-| D5 | Should sessions reet starts get reet's skill tools? (E-11, D-21) | Not now; the docs say so. A narrow per-session entry is a last, optional task. | Build it now. |
+| D5 | Should sessions reet starts get reet's skill tools? (E-11, D-21) | The docs say so now. A narrow per-session entry (two read-only skill tools) is built as the last task. | Build it first. |
 | D6 | Skill sync outside accounts mode? (A-1, G-3) | An enrolled machine may download its skills in every mode; other accounts-only features are hidden with a plain line. | Skill sync is refused up front in those modes. |
 | D7 | The `/library` page? (B-17, G-8) | Retired; its address opens Skills. | Kept, with the same Activity record. |
 | D8 | Moving a library? (B-2, B-11) | The JSON backup is made honest first; a full export and import with content follows. | Only the first. |

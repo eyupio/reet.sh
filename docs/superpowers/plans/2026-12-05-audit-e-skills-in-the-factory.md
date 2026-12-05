@@ -678,9 +678,9 @@ git add docs
 git commit -m "Say that a session reet starts has no reet tools"
 ```
 
-### Task 11 (optional, last): A stage's worker can look up and load a skill through two read-only tools
+### Task 11 (last): A stage's worker can look up and load a skill through two read-only tools
 
-Closes: E-11 (later). **Depends on decision D5.** Under the default this waits for the person's word after Tasks 1 to 10; under the other answer it follows Task 10 at once.
+Closes: E-11 (later). **Depends on decision D5.** Decided on 5 December 2026: built, after Tasks 1 to 10.
 
 **Files:**
 - Modify: `internal/terminalproto/protocol.go:667` (`Create`), `internal/api/private_control.go:17-24` and the worktree test that lists the features

@@ -38,8 +38,8 @@ Findings that concern security are not in these files. They were reported privat
 - `docs/superpowers/plans/2026-12-05-audit-a-skills-reach-machines.md` to `…-audit-g-surfaces-and-clean-up.md`: one
   plan per area, each able to ship alone, each task naming the findings it closes.
 
-**Decisions waiting for the owner.** The plans are written for a default answer to each of eight questions (D1 to D8 in
-the audit): whether the controller keeps setups, where a reviewed machine import lands, which folders reet writes, how
+**Decisions.** The plans are written for a default answer to each of eight questions (D1 to D8 in
+the audit), and on 5 December 2026 the owner chose that answer for every one: whether the controller keeps setups, where a reviewed machine import lands, which folders reet writes, how
 large skills reach a session or stage, whether sessions get reet's skill tools, skill sync outside accounts mode, the
 `/library` page, and moving a library with its content. Each plan marks the tasks that change with the other answer.
 

@@ -961,8 +961,8 @@ git commit -m "Describe session skills as the picker now works"
 
 - D-20: no defect a person meets. The panel calls its entries "Reet built-in" consistently in the UI and the docs; a
   place to browse the fifteen skills reet serves at `/eyupio/<slug>` is a shelf page, which belongs to plan B.
-- D-21, the build: decision D5 says not now. The optional per-session MCP entry is one piece of work for Factory
-  stages and chats alike, so it is left to plan E's last task (E-11); the chat side it needs is the `mcpServers` value
+- D-21, the build: the per-session MCP entry is one piece of work for Factory stages and chats alike, so it is
+  plan E's last task (E-11, decision D5); the chat side it needs is the `mcpServers` value
   in `sessionRequest` (`internal/acpagent/spec.go:196`).
 - D-22, the browser suites running against a mocked API: that is how every browser suite here works; the handler
   tests in Tasks 1 to 7, 9 and 10 cover the real routes.

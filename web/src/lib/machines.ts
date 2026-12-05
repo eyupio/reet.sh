@@ -1,7 +1,7 @@
 import type { Environment, Machine, ReleaseInfo, SyncAgent, SyncEnvironment, SyncJob, SyncSkill } from './api'
 
 export function groupLabel(env: Environment & { project?: string }): string {
-  const names: Record<string, string> = { agents: 'Shared agents / Codex', claude: 'Claude Code', codex: 'Legacy Codex (scan only)', cursor: 'Cursor', opencode: 'OpenCode', reet: 'Scanner', 'reet-server': 'Server' }
+  const names: Record<string, string> = { agents: 'Shared agents / Codex', claude: 'Claude Code', codex: 'Legacy Codex (scan only)', cursor: 'Cursor', opencode: 'OpenCode', pi: 'Pi (scan only)', antigravity: 'Antigravity (scan only)', copilot: 'Copilot (scan only)', reet: 'Scanner', 'reet-server': 'Server' }
   return `${names[env.agent] ?? env.agent}${env.project ? ` · ${env.project}` : ''}`
 }
 export function agentGroups(machine?: Machine): SyncEnvironment[] { return machine?.groups.filter(g => !g.agent.startsWith('reet')) ?? [] }

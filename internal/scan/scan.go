@@ -46,6 +46,11 @@ var homeDirs = []struct{ Dir, Agent string }{
 	{".cursor/skills", "cursor"},
 	{".codex/skills", "codex"},
 	{".config/opencode/skills", "opencode"},
+	// Read only: reet lists what these agents keep for themselves and never
+	// writes to them (see managedFolders).
+	{".pi/agent/skills", "pi"},
+	{".gemini/config/skills", "antigravity"},
+	{".copilot/skills", "copilot"},
 }
 
 var projectDirs = []struct{ Dir, Agent string }{

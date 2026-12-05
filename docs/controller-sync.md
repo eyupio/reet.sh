@@ -53,13 +53,15 @@ If a machine needs an update, use its update control or the normal binary upgrad
 
 ## Recover a machine copy
 
-Replacements and removals are backed up under a dated `.reet-backups` directory beside each managed skills folder. Backups are retained for 30 days. List them on the machine:
+Removals, and replacements of a copy someone edited, are backed up under a dated `.reet-backups` directory beside each managed skills folder. An update of a copy that reet installed and nobody edited leaves no backup. Backups are retained for 30 days. List them on the machine:
 
 ```sh
 reet agent restore --list
 reet agent restore skill-name
 reet agent restore skill-name --date 2026-11-19
 ```
+
+`reet agent restore` puts back a skill that reet removed. It refuses while reet's own copy of that skill is installed; to bring an edit back, use **Use this version** on the Skills page.
 
 An older job backup can also be restored with `reet agent restore --backup PATH`, using the exact path from the listing. Use the same `--config PATH` when an installation has a custom enrollment file.
 

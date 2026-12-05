@@ -21,6 +21,8 @@ Checked.
   `history = 1, want 3`, and passes.
 - `TestPutBackAcrossARenameKeepsTheNewName` failed at the history length and passes: the head's SKILL.md says
   `name: renamed` and holds the first version's text.
+- `TestHistoryAcrossTwoRenamesAndAPutBackOfTheOldest` passed at once, as the rename code is not specific to one rename: four
+  versions are listed, and a put back of the oldest keeps the newest name in SKILL.md and on the library item.
 
 Not checked.
 

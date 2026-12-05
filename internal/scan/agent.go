@@ -759,15 +759,13 @@ func agentCycle(ctx context.Context, c agentConfig, config string, out io.Writer
 		// A claimed job still runs; the skills report is sent again next cycle.
 		fmt.Fprintln(out, "Skills:", skillErr)
 	}
-	// The controller sends this machine two kinds of job: a scan, and a
-	// binary update. Skills arrive with the desired state above.
+	// The controller sends this machine one kind of job: a binary update.
+	// Skills arrive with the desired state above.
 	j := reply.Job
 	result := agentResult{ID: j.ID, Status: "succeeded"}
 	var operationErr error
 	restartPath := ""
 	switch j.Kind {
-	case "scan":
-		operationErr = scanAll(false)
 	case "update":
 		if c.Locked {
 			// Updating runs code the controller chose; a locked machine refuses.

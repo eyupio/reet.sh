@@ -23,7 +23,6 @@ func (s *server) registerSyncControl(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+enrolPath, s.requireWriter(s.enrollSyncAgent))
 	mux.HandleFunc("POST /api/v2/sync/enrol-codes", s.browserOnly("create enrolment codes", "enrolment codes require accounts mode", s.requireWriter(s.createEnrolCode)))
 	mux.HandleFunc("PATCH /api/v2/sync/agents", s.requireWriter(s.controlSyncAgent))
-	mux.HandleFunc("POST /api/v2/sync/jobs", s.requireWriter(s.queueSyncJob))
 	mux.HandleFunc("PATCH /api/v2/sync/jobs", s.requireWriter(s.controlSyncJob))
 	mux.HandleFunc("POST /api/v2/sync/poll", s.requireWriter(s.pollSyncAgent))
 	mux.HandleFunc("POST /api/v2/sync/result", s.requireWriter(s.finishSyncJob))
@@ -38,7 +37,7 @@ func (s *server) registerSyncControl(mux *http.ServeMux) {
 		"GET /api/v2/sync/candidates", "POST /api/v2/sync/library", "POST /api/v2/sync/library/dedupe",
 		"POST /api/v2/sync/source-conflicts/resolve", "PUT /api/v2/sync/desired", "POST /api/v2/sync/reconcile",
 		"POST /api/v2/sync/adopt", "POST /api/v2/sync/run", "POST /api/v2/sync/jobs/stage", "POST /api/v2/sync/from-machine",
-		"PUT /api/v2/sync", "DELETE /api/v2/sync",
+		"PUT /api/v2/sync", "DELETE /api/v2/sync", "POST /api/v2/sync/jobs",
 		"PUT /api/v2/library/selections", "GET /api/v2/library/selections/{target}", "POST /api/v2/library/{item}/difference",
 		"POST /api/v2/library/deployment-intent", "POST /api/v2/library/install-evidence", "POST /api/v2/library/deletion-observed",
 		"POST /api/v2/library/restore-receipt", "POST /api/v2/library/bases", "POST /api/v2/library/protocol",
@@ -109,12 +108,6 @@ func (s *server) enrollSyncAgent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, err.Error())
 		return
 	}
-	if err = s.st.ControlSyncAgent(uid, a.ID, "keep-sync-on"); err != nil {
-		_ = s.st.ControlSyncAgent(uid, a.ID, "revoke")
-		writeErr(w, 500, err.Error())
-		return
-	}
-	a.KeepSynced = true
 	s.event(uid, eventSource(r), "machine-enrol", "", map[string]string{"agent": a.ID, "host": a.Host, "via": via})
 	writeJSON(w, 201, map[string]any{"agent": a, "secret": secret})
 }
@@ -137,29 +130,11 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	// The keep-sync actions are not recorded: they have no label, and a later change removes them.
-	switch in.Action {
-	case "pause", "resume", "revoke", "auto-update-on", "auto-update-off":
-		if mine {
-			s.eventRequest(r, "sync-agent-control", "", map[string]string{"agent": in.ID, "host": host, "action": in.Action})
-		}
+	if mine {
+		s.eventRequest(r, "sync-agent-control", "", map[string]string{"agent": in.ID, "host": host, "action": in.Action})
 	}
 	if in.Action == "revoke" {
 		s.terminals.Revoke(s.uid(r), in.ID)
-	}
-	s.syncState(w, r)
-}
-
-// queueSyncJob asks a machine for a scan, the one job a person queues here.
-// Binary updates are queued by updateSyncAgent.
-func (s *server) queueSyncJob(w http.ResponseWriter, r *http.Request) {
-	var in struct{ AgentID, TargetID, Kind string }
-	if !decode(w, r, &in) {
-		return
-	}
-	if _, err := s.st.QueueSyncJob(s.uid(r), in.AgentID, in.Kind); err != nil {
-		writeErr(w, 409, err.Error())
-		return
 	}
 	s.syncState(w, r)
 }

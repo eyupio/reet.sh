@@ -36,7 +36,6 @@ func TestSyncAPIAndIncompleteScan(t *testing.T) {
 	scan("server", `[]`, `[]`)
 	var state struct {
 		Environments []store.SyncEnvironment
-		Targets      []any
 	}
 	code, body := doClient(t, client, srv, "GET", "/api/v2/sync", "", "X-Reet-Token", "tok")
 	if code != 200 {
@@ -49,9 +48,9 @@ func TestSyncAPIAndIncompleteScan(t *testing.T) {
 			source = env.ID
 		}
 	}
-	// Sync targets are gone: the state keeps the key, empty, and saving one is
-	// answered as gone, saying what took its place.
-	if state.Targets == nil || len(state.Targets) != 0 {
+	// Sync targets are gone: the state carries neither targets nor runs, and
+	// saving one is answered as gone, saying what took its place.
+	if strings.Contains(body, `"targets"`) || strings.Contains(body, `"runs"`) {
 		t.Fatalf("targets: %s", body)
 	}
 	if code, body = doClient(t, client, srv, "PUT", "/api/v2/sync", `{"sourceId":"`+source+`","targetId":"x"}`, "X-Reet-Token", "tok"); code != 410 || !strings.Contains(body, "every machine follows your library") {

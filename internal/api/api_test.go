@@ -283,24 +283,21 @@ func TestImportKeepsLikes(t *testing.T) {
 	}
 }
 
-func TestResolveAndDelete(t *testing.T) {
+func TestDeleteFromTheSkillsPage(t *testing.T) {
 	srv := newSrv(t, deadFetcher(t), "")
 	do(t, srv, "POST", "/api/import", `{"items":[{"name":"find-skills"}]}`)
-	code, b := do(t, srv, "POST", "/api/skill/resolve", `{"id":"local/find-skills","input":"`+findSkills+`"}`)
-	if code != 200 {
-		t.Fatalf("%d %s", code, b)
-	}
 	l := list(t, srv, "")
-	if len(l.Skills) != 1 || l.Skills[0].ID != "vercel-labs/skills/find-skills" || l.Skills[0].Status != store.SkillActive {
+	if len(l.Skills) != 1 || l.Skills[0].Status != store.SkillActive || l.Skills[0].LibraryItemID == "" {
 		t.Fatalf("%+v", l)
 	}
-	// reet has no copy of it (this server fetches nothing), so Remove asks
+	item := l.Skills[0].LibraryItemID
+	// reet has no copy of it (this server fetches nothing), so Delete asks
 	// first: it deletes the library skill from every machine.
-	if code, b := do(t, srv, "DELETE", "/api/skill?id=vercel-labs/skills/find-skills", ""); code != 409 || !strings.Contains(b, `"code":"no-copy"`) {
+	if code, b := do(t, srv, "POST", "/api/v2/skills/delete", `{"ids":["`+item+`"]}`); code != 409 || !strings.Contains(b, `"code":"no-copy"`) {
 		t.Fatal(code, b)
 	}
-	if code, _ := do(t, srv, "DELETE", "/api/skill?id=vercel-labs/skills/find-skills&noCopyConfirmed=1", ""); code != 204 {
-		t.Fatal(code)
+	if code, b := do(t, srv, "POST", "/api/v2/skills/delete", `{"ids":["`+item+`"],"noCopyConfirmed":true}`); code != 200 {
+		t.Fatal(code, b)
 	}
 	if l := list(t, srv, ""); len(l.Skills) != 0 {
 		t.Fatalf("%+v", l)
@@ -501,13 +498,11 @@ func TestTagsAndEvents(t *testing.T) {
 	if code, b := do(t, srv, "GET", "/api/events?skill=anthropics%2Fskills%2Ffrontend-design", ""); code != 200 || !strings.Contains(b, `"action":"tag"`) {
 		t.Fatalf("events: %d %s", code, b)
 	}
-	if code, _ := do(t, srv, "POST", "/api/skill/install-copy", `{"id":"anthropics/skills/frontend-design"}`); code != 204 {
-		t.Fatalf("install copy event: %d", code)
-	}
 	// The ignore list is gone: Delete keeps the name on the removal list, and
 	// an Archived skill stays off machines.
-	if code, _ := do(t, srv, "DELETE", "/api/skill?id=anthropics%2Fskills%2Ffrontend-design&noCopyConfirmed=1", ""); code != 204 {
-		t.Fatalf("remove: %d", code)
+	item := list(t, srv, "").Skills[0].LibraryItemID
+	if code, b := do(t, srv, "POST", "/api/v2/skills/delete", `{"ids":["`+item+`"],"noCopyConfirmed":true}`); code != 200 {
+		t.Fatalf("remove: %d %s", code, b)
 	}
 	if code, b := do(t, srv, "GET", "/api/ignored", ""); code != 410 {
 		t.Fatalf("ignored: %d %s", code, b)
@@ -542,36 +537,7 @@ func TestRenameAndMergeTags(t *testing.T) {
 	}
 }
 
-func TestManualRefreshReportsChange(t *testing.T) {
-	var mu sync.Mutex
-	body := ""
-	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		w.Write([]byte(body))
-	}))
-	defer page.Close()
-	srv := newSrv(t, meta.Fetcher{Client: page.Client(), PageBase: page.URL + "/"}, "")
-	do(t, srv, "POST", "/api/skills", `{"input":"`+findSkills+`"}`)
-	time.Sleep(150 * time.Millisecond)
-	mu.Lock()
-	body = `<meta name="description" content="Changed">`
-	mu.Unlock()
-	var res struct {
-		Changed   bool `json:"changed"`
-		Refreshed bool `json:"refreshed"`
-	}
-	code, b := do(t, srv, "POST", "/api/skill/refresh", `{"id":"vercel-labs/skills/find-skills"}`)
-	if code != 200 || json.Unmarshal([]byte(b), &res) != nil || !res.Changed || !res.Refreshed {
-		t.Fatalf("first refresh: %d %s", code, b)
-	}
-	code, b = do(t, srv, "POST", "/api/skill/refresh", `{"id":"vercel-labs/skills/find-skills"}`)
-	if code != 200 || json.Unmarshal([]byte(b), &res) != nil || res.Changed || !res.Refreshed {
-		t.Fatalf("second refresh: %d %s", code, b)
-	}
-}
-
-func TestBulkPatchTagAndRemove(t *testing.T) {
+func TestBulkTagAndDelete(t *testing.T) {
 	srv := newSrv(t, deadFetcher(t), "")
 	ids := []string{"a/b/one", "a/b/two", "a/b/three"}
 	for _, id := range ids {
@@ -580,28 +546,26 @@ func TestBulkPatchTagAndRemove(t *testing.T) {
 	mkBody := func(extra string) string {
 		return `{"ids":["a/b/one","a/b/two","a/b/three"],` + extra + `}`
 	}
-	if code, b := do(t, srv, "PATCH", "/api/skills", mkBody(`"used":true`)); code != 200 || !strings.Contains(b, `"updated":3`) {
-		t.Fatalf("bulk stage: %d %s", code, b)
-	}
-	if l := list(t, srv, "?tab=used"); len(l.Skills) != 3 {
-		t.Fatalf("used: %+v", l)
-	}
 	if code, b := do(t, srv, "POST", "/api/skills/tags", mkBody(`"add":["bulk"],"remove":[]`)); code != 200 || !strings.Contains(b, `"tagged":3`) {
 		t.Fatalf("bulk tag: %d %s", code, b)
 	}
 	if code, b := do(t, srv, "GET", "/api/skills?q=tag%3Abulk", ""); code != 200 || !strings.Contains(b, "a/b/one") || !strings.Contains(b, "a/b/three") {
 		t.Fatalf("bulk tag filter: %d %s", code, b)
 	}
-	if code, b := do(t, srv, "POST", "/api/skills/remove", mkBody(`"ignore":false`)); code != 409 || !strings.Contains(b, `"names":["one","two","three"]`) {
-		t.Fatalf("bulk remove of skills reet has no copy of: %d %s", code, b)
+	items := []string{}
+	for _, sk := range list(t, srv, "").Skills {
+		items = append(items, `"`+sk.LibraryItemID+`"`)
 	}
-	if code, b := do(t, srv, "POST", "/api/skills/remove", mkBody(`"ignore":false,"noCopyConfirmed":true`)); code != 200 || !strings.Contains(b, `"removed":3`) {
-		t.Fatalf("bulk remove: %d %s", code, b)
+	if code, b := do(t, srv, "POST", "/api/v2/skills/delete", `{"ids":[`+strings.Join(items, ",")+`]}`); code != 409 || !strings.Contains(b, `"code":"no-copy"`) {
+		t.Fatalf("bulk delete of skills reet has no copy of: %d %s", code, b)
+	}
+	if code, b := do(t, srv, "POST", "/api/v2/skills/delete", `{"ids":[`+strings.Join(items, ",")+`],"noCopyConfirmed":true}`); code != 200 {
+		t.Fatalf("bulk delete: %d %s", code, b)
 	}
 	if l := list(t, srv, ""); len(l.Skills) != 0 {
-		t.Fatalf("after remove: %+v", l)
+		t.Fatalf("after delete: %+v", l)
 	}
-	if code, b := do(t, srv, "GET", "/api/events", ""); code != 200 || !strings.Contains(b, "bulk-stage") || !strings.Contains(b, "bulk-tag") || !strings.Contains(b, "bulk-remove") {
+	if code, b := do(t, srv, "GET", "/api/events", ""); code != 200 || !strings.Contains(b, "bulk-tag") {
 		t.Fatalf("bulk events: %d %s", code, b)
 	}
 }
@@ -1286,4 +1250,26 @@ func captureLog(t *testing.T) *logCapture {
 	log.SetOutput(c)
 	t.Cleanup(func() { log.SetOutput(original) })
 	return c
+}
+
+func TestRetiredShelfRoutesSayWhatReplacesThem(t *testing.T) {
+	srv := newSrv(t, deadFetcher(t), "")
+	do(t, srv, "POST", "/api/skills", `{"input":"a/b/one"}`)
+	for _, c := range [][3]string{
+		{"DELETE", "/api/skill?id=a/b/one", ""}, {"POST", "/api/skills/remove", `{"ids":["a/b/one"]}`}, {"PATCH", "/api/skills", `{"ids":["a/b/one"],"liked":true}`},
+		{"POST", "/api/skill/refresh", `{"id":"a/b/one"}`}, {"POST", "/api/skill/resolve", `{"id":"a/b/one"}`}, {"POST", "/api/skill/install-copy", `{"id":"a/b/one"}`},
+	} {
+		if code, body := do(t, srv, c[0], c[1], c[2]); code != 410 || !strings.Contains(body, "POST /api/v2/skills/delete") {
+			t.Fatalf("%s %s: %d %s", c[0], c[1], code, body)
+		}
+	}
+	if code, body := do(t, srv, "POST", "/api/v2/sync/jobs", `{}`); code != 410 || !strings.Contains(body, "old sync") {
+		t.Fatalf("jobs: %d %s", code, body)
+	}
+	if _, body := do(t, srv, "GET", "/api/skills", ""); !strings.Contains(body, `"a/b/one"`) {
+		t.Fatal("the skill was removed by a retired route")
+	}
+	if _, body := do(t, srv, "GET", "/api/v2/sync", ""); strings.Contains(body, `"runs"`) || strings.Contains(body, `"targets"`) || strings.Contains(body, "keepSynced") {
+		t.Fatal(body)
+	}
 }

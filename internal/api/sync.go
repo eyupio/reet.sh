@@ -50,10 +50,7 @@ func (s *server) syncState(w http.ResponseWriter, r *http.Request) {
 	if s.releases != nil {
 		releases = s.releases.Info(r.Context())
 	}
-	// targets and runs belonged to the job-based sync, which is gone: every
-	// machine follows the library. They stay, empty, for a page that still
-	// reads them.
-	writeJSON(w, 200, map[string]any{"agents": agents, "jobs": jobs, "updateJobs": updateJobs, "runs": []any{}, "environments": envs, "machines": machines, "targets": []any{}, "releases": releases, "canWrite": s.currentUser(r).Role != "viewer"})
+	writeJSON(w, 200, map[string]any{"agents": agents, "jobs": jobs, "updateJobs": updateJobs, "environments": envs, "machines": machines, "releases": releases, "canWrite": s.currentUser(r).Role != "viewer"})
 }
 func (s *server) forgetEnvironment(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id")

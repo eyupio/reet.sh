@@ -289,9 +289,6 @@ func TestClaimSyncJobTakesOnlyUpdates(t *testing.T) {
 			t.Fatalf("an old job moved: %+v", j)
 		}
 	}
-	if _, err = s.QueueSyncJob(uid, a.ID, "scan"); err == nil {
-		t.Fatal("a scan was queued")
-	}
 }
 
 // An agent carries the skills protocol it last announced; below 2 it gets no

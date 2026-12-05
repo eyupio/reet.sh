@@ -9,7 +9,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/eyupio/reet.sh/internal/ref"
 	"github.com/eyupio/reet.sh/internal/store"
 )
 
@@ -374,130 +373,6 @@ func patchEvent(old, updated store.Skill, p store.Patch) (string, map[string]any
 	return "patch", detail
 }
 
-// remove is the old shelf Remove of one shelf row. It deletes the row's
-// library skill, as the Skills page's Delete does: it leaves every machine,
-// and its name is free again. Nothing changes, with a 409, for a skill the
-// person wrote ({"code":"written"}, deleted from Write a skill) or one reet
-// holds no copy of, unless noCopyConfirmed=1 ({"code":"no-copy"}).
-func (s *server) remove(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("id")
-	if id == "" {
-		writeErr(w, 400, "id required")
-		return
-	}
-	sk, _, _ := s.st.GetFor(s.uid(r), id)
-	if !s.removeShelfSkills(w, r, []string{id}, r.URL.Query().Get("noCopyConfirmed") == "1") {
-		return
-	}
-	s.eventRequest(r, "remove", id, map[string]any{"name": sk.Name})
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// removeShelfSkills removes shelf rows and deletes their library skills, and
-// says so on w when it cannot.
-func (s *server) removeShelfSkills(w http.ResponseWriter, r *http.Request, ids []string, noCopyConfirmed bool) bool {
-	uid := s.uid(r)
-	_, refused, err := s.st.RemoveShelfSkillsFor(uid, ids, noCopyConfirmed, s.skillNow())
-	if errors.Is(err, store.ErrSkillNoCopy) || errors.Is(err, store.ErrSkillWritten) {
-		writeNotRemoved(w, err, refused)
-		return false
-	}
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return false
-	}
-	s.kickSkillCopies(uid)
-	return true
-}
-
-func (s *server) refresh(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		ID string `json:"id"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	before, _, _ := s.st.GetFor(s.uid(r), in.ID)
-	rf, err := ref.Parse(in.ID)
-	if before.SourceType == "hosted" {
-		rf, err = ref.ParseAt(before.URL, r.Host)
-	}
-	if err != nil {
-		writeErr(w, 400, "skill has no skills.sh source to refresh from")
-		return
-	}
-	refreshed := s.fetchInto(rf)
-	sk, ok, err := s.st.GetFor(s.uid(r), in.ID)
-	if err != nil || !ok {
-		writeErr(w, 404, "skill not found")
-		return
-	}
-	changed := refreshed && metaChanged(before, sk)
-	s.eventRequest(r, "refresh", sk.ID, map[string]any{"name": sk.Name, "changed": changed, "ok": refreshed})
-	writeJSON(w, 200, struct {
-		store.Skill
-		Changed   bool `json:"changed"`
-		Refreshed bool `json:"refreshed"`
-	}{sk, changed, refreshed})
-}
-
-func metaChanged(a, b store.Skill) bool {
-	nameChanged := a.Name != b.Name || a.Description != b.Description
-	countsChanged := a.Installs != b.Installs || a.InstallsWeek != b.InstallsWeek
-	if nameChanged || countsChanged {
-		return true
-	}
-	if len(a.Trend) != len(b.Trend) {
-		return true
-	}
-	for i := range a.Trend {
-		if a.Trend[i] != b.Trend[i] {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *server) resolve(w http.ResponseWriter, r *http.Request) {
-	var in struct{ ID, Input string }
-	if !decode(w, r, &in) {
-		return
-	}
-	rf, err := s.parseSkillInput(r, in.Input)
-	if err != nil {
-		writeErr(w, 400, err.Error())
-		return
-	}
-	sk, err := s.st.ResolveFor(s.uid(r), in.ID, rf)
-	if errors.Is(err, store.ErrNotFound) {
-		writeErr(w, 404, "skill not found")
-		return
-	}
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	s.enqueue(rf)
-	s.eventRequest(r, "link", sk.ID, map[string]any{"name": sk.Name, "from": in.ID})
-	writeJSON(w, 200, sk)
-}
-
-func (s *server) installCopy(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		ID string `json:"id"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	sk, ok, err := s.st.GetFor(s.uid(r), in.ID)
-	if err != nil || !ok {
-		writeErr(w, 404, "skill not found")
-		return
-	}
-	s.eventRequest(r, "install-copy", sk.ID, map[string]any{"name": sk.Name})
-	w.WriteHeader(http.StatusNoContent)
-}
-
 func validIDs(ids []string) bool {
 	if len(ids) == 0 || len(ids) > 500 {
 		return false
@@ -510,73 +385,9 @@ func validIDs(ids []string) bool {
 	return true
 }
 
-func bulkAction(p store.Patch) (string, map[string]any) {
-	detail := map[string]any{}
-	switch {
-	case p.Notes != nil:
-		return "bulk-patch", detail
-	case p.Liked != nil && p.Bookmarked == nil && p.Used == nil:
-		detail["liked"] = *p.Liked
-		return "bulk-like", detail
-	case p.Bookmarked != nil || p.Used != nil:
-		to := "Parked"
-		if p.Used != nil && *p.Used {
-			to = "In use"
-		} else if p.Bookmarked != nil && *p.Bookmarked {
-			to = "To test"
-		}
-		detail["to"] = to
-		return "bulk-stage", detail
-	}
-	return "bulk-patch", detail
-}
-
-func (s *server) patchMany(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		IDs []string `json:"ids"`
-		store.Patch
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	if !validIDs(in.IDs) {
-		writeErr(w, 400, "choose between 1 and 500 skills")
-		return
-	}
-	n, err := s.st.PatchManyFor(s.uid(r), in.IDs, in.Patch)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	action, detail := bulkAction(in.Patch)
-	detail["count"] = n
-	s.eventRequest(r, action, "", detail)
-	writeJSON(w, 200, map[string]int{"updated": n})
-}
-
-func (s *server) removeMany(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		IDs             []string `json:"ids"`
-		NoCopyConfirmed bool     `json:"noCopyConfirmed"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	if !validIDs(in.IDs) {
-		writeErr(w, 400, "choose between 1 and 500 skills")
-		return
-	}
-	uid := s.uid(r)
-	n, refused, err := s.st.RemoveShelfSkillsFor(uid, in.IDs, in.NoCopyConfirmed, s.skillNow())
-	if errors.Is(err, store.ErrSkillNoCopy) || errors.Is(err, store.ErrSkillWritten) {
-		writeNotRemoved(w, err, refused)
-		return
-	}
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	s.kickSkillCopies(uid)
-	s.eventRequest(r, "bulk-remove", "", map[string]any{"count": n})
-	writeJSON(w, 200, map[string]int{"removed": n})
+// shelfRouteRemoved answers a route of the old shelf, which the Skills page no
+// longer calls. A script that still uses one is told what to call instead, and
+// nothing changes.
+func shelfRouteRemoved(w http.ResponseWriter, _ *http.Request) {
+	writeErr(w, http.StatusGone, "This route is retired. Delete skills with POST /api/v2/skills/delete, change a status with POST /api/v2/skills/status and change one skill with PATCH /api/skill.")
 }

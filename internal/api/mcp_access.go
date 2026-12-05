@@ -45,7 +45,7 @@ func mcpAPIPath(method, path string) bool {
 		"POST /api/v2/skills/status", "POST /api/v2/skills/delete",
 		"DELETE /api/v2/machines", "POST /api/v2/machines/merge",
 		"POST /api/v2/environments/delete", "POST /api/v2/environments/merge", "POST /api/v2/skills/bulk",
-		"POST /api/v2/tags", "PATCH /api/tag",
+		"POST /api/v2/tags",
 		"POST /api/v2/sync/skills/retry", "POST /api/v2/skills/new":
 		return true
 	}

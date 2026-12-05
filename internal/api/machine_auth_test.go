@@ -106,7 +106,7 @@ func TestAMachineSecretOpensItsOwnRoutesAndNoOthers(t *testing.T) {
 		{"GET", "/api/export", ``}, {"POST", "/api/restore", `{}`},
 		{"GET", "/api/v2/terminal/sessions", ``}, {"POST", "/api/v2/terminal/sessions", `{}`},
 		{"GET", "/api/v2/sync", ``}, {"POST", "/api/v2/sync/agents", `{"host":"another"}`}, {"PATCH", "/api/v2/sync/agents", `{"id":"` + id + `","action":"pause"}`},
-		{"POST", "/api/v2/sync/agents/update", `{}`}, {"POST", "/api/v2/sync/jobs", `{}`}, {"DELETE", "/api/v2/machines", `{}`},
+		{"POST", "/api/v2/sync/agents/update", `{}`}, {"DELETE", "/api/v2/machines", `{}`},
 		{"POST", "/api/v2/machines/merge", `{}`}, {"GET", "/api/events", ``}, {"DELETE", "/api/v2/sync/poll", ``},
 		{"GET", "/api/v2/skill-bundles/no-such", ``}, {"POST", "/api/v2/skill-bundles/no-such/revisions", `{}`},
 	} {

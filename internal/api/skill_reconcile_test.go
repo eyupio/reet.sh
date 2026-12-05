@@ -176,7 +176,7 @@ func TestPollGivesProtocol2OnlyUpdateJobs(t *testing.T) {
 	if reply.Job == nil || reply.Job.ID != update.ID || reply.Job.Kind != "update" {
 		t.Fatalf("the update job: %s", raw)
 	}
-	if code, raw := doClient(t, e.srv.Client(), e.srv, "POST", "/api/v2/sync/jobs", `{"agentId":"`+e.agent.ID+`","kind":"scan"}`, "X-Reet-Token", "fixture-owner"); code != 409 || !strings.Contains(raw, "elitebook follows your library; its skills are checked on every poll, so there's nothing to scan.") {
+	if code, raw := doClient(t, e.srv.Client(), e.srv, "POST", "/api/v2/sync/jobs", `{"agentId":"`+e.agent.ID+`","kind":"scan"}`, "X-Reet-Token", "fixture-owner"); code != 410 || !strings.Contains(raw, "old sync") {
 		t.Fatalf("queueing a scan: %d %s", code, raw)
 	}
 }
@@ -790,9 +790,6 @@ func TestPollFromANewerAgentGetsOnlyUpdates(t *testing.T) {
 	agents, err := e.st.SyncAgentsFor(e.uid)
 	if err != nil || agents[0].SkillsProtocol != 3 || agents[0].SkillsState != store.SkillsNeedNewerController {
 		t.Fatalf("recorded: %+v %v", agents, err)
-	}
-	if _, err = e.st.QueueSyncJob(e.uid, e.agent.ID, "scan"); err == nil {
-		t.Fatal("a scan was queued for a newer agent")
 	}
 	if code, raw := e.call(t, "/api/v2/sync/skills/report", `{"Version":"v1","Entries":[]}`, false, "X-Reet-Skills-Protocol", "3"); code != 409 {
 		t.Fatalf("a newer agent's report: %d %s", code, raw)

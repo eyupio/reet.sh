@@ -102,7 +102,7 @@ func TestRefreshBatchSkipsSkillsHostedOnAnotherReet(t *testing.T) {
 }
 
 // Adding such a skill queues a metadata fetch, and the refresh button asks for one; neither may reach skills.sh.
-func TestAddingAndRefreshingASkillHostedOnAnotherReetAsksSkillsShNothing(t *testing.T) {
+func TestAddingASkillHostedOnAnotherReetAsksSkillsShNothing(t *testing.T) {
 	var mu sync.Mutex
 	var asked []string
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -116,9 +116,6 @@ func TestAddingAndRefreshingASkillHostedOnAnotherReetAsksSkillsShNothing(t *test
 	id := "skills.example.org/mia/checkout-flow/checkout-flow"
 	if code, body := do(t, srv, "POST", "/api/skills", `{"input":"`+id+`"}`); code != 200 || !strings.Contains(body, `"created":true`) {
 		t.Fatalf("add: %d %s", code, body)
-	}
-	if code, body := do(t, srv, "POST", "/api/skill/refresh", `{"id":"`+id+`"}`); code != 200 || !strings.Contains(body, `"refreshed":false`) {
-		t.Fatalf("refresh: %d %s", code, body)
 	}
 	time.Sleep(200 * time.Millisecond) // the queued fetch runs in the background
 	mu.Lock()

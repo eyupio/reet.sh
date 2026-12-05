@@ -116,6 +116,11 @@ no answer and no audit event carries its text (the `setup-saved` event records t
 number of files). A name is 1 to 64 characters of plain text and is unique for a person without regard to
 case. Anyone who is not a viewer can save one, list them and delete them.
 
+The controller also remembers how each enrolled machine stood the last time it was compared with the setup (table
+`setup_saved_machines`: `same`, `differs`, or `left_out` with the code that says why it was not checked). Saving writes
+the machines of the review it was saved from, and the machine it was read from as `same`; saving over a name starts
+again from that review. Every review of a saved setup updates the machines it reviewed. Nothing compares on a timer.
+
 A machine's read must fit in one control message: about 60 KB of instruction and settings
 text in all. A larger setup is refused as `too_large`.
 
@@ -133,7 +138,10 @@ Open **Setups** and press **Copy to other machines**. You need a signed-in accou
    sandbox_mode and tools; OpenCode permission, share, instructions, default_agent, autoupdate and its provider lists.
    To keep the setup, type a name under **Save this setup on the controller** and press **Save setup**. The review stays
    open, so you can still start a copy. The Setups page lists saved setups above the profiles, each with where and when
-   it was read, its number of files and **Delete**, which asks first. Deleting one does not change any machine.
+   it was read, its number of files and **Delete**, which asks first. Deleting one does not change any machine. Under each
+   it says on how many machines it is the same, which differ and which were not checked. **Compare with machines**
+   reviews it against every machine and updates that line; **Review and copy** beside a differing machine opens the dialog
+   on that machine alone. A copy made from a saved setup compares again when its dialog is closed.
 3. Tick the machines (ready ones start ticked) and put them in order with the arrows, or **Leave out** the ones you don't
    want. Press **Copy to N machines**.
 4. The question names the source machine and when it was read, and each machine in order with what happens to it. It asks
@@ -210,8 +218,11 @@ a saved setup, with the names and sizes of its files and never their text.
 ```json
 {"id": "...", "name": "work", "sourceHost": "studio", "readAt": 1764000000000,
  "items": [{"agent": "claude", "kind": "instructions", "name": "CLAUDE.md", "format": "text", "bytes": 812}],
- "forNewMachines": false, "createdAt": 0, "updatedAt": 0}
+ "forNewMachines": false, "createdAt": 0, "updatedAt": 0,
+ "machines": [{"agentId": "...", "host": "laptop", "state": "differs", "code": "", "checkedAt": 1764000000000}]}
 ```
+
+`machines` lists enrolled machines only; `state` is `same`, `differs` or `left_out`.
 
 `replace: true` overwrites the saved setup of that name (compared without regard to case) and keeps its id. The review
 stays held. `GET` answers `{"saved": [...]}`, newest first. `DELETE` answers `204`. Errors: `410 setup_read_expired`,

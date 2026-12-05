@@ -179,3 +179,15 @@ test('a saved setup is named, kept and deleted in plain words', () => {
   assert.equal(f.setupErrorMessage({ code: 'setup_saved_name', message: 'raw' }, ''), 'Give the setup a name of up to 64 characters.')
   assert.equal(f.setupErrorMessage({ code: 'setup_saved_not_found', message: 'raw' }, ''), "That saved setup doesn't exist any more.")
 })
+
+test('a saved setup says which machines are the same, differ or were not checked', () => {
+  const m = (host, state) => ({ agentId: host, host, state, code: state === 'left_out' ? 'offline' : '', checkedAt: 1 })
+  const saved = machines => ({ id: 's1', name: 'work', sourceHost: 'Studio', readAt: 1, items: [], forNewMachines: false, createdAt: 1, updatedAt: 1, machines })
+  assert.equal(f.savedSetupLine(saved([])), 'Not compared with any machine yet.')
+  assert.equal(f.savedSetupLine(saved([m('a', 'same')])), 'Same on 1 machine.')
+  assert.equal(f.savedSetupLine(saved([m('a', 'same'), m('b', 'same')])), 'Same on 2 machines.')
+  assert.equal(f.savedSetupLine(saved([m('a', 'same'), m('b', 'differs'), m('c', 'differs'), m('d', 'left_out')])), 'Same on 1 machine. Differs on b, c. Not checked: d.')
+  assert.equal(f.savedSetupLine(saved([m('b', 'differs')])), 'Differs on b.')
+  assert.equal(f.savedSetupLine(saved([m('d', 'left_out')])), 'Not checked: d.')
+  assert.equal(f.savedSetupLine({ ...saved([]), machines: undefined }), 'Not compared with any machine yet.')
+})

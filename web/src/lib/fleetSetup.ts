@@ -1,4 +1,4 @@
-import type { FleetSetupBatch, FleetSetupFile, FleetSetupItem, FleetSetupMachine, FleetSetupMember } from './terminal/api'
+import type { FleetSetupBatch, FleetSetupFile, FleetSetupItem, FleetSetupMachine, FleetSetupMember, SavedFleetSetup } from './terminal/api'
 
 const AGENTS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi' }
 
@@ -54,6 +54,17 @@ export function savedSourceHint(host: string): string {
 }
 export function deleteSavedQuestion(name: string): string {
   return `Delete the saved setup ${name}? Machines keep the files they already have.`
+}
+/** Under a saved setup on the Setups page: which machines match it, differ from it, or could not be checked. */
+export function savedSetupLine(saved: SavedFleetSetup): string {
+  const machines = saved.machines ?? []
+  const hosts = (state: string) => machines.filter((machine) => machine.state === state).map((machine) => machine.host)
+  const same = hosts('same').length, differs = hosts('differs'), left = hosts('left_out')
+  const parts: string[] = []
+  if (same > 0) parts.push(`Same on ${machinesLabel(same)}.`)
+  if (differs.length > 0) parts.push(`Differs on ${differs.join(', ')}.`)
+  if (left.length > 0) parts.push(`Not checked: ${left.join(', ')}.`)
+  return parts.length > 0 ? parts.join(' ') : 'Not compared with any machine yet.'
 }
 export function savedFilesLabel(count: number): string {
   return `${count} ${count === 1 ? 'file' : 'files'}`

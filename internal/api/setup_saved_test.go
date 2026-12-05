@@ -214,3 +214,75 @@ func TestSetupFleetRefusesASavedSetupTodaysCheckRejects(t *testing.T) {
 		t.Fatalf("a machine was asked: %v", f.calls[before:])
 	}
 }
+
+// unchangedPlan is a machine whose files already match: every file is unchanged.
+func unchangedPlan() terminalproto.SetupFleetResult {
+	plan := planFor(false)
+	plan.Files[0].State = "unchanged"
+	plan.Files[0].Fields = nil
+	return plan
+}
+
+// savedMachines reads the saved setup's machine rows as the page does, by host.
+func savedMachines(t *testing.T, f *setupFleetAPI, id string) map[string]store.SavedSetupMachine {
+	t.Helper()
+	w := f.request(t, f.cookie, http.MethodGet, "/api/v2/setup/saved", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", w.Code, w.Body.String())
+	}
+	var list struct {
+		Saved []store.SavedSetup `json:"saved"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]store.SavedSetupMachine{}
+	for _, v := range list.Saved {
+		if v.ID != id {
+			continue
+		}
+		for _, m := range v.Machines {
+			out[m.Host] = m
+		}
+		return out
+	}
+	t.Fatalf("saved setup %s is not listed: %s", id, w.Body.String())
+	return nil
+}
+
+func TestSavedSetupRemembersWhichMachinesDiffer(t *testing.T) {
+	f := setupFleetFixture(t, 4)
+	f.connect(t, 0, machine(unchangedPlan())) // the source: its own files are the same
+	f.connect(t, 1, machine(planFor(false)))  // would merge
+	f.connect(t, 2, machine(unchangedPlan()))
+	saved := saveReview(t, f, f.review(t, 0, 1), "work")
+	// Straight after the save: the source is the same, the machine reviewed differs, the others were never compared.
+	got := savedMachines(t, f, saved.ID)
+	if len(got) != 2 || got["machine0"].State != "same" || got["machine1"].State != "differs" || got["machine0"].AgentID != f.agents[0].ID || got["machine1"].CheckedAt == 0 {
+		t.Fatalf("after the save: %+v", got)
+	}
+	if w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"savedId":%q}`, saved.ID)); w.Code != http.StatusOK {
+		t.Fatalf("review: %d %s", w.Code, w.Body.String())
+	}
+	got = savedMachines(t, f, saved.ID)
+	if len(got) != 4 || got["machine0"].State != "same" || got["machine1"].State != "differs" || got["machine2"].State != "same" ||
+		got["machine3"].State != "left_out" || got["machine3"].Code != "offline" {
+		t.Fatalf("after the review: %+v", got)
+	}
+	// Reviewing one machine again updates that machine and leaves the others.
+	if w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"savedId":%q,"targets":[%q]}`, saved.ID, f.agents[2].ID)); w.Code != http.StatusOK {
+		t.Fatalf("review one: %d %s", w.Code, w.Body.String())
+	}
+	if got = savedMachines(t, f, saved.ID); len(got) != 4 {
+		t.Fatalf("a partial review dropped rows: %+v", got)
+	}
+	// Saving over "work" from a review of machine2 only starts from that review: the source and machine2 are left.
+	over := f.review(t, 0, 2)
+	if w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/saved", fmt.Sprintf(`{"readId":%q,"name":"work","replace":true}`, over.ReadID)); w.Code != http.StatusCreated {
+		t.Fatalf("replace: %d %s", w.Code, w.Body.String())
+	}
+	got = savedMachines(t, f, saved.ID)
+	if len(got) != 2 || got["machine0"].State != "same" || got["machine2"].State != "same" {
+		t.Fatalf("after saving over: %+v", got)
+	}
+}

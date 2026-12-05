@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 
@@ -66,12 +67,47 @@ func (s *server) setupSavedCreate(w http.ResponseWriter, r *http.Request) {
 		terminalError(w, err)
 		return
 	}
+	// A setup saved over starts from its own review: the machine it was read
+	// from has the same files, and each machine reviewed is as it was found.
+	rows := savedMachineRows(read.machines)
+	if read.source.AgentID != "" {
+		rows = append(rows, store.SavedSetupMachine{AgentID: read.source.AgentID, State: "same"})
+	}
+	if err := s.st.SetSavedSetupMachinesFor(uid, saved.ID, rows, true); err != nil {
+		log.Printf("saved setup %s: remember machines: %v", saved.ID, err)
+	}
+	if latest, _, err := s.st.SavedSetupItemsFor(uid, saved.ID); err == nil {
+		saved.Machines = latest.Machines
+	}
 	action := "save"
 	if existed {
 		action = "replace"
 	}
 	s.event(uid, eventSource(r), "setup-saved", "", map[string]any{"action": action, "name": saved.Name, "files": len(views)})
 	writeJSON(w, http.StatusCreated, saved)
+}
+
+// savedMachineRows turns a review's machines into what a saved setup remembers:
+// ready is differs, unchanged is same, excluded is left_out with its code. The
+// machine a setup was read from is not a row here: it was never compared.
+func savedMachineRows(machines map[string]setupMachine) []store.SavedSetupMachine {
+	rows := make([]store.SavedSetupMachine, 0, len(machines))
+	for _, m := range machines {
+		row := store.SavedSetupMachine{AgentID: m.AgentID}
+		switch m.State {
+		case "ready":
+			row.State = "differs"
+		case "unchanged":
+			row.State = "same"
+		default:
+			if m.Code == "same_machine" || m.Code == "not_enrolled" {
+				continue
+			}
+			row.State, row.Code = "left_out", m.Code
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 // savedSetupNamed finds a saved setup by name without regard to case.

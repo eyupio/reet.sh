@@ -34,6 +34,18 @@ type SavedSetup struct {
 	ForNewMachines bool            `json:"forNewMachines"`
 	CreatedAt      int64           `json:"createdAt"`
 	UpdatedAt      int64           `json:"updatedAt"`
+	// Machines is what the last comparison found on each enrolled machine.
+	Machines []SavedSetupMachine `json:"machines"`
+}
+
+// SavedSetupMachine is how one machine stood the last time it was compared with
+// a saved setup: same, differs, or left_out (Code says why it was not checked).
+type SavedSetupMachine struct {
+	AgentID   string `json:"agentId"`
+	Host      string `json:"host"`
+	State     string `json:"state"`
+	Code      string `json:"code"`
+	CheckedAt int64  `json:"checkedAt"`
 }
 
 func (s *Store) migrateSetupSaved() error {
@@ -45,6 +57,11 @@ func (s *Store) migrateSetupSaved() error {
 			for_new_machines INTEGER NOT NULL DEFAULT 0,
 			created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS setup_saved_name ON setup_saved(user_id, name COLLATE NOCASE)`,
+		`CREATE TABLE IF NOT EXISTS setup_saved_machines (
+			user_id INTEGER NOT NULL, saved_id TEXT NOT NULL REFERENCES setup_saved(id) ON DELETE CASCADE,
+			agent_id TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN('same','differs','left_out')),
+			code TEXT NOT NULL DEFAULT '', checked_at INTEGER NOT NULL,
+			PRIMARY KEY(user_id, saved_id, agent_id))`,
 	} {
 		if _, err := s.db.Exec(stmt); err != nil {
 			return err
@@ -70,7 +87,71 @@ func scanSavedSetup(row interface{ Scan(...any) error }) (SavedSetup, error) {
 	}
 	v.Items = json.RawMessage(summary)
 	v.ForNewMachines = forNew != 0
+	v.Machines = []SavedSetupMachine{}
 	return v, nil
+}
+
+// savedSetupMachines returns the comparison rows of uid's saved setups for
+// enrolled machines only, by host, keyed by saved setup id.
+func (s *Store) savedSetupMachines(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, uid int64, id string) (map[string][]SavedSetupMachine, error) {
+	query := `SELECT m.saved_id,m.agent_id,a.host,m.state,m.code,m.checked_at FROM setup_saved_machines m
+		JOIN sync_agents a ON a.id=m.agent_id AND a.user_id=m.user_id WHERE m.user_id=?`
+	args := []any{uid}
+	if id != "" {
+		query += ` AND m.saved_id=?`
+		args = append(args, id)
+	}
+	rows, err := q.Query(query+` ORDER BY a.host COLLATE NOCASE, m.agent_id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]SavedSetupMachine{}
+	for rows.Next() {
+		var saved string
+		var m SavedSetupMachine
+		if err := rows.Scan(&saved, &m.AgentID, &m.Host, &m.State, &m.Code, &m.CheckedAt); err != nil {
+			return nil, err
+		}
+		out[saved] = append(out[saved], m)
+	}
+	return out, rows.Err()
+}
+
+// SetSavedSetupMachinesFor records how machines stood against a saved setup.
+// A row for a machine already recorded is replaced; with replace set, the
+// setup's other rows are dropped first, so a setup saved over starts from its
+// own review. A row's CheckedAt of 0 means now.
+//
+// shortcut: compared on request and after a copy only; add a timer when people ask for unattended drift alerts
+func (s *Store) SetSavedSetupMachinesFor(uid int64, savedID string, rows []SavedSetupMachine, replace bool) error {
+	return s.withTx(func(tx *sql.Tx) error {
+		var found string
+		if err := tx.QueryRow(`SELECT id FROM setup_saved WHERE id=? AND user_id=?`, savedID, uid).Scan(&found); errors.Is(err, sql.ErrNoRows) {
+			return ErrSavedSetupNotFound
+		} else if err != nil {
+			return err
+		}
+		if replace {
+			if _, err := tx.Exec(`DELETE FROM setup_saved_machines WHERE user_id=? AND saved_id=?`, uid, savedID); err != nil {
+				return err
+			}
+		}
+		t := now()
+		for _, m := range rows {
+			if m.CheckedAt == 0 {
+				m.CheckedAt = t
+			}
+			if _, err := tx.Exec(`INSERT INTO setup_saved_machines(user_id,saved_id,agent_id,state,code,checked_at) VALUES(?,?,?,?,?,?)
+				ON CONFLICT(user_id,saved_id,agent_id) DO UPDATE SET state=excluded.state,code=excluded.code,checked_at=excluded.checked_at`,
+				uid, savedID, m.AgentID, m.State, m.Code, m.CheckedAt); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 const savedSetupColumns = `id,name,source_host,read_at,summary,for_new_machines,created_at,updated_at`
@@ -110,6 +191,13 @@ func (s *Store) SaveSetupFor(uid int64, name string, source SetupBatchSource, it
 			return err
 		}
 		out, err = scanSavedSetup(tx.QueryRow(`SELECT `+savedSetupColumns+` FROM setup_saved WHERE id=? AND user_id=?`, id, uid))
+		if err != nil {
+			return err
+		}
+		machines, err := s.savedSetupMachines(tx, uid, id)
+		if err == nil && machines[id] != nil {
+			out.Machines = machines[id]
+		}
 		return err
 	})
 	return out, err
@@ -130,7 +218,20 @@ func (s *Store) SavedSetupsFor(uid int64) ([]SavedSetup, error) {
 		}
 		out = append(out, v)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	machines, err := s.savedSetupMachines(s.db, uid, "")
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if m := machines[out[i].ID]; m != nil {
+			out[i].Machines = m
+		}
+	}
+	return out, nil
 }
 
 // SavedSetupItemsFor returns one saved setup and its stored items (the JSON
@@ -150,6 +251,14 @@ func (s *Store) SavedSetupItemsFor(uid int64, id string) (SavedSetup, []byte, er
 	}
 	v.Items = json.RawMessage(summary)
 	v.ForNewMachines = forNew != 0
+	v.Machines = []SavedSetupMachine{}
+	machines, err := s.savedSetupMachines(s.db, uid, id)
+	if err != nil {
+		return SavedSetup{}, nil, err
+	}
+	if m := machines[id]; m != nil {
+		v.Machines = m
+	}
 	return v, []byte(items), nil
 }
 

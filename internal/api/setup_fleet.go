@@ -319,6 +319,12 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 	for _, m := range machines {
 		read.machines[m.AgentID] = m
 	}
+	if in.SavedID != "" {
+		// Remember how each machine stood, so the Setups page can say which differ.
+		if err := s.st.SetSavedSetupMachinesFor(uid, saved.ID, savedMachineRows(read.machines), false); err != nil {
+			log.Printf("saved setup %s: remember machines: %v", saved.ID, err)
+		}
+	}
 	readID := terminalbroker.ID()
 	s.setupReads.put(readID, read)
 	views := make([]setupItemView, 0, len(items))

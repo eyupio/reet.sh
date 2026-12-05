@@ -86,3 +86,63 @@ func TestBackupCopyHoldsASavedSetupButNotABatchText(t *testing.T) {
 		t.Fatal("the backup copy holds a batch's setup text")
 	}
 }
+
+func TestSavedSetupKeepsWhichMachinesDiffer(t *testing.T) {
+	s, uid, a, b := softwareBatchFixture(t)
+	saved, err := s.SaveSetupFor(uid, "work", SetupBatchSource{Host: "alpha"}, []byte(`[]`), []byte(`[]`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Machines == nil || len(saved.Machines) != 0 {
+		t.Fatalf("a new saved setup has no machines yet, as an empty list: %#v", saved.Machines)
+	}
+	rows := []SavedSetupMachine{
+		{AgentID: b.ID, State: "differs"},
+		{AgentID: a.ID, State: "same", CheckedAt: 5},
+		{AgentID: "gone", State: "left_out", Code: "offline"},
+	}
+	if err := s.SetSavedSetupMachinesFor(uid, saved.ID, rows, false); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.SavedSetupsFor(uid)
+	if err != nil || len(list) != 1 || len(list[0].Machines) != 2 {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+	// Enrolled machines only, by host, with the host filled in.
+	got := list[0].Machines
+	if got[0].AgentID != a.ID || got[0].Host != "alpha" || got[0].State != "same" || got[0].CheckedAt != 5 ||
+		got[1].AgentID != b.ID || got[1].Host != "beta" || got[1].State != "differs" || got[1].CheckedAt == 0 {
+		t.Fatalf("machines: %+v", got)
+	}
+	// Without replace a row is updated in place and the others stay.
+	if err := s.SetSavedSetupMachinesFor(uid, saved.ID, []SavedSetupMachine{{AgentID: b.ID, State: "left_out", Code: "offline"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	one, _, err := s.SavedSetupItemsFor(uid, saved.ID)
+	if err != nil || len(one.Machines) != 2 || one.Machines[0].State != "same" || one.Machines[1].State != "left_out" || one.Machines[1].Code != "offline" {
+		t.Fatalf("update: %+v %v", one.Machines, err)
+	}
+	// With replace the setup's other rows go first.
+	if err := s.SetSavedSetupMachinesFor(uid, saved.ID, []SavedSetupMachine{{AgentID: b.ID, State: "same"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	one, _, _ = s.SavedSetupItemsFor(uid, saved.ID)
+	if len(one.Machines) != 1 || one.Machines[0].AgentID != b.ID || one.Machines[0].State != "same" || one.Machines[0].Code != "" {
+		t.Fatalf("replace: %+v", one.Machines)
+	}
+	// A state outside the three is refused, another person's saved setup is not found.
+	if err := s.SetSavedSetupMachinesFor(uid, saved.ID, []SavedSetupMachine{{AgentID: a.ID, State: "odd"}}, false); err == nil {
+		t.Fatal("an unknown state was kept")
+	}
+	if err := s.SetSavedSetupMachinesFor(uid+1, saved.ID, nil, false); !errors.Is(err, ErrSavedSetupNotFound) {
+		t.Fatalf("another person's saved setup: %v", err)
+	}
+	// Deleting the saved setup takes its rows with it.
+	if err := s.DeleteSavedSetupFor(uid, saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT count(*) FROM setup_saved_machines`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("rows left after delete: %d %v", n, err)
+	}
+}

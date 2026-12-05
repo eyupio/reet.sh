@@ -52,7 +52,7 @@
     confirmLabel,
   } from './fleetSetup'
 
-  let { onclose, timeZone = '', dateFormat = 'locale', saved = '', to = undefined }: { onclose: () => void; timeZone?: string; dateFormat?: string; saved?: string; to?: string[] } = $props()
+  let { onclose, timeZone = '', dateFormat = 'locale', saved = '', to = undefined }: { onclose: (copied?: boolean) => void; timeZone?: string; dateFormat?: string; saved?: string; to?: string[] } = $props()
   const id = $props.id()
   const LAST = 'reet-fleet-setup-last'
   let dialog = $state<HTMLDialogElement>()
@@ -73,6 +73,8 @@
   let readError = $state('')
   let selection = $state<string[]>([])
   let batch = $state<FleetSetupBatch | null>(null)
+  // A copy was started from this dialog, so what the machines now hold has changed.
+  let startedHere = false
   let busy = $state(false)
   let batchError = $state('')
   let pollError = ''
@@ -213,6 +215,7 @@
     batchError = ''
     try {
       batch = await createFleetSetupBatch(crypto.randomUUID(), review.readId, confirming, confirmToSend(typedWord, needsWord))
+      startedHere = true
       remember(batch)
       review = null
       selection = []
@@ -351,7 +354,7 @@
   </ul>
 {/snippet}
 
-<dialog bind:this={dialog} use:shell onclose={onclose} aria-labelledby={`${id}-title`}>
+<dialog bind:this={dialog} use:shell onclose={() => onclose(startedHere)} aria-labelledby={`${id}-title`}>
   <div class="sheet" data-shell-body>
     <div class="stack">
     <header>

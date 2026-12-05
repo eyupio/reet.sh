@@ -435,3 +435,31 @@ func TestARetriedPathwayStartAnswersTheFirstOutcome(t *testing.T) {
 		t.Fatalf("retry once the pathway is off: %d %s", code, got)
 	}
 }
+
+func TestPathwayProblemsUseAPersonsWords(t *testing.T) {
+	st, srv, owner, _, _ := pathwayStart(t)
+	id := stageLibrarySkill(t, st, "audit-skill", "Audit it.")
+	code, got := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/pathways", `{"name":"Audited","enabled":true,"stages":[{"kind":"code","skills":["`+id+`"]}]}`)
+	if code != 201 {
+		t.Fatalf("create: %d %s", code, got)
+	}
+	var made struct{ ID string }
+	if err := json.Unmarshal([]byte(got), &made); err != nil {
+		t.Fatal(err)
+	}
+	it, err := st.LibraryItemFor(1, strings.TrimPrefix(id, "library:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = st.SetLibraryStatusFor(1, it.ID, store.SkillArchived, it.Version); err != nil {
+		t.Fatal(err)
+	}
+	code, got = gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/pathways/"+made.ID, "")
+	var view struct{ Problems []string }
+	if err = json.Unmarshal([]byte(got), &view); err != nil || code != 200 || len(view.Problems) != 1 {
+		t.Fatalf("pathway: %d %s", code, got)
+	}
+	if strings.Contains(view.Problems[0], "private skill unavailable") || !strings.HasSuffix(view.Problems[0], "This skill needs an Active saved copy in your library first.") {
+		t.Fatalf("problem: %s", view.Problems[0])
+	}
+}

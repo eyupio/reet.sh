@@ -190,7 +190,10 @@ func (s *server) buddyLoad(uid int64, id string) (skillbuddy.Skill, error) {
 		}
 	}
 	if !strings.HasPrefix(id, "library:") {
-		if strings.HasPrefix(id, "builtin:") || strings.HasPrefix(id, "community:") {
+		if strings.HasPrefix(id, "builtin:") {
+			return skillbuddy.Skill{}, skillCannotLoad("That built-in skill is switched off or no longer exists.")
+		}
+		if strings.HasPrefix(id, "community:") {
 			return skillbuddy.Skill{}, skillCannotLoad("Add community skills to your library before using them.")
 		}
 		// A shelf id from reet_list_skills, such as local/name, is not a loadable id.
@@ -219,14 +222,40 @@ func (s *server) buddyLoad(uid int64, id string) (skillbuddy.Skill, error) {
 	return skillbuddy.Skill{}, skillCannotLoad("This saved skill has no SKILL.md.")
 }
 
-// buddyFlagUnloadable says on each personal recommendation why a load of it would be refused, so the page and a client are not offered a choice that fails.
-func (s *server) buddyFlagUnloadable(uid int64, skills []skillbuddy.Skill) {
+// buddyFlagUnloadable says on each recommendation why a choice of it would be
+// refused, so the page and a client are not offered a choice that fails: a
+// personal skill that cannot be loaded, and, on a Factory stage, a skill the
+// stage does not hold and has no room for.
+func (s *server) buddyFlagUnloadable(uid int64, skills []skillbuddy.Skill, at buddyPlace) {
+	factory := strings.HasPrefix(at.scope, "factory:")
+	held := map[string]bool{}
+	size := 0
+	for _, sk := range at.held {
+		held[sk.ID] = true
+		size += len(skillbuddy.Prompt(sk))
+	}
 	for i := range skills {
 		var refused skillCannotLoad
+		var loaded skillbuddy.Skill
+		var err error
 		if skills[i].Source == "personal" {
-			if _, err := s.buddyLoad(uid, skills[i].ID); errors.As(err, &refused) {
+			if loaded, err = s.buddyLoad(uid, skills[i].ID); errors.As(err, &refused) {
 				skills[i].CannotLoad = refused.Error()
+				continue
 			}
+		}
+		if !factory || held[skills[i].ID] || skills[i].Source == "community" {
+			continue
+		}
+		if len(at.held) >= gaffer.MaxStageSkills {
+			skills[i].CannotLoad = "This stage already has two skills. Remove one to use this."
+			continue
+		}
+		if skills[i].Source != "personal" {
+			loaded, err = s.buddyLoad(uid, skills[i].ID)
+		}
+		if err == nil && !gaffer.GuidanceFits(at.own, at.criteria, size+len(skillbuddy.Prompt(loaded))) {
+			skills[i].CannotLoad = "Does not fit on this stage beside its instructions and other skills."
 		}
 	}
 }
@@ -291,7 +320,7 @@ func (s *server) buddyRecommendations(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.buddyFlagUnloadable(uid, recommendations)
+	s.buddyFlagUnloadable(uid, recommendations, at)
 	if factory {
 		// A held skill the resolver did not suggest is listed from the stage.
 		listed := map[string]bool{}
@@ -501,7 +530,12 @@ func (s *server) buddyApply(uid int64, in buddyContext, scope, stage string) (sk
 						}
 					}
 					if in.Action == "selected" {
-						if len(guidance) >= gaffer.MaxStageSkills || size+len(text) > gaffer.MaxStageGuidanceBytes {
+						if len(guidance) >= gaffer.MaxStageSkills {
+							why = "This stage already has two skills. Remove one, then choose " + sk.Name + "."
+							return false
+						}
+						if size+len(text) > gaffer.MaxStageGuidanceBytes {
+							why = sk.Name + " does not fit: a stage's skills hold 6,000 bytes of guidance together. Remove a skill, or choose a shorter one."
 							return false
 						}
 						var criteria []string
@@ -525,7 +559,7 @@ func (s *server) buddyApply(uid int64, in buddyContext, scope, stage string) (sk
 			if why != "" {
 				return sk, text, &buddyRefusal{code: 409, text: why}
 			}
-			return sk, text, &buddyRefusal{code: 409, text: "The stage changed, or its guidance exceeds two skills / 6,000 bytes. Refresh and choose again."}
+			return sk, text, &buddyRefusal{code: 409, text: "The stage changed while you were choosing. Refresh and choose again."}
 		}
 	}
 	sk.State = in.Action

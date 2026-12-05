@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -381,5 +382,85 @@ func TestInspectOfAHeldSkillWithNoReceiptSaysWhenItChanged(t *testing.T) {
 	code, got, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", inspect)
 	if _, given := got["changed"]; code != 200 || given || strings.Contains(raw, "A receipt's own words.") || !strings.Contains(got["text"].(string), "Check the tenant boundary.") {
 		t.Fatalf("inspect of a held skill on a stage that cannot change: %d %s", code, raw)
+	}
+}
+
+// twoLongSkillsStage is a review stage holding one 3,500 byte library skill, with another of the same size not held.
+func twoLongSkillsStage(t *testing.T, f *launchAPI, outcome string) (store.GafferOutcome, string, string) {
+	t.Helper()
+	a := stageLibrarySkill(t, f.st, "long-a", strings.Repeat("a", 3500))
+	b := stageLibrarySkill(t, f.st, "long-b", strings.Repeat("b", 3500))
+	held, err := f.srv.s.buddyLoad(f.uid, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := f.st.CreateGafferOutcomeFor(f.uid, store.GafferOutcome{ID: outcome, Objective: "Ship the fix", Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Fix login", Prompt: "Fix login and verify it", Stages: []store.GafferOutcomeStage{{Kind: "code"}, {Kind: "review", SkillGuidance: []skillbuddy.Skill{held}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o, a, b
+}
+
+func TestAStageSkillThatDoesNotFitSaysSo(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	o, _, b := twoLongSkillsStage(t, f, strings.Repeat("7", 32))
+	if _, err := f.st.SaveSkillPreferencesFor(f.uid, skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{{SkillID: b, Stage: "review"}}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 1}
+	code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", ctx)
+	var got struct {
+		Skills []struct{ ID, CannotLoad string } `json:"skills"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil || code != 200 {
+		t.Fatalf("recommendations %d %s", code, raw)
+	}
+	found := false
+	for _, sk := range got.Skills {
+		if sk.ID == b {
+			found = true
+			if sk.CannotLoad != "Does not fit on this stage beside its instructions and other skills." {
+				t.Fatalf("the row for the skill that does not fit: %q", sk.CannotLoad)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no row for the pinned skill: %s", raw)
+	}
+	ctx["skillId"], ctx["action"] = b, "selected"
+	code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", ctx)
+	if code != 409 || !strings.Contains(raw, "long-b does not fit: a stage's skills hold 6,000 bytes of guidance together. Remove a skill, or choose a shorter one.") {
+		t.Fatalf("choose: %d %s", code, raw)
+	}
+}
+
+func TestAFullStageSaysItHasTwoSkills(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	o := reviewStageOutcome(t, f, strings.Repeat("6", 32))
+	small := stageLibrarySkill(t, f.st, "small-one", "Check the edges.")
+	third := stageLibrarySkill(t, f.st, "small-two", "Check the corners.")
+	ctx := map[string]any{"outcomeId": o.ID, "pipeline": "a", "stage": 1, "skillId": small, "action": "selected"}
+	if code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", ctx); code != 200 {
+		t.Fatalf("second skill %d %s", code, raw)
+	}
+	ctx["skillId"] = third
+	code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", ctx)
+	if code != 409 || !strings.Contains(raw, "This stage already has two skills. Remove one, then choose small-two.") {
+		t.Fatalf("third skill: %d %s", code, raw)
+	}
+	delete(ctx, "skillId")
+	delete(ctx, "action")
+	_, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", ctx)
+	if strings.Contains(raw, third) && !strings.Contains(raw, "This stage already has two skills. Remove one to use this.") {
+		t.Fatalf("the unchosen row does not say why: %s", raw)
+	}
+}
+
+func TestABuiltInSkillThatIsGoneSaysSo(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	_, err := f.srv.s.buddyLoad(f.uid, "builtin:no-such")
+	var refused skillCannotLoad
+	if !errors.As(err, &refused) || refused.Error() != "That built-in skill is switched off or no longer exists." {
+		t.Fatalf("load: %v", err)
 	}
 }

@@ -163,7 +163,7 @@ func TestMCPChooseStageSkillRefusesAThirdSkill(t *testing.T) {
 	}
 	two, _ := m.s.st.GafferOutcomeFor(m.user.ID, o.ID)
 	_, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_choose_stage_skill", skillArgs(o, "pr", "builtin:code", "use", nil))
-	if err == nil || !strings.Contains(err.Error(), "exceeds two skills / 6,000 bytes") || !strings.Contains(err.Error(), "Nothing was changed.") {
+	if err == nil || !strings.Contains(err.Error(), "already has two skills") || !strings.Contains(err.Error(), "Nothing was changed.") {
 		t.Fatalf("a third skill: %v", err)
 	}
 	unchanged(t, m, two, "a third skill")

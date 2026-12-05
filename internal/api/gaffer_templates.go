@@ -50,7 +50,15 @@ func gafferTemplateError(w http.ResponseWriter, err error) {
 // templateSkills loads a skill for the account the way stage guidance is
 // chosen: a built-in that is on, or an Active library skill.
 func (s *server) templateSkills(uid int64) gaffer.SkillLoader {
-	return func(id string) (skillbuddy.Skill, error) { return s.buddyLoad(uid, id) }
+	return func(id string) (skillbuddy.Skill, error) {
+		sk, err := s.buddyLoad(uid, id)
+		if err != nil {
+			// A pathway or template problem is read by a person: it never carries a storage error.
+			_, problem := buddyLoadProblem(err)
+			return sk, errors.New(problem)
+		}
+		return sk, nil
+	}
 }
 
 // positive reads a whole number from the query; empty is 0 and anything else

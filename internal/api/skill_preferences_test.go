@@ -158,3 +158,17 @@ func TestChatRecommendationWarnsAboutASkippedPin(t *testing.T) {
 		t.Fatalf("no skipped-pin warning: %s", raw)
 	}
 }
+
+func TestAPinRefusalGivesTheLoadsOwnReason(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	id := stageLibrarySkill(t, f.st, "shelved-pin", "Do it.")
+	archiveLibrarySkill(t, f, id)
+	code, _, raw := f.do(t, f.cookie, "PUT", "/api/v2/profile/skill-preferences", map[string]any{"version": 0, "pins": []map[string]any{{"skillId": id, "stage": "code"}}})
+	if code != 422 || !strings.Contains(raw, "This skill needs an Active saved copy in your library first.") {
+		t.Fatalf("pin of an archived skill: %d %s", code, raw)
+	}
+	code, _, raw = f.do(t, f.cookie, "PUT", "/api/v2/profile/skill-preferences", map[string]any{"version": 0, "pins": []map[string]any{{"skillId": "builtin:code", "stage": "code"}}})
+	if code != 422 || !strings.Contains(raw, "A pinned skill must be an Active skill in your library.") {
+		t.Fatalf("pin of a built-in skill: %d %s", code, raw)
+	}
+}

@@ -844,6 +844,7 @@ func (b *Broker) restoreChat(uid int64, s store.TerminalSession) *chatLog {
 		} else if s.ChatStatus == "failed" {
 			l.lastState = "failed"
 			l.completedAt = s.CompletedAt
+			l.finishedTurn = s.CompletedAt != 0
 			l.updatedAt = s.CompletedAt
 			l.running = false
 		} else if s.ChatStatus == "background" {
@@ -885,7 +886,7 @@ func (b *Broker) restoreSwitchedChat(uid int64, s store.TerminalSession) {
 	if emptyRing && finished {
 		l.lastState = s.ChatStatus
 		l.completedAt = s.CompletedAt
-		l.finishedTurn = s.ChatStatus != "failed" && s.CompletedAt != 0
+		l.finishedTurn = s.CompletedAt != 0
 		l.updatedAt = s.CompletedAt
 	}
 }

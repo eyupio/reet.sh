@@ -643,3 +643,21 @@ func TestSwitchToTerminalAfterAFailedTurn(t *testing.T) {
 		})
 	}
 }
+
+// A restart rebuilds the chat log from the row, which cannot say whether the failed turn was the first.
+func TestSwitchToTerminalOfAFailedChatAfterARestart(t *testing.T) {
+	b, _, uid, _, machine, s := switchClaudeFixture(t)
+	if err := b.st.SetTerminalChatStateFor(uid, s.ID, 1, 0, "failed", 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	delete(b.chats, chatKey{uid, s.ID})
+	b.mu.Unlock()
+	b.restoreChat(uid, row(t, b, uid, s.ID))
+	if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+		t.Fatalf("a restored failed chat with a completed time: %v", err)
+	}
+	if len(machine.sent()) == 0 {
+		t.Fatal("nothing was sent")
+	}
+}

@@ -277,7 +277,7 @@ func (b *Broker) switchReady(uid int64, s store.TerminalSession, to string, caps
 	}
 	// Every agent but OpenCode stores its conversation at the first finished turn,
 	// so a chat with none has nothing for the TUI to resume.
-	// shortcut: a restart during a turn that then fails forgets earlier finished turns, so that chat is refused until its next turn finishes; keep a stored marker if that bites.
+	// shortcut: a restart during a turn that then fails forgets earlier finished turns, so that chat is refused until its next turn finishes; and a first-turn failure is let through after a restart. Keep a stored marker if either bites.
 	if to == terminalproto.SessionModeTerminal && s.Tool != "opencode" &&
 		(s.CompletedAt == 0 || s.ChatStatus == "failed" && !b.chatFinishedATurn(uid, s.ID)) {
 		return ErrSessionModeNoConversation

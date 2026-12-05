@@ -28,3 +28,9 @@ Checked.
 Not checked.
 
 - Not tried against a real machine with `CLAUDE_CONFIG_DIR` set.
+
+Second follow-up, from the automated review of the pull request. With `CLAUDE_CONFIG_DIR` set elsewhere but a
+`~/.claude/skills` still on the machine, Sync said "Reaches Claude Code", because the installed entries were read before
+the custom setting. The custom setting now comes first (as OpenCode's already did), so Claude Code reads "not" with the
+sentence about `CLAUDE_CONFIG_DIR`. `TestSkillReachDoesNotCountClaudesDefaultFolderUnderACustomConfigDir` covers it
+(seen failing first).

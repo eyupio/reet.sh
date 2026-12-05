@@ -4046,3 +4046,32 @@ func TestReconcileKeepsAnEditThatCanGoNowhere(t *testing.T) {
 		t.Fatal("a later pass removed the kept edit:", err)
 	}
 }
+
+// Two connectors that start together on an unclaimed home: the one whose claim
+// lands second must not overwrite the first and go on as the keeper.
+func TestHomeOwnerClaimNeverOverwritesAConcurrentClaim(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	home := t.TempDir()
+	other := filepath.Join(t.TempDir(), "other.json")
+	mine := filepath.Join(t.TempDir(), "mine.json")
+	for _, f := range []string{other, mine} {
+		if err := os.WriteFile(f, []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	was := ownerClaimHook
+	t.Cleanup(func() { ownerClaimHook = was })
+	ownerClaimHook = func() { // the other connector claims between the check and the claim
+		mkdirs(t, home, ".agents")
+		if err := os.WriteFile(filepath.Join(home, ".agents", ".reet-owner"), []byte(other+"\n"), 0644); err != nil {
+			t.Error(err)
+		}
+	}
+	ours, err := homeOwner(home, mine, nil, now)
+	if ours || err != nil {
+		t.Fatalf("ours %v err %v, want the other connector to keep the home", ours, err)
+	}
+	if b := fileBytes(t, filepath.Join(home, ".agents", ".reet-owner")); strings.TrimSpace(string(b)) != other {
+		t.Fatalf("the owner file now names %q", b)
+	}
+}

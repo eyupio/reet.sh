@@ -89,10 +89,12 @@ func skillReach(written map[string]bool, notes []string, agyVersion string) []Sk
 		switch t.tool {
 		case "claude":
 			switch {
+			case customClaude:
+				// Claude Code reads the folder CLAUDE_CONFIG_DIR names, so a
+				// ~/.claude/skills that exists is not the one it reads.
+				r.Note = "Claude Code here reads the folder CLAUDE_CONFIG_DIR names, which reet leaves alone."
 			case written[reachClaudeFolder]:
 				r.State = "reached"
-			case customClaude:
-				r.Note = "Claude Code here reads the folder CLAUDE_CONFIG_DIR names, which reet leaves alone."
 			default:
 				r.Note = "No ~/.claude/skills on this machine."
 			}

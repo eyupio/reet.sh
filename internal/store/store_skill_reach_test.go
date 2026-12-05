@@ -71,3 +71,13 @@ func TestSkillFoldersReadBy(t *testing.T) {
 		t.Errorf("unknown: %v", got)
 	}
 }
+
+// An existing ~/.claude/skills that Claude Code does not read, because
+// CLAUDE_CONFIG_DIR names another folder, is not a way to reach Claude Code.
+func TestSkillReachDoesNotCountClaudesDefaultFolderUnderACustomConfigDir(t *testing.T) {
+	written := map[string]bool{"~/.agents/skills": true, "~/.claude/skills": true}
+	r := reachOf(skillReach(written, []string{SkillNoteCustomClaudeDir}, ""), "claude")
+	if r.State != "not" || r.Note != "Claude Code here reads the folder CLAUDE_CONFIG_DIR names, which reet leaves alone." {
+		t.Fatalf("%+v", r)
+	}
+}

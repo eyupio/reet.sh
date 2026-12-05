@@ -63,3 +63,9 @@ Follow-up in the same pull request (review findings).
   which connector keeps this home folder: <error>" (`ownerUnknown`; a skill no folder holds gets the entry under
   `~/.agents/skills`), so the machine no longer looks online but stuck. Backups are not pruned on that pass.
   `TestAgentCycleStopsWhenTheOwnerFileIsALink` now expects that report; it failed first (no report was posted).
+
+Second follow-up, from the automated review of the pull request. The claim on an unclaimed home was a rename, so two
+connectors starting in the same moment could both write the owner file and both go on as the keeper. The claim is now
+exclusive (a hard link, or an exclusive create on a disk that cannot link): the second connector finds the file there,
+reads whom it names and, if that is not itself, leaves the home alone. A stale claim is removed first and then claimed
+the same way. `TestHomeOwnerClaimNeverOverwritesAConcurrentClaim` covers it (seen failing first).

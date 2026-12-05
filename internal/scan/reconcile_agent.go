@@ -396,6 +396,7 @@ func homeOwner(home, config string, unmanaged []string, now time.Time) (ours boo
 	}
 	path := filepath.Join(home, filepath.FromSlash(homeOwnerFile))
 	st, err := os.Lstat(path)
+	existing := false // a file that is stale or names a settings file that is gone
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
@@ -423,6 +424,7 @@ func homeOwner(home, config string, unmanaged []string, now time.Time) (ours boo
 				return false, fmt.Errorf("could not check the settings file %s names: %w", path, err)
 			}
 		}
+		existing = true
 	}
 	if err = os.Mkdir(agents, 0755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return false, fmt.Errorf("could not write %s: %w", path, err)
@@ -445,14 +447,49 @@ func homeOwner(home, config string, unmanaged []string, now time.Time) (ours boo
 	if err == nil {
 		err = os.Chmod(f.Name(), 0644)
 	}
-	if err == nil {
-		err = os.Rename(f.Name(), path)
+	if err != nil {
+		return false, fmt.Errorf("could not write %s: %w", path, err)
+	}
+	ownerClaimHook()
+	if existing {
+		// A stale claim goes first; the claim below still fails if another
+		// connector takes the home in the same moment.
+		if err = os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, fmt.Errorf("could not write %s: %w", path, err)
+		}
+	}
+	// The claim is exclusive: it fails when the file is there, so two
+	// connectors that start together on a home nobody keeps cannot both win.
+	err = os.Link(f.Name(), path)
+	if err != nil && !errors.Is(err, fs.ErrExist) {
+		// A disk that cannot link: an exclusive create names the same winner.
+		var w *os.File
+		if w, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644); err == nil {
+			_, err = w.WriteString(config + "\n")
+			if cerr := w.Close(); err == nil {
+				err = cerr
+			}
+		}
+	}
+	if errors.Is(err, fs.ErrExist) {
+		// Another connector claimed it first: it keeps the home unless the
+		// file names this one after all.
+		b, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return false, fmt.Errorf("could not read %s: %w", path, rerr)
+		}
+		named := strings.TrimSpace(string(b))
+		return named == config || named != "" && sameFile(named, config), nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("could not write %s: %w", path, err)
 	}
 	return true, nil
 }
+
+// ownerClaimHook runs just before the owner file is claimed; tests use it to
+// let another connector claim the home in that moment.
+var ownerClaimHook = func() {}
 
 // sameFile is whether a and b are the same file on disk, however each is spelled.
 func sameFile(a, b string) bool {

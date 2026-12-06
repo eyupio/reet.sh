@@ -1351,6 +1351,30 @@ try {
   await context.close()
  }
 
+ // A turn that ended with work it started still running is not idle: a switch would stop that work, so it waits and says why.
+ if (run('switch waits for work a turn left running')) {
+  const HELD = 'Work the agent started is still running in the background. Wait for it to finish, then switch.'
+  const {context,page,errors,box} = await open({sessions:[...sessions(), ...opencodeSessions().map(x => x.id === 's9' ? {...x, attention:'working', attentionSource:'chat', chatStatus:'background', heldSince:Date.now()-5*MIN} : x)], machines:switchMachines(), chat:true, chatHold:true})
+  await page.goto(`${base}/sessions?agent=a1&session=s9`)
+  await openActions(page)
+  await page.waitForFunction(() => !!window.__chatStream)
+  // Before the chat has replayed, the list's own word holds the switch.
+  await expect(tuiSelect(page)).toHaveCount(0)
+  await expect(tuiPill(page)).toHaveAttribute('title', HELD)
+  // The open chat says the same once it has replayed a turn that ended with a task still running.
+  await page.evaluate(() => window.__chatStream.start({seq:1, kind:'user', text:'run the suite'}, {seq:2, kind:'status', state:'idle', background:1}))
+  await expect(page.locator('.conversation-status')).toHaveAttribute('data-phase', 'background')
+  await expect(tuiSelect(page)).toHaveCount(0)
+  await expect(tuiPill(page)).toHaveAttribute('title', HELD)
+  await expect(tuiPill(page)).toHaveAttribute('aria-label', `Gaffer. ${HELD}`)
+  // The work ends: the switch is offered, and nothing was sent in between.
+  await page.evaluate(() => window.__chatStream.emit('chat', {seq:3, kind:'status', state:'idle'}))
+  await expect(tuiSelect(page)).toBeEnabled()
+  expect(box.writes.filter(w => w.kind === 'mode')).toEqual([])
+  expect(errors).toEqual([])
+  await context.close()
+ }
+
  // D2: each session has its own switch in flight; one held on the machine never drops another's.
  if (run('a switch on one session does not hold another')) {
   const {context,page,errors,box} = await open({sessions:[...sessions(), ...opencodeSessions()], machines:switchMachines(), chat:true})

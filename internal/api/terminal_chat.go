@@ -349,7 +349,7 @@ func (s *server) terminalSessionModeError(w http.ResponseWriter, err error) {
 	case errors.As(err, &trust):
 		// The structured create's trust refusal, with the plugin files it names.
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "This folder has agent plugins. Start only in a folder you trust.", "code": "acp_trust_required", "detail": trust.Detail})
-	case errors.Is(err, terminalbroker.ErrSessionModeBusy):
+	case errors.Is(err, terminalbroker.ErrSessionModeBusy), errors.Is(err, terminalbroker.ErrSessionModeHeld):
 		writeErrCode(w, 409, "session_mode_busy", "", err.Error(), "")
 	case errors.Is(err, terminalbroker.ErrSessionModeNoSession):
 		writeErrCode(w, 409, "session_mode_no_session", "", err.Error(), "")

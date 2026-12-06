@@ -342,6 +342,26 @@ func TestSwitchRefusedWhenBusyPendingApprovalOrQuestion(t *testing.T) {
 	}
 }
 
+// A turn that ended while work it started still runs is not idle: the switch would stop that work, so it is refused,
+// in words that name the work, until the work ends. Work reet stopped waiting for (unwatched) no longer holds it.
+func TestSwitchRefusedWhileTheChatHoldsBackgroundWork(t *testing.T) {
+	b, p, uid, agent, machine := switchFixture(t, true)
+	s := switchChat(t, b, uid, agent)
+	receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "status", State: "working"})
+	receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "status", State: "idle", Background: 2})
+	err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false)
+	if !errors.Is(err, ErrSessionModeHeld) || err.Error() != "Work the agent started is still running in the background. Wait for it to finish, then switch." {
+		t.Fatalf("err %v", err)
+	}
+	if len(machine.sent()) != 0 || !row(t, b, uid, s.ID).Structured {
+		t.Fatal("a switch over held work reached the machine or changed the row")
+	}
+	receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "status", State: "idle"})
+	if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+		t.Fatalf("switch once the work ended: %v", err)
+	}
+}
+
 func TestSwitchRefusedWhenUnsupportedOrOffline(t *testing.T) {
 	b, _, uid, agent, machine := switchFixture(t, false)
 	s := switchChat(t, b, uid, agent)

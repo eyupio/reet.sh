@@ -635,7 +635,11 @@ When the shared terminal view is not available, the header's **Terminal** button
   cannot move to the agent's TUI." The TUI opens on that id with the agent's own resume flag (`claude --resume`,
   `codex resume`, `opencode --session`, `cline --id`, `agy --conversation`).
 - **Idle only.** A chat with a running turn, an approval card or a question waiting does not switch: "Wait for the agent
-  to finish or answer what it is asking." The controller refuses it too.
+  to finish or answer what it is asking." The controller refuses it too. So does a chat whose turn has ended while
+  work the agent started is still running in the background (the adapter reports it as held work): "Work the agent
+  started is still running in the background. Wait for it to finish, then switch." The machine checks the same, so a
+  switch asked for by anything else is refused too (409, `session_mode_busy`). There is no Stop for held work, so
+  the person waits for it (it is cut off after 30 minutes) or ends the session.
 - **`session-mode-v1` machines only** (and, for any agent but OpenCode, `session-mode-agents-v1`, which a connector that
   can open that agent's terminal on a saved conversation negotiates). A connector that did not negotiate it, has no chat history for the agent, or
   cannot launch the agent in a terminal (it is not among its launch tools) is not asked: "Update reet on this

@@ -240,7 +240,7 @@ export function decisionsLine(s: Pick<TerminalSession, 'yolo' | 'structured' | '
  * then a busy chat. `busy` (a running turn, a waiting approval or question) only
  * holds a chat back: the TUI's own state is not watched, as the controller does not watch it either.
  */
-export function switchModeState(session: TerminalSession, caps: Capabilities | undefined, busy: boolean): { to: 'terminal' | 'chat'; enabled: boolean; why: string } {
+export function switchModeState(session: TerminalSession, caps: Capabilities | undefined, busy: boolean, held = false): { to: 'terminal' | 'chat'; enabled: boolean; why: string } {
   const to = session.structured ? 'terminal' : 'chat'
   const no = (why: string) => ({ to, enabled: false, why } as const)
   if (!isChatTool(session.tool)) return no('Only an agent with a Gaffer chat can switch between Gaffer and its TUI.')
@@ -251,6 +251,8 @@ export function switchModeState(session: TerminalSession, caps: Capabilities | u
   // The agent's resume flag needs the id; the controller refuses with this same sentence (session_mode_no_conversation), and
   // as there, an old machine is named first.
   if (to === 'terminal' && !session.acpSessionId) return no('This session has no saved conversation yet, so it cannot move to the agent’s TUI.')
+  // A switch stops the chat's process, and the work an ended turn left running with it.
+  if (session.structured && held) return no('Work the agent started is still running in the background. Wait for it to finish, then switch.')
   if (session.structured && busy) return no('Wait for the agent to finish or answer what it is asking.')
   return { to, enabled: true, why: '' }
 }

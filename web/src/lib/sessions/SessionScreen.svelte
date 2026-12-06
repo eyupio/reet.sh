@@ -238,7 +238,9 @@
   let switchAsk = $state<{ to: 'terminal' | 'chat'; trust?: { detail: string } } | null>(null), switchOpener: HTMLElement | null = null
   const modeSwitching = $derived(!!switching[session.id])
   const chatIsBusy = $derived(chatBusy ?? (session.attention === 'working' || session.attention === 'waiting'))
-  const switchState = $derived(switchModeState(session, machineCaps, chatIsBusy))
+  // A turn that ended while work it started still runs: the open chat says so, else the last list read does.
+  const chatHeld = $derived(insightChat?.connection === 'open' ? insightChat.status.state === 'idle' && (insightChat.status.background ?? 0) > 0 : heldWork(session))
+  const switchState = $derived(switchModeState(session, machineCaps, chatIsBusy, chatHeld))
   const tuiName = (to: 'terminal' | 'chat') => to === 'chat' ? 'Gaffer' : terminalLabel
   const canSwitch = $derived(switchState.enabled && !modeSwitching && !busy)
   const whyNot = $derived(switchWhy(switchState, switching[session.id] ? tuiName(switching[session.id]) : undefined, busy))

@@ -327,6 +327,17 @@ test('switchModeState: the inactive TUI button, enabled or with the reason it is
   for (const [name, s, c, busy, want] of rows) assert.deepEqual(switchModeState(s, c, busy), want, name)
 })
 
+test('switchModeState: a chat holding work its ended turn started waits, and says what is running', () => {
+  const caps = { protocolVersion: 1, os: 'linux', osUser: 'dev', terminalEnabled: true, healthEnabled: true, readiness: 'ready', acp: true, acpHistory: true, sessionMode: true }
+  const chat = { id: 's', agentId: 'a', title: 'Chat', state: 'running', createdAt: 1, updatedAt: 1, exitCode: null, tool: 'opencode', structured: true, acpSessionId: 'ses_abc' }
+  const HELD = 'Work the agent started is still running in the background. Wait for it to finish, then switch.'
+  assert.deepEqual(switchModeState(chat, caps, false, true), { to: 'terminal', enabled: false, why: HELD })
+  assert.deepEqual(switchModeState(chat, caps, true, true), { to: 'terminal', enabled: false, why: HELD })
+  assert.deepEqual(switchModeState(chat, caps, false, false), { to: 'terminal', enabled: true, why: '' })
+  // Only a chat is watched for held work: the TUI side of a session is not.
+  assert.equal(switchModeState({ ...chat, structured: false }, caps, false, true).enabled, true)
+})
+
 test('switchWhy: the switch always says why it cannot be used now', () => {
   const off = { to: 'terminal', enabled: false, why: 'Only a running session can switch.' }
   const on = { to: 'terminal', enabled: true, why: '' }

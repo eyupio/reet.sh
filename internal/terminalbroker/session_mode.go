@@ -14,6 +14,8 @@ var (
 	// ErrSessionModeBusy means a turn is running or an approval or question
 	// is waiting, here or on the machine; nothing was switched.
 	ErrSessionModeBusy = errors.New("Wait for the agent to finish or answer what it is asking, then switch.")
+	// ErrSessionModeHeld means the chat's turn ended while work it started still runs; a switch would stop that work.
+	ErrSessionModeHeld = errors.New("Work the agent started is still running in the background. Wait for it to finish, then switch.")
 	// ErrSessionModeUnsupported means the machine did not negotiate
 	// session-mode-v1, so it was not asked.
 	ErrSessionModeUnsupported = errors.New("Update reet on this machine to switch between Gaffer and the agent’s TUI.")
@@ -91,18 +93,25 @@ func (b *Broker) releaseSwitch(uid int64, session string) {
 	b.mu.Unlock()
 }
 
-// chatBusy reports whether the controller's ring for a chat shows a running
-// turn, a pending approval or a waiting question.
-func (b *Broker) chatBusy(uid int64, session string) bool {
+// chatBusy is the refusal for a chat whose ring shows a running turn, a pending
+// approval or a waiting question (ErrSessionModeBusy), or an ended turn whose
+// work still runs (ErrSessionModeHeld); nil when the chat is idle.
+func (b *Broker) chatBusy(uid int64, session string) error {
 	b.mu.Lock()
 	l := b.chats[chatKey{uid, session}]
 	b.mu.Unlock()
 	if l == nil {
-		return false
+		return nil
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.running || len(l.pending) > 0 || len(l.questions) > 0
+	switch {
+	case l.running || len(l.pending) > 0 || len(l.questions) > 0:
+		return ErrSessionModeBusy
+	case l.lastState == "background":
+		return ErrSessionModeHeld
+	}
+	return nil
 }
 
 // SwitchSessionMode moves a running session of a chat agent between Gaffer
@@ -162,8 +171,10 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if err := b.switchReady(uid, s, to, caps.Capabilities); err != nil {
 		return err
 	}
-	if s.Structured && b.chatBusy(uid, session) {
-		return ErrSessionModeBusy
+	if s.Structured {
+		if err := b.chatBusy(uid, session); err != nil {
+			return err
+		}
 	}
 	in := terminalproto.SessionMode{To: to, Tool: s.Tool, Dir: s.Dir, Yolo: s.Yolo, ACPSessionID: s.ACPSessionID,
 		Trust: trust && to == terminalproto.SessionModeChat}

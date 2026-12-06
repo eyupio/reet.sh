@@ -256,6 +256,28 @@ func TestSwapRefusedWhileTurnRunning(t *testing.T) {
 	}
 }
 
+func TestSwapRefusedWhileTheEndedTurnLeftWorkRunning(t *testing.T) {
+	h, proc, _ := testChatHost(t)
+	sw, shells := openSwapChat(t, h)
+	held := &heldChat{fakeChat: proc, held: 1}
+	h.sup.mu.Lock()
+	h.sup.sessions[swapSession].process = held
+	h.sup.mu.Unlock()
+	if h.idle(swapSession) {
+		t.Fatal("a chat holding work its turn left running reads as idle")
+	}
+	if _, err := sw.swap(t.Context(), "request-swap-000001", swapSession, toTerminal(h.sup.opts.Home)); !errors.Is(err, terminalhost.ErrOperationConflict) {
+		t.Fatalf("err = %v", err)
+	}
+	if shells.createCount() != 0 {
+		t.Fatal("a terminal was started")
+	}
+	held.held = 0
+	if !h.idle(swapSession) {
+		t.Fatal("a chat whose held work ended still blocks the swap")
+	}
+}
+
 func TestSwapRefusedWithPendingApproval(t *testing.T) {
 	h, proc, _ := testChatHost(t)
 	sw, shells := openSwapChat(t, h)

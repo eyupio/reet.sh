@@ -442,6 +442,8 @@ func TestSessionModeEndpointMapsRefusals(t *testing.T) {
 		// prompt starts a chat turn first, so the controller itself knows the
 		// chat is busy.
 		prompt bool
+		// held ends a turn with work it started still running, which a switch would stop.
+		held bool
 		// wire is true when the refusal comes from the machine; every other
 		// refusal is decided by the controller and must not reach it.
 		wire bool
@@ -453,6 +455,7 @@ func TestSessionModeEndpointMapsRefusals(t *testing.T) {
 		ends bool
 	}{
 		{name: "busy decided by the controller", prompt: true, target: "terminal", status: 409, code: "session_mode_busy"},
+		{name: "held work decided by the controller", held: true, target: "terminal", status: 409, code: "session_mode_busy"},
 		{name: "busy", wire: true, target: "terminal", reply: terminalproto.Result{Code: terminalproto.Conflict}, status: 409, code: "session_mode_busy"},
 		{name: "no session", plain: true, target: "chat", status: 409, code: "session_mode_no_session"},
 		{name: "unsupported", caps: func(c *terminalproto.Capabilities) { c.SessionMode = false }, target: "terminal", status: 409, code: "session_mode_unsupported"},
@@ -500,6 +503,13 @@ func TestSessionModeEndpointMapsRefusals(t *testing.T) {
 					t.Fatalf("prompt: %d %s", code, body)
 				}
 			}
+			if c.held {
+				for _, ev := range []terminalproto.ACPEvent{{Kind: "status", State: "working"}, {Kind: "status", State: "idle", Background: 1}} {
+					if err := f.peer.Receive(terminalproto.Message{Version: 1, RequestID: terminalbroker.ID(), SessionID: session, Generation: f.peer.Generation, Body: &ev}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			before, err := f.st.TerminalSessionFor(f.uid, session)
 			if err != nil {
 				t.Fatal(err)
@@ -529,6 +539,9 @@ func TestSessionModeEndpointMapsRefusals(t *testing.T) {
 			}
 			if c.ends && after.State == terminalproto.Running {
 				t.Fatalf("the machine ended the session but the row runs: %+v", after)
+			}
+			if c.held && out["error"] != "Work the agent started is still running in the background. Wait for it to finish, then switch." {
+				t.Fatalf("held sentence: %s", body)
 			}
 			if c.code == "session_mode_ended" && out["error"] != "The session could not be switched and has ended. Start a new session or continue it with history." {
 				t.Fatalf("ended sentence: %s", body)

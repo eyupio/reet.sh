@@ -172,7 +172,7 @@ func TestSwitchBackToChatIsNotSeededBusy(t *testing.T) {
 			if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeChat, true); err != nil {
 				t.Fatal(err)
 			}
-			if b.chatBusy(uid, s.ID) {
+			if b.chatBusy(uid, s.ID) != nil {
 				t.Fatal("an empty replay left the chat busy from stale row fields")
 			}
 			if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {

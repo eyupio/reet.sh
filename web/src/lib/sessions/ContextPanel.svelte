@@ -28,9 +28,11 @@
   import type { ChatProgressState } from '../gafferProgress'
   import { activeFollowGoal } from './stageActions'
 
-  let { session, host, status, project, skills, now, chat, chatProgress, supported = false, locked = false, docked = false, onterminal, onkeydown, onclose, id }: {
+  let { session, host, status, project, skills, now, chat, chatProgress, usageNote = '', supported = false, locked = false, docked = false, onterminal, onkeydown, onclose, id }: {
     session: TerminalSession; host: string; status: FleetCard['status'] | undefined
     project: string; skills: FleetCard['skills'] | null | undefined; now: number; chat?: ChatState; chatProgress?: ChatProgressState; supported?: boolean
+    /** Said where the usage figure would be when the machine's reet cannot report one. */
+    usageNote?: string
     /** The machine's owner locked it: reet reads nothing there and says so, in the place it says the machine is away. */
     locked?: boolean
     /** The panel sits beside the terminal: it has a resize separator and its own collapse control. */
@@ -216,7 +218,7 @@
           {#if !chat || (chat.connection === 'connecting' && !chatProgress?.ended)}<p class="gaffer-loading">Loading session updates…</p>{/if}
         </div>
       {/if}
-      <OverviewTab {id} {session} {host} {status} {project} {skills} {now} {chat} {usage} {supported} {workspace} {github} checking={!!pending.github || !!$pullReadingIds[session.id]} base={github?.pull?.base} remote={workspace?.remote || github?.remote} {pending} {errors} {docked} following={following} {unfollowBusy} onunfollow={unfollow} {onterminal} onpick={pick} onfull={() => pick('github')} />
+      <OverviewTab {id} {session} {host} {status} {project} {skills} {now} {chat} {usage} {usageNote} {supported} {workspace} {github} checking={!!pending.github || !!$pullReadingIds[session.id]} base={github?.pull?.base} remote={workspace?.remote || github?.remote} {pending} {errors} {docked} following={following} {unfollowBusy} onunfollow={unfollow} {onterminal} onpick={pick} onfull={() => pick('github')} />
     {:else if !supported}
       {#if tab === 'changes'}<section aria-label="Changed files"><h3>Changed files</h3>{#if !session.worktreePath}<p class="empty">Update reet on this machine to inspect changes in the checkout.</p>{:else if !target}<p class="empty">reet can't name this worktree, so its changes aren't listed here.</p>{:else if legacyList}<p><span class="total">{legacyList.total}</span> changed files</p><ul class="legacy-files">{#each legacyList.shown as path}<li>{path}</li>{/each}</ul>{#if legacyList.more}<p class="quiet">and {legacyList.more} more not listed.</p>{/if}{:else}<p class="empty">{legacyFailed ? "Couldn't read the changed files just now." : 'Checking…'}</p>{/if}{#if target}<button class="secondary" disabled={legacyBusy} aria-busy={legacyBusy} onclick={() => void readLegacy()}>Refresh changed files</button>{/if}</section>{:else}<p class="empty">Update reet on this machine to use {tab === 'github' ? 'GitHub status' : 'read-only file browsing'}.</p>{/if}
     {:else}

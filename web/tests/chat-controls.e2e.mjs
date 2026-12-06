@@ -56,7 +56,7 @@ try {
  const model = page.getByRole('button', { name: /^Model:/ })
  await expect(model).toBeEnabled()
  // The context figure is shown, and goes with a model change although no turn runs.
- await expect(page.getByText('Context 80% left').first()).toBeVisible()
+ await expect(page.locator('[data-chat-usage]')).toContainText('Context 80% left')
  await model.click()
  await page.getByRole('listbox', { name: 'Model', exact: true }).getByRole('option', { name: 'provider/two', exact: true }).click()
  await expect.poll(() => controls.model).toBe('provider/two')

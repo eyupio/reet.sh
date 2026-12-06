@@ -44,7 +44,7 @@ async function open(width=1600,theme='dark', supported=true, hold=null, opts={})
   [`/api/v2/terminal/sessions/${second.id}/inspect`]:inspect,
   '/api/v2/terminal/status':{configured:true,available:true,reason:''},
   // `box.locked` is the machine's owner locking it while the session is open: not ready, locked, still connected.
-  '/api/v2/terminal/machines':()=>({machines:[{...machine,ready:!box.locked,locked:box.locked,capabilities:{...caps,inspect:supported,locked:box.locked}}]}),
+  '/api/v2/terminal/machines':()=>({machines:[{...machine,ready:!box.locked,locked:box.locked,capabilities:{...caps,inspect:supported,locked:box.locked,...(opts.reports?{acpUsage:true}:{})}}]}),
   // `box.offline` makes the next health read say the machine stopped reporting, as a machine that went away would.
   '/api/v2/machines/health':()=>({serverNow:Date.now(),machines:[{...machine,state:box.offline?'disconnected':'connected',connection:{connected:!box.offline,reportFresh:!box.offline,reportAt:Date.now(),contactAt:Date.now(),missedProbes:0,reconnects:0,path:'direct'}}]}),
   // Counted, so a test can tell that the workspace read its session list again.
@@ -164,13 +164,15 @@ try {
  {
   const answer={reported:true,inputTokens:1300,outputTokens:250,cachedTokens:5000,contextUsed:90000,contextSize:200000,updatedAt:Date.now()}
   const tops={}
-  for(const [name,usage,text,low] of [
+  for(const [name,usage,text,low,reports=true] of [
    ['nothing reported',null,'Usage: not reported yet',false],
+   // A reet too old to report usage says to update, in the line's own place.
+   ['an older reet',null,'Update reet on studio to see usage.',false,false],
    ['context left',()=>answer,'Usage: Context 55% left',false],
    ['nearly full',()=>({...answer,contextUsed:180000}),'Usage: Context 10% left',true],
    ['tokens only',()=>({...answer,contextUsed:0,contextSize:0}),'Usage: 1,550 tokens',false],
   ]) for(const [theme,width] of [['dark',1600],['light',375]]){
-   const {page,context,panel,errors}=await open(width,theme,true,null,{usage})
+   const {page,context,panel,errors}=await open(width,theme,true,null,{usage,reports})
    const line=panel.locator('.usage-line')
    await expect(line).toContainText(text)
    if(usage)await expect(line).toHaveAttribute('title',/OpenCode reports .* context window free|OpenCode reports this chat has used 1,550 tokens/)

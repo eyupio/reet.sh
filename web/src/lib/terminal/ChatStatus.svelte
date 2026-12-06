@@ -5,7 +5,7 @@
   import type { PlanEntry } from '../agentAccounts'
   import PlanMeters from '../PlanMeters.svelte'
 
-  let { chat, dir = '', agent = 'Agent', usage = null, plan = [], planNow = Date.now(), replayed, ended, sessionFailed, reattaching, heldSince = 0 }: ChatProgressState & { chat: ChatState; dir?: string; agent?: string; usage?: ChatUsageView | null; plan?: PlanEntry[]; planNow?: number; heldSince?: number } = $props()
+  let { chat, dir = '', agent = 'Agent', usage = null, usageNote = '', plan = [], planNow = Date.now(), replayed, ended, sessionFailed, reattaching, heldSince = 0 }: ChatProgressState & { chat: ChatState; dir?: string; agent?: string; usage?: ChatUsageView | null; usageNote?: string; plan?: PlanEntry[]; planNow?: number; heldSince?: number } = $props()
   const view = $derived(gafferProgress(chat, dir, replayed, ended, agent, sessionFailed, reattaching))
   const attention = $derived(view.phase === 'approval' || view.phase === 'question')
   // The turn has ended: a spinner means the agent's turn, so held work gets the hollow ring instead.
@@ -38,6 +38,8 @@
       {#if usage.percentLeft !== null}<span class="usage-meter" aria-hidden="true"><span style:width={`${usage.percentLeft}%`}></span></span>{/if}
       <span>{usage.label}</span><span class="vh">. {usage.detail}</span>
     </span>
+  {:else if usageNote}
+    <span class="usage note" title={usageNote} data-usage-note>{usageNote}</span>
   {/if}
   {#if plan.length}
     <!-- What is left of the agent's plan: its mark and the window with the least left. Hover says every window; a click opens them with their resets. -->
@@ -61,6 +63,8 @@
   .usage { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .counts + .usage, .usage + .usage { margin-left: 0; padding-left: 8px; border-left: 1px solid var(--line-soft); }
   .usage.low { color: var(--warn); }
+  /* A reet too old to report usage says so, quietly; it gives way before anything else on the line does. */
+  .usage.note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .usage-meter { display: block; width: 36px; height: 3px; border-radius: 2px; background: var(--line-soft); overflow: hidden; }
   .usage-meter > span { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
   .usage.low .usage-meter > span { background: var(--warn); }
@@ -69,7 +73,7 @@
   /* The detail gives way on a narrow line, except while work is held: then it is how the person knows they may type. */
   @container chat-status (max-width: 620px) { .detail { display: none; } .held .detail { display: inline; flex: 1 1 auto; } }
   .conversation-status.held { flex-wrap: wrap; }
-  @container chat-status (max-width: 420px) { .usage-meter { display: none; } }
+  @container chat-status (max-width: 420px) { .usage-meter, .usage.note { display: none; } }
   /* On a desktop the floating Ask Gaffer circle sits over this line's right-hand end, above the composer. Keep the
      figures out from under it; the circle is not shown beside a docked details panel, on a phone or on a touch tablet. */
   @media (min-width: 768px) and (not (pointer: coarse)) {

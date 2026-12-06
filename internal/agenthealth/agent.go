@@ -1592,6 +1592,8 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		ACPProviderKeep: acp && cfg.acpLiveControls && cfg.acpProvider && cfg.acpProviderKeep,
 		ACPCommands:     acp && cfg.acpLiveControls && cfg.acpCommands,
 		ACPPreviews:     acp && cfg.acpPreviews,
+		// Only on a connection that negotiated acp-usage-v2: an older controller's strict decoder would refuse the field.
+		ACPUsage: acp && cfg.acpUsageV2,
 		// Only when a descriptor lists a mode, so the flag never appears without one.
 		ACPAgentMode: acp && cfg.acpAgentMode && anyModes(chatAgents),
 		// Only when a descriptor lists another option, so the flag never appears

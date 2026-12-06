@@ -14,6 +14,7 @@
   import type { RunMember } from '../projects'
   import { chatWay, headerMeta, offlineSentence, switchModeState, switchWhy, terminalWay, worktreeTargetOf } from '../sessions'
   import { toolName } from '../agentLaunch'
+  import { usageUpdateNote } from '../chatUsage'
   import { CATALOGUE } from '../catalogue'
   import YoloDialog from '../launch/YoloDialog.svelte'
   import { yoloSwitchTitle } from '../launch/yoloWording'
@@ -540,7 +541,7 @@
       <div class="side-terminal" data-keeps-focus>{@render side()}</div>
     {:else}
       {#key session.id}
-        <ContextPanel {session} {host} {status} {project} {skills} {now} chat={insightChat} chatProgress={insightProgress} supported={!!machineCaps?.inspect} locked={lockedHere}
+        <ContextPanel {session} {host} {status} {project} {skills} {now} chat={insightChat} chatProgress={insightProgress} usageNote={usageUpdateNote(machineCaps, host)} supported={!!machineCaps?.inspect} locked={lockedHere}
           docked={docked}
           onterminal={() => { closeSheet(); void tick().then(() => stage?.querySelector<HTMLElement>('.xterm-helper-textarea, textarea.composer-input')?.focus()) }}
           id={panelId} onkeydown={panelKey} onclose={() => void collapseDetails()} />

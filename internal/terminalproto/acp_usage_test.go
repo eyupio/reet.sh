@@ -1,6 +1,7 @@
 package terminalproto
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -63,5 +64,28 @@ func TestACPUsageWithoutV2FieldsEncodesAsBefore(t *testing.T) {
 		if strings.Contains(string(data), key) {
 			t.Fatalf("%s on a v1 report: %s", key, data)
 		}
+	}
+}
+
+// A machine says it reports usage with ACPUsage, so the browser can tell "reports nothing yet" from "cannot report".
+// It stands on chats and on acp-usage-v2, the feature this field arrived with, so it is never claimed without both.
+func TestACPUsageCapabilityNeedsChatsAndTheUsageFeature(t *testing.T) {
+	c := Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "dev", TerminalEnabled: true, TerminalControl: true, ACP: true, ACPUsage: true, Readiness: Ready}
+	if c.ValidateFor(ACPFeature) == nil || c.ValidateFor(ACPFeature+","+ACPUsageFeature) == nil {
+		t.Fatal("a usage claim was accepted without acp-usage-v2")
+	}
+	if err := c.ValidateFor(ACPFeature + "," + ACPUsageFeature + "," + ACPUsageV2Feature); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("a stored claim is read back by what it claims: %v", err)
+	}
+	c.ACP = false
+	if c.ValidateFor(ACPFeature+","+ACPUsageFeature+","+ACPUsageV2Feature) == nil || c.Validate() == nil {
+		t.Fatal("a usage claim was accepted without chats")
+	}
+	data, err := json.Marshal(Capabilities{ACPUsage: true})
+	if err != nil || !strings.Contains(string(data), `"acpUsage":true`) {
+		t.Fatalf("wire name %s %v", data, err)
 	}
 }

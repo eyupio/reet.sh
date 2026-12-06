@@ -835,3 +835,26 @@ func TestAWorktreeAFactoryPipelineWorksInIsNotRemoved(t *testing.T) {
 		t.Fatal("after the pipeline finished", code, raw)
 	}
 }
+
+// What a machine says about reporting usage reaches the browser, and a machine that does not say it stays silent, so
+// the browser can tell a reet that reports nothing yet from one that cannot report.
+func TestTerminalUsageCapabilityReachesTheWeb(t *testing.T) {
+	caps := launchCaps("claude")
+	caps.ACP, caps.ACPUsage = true, true
+	f := launchAPIFixture(t, caps)
+	// The workspace reads the machine list; the machines page reads the health one.
+	if code, _, raw := f.do(t, f.cookie, "GET", "/api/v2/terminal/machines", nil); code != 200 || !strings.Contains(raw, `"acpUsage":true`) {
+		t.Fatal("terminal machines", code, raw)
+	}
+	r := httptest.NewRequest("GET", "/api/v2/machines/health", nil)
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: f.cookie})
+	w := httptest.NewRecorder()
+	f.srv.ServeHTTP(w, r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"acpUsage":true`) {
+		t.Fatal("machine health", w.Code, w.Body.String())
+	}
+	old := launchAPIFixture(t, launchCaps("claude"))
+	if _, _, raw := old.do(t, old.cookie, "GET", "/api/v2/terminal/machines", nil); strings.Contains(raw, `"acpUsage"`) {
+		t.Fatal("old machine reported usage", raw)
+	}
+}

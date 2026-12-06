@@ -24,11 +24,13 @@
   import type { ChatUsageView } from '../chatUsage'
 
   // The panel owns reading and polling; the Overview only shows what it is handed, so it can grow cards without touching either.
-  let { id, session, host, status, project, skills, now, chat, usage = null, supported, workspace, github, checking, base, remote, pending, errors, docked = false, following = null, unfollowBusy = false, onterminal, onunfollow, onpick, onfull }: {
+  let { id, session, host, status, project, skills, now, chat, usage = null, usageNote = '', supported, workspace, github, checking, base, remote, pending, errors, docked = false, following = null, unfollowBusy = false, onterminal, onunfollow, onpick, onfull }: {
     id: string; session: TerminalSession; host: string; status: FleetCard['status'] | undefined
     project: string; skills: FleetCard['skills'] | null | undefined; now: number; chat?: ChatState; supported: boolean
     /** What the chat's agent has reported using, worded for a line; null when it has said nothing. */
     usage?: ChatUsageView | null
+    /** Said in the usage line's place when the machine's reet cannot report usage at all. */
+    usageNote?: string
     workspace: SessionInsight | null; github: SessionInsight | null; checking: boolean; base?: string; remote?: string; pending: Record<string, boolean>; errors: Record<string, string>
     /** The panel sits beside the session; otherwise it is a sheet over it, which a filled composer must not stay behind. */
     docked?: boolean
@@ -127,7 +129,7 @@
   <!-- With no real start time there is nothing to say, and the line keeps its height empty. -->
   <p class="run-line one-line">{#if runText}<time datetime={startedIso} title={startedFull}>{runText}</time>{/if}</p>
   <!-- A chat says what its agent has used, or that it has said nothing yet; the line always has its height, so nothing below it moves when a figure arrives. A terminal session reports none, so it has no line. -->
-  {#if session.structured}<p class="usage-line one-line" class:low={usage?.low} title={usage?.detail}>Usage: {#if usage}{usage.label}<span class="vh">. {usage.detail}</span>{:else}not reported yet{/if}</p>{/if}
+  {#if session.structured}<p class="usage-line one-line" class:low={usage?.low} title={usage?.detail}>{#if usage}Usage: {usage.label}<span class="vh">. {usage.detail}</span>{:else if usageNote}{usageNote}{:else}Usage: not reported yet{/if}</p>{/if}
 </section>
 <div class="stage-slot"><StageTracker {id} {stages} {now} onsession={() => onterminal?.()} onfix={fix} onfollow={follow} {following} {unfollowBusy} {onunfollow} terminal={!session.structured} note={fixNote} stale={attention ? '' : githubMarker} /></div>
 <div class="pull-slot"><PullCard {id} {pull} {placeholder} {now} {onfull} stale={githubMarker} /></div>

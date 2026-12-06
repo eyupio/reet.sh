@@ -190,6 +190,9 @@ type Capabilities struct {
 	ACPModel        bool `json:"acpModel,omitempty"`
 	ACPLiveControls bool `json:"acpLiveControls,omitempty"`
 	ACPPreviews     bool `json:"acpPreviews,omitempty"`
+	// ACPUsage says the machine reports what a chat's agent used. It is sent only on a connection that negotiated
+	// acp-usage-v2 with chats, so a browser can tell a machine that reports nothing yet from one whose reet cannot.
+	ACPUsage        bool `json:"acpUsage,omitempty"`
 	ACPStartOptions bool `json:"acpStartOptions,omitempty"`
 	// EffortLevels is set on a connection that negotiated effort-levels-v1:
 	// a terminal launch may then carry a level beyond low, medium and high.
@@ -296,6 +299,9 @@ func (c Capabilities) Validate() error {
 	if c.ACPPreviews {
 		features = append(features, ACPPreviewsFeature)
 	}
+	if c.ACPUsage {
+		features = append(features, ACPUsageV2Feature)
+	}
 	if c.ACPStartOptions {
 		features = append(features, ACPStartOptionsFeature)
 	}
@@ -400,6 +406,9 @@ func (c Capabilities) ValidateFor(features string) error {
 	}
 	validPreviews := c.ACP && SupportsACPPreviews(features)
 	if c.ACPPreviews && !validPreviews {
+		return ErrInvalid
+	}
+	if c.ACPUsage && !(c.ACP && ParseFeatures(features).Has(ACPUsageV2Feature)) {
 		return ErrInvalid
 	}
 	validStartOptions := SupportsACPStartOptions(features) && c.ACPLiveControls

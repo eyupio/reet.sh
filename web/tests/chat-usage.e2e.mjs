@@ -48,6 +48,44 @@ try {
  await expect.poll(() => reads).toBeGreaterThan(0)
  await expect(line).toHaveCount(0)
 
+ // A machine whose reet does not say it reports usage is told to update, in the status line and in the Overview, because
+ // nothing it sends can ever fill them. One that does say so has only nothing to report yet, and is not told to update.
+ const note = page.locator('.conversation-status [data-usage-note]'), overview = page.locator('.usage-line')
+ await expect(note).toHaveText('Update reet on usage-machine to see usage.')
+ await expect(overview).toHaveText('Update reet on usage-machine to see usage.')
+ for (const theme of ['light', 'dark']) {
+  await page.evaluate(theme => { document.documentElement.dataset.theme = theme }, theme)
+  await expect.poll(() => page.evaluate(() => {
+   const strip = document.querySelector('.conversation-status').getBoundingClientRect(), chip = document.querySelector('[data-usage-note]').getBoundingClientRect()
+   return chip.left >= strip.left && chip.right <= strip.right + 0.5 && chip.top >= strip.top && chip.bottom <= strip.bottom + 0.5
+  }), { message: `the update note inside the status line, ${theme}` }).toBe(true)
+  expect(await note.evaluate(node => parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(14)
+  if (process.env.REET_UI_SCREENSHOTS) await page.screenshot({ path: `${process.env.REET_UI_SCREENSHOTS}/chat-usage-update-${theme}-1360.png` })
+ }
+ // On a narrow line the note gives way, and nothing spills past the page.
+ await page.setViewportSize({ width: 390, height: 900 })
+ await expect(page.getByLabel('Conversation status')).toBeVisible()
+ await expect(note).toBeHidden()
+ await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
+ await page.setViewportSize({ width: 1360, height: 900 })
+ machine.capabilities.acpUsage = true
+ await open()
+ await expect(page.getByLabel('Conversation status')).toBeVisible()
+ await expect.poll(() => reads).toBeGreaterThan(0)
+ await expect(note).toHaveCount(0)
+ await expect(overview).toHaveText('Usage: not reported yet')
+ // A figure that did arrive is shown whatever the machine says about itself, and the note steps aside for it.
+ machine.capabilities.acpUsage = false
+ usage = { reported: true, inputTokens: 10, outputTokens: 5, cachedTokens: 0, contextUsed: 0, contextSize: 0, updatedAt: now }
+ await open()
+ await expect(line).toContainText('15 tokens')
+ await expect(note).toHaveCount(0)
+ await expect(overview).toContainText('Usage: 15 tokens')
+ machine.capabilities.acpUsage = true
+ usage = none
+ await open()
+ await expect(line).toHaveCount(0)
+
  // The turn ends and the agent has reported: the line appears without a reload.
  await status('working')
  const before = reads

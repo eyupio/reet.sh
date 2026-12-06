@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 var (
@@ -298,6 +300,10 @@ func skillStateItemTx(tx *sql.Tx, uid int64, id string) (skillStateItem, error) 
 	return it, err
 }
 
+// skillNameFold is the form of a name machines compare: lower case after
+// Unicode composition, as the connector's skillKey does.
+func skillNameFold(name string) string { return strings.ToLower(norm.NFC.String(name)) }
+
 // skillNameTakenTx compares names as machines do, in Go: SQL lower() leaves a
 // letter such as É alone, so "École" and "école" would both be let in.
 func skillNameTakenTx(tx *sql.Tx, uid int64, itemType, name, except string) (bool, error) {
@@ -311,7 +317,7 @@ func skillNameTakenTx(tx *sql.Tx, uid int64, itemType, name, except string) (boo
 		if err = rows.Scan(&other); err != nil {
 			return false, err
 		}
-		if strings.ToLower(other) == strings.ToLower(name) {
+		if skillNameFold(other) == skillNameFold(name) {
 			return true, nil
 		}
 	}

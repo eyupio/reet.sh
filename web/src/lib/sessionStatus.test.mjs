@@ -75,3 +75,12 @@ test('reet stopping waiting reads as its own outcome, with how long ago the turn
   assert.equal(stopsWaitingIn(now - 20 * 60_000, now), 'stops waiting in 10 min')
   assert.equal(stopsWaitingIn(now - 29.5 * 60_000, now), 'stops waiting soon')
 })
+
+test('the interface a session is open in: Chat or Terminal for an agent, nothing for a plain shell', () => {
+  const { interfaceWord } = await_module
+  assert.equal(interfaceWord({ tool: 'opencode', structured: true }), 'Chat')
+  assert.equal(interfaceWord({ tool: 'opencode', structured: false }), 'Terminal')
+  assert.equal(interfaceWord({ tool: 'claude' }), 'Terminal')
+  assert.equal(interfaceWord({ tool: undefined, structured: undefined }), '')
+  assert.equal(interfaceWord({ structured: true }), 'Chat')
+})

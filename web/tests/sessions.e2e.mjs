@@ -1375,6 +1375,51 @@ try {
   await context.close()
  }
 
+ // Which interface a session is in: one mark, the word Chat or Terminal, beside its name in the Sessions list, the workspace's
+ // sessions panel and Home's list. A plain shell has none. It never moves the name off a row or the page sideways.
+ if (run('every list says whether a session is a chat or a terminal')) {
+  for (const [width,height,theme,touch] of [[1280,900,'light',false],[390,844,'dark',true]]) {
+   const phone = width <= 650
+   const {context,page,errors} = await open({width,height,theme,touch,sessions:[...sessions(), ...opencodeSessions()],machines:switchMachines(),chat:true,sessionFocus:phone ? false : 'default'})
+   const noSideways = async where => expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${where} at ${width}px does not scroll sideways`).toBe(true)
+   const marked = async (row, word, where) => {
+    await expect(row.locator('.iface'), `${where}: ${word} mark`).toHaveText(word)
+    await expect(row.locator('.iface')).toBeVisible()
+    const [mark, line] = [await row.locator('.iface').boundingBox(), await row.boundingBox()]
+    expect(mark.x + mark.width, `${where}: mark inside the row at ${width}px`).toBeLessThanOrEqual(line.x + line.width + 1)
+   }
+   // The Sessions list.
+   await page.goto(`${base}/sessions?view=list`)
+   await expect(rows(page).first()).toBeVisible()
+   await marked(rows(page).filter({hasText:'Chat about the store'}), 'Chat', 'Sessions list')
+   await marked(rows(page).filter({hasText:'Chat moved to the OpenCode TUI'}), 'Terminal', 'Sessions list')
+   await marked(rows(page).filter({hasText:'Refactor the store layer'}), 'Terminal', 'Sessions list')
+   await expect(rows(page).filter({hasText:'Shell'}).locator('.iface')).toHaveCount(0)
+   await expect(rows(page).filter({hasText:'Chat about the store'}).locator('.title')).toHaveText('Chat about the store')
+   await noSideways('Sessions list')
+   // Home's list.
+   await page.goto(`${base}/`)
+   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Continue working',exact:true}).click()
+   const flight = page.getByRole('region',{name:'Continue working',exact:true})
+   const more = flight.getByRole('button',{name:/^Show \d+ more/})
+   if (await more.count()) await more.click()
+   await marked(flight.locator('li[data-status]').filter({hasText:'Chat about the store'}), 'Chat', 'Home')
+   await marked(flight.locator('li[data-status]').filter({hasText:'Refactor the store layer'}), 'Terminal', 'Home')
+   await noSideways('Home')
+   // The workspace's sessions panel, docked on a desktop and a drawer on a phone; its row's name says it too.
+   await page.goto(`${base}/sessions?agent=a1&session=s9`)
+   if (phone) await page.locator('.workspace-actions').getByRole('button',{name:/^(Sessions|Show sessions)/}).click()
+   const side = page.getByRole('navigation',{name:'Terminal sessions'})
+   await marked(side.locator('button.session-row').filter({hasText:'Chat about the store'}), 'Chat', 'Sessions panel')
+   await marked(side.locator('button.session-row').filter({hasText:'Refactor the store layer'}), 'Terminal', 'Sessions panel')
+   await expect(side.locator('button.session-row').filter({hasText:'Chat about the store'})).toHaveAccessibleName(/, chat, /)
+   await expect(side.locator('button.session-row strong').filter({hasText:'Chat about the store'})).toHaveText('Chat about the store')
+   await noSideways('Sessions panel')
+   expect(errors).toEqual([])
+   await context.close()
+  }
+ }
+
  // D2: each session has its own switch in flight; one held on the machine never drops another's.
  if (run('a switch on one session does not hold another')) {
   const {context,page,errors,box} = await open({sessions:[...sessions(), ...opencodeSessions()], machines:switchMachines(), chat:true})

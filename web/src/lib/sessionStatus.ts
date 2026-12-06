@@ -77,6 +77,12 @@ export const STOPPED_LINE = 'Work it started may still be running.'
 /** The full sentence a held session's short label stands for, for a tooltip and assistive technology. */
 export const HELD_SENTENCE = 'Turn ended; work it started is still running.'
 
+/** Which interface an agent session is open in, as every list says it: its chat, or its agent's own terminal. A plain
+ *  shell has no choice to show. */
+export function interfaceWord(session: Pick<TerminalSession, 'tool' | 'structured'>): 'Chat' | 'Terminal' | '' {
+  return session.structured ? 'Chat' : session.tool ? 'Terminal' : ''
+}
+
 /** A compact name for the colour family, where a row has no room for stateWord's full sentence ("Waiting for you"). */
 export function statusLabel(status: SessionStatus, held = false, stopped = false): string {
   return status === 'working' && held === true ? 'In background'

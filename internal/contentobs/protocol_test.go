@@ -34,3 +34,14 @@ func TestReportRejectsAmbiguousOrUnboundedObservations(t *testing.T) {
 		})
 	}
 }
+
+func TestValidScopeAcceptsEveryScannedAgent(t *testing.T) {
+	for _, agent := range []string{"claude", "agents", "cursor", "codex", "opencode", "pi", "antigravity", "copilot"} {
+		if !ValidScope(agent, "") {
+			t.Fatalf("%s is not a valid scope", agent)
+		}
+	}
+	if ValidScope("gemini", "") {
+		t.Fatal("an unknown agent is a valid scope")
+	}
+}

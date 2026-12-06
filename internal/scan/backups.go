@@ -143,10 +143,16 @@ func validBackupDate(date string) bool {
 // returns where it went. A symlink moves as a symlink. A path comes back with
 // an error when the backup is whole but the original is still partly there.
 func backupSkill(folder, name string, now time.Time) (string, error) {
+	return backupSkillFrom(filepath.Join(folder, name), folder, name, now)
+}
+
+// backupSkillFrom is backupSkill for a copy of folder/name that has been
+// moved to src: the backup goes, and is named and recorded, exactly as that
+// copy's would have been.
+func backupSkillFrom(src, folder, name string, now time.Time) (string, error) {
 	if !validBackupName(name) {
 		return "", fmt.Errorf("refusing to back up %q: not a plain skill name", name)
 	}
-	src := filepath.Join(folder, name)
 	if _, err := os.Lstat(src); err != nil {
 		return "", err
 	}

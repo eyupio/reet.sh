@@ -9,7 +9,7 @@ const dataUrl = code => `data:text/javascript;base64,${Buffer.from(code).toStrin
 const install = dataUrl(compile('../install.ts'))
 const skills = dataUrl(compile('../skills/skillsPage.ts').replace(/(['"])\.\.\/install\1/, JSON.stringify(install)))
 const page = await import(dataUrl(compile('./syncPage.ts').replace(/(['"])\.\.\/skills\/skillsPage\1/, JSON.stringify(skills))))
-const { ago, groupActivity, activityText, machineLine, pageSentence, ledeText } = page
+const { ago, groupActivity, activityText, machineLine, pageSentence, ledeText, reachText } = page
 
 const now = Date.UTC(2026, 10, 19, 12, 0, 0)
 const min = 60_000, hour = 60 * min, day = 24 * hour
@@ -83,4 +83,12 @@ test('activity names the skill and every machine that did the same', () => {
   assert.deepEqual(one('found'), { lead: 'Found ', name: 'askme', rest: ' on 3 machines. Waiting for you on Skills.' })
   assert.deepEqual(one('retrying'), { lead: 'Asked 3 machines to try ', name: 'askme', rest: ' again.' })
   assert.deepEqual(one('failed', 'Busy.'), { lead: '', name: 'askme', rest: ' failed on 3 machines: Busy.' })
+})
+
+test('a machine says which agents its skills reach', () => {
+  const reach = [{ tool: 'claude', label: 'Claude Code', state: 'reached', note: '' }, { tool: 'codex', label: 'Codex', state: 'reached', note: '' },
+    { tool: 'antigravity', label: 'Antigravity', state: 'not', note: 'Needs AGY 1.5.16 or newer; this machine has 1.5.0.' }]
+  assert.deepEqual(reachText(reach), { reaches: 'Reaches Claude Code and Codex.', notes: ['Antigravity: Needs AGY 1.5.16 or newer; this machine has 1.5.0.'] })
+  assert.deepEqual(reachText([]), { reaches: '', notes: [] })
+  assert.deepEqual(reachText([{ tool: 'opencode', label: 'OpenCode', state: 'partly', note: 'Only in a terminal.' }]), { reaches: '', notes: ['OpenCode: Only in a terminal.'] })
 })

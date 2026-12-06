@@ -78,6 +78,8 @@ func (s AgentStatus) Problems() []string {
 	}
 	both := s.CycleError + " " + s.PrivateError
 	switch {
+	case strings.Contains(both, "this account is read-only"):
+		lines = append(lines, "The account that enrolled this machine is read-only on the controller now, so the machine can no longer follow its library. Ask an owner or admin to give that account a write role.")
 	case strings.Contains(both, "401"), strings.Contains(both, "403"), strings.Contains(both, "revoked"):
 		lines = append(lines, "The controller is refusing this machine. Its token or enrolment was probably removed or replaced: check Machines in the web app, then connect again with reet agent enroll.")
 	case strings.Contains(both, "no such host"), strings.Contains(both, "connection refused"), strings.Contains(both, "timeout"), strings.Contains(both, "deadline"):

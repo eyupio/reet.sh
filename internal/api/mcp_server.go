@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/eyupio/reet.sh/internal/store"
 )
 
 // Generated from the stdio server by `cd mcp && npm run export-tools`.
@@ -85,6 +87,10 @@ func (s *server) hostedMCP(api http.Handler) http.Handler {
 			}
 		})
 		for _, tool := range mcpToolDefinitions {
+			// A Factory stage's own connection sees the two skill tools and nothing else.
+			if access.Connection.Kind == store.MCPSessionKind && !mcpSessionTool(tool.Name) {
+				continue
+			}
 			if mcpWorkerTool(tool.Name) && !access.canWrite() {
 				continue
 			}
@@ -516,6 +522,9 @@ func (s *server) executeMCPSync(ctx context.Context, api http.Handler, access mc
 }
 
 func (s *server) executeMCP(ctx context.Context, api http.Handler, access mcpAccess, origin, name string, args map[string]any) (map[string]any, error) {
+	if access.Connection.Kind == store.MCPSessionKind && !mcpSessionTool(name) {
+		return nil, errSessionToolRefused
+	}
 	if mcpBuddyTool(name) {
 		return s.executeMCPBuddy(access, name, args)
 	}

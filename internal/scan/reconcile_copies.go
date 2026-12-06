@@ -11,7 +11,10 @@ import (
 // copyDigest is a copy's digest over all its files, and over all but the files
 // an operating system or an interpreter leaves in folders on its own, which no
 // one put in the skill. Either matching reet's digest makes the copy reet's.
-type copyDigest struct{ all, sans string }
+//
+// why says in words what stopped the copy being read, and is empty when it was
+// read or the reason is not known.
+type copyDigest struct{ all, sans, why string }
 
 func (c copyDigest) is(digest string) bool {
 	return digest != "" && (c.all == digest || c.sans == digest)
@@ -31,7 +34,11 @@ func osFile(p string) bool {
 func readCopyDigest(dir string) copyDigest {
 	m, err := skillbundle.Scan(dir, skillbundle.Limits{})
 	if err != nil || !m.Complete {
-		return copyDigest{}
+		c := copyDigest{}
+		if len(m.Issues) > 0 {
+			c.why = skillbundle.IssueWords(m.Issues[0].Code, m.Issues[0].Path)
+		}
+		return c
 	}
 	c := copyDigest{all: m.Digest, sans: m.Digest}
 	kept := make([]skillbundle.File, 0, len(m.Files))

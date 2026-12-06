@@ -402,6 +402,32 @@ func (p *Peer) adoptLateChat(session string, changed *terminalproto.SessionChang
 	p.b.resetSwitchedAgentMode(p.key.uid, s)
 }
 
+// adoptLateTerminal settles a chat row the machine reports running with no
+// agent session id, on a connection that negotiated session-mode-v1 and
+// acp-history-v1: a chat there always reports its id, so the machine runs the
+// agent's TUI (a switch to it answered late, or a restart that kept the TUI a
+// cut-short switch had started). The reconcile applies the same rule
+// (adoptSessionMode). Closed rows and the stored id are never touched, and
+// nothing is changed while a switch of the session is in flight.
+func (p *Peer) adoptLateTerminal(session string, changed *terminalproto.SessionChanged) {
+	// A shell's every report comes here: one with no chat ring is no chat row's, and costs no read.
+	if changed.State != terminalproto.Running || changed.ACPSessionID != "" || !p.b.chatExists(p.key.uid, session) || p.b.switchInFlight(p.key.uid, session) {
+		return
+	}
+	s, err := p.b.st.TerminalSessionFor(p.key.uid, session)
+	if err != nil || s.AgentID != p.key.agent || s.State != terminalproto.Running || !s.Structured || s.ACPSessionID == "" {
+		return
+	}
+	caps, err := p.b.st.RemoteCapabilitiesFor(p.key.uid, p.key.agent)
+	if err != nil || caps.Generation != p.Generation || !caps.Capabilities.SessionMode || !caps.Capabilities.ACPHistory {
+		return
+	}
+	if p.b.st.SetTerminalStructuredFor(p.key.uid, session, false) != nil {
+		return
+	}
+	p.b.closeChat(p.key.uid, session)
+}
+
 // resetSwitchedAgentMode stores the mode a chat opened by a switch really
 // starts in: the adapter ignores the mode the row was last left in.
 func (b *Broker) resetSwitchedAgentMode(uid int64, s store.TerminalSession) {

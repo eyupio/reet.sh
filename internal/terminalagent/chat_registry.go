@@ -565,6 +565,17 @@ func (s *chatSupervisor) settleSwap(rec chatRecord) {
 		switch state {
 		case swapTUIRuns:
 			s.registry.remove(rec.ID)
+			s.mu.Lock()
+			s.endSettleLocked(rec.ID)
+			link := s.link
+			s.mu.Unlock()
+			if link != nil {
+				// While hidden the session was reported as it was, which for a swap to the TUI is the chat;
+				// the controller follows a running report with no agent session id (adoptLateTerminal). With
+				// no connection, the next one's reconcile reports the TUI.
+				_ = link.send(s.ctx, terminalproto.Message{Version: terminalproto.Version, RequestID: newID(), SessionID: rec.ID,
+					Generation: link.generation, Body: &terminalproto.SessionChanged{State: terminalproto.Running}})
+			}
 			return
 		case swapTUIGone:
 			s.resumeChat(rec)

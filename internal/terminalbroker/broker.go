@@ -544,6 +544,8 @@ func (p *Peer) observe() {
 		if err == nil {
 			// A switch to chat whose answer came after its call gave up.
 			p.adoptLateChat(m.SessionID, s)
+			// A chat row whose machine runs the agent's TUI instead.
+			p.adoptLateTerminal(m.SessionID, s)
 			p.noteQuestion(m.SessionID, s.State, s.TerminalQuestion)
 		}
 		if err == nil && s.ACPSessionID != "" {

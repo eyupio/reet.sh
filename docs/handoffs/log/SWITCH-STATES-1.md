@@ -32,8 +32,10 @@ What changed.
   session id) before its replay, and on a link that attaches later before anything buffered and before the link goes
   live (`flush`); the controller adopts the row in `Peer.Receive` order (`adoptLateChat`, the same rule the observation
   loop applies later) when no earlier observation of that session waits, so the replay finds its ring. A chat event for
-  a session nobody announced is still dropped. Nothing is added to the wire and the controller follows the machine
-  through its existing reconcile.
+  a session nobody announced is still dropped. While hidden, a swap to the TUI is reported as the chat it was; when the
+  settle keeps the TUI the connector reports it running with no agent session id, and the controller makes a chat row
+  whose machine reports that a terminal (`adoptLateTerminal`, the rule the reconcile already applies). Nothing is added
+  to the wire and the controller follows the machine through its existing reconcile.
 - **A saved prompt's agent, model and effort (PRE-7).** The launch bar and the backlog composer now apply them as the
   Start dialog did, through the shared helpers `suggestedAgent` and `suggestedOptions` in
   `web/src/lib/terminal/prompts.ts`: only what the person has not chosen, and an effort only where the agent offers it.

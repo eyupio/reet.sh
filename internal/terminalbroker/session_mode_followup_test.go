@@ -832,3 +832,43 @@ func TestAnnouncedChatOnANewConnectionKeepsItsReplay(t *testing.T) {
 		t.Fatalf("replay on a new connection: %+v", snapshot)
 	}
 }
+
+// A machine restarted mid switch from a chat to its TUI reports the session as
+// the chat while it checks tmux. When it finds the TUI running it says so with
+// a running report that carries no agent session id: the row follows, as a
+// reconcile would make it, so it never shows a chat the machine does not run.
+func TestASettledSwitchThatKeepsTheTUIMakesTheRowATerminal(t *testing.T) {
+	b, p, uid, agent, machine := switchFixture(t, true)
+	s := switchChat(t, b, uid, agent)
+	machine.mu.Lock()
+	machine.sessions = []terminalproto.SessionSnapshot{{ID: s.ID, Title: "Chat", State: terminalproto.Running, ACPSessionID: switchACPID}}
+	machine.mu.Unlock()
+	if err := p.Synchronize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !row(t, b, uid, s.ID).Structured {
+		t.Fatal("the hidden switch was not reported as the chat")
+	}
+	if err := p.Receive(terminalproto.Message{Version: 1, RequestID: ID(), SessionID: s.ID, Generation: p.Generation,
+		Body: &terminalproto.SessionChanged{State: terminalproto.Running}}); err != nil {
+		t.Fatal(err)
+	}
+	if !eventually(t, func() bool { return !row(t, b, uid, s.ID).Structured }) {
+		t.Fatal("the row still shows a chat beside the TUI the machine kept")
+	}
+	if b.chatExists(uid, s.ID) {
+		t.Fatal("the chat's ring was left beside the TUI")
+	}
+	if got := row(t, b, uid, s.ID); got.ACPSessionID != switchACPID || got.State != terminalproto.Running {
+		t.Fatalf("row %+v", got)
+	}
+	// A later settle that finds the TUI gone reopens the chat and announces
+	// it: the row reported as a terminal becomes the chat again.
+	if err := p.Receive(terminalproto.Message{Version: 1, RequestID: ID(), SessionID: s.ID, Generation: p.Generation,
+		Body: &terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: switchACPID}}); err != nil {
+		t.Fatal(err)
+	}
+	if !row(t, b, uid, s.ID).Structured || !b.chatExists(uid, s.ID) {
+		t.Fatal("the reopened chat was not adopted")
+	}
+}

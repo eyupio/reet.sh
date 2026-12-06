@@ -446,6 +446,23 @@ func TestInterruptedSwapKeepsTheTerminalThatRuns(t *testing.T) {
 			if tmux.sessions[swapSession].State != terminalproto.Running {
 				t.Fatalf("the TUI was touched: %+v", tmux.sessions)
 			}
+			// The controller, told while the swap was hidden that the session
+			// is the chat, is told it runs as the TUI: running, no agent session id.
+			waitUntil(t, "the TUI reported", func() bool {
+				r.out.mu.Lock()
+				defer r.out.mu.Unlock()
+				for _, m := range r.out.msgs {
+					if b, ok := m.Body.(*terminalproto.SessionChanged); ok && m.SessionID == swapSession && b.State == terminalproto.Running && b.ACPSessionID == "" {
+						return true
+					}
+				}
+				return false
+			})
+			if r.sup.hold(swapSession) {
+				r.sup.unhold(swapSession)
+			} else {
+				t.Fatal("the session is still hidden after it was reported")
+			}
 		})
 	}
 }

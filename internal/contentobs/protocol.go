@@ -70,7 +70,7 @@ func ValidText(v string, limit int) bool {
 }
 func ValidScope(agent, project string) bool {
 	switch agent {
-	case "claude", "agents", "cursor", "codex", "opencode":
+	case "claude", "agents", "cursor", "codex", "opencode", "pi", "antigravity", "copilot":
 	default:
 		return false
 	}

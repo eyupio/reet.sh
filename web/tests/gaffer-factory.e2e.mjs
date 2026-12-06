@@ -716,6 +716,43 @@ try {
       expect(box.writes).toEqual([]);expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
+  // The plan step lists the skills each stage will carry before the person approves: a pinned skill, then the empty line.
+  for(const [width,theme] of [[1280,'light'],[390,'dark'],[1280,'dark'],[390,'light']]){
+    const box={writes:[],checks:[]}
+    let pinned=true
+    const check=request=>{
+      const input=request.postDataJSON();box.checks.push(input)
+      return {pipelines:[{title:'Export API',stages:[{stage:'code',skills:[]},{stage:'review',skills:pinned?[{id:'library:0123456789abcdef',name:'Tenant boundary'}]:[]}]}]}
+    }
+    const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:width<500,terminalMachines:machines,routes:{...routesFor({...box,who:[]}),'/api/v2/gaffer/outcomes':{outcomes:[]},'/api/v2/gaffer/outcomes/check':check}})
+    try {
+      const page=w.page
+      await page.goto(base+'/factory')
+      await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
+      const outcome=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill('Ship CSV export for billing.')
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p1')
+      await outcome.getByRole('button',{name:'Write the plan myself',exact:true}).click()
+      await outcome.getByRole('textbox',{name:'Pipeline 1 title',exact:true}).fill('Export API')
+      await outcome.getByRole('textbox',{name:'Pipeline 1 prompt',exact:true}).fill('Build the CSV export. Raise a pull request. Do not merge.')
+      const skills=outcome.getByRole('region',{name:'Skills each stage will carry',exact:true})
+      await expect(skills.getByRole('heading',{name:'Skills each stage will carry',exact:true})).toBeVisible()
+      await expect(skills.getByRole('listitem')).toHaveText(['Export API · Review: Tenant boundary'])
+      await expect(skills).toContainText('Change a stage’s skills on its pipeline once the work has started.'.replace('’',"'"))
+      expect(box.checks.length).toBeGreaterThan(0)
+      expect(box.checks[box.checks.length-1]).toMatchObject({objective:'Ship CSV export for billing.',confirmed:true,projectId:'p1'})
+      expect(box.checks[box.checks.length-1]).not.toHaveProperty('requestId')
+      expect(await outcome.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+      await skills.scrollIntoViewIfNeeded()
+      await outcome.screenshot({path:`${shots}/plan-skills-${width}-${theme}.png`})
+      // Nothing carries a skill: the line says so.
+      pinned=false
+      await outcome.getByRole('textbox',{name:'Pipeline 1 prompt',exact:true}).fill('Build the CSV export. Raise a pull request. Do not merge it.')
+      await expect(skills.getByText('No stage carries a skill.',{exact:true})).toBeVisible()
+      await expect(skills.getByRole('listitem')).toHaveCount(0)
+      expect(box.writes).toEqual([]);expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
   // How Gaffer works is set once for the account: looking after sessions is pre-approved, and pipelines do not merge by themselves, until changed.
   {
     const box={writes:[],merges:[],reviews:[],added:[],retries:[],moved:[],modes:[],told:[],back:[],who:[],crews:[]}

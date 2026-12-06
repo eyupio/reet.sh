@@ -136,7 +136,17 @@ func (s *Store) SkillBuddyRecordsFor(uid int64, scope string) ([]SkillBuddyRecor
 // prompt contained it. A restarted stage points to its replacement session.
 // Prepared does not mean the agent followed the instructions.
 func (s *Store) SkillBuddyPreparedFor(uid int64, scope, session string) error {
-	_, err := s.db.Exec(`UPDATE skill_buddy_choices SET session_id=?,state='prepared',at=? WHERE user_id=? AND scope=? AND state IN ('selected','prepared')`, session, now(), uid, scope)
+	_, err := s.db.Exec(`UPDATE skill_buddy_choices SET session_id=?,state='prepared',at=? WHERE user_id=? AND scope=? AND state IN ('selected','prepared','sent')`, session, now(), uid, scope)
+	return err
+}
+
+// SkillBuddySentFor marks the receipt of a skill a stage holds as sent to the
+// session that was running when it was chosen: the stage keeps it for its next
+// start, and the running session was told it. Sent is not prepared: only an
+// opening prompt makes it that, and the next start does. It changes nothing for
+// a skill with no receipt or one that was taken off.
+func (s *Store) SkillBuddySentFor(uid int64, scope, skill, session string) error {
+	_, err := s.db.Exec(`UPDATE skill_buddy_choices SET session_id=?,state='sent',at=? WHERE user_id=? AND scope=? AND skill_id=? AND state IN ('selected','prepared','sent')`, session, now(), uid, scope, skill)
 	return err
 }
 

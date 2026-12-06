@@ -58,6 +58,10 @@ type resolved struct {
 	score int
 }
 
+// PinnedReason is the reason Resolve gives a skill chosen by a pin, so a caller
+// can tell a pin from a tag match.
+const PinnedReason = "Pinned for this work."
+
 // Resolve picks the skills for one context from what the person explicitly
 // prefers. It is pure: no storage, network, clock, random or model. Pins win
 // over favourites, favourites over other tag matches, and Recommend is only
@@ -107,7 +111,7 @@ func Resolve(ctx MatchContext, catalogue []Skill, prefs SkillPreferences) Resolu
 			}
 		}
 		if sel >= 0 {
-			sk.Reason = "Pinned for this work."
+			sk.Reason = PinnedReason
 			add(resolved{sk: sk, class: 0, sel: sel, score: score[id]})
 		}
 	}

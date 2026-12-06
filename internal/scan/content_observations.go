@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -90,6 +91,12 @@ func collectContentObservations(ctx context.Context, c agentConfig, g contentobs
 	seen := map[string]bool{}
 	count := 0
 	remaining := contentobs.MaxScanBytes
+	// reet's own links join its skills folders, so a link is read only when it
+	// ends inside one of them (resolved, in case the home is behind a link).
+	var skillRoots []string
+	for _, d := range homeDirs {
+		skillRoots = append(skillRoots, resolvePath(filepath.Join(c.Home, d.Dir)))
+	}
 	for _, dir := range append([]string{c.Home}, c.Projects...) {
 		if ctx.Err() != nil {
 			break
@@ -138,13 +145,23 @@ func collectContentObservations(ctx context.Context, c agentConfig, g contentobs
 					// full allowance (plus the overflow probe); refund only complete scans.
 					allowance := min(skillbundle.MaxBytes, remaining-1)
 					remaining -= allowance + 1
-					m, err := skillbundle.Scan(filepath.Join(root, name), skillbundle.Limits{TotalBytes: allowance, FileBytes: allowance})
+					target := filepath.Join(root, name)
+					if li, lerr := os.Lstat(target); lerr == nil && li.Mode()&os.ModeSymlink != 0 {
+						if real, rerr := filepath.EvalSymlinks(target); rerr == nil && linksWithin(real, skillRoots) {
+							target = real
+						}
+					}
+					m, err := skillbundle.Scan(target, skillbundle.Limits{TotalBytes: allowance, FileBytes: allowance})
 					v.Complete = m.Complete
 					v.Digest = m.Digest
 					v.Files = len(m.Files)
 					v.Bytes = m.TotalBytes
 					if err == nil {
 						remaining += allowance + 1 - m.TotalBytes
+					} else if endedAtTheRoot(m) {
+						// No file was opened, so nothing was read to pay for.
+						remaining += allowance + 1
+						scope.Complete = false
 					} else {
 						scope.Complete = false
 					}
@@ -162,4 +179,28 @@ func collectContentObservations(ctx context.Context, c agentConfig, g contentobs
 		}
 	}
 	return out
+}
+
+// linksWithin says whether real, a fully resolved path, lies inside one of the
+// resolved skills folders, and is not the folder itself.
+func linksWithin(real string, roots []string) bool {
+	for _, r := range roots {
+		if within(real, r) && !samePath(real, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// endedAtTheRoot says whether a scan stopped at the skill's root, before
+// opening any file.
+func endedAtTheRoot(m skillbundle.Manifest) bool {
+	if len(m.Issues) != 1 || m.Issues[0].Path != "." {
+		return false
+	}
+	switch m.Issues[0].Code {
+	case "root_not_regular_directory", "root_unavailable", "root_missing", "platform_unsupported":
+		return true
+	}
+	return false
 }

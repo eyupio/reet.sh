@@ -177,6 +177,9 @@ func TestFakeACP(t *testing.T) {
 			if scenario == "no-images" {
 				capabilities = map[string]any{"promptCapabilities": map[string]bool{"image": false}}
 			}
+			if scenario == "mcp-http" {
+				capabilities["mcpCapabilities"] = map[string]bool{"http": true}
+			}
 			reply(message.ID, map[string]any{"protocolVersion": protocol, "agentInfo": map[string]string{"name": name, "version": version},
 				"agentCapabilities": capabilities, "_meta": map[string]any{"steering": map[string]bool{"supported": strings.HasPrefix(scenario, "live-controls")}}})
 			if codexLoginScenario {
@@ -348,6 +351,14 @@ func TestFakeACP(t *testing.T) {
 			// Reet must never initiate a login flow. Fail immediately if it does.
 			os.Exit(2)
 		case "session/new":
+			if strings.HasPrefix(scenario, "mcp-") {
+				// The MCP servers this start was given, for the test to read.
+				var params struct {
+					MCPServers json.RawMessage `json:"mcpServers"`
+				}
+				_ = json.Unmarshal(message.Params, &params)
+				_ = os.WriteFile(os.Getenv("ACP_ORPHAN_FILE")+".mcp", params.MCPServers, 0o600)
+			}
 			if scenario == "codex-auth-required" || scenario == "codex-other-error" || scenario == "other-auth-required" {
 				code, text := -32000, "Authentication required"
 				if scenario == "codex-other-error" {
@@ -2921,5 +2932,30 @@ func TestAGiveUpDuringATurnIsSaidAtItsEnd(t *testing.T) {
 	}
 	if last.Code != terminalproto.ACPCodeUnwatched || last.Background != 0 {
 		t.Fatalf("the turn's end hid the give-up: %+v", last)
+	}
+}
+
+// A chat given reet's MCP server passes it to an agent whose initialize answer
+// says it takes an HTTP server, and passes none to one that does not.
+func TestStartPassesReetsMCPServerOnlyToAnAgentThatTakesIt(t *testing.T) {
+	t.Parallel()
+	entry := &terminalproto.SessionMCP{URL: "https://reet.example/mcp", Token: "reet_mcp_" + strings.Repeat("b", 43)}
+	for scenario, want := range map[string]string{
+		"mcp-http": `[{"headers":[{"name":"Authorization","value":"Bearer ` + entry.Token + `"}],"name":"reet","type":"http","url":"https://reet.example/mcp"}]`,
+		"mcp-none": `[]`,
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			opts, _ := options(t, scenario, testVersion)
+			opts.MCP = entry
+			session, err := Start(t.Context(), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			got, err := os.ReadFile(opts.Binary + ".pid.mcp")
+			if err != nil || string(got) != want {
+				t.Fatalf("mcpServers: %s %v", got, err)
+			}
+		})
 	}
 }

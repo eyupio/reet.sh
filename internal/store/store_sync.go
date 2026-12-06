@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"strings"
 
 	"github.com/eyupio/reet.sh/internal/contentobs"
 	"github.com/eyupio/reet.sh/internal/ref"
@@ -289,18 +290,19 @@ func GroupMachines(envs []SyncEnvironment) []Machine {
 	index := map[string]int{}
 	seen := map[string]map[string]bool{}
 	for _, env := range envs {
-		i, ok := index[env.Host]
+		key := strings.ToLower(env.Host)
+		i, ok := index[key]
 		if !ok {
 			i = len(out)
-			index[env.Host] = i
+			index[key] = i
 			out = append(out, Machine{Host: env.Host, Groups: []SyncEnvironment{}})
-			seen[env.Host] = map[string]bool{}
+			seen[key] = map[string]bool{}
 		}
 		out[i].Groups = append(out[i].Groups, env)
 		for _, skill := range env.Skills {
-			seen[env.Host][skill.ID] = true
+			seen[key][skill.ID] = true
 		}
-		out[i].SkillCount = len(seen[env.Host])
+		out[i].SkillCount = len(seen[key])
 	}
 	return out
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/syncproof"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 func TestMachineMergePreservesInventoriesAndAliases(t *testing.T) {
@@ -190,5 +191,48 @@ func TestTheStoredSecretHashIsWhatTheMachineComputesForItsProof(t *testing.T) {
 	}
 	if _, ok, _ := st.AgentSecretHash(agent.ID); ok {
 		t.Fatal("a disabled account's machine has a usable record")
+	}
+}
+
+func TestRemovingAMachineRemovesItsTranscripts(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	sess := createTerminal(t, s, uid, a, c)
+	_ = s.AppendTerminalChatEventFor(uid, sess.ID, 1, 1, []byte(`{"kind":"user","text":"hello"}`))
+	if ids, err := s.MachineAgentIDsFor(uid, "laptop"); err != nil || len(ids) != 1 || ids[0] != a.ID {
+		t.Fatal(ids, err)
+	}
+	if err := s.ForgetMachineFor(uid, "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	var events int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM terminal_chat_events WHERE user_id=?`, uid).Scan(&events)
+	if events != 0 {
+		t.Fatalf("transcript rows left behind: %d", events)
+	}
+}
+
+func TestEveryLiveSessionOfAMachineIsFoundBeyondTheListingCap(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	want := map[string]bool{}
+	for i := 0; i < 105; i++ {
+		got, created, err := s.ReserveTerminalCreateFor(uid, a.ID, syncID(), c.Generation, terminalproto.Create{Title: "Shell", Cols: 80, Rows: 24})
+		if err != nil || !created {
+			t.Fatal(err)
+		}
+		want[got.ID] = true
+	}
+	other, oc := terminalAgent(t, s, uid, "desktop")
+	createTerminal(t, s, uid, other, oc)
+	ids, err := s.LiveTerminalSessionIDsOn(uid, []string{a.ID})
+	if err != nil || len(ids) != len(want) {
+		t.Fatalf("found %d of %d: %v", len(ids), len(want), err)
+	}
+	for _, id := range ids {
+		if !want[id] {
+			t.Fatalf("session %s is not on the machine", id)
+		}
+	}
+	if listed, _ := s.TerminalSessionsFor(uid); len(listed) >= len(want) {
+		t.Fatalf("the listing is no longer capped (%d), so this test proves nothing", len(listed))
 	}
 }

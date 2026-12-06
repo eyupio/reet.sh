@@ -10,6 +10,7 @@
   import { controlSyncAgent, forgetMachine, getSyncState, loadSyncSkills, retryMachineSkills, UnauthorizedError, updateSyncAgent, type ReleaseInfo, type SyncAgent, type SyncMachine, type SyncSkills } from '../api'
   import { describeError } from '../contentReview'
   import { formatWhen } from '../time'
+  import { REMOVE_MACHINE_BODY } from '../machines'
   import { activityText, ago, agoInText, andList, groupActivity, ledeText, machineLine, pageSentence } from './syncPage'
 
   // Sync: one sentence for every machine, a row per machine and what the machines did lately. Each machine follows the
@@ -223,7 +224,7 @@
 </div>
 
 {#if removing}
-  <ConfirmDialog title={`Remove ${removing.host}?`} body="This removes its inventory reports and its enrolment, and ends its sessions and desk panes here. Files on the machine stay. Enrol it again to bring it back." confirmLabel="Remove machine" danger onconfirm={() => { const m = removing; removing = null; if (m) void remove(m) }} oncancel={() => (removing = null)} />
+  <ConfirmDialog title={`Remove ${removing.host}?`} body={REMOVE_MACHINE_BODY} confirmLabel="Remove machine" danger onconfirm={() => { const m = removing; removing = null; if (m) void remove(m) }} oncancel={() => (removing = null)} />
 {/if}
 
 {#if softwareOpen}<FleetSoftware onclose={() => (softwareOpen = false)} />{/if}

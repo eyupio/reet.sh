@@ -3,7 +3,11 @@ package api
 import (
 	"errors"
 	"math"
+	"sort"
+	"strings"
 	"time"
+
+	"github.com/eyupio/reet.sh/internal/store"
 )
 
 // mcpListMachines is reet_list_machines: one row per machine enrolled to the
@@ -27,12 +31,49 @@ func (s *server) mcpListMachines(access mcpAccess, args map[string]any) (map[str
 			}
 		}
 	}
+	// The Machines page's own reads: sync state by agent, and the names merged into each machine.
+	syncByAgent := map[string]store.SyncMachine{}
+	if machines, err := s.st.SyncMachinesFor(uid, time.Now()); err == nil {
+		for _, m := range machines {
+			syncByAgent[m.AgentID] = m
+		}
+	}
+	aliasesByHost := map[string][]string{}
+	if aliases, err := s.st.MachineAliasesFor(uid); err == nil {
+		for alias, host := range aliases {
+			if strings.EqualFold(alias, host) {
+				continue
+			}
+			aliasesByHost[strings.ToLower(host)] = append(aliasesByHost[strings.ToLower(host)], alias)
+		}
+	}
 	tenth := func(v float64) float64 { return math.Round(v*10) / 10 }
 	items := []any{}
 	for _, a := range agents {
 		row := map[string]any{"id": a.ID, "name": a.Host, "online": false, "locked": false, "paused": a.Paused, "terminal_access": false,
-			"version": a.Version, "commit": a.Commit, "last_seen": a.LastSeen, "live_sessions": live[a.ID]}
+			"version": a.Version, "commit": a.Commit, "last_seen": a.LastSeen, "live_sessions": live[a.ID],
+			"aliases": []string{}, "enrolled_via": a.EnrolledVia, "tools": []string{}, "chat_tools": []string{},
+			"sync": map[string]any{"online": false, "state": "", "failed": 0}}
+		if aliases := aliasesByHost[strings.ToLower(a.Host)]; len(aliases) > 0 {
+			sort.Strings(aliases)
+			row["aliases"] = aliases
+		}
+		if m, ok := syncByAgent[a.ID]; ok {
+			row["sync"] = map[string]any{"online": m.Online, "state": m.State, "failed": len(m.Failed)}
+		}
 		if caps, err := s.st.RemoteCapabilitiesFor(uid, a.ID); err == nil {
+			if len(caps.Capabilities.Tools) > 0 {
+				row["tools"] = caps.Capabilities.Tools
+			}
+			chat := []string{}
+			if caps.Capabilities.ACPAgents != nil {
+				for _, agent := range *caps.Capabilities.ACPAgents {
+					if agent.State == "available" {
+						chat = append(chat, agent.Tool)
+					}
+				}
+			}
+			row["chat_tools"] = chat
 			row["locked"] = caps.Capabilities.Locked
 			row["terminal_access"] = s.terminalEnabled() && caps.Capabilities.TerminalEnabled
 		}

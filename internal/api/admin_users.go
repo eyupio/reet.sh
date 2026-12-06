@@ -98,6 +98,7 @@ func (s *server) adminUserUpdate(w http.ResponseWriter, r *http.Request) {
 			ids, _ := s.st.UserSessionIDs(target.ID)
 			_ = s.st.DeleteUserSessions(target.ID)
 			_ = s.st.RevokeUserTokens(target.ID)
+			s.cutTokenMachines(target.ID)
 			s.endSessions(ids)
 		}
 		s.event(actor.ID, eventSource(r), "user-disable", "", map[string]any{"name": target.Name, "email": target.Email, "disabled": *in.Disabled})
@@ -120,11 +121,17 @@ func (s *server) adminUserDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ids, _ := s.st.UserSessionIDs(target.ID)
+	machines, _ := s.st.SyncAgentsFor(target.ID)
 	if err := s.st.DeleteUser(target.ID); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
 	s.endSessions(ids)
+	if s.terminals != nil {
+		for _, a := range machines {
+			s.terminals.Revoke(target.ID, a.ID)
+		}
+	}
 	s.eventRequest(r, "user-delete", "", map[string]any{"name": target.Name, "email": target.Email})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -169,6 +176,7 @@ func (s *server) adminUserReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.st.RevokeUserTokens(target.ID)
+	s.cutTokenMachines(target.ID)
 	s.eventRequest(r, "user-reset", "", map[string]any{"name": target.Name, "email": target.Email, "emailed": false})
 	writeJSON(w, 200, map[string]any{"password": password})
 }
@@ -192,6 +200,7 @@ func (s *server) adminUserRevoke(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	s.cutTokenMachines(target.ID)
 	s.eventRequest(r, "user-revoke", "", map[string]any{"name": target.Name, "email": target.Email})
 	w.WriteHeader(http.StatusNoContent)
 }

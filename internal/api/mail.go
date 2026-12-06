@@ -420,6 +420,7 @@ func (s *server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "that reset link is invalid, has expired, or has already been used. Ask for a new one")
 		return
 	}
+	s.cutTokenMachines(u.ID)
 	s.event(u.ID, eventSource(r), "password-reset", "", map[string]any{"name": u.Name, "email": u.Email})
 	s.emitPasswordChanged(u, time.Now())
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Your password changed. Every session was signed out, and every API token and MCP connection was revoked."})

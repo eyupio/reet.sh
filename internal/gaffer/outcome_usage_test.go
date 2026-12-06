@@ -148,3 +148,58 @@ func TestASecondSendBackStillHoldsTheFirstAttempt(t *testing.T) {
 		t.Fatalf("earlier usage after two send-backs = %+v", got)
 	}
 }
+
+// A pipeline's stage always starts a session of its own, so it is charged only what that session reports. Another
+// session of the account, with a long history before the pipeline began, is in no stage's figures.
+func TestAStageIsChargedOnlyWhatItsOwnSessionReported(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	uid := r.p.UserID
+	earlier := r.liveSession(t, "9")
+	if err := r.st.AddTerminalSessionUsage(uid, earlier, 900_000, 80_000, 700_000, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	created, err := r.s.CreateOutcome(uid, pipelineInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+	if code.SessionID == earlier {
+		t.Fatal("the pipeline took up a session that was already running")
+	}
+	stage := func(n int) store.GafferOutcomeStage {
+		o, err := r.s.Outcome(uid, created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o.Sessions[0].Stages[n]
+	}
+	if s := stage(0); s.AgentUsageReported || s.AgentInputTokens != 0 || s.AgentOutputTokens != 0 || s.AgentCachedTokens != 0 {
+		t.Fatalf("the first stage was charged before its session reported anything: %+v", s)
+	}
+	if err = r.st.AddTerminalSessionUsage(uid, code.SessionID, 1000, 200, 300, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if s := stage(0); !s.AgentUsageReported || s.AgentInputTokens != 1000 || s.AgentOutputTokens != 200 || s.AgentCachedTokens != 300 {
+		t.Fatalf("the first stage is not what its own session reported: %+v", s)
+	}
+
+	r.s.stageHandedOver(uid, code.ConversationID, "Committed.", "gaffer")
+	review := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 1 })
+	if s := stage(1); s.AgentUsageReported || s.AgentInputTokens != 0 {
+		t.Fatalf("the second stage was charged before its session reported anything: %+v", s)
+	}
+	if err = r.st.AddTerminalSessionUsage(uid, review.SessionID, 10, 2, 3, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	view, err := r.s.Outcome(uid, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in, out, cached := pipelineTokens(view.Sessions[0]); in != 1010 || out != 202 || cached != 303 {
+		t.Fatalf("the pipeline total is %d/%d/%d, want only its own sessions' 1010/202/303", in, out, cached)
+	}
+	if s := stage(1); s.AgentInputTokens != 10 || s.AgentOutputTokens != 2 || s.AgentCachedTokens != 3 {
+		t.Fatalf("the second stage is not what its own session reported: %+v", s)
+	}
+}

@@ -10,9 +10,11 @@
  import { chatToolName, TerminalError, setAgentMode, chatAnswer, chatCancel, chatQuestionAnswer, chatModel, machineModels, chatPrompt, chatURL, getSessionSkills, skillUsed, chatCommands, launchUpload, terminalClosed, type TerminalSession } from './api'
  import { addModelFavourite, ApiError, getProfile, listModelFavourites, saveProfile, setModelFavouriteDefault, setModelFavouriteDefaultEffort } from '../api'
  import { creditGuidance, sourceChoices, sourceLabel } from '../clineSource'
- import { defaultLabel, effortChoices, modelOptions, modelStatus, type MachineModels, type ModelFavourite } from '../models'
+ import { CATALOGUE } from '../catalogue'
+ import { defaultLabel, effortChoices, modelLabel, modelOptions, modelStatus, type MachineModels, type ModelFavourite } from '../models'
  import { modelSuggestions, validateModel } from '../agentLaunch'
  import SlotPicker, { type SlotOption } from '../launch/SlotPicker.svelte'
+ import { codexModesPredate2x } from '../launch/yoloWording'
 import Toast from '../Toast.svelte'
 import ConfirmDialog from '../ConfirmDialog.svelte'
 import Markdown from '../Markdown.svelte'
@@ -36,6 +38,7 @@ import { PromptMenu } from '../prompts/promptMenu.svelte'
 import { insertSkillPrompt, skillPromptFits } from '../skillPrompt'
 import { chatControls, chatSetting, chatEnqueue, chatUsage, type ChatControls } from './api'
 import { chatUsageView, type ChatUsage } from '../chatUsage'
+import { rememberChatUsage } from '../chatUsageStore'
 import { planEntries, type MachineAccounts } from '../agentAccounts'
 import { machinePlans, PLAN_REFRESH } from '../planLimits'
 import { applyInvocation, slashQuery, unknownCommand, nameClosed, unlistedLine, type ChatCommand, type SessionSkill, type SessionSkills } from './skills'
@@ -46,7 +49,7 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
  import { admitImages, createEchoes, createExpiry, createPictureHold, createQueueDrain, echoOf, imagesRefusal, MAX_CHAT_BYTES, messageProblem, previewsFor, QUEUE_NOTES, removePicture, revokePictures, shownAttachments, uploadPictures, type Picture } from './chatAttachments'
  import { loadModels, pollPlans } from './chatLoaders'
 
- let { session, project, planLimits = false, planHost = '', liveControls = false, uploadsSupported = false, uploadsOff = false, acpImages = false, acpModel = false, agentModes = [], onbusy, onstate, onnewchat, onterminal, terminal, newChatOff = false, locked = '', oncontinue, continueOff = false, reattach, onreattach, ontrustreattach, continuation }: { session: TerminalSession; project?: { name: string; dir: string; baseBranch?: string }; /** The session's machine reads agent sign-ins, so what is left of this agent's plan can be asked for. */ planLimits?: boolean; /** That machine's name, for the plan's details. */ planHost?: string; liveControls?: boolean; uploadsSupported?: boolean; uploadsOff?: boolean; acpImages?: boolean
+ let { session, project, planLimits = false, planHost = '', usageNote = '', liveControls = false, uploadsSupported = false, uploadsOff = false, acpImages = false, acpModel = false, agentModes = [], onbusy, onstate, onnewchat, onterminal, terminal, newChatOff = false, locked = '', oncontinue, continueOff = false, reattach, onreattach, ontrustreattach, continuation }: { session: TerminalSession; project?: { name: string; dir: string; baseBranch?: string }; /** The session's machine reads agent sign-ins, so what is left of this agent's plan can be asked for. */ planLimits?: boolean; /** That machine's name, for the plan's details. */ planHost?: string; /** Said in the status line, while the agent has reported nothing, when this machine's reet cannot report usage. */ usageNote?: string; liveControls?: boolean; uploadsSupported?: boolean; uploadsOff?: boolean; acpImages?: boolean
   /** Whether this agent descriptor permits a confirmed live model switch. */
   acpModel?: boolean
   /** The modes the machine lets this chat be switched between (empty when the agent offers none). */
@@ -133,7 +136,7 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
    if (selectedModel === previous) selectedModel = currentModel
    // A refused change leaves the picker on the model the session is really on.
    if (answer.error) { feedback = answer.error; selectedModel = currentModel }
-   else flash('Session setting updated.')
+   else { flash('Session setting updated.'); if (usageLife) void readUsage(session.id, usageLife.signal) } // a model or source set makes the controller forget the context size
   } catch (e) {
    runtime = null; currentModel = ''; selectedModel = previous
    feedback = e instanceof TerminalError ? e.message : 'The agent did not confirm that setting.'
@@ -165,8 +168,9 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
   catch (e) { modeOverride = ''; throw e }
  }
   const agentDefault = $derived(favourites.find(f => f.tool === tool && f.agentDefault)?.model ?? '')
-  // The level worth saving beside the default model: one this agent's launches take ("default" and the like are not).
-  const savableEffort = $derived(liveEffort && effortChoices(tool, true).includes(liveEffort.current) ? liveEffort.current : '')
+  // The level worth saving beside the default model: any set level this agent's chat or launches take ("default" is not one).
+  // The server keeps what it can; toggleDefault says when that is less than this.
+  const savableEffort = $derived(liveEffort && liveEffort.current && liveEffort.current !== 'default' && (CATALOGUE.find(a => a.id === tool)?.chatEffort !== false || effortChoices(tool, true).includes(liveEffort.current)) ? liveEffort.current : '')
   const savedEffort = $derived(favourites.find(f => f.tool === tool && f.agentDefault)?.effort ?? '')
   const selectedIsDefault = $derived(!!selectedModel.trim() && selectedModel.trim() === agentDefault && (!savableEffort || savableEffort === savedEffort))
   const selectedIsFavourite = $derived(favourites.some(f => f.tool === tool && f.model === selectedModel.trim()))
@@ -228,9 +232,15 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
    if (!wasDefault && !selectedIsFavourite) await addModelFavourite(tool, model)
    let answer = await setModelFavouriteDefault(tool, wasDefault ? '' : model)
    // Clearing the default clears its effort with it; making it saves the level this chat is running beside the model.
-   if (effort) answer = await setModelFavouriteDefaultEffort(tool, effort)
+   let refused = false
+   if (effort) {
+    try { answer = await setModelFavouriteDefaultEffort(tool, effort) }
+    catch (e) { if (e instanceof ApiError && e.code === 'invalid_effort') refused = true; else throw e }
+   }
    if (answer?.favourites) favourites = answer.favourites
-   flash(wasDefault ? `Cleared the default for ${tool}.` : `New ${tool} sessions use ${model}${effort ? ` at ${effort} effort` : ''}.`)
+   const kept = answer?.favourites?.find(f => f.tool === tool && f.agentDefault)?.effort ?? ''
+   if (!wasDefault && effort && (refused || kept !== effort)) flash(`Saved the model as the default. reet could not keep ${effort} as a default for ${toolName}.`)
+   else flash(wasDefault ? `Cleared the default for ${tool}.` : `New ${tool} sessions use ${model}${effort ? ` at ${effort} effort` : ''}.`)
   } catch (e) {
    flash(e instanceof ApiError ? e.message : 'Couldn’t update the agent default just now. Try again.', true)
   } finally { favouriteBusy = false }
@@ -422,9 +432,10 @@ function openLink() { const href = linkPrompt; linkPrompt = null; if (href) wind
  let usage = $state<ChatUsage | null>(null)
  const usageView = $derived(chatUsageView(usage, toolName))
  // What is left of this agent's plan, where its machine reads sign-ins: the same
- // figures as the machine's settings, beside the context left. The controller answers from the machine's last read.
+ // figures as the machine's settings, beside the context left, counting the windows that apply to this chat's model as the
+ // Factory does. The controller answers from the machine's last read.
  let plans = $state<MachineAccounts | null>(null), planClock = $state(Date.now())
- const planView = $derived(planEntries([{ host: planHost, answer: plans }], planClock).filter(entry => entry.tool === tool))
+ const planView = $derived(planEntries([{ host: planHost, answer: plans }], planClock, currentModel).filter(entry => entry.tool === tool))
  $effect(() => {
   const agentId = session.agentId
   plans = null
@@ -433,7 +444,7 @@ function openLink() { const href = linkPrompt; linkPrompt = null; if (href) wind
  })
  let usageLife: AbortController | undefined, usageStatus: ChatState['status'] | undefined
  async function readUsage(id: string, signal: AbortSignal) {
-  try { const answer = await chatUsage(id, signal); if (!signal.aborted) usage = answer } catch { /* keep the last figures */ }
+  try { const answer = await chatUsage(id, signal); if (!signal.aborted) { usage = answer; rememberChatUsage(id, answer) } } catch { /* keep the last figures */ }
  }
  $effect(() => {
   const id = session.id
@@ -810,7 +821,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  {#if feedback}<p class="notice bad" role="alert">{feedback}</p>{/if}
  <div class="log" role="log" bind:this={log} onscroll={onScroll}>
   {#if chat.items.length === 0}
-   <div class="empty"><h3>Ask {toolName} to change this project.</h3>{#if tool === 'codex'}<p>{toolName} runs commands inside its sandbox. It asks only when it wants to leave the sandbox, and in the mode where it decides for itself it may not ask at all. Choose the approvals mode below.</p>{:else}<p>It asks before it edits a file or runs a command. Allow once for one card, or allow that command or file for the rest of this session.</p>{/if}</div>
+   <div class="empty"><h3>Ask {toolName} to change this project.</h3>{#if tool === 'codex'}<p>{#if !agentModes?.length}{toolName} asks you according to its approvals mode. The modes show here once this machine reports them.{:else if codexModesPredate2x(agentModes)}{toolName} runs commands inside its sandbox. It asks only when it wants to leave the sandbox, and in the mode where it decides for itself it may not ask at all. Choose the approvals mode below.{:else}{toolName} starts read only and asks before it changes a file. In the mode where it decides for itself it may not ask at all. Choose the approvals mode below.{/if}</p>{:else}<p>It asks before it edits a file or runs a command. Allow once for one card, or allow that command or file for the rest of this session.</p>{/if}</div>
   {/if}
   {#each chat.items as item (item.key)}
    {#if item.kind === 'user'}
@@ -1007,7 +1018,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
    {/if}
   {/each}
  </div>
- <ChatStatus {chat} dir={session.dir} agent={toolName} usage={usageView} plan={planView} planNow={planClock} heldSince={session.heldSince} {...progressState} />
+ <ChatStatus {chat} dir={session.dir} agent={toolName} usage={usageView} usageNote={usage && !usageView ? usageNote : ''} plan={planView} planNow={planClock} heldSince={session.heldSince} {...progressState} />
  {#if ended && !reattaching}
   {#if liveControls}<ChatQueue sessionId={session.id} controls={null} active={false} />{/if}
   {#if unsent.length}
@@ -1094,8 +1105,8 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
      </div>{/if}
       {#if modelAvailable}<div class="model-controls" data-keeps-focus>
        <label for={`${session.id}-model`}>Chat model</label>
-       <button id={`${session.id}-model`} type="button" class="model-picker" title="Model for messages sent from Chat. Terminal has its own native model controls." bind:this={modelButton} aria-label={`Model: ${selectedModel.trim() || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={modelOpen} disabled={modelBlocked} onclick={() => modelOpen = !modelOpen}>
-        <span class="value">{selectedModel.trim() || 'Agent default'}</span>
+       <button id={`${session.id}-model`} type="button" class="model-picker" title="Model for messages sent from Chat. Terminal has its own native model controls." bind:this={modelButton} aria-label={`Model: ${modelLabel(selectedModel.trim()) || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={modelOpen} disabled={modelBlocked} onclick={() => modelOpen = !modelOpen}>
+        <span class="value">{modelLabel(selectedModel.trim()) || 'Agent default'}</span>
         {#if changingModel}<span class="chev" aria-hidden="true">…</span>{:else}<span class="chev" aria-hidden="true">▾</span>{/if}
        </button>
        <button type="button" class="star" class:on={selectedIsDefault} disabled={!selectedModel.trim() || favouriteBusy || chat.connection !== 'open'} aria-pressed={selectedIsDefault} aria-label={defaultLabel(tool, selectedModel.trim(), selectedIsDefault)} title={selectedIsDefault ? `Default for new ${tool} sessions${savedEffort ? ` (${savedEffort} effort)` : ''}. Click to clear.` : `Make this the default for new ${tool} sessions${savableEffort ? `, at ${savableEffort} effort` : ''}`} onclick={() => void toggleDefault()}>

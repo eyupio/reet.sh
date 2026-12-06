@@ -152,7 +152,7 @@ func askClaude(ctx context.Context, r *Reader, s signIn) allowance {
 		if w == nil || w.Utilization == nil {
 			return
 		}
-		limits = append(limits, terminalproto.AccountLimit{Kind: kind, Label: name, UsedPercent: percent(*w.Utilization), ResetsAt: rfc3339Millis(w.ResetsAt)})
+		limits = append(limits, terminalproto.AccountLimit{Kind: kind, Label: name, UsedPercent: r.percent("claude", *w.Utilization), ResetsAt: rfc3339Millis(w.ResetsAt)})
 	}
 	add(doc.FiveHour, terminalproto.AccountLimitSession, "")
 	add(doc.Week, terminalproto.AccountLimitWeek, "")

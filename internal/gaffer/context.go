@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/store"
-	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 const MaxContextBytes = 16 << 10
@@ -312,6 +311,15 @@ func contextText(text string, limit int) (string, bool) {
 	return text, true
 }
 
+// contextWorker names a session's agent for the snapshot: a known agent by its id, anything else "unknown".
+func contextWorker(tool string) string {
+	switch tool {
+	case "claude", "codex", "opencode", "cline", "antigravity", "copilot":
+		return tool
+	}
+	return "unknown"
+}
+
 // Read only controller-retained facts. No filesystem, live worker request,
 // GitHub request, transcript ingestion or raw tool payload is involved.
 func (s *Service) contextSnapshot(uid int64, session string, flags store.ContextFlags) (ContextSnapshot, error) {
@@ -337,11 +345,7 @@ func (s *Service) contextSnapshot(uid int64, session string, flags store.Context
 		return x, err
 	}
 	if flags.Status {
-		worker := row.Tool
-		if !terminalproto.ReviewedChatTool(worker) {
-			worker = "unknown"
-		}
-		x.Session = &ContextSession{ID: row.ID, State: string(row.State), Worker: worker, UpdatedAt: row.UpdatedAt}
+		x.Session = &ContextSession{ID: row.ID, State: string(row.State), Worker: contextWorker(row.Tool), UpdatedAt: row.UpdatedAt}
 	}
 	if flags.Status {
 		// The stages and their states are status, whatever else is shared.

@@ -18,6 +18,8 @@ type SessionDraft struct {
 	Tool      string `json:"tool"`
 	Model     string `json:"model"`
 	Effort    string `json:"effort"`
+	// Provider is Cline's billing source for a Gaffer chat; empty is Cline's own.
+	Provider string `json:"provider,omitempty"`
 	// Idea marks a placeholder that is only being remembered: it may have no
 	// prompt and can never be started until the flag is cleared.
 	Idea bool `json:"idea,omitempty"`

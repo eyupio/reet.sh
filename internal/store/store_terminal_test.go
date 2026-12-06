@@ -537,6 +537,32 @@ func TestStructuredClineSessionIDRecordsAndResumes(t *testing.T) {
 	}
 }
 
+func TestContinueFindsAChatThatEndedAsATerminal(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	id := "1793848855723_8zvJS_cli"
+	dir := "/home/tester/site"
+	got, _, err := s.ReserveTerminalCreateFor(uid, a.ID, syncID(), c.Generation, terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "cline", Structured: true, Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordTerminalACPSessionFor(uid, a.ID, got.ID, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ObserveTerminalStateFor(uid, a.ID, got.ID, c.Generation, terminalproto.Running, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Switched to its TUI, then ended there.
+	if err := s.SetTerminalStructuredFor(uid, got.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ObserveTerminalStateFor(uid, a.ID, got.ID, c.Generation, terminalproto.Exited, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.CanResumeACPToolSessionFor(uid, a.ID, "cline", id, dir); err != nil || !ok {
+		t.Fatalf("chat that ended as a terminal not resumable: %v %v", ok, err)
+	}
+}
+
 func TestStructuredACPSessionIDRecordsAndResumesOnlyClosed(t *testing.T) {
 	s, uid, a, c := terminalFixture(t)
 	id := "ses_fake000000000000000000000001"

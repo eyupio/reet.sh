@@ -22,3 +22,172 @@ func TestTerminalSessionUsageAddsTokensAndKeepsTheLastContextReport(t *testing.T
 		t.Fatal("negative usage was accepted")
 	}
 }
+
+func TestClearingContextKeepsTheTokenTotals(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err = st.migrateTerminalUsage(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.db.Exec(`INSERT INTO terminal_session_usage(user_id,session_id,input_tokens,output_tokens,cached_tokens,context_used,context_size,updated_at) VALUES(1,'s',10,5,2,300,1000,1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.ClearTerminalSessionContext(1, "s"); err != nil {
+		t.Fatal(err)
+	}
+	u, err := st.TerminalSessionUsageFor(1, "s")
+	if err != nil || u.ContextUsed != 0 || u.ContextSize != 0 || u.InputTokens != 10 || u.OutputTokens != 5 || u.CachedTokens != 2 || !u.Reported {
+		t.Fatalf("after clearing: %+v %v", u, err)
+	}
+	if err = st.ClearTerminalSessionContext(1, "none"); err != nil {
+		t.Fatalf("clearing a session with no report: %v", err)
+	}
+}
+
+func recordUsage(t *testing.T, s *Store, uid int64, id string, r TerminalUsageReport) {
+	t.Helper()
+	if err := s.RecordTerminalSessionUsage(uid, id, r); err != nil {
+		t.Fatalf("%+v: %v", r, err)
+	}
+}
+
+// A cost is the agent's running total, so each report replaces the last; reasoning tokens are per turn, so they add.
+func TestSessionCostReplacesAndReasoningTokensAdd(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	session := usageSession(t, s, uid, a, c, "claude", "made-up-small", "Cost")
+	read := func() TerminalSessionUsage {
+		u, err := s.TerminalSessionUsageFor(uid, session.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+
+	// Tokens with no cost: reasoning is kept, and the session reads as having reported no cost.
+	recordUsage(t, s, uid, session.ID, TerminalUsageReport{Input: 10, Output: 5, Thought: 2})
+	if u := read(); u.ThoughtTokens != 2 || u.CostCurrency != "" || u.CostMicros != 0 {
+		t.Fatalf("no cost reported: %+v", u)
+	}
+	recordUsage(t, s, uid, session.ID, TerminalUsageReport{CostMicros: 40_000, CostCurrency: "USD", ContextUsed: 100, ContextSize: 1000})
+	recordUsage(t, s, uid, session.ID, TerminalUsageReport{Output: 3, Thought: 4})
+	if u := read(); u.ThoughtTokens != 6 || u.CostMicros != 40_000 || u.CostCurrency != "USD" || u.OutputTokens != 8 {
+		t.Fatalf("a report with no cost changed it, or reasoning did not add: %+v", u)
+	}
+
+	// The second figure is the new total, not an amount to add.
+	recordUsage(t, s, uid, session.ID, TerminalUsageReport{CostMicros: 120_000, CostCurrency: "USD"})
+	if u := read(); u.CostMicros != 120_000 || u.CostCurrency != "USD" {
+		t.Fatalf("a second cost was added to the first: %+v", u)
+	}
+	// A total that falls (the agent started counting again) is the new figure too.
+	recordUsage(t, s, uid, session.ID, TerminalUsageReport{CostMicros: 50_000, CostCurrency: "USD"})
+	if u := read(); u.CostMicros != 50_000 {
+		t.Fatalf("a lower total did not replace: %+v", u)
+	}
+	// Another currency replaces both; the two are never added.
+	recordUsage(t, s, uid, session.ID, TerminalUsageReport{CostMicros: 3_000, CostCurrency: "GBP"})
+	if u := read(); u.CostMicros != 3_000 || u.CostCurrency != "GBP" {
+		t.Fatalf("a currency change did not replace both: %+v", u)
+	}
+	// Nothing else a report carries was disturbed.
+	if u := read(); u.InputTokens != 10 || u.ThoughtTokens != 6 || u.ContextSize != 1000 {
+		t.Fatalf("totals after the cost reports: %+v", u)
+	}
+}
+
+// A cost of zero the agent reported is not the same as none reported.
+func TestAReportedZeroCostIsNotNoCost(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	free := usageSession(t, s, uid, a, c, "opencode", "made-up-free", "Free")
+	silent := usageSession(t, s, uid, a, c, "claude", "made-up-small", "Silent")
+	recordUsage(t, s, uid, free.ID, TerminalUsageReport{Input: 5, CostCurrency: "USD"})
+	recordUsage(t, s, uid, silent.ID, TerminalUsageReport{Input: 5})
+	if u, _ := s.TerminalSessionUsageFor(uid, free.ID); u.CostCurrency != "USD" || u.CostMicros != 0 {
+		t.Fatalf("a reported zero: %+v", u)
+	}
+	if u, _ := s.TerminalSessionUsageFor(uid, silent.ID); u.CostCurrency != "" || u.CostMicros != 0 {
+		t.Fatalf("no cost reported: %+v", u)
+	}
+	// The same distinction reaches the dated totals: a currency with nothing in it, and no currency at all.
+	from, to := now()-usageDay, now()+usageDay
+	got, err := s.UsageFor(uid, from, to, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range got.Tools {
+		switch tool.Tool {
+		case "opencode":
+			if len(tool.Costs) != 1 || tool.Costs[0] != (UsageCost{Currency: "USD"}) {
+				t.Fatalf("the free agent's costs: %+v", tool.Costs)
+			}
+		case "claude":
+			if tool.Costs != nil {
+				t.Fatalf("the silent agent's costs: %+v", tool.Costs)
+			}
+		}
+	}
+}
+
+func TestACostNeedsACurrencyAndNeverGoesNegative(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	session := usageSession(t, s, uid, a, c, "claude", "made-up-small", "Bad")
+	for name, r := range map[string]TerminalUsageReport{
+		"an amount with no currency": {Input: 1, CostMicros: 5},
+		"a bad currency":             {Input: 1, CostMicros: 5, CostCurrency: "usd"},
+		"a negative amount":          {Input: 1, CostMicros: -5, CostCurrency: "USD"},
+		"negative reasoning":         {Input: 1, Thought: -1},
+	} {
+		if err := s.RecordTerminalSessionUsage(uid, session.ID, r); err == nil {
+			t.Errorf("%s was kept", name)
+		}
+	}
+	if u, _ := s.TerminalSessionUsageFor(uid, session.ID); u.Reported {
+		t.Fatalf("a refused report left a row: %+v", u)
+	}
+}
+
+// Usage kept before the cost and reasoning columns existed still reads: it has no reasoning tokens and no cost.
+func TestUsageKeptBeforeCostAndReasoningStillReads(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	session := usageSession(t, s, uid, a, c, "claude", "made-up-small", "Old")
+	recordUsage(t, s, uid, session.ID, TerminalUsageReport{Input: 100, Output: 20, Cached: 7})
+	for _, table := range []string{"terminal_session_usage", "terminal_usage_events"} {
+		for _, column := range []string{"thought_tokens", "cost_micros", "cost_currency"} {
+			if _, err := s.db.Exec(`ALTER TABLE ` + table + ` DROP COLUMN ` + column); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := s.db.Exec(`ALTER TABLE terminal_session_usage DROP COLUMN cost_tool`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.migrateTerminalUsage(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.migrateUsageEvents(); err != nil {
+		t.Fatal(err)
+	}
+	// Running it again changes nothing.
+	if err := s.migrateTerminalUsage(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.migrateUsageEvents(); err != nil {
+		t.Fatal(err)
+	}
+	u, err := s.TerminalSessionUsageFor(uid, session.ID)
+	if err != nil || u.InputTokens != 100 || u.OutputTokens != 20 || u.CachedTokens != 7 || u.ThoughtTokens != 0 || u.CostCurrency != "" || !u.Reported {
+		t.Fatalf("an old session row: %+v %v", u, err)
+	}
+	got, err := s.UsageFor(uid, now()-usageDay, now()+usageDay, 200)
+	if err != nil || len(got.Tools) != 1 || got.Tools[0].Input != 100 || got.Tools[0].Thought != 0 || got.Tools[0].Costs != nil {
+		t.Fatalf("an old event: %+v %v", got.Tools, err)
+	}
+	// And a new report on top of the old row adds to it.
+	recordUsage(t, s, uid, session.ID, TerminalUsageReport{Input: 1, Thought: 3, CostMicros: 9, CostCurrency: "USD"})
+	if u, _ := s.TerminalSessionUsageFor(uid, session.ID); u.InputTokens != 101 || u.ThoughtTokens != 3 || u.CostMicros != 9 {
+		t.Fatalf("after a new report: %+v", u)
+	}
+}

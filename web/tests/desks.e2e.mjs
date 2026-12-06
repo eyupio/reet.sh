@@ -49,6 +49,8 @@ let reopens, reopenFail, staleReopens, reopenDelay, reopenNow, reopenMost, confl
 // Session renames, the account's folder projects, creates answered with a refusal (in order), desks whose writes fail and
 // whether a desk read fails.
 let renames, folderProjects, createFail, patchFail, deskReadFail
+// Set, a create is answered as the controller answers a refusal the machine made after the session was reserved: the closed row, 200.
+let createClosed
 // Whether the folder projects read and a session rename fail, and how many times the projects were read.
 let projectsFail, renameFail, projectReads, resourceMachines
 // The person's End setting (Account › Profile); desk deletes as sent, and the sessions a delete cannot end; ends that
@@ -73,11 +75,11 @@ function reset({ empty = false } = {}) {
   sockets = new Map(); failing = new Set(); ticketDelay = 0; attachingNow = 0; attachingMost = 0
   reopens = []; reopenFail = new Map(); staleReopens = 0; reopenDelay = 0; reopenNow = 0; reopenMost = 0; conflicted = new Set()
   posts = []; bracketed = new Set(); savedList = null; folders = null; histories = new Map(); historyReads = 0; delete machines[0].capabilities.commandHistory; delete machines[0].capabilities.resume
-  renames = []; folderProjects = []; createFail = []; patchFail = new Set(); deskReadFail = false
+  renames = []; folderProjects = []; createFail = []; createClosed = false; patchFail = new Set(); deskReadFail = false
   projectsFail = false; renameFail = false; projectReads = 0; resourceMachines = []
   profileRemove = false; deletes = []; deleteLeft = new Set(); endFail = new Set(); createDeskFail = null; docRefuse = new Map(); adjustDoc = null
   machines.splice(1)
-  for (const k of ['launch', 'tools', 'agentsV2', 'paneLog']) delete machines[0].capabilities[k]
+  for (const k of ['launch', 'tools', 'agentsV2', 'paneLog', 'acp', 'acpAgents']) delete machines[0].capabilities[k]
   logs = new Map(); logCalls = []
 }
 let posts = []
@@ -143,7 +145,8 @@ const api = async route => {
       const body = request.postDataJSON()
       creates.push(body)
       if (createFail.length) return route.fulfill(createFail.shift())
-      const created = { ...running(`sess-new-${creates.length}`, body.title), agentId: body.agentId, dir: body.dir || '/home/dev', ...(body.tool ? { tool: body.tool } : {}) }
+      if (createClosed) return route.fulfill({ status: 200, json: { ...running(`sess-closed-${creates.length}`, body.title), dir: body.dir || '/home/dev', state: 'lost', tool: body.tool, ...(body.structured ? { structured: true } : {}) } })
+      const created = { ...running(`sess-new-${creates.length}`, body.title), agentId: body.agentId, dir: body.dir || '/home/dev', ...(body.tool ? { tool: body.tool } : {}), ...(body.structured ? { structured: true } : {}) }
       sessions = [created, ...sessions]
       return route.fulfill({ status: 201, json: created })
     }
@@ -2147,6 +2150,90 @@ try {
     console.log('ok - Continue on an ended agent pane binds the new session')
   }
 
+  // ── A chat that ended in its TUI, in a pane, continues as a chat in Sessions and is not bound into the pane ──
+  {
+    resetStates()
+    // Cline has no terminal resume, so only its chat history can continue it; Claude's chat is not on this machine.
+    machines[0].capabilities.acp = true
+    machines[0].capabilities.acpAgents = [{ tool: 'cline', adapter: 'cline', state: 'available', history: true }]
+    sessions = sessions.map(x => x.id === 'sess-agent' ? { ...x, tool: 'cline', acpSessionId: '1764950000000_abcde_cli' } : x)
+    await openStates()
+    await expectCard('pane-agent', 'agentEnded', 'Agent ended', 'Cline finished in this pane.', 'Continue with history')
+    await expect(pane('pane-agent')).toContainText('Continue the same conversation in Sessions, or start a plain shell in ~/app.')
+    await quiet(); patches = []
+    await pane('pane-agent').getByRole('button', { name: 'Continue with history' }).click()
+    await expect.poll(() => creates.length).toBe(1)
+    expect(creates[0]).toMatchObject({ agentId: agent, tool: 'cline', structured: true, resumeAcp: '1764950000000_abcde_cli', dir: '/home/dev/app' })
+    expect(creates[0].resume).toBeUndefined()
+    await expect(page.getByRole('alert').filter({ hasText: 'continued as a chat' })).toContainText('“agent” continued as a chat, which a desk pane can\'t show. It is in Sessions.')
+    // The pane keeps its card and its old session: a pane cannot show a chat, so nothing is bound into it.
+    await expect(pane('pane-agent')).toHaveAttribute('data-state', 'agentEnded')
+    await quiet()
+    expect(patches.filter(x => x.doc.tabs[0].panes['pane-agent'].session !== 'sess-agent')).toEqual([])
+    // Claude's chat is not on this machine and it has a terminal resume: the pane keeps offering that, bound as before.
+    machines[0].capabilities.resume = true
+    sessions = sessions.map(x => x.id === 'sess-agent' ? { ...x, tool: 'claude' } : x)
+    await openStates()
+    await expectCard('pane-agent', 'agentEnded', 'Agent ended', 'Claude Code finished in this pane.', 'Continue')
+    await expect(pane('pane-agent')).toContainText('Continue the same conversation, or start a plain shell in ~/app.')
+    await expect(pane('pane-agent').getByRole('button', { name: 'Continue with history' })).toHaveCount(0)
+    console.log('ok - a chat that ended in its TUI continues as a chat in Sessions and is not bound into the pane')
+  }
+
+  // ── A chat continuation in a pane: a refused one shows the refusal, a stated refusal starts afresh, a project list that fails does not stop it ──
+  {
+    const clineChat = () => {
+      resetStates()
+      machines[0].capabilities.acp = true
+      machines[0].capabilities.acpAgents = [{ tool: 'cline', adapter: 'cline', state: 'available', history: true }]
+      sessions = sessions.map(x => x.id === 'sess-agent' ? { ...x, tool: 'cline', acpSessionId: '1764950000000_abcde_cli', projectId: 'fp-app' } : x)
+    }
+    const press = () => pane('pane-agent').getByRole('button', { name: 'Continue with history' }).click()
+    const sentNotice = page.getByRole('alert').filter({ hasText: 'continued as a chat' })
+    // The machine refuses a conversation that is already open as a chat after the controller has reserved the row: the
+    // controller answers the closed row with 200, and nothing started, so the desk must not say it is in Sessions.
+    clineChat(); createClosed = true
+    await openStates()
+    await press()
+    await expect(pane('pane-agent').getByRole('alert')).toHaveText('That conversation is already open as a chat.')
+    await expect(sentNotice).toHaveCount(0)
+    await expect(pane('pane-agent')).toHaveAttribute('data-state', 'agentEnded')
+    expect(creates).toHaveLength(1)
+    // Pressed again once it is closed, it asks afresh instead of replaying the refused request.
+    createClosed = false
+    await press()
+    await expect(sentNotice).toContainText('continued as a chat')
+    expect(creates).toHaveLength(2)
+    expect(creates[1].requestId).not.toBe(creates[0].requestId)
+    console.log('ok - a chat continuation the machine refused shows the refusal and asks afresh next time')
+
+    // An answer nobody could trust is asked again under the same request id; a stated refusal starts nothing, so the next press is a new request.
+    clineChat()
+    createFail = [{ status: 503, json: { error: 'terminal machine is reconnecting; retry after it reconnects' } }, { status: 422, json: { error: 'Saved history is unavailable.' } }]
+    await openStates()
+    await press()
+    await expect(pane('pane-agent').getByRole('alert')).toHaveText('terminal machine is reconnecting; retry after it reconnects')
+    await press()
+    await expect(pane('pane-agent').getByRole('alert')).toHaveText('Saved history is unavailable.')
+    await press()
+    await expect(sentNotice).toContainText('continued as a chat')
+    expect(creates).toHaveLength(3)
+    for (const c of creates) expect(c).toMatchObject({ tool: 'cline', structured: true, resumeAcp: '1764950000000_abcde_cli' })
+    expect(creates[1].requestId).toBe(creates[0].requestId)
+    expect(creates[2].requestId).not.toBe(creates[0].requestId)
+    console.log('ok - a chat continuation repeats an uncertain request id and drops a refused one')
+
+    // The chat launch carries the project itself, so a project list that cannot be read does not stop it (a terminal resume it would).
+    clineChat(); projectsFail = true
+    await openStates()
+    await press()
+    await expect(sentNotice).toContainText('It is in Sessions.')
+    await expect(pane('pane-agent')).toHaveAttribute('data-state', 'agentEnded')
+    expect(creates).toHaveLength(1)
+    expect(creates[0]).toMatchObject({ tool: 'cline', structured: true, resumeAcp: '1764950000000_abcde_cli', projectId: 'fp-app' })
+    console.log('ok - a chat continuation starts when the project list cannot be read')
+  }
+
   // ── Start-up command… saves the command on the pane ──
   {
     resetStates()
@@ -2699,7 +2786,7 @@ try {
     console.log('ok - a template opened by its address starts nothing')
   }
 
-  // ── Continue keeps the project and one request id, and its limit card's Try again continues ──
+  // ── Continue keeps the project, repeats an uncertain request id, and its limit card's Try again continues ──
   {
     resetStates()
     machines[0].capabilities.resume = true
@@ -2716,10 +2803,12 @@ try {
     await expect(pane('pane-agent')).toHaveAttribute('data-state', 'live')
     expect(creates).toHaveLength(3)
     for (const c of creates) expect(c).toMatchObject({ agentId: agent, tool: 'claude', resume: true, dir: '/home/dev/app', projectId: 'fp-app' })
-    expect(new Set(creates.map(c => c.requestId)).size).toBe(1)
+    // The answer nobody could trust is asked again under the same request id; a stated refusal started nothing, so the next try is a new request.
+    expect(creates[1].requestId).toBe(creates[0].requestId)
+    expect(creates[2].requestId).not.toBe(creates[0].requestId)
     expect(reopens).toEqual([])
     await expect.poll(() => patches.at(-1)?.doc.tabs[0].panes['pane-agent'].session).toBe('sess-new-3')
-    console.log('ok - Continue keeps the project and one request id, and its limit card’s Try again continues')
+    console.log('ok - Continue keeps the project, repeats an uncertain request id, and its limit card’s Try again continues')
   }
 
   // ── a pane already live is not counted as reopened ──

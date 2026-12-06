@@ -86,7 +86,7 @@ func TestTerminalCreateSendsAClineProvider(t *testing.T) {
 
 	old := launchAPIFixture(t, clineProviderCaps(false))
 	status, _, body = old.create(t, launchBody(old.agent.ID, terminalbroker.ID(), map[string]any{"tool": "cline", "structured": true, "dir": "/tmp", "provider": "cline-pass", "prompt": "hello there"}))
-	if status != 409 || !strings.Contains(body, "launch_option_unsupported") || len(old.sent()) != 0 {
+	if status != 409 || !strings.Contains(body, "launch_option_needs_update") || len(old.sent()) != 0 {
 		t.Fatalf("a machine without the feature: %d %s sent=%+v", status, body, old.sent())
 	}
 }
@@ -855,7 +855,7 @@ func TestReattachRouteRefusalSentences(t *testing.T) {
 			}
 			return session
 		}, status: 409, code: "chat_reattach_archived", msg: "This chat was archived, so its history is gone."},
-		{name: "trust", reply: terminalproto.Result{Code: terminalproto.ACPTrustRequired, Detail: ".opencode/plugins/x.js"}, status: 409, code: "chat_reattach_trust", msg: "This folder has OpenCode plugins, which run as code on this machine, so reet did not reconnect automatically. Reconnect only if you trust it."},
+		{name: "trust", reply: terminalproto.Result{Code: terminalproto.ACPTrustRequired, Detail: ".opencode/plugins/x.js"}, status: 409, code: "chat_reattach_trust", msg: "This folder has agent plugins, which run as code on this machine, so reet did not reconnect automatically. Reconnect only if you trust it."},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

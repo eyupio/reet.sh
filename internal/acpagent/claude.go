@@ -5,9 +5,8 @@ package acpagent
 import "github.com/eyupio/reet.sh/internal/terminalproto"
 
 // ClaudeCandidate is the measured launch profile for the Claude Code ACP
-// adapter (SC2 probe, 31 October 2026). It is deliberately NOT in the agents
-// registry: Claude stays disabled until the remaining gates in the probe report
-// are closed and the descriptor/launch gates admit the tool.
+// adapter (SC2 probe, 31 October 2026). Lookup returns it beside the agents
+// registry, and the descriptor and launch gates admit the tool.
 //
 // The command is the adapter, not the Claude CLI: the CLI does not take ACP
 // arguments. The adapter pulls in its own native binary.
@@ -17,14 +16,15 @@ var ClaudeCandidate = Spec{
 	DisplayName:  "Claude Code",
 	ExpectedName: "@agentclientprotocol/claude-agent-acp",
 	MinVersion:   "0.99.1",
-	// "default" is the adapter's Manual mode, which asks before changes. A
-	// session that starts in any other mode (acceptEdits, plan, auto) is refused
-	// rather than switched, so a profile can never weaken the approval contract.
+	// default is the adapter's Manual mode, which asks before changes. From 0.101.0
+	// the adapter can start in auto; reet switches to default and refuses the chat
+	// unless the adapter confirms it.
+	StartMode:   "default",
 	RequireMode: "default",
 	// Measured from claude-agent-acp 0.99.1 (2 November 2026). These are
-	// descriptive only; no effort or model-config control is offered yet. The
-	// effort values are the ones that adapter reported for its default model,
-	// and can differ for another model.
+	// what the descriptor reports as the chat's controls. The effort values are
+	// the ones that adapter reported for its default model, and can differ for
+	// another model.
 	Options: []terminalproto.ACPAgentOption{
 		{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"default", "low", "medium", "high", "xhigh", "max"}},
 		{ID: "fast", Category: terminalproto.AgentOptionModelConfig, Values: []string{"on", "off"}},

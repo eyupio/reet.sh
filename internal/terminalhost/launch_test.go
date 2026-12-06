@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -59,10 +60,10 @@ func TestLaunchArgvPresets(t *testing.T) {
 			{"/opt/fake/bin/agy", "--model", model, "--prompt-interactive", prompt},
 		},
 		"copilot": {
-			{"/opt/fake/bin/copilot"},
-			{"/opt/fake/bin/copilot", "--model", model},
-			{"/opt/fake/bin/copilot", "--interactive", prompt},
-			{"/opt/fake/bin/copilot", "--model", model, "--interactive", prompt},
+			{"/opt/fake/bin/copilot", "--no-auto-update"},
+			{"/opt/fake/bin/copilot", "--no-auto-update", "--model", model},
+			{"/opt/fake/bin/copilot", "--no-auto-update", "--interactive", prompt},
+			{"/opt/fake/bin/copilot", "--no-auto-update", "--model", model, "--interactive", prompt},
 		},
 	}
 	if len(cases) != len(launchPresets) {
@@ -456,6 +457,27 @@ func TestLaunchArgvClaudeEffort(t *testing.T) {
 	}
 }
 
+// The levels beyond high each agent's CLI takes map to that agent's own flag.
+func TestLaunchArgvHigherEffortLevels(t *testing.T) {
+	for _, tc := range []struct {
+		tool, bin, level string
+		want             []string
+	}{
+		{"codex", "codex", "xhigh", []string{"/opt/fake/bin/codex", "-c", "model_reasoning_effort=xhigh"}},
+		{"codex", "codex", "max", []string{"/opt/fake/bin/codex", "-c", "model_reasoning_effort=max"}},
+		{"cline", "cline", "xhigh", []string{"/opt/fake/bin/cline", "--auto-approve", "false", "--tui", "--thinking", "xhigh"}},
+		{"copilot", "copilot", "xhigh", []string{"/opt/fake/bin/copilot", "--no-auto-update", "--reasoning-effort", "xhigh"}},
+		{"copilot", "copilot", "max", []string{"/opt/fake/bin/copilot", "--no-auto-update", "--reasoning-effort", "max"}},
+		{"antigravity", "agy", "xhigh", []string{"/opt/fake/bin/agy", "--effort", "xhigh"}},
+		{"antigravity", "agy", "max", []string{"/opt/fake/bin/agy", "--effort", "max"}},
+	} {
+		got, err := LaunchArgv(terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: tc.tool, Effort: tc.level}, fakeLookPath(tc.bin))
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("%s %s: got %q, %v; want %q", tc.tool, tc.level, got, err, tc.want)
+		}
+	}
+}
+
 func TestLaunchArgvSessionRefusesResumeAndStructured(t *testing.T) {
 	look := fakeLookPath("opencode")
 	base := terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "opencode", LaunchSession: "ses_abc123XYZ"}
@@ -503,5 +525,25 @@ func TestLaunchArgvOpenCodeSessionWithPrompt(t *testing.T) {
 	want := []string{"/opt/fake/bin/opencode", "--session", id, "--prompt", "p"}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q, %v; want %q", got, err, want)
+	}
+}
+
+// Copilot never downloads a newer CLI in a launch, with or without YOLO, a
+// model or an effort. It has no resume arguments, so there is no resume launch.
+func TestLaunchArgvCopilotNeverAutoUpdates(t *testing.T) {
+	look := fakeLookPath("copilot")
+	for _, in := range []terminalproto.Create{
+		{Title: "a", Cols: 80, Rows: 24, Tool: "copilot", Yolo: true},
+		{Title: "a", Cols: 80, Rows: 24, Tool: "copilot", Yolo: true, Model: "m", Effort: "high"},
+		{Title: "a", Cols: 80, Rows: 24, Tool: "copilot", Effort: "low"},
+		{Title: "a", Cols: 80, Rows: 24, Tool: "copilot", Model: "m", Effort: "medium", Prompt: "go"},
+	} {
+		got, err := LaunchArgv(in, look)
+		if err != nil || !slices.Contains(got, "--no-auto-update") {
+			t.Fatalf("%+v: %q, %v", in, got, err)
+		}
+		if in.Yolo && !slices.Contains(got, "--allow-all") {
+			t.Fatalf("yolo lost --allow-all: %q", got)
+		}
 	}
 }

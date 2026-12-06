@@ -51,7 +51,7 @@ func TestFakeACP(t *testing.T) {
 		t.Skip("fake child")
 	}
 	scenario, version := os.Getenv("ACP_SCENARIO"), os.Getenv("ACP_VERSION")
-	codexLoginScenario := scenario == "codex-login" || scenario == "codex-auth-required" || scenario == "codex-other-error" || scenario == "codex-no-store" || scenario == "codex-load-error" || scenario == "codex-load"
+	codexLoginScenario := scenario == "codex-login" || scenario == "codex-auth-required" || scenario == "codex-other-error" || scenario == "codex-no-store" || scenario == "codex-load-error" || scenario == "codex-load" || scenario == "codex-session-not-found"
 	claudeScenario := scenario == "claude-prompt-auth-required"
 	clineScenario := scenario == "cline" || strings.HasPrefix(scenario, "cline-")
 	in := bufio.NewScanner(os.Stdin)
@@ -316,6 +316,12 @@ func TestFakeACP(t *testing.T) {
 				reply(message.ID, map[string]any{"configOptions": []map[string]any{{"id": "mode", "currentValue": "agent"}, {"id": "model", "currentValue": "gpt-6-astra"}}})
 				continue
 			}
+			if scenario == "codex-session-not-found" {
+				// A form in the codex-acp 2.13.0 source (sessionNotFoundRequestError), read and not run: 1.13.1 and 2.6.0 were measured giving the
+				// -32603 form (codex-no-store), and which one 2.13.0's session/load sends is not known.
+				send(map[string]any{"jsonrpc": "2.0", "id": message.ID, "error": map[string]any{"code": -32002, "message": "Session not found: " + params.SessionID, "data": map[string]any{"sessionId": params.SessionID}}})
+				continue
+			}
 			if scenario == "codex-no-store" || scenario == "codex-load-error" {
 				// Codex answers a thread it has no rollout for with a generic internal error that names the thread (probe report,
 				// "Codex parity probes"); any other internal error is something else going wrong.
@@ -473,6 +479,12 @@ func TestFakeACP(t *testing.T) {
 				}
 				update(session, "agent_message_chunk", map[string]any{"messageId": "msg_image", "content": map[string]string{"type": "text", "text": text}})
 				reply(promptID, map[string]any{"stopReason": "end_turn"})
+			case "usage-cost":
+				// What the Claude adapter and OpenCode send for cost (a running total on usage_update) and what
+				// the Codex 2.x adapter and OpenCode send for reasoning (thoughtTokens on the prompt result),
+				// as their published source describes them. No real adapter was run.
+				update(session, "usage_update", map[string]any{"used": 53000, "size": 200000, "cost": map[string]any{"amount": 0.0412, "currency": "USD"}})
+				reply(promptID, map[string]any{"stopReason": "end_turn", "usage": map[string]any{"inputTokens": 1200, "outputTokens": 340, "thoughtTokens": 75, "totalTokens": 1615}})
 			case "basic":
 				update(session, "agent_message_chunk", map[string]any{"messageId": "msg_1", "content": map[string]string{"type": "text", "text": "hello "}})
 				update(session, "agent_message_chunk", map[string]any{"messageId": "msg_1", "content": map[string]string{"type": "text", "text": "there"}})
@@ -2383,6 +2395,7 @@ func TestModelSwitchAcknowledgementContract(t *testing.T) {
 					opts.Agent.ExpectedName = "OpenCode"
 					opts.Agent.MinVersion = testVersion
 					opts.Agent.RequireMode = "build"
+					opts.Agent.StartMode = ""
 				}
 				s, err := Start(t.Context(), opts)
 				if err != nil {
@@ -2449,6 +2462,7 @@ func TestStartupRequiresTheChosenModelToBeConfirmed(t *testing.T) {
 						opts.Agent = ClaudeCandidate
 						opts.Agent.ExpectedName = "OpenCode"
 						opts.Agent.RequireMode = "build"
+						opts.Agent.StartMode = ""
 					}
 					if resume {
 						opts.Resume = "ses_resumed_1"

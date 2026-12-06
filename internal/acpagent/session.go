@@ -106,16 +106,20 @@ func signInError(spec Spec) error {
 }
 
 // noStoredConversation reports an adapter's refusal to load a conversation it
-// does not have. Cline answers -32002 "Resource not found: <id>", because it
-// stores a chat only when its first prompt arrives. Codex answers a thread it has
-// no rollout for with a generic -32603 "Internal error" whose details name the
-// missing thread; an internal error that names anything else is not this.
+// does not have. The Claude Code adapter answers -32002 "Resource not found: <id>"
+// (probe report, "Claude parity probes") and so does Cline (docs/research/cline-acp-probe.md).
+// Codex was measured giving a generic -32603 "Internal error" whose details name
+// the missing thread, on 1.13.1 and on 2.6.0 alike (probe report, "Codex parity
+// probes" and "Codex lifecycle probes", 9 November); an internal error that names
+// anything else is not this. The 2.13.0 source, which has not been run, also has a
+// -32002 "Session not found: <id>" for session calls, so that form is accepted as
+// well in case its load uses it.
 func noStoredConversation(err error) bool {
 	var rpcErr *rpcError
 	if !errors.As(err, &rpcErr) {
 		return false
 	}
-	if rpcErr.Code == -32002 && strings.HasPrefix(rpcErr.Message, "Resource not found") {
+	if rpcErr.Code == -32002 && (strings.HasPrefix(rpcErr.Message, "Resource not found") || strings.HasPrefix(rpcErr.Message, "Session not found")) {
 		return true
 	}
 	var data struct {
@@ -441,29 +445,37 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 	// this session can be announced or receive its opening prompt. An adapter
 	// that ignores a model at session/new (Cline) applies it by a confirmed
 	// switch instead; an unconfirmed switch still refuses the chat.
-	if opts.Provider != "" && opts.Resume == "" {
+	// On a load the kept source is a preference: if Cline will not switch to it the chat reopens on the source
+	// Cline restored, without the kept model (it is named for the kept source).
+	keptSourceLost := false
+	if opts.Provider != "" {
 		providerID, providerNow := "", ""
 		for _, o := range s.Controls().Options {
 			if o.Category == "provider" {
 				providerID, providerNow = o.ID, o.Current
 			}
 		}
-		if providerID == "" {
+		if providerID == "" && opts.Resume == "" {
 			s.Close()
 			return nil, ErrProvider
 		}
 		// Already on the chosen source: nothing to switch, nothing to confirm.
-		if providerNow != opts.Provider {
+		if providerID != "" && providerNow != opts.Provider {
 			if err := s.SetOption(newCtx, providerID, opts.Provider); err != nil {
-				s.Close()
-				if errors.Is(err, ErrControl) {
-					return nil, ErrProviderUnconfirmed
+				if opts.Resume == "" {
+					s.Close()
+					if errors.Is(err, ErrControl) {
+						return nil, ErrProviderUnconfirmed
+					}
+					return nil, ErrProvider
 				}
-				return nil, ErrProvider
+				keptSourceLost = true
 			}
+		} else if providerID == "" {
+			keptSourceLost = true
 		}
 	}
-	if opts.Model != "" {
+	if opts.Model != "" && !keptSourceLost {
 		// Startup has no omitted-list exception, including for OpenCode.
 		confirmed, ok := acknowledgedModel(raw, opts.Model, false)
 		switch {
@@ -478,7 +490,7 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 			return nil, ErrModel
 		}
 	}
-	if opts.Model != "" && s.Model() != opts.Model {
+	if opts.Model != "" && !keptSourceLost && s.Model() != opts.Model {
 		s.Close()
 		return nil, ErrModel
 	}
@@ -505,6 +517,9 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 	}
 	if !opened {
 		s.markInterrupted()
+	}
+	if keptSourceLost {
+		s.emit(Event{Kind: "notice", Text: "Cline did not switch back to the source this chat used, so it reopened on the source Cline has."})
 	}
 	s.emit(Event{Kind: "status", State: "idle", Detail: s.Model()})
 	s.startNativeView()
@@ -783,6 +798,8 @@ func (s *Session) handleUpdate(raw json.RawMessage) {
 		}
 		if json.Unmarshal(raw, &envelope) == nil {
 			s.updateSettings(envelope.Update)
+			// Tells the host the agent changed its own options, so it can keep its restart record.
+			s.emit(Event{Kind: "settings"})
 		}
 	case "available_commands_update":
 		// Each announcement replaces the list; agents repeat it on load and

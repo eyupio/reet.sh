@@ -5,6 +5,10 @@ import (
 	"strings"
 )
 
+// AdapterDefaultModel is the placeholder model name a chat adapter reports when
+// it has no model of its own. No CLI takes it as a real model.
+const AdapterDefaultModel = "default"
+
 // AgentsFeature negotiates the expanded agent catalogue and launch fields.
 const AgentsFeature = "agents-v2"
 
@@ -65,11 +69,11 @@ func SupportsAgents(features string) bool {
 // presets (pi, cursor) are absent until the connector starts them.
 var launchAgents = []agentLaunchOptions{
 	{id: "claude", efforts: []string{"low", "medium", "high", "xhigh", "max"}, model: true, yolo: true},
-	{id: "codex", efforts: basicEfforts, model: true, yolo: true},
+	{id: "codex", efforts: moreEfforts, model: true, yolo: true},
 	{id: "opencode", model: true, yolo: true},
-	{id: "cline", efforts: basicEfforts, model: true, yolo: true},
-	{id: "antigravity", efforts: basicEfforts, model: true, yolo: true},
-	{id: "copilot", efforts: basicEfforts, model: true, yolo: true},
+	{id: "cline", efforts: []string{"low", "medium", "high", "xhigh"}, model: true, yolo: true},
+	{id: "antigravity", efforts: moreEfforts, model: true, yolo: true},
+	{id: "copilot", efforts: moreEfforts, model: true, yolo: true},
 }
 
 type agentLaunchOptions struct {
@@ -80,6 +84,9 @@ type agentLaunchOptions struct {
 }
 
 var basicEfforts = []string{"low", "medium", "high"}
+
+// moreEfforts adds the two levels beyond high that several CLIs take.
+var moreEfforts = []string{"low", "medium", "high", "xhigh", "max"}
 
 // agentOptions is launchAgents by id.
 var agentOptions = func() map[string]agentLaunchOptions {
@@ -106,9 +113,19 @@ func ValidToolV2(id string) bool {
 	return ok
 }
 
+// ToolListsModels reports whether a machine has a command that lists this
+// agent's models. It mirrors the terminalhost catalogue's ModelList rows, and
+// terminalhost's TestToolListsModelsMatchesTheCatalogue pins the two together.
+func ToolListsModels(id string) bool { return id == "opencode" }
+
 // ToolTakesProvider reports whether a structured chat of this agent can start
 // on a chosen provider. Only Cline reports one.
 func ToolTakesProvider(id string) bool { return id == "cline" }
+
+// ChatTakesEffort reports whether a structured chat of this agent has an
+// effort setting. Cline's chat has none, and a tool with no reviewed chat has
+// no chat at all. web/src/lib/catalogue.ts mirrors it as chatEffort.
+func ChatTakesEffort(id string) bool { return id != "cline" && ReviewedChatTool(id) }
 
 // ToolTakesEffort reports whether the agent's preset maps an effort level.
 func ToolTakesEffort(id string) bool { return len(agentOptions[id].efforts) > 0 }

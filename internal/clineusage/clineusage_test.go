@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func collect(t *testing.T, root string) Report {
@@ -41,6 +42,31 @@ func TestExtensionCountsOnlyCompleteRequests(t *testing.T) {
 	}
 	wantTotals(t, findModel(t, report, "model-a"), 100, 20, 5, 3)
 	wantTotals(t, findModel(t, report, UnknownModel), 9, 9, 0, 0)
+}
+
+// A request skipped on a day outside the selected period is not a skipped record of that period. A record with no
+// date (a file that does not parse) cannot be placed, so it is counted in every period.
+func TestSkippedRecordsAreOnlyThoseInTheSelectedPeriod(t *testing.T) {
+	day := time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)
+	period := func(root string, from time.Time) Report {
+		return CollectRange([]string{root}, from.UnixMilli(), from.AddDate(0, 0, 1).UnixMilli(), time.UTC)
+	}
+	if got := period("testdata/extension/skips", day); got.Tasks != 1 || got.Skipped != 5 {
+		t.Fatalf("the day of the records: tasks %d skipped %d, want 1 and 5", got.Tasks, got.Skipped)
+	}
+	if got := period("testdata/extension/skips", day.AddDate(0, 0, 1)); got.Tasks != 0 || got.Skipped != 0 {
+		t.Fatalf("the next day: tasks %d skipped %d, want 0 and 0", got.Tasks, got.Skipped)
+	}
+
+	root := t.TempDir()
+	dir := filepath.Join(root, "broken")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, uiMessagesFile), `{not json`)
+	if got := period(root, day.AddDate(0, 0, 1)); got.Skipped != 1 {
+		t.Fatalf("a file with no date: skipped %d, want 1 in any period", got.Skipped)
+	}
 }
 
 // A request with no model of its own takes the task's only metadata model; with

@@ -588,3 +588,14 @@ func TestContextHistoryCountsAStreamedMessageAsOneEvent(t *testing.T) {
 		t.Fatalf("history: truncated=%v %+v", x.History.Truncated, events)
 	}
 }
+
+func TestContextNamesACopilotWorker(t *testing.T) {
+	for _, tool := range []string{"claude", "codex", "opencode", "cline", "antigravity", "copilot"} {
+		if got := contextWorker(tool); got != tool {
+			t.Errorf("contextWorker(%q) = %q", tool, got)
+		}
+	}
+	if got := contextWorker("pi"); got != "unknown" {
+		t.Errorf("contextWorker(pi) = %q, want unknown", got)
+	}
+}

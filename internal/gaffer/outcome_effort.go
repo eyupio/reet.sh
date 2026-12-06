@@ -21,7 +21,7 @@ import (
 
 // effortLadder orders the thinking levels agents name, lightest first. "none"
 // is left out: stepping down never turns thinking off.
-var effortLadder = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
+var effortLadder = []string{"minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 
 // nearestEffort is the heaviest of offered that is lighter than effort, or ""
 // when there is none or effort is not on the ladder.
@@ -45,6 +45,11 @@ func nearestEffort(effort string, offered []string) string {
 func (s *Service) effortNotReported(uid int64, agentID, tool, effort string) (notOffered bool, instead string) {
 	if effort == "" {
 		return false, ""
+	}
+	// A chat with no effort setting never takes one, whatever the machine has
+	// reported; the stage starts on the agent's default.
+	if !terminalproto.ChatTakesEffort(tool) {
+		return true, ""
 	}
 	reported, err := s.store.RemoteCapabilitiesFor(uid, agentID)
 	if err != nil {

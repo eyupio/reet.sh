@@ -25,7 +25,61 @@ const (
 	// balanceFreshFor is how old a machine's plan figures may be and still
 	// move a stage. Windows start again; older figures decide nothing.
 	balanceFreshFor = 6 * time.Hour
+	// A reading older than balanceRefreshAfter is asked for again before a
+	// stage is judged on it, at most once per machine per balanceRefreshEvery,
+	// and for no longer than balanceRefreshWait.
+	balanceRefreshAfter = 30 * time.Minute
+	balanceRefreshEvery = 10 * time.Minute
+	balanceRefreshWait  = 5 * time.Second
 )
+
+// AccountRefresher asks a machine to read its agents' plan limits afresh and
+// keep the answer. It returns at once for a machine that is not connected.
+type AccountRefresher func(ctx context.Context, uid int64, machine string) error
+
+// SetAccountRefresher lets the balancer refresh a stale reading itself. With
+// none set, balancing uses the kept reading as it is.
+func (s *Service) SetAccountRefresher(r AccountRefresher) { s.refresher.Store(&r) }
+
+// refreshStale asks for a new reading when the kept one is old or missing
+// (checkedAt 0), and ignores the answer: an error leaves the old reading in
+// use. The call runs detached with the machine call's own time limit, so a
+// slow answer is still kept for the next stage; the balancer waits at most
+// balanceRefreshWait for it. Only the slot check holds a lock. One slot is
+// kept per machine of an account, so they do not pile up. The slot is used
+// even for an offline machine: the refresher answers that at once. Age is
+// the reading's CheckedAt, when the machine last answered, not a single
+// account's LimitsAt, which planLeft still judges separately.
+func (s *Service) refreshStale(uid int64, machine string, checkedAt int64) bool {
+	r := s.refresher.Load()
+	now := time.Now()
+	if r == nil || *r == nil || checkedAt > 0 && now.Sub(time.UnixMilli(checkedAt)) <= balanceRefreshAfter {
+		return false
+	}
+	key := strconv.FormatInt(uid, 10) + "/" + machine
+	s.refreshMu.Lock()
+	if last, ok := s.refreshed[key]; ok && now.Sub(last) < balanceRefreshEvery {
+		s.refreshMu.Unlock()
+		return false
+	}
+	if s.refreshed == nil {
+		s.refreshed = map[string]time.Time{}
+	}
+	s.refreshed[key] = now
+	s.refreshMu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = (*r)(context.Background(), uid, machine)
+	}()
+	wait := time.NewTimer(balanceRefreshWait)
+	defer wait.Stop()
+	select {
+	case <-done:
+	case <-wait.C:
+	}
+	return true
+}
 
 // planFigure is what is known of one agent's plan for one model.
 type planFigure struct {
@@ -42,8 +96,8 @@ type planFigure struct {
 // planLeft reads an agent's plan from a machine's last answer. A window that
 // covers one model counts only for a stage on that model, beside any window
 // for the whole plan. A plan whose windows are all for something no model's
-// name holds (Copilot's are Premium, Chat and Completions) is judged by its
-// tightest window: it has figures, and the least left is the safe reading.
+// name holds is judged by its tightest window: it has figures, and the least
+// left is the safe reading.
 func planLeft(accounts []terminalproto.AgentAccount, tool, model string, now time.Time) planFigure {
 	for _, account := range accounts {
 		if account.Tool != tool || account.State != terminalproto.AccountSignedIn {
@@ -60,6 +114,13 @@ func planLeft(accounts []terminalproto.AgentAccount, tool, model string, now tim
 		name := strings.ToLower(model)
 		tightest := 100
 		current := false
+		// Other models counts only when no other labelled window names the model.
+		named := false
+		for _, limit := range account.Limits {
+			if label := strings.ToLower(limit.Label); label != "" && label != strings.ToLower(terminalproto.AccountLimitOtherModels) && name != "" && strings.Contains(name, label) {
+				named = true
+			}
+		}
 		for _, limit := range account.Limits {
 			// A reset invalidates the reading for that window.
 			if limit.ResetsAt > 0 && !time.UnixMilli(limit.ResetsAt).After(now) {
@@ -69,7 +130,9 @@ func planLeft(accounts []terminalproto.AgentAccount, tool, model string, now tim
 			left := 100 - limit.UsedPercent
 			tightest = min(tightest, left)
 			if label := strings.ToLower(limit.Label); label != "" && (name == "" || !strings.Contains(name, label)) {
-				continue
+				if limit.Label != terminalproto.AccountLimitOtherModels || named || name == "" {
+					continue
+				}
 			}
 			if !out.known || left < out.left {
 				out.known, out.left = true, left
@@ -167,7 +230,15 @@ func (s *Service) balanceStage(o store.GafferOutcome, stage store.GafferOutcomeS
 	out := stage
 	out.Tool, out.Model, out.Effort, out.Provider = first.Tool, first.Model, first.Effort, first.Provider
 	out.First, out.Balanced = nil, ""
-	if kept, ok, err := s.store.MachineAccountsFor(o.OwnerID, o.AgentID); err == nil && ok {
+	kept, ok, err := s.store.MachineAccountsFor(o.OwnerID, o.AgentID)
+	if err == nil {
+		if s.refreshStale(o.OwnerID, o.AgentID, kept.CheckedAt) {
+			if again, ok2, err2 := s.store.MachineAccountsFor(o.OwnerID, o.AgentID); err2 == nil {
+				kept, ok = again, ok2
+			}
+		}
+	}
+	if err == nil && ok {
 		// The backups are tried in the order the person gave them: the first
 		// one with more of its plan left than the first choice does the stage.
 		for _, spare := range spares {
@@ -283,6 +354,7 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 		if err != nil {
 			return o, err
 		}
+		held := s.stageWithUsage(uid, piece)
 		why := fmt.Sprintf("The working model reached its usage limit. This stage is continuing on %s in the same folder and branch.", agentWords(*replacement))
 		updated, err := s.store.ReplaceGafferOutcomeWorkerFor(uid, id, revision, session, piece.ConversationID, why, func(current *store.GafferOutcome) bool {
 			settleStoppedOutcome(current)
@@ -302,6 +374,7 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 			next.AppliedTool, next.AppliedModel, next.AppliedEffort, next.AppliedAt = "", "", "", 0
 			next.ChoiceCheck, next.ChoiceNote, next.EffortNotOffered = "", "", ""
 			next.UsageFailover, next.Balanced = true, why
+			carryUsage(next, held)
 			current.State, current.Note = "starting", ""
 			return true
 		})

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import { toolName } from '../agentLaunch'
+  import { modelLabel } from '../models'
   import { hostLabel } from '../projects'
   import { sessionHref, type MachineHealth, type TerminalMachine } from '../terminal/api'
   import { GROUP_CHOICES, shortAge, stateWord, type GroupBy, type Group, type HomeSession, type SessionOwner } from '../home'
@@ -66,7 +67,7 @@
   const lastKnown = (s: HomeSession) => offline.some(m => m.agentId === s.agentId)
   // The row's card on hover or keyboard focus, with the machine's last readings and the way in. The row stays the link.
   let card = $state<{ item: HomeSession; x: number; y: number } | null>(null)
-  function showCard(el: HTMLElement, item: HomeSession) { if (!matchMedia('(hover: hover)').matches) return; const box = el.getBoundingClientRect(), width = 336, height = 270; card = { item, x: Math.min(Math.max(8, box.right + 10), Math.max(8, innerWidth - width - 8)), y: Math.min(Math.max(8, box.top - 8), Math.max(8, innerHeight - height - 8)) } }
+  function showCard(el: HTMLElement, item: HomeSession) { if (!matchMedia('(hover: hover)').matches) return; const box = el.getBoundingClientRect(), width = 336, height = 290; card = { item, x: Math.min(Math.max(8, box.right + 10), Math.max(8, innerWidth - width - 8)), y: Math.min(Math.max(8, box.top - 8), Math.max(8, innerHeight - height - 8)) } }
   function hideCard() { card = null }
 </script>
 
@@ -120,7 +121,7 @@
                 <button type="button" class="more" aria-label={`Actions for ${s.title}`} aria-haspopup="menu" onclick={event => { hideCard(); void actions?.openMenu(event, s) }}><span aria-hidden="true">···</span></button>
                 </div>
                 <div class="item-details" hidden={!expanded.includes(s.id)} id={`${id}-${s.id}-details`}>
-                  <p>{s.tool ? toolName(s.tool) : 'Terminal'}{s.model ? ` · ${s.model}` : ''}{s.yolo ? ' · YOLO' : ''}</p>
+                  <p>{s.tool ? toolName(s.tool) : 'Terminal'}{s.model ? ` · ${modelLabel(s.model)}` : ''}{s.yolo ? ' · YOLO' : ''}</p>
                   <p>{hostOf(s.agentId)}{s.dir ? ` · ${s.dir}` : ''}</p>
                   {#if s.worktreeBranch}<p><code>{s.worktreeBranch}</code></p>{/if}
                   {#if s.promptExcerpt}<p>{s.promptExcerpt}{s.promptMore ? '…' : ''}</p>{/if}

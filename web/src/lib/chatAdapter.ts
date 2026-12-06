@@ -7,7 +7,7 @@ type ChatAdapter = { name: string; adapter: string; install: string }
 // own; the person's own `codex` shows that Codex is on the machine and runs terminal sessions, but not the chat.
 const ADAPTERS: Record<string, ChatAdapter> = {
   claude: { name: 'Claude Code', adapter: 'claude-agent-acp', install: 'npm install --global @agentclientprotocol/claude-agent-acp@0.99.1' },
-  codex: { name: 'Codex', adapter: 'codex-acp', install: 'npm install --global @agentclientprotocol/codex-acp@1.13.1' },
+  codex: { name: 'Codex', adapter: 'codex-acp', install: 'npm install --global @agentclientprotocol/codex-acp@2.13.0' },
 }
 
 /** The agents whose missing chat adapter has an install hint. */

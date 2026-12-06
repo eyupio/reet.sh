@@ -18,6 +18,8 @@ import (
 //	claudecode-effort-stuck  a thinking-level change is answered with the old value (not confirmed)
 //	claudecode-effort-dropped choosing another model drops the thinking level from the snapshot
 //	claudecode-model-reset   an unknown model is accepted and silently reset to "default", as the adapter does
+//	claudecode-auto          session/new reports mode auto; a switch to default is accepted
+//	claudecode-auto-stuck    session/new reports mode auto; a switch to default reads back auto
 //	claudecode-image         the prompt is checked for a PNG image block
 func runClaudeHelper(in *bufio.Scanner, out *bufio.Writer, scenario, version string) {
 	send := func(v any) { raw, _ := json.Marshal(v); _, _ = out.Write(append(raw, '\n')); _ = out.Flush() }
@@ -28,7 +30,10 @@ func runClaudeHelper(in *bufio.Scanner, out *bufio.Writer, scenario, version str
 		send(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": text}})
 	}
 	native := "5d0a3b57-7c2e-4f58-9d1b-3b8a2c1e9f40"
-	model, effort := "default", "default"
+	model, effort, mode := "default", "default", "default"
+	if strings.HasPrefix(scenario, "claudecode-auto") {
+		mode = "auto"
+	}
 	listed := func(values []string, v string) bool {
 		for _, x := range values {
 			if x == v {
@@ -49,7 +54,7 @@ func runClaudeHelper(in *bufio.Scanner, out *bufio.Writer, scenario, version str
 	// Which options exist depends on the model: sonnet offers no "fast".
 	snapshot := func() []map[string]any {
 		options := []map[string]any{
-			{"id": "mode", "category": "mode", "currentValue": "default", "options": choices([]string{"default", "acceptEdits", "plan"})},
+			{"id": "mode", "category": "mode", "currentValue": mode, "options": choices([]string{"default", "acceptEdits", "plan", "auto"})},
 			{"id": "model", "category": "model", "currentValue": model, "options": choices(models)},
 		}
 		dropped := scenario == "claudecode-effort-dropped" && model != "default"
@@ -95,6 +100,10 @@ func runClaudeHelper(in *bufio.Scanner, out *bufio.Writer, scenario, version str
 			}
 			_ = json.Unmarshal(message.Params, &params)
 			switch {
+			case params.ConfigID == "mode" && params.Value == "default":
+				if scenario != "claudecode-auto-stuck" {
+					mode = params.Value
+				}
 			case params.ConfigID == "model" && listed(models, params.Value):
 				model = params.Value
 			case params.ConfigID == "model" && scenario == "claudecode-model-reset":

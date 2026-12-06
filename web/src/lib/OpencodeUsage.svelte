@@ -2,7 +2,7 @@
   // The usage opencode keeps on the controller's own machine: its assistant
   // messages added up per day and per model, with the cost opencode stored.
   import { onMount } from 'svelte'
-  import { req, UnauthorizedError } from './api'
+  import { ApiError, req, UnauthorizedError } from './api'
   import { dayLabel } from './clineUsage'
   import { sourceRangeQuery, type UsageRange } from './usage'
   import {
@@ -13,20 +13,21 @@
   let { range, onsignedout }: { range?: UsageRange; onsignedout?: (e: unknown) => void } = $props()
 
   let usage = $state<OpencodeUsage | null>(null)
-  let loading = $state(true), failed = $state(false)
+  // What went wrong: the controller's own reason when the store is there but its layout is not one it reads.
+  let loading = $state(true), failed = $state('')
   const life = new AbortController()
   const number = (n: number) => (Number.isFinite(n) ? n : 0).toLocaleString('en-GB')
 
   async function load() {
     loading = true
-    failed = false
+    failed = ''
     try {
       const res = await req(`/api/v2/usage/opencode${sourceRangeQuery(range)}`, { signal: life.signal, cache: 'no-store' })
       usage = await res.json()
     } catch (e) {
       if (life.signal.aborted) return
       if (e instanceof UnauthorizedError) { onsignedout?.(e); return }
-      failed = true
+      failed = e instanceof ApiError && e.code === 'opencode_store_unreadable' ? e.message : 'opencode usage could not be read'
     } finally {
       if (!life.signal.aborted) loading = false
     }
@@ -71,7 +72,7 @@
     <p class="line">Reading opencode's local data…</p>
   {:else if failed && !usage}
     <div class="notice" role="alert">
-      <p>opencode usage could not be read.</p>
+      <p>{failed}.</p>
       <button type="button" class="btn" onclick={() => void load()} disabled={loading}>{loading ? 'Trying…' : 'Try again'}</button>
     </div>
   {:else if !usage?.messages}

@@ -114,8 +114,8 @@ const (
 	// none with a limit.
 	AccountLimitsUnsupported AccountLimitsState = "unsupported"
 	// AccountLimitsRenew means the sign-in's short-lived token has run out.
-	// The agent renews it when it next runs; reet never renews it, because
-	// doing so can sign the agent out.
+	// The agent renews it when it next runs. reet renews only Claude Code's
+	// and Codex's sign-in files, so any other sign-in waits for the agent.
 	AccountLimitsRenew AccountLimitsState = "renew"
 	// AccountLimitsRefused means the provider refused the sign-in.
 	AccountLimitsRefused AccountLimitsState = "refused"
@@ -143,6 +143,10 @@ const (
 	AccountLimitWeek    AccountLimitKind = "week"
 	AccountLimitMonth   AccountLimitKind = "month"
 )
+
+// AccountLimitOtherModels labels a window that covers every model no other
+// labelled window of the account names (Antigravity's non-Gemini models).
+const AccountLimitOtherModels = "Other models"
 
 func (k AccountLimitKind) Valid() bool {
 	switch k {

@@ -2,6 +2,7 @@ package gaffer
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -503,7 +504,8 @@ func TestNearestEffortStepsDownOnly(t *testing.T) {
 		{"high", []string{"low", "xhigh"}, "low"},
 		{"high", []string{"xhigh", "max"}, ""},
 		{"low", []string{"none", "medium"}, ""},
-		{"ultra", []string{"high"}, ""},
+		{"ultra", []string{"high"}, "high"},
+		{"extreme", []string{"high"}, ""},
 	} {
 		if got := nearestEffort(c.asked, c.offered); got != c.want {
 			t.Errorf("%s from %v: %q, want %q", c.asked, c.offered, got, c.want)
@@ -529,5 +531,23 @@ func TestStageChoiceCheckSaysWhenTheEffortWasNotOffered(t *testing.T) {
 	stage.Effort = "medium"
 	if check, note := stageChoiceCheck(stage, SessionChoice{Tool: "opencode", Model: "cheap/coder", Effort: "medium"}); check != "applied" || note != highAsMedium {
 		t.Fatalf("nearest level: %s %q", check, note)
+	}
+}
+
+// A chat with no effort setting drops any effort, whatever the machine has
+// reported, so a stage on it starts on the agent's default.
+func TestAClineChatDropsItsEffortOnAnUnreportedMachine(t *testing.T) {
+	r := outcomeFixture(t)
+	if n, instead := r.s.effortNotReported(r.p.UserID, strings.Repeat("9", 48), "cline", "high"); !n || instead != "" {
+		t.Error("the effort was not dropped for a chat that has none", n, instead)
+	}
+}
+
+func TestEffortLadderOrdersUltraAboveMax(t *testing.T) {
+	if u, m := slices.Index(effortLadder, "ultra"), slices.Index(effortLadder, "max"); m < 0 || u != m+1 {
+		t.Fatalf("ultra at %d, max at %d in %v", u, m, effortLadder)
+	}
+	if got := nearestEffort("ultra", []string{"high", "max"}); got != "max" {
+		t.Fatal(got)
 	}
 }

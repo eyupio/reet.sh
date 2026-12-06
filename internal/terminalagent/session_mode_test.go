@@ -5,6 +5,7 @@ package terminalagent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -367,6 +368,40 @@ func TestSwapRestoresPreviousModeWhenNewStartFails(t *testing.T) {
 	}
 }
 
+func (s *sent) chatEvents() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, m := range s.msgs {
+		if _, ok := m.Body.(*terminalproto.ACPEvent); ok {
+			n++
+		}
+	}
+	return n
+}
+
+func TestSwapRollbackDoesNotReplayTheConversation(t *testing.T) {
+	h, _, out := testChatHost(t)
+	h.sup.start = func(_ context.Context, opts acpagent.Options) (chatProcess, error) {
+		if opts.Resume != "" {
+			opts.OnEvent(acpagent.Event{Kind: "user", Text: "replayed"})
+		}
+		return &fakeChat{done: make(chan struct{}, 1), closed: make(chan struct{}), onEvent: opts.OnEvent}, nil
+	}
+	sw, shells := openSwapChat(t, h)
+	shells.createErr = terminalhost.ErrNotRunning
+	before := out.chatEvents()
+	for i := 0; i < 3; i++ {
+		id := fmt.Sprintf("request-swap-%06d", i+1)
+		if _, err := sw.swap(t.Context(), id, swapSession, toTerminal(h.sup.opts.Home)); !errors.Is(err, terminalhost.ErrNotRunning) {
+			t.Fatalf("try %d: err = %v", i, err)
+		}
+		if got := out.chatEvents(); got != before {
+			t.Fatalf("try %d forwarded %d replayed events to the controller", i, got-before)
+		}
+	}
+}
+
 func TestSwapDoesNotInvalidateReconcile(t *testing.T) {
 	h, _, _ := testChatHost(t)
 	// The chat is started again after each swap back, so every start needs its
@@ -572,4 +607,59 @@ func TestUnholdWithoutAHoldPanics(t *testing.T) {
 		}
 	}()
 	sup.unhold("session-0123456789")
+}
+
+func TestSwapYoloRefusedBeforeEitherSideStops(t *testing.T) {
+	h, _, _ := testChatHost(t)
+	sw, shells := openSwapChat(t, h)
+	h.sup.opts.YoloConsent = func() error { return errors.New("off") }
+	in := toTerminal(h.sup.opts.Home)
+	in.Yolo = true
+	if _, err := sw.swap(t.Context(), "request-swap-000001", swapSession, in); !errors.Is(err, terminalhost.ErrYoloRefused) {
+		t.Fatalf("err = %v", err)
+	}
+	if shells.createCount() != 0 {
+		t.Fatal("a terminal was started")
+	}
+	if s, ok := h.snapshot(swapSession); !ok || s.State != terminalproto.Running {
+		t.Fatalf("the chat was disturbed: %+v %v", s, ok)
+	}
+}
+
+func TestSwapPassesTheEffortToTheSideItStarts(t *testing.T) {
+	t.Run("terminal", func(t *testing.T) {
+		h, _, _ := testChatHost(t)
+		sw, shells := openSwapChat(t, h)
+		in := toTerminal(h.sup.opts.Home)
+		in.Effort = "high"
+		if _, err := sw.swap(t.Context(), "request-swap-000001", swapSession, in); err != nil {
+			t.Fatal(err)
+		}
+		shells.mu.Lock()
+		defer shells.mu.Unlock()
+		if got := shells.creates[0].Effort; got != "high" {
+			t.Fatalf("terminal create effort = %q, want high", got)
+		}
+	})
+	t.Run("chat", func(t *testing.T) {
+		h, _, _ := testChatHost(t)
+		var effort string
+		start := h.sup.start
+		h.sup.start = func(ctx context.Context, opts acpagent.Options) (chatProcess, error) {
+			effort = opts.Effort
+			return start(ctx, opts)
+		}
+		shells := newFakeShells()
+		if _, err := shells.Create(t.Context(), "request-0123456789", swapSession, terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode", LaunchSession: swapACP}); err != nil {
+			t.Fatal(err)
+		}
+		chat := toChat(h.sup.opts.Home)
+		chat.Effort = "high"
+		if _, err := (&agentSwitch{chats: h, shells: shells}).swap(t.Context(), "request-swap-000001", swapSession, chat); err != nil {
+			t.Fatal(err)
+		}
+		if effort != "high" {
+			t.Fatalf("chat options effort = %q, want high", effort)
+		}
+	})
 }

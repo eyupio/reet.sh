@@ -190,6 +190,9 @@ type Capabilities struct {
 	ACPModel        bool `json:"acpModel,omitempty"`
 	ACPLiveControls bool `json:"acpLiveControls,omitempty"`
 	ACPPreviews     bool `json:"acpPreviews,omitempty"`
+	// ACPUsage says the machine reports what a chat's agent used. It is sent only on a connection that negotiated
+	// acp-usage-v2 with chats, so a browser can tell a machine that reports nothing yet from one whose reet cannot.
+	ACPUsage        bool `json:"acpUsage,omitempty"`
 	ACPStartOptions bool `json:"acpStartOptions,omitempty"`
 	// EffortLevels is set on a connection that negotiated effort-levels-v1:
 	// a terminal launch may then carry a level beyond low, medium and high.
@@ -198,6 +201,9 @@ type Capabilities struct {
 	// live controls: the connector may report a provider setting and take a
 	// provider on a structured Cline create.
 	ACPProvider bool `json:"acpProvider,omitempty"`
+	// ACPProviderKeep is set with ACPProvider on a connection that negotiated acp-provider-keep-v1: a reattach or
+	// a switch to a chat may then carry the session's provider.
+	ACPProviderKeep bool `json:"acpProviderKeep,omitempty"`
 	// ACPCommands is set on a connection that negotiated acp-commands-v1 and
 	// live controls: the "commands" control then reads the agent's slash
 	// commands.
@@ -228,6 +234,9 @@ type Capabilities struct {
 	// SessionModeAgents is sent only with SessionMode, when session-mode-agents-v1 was negotiated: agents other
 	// than OpenCode can then switch too.
 	SessionModeAgents bool `json:"sessionModeAgents,omitempty"`
+	// SessionModeEffort is sent only with SessionMode, when session-mode-effort-v1 was negotiated: a switch can then
+	// carry the session's effort level.
+	SessionModeEffort bool `json:"sessionModeEffort,omitempty"`
 	// NativeView is negotiated separately from the process-replacing session mode operation.
 	NativeView bool `json:"nativeView,omitempty"`
 	// ChatReattach is sent only when chat-reattach-v1 was negotiated; a lost
@@ -293,6 +302,9 @@ func (c Capabilities) Validate() error {
 	if c.ACPPreviews {
 		features = append(features, ACPPreviewsFeature)
 	}
+	if c.ACPUsage {
+		features = append(features, ACPUsageV2Feature)
+	}
 	if c.ACPStartOptions {
 		features = append(features, ACPStartOptionsFeature)
 	}
@@ -301,6 +313,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.ACPProvider {
 		features = append(features, ACPProviderFeature)
+	}
+	if c.ACPProviderKeep {
+		features = append(features, ACPProviderKeepFeature)
 	}
 	if c.ACPCommands {
 		features = append(features, ACPCommandsFeature)
@@ -399,6 +414,9 @@ func (c Capabilities) ValidateFor(features string) error {
 	if c.ACPPreviews && !validPreviews {
 		return ErrInvalid
 	}
+	if c.ACPUsage && !(c.ACP && ParseFeatures(features).Has(ACPUsageV2Feature)) {
+		return ErrInvalid
+	}
 	validStartOptions := SupportsACPStartOptions(features) && c.ACPLiveControls
 	if c.ACPStartOptions && !validStartOptions {
 		return ErrInvalid
@@ -408,6 +426,9 @@ func (c Capabilities) ValidateFor(features string) error {
 	}
 	validProvider := SupportsACPProvider(features) && c.ACPLiveControls
 	if c.ACPProvider && !validProvider {
+		return ErrInvalid
+	}
+	if c.ACPProviderKeep && !(SupportsACPProviderKeep(features) && c.ACPProvider) {
 		return ErrInvalid
 	}
 	if c.ACPCommands && !(SupportsACPCommands(features) && c.ACPLiveControls) {
@@ -531,7 +552,7 @@ func (c Capabilities) ValidateFor(features string) error {
 	if c.SessionMode && !(c.ACP && c.ACPHistory && c.Launch) {
 		return ErrInvalid
 	}
-	if c.SessionModeAgents && !c.SessionMode {
+	if (c.SessionModeAgents || c.SessionModeEffort) && !c.SessionMode {
 		return ErrInvalid
 	}
 	if c.ChatReattach && !(c.ACP && c.ACPHistory) {

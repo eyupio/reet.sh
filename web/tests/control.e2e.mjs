@@ -56,7 +56,7 @@ await page.route('**/api/**',async route=>{
  else if(path==='/api/v2/setup/fleet/batches')data={batches:[]}
  else if(path==='/api/v2/setup/saved')data={saved:[]}
  else if(path==='/api/v2/setup/profiles')data={profiles:[]}
- else if(path==='/api/v2/terminal/machines'){if(failState)return route.fulfill({status:503,json:{error:'Inventory unavailable'}});data={machines:snapshot.agents.map(item=>({agentId:item.id,host:item.host,ready:terminalReady,serverEnabled:true,capabilities:{terminalControl:true,osUser:'developer',terminalEnabled:true,readiness:'ready',launch:true,agentsV2:true,tools:['claude','codex'],acpAgents:[{tool:'claude',adapter:'claude-agent-acp',state:'missing',minimumVersion:'0.99.1'},{tool:'codex',adapter:'codex-acp',state:'missing',minimumVersion:'1.13.1'}]}}))}}
+ else if(path==='/api/v2/terminal/machines'){if(failState)return route.fulfill({status:503,json:{error:'Inventory unavailable'}});data={machines:snapshot.agents.map(item=>({agentId:item.id,host:item.host,ready:terminalReady,serverEnabled:true,capabilities:{terminalControl:true,osUser:'developer',terminalEnabled:true,readiness:'ready',launch:true,agentsV2:true,tools:['claude','codex'],acpAgents:[{tool:'claude',adapter:'claude-agent-acp',state:'missing',minimumVersion:'0.99.1'},{tool:'codex',adapter:'codex-acp',state:'missing',minimumVersion:'2.6.0'}]}}))}}
  else if(path==='/api/v2/terminal/sessions')data={sessions:[]}
  else if(path==='/api/v2/notifications/count')data={unread:0}
  else if(path==='/api/version')data={version:'test',commit:'fixture'}
@@ -165,7 +165,7 @@ try {
   const hints=page.getByRole('dialog',{name:'dev-laptop'}).locator('.chat-adapter')
   await expect(hints).toHaveCount(2)
   await expect(hints.first()).toContainText('npm install --global @agentclientprotocol/claude-agent-acp@0.99.1')
-  await expect(hints.last()).toContainText('npm install --global @agentclientprotocol/codex-acp@1.13.1')
+  await expect(hints.last()).toContainText('npm install --global @agentclientprotocol/codex-acp@2.13.0')
   for(const adapterHint of [hints.first(),hints.last()]){
    await expect(adapterHint).toBeVisible()
    const inside=await adapterHint.locator('code').evaluate(el=>{const r=el.getBoundingClientRect(),d=el.closest('dialog').getBoundingClientRect();return r.left>=d.left-1&&r.right<=d.right+1})

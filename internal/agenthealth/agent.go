@@ -102,6 +102,8 @@ type AgentConfig struct {
 	acpLiveControls    bool
 	acpStartOptions    bool
 	acpProvider        bool
+	acpProviderKeep    bool
+	acpUsageV2         bool
 	acpCommands        bool
 	acpPreviews        bool
 	acpToolDetails     bool
@@ -116,6 +118,7 @@ type AgentConfig struct {
 	sessionMCP         bool
 	sessionMode        bool
 	sessionModeAgents  bool
+	sessionModeEffort  bool
 	nativeView         bool
 	chatReattach       bool
 	chatReattachDetail bool
@@ -685,10 +688,10 @@ func readLockedAt(cfg AgentConfig) int64 {
 	return cfg.LockedAt()
 }
 
-// errChatsHeld is what a chat event send returns while the machine is
+// ErrChatsHeld is what a chat event send returns while the machine is
 // locked: the chat keeps the event in its own bounded buffer, as it does for
 // a lost connection, and replays it on the next connection.
-var errChatsHeld = errors.New("machine is locked; chat events are held")
+var ErrChatsHeld = errors.New("machine is locked; chat events are held")
 
 // holdChatEvents stops chat streams to the controller while the machine is
 // locked. Everything else, the session state reports included, still goes.
@@ -698,7 +701,7 @@ func holdChatEvents(cfg AgentConfig, held *atomic.Bool, send Sender) Sender {
 		case *terminalproto.ACPEvent, terminalproto.ACPEvent:
 			if readLocked(cfg) {
 				held.Store(true)
-				return errChatsHeld
+				return ErrChatsHeld
 			}
 		}
 		return send(ctx, m)
@@ -1143,6 +1146,9 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.acpLiveControls = terminalproto.SupportsACPLiveControls(advertised)
 	cfg.acpStartOptions = terminalproto.SupportsACPStartOptions(advertised)
 	cfg.acpProvider = terminalproto.SupportsACPProvider(advertised)
+	cfg.acpProviderKeep = cfg.acpProvider && cfg.acpLiveControls && terminalproto.SupportsACPProviderKeep(advertised)
+	// Passed on as advertised; the dispatcher also needs acp-usage-v1 before it sends the fields.
+	cfg.acpUsageV2 = features.Has(terminalproto.ACPUsageV2Feature)
 	cfg.acpCommands = terminalproto.SupportsACPCommands(advertised)
 	cfg.acpPreviews = terminalproto.SupportsACPPreviews(advertised)
 	cfg.acpToolDetails = features.Has(terminalproto.ACPToolDetailsFeature)
@@ -1162,6 +1168,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.nativeView = terminalproto.SupportsNativeView(advertised) && cfg.acp && cfg.launch
 	cfg.sessionMode = terminalproto.SupportsSessionMode(advertised) && cfg.acp && cfg.acpHistory && cfg.launch
 	cfg.sessionModeAgents = cfg.sessionMode && terminalproto.SupportsSessionModeAgents(advertised)
+	cfg.sessionModeEffort = cfg.sessionMode && terminalproto.SupportsSessionModeEffort(advertised)
 	// chat-reattach-v1 stands on chats and their history; it is never
 	// claimed without both.
 	cfg.chatReattach = terminalproto.SupportsChatReattach(advertised) && cfg.acp && cfg.acpHistory
@@ -1309,6 +1316,12 @@ func terminalFeatures(cfg AgentConfig) string {
 	if cfg.acpProvider {
 		features = append(features, terminalproto.ACPProviderFeature)
 	}
+	if cfg.acpProviderKeep {
+		features = append(features, terminalproto.ACPProviderKeepFeature)
+	}
+	if cfg.acpUsageV2 {
+		features = append(features, terminalproto.ACPUsageV2Feature)
+	}
 	if cfg.acpCommands {
 		features = append(features, terminalproto.ACPCommandsFeature)
 	}
@@ -1353,6 +1366,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.sessionModeAgents {
 		features = append(features, terminalproto.SessionModeAgentsFeature)
+	}
+	if cfg.sessionModeEffort {
+		features = append(features, terminalproto.SessionModeEffortFeature)
 	}
 	if cfg.chatReattach {
 		features = append(features, terminalproto.ChatReattachFeature)
@@ -1598,8 +1614,11 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		ACPLiveControls: acp && cfg.acpLiveControls,
 		ACPStartOptions: acp && cfg.acpLiveControls && cfg.acpStartOptions,
 		ACPProvider:     acp && cfg.acpLiveControls && cfg.acpProvider,
+		ACPProviderKeep: acp && cfg.acpLiveControls && cfg.acpProvider && cfg.acpProviderKeep,
 		ACPCommands:     acp && cfg.acpLiveControls && cfg.acpCommands,
 		ACPPreviews:     acp && cfg.acpPreviews,
+		// Only on a connection that negotiated acp-usage-v2: an older controller's strict decoder would refuse the field.
+		ACPUsage: acp && cfg.acpUsageV2,
 		// Only when a descriptor lists a mode, so the flag never appears without one.
 		ACPAgentMode: acp && cfg.acpAgentMode && anyModes(chatAgents),
 		// Only when a descriptor lists another option, so the flag never appears
@@ -1620,6 +1639,7 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		SessionMode: sessionMode,
 		// Only with SessionMode, so the flag never appears without it.
 		SessionModeAgents: sessionMode && cfg.sessionModeAgents,
+		SessionModeEffort: sessionMode && cfg.sessionModeEffort,
 		// Only on a connection that negotiated chat-reattach-v1, with chats and
 		// their history, and for an agent that can reopen its stored
 		// conversation: OpenCode, or one whose descriptor claims it.

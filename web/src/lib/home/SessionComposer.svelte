@@ -2,7 +2,7 @@
   import { gafferTooltip } from '../gafferTooltip'
   import { onMount, tick, untrack } from 'svelte'
   import type { Skill } from '../api'
-  import { launchEfforts, effortHelp } from '../terminal/launchOptions'
+  import { launchEfforts, effortHelp, launchSource } from '../terminal/launchOptions'
   import { MAX_PROMPT_BYTES, cleanModel, modelSuggestions, toolName, validateDir, validateModel, validatePrompt } from '../agentLaunch'
   import { CATALOGUE } from '../catalogue'
   import { shell } from '../dialogShell'
@@ -97,9 +97,14 @@
   const initial = () => JSON.stringify({ title, prompt, projectId, agentId, dir, tool, model, effort, mode, images, idea, yolo, worktree, base, chat, trust })
   let original = '', confirmClose = $state(false)
 
-  function defaults(project?: FolderProject) {
-    const resolved = resolveLaunchDefaults({ project, account: profile, availableAgents: enabled.map(a => a.id) })
+  // What defaults() last set, so a late favourites list can tell whether the person has chosen since.
+  let applied: { project: FolderProject | undefined; explicitAgent: string; tool: string; model: string; effort: string } | null = null
+  function defaults(project?: FolderProject, explicitAgent = '') {
+    const input = { explicitAgent, project, account: profile, availableAgents: enabled.map(a => a.id) }
+    const favouriteDefault = favourites.find(f => f.agentDefault && f.tool === resolveLaunchDefaults(input).agent) ?? null
+    const resolved = resolveLaunchDefaults({ ...input, favouriteDefault })
     tool = resolved.agent; model = resolved.model; effort = resolved.effort
+    applied = { project, explicitAgent, tool, model, effort }
   }
   function chooseProject() {
     const p = projects.find(p => p.id === projectId)
@@ -124,18 +129,26 @@
   })
   onMount(() => {
     touch = matchMedia('(pointer: coarse)').matches
-    void favs.load()
+    const loaded = favs.load()
     if (draft) {
       title = draft.title; prompt = draft.prompt; projectId = draft.projectId; agentId = draft.agentId; dir = draft.dir
       tool = draft.tool; model = draft.model; effort = draft.effort; images = [...(draft.images ?? [])]
       idea = !startNow && draft.idea === true; yolo = draft.yolo === true; worktree = draft.worktree === true; base = draft.base ?? ''; chat = draft.chat === true; trust = draft.trust === true
-      if (!draft.chat && !CATALOGUE.find(agent => agent.id === tool)?.effort) effort = ''
+      const entry = CATALOGUE.find(agent => agent.id === tool)
+      if (draft.chat ? entry?.chatEffort === false : !entry?.effort) effort = ''
       mode = projectId ? 'project' : 'folder'; titleTouched = true
     } else {
       projectId = initialProject || ''
       mode = projects.length ? 'project' : 'folder'
       if (projectId) chooseProject()
       else { agentId = machines[0]?.agentId ?? ''; defaults() }
+      // The favourites arrive after this first paint. A new item takes their default then, unless the person has chosen since.
+      void loaded.then(ok => {
+        if (!ok || !applied || tool !== applied.tool || model !== applied.model || effort !== applied.effort) return
+        const untouched = original === initial()
+        defaults(applied.project, applied.explicitAgent)
+        if (untouched) original = initial()
+      })
     }
     original = initial(); dialog.showModal()
     return () => life.abort()
@@ -277,8 +290,10 @@
     if (effort && !efforts.includes(effort) && !retainedNativeEffort) { message = 'Choose an effort offered by this machine, or Agent default.'; return }
     if (blocker) { message = blocker; return }
     busy = true; message = ''
+    // The composer has no control for the source, so a saved Cline chat keeps its own; only a new item, or one whose machine, agent or chat choice changed, takes the account default.
+    const provider = draft && draft.agentId === agentId && draft.tool === tool && draft.chat === true && rules.chat ? draft.provider ?? '' : launchSource(tool, rules.chat, machine?.capabilities, profile.defaultClineSource ?? '')
     try {
-      const saved = await saveDraft({ title: title.trim() || defaultTitle(prompt), prompt, idea, projectId: mode === 'project' ? projectId : '', agentId, dir, tool, model: model.trim(), effort, ...cleanDraftOptions({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat, worktree, base, trust, yolo }), images, version: draft?.version ?? 0 }, draft?.id, AbortSignal.timeout(20_000))
+      const saved = await saveDraft({ title: title.trim() || defaultTitle(prompt), prompt, idea, projectId: mode === 'project' ? projectId : '', agentId, dir, tool, model: model.trim(), effort, provider, ...cleanDraftOptions({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat, worktree, base, trust, yolo }), images, version: draft?.version ?? 0 }, draft?.id, AbortSignal.timeout(20_000))
       onsaved(saved)
     } catch (e) { onerror(e); message = e instanceof TerminalError ? e.message : "Couldn't save this session. Your draft is still here." }
     finally { busy = false }
@@ -318,7 +333,7 @@
           {#if browse && machine}<FolderBrowser agentId={machine.agentId} host={machine.host} session={id} start={dir} chosen={dir} serial={job => job()} onuse={picked => { dir = picked.path; browse = false }} />{/if}
         {/if}
         <div class="section-title">Who’s on the job?</div>
-        <div class="settings"><label class="field"><span>Agent</span><select aria-label="Agent" bind:value={tool} onchange={() => { model = ''; effort = '' }}>{#each enabled as agent}<option value={agent.id}>{agent.name}</option>{/each}</select></label>
+        <div class="settings"><label class="field"><span>Agent</span><select aria-label="Agent" bind:value={tool} onchange={() => defaults(project, tool)}>{#each enabled as agent}<option value={agent.id}>{agent.name}</option>{/each}</select></label>
         <div class="field"><span>Model</span><button type="button" class="picker" bind:this={modelButton} aria-label={`Model: ${model || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={modelOpen} disabled={busy || reading || !tool} onclick={() => modelOpen = !modelOpen}><span class="value">{model || 'Agent default'}</span><span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" /></svg></span></button></div>
         <div class="field"><span>Effort</span><button type="button" class="picker" bind:this={effortButton} aria-label={`Effort: ${effort || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={effortOpen} disabled={busy || reading || !takesEffort && !effort} title={effortHelp(tool, machine?.capabilities, rules.chat)} onclick={() => effortOpen = !effortOpen}><span class="value">{effort || 'Agent default'}</span>{#if takesEffort}<span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" /></svg></span>{/if}</button></div></div>
         <p class="hint effort-hint">{effortHelp(tool, machine?.capabilities, rules.chat)}</p>

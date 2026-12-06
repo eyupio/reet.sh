@@ -304,3 +304,100 @@ func TestRestartPutsAChatBackInItsChosenMode(t *testing.T) {
 	sup2.startResume()
 	waitUntil(t, "the restored chat to return to its chosen mode", func() bool { return second.Mode() == "plan" })
 }
+
+func TestRestartReopensAClineChatOnItsKeptSource(t *testing.T) {
+	home := t.TempDir()
+	layout := terminalhost.Layout{Dir: t.TempDir()}
+	work := filepath.Join(home, "work")
+	if err := os.MkdirAll(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	sup := newChatSupervisor(ctx, terminalhost.ManagerOptions{Home: home, Layout: layout})
+	t.Cleanup(sup.Close)
+	sup.lookPath = func(string) (string, error) { return "/bin/true", nil }
+	got := make(chan acpagent.Options, 1)
+	sup.start = func(_ context.Context, o acpagent.Options) (chatProcess, error) {
+		got <- o
+		return &fakeChat{done: make(chan struct{}, 1), closed: make(chan struct{})}, nil
+	}
+	sup.registry.remember(chatRecord{ID: "session-0123456789", Title: "Cline", Tool: "cline", Dir: work, ACPSID: "1793848855723_8zvJS_cli", Provider: "openrouter"})
+	sup.registry.setControls("session-0123456789", terminalproto.ACPControls{Options: []terminalproto.ACPSetting{{ID: "provider", Category: "provider", Current: "cline-pass"}}})
+	sup.startResume()
+	select {
+	case o := <-got:
+		if o.Provider != "cline-pass" || o.Resume != "1793848855723_8zvJS_cli" {
+			t.Fatalf("reopened with %+v", o)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the chat was not reopened")
+	}
+}
+
+type reportingChat struct {
+	*fakeChat
+	state terminalproto.ACPControls
+}
+
+func (c *reportingChat) Controls() terminalproto.ACPControls             { return c.state }
+func (c *reportingChat) SetOption(context.Context, string, string) error { return nil }
+func (c *reportingChat) Steer(context.Context, string, []acpagent.Attachment) (string, error) {
+	return "rejected", nil
+}
+func (c *reportingChat) Commands() []terminalproto.ACPCommand { return nil }
+
+func TestRegistryFollowsAModelTheAgentChangedItself(t *testing.T) {
+	home, layoutDir := t.TempDir(), t.TempDir()
+	const id = "session-0123456789"
+	sup := newChatSupervisor(t.Context(), terminalhost.ManagerOptions{Home: home, Layout: terminalhost.Layout{Dir: layoutDir}})
+	t.Cleanup(sup.Close)
+	proc := &reportingChat{fakeChat: &fakeChat{done: make(chan struct{}, 1), closed: make(chan struct{})}}
+	cs := &chatSession{id: id, state: terminalproto.Running, process: proc, model: "sonnet"}
+	sup.mu.Lock()
+	sup.sessions[id] = cs
+	sup.mu.Unlock()
+	sup.registry.remember(chatRecord{ID: id, Title: "Chat", Tool: "opencode", Dir: home, Model: "sonnet", ACPSID: "ses_original000000000000000001"})
+	// Read back from the file, as a restarted connector would.
+	read := func() chatRecord {
+		for _, rec := range newChatRegistry(sup.registry.path).snapshot() {
+			if rec.ID == id {
+				return rec
+			}
+		}
+		return chatRecord{Model: "missing"}
+	}
+	model := func() string { return read().Model }
+	report := func(m string) {
+		proc.state = terminalproto.ACPControls{Model: m, Options: []terminalproto.ACPSetting{}}
+		sup.publish(cs, acpagent.Event{Kind: "settings"})
+	}
+	report("opus")
+	if got := model(); got != "opus" {
+		t.Fatalf("record model = %q after the agent changed it", got)
+	}
+	stamp := read().UpdatedAt
+	time.Sleep(5 * time.Millisecond) // UpdatedAt is in milliseconds
+	report("opus")
+	if read().UpdatedAt != stamp {
+		t.Fatal("an update that changed nothing rewrote the record")
+	}
+	report("not a model\n")
+	if got := model(); got != "opus" {
+		t.Fatalf("an invalid reported model was stored: %q", got)
+	}
+	sup.mu.Lock()
+	cs.changing = true
+	sup.mu.Unlock()
+	report("haiku")
+	if got := model(); got != "opus" {
+		t.Fatalf("an update during a set reet made wrote the record: %q", got)
+	}
+	sup.mu.Lock()
+	cs.changing, cs.quiet = false, true
+	sup.mu.Unlock()
+	report("haiku")
+	if got := model(); got != "opus" {
+		t.Fatalf("an update from a swapped-out process wrote the record: %q", got)
+	}
+}

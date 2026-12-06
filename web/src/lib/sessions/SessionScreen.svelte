@@ -14,6 +14,7 @@
   import type { RunMember } from '../projects'
   import { chatWay, headerMeta, offlineSentence, switchModeState, switchWhy, terminalWay, worktreeTargetOf } from '../sessions'
   import { toolName } from '../agentLaunch'
+  import { usageUpdateNote } from '../chatUsage'
   import { CATALOGUE } from '../catalogue'
   import YoloDialog from '../launch/YoloDialog.svelte'
   import { yoloSwitchTitle } from '../launch/yoloWording'
@@ -39,7 +40,7 @@
   // workspace toolbar like the sessions panel. A terminal session shows no steps and no progress bar (R10): only its
   // state word and where that word came from.
   let { factory = undefined, session, sessions, machines, health, projects, now, theatre = false, keyboard = false, busy = false, chatBusy, insightChat, insightProgress,
-    onaction, ontheatre, onrefresh, onmode, onsignedout, oncontinue, onterminal, onside, side, showSide = false, contextKey = 'reet-session-context-panel', onresizing, children,
+    onaction, ontheatre, onrefresh, onmode, onsignedout, oncontinue, continueChat = false, onterminal, onside, side, showSide = false, contextKey = 'reet-session-context-panel', onresizing, children,
     contextOpen = $bindable(false), contextId, oncontextclosed, contextControls, view, nativeAvailable = false, nativePending = false, nativeReason = '', onview }: {
     /** Set when this session is part of a Factory pipeline. */
     factory?: FactoryMember
@@ -66,8 +67,8 @@
     /** The machine switched this session to the other TUI: the workspace shows it at once and reads the listing again. */
     onmode?: (id: string, to: 'terminal' | 'chat') => void
     onsignedout?: (e: unknown) => void
-    /** Present only when this closed session can be continued here. */
-    oncontinue?: () => void; onterminal?: () => void; onside?: () => void; side?: Snippet; showSide?: boolean; children: Snippet
+    /** Present only when this closed session can be continued here; `continueChat` says it reopens a chat with its history. */
+    oncontinue?: () => void; continueChat?: boolean; onterminal?: () => void; onside?: () => void; side?: Snippet; showSide?: boolean; children: Snippet
   } = $props()
 
   $effect(() => {
@@ -194,7 +195,7 @@
   const lockedHere = $derived(!!machines.find(m => m.agentId === session.agentId)?.locked)
   const live = $derived(!terminalClosed(session.state))
 
-  // Approvals: a structured chat can switch between asking for every card and YOLO, which answers each one itself (for Codex, only in its ask-before-leaving-the-sandbox mode).
+  // Approvals: a structured chat can switch between asking for every card and YOLO, which answers each one itself (for Codex, only in the modes that ask the person, not in "Let Codex decide").
   // The account setting, the machine's acceptance and the agent's reviewed option are the same gates as a launch.
   let approvalMode = $state<ApprovalMode>('ask'), modeFor = ''
   let yoloSetting = $state<YoloSetting | null | undefined>(undefined)
@@ -508,7 +509,7 @@
             {#if live && onterminal}<button type="button" class="tool-action action-tile" aria-label="Terminal here" disabled={busy || serverOff || lockedHere} title={lockedHere ? SESSION_LOCKED : undefined} onclick={openTerminal}><TerminalIcon name="screen" /><span class="here-label">Terminal here</span></button>{/if}
             {#if live && onside}<button type="button" class="tool-action action-tile secondary-action" disabled={busy || serverOff || showSide || lockedHere} title={lockedHere ? SESSION_LOCKED : undefined} onclick={openSideTerminal}><TerminalIcon name="panel" />{showSide ? 'Terminal open beside' : 'Terminal beside'}</button>{/if}
             {#if target}<button type="button" class="tool-action action-tile secondary-action" disabled={live || away} title={live ? 'End the session first: it is working in this worktree.' : away ? offlineSentence(host) : undefined} onclick={checkWorktree}><TerminalIcon name="delete" />Check and remove worktree…</button>{/if}
-            {#if oncontinue}<button type="button" class="tool-action action-tile" disabled={busy} onclick={continueSession}><TerminalIcon name="history" />{session.structured ? 'Continue with history' : 'Continue session'}</button>{/if}
+            {#if oncontinue}<button type="button" class="tool-action action-tile" disabled={busy} onclick={continueSession}><TerminalIcon name="history" />{continueChat ? 'Continue with history' : 'Continue session'}</button>{/if}
           </div>
         </section>
 
@@ -540,7 +541,7 @@
       <div class="side-terminal" data-keeps-focus>{@render side()}</div>
     {:else}
       {#key session.id}
-        <ContextPanel {session} {host} {status} {project} {skills} {now} chat={insightChat} chatProgress={insightProgress} supported={!!machineCaps?.inspect} locked={lockedHere}
+        <ContextPanel {session} {host} {status} {project} {skills} {now} chat={insightChat} chatProgress={insightProgress} usageNote={usageUpdateNote(machineCaps, host)} supported={!!machineCaps?.inspect} locked={lockedHere}
           docked={docked}
           onterminal={() => { closeSheet(); void tick().then(() => stage?.querySelector<HTMLElement>('.xterm-helper-textarea, textarea.composer-input')?.focus()) }}
           id={panelId} onkeydown={panelKey} onclose={() => void collapseDetails()} />
@@ -562,7 +563,7 @@
   <WorktreeDialog member={removing} {host} opener={null} onremoved={onrefresh} {onsignedout} onclose={() => (removing = null)} />
 {/if}
 {#if switchAsk}
-  <SwitchModeDialog to={switchAsk.to} agentTui={terminalLabel} machine={host} trust={switchAsk.trust} sandboxOff={session.tool === 'codex' && !!session.yolo}
+  <SwitchModeDialog to={switchAsk.to} agentTui={terminalLabel} machine={host} trust={switchAsk.trust} sandboxOff={session.tool === 'codex' && !!session.yolo} model={session.model ?? ''} factory={!!factory?.working}
     onconfirm={trust => void confirmSwitch(trust)} oncancel={closeSwitch} />
 {/if}
 {#if yoloOpen}

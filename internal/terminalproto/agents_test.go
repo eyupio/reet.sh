@@ -165,7 +165,7 @@ func TestEffortLevelsArePerAgent(t *testing.T) {
 	for _, tc := range []struct {
 		tool, effort string
 		want         bool
-	}{{"claude", "max", true}, {"claude", "xhigh", true}, {"codex", "xhigh", false}, {"cline", "xhigh", false}, {"cline", "high", true}, {"opencode", "low", false}, {"opencode", "", true}} {
+	}{{"claude", "max", true}, {"claude", "xhigh", true}, {"codex", "xhigh", true}, {"cline", "xhigh", true}, {"cline", "max", false}, {"copilot", "max", true}, {"antigravity", "max", true}, {"cline", "high", true}, {"opencode", "low", false}, {"opencode", "", true}} {
 		if ToolTakesEffortLevel(tc.tool, tc.effort) != tc.want {
 			t.Fatalf("%s %q: want %v", tc.tool, tc.effort, tc.want)
 		}
@@ -187,6 +187,14 @@ func TestAgentsV2ToolsAndOptions(t *testing.T) {
 	}{{"claude", true, true}, {"codex", true, true}, {"opencode", false, true}, {"cline", true, true}, {"antigravity", true, true}, {"copilot", true, true}, {"pi", false, false}} {
 		if ToolTakesEffort(tc.tool) != tc.effort || ToolTakesModel(tc.tool) != tc.model {
 			t.Fatalf("%s: effort=%v model=%v", tc.tool, ToolTakesEffort(tc.tool), ToolTakesModel(tc.tool))
+		}
+	}
+}
+
+func TestChatTakesEffort(t *testing.T) {
+	for tool, want := range map[string]bool{"claude": true, "codex": true, "opencode": true, "antigravity": true, "cline": false, "copilot": false} {
+		if got := ChatTakesEffort(tool); got != want {
+			t.Errorf("ChatTakesEffort(%q) = %v, want %v", tool, got, want)
 		}
 	}
 }

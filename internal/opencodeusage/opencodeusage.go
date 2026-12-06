@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,6 +27,11 @@ const (
 	// message table alone.
 	readTimeout = 30 * time.Second
 )
+
+// ErrUnknownLayout means the store has tables but none that hold the assistant
+// messages this reader knows, as a version of opencode that moved them again
+// would leave it. Its usage is unknown, not zero.
+var ErrUnknownLayout = errors.New("the store has no message table this version of reet reads")
 
 // Tokens is the usage breakdown opencode stores for an assistant message.
 type Tokens struct {
@@ -344,7 +350,8 @@ func readRange(path string, from, to int64, zone *time.Location) (Summary, error
 // messageQuery picks the assistant-message table this store has. Version 2's
 // session_message wins when both remain, because new sessions are written
 // there. json_valid keeps malformed version 1 rows visible to the Skipped
-// count; the role filter keeps user messages, which carry no usage, out.
+// count; the role filter keeps user messages, which carry no usage, out. A
+// store with tables but neither of these is ErrUnknownLayout.
 func messageQuery(ctx context.Context, db *sql.DB) (string, error) {
 	for _, candidate := range []struct{ table, query string }{
 		{"session_message", `select id, time_created, data from session_message where type = 'assistant'`},
@@ -357,6 +364,15 @@ func messageQuery(ctx context.Context, db *sql.DB) (string, error) {
 		if found > 0 {
 			return candidate.query, nil
 		}
+	}
+	// A store with no tables has had nothing written yet, and has no usage. One
+	// with tables that are not these is a layout this reader does not know.
+	var tables int
+	if err := db.QueryRowContext(ctx, `select count(*) from sqlite_master where type = 'table'`).Scan(&tables); err != nil {
+		return "", err
+	}
+	if tables > 0 {
+		return "", ErrUnknownLayout
 	}
 	return "", nil
 }

@@ -1,11 +1,13 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 	_ "time/tzdata"
 
+	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -35,13 +37,32 @@ type usageAgent struct {
 	// in a chat) or "terminal_only" (it has no chat here, and a terminal
 	// reports nothing). An agent reet no longer starts that still has
 	// figures in the range reports "retired".
-	Reports       string `json:"reports"`
-	Input         int64  `json:"input"`
-	Output        int64  `json:"output"`
-	Cached        int64  `json:"cached"`
-	Sessions      int    `json:"sessions"`
-	FactoryStages int    `json:"factoryStages"`
-	FirstAt       int64  `json:"firstAt,omitempty"`
+	Reports string `json:"reports"`
+	Input   int64  `json:"input"`
+	Output  int64  `json:"output"`
+	Cached  int64  `json:"cached"`
+	// Thought is the reasoning tokens agents reported, apart from Output. Costs is what agents themselves
+	// reported spending, one entry per currency. Both are left out when nothing was reported, so an agent
+	// with neither has no key for the page to show.
+	Thought       int64       `json:"thought,omitempty"`
+	Costs         []usageCost `json:"costs,omitempty"`
+	Sessions      int         `json:"sessions"`
+	FactoryStages int         `json:"factoryStages"`
+	FirstAt       int64       `json:"firstAt,omitempty"`
+}
+
+// usageCost is an amount in millionths of one currency. Currencies are never added to each other.
+type usageCost struct {
+	Currency string `json:"currency"`
+	Micros   int64  `json:"micros"`
+}
+
+func usageCosts(in []store.UsageCost) []usageCost {
+	var out []usageCost
+	for _, c := range in {
+		out = append(out, usageCost(c))
+	}
+	return out
 }
 
 type usageGaffer struct {
@@ -72,6 +93,25 @@ type usageSession struct {
 	ContextSize int64   `json:"contextSize"`
 }
 
+type usageGroup struct {
+	Key     string      `json:"key"`
+	Name    string      `json:"name"`
+	Input   int64       `json:"input"`
+	Output  int64       `json:"output"`
+	Cached  int64       `json:"cached"`
+	Thought int64       `json:"thought,omitempty"`
+	Costs   []usageCost `json:"costs,omitempty"`
+	Turns   int64       `json:"turns"`
+}
+
+func usageGroups(in []store.UsageGroup) []usageGroup {
+	out := make([]usageGroup, 0, len(in))
+	for _, g := range in {
+		out = append(out, usageGroup{Key: g.Key, Name: g.Name, Input: g.Input, Output: g.Output, Cached: g.Cached, Thought: g.Thought, Costs: usageCosts(g.Costs), Turns: g.Turns})
+	}
+	return out
+}
+
 func usageReports(tool string) string {
 	switch {
 	case terminalproto.ReviewedChatTool(tool):
@@ -83,8 +123,21 @@ func usageReports(tool string) string {
 }
 
 func (s *server) usage(w http.ResponseWriter, r *http.Request) {
-	from, to, zone, ok := readUsageRange(w, r, false)
+	from, to, zone, ok := readUsageRange(w, r, false, "by")
 	if !ok {
+		return
+	}
+	by := "agent"
+	if r.URL.Query().Has("by") {
+		by = r.URL.Query().Get("by")
+	}
+	groups, err := s.st.UsageGroupsFor(s.uid(r), time.UnixMilli(from), time.UnixMilli(to), by)
+	if errors.Is(err, terminalproto.ErrInvalid) {
+		writeErr(w, http.StatusUnprocessableEntity, "usage can be grouped by agent, model, machine or project")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "usage could not be read")
 		return
 	}
 	report, err := s.st.UsageFor(s.uid(r), from, to, usageSessionsMax)
@@ -94,7 +147,7 @@ func (s *server) usage(w http.ResponseWriter, r *http.Request) {
 	}
 	totals := map[string]usageAgent{}
 	for _, t := range report.Tools {
-		totals[t.Tool] = usageAgent{Tool: t.Tool, Input: t.Input, Output: t.Output, Cached: t.Cached, Sessions: t.Sessions, FactoryStages: t.FactoryStages, FirstAt: t.FirstAt}
+		totals[t.Tool] = usageAgent{Tool: t.Tool, Input: t.Input, Output: t.Output, Cached: t.Cached, Thought: t.Thought, Costs: usageCosts(t.Costs), Sessions: t.Sessions, FactoryStages: t.FactoryStages, FirstAt: t.FirstAt}
 	}
 	agents := []usageAgent{}
 	add := func(tool string) {
@@ -122,7 +175,7 @@ func (s *server) usage(w http.ResponseWriter, r *http.Request) {
 	}
 	// sessionCount is each session that reported in the range once; the
 	// agents' own counts add a session whose agent changed under each.
-	answer := map[string]any{"from": from, "to": to, "since": report.Since, "sessionCount": report.SessionCount, "agents": agents, "gaffer": gaffer, "sessions": sessions, "more": report.More}
+	answer := map[string]any{"from": from, "to": to, "since": report.Since, "sessionCount": report.SessionCount, "agents": agents, "gaffer": gaffer, "sessions": sessions, "more": report.More, "by": by, "groups": usageGroups(groups)}
 	if r.URL.Query().Has("tz") {
 		days, err := s.st.UsageDays(s.uid(r), from, to, zone)
 		if err != nil {
@@ -136,8 +189,8 @@ func (s *server) usage(w http.ResponseWriter, r *http.Request) {
 
 // readUsageRange also accepts the old unbounded source URLs. Bounds on a
 // new request are the profile's calendar interval, with daily buckets in tz.
-func readUsageRange(w http.ResponseWriter, r *http.Request, allowUnbounded bool) (from, to int64, zone *time.Location, ok bool) {
-	q, valid := machineQuery(r, "from", "to", "tz")
+func readUsageRange(w http.ResponseWriter, r *http.Request, allowUnbounded bool, also ...string) (from, to int64, zone *time.Location, ok bool) {
+	q, valid := machineQuery(r, append([]string{"from", "to", "tz"}, also...)...)
 	if !valid {
 		writeErr(w, http.StatusBadRequest, "invalid usage range")
 		return 0, 0, nil, false

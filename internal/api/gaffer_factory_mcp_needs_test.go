@@ -197,3 +197,81 @@ func TestFactoryMCPReadsCarryTheirTimeAndAClippedObjective(t *testing.T) {
 		t.Fatalf("the whole objective: %v", err)
 	}
 }
+
+// A stage done again shows what its earlier attempts used with the new one's.
+func TestFactoryMCPStageTokensIncludeEarlierAttempts(t *testing.T) {
+	t.Parallel()
+	s, user, write := factoryMCPFixture(t)
+	rec := factoryRecord(t, s, user.ID, "g", "following", func(p *store.GafferOutcomeSession) {
+		p.Stages = []store.GafferOutcomeStage{{Kind: "code", Tool: "opencode", State: "running", AgentInputTokens: 300, AgentOutputTokens: 50, AgentCachedTokens: 5, EarlierInputTokens: 1000, EarlierOutputTokens: 200, EarlierCachedTokens: 40, AgentUsageReported: true}}
+		p.Stage = 0
+	})
+	one, err := s.executeMCPFactory(context.Background(), write, "reet_get_factory_outcome", map[string]any{"outcome_id": rec.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := pipelinesOf(t, one["outcome"])[0]["stages"].([]map[string]any)[0]
+	if stage["agent_tokens"] != int64(1550) || stage["agent_cached_tokens"] != int64(45) {
+		t.Fatalf("stage view: %v", stage)
+	}
+}
+
+// A pipeline and an outcome say what their stages' agents used in all, earlier attempts included. A pipeline none of
+// whose agents reported leaves the figure out, because what it used is unknown, not nothing.
+func TestFactoryMCPUsageTotalsAddUpTheStages(t *testing.T) {
+	t.Parallel()
+	s, user, write := factoryMCPFixture(t)
+	piece := func(key string, stages ...store.GafferOutcomeStage) store.GafferOutcomeSession {
+		return store.GafferOutcomeSession{Key: key, Title: "Part " + key, Prompt: "Do it.", RequestID: strings.Repeat(key[:1], 32), Stages: stages}
+	}
+	o, err := s.st.CreateGafferOutcomeFor(user.ID, store.GafferOutcome{ID: strings.Repeat("u", 32), Objective: "Ship it.", Sessions: []store.GafferOutcomeSession{
+		piece("a",
+			store.GafferOutcomeStage{Kind: "plan", Tool: "opencode", State: "done", AgentInputTokens: 100, AgentOutputTokens: 20, AgentCachedTokens: 5, AgentUsageReported: true},
+			store.GafferOutcomeStage{Kind: "code", Tool: "opencode", State: "running", AgentInputTokens: 300, AgentOutputTokens: 50, EarlierInputTokens: 1000, EarlierOutputTokens: 200, EarlierCachedTokens: 40, AgentUsageReported: true},
+			store.GafferOutcomeStage{Kind: "review", Tool: "opencode", State: "pending"}),
+		piece("b", store.GafferOutcomeStage{Kind: "code", Tool: "opencode", State: "running", AgentInputTokens: 7, AgentOutputTokens: 3, AgentUsageReported: true}),
+		piece("c", store.GafferOutcomeStage{Kind: "code", Tool: "opencode", State: "running"}),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(args map[string]any) map[string]any {
+		args["outcome_id"] = o.ID
+		one, err := s.executeMCPFactory(context.Background(), write, "reet_get_factory_outcome", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return one["outcome"].(map[string]any)
+	}
+	out := read(map[string]any{})
+	rows := pipelinesOf(t, out)
+	if rows[0]["agent_tokens"] != int64(1670) || rows[0]["agent_cached_tokens"] != int64(45) {
+		t.Fatalf("a pipeline adds up its stages: %v", rows[0])
+	}
+	// No cached tokens reported, so none are claimed, as on a stage.
+	if _, ok := rows[1]["agent_cached_tokens"]; rows[1]["agent_tokens"] != int64(10) || ok {
+		t.Fatalf("a pipeline with no cached tokens: %v", rows[1])
+	}
+	if _, ok := rows[2]["agent_tokens"]; ok {
+		t.Fatalf("a pipeline whose agents reported nothing has no total: %v", rows[2])
+	}
+	if out["agent_tokens"] != int64(1680) || out["agent_cached_tokens"] != int64(45) {
+		t.Fatalf("an outcome adds up its pipelines: %v", out)
+	}
+	// Read alone, a pipeline's outcome covers what the answer holds.
+	if one := read(map[string]any{"pipeline": "b"}); one["agent_tokens"] != int64(10) {
+		t.Fatalf("one pipeline read alone: %v", one)
+	}
+	// No agent reported: nothing is said, so a reader does not mistake it for zero.
+	none, err := s.st.CreateGafferOutcomeFor(user.ID, store.GafferOutcome{ID: strings.Repeat("n", 32), Objective: "Ship it.", Sessions: []store.GafferOutcomeSession{piece("a", store.GafferOutcomeStage{Kind: "code", Tool: "opencode", State: "running"})}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet, err := s.executeMCPFactory(context.Background(), write, "reet_get_factory_outcome", map[string]any{"outcome_id": none.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := quiet["outcome"].(map[string]any)["agent_tokens"]; ok {
+		t.Fatalf("an outcome nobody reported on has no total: %v", quiet)
+	}
+}

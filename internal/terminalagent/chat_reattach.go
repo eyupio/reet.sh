@@ -72,7 +72,7 @@ func (h *chatHost) reattach(requestID, sessionID string, in terminalproto.ChatRe
 	// from its receipt, so a race since the checks above is still refused. A
 	// reattach names no worktree, so it resolves no base either.
 	return h.openChat(requestID, sessionID, terminalproto.Create{
-		Tool: in.Tool, Dir: in.Dir, Model: in.Model, Effort: in.Effort, Yolo: in.Yolo, Trust: in.Trust,
+		Tool: in.Tool, Dir: in.Dir, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Yolo: in.Yolo, Trust: in.Trust,
 		Structured: true, Title: in.Title, ResumeACP: in.ACPSessionID,
 	}, true, false)
 }

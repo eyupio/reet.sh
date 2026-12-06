@@ -128,7 +128,7 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 		if err == nil {
 			return changed, nil
 		}
-		if _, restoreErr := a.startChat(newID(), sessionID, title, in, trust); restoreErr != nil {
+		if _, restoreErr := a.startChat(newID(), sessionID, title, in, trust, true); restoreErr != nil {
 			sup.retireSwapped(sessionID, title, in.Tool, in.ACPSessionID, nil)
 		}
 		return terminalproto.SessionChanged{}, err
@@ -162,7 +162,7 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 		sup.retireSwapped(sessionID, title, in.Tool, "", nil)
 		return terminalproto.SessionChanged{}, errAgentStillRunning
 	}
-	changed, err := a.startChat(requestID, sessionID, title, in, in.Trust)
+	changed, err := a.startChat(requestID, sessionID, title, in, in.Trust, false)
 	if err == nil {
 		return changed, nil
 	}
@@ -207,6 +207,11 @@ func (a *agentSwitch) claim(ctx context.Context, sessionID string, in terminalpr
 	if sup.closed {
 		sup.mu.Unlock()
 		return nil, terminalhost.ManagedSession{}, terminalhost.ErrManagerClosed
+	}
+	// The same consent the create path checks, before either side is stopped.
+	if in.Yolo && (sup.opts.YoloConsent == nil || sup.opts.YoloConsent() != nil) {
+		sup.mu.Unlock()
+		return nil, terminalhost.ManagedSession{}, terminalhost.ErrYoloRefused
 	}
 	if _, busy := sup.swapping[sessionID]; busy || sup.holds[sessionID] > 0 {
 		sup.mu.Unlock()
@@ -283,11 +288,12 @@ func (a *agentSwitch) chatTrusted(in terminalproto.SessionMode) error {
 
 // startChat opens the chat a switch to chat asks for. It works in the folder
 // the session already has and names no worktree, so it resolves no base.
-func (a *agentSwitch) startChat(requestID, sessionID, title string, in terminalproto.SessionMode, trust bool) (terminalproto.SessionChanged, error) {
-	return a.chats.open(requestID, sessionID, terminalproto.Create{
-		Title: title, Cols: in.Cols, Rows: in.Rows, Tool: in.Tool, Dir: in.Dir, Model: in.Model, Yolo: in.Yolo,
+// A rollback sets dropReplay: the controller already holds the transcript.
+func (a *agentSwitch) startChat(requestID, sessionID, title string, in terminalproto.SessionMode, trust, dropReplay bool) (terminalproto.SessionChanged, error) {
+	return a.chats.openChat(requestID, sessionID, terminalproto.Create{
+		Title: title, Cols: in.Cols, Rows: in.Rows, Tool: in.Tool, Dir: in.Dir, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Yolo: in.Yolo,
 		Structured: true, Trust: trust, ResumeACP: in.ACPSessionID,
-	}, false)
+	}, dropReplay, false)
 }
 
 func (a *agentSwitch) startTerminal(ctx context.Context, requestID, sessionID, title string, in terminalproto.SessionMode, cols, rows int) (terminalproto.SessionChanged, error) {
@@ -299,7 +305,7 @@ func (a *agentSwitch) startTerminal(ctx context.Context, requestID, sessionID, t
 		defer release()
 	}
 	s, err := a.shells.Create(ctx, requestID, sessionID, terminalproto.Create{
-		Title: title, Cols: cols, Rows: rows, Tool: in.Tool, Dir: in.Dir, Model: in.Model, Yolo: in.Yolo,
+		Title: title, Cols: cols, Rows: rows, Tool: in.Tool, Dir: in.Dir, Model: in.Model, Effort: in.Effort, Yolo: in.Yolo,
 		LaunchSession: in.ACPSessionID,
 	})
 	if err != nil {

@@ -93,7 +93,7 @@ Claude Code's own permissions still apply. Use a dedicated user on the VPS, and 
 
 **Sessions** lists every session across your machines. Open one to return to its terminal, or use the machine's terminals directly.
 
-When a session has exited, **Manage → Continue session…** starts a new terminal in the same folder and asks the agent to resume its last conversation there. OpenCode supports that resume path today; other agents wait for a reviewed resume command. For Claude Code, start a new session in the same folder and use Claude Code's own conversation history.
+When a session has exited, **Manage → Continue session…** starts a new terminal in the same folder and asks the agent to resume its last conversation there. Claude Code, Codex and OpenCode support that resume path today; Cline, Google Antigravity and GitHub Copilot have no resume command.
 
 ## 6. Review changes and CI
 

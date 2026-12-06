@@ -102,3 +102,32 @@ func TestTerminalPromptLibraryAccountGatesAndRevision(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+func TestSavedPromptRefusesAnUnknownAgent(t *testing.T) {
+	srv, st, _, _, _ := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	cookie := terminalLogin(t, st, uid)
+	srv.s.publicURL = "https://reet.example"
+	srv.SetRemoteTerminals(false)
+	save := func(extra string) (int, string) {
+		r := httptest.NewRequest("POST", "/api/v2/terminal/prompts", strings.NewReader(`{"title":"Fix","body":"Fix it."`+extra+`,"revision":0}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", "https://reet.example")
+		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		var out map[string]string
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out["field"]
+	}
+	for bad, field := range map[string]string{`,"tool":"gemini"`: "tool", `,"tool":"nonsense"`: "tool", `,"effort":"turbo"`: "effort"} {
+		if code, got := save(bad); code != 422 || got != field {
+			t.Fatalf("%s: %d field %q", bad, code, got)
+		}
+	}
+	for _, good := range []string{``, `,"tool":"claude","effort":"high"`} {
+		if code, _ := save(good); code != 200 {
+			t.Fatalf("%s: %d", good, code)
+		}
+	}
+}

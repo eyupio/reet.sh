@@ -138,10 +138,12 @@ type chatWrite struct {
 
 type chatLog struct {
 	controlMu sync.Mutex
-	mu        sync.Mutex
-	st        *store.Store
-	uid       int64
-	sessionID string
+	// categories is each setting id's category from the last controls answer, kept under controlMu.
+	categories map[string]string
+	mu         sync.Mutex
+	st         *store.Store
+	uid        int64
+	sessionID  string
 	// agent is the enrolment id of the machine the session runs on, read once under mu; a session never changes machine.
 	agent string
 	// loaded says the stored transcript is in the ring. A closed chat's ring is
@@ -165,6 +167,8 @@ type chatLog struct {
 	updatedAt   int64
 	completedAt int64
 	lastState   string
+	// finishedTurn is set once a turn has ended without an error in this chat, and never cleared.
+	finishedTurn bool
 	// told is the last state OnChatChange heard of, so one that is stored again unchanged is not told twice.
 	told string
 	// backgroundAt is when the chat began holding work its ended turn left
@@ -274,6 +278,7 @@ func (l *chatLog) publishEvent(event terminalproto.ACPEvent, startsTurn bool) {
 					l.backgroundAt = nowMs
 				}
 				l.lastState = "background"
+				l.finishedTurn = true
 				l.completedAt = 0
 			} else if wasRunning || active {
 				l.lastState = "finished"
@@ -282,6 +287,7 @@ func (l *chatLog) publishEvent(event terminalproto.ACPEvent, startsTurn bool) {
 					l.lastState = "unwatched"
 				}
 				l.gaveUp = false
+				l.finishedTurn = true
 				if l.completedAt == 0 {
 					l.completedAt = nowMs
 				}
@@ -315,6 +321,7 @@ func (l *chatLog) publishEvent(event terminalproto.ACPEvent, startsTurn bool) {
 			l.waitingAt = 0
 			if l.lastState != "failed" {
 				l.lastState = "finished"
+				l.finishedTurn = true
 				if l.completedAt == 0 {
 					l.completedAt = nowMs
 				}
@@ -835,11 +842,13 @@ func (b *Broker) restoreChat(uid int64, s store.TerminalSession) *chatLog {
 		} else if s.ChatStatus == "finished" || s.ChatStatus == "unwatched" {
 			l.lastState = s.ChatStatus
 			l.completedAt = s.CompletedAt
+			l.finishedTurn = s.CompletedAt != 0
 			l.updatedAt = s.CompletedAt
 			l.running = false
 		} else if s.ChatStatus == "failed" {
 			l.lastState = "failed"
 			l.completedAt = s.CompletedAt
+			l.finishedTurn = s.CompletedAt != 0
 			l.updatedAt = s.CompletedAt
 			l.running = false
 		} else if s.ChatStatus == "background" {
@@ -881,8 +890,22 @@ func (b *Broker) restoreSwitchedChat(uid int64, s store.TerminalSession) {
 	if emptyRing && finished {
 		l.lastState = s.ChatStatus
 		l.completedAt = s.CompletedAt
+		l.finishedTurn = s.CompletedAt != 0
 		l.updatedAt = s.CompletedAt
 	}
+}
+
+// chatFinishedATurn reports whether the live chat log has seen a turn end without an error.
+func (b *Broker) chatFinishedATurn(uid int64, session string) bool {
+	b.mu.Lock()
+	l := b.chats[chatKey{uid, session}]
+	b.mu.Unlock()
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.finishedTurn
 }
 
 func (b *Broker) restoreAgentChats(uid int64, agent string) {

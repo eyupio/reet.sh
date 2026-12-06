@@ -800,6 +800,50 @@ func TestClosedChatRingIsUnloadedAndLoadsAgain(t *testing.T) {
 	}
 }
 
+func TestUsageFromAnotherMachineOfTheAccountIsDropped(t *testing.T) {
+	b, a, uid, agent := chatFixture(t)
+	s := chatSession(t, b, uid, agent)
+	other, _, err := b.st.EnrollSyncAgent(uid, "other", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := b.st.BeginRemoteConnectionFor(uid, other.ID, ID(), terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "test", HealthEnabled: true, TerminalEnabled: true, TerminalControl: true, Launch: true, Tools: []string{"opencode"}, Readiness: terminalproto.Ready, ACP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bPeer, err := b.Connect(uid, other.ID, record.Generation, true, func(context.Context, terminalproto.Message) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := terminalproto.ACPEvent{Kind: "usage", Usage: &terminalproto.ACPUsage{InputTokens: 10, OutputTokens: 5}}
+	receive(t, bPeer, s.ID, usage)
+	if u, _ := b.st.TerminalSessionUsageFor(uid, s.ID); u.Reported || u.InputTokens != 0 || u.OutputTokens != 0 {
+		t.Fatalf("another machine's report was stored: %+v", u)
+	}
+	receive(t, a, s.ID, usage)
+	if u, _ := b.st.TerminalSessionUsageFor(uid, s.ID); u.InputTokens != 10 || u.OutputTokens != 5 {
+		t.Fatalf("the running machine's report was not stored: %+v", u)
+	}
+}
+
+// A machine's reasoning tokens and cost reach the controller's record: the tokens add, and the cost, which is the
+// agent's running total, replaces the last one.
+func TestUsageCarriesReasoningTokensAndReplacesTheCost(t *testing.T) {
+	b, a, uid, agent := chatFixture(t)
+	s := chatSession(t, b, uid, agent)
+	receive(t, a, s.ID, terminalproto.ACPEvent{Kind: "usage", Usage: &terminalproto.ACPUsage{InputTokens: 10, OutputTokens: 5, ThoughtTokens: 40, CostMicros: 41_200, CostCurrency: "USD"}})
+	receive(t, a, s.ID, terminalproto.ACPEvent{Kind: "usage", Usage: &terminalproto.ACPUsage{OutputTokens: 2, ThoughtTokens: 8, CostMicros: 90_000, CostCurrency: "USD"}})
+	u, err := b.st.TerminalSessionUsageFor(uid, s.ID)
+	if err != nil || u.ThoughtTokens != 48 || u.OutputTokens != 7 || u.CostMicros != 90_000 || u.CostCurrency != "USD" {
+		t.Fatalf("usage %+v %v", u, err)
+	}
+	// A report with no cost leaves the cost where it was.
+	receive(t, a, s.ID, terminalproto.ACPEvent{Kind: "usage", Usage: &terminalproto.ACPUsage{InputTokens: 1}})
+	if u, _ := b.st.TerminalSessionUsageFor(uid, s.ID); u.CostMicros != 90_000 || u.InputTokens != 11 {
+		t.Fatalf("a report with no cost changed it: %+v", u)
+	}
+}
+
 func TestChatEventsAndUsageFromAnotherMachineAreDropped(t *testing.T) {
 	b, p, uid, agent := chatFixture(t)
 	s := chatSession(t, b, uid, agent)

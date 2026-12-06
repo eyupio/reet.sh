@@ -1,5 +1,6 @@
 <script lang="ts">
   import { gafferTooltip } from '../gafferTooltip'
+  import { modelLabel } from '../models'
   import { onMount, tick } from 'svelte'
   import { shell } from '../dialogShell'
   import { yoloSandboxOffNotice } from '../launch/yoloWording'
@@ -12,6 +13,8 @@
     machine,
     trust,
     sandboxOff = false,
+    model = '',
+    factory = false,
     onconfirm,
     oncancel,
   }: {
@@ -23,6 +26,10 @@
     trust?: { detail: string }
     /** The chat is a Codex chat on YOLO: its terminal runs without Codex's sandbox, so going there needs an explicit yes. */
     sandboxOff?: boolean
+    /** The row's model, when it has one. */
+    model?: string
+    /** The session is a Factory worker: the Factory follows it, and a switch stops that. */
+    factory?: boolean
     onconfirm: (trust: boolean) => void
     oncancel: () => void
   } = $props()
@@ -56,11 +63,12 @@
       <li>One process is stopped and another started: anything the agent was doing in {to === 'chat' ? `the ${from}` : from} is stopped with it.</li>
       {#if to === 'chat'}
         <li>Terminal scrollback is not kept. Gaffer rebuilds the conversation from the agent's history.</li>
-        <li>A Gaffer session ends if reet on the machine restarts; the {agentTui} keeps running through that.</li>
+        {#if model}<li>Gaffer opens on {modelLabel(model)}, the model this chat last used in Gaffer. A model chosen in the {agentTui} is not kept.</li>{/if}
       {:else}
         <li>Terminal scrollback is not kept: the {agentTui} starts on a fresh screen with the conversation loaded.</li>
         <li>You can switch back to Gaffer from this session's header.</li>
       {/if}
+      {#if factory}<li>The Factory is following this session. Switching stops that until you resume the pipeline.</li>{/if}
       <li>It can take a few minutes. The session's header says when it is done.</li>
     </ul>
     {#if trust}

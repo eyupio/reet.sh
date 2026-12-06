@@ -1,6 +1,8 @@
 package store
 
 import (
+	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -290,5 +292,187 @@ func TestUsageCountsASessionOnceThoughItsAgentChanged(t *testing.T) {
 	// Outside the range, none.
 	if got, err := s.UsageFor(uid, base+usageDay, base+2*usageDay, 200); err != nil || got.SessionCount != 0 {
 		t.Fatalf("an empty range: %+v %v", got, err)
+	}
+}
+
+// A session that changes agent starts a new count: the first cost the new agent reports is all new, even when it is
+// above the old agent's total, and the session keeps the new agent's figure. Each agent's own figure is under its name.
+func TestACostFromAnotherAgentInTheSameSessionIsAFreshCount(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	moved := usageSession(t, s, uid, a, c, "claude", "made-up-small", "Moved")
+	base := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC).UnixMilli()
+	for _, e := range []struct {
+		tool string
+		r    TerminalUsageReport
+		at   int64
+	}{
+		{"claude", TerminalUsageReport{Input: 10, CostMicros: 500_000, CostCurrency: "USD"}, base + 1},
+		{"opencode", TerminalUsageReport{Input: 10, CostMicros: 700_000, CostCurrency: "USD"}, base + 2},
+		// The same agent rising is one count: only the rise is new.
+		{"opencode", TerminalUsageReport{CostMicros: 900_000, CostCurrency: "USD"}, base + 3},
+	} {
+		if _, err := s.db.Exec(`UPDATE terminal_sessions SET tool=? WHERE id=?`, e.tool, moved.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.recordTerminalSessionUsageAt(uid, moved.ID, e.r, e.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u, err := s.TerminalSessionUsageFor(uid, moved.ID); err != nil || u.CostMicros != 900_000 || u.CostCurrency != "USD" {
+		t.Fatalf("the session's own cost is the agent's last figure: %+v %v", u, err)
+	}
+	got, err := s.UsageFor(uid, base, base+usageDay, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	costs := map[string][]UsageCost{}
+	for _, tool := range got.Tools {
+		costs[tool.Tool] = tool.Costs
+	}
+	if !reflect.DeepEqual(costs["claude"], []UsageCost{{"USD", 500_000}}) || !reflect.DeepEqual(costs["opencode"], []UsageCost{{"USD", 900_000}}) {
+		t.Fatalf("per agent: %+v, want claude 0.50 and opencode 0.90 (0.70 then 0.20 more)", costs)
+	}
+}
+
+func TestUsageGroupsByModelMachineAndProject(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	desk, dc := terminalAgent(t, s, uid, "desk")
+	proj, err := s.CreateFolderProjectFor(uid, FolderProject{Host: a.ID, Dir: "/work/app", Name: "App"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := usageSession(t, s, uid, a, c, "claude", "made-up-small", "First")
+	second := usageSession(t, s, uid, a, c, "claude", "", "Second")
+	third := usageSession(t, s, uid, desk, dc, "codex", "made-up-small", "Third")
+	if _, err := s.db.Exec(`UPDATE terminal_sessions SET project_id=? WHERE id=?`, proj.ID, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC).UnixMilli()
+	for _, e := range []struct {
+		id         string
+		in, out, c int64
+		at         int64
+	}{{first.ID, 100, 10, 50, base + 1}, {second.ID, 200, 20, 0, base + 3}, {first.ID, 1, 1, 1, base + 2}, {third.ID, 7, 3, 0, base + 4}, {third.ID, 9, 9, 9, base + usageDay}} {
+		if err := s.addTerminalSessionUsageAt(uid, e.id, e.in, e.out, e.c, 0, 0, e.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`DELETE FROM terminal_sessions WHERE id=?`, third.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM sync_agents WHERE id=?`, desk.ID); err != nil {
+		t.Fatal(err)
+	}
+	from, to := time.UnixMilli(base), time.UnixMilli(base+usageDay)
+	for by, want := range map[string]map[string]UsageGroup{
+		"agent":   {"claude": {Name: "Claude Code", Input: 301, Output: 31, Cached: 51, Turns: 3}, "codex": {Name: "Codex", Input: 7, Output: 3, Turns: 1}},
+		"model":   {"made-up-small": {Name: "made-up-small", Input: 108, Output: 14, Cached: 51, Turns: 3}, "": {Name: "No model", Input: 200, Output: 20, Turns: 1}},
+		"machine": {a.ID: {Name: "laptop", Input: 301, Output: 31, Cached: 51, Turns: 3}, desk.ID: {Name: "desk", Input: 7, Output: 3, Turns: 1}},
+		"project": {proj.ID: {Name: "App", Input: 101, Output: 11, Cached: 51, Turns: 2}, "": {Name: "No project", Input: 207, Output: 23, Turns: 2}},
+	} {
+		got, err := s.UsageGroupsFor(uid, from, to, by)
+		if err != nil {
+			t.Fatalf("%s: %v", by, err)
+		}
+		var in, out, ca, turns int64
+		for _, g := range got {
+			w, ok := want[g.Key]
+			w.Key = g.Key
+			if !ok || !reflect.DeepEqual(g, w) {
+				t.Errorf("%s: group %+v, want %+v (known %v)", by, g, w, ok)
+			}
+			in, out, ca, turns = in+g.Input, out+g.Output, ca+g.Cached, turns+g.Turns
+		}
+		if len(got) != len(want) || in != 308 || out != 34 || ca != 51 || turns != 4 {
+			t.Errorf("%s: %d groups, sums %d %d %d %d: %+v", by, len(got), in, out, ca, turns, got)
+		}
+	}
+	if _, err := s.UsageGroupsFor(uid, from, to, "colour"); !errors.Is(err, terminalproto.ErrInvalid) {
+		t.Fatalf("unknown grouping: %v", err)
+	}
+}
+
+// Each dated event keeps what its report added to the session's cost, so a range's cost is the sum of the events in
+// it, in each currency on its own. Reasoning tokens add; a report that only moves the cost is not a token report.
+func TestUsageSumsCostPerCurrencyAndReasoningPerAgentAndGroup(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	x := usageSession(t, s, uid, a, c, "claude", "made-up-small", "X")
+	y := usageSession(t, s, uid, a, c, "claude", "made-up-large", "Y")
+	z := usageSession(t, s, uid, a, c, "codex", "made-up-small", "Z")
+	base := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC).UnixMilli()
+	for _, e := range []struct {
+		id string
+		r  TerminalUsageReport
+		at int64
+	}{
+		{x.ID, TerminalUsageReport{Input: 100, Thought: 10, CostMicros: 40_000, CostCurrency: "USD"}, base + 1},
+		{x.ID, TerminalUsageReport{CostMicros: 100_000, CostCurrency: "USD"}, base + 2},
+		// The total has not moved: nothing happened, so nothing is dated.
+		{x.ID, TerminalUsageReport{CostMicros: 100_000, CostCurrency: "USD"}, base + 3},
+		// The total fell: the agent began again, so all of it is new.
+		{x.ID, TerminalUsageReport{Output: 5, CostMicros: 30_000, CostCurrency: "USD"}, base + 4},
+		{y.ID, TerminalUsageReport{Input: 1, CostMicros: 7_000, CostCurrency: "GBP"}, base + 5},
+		{z.ID, TerminalUsageReport{Input: 1, Thought: 5}, base + 6},
+	} {
+		if err := s.recordTerminalSessionUsageAt(uid, e.id, e.r, e.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := usageEventCount(t, s, uid); n != 5 {
+		t.Fatalf("events %d, want 5: an unchanged total was dated, or a cost-only report was not", n)
+	}
+	got, err := s.UsageFor(uid, base, base+usageDay, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := map[string]UsageToolTotal{}
+	for _, tool := range got.Tools {
+		tools[tool.Tool] = tool
+	}
+	if !reflect.DeepEqual(tools["claude"].Costs, []UsageCost{{"GBP", 7_000}, {"USD", 130_000}}) || tools["claude"].Thought != 10 || tools["claude"].Input != 101 {
+		t.Fatalf("claude: %+v", tools["claude"])
+	}
+	if tools["codex"].Costs != nil || tools["codex"].Thought != 5 {
+		t.Fatalf("codex: %+v", tools["codex"])
+	}
+
+	from, to := time.UnixMilli(base), time.UnixMilli(base+usageDay)
+	for by, want := range map[string]map[string]UsageGroup{
+		"agent": {
+			"claude": {Name: "Claude Code", Input: 101, Output: 5, Thought: 10, Turns: 3, Costs: []UsageCost{{"GBP", 7_000}, {"USD", 130_000}}},
+			"codex":  {Name: "Codex", Input: 1, Thought: 5, Turns: 1},
+		},
+		"model": {
+			"made-up-small": {Name: "made-up-small", Input: 101, Output: 5, Thought: 15, Turns: 3, Costs: []UsageCost{{"USD", 130_000}}},
+			"made-up-large": {Name: "made-up-large", Input: 1, Turns: 1, Costs: []UsageCost{{"GBP", 7_000}}},
+		},
+	} {
+		groups, err := s.UsageGroupsFor(uid, from, to, by)
+		if err != nil {
+			t.Fatalf("%s: %v", by, err)
+		}
+		if len(groups) != len(want) {
+			t.Fatalf("%s: %+v", by, groups)
+		}
+		for _, g := range groups {
+			w := want[g.Key]
+			w.Key = g.Key
+			if !reflect.DeepEqual(g, w) {
+				t.Errorf("%s: group %+v, want %+v", by, g, w)
+			}
+		}
+	}
+	// A cost-only report is not another report of tokens, in a group or on the daily chart.
+	days, err := s.UsageDays(uid, base, base+usageDay, time.UTC)
+	if err != nil || len(days) != 2 || days[0].Reports != 4 || days[1].Reports != 0 {
+		t.Fatalf("days: %+v %v", days, err)
+	}
+	// The range is half open: a cost reported after it is not in it.
+	if err := s.recordTerminalSessionUsageAt(uid, x.ID, TerminalUsageReport{CostMicros: 500_000, CostCurrency: "USD"}, base+usageDay); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.UsageFor(uid, base, base+usageDay, 200)
+	if err != nil || !reflect.DeepEqual(got.Tools[0].Costs, []UsageCost{{"GBP", 7_000}, {"USD", 130_000}}) {
+		t.Fatalf("a later cost leaked into the range: %+v %v", got.Tools, err)
 	}
 }

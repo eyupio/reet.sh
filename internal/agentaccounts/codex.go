@@ -156,7 +156,7 @@ func askCodex(ctx context.Context, r *Reader, s signIn) allowance {
 			if w == nil || w.UsedPercent == nil || len(limits) == terminalproto.MaxAccountLimits {
 				continue
 			}
-			limit := terminalproto.AccountLimit{Kind: windowKind(w.Seconds), Label: name, UsedPercent: percent(*w.UsedPercent)}
+			limit := terminalproto.AccountLimit{Kind: windowKind(w.Seconds), Label: name, UsedPercent: r.percent("codex", *w.UsedPercent)}
 			switch {
 			case w.ResetAt > 0 && w.ResetAt < 1e12:
 				limit.ResetsAt = int64(w.ResetAt) * 1000

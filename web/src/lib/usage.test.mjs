@@ -75,12 +75,46 @@ test('totals are words a person reads, with the counted-since note only when the
 
 test('each agent says what it used, with the figure first, or why there is nothing', () => {
   const agent = (over = {}) => ({ tool: 'claude', name: 'Claude Code', reports: 'chat', input: 1_100_000, output: 100_000, cached: 900_000, sessions: 14, factoryStages: 3, ...over })
-  assert.deepEqual(u.agentTokens(agent()), { figure: '1.2M tokens', line: '14 sessions · 3 Factory stages', detail: 'Input 1.1M · Output 100k · Cached 900k' })
+  assert.deepEqual(u.agentTokens(agent()), { figure: '1.2M tokens', line: '14 sessions · 3 Factory stages', detail: 'Input 1.1M · Output 100k · Cached (read and written) 900k' })
   assert.deepEqual(u.agentTokens(agent({ input: 10, output: 5, cached: 0, sessions: 1, factoryStages: 1 })), { figure: '15 tokens', line: '1 session · 1 Factory stage', detail: 'Input 10 · Output 5' })
   assert.deepEqual(u.agentTokens(agent({ input: 0, output: 0, cached: 0, sessions: 0, factoryStages: 0 })), { figure: '', line: 'No tokens reported in this period.', detail: '' })
   assert.deepEqual(u.agentTokens(agent({ tool: 'copilot', name: 'GitHub Copilot', reports: 'terminal_only', input: 0, output: 0, cached: 0, sessions: 0, factoryStages: 0 })), { figure: '', line: 'GitHub Copilot runs only in a terminal here, which reports no token counts.', detail: '' })
   // An agent reet no longer starts keeps its earlier figures, and says why it is still listed.
   assert.deepEqual(u.agentTokens(agent({ tool: 'old-agent', name: 'Old Agent', reports: 'retired', input: 40, output: 2, cached: 0, sessions: 2, factoryStages: 0 })), { figure: '42 tokens', line: '2 sessions', detail: 'Input 40 · Output 2', note: 'reet no longer starts Old Agent. These figures are from sessions it ran before.' })
+})
+
+test('an agent that reports reasoning tokens and a cost shows them under their own labels, and one that does not shows nothing', () => {
+  const agent = (over = {}) => ({ tool: 'opencode', name: 'OpenCode', reports: 'chat', input: 10_000, output: 2_000, cached: 0, sessions: 3, factoryStages: 0, ...over })
+  // Reasoning is its own figure beside the others, not folded into the output; the cost says whose figure it is.
+  assert.deepEqual(u.agentTokens(agent({ thought: 1_500, costs: [{ currency: 'USD', micros: 41_200 }] })), {
+    figure: '12k tokens', line: '3 sessions', detail: 'Input 10k · Output 2,000 · Reasoning 1,500', cost: 'Cost US$0.04 as reported by the agent',
+  })
+  // Each currency is on its own, in the order the controller sent them, and is never added to another.
+  assert.equal(u.agentTokens(agent({ costs: [{ currency: 'GBP', micros: 3_000 }, { currency: 'USD', micros: 1_250_000 }] })).cost, 'Cost £0.003 and US$1.25 as reported by the agent')
+  assert.equal(u.agentTokens(agent({ costs: [{ currency: 'EUR', micros: 5_000_000 }, { currency: 'GBP', micros: 2_500_000 }, { currency: 'USD', micros: 10_000_000 }] })).cost, 'Cost €5.00, £2.50 and US$10.00 as reported by the agent')
+  // A cost the agent reported as nothing is still a cost it reported; none reported leaves no key at all.
+  assert.equal(u.agentTokens(agent({ costs: [{ currency: 'USD', micros: 0 }] })).cost, 'Cost US$0.00 as reported by the agent')
+  for (const quiet of [agent(), agent({ thought: 0, costs: [] }), agent({ costs: undefined })]) {
+    const used = u.agentTokens(quiet)
+    assert.deepEqual(Object.keys(used), ['figure', 'line', 'detail'])
+    assert.doesNotMatch(JSON.stringify(used), /Reasoning|Cost|reported by the agent/)
+  }
+  // An agent with only a cost (a turn that failed after the agent priced it) is still a report.
+  assert.equal(u.agentTokens(agent({ input: 0, output: 0, sessions: 0, costs: [{ currency: 'USD', micros: 5_000 }] })).cost, 'Cost US$0.005 as reported by the agent')
+})
+
+test('a group, and the period as a whole, say the same things in the same words', () => {
+  const group = (over = {}) => ({ key: 'm', name: 'made-up', input: 60_000, output: 5_000, cached: 2_000, turns: 4, ...over })
+  assert.deepEqual(u.groupFigures(group()), { detail: '4 reports · Input 60k · Output 5,000 · Cached (read and written) 2,000' })
+  assert.deepEqual(u.groupFigures(group({ turns: 1, cached: 0, thought: 300, costs: [{ currency: 'USD', micros: 2_000_000 }] })), {
+    detail: '1 report · Input 60k · Output 5,000 · Reasoning 300', cost: 'Cost US$2.00 as reported by the agent',
+  })
+  const answer = (agents, over = {}) => ({ from: Date.UTC(2026, 10, 12), to: Date.UTC(2026, 10, 19), since: Date.UTC(2026, 10, 14, 9), agents, gaffer: [], sessions: [], more: false, ...over })
+  const a = (over = {}) => ({ tool: 'opencode', name: 'OpenCode', reports: 'chat', input: 900, output: 99, cached: 0, sessions: 1, factoryStages: 0, ...over })
+  // Two agents priced in the same currency add; one in another currency stays apart. No cost, no clause.
+  assert.equal(u.totalsLine(answer([a({ thought: 40, costs: [{ currency: 'USD', micros: 1_000_000 }] }), a({ tool: 'claude', thought: 2, costs: [{ currency: 'GBP', micros: 500_000 }, { currency: 'USD', micros: 250_000 }] })]), 'UTC', 'dmy'),
+    '1,998 tokens across 2 sessions · Reasoning 42 · Cost £0.50 and US$1.25 as reported by the agent · counted since 14 Nov')
+  assert.equal(u.totalsLine(answer([a()]), 'UTC', 'dmy'), '999 tokens across 1 session · counted since 14 Nov')
 })
 
 test('an agent without plan figures gets one sentence chosen from the answer, never from its name', () => {

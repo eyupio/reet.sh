@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/coder/websocket"
 	"github.com/eyupio/reet.sh/internal/privateconn"
+	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"net/http"
@@ -220,11 +221,11 @@ func TestCreateCopilotAcceptedOnAgentsV2(t *testing.T) {
 	if sent := f.sent(); len(sent) != 1 || sent[0].Tool != "copilot" || sent[0].Effort != "medium" || sent[0].Model != "custom-model" || sent[0].Prompt != "update" || sent[0].Yolo || sent[0].Structured {
 		t.Fatalf("%v", sent)
 	}
-	// GitHub Copilot starts in a terminal session only: a Gaffer chat for it is not a valid request, and nothing is
-	// reserved or sent.
+	// GitHub Copilot starts in a terminal session only: a Gaffer chat for it is refused as having no chat, and
+	// nothing is reserved or sent.
 	request := terminalbroker.ID()
 	status, out, _ = f.create(t, launchBody(f.agent.ID, request, map[string]any{"tool": "copilot", "structured": true}))
-	if status != 400 || len(f.sent()) != 1 {
+	if status != 422 || out["code"] != "no_chat_for_tool" || len(f.sent()) != 1 {
 		t.Fatalf("copilot chat: %d %v sent=%v", status, out, f.sent())
 	}
 	if op, err := f.st.TerminalOperationFor(f.uid, f.agent.ID, "create", request); err == nil {
@@ -283,24 +284,58 @@ func TestCreateOnAFullMachineSaysTheSessionLimit(t *testing.T) {
 	}
 }
 
-// TestLaunchOptionRefusedByCurrentMachineSaysOption covers a refusal the
-// machine itself sends: an up-to-date machine is not told to update.
-func TestLaunchOptionRefusedByCurrentMachineSaysOption(t *testing.T) {
-	for _, v2 := range []bool{true, false} {
-		caps := launchCaps("claude")
-		caps.AgentsV2 = v2
-		f := launchAPIFixture(t, caps)
-		f.reply = func(terminalproto.Create) terminalproto.Body {
-			return terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}
-		}
-		status, out, _ := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "claude", "model": "sonnet"}))
-		want := "Update reet on that machine to use that option."
-		if v2 {
-			want = "That agent doesn't take that option."
-		}
-		if status != 409 || out["code"] != "launch_option_unsupported" || out["error"] != want {
-			t.Fatalf("v2=%v: %d %v", v2, status, out)
-		}
+// TestLaunchRefusalSentences: a launch option refused for the machine's reet,
+// for the agent's version or for the agent having no such option each has its
+// own code and sentence, all 409.
+func TestLaunchRefusalSentences(t *testing.T) {
+	// A refusal the machine itself sends is the agent's version floor.
+	current := launchCaps("codex")
+	current.AgentsV2 = true
+	f := launchAPIFixture(t, current)
+	f.reply = func(terminalproto.Create) terminalproto.Body {
+		return terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}
+	}
+	status, out, _ := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "codex", "model": "gpt-5"}))
+	if status != 409 || out["code"] != "launch_tool_too_old" || out["error"] != "Update Codex on that machine to use that option." {
+		t.Fatalf("tool too old: %d %v", status, out)
+	}
+	if got := memberSentence(store.RunMember{Tool: "codex", State: store.RunMemberFailed, Code: "launch_tool_too_old"}); got != "Update Codex on that machine to use that option." {
+		t.Fatal(got)
+	}
+	// A machine without agents-v2 that refuses keeps asking for a reet update.
+	old := launchCaps("claude")
+	old.AgentsV2 = false
+	f = launchAPIFixture(t, old)
+	f.reply = func(terminalproto.Create) terminalproto.Body {
+		return terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}
+	}
+	status, out, _ = f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "claude", "model": "sonnet"}))
+	if status != 409 || out["code"] != "launch_option_unsupported" || out["error"] != "Update reet on that machine to use that option." {
+		t.Fatalf("old machine: %d %v", status, out)
+	}
+	// Effort beyond high needs a machine with effort-levels-v1.
+	caps := launchCaps("claude")
+	caps.AgentsV2, caps.EffortLevels = true, false
+	f = launchAPIFixture(t, caps)
+	status, out, _ = f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "claude", "effort": "max"}))
+	if status != 409 || out["code"] != "launch_option_needs_update" || out["error"] != "Update reet on that machine to use that option." {
+		t.Fatalf("needs reet: %d %v", status, out)
+	}
+	// An agent with no mapping for the option.
+	caps = launchCaps("opencode")
+	caps.AgentsV2 = true
+	f = launchAPIFixture(t, caps)
+	status, out, _ = f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "opencode", "effort": "high"}))
+	if status != 409 || out["code"] != "launch_option_unsupported" || out["error"] != "That agent doesn't take that option." {
+		t.Fatalf("no option: %d %v", status, out)
+	}
+	// A Gaffer chat for an agent with no chat is not a reet update.
+	caps = launchCaps("copilot")
+	caps.AgentsV2 = true
+	f = launchAPIFixture(t, caps)
+	status, out, _ = f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "copilot", "structured": true}))
+	if status != 422 || out["code"] != "no_chat_for_tool" || out["error"] != "GitHub Copilot has no Gaffer chat. Start it in its TUI." {
+		t.Fatalf("no chat: %d %v", status, out)
 	}
 }
 

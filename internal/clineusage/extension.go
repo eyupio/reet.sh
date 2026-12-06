@@ -84,11 +84,12 @@ func (c *collector) collectExtensionTask(dir string) {
 	}
 	counted := false
 	for _, message := range messages {
+		at := value(message.Ts)
 		switch message.Say {
 		case "subagent_usage", "deleted_api_reqs":
 			// Subagent use is already inside the parent's totals; deleted
 			// requests are the history's own edit, not usage to add.
-			c.skip()
+			c.skipAt(at)
 			continue
 		case "api_req_started":
 		default:
@@ -96,18 +97,17 @@ func (c *collector) collectExtensionTask(dir string) {
 		}
 		var request extensionRequest
 		if strings.TrimSpace(message.Text) == "" || json.Unmarshal([]byte(message.Text), &request) != nil {
-			c.skip()
+			c.skipAt(at)
 			continue
 		}
 		if request.Partial != nil && *request.Partial {
-			c.skip()
+			c.skipAt(at)
 			continue
 		}
 		if request.TokensIn == nil || request.TokensOut == nil {
-			c.skip()
+			c.skipAt(at)
 			continue
 		}
-		at := value(message.Ts)
 		if at <= 0 {
 			c.skip()
 			continue

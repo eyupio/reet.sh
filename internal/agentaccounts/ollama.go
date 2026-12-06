@@ -82,7 +82,7 @@ func askOllama(ctx context.Context, r *Reader, s signIn) allowance {
 		got := r.send(ctx, http.MethodGet, s.accountID+"/api/balance", "", nil, nil)
 		switch {
 		case got.state == terminalproto.AccountLimitsRead:
-			out = ollamaAllowance(got.body)
+			out = ollamaAllowance(r, got.body)
 			out.plan, out.account = r.ollamaWho(ctx, s.accountID)
 			return out
 		case got.status == http.StatusNotFound:
@@ -99,7 +99,7 @@ func askOllama(ctx context.Context, r *Reader, s signIn) allowance {
 	if state != terminalproto.AccountLimitsRead {
 		return allowance{state: state, wait: wait}
 	}
-	return ollamaAllowance(body)
+	return ollamaAllowance(r, body)
 }
 
 // ollamaWho asks the app whose account it is signed in to. No answer is no
@@ -124,7 +124,7 @@ func (r *Reader) ollamaWho(ctx context.Context, local string) (plan, account str
 // (what is left of the period's allowance) or one with session and weekly
 // windows. Purchased credits are a sum of money with no allowance to be a
 // share of, and the answer carries percentages only, so they are left out.
-func ollamaAllowance(body []byte) allowance {
+func ollamaAllowance(r *Reader, body []byte) allowance {
 	type window struct {
 		Percent *float64 `json:"remaining_percent"`
 		Reset   string   `json:"resets_at"`
@@ -147,13 +147,13 @@ func ollamaAllowance(body []byte) allowance {
 	var limits []terminalproto.AccountLimit
 	add := func(kind terminalproto.AccountLimitKind, w *window) {
 		if w != nil && w.Percent != nil && *w.Percent >= 0 && *w.Percent <= 100 {
-			limits = append(limits, terminalproto.AccountLimit{Kind: kind, UsedPercent: percent(100 - *w.Percent), ResetsAt: rfc3339Millis(w.Reset)})
+			limits = append(limits, terminalproto.AccountLimit{Kind: kind, UsedPercent: r.percent("ollama", 100-*w.Percent), ResetsAt: rfc3339Millis(w.Reset)})
 		}
 	}
 	add(terminalproto.AccountLimitSession, i.Session)
 	add(terminalproto.AccountLimitWeek, i.Weekly)
 	if i.Balance != nil && i.Allowance != nil && *i.Balance >= 0 && *i.Allowance > 0 {
-		credits := terminalproto.AccountLimit{Kind: terminalproto.AccountLimitMonth, Label: "Included credits", UsedPercent: percent(100 * (*i.Allowance - *i.Balance) / *i.Allowance)}
+		credits := terminalproto.AccountLimit{Kind: terminalproto.AccountLimitMonth, Label: "Included credits", UsedPercent: r.percent("ollama", 100*(*i.Allowance-*i.Balance) / *i.Allowance)}
 		if i.Period != nil {
 			credits.ResetsAt = rfc3339Millis(i.Period.Until)
 		}

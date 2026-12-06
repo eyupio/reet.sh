@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -54,7 +55,7 @@ func codexFolderHome(t *testing.T) string {
 }
 
 func TestCodexStartUsesExistingLoginWithoutAuthenticating(t *testing.T) {
-	opts, got := options(t, "codex-login", "1.13.1")
+	opts, got := options(t, "codex-login", "2.13.0")
 	opts.Agent = CodexCandidate
 	opts.BaseEnv = append(opts.BaseEnv, codexFolderHome(t))
 	session, err := Start(context.Background(), opts)
@@ -83,7 +84,7 @@ func TestCodexStartUsesExistingLoginWithoutAuthenticating(t *testing.T) {
 
 func TestCodexMissingLoginHasActionableStartError(t *testing.T) {
 	for _, scenario := range []string{"codex-auth-required", "codex-other-error", "other-auth-required"} {
-		version := "1.13.1"
+		version := "2.13.0"
 		if scenario == "other-auth-required" {
 			version = testVersion
 		}
@@ -123,7 +124,7 @@ func TestCodexAuthNoticeDiscardsPrivateAndMalformedFields(t *testing.T) {
 		{`{"authStatus":{"kind":"unknown","label":"unknown"}}`, ""},
 		{`{"authStatus":{"kind":"account","label":"` + strings.Repeat("x", 257) + `"}}`, ""},
 	} {
-		opts, got := options(t, "", "1.13.1")
+		opts, got := options(t, "", "2.13.0")
 		opts.Agent = CodexCandidate
 		s := &Session{opts: opts}
 		s.handle(rpcMessage{Method: "_auth/status_update", Params: json.RawMessage(tc.raw)})
@@ -149,7 +150,7 @@ func TestCodexRefusesInvalidLoginPathsBeforeLaunch(t *testing.T) {
 		{"HOME=relative"},
 		nil,
 	} {
-		opts, _ := options(t, "codex-login", "1.13.1")
+		opts, _ := options(t, "codex-login", "2.13.0")
 		opts.Agent = CodexCandidate
 		opts.BaseEnv = base
 		session, err := Start(context.Background(), opts)
@@ -175,7 +176,7 @@ func TestOtherAgentsIgnoreCodexAuthNotifications(t *testing.T) {
 // missing sign-in, so the person is told to sign in, and the adapter is not started to find it out.
 func TestCodexWithNoLoginFolderAsksForSignIn(t *testing.T) {
 	for _, scenario := range []string{"codex-login", "codex-other-error"} {
-		opts, _ := options(t, scenario, "1.13.1")
+		opts, _ := options(t, scenario, "2.13.0")
 		opts.Agent = CodexCandidate
 		opts.BaseEnv = append(opts.BaseEnv, "HOME="+t.TempDir())
 		session, err := Start(context.Background(), opts)
@@ -188,7 +189,7 @@ func TestCodexWithNoLoginFolderAsksForSignIn(t *testing.T) {
 		}
 	}
 	// An explicit CODEX_HOME that is not there is the same.
-	opts, _ := options(t, "codex-login", "1.13.1")
+	opts, _ := options(t, "codex-login", "2.13.0")
 	opts.Agent = CodexCandidate
 	opts.BaseEnv = append(opts.BaseEnv, "HOME="+t.TempDir(), "CODEX_HOME="+filepath.Join(t.TempDir(), "missing"))
 	if session, err := Start(context.Background(), opts); !errors.Is(err, ErrCodexLogin) {
@@ -203,7 +204,7 @@ func TestCodexWithNoLoginFolderAsksForSignIn(t *testing.T) {
 // stored conversation; an internal error that names anything else is not.
 func TestCodexUnstoredLoadIsTheMissingConversation(t *testing.T) {
 	for scenario, want := range map[string]bool{"codex-no-store": true, "codex-load-error": false} {
-		opts, _ := options(t, scenario, "1.13.1")
+		opts, _ := options(t, scenario, "2.13.0")
 		opts.Agent = CodexCandidate
 		home := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o700); err != nil {
@@ -225,7 +226,7 @@ func TestCodexUnstoredLoadIsTheMissingConversation(t *testing.T) {
 // A stored Codex conversation reopens under its own id, and the chat still starts in read-only: the adapter loads it in its default
 // mode, which asks less, so the profile switches it and confirms the switch before the chat is offered.
 func TestCodexLoadsAStoredConversationInReadOnly(t *testing.T) {
-	opts, _ := options(t, "codex-load", "1.13.1")
+	opts, _ := options(t, "codex-load", "2.13.0")
 	opts.Agent = CodexCandidate
 	opts.BaseEnv = append(opts.BaseEnv, codexFolderHome(t))
 	opts.Resume = "6f1c2c3a-0b4d-4f6e-8a2b-9d3e5f7a1b2c"
@@ -236,5 +237,100 @@ func TestCodexLoadsAStoredConversationInReadOnly(t *testing.T) {
 	defer session.Close()
 	if session.SessionID() != opts.Resume || session.Mode() != "read-only" {
 		t.Fatalf("reopened %q in mode %q", session.SessionID(), session.Mode())
+	}
+}
+
+// 1.13.1 and 2.6.0 answer a session they have no record of with a -32603 naming the thread (measured), and the Claude Code adapter with
+// -32002 "Resource not found" (probe report, "Claude parity probes"; Cline does the same, docs/research/cline-acp-probe.md). The codex-acp
+// 2.13.0 source also has -32002 "Session not found: <id>" (read, not run). All of them are the missing stored conversation, which is
+// refused as such so the person is told to start a new chat. An error that only looks like one is not.
+func TestCodexRefusesAsUnstoredOnSessionNotFound(t *testing.T) {
+	opts, _ := options(t, "codex-session-not-found", "2.13.0")
+	opts.Agent = CodexCandidate
+	opts.BaseEnv = append(opts.BaseEnv, codexFolderHome(t))
+	opts.Resume = "6f1c2c3a-0b4d-4f6e-8a2b-9d3e5f7a1b2c"
+	session, err := Start(context.Background(), opts)
+	if session != nil {
+		session.Close()
+		t.Fatal("opened a conversation the adapter does not have")
+	}
+	if !errors.Is(err, ErrNoStoredConversation) {
+		t.Fatalf("Session not found was read as %v, want the missing stored conversation", err)
+	}
+	for name, tc := range map[string]struct {
+		err  rpcError
+		want bool
+	}{
+		"session not found":             {rpcError{Code: -32002, Message: "Session not found: 6f1c"}, true},
+		"resource not found":            {rpcError{Code: -32002, Message: "Resource not found: 6f1c"}, true},
+		"no rollout":                    {rpcError{Code: -32603, Message: "Internal error", Data: json.RawMessage(`{"details":"no rollout found for thread id 6f1c"}`)}, true},
+		"another -32002":                {rpcError{Code: -32002, Message: "Another Codex client holds this thread"}, false},
+		"session not found, wrong code": {rpcError{Code: -32603, Message: "Session not found: 6f1c"}, false},
+		"internal error elsewhere":      {rpcError{Code: -32603, Message: "Internal error", Data: json.RawMessage(`{"details":"database is locked"}`)}, false},
+	} {
+		if got := noStoredConversation(&tc.err); got != tc.want {
+			t.Errorf("%s: noStoredConversation=%v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// codex-acp 2.x moved the mode ids: "read-only" became a real read-only sandbox and the 1.x behaviour is "workspace-write". A chat opens
+// in "read-only" (the mode that asks the most), and a person may move it to the other two. "agent-full-access" never asks and is never
+// offered. The descriptor lists the modes with the start mode first, because the controller opens a chat in the first one.
+func TestCodexOffersWorkspaceWriteAsAChoice(t *testing.T) {
+	want := []string{"read-only", "workspace-write", "agent"}
+	if !slices.Equal(CodexCandidate.ChoosableModes, want) {
+		t.Fatalf("choosable modes %v, want %v", CodexCandidate.ChoosableModes, want)
+	}
+	if CodexCandidate.StartMode != "read-only" || CodexCandidate.RequireMode != "read-only" {
+		t.Fatalf("a chat must open in read-only: start %q, require %q", CodexCandidate.StartMode, CodexCandidate.RequireMode)
+	}
+	got := Describe("codex", true, "2.13.0")
+	if got.State != "available" || !got.Valid() || !slices.Equal(got.Modes, want) {
+		t.Fatalf("descriptor %+v", got)
+	}
+	if slices.Contains(got.Modes, "agent-full-access") {
+		t.Fatal("agent-full-access was offered")
+	}
+}
+
+// The adapter's 1.x line answers a steer that finds no running turn by starting one, and counts only a turn's last model request, so the
+// floor is the first 2.x that reet probed. A refusal says which adapter and how to update it, because "Codex 2.6.0 is required" alone
+// reads like the Codex CLI.
+func TestCodexRefusesAnAdapterBelowTwoSix(t *testing.T) {
+	for _, version := range []string{"1.13.1", "2.5.9"} {
+		opts, _ := options(t, "codex-login", version)
+		opts.Agent = CodexCandidate
+		opts.BaseEnv = append(opts.BaseEnv, codexFolderHome(t))
+		session, err := Start(context.Background(), opts)
+		if session != nil {
+			session.Close()
+			t.Fatalf("%s: started a chat", version)
+		}
+		var refusal *VersionError
+		if !errors.Is(err, ErrVersion) || !errors.As(err, &refusal) || refusal.Found != version || refusal.Required != "2.6.0" {
+			t.Fatalf("%s: %v", version, err)
+		}
+		for _, want := range []string{"codex-acp", "npm install --global @agentclientprotocol/codex-acp@2.13.0"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s: the refusal %q does not say %q", version, err, want)
+			}
+		}
+		if old := Describe("codex", true, version); old.State != "incompatible" || !old.Valid() {
+			t.Fatalf("%s: descriptor %+v", version, old)
+		}
+	}
+	opts, _ := options(t, "codex-login", "2.6.0")
+	opts.Agent = CodexCandidate
+	opts.BaseEnv = append(opts.BaseEnv, codexFolderHome(t))
+	session, err := Start(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("2.6.0 is the floor and must start: %v", err)
+	}
+	session.Close()
+	// Another agent's refusal does not carry Codex's command.
+	var other *VersionError
+	if err := checkVersion(Cline, "0.0.1"); !errors.As(err, &other) || strings.Contains(err.Error(), "codex-acp") {
+		t.Fatalf("Cline's refusal: %v", err)
 	}
 }

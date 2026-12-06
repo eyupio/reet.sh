@@ -8,7 +8,7 @@
   import { projectColourHex, type ProjectColour } from '../projectColour'
   import { sessionStatus } from '../sessionStatus'
   import { createTerminal, endTerminal, listFolderProjects, renameTerminal, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, TerminalError, terminalClosed, validTerminalTitle, type FolderProject, type HealthResponse, type TerminalMachine, type TerminalSession } from '../terminal/api'
-  import { canContinue, continueLaunch } from '../sessions'
+  import { continuationFor } from '../sessions'
   import { getDesk, patchDesk, reopenPane, StaleDesk, type Desk, type DeskSummary } from './api'
   import { agentName, dirLabel, isRunning, PANE_CARDS, paneState, reopenable, type PaneActionKind, type PaneFailure } from './paneState'
   import { createAutosave, type Autosave, type Change, type SaveState } from './autosave'
@@ -687,19 +687,21 @@
   }
 
   // Continue: an agent pane whose agent ended, where the agent's own resume is on offer (the Sessions screen's rule and
-  // its continue launch). The new session is bound into the pane through autosave.
-  const continuable = (p: Pane) => {
+  // its continue launch). A terminal resume is bound into the pane through autosave; a chat's history is not, because a
+  // desk pane cannot show a chat: the new chat is in Sessions, and the notice says so.
+  const continuation = (p: Pane) => {
     const s = p.session ? sessionById.get(p.session) : undefined
-    return !!s && canContinue(s, machineById.get(p.host), [])
+    return s ? continuationFor(s, machineById.get(p.host), []) : null
   }
-  // One request id per pane and the session it continues, kept until the pane holds the new session: a create that timed
-  // out and is pressed again asks about the same start, so it can never start a second agent session.
+  // One request id per pane and the session it continues, kept until the pane holds the new session (or the chat is
+  // started): a create that timed out and is pressed again asks about the same start, so it can never start a second agent
+  // session. A stated refusal drops it, since it started nothing.
   const continueIds = new Map<string, { from: string; id: string }>()
   async function continuePane(pid: string) {
     const mine = auto, found = paneById(pid)
     if (!mine || !found || reopening[pid]) return
     const s = found.pane.session ? sessionById.get(found.pane.session) : undefined
-    if (!s || !continuable(found.pane)) return
+    if (!s || !continuation(found.pane)) return
     const limit = limited(found.pane.host)
     if (limit) { setFailure(pid, { kind: limit, resume: true }); return }
     setBusy(pid, true)
@@ -708,15 +710,20 @@
       // The account's folder projects go with it, so a continued session keeps its project. A session in a project is not
       // continued without them: it would lose its project, silently.
       const projects = await folderProjects()
-      if (!projects && s.projectId) { setFailure(pid, { kind: 'projectsUnread', resume: true }); return }
-      const launch = continueLaunch(s, projects ?? [])
-      if (!launch) return
+      const next = continuationFor(s, machineById.get(found.pane.host), projects ?? [])
+      if (!next) return
+      // A chat keeps its project through its own record, so only a terminal resume needs the list.
+      if (!projects && s.projectId && !next.chat) { setFailure(pid, { kind: 'projectsUnread', resume: true }); return }
       let op = continueIds.get(pid)
       if (!op || op.from !== s.id) { op = { from: s.id, id: crypto.randomUUID() }; continueIds.set(pid, op) }
       const title = cleanName(s.title || found.pane.name || agentName(s.tool))
-      const created = await createTerminal(s.agentId, op.id, title, 100, 30, AbortSignal.timeout(15000), launch)
+      const created = await createTerminal(s.agentId, op.id, title, 100, 30, AbortSignal.timeout(next.chat ? 60000 : 15000), next.launch)
+      // The machine refuses a conversation already open as a chat after the controller reserved the row, and the controller answers
+      // that row, closed, with 200: nothing started, so the pane says so and the next press asks afresh.
+      if (next.chat && terminalClosed(created.state)) { continueIds.delete(pid); setFailure(pid, { message: 'That conversation is already open as a chat.', resume: true }); return }
       fresh = [...fresh.filter(x => x.id !== created.id), created]
       onrefresh()
+      if (next.chat) { continueIds.delete(pid); notice = `“${title}” continued as a chat, which a desk pane can't show. It is in Sessions.`; return }
       const now = paneById(pid)
       if (auto !== mine || !now) { notice = `“${title}” continued, but its pane is no longer on this desk. It is in Sessions.`; return }
       change({ kind: 'setSession', tab: now.tab.id, pane: pid, session: created.id })
@@ -724,6 +731,9 @@
       continueIds.delete(pid)
       await mine.flush()
     } catch (e) {
+      // A stated refusal of this request started nothing, so the next press is a new request; an uncertain failure may have
+      // started the session, so its request id is kept and asked about again.
+      if (e instanceof TerminalError && [400, 401, 403, 409, 422].includes(e.status)) continueIds.delete(pid)
       if (e instanceof TerminalError && e.status === 401) { onsignedout(e); return }
       // A session limit is the limit card, whose Try again continues again.
       if (e instanceof TerminalError && atLimit(e)) { setFailure(pid, { kind: limitKind(found.pane.host), resume: true }); return }
@@ -1068,8 +1078,9 @@
           {#snippet pane(pid, view)}
             {@const p = t.panes[pid]}
             {#if p}
+              {@const next = continuation(p)}
               <DeskPane tab={t} pane={p} session={p.session ? sessionById.get(p.session) : undefined} machine={machineById.get(p.host)} {ready}
-                failure={failures[pid]?.kind} error={failures[pid]?.message ?? ''} busy={!!reopening[pid]} canContinue={continuable(p)}
+                failure={failures[pid]?.kind} error={failures[pid]?.message ?? ''} busy={!!reopening[pid]} canContinue={!!next} continueChat={next?.chat === true}
                 onreopen={kind => paneAct(pid, kind)}
                 startup={p.start && p.session && offered[pid] === p.session ? p.start : ''}
                 onstartup={() => offerDone(pid)}

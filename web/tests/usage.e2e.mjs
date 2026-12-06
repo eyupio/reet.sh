@@ -51,12 +51,12 @@ function figures(from, to, { since = now - 20 * day, more = false } = {}) {
   }
 }
 
-async function open({ width = 1440, height = 900, touch = false, theme = 'light', machines = [machine('a1', 'studio'), machine('a2', 'laptop')], plans = { a1: accounts([claudePlan, codexKey, opencodePlan, copilotPlan, agyPlan, clinePlan, ollamaPlan]), a2: accounts([]) }, usage = (from, to) => figures(from, to), scale } = {}) {
+async function open({ width = 1440, height = 900, touch = false, theme = 'light', machines = [machine('a1', 'studio'), machine('a2', 'laptop')], plans = { a1: accounts([claudePlan, codexKey, opencodePlan, copilotPlan, agyPlan, clinePlan, ollamaPlan]), a2: accounts([]) }, usage = (from, to) => figures(from, to), opencode = () => opencodeUsage, scale } = {}) {
   const asked = [], reads = [], sourceReads = []
   const opened = await openWorkspace(browser, { width, height, touch, theme, scale, terminalStatus: active, terminalMachines: machines, sessionFocus: false, routes: {
-    '/api/v2/usage': request => { const q = new URL(request.url()).searchParams, from = Number(q.get('from')), to = Number(q.get('to')); asked.push({ from, to }); return usage(from, to, asked.length) },
+    '/api/v2/usage': request => { const q = new URL(request.url()).searchParams, from = Number(q.get('from')), to = Number(q.get('to')); const by = q.get('by'); asked.push({ from, to, by }); return usage(from, to, asked.length, by) },
     '/api/v2/ollama/usage': request => ollama(new URL(request.url()).searchParams.get('range')),
-    '/api/v2/usage/opencode': request => { sourceReads.push({ tool: 'opencode', query: new URL(request.url()).search }); return opencodeUsage },
+    '/api/v2/usage/opencode': request => { sourceReads.push({ tool: 'opencode', query: new URL(request.url()).search }); return opencode() },
     '/api/v2/usage/cline': request => {
       sourceReads.push({ tool: 'cline', query: new URL(request.url()).search })
       return { directories: ['/home/sam/.cline/data'], from: '2026-11-27', to: '2026-11-27', skipped: 0, tasks: 1, totals: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, total: 110 }, days: [], models: [] }
@@ -163,6 +163,23 @@ try {
     await context.close()
   }
 
+  if (run('opencode store')) {
+    // A store whose layout this version does not read is unreadable, with the reason; it is not shown as no usage.
+    const { page, context } = await open({ opencode: () => ({ status: 500, json: { error: 'opencode usage could not be read: the store has no message table this version of reet reads', code: 'opencode_store_unreadable' } }) })
+    await page.goto(`${base}/usage`)
+    await page.getByRole('button', { name: 'Sources', exact: true }).click()
+    const local = page.locator('[data-opencode-usage]')
+    await expect(local.getByRole('alert').locator('p')).toHaveText('opencode usage could not be read: the store has no message table this version of reet reads.')
+    await expect(local).not.toContainText('No OpenCode usage was found')
+    await context.close()
+    // Any other failure says what it always did.
+    const other = await open({ opencode: () => ({ status: 500, json: { error: 'opencode usage could not be read' } }) })
+    await other.page.goto(`${base}/usage`)
+    await other.page.getByRole('button', { name: 'Sources', exact: true }).click()
+    await expect(other.page.locator('[data-opencode-usage]').getByRole('alert').locator('p')).toHaveText('opencode usage could not be read.')
+    await other.context.close()
+  }
+
   if (run('sentences')) {
     // No sign-in, and a read that failed: each said in one sentence, from what the machines answered.
     const { page, context } = await open({ machines: [machine('a1', 'studio')], plans: { a1: accounts([{ ...claudePlan, limitsState: 'failed', limits: undefined, limitsAt: undefined }, { tool: 'codex', state: 'none', limitsState: 'not_asked' }, { ...opencodePlan, limitsState: 'renew', limits: undefined, limitsAt: undefined }]) } })
@@ -210,7 +227,7 @@ try {
     await expect(block(page, 'claude').locator('[data-tokens] .line')).toHaveText('14 sessions · 3 Factory stages')
     // OpenCode, with no plan on this account's other fixture, still has its own figure for the period.
     await expect(block(page, 'opencode').locator('[data-tokens] [data-figure]')).toHaveText('400k tokens')
-    await expect(block(page, 'claude').locator('[data-tokens] .detail')).toHaveText('Input 1.1M · Output 100k · Cached 900k')
+    await expect(block(page, 'claude').locator('[data-tokens] .detail')).toHaveText('Input 1.1M · Output 100k · Cached (read and written) 900k')
     // Remembered across a reload, per account.
     await page.reload()
     await expect(page.getByRole('group', { name: 'Period' }).getByRole('button', { name: '7 days' })).toHaveAttribute('aria-pressed', 'true')
@@ -220,6 +237,81 @@ try {
     await group.getByRole('button', { name: '30 days' }).click()
     await expect(totals).toHaveText(/^1\.6M tokens across 21 sessions · counted since \d{1,2} [A-Z][a-z]{2}$/)
     await context.close()
+  }
+
+  if (run('group by')) {
+    for (const [width, touch, theme] of [[1440, false, 'light'], [390, true, 'dark']]) {
+      const groups = { model: [{ key: 'default', name: 'default', input: 60_000, output: 5_000, cached: 2_000, turns: 4 }, { key: '', name: 'No model', input: 1_000, output: 0, cached: 0, turns: 1 }] }
+      const { page, context, asked } = await open({ width, touch, theme, usage: (from, to, n, by) => ({ ...figures(from, to), by, groups: groups[by] ?? [] }) })
+      await page.goto(`${base}/usage?view=activity`)
+      const group = page.getByRole('group', { name: 'Group by' })
+      await expect(group.getByRole('button', { name: 'Agent' })).toHaveAttribute('aria-pressed', 'true')
+      await expect(block(page, 'claude')).toBeVisible()
+      await group.getByRole('button', { name: 'Model' }).click()
+      await expect(group.getByRole('button', { name: 'Model' })).toHaveAttribute('aria-pressed', 'true')
+      const rows = page.locator('[data-usage-groups=model] [data-usage-group]')
+      await expect(rows).toHaveCount(2)
+      await expect(rows.first()).toContainText('Agent default')
+      await expect(rows.first()).toContainText('65k tokens')
+      await expect(rows.first()).toContainText('Cached (read and written) 2,000')
+      await expect(rows.last()).toContainText('No model')
+      await expect(block(page, 'claude')).toHaveCount(0)
+      expect(asked.at(-1).by).toBe('model')
+      await group.getByRole('button', { name: 'Project' }).click()
+      await expect(page.locator('[data-usage-groups=project]')).toContainText('No tokens were reported in this period.')
+      if (touch) expect(await group.getByRole('button', { name: 'Agent' }).evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
+      expect(await noSideways(page)).toBe(true)
+      await page.screenshot({ path: `${shots}/group-by-${width}-${theme}.png` })
+      await context.close()
+    }
+  }
+
+  if (run('cost')) {
+    // An agent that reports a cost shows it, labelled as the agent's own, one figure per currency; reasoning tokens have their
+    // own label; and an agent that reports neither shows neither a figure nor a placeholder.
+    for (const [width, touch, theme] of [[1440, false, 'light'], [390, true, 'dark'], [390, true, 'light'], [1440, false, 'dark']]) {
+      const priced = { thought: 1_500, costs: [{ currency: 'GBP', micros: 3_000 }, { currency: 'USD', micros: 41_200 }] }
+      const groups = { model: [{ key: 'made-up-large', name: 'made-up-large', input: 60_000, output: 5_000, cached: 0, turns: 4, thought: 1_500, costs: priced.costs }, { key: '', name: 'No model', input: 1_000, output: 0, cached: 0, turns: 1 }] }
+      const usage = (from, to, n, by) => {
+        const answer = figures(from, to)
+        answer.agents[2] = { ...answer.agents[2], input: 10_000, output: 2_000, sessions: 3, ...priced }
+        return { ...answer, by, groups: groups[by] ?? [] }
+      }
+      const { page, context, errors } = await open({ width, touch, theme, usage })
+      await page.goto(`${base}/usage?view=activity`)
+      const opencode = block(page, 'opencode'), claude = block(page, 'claude')
+      await expect(opencode.locator('[data-tokens] .detail').first()).toHaveText('Input 10k · Output 2,000 · Reasoning 1,500')
+      await expect(opencode.locator('[data-cost]')).toHaveText('Cost £0.003 and US$0.04 as reported by the agent')
+      await expect(page.locator('[data-usage-totals]')).toContainText('Reasoning 1,500 · Cost £0.003 and US$0.04 as reported by the agent')
+      // The other agent reports neither: no cost line, no reasoning, no zero or dash standing in for them.
+      await expect(claude.locator('[data-tokens] .detail')).toHaveText('Input 90k · Output 10k')
+      await expect(claude.locator('[data-cost]')).toHaveCount(0)
+      await expect(claude).not.toContainText(/Reasoning|Cost|reported by the agent/)
+      const group = page.getByRole('group', { name: 'Group by' })
+      await group.getByRole('button', { name: 'Model' }).click()
+      const rows = page.locator('[data-usage-groups=model] [data-usage-group]')
+      await expect(rows).toHaveCount(2)
+      await expect(rows.first().locator('.detail').first()).toHaveText('4 reports · Input 60k · Output 5,000 · Reasoning 1,500')
+      await expect(rows.first().locator('[data-cost]')).toHaveText('Cost £0.003 and US$0.04 as reported by the agent')
+      await expect(rows.last().locator('[data-cost]')).toHaveCount(0)
+      await expect(rows.last()).not.toContainText(/Reasoning|Cost|reported by the agent/)
+      expect(await noSideways(page), `${width} ${theme}`).toBe(true)
+      // The cost line is as readable as the figures around it: at least 14 px, and in the muted token colour the
+      // other figure lines use (--muted resolved through a probe, as the computed colour is not the raw token).
+      const line = await page.locator('[data-cost]').first().evaluate(el => {
+        const probe = document.createElement('span')
+        probe.style.color = 'var(--muted)'
+        document.body.append(probe)
+        const muted = getComputedStyle(probe).color
+        probe.remove()
+        return { size: parseFloat(getComputedStyle(el).fontSize), colour: getComputedStyle(el).color, muted }
+      })
+      expect(line.size).toBeGreaterThanOrEqual(14)
+      expect(line.colour, `${width} ${theme}: the cost line is not in the --muted token`).toBe(line.muted)
+      await page.screenshot({ path: `${shots}/cost-${width}-${theme}.png`, fullPage: true })
+      expect(errors).toEqual([])
+      await context.close()
+    }
   }
 
   if (run('sessions')) {

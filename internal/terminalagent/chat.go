@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/acpagent"
+	"github.com/eyupio/reet.sh/internal/agenthealth"
 	"github.com/eyupio/reet.sh/internal/agentsoftware"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -47,6 +49,7 @@ type chatSession struct {
 	dir       string
 	model     string
 	effort    string
+	provider  string
 	acpID     string
 	state     terminalproto.SessionState
 	exit      *int
@@ -85,7 +88,16 @@ type chatSession struct {
 const (
 	maxDetachedChatEvents = 1000
 	maxDetachedChatBytes  = 256 << 10
+	// maxQueuedUsage bounds the usage reports kept for the next connection.
+	maxQueuedUsage = 200
 )
+
+// queuedUsage is an agent's usage report that no controller was sent. It keeps the agent's own figures, because
+// what a controller may be told of them depends on the connection it is sent on.
+type queuedUsage struct {
+	session string
+	usage   acpagent.Usage
+}
 
 // chatSupervisor owns chat sessions for the life of the agent process. A
 // control connection attaches to it; losing that connection detaches the link
@@ -112,6 +124,12 @@ type chatSupervisor struct {
 	// holds counts the creates and ends in flight per session; a swap is
 	// refused while any runs, and they are refused while a swap runs.
 	holds map[string]int
+	// usageQueue holds, oldest first, the usage reports made while no control connection could be sent them. Only a
+	// report certain not to have reached the controller waits here: it adds to the controller's totals, so one that
+	// may have arrived is never sent twice. It is in memory, so a connector restart loses it; usageDropped counts
+	// what the bound shed since the last delivery.
+	usageQueue   []queuedUsage
+	usageDropped int
 	// registry remembers live chats across connector restarts. It is nil when
 	// this connector has no private layout (tests and uninstalled callers).
 	registry *chatRegistry
@@ -138,6 +156,9 @@ type chatLink struct {
 	// usage is acp-usage-v1 on this connection: the controller takes the
 	// agent's token and context reports. An older one would refuse the kind.
 	usage bool
+	// usageV2 is acp-usage-v2 on a connection that also has usage: reasoning tokens and the agent's cost
+	// may then ride on the report. An older controller's strict decoder refuses the keys.
+	usageV2 bool
 	// catalogue is acp-model-catalogue-v1 on this connection: a model selector
 	// may then carry the agent's whole catalogue instead of 16 values.
 	catalogue bool
@@ -270,6 +291,7 @@ type chatFeatures struct {
 	catalogue  bool
 	provider   bool
 	usage      bool
+	usageV2    bool
 	background bool
 }
 
@@ -284,11 +306,11 @@ func attachChats(supervisor *ChatSupervisor, ctx context.Context, opts terminalh
 		s = newChatSupervisor(ctx, opts)
 		s.startResume()
 	}
-	return s.attach(ctx, generation, send, f.history, f.details, f.questions, f.previews, f.catalogue, f.provider, f.usage, f.background)
+	return s.attach(ctx, generation, send, f.history, f.details, f.questions, f.previews, f.catalogue, f.provider, f.usage, f.background, f.usageV2)
 }
 
 func (s *chatSupervisor) attach(ctx context.Context, generation int64, send func(context.Context, terminalproto.Message) error, history, details bool, flags ...bool) *chatHost {
-	link := &chatLink{generation: generation, send: send, history: history, details: details, questions: len(flags) > 0 && flags[0], previews: len(flags) > 1 && flags[1], catalogue: len(flags) > 2 && flags[2], provider: len(flags) > 3 && flags[3], usage: len(flags) > 4 && flags[4], background: len(flags) > 5 && flags[5]}
+	link := &chatLink{generation: generation, send: send, history: history, details: details, questions: len(flags) > 0 && flags[0], previews: len(flags) > 1 && flags[1], catalogue: len(flags) > 2 && flags[2], provider: len(flags) > 3 && flags[3], usage: len(flags) > 4 && flags[4], background: len(flags) > 5 && flags[5], usageV2: len(flags) > 6 && flags[6]}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -336,6 +358,23 @@ func (s *chatSupervisor) flush(h *chatHost) {
 			}
 		}
 		if cs == nil {
+			if !h.link.usage {
+				// A controller that does not take usage is told none of what waited.
+				s.usageQueue = nil
+			}
+			if len(s.usageQueue) > 0 {
+				waiting := s.usageQueue[0]
+				s.usageQueue = s.usageQueue[1:]
+				s.mu.Unlock()
+				if !s.sendUsage(h.link, waiting) {
+					return
+				}
+				continue
+			}
+			if s.usageDropped > 0 {
+				log.Printf("usage: %d reports made while the controller was away were dropped: only the newest %d are kept", s.usageDropped, maxQueuedUsage)
+				s.usageDropped = 0
+			}
 			if s.link == h.link {
 				h.link.live = true
 			}
@@ -610,6 +649,9 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 				cs.effort = o.Current
 			}
 		}
+		if p := providerOf(state.Options); p != "" {
+			cs.provider = p
+		}
 		h.sup.mu.Unlock()
 	}
 	h.sup.remember(cs)
@@ -638,20 +680,23 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 }
 
 // yoloAnswers reports whether YOLO may answer a permission card for this chat, whether the card arrives now or was already waiting
-// when YOLO was switched on. Codex asks only in read-only; in agent mode its own reviewer decides, so a card that still arrives is
-// left to the person.
+// when YOLO was switched on. Codex asks the person in read-only and workspace-write; in agent mode its own reviewer decides, so a card
+// that still arrives is left to the person.
 func yoloAnswers(tool string, process chatProcess) bool {
 	if tool != "codex" {
 		return true
 	}
 	reader, ok := process.(interface{ Mode() string })
-	return ok && reader.Mode() == "read-only"
+	if !ok {
+		return false
+	}
+	mode := reader.Mode()
+	return mode == "read-only" || mode == "workspace-write"
 }
 
 // reportedACP is the native session id sent to the controller. It is sent only
 // on a connection that negotiated history and only for a tool whose descriptor
-// offers it: Claude's UUID does not fit the wire's id format and its replay is
-// unverified, so reporting it would break the notices that carry it.
+// offers it, which every reviewed agent's does.
 func reportedACP(tool, acpID string, history bool) string {
 	if !history || !acpagent.Describe(tool, true, "").History {
 		return ""
@@ -1096,7 +1141,55 @@ func isQuestionKind(kind string) bool {
 	return kind == "question" || kind == "question_resolved" || kind == "question_cancelled"
 }
 
+// queueUsageLocked keeps a report for the next connection, shedding the oldest when the bound is reached. The caller
+// holds s.mu.
+func (s *chatSupervisor) queueUsageLocked(waiting queuedUsage) {
+	if len(s.usageQueue) >= maxQueuedUsage {
+		s.usageQueue = s.usageQueue[1:]
+		s.usageDropped++
+	}
+	s.usageQueue = append(s.usageQueue, waiting)
+}
+
+// sendUsage sends one usage report on link and says whether the link still works. A report with nothing this
+// controller can take is not sent. A failed send may have reached the controller, which adds the report to its
+// totals, so it is dropped and the link counts as down; one the machine itself refused (it is locked) sent nothing,
+// so it waits.
+func (s *chatSupervisor) sendUsage(link *chatLink, waiting queuedUsage) bool {
+	u := waiting.usage
+	report := terminalproto.ACPUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedTokens, ContextUsed: u.ContextUsed, ContextSize: u.ContextSize}
+	if link.usageV2 {
+		report.ThoughtTokens, report.CostMicros, report.CostCurrency = u.ThoughtTokens, u.CostMicros, u.CostCurrency
+	}
+	if report == (terminalproto.ACPUsage{}) {
+		// Only what this controller cannot take: an empty report is not a valid one.
+		return true
+	}
+	wire := terminalproto.ACPEvent{Kind: "usage", Usage: &report}
+	err := link.send(s.ctx, terminalproto.Message{Version: terminalproto.Version, RequestID: newID(), Generation: link.generation, SessionID: waiting.session, Body: &wire})
+	if err == nil {
+		return true
+	}
+	s.mu.Lock()
+	if s.link == link {
+		link.live = false
+	}
+	if errors.Is(err, agenthealth.ErrChatsHeld) {
+		s.usageQueue = append([]queuedUsage{waiting}, s.usageQueue...)
+		if len(s.usageQueue) > maxQueuedUsage {
+			s.usageQueue = s.usageQueue[1:]
+			s.usageDropped++
+		}
+	}
+	s.mu.Unlock()
+	return false
+}
+
 func (s *chatSupervisor) publish(cs *chatSession, event acpagent.Event) {
+	if event.Kind == "settings" {
+		s.followAgentControls(cs)
+		return
+	}
 	if event.Kind == "preview" {
 		s.mu.Lock()
 		skip := cs.quiet || s.link != nil && !s.link.previews
@@ -1106,18 +1199,23 @@ func (s *chatSupervisor) publish(cs *chatSession, event acpagent.Event) {
 		}
 	}
 	if event.Kind == "usage" {
-		// Numbers only, and only for a controller that asked for them. They are
-		// not part of the conversation, so they are never queued or replayed.
+		// Numbers only, and only for a controller that asked for them. They are not part of the conversation, so
+		// they are not replayed with it. A report made while no connection is live was sent nowhere, so it waits
+		// for the next one.
 		s.mu.Lock()
 		link := s.link
-		send := link != nil && link.usage && !cs.quiet
-		s.mu.Unlock()
-		if !send || event.Usage == nil {
+		if event.Usage == nil || cs.quiet || link != nil && !link.usage {
+			s.mu.Unlock()
 			return
 		}
-		u := event.Usage
-		wire := terminalproto.ACPEvent{Kind: "usage", Usage: &terminalproto.ACPUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedTokens, ContextUsed: u.ContextUsed, ContextSize: u.ContextSize}}
-		_ = link.send(s.ctx, terminalproto.Message{Version: terminalproto.Version, RequestID: newID(), Generation: link.generation, SessionID: cs.id, Body: &wire})
+		waiting := queuedUsage{session: cs.id, usage: *event.Usage}
+		if link == nil || !link.live {
+			s.queueUsageLocked(waiting)
+			s.mu.Unlock()
+			return
+		}
+		s.mu.Unlock()
+		s.sendUsage(link, waiting)
 		return
 	}
 	var wire terminalproto.ACPEvent

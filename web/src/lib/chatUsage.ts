@@ -23,3 +23,8 @@ export function chatUsageView(usage: ChatUsage | null | undefined, agent: string
     detail: `${agent} reports ${compact(left)} of its ${compact(size)}-token context window free.${spent ? ` This chat has used ${spent}.` : ''}`,
   }
 }
+
+/** What to say where a chat shows no usage figure: a machine whose reet does not say it reports usage needs updating. Empty while its abilities are unknown. */
+export function usageUpdateNote(caps: { acpUsage?: boolean } | null | undefined, host: string): string {
+  return caps && !caps.acpUsage ? `Update reet on ${host || 'this machine'} to see usage.` : ''
+}

@@ -183,7 +183,7 @@ func askCopilot(ctx context.Context, r *Reader, s signIn) allowance {
 		case got.state != terminalproto.AccountLimitsRead:
 			return allowance{state: got.state, wait: got.wait}
 		}
-		return copilotAllowance(got.body)
+		return copilotAllowance(r, got.body)
 	}
 	if refused || !none {
 		return allowance{state: terminalproto.AccountLimitsRefused}
@@ -192,7 +192,7 @@ func askCopilot(ctx context.Context, r *Reader, s signIn) allowance {
 }
 
 // copilotAllowance reads Copilot's answer about one account.
-func copilotAllowance(body []byte) allowance {
+func copilotAllowance(r *Reader, body []byte) allowance {
 	type snapshot struct {
 		Entitlement *float64 `json:"entitlement"`
 		Remaining   *float64 `json:"percent_remaining"`
@@ -222,7 +222,7 @@ func copilotAllowance(body []byte) allowance {
 		if snap == nil || snap.Unlimited || snap.Remaining == nil || (snap.Entitlement != nil && *snap.Entitlement <= 0) {
 			continue
 		}
-		out.limits = append(out.limits, terminalproto.AccountLimit{Kind: terminalproto.AccountLimitMonth, Label: w.label, UsedPercent: percent(100 - *snap.Remaining), ResetsAt: resets})
+		out.limits = append(out.limits, terminalproto.AccountLimit{Kind: terminalproto.AccountLimitMonth, Label: w.label, UsedPercent: r.percent("copilot", 100-*snap.Remaining), ResetsAt: resets})
 	}
 	if len(out.limits) == 0 && doc.Monthly != nil {
 		resets = copilotDate(doc.FreeReset)
@@ -232,7 +232,7 @@ func copilotAllowance(body []byte) allowance {
 			if !ok || !known || total <= 0 {
 				continue
 			}
-			out.limits = append(out.limits, terminalproto.AccountLimit{Kind: terminalproto.AccountLimitMonth, Label: w.label, UsedPercent: percent(100 - left/total*100), ResetsAt: resets})
+			out.limits = append(out.limits, terminalproto.AccountLimit{Kind: terminalproto.AccountLimitMonth, Label: w.label, UsedPercent: r.percent("copilot", 100-left/total*100), ResetsAt: resets})
 		}
 	}
 	if len(out.limits) == 0 {

@@ -289,6 +289,7 @@ var runMemberSentences = func() map[string]string {
 		"yolo_refused":              "That machine doesn't accept YOLO sessions.",
 		"launch_option_unsupported": sentenceNoOption,
 		"option_needs_update":       "Update reet on that machine to use that option.",
+		"launch_tool_too_old":       "Update that agent on that machine to use that option.",
 		"tool_unavailable":          "reet doesn't start this agent yet.",
 		"project_moved":             "That project was removed, or moved to another machine or folder, since this start. Start it again from the rail.",
 		"base_missing":              "That branch isn't in the repository on that machine.",
@@ -298,6 +299,14 @@ var runMemberSentences = func() map[string]string {
 	}
 	return out
 }()
+
+// memberSentence is runMemberSentence, naming the agent for a version refusal.
+func memberSentence(m store.RunMember) string {
+	if m.State == store.RunMemberFailed && m.Code == "launch_tool_too_old" {
+		return "Update " + terminalproto.ToolName(m.Tool) + " on that machine to use that option."
+	}
+	return runMemberSentence(m.State, m.Code)
+}
 
 func runMemberSentence(state, code string) string {
 	if state != store.RunMemberFailed {
@@ -325,7 +334,7 @@ func viewRun(r store.Run) runView {
 			}
 		}
 		v.Members = append(v.Members, runMemberView{Position: m.Position, Host: m.Host, Dir: m.Dir, Tool: m.Tool, Model: m.Model, State: m.State,
-			Code: m.Code, Sentence: runMemberSentence(m.State, m.Code), SessionID: m.SessionID, WorktreePath: m.WorktreePath,
+			Code: m.Code, Sentence: memberSentence(m), SessionID: m.SessionID, WorktreePath: m.WorktreePath,
 			WorktreeRepo: m.WorktreeRepo, WorktreeBranch: m.WorktreeBranch, WorktreeRun: m.WorktreeToken, WorktreeProject: project,
 			SharesCheckout: !m.InWorktree(r), Attempt: m.Attempt, ProjectID: m.ProjectID, Name: m.Name, Base: m.Base})
 	}

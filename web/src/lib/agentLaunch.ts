@@ -8,11 +8,6 @@ import type { TerminalMachine } from './terminal/api'
 // connector (docs/terminal-launch.md), which both check again; nothing here says an agent is signed in or working.
 
 export const MAX_PROMPT_BYTES = 8000
-export const TOOLS: { id: string; name: string }[] = [
-  { id: 'claude', name: 'Claude Code' },
-  { id: 'codex', name: 'Codex' },
-  { id: 'opencode', name: 'OpenCode' },
-]
 // These take the prompt as an operand and could read a one-word prompt as a subcommand.
 const NEEDS_TWO_WORDS = new Set(['claude', 'codex', 'cline'])
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}$/
@@ -298,14 +293,18 @@ export function refusalText(status: number, code?: string, message?: string): st
   if (status === 409 && c === 'launch_unsupported') return 'Update reet on that machine to start agents.'
   // The server words these: the update sentence when the machine lacks agents-v2, else that the agent has no such option.
   if (c === 'launch_option_unsupported') return msg.startsWith('update reet') ? 'Update reet on that machine to use that option.' : "That agent doesn't take that option."
+  if (c === 'launch_option_needs_update') return 'Update reet on that machine to use that option.'
+  // The server names the agent, so its sentence is shown as it is.
+  if (c === 'launch_tool_too_old') return message || 'Update the agent on that machine to use that option.'
   if (c === 'resume_unsupported') return 'Update reet on that machine to continue sessions.'
   if (c === 'tool_unavailable') return "reet doesn't start this agent yet."
   if (status === 422 && c === 'tool_not_installed') return "That agent isn't installed on that machine."
   if (status === 422 && c === 'folder_unavailable') return "That folder isn't available on that machine."
   if (status === 422 && c === 'prompt_unsupported') return 'Write the opening prompt as at least two words.'
+  if (c === 'no_chat_for_tool') return message || 'That agent has no Gaffer chat. Start it in its TUI.'
   if (c === 'acp_version') return message || 'Gaffer needs a newer agent on that machine.'
   if (c === 'acp_unavailable') return message || 'Gaffer is not available on that machine.'
-  if (c === 'acp_trust_required') return message || 'This folder has OpenCode plugins. Start Gaffer only in a folder you trust.'
+  if (c === 'acp_trust_required') return message || 'This folder has agent plugins. Start Gaffer only in a folder you trust.'
   if (c === 'acp_resume_not_found') return message || "That reet session's history is no longer available."
   if (c === 'shell_dir_unsupported') return message || 'Update reet on that machine to open a terminal in that folder.'
   if (c === 'acp_history_unsupported') return message || 'Update reet on that machine to reopen reet sessions with their history.'

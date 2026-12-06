@@ -108,7 +108,7 @@ func probeOnce(ctx context.Context, binary string, spec Spec, dir, home string, 
 	}
 	found, ok := extractSemver(raw)
 	if !ok || !found.atLeast(min) {
-		return "", &VersionError{Agent: spec.displayName(), Found: safeVersion(raw), Required: spec.MinVersion}
+		return "", &VersionError{Agent: spec.displayName(), Found: safeVersion(raw), Required: spec.MinVersion, Hint: spec.UpdateHint}
 	}
 	return found.String(), nil
 }

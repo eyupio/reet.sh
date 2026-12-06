@@ -7,7 +7,7 @@ Captures were made with the owner’s permission for install/version/help only.
 No model request, task, interactive agent session or ACP command was run.
 
 Cline 3.0.74 help establishes `--auto-approve <boolean>` (default true),
-`--tui`, `--model`, and `--thinking` low/medium/high. The preset explicitly
+`--tui`, `--model`, and `--thinking` low/medium/high/xhigh (reet sends xhigh under effort-levels-v1). The preset explicitly
 passes `--auto-approve false --tui` before other options and the positional prompt.
 Single-word prompts are refused because command dispatch may treat them as subcommands.
 The help also includes `--acp`; that mode was measured separately, without a
@@ -21,7 +21,8 @@ and `--effort <level>` (low, medium, high, xhigh, max). Only version and help we
 Codex CLI 0.166.0 `--help` and `resume --help` establish `-a/--ask-for-approval`, `-m/--model`, `-c/--config <key=value>` and a `resume` subcommand
 (`[SESSION_ID] [PROMPT]`, `--last`) that takes the same options. There is no effort flag: the preset passes `-c model_reasoning_effort=<level>`, whose key the
 help does not name and which a stand-in-provider probe showed reaching the provider's request. Only version and help were run for the capture. The earlier
-capture was 0.163.0.
+capture was 0.163.0. reet sends `xhigh` and `max` as well (under effort-levels-v1): the published
+binary's model catalogue lists them per model, and no help line does.
 
 Pi 0.73.1 is installed and captured but remains disabled. Its packaged README says:
 
@@ -48,7 +49,7 @@ matched the cask before extraction. Only `--version` and `--help` ran, under
 `work/agy-capture` with isolated home, XDG directories and project and without
 credentials. The archive calls its executable `antigravity`; the cask installs
 the `agy` alias, which is the only binary this preset resolves. The capture
-confirms `--model`, `--prompt-interactive`, `--effort` low/medium/high and the
+confirms `--model`, `--prompt-interactive`, `--effort` low/medium/high/xhigh/max and the
 separate `--dangerously-skip-permissions` flag. `--prompt` aliases print mode and
 is never used. Resume, ACP and model listing were not run or enabled.
 
@@ -65,12 +66,15 @@ their own `$` lines. The capture establishes:
   this prompt"): the opening prompt. `-p, --prompt <text>` is "non-interactive
   mode (exits after completion)" and is never used.
 - `--model <model>`.
-- `--reasoning-effort <level>`, whose possible values include low, medium and
-  high. The help adds that "supported levels depend on the model"; what the CLI
+- `--reasoning-effort <level>`, whose possible values include low, medium,
+  high, xhigh and max (reet sends xhigh and max under effort-levels-v1). The help adds that "supported levels depend on the model"; what the CLI
   does with a level a model lacks was not run.
 - `--allow-all` ("Enable all permissions (equivalent to --allow-all-tools
   --allow-all-paths --allow-all-urls)"), the one argument a YOLO launch adds.
   `--yolo` is described in the same words; `--allow-all` is the one sent.
+- `--no-auto-update` (takes no value; "Disable downloading CLI updates
+  automatically"), sent in every launch so a terminal runs the version that was
+  measured.
 
 Resume is left off. `--continue` resumes "the most recent session, preferring
 one from the current branch, repository or directory", so it may open a

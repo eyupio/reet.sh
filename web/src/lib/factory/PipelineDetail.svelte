@@ -417,7 +417,7 @@
           <div><dt>Pipelines</dt><dd>{record.sessions.length}</dd></div>
           <div><dt>Gaffer reviews</dt><dd>{totals.reviews}</dd></div>
           <div><dt>Gaffer tokens</dt><dd>{tokensText(totals)}</dd></div>
-          <div><dt>Agent tokens</dt><dd>{agentTokensText(agents.total)}{#if agents.byAgent.length > 1}{' '}<span class="split">({agents.byAgent.map(entry => `${chatToolName(entry.tool)} ${agentTokensText({ tokens: entry.tokens, cached: 0, reported: true })}`).join(', ')})</span>{/if}</dd></div>
+          <div><dt>Agent tokens</dt><dd>{agentTokensText(agents.total)}{#if agents.byAgent.length > 1}{' '}<span class="split">({agents.byAgent.map(entry => `${entry.name ?? chatToolName(entry.tool)} ${agentTokensText({ tokens: entry.tokens, cached: 0, reported: true })}`).join(', ')})</span>{/if}</dd></div>
           <div><dt>Budget per stage</dt><dd>{record.maxReviews} {record.maxReviews === 1 ? 'review' : 'reviews'} · {record.hours} h</dd></div>
         </dl>
         {#if goal && goalButton}{@const g = goal}<div class="actions"><button class="btn" type="button" onclick={() => actions.managing(g)}>{lost || status.label === 'Needs you' ? 'Goal and limits' : 'Review goal'}</button></div>{/if}

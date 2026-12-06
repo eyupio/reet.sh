@@ -254,7 +254,7 @@ func askOpenCode(ctx context.Context, r *Reader, s signIn) allowance {
 		if w == nil || w.Percent == nil {
 			return
 		}
-		limits = append(limits, terminalproto.AccountLimit{Kind: kind, UsedPercent: percent(*w.Percent), ResetsAt: resetTime(w.ResetsAt)})
+		limits = append(limits, terminalproto.AccountLimit{Kind: kind, UsedPercent: r.percent("opencode", *w.Percent), ResetsAt: resetTime(w.ResetsAt)})
 	}
 	add(doc.Usage.Rolling, terminalproto.AccountLimitSession)
 	add(doc.Usage.Weekly, terminalproto.AccountLimitWeek)

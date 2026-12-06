@@ -7,6 +7,7 @@ const now = Date.now()
 const session = { id: S, agentId: A, title: 'Live controls', state: 'running', createdAt: now, updatedAt: now, exitCode: null, tool: 'opencode', model: 'provider/one', effort: 'low', yolo: false, projectId: null, dir: '/tmp', structured: true }
 const machine = { agentId: A, host: 'live-machine', ready: true, serverEnabled: true, capabilities: { protocolVersion: 1, terminalControl: true, os: 'linux', osUser: 'dev', terminalEnabled: true, healthEnabled: true, readiness: 'ready', acp: true, acpModel: true, acpLiveControls: true, tools: ['opencode'] } }
 let queue = [], changes = [], serial = 0, commandsAnswer = { commands: [] }, skillsAnswer = { skills: [], machineSeen: now - 60_000, host: 'live-machine' }, skillsGate = Promise.resolve(), skillsFail = false, skillReads = 0, nativeOn = true
+let usage = { reported: true, inputTokens: 100, outputTokens: 50, cachedTokens: 0, contextUsed: 200, contextSize: 1000, updatedAt: now }
 let controls = { working: true, waiting: false, compacting: false, configuring: false, steering: true, model: 'provider/one', options: [{ id: 'model', category: 'model', current: 'provider/one', values: ['provider/one', 'provider/two'] }, { id: 'effort', category: 'thought_level', current: 'low', values: ['low', 'high'] }] }
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
 const launch = (extra = {}) => openWorkspace(browser, {
@@ -16,8 +17,9 @@ const launch = (extra = {}) => openWorkspace(browser, {
   [`${root}/commands`]: () => commandsAnswer,
   [`/api/v2/terminal/sessions/${S}/skills`]: async () => { skillReads++; await skillsGate; return skillsFail ? { status: 500, json: { error: 'Skills could not be read just now.' } } : skillsAnswer },
   [`/api/v2/terminal/sessions/${S}/native-view`]: () => ({ available: nativeOn }),
+  [`${root}/usage`]: () => usage,
   [`${root}/controls`]: req => {
-   if (req.method() === 'POST') { const in_ = req.postDataJSON(); changes.push(in_); controls.options.find(o => o.id === in_.configId).current = in_.value; if (in_.configId === 'model') controls.model = in_.value }
+   if (req.method() === 'POST') { const in_ = req.postDataJSON(); changes.push(in_); controls.options.find(o => o.id === in_.configId).current = in_.value; if (in_.configId === 'model') { controls.model = in_.value; usage = { ...usage, contextUsed: 0, contextSize: 0 } } }
    return { controls }
   },
   [`${root}/queue`]: req => {
@@ -53,10 +55,13 @@ try {
  await open()
  const model = page.getByRole('button', { name: /^Model:/ })
  await expect(model).toBeEnabled()
+ // The context figure is shown, and goes with a model change although no turn runs.
+ await expect(page.locator('[data-chat-usage]')).toContainText('Context 80% left')
  await model.click()
  await page.getByRole('listbox', { name: 'Model', exact: true }).getByRole('option', { name: 'provider/two', exact: true }).click()
  await expect.poll(() => controls.model).toBe('provider/two')
  await expect(page.getByRole('button', { name: 'Model: provider/two', exact: true })).toBeVisible()
+ await expect(page.getByText('Context 80% left')).toHaveCount(0)
  await page.getByRole('combobox', { name: 'Effort', exact: true }).selectOption('high')
  await expect.poll(() => changes.some(c => c.configId === 'effort' && c.value === 'high')).toBe(true)
  const composer = page.getByRole('textbox', { name: 'Message OpenCode', exact: true })
@@ -349,7 +354,7 @@ try {
   machine.capabilities.nativeView = false; nativeOn = false
   await openIdle(width, theme)
   await sendDraft(composer, '/compact now')
-  await expect(unlisted).toContainText('use its terminal. This running agent has no shared native terminal.')
+  await expect(unlisted).toContainText('use its terminal. Update reet on the machine to use the shared terminal view.')
   await expect(unlisted.getByRole('button')).toHaveCount(0)
   // A restart path: the control says so and opens the header's confirm.
   machine.capabilities.sessionMode = true; machine.capabilities.acpHistory = true; session.acpSessionId = 'ses_fixture00000000000000001'

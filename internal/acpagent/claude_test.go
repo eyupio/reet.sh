@@ -47,7 +47,7 @@ func TestClaudeMissingLoginAtTheFirstPromptIsActionable(t *testing.T) {
 // Codex normally refuses at session/new, but the same refusal can arrive at the
 // first prompt; it names Codex wherever it is seen.
 func TestCodexMissingLoginAtTheFirstPromptIsActionable(t *testing.T) {
-	opts, _ := options(t, "codex-prompt-auth-required", "1.13.1")
+	opts, _ := options(t, "codex-prompt-auth-required", "2.13.0")
 	opts.Agent = CodexCandidate
 	opts.BaseEnv = append(opts.BaseEnv, codexFolderHome(t))
 	session, err := Start(context.Background(), opts)
@@ -225,5 +225,24 @@ func TestClaudeStartOnAnUnknownModelFailsQuietly(t *testing.T) {
 		if event.Kind == "status" && event.State == "idle" {
 			t.Fatalf("a chat that never opened announced itself idle: %+v", event)
 		}
+	}
+}
+
+func TestClaudeSwitchesToDefaultWhenTheAdapterStartsInAuto(t *testing.T) {
+	opts, _ := claudeOptions(t, "claudecode-auto")
+	session, err := Start(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("a chat on an adapter that starts in auto: %v", err)
+	}
+	defer session.Close()
+	if session.Mode() != "default" {
+		t.Fatalf("mode %q, want default", session.Mode())
+	}
+}
+
+func TestClaudeRefusedWhenTheSwitchToDefaultIsNotConfirmed(t *testing.T) {
+	opts, _ := claudeOptions(t, "claudecode-auto-stuck")
+	if _, err := Start(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "did not start in default mode") {
+		t.Fatalf("err = %v, want the start-mode refusal", err)
 	}
 }

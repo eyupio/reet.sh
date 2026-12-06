@@ -13,11 +13,12 @@ const agentLaunch = asURL(compile('./agentLaunch.ts')
   .replace("from './clineSource'", `from '${asURL(compile('./clineSource.ts'))}'`))
 const attention = asURL(compile('./attention.ts'))
 const home = asURL(compile('./home.ts').replace("from './attention'", `from '${attention}'`).replace("from './time'", `from '${asURL(compile('./time.ts'))}'`))
+const models = asURL(compile('./models.ts').replace("from './catalogue'", `from '${catalogue}'`))
 const colour = asURL(compile('./projectColour.ts'))
 const projectsModule = asURL(compile('./projects.ts').replace("from './agentLaunch'", `from '${agentLaunch}'`))
 const api = asURL(compile('./terminal/api.ts'))
-const source = compile('./sessions.ts').replace("from './home'", `from '${home}'`).replace("from './agentLaunch'", `from '${agentLaunch}'`).replace("from './catalogue'", `from '${catalogue}'`).replace("from './projectColour'", `from '${colour}'`).replace("from './projects'", `from '${projectsModule}'`).replaceAll("from './terminal/api'", `from '${api}'`)
-const { sessionColourOf, searchSessions, filterSessions, filtersOn, agentChoicesOf, sessionGroups, offlineSentence, rowMeta, sortSessions, stateBucket, worktreeTargetOf, continueLaunch, canContinue, continueChatLaunch, canContinueChat, canReattachChat, MAX_TABS, openTab, closeTab, startedAgo, headerMeta, decisionsLine, changedList, switchModeState, switchWhy, terminalWay, chatWay } = await import(asURL(source))
+const source = compile('./sessions.ts').replace("from './home'", `from '${home}'`).replace("from './agentLaunch'", `from '${agentLaunch}'`).replace("from './catalogue'", `from '${catalogue}'`).replace("from './models'", `from '${models}'`).replace("from './projectColour'", `from '${colour}'`).replace("from './projects'", `from '${projectsModule}'`).replaceAll("from './terminal/api'", `from '${api}'`)
+const { sessionColourOf, searchSessions, filterSessions, filtersOn, agentChoicesOf, sessionGroups, offlineSentence, rowMeta, sortSessions, stateBucket, worktreeTargetOf, continueLaunch, canContinue, continueChatLaunch, canContinueChat, continuationFor, canReattachChat, MAX_TABS, openTab, closeTab, startedAgo, headerMeta, decisionsLine, changedList, switchModeState, switchWhy, terminalWay, chatWay } = await import(asURL(source))
 
 const NOW = 1_800_000_000_000
 const MIN = 60_000
@@ -180,13 +181,17 @@ test('session header: agent · model · started, and the decisions line', () => 
   assert.equal(decisionsLine({}), 'Asked in the terminal.')
   assert.equal(decisionsLine({ yolo: true, structured: true }), 'YOLO: reet answers yes, this once, to each request.')
   assert.equal(decisionsLine({ yolo: true, structured: true, tool: 'claude' }), 'YOLO: reet answers yes, this once, to each request.')
-  // Codex asks only in "Ask before leaving the sandbox"; in "Let Codex decide" a request it still raises is left to the person.
-  assert.equal(decisionsLine({ yolo: true, structured: true, tool: 'codex' }), 'YOLO: reet answers yes, this once, when Codex asks before leaving its sandbox. In “Let Codex decide”, a request it raises is left to you.')
+  // Codex asks the person in its two other modes; in "Let Codex decide" a request it still raises is left to the person.
+  assert.equal(decisionsLine({ yolo: true, structured: true, tool: 'codex' }), 'YOLO: reet answers yes, this once, when Codex asks for approval. In “Let Codex decide”, a request it raises is left to you.')
   assert.equal(decisionsLine({ yolo: true, structured: false }), 'YOLO: the agent asked not to be prompted; the launch is audited.')
   assert.equal(decisionsLine({ structured: true }), 'Asked in the chat: Allow once or Deny.')
   assert.deepEqual(continueChatLaunch({ tool: 'opencode', structured: true, acpSessionId: 'ses_1', state: 'exited', dir: '/home/u/site', projectId: 'p1', model: 'anthropic/claude-sonnet-4-5' }), { tool: 'opencode', dir: '/home/u/site', model: 'anthropic/claude-sonnet-4-5', structured: true, trust: true, resumeAcp: 'ses_1', projectId: 'p1' })
   // A Cline chat reopens through its own stored session id, and only OpenCode carries the plugin trust flag.
   assert.deepEqual(continueChatLaunch({ tool: 'cline', structured: true, acpSessionId: '1793848855723_8zvJS_cli', state: 'exited', dir: '/home/u/site' }), { tool: 'cline', structured: true, resumeAcp: '1793848855723_8zvJS_cli', dir: '/home/u/site' })
+  // A Cline chat continues on the source it last ran on.
+  assert.deepEqual(continueChatLaunch({ tool: 'cline', structured: true, acpSessionId: '1793848855723_8zvJS_cli', state: 'exited', dir: '/home/u/site', provider: 'openrouter' }), { tool: 'cline', structured: true, resumeAcp: '1793848855723_8zvJS_cli', dir: '/home/u/site', provider: 'openrouter' })
+  // A chat switched to its TUI and ended there still continues with history.
+  assert.deepEqual(continueChatLaunch({ tool: 'cline', structured: false, acpSessionId: '1764950000000_abcde_cli', state: 'exited', dir: '/home/u/reet' }), { tool: 'cline', structured: true, resumeAcp: '1764950000000_abcde_cli', dir: '/home/u/reet' })
   assert.equal(continueChatLaunch({ tool: 'gemini', structured: true, acpSessionId: 'ses_1', state: 'exited', dir: '/home/u/site' }), null)
   assert.equal(continueChatLaunch({ tool: 'opencode', structured: true, acpSessionId: 'ses_1', state: 'running', dir: '/home/u/site' }), null)
   assert.deepEqual(continueChatLaunch({ tool: 'opencode', structured: true, acpSessionId: 'ses_1', state: 'exited' }), { tool: 'opencode', structured: true, trust: true, resumeAcp: 'ses_1' })
@@ -202,6 +207,37 @@ test('session header: agent · model · started, and the decisions line', () => 
     assert.equal(canContinueChat({ ...closed, acpSessionId: '' }, { capabilities: { acp: true, acpHistory: true } }), false)
     assert.equal(canContinueChat({ ...closed, tool: 'claude' }, { capabilities: { acp: true, acpHistory: true } }), false)
   }
+})
+
+test('a closed chat continues with its history in whichever pane it ended, and a terminal row resumes as before', () => {
+  const chatAgents = [['opencode', 'opencode'], ['cline', 'cline'], ['codex', 'codex-acp']].map(([tool, adapter]) => ({ tool, adapter, state: 'available', history: true }))
+  const withHistory = { capabilities: { acp: true, resume: true, acpAgents: chatAgents } }
+  for (const tool of ['opencode', 'cline', 'codex']) {
+    // Switched to its TUI and ended there: no longer structured, but it still carries the chat's conversation id.
+    const ended = { tool, structured: false, acpSessionId: 'ses_1', state: 'exited', dir: '/home/u/reet', projectId: 'p-reet', model: 'm' }
+    const chat = continuationFor(ended, withHistory, projects)
+    assert.equal(chat?.chat, true, tool)
+    assert.equal(chat.launch.structured, true, tool)
+    assert.equal(chat.launch.resumeAcp, 'ses_1', tool)
+    assert.equal(chat.launch.resume, undefined, tool)
+    // The same row still in its chat gets the same launch.
+    assert.deepEqual(continuationFor({ ...ended, structured: true }, withHistory, projects), chat, tool)
+  }
+  // Claude's chat has no history on this machine: its TUI row keeps the terminal resume it was always offered.
+  const terminalOnly = { capabilities: { acp: true, resume: true, acpAgents: [{ tool: 'claude', adapter: 'claude-agent-acp', state: 'available', history: false }] } }
+  const claude = { tool: 'claude', structured: false, acpSessionId: 'ses_2', state: 'exited', dir: '/home/u/reet', projectId: 'p-reet' }
+  assert.deepEqual(continuationFor(claude, terminalOnly, projects), { launch: continueLaunch(claude, projects), chat: false })
+  assert.equal(continuationFor(claude, terminalOnly, projects).launch.resume, true)
+  // A plain terminal row, with no conversation id, is unchanged: the terminal resume on a machine that has it, else nothing.
+  const plain = { tool: 'claude', state: 'exited', dir: '/home/u/reet', projectId: 'p-reet' }
+  assert.deepEqual(continuationFor(plain, terminalOnly, projects), { launch: continueLaunch(plain, projects), chat: false })
+  assert.deepEqual(continuationFor(plain, withHistory, projects), { launch: continueLaunch(plain, projects), chat: false })
+  assert.equal(continuationFor(plain, { capabilities: {} }, projects), null)
+  // Cline has no terminal resume, so its TUI row without chat history on the machine is offered nothing.
+  assert.equal(continuationFor({ ...claude, tool: 'cline' }, terminalOnly, projects), null)
+  // A row that is still a chat is never turned into a terminal resume, and a live row is never offered either.
+  assert.equal(continuationFor({ ...claude, structured: true }, terminalOnly, projects), null)
+  assert.equal(continuationFor({ ...claude, tool: 'opencode', state: 'running' }, withHistory, projects), null)
 })
 
 test('changed files: at most twenty paths and the total', () => {
@@ -343,4 +379,40 @@ test('chatWay: a TUI session that can switch restarts in Gaffer from the header,
   assert.deepEqual(chatWay(to(false, 'chat', 'Only a running session can switch.'), false), { way: 'none', reason: 'Only a running session can switch.' })
   assert.deepEqual(chatWay(to(false, 'chat'), false), { way: 'none', reason: 'This terminal session has no shared conversation view.' })
   assert.equal(chatWay(to(true, 'terminal'), false).way, 'none')
+})
+
+test('a running chat can leave for its TUI though its descriptor is masked', () => {
+  const chat = session('s8', 'm-studio', 'Gated', { tool: 'claude', structured: true, state: 'running', acpSessionId: 'c0ffee00-0000-4000-8000-000000000001' })
+  const caps = { sessionMode: true, sessionModeAgents: true, tools: ['claude'], acpAgents: [{ tool: 'claude', state: 'unverified' }] }
+  assert.equal(switchModeState(chat, caps, false).enabled, true)
+})
+
+test('continue keeps an effort beyond high for an agent that takes it', () => {
+  const exited = session('s7', 'm-studio', 'Deep', { tool: 'claude', dir: '/home/u/reet', state: 'exited', exitCode: 0, effort: 'xhigh' })
+  assert.equal(continueLaunch(exited, projects).effort, 'xhigh')
+  assert.equal(continueLaunch({ ...exited, tool: 'opencode' }, projects).effort, undefined)
+  assert.equal(continueLaunch({ ...exited, tool: 'codex' }, projects).effort, 'xhigh')
+})
+
+test('continue with history keeps the chat effort', () => {
+  const closed = session('s10', 'm-studio', 'Chat', { tool: 'codex', structured: true, state: 'ended', acpSessionId: '0190a5c8-0000-7000-8000-000000000001', effort: 'high' })
+  assert.equal(continueChatLaunch(closed).effort, 'high')
+})
+
+test('a model of default is labelled Agent default wherever a model is shown', () => {
+  assert.equal(rowMeta({ tool: 'claude', model: 'default' }), 'Claude Code · Agent default')
+  assert.equal(headerMeta({ tool: 'claude', model: 'default' }, 0, 0), 'Claude Code · Agent default · started just now')
+})
+
+const { modelLabel } = await import(models)
+
+test('a search for agent default finds a session on the adapter default', () => {
+  assert.equal(searchSessions([{ ...sessions[0], model: 'default' }], [], [], 'agent default').length, 1)
+})
+
+test('modelLabel names the adapter default and leaves other values alone', () => {
+  assert.equal(modelLabel('default'), 'Agent default')
+  assert.equal(modelLabel('sonnet'), 'sonnet')
+  assert.equal(modelLabel(''), '')
+  assert.equal(modelLabel(undefined), '')
 })

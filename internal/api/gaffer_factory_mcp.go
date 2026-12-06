@@ -265,8 +265,14 @@ func (s *server) mcpOutcome(ctx context.Context, uid int64, o store.GafferOutcom
 		approvals = "yolo"
 	}
 	pipelines := []map[string]any{}
+	// What the stages' agents used, added up for each pipeline and for the outcome. A pipeline none of whose agents
+	// reported has no total, because what it used is unknown, not nothing.
+	var used, usedCached int64
+	usedReported := false
 	for _, piece := range o.Sessions {
 		row := map[string]any{"key": piece.Key, "title": piece.Title, "state": piece.State, "note": piece.Note, "updated_at": piece.UpdatedAt}
+		var pieceUsed, pieceCached int64
+		pieceReported := false
 		if piece.PathwayName != "" {
 			row["pathway"] = piece.PathwayName
 		}
@@ -343,10 +349,12 @@ func (s *server) mcpOutcome(ctx context.Context, uid int64, o store.GafferOutcom
 				item["agent_active_at"] = stage.AgentActiveAt
 			}
 			if stage.AgentUsageReported {
-				item["agent_tokens"] = stage.AgentInputTokens + stage.AgentOutputTokens
-				if stage.AgentCachedTokens > 0 {
-					item["agent_cached_tokens"] = stage.AgentCachedTokens
+				in, out, cached := stage.AgentTotals()
+				item["agent_tokens"] = in + out
+				if cached > 0 {
+					item["agent_cached_tokens"] = cached
 				}
+				pieceUsed, pieceCached, pieceReported = pieceUsed+in+out, pieceCached+cached, true
 			}
 			if stage.ContextSize > 0 {
 				item["context_used"], item["context_size"] = stage.ContextUsed, stage.ContextSize
@@ -366,6 +374,13 @@ func (s *server) mcpOutcome(ctx context.Context, uid int64, o store.GafferOutcom
 		}
 		if len(stages) > 0 {
 			row["stages"] = stages
+		}
+		if pieceReported {
+			row["agent_tokens"] = pieceUsed
+			if pieceCached > 0 {
+				row["agent_cached_tokens"] = pieceCached
+			}
+			used, usedCached, usedReported = used+pieceUsed, usedCached+pieceCached, true
 		}
 		// What the pipeline waits on the person for, as they would be shown it:
 		// the agent's words and the criteria, so only where session text goes.
@@ -406,6 +421,12 @@ func (s *server) mcpOutcome(ctx context.Context, uid int64, o store.GafferOutcom
 		"id": o.ID, "revision": o.Revision, "objective": objective, "state": o.State, "progress": mcpProgress(o, needsYou), "note": o.Note,
 		"project": o.ProjectName, "agent": o.Tool, "approvals": approvals, "reports_by_itself": o.AutoReport,
 		"created_at": o.CreatedAt, "updated_at": o.UpdatedAt, "pipelines": pipelines, "machine_id": o.AgentID,
+	}
+	if usedReported {
+		out["agent_tokens"] = used
+		if usedCached > 0 {
+			out["agent_cached_tokens"] = usedCached
+		}
 	}
 	// Who takes the decisions when a stage stops: the person, or Gaffer for
 	// them. What Gaffer decided is listed; its reasons are words about

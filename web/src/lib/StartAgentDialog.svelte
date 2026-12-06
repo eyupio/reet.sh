@@ -11,7 +11,7 @@
  import { PromptMenu } from './prompts/promptMenu.svelte'
  import type { TerminalPrompt } from './terminal/api'
  import { CATALOGUE } from './catalogue'
- import { launchEfforts, effortHelp } from './terminal/launchOptions'
+ import { launchEfforts, effortHelp, launchSource } from './terminal/launchOptions'
  import { chatAdapterHint, chatAdapterInstall, HINTED_TOOLS } from './chatAdapter'
  import { accountFor, startHint, type MachineAccounts } from './agentAccounts'
  import { machineAccounts, machineSkills } from './terminal/api'
@@ -27,6 +27,7 @@
  import { MAX_PROMPT_BYTES, cleanModel, notStartedText, folderChoices, launchSentence, modelSuggestions, preselect, refusalField, refusalText, rekey, promptTitle, titleOriginFor, titleFor, toolChoices, toolName, validateDir, validateModel, validatePrompt } from './agentLaunch'
  import { projectSlug } from './launchBar'
  import { chatNeedsTrust, chatToolName, structuredAgent } from './terminal/api'
+ import { codexModesPredate2x } from './launch/yoloWording'
  import SlotPicker, { type SlotOption } from './launch/SlotPicker.svelte'
  import YoloDialog from './launch/YoloDialog.svelte'
  import BaseConfirm from './home/BaseConfirm.svelte'
@@ -217,8 +218,8 @@
  const effortOptions = $derived(launchEfforts(chosenTool, machine?.capabilities, structured))
  const effortError = $derived(effort && !effortOptions.includes(effort) ? 'Choose an effort offered by this machine, or Agent default.' : '')
  const effortHint = $derived(effortHelp(chosenTool, machine?.capabilities, structured))
- // A chat takes an effort only when this agent's descriptor offers it. Cline's terminal thinking choice cannot be sent to
- // its ACP session, so switching to Gaffer clears it rather than blocking Start with an option the chat does not have.
+ // A chat takes an effort only when this agent's descriptor offers it. Cline's chat offers no effort, so switching to Gaffer
+ // clears its terminal thinking choice rather than blocking Start with an option the chat does not have.
  $effect(() => {
   if (structured && effort && !effortOptions.includes(effort)) effort = ''
  })
@@ -351,7 +352,7 @@
  function cancelYolo() { yoloOpen = false; yoloChosen = false; void focusAfter(() => yoloRadio) }
  function startYolo() { if (!yoloCanStart(yoloGateList)) return; yoloChosen = true; yoloOpen = false; edited() }
  // While a request is held, the line says what was asked for, not what the current machine list would offer.
- const sentence = $derived(operation ? launchSentence(operation.launch.tool, operation.launch.dir ?? '', operation.host, !!operation.launch.prompt, !!operation.launch.structured, operation.launch.provider ?? '') : machine && chosenTool ? launchSentence(chosenTool, dir, machine.host, prompt !== '', structured, sourceShown ? chosenSource : '') : '')
+ const sentence = $derived(operation ? launchSentence(operation.launch.tool, operation.launch.dir ?? '', operation.host, !!operation.launch.prompt, !!operation.launch.structured, operation.launch.provider ?? '') : machine && chosenTool ? launchSentence(chosenTool, dir, machine.host, prompt !== '', structured, launchSource(chosenTool, structured, machine.capabilities, chosenSource)) : '')
 
  // The machine's list follows the machine and agent. A read failure is a status line: suggestions, Other and Start stay.
  function failedModels(tool: string, sentence: string, previous: MachineModels | null): MachineModels {
@@ -645,7 +646,8 @@
    if (structured) { launch.structured = true; if (chatNeedsTrust(chosenTool)) launch.trust = true }
    if (model) launch.model = model
    if (effort) launch.effort = effort as NonNullable<LaunchRequest['effort']>
-   if (sourceShown && chosenSource) launch.provider = chosenSource
+   const provider = launchSource(chosenTool, structured, machine?.capabilities, chosenSource)
+   if (provider) launch.provider = provider
    if (dir) launch.dir = dir
    if (prompt) launch.prompt = prompt
    if (yoloChosen && !yoloWhy) launch.yolo = true
@@ -910,7 +912,13 @@
       {#if chosenTool === 'claude'}
        <p class="hint">In Gaffer, Claude Code asks before it edits a file or runs a command. Only your own Claude settings apply; this folder's repository settings and hooks are ignored. Its transcript is kept with the session.</p>
       {:else if chosenTool === 'codex'}
+       {#if !structuredAgent(machine?.capabilities, 'codex')?.modes?.length}
+       <p class="hint">In Gaffer, Codex asks you according to its approvals mode, and in the mode where it decides for itself it may not ask at all. Its transcript is kept with the session.</p>
+       {:else if codexModesPredate2x(structuredAgent(machine?.capabilities, 'codex')?.modes)}
        <p class="hint">In Gaffer, Codex starts in the mode where it runs commands inside its sandbox and asks before one leaves it. You can switch it to let Codex decide for itself, in which case you may not be asked. Its transcript is kept with the session.</p>
+       {:else}
+       <p class="hint">In Gaffer, Codex starts read only and asks before it changes a file. You can switch it to change files in the folder without asking, or to let Codex decide for itself, in which case you may not be asked. Its transcript is kept with the session.</p>
+       {/if}
       {:else if chosenTool === 'cline'}
        <p class="hint">In Gaffer, Cline asks before it reads a file, edits one or runs a command. Its own settings and hooks apply, and its transcript is kept with the session, which can be restored after reet restarts on the machine.</p>
       {:else if chosenTool === 'antigravity'}

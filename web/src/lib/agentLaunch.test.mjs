@@ -11,21 +11,17 @@ const source = compile('./agentLaunch.ts')
   .replace("from './catalogue'", `from '${asURL(compile('./catalogue.ts'))}'`)
   .replace("from './clineSource'", `from '${asURL(compile('./clineSource.ts'))}'`)
 const m = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
-const { cleanModel, validateDir, TOOLS, MAX_PROMPT_BYTES, modelSuggestions, validateModel, validatePrompt, folderChoices, launchSentence, refusalText, titleFor, promptTitle, titleOriginFor, notStartedText } = m
+const { cleanModel, validateDir, MAX_PROMPT_BYTES, modelSuggestions, validateModel, validatePrompt, folderChoices, launchSentence, refusalText, titleFor, promptTitle, titleOriginFor, notStartedText } = m
 // The controller's cases (internal/terminalproto/testdata/autotitle.json): the same file drives its Go tests, so the
 // name the dialog suggests is the name the controller would give.
 const autoTitles = JSON.parse(readFileSync(new URL('../../../internal/terminalproto/testdata/autotitle.json', import.meta.url), 'utf8'))
-
-test('tools are the three built-in ids', () => {
-  assert.deepEqual(TOOLS, [{ id: 'claude', name: 'Claude Code' }, { id: 'codex', name: 'Codex' }, { id: 'opencode', name: 'OpenCode' }])
-})
 
 test('model suggestions are short hints', () => {
   assert.deepEqual(modelSuggestions('claude'), ['sonnet', 'opus', 'haiku'])
   assert.deepEqual(modelSuggestions('codex'), ['gpt-5-codex'])
   assert.deepEqual(modelSuggestions('opencode'), [])
   assert.deepEqual(modelSuggestions('nope'), [])
-  for (const t of TOOLS) for (const s of modelSuggestions(t.id)) assert.equal(validateModel(s), null)
+  for (const id of ['claude', 'codex', 'opencode']) for (const s of modelSuggestions(id)) assert.equal(validateModel(s), null)
 })
 
 test('model rule', () => {

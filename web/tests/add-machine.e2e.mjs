@@ -16,6 +16,7 @@ let authMode='accounts',viewer=false,seq=0,emptied=false,syncStatus=0,syncHold=n
 const stamp=()=>Date.now()+(++seq)
 const scope=(host,over={})=>({id:`scope-${host}`,host,name:host,kind:'agent',agent:'agents',project:'',complete:true,scannedAt:stamp(),lastSeen:stamp(),skills:[],skillCount:1,content:{state:'observed',skills:[{name:'demo',complete:true,files:3,bytes:92,digest:'d'.repeat(64)}]},os:'linux',arch:'amd64',version:'dev',...over})
 const connector=(id,host,paused=false)=>({id,host,version:'dev',paused,autoUpdate:false,lastSeen:Date.now()})
+let terminalMachines=[]
 let scopes=[scope('workstation')],agents=[connector('agent-ws','workstation')]
 let syncTargets=[]
 const machinesOf=()=>{const by=new Map();for(const s of scopes)by.set(s.host,[...(by.get(s.host)??[]),s]);return[...by].map(([host,groups])=>({host,groups,skillCount:0,...(aliasesOf[host]?{aliases:aliasesOf[host]}:{})}))}
@@ -47,9 +48,10 @@ await page.route('**/api/**',async route=>{
  else if(path==='/api/v2/setup/fleet/batches/active')data=null
  else if(path==='/api/v2/setup/fleet/batches')data={batches:[]}
  else if(path==='/api/v2/setup/profiles')data={profiles:[]}
+ else if(path==='/api/v2/machines/agent-ws/models')data={machines:[]}
  // Read once the new machine is ready, to offer the saved setup; this account has none.
  else if(path==='/api/v2/setup/saved')data={saved:[]}
- else if(path==='/api/v2/terminal/machines')data={machines:[]}
+ else if(path==='/api/v2/terminal/machines')data={machines:terminalMachines}
  // Machines reads the server's terminal status for a writer in accounts mode: the first-terminal checklist moved here from
  // Control when Control was folded into Home and Machines (R4, PR H). A viewer and the legacy modes never read it (checked
  // at the end of this file).
@@ -222,22 +224,34 @@ try{
  await expect(addButton()).toHaveCount(1)
  await expect(page.getByRole('button',{name:'Connect a machine',exact:true})).toHaveCount(0)
 
- // Machine settings now lists the installed agents and the model state. This machine has not connected for
- // terminals, so it falls back to the sync inventory, shows the saved list's age and disables Refresh.
+ // Machine settings lists the agents the machine reports it can launch, and nothing inferred from a skills folder. This
+ // machine has only a skills folder and has not connected for terminals, so it lists no agent.
  {
   await card('workstation').locator('summary[aria-label^="More options"]').click()
   await page.getByRole('menuitem',{name:'Settings…',exact:true}).click()
   const settings=page.locator('dialog[open]').last()
   await expect(settings).toBeVisible()
   await expect(settings.getByRole('heading',{name:'Agents',exact:true})).toBeVisible()
-  const codex=settings.locator('[data-agent="codex"]')
-  await expect(codex).toContainText('Codex')
-  await expect(codex.locator('.model-state')).toHaveText(/^2 read .+ ago$/)
-  await expect(codex.getByRole('button',{name:'Refresh Codex models'})).toBeDisabled()
-  await expect(settings).toContainText('workstation is not connected for terminals')
+  await expect(settings.locator('[data-agent]')).toHaveCount(0)
+  await expect(settings).toContainText('No launchable agents have reported from this machine yet.')
   await settings.getByRole('button',{name:'Close settings',exact:true}).click()
   await expect(settings).toHaveCount(0)
  }
+ // Once it connects and reports Cline, Cline is listed, and Codex (which only its skills folder suggested) is not.
+ terminalMachines=[{agentId:'agent-ws',host:'workstation',ready:true,capabilities:{protocolVersion:1,os:'linux',osUser:'t',terminalEnabled:true,healthEnabled:true,readiness:'ready',launch:true,agentsV2:true,tools:['cline']}}]
+ {
+  await page.reload()
+  await card('workstation').locator('summary[aria-label^="More options"]').click()
+  await page.getByRole('menuitem',{name:'Settings…',exact:true}).click()
+  const settings=page.locator('dialog[open]').last()
+  await expect(settings.locator('[data-agent="cline"]')).toContainText('Cline')
+  await expect(settings.locator('[data-agent="codex"]')).toHaveCount(0)
+  await settings.getByRole('button',{name:'Close settings',exact:true}).click()
+  await expect(settings).toHaveCount(0)
+ }
+ terminalMachines=[]
+ await page.reload()
+ await expect(card('workstation')).toBeVisible()
 
  // Opening writes nothing. The name is empty: no reason yet, no commands, nothing watched.
  const opener=addButton()

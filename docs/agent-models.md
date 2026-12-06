@@ -13,7 +13,7 @@ Only **OpenCode** has a connector-owned listing in v1: `opencode models`, one
 `provider/model` per line. The connector runs it with:
 
 - a fresh 0700 temporary working directory, so no project `opencode.json` is read;
-- the launch allowlist minus `TERM` and `SHELL`, plus `OPENCODE_DISABLE_MODELS_FETCH=1`,
+- the launch allowlist minus `TERM` and `SHELL`, plus
   `OPENCODE_DISABLE_AUTOUPDATE=1`, `NO_COLOR=1`, `LANG=C.UTF-8` and `CI=1`; no provider
   keys, SSH agent or tokens are passed;
 - stdin as `/dev/null`, a 10 s deadline, its own process group killed on timeout,
@@ -39,11 +39,12 @@ reads the cache.
 `opencode models` is documented by OpenCode; the capture in
 `internal/terminalhost/testdata/help/opencode.txt` and
 `opencode-models.txt` is the 1.19.5 probe's verbatim output with a fresh HOME and
-`OPENCODE_DISABLE_MODELS_FETCH=1`. The probe observed no outbound call with that
-setting. With the user's HOME the command may list providers that OpenCode's own
+`OPENCODE_DISABLE_MODELS_FETCH=1`. reet does not set that variable, and the probe
+saw `opencode models` contact `models.opencode.ai` without it, so listing may make an
+outbound call. With the user's HOME the command may list providers that OpenCode's own
 auth makes visible; env-only providers that the allowlist removes will be
 missing, which the UI must state honestly. `--refresh` is never used: it ignores
-the fetch opt-out and contacts models.dev.
+the fetch opt-out and contacts the catalogue.
 
 ## Capability, switch and request
 

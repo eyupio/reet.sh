@@ -27,7 +27,7 @@ func SupportsACPModel(features string) bool {
 }
 
 // ACPAgentModeFeature lets a controller switch a live chat between the agent's
-// own modes (Codex: read-only and agent) with acp_agent_mode, and lets a machine
+// own modes (Codex: read-only, workspace-write and agent) with acp_agent_mode, and lets a machine
 // list the modes a person may choose in an agent's descriptor. A controller
 // without it never sends the message, and a connector without it refuses it.
 const ACPAgentModeFeature = "acp-agent-mode-v1"
@@ -100,6 +100,10 @@ const SessionModeFeature = "session-mode-v1"
 // SessionModeAgentsFeature extends session-mode-v1 beyond OpenCode: a connector that negotiated it can open
 // every reviewed chat agent's terminal on a saved conversation. A connector without it is only asked for OpenCode.
 const SessionModeAgentsFeature = "session-mode-agents-v1"
+
+// SessionModeEffortFeature lets a switch carry the session's effort level (SessionMode.Effort) to the side it opens.
+// A connector without it is never sent the field.
+const SessionModeEffortFeature = "session-mode-effort-v1"
 
 // ChatReattachFeature lets a controller ask a machine to reconnect a lost or
 // crashed OpenCode chat in place (chat_reattach). A peer without it never
@@ -194,6 +198,16 @@ func SupportsSessionMode(features string) bool {
 func SupportsSessionModeAgents(features string) bool {
 	for _, feature := range strings.Split(features, ",") {
 		if strings.TrimSpace(feature) == SessionModeAgentsFeature {
+			return true
+		}
+	}
+	return false
+}
+
+// SupportsSessionModeEffort reports whether the peer negotiated session-mode-effort-v1.
+func SupportsSessionModeEffort(features string) bool {
+	for _, feature := range strings.Split(features, ",") {
+		if strings.TrimSpace(feature) == SessionModeEffortFeature {
 			return true
 		}
 	}
@@ -424,7 +438,7 @@ func (ACPAgentMode) kind() string  { return "acp_agent_mode" }
 func (m ACPAgentMode) valid() bool { return ValidAgentMode(m.Mode) }
 
 // ValidAgentMode accepts the short lower-case names agents give their modes
-// ("read-only", "agent"). It is a shape check only; which modes are choosable
+// ("read-only", "workspace-write", "agent"). It is a shape check only; which modes are choosable
 // is the machine profile's decision.
 func ValidAgentMode(mode string) bool {
 	if mode == "" || len(mode) > 32 {
@@ -448,10 +462,14 @@ const (
 // the structured chat. Cols and Rows size the terminal and are ignored for chat (current controllers send zero).
 // Trust applies only when switching to chat.
 type SessionMode struct {
-	To           string `json:"to"`
-	Tool         string `json:"tool"`
-	Dir          string `json:"dir"`
-	Model        string `json:"model,omitempty"`
+	To     string `json:"to"`
+	Tool   string `json:"tool"`
+	Dir    string `json:"dir"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// Provider is a Cline chat's source, sent only to a machine that negotiated acp-provider-keep-v1, and only for
+	// a switch that opens the chat.
+	Provider     string `json:"provider,omitempty"`
 	Yolo         bool   `json:"yolo,omitempty"`
 	ACPSessionID string `json:"acpSessionId"`
 	Title        string `json:"title,omitempty"`
@@ -474,7 +492,8 @@ func (m SessionMode) valid() bool {
 		return false
 	}
 	return ValidACPSessionIDFor(m.Tool, m.ACPSessionID) && ValidDir(m.Dir) &&
-		(m.Model == "" || ValidModel(m.Model)) && (m.Title == "" || ValidTitle(m.Title))
+		(m.Model == "" || ValidModel(m.Model)) && (m.Title == "" || ValidTitle(m.Title)) && ValidEffort(m.Effort) &&
+		(m.Provider == "" || m.To == SessionModeChat && ToolTakesProvider(m.Tool) && ValidProvider(m.Provider))
 }
 
 // ChatReattach asks the machine to start the tool's chat again with
@@ -482,10 +501,12 @@ func (m SessionMode) valid() bool {
 // keeps its row and transcript. It carries the row's launch data, like
 // SessionMode, so the machine does not depend on its own restart registry.
 type ChatReattach struct {
-	Tool         string `json:"tool"`
-	Dir          string `json:"dir"`
-	Model        string `json:"model,omitempty"`
-	Effort       string `json:"effort,omitempty"`
+	Tool   string `json:"tool"`
+	Dir    string `json:"dir"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// Provider is a Cline chat's source, sent only to a machine that negotiated acp-provider-keep-v1.
+	Provider     string `json:"provider,omitempty"`
 	Yolo         bool   `json:"yolo,omitempty"`
 	ACPSessionID string `json:"acpSessionId"`
 	Title        string `json:"title,omitempty"`
@@ -494,7 +515,7 @@ type ChatReattach struct {
 
 func (ChatReattach) kind() string { return "chat_reattach" }
 func (m ChatReattach) valid() bool {
-	return (m.Effort == "" || ValidModel(m.Effort)) && ValidACPSessionIDFor(m.Tool, m.ACPSessionID) && ValidDir(m.Dir) &&
+	return (m.Effort == "" || ValidModel(m.Effort)) && (m.Provider == "" || ToolTakesProvider(m.Tool) && ValidProvider(m.Provider)) && ValidACPSessionIDFor(m.Tool, m.ACPSessionID) && ValidDir(m.Dir) &&
 		(m.Model == "" || ValidModel(m.Model)) && (m.Title == "" || ValidTitle(m.Title))
 }
 

@@ -90,7 +90,7 @@ func TestLaunchArgvCopilotOptions(t *testing.T) {
 		if yolo {
 			want = append(want, "--allow-all")
 		}
-		want = append(want, "--reasoning-effort", "high", "--model", in.Model, "--interactive", in.Prompt)
+		want = append(want, "--no-auto-update", "--reasoning-effort", "high", "--model", in.Model, "--interactive", in.Prompt)
 		got, err := LaunchArgv(in, look)
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatal(got, err)
@@ -98,12 +98,12 @@ func TestLaunchArgvCopilotOptions(t *testing.T) {
 	}
 	for _, level := range []string{"low", "medium", "high"} {
 		got, err := LaunchArgv(terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "copilot", Effort: level}, look)
-		if want := []string{"/opt/fake/bin/copilot", "--reasoning-effort", level}; err != nil || !reflect.DeepEqual(got, want) {
+		if want := []string{"/opt/fake/bin/copilot", "--no-auto-update", "--reasoning-effort", level}; err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("effort %s: got %q, %v; want %q", level, got, err, want)
 		}
 	}
 	// With nothing chosen the CLI starts bare: its own interactive session.
-	if got, err := LaunchArgv(terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "copilot"}, look); err != nil || !reflect.DeepEqual(got, []string{"/opt/fake/bin/copilot"}) {
+	if got, err := LaunchArgv(terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "copilot"}, look); err != nil || !reflect.DeepEqual(got, []string{"/opt/fake/bin/copilot", "--no-auto-update"}) {
 		t.Fatal(got, err)
 	}
 }
@@ -165,7 +165,7 @@ func TestCopilotHasNoResumeArguments(t *testing.T) {
 		t.Fatal("copilot session id reached argv", argv, err)
 	}
 	for _, p := range Catalogue {
-		if p.ID == "copilot" && (len(p.ResumeArgs) > 0 || len(p.SessionArgs) > 0 || p.PromptPositional || len(p.SafeArgs) > 0 || p.ModelList != nil) {
+		if p.ID == "copilot" && (len(p.ResumeArgs) > 0 || len(p.SessionArgs) > 0 || p.PromptPositional || len(p.SafeArgs) != 1 || p.SafeArgs[0] != "--no-auto-update" || p.ModelList != nil) {
 			t.Fatalf("copilot preset gained an unmeasured argument: %#v", p)
 		}
 	}
@@ -361,7 +361,7 @@ func flagBlock(help, flag string) string {
 // blockHasToken reports whether value appears in block as a whole token.
 func blockHasToken(block, value string) bool {
 	for _, tok := range strings.FieldsFunc(block, func(r rune) bool { return r > 127 || !isFlagRune(byte(r)) && r != '.' }) {
-		if tok == value {
+		if strings.TrimSuffix(tok, ".") == value {
 			return true
 		}
 	}
@@ -373,6 +373,9 @@ func TestHelpTokenMatching(t *testing.T) {
 	block := flagBlock(help, "--thinking")
 	if !blockHasToken(block, "high") || blockHasToken(block, "hig") || blockHasToken(block, "hi") {
 		t.Fatalf("token match wrong for %q", block)
+	}
+	if !blockHasToken("values: low|xhigh. Bare", "xhigh") || blockHasToken("values: xhigh.", "xhig") || blockHasToken("xhigh..", "xhigh") {
+		t.Fatal("a trailing full stop matched wrongly")
 	}
 	if blockHasToken(flagBlock(help, "--thinking-budget"), "high") || flagBlock("  --thinking-budget x", "--thinking") != "" {
 		t.Fatal("prefix flag matched")
@@ -683,5 +686,18 @@ func TestLaunchToolsFollowTheCatalogue(t *testing.T) {
 	got[0] = "changed"
 	if terminalproto.LaunchTools()[0] == "changed" {
 		t.Fatal("LaunchTools hands out its own slice")
+	}
+}
+
+// ToolListsModels is a literal table in terminalproto (which terminalhost
+// imports), so this is where both are visible to pin them together.
+func TestToolListsModelsMatchesTheCatalogue(t *testing.T) {
+	for _, p := range Catalogue {
+		if got, want := terminalproto.ToolListsModels(p.ID), p.ModelList != nil; got != want {
+			t.Errorf("%s: ToolListsModels = %v, catalogue has a ModelList: %v", p.ID, got, want)
+		}
+	}
+	if terminalproto.ToolListsModels("no-such-agent") {
+		t.Error("an unknown tool lists models")
 	}
 }

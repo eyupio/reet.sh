@@ -11,7 +11,7 @@ import (
 func gatedStoreCaps() terminalproto.Capabilities {
 	entries := []terminalproto.ACPAgent{
 		{Tool: "claude", Adapter: "claude-agent-acp", State: "available", MinimumVersion: "0.99.1"},
-		{Tool: "codex", Adapter: "codex-acp", State: "available", MinimumVersion: "1.13.1"},
+		{Tool: "codex", Adapter: "codex-acp", State: "available", MinimumVersion: "2.6.0"},
 		{Tool: "opencode", Adapter: "opencode", State: "available", MinimumVersion: "1.19.5", History: true},
 	}
 	return terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "tester", TerminalEnabled: true, HealthEnabled: true, TerminalControl: true,

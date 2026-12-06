@@ -80,8 +80,7 @@ that only supports AGY terminals continues to offer the terminal UI.
 - A chosen model is applied and confirmed through ACP before the opening
   prompt. Effort choices depend on the model; the agent must confirm the choice.
 - Image attachments and continuing a closed chat with its stored history are
-  supported. Reconnecting a lost chat in place and switching a live chat to its
-  terminal UI remain OpenCode-only.
+  supported. A live chat can be switched to its terminal UI, as for the other agents. Reconnecting a lost chat in place is not offered for AGY.
 - Sign in with `agy` on the machine first. Reet uses that login and does not
   start OAuth or change accounts. A missing login is reported with that step.
 - Stop during a running tool ends the AGY chat and retires its process group,
@@ -137,12 +136,23 @@ say what to record to close the signed-in gap.
 
 ### Codex in Gaffer
 
-Codex chats use the `codex-acp` adapter (version 1.13.1 or newer). Its package brings the `codex` it depends on, which is the copy a chat runs. An
+Codex chats use the `codex-acp` adapter (version 2.6.0 or newer, the first 2.x release probed here; the install hint names 2.13.0). Its package brings the `codex` it depends on, which is the copy a chat runs. An
 account sees the chat only after it turns it on in **Settings > Agents** (see [the gate](#gaffer-chats-still-being-verified-claude-code-and-codex)
-below). The adapter was measured signed out against a loopback stand-in for the provider, so no account, network or real model was involved.
+below). The 1.13.1 and 2.6.0 adapters were measured signed out, with no account, network or model call: the mode ids, the option lists and the error for an
+unstored conversation. The lifecycle probes then ran turns against a loopback stand-in for the provider (on 2.6.0 as well): a stored conversation after one turn, an image
+turn, the chosen model and effort reaching the provider, and a follow-up prompt on a loaded session. All of it is in the probe report below. Codex 2.13.0, the
+version the install hint names, has not been run. No turn with tool calls, an approval, usage or a steer has been run on any 2.x adapter, and no signed-in or
+real-model turn has been run on any adapter: what each 2.x mode asks for, usage and steering below were read from the source of codex-acp 2.13.0.
 
-- **Approvals.** A chat starts in `read-only`, the one mode that asks before a command leaves the sandbox. `agent` ("Approve for me") is
-  chosen per chat and `agent-full-access` is never offered.
+- **Approvals.** A chat starts in `read-only` ("Read only: asks before every change"), the mode that asks the most: in 2.x it is a read-only
+  sandbox, and Codex asks before it edits a file or uses the network. A person may move a live chat to `workspace-write` ("Ask before
+  leaving the folder": Codex changes files in the folder without asking, and asks before it writes outside it or uses the network, which is
+  what `read-only` meant in 1.x) or to `agent` ("Let Codex decide": an automatic reviewer decides, so the person may not be asked). Each is
+  chosen per chat, never by default, and `agent-full-access` is never offered. A chat reopened after reet restarts on the machine comes back in
+  the mode the person last chose. A machine whose reet predates these modes lists no `workspace-write`, and its adapter may be 1.x, where
+  `read-only` edits the workspace without asking; the browser words that machine's `read-only` only as "Ask before leaving the sandbox". A
+  descriptor that lists no modes at all (the machine is offline, or its capabilities are not loaded) gets neither wording: the Start dialog and the empty chat say only
+  that Codex asks according to its approvals mode.
 - **Model.** A chosen model is applied by switching to it and reading the switch back, and the provider's request carries that model.
 - **Reasoning effort.** The values depend on the model (`ultra` is not offered on every model). A start that names a model and an effort
   (a structured create can carry one; the Start dialog's effort control for Codex comes with the terminal and web slice) applies the model
@@ -151,17 +161,29 @@ below). The adapter was measured signed out against a loopback stand-in for the 
   reaches the provider's request.
 - **History and reconnect.** A lost chat reconnects under the same session id by loading the adapter's stored conversation (the replay is
   dropped), and a closed one can continue with its history, in the same folder, machine and account only. A conversation the adapter never
-  stored is refused with its own sentence.
+  stored is refused with its own sentence. reet reads it from `-32002` with a message that starts "Resource not found" or "Session not found",
+  or from a `-32603` that names the missing thread. 1.13.1 and 2.6.0 were measured sending the `-32603`; the `-32002` "Session not found" is in the
+  2.13.0 source (for other session calls), and which one its `session/load` sends was not run.
+- **Usage.** A turn's tokens come from the usage the adapter puts on the prompt's result. In 2.x that is the whole prompt (every model
+  request in it, so a turn with two tool calls counts once, in full), with the input leaving out cached tokens; in 1.x it was the last
+  request only. This is read from the source and not checked against a running adapter. Reasoning tokens are reported and not read.
+- **Steering.** A message sent to a running Codex turn is injected into it. If no turn is running, 2.x answers `promptRequired` and reet
+  submits the message once as a new prompt; 1.x started a turn itself (`startedNewTurn`), which reet could only report as unconfirmed.
 - **Images.** The adapter advertises image prompts and an attachment reaches the provider's request as an image input.
-- **YOLO.** A chat takes YOLO through the same three gates as every other agent, and answers permission cards for you only in `read-only`.
-  In `agent` mode Codex's own reviewer decides, so a card that still arrives is left to you, whether it arrives after YOLO is on or was already
+- **YOLO.** A chat takes YOLO through the same three gates as every other agent, and answers permission cards for you only in `read-only` and
+  `workspace-write`, the two modes that ask the person. In `agent` mode Codex's own reviewer decides, so a card that still arrives is left to you, whether it arrives after YOLO is on or was already
   waiting when you turned it on.
 - **Sign-in.** reet never starts a login. A machine with no Codex folder at all (someone who has never used Codex), or a folder with no login
   in it, is told "Sign in to Codex on that machine first."
 - **A machine with Codex but no adapter** says so, the same way Claude Code's does: the Start dialog and the machine's Agents settings say reet there
-  cannot find `codex-acp` on its `PATH` and show `npm install --global @agentclientprotocol/codex-acp@1.13.1`, only when the machine itself reports the
+  cannot find `codex-acp` on its `PATH` and show `npm install --global @agentclientprotocol/codex-acp@2.13.0`, only when the machine itself reports the
   adapter missing. The package brings the Codex CLI it depends on, and a Gaffer chat runs that copy; the machine's own `codex` shows that Codex is there and runs terminal sessions. An older connector that reports nothing,
   and an account whose chat is off, get no hint.
+- **A machine with an older adapter** (1.x, below 2.6.0) is still listed as available, because reet does not run the adapter to read its version
+  before a start. The start is refused with the version it found, the version needed, and the same install command. A chat that was already
+  running keeps running on the adapter it started with. The version is checked again whenever the chat is reopened. After reet restarts on an
+  updated machine it comes back in the mode the person last chose, now under 2.x's meaning of that mode; Continue with history opens it in
+  `read-only`. On a machine still on 1.x either is refused.
 - **The terminal launch** is a separate path; see [launch requests](terminal-launch.md).
 
 What was measured, and where: the descriptor claims, the effort and model sweeps, the stored-conversation replay and the image block, in the
@@ -169,7 +191,7 @@ What was measured, and where: the descriptor claims, the effort and model sweeps
 
 **Not measured:** a signed-in Codex turn (none has been run, so the chat is not on by default); whether a real model accepts or understands an
 image; the models and efforts a real account is offered (the lists above come from the adapter signed out and can differ); whether a Codex
-chat's id opens in `codex resume`; typed questions (`request_user_input` is not mapped, so the descriptor reports none). The first-run
+chat's id opens in `codex resume`; a turn with tool calls, an approval, usage or a steer on any 2.x adapter, and 2.13.0 at all (what each 2.x mode asks for, usage on a turn with tool calls and `promptRequired` are read from its source; 2.6.0's mode ids and unstored-session error were measured signed out, and its stored-conversation, image and model turns against a stand-in); typed questions (`request_user_input` is not mapped, so the descriptor reports none). The first-run
 [device checks](device-checks.md) say what to record to close the signed-in gap.
 
 ### Gaffer chats still being verified: Claude Code and Codex
@@ -186,7 +208,7 @@ only to such a controller; toward an older one they stay unverified, because it 
 not turned them on.
 
 With a chat on, the descriptor reports that agent as available and the browser offers its chat beside OpenCode. A Codex chat
-starts in `read-only` and carries the approvals control; `agent` is chosen per chat and `agent-full-access` is never
+starts in `read-only` and carries the approvals control; `workspace-write` and `agent` are chosen per chat and `agent-full-access` is never
 offered. What Claude Code reports, and what was and was not measured, is in [Claude Code in Gaffer](#claude-code-in-gaffer).
 Without a login on that machine, the first prompt comes back naming the sign-in step — "Sign in to Claude on
 that machine first." or "Sign in to Codex on that machine first." — and the turn ends without an edit or command. That refusal
@@ -396,13 +418,20 @@ of the chat's finished turns added up, with cached tokens counted apart.
 - It is the controller's own record (`GET /api/v2/terminal/sessions/{id}/chat/usage`), so an ended chat, or one whose
   machine is away, still shows its last figures. No machine is asked.
 - The machine and the controller both need `acp-usage-v1`; an older machine reports nothing and the line stays empty.
+- Reasoning tokens and the agent's own cost ride on the same report with `acp-usage-v2`, which both need as well. A
+  machine sends them only to a controller that advertises it. The controller adds reasoning tokens up like the others
+  and replaces the cost with each new figure, because agents report it as a running total for the session. They are
+  kept for the [Usage page](usage.md); this line shows no price.
 - Every report that carries tokens is also dated, so the [Usage page](usage.md) (More → **Usage**) can add them up
   per agent for today, 7 days or 30 days, with the sessions behind them, even after a chat is removed from the history.
 
 The field names reet reads (`used` and `size` on a `usage_update`; `inputTokens`, `outputTokens`, `cachedReadTokens`
 and `cachedWriteTokens` on a finished turn) were checked against the published Agent Client Protocol schema
 (`@agentclientprotocol/sdk` 2.6.0) and against the Claude adapter's published source (`claude-agent-acp` 0.107.0),
-which uses the same names. Which other agents send them has not been observed on a signed-in run.
+which uses the same names. Which other agents send them has not been observed on a signed-in run. `thoughtTokens` on a
+finished turn and `cost` (`amount` and `currency`) on a `usage_update` are read as the adapters' published source
+describes them (see the [agent compatibility audit](research/agent-compatibility-audit.md)); none was measured on a
+signed-in run.
 
 ## The seven conditions
 
@@ -495,7 +524,7 @@ The route answers 204, or an error with one of these codes:
 | `chat_reattach_yolo_not_allowed` | 409 | "An owner or admin can allow YOLO for this account in Settings." | no |
 | `chat_reattach_yolo_refused` | 409 | "YOLO is turned off on this machine, so this YOLO chat cannot be reconnected." | no |
 | `chat_reattach_capacity` | 409 | "This machine has reached its session limit." | no |
-| `chat_reattach_trust` | 409 | "This folder has OpenCode plugins, which run as code on this machine, so reet did not reconnect automatically. Reconnect only if you trust it." with a `detail` naming the plugin files | no; **Trust this folder and reconnect** and Continue with history are offered |
+| `chat_reattach_trust` | 409 | "This folder has agent plugins, which run as code on this machine, so reet did not reconnect automatically. Reconnect only if you trust it." with a `detail` naming the plugin files | no; **Trust this folder and reconnect** and Continue with history are offered |
 | `chat_reattach_failed` | 502 | "The machine did not bring this chat back. Try again, or start a new chat." | yes |
 
 A wait that times out or finds the machine offline answers 503 "Reconnecting took too long. Try again.". A YOLO chat is a
@@ -586,7 +615,7 @@ command or file for the session. The agent's completion update and the person's 
 A structured session's header shows **Ask me** and **YOLO** for a live chat on a machine that negotiated
 `acp-approval-v1`. Switching to YOLO asks for the same per-session confirmation as a launch and passes the same gates:
 the account's Allow YOLO setting, the machine's `yolo` capability and the agent's reviewed YOLO option. The controller
-then sends `acp_mode`; the connector sets its own auto-answer for this chat and answers any card already waiting (a Codex chat is answered only in "Ask before leaving the sandbox", and a card in "Let Codex decide" is left to you). The
+then sends `acp_mode`; the connector sets its own auto-answer for this chat and answers any card already waiting (a Codex chat is answered only in the modes that ask the person, and a card in "Let Codex decide" is left to you). The
 store's `yolo` flag, the YOLO badge and the audit (`yolo-mode`, then one `yolo-allow` row per turn that counts the answers given in it) follow. Switching back
 to Ask me stops the auto-answer immediately. A connector older than `acp-approval-v1` reports no `acpApproval` capability,
 so the switch is not offered; terminal sessions keep the mode they launched with. A refusal is sentence-shaped and leaves
@@ -596,7 +625,7 @@ the mode as it was.
 
 The primary **Chat / Terminal** header control is a view change, independent of runtime mode. For a supported chat, it attaches a disposable native client to the existing worker and conversation. Returning to Chat preserves its draft and stream. Closing the terminal client leaves the worker running. Service credentials remain local to the connector.
 
-The separate **Restart in another interface** control in Session actions uses the legacy mode-change API. It stops one process and starts another on the same saved conversation, requires confirmation, loses terminal scrollback and can take a few minutes. The restrictions below apply to that explicit restart operation, not the primary view switch.
+When the shared terminal view is not available, the header's **Terminal** button (and **Chat**, from the agent's TUI) switches with a confirmation instead. It stops one process and starts another on the same saved conversation, loses terminal scrollback and can take a few minutes. The restrictions below apply to that switch, not to the shared view.
 
 - **Only reet-started sessions return to Gaffer.** Going to Gaffer needs the agent's session id, which reet
   records only for a session that started (or has been) in Gaffer. A session started in the agent's TUI keeps the
@@ -628,8 +657,9 @@ The separate **Restart in another interface** control in Session actions uses th
   previous one and the switch reports "The session could not be switched. Try again, or end it and start a new
   session." When neither mode could be left running, the machine ends the session and the switch reports "The session
   could not be switched and has ended. Start a new session or continue it with history."
-- **Gaffer is as durable as any chat.** A session in the OpenCode TUI runs in tmux and survives an agent restart;
-  once switched to Gaffer it ends if the agent process restarts (its OpenCode id can still be continued).
+- **Gaffer is as durable as any chat.** A session in the agent's TUI runs in tmux; once switched to Gaffer it is a chat
+  like any other, so a restart of reet on the machine reopens it from its restart record (see
+  [Recovery after a connector restart or reboot](#recovery-after-a-connector-restart-or-reboot)).
 - **Folder trust when returning to Gaffer.** OpenCode project plugins run when Gaffer opens the session. If
   the folder has `.opencode` plugins and the request does not carry the person's trust, the machine refuses it before
   stopping anything: the OpenCode TUI keeps running untouched. The dialog then shows the plugin warning and an **I trust
@@ -701,9 +731,10 @@ lost, so a session survives an upgrade or a reboot rather than asking for a new 
 - **The model is chosen at launch.** **Agent default** uses OpenCode's configured model. A chosen model is passed in
   `OPENCODE_CONFIG_CONTENT`. New and loaded chats must report exactly one valid model matching that choice; missing, empty, ambiguous or mismatched read-back refuses startup before the opening prompt. A definite failed chat create clears its unconfirmed model metadata while keeping the refusal receipt for replay. Agent-default launches keep their existing behaviour.
   Thinking remains OpenCode's own. Continuing a chat keeps the model recorded on the closed session.
-- **Switching TUI is for a running, idle OpenCode session** on a `session-mode-v1` machine, and only a session reet
-  started in Gaffer can return to it. Terminal scrollback is not carried over, a switch can take a few minutes, and
-  a session in Gaffer is lost if the agent process restarts.
+- **Switching TUI is for a running, idle session of an agent that has a Gaffer chat** on a `session-mode-v1` machine
+  (`session-mode-agents-v1` for any agent but OpenCode), and only a session reet started in Gaffer can return to it.
+  Terminal scrollback is not carried over and a switch can take a few minutes. A restart of reet on the machine reopens a
+  session in Gaffer from its restart record.
 - **Approval mode can change while a structured chat runs**, on a connector that negotiated `acp-approval-v1`. The
   per-session approval card and the Ask me/YOLO switch are described above. A terminal session cannot change the flags
   it was launched with.

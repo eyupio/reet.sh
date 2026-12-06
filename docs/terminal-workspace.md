@@ -443,6 +443,8 @@ reet does not install a skill from the picker. A skill is put on a machine from
 the Skills page or the Sync page, which show the plan before anything is
 written.
 
+The text a picker inserts is `Use the <name> skill: <its description>.`, with the description cut to one line of at most 280 characters, so the agent gets the skill's own context.
+
 ## Actions and keyboard
 
 | Control | Effect |

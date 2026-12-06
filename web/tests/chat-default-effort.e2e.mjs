@@ -8,14 +8,15 @@ const A = 'connector-effort0000000001', S = 'session-effort00000000001', root = 
 const now = Date.now()
 const session = { id: S, agentId: A, title: 'Claude Code · site', state: 'running', createdAt: now, updatedAt: now, exitCode: null, tool: 'claude', model: 'opus', effort: '', yolo: false, projectId: null, dir: '/tmp', structured: true }
 const claudeChat = { tool: 'claude', adapter: 'claude-agent-acp', state: 'available', minimumVersion: '0.99.1', model: true, approval: true }
-const machine = { agentId: A, host: 'effort-machine', ready: true, serverEnabled: true, capabilities: { protocolVersion: 1, terminalControl: true, os: 'linux', osUser: 'dev', terminalEnabled: true, healthEnabled: true, readiness: 'ready', launch: true, agentsV2: true, models: true, acp: true, acpModel: true, acpApproval: true, acpLiveControls: true, tools: ['claude'], acpAgents: [claudeChat] } }
-const controls = { working: false, waiting: false, compacting: false, configuring: false, steering: true, model: 'opus', options: [{ id: 'model', category: 'model', current: 'opus', values: ['opus', 'sonnet'] }, { id: 'effort', category: 'thought_level', current: 'medium', values: ['default', 'low', 'medium', 'high', 'max', 'ultra'] }] }
-const state = { favourites: [], calls: [] }
+const codexChat = { tool: 'codex', adapter: 'codex-acp', state: 'available', minimumVersion: '0.1.0', model: true, approval: true }
+const machine = { agentId: A, host: 'effort-machine', ready: true, serverEnabled: true, capabilities: { protocolVersion: 1, terminalControl: true, os: 'linux', osUser: 'dev', terminalEnabled: true, healthEnabled: true, readiness: 'ready', launch: true, agentsV2: true, models: true, acp: true, acpModel: true, acpApproval: true, acpLiveControls: true, tools: ['claude', 'codex'], acpAgents: [claudeChat, codexChat] } }
+const controls = { working: false, waiting: false, compacting: false, configuring: false, steering: true, model: 'opus', options: [{ id: 'model', category: 'model', current: 'opus', values: ['opus', 'sonnet'] }, { id: 'effort', category: 'thought_level', current: 'medium', values: ['default', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] }] }
+const state = { favourites: [], calls: [], dropEffort: false }
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
 const { page, context, errors } = await openWorkspace(browser, {
  width: 1360, height: 900, terminalStatus: active, terminalMachines: [machine],
  routes: {
-  '/api/v2/terminal/sessions': { sessions: [session] },
+  '/api/v2/terminal/sessions': () => ({ sessions: [session] }),
   [`${root}/queue`]: { queue: [] },
   [`${root}/commands`]: { commands: [] },
   [`/api/v2/terminal/sessions/${S}/skills`]: { skills: [], machineSeen: now - 60_000, host: 'effort-machine' },
@@ -35,7 +36,9 @@ const { page, context, errors } = await openWorkspace(browser, {
   },
   '/api/v2/profile/model-favourites/default-effort': req => {
    const body = req.postDataJSON(); state.calls.push(['effort', body])
-   state.favourites = state.favourites.map(f => f.agentDefault ? { ...f, effort: body.effort || undefined } : f)
+   // Like the server: Claude Code takes no "ultra" as a default.
+   if (body.effort === 'ultra') return { status: 422, json: { code: 'invalid_effort', error: 'Choose a thinking level the agent offers.', message: 'Choose a thinking level the agent offers.' } }
+   state.favourites = state.favourites.map(f => f.agentDefault ? { ...f, effort: state.dropEffort ? undefined : body.effort || undefined } : f)
    return { version: 4, favourites: state.favourites }
   },
  },
@@ -57,7 +60,7 @@ try {
  await expect(effort).toHaveValue('medium')
 
  // Making the model the default saves the effort this chat is running beside it.
- await page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true }).click()
+ await page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true }).press('Enter')
  await expect(page.getByText('New claude sessions use opus at medium effort.')).toBeVisible()
  expect(state.calls).toEqual([['star', { tool: 'claude', model: 'opus' }], ['default', { tool: 'claude', model: 'opus' }], ['effort', { tool: 'claude', effort: 'medium' }]])
  const pressed = page.getByRole('button', { name: 'Clear opus as the default for Claude Code', exact: true })
@@ -73,16 +76,40 @@ try {
  expect(state.calls.at(-1)).toEqual(['effort', { tool: 'claude', effort: 'high' }])
  await expect(pressed).toHaveAttribute('aria-pressed', 'true')
 
- // A level Claude Code's launches do not take ("ultra") is not saved: the model alone is the default.
+ // A level the server will not keep ("ultra") is tried, and the person is told the model alone is the default.
  await effort.selectOption('ultra')
- await expect(pressed).toHaveAttribute('aria-pressed', 'true')
+ await expect(page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true })).toHaveAttribute('aria-pressed', 'false')
+ await page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true }).press('Enter')
+ await expect(page.getByText('Saved the model as the default. reet could not keep ultra as a default for Claude Code.')).toBeVisible()
+
+ // A save that comes back without the level asked for says so, rather than claiming it was kept.
+ state.dropEffort = true
+ await effort.selectOption('low')
+ await page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true }).press('Enter')
+ await expect(page.getByText('Saved the model as the default. reet could not keep low as a default for Claude Code.')).toBeVisible()
+ state.dropEffort = false
+ await effort.selectOption('high')
+ await page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true }).press('Enter')
+ await expect(page.getByText('New claude sessions use opus at high effort.')).toBeVisible()
 
  // Clearing the default clears its effort with it.
  state.calls.length = 0
- await pressed.click()
+ await pressed.press('Enter')
  await expect(page.getByText('Cleared the default for claude.')).toBeVisible()
  expect(state.calls).toEqual([['default', { tool: 'claude', model: '' }]])
  expect(state.favourites.every(f => !f.agentDefault && !f.effort)).toBe(true)
+ // A level the chat offers and the terminal now also takes (Codex xhigh) is sent and kept, with no dropped-level notice.
+ state.favourites = []; state.calls.length = 0
+ Object.assign(session, { tool: 'codex', title: 'Codex · site' }); controls.options.find(o => o.id === 'effort').current = 'medium'
+ await page.reload()
+ await page.waitForFunction(() => window.__chatStream)
+ await page.evaluate(() => { window.__chatStream.emit('reset', { truncated: false }); window.__chatStream.emit('chat', { seq: 1, kind: 'status', state: 'idle' }) })
+ await effort.selectOption('xhigh')
+ await page.getByRole('button', { name: 'Make opus the default for Codex', exact: true }).press('Enter')
+ await expect(page.getByText('New codex sessions use opus at xhigh effort.')).toBeVisible()
+ expect(state.calls.at(-1)).toEqual(['effort', { tool: 'codex', effort: 'xhigh' }])
+ expect(state.favourites[0].effort).toBe('xhigh')
+ await expect(page.getByText('reet could not keep')).toHaveCount(0)
  expect(errors).toEqual([])
  console.log('Chat default effort passed.')
 } finally { await context.close(); await browser.close() }

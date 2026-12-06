@@ -45,3 +45,13 @@ test('cached tokens alone still count as a report', () => {
   assert.equal(view.label, '0 tokens')
   assert.equal(view.detail, 'Cline reports this chat has used 0 tokens, and 12k cached. It has not said how full its context window is.')
 })
+
+test('a machine that cannot report usage is told to update, and one that can is not', () => {
+  assert.equal(u.usageUpdateNote({}, 'studio'), 'Update reet on studio to see usage.')
+  assert.equal(u.usageUpdateNote({ acpUsage: false }, 'studio'), 'Update reet on studio to see usage.')
+  assert.equal(u.usageUpdateNote({ acpUsage: true }, 'studio'), '')
+  // Nothing is said about a machine whose abilities are not known, nor with no name to give it.
+  assert.equal(u.usageUpdateNote(undefined, 'studio'), '')
+  assert.equal(u.usageUpdateNote(null, 'studio'), '')
+  assert.equal(u.usageUpdateNote({}, ''), 'Update reet on this machine to see usage.')
+})

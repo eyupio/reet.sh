@@ -17,7 +17,7 @@ const requests = []
 const reattachCalls = []
 // The raw body of each reattach request, to tell a trusted reconnect from any other.
 const reattachBodies = []
-const TRUST_SENTENCE = 'This folder has OpenCode plugins, which run as code on this machine, so reet did not reconnect automatically. Reconnect only if you trust it.'
+const TRUST_SENTENCE = 'This folder has agent plugins, which run as code on this machine, so reet did not reconnect automatically. Reconnect only if you trust it.'
 const TRUST_DETAIL = 'This folder has agent extensions: .opencode/plugins/x.js. Start a chat only in a folder you trust.'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
 const { context, page, errors } = await openWorkspace(browser, {
@@ -84,6 +84,46 @@ try {
     expect(requests.at(-1)).toMatchObject({ tool: 'opencode', structured: true, trust: true, resumeAcp: original.acpSessionId, dir: original.dir, model: original.model })
     expect(requests.at(-1).prompt).toBeUndefined()
     expect(requests.at(-1).resume).toBeUndefined()
+  }
+
+  // A chat switched to its TUI and ended there is no longer structured but still carries its conversation id, so the session
+  // screen offers Continue with history and reopens it as a chat. Where the machine cannot reopen the chat, or the row never
+  // was one, the terminal resume it was always offered is still there.
+  {
+    const actionsMenu = async () => {
+      await page.getByRole('button', { name: 'Session actions', exact: true }).click()
+      return page.getByRole('dialog', { name: 'Session actions', exact: true })
+    }
+    const openEnded = async over => {
+      row = { ...original, structured: false, state: 'exited', ...over }; next = null
+      await page.goto(`${base}/sessions?agent=${A}&session=${S}`)
+      await expect(page.locator('.ended-banner')).toBeVisible()
+    }
+    machine.capabilities.resume = true
+    const before = requests.length
+    await openEnded({})
+    await (await actionsMenu()).getByRole('button', { name: 'Continue with history', exact: true }).click()
+    await page.waitForURL(new RegExp(`session=${NEXT}`))
+    expect(requests).toHaveLength(before + 1)
+    expect(requests.at(-1)).toMatchObject({ tool: 'opencode', structured: true, trust: true, resumeAcp: original.acpSessionId, dir: original.dir, model: original.model })
+    expect(requests.at(-1).resume).toBeUndefined()
+    // Claude's chat is not on this machine, so its TUI row keeps the terminal resume.
+    await openEnded({ tool: 'claude' })
+    const menu = await actionsMenu()
+    await expect(menu.getByRole('button', { name: 'Continue with history', exact: true })).toHaveCount(0)
+    await menu.getByRole('button', { name: 'Continue session', exact: true }).click()
+    await page.waitForURL(new RegExp(`session=${NEXT}`))
+    expect(requests.at(-1)).toMatchObject({ tool: 'claude', resume: true, dir: original.dir })
+    expect(requests.at(-1).structured).toBeUndefined()
+    // A terminal row that never was a chat is offered only the terminal resume.
+    await openEnded({ acpSessionId: '' })
+    const plainMenu = await actionsMenu()
+    await expect(plainMenu.getByRole('button', { name: 'Continue with history', exact: true })).toHaveCount(0)
+    await plainMenu.getByRole('button', { name: 'Continue session', exact: true }).click()
+    await page.waitForURL(new RegExp(`session=${NEXT}`))
+    expect(requests.at(-1)).toMatchObject({ tool: 'opencode', resume: true, dir: original.dir })
+    expect(requests.at(-1).structured).toBeUndefined()
+    delete machine.capabilities.resume
   }
 
   // An uncertain reply keeps the same operation ID; retrying must not create another session.

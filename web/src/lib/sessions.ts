@@ -3,6 +3,7 @@ import { groupSessions, sessionOwners, type Group, type GroupBy } from './home'
 import { toolName } from './agentLaunch'
 import { hostLabel } from './projects'
 import { CATALOGUE } from './catalogue'
+import { effortChoices, modelLabel } from './models'
 import { projectColour, type ProjectColour } from './projectColour'
 
 // Pure logic for the Sessions page (/sessions): search, filters, groups and the worktree a session's menu can check and
@@ -37,7 +38,7 @@ export function stateBucket(s: Pick<TerminalSession, 'state'>): Exclude<StateFil
 /** The words a search looks in: title, agent (its name and id), model, branch, project and machine. */
 function haystack(s: TerminalSession, projects: Pick<FolderProject, 'id' | 'name'>[], machines: MachineName[]): string {
   const project = s.projectId ? projects.find(p => p.id === s.projectId)?.name : ''
-  return [s.title, s.tool ? toolName(s.tool) : '', s.tool, s.model, s.worktreeBranch, project, hostLabel(s.agentId, machines)].filter(Boolean).join('\n').toLowerCase()
+  return [s.title, s.tool ? toolName(s.tool) : '', s.tool, s.model, modelLabel(s.model), s.worktreeBranch, project, hostLabel(s.agentId, machines)].filter(Boolean).join('\n').toLowerCase()
 }
 
 /** Sessions matching every word of the query in any of their words; an empty query matches all. */
@@ -104,7 +105,7 @@ export const offlineSentence = (host: string): string => `${host} is offline`
 
 /** `agent · model · branch`: the agent's name (a plain shell says Shell), then the model and the worktree's branch when set. */
 export function rowMeta(s: Pick<TerminalSession, 'tool' | 'model' | 'worktreeBranch'>): string {
-  return [s.tool ? toolName(s.tool) : 'Shell', s.model, s.worktreeBranch].filter(Boolean).join(' · ')
+  return [s.tool ? toolName(s.tool) : 'Shell', modelLabel(s.model), s.worktreeBranch].filter(Boolean).join(' · ')
 }
 
 /**
@@ -133,18 +134,22 @@ export function continueLaunch(s: Pick<TerminalSession, 'state' | 'tool' | 'mode
   const project = s.projectId ? projects.find(p => p.id === s.projectId) : undefined
   const launch: LaunchRequest = { tool: s.tool, dir, resume: true }
   if (s.model) launch.model = s.model
-  if (s.effort === 'low' || s.effort === 'medium' || s.effort === 'high') launch.effort = s.effort
+  if (s.effort && (s.effort === 'low' || s.effort === 'medium' || s.effort === 'high' || effortChoices(s.tool, true).includes(s.effort))) launch.effort = s.effort
   if (project && project.dir === dir) launch.projectId = project.id
   return launch
 }
 
 /** A closed structured chat reopens as a new row that asks the machine to load that agent's stored history. The old row
  *  stays in history. Explicit continuation keeps the folder acknowledgement for agents that load workspace extensions. */
-export function continueChatLaunch(s: Pick<TerminalSession, 'state' | 'tool' | 'structured' | 'acpSessionId' | 'dir' | 'projectId' | 'model'>): LaunchRequest | null {
-  if (!s.structured || !s.acpSessionId || !terminalClosed(s.state) || !isChatTool(s.tool)) return null
+export function continueChatLaunch(s: Pick<TerminalSession, 'state' | 'tool' | 'structured' | 'acpSessionId' | 'dir' | 'projectId' | 'model' | 'effort' | 'provider'>): LaunchRequest | null {
+  // Not `structured`: a chat switched to its TUI and ended there keeps its acpSessionId, which only a chat ever has.
+  if (!s.acpSessionId || !terminalClosed(s.state) || !isChatTool(s.tool)) return null
   const launch: LaunchRequest = { tool: s.tool as string, structured: true, resumeAcp: s.acpSessionId }
   if (chatNeedsTrust(s.tool)) launch.trust = true
   if (s.model) launch.model = s.model
+  if (s.effort) launch.effort = s.effort
+  // The source the chat last ran on, so it comes back on it rather than on Cline's own.
+  if (s.provider) launch.provider = s.provider
   if (s.dir) launch.dir = s.dir
   if (s.projectId) launch.projectId = s.projectId
   return launch
@@ -170,6 +175,19 @@ export function canReattachChat(s: Pick<TerminalSession, 'state' | 'tool' | 'str
  *  resume-v1, and the folder the session ran in. */
 export function canContinue(s: Pick<TerminalSession, 'state' | 'tool' | 'dir' | 'projectId'>, machine: Pick<TerminalMachine, 'capabilities'> | undefined, projects: Pick<FolderProject, 'id' | 'dir'>[]): boolean {
   return continueLaunch(s, projects) !== null && machine?.capabilities?.resume === true && CATALOGUE.find(agent => agent.id === s.tool)?.resume === true
+}
+
+/** How a closed session is continued, or null. A chat, or a chat's row that ended in its TUI (no longer `structured`, but still
+ *  holding its acpSessionId), reopens with its history where the machine can load it. Any other row resumes in a terminal, and
+ *  so does a TUI row whose machine cannot reopen the chat. A row that is still a chat is not turned into a terminal resume. */
+export function continuationFor(
+  s: Pick<TerminalSession, 'state' | 'tool' | 'structured' | 'acpSessionId' | 'dir' | 'projectId' | 'model' | 'effort' | 'provider'>,
+  machine: Pick<TerminalMachine, 'capabilities'> | undefined, projects: Pick<FolderProject, 'id' | 'dir'>[],
+): { launch: LaunchRequest; chat: boolean } | null {
+  const chat = continueChatLaunch(s)
+  if (chat && canContinueChat(s, machine)) return { launch: chat, chat: true }
+  const terminal = s.structured ? null : continueLaunch(s, projects)
+  return terminal && canContinue(s, machine, projects) ? { launch: terminal, chat: false } : null
 }
 
 // The session screen (/sessions?agent=…&session=…). Its tabs are the sessions opened in this browser tab since it loaded
@@ -204,12 +222,12 @@ export function startedAgo(ms: number): string {
 
 /** The header's line under the title: `agent · model · started …` (a plain shell says Shell). */
 export function headerMeta(s: Pick<TerminalSession, 'tool' | 'model'>, createdAt: number, now: number): string {
-  return [s.tool ? toolName(s.tool) : 'Shell', s.model, startedAgo(Math.max(0, now - createdAt))].filter(Boolean).join(' · ')
+  return [s.tool ? toolName(s.tool) : 'Shell', modelLabel(s.model), startedAgo(Math.max(0, now - createdAt))].filter(Boolean).join(' · ')
 }
 
 /** Decisions in this session. A terminal agent asks in its own terminal; reet sees none of it, so it lists none. */
 export function decisionsLine(s: Pick<TerminalSession, 'yolo' | 'structured' | 'tool'>): string {
-  if (s.yolo && s.structured && s.tool === 'codex') return 'YOLO: reet answers yes, this once, when Codex asks before leaving its sandbox. In “Let Codex decide”, a request it raises is left to you.'
+  if (s.yolo && s.structured && s.tool === 'codex') return 'YOLO: reet answers yes, this once, when Codex asks for approval. In “Let Codex decide”, a request it raises is left to you.'
   if (s.yolo) return s.structured ? 'YOLO: reet answers yes, this once, to each request.' : 'YOLO: the agent asked not to be prompted; the launch is audited.'
   return s.structured ? 'Asked in the chat: Allow once or Deny.' : 'Asked in the terminal.'
 }
@@ -218,7 +236,7 @@ export function decisionsLine(s: Pick<TerminalSession, 'yolo' | 'structured' | '
  * The session header's Gaffer | agent TUI switch: where the inactive button goes (`to`) and whether it can go now.
  * The first reason that holds is the one given: an agent with no Gaffer, a session that is not running, a session started
  * in the agent's TUI (no session id for Gaffer to load), a machine that has not negotiated session-mode-v1
- * (or has no chat history for this agent), a chat with no saved conversation yet (nothing for the agent's resume flag to open),
+ * (or, going to Gaffer, has no chat history for this agent: a running chat proves it, and may be masked when its chat is turned off), a chat with no saved conversation yet (nothing for the agent's resume flag to open),
  * then a busy chat. `busy` (a running turn, a waiting approval or question) only
  * holds a chat back: the TUI's own state is not watched, as the controller does not watch it either.
  */
@@ -229,7 +247,7 @@ export function switchModeState(session: TerminalSession, caps: Capabilities | u
   if (session.state !== 'running') return no('Only a running session can switch.')
   if (to === 'chat' && !session.acpSessionId) return no('This session started in the agent’s TUI, so Gaffer cannot pick up its conversation.')
   // The controller also requires the agent to be one of the machine's launch tools (Capabilities.SessionModeFor); an absent list is unknown.
-  if (caps?.sessionMode !== true || (session.tool !== 'opencode' && caps.sessionModeAgents !== true) || (caps.tools && !caps.tools.includes(session.tool as string)) || structuredAgent(caps, session.tool)?.history !== true) return no('Update reet on this machine to switch between Gaffer and the agent’s TUI.')
+  if (caps?.sessionMode !== true || (session.tool !== 'opencode' && caps.sessionModeAgents !== true) || (caps.tools && !caps.tools.includes(session.tool as string)) || (to === 'chat' && structuredAgent(caps, session.tool)?.history !== true)) return no('Update reet on this machine to switch between Gaffer and the agent’s TUI.')
   // The agent's resume flag needs the id; the controller refuses with this same sentence (session_mode_no_conversation), and
   // as there, an old machine is named first.
   if (to === 'terminal' && !session.acpSessionId) return no('This session has no saved conversation yet, so it cannot move to the agent’s TUI.')

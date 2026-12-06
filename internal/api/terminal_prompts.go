@@ -49,6 +49,14 @@ func (s *server) terminalPromptSave(w http.ResponseWriter, r *http.Request) {
 	if !terminalPromptJSON(w, r, &in) {
 		return
 	}
+	if in.Tool != "" && !terminalproto.ValidToolV2(in.Tool) {
+		writeErrCode(w, 422, errInvalidField, "tool", "Choose a supported agent.", "")
+		return
+	}
+	if in.Effort != "" && !terminalproto.ValidEffort(in.Effort) {
+		writeErrCode(w, 422, errInvalidField, "effort", "Choose a supported effort.", "")
+		return
+	}
 	item, err := s.st.SaveTerminalPromptFor(s.uid(r), r.PathValue("id"), in)
 	if err != nil {
 		terminalPromptError(w, err)

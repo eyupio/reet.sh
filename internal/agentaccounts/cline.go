@@ -134,7 +134,7 @@ func askCline(ctx context.Context, r *Reader, s signIn) allowance {
 		if !known || w.PercentUsed == nil || *w.PercentUsed < 0 || *w.PercentUsed > 100 {
 			continue
 		}
-		windows[kind] = terminalproto.AccountLimit{Kind: kind, UsedPercent: percent(*w.PercentUsed), ResetsAt: resetTime(w.ResetsAt)}
+		windows[kind] = terminalproto.AccountLimit{Kind: kind, UsedPercent: r.percent("cline", *w.PercentUsed), ResetsAt: resetTime(w.ResetsAt)}
 	}
 	var limits []terminalproto.AccountLimit
 	for _, kind := range []terminalproto.AccountLimitKind{terminalproto.AccountLimitSession, terminalproto.AccountLimitWeek, terminalproto.AccountLimitMonth} {

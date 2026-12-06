@@ -312,7 +312,7 @@ func (s *Store) SetModelFavouriteDefaultFor(uid int64, tool, model string) (out 
 // The agent must already have a default model, and the level must be one its
 // preset maps. An unchanged level does not move the version.
 func (s *Store) SetModelFavouriteDefaultEffortFor(uid int64, tool, effort string) (out ModelFavourites, changed bool, err error) {
-	if !terminalproto.ValidToolV2(tool) || !terminalproto.ValidEffort(effort) || !terminalproto.ToolTakesEffortLevel(tool, effort) {
+	if !terminalproto.ValidToolV2(tool) || !terminalproto.ValidEffort(effort) || !(terminalproto.ToolTakesEffortLevel(tool, effort) || terminalproto.ChatTakesEffort(tool)) {
 		return ModelFavourites{}, false, terminalproto.ErrInvalid
 	}
 	err = s.withTx(func(tx *sql.Tx) error {

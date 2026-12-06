@@ -463,6 +463,9 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 		if !has(terminalproto.SessionModeFeature) {
 			return terminalproto.ErrInvalid
 		}
+		if b.Provider != "" && !has(terminalproto.ACPProviderKeepFeature) {
+			return terminalproto.ErrInvalid
+		}
 	case *terminalproto.TerminalAnswer:
 		if !has(terminalproto.TerminalQuestionFeature) {
 			return terminalproto.ErrInvalid
@@ -472,6 +475,9 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 			return terminalproto.ErrInvalid
 		}
 		if b.Effort != "" && !has(terminalproto.ACPLiveControlsFeature) {
+			return terminalproto.ErrInvalid
+		}
+		if b.Provider != "" && !has(terminalproto.ACPProviderKeepFeature) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.End:

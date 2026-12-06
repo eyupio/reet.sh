@@ -99,6 +99,9 @@ type Spec struct {
 	// --version probe and the ACP initialize response. Empty skips the
 	// external probe and accepts any reported version.
 	MinVersion string
+	// UpdateHint is a sentence that ends the refusal of a version below MinVersion, for an agent whose update is one command the person
+	// can run on the machine. Empty adds nothing.
+	UpdateHint string
 	// RequireMode is the ACP session mode that must be active before a turn
 	// may start. Empty accepts whatever the adapter reports.
 	RequireMode string
@@ -186,7 +189,7 @@ type Spec struct {
 // repository's .claude/settings.json and settings.local.json cannot add hooks,
 // widen permissions or change the mode. Without it the adapter reads user,
 // project and local settings and runs a repository's hooks with no approval card.
-// It is not attached to any registered profile: Claude stays disabled.
+// ClaudeCandidate (claude.go) carries it.
 var ClaudeSessionMeta = map[string]any{
 	"claudeCode": map[string]any{"options": map[string]any{"settingSources": []string{"user"}}},
 }
@@ -276,6 +279,8 @@ type VersionError struct {
 	Found    string
 	Required string
 	Reason   string
+	// Hint ends the sentence when a version is below Required.
+	Hint string
 }
 
 func (e *VersionError) Error() string {
@@ -288,7 +293,11 @@ func (e *VersionError) Error() string {
 		reason = "the version is not supported"
 	}
 	if e.Required != "" {
-		return fmt.Sprintf("%s reported %s; %s %s is required", e.Agent, found, e.Agent, e.Required)
+		text := fmt.Sprintf("%s reported %s; %s %s is required", e.Agent, found, e.Agent, e.Required)
+		if e.Hint != "" {
+			text += ". " + e.Hint
+		}
+		return text
 	}
 	return fmt.Sprintf("%s reported %s; %s", e.Agent, found, reason)
 }
@@ -437,7 +446,7 @@ func checkVersion(spec Spec, raw string) error {
 		return &VersionError{Agent: spec.displayName(), Found: raw, Required: spec.MinVersion, Reason: "the reported version is not valid"}
 	}
 	if !found.atLeast(min) {
-		return &VersionError{Agent: spec.displayName(), Found: found.String(), Required: spec.MinVersion}
+		return &VersionError{Agent: spec.displayName(), Found: found.String(), Required: spec.MinVersion, Hint: spec.UpdateHint}
 	}
 	return nil
 }

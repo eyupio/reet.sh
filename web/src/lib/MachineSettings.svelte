@@ -97,10 +97,8 @@
     }
   }
 
-  const syncTools = $derived(machine.groups.map(group => group.agent === 'agents' ? 'codex' : group.agent))
   const installed = $derived.by(() => {
-    const tools = terminal?.capabilities?.tools
-    const ids = tools ? new Set(tools) : new Set(syncTools)
+    const ids = new Set(terminal?.capabilities?.tools ?? [])
     return CATALOGUE.filter(item => item.enabled && ids.has(item.id))
   })
   const canRefresh = $derived(!!terminal && terminal.ready && !!terminal.capabilities?.models && !terminal.capabilities?.modelsOff)

@@ -11,7 +11,7 @@ in [Launch requests](terminal-launch.md). The design spec was removed in the doc
 (see git history before bd9e56c).
 
 The browser never sends a command line. It names a tool id (`claude`, `codex`, `opencode`,
-`gemini`, `cline`, `antigravity` or `copilot`) and the values you chose. The machine looks the tool up in a table built into its own
+`cline`, `antigravity` or `copilot`) and the values you chose. The machine looks the tool up in a table built into its own
 connector and decides the program and its flags itself. Approval-bypass flags are sent only
 when you choose YOLO and the account and machine allow it.
 
@@ -316,7 +316,7 @@ about it, or when your account has the Claude Code chat turned off. See [Claude 
 Gaffer](https://github.com/eyupio/reet.sh/blob/main/docs/structured-sessions.md#claude-code-in-gaffer).
 
 Codex gets the same hint on a machine that has Codex but reports the adapter (`codex-acp`) missing, with
-`npm install --global @agentclientprotocol/codex-acp@1.13.1`. The package brings the Codex CLI it depends on, and a Gaffer chat runs that copy; the
+`npm install --global @agentclientprotocol/codex-acp@2.13.0`. The package brings the Codex CLI it depends on, and a Gaffer chat runs that copy; the
 `codex` already on the machine only shows that Codex is there and runs terminal sessions. See [Codex in
 Gaffer](https://github.com/eyupio/reet.sh/blob/main/docs/structured-sessions.md#codex-in-gaffer).
 
@@ -421,7 +421,8 @@ attempt did start, it appears in your sessions list on the next refresh.
 
 ## Limits
 
-- Agents: `claude`, `codex`, `opencode` and, with `agents-v2`, `cline`. A machine offers only
+- Agents: `claude`, `codex`, `opencode` and, with `agents-v2`, `cline`, with `antigravity-cli-v1`
+  `antigravity` and with `copilot-cli-v1` `copilot`. A machine offers only
   the ones whose program it finds on its `PATH`. `pi` and `cursor` aren't offered until their launch
   syntax is confirmed.
 - Gemini CLI is retired. reet no longer starts or manages it, a request that names `gemini` is refused like any

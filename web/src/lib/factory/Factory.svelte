@@ -432,7 +432,8 @@
     const timer = setInterval(read, PLAN_REFRESH)
     return () => { live = false; clearInterval(timer) }
   })
-  const planFor = (record: Outcome, piece: GafferOutcomeSession) => { const tool = piece.stages?.[piece.stage ?? 0]?.tool ?? record.tool; return planEntries([{ host: planMachines.get(record.agentId) ?? '', answer: plans[record.agentId] }], planClock).filter(entry => entry.tool === tool) }
+  // The windows that apply to the stage's model, as the controller judges them when it balances a stage.
+  const planFor = (record: Outcome, piece: GafferOutcomeSession) => { const stage = piece.stages?.[piece.stage ?? 0], tool = stage?.tool ?? record.tool; return planEntries([{ host: planMachines.get(record.agentId) ?? '', answer: plans[record.agentId] }], planClock, stage?.model ?? record.model ?? '').filter(entry => entry.tool === tool) }
   const crew = (piece: GafferOutcomeSession, record: Outcome) => {
     const stage = piece.stages?.[piece.stage ?? 0]
     const tool = stage?.tool ?? record.tool, model = stage?.model ?? record.model ?? ''

@@ -17,7 +17,7 @@ type SyncFailure struct {
 // SyncMachine is one machine's row on the Sync page. State is, first that
 // applies: paused (left alone by the person), needs-newer-controller (its reet
 // is newer than this controller), needs-update (its reet is older than the
-// skills protocol), blocked (allow-apply is off, or the machine is locked), failed, offline, updating
+// skills protocol), blocked (allow-apply is off, the machine is locked, or another connector keeps its home folder), failed, offline, updating
 // (installing and removing), installing, removing, or ok. A machine off the
 // skills protocol, or paused, gets no skill work, so it lists none. Failed and
 // Waiting are by name; Waiting holds the skills it has still to install or
@@ -35,6 +35,12 @@ type SyncMachine struct {
 	// Listed is false for a machine that is enrolled but has no inventory
 	// here, so no card on Machines: Sync is then where it can be removed.
 	Listed bool `json:"listed"`
+	// Reach says which agents read the skills this machine holds. Empty for a
+	// machine that holds none, or that is paused or off the skills protocol.
+	Reach []SkillReach `json:"reach"`
+	// Blocked says why a blocked machine leaves skills alone: allow-apply,
+	// locked or other-enrolment. Empty when it is not blocked.
+	Blocked string `json:"blocked"`
 }
 
 // skillRetrying is the state a failed row takes when someone asks for it to be
@@ -83,20 +89,24 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(`SELECT a.id,a.host,a.paused,a.skills_protocol,a.last_seen,COALESCE(r.blocked,''),EXISTS(SELECT 1 FROM environments e WHERE e.user_id=a.user_id AND e.host=a.host COLLATE NOCASE) FROM sync_agents a LEFT JOIN machine_skill_reports r ON r.agent_id=a.id WHERE a.user_id=? ORDER BY a.host,a.id`, uid)
+	rows, err := tx.Query(`SELECT a.id,a.host,a.paused,a.skills_protocol,a.last_seen,COALESCE(r.blocked,''),COALESCE(r.notes,''),EXISTS(SELECT 1 FROM environments e WHERE e.user_id=a.user_id AND e.host=a.host COLLATE NOCASE) FROM sync_agents a LEFT JOIN machine_skill_reports r ON r.agent_id=a.id WHERE a.user_id=? ORDER BY a.host,a.id`, uid)
 	if err != nil {
 		return nil, err
 	}
 	out := []SyncMachine{}
 	blocked := map[string]bool{}
+	why := map[string]string{}
+	notes := map[string][]string{}
 	for rows.Next() {
-		m := SyncMachine{Failed: []SyncFailure{}, Waiting: []string{}}
-		var b string
-		if err = rows.Scan(&m.AgentID, &m.Host, &m.Paused, &m.Protocol, &m.LastSeen, &b, &m.Listed); err != nil {
+		m := SyncMachine{Failed: []SyncFailure{}, Waiting: []string{}, Reach: []SkillReach{}}
+		var b, n string
+		if err = rows.Scan(&m.AgentID, &m.Host, &m.Paused, &m.Protocol, &m.LastSeen, &b, &n, &m.Listed); err != nil {
 			break
 		}
 		m.Online = now.UnixMilli()-m.LastSeen <= skillOfflineAfter.Milliseconds()
-		blocked[m.AgentID] = b == "allow-apply" || b == "locked"
+		blocked[m.AgentID] = skillBlockedValue(b)
+		why[m.AgentID] = b
+		notes[m.AgentID] = splitSkillNotes(n)
 		out = append(out, m)
 	}
 	if err == nil {
@@ -130,6 +140,47 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 	if err != nil {
 		return nil, err
 	}
+	written := map[string]map[string]bool{}
+	rows, err = tx.Query(`SELECT DISTINCT agent_id,folder FROM machine_skills WHERE user_id=? AND state IN ('installed','edited')`, uid)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id, folder string
+		if err = rows.Scan(&id, &folder); err != nil {
+			break
+		}
+		if written[id] == nil {
+			written[id] = map[string]bool{}
+		}
+		written[id][folder] = true
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	agy := map[string]string{}
+	rows, err = tx.Query(`SELECT agent_id,agent_version FROM machine_agent_models WHERE user_id=? AND tool='antigravity'`, uid)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id, v string
+		if err = rows.Scan(&id, &v); err != nil {
+			break
+		}
+		agy[id] = v
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
 	for i := range out {
 		m := &out[i]
 		switch {
@@ -142,6 +193,9 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 		case m.Protocol < CurrentSkillsProtocol:
 			m.State = "needs-update"
 			continue
+		}
+		if r := skillReach(written[m.AgentID], notes[m.AgentID], agy[m.AgentID]); r != nil {
+			m.Reach = r
 		}
 		installing, removing := false, false
 		look := func(name string, rows []reportedRow, want DesiredSkill, install bool) {
@@ -169,7 +223,7 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 		slices.SortFunc(m.Waiting, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 		switch {
 		case blocked[m.AgentID]:
-			m.State = "blocked"
+			m.State, m.Blocked = "blocked", why[m.AgentID]
 		case len(m.Failed) > 0:
 			m.State = "failed"
 		case !m.Online:

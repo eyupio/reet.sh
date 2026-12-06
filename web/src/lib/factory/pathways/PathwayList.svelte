@@ -42,7 +42,8 @@
       if (e instanceof ApiError && e.code === 'pathway_changed') {
         say(`${quoted(p.name)} was changed somewhere else, so the list now shows it as it is saved. Switch it again if you still want it ${next ? 'on' : 'off'}.`, true)
         await onchange()
-      } else say(`${quoted(p.name)} could not be switched ${next ? 'on' : 'off'} just now. Try again.`, true)
+      } else if (e instanceof ApiError && e.status === 422 && e.message) say(e.message, true) // a refusal the server words, such as a skill that cannot be used
+      else say(`${quoted(p.name)} could not be switched ${next ? 'on' : 'off'} just now. Try again.`, true)
     } finally { delete flipping[p.id] }
   }
 

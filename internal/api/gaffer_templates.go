@@ -48,9 +48,18 @@ func gafferTemplateError(w http.ResponseWriter, err error) {
 }
 
 // templateSkills loads a skill for the account the way stage guidance is
-// chosen: a built-in that is on, or an Active library skill.
+// chosen: a built-in that is on, or an Active library skill, a large one held
+// by reference to the machine's installed copy.
 func (s *server) templateSkills(uid int64) gaffer.SkillLoader {
-	return func(id string) (skillbuddy.Skill, error) { return s.buddyLoad(uid, id) }
+	return func(id string) (skillbuddy.Skill, error) {
+		sk, err := s.stageSkill(uid, id)
+		if err != nil {
+			// A pathway or template problem is read by a person: it never carries a storage error.
+			_, problem := buddyLoadProblem(err)
+			return sk, errors.New(problem)
+		}
+		return sk, nil
+	}
 }
 
 // positive reads a whole number from the query; empty is 0 and anything else
@@ -149,11 +158,11 @@ func (s *server) usePathway(uid int64, pathway string, sessions []gaffer.Outcome
 	return s.gafferProviders.UsePathway(uid, pathway, sessions, s.templateSkills(uid))
 }
 
-// recordPathwaySkills puts the skills of the last added pipelines, which
-// came from a pathway, in their stages' Skills panels. What was added is
-// appended, so it is the last of the outcome's pipelines.
-func (s *server) recordPathwaySkills(uid int64, pathway string, o store.GafferOutcome, added int) {
-	if pathway != "" && len(o.Sessions) >= added {
+// recordAddedSkills puts the skills of the last added pipelines, whether a
+// pathway, a pin, a tag or the crew gave them, in their stages' Skills panels.
+// What was added is appended, so it is the last of the outcome's pipelines.
+func (s *server) recordAddedSkills(uid int64, o store.GafferOutcome, added int) {
+	if len(o.Sessions) >= added {
 		s.recordStageSkills(uid, o.ID, o.Sessions[len(o.Sessions)-added:])
 	}
 }

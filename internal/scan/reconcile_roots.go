@@ -2,8 +2,10 @@ package scan
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -13,6 +15,11 @@ type managedRoot struct {
 	exists bool
 	skip   bool   // handled under an earlier managed folder, or left alone
 	why    string // why it is left alone, as the report says it; "" when handled elsewhere
+	// agentHome says the folder is Claude Code's or OpenCode's and its
+	// agent's own folder (~/.claude, ~/.config/opencode) is there, so the
+	// pass may make it. Never under a custom CLAUDE_CONFIG_DIR or
+	// XDG_CONFIG_HOME, which is the person's own setup.
+	agentHome bool
 }
 
 // handled says the pass works in this folder.
@@ -35,11 +42,9 @@ func managedRoots(home string, unmanaged []string) []managedRoot {
 		}
 	}
 	// As sync refused before: a custom folder is the person's own setup.
-	for _, custom := range []struct{ env, usual string }{{"CLAUDE_CONFIG_DIR", ".claude"}, {"XDG_CONFIG_HOME", ".config"}} {
-		dir := os.Getenv(custom.env)
-		if filepath.IsAbs(dir) && !samePath(resolvePath(dir), resolvePath(filepath.Join(home, custom.usual))) {
-			places = append(places, place{resolvePath(dir), "the folder " + custom.env + " names"})
-		}
+	custom := customConfigRoots(home)
+	for _, env := range slices.Sorted(maps.Keys(custom)) {
+		places = append(places, place{custom[env], "the folder " + env + " names"})
 	}
 	realHome := resolvePath(home)
 	// into says whether p lies in pl. A place that is home, or holds it,
@@ -57,6 +62,10 @@ func managedRoots(home string, unmanaged []string) []managedRoot {
 			roots[i].real = resolvePath(p)
 		}
 		roots[i].parent = resolvePath(filepath.Dir(p))
+		if env, ok := agentConfigEnv[managedFolders[i].Agent]; ok && custom[env] == "" {
+			info, err := os.Stat(filepath.Dir(p))
+			roots[i].agentHome = err == nil && info.IsDir()
+		}
 	}
 	for i := range roots {
 		label, real := "~/"+managedFolders[i].Dir, roots[i].real
@@ -89,6 +98,24 @@ func managedRoots(home string, unmanaged []string) []managedRoot {
 		}
 	}
 	return roots
+}
+
+// agentConfigEnv names, for each agent whose skills folder reet makes, the
+// setting that moves that agent's own folder elsewhere.
+var agentConfigEnv = map[string]string{"claude": "CLAUDE_CONFIG_DIR", "opencode": "XDG_CONFIG_HOME"}
+
+// customConfigRoots maps CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME, when set to
+// an absolute folder other than the usual one under home, to that folder,
+// resolved.
+func customConfigRoots(home string) map[string]string {
+	out := map[string]string{}
+	for _, custom := range []struct{ env, usual string }{{"CLAUDE_CONFIG_DIR", ".claude"}, {"XDG_CONFIG_HOME", ".config"}} {
+		dir := os.Getenv(custom.env)
+		if filepath.IsAbs(dir) && !samePath(resolvePath(dir), resolvePath(filepath.Join(home, custom.usual))) {
+			out[custom.env] = resolvePath(dir)
+		}
+	}
+	return out
 }
 
 // resolveLinks is filepath.EvalSymlinks; tests replace it to stand for a
@@ -152,7 +179,7 @@ type folderRun struct {
 	rel, label, dir string
 	linked          bool   // Cursor and OpenCode link to ~/.agents/skills
 	real            string // where it really is; "" until it exists
-	planned         string // where it would be made
+	planned         string // where it would be made, by makeFolder
 	parent          string // where its parent, which holds its backups, really is
 }
 

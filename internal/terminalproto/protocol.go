@@ -216,6 +216,9 @@ type Capabilities struct {
 	// ACPLongPrompt is sent only when acp-long-prompt-v1 was negotiated; a
 	// chat message may then be up to MaxLongChatPromptBytes.
 	ACPLongPrompt bool `json:"acpLongPrompt,omitempty"`
+	// SessionMCP is sent only when session-mcp was negotiated, with ACP: a
+	// structured create may then carry reet's own MCP server for its agent.
+	SessionMCP bool `json:"sessionMcp,omitempty"`
 	// ACPApproval is sent only when acp-approval-v1 was negotiated; a live
 	// chat can then switch between asking and YOLO.
 	ACPApproval bool `json:"acpApproval,omitempty"`
@@ -374,6 +377,9 @@ func (c Capabilities) Validate() error {
 	if c.SoftwareMirrorFirst {
 		features = append(features, SoftwareMirrorFirstFeature)
 	}
+	if c.SessionMCP {
+		features = append(features, SessionMCPFeature)
+	}
 	return c.ValidateFor(strings.Join(features, ","))
 }
 
@@ -408,6 +414,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if c.ACPLiveControls && !SupportsACPLiveControls(features) {
+		return ErrInvalid
+	}
+	if c.SessionMCP && !SupportsSessionMCP(features) {
 		return ErrInvalid
 	}
 	unsupported := c.ACPAgents != nil && !SupportsACPAgents(features)
@@ -506,7 +515,7 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	acpExtras := c.ACPHistory || c.ACPImages || c.ACPLongPrompt || c.ACPApproval || c.ACPQuestions ||
-		c.ACPModel || c.ACPLiveControls || c.ACPAgentMode || c.ACPAgentOptions || c.ACPAgentReattach
+		c.ACPModel || c.ACPLiveControls || c.ACPAgentMode || c.ACPAgentOptions || c.ACPAgentReattach || c.SessionMCP
 	needsTerminalForACP := c.ACP || c.Inspect || c.ShellDir || c.DeskShell || c.Attention || c.TerminalQuestion || c.TerminalCommand
 	acpRule := acpExtras && !c.ACP
 	acpTerminalRule := needsTerminalForACP && !c.TerminalControl
@@ -722,6 +731,11 @@ type Create struct {
 	// it off the wire when unset. Only a connection that negotiated
 	// desk-shell-v1 carries it.
 	Desk DeskRef `json:"desk,omitzero"`
+	// MCP is reet's own MCP server for a Factory stage's chat (see
+	// SessionMCP). It is meaningful only with Structured, is sent only on a
+	// connection that negotiated session-mcp, and is never stored with the
+	// create's parameters: its token is a credential.
+	MCP *SessionMCP `json:"mcp,omitempty"`
 }
 
 func (Create) kind() string  { return "create" }
@@ -751,6 +765,9 @@ func (c Create) Validate() error {
 		return ErrInvalid
 	}
 	if !c.validDesk() {
+		return ErrInvalid
+	}
+	if c.MCP != nil && (!c.Structured || !c.MCP.Valid()) {
 		return ErrInvalid
 	}
 	return nil

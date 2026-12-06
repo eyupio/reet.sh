@@ -38,3 +38,9 @@ test('a different Unicode hostname cannot supply proof of sync for this machine'
  assert.equal(machineSkillStatus({host:'ë'},reports).tone,'attention')
  assert.equal(machineSkillStatus({host:'Ë'},reports).tone,'synced')
 })
+test('a machine another connector keeps says so, not that local writes are off', () => {
+  const s = machineSkillStatus(machine, health('blocked', { blocked: 'other-enrolment' }))
+  assert.equal(s.tone, 'attention')
+  assert.equal(s.label, 'Another connector keeps these skills')
+  assert.equal(s.detail, 'Another reet connector on this machine keeps this home folder. Open Sync to see what to do.')
+})

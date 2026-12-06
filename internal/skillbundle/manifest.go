@@ -158,6 +158,36 @@ func scanInto(dir string, limits Limits, afterRead func(string), contents *[]Con
 	return s.result()
 }
 
+// IssueWords says in plain words what an issue code means for a copy, for a
+// person looking at why reet could not read it. path is the issue's relative
+// path; "" and "." name the copy's own folder.
+func IssueWords(code, path string) string {
+	here := path != "" && path != "."
+	switch code {
+	case "symlink":
+		if here {
+			return "it holds a link at " + path
+		}
+		return "it holds a link"
+	case "special_file":
+		if here {
+			return path + " is not a regular file"
+		}
+		return "it holds something that is not a regular file"
+	case "file_limit":
+		return "it holds more than 256 files"
+	case "byte_limit":
+		return "it is larger than 8 MiB"
+	case "entry_limit":
+		return "it holds more than 1,024 files and folders"
+	case "depth_limit":
+		return "its folders go more than 32 deep"
+	case "skill_manifest_missing":
+		return "it has no SKILL.md"
+	}
+	return "it could not be read (" + code + ")"
+}
+
 func checkedLimits(l Limits) (Limits, error) {
 	if l.Files == 0 {
 		l.Files = MaxFiles

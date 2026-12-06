@@ -18,7 +18,8 @@ const withCodex=[{...machines[0],capabilities:{...machines[0].capabilities,acpAg
 const GAP={pipeline:0,stage:0,id:'library:go-tests',name:'Go tests',revision:'rev1aaaa1111',status:'changed',key:'0:0:library:go-tests'}
 const GAP2={pipeline:1,stage:0,id:'builtin:lint',name:'Lint',revision:'rev9zzzz9999',status:'unavailable',key:'1:0:builtin:lint'}
 const skill=rev=>({id:'library:go-tests',name:'Go tests',source:'personal',revision:rev})
-const stage=(kind,tier,skills=[],brief)=>({kind,tier,skills,...(brief?{brief}:{})})
+// The server leaves out the skills of a stage that holds none.
+const stage=(kind,tier,skills=[],brief)=>({kind,tier,...(skills.length?{skills}:{}),...(brief?{brief}:{})})
 // Three versions of one template: v2 rewords a criterion, v3 adds a test stage, a criterion and a newer skill revision, and gives review a brief.
 const contents={
   1:{name:'CSV export',description:'Billing export: the API, the button and the tests.',objective:'Ship CSV export for billing.',maxReviews:8,hours:24,pipelines:[
@@ -505,6 +506,45 @@ try{
         expect(f.box.launches[1]).toMatchObject({skippedSkills:['0:0:library:go-tests','1:0:builtin:lint'],automation:true})
         expect(f.box.launches[1].requestId).not.toBe(f.box.launches[0].requestId)
         // The template's own page tells of the gap too.
+      }finally{await w.context.close()}
+    }
+    // 6b. A changed skill can be moved to its current version from the template's page: one new version, the same plan, and nothing for a skill that is gone.
+    {
+      const {f,w,page}=await open(width,theme,{gaps:[{...GAP,current:'rev2bbbb2222'},GAP2]})
+      try{
+        const dialog=await openTemplates(page)
+        await dialog.getByRole('button',{name:'CSV export',exact:true}).click()
+        const move=dialog.getByRole('button',{name:'Use the current version of these skills',exact:true})
+        await expect(move).toBeVisible()
+        if(width<500)expect((await move.boundingBox()).height).toBeGreaterThanOrEqual(44)
+        await shot(page,'template-move-skills',width,theme)
+        await noOverflow(page);await dialogFits(page)
+        // An older version cannot be moved: it says where to go instead.
+        await dialog.getByRole('combobox',{name:'Version',exact:true}).selectOption('2')
+        await expect(dialog.getByText('Open the latest version to use the current version of these skills.',{exact:true})).toBeVisible()
+        await expect(move).toHaveCount(0)
+        await dialog.getByRole('combobox',{name:'Version',exact:true}).selectOption('3')
+        await expect(move).toBeVisible()
+        f.box.gaps=[GAP2]
+        await move.click()
+        const saved=dialog.getByRole('status').filter({hasText:'Saved as version 4.'})
+        await expect(saved).toHaveText('Saved as version 4. It now uses the current version of “Go tests”.')
+        expect(f.box.edits).toHaveLength(1)
+        expect(f.box.edits[0].baseVersion).toBe(3)
+        expect(f.box.edits[0].content.pipelines[0].stages[0].skills[0].revision).toBe('rev2bbbb2222')
+        expect(f.box.edits[0].content.pipelines[1].stages[0].skills[0].revision).toBe('rev9zzzz9999')
+        await expect(move).toHaveCount(0)
+        await shot(page,'template-moved-skills',width,theme)
+      }finally{await w.context.close()}
+    }
+    // 6c. Starting from a template with a changed skill says where to move it.
+    {
+      const {w,page}=await open(width,theme,{gaps:[{...GAP,current:'rev2bbbb2222'}]})
+      try{
+        const dialog=await openTemplates(page)
+        await dialog.getByRole('button',{name:'Use CSV export',exact:true}).click()
+        await expect(outcomeDialog(page).getByText('To keep a changed skill, open the template and choose Use the current version of these skills.')).toBeVisible()
+        await noOverflow(page)
       }finally{await w.context.close()}
     }
     // 7. A launch lost in the post is sent again with the same request ID.

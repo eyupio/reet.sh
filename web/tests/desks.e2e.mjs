@@ -477,16 +477,27 @@ async function commandBarPart() {
   folders = new Map([['/home/dev/PROD_reet', ['.git', 'cmd', 'web']], ['/home/dev/PROD_reet/web', ['src', 'tests']]])
   await openDesk()
   const bar = page.getByRole('form', { name: 'Command bar for reet' })
-  const field = bar.getByRole('combobox'), labels = bar.locator('[role=option] > span')
+  const field = bar.getByRole('combobox'), labels = bar.locator('[role=option] .command')
   // The bar is drawn inside the focused pane's terminal area, not under the panes as a whole.
   expect(await bar.evaluate(el => el.closest('.desk-pane')?.getAttribute('data-pane'))).toBe('pane-deploy')
   expect(await page.locator('.desk-screen > form[aria-label^="Command bar"]').count()).toBe(0)
+  await expect(field).toHaveAttribute('aria-expanded', 'false')
+  await field.focus()
   // Empty: the folders of the shell's folder to cd into, then the commands run lately and saved.
   await expect(labels).toHaveText(['cd cmd/', 'cd web/', 'cd ..', 'git status', 'go test ./...', 'df -h'])
   // Alt+Shift+K moves from the terminal to the bar; Tab takes the suggestion and runs nothing.
   await pane('pane-deploy').locator('textarea').focus()
   await page.keyboard.press('Alt+Shift+K')
   await expect(field).toBeFocused()
+  await field.fill('git s')
+  await expect(labels).toHaveText(['git status'])
+  await field.press('Escape')
+  await expect(field).toBeFocused()
+  await expect(field).toHaveAttribute('aria-expanded', 'false')
+  await field.press('ArrowDown')
+  await expect(labels).toHaveText(['git status'])
+  expect(sent('sess-deploy')).toBe('')
+  await field.fill('')
   await field.pressSequentially('cd w')
   await expect(labels).toHaveText(['web/'])
   await page.keyboard.press('Tab')
@@ -515,13 +526,43 @@ async function commandBarPart() {
   if (shots) {
     await field.fill('')
     await page.screenshot({ path: `${shots}/desk-command-bar-next-light.png` })
-    await page.setViewportSize({ width: 390, height: 780 })
-    await page.screenshot({ path: `${shots}/desk-command-bar-phone.png` })
-    await page.setViewportSize({ width: 1360, height: 860 })
+    await field.fill('git status')
   }
-  // Esc gives the keyboard back to the terminal.
+  // Once the suggestions are closed, Esc gives the keyboard back to the terminal.
+  await expect(field).toHaveAttribute('aria-expanded', 'false')
   await page.keyboard.press('Escape')
   await expect(pane('pane-deploy').locator('textarea')).toBeFocused()
+  // A touch phone gets a tap-sized list inside the pane, not hardware keyboard hints.
+  {
+    const desk = desks.get('desk-prod'), mobileDesk = structuredClone(desk)
+    mobileDesk.id = 'desk-phone-command'
+    mobileDesk.doc.tabs[0].panes['pane-deploy'].session = 'sess-phone-command'
+    desks.set(mobileDesk.id, mobileDesk)
+    sessions.push(running('sess-phone-command', 'reet'))
+    histories.set('sess-phone-command', histories.get('sess-deploy'))
+    const phone = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true })
+    const pp = await phone.newPage()
+    pp.on('pageerror', error => errors.push(error.message))
+    await pp.route('**/api/**', api)
+    await pp.routeWebSocket('**/api/v2/terminal/socket', socketStub)
+    await pp.goto(`${base}/desks/desk-phone-command`)
+    const phoneField = pp.getByRole('combobox', { name: 'Command to run in reet' })
+    await expect(phoneField).toBeEnabled()
+    await phoneField.tap()
+    await phoneField.fill('git s')
+    const match = pp.getByRole('option', { name: 'git status Recent' })
+    await expect(match).toBeVisible()
+    const matchBox = await match.boundingBox()
+    expect(matchBox.height).toBeGreaterThanOrEqual(44)
+    expect(matchBox.x >= 0 && matchBox.x + matchBox.width <= 390).toBe(true)
+    await expect(pp.locator('.popup .keys')).not.toBeVisible()
+    if (shots) await pp.screenshot({ path: `${shots}/desk-command-bar-phone.png` })
+    await match.tap()
+    await expect(phoneField).toHaveValue('git status')
+    await expect(phoneField).toBeFocused()
+    expect(sent('sess-phone-command')).toBe('')
+    await phone.close()
+  }
   // A pane with no shell running has a bar that says so and takes nothing.
   sessions = sessions.map(x => x.id === 'sess-logs' ? { ...x, state: 'exited', exitCode: 0 } : x)
   await tab('logs').click()

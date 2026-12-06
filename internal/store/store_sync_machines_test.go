@@ -233,3 +233,72 @@ func TestSkillRetryUnansweredReadsFailedAgain(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncMachinesCarryReachFromAReportWithoutNotes(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	id := reportAgent(t, s, uid, "elitebook")
+	reportOf(t, s, uid, id, reportT0, SkillReportEntry{Folder: "~/.agents/skills", Name: "alpha", State: "installed", Digest: "d"})
+	m := syncMachineOf(t, s, uid, "elitebook", reportT0)
+	if r := reachOf(m.Reach, "codex"); r.State != "reached" {
+		t.Errorf("codex: %+v", m.Reach)
+	}
+	if r := reachOf(m.Reach, "claude"); r.State != "not" {
+		t.Errorf("claude: %+v", m.Reach)
+	}
+	// A machine that holds nothing lists no reach, and says so with an empty list.
+	other := reportAgent(t, s, uid, "empty")
+	reportOf(t, s, uid, other, reportT0)
+	if m := syncMachineOf(t, s, uid, "empty", reportT0); m.Reach == nil || len(m.Reach) != 0 {
+		t.Errorf("empty: %#v", m.Reach)
+	}
+}
+
+func TestSyncMachinesCarryNotesAndTheAntigravityVersion(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	id := reportAgent(t, s, uid, "elitebook")
+	if err := s.RecordSkillReportFor(uid, id, SkillReport{Version: "v1", Notes: []string{"custom-xdg-config-home", "made-up"},
+		Entries: []SkillReportEntry{{Folder: "~/.agents/skills", Name: "alpha", State: "installed", Digest: "d"}}}, reportT0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertMachineModelsFor(uid, MachineModels{AgentID: id, Tool: "antigravity", State: MachineModelsListed, AgentVersion: "1.5.3"}); err != nil {
+		t.Fatal(err)
+	}
+	m := syncMachineOf(t, s, uid, "elitebook", reportT0)
+	if r := reachOf(m.Reach, "opencode"); r.State != "partly" || r.Note == "" {
+		t.Errorf("opencode: %+v", r)
+	}
+	if r := reachOf(m.Reach, "antigravity"); r.State != "not" || r.Note != "Needs AGY 1.5.16 or newer; this machine has 1.5.3." {
+		t.Errorf("antigravity: %+v", r)
+	}
+	// A report with no notes clears them.
+	reportOf(t, s, uid, id, reportT0, SkillReportEntry{Folder: "~/.agents/skills", Name: "alpha", State: "installed", Digest: "d"})
+	if r := reachOf(syncMachineOf(t, s, uid, "elitebook", reportT0).Reach, "opencode"); r.Note == "OpenCode chats started by reet read $XDG_CONFIG_HOME/opencode/skills here, which reet does not write. OpenCode in a terminal gets your skills." {
+		t.Errorf("stale note: %+v", r)
+	}
+}
+
+// A machine whose home folder another connector keeps reads as blocked, and
+// says why.
+func TestSyncMachineBlockedByAnotherEnrolment(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	savedWrittenSkill(t, s, uid, "seo-audit", false)
+	id := reportAgent(t, s, uid, "twin")
+	if err := s.RecordSkillReportFor(uid, id, SkillReport{Version: "v1", Blocked: "other-enrolment"}, reportT0); err != nil {
+		t.Fatal(err)
+	}
+	at := reportT0.Add(time.Minute)
+	m := syncMachineOf(t, s, uid, "twin", at)
+	if m.State != "blocked" || m.Blocked != "other-enrolment" {
+		t.Fatalf("machine %+v", m)
+	}
+	if len(m.Waiting) != 1 || m.Waiting[0] != "seo-audit" {
+		t.Fatalf("waiting %+v", m.Waiting)
+	}
+	var blocked string
+	if err := s.db.QueryRow(`SELECT blocked FROM machine_skill_reports WHERE agent_id=?`, id).Scan(&blocked); err != nil || blocked != "other-enrolment" {
+		t.Fatalf("kept %q: %v", blocked, err)
+	}
+}

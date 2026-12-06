@@ -134,8 +134,13 @@ reason, sentence}`; the browser adds the relative age.
   a project or the account names another model; the effort saved beside it is
   applied the same way, and where none is saved the project and account efforts
   still fill it in. The server stores and validates
-  these values but never substitutes one into a launch; what the browser sends
-  is what runs.
+  these values and substitutes none into a launch from the browser: what the
+  browser sends is what runs. The exception is a Factory stage (a start from the
+  Factory page, a work order or MCP, an added pipeline, a stage changed later)
+  that names no model or effort: the server gives it the favourite marked as its
+  agent's default, and the effort saved beside it only where the machine's last
+  report lists that effort for the agent's chat. What a stage names wins. An
+  outcome already under way is not changed.
 
 API:
 

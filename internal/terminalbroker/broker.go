@@ -667,7 +667,9 @@ func (b *Broker) Locked(uid int64, agent string) bool {
 }
 
 // Receive runs on the sole authenticated control reader. Never wait for an
-// RPC caller or database here: a bounded one-element response slot suffices.
+// RPC caller or a slow call here: a bounded one-element response slot suffices.
+// It makes only small indexed reads and writes of one session's row: usage,
+// chat ownership, the published chat event, and an inline chat adoption.
 func (p *Peer) Receive(m terminalproto.Message) error {
 	if m.Generation != p.Generation {
 		return ErrConflict

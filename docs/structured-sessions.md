@@ -672,11 +672,13 @@ When the shared terminal view is not available, the header's **Terminal** button
   usual "This chat was restored after reet restarted on the machine." notice. A chat the switch was opening from the TUI
   says "reet restarted on the machine while this session was moving from the agent's TUI to Gaffer. It has opened here
   as a chat." below its earlier messages. The machine tells the server of the chat before the agent replays them (on a
-  connection that attaches later, before anything it kept), and the server takes the session for a chat as soon as it
-  reads that, so the replay is kept. While tmux does not answer (after a reboot it may start after reet) the machine
-  keeps asking, with the session shown as it was: an end is sent once it answers, and a switch is refused as busy until
-  then. When the machine's record of terminals cannot be read at all, it asks for a minute, then leaves the chat closed
-  until its next start, at most three starts in all. It opens the chat without asking tmux only where no TUI can run: no
+  connection that attaches later, before anything else for that chat), and the server takes the session for a chat as
+  soon as it reads that, so the replay is kept. If the server still has an earlier report of that session waiting to be
+  read, it takes the session for a chat only after that report, and the replay can still be dropped; the conversation is
+  intact in the agent's own store. While tmux does not answer (after a reboot it may start after reet) the machine keeps
+  asking, with the session shown as it was: an end is sent once it answers, and a switch is refused as busy until then.
+  When the machine's record of terminals cannot be read at all, it asks for a minute, then leaves the chat closed until
+  its next start, at most three starts in all. It opens the chat without asking tmux only where no TUI can run: no
   terminal set up, or no tmux installed and no tmux server running.
 - **Gaffer is as durable as any chat.** A session in the agent's TUI runs in tmux; once switched to Gaffer it is a chat
   like any other, so a restart of reet on the machine reopens it from its restart record (see

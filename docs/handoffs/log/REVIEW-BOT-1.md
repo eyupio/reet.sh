@@ -3,48 +3,67 @@
 The commits "Apply a favourite default that arrives after a new backlog item opens", "Keep a saved Cline chat's billing
 source when its backlog item is edited" and "Offer Continue with history to a chat that ended in its TUI" fix three
 findings the automated code review left on the pull request. Each was found by the review bot, was read against the code
-at HEAD before it was fixed (all three still held), and has a test that was seen to fail first.
+at HEAD before it was fixed (all three still held), and has a test that was seen to fail first. A review of those fixes
+found two more problems and some gaps in the tests; the commits after those three close them, and what follows describes
+the result.
 
 What changed.
 
 - **A favourite default arrives late** (`web/src/lib/home/SessionComposer.svelte`). The composer asked for the favourite
   models without waiting and set the agent, model and effort at once, so a favourite marked as an agent's default
-  showed only after the person changed project or agent. `defaults()` now records what it set, and for a new item,
-  when the favourites read lands (`load()` true), it runs again only while the agent, model and effort are still those
-  values. A choice made first is kept, a saved item is never re-defaulted, and the dialog's "unsaved changes" snapshot
-  is moved with the default when nothing else was edited, so Cancel does not ask to discard a default the person never
-  touched.
+  showed only after the person changed project or agent. `defaults()` now records what it set (`applied`, empty until it
+  has run), and for a new item, when the favourites read lands (`load()` true), it runs again only if `applied` was set
+  and the agent, model and effort are still those values. A choice made first is kept (an agent chosen first gets that
+  agent's favourite, a model or effort chosen first is left alone), a saved item is never re-defaulted, and a composer
+  whose project could not be found, so that no default was ever set, is left blank rather than given a silent agent and
+  model. The dialog's "unsaved changes" snapshot is moved with the default only when nothing else was edited, so Cancel
+  does not ask to discard a default the person never touched but still asks after a typed prompt or a chosen agent.
 - **An edit changed the billing source** (same file, `save`). The saved request always carried the account's current
   default Cline source, or none when the machine's capabilities were unknown, so a title edit changed or cleared the
   item's own source while its model stayed source-specific. The composer has no control for the source, so an edit now
-  sends the item's own `provider` while the agent is unchanged and it is still a Gaffer chat. A new item, or one whose
-  agent or Gaffer/TUI choice changed, takes the account default through `launchSource`, as before (the backlog API
-  refuses a source on anything but a Cline chat).
+  sends the item's own `provider` while the machine and the agent are unchanged and it is still a Gaffer chat. A new
+  item, or one whose machine, agent or Gaffer/TUI choice changed, takes `launchSource`: the account default on a
+  machine that negotiated sources, none on one that did not (the backlog API refuses a source on anything but a Cline
+  chat, and starting an item that carried a source to a machine without the feature is refused with 409).
 - **A chat that ended in its TUI had no Continue with history** (`web/src/lib/sessions.ts`,
-  `web/src/lib/terminal/TerminalWorkspace.svelte`, `web/src/lib/sessions/SessionScreen.svelte`). The launch helper took a
-  row that is no longer `structured` but still holds its `acpSessionId`, but the launch and the session screen's
-  button still chose by `structured`. `continuationFor(session, machine, projects)` returns `{ launch, chat }`: the
-  chat launch when `canContinueChat` holds (a structured row, or one holding a conversation id), else the terminal
-  resume (`canContinue`) for a row that is not a chat. Both call sites and the chat pane's Continue use it, and the
-  screen's button reads "Continue with history" when it reopens a chat and "Continue session" otherwise. A row that is
-  still a chat is never turned into a terminal resume, as before.
+  `web/src/lib/terminal/TerminalWorkspace.svelte`, `web/src/lib/sessions/SessionScreen.svelte`,
+  `web/src/lib/desks/DeskScreen.svelte`, `DeskPane.svelte`, `paneState.ts`). The launch helper took a row that is no
+  longer `structured` but still holds its `acpSessionId`, but the launch and the session screen's button still chose by
+  `structured`. `continuationFor(session, machine, projects)` returns `{ launch, chat }`: the chat launch when
+  `canContinueChat` holds (a structured row, or one holding a conversation id, on a machine that keeps the agent's
+  history), else the terminal resume (`canContinue`) for a row that is not a chat. A chat that ended in its TUI is now
+  offered Continue with history in place of the terminal resume it was offered before, when its machine keeps the
+  history; where it does not, the terminal resume is still offered, and Cline and Antigravity, which have none, are offered
+  nothing as before. Both call sites on the session screen and the chat pane's Continue use it, and the screen's button
+  reads "Continue with history" when it reopens a chat and "Continue session" otherwise. A row that is still a chat is
+  never turned into a terminal resume, as before. A desk pane uses it for its card and its launch too: a chat
+  continuation creates the session and then says "It is in Sessions." without binding it into the pane, because a pane
+  cannot show a chat (the same notice an agent started as a chat gets); a terminal resume is bound as before.
 
 Checked.
 
 - Written first and seen to fail, for the stated reason: `session-board.e2e.mjs` (a favourite default delivered after
   the composer opened was not shown: the model stayed "Agent default"; an edit of a saved Cline chat sent the account's
-  source on a machine that offers sources and no source on one whose capabilities are unknown), `sessions.test.mjs`
-  (`continuationFor` did not exist) and `chat-recovery.e2e.mjs` (a TUI-ended chat row had no Continue with history).
-  The guards beside them pass before and after: a model picked before the list arrived is kept, a new Cline chat takes
-  the account default, a TUI choice sends no source, a Claude TUI row and a plain terminal row still get the terminal
-  resume, and a row that is still a chat gets no terminal resume.
-- `npm run check` in `web/`; the browser suites `session-board`, `chat-recovery`, `chat`, `chat-antigravity`,
-  `chat-cline`, `chat-codex`, `launch-options`, `home`, `terminal-workspace`, `sessions` and `session-workspace`.
+  source on a machine that offers sources and no source on one whose capabilities were unknown; moving a saved Cline chat
+  to a machine that takes no source kept its source; a late favourite filled an agent and model into a composer whose
+  project was not found), `sessions.test.mjs` (`continuationFor` did not exist), `chat-recovery.e2e.mjs` (a TUI-ended chat
+  row had no Continue with history) and `desks.e2e.mjs` (an ended Cline pane offered only "Start a shell here").
+  The guards beside them pass before and after: a model picked before the list arrived is kept, a prompt typed or an
+  agent chosen before it arrived still makes Cancel ask, an agent chosen first gets its own favourite, a new Cline chat
+  takes the account default, a TUI choice sends no source, a Claude TUI row and a plain terminal row (on the session
+  screen and in a desk pane) still get the terminal resume, and a row that is still a chat gets no terminal resume.
+- `npm run check` in `web/`; the browser suites `session-board`, `desks`, `desks-phone`, `chat-recovery`, `chat`,
+  `chat-antigravity`, `chat-cline`, `chat-codex`, `launch-options`, `home`, `terminal-workspace`, `sessions` and
+  `session-workspace`.
 
 Not checked.
 
 - The fixes were exercised in the mocked browser suites and unit tests, not against a real machine with a real Cline
-  source or a real ended TUI chat.
-- The Desks panes (`DeskScreen.svelte`) still offer only the terminal resume (`canContinue`, `continueLaunch`) for an
-  ended agent pane, so a chat that ended in its TUI is not offered Continue with history there. The review did not name
-  it and it was not changed.
+  source or a real ended TUI chat in a real desk pane.
+- `loading-workspace.e2e.mjs` was not run for this change: it fails at "/sessions 390: toolbar moved horizontally" on the
+  commit these fixes sit on, before any of them.
+- The desks suite failed once with "the desk is fitted above an on-screen keyboard" (the viewport meta kept
+  `interactive-widget` after leaving a desk) on a first run against a freshly started preview, and passed on the next run
+  and on the unchanged suite; its cause was not found, and nothing in these changes touches it.
+- A model chosen from a different source in the same edit still keeps the item's old source; that was already so before
+  these fixes and was left alone.

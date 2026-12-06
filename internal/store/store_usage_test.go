@@ -295,6 +295,45 @@ func TestUsageCountsASessionOnceThoughItsAgentChanged(t *testing.T) {
 	}
 }
 
+// A session that changes agent starts a new count: the first cost the new agent reports is all new, even when it is
+// above the old agent's total, and the session keeps the new agent's figure. Each agent's own figure is under its name.
+func TestACostFromAnotherAgentInTheSameSessionIsAFreshCount(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	moved := usageSession(t, s, uid, a, c, "claude", "made-up-small", "Moved")
+	base := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC).UnixMilli()
+	for _, e := range []struct {
+		tool string
+		r    TerminalUsageReport
+		at   int64
+	}{
+		{"claude", TerminalUsageReport{Input: 10, CostMicros: 500_000, CostCurrency: "USD"}, base + 1},
+		{"opencode", TerminalUsageReport{Input: 10, CostMicros: 700_000, CostCurrency: "USD"}, base + 2},
+		// The same agent rising is one count: only the rise is new.
+		{"opencode", TerminalUsageReport{CostMicros: 900_000, CostCurrency: "USD"}, base + 3},
+	} {
+		if _, err := s.db.Exec(`UPDATE terminal_sessions SET tool=? WHERE id=?`, e.tool, moved.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.recordTerminalSessionUsageAt(uid, moved.ID, e.r, e.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u, err := s.TerminalSessionUsageFor(uid, moved.ID); err != nil || u.CostMicros != 900_000 || u.CostCurrency != "USD" {
+		t.Fatalf("the session's own cost is the agent's last figure: %+v %v", u, err)
+	}
+	got, err := s.UsageFor(uid, base, base+usageDay, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	costs := map[string][]UsageCost{}
+	for _, tool := range got.Tools {
+		costs[tool.Tool] = tool.Costs
+	}
+	if !reflect.DeepEqual(costs["claude"], []UsageCost{{"USD", 500_000}}) || !reflect.DeepEqual(costs["opencode"], []UsageCost{{"USD", 900_000}}) {
+		t.Fatalf("per agent: %+v, want claude 0.50 and opencode 0.90 (0.70 then 0.20 more)", costs)
+	}
+}
+
 func TestUsageGroupsByModelMachineAndProject(t *testing.T) {
 	s, uid, a, c := terminalFixture(t)
 	desk, dc := terminalAgent(t, s, uid, "desk")

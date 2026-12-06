@@ -52,7 +52,16 @@ func (s *Store) migrateTerminalUsage() error {
 	if err != nil {
 		return err
 	}
-	return addUsageColumns(s.db, "terminal_session_usage")
+	if err := addUsageColumns(s.db, "terminal_session_usage"); err != nil {
+		return err
+	}
+	// The agent whose count the stored cost is. A row from before has none, which reads as the session's own agent.
+	ok, err := hasColumn(s.db, "terminal_session_usage", "cost_tool")
+	if err != nil || ok {
+		return err
+	}
+	_, err = s.db.Exec(`ALTER TABLE terminal_session_usage ADD COLUMN cost_tool TEXT NOT NULL DEFAULT ''`)
+	return err
 }
 
 // addUsageColumns gives a usage table the reasoning-token and cost columns it
@@ -90,6 +99,12 @@ func (s *Store) addTerminalSessionUsageAt(uid int64, session string, input, outp
 // A report that carries tokens, or changes the cost, is also dated
 // (terminal_usage_events), in the same transaction, with the cost as what it
 // added since the last report. It is kept only for a session this account owns.
+//
+// A cost is a running count for one agent. What a report added is its rise over
+// the stored total only while the same agent reports in the same currency and
+// the total does not fall; otherwise the count began again and all of it is new.
+// A count that began again from a figure above the old total (an agent process
+// restarting) cannot be told from a rise, so that part is missed.
 func (s *Store) RecordTerminalSessionUsage(uid int64, session string, r TerminalUsageReport) error {
 	return s.recordTerminalSessionUsageAt(uid, session, r, now())
 }
@@ -106,22 +121,22 @@ func (s *Store) recordTerminalSessionUsageAt(uid int64, session string, r Termin
 		return err
 	}
 	return s.withTx(func(tx *sql.Tx) error {
-		// What the event adds is the rise in the agent's total. A total that falls, or arrives in another
-		// currency, is a count that started again, so all of it is new.
+		// What the event adds is the rise in the agent's total. A total that falls, arrives in another
+		// currency or comes from another agent is a count that started again, so all of it is new.
 		added, costChanged := r.CostMicros, r.CostCurrency != ""
 		if costChanged {
 			var was int64
-			var currency string
-			err := tx.QueryRow(`SELECT cost_micros, cost_currency FROM terminal_session_usage WHERE user_id=? AND session_id=?`, uid, session).Scan(&was, &currency)
+			var currency, tool string
+			err := tx.QueryRow(`SELECT cost_micros, cost_currency, cost_tool FROM terminal_session_usage WHERE user_id=? AND session_id=?`, uid, session).Scan(&was, &currency, &tool)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-			if currency == r.CostCurrency && r.CostMicros >= was {
+			if currency == r.CostCurrency && (tool == "" || tool == owned.Tool) && r.CostMicros >= was {
 				added = r.CostMicros - was
 				costChanged = added != 0
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO terminal_session_usage(user_id,session_id,input_tokens,output_tokens,cached_tokens,thought_tokens,context_used,context_size,cost_micros,cost_currency,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+		if _, err := tx.Exec(`INSERT INTO terminal_session_usage(user_id,session_id,input_tokens,output_tokens,cached_tokens,thought_tokens,context_used,context_size,cost_micros,cost_currency,cost_tool,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(user_id,session_id) DO UPDATE SET
 			input_tokens=input_tokens+excluded.input_tokens, output_tokens=output_tokens+excluded.output_tokens, cached_tokens=cached_tokens+excluded.cached_tokens,
 			thought_tokens=thought_tokens+excluded.thought_tokens,
@@ -129,7 +144,8 @@ func (s *Store) recordTerminalSessionUsageAt(uid int64, session string, r Termin
 			context_size=CASE WHEN excluded.context_size>0 THEN excluded.context_size ELSE context_size END,
 			cost_micros=CASE WHEN excluded.cost_currency<>'' THEN excluded.cost_micros ELSE cost_micros END,
 			cost_currency=CASE WHEN excluded.cost_currency<>'' THEN excluded.cost_currency ELSE cost_currency END,
-			updated_at=excluded.updated_at`, uid, session, r.Input, r.Output, r.Cached, r.Thought, r.ContextUsed, r.ContextSize, r.CostMicros, r.CostCurrency, at); err != nil {
+			cost_tool=CASE WHEN excluded.cost_currency<>'' THEN excluded.cost_tool ELSE cost_tool END,
+			updated_at=excluded.updated_at`, uid, session, r.Input, r.Output, r.Cached, r.Thought, r.ContextUsed, r.ContextSize, r.CostMicros, r.CostCurrency, owned.Tool, at); err != nil {
 			return err
 		}
 		if r.Input+r.Output+r.Cached+r.Thought == 0 && !costChanged {

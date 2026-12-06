@@ -161,6 +161,9 @@ func TestUsageKeptBeforeCostAndReasoningStillReads(t *testing.T) {
 			}
 		}
 	}
+	if _, err := s.db.Exec(`ALTER TABLE terminal_session_usage DROP COLUMN cost_tool`); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.migrateTerminalUsage(); err != nil {
 		t.Fatal(err)
 	}

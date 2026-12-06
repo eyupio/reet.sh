@@ -53,3 +53,15 @@ func TestMachinesGroupAgentsDeduplicateSkillsAndScopeFilters(t *testing.T) {
 		t.Fatal("agent groups counted as different machines")
 	}
 }
+
+func TestOneCardForOneNameWhateverItsCase(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	_ = s.TouchEnvironmentFor(uid, "Laptop", "claude", "", "")
+	_ = s.TouchEnvironmentFor(uid, "laptop", "agents", "", "")
+	envs, _ := s.SyncEnvironmentsFor(uid)
+	m, err := s.GroupMachinesFor(uid, envs)
+	if err != nil || len(m) != 1 || len(m[0].Groups) != 2 {
+		t.Fatalf("cards: %d %v", len(m), err)
+	}
+}

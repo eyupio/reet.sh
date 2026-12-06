@@ -238,7 +238,7 @@ func TestTerminalPrivateLifecyclePreservesActualShell(t *testing.T) {
 	stop := connect()
 	defer func() { stop() }()
 	if browserMode {
-		builder, builderSecret, err := st.EnrollSyncAgent(uid, "builder", "test")
+		builder, builderSecret, err := st.EnrollSyncAgentVia(uid, "builder", "test", "", store.EnrolledByCode)
 		if err != nil {
 			t.Fatal(err)
 		}

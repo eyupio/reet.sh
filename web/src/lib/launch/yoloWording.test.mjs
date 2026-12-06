@@ -44,8 +44,9 @@ test('the mode text with YOLO on says what happens in each Codex mode', () => {
 // workspace without asking. Its wording promises only an ask before leaving the sandbox.
 test('a Codex machine that lists no workspace-write is not promised an ask before every change', () => {
   assert.equal(codexModesPredate2x(['read-only', 'agent']), true)
-  assert.equal(codexModesPredate2x([]), true)
-  assert.equal(codexModesPredate2x(undefined), true)
+  // A descriptor that lists no modes at all says nothing about the adapter, so it is neither the 1.x nor the 2.x wording.
+  assert.equal(codexModesPredate2x([]), false)
+  assert.equal(codexModesPredate2x(undefined), false)
   assert.equal(codexModesPredate2x(['read-only', 'workspace-write', 'agent']), false)
   const legacy = yoloModeMeaning('read-only', 'Codex', true)
   assert.match(legacy, /inside its sandbox/)

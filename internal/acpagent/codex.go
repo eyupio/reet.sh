@@ -19,9 +19,15 @@ import (
 // What was measured and what was only read. The mode ids were measured signed
 // out on 1.13.1 and 2.6.0 (probe report, "Codex parity probes", 9 November):
 // 2.6.0 reports read-only, workspace-write, agent and agent-full-access, and each
-// reads back when set. What each mode asks for was only read, from the source of
-// codex-acp 2.13.0 (dist/index.js, class AgentMode) and 1.13.1: no turn has been
-// run on a 2.x adapter, and 2.13.0 itself has not been run at all. In 2.x:
+// reads back when set. What each mode asks for was measured on 1.13.1 only (probe
+// report, "Codex gates, re-run", 1 November: read-only asks only to leave the
+// sandbox, agent raises nothing). The 2.x meanings below were only read, from the
+// source of codex-acp 2.13.0 (dist/index.js, class AgentMode). The 9 November
+// lifecycle probes did run turns on 2.6.0 against a loopback stand-in (a stored
+// conversation after one turn, an image turn that ended end_turn, a chosen model
+// and effort reaching the provider, a follow-up prompt on a loaded session), but
+// no turn with tool calls, an approval, usage or a steer, and no signed-in or
+// real-model turn, on any 2.x adapter; 2.13.0 itself has not been run at all. In 2.x:
 //   - "read-only" is a real read-only sandbox, and the person is asked before an
 //     edit or any use of the network. In 1.x the same id was an ask-for-approval
 //     mode inside a workspace-write sandbox, which is 2.x's "workspace-write".

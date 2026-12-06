@@ -898,7 +898,9 @@
       {#if chosenTool === 'claude'}
        <p class="hint">In Gaffer, Claude Code asks before it edits a file or runs a command. Only your own Claude settings apply; this folder's repository settings and hooks are ignored. Its transcript is kept with the session.</p>
       {:else if chosenTool === 'codex'}
-       {#if codexModesPredate2x(structuredAgent(machine?.capabilities, 'codex')?.modes)}
+       {#if !structuredAgent(machine?.capabilities, 'codex')?.modes?.length}
+       <p class="hint">In Gaffer, Codex asks you according to its approvals mode, and in the mode where it decides for itself it may not ask at all. Its transcript is kept with the session.</p>
+       {:else if codexModesPredate2x(structuredAgent(machine?.capabilities, 'codex')?.modes)}
        <p class="hint">In Gaffer, Codex starts in the mode where it runs commands inside its sandbox and asks before one leaves it. You can switch it to let Codex decide for itself, in which case you may not be asked. Its transcript is kept with the session.</p>
        {:else}
        <p class="hint">In Gaffer, Codex starts read only and asks before it changes a file. You can switch it to change files in the folder without asking, or to let Codex decide for itself, in which case you may not be asked. Its transcript is kept with the session.</p>

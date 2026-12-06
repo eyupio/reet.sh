@@ -106,12 +106,14 @@ func signInError(spec Spec) error {
 }
 
 // noStoredConversation reports an adapter's refusal to load a conversation it
-// does not have. Cline answers -32002 "Resource not found: <id>", because it
-// stores a chat only when its first prompt arrives, and codex-acp 2.x has a
-// -32002 "Session not found: <id>" for a session it has no record of. Codex 1.x
-// answers a thread it has no rollout for with a generic -32603 "Internal error"
-// whose details name the missing thread; an internal error that names anything
-// else is not this.
+// does not have. The Claude Code adapter answers -32002 "Resource not found: <id>"
+// (probe report, "Claude parity probes") and so does Cline (docs/research/cline-acp-probe.md).
+// Codex was measured giving a generic -32603 "Internal error" whose details name
+// the missing thread, on 1.13.1 and on 2.6.0 alike (probe report, "Codex parity
+// probes" and "Codex lifecycle probes", 9 November); an internal error that names
+// anything else is not this. The 2.13.0 source, which has not been run, also has a
+// -32002 "Session not found: <id>" for session calls, so that form is accepted as
+// well in case its load uses it.
 func noStoredConversation(err error) bool {
 	var rpcErr *rpcError
 	if !errors.As(err, &rpcErr) {

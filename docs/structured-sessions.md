@@ -138,10 +138,11 @@ say what to record to close the signed-in gap.
 
 Codex chats use the `codex-acp` adapter (version 2.6.0 or newer, the first 2.x release probed here; the install hint names 2.13.0). Its package brings the `codex` it depends on, which is the copy a chat runs. An
 account sees the chat only after it turns it on in **Settings > Agents** (see [the gate](#gaffer-chats-still-being-verified-claude-code-and-codex)
-below). The 1.13.1 and 2.6.0 adapters were measured signed out against a loopback stand-in for the provider, so no account, network or real model was involved
-(the mode ids, the option lists, a stored conversation and the error for an unstored one are in the probe report below). Codex 2.13.0, the version the install
-hint names, has not been run, and no turn has been run on any 2.x adapter: what each mode asks for, usage and steering below were read from the
-source of codex-acp 2.13.0.
+below). The 1.13.1 and 2.6.0 adapters were measured signed out, with no account, network or model call: the mode ids, the option lists and the error for an
+unstored conversation. The lifecycle probes then ran turns against a loopback stand-in for the provider (on 2.6.0 as well): a stored conversation after one turn, an image
+turn, the chosen model and effort reaching the provider, and a follow-up prompt on a loaded session. All of it is in the probe report below. Codex 2.13.0, the
+version the install hint names, has not been run. No turn with tool calls, an approval, usage or a steer has been run on any 2.x adapter, and no signed-in or
+real-model turn has been run on any adapter: what each 2.x mode asks for, usage and steering below were read from the source of codex-acp 2.13.0.
 
 - **Approvals.** A chat starts in `read-only` ("Read only: asks before every change"), the mode that asks the most: in 2.x it is a read-only
   sandbox, and Codex asks before it edits a file or uses the network. A person may move a live chat to `workspace-write` ("Ask before
@@ -149,7 +150,9 @@ source of codex-acp 2.13.0.
   what `read-only` meant in 1.x) or to `agent` ("Let Codex decide": an automatic reviewer decides, so the person may not be asked). Each is
   chosen per chat, never by default, and `agent-full-access` is never offered. A chat reopened after reet restarts on the machine comes back in
   the mode the person last chose. A machine whose reet predates these modes lists no `workspace-write`, and its adapter may be 1.x, where
-  `read-only` edits the workspace without asking; the browser words that machine's `read-only` only as "Ask before leaving the sandbox".
+  `read-only` edits the workspace without asking; the browser words that machine's `read-only` only as "Ask before leaving the sandbox". A
+  descriptor that lists no modes at all (the machine is offline, or its capabilities are not loaded) gets neither wording: the Start dialog and the empty chat say only
+  that Codex asks according to its approvals mode.
 - **Model.** A chosen model is applied by switching to it and reading the switch back, and the provider's request carries that model.
 - **Reasoning effort.** The values depend on the model (`ultra` is not offered on every model). A start that names a model and an effort
   (a structured create can carry one; the Start dialog's effort control for Codex comes with the terminal and web slice) applies the model
@@ -188,7 +191,7 @@ What was measured, and where: the descriptor claims, the effort and model sweeps
 
 **Not measured:** a signed-in Codex turn (none has been run, so the chat is not on by default); whether a real model accepts or understands an
 image; the models and efforts a real account is offered (the lists above come from the adapter signed out and can differ); whether a Codex
-chat's id opens in `codex resume`; a turn on any 2.x adapter, and 2.13.0 at all (what each 2.x mode asks for, usage on a turn with tool calls and `promptRequired` are read from its source; 2.6.0's mode ids and unstored-session error were measured signed out); typed questions (`request_user_input` is not mapped, so the descriptor reports none). The first-run
+chat's id opens in `codex resume`; a turn with tool calls, an approval, usage or a steer on any 2.x adapter, and 2.13.0 at all (what each 2.x mode asks for, usage on a turn with tool calls and `promptRequired` are read from its source; 2.6.0's mode ids and unstored-session error were measured signed out, and its stored-conversation, image and model turns against a stand-in); typed questions (`request_user_input` is not mapped, so the descriptor reports none). The first-run
 [device checks](device-checks.md) say what to record to close the signed-in gap.
 
 ### Gaffer chats still being verified: Claude Code and Codex

@@ -66,6 +66,18 @@ try {
   await expect(older.getByText('starts read only', { exact: false })).toHaveCount(0)
   await older.getByRole('button', { name: 'Close', exact: true }).click()
 
+  // A descriptor that lists no modes at all says nothing about the adapter, so the dialog says neither the 1.x nor the 2.x sentence.
+  machine.capabilities.acpAgents = [{ ...codexChat, modes: [] }]
+  await page.goto(`${base}/sessions?agent=${A}`)
+  await page.getByRole('button', { name: 'Start a new session', exact: true }).first().click()
+  await page.getByRole('dialog', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
+  const unknown = page.getByRole('dialog', { name: 'Start an agent', exact: true })
+  await unknown.getByRole('combobox', { name: 'Agent', exact: true }).selectOption({ label: 'Codex' })
+  await expect(unknown.getByText('Codex asks you according to its approvals mode', { exact: false })).toBeVisible()
+  await expect(unknown.getByText('starts read only', { exact: false })).toHaveCount(0)
+  await expect(unknown.getByText('inside its sandbox', { exact: false })).toHaveCount(0)
+  await unknown.getByRole('button', { name: 'Close', exact: true }).click()
+
   // Opted in: Gaffer is offered with Codex's own copy, which says it starts read only and asks before it changes a file, and no plugin warning.
   machine.capabilities.acpAgents = [codexChat]
   await page.goto(`${base}/sessions?agent=${A}`)
@@ -229,8 +241,20 @@ try {
   await page.waitForFunction(() => window.__chatStream?.url.endsWith('/chat'))
   await page.evaluate(() => window.__chatStream.emit('reset', { truncated: false }))
   await expect(page.getByRole('radiogroup', { name: 'Approvals' }).getByText('YOLO is on for this chat, so when it asks to leave the sandbox you are not asked.', { exact: false })).toBeVisible()
+  // The same chat with a descriptor that lists no modes (machine offline, capabilities not loaded): there is no approvals control, and the empty chat
+  // says neither the 1.x sentence nor the 2.x one, since each would be wrong on the other adapter.
+  machine.capabilities.acpAgents = [{ ...codexChat, modes: [] }]
+  session.yolo = false
+  await page.reload()
+  await page.waitForFunction(() => window.__chatStream?.url.endsWith('/chat'))
+  await page.evaluate(() => window.__chatStream.emit('reset', { truncated: false }))
+  await expect(page.getByText('asks you according to its approvals mode', { exact: false })).toBeVisible()
+  await expect(page.getByRole('radiogroup', { name: 'Approvals' })).toHaveCount(0)
+  await expect(page.getByText('It asks only when it wants to leave the sandbox', { exact: false })).toHaveCount(0)
+  await expect(page.getByText('starts read only', { exact: false })).toHaveCount(0)
+  await expect(page.getByText('asks before every change', { exact: false })).toHaveCount(0)
   expect(errors).toEqual([])
-  console.log('Codex chat UI passed: descriptor-controlled model visibility and requests, capability revocation and late replies, provider guidance, light/dark desktop/phone layouts; no Gaffer for Codex where the adapter is only unverified, Codex copy and no plugin warning where it is available, the create body is structured without trust, and the approvals control states each of the three modes, sends a switch, and shows an unconfirmed switch as unknown.')
+  console.log('Codex chat UI passed: descriptor-controlled model visibility and requests, capability revocation and late replies, provider guidance, light/dark desktop/phone layouts; no Gaffer for Codex where the adapter is only unverified, Codex copy and no plugin warning where it is available, the create body is structured without trust, and the approvals control states each of the three modes, sends a switch, and shows an unconfirmed switch as unknown; a machine that lists no workspace-write is worded as asking only before Codex leaves its sandbox, and one that lists no modes at all is worded neutrally, in the Start dialog and the chat.')
 } finally {
   await context.close()
   await browser.close()

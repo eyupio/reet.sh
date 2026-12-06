@@ -39,18 +39,25 @@ What was checked. `go test ./internal/acpagent ./internal/terminalagent ./intern
 
 Not checked.
 
-- Measured before this change, signed out (probe report, "Codex parity probes", 9 November): on 2.6.0 the adapter lists
-  `read-only`, `workspace-write`, `agent` and `agent-full-access` and each reads back when set, and an unstored `session/load`
-  answers `-32603` "no rollout found for thread id" (1.13.1 does the same). Nothing was run for this change, and 2.13.0, the
-  version the install hint names, has not been run at all.
-- Only read, from the source of codex-acp 2.13.0 (and 1.13.1): what each mode asks for, usage for the whole prompt,
-  `promptRequired`, and a `-32002` "Session not found" that the source has for other session calls. RC-6 stays open for
-  these, and for the modes and the unstored-load error as 2.13.0 reports them: what `read-only` and `workspace-write` ask for
+- Measured before this change, none of it re-run for it. Signed out (probe report, "Codex parity probes", 9 November): on 2.6.0 the
+  adapter lists `read-only`, `workspace-write`, `agent` and `agent-full-access` and each reads back when set, and an unstored
+  `session/load` answers `-32603` "no rollout found for thread id" (1.13.1 does the same). Against a loopback stand-in ("Codex
+  lifecycle probes", 9 November, on 2.6.0 too): a stored conversation after one turn, an image turn that ended `end_turn`, the chosen
+  model and effort reaching the provider, and a follow-up prompt on a loaded session. On 1.13.1 ("Codex gates, re-run", 1 November):
+  `read-only` asks only to leave the sandbox and `agent` raises nothing. 2.13.0, the version the install hint names, has not been run
+  at all.
+- Only read, from the source of codex-acp 2.13.0: what each 2.x mode asks for (`read-only` as a real read-only sandbox,
+  `workspace-write`), usage for the whole prompt, and a `-32002` "Session not found" that the source has for other session calls.
+  No turn with tool calls, an approval, usage or a steer has been run on any 2.x adapter, and no signed-in or real-model turn on
+  any adapter. RC-6, the open real-agent check, covers the modes 2.13.0 reports, what `read-only` and `workspace-write` ask for
   in a turn, the `session/load` error for an unknown id on 2.13.0, and usage on a turn with two tool calls against the Codex
-  rollout's own total. The check ids are in `docs/superpowers/plans/2026-12-05-agent-compatibility.md`.
+  rollout's own total (ids in `docs/superpowers/plans/2026-12-05-agent-compatibility.md`).
+- `promptRequired` (a steer that finds no running turn, answered once as a new prompt) has no real-agent check at all: it is only
+  read from the 2.13.0 source and is not part of RC-6.
 - Whether `outputTokens` already contains the reasoning tokens (`thoughtTokens`, which reet does not read) was not determined.
 - A chat already running on a 1.x adapter keeps running; the version is checked again only when reet reopens it.
 - A machine whose reet predates these modes lists no `workspace-write`, and its adapter may be 1.x, where `read-only` edits the
   workspace without asking. The browser now words that machine's `read-only` only as "Ask before leaving the sandbox" (in the
   mode control, the Start dialog, the empty chat and the YOLO line). It cannot tell 1.x from 2.x there, so it promises no more
-  than both give.
+  than both give. A descriptor that lists no modes at all (offline, capabilities not loaded) gets neither the 1.x nor the 2.x
+  sentence in the Start dialog and the empty chat: each would be wrong on the other adapter.

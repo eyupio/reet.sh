@@ -3,12 +3,14 @@
 // does not answer it), so the same promise would be false there. No imports: the test transpiles this file alone.
 
 /**
- * True when a Codex descriptor's modes do not list workspace-write: reet on that machine predates the 2.x modes, so its adapter may be 1.x,
+ * True when a Codex descriptor lists modes but not workspace-write: reet on that machine predates the 2.x modes, so its adapter may be 1.x,
  * where read-only lets Codex edit the workspace without asking and asks only before it leaves the sandbox. The browser cannot tell which
  * adapter runs there, so for such a machine it promises only that: nothing it would say about 2.x's read-only holds on 1.x.
+ * An empty or missing list is not this: the machine has told the browser nothing (offline, capabilities not loaded), so the caller shows
+ * neither the 1.x nor the 2.x sentence, which would each be wrong on the other adapter.
  */
 export function codexModesPredate2x(modes: readonly string[] | undefined): boolean {
-  return !modes?.includes('workspace-write')
+  return !!modes?.length && !modes.includes('workspace-write')
 }
 
 /** The chat sentence in the YOLO confirmation. */

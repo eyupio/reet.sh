@@ -1038,7 +1038,7 @@
           {@const state = ready ? paneState(p, sessionById.get(p.session), machine ? { online: machine.ready } : undefined, { conflict: false, down: false }, failures[pid]?.kind) : 'live'}
           {@const status = state === 'live' || state === 'empty' ? '' : PANE_CARDS[state].tag}
           <button type="button" class="chip" aria-pressed={pid === activePaneId} style={`--pc:${projectColourHex(p?.colour || activeTab.colour) || 'var(--line-strong)'}`} onclick={() => void focusPane(pid)}>
-            <span class="chip-copy"><span>{paneName(p)}</span><span class="chip-host">{machine?.host ?? 'Unknown machine'}{status ? ` · ${status}` : ''}</span></span>
+            <span class="chip-copy"><strong class="chip-host">{machine?.host ?? 'Unknown machine'}</strong><span class="chip-name">{paneName(p)}{status ? ` · ${status}` : ''}</span></span>
           </button>
         {/each}
       </div>
@@ -1048,9 +1048,11 @@
         canZoom={ids.length > 1} onsplit={dir => void splitPane(dir)} onremoteSplit={remoteMachines.length ? chooseRemoteSplit : undefined} onzoom={() => zoom()} ontheatre={() => (theatre = !theatre)} />
       {#if !template}
         {@const machine = machineById.get(activePane.host)}
-        <DeskTarget host={machine?.host ?? (ready ? 'Unknown machine' : 'Finding machine…')} dir={dirLabel(startDir)}
-          health={health?.machines.find(m => m.agentId === activePane.host)} now={healthNow}
-          unavailable={healthUnavailable || !machine?.ready} />
+        {#key activePane.host}
+          <DeskTarget host={machine?.host ?? (ready ? 'Unknown machine' : 'Finding machine…')} dir={dirLabel(startDir)}
+            health={health?.machines.find(m => m.agentId === activePane.host)} now={healthNow}
+            unavailable={healthUnavailable || !machine?.ready} />
+        {/key}
       {/if}
     {/if}
     <div class="area" id={panelId} role="tabpanel" aria-labelledby={activeTab ? `desk-tab-${activeTab.id}` : undefined}>
@@ -1234,7 +1236,8 @@
   .chips { flex: none; display: flex; gap: 6px; padding: 6px 10px; overflow-x: auto; border-bottom: 1px solid var(--line-soft); scrollbar-width: none; }
   .chip { flex: none; display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--muted); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
   .chip-copy { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.25; }
-  .chip-host { color: var(--muted); font-size: 14px; }
+  .chip-host { color: var(--ink); font-size: 14px; }
+  .chip-name { color: var(--muted); }
   .desk-back, .mobile-save { display: none; }
   .desk-back svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; }
   .mobile-save { margin: 0; padding: 4px 10px; color: var(--warn); background: var(--card); border-bottom: 1px solid var(--line-soft); font-size: 14px; }

@@ -38,10 +38,18 @@
   let desks = $state<DeskSummary[]>([]), listed = $state(false), listFailed = $state(false)
   let sessions = $state<TerminalSession[]>([]), machines = $state<TerminalMachine[]>([]), ready = $state(false)
   let health = $state<HealthResponse>(), healthNow = $state(0), healthUnavailable = $state(false)
-  let healthReadAt = 0, pollingHealth = false
+  // Agents report about every 30s. Read the controller's latest sample, without inventing new readings.
+  const HEALTH_POLL_MS = 10_000
+  let healthReadAt = 0, healthRequestedAt = -Infinity, pollingHealth = false
+  function tickHealth() {
+    if (route.kind !== 'desk' || document.visibilityState !== 'visible') return
+    const now = performance.now()
+    if (health) healthNow = health.serverNow + now - healthReadAt
+    if (now - healthRequestedAt >= HEALTH_POLL_MS) void loadHealth()
+  }
   async function loadHealth() {
-    if (route.kind !== 'desk' || pollingHealth) return
-    pollingHealth = true
+    if (route.kind !== 'desk' || document.visibilityState !== 'visible' || pollingHealth) return
+    pollingHealth = true; healthRequestedAt = performance.now()
     try {
       const next = await machineHealth(bounded())
       if (life.signal.aborted) return
@@ -103,12 +111,13 @@
       }
       deciding = false
     })
-    const poll = () => { if (document.visibilityState === 'visible') { void loadLive(); void loadDesks(); void loadHealth() } }
-    const timer = setInterval(poll, POLL_MS)
-    document.addEventListener('visibilitychange', poll)
+    const poll = () => { if (document.visibilityState === 'visible') { void loadLive(); void loadDesks() } }
+    const timer = setInterval(poll, POLL_MS), sampleTimer = setInterval(tickHealth, 1000)
+    const foreground = () => { poll(); tickHealth(); void loadHealth() }
+    document.addEventListener('visibilitychange', foreground)
     const back = () => { route = parse(); deciding = false }
     addEventListener('popstate', back)
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', poll); removeEventListener('popstate', back); life.abort() }
+    return () => { clearInterval(timer); clearInterval(sampleTimer); document.removeEventListener('visibilitychange', foreground); removeEventListener('popstate', back); life.abort() }
   })
 
   function go(next: Route, replace = false) {

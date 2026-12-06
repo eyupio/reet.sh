@@ -143,7 +143,7 @@ const api = async route => {
       const body = request.postDataJSON()
       creates.push(body)
       if (createFail.length) return route.fulfill(createFail.shift())
-      const created = { ...running(`sess-new-${creates.length}`, body.title), dir: body.dir || '/home/dev', ...(body.tool ? { tool: body.tool } : {}) }
+      const created = { ...running(`sess-new-${creates.length}`, body.title), agentId: body.agentId, dir: body.dir || '/home/dev', ...(body.tool ? { tool: body.tool } : {}) }
       sessions = [created, ...sessions]
       return route.fulfill({ status: 201, json: created })
     }
@@ -280,7 +280,10 @@ const socketStub = socket => {
       socket.onClose(() => { record.closed = true })
       // A session whose machine cannot be reached: the socket closes before it is ready.
       if (failing.has(id)) { socket.close({ code: 1011, reason: 'machine unreachable' }); return }
-      socket.send('{"type":"ready"}'); socket.send(Buffer.from('\x1b[2J\x1b[Hdev@studio:~/PROD_reet$ '))
+      const session = sessions.find(s => s.id === id)
+      const host = machines.find(m => m.agentId === session?.agentId)?.host ?? 'studio'
+      const dir = session?.dir?.replace(/^\/home\/dev/, '~') || '~/PROD_reet'
+      socket.send('{"type":"ready"}'); socket.send(Buffer.from(`\x1b[2J\x1b[Hdev@${host}:${dir}$ `))
       // A shell that turned bracketed paste on takes a pasted block as one.
       if (bracketed.has(id)) socket.send(Buffer.from('\x1b[?2004h'))
     } else if (data.type === 'resize') record?.resizes.push([data.cols, data.rows])
@@ -569,6 +572,7 @@ async function terminalTargetsPart() {
   await expect(local).toContainText('24%')
   await expect(local).toContainText('75%')
   await expect(local).toContainText('60%')
+  await expect(local).toHaveAttribute('data-state', 'Normal usage')
   const split = page.getByRole('button', { name: 'Split on another machine' })
   await split.click()
   const dialog = page.getByRole('dialog', { name: 'Split on another machine' })
@@ -594,12 +598,36 @@ async function terminalTargetsPart() {
   await expect(remote).toContainText('83%')
   await expect(remote).toContainText('Last known')
   await expect(remote).not.toContainText('24%')
+  await expect(page.locator('.desk-pane .machine[title="Machine: studio"]')).toBeVisible()
+  await expect(page.locator('.desk-pane .machine[title="Machine: db-prod"]')).toBeVisible()
+
+  // Polling changes the data without a page refresh. Samples stay scoped to the focused machine.
+  const livePage = await context.newPage()
+  livePage.on('pageerror', error => errors.push(error.message))
+  await livePage.route('**/api/**', api)
+  await livePage.routeWebSocket('**/api/v2/terminal/socket', socketStub)
+  await livePage.clock.install()
+  await livePage.goto(`${base}/desks/desk-prod`)
+  const liveBand = livePage.getByRole('region', { name: 'Terminal target and resources for db-prod' })
+  await expect(liveBand).toHaveAttribute('data-state', 'Last known')
+  resourceMachines[1] = sample(other, 'db-prod', 86, true)
+  await livePage.clock.fastForward(11_000)
+  await expect(liveBand).toHaveAttribute('data-state', 'High usage')
+  await expect(liveBand.locator('[data-level="High"] dd')).toContainText('86%')
+  resourceMachines[1] = sample(other, 'db-prod', 96, true)
+  await livePage.clock.fastForward(11_000)
+  await expect(liveBand).toHaveAttribute('data-state', 'Critical usage')
+  await expect(liveBand.locator('[data-level="Critical"] dd')).toContainText('96%')
+  await livePage.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await liveBand.locator('.meter > span').first().evaluate(el => getComputedStyle(el).transitionDuration)).toBe('0s')
+  await livePage.emulateMedia({ reducedMotion: null })
   if (shots) {
-    await page.screenshot({ path: `${shots}/desk-target-light.png` })
-    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
-    await page.screenshot({ path: `${shots}/desk-target-dark.png` })
-    await page.evaluate(() => { document.documentElement.dataset.theme = 'light' })
+    await livePage.screenshot({ path: `${shots}/desk-target-light.png` })
+    await livePage.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+    await livePage.screenshot({ path: `${shots}/desk-target-dark.png` })
+    await livePage.evaluate(() => { document.documentElement.dataset.theme = 'light' })
   }
+  await livePage.close()
   expect(errors).toEqual([])
   console.log('ok - split on another host uses a per-host folder and follows the correct resource sample')
 }
@@ -1767,7 +1795,8 @@ try {
     await pp.routeWebSocket('**/api/v2/terminal/socket', socketStub)
     await pp.goto(`${base}/desks/desk-split`)
     const chips = pp.getByRole('group', { name: 'Panes on this tab' })
-    await expect(chips.getByRole('button')).toHaveText(['alpha', 'beta', 'gamma'])
+    await expect(chips.locator('.chip-name')).toHaveText(['alpha', 'beta', 'gamma'])
+    await expect(chips.locator('.chip-host')).toHaveText(['studio', 'studio', 'studio'])
     await expect(chips.getByRole('button', { name: 'alpha' })).toHaveAttribute('aria-pressed', 'true')
     await expect(pp.locator('.desk-pane:visible')).toHaveCount(1)
     await expect(pp.locator('.desk-pane[data-pane="pane-a"]')).toBeVisible()

@@ -171,10 +171,13 @@ output, Compose, Search, Copy, Screen, Select text, Paste, Attach (where the mac
 Prompts, Skills (for an agent's pane), History and Appearance, then Split right, Split down, Zoom and Theatre view. The
 toolbar names the pane it acts on. A pane with no live terminal leaves the terminal's buttons off.
 
+A machine badge leads each pane header and phone pane chip, independently of the pane name or colour.
 The target band under the toolbar shows the focused pane's machine and current or last reported folder, with CPU,
 memory and disk utilisation from the machine's resource report. CPU and memory are OS-visible utilisation; disk is
 the agent's home filesystem. A stale sample is marked **Last known**, missing readings are not counted as zero, and
-container-scoped readings are marked **Container view**. The band does not check the filesystem of the current
+container-scoped readings are marked **Container view**. The visible desk checks for new values every 10 seconds; agents
+typically report every 30 seconds. Fresh readings are green below 80%, amber from 80%, and red from 95%, with
+text labels as well as colour. Stale readings are neutral and show their age. The band does not check the filesystem of the current
 folder or the resources of an SSH host opened inside that shell.
 
 The toolbar holds still as the focus moves between panes. The pane's name has a column of a fixed width and is cut short

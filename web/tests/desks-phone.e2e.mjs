@@ -107,7 +107,8 @@ try {
     await page.goto(`${base}/desks/desk-split`)
     await expect(page.getByRole('heading', { name: 'split desk', level: 1 })).toBeVisible()
     const chips = page.getByRole('group', { name: 'Panes on this tab' })
-    await expect(chips.getByRole('button')).toHaveText(['alphastudio', 'betastudio', 'gammastudio'])
+    await expect(chips.locator('.chip-name')).toHaveText(['alpha', 'beta', 'gamma'])
+    await expect(chips.locator('.chip-host')).toHaveText(['studio', 'studio', 'studio'])
     await expect(chips.getByRole('button', { name: 'alpha' })).toHaveAttribute('aria-pressed', 'true')
     await expect(page.locator('.desk-pane:visible')).toHaveCount(1)
     // The pane fills the width, edge to edge.
@@ -161,7 +162,7 @@ try {
     for (const name of ['beta', 'gamma', 'alpha']) await chips.getByRole('button', { name }).tap()
     // A zoomed tab shows its panes one at a time too, and keeps its zoom.
     await page.getByRole('tab', { name: 'after reboot', exact: true }).tap()
-    await expect(chips.getByRole('button')).toHaveText(['lost onestudio · Lost', 'otherstudio'])
+    await expect(chips.locator('.chip-name')).toHaveText(['lost one · Lost', 'other'])
     await chips.getByRole('button', { name: 'other' }).tap()
     await expect(page.locator('.desk-pane[data-pane="pane-l2"]')).toBeVisible()
     // A lost shell is reopened from its card, on the phone as anywhere.
@@ -226,7 +227,7 @@ try {
     await name.fill('Staging')
     await name.press('Enter')
     await expect(page.getByText('Not saved yet', { exact: true }).filter({ visible: true })).toBeVisible()
-    await expect(page.getByRole('region', { name: 'Terminal target and resources for studio' })).toContainText('No resource readings')
+    await expect(page.getByRole('region', { name: 'Terminal target and resources for studio' })).toContainText('No readings')
     if (shots) { await mkdir(shots, { recursive: true }); await page.screenshot({ path: `${shots}/desk-phone-unsaved.png` }) }
     await page.getByRole('button', { name: 'All desks' }).tap()
     await expect(page).toHaveURL(/\/desks$/)

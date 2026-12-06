@@ -16,8 +16,8 @@ What changed.
 Why. These four agents accept higher levels than reet offered. Cline, Copilot and Antigravity name them in the captured
 help; Codex has no help line and its published binary's model catalogue lists them per model.
 
-What was checked. `go test ./internal/terminalhost ./internal/terminalproto ./internal/api`, `npm run check` in `web/`
-and `web/tests/launch-options.e2e.mjs`, with a launch argv test per new level.
+What was checked. Go and web unit tests, including a launch argv test per new level, and the launch options browser
+suite (`web/tests/launch-options.e2e.mjs`), which does not start a real agent.
 
 Not checked: no real agent was run; RC-9 (each level started and confirmed in the agent's TUI) is open. A model that
 lacks a level may refuse or clamp it; the Copilot help says supported levels depend on the model.

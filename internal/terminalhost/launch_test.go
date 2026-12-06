@@ -460,24 +460,20 @@ func TestLaunchArgvClaudeEffort(t *testing.T) {
 // The levels beyond high each agent's CLI takes map to that agent's own flag.
 func TestLaunchArgvHigherEffortLevels(t *testing.T) {
 	for _, tc := range []struct {
-		tool, level string
-		flag        []string
+		tool, bin, level string
+		want             []string
 	}{
-		{"codex", "xhigh", []string{"-c", "model_reasoning_effort=xhigh"}},
-		{"codex", "max", []string{"-c", "model_reasoning_effort=max"}},
-		{"cline", "xhigh", []string{"--thinking", "xhigh"}},
-		{"copilot", "xhigh", []string{"--reasoning-effort", "xhigh"}},
-		{"copilot", "max", []string{"--reasoning-effort", "max"}},
-		{"antigravity", "xhigh", []string{"--effort", "xhigh"}},
-		{"antigravity", "max", []string{"--effort", "max"}},
+		{"codex", "codex", "xhigh", []string{"/opt/fake/bin/codex", "-c", "model_reasoning_effort=xhigh"}},
+		{"codex", "codex", "max", []string{"/opt/fake/bin/codex", "-c", "model_reasoning_effort=max"}},
+		{"cline", "cline", "xhigh", []string{"/opt/fake/bin/cline", "--auto-approve", "false", "--tui", "--thinking", "xhigh"}},
+		{"copilot", "copilot", "xhigh", []string{"/opt/fake/bin/copilot", "--no-auto-update", "--reasoning-effort", "xhigh"}},
+		{"copilot", "copilot", "max", []string{"/opt/fake/bin/copilot", "--no-auto-update", "--reasoning-effort", "max"}},
+		{"antigravity", "agy", "xhigh", []string{"/opt/fake/bin/agy", "--effort", "xhigh"}},
+		{"antigravity", "agy", "max", []string{"/opt/fake/bin/agy", "--effort", "max"}},
 	} {
-		bin := map[string]string{"antigravity": "agy"}[tc.tool]
-		if bin == "" {
-			bin = tc.tool
-		}
-		got, err := LaunchArgv(terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: tc.tool, Effort: tc.level}, fakeLookPath(bin))
-		if err != nil || !strings.Contains(strings.Join(got, " ")+" ", strings.Join(tc.flag, " ")+" ") {
-			t.Fatalf("%s %s: got %q, %v; want %q", tc.tool, tc.level, got, err, tc.flag)
+		got, err := LaunchArgv(terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: tc.tool, Effort: tc.level}, fakeLookPath(tc.bin))
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("%s %s: got %q, %v; want %q", tc.tool, tc.level, got, err, tc.want)
 		}
 	}
 }

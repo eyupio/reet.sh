@@ -361,7 +361,7 @@ func flagBlock(help, flag string) string {
 // blockHasToken reports whether value appears in block as a whole token.
 func blockHasToken(block, value string) bool {
 	for _, tok := range strings.FieldsFunc(block, func(r rune) bool { return r > 127 || !isFlagRune(byte(r)) && r != '.' }) {
-		if strings.TrimRight(tok, ".") == value {
+		if strings.TrimSuffix(tok, ".") == value {
 			return true
 		}
 	}
@@ -373,6 +373,9 @@ func TestHelpTokenMatching(t *testing.T) {
 	block := flagBlock(help, "--thinking")
 	if !blockHasToken(block, "high") || blockHasToken(block, "hig") || blockHasToken(block, "hi") {
 		t.Fatalf("token match wrong for %q", block)
+	}
+	if !blockHasToken("values: low|xhigh. Bare", "xhigh") || blockHasToken("values: xhigh.", "xhig") {
+		t.Fatal("a trailing full stop matched wrongly")
 	}
 	if blockHasToken(flagBlock(help, "--thinking-budget"), "high") || flagBlock("  --thinking-budget x", "--thinking") != "" {
 		t.Fatal("prefix flag matched")

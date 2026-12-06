@@ -504,7 +504,7 @@ func TestSwitchCarriesTheEffortTheTargetTakes(t *testing.T) {
 		{"older machine", "claude", "high", false, false, terminalproto.SessionModeTerminal, ""},
 		{"no effort on the row", "claude", "", true, false, terminalproto.SessionModeTerminal, ""},
 		{"a level the TUI has no mapping for", "claude", "ultra", true, false, terminalproto.SessionModeTerminal, ""},
-		{"valid but not mapped for the tool", "codex", "xhigh", true, false, terminalproto.SessionModeTerminal, ""},
+		{"a higher level the tool maps", "codex", "xhigh", true, false, terminalproto.SessionModeTerminal, "xhigh"},
 		{"to chat with live controls", "claude", "high", true, true, terminalproto.SessionModeChat, "high"},
 		{"to chat without live controls", "claude", "high", true, false, terminalproto.SessionModeChat, ""},
 	} {

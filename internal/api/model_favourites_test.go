@@ -385,15 +385,15 @@ func favouriteEffort(out map[string]any, tool, model string) string {
 }
 
 func TestFavouriteDefaultKeepsAChatOnlyEffort(t *testing.T) {
-	f := launchAPIFixture(t, launchCaps("codex"))
+	f := launchAPIFixture(t, launchCaps("codex", "opencode"))
 	path := favouritesPath() + "/default-effort"
-	if code, _, raw := f.do(t, f.cookie, "POST", favouritesPath(), map[string]any{"tool": "codex", "model": "gpt-5.5"}); code != 201 {
+	if code, _, raw := f.do(t, f.cookie, "POST", favouritesPath(), map[string]any{"tool": "opencode", "model": "gpt-5.5"}); code != 201 {
 		t.Fatal("star", code, raw)
 	}
-	if code, _, raw := f.do(t, f.cookie, "PUT", favouritesPath()+"/default", map[string]any{"tool": "codex", "model": "gpt-5.5"}); code != 200 {
+	if code, _, raw := f.do(t, f.cookie, "PUT", favouritesPath()+"/default", map[string]any{"tool": "opencode", "model": "gpt-5.5"}); code != 200 {
 		t.Fatal("default", code, raw)
 	}
-	if code, out, raw := f.do(t, f.cookie, "PUT", path, map[string]any{"tool": "codex", "effort": "xhigh"}); code != 200 || favouriteEffort(out, "codex", "gpt-5.5") != "xhigh" {
+	if code, out, raw := f.do(t, f.cookie, "PUT", path, map[string]any{"tool": "opencode", "effort": "xhigh"}); code != 200 || favouriteEffort(out, "opencode", "gpt-5.5") != "xhigh" {
 		t.Fatal("a chat-only effort was not kept", code, raw)
 	}
 	if code, out, raw := f.do(t, f.cookie, "PUT", path, map[string]any{"tool": "cline", "effort": "max"}); code != 422 || out["code"] != "invalid_effort" {

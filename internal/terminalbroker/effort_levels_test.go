@@ -17,14 +17,16 @@ func TestTerminalEffortLevelsNeedTheFeatureAndTheAgent(t *testing.T) {
 	}{
 		{false, "claude", "max", ErrLaunchOptionNeedsReet},
 		{true, "claude", "max", nil},
-		{true, "codex", "max", ErrLaunchOptionUnsupported},
+		{true, "codex", "max", nil},
+		{false, "codex", "xhigh", ErrLaunchOptionNeedsReet},
+		{true, "cline", "max", ErrLaunchOptionUnsupported},
 		{false, "claude", "high", nil},
 		{false, "opencode", "high", ErrLaunchOptionUnsupported},
 		// No mapping beats a missing feature: updating reet would not help.
-		{false, "codex", "max", ErrLaunchOptionUnsupported},
+		{false, "cline", "max", ErrLaunchOptionUnsupported},
 	} {
 		b, _, uid, agent := chatFixtureCaps(t, nil, func(c *terminalproto.Capabilities) {
-			c.AgentsV2, c.EffortLevels, c.Tools = true, tc.levels, []string{"claude", "codex", "opencode"}
+			c.AgentsV2, c.EffortLevels, c.Tools = true, tc.levels, []string{"claude", "cline", "codex", "opencode"}
 		})
 		_, err := b.Create(t.Context(), uid, agent, ID(), terminalproto.Create{Title: "Effort", Cols: 100, Rows: 30, Tool: tc.tool, Effort: tc.effort})
 		if tc.want == nil && err != nil || tc.want != nil && !errors.Is(err, tc.want) {

@@ -138,15 +138,18 @@ say what to record to close the signed-in gap.
 
 Codex chats use the `codex-acp` adapter (version 2.6.0 or newer, the first 2.x release probed here; the install hint names 2.13.0). Its package brings the `codex` it depends on, which is the copy a chat runs. An
 account sees the chat only after it turns it on in **Settings > Agents** (see [the gate](#gaffer-chats-still-being-verified-claude-code-and-codex)
-below). The 1.13.1 adapter was measured signed out against a loopback stand-in for the provider, so no account, network or real model was involved. A 2.x
-adapter has not been run: what it does below, and what its modes mean, was read from the source of codex-acp 2.13.0.
+below). The 1.13.1 and 2.6.0 adapters were measured signed out against a loopback stand-in for the provider, so no account, network or real model was involved
+(the mode ids, the option lists, a stored conversation and the error for an unstored one are in the probe report below). Codex 2.13.0, the version the install
+hint names, has not been run, and no turn has been run on any 2.x adapter: what each mode asks for, usage and steering below were read from the
+source of codex-acp 2.13.0.
 
 - **Approvals.** A chat starts in `read-only` ("Read only: asks before every change"), the mode that asks the most: in 2.x it is a read-only
   sandbox, and Codex asks before it edits a file or uses the network. A person may move a live chat to `workspace-write` ("Ask before
   leaving the folder": Codex changes files in the folder without asking, and asks before it writes outside it or uses the network, which is
   what `read-only` meant in 1.x) or to `agent` ("Let Codex decide": an automatic reviewer decides, so the person may not be asked). Each is
   chosen per chat, never by default, and `agent-full-access` is never offered. A chat reopened after reet restarts on the machine comes back in
-  the mode the person last chose.
+  the mode the person last chose. A machine whose reet predates these modes lists no `workspace-write`, and its adapter may be 1.x, where
+  `read-only` edits the workspace without asking; the browser words that machine's `read-only` only as "Ask before leaving the sandbox".
 - **Model.** A chosen model is applied by switching to it and reading the switch back, and the provider's request carries that model.
 - **Reasoning effort.** The values depend on the model (`ultra` is not offered on every model). A start that names a model and an effort
   (a structured create can carry one; the Start dialog's effort control for Codex comes with the terminal and web slice) applies the model
@@ -156,7 +159,8 @@ adapter has not been run: what it does below, and what its modes mean, was read 
 - **History and reconnect.** A lost chat reconnects under the same session id by loading the adapter's stored conversation (the replay is
   dropped), and a closed one can continue with its history, in the same folder, machine and account only. A conversation the adapter never
   stored is refused with its own sentence. reet reads it from `-32002` with a message that starts "Resource not found" or "Session not found",
-  or from a `-32603` that names the missing thread; which of these a 2.x `session/load` sends was not run.
+  or from a `-32603` that names the missing thread. 1.13.1 and 2.6.0 were measured sending the `-32603`; the `-32002` "Session not found" is in the
+  2.13.0 source (for other session calls), and which one its `session/load` sends was not run.
 - **Usage.** A turn's tokens come from the usage the adapter puts on the prompt's result. In 2.x that is the whole prompt (every model
   request in it, so a turn with two tool calls counts once, in full), with the input leaving out cached tokens; in 1.x it was the last
   request only. This is read from the source and not checked against a running adapter. Reasoning tokens are reported and not read.
@@ -184,7 +188,7 @@ What was measured, and where: the descriptor claims, the effort and model sweeps
 
 **Not measured:** a signed-in Codex turn (none has been run, so the chat is not on by default); whether a real model accepts or understands an
 image; the models and efforts a real account is offered (the lists above come from the adapter signed out and can differ); whether a Codex
-chat's id opens in `codex resume`; a 2.x adapter at all (its modes, its usage on a turn with tool calls and its answer for an unknown session id are read from source); typed questions (`request_user_input` is not mapped, so the descriptor reports none). The first-run
+chat's id opens in `codex resume`; a turn on any 2.x adapter, and 2.13.0 at all (what each 2.x mode asks for, usage on a turn with tool calls and `promptRequired` are read from its source; 2.6.0's mode ids and unstored-session error were measured signed out); typed questions (`request_user_input` is not mapped, so the descriptor reports none). The first-run
 [device checks](device-checks.md) say what to record to close the signed-in gap.
 
 ### Gaffer chats still being verified: Claude Code and Codex
@@ -600,7 +604,7 @@ command or file for the session. The agent's completion update and the person's 
 A structured session's header shows **Ask me** and **YOLO** for a live chat on a machine that negotiated
 `acp-approval-v1`. Switching to YOLO asks for the same per-session confirmation as a launch and passes the same gates:
 the account's Allow YOLO setting, the machine's `yolo` capability and the agent's reviewed YOLO option. The controller
-then sends `acp_mode`; the connector sets its own auto-answer for this chat and answers any card already waiting (a Codex chat is answered only in "Read only: asks before every change" and "Ask before leaving the folder", and a card in "Let Codex decide" is left to you). The
+then sends `acp_mode`; the connector sets its own auto-answer for this chat and answers any card already waiting (a Codex chat is answered only in the modes that ask the person, and a card in "Let Codex decide" is left to you). The
 store's `yolo` flag, the YOLO badge and the audit (`yolo-mode`, then one `yolo-allow` row per turn that counts the answers given in it) follow. Switching back
 to Ask me stops the auto-answer immediately. A connector older than `acp-approval-v1` reports no `acpApproval` capability,
 so the switch is not offered; terminal sessions keep the mode they launched with. A refusal is sentence-shaped and leaves

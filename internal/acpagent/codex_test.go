@@ -240,10 +240,10 @@ func TestCodexLoadsAStoredConversationInReadOnly(t *testing.T) {
 	}
 }
 
-// codex-acp 2.x answers a session it has no record of with -32002 "Session not found: <id>" (read from its source, not run); 1.x and
-// Cline say "Resource not found", and the 1.x Codex form is a -32603 naming the thread. All of them mean the same: start afresh. An
-// error that only looks like one does not.
-func TestCodexStartsAfreshOnSessionNotFound(t *testing.T) {
+// 1.13.1 and 2.6.0 answer a session they have no record of with a -32603 naming the thread (measured, signed out), and Cline with -32002
+// "Resource not found". The codex-acp 2.13.0 source also has -32002 "Session not found: <id>" (read, not run). All of them are the
+// missing stored conversation, which is refused as such so the person is told to start a new chat. An error that only looks like one is not.
+func TestCodexRefusesAsUnstoredOnSessionNotFound(t *testing.T) {
 	opts, _ := options(t, "codex-session-not-found", "2.13.0")
 	opts.Agent = CodexCandidate
 	opts.BaseEnv = append(opts.BaseEnv, codexFolderHome(t))

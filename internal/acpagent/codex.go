@@ -16,9 +16,12 @@ import (
 // account is offered its chat is the controller's per-account setting, never an
 // environment variable.
 //
-// What the modes mean below was read from the source of codex-acp 2.13.0
-// (dist/index.js, class AgentMode) and 1.13.1. No 2.x adapter has been run against
-// this profile, so none of it is measured. In 2.x:
+// What was measured and what was only read. The mode ids were measured signed
+// out on 1.13.1 and 2.6.0 (probe report, "Codex parity probes", 9 November):
+// 2.6.0 reports read-only, workspace-write, agent and agent-full-access, and each
+// reads back when set. What each mode asks for was only read, from the source of
+// codex-acp 2.13.0 (dist/index.js, class AgentMode) and 1.13.1: no turn has been
+// run on a 2.x adapter, and 2.13.0 itself has not been run at all. In 2.x:
 //   - "read-only" is a real read-only sandbox, and the person is asked before an
 //     edit or any use of the network. In 1.x the same id was an ask-for-approval
 //     mode inside a workspace-write sandbox, which is 2.x's "workspace-write".
@@ -61,9 +64,10 @@ var CodexCandidate = Spec{
 	// controller opens a chat in the first mode a descriptor lists. Never
 	// "agent-full-access".
 	ChoosableModes: []string{"read-only", "workspace-write", "agent"},
-	// Measured from codex-acp 1.13.1 (2 November 2026), and the same ids read in
-	// the 2.13.0 source (fast-mode's category there is "speed"; this row only
-	// describes it and nothing offers it). These are what the descriptor reports
+	// Measured from codex-acp 1.13.1 (2 November 2026); reasoning_effort was
+	// measured on 2.6.0 too (9 November), and the same ids are read in the 2.13.0
+	// source (fast-mode's category there is "speed"; this row only describes it
+	// and nothing offers it). These are what the descriptor reports
 	// as the chat's controls. The effort values depend on the model (probe
 	// report, "Codex parity probes"); the adapters measured on 9 November carry
 	// no effort in a model id.
@@ -81,10 +85,11 @@ var CodexCandidate = Spec{
 	// model, so a model is always applied before an effort.
 	ConfirmModelBySwitch: true,
 	// session/load reopens a stored conversation. One the adapter never stored
-	// was refused by 1.13.1 with a -32603 whose details name the thread
-	// (measured), and the connector maps it to the missing stored conversation.
-	// The 2.13.0 source also has -32002 "Session not found: <id>" and does not
-	// show which of the two its session/load gives, so both are mapped.
+	// was refused by 1.13.1 and by 2.6.0 with a -32603 whose details name the
+	// thread (measured, signed out), and the connector maps it to the missing
+	// stored conversation. The 2.13.0 source also has -32002 "Session not found:
+	// <id>", for other session calls and not shown for a v1 session/load, so that
+	// is mapped too; 2.13.0 itself has not been run.
 	Reattach: true,
 }
 

@@ -27,7 +27,7 @@ func SupportsACPModel(features string) bool {
 }
 
 // ACPAgentModeFeature lets a controller switch a live chat between the agent's
-// own modes (Codex: read-only and agent) with acp_agent_mode, and lets a machine
+// own modes (Codex: read-only, workspace-write and agent) with acp_agent_mode, and lets a machine
 // list the modes a person may choose in an agent's descriptor. A controller
 // without it never sends the message, and a connector without it refuses it.
 const ACPAgentModeFeature = "acp-agent-mode-v1"
@@ -438,7 +438,7 @@ func (ACPAgentMode) kind() string  { return "acp_agent_mode" }
 func (m ACPAgentMode) valid() bool { return ValidAgentMode(m.Mode) }
 
 // ValidAgentMode accepts the short lower-case names agents give their modes
-// ("read-only", "agent"). It is a shape check only; which modes are choosable
+// ("read-only", "workspace-write", "agent"). It is a shape check only; which modes are choosable
 // is the machine profile's decision.
 func ValidAgentMode(mode string) bool {
 	if mode == "" || len(mode) > 32 {

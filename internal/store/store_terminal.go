@@ -422,7 +422,7 @@ type TerminalSession struct {
 	LiveDir   string `json:"liveDir,omitempty"`
 	LiveDirAt int64  `json:"-"`
 	// AgentMode is the agent mode the chat is confirmed to be in (Codex:
-	// "read-only" or "agent"). Empty means the agent offers no modes or the mode
+	// "read-only", "workspace-write" or "agent"). Empty means the agent offers no modes or the mode
 	// is not known, for example after a switch it did not confirm.
 	AgentMode         string `json:"agentMode,omitempty"`
 	SeenAt            int64  `json:"-"`

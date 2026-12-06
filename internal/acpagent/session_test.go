@@ -314,7 +314,8 @@ func TestFakeACP(t *testing.T) {
 				continue
 			}
 			if scenario == "codex-session-not-found" {
-				// The form codex-acp 2.x gives a session it has no record of (sessionNotFoundRequestError in its source). Read, not run.
+				// A form in the codex-acp 2.13.0 source (sessionNotFoundRequestError), read and not run: 1.13.1 and 2.6.0 were measured giving the
+				// -32603 form (codex-no-store), and which one 2.13.0's session/load sends is not known.
 				send(map[string]any{"jsonrpc": "2.0", "id": message.ID, "error": map[string]any{"code": -32002, "message": "Session not found: " + params.SessionID, "data": map[string]any{"sessionId": params.SessionID}}})
 				continue
 			}

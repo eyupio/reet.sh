@@ -283,7 +283,7 @@ func (s *server) terminalChatModel(w http.ResponseWriter, r *http.Request) {
 }
 
 // terminalChatAgentMode moves a live chat to one of the modes its agent offers
-// (Codex: read-only or agent). The machine confirms the mode with the agent
+// (Codex: read-only, workspace-write or agent). The machine confirms the mode with the agent
 // before this answers 200.
 func (s *server) terminalChatAgentMode(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.terminalChatTarget(w, r); !ok {

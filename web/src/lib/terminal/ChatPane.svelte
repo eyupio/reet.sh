@@ -14,6 +14,7 @@
  import { defaultLabel, effortChoices, modelLabel, modelOptions, modelStatus, type MachineModels, type ModelFavourite } from '../models'
  import { modelSuggestions, validateModel } from '../agentLaunch'
  import SlotPicker, { type SlotOption } from '../launch/SlotPicker.svelte'
+ import { codexModesPredate2x } from '../launch/yoloWording'
 import Toast from '../Toast.svelte'
 import ConfirmDialog from '../ConfirmDialog.svelte'
 import Markdown from '../Markdown.svelte'
@@ -817,7 +818,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  {#if feedback}<p class="notice bad" role="alert">{feedback}</p>{/if}
  <div class="log" role="log" bind:this={log} onscroll={onScroll}>
   {#if chat.items.length === 0}
-   <div class="empty"><h3>Ask {toolName} to change this project.</h3>{#if tool === 'codex'}<p>{toolName} starts read only and asks before it changes a file. In the mode where it decides for itself it may not ask at all. Choose the approvals mode below.</p>{:else}<p>It asks before it edits a file or runs a command. Allow once for one card, or allow that command or file for the rest of this session.</p>{/if}</div>
+   <div class="empty"><h3>Ask {toolName} to change this project.</h3>{#if tool === 'codex'}<p>{#if codexModesPredate2x(agentModes)}{toolName} runs commands inside its sandbox. It asks only when it wants to leave the sandbox, and in the mode where it decides for itself it may not ask at all. Choose the approvals mode below.{:else}{toolName} starts read only and asks before it changes a file. In the mode where it decides for itself it may not ask at all. Choose the approvals mode below.{/if}</p>{:else}<p>It asks before it edits a file or runs a command. Allow once for one card, or allow that command or file for the rest of this session.</p>{/if}</div>
   {/if}
   {#each chat.items as item (item.key)}
    {#if item.kind === 'user'}

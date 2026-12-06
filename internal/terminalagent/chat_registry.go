@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -448,38 +449,51 @@ func (s *chatSupervisor) chatBinary(tool string) (acpagent.Spec, string, error) 
 // previous process stopped. The agent keeps the conversation; reet only needs
 // to start its ACP process again with session/load and the same reet session
 // id, so a controller reconnect adopts the row instead of marking it lost.
-// A chat an interrupted swap left marked is settled on its own goroutine, so
-// one that waits for tmux holds up no other.
+// Every chat an interrupted swap left marked is settled first, each on its own
+// goroutine, so none waits behind another chat's start or holds one up.
 func (s *chatSupervisor) resumePersisted() {
-	for _, rec := range s.registry.snapshot() {
+	records := s.registry.snapshot()
+	for _, rec := range records {
+		if rec.Swapping == "" {
+			continue
+		}
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return
+		}
+		s.wg.Add(1)
+		s.mu.Unlock()
+		go func() {
+			defer s.wg.Done()
+			s.settleSwap(rec)
+		}()
+	}
+	for _, rec := range records {
 		if s.ctx.Err() != nil {
 			return
 		}
-		if rec.Swapping != "" {
-			s.mu.Lock()
-			if s.closed {
-				s.mu.Unlock()
-				return
-			}
-			s.wg.Add(1)
-			s.mu.Unlock()
-			go func() {
-				defer s.wg.Done()
-				s.settleSwap(rec)
-			}()
-			continue
+		if rec.Swapping == "" {
+			s.resumeChat(rec)
 		}
-		s.resumeChat(rec)
 	}
 }
 
-// swapSettleWait bounds how long a starting connector keeps asking tmux about
-// a swap its previous process left between the two halves; swapSettlePoll is
-// the gap between asks. Variables so tests can shorten them.
+// swapSettleWait bounds how long a starting connector keeps trying when it
+// cannot read the terminal registry about a swap its previous process left
+// between the two halves; swapSettlePoll is the gap between asks. Variables
+// so tests can shorten them.
 var (
 	swapSettleWait = 60 * time.Second
 	swapSettlePoll = 500 * time.Millisecond
 )
+
+// tmuxNotInstalled reports whether no tmux is on PATH at all; a variable so
+// tests can choose.
+var tmuxNotInstalled = func() bool {
+	_, err := exec.LookPath("tmux")
+	return errors.Is(err, exec.ErrNotFound)
+}
 
 // hideSwaps keeps each session an interrupted swap left marked out of every
 // report of its terminal entry until settleSwap has decided it, as a swap in
@@ -513,29 +527,57 @@ func (s *chatSupervisor) endSettleLocked(id string) {
 // settleSwap decides a chat whose record a swap marked and never cleared: the
 // connector stopped between the swap's two halves. A TUI that runs under the
 // id keeps the session and the record goes. A TUI that is verifiably not
-// there (no entry, an ended one, which is forgotten so the id is reported
-// once, or no tmux on this machine at all) leaves the chat, which is reopened.
-// Until tmux answers it asks again, for swapSettleWait; if it never does the
-// record stays marked for the next start, at most maxChatResumeAttempts in all.
+// there (no entry, or an ended one, which is forgotten so the id is reported
+// once) leaves the chat, which is reopened.
+//
+// While tmux does not answer it keeps asking, for as long as the supervisor
+// runs: no connection can reconcile then either, so the hide changes nothing
+// the controller sees. While the terminal registry cannot be opened, listed or
+// cleaned, which a connection may still get past, it asks for swapSettleWait
+// and then leaves the record marked for the next start, at most
+// maxChatResumeAttempts in all.
 func (s *chatSupervisor) settleSwap(rec chatRecord) {
 	defer func() {
 		s.mu.Lock()
 		s.endSettleLocked(rec.ID)
 		s.mu.Unlock()
 	}()
-	deadline := time.Now().Add(swapSettleWait)
+	var shells swapSettler
+	closeShells := func() {}
+	defer func() { closeShells() }()
+	var deadline time.Time
 	for {
-		tui, known := s.swapLeftTUI(rec.ID)
-		switch {
-		case known && tui:
+		state := swapUnreadable
+		if shells == nil {
+			ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+			opened, closer, err := swapRecoveryShells(ctx, s.opts)
+			cancel()
+			switch {
+			case err == nil:
+				shells, closeShells = opened, closer
+			case s.noTUIWithout(err):
+				state = swapTUIGone
+			}
+		}
+		if shells != nil {
+			state = s.swapLeftTUI(shells, rec.ID)
+		}
+		switch state {
+		case swapTUIRuns:
 			s.registry.remove(rec.ID)
 			return
-		case known:
+		case swapTUIGone:
 			s.resumeChat(rec)
 			return
-		case time.Now().After(deadline):
-			s.registry.failed(rec.ID)
-			return
+		case swapTmuxSilent:
+			deadline = time.Time{}
+		case swapUnreadable:
+			if deadline.IsZero() {
+				deadline = time.Now().Add(swapSettleWait)
+			} else if time.Now().After(deadline) {
+				s.registry.failed(rec.ID)
+				return
+			}
 		}
 		select {
 		case <-s.ctx.Done():
@@ -545,38 +587,53 @@ func (s *chatSupervisor) settleSwap(rec chatRecord) {
 	}
 }
 
+// What one ask of the terminal manager found about an interrupted swap's TUI.
+const (
+	swapUnreadable = iota // the terminal registry could not be opened, listed or cleaned
+	swapTmuxSilent        // tmux did not answer, so the registry's states are unread
+	swapTUIRuns
+	swapTUIGone
+)
+
+// noTUIWithout reports whether a terminal manager that would not open proves
+// that no TUI runs: no terminal is set up on this connector, or no tmux is
+// installed and no tmux server's socket is there.
+func (s *chatSupervisor) noTUIWithout(err error) bool {
+	switch {
+	case errors.Is(err, terminalhost.ErrTerminalDisabled), errors.Is(err, fs.ErrNotExist):
+		return true
+	case errors.Is(err, terminalhost.ErrTmuxUnavailable):
+		// tmux -V can time out or fail mid-upgrade while a server still runs.
+		return tmuxNotInstalled() && !terminalhost.SocketActive(s.opts.Layout)
+	}
+	return false
+}
+
 // swapLeftTUI asks the terminal manager once whether the agent's TUI runs
-// under id. known is false when that cannot be verified now: tmux did not
-// answer, or the terminal registry could not be read or locked.
-func (s *chatSupervisor) swapLeftTUI(id string) (tui, known bool) {
+// under id.
+func (s *chatSupervisor) swapLeftTUI(shells swapSettler, id string) int {
 	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 	defer cancel()
-	shells, closeShells, err := swapRecoveryShells(ctx, s.opts)
-	if err != nil {
-		// Only a machine without tmux, or whose terminal was never set up, proves that no TUI runs.
-		none := errors.Is(err, terminalhost.ErrTmuxUnavailable) || errors.Is(err, terminalhost.ErrTerminalDisabled) || errors.Is(err, fs.ErrNotExist)
-		return false, none
-	}
-	defer closeShells()
+	// Any failed reconcile also fails every connection's own (conn_session.go handleReconcile).
 	answered := shells.Reconcile(ctx) == nil
 	sessions, err := shells.List(ctx)
 	if err != nil {
-		return false, false
+		return swapUnreadable
 	}
 	for _, t := range sessions {
 		switch {
 		case t.ID != id:
 		case !answered:
 			// The registry's state is not what tmux shows until a reconcile has read it.
-			return false, false
+			return swapTmuxSilent
 		case t.State.ReservesQuota():
-			return true, true
+			return swapTUIRuns
 		case shells.Forget(ctx, id) != nil:
-			return false, false
+			return swapUnreadable
 		}
 	}
 	// A swap writes its terminal entry before tmux starts it, so no entry means no TUI.
-	return false, true
+	return swapTUIGone
 }
 
 func (s *chatSupervisor) resumeChat(rec chatRecord) {
@@ -634,6 +691,12 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 	fromTUI := rec.Swapping == terminalproto.SessionModeChat
 	var restored atomic.Bool
 	restored.Store(fromTUI)
+	if fromTUI {
+		// The controller shows a chat's events only once it has adopted the
+		// row as a chat: announced before the agent starts, it may do so before
+		// the replay. Not guaranteed; a failed start is reported by ended below.
+		s.announceRunning(cs)
+	}
 	process, err := s.start(startCtx, acpagent.Options{
 		NativeTerminal: rec.Tool == "opencode",
 		Agent:          spec, Binary: binary, Dir: dir, Home: s.opts.Home, Model: rec.Model, Effort: rec.Effort, Provider: rec.Provider, Trust: rec.Trust, Resume: rec.ACPSID,

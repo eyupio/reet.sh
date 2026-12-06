@@ -1,4 +1,4 @@
-## SWITCH-STATES-1: a switch says what will stop, desks refuse chats, lists name the interface, a cut-short switch is settled (2026-12-06)
+## SWITCH-STATES-1: switch warnings, desks refuse chats, interface marks, cut-short switches settle (2026-12-06)
 
 Follow-up to the agent compatibility audit (`docs/research/agent-compatibility-audit.md`, findings SW-12, SW-14, SW-17
 and SW-18), built after the audit's own pull request was merged. This entry is extended by the later commits on the
@@ -21,11 +21,14 @@ What changed.
   resume list. A plain shell has none. The tabs and the 64 px rail are too narrow for it.
 - **A cut-short switch (SW-18).** The connector marks a switch in its own restart record (`structured-chats.json`, the
   field `swapping`, "terminal" or "chat" for the target) before it stops either side, and a failed write refuses the
-  switch before anything is stopped. On the next start `settleSwaps` decides from what tmux shows: a terminal that runs
+  switch before anything is stopped (422 `acp_unavailable` with the reason). On the next start `settleSwap` runs for
+  every marked record before the other chats reopen one by one, and decides from what tmux shows: a terminal that runs
   stays and the chat record goes; with no terminal, or an ended one, the chat opens. While tmux does not answer it asks
-  every 500 ms for up to 60 s; if it never answers the record stays marked and the next start tries again, three starts
-  in all. Only errors that prove no terminal can run (no tmux binary, terminal never set up) open the chat without
-  asking tmux. Nothing is added to the wire and the controller follows the machine through its existing reconcile.
+  every 500 ms for as long as the connector runs, keeping the session as it was and holding an end or a switch (the
+  controller retries them). When the terminal registry cannot be opened, listed or cleaned it asks for up to 60 s, then
+  leaves the record marked for the next start, three starts in all. Only proof that no terminal can run (terminal
+  never set up, or no tmux binary and no tmux server socket) opens the chat without asking tmux. Nothing is added to
+  the wire and the controller follows the machine through its existing reconcile.
 - **Usage claim.** A machine claims that it reports usage (`acpUsage`) only when its chats send both usage features,
   `acp-usage-v1` and `acp-usage-v2`.
 
@@ -34,5 +37,6 @@ the code instead); the whole Go suite and the browser suites that list sessions 
 tree of each task.
 
 Not checked. Nothing here ran against a real agent, a real tmux server stopped mid-switch, or a real reboot. A
-TUI-to-chat switch cut short by a restart can open the chat without its earlier messages on screen, because the
-controller drops chat events for a session it holds no chat for until the switch is adopted; the conversation is intact in the agent's own store.
+TUI-to-chat switch cut short by a restart can open the chat without its earlier messages and without its notice: the
+controller shows a chat's events only once it has adopted the session as a chat, and the connector announces the chat
+before the agent replays without any way to wait for that. The conversation is intact in the agent's own store.

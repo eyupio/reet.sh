@@ -428,6 +428,9 @@ func TestSessionModeEndpointRejectsBadMode(t *testing.T) {
 	}
 }
 
+// notRecorded is the machine's sentence for a switch it could not record before stopping either side.
+const notRecorded = "The machine could not save a note of the switch, so nothing was stopped. Check that its disk has room, then try again."
+
 func TestSessionModeEndpointMapsRefusals(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -461,6 +464,7 @@ func TestSessionModeEndpointMapsRefusals(t *testing.T) {
 		{name: "ended", wire: true, ends: true, target: "terminal", reply: terminalproto.SessionChanged{State: terminalproto.Exited}, status: 409, code: "session_mode_ended"},
 		{name: "no conversation", noID: true, target: "terminal", status: 409, code: "session_mode_no_conversation"},
 		{name: "yolo not allowed", yolo: true, target: "terminal", status: 403, code: "yolo_not_allowed"},
+		{name: "not recorded", wire: true, target: "terminal", reply: terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: notRecorded}, status: 422, code: "acp_unavailable"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -535,6 +539,9 @@ func TestSessionModeEndpointMapsRefusals(t *testing.T) {
 			}
 			if c.code == "session_mode_no_conversation" && out["error"] != "This session has no saved conversation yet, so it cannot move to the agent’s TUI." {
 				t.Fatalf("no conversation sentence: %s", body)
+			}
+			if c.name == "not recorded" && out["error"] != notRecorded {
+				t.Fatalf("not recorded sentence: %s", body)
 			}
 			if c.name == "trust" && out["detail"] != ".opencode/plugins/x.js" {
 				t.Fatalf("trust detail: %s", body)

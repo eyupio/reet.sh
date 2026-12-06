@@ -14,7 +14,9 @@ export function machineSkillStatus(machine: Pick<Machine, 'host'>, skills: SyncS
       return { tone: 'working', label: report.state === 'removing' ? 'Taking skills off…' : report.state === 'updating' ? 'Updating skills…' : 'Installing skills…', detail }
     case 'paused': return { tone: 'attention', label: 'Sync paused', detail: 'This machine is left alone until you resume sync.' }
     case 'offline': return { tone: 'attention', label: 'Machine offline', detail: report.waiting.length ? "Pending skills catch up when it's back." : 'Its last report does not confirm its current files.' }
-    case 'blocked': return { tone: 'attention', label: "Can't write skills here", detail: 'Allow local skill writes on this machine. Open Sync for the command.' }
+    case 'blocked':
+      if (report.blocked === 'other-enrolment') return { tone: 'attention', label: 'Another connector keeps these skills', detail: 'Another reet connector on this machine keeps this home folder. Open Sync to see what to do.' }
+      return { tone: 'attention', label: "Can't write skills here", detail: 'Allow local skill writes on this machine. Open Sync for the command.' }
     case 'needs-update': return { tone: 'attention', label: 'Update reet on this machine', detail: 'This connector needs the current skills protocol.' }
     case 'needs-newer-controller': return { tone: 'attention', label: 'Update this controller', detail: 'This machine uses a newer skills protocol.' }
     case 'failed': return { tone: 'attention', label: 'Skill sync failed', detail: report.failed.map(f => `${f.name}: ${f.detail}`).join('; ') || 'Open Sync to read the failure and retry.' }

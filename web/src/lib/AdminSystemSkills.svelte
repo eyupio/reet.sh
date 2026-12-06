@@ -19,10 +19,12 @@
     const box = editor?.getBoundingClientRect()
     if (box && (box.top < 16 || box.bottom > innerHeight)) window.scrollTo({ top: window.scrollY + box.top - 16, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   }
+  const isDefault = (id: string) => !!answer?.defaults.some(s => s.id === id)
   async function save(reset = false) {
     if (!chosen || !answer) return
     busy = true; error = ''; note = ''
-    try { answer = await (await terminalRequest('/api/v2/admin/system-skills', { method:'PUT', body:JSON.stringify({skill:chosen,version:answer.version,reset}) })).json(); chosen = null; note = reset ? 'Repository default restored. Existing work keeps the revision it selected.' : 'System skill saved. New choices use this revision; existing work keeps its selected guidance.'; await tick(); if (matchMedia('(max-width: 800px)').matches) confirmation?.scrollIntoView({block:'center'}) }
+    const restored = reset && isDefault(chosen.id)
+    try { answer = await (await terminalRequest('/api/v2/admin/system-skills', { method:'PUT', body:JSON.stringify({skill:chosen,version:answer.version,reset}) })).json(); chosen = null; note = reset ? (restored ? 'Repository default restored. Existing work keeps the revision it selected.' : 'Skill deleted. Work that already chose it keeps its text.') : 'System skill saved. New choices use this revision; existing work keeps its selected guidance.'; await tick(); if (matchMedia('(max-width: 800px)').matches) confirmation?.scrollIntoView({block:'center'}) }
     catch(e) { error = e instanceof Error ? e.message : 'The skill could not be saved.' }
     finally { busy = false }
   }
@@ -43,7 +45,7 @@
         <label>Stable ID<input bind:value={chosen.id} required pattern={'builtin:[a-z][a-z0-9-]{0,59}'} readonly={answer?.skills.some(s => s.id===chosen?.id)} placeholder="builtin:api-review"/></label>
         <label>Name<input bind:value={chosen.name} required maxlength="80"/></label>
         <label>When it helps<textarea bind:value={chosen.description} maxlength="600" rows="2"></textarea></label>
-        <label>Factory stage<select bind:value={chosen.stage}>{#each stages as stage}<option value={stage}>{stage}</option>{/each}</select></label>
+        <label>Suggest for stage<select bind:value={chosen.stage}>{#each stages as stage}<option value={stage}>{stage}</option>{/each}</select></label>
         <fieldset><legend>Also suggest during</legend><div class="stage-options">{#each stages.filter(s => s !== chosen?.stage) as stage}<label class="check"><input type="checkbox" checked={chosen.stages?.includes(stage) ?? false} onchange={event => { if(chosen) chosen.stages = event.currentTarget.checked ? [...(chosen.stages ?? []),stage] : (chosen.stages ?? []).filter(s => s !== stage) }}/>{stage}</label>{/each}</div></fieldset>
         <label>Match keywords<input bind:value={chosen.keywords} maxlength="600" disabled={!!chosen.matchPhrases?.trim()} placeholder="api endpoints contracts"/></label>
         <label>Match task phrases<input bind:value={chosen.matchPhrases} maxlength="600" placeholder="simplify the interface, remove duplicate actions"/><span class="muted">Optional. Separate phrases with commas. When present, a phrase must appear in the task and replaces keyword matching.</span></label>
@@ -55,7 +57,8 @@
         <label class="check"><input type="checkbox" bind:checked={chosen.disabled}/> Disable recommendations for this skill</label>
       </div>
       <div class="actions"><button class="btn primary" type="submit" disabled={busy} aria-busy={busy}>{busy ? 'Saving…' : 'Save skill'}</button><button class="btn quiet" type="button" onclick={() => chosen=null}>Cancel</button>
-      {#if answer?.defaults.some(s => s.id===chosen?.id)}<button class="btn quiet" type="button" disabled={busy} onclick={() => void save(true)}>Restore repo default</button>{/if}</div>
+      {#if isDefault(chosen.id)}<button class="btn quiet" type="button" disabled={busy} onclick={() => void save(true)}>Restore repo default</button>
+      {:else if answer?.skills.some(s => s.id===chosen?.id)}<button class="btn quiet danger" type="button" disabled={busy} onclick={() => void save(true)}>Delete skill</button>{/if}</div>
     </form>{:else}<div class="welcome"><h2>System guidance for every stage</h2><p>Choose a skill to inspect its instructions, change its stage or keywords, or disable it. Selected instructions are pinned to the work that uses them.</p><p>Nothing here installs a plugin, runs a command or changes an agent's permissions.</p></div>{/if}
   </section>
 </div>
@@ -74,5 +77,6 @@
   label{display:flex;flex-direction:column;gap:6px;margin-bottom:16px;font-size:14px}input,textarea,select{width:100%;box-sizing:border-box;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:10px;font:inherit}.instructions{font:14px/1.65 var(--mono,monospace);resize:vertical}.check{min-height:44px;flex-direction:row;align-items:center}.check input{width:auto}
   .actions{display:flex;flex-wrap:wrap;gap:8px;flex:none;padding:16px 24px;border-top:1px solid var(--line);background:var(--card)}h2{font-size:20px;margin-top:0}.welcome{padding:24px}.welcome p{color:var(--muted);line-height:1.7}
   @media(max-width:800px){.layout{grid-template-columns:1fr}.catalogue,.editor{position:static;max-height:none;overflow:visible;padding-right:0}.editor form{flex:none}.editor-scroll{overflow:visible;padding:16px 16px 4px}.actions{padding:16px}.welcome{padding:16px}.tools{align-items:stretch;flex-direction:column}.tools label{max-width:none}}
-  @media(pointer:coarse){.entry{min-height:44px}}
+  .danger{color:var(--bad)}
+  @media(pointer:coarse){.entry,.actions .btn{min-height:44px}}
 </style>

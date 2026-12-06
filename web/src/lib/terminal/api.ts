@@ -217,13 +217,19 @@ export async function abandonSoftwareBatch(batchId: string, signal?: AbortSignal
 export type FleetSetupItem = { agent: string; kind: string; name: string; format: string; label?: string; bytes: number }
 export type FleetSetupFile = { agent: string; kind: string; name: string; destination?: string; state: 'create' | 'merge' | 'unchanged' | 'blocked'; reason?: string; fields?: string[]; widens?: string[]; added?: string[]; removed?: string[]; truncated?: boolean; holdsCredential?: boolean }
 export type FleetSetupMachine = { agentId: string; host: string; state: 'ready' | 'unchanged' | 'excluded'; code?: string; reason?: string; widens: boolean; fingerprint?: string; files: FleetSetupFile[] }
-export type FleetSetupReview = { readId: string; expiresAt: number; source: { agentId: string; host: string; readAt: number }; items: FleetSetupItem[]; machines: FleetSetupMachine[] }
+/** A file the source machine had but did not send. `reason` is symlink, unreadable or too_large. */
+export type FleetSetupLeftOut = { agent: string; kind: string; name: string; reason: string }
+export type FleetSetupReview = { readId: string; expiresAt: number; source: { agentId: string; host: string; readAt: number; savedId?: string; savedName?: string }; items: FleetSetupItem[]; leftOut?: FleetSetupLeftOut[]; machines: FleetSetupMachine[] }
 export type FleetSetupBatchState = 'pending' | 'running' | 'stopped' | 'done' | 'abandoned'
 export type FleetSetupMember = { position: number; agentId: string; host: string; fingerprint?: string; widens: boolean; files: Pick<FleetSetupFile, 'agent' | 'kind' | 'name' | 'state' | 'reason' | 'fields' | 'widens'>[]; state: 'pending' | 'running' | 'applied' | 'failed' | 'skipped' | 'excluded'; code?: string; reason?: string; journal?: string; undoneAt?: number }
 export type FleetSetupBatch = { id: string; sourceAgentId: string; sourceHost: string; readAt: number; state: FleetSetupBatchState; widens: boolean; contentHeld: boolean; createdAt: number; updatedAt: number; members: FleetSetupMember[] }
-/** Read the source machine and review every other machine (or just `targets`). Nothing is written. */
-export async function readFleetSetup(agentId: string, targets?: string[], signal?: AbortSignal): Promise<FleetSetupReview> {
-  return (await terminalRequest('/api/v2/setup/fleet/source', { method: 'POST', body: JSON.stringify({ agentId, ...(targets ? { targets } : {}) }), signal })).json()
+/** Read the source machine and review every other machine (or just `targets`). `items`, when given, names the only files to copy. Nothing is written. */
+export async function readFleetSetup(agentId: string, targets?: string[], signal?: AbortSignal, items?: { agent: string; kind: string; name: string }[]): Promise<FleetSetupReview> {
+  return (await terminalRequest('/api/v2/setup/fleet/source', { method: 'POST', body: JSON.stringify({ agentId, ...(targets ? { targets } : {}), ...(items ? { items } : {}) }), signal })).json()
+}
+/** Review a saved setup against every machine (or just `targets`) without reading any source machine. Nothing is written. */
+export async function reviewSavedFleetSetup(savedId: string, targets?: string[], signal?: AbortSignal, items?: { agent: string; kind: string; name: string }[]): Promise<FleetSetupReview> {
+  return (await terminalRequest('/api/v2/setup/fleet/source', { method: 'POST', body: JSON.stringify({ savedId, ...(targets ? { targets } : {}), ...(items ? { items } : {}) }), signal })).json()
 }
 /** Start a batch from the review, machines in the order given. `confirm` is sent only when a machine would widen what agents may do. */
 export async function createFleetSetupBatch(requestId: string, readId: string, agents: string[], confirm?: string, signal?: AbortSignal): Promise<FleetSetupBatch> {
@@ -232,12 +238,34 @@ export async function createFleetSetupBatch(requestId: string, readId: string, a
 export async function activeFleetSetupBatch(signal?: AbortSignal): Promise<FleetSetupBatch | null> {
   return (await terminalRequest('/api/v2/setup/fleet/batches/active', { signal })).json()
 }
+/** The person's recent copies, newest first and at most 20, finished ones included, so any browser can open and undo one. */
+export async function fleetSetupBatches(signal?: AbortSignal): Promise<FleetSetupBatch[]> {
+  return (await (await terminalRequest('/api/v2/setup/fleet/batches', { signal })).json()).batches ?? []
+}
 export async function fleetSetupBatch(batchId: string, signal?: AbortSignal): Promise<FleetSetupBatch> {
   return (await terminalRequest(`/api/v2/setup/fleet/batches/${encodeURIComponent(batchId)}`, { signal })).json()
 }
 /** Steer a batch: retry or skip a failed machine, abandon between machines, or undo one applied machine from its journal. */
 export async function steerFleetSetupBatch(batchId: string, step: 'abandon' | `members/${number}/${'retry' | 'skip' | 'undo'}`, signal?: AbortSignal): Promise<FleetSetupBatch> {
   return (await terminalRequest(`/api/v2/setup/fleet/batches/${encodeURIComponent(batchId)}/${step}`, { method: 'POST', body: JSON.stringify({}), signal })).json()
+}
+/** A reviewed setup kept on the controller under a name; its text never comes back, only the names and sizes of its files. */
+/** How one machine stood the last time it was compared with a saved setup. `left_out` carries the code that says why it was not checked. */
+export type SavedFleetSetupMachine = { agentId: string; host: string; state: 'same' | 'differs' | 'left_out'; code: string; checkedAt: number }
+export type SavedFleetSetup = { id: string; name: string; sourceHost: string; readAt: number; items: FleetSetupItem[]; forNewMachines: boolean; createdAt: number; updatedAt: number; machines: SavedFleetSetupMachine[]; newMachines?: { agentId: string; host: string }[] }
+/** Keep a held review under a name. A name already in use is a 409 `setup_saved_exists` unless `replace` is true. */
+export async function saveFleetSetup(readId: string, name: string, replace = false, signal?: AbortSignal): Promise<SavedFleetSetup> {
+  return (await terminalRequest('/api/v2/setup/saved', { method: 'POST', body: JSON.stringify({ readId, name, ...(replace ? { replace: true } : {}) }), signal })).json()
+}
+export async function savedFleetSetups(signal?: AbortSignal): Promise<SavedFleetSetup[]> {
+  return (await (await terminalRequest('/api/v2/setup/saved', { signal })).json()).saved ?? []
+}
+/** Offer a saved setup to each machine as it is added. Turning one on turns the others off. */
+export async function offerSavedFleetSetup(id: string, forNewMachines: boolean, signal?: AbortSignal): Promise<SavedFleetSetup> {
+  return (await terminalRequest(`/api/v2/setup/saved/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ forNewMachines }), signal })).json()
+}
+export async function deleteSavedFleetSetup(id: string, signal?: AbortSignal): Promise<void> {
+  await terminalRequest(`/api/v2/setup/saved/${encodeURIComponent(id)}`, { method: 'DELETE', signal })
 }
 export type TerminalControllerStatus={configured:boolean;available:boolean;reason:string}
 export async function terminalControllerStatus(signal?:AbortSignal):Promise<TerminalControllerStatus>{return (await terminalRequest('/api/v2/terminal/status',{signal})).json()}
@@ -348,11 +376,17 @@ export type CommandHistoryEntry={command:string;source:CommandHistorySource;time
 export type CommandHistorySnapshot={entries:CommandHistoryEntry[];sources:{source:CommandHistorySource;available:boolean;reason?:string}[];truncated:boolean;skipped:number}
 export async function commandHistory(id:string,signal?:AbortSignal):Promise<CommandHistorySnapshot>{return(await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/command-history`,{signal:signal?AbortSignal.any([signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)})).json()}
 
-/** Add to your skills: a reet skill made Active in the library, which puts it on every machine. */
-export type SkillAdded = { name: string; status: 'active'; added: boolean }
 const withTimeout = (signal?: AbortSignal) => signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000)
-export async function addSessionSkill(sessionId: string, skillId: string, signal?: AbortSignal): Promise<SkillAdded> { return (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/skills/install`, { method: 'POST', body: JSON.stringify({ skill: skillId }), signal: withTimeout(signal) })).json() }
+/** Records that a skill row of the session's list was inserted, so the session and its project remember it. */
+export async function skillUsed(sessionId: string, skillId: string): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/skills/used`, { method: 'POST', body: JSON.stringify({ skillId }), signal: AbortSignal.timeout(15000) }) }
 export async function getSessionSkills(sessionId: string, signal?: AbortSignal): Promise<SessionSkills> { return (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/skills`, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) })).json() }
+/** The skills an agent would load on a machine before any session exists, for the start dialog. `chat` is a chat, not a terminal. */
+export async function machineSkills(agentId: string, tool: string, chat: boolean, signal?: AbortSignal, dir = ''): Promise<SessionSkills> {
+  const p = new URLSearchParams({ tool })
+  if (chat) p.set('chat', '1')
+  if (dir) p.set('dir', dir)
+  return (await terminalRequest(`/api/v2/machines/${encodeURIComponent(agentId)}/skills?${p}`, { signal: withTimeout(signal) })).json()
+}
 
 // Saved Projects, kept to read: the list, their runs and a run, and the worktree status and remove a run's worktree
 // takes. Same cookie-only requests as terminals; every call gives up after 15 seconds. Nothing here changes a Project.

@@ -16,14 +16,14 @@ reet agent run
 
 Enrollment binds the installation to its controller, actual hostname and home, and saves private credentials locally: the machine's id and its own secret, never a personal API token. After enrolment the agent authenticates with that secret alone, and it opens only the routes the agent uses (its poll, results, update stages, skills report, content observations, skill imports, private skill downloads, its own inventory scan and the private control connection); removing the machine under Machines revokes it. A machine enrolled from a signed-in browser works the same way.
 
-A personal token from `--token`, `REET_TOKEN`, an env file or the saved token still enrols, with a warning. A machine enrolled that way, and every machine enrolled before codes, keeps sending the token on the routes it uses over the controller's public address, so revoking the token cuts it off there; its private control and terminal connection checks only its id and secret, so to end that one, remove the machine or enrol it again with a code. The Machines page marks it. To give it its own credential, make an enrolment code and on the machine run:
+A personal token from `--token`, `REET_TOKEN`, an env file or the saved token still enrols, with a warning. A machine enrolled that way, and every machine enrolled before codes, sends the token on every connection it makes, public address and private connection alike, so revoking the token cuts it off everywhere; revoking any of the account's tokens reconnects such machines, and one whose token is still valid comes straight back. The Machines page marks it. To give it its own credential, make an enrolment code and on the machine run:
 
 ```sh
 reet agent enroll --again
 # Enrolment code (hidden): paste the code
 ```
 
-It is enrolled again in place: the same machine under the same name, a new secret (the old one stops working), the personal token removed from its enrolment, and no mark. Every local setting is kept exactly as it was: remote apply on or off, terminal access, projects, following moves. A refused code changes nothing. The agent is restarted, and the command ends by saying what changed; then revoke the old token under **Account → API tokens**. It never takes a personal token, and `--server`, `--env`, `--project` and `--allow-apply` are refused with it. Use `--config PATH` and `--service-prefix` as the other agent commands do.
+With `--again` it is enrolled again in place: the same machine under the same name, a new secret (the old one stops working), the personal token removed from its enrolment, and no mark. Every local setting is kept exactly as it was: remote apply on or off, terminal access, projects, following moves. A refused code changes nothing. If the machine's hostname has changed since it was enrolled, the same command keeps the enrolment and records the new hostname. Without `--again`, a code never replaces a machine that is already enrolled; choose another name or remove the old machine first. The agent is restarted, and the command ends by saying what changed; then revoke the old token under **Account → API tokens**. It never takes a personal token, and `--server`, `--env`, `--project` and `--allow-apply` are refused with it. Use `--config PATH` and `--service-prefix` as the other agent commands do.
 
 Then revoke the old personal token from **Account → API tokens** in a signed-in browser (tokens cannot be listed, made or revoked with a token). Do not copy its configuration to another machine. A running agent polls the controller and refreshes inventory; it does not start another web server. Use the installer or your process supervisor to keep it running after logout.
 
@@ -53,13 +53,15 @@ If a machine needs an update, use its update control or the normal binary upgrad
 
 ## Recover a machine copy
 
-Replacements and removals are backed up under a dated `.reet-backups` directory beside each managed skills folder. Backups are retained for 30 days. List them on the machine:
+Removals, and replacements of a copy someone edited, are backed up under a dated `.reet-backups` directory beside each managed skills folder. An update of a copy that reet installed and nobody edited leaves no backup. Backups are retained for 30 days. List them on the machine:
 
 ```sh
 reet agent restore --list
 reet agent restore skill-name
 reet agent restore skill-name --date 2026-11-19
 ```
+
+`reet agent restore` puts back a skill that reet removed. It refuses while reet's own copy of that skill is installed; to bring an edit back, use **Use this version** on the Skills page.
 
 An older job backup can also be restored with `reet agent restore --backup PATH`, using the exact path from the listing. Use the same `--config PATH` when an installation has a custom enrollment file.
 

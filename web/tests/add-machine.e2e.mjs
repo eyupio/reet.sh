@@ -32,7 +32,7 @@ await page.route('**/api/**',async route=>{
  let data={}
  if(path==='/api/v2/auth/status')data=authMode==='accounts'?{mode:'accounts',setupRequired:false,bootstrapRequired:false,user:{id:1,name:'Operator',email:'operator@example.test',role:viewer?'viewer':'owner'}}:{mode:authMode,setupRequired:false,bootstrapRequired:false}
  else if(path==='/api/v2/profile')data={profile:{theme:'system',shelfView:'list'}}
- else if(path==='/api/skills')data={skills:[],counts:{all:0,used:0}}
+ else if(path==='/api/skills')data={skills:[],counts:{all:0,active:0,archived:0}}
  else if(path==='/api/environments')data={environments:scopes,machines:machinesOf()}
  else if(path==='/api/tags')data={tags:[]}
  else if(path==='/api/v2/lists')data={lists:[],linkEnabled:false}
@@ -46,8 +46,11 @@ await page.route('**/api/**',async route=>{
  else if(path==='/api/v2/models')data={machines:[{agentId:'agent-ws',host:'workstation',state:'listed',models:[{id:'anthropic/claude-sonnet-4-5',provider:'anthropic'},{id:'openai/gpt-5',provider:'openai'}],more:false,source:'opencode models',version:'',fetchedAt:Date.now()-3*3600000,checkedAt:Date.now()-3*3600000,reason:'',sentence:''}]}
  else if(path==='/api/v2/machines/health')data={serverNow:Date.now(),machines:[]}
  else if(path==='/api/v2/setup/fleet/batches/active')data=null
+ else if(path==='/api/v2/setup/fleet/batches')data={batches:[]}
  else if(path==='/api/v2/setup/profiles')data={profiles:[]}
  else if(path==='/api/v2/machines/agent-ws/models')data={machines:[]}
+ // Read once the new machine is ready, to offer the saved setup; this account has none.
+ else if(path==='/api/v2/setup/saved')data={saved:[]}
  else if(path==='/api/v2/terminal/machines')data={machines:terminalMachines}
  // Machines reads the server's terminal status for a writer in accounts mode: the first-terminal checklist moved here from
  // Control when Control was folded into Home and Machines (R4, PR H). A viewer and the legacy modes never read it (checked
@@ -176,6 +179,7 @@ const addButton=()=>page.getByRole('button',{name:'Add a machine',exact:true})
 const parts=dialog=>({
  name:dialog.getByLabel('Machine name',{exact:true}),
  commands:dialog.locator('pre.commands'),
+ sessions:dialog.getByLabel('Also let reet start sessions on this machine',{exact:true}),
  status:dialog.locator('.join-status'),
  use:name=>dialog.getByRole('button',{name:`Done, show ${name}`,exact:true}),
  anyUse:dialog.getByRole('button',{name:/^Done, show /}),
@@ -352,6 +356,14 @@ try{
  await dialog.getByRole('button',{name:'Copy commands'}).click()
  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(block('studio'))
  await commandsAre(p,'studio')
+ // The box is off to begin with and the command is as it was. Ticked, the command ends --terminal; unticked, it is back.
+ await expect(p.sessions).not.toBeChecked()
+ await expect(dialog.getByText('Needs tmux 3.2 or newer. Turn it off on the machine with reet agent terminal disable.')).toBeVisible()
+ await p.sessions.check()
+ await expect.poll(()=>p.commands.textContent()).toBe(block('studio')+' --terminal')
+ await capture(dialog,'sessions-on')
+ await p.sessions.uncheck()
+ await commandsAre(p,'studio')
  // Closing and reopening does not show the old code.
  await closeDialog(dialog)
  {
@@ -405,8 +417,15 @@ try{
  scopes.push(scope('studio'))
  await expect(p.status).toContainText('Ready')
  await expect(p.status).toContainText('Active skills follow your library automatically.')
+ await expect(p.status).toContainText('To start sessions on this machine later, run reet agent terminal setup on it.')
  await expect(p.use('studio')).toBeVisible()
  await words(dialog)
+ await p.sessions.check()
+ await expect(p.status).toContainText('Sessions are allowed on this machine. Install your agents there and sign in to them.')
+ await expect(p.status).not.toContainText('later, run reet agent terminal setup')
+ await expect.poll(()=>p.commands.textContent()).toBe(block('studio')+' --terminal')
+ await capture(dialog,'sessions-ready')
+ await p.sessions.uncheck()
 
  // A scan ages: the state is judged against the clock as it is when asked, not as it was when the dialog opened. (Moving the
  // clock on this far also passes the watch cap, which is why Check again is pressed before it moves back.)

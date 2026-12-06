@@ -36,7 +36,6 @@ func TestSyncAPIAndIncompleteScan(t *testing.T) {
 	scan("server", `[]`, `[]`)
 	var state struct {
 		Environments []store.SyncEnvironment
-		Targets      []any
 	}
 	code, body := doClient(t, client, srv, "GET", "/api/v2/sync", "", "X-Reet-Token", "tok")
 	if code != 200 {
@@ -49,9 +48,9 @@ func TestSyncAPIAndIncompleteScan(t *testing.T) {
 			source = env.ID
 		}
 	}
-	// Sync targets are gone: the state keeps the key, empty, and saving one is
-	// answered as gone, saying what took its place.
-	if state.Targets == nil || len(state.Targets) != 0 {
+	// Sync targets are gone: the state carries neither targets nor runs, and
+	// saving one is answered as gone, saying what took its place.
+	if strings.Contains(body, `"targets"`) || strings.Contains(body, `"runs"`) {
 		t.Fatalf("targets: %s", body)
 	}
 	if code, body = doClient(t, client, srv, "PUT", "/api/v2/sync", `{"sourceId":"`+source+`","targetId":"x"}`, "X-Reet-Token", "tok"); code != 410 || !strings.Contains(body, "every machine follows your library") {
@@ -78,16 +77,16 @@ func TestLocalScanErrorPreservesInventoryAndShelfIntent(t *testing.T) {
 	srv := newSrv(t, deadFetcher(t), "")
 	good := `{"prune":true,"machine":{"host":"laptop"},"items":[{"name":"one","source":"a/b","host":"laptop","agent":"agents"}],"environments":[{"host":"laptop","agent":"agents","skills":["one"]}]}`
 	// A scan only joins skills the library has.
-	if code, b := do(t, srv, "POST", "/api/skills", `{"input":"a/b/one","used":true}`); code != 200 {
+	if code, b := do(t, srv, "POST", "/api/skills", `{"input":"a/b/one","status":"active"}`); code != 200 {
 		t.Fatal(b)
 	}
 	if code, b := do(t, srv, "POST", "/api/import", good); code != 200 {
 		t.Fatal(b)
 	}
-	do(t, srv, "PATCH", "/api/skill", `{"id":"a/b/one","used":false,"notes":"keep"}`)
+	do(t, srv, "PATCH", "/api/skill", `{"id":"a/b/one","notes":"keep"}`)
 	do(t, srv, "POST", "/api/import", good)
 	sk := list(t, srv, "").Skills[0]
-	if sk.Used || sk.Notes != "keep" {
+	if sk.Status != store.SkillActive || sk.Notes != "keep" {
 		t.Fatal("scan overwrote user intent")
 	}
 	bad := `{"prune":true,"machine":{"host":"laptop"},"items":[],"environments":[{"host":"laptop","agent":"agents","skills":[],"errors":["permission denied"]}]}`

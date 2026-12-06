@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -117,21 +116,6 @@ func (s *Store) SyncJobsFor(uid int64) ([]SyncJob, error) {
 		out = append(out, j)
 	}
 	return out, rows.Err()
-}
-
-// QueueSyncJob is refused for every machine: it follows the library and
-// checks its skills on every poll, so there is no job to queue. An update is
-// queued with QueueAgentUpdate.
-func (s *Store) QueueSyncJob(uid int64, agentID, kind string) (SyncJob, error) {
-	var host string
-	if err := s.db.QueryRow(`SELECT host FROM sync_agents WHERE id=? AND user_id=?`, agentID, uid).Scan(&host); err != nil {
-		return SyncJob{}, ErrNotFound
-	}
-	host, err := s.ResolveMachineHostFor(uid, host)
-	if err != nil {
-		return SyncJob{}, err
-	}
-	return SyncJob{}, fmt.Errorf("%s follows your library; its skills are checked on every poll, so there's nothing to scan.", host)
 }
 
 // ControlSyncJob cancels a job that has not started.

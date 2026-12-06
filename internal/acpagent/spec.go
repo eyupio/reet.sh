@@ -195,8 +195,21 @@ var ClaudeSessionMeta = map[string]any{
 }
 
 // sessionRequest builds the session/new or session/load call for a launch.
-func sessionRequest(spec Spec, dir, resume string) (string, map[string]any) {
-	method, params := "session/new", map[string]any{"cwd": dir, "mcpServers": []any{}}
+// mcp is reet's own MCP server for the chat, or nil; httpMCP is the agent's
+// initialize answer agentCapabilities.mcpCapabilities.http. The server is
+// listed only when both are there: an agent that did not say it takes an HTTP
+// server is given none, as before.
+func sessionRequest(spec Spec, dir, resume string, mcp *terminalproto.SessionMCP, httpMCP bool) (string, map[string]any) {
+	servers := []any{}
+	if mcp != nil && httpMCP {
+		servers = append(servers, map[string]any{
+			"type":    "http",
+			"name":    "reet",
+			"url":     mcp.URL,
+			"headers": []map[string]string{{"name": "Authorization", "value": "Bearer " + mcp.Token}},
+		})
+	}
+	method, params := "session/new", map[string]any{"cwd": dir, "mcpServers": servers}
 	if resume != "" {
 		method = "session/load"
 		params["sessionId"] = resume

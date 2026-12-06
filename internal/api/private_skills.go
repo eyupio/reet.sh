@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/eyupio/reet.sh/internal/skillimport"
 	"github.com/eyupio/reet.sh/internal/store"
 )
 
@@ -17,7 +18,8 @@ func (s *server) privateSkillAccess(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		validAccount := s.authMode == AuthAccounts && s.uid(r) > 0
+		machine := s.machineSkillRequest(r)
+		validAccount := s.uid(r) > 0 && (s.authMode == AuthAccounts || machine)
 		if !validAccount || s.role(r) == "viewer" {
 			writeErr(w, 403, "Private skill content requires an active account with a write role.")
 			return
@@ -27,13 +29,38 @@ func (s *server) privateSkillAccess(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		sameOrigin := r.Header.Get("Origin") != "" && s.privateSkillSameOrigin(r)
-		noToken := r.Method != http.MethodGet && requestToken(r) == "" && !machineAuthenticated(r)
+		noToken := r.Method != http.MethodGet && requestToken(r) == "" && !machineAuthenticated(r) && !machine
 		if noToken && !sameOrigin {
 			writeErr(w, 403, "Private skill writes require a same-origin browser request or personal API token.")
 			return
 		}
 		next(w, r)
 	}
+}
+
+// machineSkillRequest reports whether an enrolled machine, and not a browser,
+// made the request: one of the machine routes, carrying the id and secret of a
+// machine of the account the request is made as. With accounts the sign-in
+// layer has already proved it; with no sign-in or one shared token there is no
+// account to prove it, so the machine's own secret is checked here.
+func (s *server) machineSkillRequest(r *http.Request) bool {
+	if !machineRoute(r) {
+		return false
+	}
+	if machineAuthenticated(r) {
+		return true
+	}
+	if s.authMode == AuthAccounts {
+		// A request that is not a bare machine has a person's credential on
+		// it; the machine's headers do not turn that into the machine.
+		return false
+	}
+	id, key := r.Header.Get("X-Reet-Agent"), r.Header.Get("X-Reet-Agent-Key")
+	if id == "" || key == "" {
+		return false
+	}
+	_, err := s.st.AuthenticateSyncAgentBuild(s.uid(r), id, key, r.Header.Get("X-Reet-Version"), r.Header.Get("X-Reet-Commit"))
+	return err == nil
 }
 func (s *server) privateSkillSameOrigin(r *http.Request) bool {
 	origin, err := url.Parse(r.Header.Get("Origin"))
@@ -49,7 +76,10 @@ func (s *server) registerPrivateSkillRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/skill-bundles/{bundle}/revisions/{revision}", s.privateSkillAccess(s.privateSkillRevision))
 }
 func privateSkillError(w http.ResponseWriter, err error) {
+	var blocked *skillimport.BlockedError
 	switch {
+	case errors.As(err, &blocked):
+		writeErr(w, 400, store.RefusedFileSentence(blocked.Path, blocked.Reason))
 	case errors.Is(err, store.ErrPrivateSkillInvalid):
 		writeErr(w, 400, "Invalid private content revision. Supply a request ID, explicit expected base, matching name, valid content for its item type and bounded portable file paths.")
 	case errors.Is(err, store.ErrPrivateSkillMissing):
@@ -104,6 +134,12 @@ func (s *server) privateSkillSave(w http.ResponseWriter, r *http.Request) {
 	d.DisallowUnknownFields()
 	if d.Decode(&in) != nil || d.Decode(new(any)) != io.EOF {
 		writeErr(w, 400, "Invalid or oversized private skill request.")
+		return
+	}
+	switch in.Origin.Kind {
+	case "", "user", "fork", "import":
+	default:
+		privateSkillError(w, store.ErrPrivateSkillInvalid)
 		return
 	}
 	id := r.PathValue("bundle")

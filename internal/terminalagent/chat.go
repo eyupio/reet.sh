@@ -601,6 +601,9 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 	}
 	process, err := h.sup.start(startCtx, acpagent.Options{
 		Agent: spec, NativeTerminal: in.Tool == "opencode", Binary: binary, Dir: dir, Home: h.sup.opts.Home, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Trust: in.Trust, Resume: in.ResumeACP,
+		// reet's own MCP server, held only in memory for this start: a
+		// reattach or a swap builds its create without it.
+		MCP:     in.MCP,
 		BaseEnv: os.Environ(),
 		// Start calls OnReady after the replay and before its own closes of
 		// interrupted tool calls and its first idle status, which the

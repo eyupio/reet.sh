@@ -843,3 +843,39 @@ func TestUsageCarriesReasoningTokensAndReplacesTheCost(t *testing.T) {
 		t.Fatalf("a report with no cost changed it: %+v", u)
 	}
 }
+
+func TestChatEventsAndUsageFromAnotherMachineAreDropped(t *testing.T) {
+	b, p, uid, agent := chatFixture(t)
+	s := chatSession(t, b, uid, agent)
+	_, _, sub, cancel := b.SubscribeChat(uid, s.ID)
+	defer cancel()
+	send := func(from *Peer, body terminalproto.Body) {
+		_ = from.Receive(terminalproto.Message{Version: 1, RequestID: ID(), SessionID: s.ID, Generation: from.Generation, Body: body})
+	}
+	send(p, &terminalproto.ACPEvent{Kind: "agent", MessageID: "msg_1", Text: "mine"})
+	select {
+	case event := <-sub:
+		if event.Text != "mine" {
+			t.Fatalf("the session's own machine: %+v", event.ACPEvent)
+		}
+	default:
+		t.Fatal("the session's own machine was not heard")
+	}
+	send(p, &terminalproto.ACPEvent{Kind: "usage", Usage: &terminalproto.ACPUsage{InputTokens: 3}})
+	other, _, _ := b.st.EnrollSyncAgent(uid, "other", "test")
+	record, _ := b.st.BeginRemoteConnectionFor(uid, other.ID, ID(), terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "test", HealthEnabled: true, TerminalEnabled: true, TerminalControl: true, Readiness: terminalproto.Ready})
+	q, err := b.Connect(uid, other.ID, record.Generation, true, func(context.Context, terminalproto.Message) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	send(q, &terminalproto.ACPEvent{Kind: "usage", Usage: &terminalproto.ACPUsage{InputTokens: 7}})
+	if got, _ := b.st.TerminalSessionUsageFor(uid, s.ID); got.InputTokens != 3 {
+		t.Errorf("input tokens = %d, want 3: another machine's usage was counted", got.InputTokens)
+	}
+	send(q, &terminalproto.ACPEvent{Kind: "agent", MessageID: "msg_x", Text: "not mine"})
+	select {
+	case event := <-sub:
+		t.Errorf("another machine's event was published: %q", event.Text)
+	default:
+	}
+}

@@ -266,6 +266,8 @@ func TestSkillsEndToEnd(t *testing.T) {
 	if err = os.WriteFile(edited, []byte("---\nname: cq\ndescription: Made on this machine\n---\nAsk sharper questions.\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	// The edit has been still for longer than a minute.
+	dateTree(t, filepath.Dir(edited), time.Now().Add(-2*time.Minute))
 	cycle(laptop)
 	if folderDigest(t, filepath.Join(laptop.skills(), "cq")) != before || laptop.backups(t, "cq") != 1 {
 		t.Fatalf("step 5b: the edit was not backed up and replaced: backups=%d", laptop.backups(t, "cq"))
@@ -357,4 +359,159 @@ func agentTestRequest(t *testing.T, server, method, path, body string) (int, str
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(b)
+}
+
+// TestMachinesInstallSkillsWithoutAccounts runs the install path in the two
+// sign-in modes that have no accounts: the machine fetches its skills with its
+// own secret (and, with a shared token, that token), while the browser's
+// private skill routes stay closed.
+func TestMachinesInstallSkillsWithoutAccounts(t *testing.T) {
+	for _, mode := range []api.AuthMode{api.AuthNone, api.AuthToken} {
+		t.Run(string(mode), func(t *testing.T) {
+			token := ""
+			if mode == api.AuthToken {
+				token = "e2e-owner"
+			}
+			t.Setenv("REET_TOKEN", token)
+			t.Setenv("XDG_CONFIG_HOME", "")
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			st, err := storetest.Open(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			uid, _ := st.DefaultOwner()
+			dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "offline", 500) }))
+			settled := func() time.Time { return time.Now().Add(-store.SkillGrace - time.Second) }
+			h := api.New(st, meta.Fetcher{Client: dead.Client(), PageBase: dead.URL + "/", APIBase: dead.URL}, token, api.WithAuthMode(mode), api.WithSkillFetcher(e2eFetcher{}), api.WithSkillClock(settled))
+			srv := httptest.NewServer(h)
+			t.Cleanup(func() { srv.Close(); h.Close(); st.Close(); dead.Close() })
+
+			home := t.TempDir()
+			config := filepath.Join(home, ".config", "reet", "agent.json")
+			t.Setenv("HOME", home)
+			if err := RunAgent([]string{"enroll", "--server", srv.URL, "--token", "e2e-owner", "--env", "studio", "--config", config, "--allow-apply", "--skip-terminal-setup"}, io.Discard, "test"); err != nil {
+				t.Fatal(err)
+			}
+			code, body := agentTestRequest(t, srv.URL, "POST", "/api/skills", `{"input":"https://www.skills.sh/vercel-labs/skills/find-skills"}`)
+			if code != 200 {
+				t.Fatalf("add: %d %s", code, body)
+			}
+			var item string
+			for deadline := time.Now().Add(10 * time.Second); item == ""; {
+				d, err := st.DesiredSkillsFor(uid, time.Now())
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, a := range d.Active {
+					if a.Name == "find-skills" {
+						item = a.Item
+					}
+				}
+				if item == "" && time.Now().After(deadline) {
+					t.Fatalf("the controller never got the skill's files: %+v", d)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if err := RunAgent([]string{"run", "--once", "--config", config}, io.Discard, "test"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(filepath.Join(home, ".agents", "skills", "find-skills", "SKILL.md")); err != nil {
+				t.Fatal("not installed:", err)
+			}
+			if h, _ := st.SkillHealthFor(uid, time.Now()); h[item].State != "ok" {
+				t.Fatalf("health %+v", h[item])
+			}
+			if code, _ := agentTestRequest(t, srv.URL, "GET", "/api/v2/skill-bundles", ""); code != 403 {
+				t.Fatal("the browser route opened:", code)
+			}
+		})
+	}
+}
+
+// TestKeepAgainAfterDeleteTakesTheNewCopy keeps a skill found on a machine,
+// deletes it, and keeps a different skill of the same name: the machine is
+// asked for its files a second time and reet ends up with the new ones.
+func TestKeepAgainAfterDeleteTakesTheNewCopy(t *testing.T) {
+	t.Setenv("REET_TOKEN", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	st, err := storetest.Open(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, _ := st.DefaultOwner()
+	if _, err = st.CreateAPIToken(uid, "owner", auth.HashToken("e2e-owner")); err != nil {
+		t.Fatal(err)
+	}
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "offline", 500) }))
+	settled := func() time.Time { return time.Now().Add(-store.SkillGrace - time.Second) }
+	h := api.New(st, meta.Fetcher{Client: dead.Client(), PageBase: dead.URL + "/", APIBase: dead.URL}, "", api.WithAuthMode(api.AuthAccounts), api.WithSkillFetcher(e2eFetcher{}), api.WithSkillClock(settled))
+	srv := httptest.NewServer(h)
+	t.Cleanup(func() { srv.Close(); h.Close(); st.Close(); dead.Close() })
+
+	m := e2eMachine{name: "studio", home: t.TempDir()}
+	m.config = filepath.Join(m.home, ".config", "reet", "agent.json")
+	t.Setenv("HOME", m.home)
+	if err = RunAgent([]string{"enroll", "--server", srv.URL, "--token", "e2e-owner", "--env", "studio", "--config", m.config, "--allow-apply", "--skip-terminal-setup"}, io.Discard, "test"); err != nil {
+		t.Fatal(err)
+	}
+	cycle := func(n int) {
+		t.Helper()
+		for range n {
+			if err := RunAgent([]string{"run", "--once", "--config", m.config}, io.Discard, "test"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write := func(text string) {
+		t.Helper()
+		dir := filepath.Join(m.skills(), "cq")
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: cq\ndescription: Made on this machine\n---\n"+text+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post := func(path, body string) {
+		t.Helper()
+		if code, out := agentTestRequest(t, srv.URL, "POST", path, body); code/100 != 2 {
+			t.Fatalf("POST %s: %d %s", path, code, out)
+		}
+	}
+	// keep asks for cq and cycles until reet lists it, returning its item.
+	keep := func(rounds int) string {
+		t.Helper()
+		post("/api/v2/skills/new", `{"names":["cq"],"action":"keep"}`)
+		for range rounds {
+			cycle(1)
+			d, err := st.DesiredSkillsFor(uid, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, a := range d.Active {
+				if a.Name == "cq" {
+					return a.Item
+				}
+			}
+		}
+		return ""
+	}
+	write("First version.")
+	cycle(1)
+	first := keep(8)
+	if first == "" {
+		t.Fatal("the first Keep never got the machine's files")
+	}
+	post("/api/v2/skills/delete", `{"ids":["`+first+`"]}`)
+	cycle(3)
+	write("Second, different version.")
+	cycle(1)
+	second := keep(8)
+	if second == "" {
+		t.Fatal("the second Keep never got the machine's files")
+	}
+	if needs, _ := st.SkillsNeedingCopyFor(uid); len(needs) != 0 {
+		t.Fatalf("still copying: %+v", needs)
+	}
 }

@@ -127,16 +127,26 @@ func (s *Store) PruneEmptyServerEnvironmentsFor(userID int64, days int) (int64, 
 	return res.RowsAffected()
 }
 
-func (s *Store) autoPruneServerEnvironments(userID int64) {
+// ServerPruneDays is how many days an empty reet-server report is kept: the
+// stored setting, or 1 when it was never set. A stored 0 stays 0 (kept for ever).
+func (s *Store) ServerPruneDays() int {
 	raw, err := s.GetSetting("prune_server_environments_days")
 	if err != nil {
-		return
+		return 0
 	}
-	days, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || days <= 0 {
-		return
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 1
 	}
-	_, _ = s.PruneEmptyServerEnvironmentsFor(userID, days)
+	days, err := strconv.Atoi(raw)
+	if err != nil || days < 0 {
+		return 0
+	}
+	return days
+}
+
+func (s *Store) autoPruneServerEnvironments(userID int64) {
+	_, _ = s.PruneEmptyServerEnvironmentsFor(userID, s.ServerPruneDays())
 }
 
 // MatchShelfSkillFor resolves an exact ID or a display name/slug. It returns
@@ -563,6 +573,19 @@ func (s *Store) FindDuplicatesFor(userID int64) ([]DuplicateGroup, error) {
 		}
 		if len(ids) < 2 {
 			return
+		}
+		// Rows that are already one library item are not duplicates.
+		if item := members[0].LibraryItemID; item != "" {
+			one := true
+			for _, sk := range members {
+				if sk.LibraryItemID != item {
+					one = false
+					break
+				}
+			}
+			if one {
+				return
+			}
 		}
 		sort.Strings(ids)
 		signature := strings.Join(ids, "\x00")

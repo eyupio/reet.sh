@@ -176,3 +176,62 @@ func FuzzJSONCPreservesStrictJSON(f *testing.F) {
 		}
 	})
 }
+
+func TestOrderedJSONKeepsTheOriginalKeyOrder(t *testing.T) {
+	original := []byte(`{"zebra":1,"nest":{"b":1,"a":{"y":1,"x":2}},"list":[{"q":1,"p":2}],"gone":true,"mid":3}`)
+	content := map[string]any{
+		"mid":   3,
+		"zebra": 1,
+		"nest":  map[string]any{"a": map[string]any{"x": 2, "y": 1, "new": 0}, "b": 1, "c": 5},
+		"list":  []any{map[string]any{"p": 2, "q": 1}},
+		"beta":  1, "alpha": 2,
+	}
+	out, err := orderedJSON(original, "json", content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(out)
+	var after int
+	for _, part := range []string{`"zebra"`, `"nest"`, `"b"`, `"a"`, `"y"`, `"x"`, `"new"`, `"c"`, `"list"`, `"mid"`, `"alpha"`, `"beta"`} {
+		i := strings.Index(text, part)
+		if i < 0 || i < after {
+			t.Fatalf("%s out of order in:\n%s", part, text)
+		}
+		after = i
+	}
+	if strings.Contains(text, "gone") {
+		t.Fatalf("a key absent from content was kept:\n%s", text)
+	}
+	if !strings.HasSuffix(text, "}\n") || !strings.Contains(text, "\n  \"zebra\": 1") {
+		t.Fatalf("not indented by two spaces with a final newline:\n%q", text)
+	}
+	back, err := parseSource(out, "json")
+	if err != nil || !reflect.DeepEqual(sortedKeys(back), sortedKeys(content)) {
+		t.Fatalf("round trip: %v %v", back, err)
+	}
+}
+
+func TestOrderedJSONReadsJSONCAndDropsComments(t *testing.T) {
+	original := []byte("{\n  // note\n  \"zed\": 1, /* x */\n  \"abc\": [1, 2,],\n}")
+	out, err := orderedJSON(original, "jsonc", map[string]any{"abc": []any{3.0, 1.0}, "zed": 2, "new": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(out)
+	if strings.Contains(text, "note") || strings.Contains(text, "/*") {
+		t.Fatalf("comments kept:\n%s", text)
+	}
+	if !(strings.Index(text, `"zed"`) < strings.Index(text, `"abc"`) && strings.Index(text, `"abc"`) < strings.Index(text, `"new"`)) {
+		t.Fatalf("order:\n%s", text)
+	}
+	// Arrays are written as content gives them.
+	if !strings.Contains(text, "3,\n    1\n") {
+		t.Fatalf("array reordered:\n%s", text)
+	}
+}
+
+func TestOrderedJSONRefusesAnOriginalItCannotRead(t *testing.T) {
+	if _, err := orderedJSON([]byte(`{"a":`), "json", map[string]any{"a": 1}); err == nil {
+		t.Fatal("a broken original was accepted")
+	}
+}

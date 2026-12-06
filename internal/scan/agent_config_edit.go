@@ -25,6 +25,11 @@ var configEditWait = 10 * time.Second
 // following a move) never write back a copy read before the other's change.
 // Where the platform has no private file lock it edits without one.
 func editAgentConfig(config string, edit func(*agentConfig) error) error {
+	return editAgentConfigFrom(config, loadAgentConfig, edit)
+}
+
+// editAgentConfigFrom is editAgentConfig reading the enrolment with load.
+func editAgentConfigFrom(config string, load func(string) (agentConfig, error), edit func(*agentConfig) error) error {
 	deadline := time.Now().Add(configEditWait)
 	for {
 		lock, err := filelock.Acquire(config + ".edit.lock")
@@ -43,7 +48,7 @@ func editAgentConfig(config string, edit func(*agentConfig) error) error {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	c, err := loadAgentConfig(config)
+	c, err := load(config)
 	if err != nil {
 		return err
 	}

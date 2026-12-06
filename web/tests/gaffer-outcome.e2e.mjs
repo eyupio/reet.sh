@@ -295,9 +295,11 @@ try {
       expect(f.box.writes).toEqual([`POST /api/v2/gaffer/providers/${pid}/plan`])
       await expect(approve).toHaveText('Approve and start 3 pipelines');await approve.click()
       // The browser hands the approved plan to the controller once, and from then on only reads its progress.
-      await expect(outcome.getByRole('status')).toHaveText(/^Starting session \d of 3\. The controller carries on if you close this\.$/)
+      // The plan's skills line is a status too while it reads, so name the progress line.
+      const progress=outcome.getByRole('status').filter({hasText:/Starting session|not started/})
+      await expect(progress).toHaveText(/^Starting session \d of 3\. The controller carries on if you close this\.$/)
       await expect(outcome.getByRole('button',{name:'Close and let it run',exact:true})).toBeVisible()
-      await expect(outcome.getByRole('status')).toHaveText('1 started and followed, 1 started but not followed yet, 1 not started.',{timeout:20000})
+      await expect(progress).toHaveText('1 started and followed, 1 started but not followed yet, 1 not started.',{timeout:20000})
       const results=outcome.getByRole('list',{name:'Outcome sessions',exact:true}).getByRole('listitem')
       await expect(results).toHaveCount(3)
       await expect(results.nth(0)).toHaveText(/^Export API\s*Started and followed\. Gaffer waits for its first progress\.\s*Open session$/)
@@ -399,7 +401,7 @@ try {
       await outcome.getByRole('button',{name:'Approve and start 2 pipelines',exact:true}).click()
       expect(f.box.approved[0]).toMatchObject({tool:'opencode',trust:true,yolo:true,autoReport:true,model:'',autoMerge:true})
       expect(f.box.approved[0].sessions[0].stages.every(stage=>stage.tool==='opencode'&&!stage.effort)).toBe(true)
-      await expect(outcome.getByRole('status')).toHaveText('Starting session 1 of 2. The controller carries on if you close this.')
+      await expect(outcome.getByRole('status').filter({hasText:'Starting session'})).toHaveText('Starting session 1 of 2. The controller carries on if you close this.')
       await outcome.getByRole('button',{name:'Close and let it run',exact:true}).click();await expect(outcome).toHaveCount(0)
       // Nothing waits yet, so the first pipeline working is open beside the list; its outcome's menu stops the starting.
       const page=w.page,detail=page.locator('.pane')

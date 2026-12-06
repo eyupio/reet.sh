@@ -175,7 +175,7 @@ try {
   if (run('admin')) {
     const now = Date.now()
     const { context, page, errors } = await open({ routes: {
-      '/api/admin/status': { version: 'v1.4.2', commit: 'fixture', db: { path: '/data/reet.db', size: 1024 }, counts: { all: 0, liked: 0, bookmarked: 0, used: 0 }, stages: { use: 0, try: 0, shelf: 0 }, environments: [], events: [], skillsSh: true, metaLastOK: '', metaLastError: '', topics: { lastSynced: '', lastError: '' }, settings: { refreshEnabled: true, topicsEnabled: true, linkListsEnabled: false, rollupIndividual: true, pruneServerEnvironmentsDays: 0, instanceName: 'Test' } },
+      '/api/admin/status': { version: 'v1.4.2', commit: 'fixture', db: { path: '/data/reet.db', size: 1024 }, counts: { all: 0, liked: 0, active: 0, archived: 0 }, environments: [], events: [], skillsSh: true, metaLastOK: '', metaLastError: '', topics: { lastSynced: '', lastError: '' }, settings: { refreshEnabled: true, topicsEnabled: true, linkListsEnabled: false, rollupIndividual: true, pruneServerEnvironmentsDays: 0, instanceName: 'Test' } },
       '/api/v2/admin/users': { users: [{ id: 1, name: 'Sam', email: 'sam@example.test', role: 'owner', createdAt: now, tokens: 0, lastActive: now }] },
       '/api/v2/admin/sso': { enabled: false },
     } })
@@ -264,7 +264,6 @@ try {
 
   // The other pages: one h1 that is the menu name, the group label, and the row with the current page marked.
   const pages = [
-    { name: 'library', path: '/library', title: 'Library', group: 'Skills & tools', current: 'Library', others: ['Setups', 'Lists', 'Write a skill'] },
     { name: 'setups', path: '/profiles', title: 'Setups', group: 'Skills & tools', current: 'Setups', others: ['Lists', 'Write a skill'] },
     { name: 'write a skill', path: '/hosting', title: 'Write a skill', group: 'Skills & tools', current: 'Write a skill', others: ['Setups', 'Lists'] },
     { name: 'support', path: '/support', title: 'Support', group: 'Help & community', current: 'Support', others: ['Community'], routes: { '/api/v2/tickets': { tickets: [] }, '/api/v2/groups': { groups: [] } } },
@@ -302,7 +301,7 @@ try {
   if (run('admin title')) {
     const now = Date.now()
     const { context, page, errors } = await open({ routes: {
-      '/api/admin/status': { version: 'v1.4.2', commit: 'fixture', db: { path: '/data/reet.db', size: 1024 }, counts: { all: 0, liked: 0, bookmarked: 0, used: 0 }, stages: { use: 0, try: 0, shelf: 0 }, environments: [], events: [], skillsSh: true, metaLastOK: '', metaLastError: '', topics: { lastSynced: '', lastError: '' }, settings: { refreshEnabled: true, topicsEnabled: true, linkListsEnabled: false, rollupIndividual: true, pruneServerEnvironmentsDays: 0, instanceName: 'Test' } },
+      '/api/admin/status': { version: 'v1.4.2', commit: 'fixture', db: { path: '/data/reet.db', size: 1024 }, counts: { all: 0, liked: 0, active: 0, archived: 0 }, environments: [], events: [], skillsSh: true, metaLastOK: '', metaLastError: '', topics: { lastSynced: '', lastError: '' }, settings: { refreshEnabled: true, topicsEnabled: true, linkListsEnabled: false, rollupIndividual: true, pruneServerEnvironmentsDays: 0, instanceName: 'Test' } },
       '/api/v2/admin/users': { users: [{ id: 1, name: 'Sam', email: 'sam@example.test', role: 'owner', createdAt: now, tokens: 0, lastActive: now }] },
       '/api/v2/admin/sso': { enabled: false },
     } })

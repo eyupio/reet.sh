@@ -915,7 +915,7 @@ func TestEveryCriterionAndTheBoundarySurviveALongHandover(t *testing.T) {
 	for i := 0; i < store.MaxGafferCriteria; i++ {
 		item.Criteria = append(item.Criteria, store.GafferCriterion{ID: request(byte(i)), Text: "Criterion " + string(rune('A'+i)) + " " + strings.Repeat("x", store.MaxGafferCriterionText-12), Revision: 1})
 	}
-	prompt := stagePrompt(store.GafferOutcome{Objective: "Ship it."}, item, 1)
+	prompt, _ := stagePrompt(store.GafferOutcome{Objective: "Ship it."}, item, 1)
 	if len(prompt) > MaxOutcomePromptBytes || !strings.HasSuffix(prompt, "Do not merge.") || !strings.Contains(prompt, "This stage is finished when you have left") {
 		t.Fatalf("prompt of %d bytes lost its boundary: …%q", len(prompt), prompt[len(prompt)-200:])
 	}

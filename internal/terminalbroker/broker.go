@@ -694,18 +694,15 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 	if event, ok := m.Body.(*terminalproto.ACPEvent); ok {
 		if event.Kind == "usage" {
 			// The agent's own numbers. They are kept beside the session, not in
-			// its conversation, and only when it comes from the machine that
-			// runs the session: another machine's report is dropped quietly.
-			if s, err := p.b.st.TerminalSessionFor(p.key.uid, m.SessionID); err != nil || s.AgentID != p.key.agent {
-				return nil
-			}
-			if u := event.Usage; u != nil {
+			// its conversation, and only for a session that runs on the machine reporting it: another
+			// machine's report is dropped quietly.
+			if u := event.Usage; u != nil && p.b.sessionRunsOn(p.key.uid, m.SessionID, p.key.agent) {
 				_ = p.b.st.RecordTerminalSessionUsage(p.key.uid, m.SessionID, store.TerminalUsageReport{Input: u.InputTokens, Output: u.OutputTokens, Cached: u.CachedTokens, Thought: u.ThoughtTokens,
 					ContextUsed: u.ContextUsed, ContextSize: u.ContextSize, CostMicros: u.CostMicros, CostCurrency: u.CostCurrency})
 			}
 			return nil
 		}
-		if p.b.chatExists(p.key.uid, m.SessionID) {
+		if p.b.chatOwnedBy(p.key.uid, m.SessionID, p.key.agent) {
 			p.b.publishChat(p.key.uid, m.SessionID, *event)
 		}
 		return nil
@@ -1185,6 +1182,12 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		// negotiated effort-levels-v1; an older one refuses it as invalid.
 		if !in.Structured && !terminalproto.BasicEffort(in.Effort) && !caps.Capabilities.EffortLevels {
 			return store.TerminalSession{}, false, ErrLaunchOptionNeedsReet
+		}
+		// reet's own MCP server goes only to a machine that negotiated
+		// session-mcp, and only for a chat; an older one would refuse the
+		// field, so it is left off and the chat starts without the tools.
+		if in.MCP != nil && !(caps.Capabilities.SessionMCP && in.Structured) {
+			in.MCP = nil
 		}
 		// A peer without resume-v1 is never sent the resume field.
 		if in.Resume && !caps.Capabilities.Resume {

@@ -35,10 +35,10 @@ func (s *server) executeMCPBuddy(access mcpAccess, name string, args map[string]
 		prefs = skillbuddy.SkillPreferences{}
 	}
 	resolved := skillbuddy.Resolve(skillbuddy.MatchContext{Task: task, Stage: stage}, candidates, prefs)
-	sk := resolved.Skills
+	sk := resolved.Shown()
 	for i := range sk {
 		sk[i].Instructions = ""
 	}
-	s.buddyFlagUnloadable(access.User.ID, sk)
+	s.buddyFlagUnloadable(access.User.ID, sk, buddyPlace{})
 	return map[string]any{"skills": sk, "warnings": resolved.Warnings, "usedDefault": resolved.UsedDefault, "next": "Load a relevant builtin or personal skill with reet_load_skill. Community entries are suggestions to inspect and add to your library first. Only load what this task needs."}, nil
 }

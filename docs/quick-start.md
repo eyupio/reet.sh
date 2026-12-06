@@ -43,7 +43,7 @@ Open `http://localhost:8080` and create the owner account. Keep the data directo
 Install the Reet binary on the machine where the work will run. This can be the controller’s own host or a different laptop, VPS or lab machine.
 
 1. Open **Machines → Add a machine** in your instance.
-2. Copy the enrolment command it gives you and run it on the machine you want to connect. Keep its personal token private.
+2. Copy the enrolment command it gives you and run it on the machine you want to connect. It asks for the enrolment code the dialog shows; a code works once, for 15 minutes.
 3. Start its connector:
 
     ```sh
@@ -52,7 +52,7 @@ Install the Reet binary on the machine where the work will run. This can be the 
 
 The machine makes an outbound connection to the controller. Reet does not need an inbound port on that machine. For a persistent connection, run the connector under the machine’s normal process supervisor so it survives logout.
 
-[Add a machine](add-machine-in-context.md) explains enrolment, project scopes and the machine’s local controls. Remote terminal access needs both server enablement and the machine’s consent; follow the readiness instructions shown by your instance.
+[Remote agents without a VPN](remote-agents-without-a-vpn.md) explains enrolment and the machine’s local controls. Remote terminal access needs both server enablement and the machine’s consent; follow the readiness instructions shown by your instance.
 
 ## 4. Put an agent to work
 
@@ -86,7 +86,7 @@ Someone who already has sessions never sees the guide.
 
 - **Bring some order**
 
-    [Sync skills between machines](sync-skills-between-machines.md) with an exact plan to review before applying.
+    [Sync skills between machines](sync-skills-between-machines.md): every machine follows your library.
 
 - **Keep the work separate**
 

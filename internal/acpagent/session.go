@@ -337,6 +337,9 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 			PromptCapabilities struct {
 				Image bool `json:"image"`
 			} `json:"promptCapabilities"`
+			MCPCapabilities struct {
+				HTTP bool `json:"http"`
+			} `json:"mcpCapabilities"`
 		} `json:"agentCapabilities"`
 	}
 	raw, err := s.request(initCtx, "initialize", map[string]any{
@@ -372,7 +375,7 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 	newCtx, newCancel := context.WithTimeout(ctx, 45*time.Second)
 	defer newCancel()
 	opened := opts.Resume == ""
-	method, params := sessionRequest(spec, opts.Dir, opts.Resume)
+	method, params := sessionRequest(spec, opts.Dir, opts.Resume, opts.MCP, initResult.AgentCapabilities.MCPCapabilities.HTTP)
 	raw, err = s.request(newCtx, method, params)
 	if err != nil {
 		s.Close()

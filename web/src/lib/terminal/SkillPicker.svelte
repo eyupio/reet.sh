@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from 'svelte'
   import { shell } from '../dialogShell'
   import SkillInstallPanel from './SkillInstallPanel.svelte'
-  import { groupCommands, groupSkills, keepable, seenLine, withoutAnnounced, type ChatCommand, type SessionSkill, type SessionSkills } from './skills'
+  import { changedLine, groupCommands, groupSkills, keepable, pendingLine, seenLine, withoutAnnounced, type ChatCommand, type SessionSkill, type SessionSkills } from './skills'
 
   // The per-session skill picker: a modal sheet listing the skills a session could use, grouped by where they live.
   // Names and descriptions are untrusted text from a machine and are only ever rendered as text.
@@ -36,6 +36,8 @@
   const unknownMachine = $derived(!!data && data.host === '')
   const empty = $derived(!!data && data.skills.length === 0 && commands.length === 0)
   const noMatch = $derived(!!data && !empty && groups.length === 0 && !commandGroup)
+  const pending = $derived(data ? pendingLine(data.missing ?? [], data.host, tool, data.syncState ?? '') : '')
+  const changed = $derived(data ? changedLine(data.changed ?? [], data.host, data.reload ?? '') : '')
   const hasAction = (s: SessionSkill) => keepable(s)
   const anyNew = $derived(groups.some(g => g.key === 'new'))
   // Consecutive rows without an action stay together; a row with an action stands alone.
@@ -181,6 +183,9 @@
         {#if unknownMachine}<p class="note" role="status">This session's machine is not known to reet, so its skills cannot be listed.</p>
         {:else}
           {#if empty}<p class="note" role="status">No skills found on {data.host} yet.</p>{/if}
+          {#if data.note}<p class="note" role="status">{data.note}</p>{/if}
+          {#if pending}<p class="note" role="status">{pending} <a href="/sync" target="_blank" rel="noopener">Open Sync</a></p>{/if}
+          {#if changed}<p class="note" role="status">{changed}</p>{/if}
           <p class="seen">{seenLine(data.machineSeen, data.host, now)}</p>
         {/if}
       {/if}

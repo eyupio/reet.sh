@@ -30,7 +30,7 @@ func gafferToolGroup(name string, readOnly bool) string {
 		return "Factory: start agents"
 	case mcpFactoryWrites[name]:
 		return "Factory: control"
-	case strings.Contains(name, "machine") || strings.Contains(name, "environment") || strings.Contains(name, "sync"):
+	case strings.Contains(name, "machine") || strings.Contains(name, "setup") || strings.Contains(name, "environment") || strings.Contains(name, "sync"):
 		if readOnly {
 			return "Machines: read"
 		}
@@ -42,9 +42,10 @@ func gafferToolGroup(name string, readOnly bool) string {
 }
 
 // Nor are the two that take the person's decisions for them: Gaffer decides
-// for an outcome only when the person gave it that outcome's decisions.
+// for an outcome only when the person gave it that outcome's decisions. Nor are the two that choose a started
+// stage's crew or skills: a Gaffer connection has no permission to choose a crew, so each would always be refused.
 func gafferToolOffered(name string) bool {
-	return !mcpWorkerTool(name) && !mcpContextTool(name) && !mcpFactoryDecisions[name]
+	return !mcpWorkerTool(name) && !mcpContextTool(name) && !mcpFactoryDecisions[name] && mcpCrewChanges[name] == ""
 }
 
 // gafferToolReturnsSessionText reports whether a tool's answer can carry

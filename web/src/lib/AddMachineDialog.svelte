@@ -12,8 +12,10 @@
  import { reenrolDone } from './enrolCode'
  import CopyButton from './CopyButton.svelte'
  import { SIGNED_OUT, isSignedOut, sameHost } from './contentReview'
- import { JOIN_WATCH_CAP_MS, canonicalHost, joinBaseline, joinCommands, reenrolCommand, joinDelay, joinState, joinSyncState, validateMachineName, type JoinBaseline } from './machineJoin'
+ import { JOIN_WATCH_CAP_MS, canonicalHost, joinBaseline, joinCommands, nextSteps, reenrolCommand, joinDelay, joinState, joinSyncState, validateMachineName, type JoinBaseline } from './machineJoin'
  import type { ReleaseChannel } from './machineSetup'
+ import { savedFleetSetups, type SavedFleetSetup } from './terminal/api'
+ import { offeredSavedSetup, readyForMachineLine, savedSetupReviewLink } from './fleetSetup'
 
  // Bring another machine in from where you are working. One block of commands to paste on that machine, and a status line that
  // watches the controller for it. It writes nothing to any machine and sends nothing but the enrolment code request and the
@@ -42,6 +44,7 @@
  // svelte-ignore state_referenced_locally
  let name = $state(reenrol || remembered)
  let touched = $state(false)
+ let terminal = $state(false)
  // The code is held here, not by the step that shows it: it goes with the dialog, never into the URL or browser storage.
  let issued = $state<{ code: string; expiresAt: number } | undefined>()
  let spent = $state<'' | 'lapsed' | 'used'>('')
@@ -88,9 +91,14 @@
  })
  const canUse = $derived(status.canUse && !signedOut)
  const codeUsed = $derived(reenrol ? reenrolled : ['connected', 'first_scan', 'syncing', 'sync_issue', 'ready'].includes(status.stage))
+ // The saved setup offered to new machines, read once the machine is ready.
+ let offer = $state<SavedFleetSetup | undefined>()
+ let offerAsked = false
+ $effect(() => { if (!canUse || offerAsked) return; offerAsked = true; savedFleetSetups(life.signal).then((list) => { offer = offeredSavedSetup(list) }).catch(() => {}) })
+ const offerTo = $derived(canUse && offer ? snapshot?.agents?.find((a) => sameHost(a.host, canonical))?.id : undefined)
  const waitingOut = $derived(capped && !signedOut && !canUse)
  const decided = $derived(!!host && loaded && captured?.key === key)
- const commands = $derived(decided ? joinCommands(site, host, channel) : '')
+ const commands = $derived(decided ? joinCommands(site, host, channel, terminal) : '')
  const shown = $derived(touched && !checked.ok ? checked.reason : '')
 
  $effect.pre(() => {
@@ -231,6 +239,8 @@
    {:else if host}
     <p class="hint">Paste this in a terminal on the machine. It installs reet, connects it and enables skill sync. Reet checks changes and backs up replaced copies.</p>
     <div class="command"><pre class="commands">{commands}</pre><CopyButton text={commands} label="Copy commands" /></div>
+    <label class="check"><input type="checkbox" bind:checked={terminal} />Also let reet start sessions on this machine</label>
+    <p class="hint">reet can then open terminals there as the user who runs the command. Needs tmux 3.2 or newer. Turn it off on the machine with reet agent terminal disable.</p>
     <p class="hint">The machine will ask for an enrolment code. Make one in the next step.</p>
    {:else}
     <p class="hint">Enter a name above and the commands will appear here.</p>
@@ -250,12 +260,14 @@
    <div>
     <strong>{status.label}</strong>
     {#if status.detail}<span class="detail">{status.detail}</span>{/if}
+    {#if status.stage === 'ready' && !reenrol}<span class="detail">{nextSteps(terminal)}</span>{/if}
     {#if waitingOut}<span class="detail">Still waiting. Check again.</span>{/if}
    </div>
   </div>
   {#if waitingOut}<p class="again"><button type="button" class="btn" onclick={checkAgain}>Check again</button></p>{/if}
   {#if status.stage === 'sync_issue'}<a class="btn" href="/sync">Open sync activity</a>{/if}
   {#if reenrolled}<a class="btn" href="/account/tokens">Open API tokens</a>{/if}
+  {#if offer && offerTo}<p class="hint" data-saved-offer>{readyForMachineLine(offer.name)}</p><a class="btn" href={savedSetupReviewLink(offer.id, offerTo)}>Review and copy setup</a>{/if}
  </div>
  <footer data-shell-foot>
   <small data-shell-aside>Active skills follow your library. Sync continues after you close this dialog.</small>
@@ -290,6 +302,8 @@
  .reason-slot { min-height: 1.3125rem; margin: -6px 0 -12px; }
  .command { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin: 10px 0; padding: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
  pre { flex: 1 1 260px; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 0.875rem/1.6 var(--mono); }
+ .check { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-weight: 400; }
+ .check input { flex: none; width: 18px; height: 18px; min-height: 0; accent-color: var(--accent); }
  .linklike { padding: 4px 0; min-height: 32px; font: inherit; font-size: 0.875rem; color: var(--accent-text); background: none; border: 0; text-decoration: underline; cursor: pointer; text-align: left; }
  .join-status { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
  .join-status > div { display: grid; gap: 4px; min-width: 0; }
@@ -305,6 +319,6 @@
  footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 14px 22px; border-top: 1px solid var(--line); border-radius: 0 0 16px 16px; }
  footer small { margin: 0; }
  .actions { display: flex; flex-wrap: wrap; gap: 10px; }
- @media (pointer: coarse) { .linklike { min-height: 44px; } }
+ @media (pointer: coarse) { .linklike { min-height: 44px; } .check { min-height: 44px; } .check input { width: 22px; height: 22px; } }
  @media (max-width: 500px) { header, .body { padding: 16px; } footer { padding: 12px 16px; } h2 { font-size: 1.35rem; } .command :global(button) { width: 100%; } }
 </style>

@@ -349,14 +349,11 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/skills", s.list)
 	mux.HandleFunc("POST /api/skills", s.requireWriter(s.add))
 	mux.HandleFunc("PATCH /api/skill", s.requireWriter(s.patch))
-	mux.HandleFunc("DELETE /api/skill", s.requireWriter(s.remove))
-	mux.HandleFunc("POST /api/skill/refresh", s.requireWriter(s.refresh))
-	mux.HandleFunc("POST /api/skill/resolve", s.requireWriter(s.resolve))
+	for _, route := range []string{"DELETE /api/skill", "POST /api/skills/remove", "PATCH /api/skills", "POST /api/skill/refresh", "POST /api/skill/resolve", "POST /api/skill/install-copy"} {
+		mux.HandleFunc(route, shelfRouteRemoved)
+	}
 	mux.HandleFunc("POST /api/skill/tags", s.requireWriter(s.skillTags))
-	mux.HandleFunc("PATCH /api/skills", s.requireWriter(s.patchMany))
 	mux.HandleFunc("POST /api/skills/tags", s.requireWriter(s.tagMany))
-	mux.HandleFunc("POST /api/skills/remove", s.requireWriter(s.removeMany))
-	mux.HandleFunc("POST /api/skill/install-copy", s.requireWriter(s.installCopy))
 	mux.HandleFunc("POST /api/import", s.requireWriter(s.importSkills))
 	mux.HandleFunc("GET /api/environments", s.environments)
 	mux.HandleFunc("GET /api/v2/setup/profiles", s.setupProfileList)
@@ -440,6 +437,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("PUT /api/v2/settings/branch-prune", s.adminBrowser(s.requireAdmin(s.branchPruneSettingPut)))
 	mux.HandleFunc("GET /api/export", s.requireWriter(s.export))
 	mux.HandleFunc("POST /api/restore", s.requireWriter(s.restore))
+	mux.HandleFunc("GET /api/v2/skills/export", s.requireWriter(s.libraryExport))
+	mux.HandleFunc("POST "+libraryArchivePath, s.requireWriter(s.libraryImport))
 	s.registerBackupRoutes(mux)
 	s.registerFenceRoutes(mux)
 	s.registerProfileRoutes(mux)
@@ -634,11 +633,12 @@ func (s *server) auth(next http.Handler) http.Handler {
 			}
 			// An identity provider's logout call is a form post, by its standard;
 			// it is exempt on its exact path and nowhere else. An image upload is
-			// the one other non-JSON write: its own handler requires an exact
-			// image Content-Type and the terminal wrapper checks the origin.
+			// one other non-JSON write: its own handler requires an exact
+			// image Content-Type and the terminal wrapper checks the origin. The
+			// sealed-copy and library-archive uploads carry the import marker.
 			writeMethod := r.Method == http.MethodPost || r.Method == http.MethodPatch
 			jsonType := strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json")
-			exempt := r.URL.Path == ssoLogoutPath || terminalUploadPath(r.URL.Path) || backupImportUpload(r)
+			exempt := r.URL.Path == ssoLogoutPath || terminalUploadPath(r.URL.Path) || backupImportUpload(r) || libraryImportUpload(r)
 			needsJSON := writeMethod && !jsonType
 			if needsJSON && !exempt {
 				writeErr(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")

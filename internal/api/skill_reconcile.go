@@ -37,9 +37,9 @@ const (
 )
 
 // scanHomeAgents are the agents whose home skills folders an inventory scan
-// reads (homeDirs in internal/scan): the four reet manages, and Codex's,
-// which reet leaves alone.
-var scanHomeAgents = map[string]bool{"agents": true, "claude": true, "cursor": true, "codex": true, "opencode": true}
+// reads (homeDirs in internal/scan): the four reet manages, and those of Codex, Pi,
+// Antigravity and Copilot, which reet leaves alone.
+var scanHomeAgents = map[string]bool{"agents": true, "claude": true, "cursor": true, "codex": true, "opencode": true, "pi": true, "antigravity": true, "copilot": true}
 
 // scanMakesItems says, for each sighting in an inventory scan, whether it may
 // make a library item of a name the library does not have. An inventory scan
@@ -116,13 +116,13 @@ func (s *server) retrySyncSkills(w http.ResponseWriter, r *http.Request) {
 	var refused store.SkillRetryRefused
 	switch {
 	case errors.Is(err, store.ErrNoSuchMachine):
-		writeErr(w, 404, err.Error())
+		writeErrCode(w, 404, errMachineNotFound, "agentId", err.Error(), "")
 		return
 	case errors.As(err, &refused) && len(in.Names) == 0:
-		writeErr(w, 400, err.Error())
+		writeErrCode(w, 400, errInvalidArgument, "names", err.Error(), "")
 		return
 	case errors.As(err, &refused):
-		writeErr(w, 409, err.Error())
+		writeErrCode(w, 409, errConflict, "", err.Error(), "")
 		return
 	case err != nil:
 		writeErr(w, 500, err.Error())

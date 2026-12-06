@@ -10,7 +10,8 @@
   import { controlSyncAgent, forgetMachine, getSyncState, loadSyncSkills, retryMachineSkills, UnauthorizedError, updateSyncAgent, type ReleaseInfo, type SyncAgent, type SyncMachine, type SyncSkills } from '../api'
   import { describeError } from '../contentReview'
   import { formatWhen } from '../time'
-  import { activityText, ago, agoInText, andList, groupActivity, ledeText, machineLine, pageSentence } from './syncPage'
+  import { REMOVE_MACHINE_BODY } from '../machines'
+  import { activityText, ago, agoInText, andList, groupActivity, ledeText, machineLine, pageSentence, reachText } from './syncPage'
 
   // Sync: one sentence for every machine, a row per machine and what the machines did lately. Each machine follows the
   // library unless it is paused; the switch is the only choice a machine has. A machine that failed a skill offers Retry,
@@ -178,7 +179,16 @@
                     {#each m.failed as f (f.name)}<li><strong>{f.name}</strong>{f.detail ? `: ${f.detail}` : ''}</li>{/each}
                   </ul>
                 {:else if m.state === 'blocked'}
-                  <p class="why">{#if locked.has(m.agentId)}<Sentence text={LOCKED_SENTENCE} />{:else}reet isn't allowed to change skills here. Run <code>reet agent allow-apply on</code> on {m.host}.{/if}</p>
+                  <p class="why">{#if m.blocked === 'other-enrolment'}Another reet connector on {m.host} already keeps this home folder's skills in step with a library, so this one leaves them alone. Stop one of the two there, then remove its machine here.{:else if locked.has(m.agentId)}<Sentence text={LOCKED_SENTENCE} />{:else}reet isn't allowed to change skills here. Run <code>reet agent allow-apply on</code> on {m.host}.{/if}</p>
+                {/if}
+                {#if ['ok', 'installing', 'updating', 'failed'].includes(m.state)}
+                  {@const reach = reachText(m.reach ?? [])}
+                  {#if reach.reaches}<p class="why reach">{reach.reaches}</p>{/if}
+                  {#if reach.notes.length}
+                    <ul class="why reach-notes">
+                      {#each reach.notes as note (note)}<li>{note}</li>{/each}
+                    </ul>
+                  {/if}
                 {/if}
                 {#if (m.state === 'offline' || m.state === 'blocked') && m.waiting.length}
                   <p class="why">Waiting: {andList(m.waiting)}.</p>
@@ -223,7 +233,7 @@
 </div>
 
 {#if removing}
-  <ConfirmDialog title={`Remove ${removing.host}?`} body="This removes its inventory reports and its enrolment, and ends its sessions and desk panes here. Files on the machine stay. Enrol it again to bring it back." confirmLabel="Remove machine" danger onconfirm={() => { const m = removing; removing = null; if (m) void remove(m) }} oncancel={() => (removing = null)} />
+  <ConfirmDialog title={`Remove ${removing.host}?`} body={REMOVE_MACHINE_BODY} confirmLabel="Remove machine" danger onconfirm={() => { const m = removing; removing = null; if (m) void remove(m) }} oncancel={() => (removing = null)} />
 {/if}
 
 {#if softwareOpen}<FleetSoftware onclose={() => (softwareOpen = false)} />{/if}

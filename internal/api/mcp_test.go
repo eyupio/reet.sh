@@ -11,6 +11,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,8 @@ import (
 	"github.com/eyupio/reet.sh/internal/ref"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/store/storetest"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -331,14 +334,14 @@ func TestMCPExistingClientsFollowRoleChangesDisablingAndAdminRevocation(t *testi
 	}
 	session := mcpSession(t, ts, token)
 	tools, err := session.ListTools(context.Background(), nil)
-	if err != nil || len(tools.Tools) != 59 {
+	if err != nil || len(tools.Tools) != 64 {
 		t.Fatalf("member tools: %v", err)
 	}
 	if err = st.UpdateUserRole(u.ID, "viewer"); err != nil {
 		t.Fatal(err)
 	}
 	tools, err = session.ListTools(context.Background(), nil)
-	if err != nil || len(tools.Tools) != 11 {
+	if err != nil || len(tools.Tools) != 12 {
 		t.Fatalf("viewer tools: %v", err)
 	}
 	if err = st.SetUserDisabled(u.ID, true); err != nil {
@@ -513,7 +516,56 @@ func TestMCPLocalSkillsAndMachineCleanup(t *testing.T) {
 			if failed, text = call("reet_list_environments", map[string]any{"host": "renamed-box"}); failed || !strings.Contains(text, `"total_count":0`) {
 				t.Fatalf("merged host still listed: %s", text)
 			}
+
+			// A name no report has is a rename; a name no report has as the source is not.
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "ghost-box", "to": "main-box"}); !failed || !strings.Contains(text, "No machine or report is called ghost-box. Use reet_list_machines or reet_list_environments to find exact names.") {
+				t.Fatalf("unknown from: %s", text)
+			}
+			// A name written in another case, or another name of a machine, is a merge.
+			imp("other-box")
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "other-box", "to": "MAIN-BOX"}); failed || !strings.Contains(text, `"rename":false`) {
+				t.Fatalf("a different case of a known name is a merge: %s", text)
+			}
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "other-box", "to": "renamed-box"}); failed || !strings.Contains(text, `"rename":false`) {
+				t.Fatalf("an alias of a machine is a merge: %s", text)
+			}
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "other-box", "to": "Renamed-Box"}); failed || !strings.Contains(text, `"rename":false`) {
+				t.Fatalf("an alias in another case is a merge: %s", text)
+			}
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "main-box", "to": "fresh-name"}); failed || !strings.Contains(text, `"rename":true`) || !strings.Contains(text, `"applied":false`) || !strings.Contains(text, `"dry_run":true`) {
+				t.Fatalf("rename dry run: %s", text)
+			}
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "main-box", "to": "fresh-name", "confirm": true}); failed || !strings.Contains(text, `"rename":true`) || !strings.Contains(text, `"applied":true`) {
+				t.Fatalf("rename: %s", text)
+			}
+			if failed, text = call("reet_list_environments", map[string]any{"host": "fresh-name"}); failed || strings.Contains(text, `"total_count":0`) {
+				t.Fatalf("renamed host not listed: %s", text)
+			}
 		})
+	}
+}
+
+func TestMCPForgetMachineCountsWhatIsOpenAndFindsEnrolments(t *testing.T) {
+	s, ts, owner, user := factoryMCPServer(t)
+	token, _ := mcpManual(t, owner, ts, "write")
+	session := mcpSession(t, ts, token)
+	agent, caps := operatorMachine(t, s, user.ID, "bare-box") // enrolled, never scanned
+	dry := mcpData(t, session, "reet_forget_machine", map[string]any{"host": "Bare-Box"})
+	if dry["enrolled"] != true || dry["live_sessions"] != float64(0) || dry["projects"] != float64(0) || dry["applied"] != false {
+		t.Fatalf("dry run: %+v", dry)
+	}
+	if text := mcpError(t, session, "reet_forget_machine", map[string]any{"host": "no-such-box"}); !strings.Contains(text, "No machine with that name. Use reet_list_machines or reet_list_environments to find its exact name.") {
+		t.Fatal(text)
+	}
+	if _, _, err := s.st.ReserveTerminalCreateFor(user.ID, agent.ID, terminalbroker.ID(), caps.Generation, terminalproto.Create{Title: "Agent run", Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	if text := mcpError(t, session, "reet_forget_machine", map[string]any{"host": "bare-box", "confirm": true}); !strings.Contains(text, "That machine has 1 open session. Pass force=true to remove it anyway.") {
+		t.Fatal(text)
+	}
+	done := mcpData(t, session, "reet_forget_machine", map[string]any{"host": "bare-box", "confirm": true, "force": true})
+	if agents, _ := s.st.SyncAgentsFor(user.ID); done["applied"] != true || len(agents) != 0 {
+		t.Fatalf("applied: %+v, %d enrolments left", done, len(agents))
 	}
 }
 
@@ -528,5 +580,76 @@ func TestMCPMachineToolsNeedWriteScope(t *testing.T) {
 		if tool.Name == "reet_forget_machine" || tool.Name == "reet_merge_machines" {
 			t.Fatalf("read-only connection exposes %s", tool.Name)
 		}
+	}
+}
+
+func TestMCPHostedListWritesAnswerShort(t *testing.T) {
+	ts, st, browser, uid := mcpAccounts(t)
+	token, _ := mcpManual(t, browser, ts, "write")
+	session := mcpSession(t, ts, token)
+	id := int64(mcpJSON(t, browser, ts, "POST", "/api/v2/lists", map[string]any{"name": "Big", "visibility": "personal"}, 200)["id"].(float64))
+	for i := 0; i < 200; i++ {
+		rf, _ := ref.Parse(fmt.Sprintf("demo/skills/s%03d", i))
+		if _, err := st.UpsertFor(uid, rf, store.Patch{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.AddListSkill(id, rf.ID, "", uid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upd := mcpData(t, session, "reet_update_list", map[string]any{"list_id": id, "description": "x"})
+	if len(upd) != 4 || upd["description"] != "x" || upd["skillCount"] != float64(200) {
+		t.Fatalf("update: %+v", upd)
+	}
+	rem := mcpData(t, session, "reet_remove_list_skill", map[string]any{"list_id": id, "id": "demo/skills/s000"})
+	if len(rem) != 3 || rem["skillCount"] != float64(199) {
+		t.Fatalf("remove: %+v", rem)
+	}
+}
+
+func TestMCPForgetMachineCountsAnEnrolmentUnderAMergedName(t *testing.T) {
+	s, ts, owner, user := factoryMCPServer(t)
+	token, _ := mcpManual(t, owner, ts, "write")
+	session := mcpSession(t, ts, token)
+	if err := s.st.MergeMachinesFor(user.ID, "laptop", "studio"); err != nil {
+		t.Fatal(err)
+	}
+	// A machine enrolled under a name already merged into studio is enrolled as studio, so removing studio counts it.
+	agent, caps := operatorMachine(t, s, user.ID, "laptop")
+	if _, _, err := s.st.ReserveTerminalCreateFor(user.ID, agent.ID, terminalbroker.ID(), caps.Generation, terminalproto.Create{Title: "Agent run", Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	dry := mcpData(t, session, "reet_forget_machine", map[string]any{"host": "studio"})
+	if dry["enrolled"] != true || dry["live_sessions"] != float64(1) {
+		t.Fatalf("dry run: %+v", dry)
+	}
+	if text := mcpError(t, session, "reet_forget_machine", map[string]any{"host": "studio", "confirm": true}); !strings.Contains(text, "That machine has 1 open session.") {
+		t.Fatal(text)
+	}
+}
+
+func TestMCPAgentChoicesAreTheChatAgents(t *testing.T) {
+	var tools []struct {
+		Name        string `json:"name"`
+		InputSchema struct {
+			Properties map[string]struct {
+				Enum []string `json:"enum"`
+			} `json:"properties"`
+		} `json:"inputSchema"`
+	}
+	if err := json.Unmarshal(mcpToolJSON, &tools); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, tool := range tools {
+		if tool.Name == "reet_check_work_order" || tool.Name == "reet_start_outcome" || tool.Name == "reet_set_pipeline_stage" {
+			seen++
+			if got := tool.InputSchema.Properties["agent"].Enum; !slices.Equal(got, terminalproto.ReviewedChatTools()) {
+				t.Errorf("%s offers %v", tool.Name, got)
+			}
+		}
+	}
+	if seen != 3 {
+		t.Fatalf("tools found: %d", seen)
 	}
 }

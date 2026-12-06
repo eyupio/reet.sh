@@ -69,6 +69,10 @@ Sign-ins are read from the machine's last answer even when the latest read could
 said to be old. A machine that does not report an agent's sign-in (Cline, for one) is noted once, naming every agent it
 holds for, and never counted as a problem. Things still being read, such as a model list, are shown as being read, not as a problem.
 
+Below the pipelines, **Skills each stage will carry** lists the skills each stage would be given if you approved now:
+from the plan or pathway, the crew's verify skills, pins and tags. It is read again a moment after the plan changes
+(`POST /api/v2/gaffer/outcomes/check`), is read-only and saves nothing.
+
 A model that the machine's list does not have, a list read more than a day ago, a model list or effort levels the machine
 could not give, a missing sign-in and sign-ins the machine could not read are each worded differently, with when the
 list was read. A saved effort that the machine does not offer is shown as the saved crew's, with the note that the stage
@@ -229,7 +233,7 @@ on, every agent, backup, model and effort in the crew must be one the project's 
 refused and nothing starts; the crew is for that outcome only, your saved crew is never changed, and Activity records
 that the connection chose the crew. With it off, the crew is not applied, the saved crew decides, and the answer says
 so. The same switch lets the connection change the agent, model and effort of a stage that has not started with
-`reet_set_pipeline_stage`, under the same limits, and choose or remove a skill on a stage that has not started with
+`reet_set_pipeline_stage`, under the same limits, and choose or remove a skill on a stage that is not done with
 `reet_choose_stage_skill`; without it those tools are refused and nothing changes. Making a connection read-only turns
 the switch off.
 
@@ -365,8 +369,8 @@ A pipeline runs through the stages you ticked, in this order: **Plan**, **Design
   sent back to it. When Gaffer hands the stage over, each verdict becomes evidence in the
   [delivery review](#delivery-review), by **Gaffer verify**, at the commit the machine reports then.
 - The verify agent runs with the skills chosen for it, the most specific first: the pipeline's own, then its
-  pathway's verify stage's, then **Verify skills** in [your Factory crew](#your-factory-crew) (up to 2). With none of
-  the three it runs on its instruction alone.
+  pathway's verify stage's, then **Verify skills** in [your Factory crew](#your-factory-crew) (up to 2), then a
+  skill you pinned or tagged for verify. With none of these it runs on its instruction alone.
 
 - Every stage runs in an agent session of its own, in the pipeline's folder and branch. It starts from that stage's
   instruction and the handover of the stage before. The earlier stage's session is ended and its history kept.
@@ -731,6 +735,12 @@ switched off, the stage says so and the start waits until you tick **Start witho
 are left out. If the approved skills change while you are looking, the refusal brings the current list and reet asks
 again; your other choices stay.
 
+To keep a skill that has a newer approved revision, open the template and choose **Use the current version of these
+skills** (offered on the latest version). That saves a new version with the same plan and each such skill moved to the
+revision approved now; it says `Saved as version {n}. It now uses the current version of {names}.` A skill that is no
+longer available is not touched: remove it by starting without it, or approve it again first. Outcomes already started
+keep the skills they used.
+
 **On the outcome.** An outcome started from a template says **From template {name}, version {n}** under its title, with the
 name the template had when the outcome started, and links to the template. If the template has since been deleted, or that
 version is no longer kept, it says so and keeps the name. Editing
@@ -740,7 +750,11 @@ or deleting a template never changes an outcome that has started.
 
 A pathway is your own ordered line of stages, kept on your account and used instead of the standard stages. It holds up
 to 12 stages: the eight built-in ones (once each) and stages of your own, each with a name and a prompt. Every stage
-runs on a crew tier or a named model, and can carry up to 2 skills and a prompt of its own.
+runs on a crew tier or a named model, and can carry up to 2 skills and a prompt of its own. A skill too large to paste
+into a prompt, or with files beside its SKILL.md, is used through its installed copy on the stage's machine; a stage
+whose agent cannot read that copy is not started and says why (see [Skill Buddy](skill-buddy.md#factory-stages)). A
+pathway or the crew's verify skills can be saved with such a skill, since the start checks it; one that reaches a
+stage by a tag or as a verify skill is attached only where the stage's agent already reads it on the outcome's machine.
 
 ![The pathway editor in dark mode, with a line of stages on the canvas](images/ui/pathways/editor-dark.png)
 
@@ -801,7 +815,7 @@ reads need a writer account; the rest also need a management connection.
 - `reet_retry_pipeline` tries a pipeline that did not start, or stopped, again.
 - `reet_set_pipeline_merge` makes a pipeline wait for your approval before merging. It cannot do the opposite.
 - `reet_set_pipeline_stage` changes the agent, model and effort of one stage that has not started, or of the stage in hand for its next start, as the stage panel does. It needs your permission to choose the crew (see below), `seen_updated_at` from the read it is made on, and an agent, model and effort the project's machine can run. A stage that is done, one of a pathway or split into parts, and an outcome on YOLO are refused.
-- `reet_choose_stage_skill` gives one stage that has not started a skill from `reet_recommend_skills`, or takes one off, as **Use for this stage** and remove do on the Factory page. It needs your permission to choose the crew (see above), `seen_updated_at` from the read it is made on, at most two skills a stage, and a skill that can be loaded. A stage that has started or is in hand, the parts of a split stage, an archived outcome and an outcome on YOLO are refused.
+- `reet_choose_stage_skill` gives one stage that is not done a skill from `reet_recommend_skills`, or takes one off, as **Use for this stage** and remove do on the Factory page; the stage in hand takes it for its next start, and `part` names the part of a split stage. It needs your permission to choose the crew (see above), `seen_updated_at` from the read it is made on, at most two skills a stage, and a skill that can be loaded. A stage that is done, an archived outcome or pipeline and an outcome on YOLO are refused.
 - `reet_approve_pipeline_merge` records your approval for a pipeline that is Ready to merge. The connection needs your permission to approve merges; see below.
 - `reet_report_outcome` asks Gaffer's model for one report.
 - `reet_stop_outcome` stops an outcome. Sessions already running keep running.
@@ -812,6 +826,14 @@ No tool turns on YOLO, gives Gaffer an outcome's decisions or merges anything it
 
 To watch an outcome, a client reads `reet_list_events` with `source=gaffer` and the `after` cursor, and reads the
 outcome again only when an event names it.
+
+A session reet starts for a Factory stage has exactly two reet tools, both read-only: `reet_recommend_skills` and
+`reet_load_skill`, and nothing else. reet passes them only when the stage's machine runs a reet that takes them, the
+stage's agent says it can use an HTTP MCP server, and MCP access is on for your account; otherwise the worker has no
+reet tools. They act as your account, reach only your own skills and the built-in ones, and load a skill by the same
+rules as any connection. A chat you start yourself is given no reet tools. Either way the worker gets the skills its
+stage holds, in its opening prompt, and the skills installed on its machine for its agent. An agent you connect
+yourself under Account → MCP access is separate and has the tools that connection allows.
 
 Approving a merge needs one more permission. A stage's agent can use the same connection as your own client on its
 machine, and reet cannot tell the two apart, so a connection that may approve merges lets an agent approve its own
@@ -830,7 +852,8 @@ client as the first 240 characters of its command; one that is longer can only b
 reet, where all of it is shown. A delivery decision names the commit, the criteria revision, the review revision and
 each criterion's status the client read, and is refused if any has changed, as a decision on the review card is.
 Browser WebMCP acts as you and needs no switch. Gaffer is not given these two tools: it decides for an outcome only when
-you gave it that outcome's decisions.
+you gave it that outcome's decisions. Nor is it given `reet_set_pipeline_stage` or `reet_choose_stage_skill`: it has
+no permission to choose the crew, so each would always be refused.
 
 A merge approval is for one start of the merge. If the merge stage fails to start on the machine, or you stop following
 the outcome, the approval is withdrawn: **Try again** brings the pipeline back to **Ready to merge**.

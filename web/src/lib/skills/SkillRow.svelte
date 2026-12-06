@@ -1,13 +1,13 @@
 <script lang="ts">
   import type { ListRef, SkillRow } from '../api'
   import SkillDetail from './SkillDetail.svelte'
-  import { healthLine } from './skillsPage'
+  import { canCopyWithout, healthLine } from './skillsPage'
 
   // One skill on the Skills page, collapsed: its name, where it came from, its tags, where it stands on the machines,
   // and Archive or Restore beside Delete. Each action button carries data-act, which the page moves focus to when a row
   // leaves the list. Pressing the name opens the row (`open`); the opened detail (SkillDetail) is drawn below the row's
   // line. `busy` names the action on its way, so its button says so and neither action is sent twice.
-  let { row, selecting, selected, open, machines, canWrite, busy = '', tagNames = [], onarchive, onrestore, ondelete, onselect, onopen, onretry, onlike, onnotes, ontag, onlist, onpublish, onuseversion, onoriginal, onputback, onerror }: {
+  let { row, selecting, selected, open, machines, canWrite, accounts = false, busy = '', tagNames = [], onarchive, onrestore, ondelete, onselect, onopen, onretry, onlike, onnotes, ontag, onlist, onpublish, onuseversion, onoriginal, onputback, onerror }: {
     row: SkillRow
     selecting: boolean
     selected: boolean
@@ -15,6 +15,7 @@
     /** How many machines follow the library, for the action hints. */
     machines: number
     canWrite: boolean
+    accounts?: boolean
     busy?: '' | 'archive' | 'restore' | 'delete'
     /** Every tag the library uses, offered when the opened row adds one. */
     tagNames?: string[]
@@ -23,7 +24,7 @@
     ondelete: (row: SkillRow) => void
     onselect: (row: SkillRow, selected: boolean) => void
     onopen: (row: SkillRow) => void
-    onretry: (row: SkillRow) => void
+    onretry: (row: SkillRow, withoutBlocked?: boolean) => void
     onlike: (row: SkillRow) => void
     /** The opened row's writes: each resolves once saved and rejects with why it wasn't. */
     onnotes: (row: SkillRow, notes: string) => Promise<void>
@@ -72,6 +73,7 @@
     <div class="where">
       <p class="health" data-tone={line.tone}><span class="dot" aria-hidden="true"></span><span>{line.text}</span></p>
       {#if line.retry && canWrite}<button type="button" class="retry" aria-label={`Retry ${row.name}`} onclick={() => onretry(row)}>Retry</button>{/if}
+      {#if line.retry && canWrite && canCopyWithout(row.health)}<button type="button" class="retry" aria-label={`Copy ${row.name} without that file`} onclick={() => onretry(row, true)}>Copy without it</button>{/if}
     </div>
     {#if canWrite && row.shelfId}
       <button type="button" class="heart" class:on={row.liked} aria-pressed={row.liked} aria-label={`Like ${row.name}`} onclick={() => onlike(row)}>
@@ -100,7 +102,7 @@
     {/if}
   </div>
   {#if open}
-    <SkillDetail {row} id={detailId} {canWrite} {machines} {tagNames} {onlike} {onnotes} {ontag} {onlist} {onpublish} {onuseversion} {onoriginal} {onputback} {onerror} />
+    <SkillDetail {row} id={detailId} {canWrite} {accounts} {machines} {tagNames} {onlike} {onnotes} {ontag} {onlist} {onpublish} {onuseversion} {onoriginal} {onputback} {onerror} />
   {/if}
 </li>
 

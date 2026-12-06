@@ -239,8 +239,10 @@ func TestMCPTidyTools(t *testing.T) {
 			foundWeb = true
 		}
 	}
-	if !foundSVG || !foundWeb {
-		t.Fatalf("duplicate groups missing: %+v", groups)
+	// The web design skill's local row joined its library item, so the two
+	// are one skill and not a duplicate; the svg one has a separate copy too.
+	if !foundSVG || foundWeb {
+		t.Fatalf("duplicate groups: svg=%v web=%v %+v", foundSVG, foundWeb, groups)
 	}
 
 	events := mcpData(t, session, "reet_list_events", map[string]any{"source": "mcp", "action": "bulk-update", "limit": 10})
@@ -328,4 +330,50 @@ func legacyShelfCopy(t *testing.T, st *store.Store, uid int64, r ref.Ref) (store
 		t.Fatal("legacy shelf copy missing", err)
 	}
 	return sk, nil
+}
+
+// A change that did not reach a machine is readable by an agent, and a refused
+// retry or keep reaches it as the route's own sentence.
+func TestMCPSyncStatusAndAction(t *testing.T) {
+	ts, st, browser, uid := mcpAccounts(t)
+	token, _ := mcpManual(t, browser, ts, "write")
+	session := mcpSession(t, ts, token)
+	a, _, err := st.EnrollSyncAgent(uid, "laptop", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := mcpData(t, session, "reet_get_sync_status", map[string]any{})
+	machines, _ := status["machines"].([]any)
+	if len(machines) != 1 {
+		t.Fatalf("status: %+v", status)
+	}
+	m := machines[0].(map[string]any)
+	if m["host"] != "laptop" || m["state"] != "needs-update" || status["new_on_machines"] == nil || status["work"] == nil || status["activity"] != nil {
+		t.Fatalf("status: %+v", status)
+	}
+	if text := mcpError(t, session, "reet_sync_action", map[string]any{"action": "retry", "agent_id": a.ID, "names": []string{"demo"}}); !strings.Contains(text, "Update reet on laptop to keep its skills in sync.") || strings.Contains(text, "check resource IDs") {
+		t.Fatal(text)
+	}
+	if text := mcpError(t, session, "reet_sync_action", map[string]any{"action": "keep", "names": []string{"demo"}}); !strings.Contains(text, "demo is not new on any machine.") {
+		t.Fatal(text)
+	}
+	if text := mcpError(t, session, "reet_sync_action", map[string]any{"action": "retry", "names": []string{"demo"}}); text != "retry needs agent_id, the machine to ask." {
+		t.Fatal(text)
+	}
+	if text := mcpError(t, session, "reet_sync_action", map[string]any{"action": "retry", "agent_id": "nope", "names": []string{"demo"}}); !strings.Contains(text, "machine_not_found") {
+		t.Fatal(text)
+	}
+	// A read-only connection is offered the read and not the write.
+	readToken, _ := mcpManual(t, browser, ts, "read")
+	tools, err := mcpSession(t, ts, readToken).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offered := map[string]bool{}
+	for _, tool := range tools.Tools {
+		offered[tool.Name] = true
+	}
+	if !offered["reet_get_sync_status"] || offered["reet_sync_action"] {
+		t.Fatalf("read connection offered: status=%v action=%v", offered["reet_get_sync_status"], offered["reet_sync_action"])
+	}
 }

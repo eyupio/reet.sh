@@ -183,3 +183,108 @@ func TestObservationCancellationDoesNotDispatch(t *testing.T) {
 		t.Fatal(err, posts)
 	}
 }
+
+func observedSkill(t *testing.T, r contentobs.Report, agent, name string) contentobs.Skill {
+	t.Helper()
+	for _, s := range r.Scopes {
+		if s.Agent == agent && s.Project == "" {
+			for _, v := range s.Skills {
+				if v.Name == name {
+					return v
+				}
+			}
+		}
+	}
+	t.Fatalf("no %s skill %s in %+v", agent, name, r)
+	return contentobs.Skill{}
+}
+
+func TestObservationFollowsReetsOwnLinksAndChargesNothingForAnUnopenedRoot(t *testing.T) {
+	home := t.TempDir()
+	writeSkill(t, filepath.Join(home, ".agents", "skills", "alpha"))
+	mkdirs(t, home, ".claude/skills")
+	symlink(t, filepath.Join("..", "..", ".agents", "skills", "alpha"), filepath.Join(home, ".claude", "skills", "alpha"))
+	// Nine skills outside the skills folders, each linked from ~/.claude/skills.
+	// Left unread, none may use up the scan budget, so the real skill still opens.
+	for i := 0; i < 9; i++ {
+		name := fmt.Sprintf("s-%d", i)
+		root := filepath.Join(home, "elsewhere", name)
+		writeSkill(t, root)
+		symlink(t, root, filepath.Join(home, ".claude", "skills", name))
+	}
+	writeSkill(t, filepath.Join(home, ".claude", "skills", "zeta"))
+	r := collectContentObservations(context.Background(), agentConfig{Home: home}, contentobs.Grant{ScanID: strings.Repeat("a", 48)})
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	agents := observedSkill(t, r, "agents", "alpha")
+	alpha := observedSkill(t, r, "claude", "alpha")
+	if !alpha.Complete || alpha.Digest == "" || alpha.Digest != agents.Digest || len(alpha.Issues) != 0 {
+		t.Fatalf("a link to reet's copy should read as that copy: %+v vs %+v", alpha, agents)
+	}
+	for i := 0; i < 9; i++ {
+		v := observedSkill(t, r, "claude", fmt.Sprintf("s-%d", i))
+		if v.Complete || v.Digest != "" || v.Files != 0 || strings.Join(v.Issues, ",") != "root_not_regular_directory" {
+			t.Fatalf("a link out of the skills folders must stay unread: %+v", v)
+		}
+	}
+	if zeta := observedSkill(t, r, "claude", "zeta"); !zeta.Complete || zeta.Digest == "" || len(zeta.Issues) != 0 {
+		t.Fatalf("unopened roots must not use up the budget: %+v", zeta)
+	}
+}
+
+func TestObservationNeverReadsALinkOutOfTheSkillsFolders(t *testing.T) {
+	home := t.TempDir()
+	outside := filepath.Join(home, "private", "secret")
+	writeSkill(t, outside)
+	mkdirs(t, home, ".claude/skills")
+	symlink(t, outside, filepath.Join(home, ".claude", "skills", "direct"))
+	// A chain that starts inside the skills folders and ends outside them.
+	symlink(t, outside, filepath.Join(home, ".agents", "skills", "hop"))
+	symlink(t, filepath.Join("..", "..", ".agents", "skills", "hop"), filepath.Join(home, ".claude", "skills", "chain"))
+	r := collectContentObservations(context.Background(), agentConfig{Home: home}, contentobs.Grant{ScanID: strings.Repeat("a", 48)})
+	for _, name := range []string{"direct", "chain"} {
+		v := observedSkill(t, r, "claude", name)
+		if v.Complete || v.Digest != "" || v.Files != 0 || strings.Join(v.Issues, ",") != "root_not_regular_directory" {
+			t.Fatalf("%s led outside and must stay unread: %+v", name, v)
+		}
+	}
+}
+
+func TestObservationBrokenAndLoopingLinksDoNotFailTheCollection(t *testing.T) {
+	home := t.TempDir()
+	mkdirs(t, home, ".claude/skills", ".agents/skills")
+	symlink(t, filepath.Join("..", "..", ".agents", "skills", "gone"), filepath.Join(home, ".claude", "skills", "broken"))
+	symlink(t, "loop-b", filepath.Join(home, ".claude", "skills", "loop-a"))
+	symlink(t, "loop-a", filepath.Join(home, ".claude", "skills", "loop-b"))
+	writeSkill(t, filepath.Join(home, ".claude", "skills", "zeta"))
+	r := collectContentObservations(context.Background(), agentConfig{Home: home}, contentobs.Grant{ScanID: strings.Repeat("a", 48)})
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	// The folder listing may or may not name a link that leads nowhere; if it
+	// does, it must be reported as unread.
+	for _, sc := range r.Scopes {
+		for _, v := range sc.Skills {
+			if (v.Name == "broken" || strings.HasPrefix(v.Name, "loop-")) && (v.Complete || v.Digest != "" || len(v.Issues) == 0) {
+				t.Fatalf("%+v", v)
+			}
+		}
+	}
+	if zeta := observedSkill(t, r, "claude", "zeta"); !zeta.Complete || zeta.Digest == "" {
+		t.Fatalf("%+v", zeta)
+	}
+}
+
+func TestObservationFollowsALinkWhenTheHomeItselfIsBehindALink(t *testing.T) {
+	real := t.TempDir()
+	home := filepath.Join(t.TempDir(), "home")
+	symlink(t, real, home)
+	writeSkill(t, filepath.Join(real, ".agents", "skills", "alpha"))
+	mkdirs(t, real, ".claude/skills")
+	symlink(t, filepath.Join("..", "..", ".agents", "skills", "alpha"), filepath.Join(real, ".claude", "skills", "alpha"))
+	r := collectContentObservations(context.Background(), agentConfig{Home: home}, contentobs.Grant{ScanID: strings.Repeat("a", 48)})
+	if a, b := observedSkill(t, r, "claude", "alpha"), observedSkill(t, r, "agents", "alpha"); !a.Complete || a.Digest == "" || a.Digest != b.Digest {
+		t.Fatalf("%+v vs %+v", a, b)
+	}
+}

@@ -541,6 +541,10 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := st.migrateSetupSaved(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := st.pruneFactoryGoalsAtStart(); err != nil {
 		db.Close()
 		return nil, err
@@ -1154,6 +1158,12 @@ func AgentLabel(agent string) string {
 		return "Codex"
 	case "opencode":
 		return "OpenCode"
+	case "pi":
+		return "Pi"
+	case "antigravity":
+		return "Antigravity"
+	case "copilot":
+		return "Copilot"
 	case "agents":
 		return "Shared agents / Codex"
 	case "other":
@@ -1595,6 +1605,15 @@ func rederive(k *Skill) error {
 	}
 	k.Source, k.Slug, k.SourceType, k.URL = r.Source, r.Slug, r.SourceType, r.URL
 	return nil
+}
+
+// RestoredSkillName is the name a library skill restored from this backup row
+// has: the row's slug as reet derives it from the id, not as the row says.
+func RestoredSkillName(k Skill) (string, error) {
+	if err := rederive(&k); err != nil {
+		return "", err
+	}
+	return k.Slug, nil
 }
 
 // Restore inserts or replaces every skill given, in one transaction.

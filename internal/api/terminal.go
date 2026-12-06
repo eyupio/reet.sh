@@ -54,7 +54,8 @@ func (s *server) registerTerminalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/terminal/sessions/{id}/inspect", s.terminal(s.terminalInspect))
 	mux.HandleFunc("GET /api/v2/terminal/sessions/{id}/prompt", s.terminalAccess(s.terminalPrompt, true))
 	mux.HandleFunc("GET /api/v2/terminal/sessions/{id}/skills", s.terminal(s.terminalSessionSkills))
-	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/skills/install", s.terminal(s.terminalSkillInstall))
+	mux.HandleFunc("GET /api/v2/machines/{agentId}/skills", s.terminal(s.sameOriginRead(s.machineSkills)))
+	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/skills/used", s.terminal(s.terminalSkillUsed))
 	mux.HandleFunc("GET /api/v2/terminal/socket", s.terminal(s.terminalSocket))
 	mux.HandleFunc("POST /api/v2/terminal/worktrees/status", s.terminal(s.terminalWorktreeStatus))
 	mux.HandleFunc("POST /api/v2/terminal/worktrees/remove", s.terminal(s.terminalWorktreeRemove))
@@ -753,6 +754,10 @@ func (s *server) privateTerminalData(w http.ResponseWriter, r *http.Request) {
 	uid, agent, err := s.st.AuthenticateRemoteAgent(r.Header.Get("X-Reet-Agent"), r.Header.Get("X-Reet-Agent-Key"), r.Header.Get("X-Reet-Version"))
 	if err != nil {
 		refuseMachine(w, err)
+		return
+	}
+	if !s.tokenStillLive(r, uid, agent) {
+		writeErr(w, http.StatusForbidden, tokenRefusal)
 		return
 	}
 	c, err := websocket.Accept(w, r, nil)

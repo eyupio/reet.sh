@@ -41,20 +41,10 @@ func (s *server) probeSkillsSh(ctx context.Context) bool {
 }
 
 func (s *server) adminStatus(w http.ResponseWriter, r *http.Request) {
-	skills, counts, err := s.st.ListFor(s.uid(r), store.Filter{})
+	_, counts, err := s.st.ListFor(s.uid(r), store.Filter{})
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
-	}
-	stages := map[string]int{"use": 0, "try": 0, "shelf": 0}
-	for _, sk := range skills {
-		if sk.Used {
-			stages["use"]++
-		} else if sk.Bookmarked {
-			stages["try"]++
-		} else {
-			stages["shelf"]++
-		}
 	}
 	envs, err := s.st.ListEnvironmentsFor(s.uid(r))
 	if err != nil {
@@ -72,8 +62,7 @@ func (s *server) adminStatus(w http.ResponseWriter, r *http.Request) {
 	metaOK, _ := s.st.GetSetting("meta_last_ok_at")
 	metaError, _ := s.st.GetSetting("meta_last_error")
 	instanceName, _ := s.st.GetSetting("instance_name")
-	pruneRaw, _ := s.st.GetSetting("prune_server_environments_days")
-	pruneDays, _ := strconv.Atoi(strings.TrimSpace(pruneRaw))
+	pruneDays := s.st.ServerPruneDays()
 	writeJSON(w, 200, map[string]any{
 		"version": s.version,
 		"commit":  s.commit,
@@ -82,7 +71,6 @@ func (s *server) adminStatus(w http.ResponseWriter, r *http.Request) {
 			"size": size,
 		},
 		"counts":        counts,
-		"stages":        stages,
 		"environments":  envs,
 		"events":        events,
 		"skillsSh":      s.probeSkillsSh(r.Context()),

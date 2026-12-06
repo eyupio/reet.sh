@@ -60,6 +60,12 @@ from your shelf. Missing values and unknown skills remain written in the text an
 reported, so you can fill them yourself. Inserted skill text is not expanded a second
 time. The resulting text still has to fit the destination message box.
 
+When the prompt asks for a skill in the sentence a skill pick writes (`Use the pdf skill.`) and the chosen machine
+does not have that skill for the chosen agent, a line under the prompt says so: "<machine> does not have these skills
+for <agent> yet: pdf. The agent will not find them." It follows the machine, agent, Gaffer or terminal choice and
+the folder, and it never stops **Start**. In **Use a skill**, such skills are listed last under **Not on this machine**
+and cannot be picked. A skill you wrote and have not published is listed too.
+
 A prompt can also store suggested agent, model and effort choices. Check the launch
 settings before starting; saving or inserting a prompt does not install an agent,
 change its sign-in, or execute anything.
@@ -282,7 +288,7 @@ It is one screen:
 | Field | What it offers |
 | --- | --- |
 | **Project** (required) | The folder projects this account can start in. A project on a machine that isn't ready is listed but can't be chosen. **No project — start in a folder** is an explicit choice which reveals the folder fields. |
-| **Machine** (required) | Every terminal machine. A machine that isn't ready is listed but can't be chosen. Only a machine an action named is preselected; otherwise nothing is chosen. A machine change leaves a project that belongs to another machine. **Not listed? Add a machine** opens [Add a machine](add-machine-in-context.md). |
+| **Machine** (required) | Every terminal machine. A machine that isn't ready is listed but can't be chosen. Only a machine an action named is preselected; otherwise nothing is chosen. A machine change leaves a project that belongs to another machine. **Not listed? Add a machine** opens the Add a machine dialog. |
 | **Agent** | Claude Code, Codex, OpenCode and, on a machine with `agents-v2`, Cline, Google Antigravity (AGY) and GitHub Copilot. Only an agent the machine reports as installed can be chosen. Any other is listed but disabled, with the reason "Not installed on <machine>." |
 | **Model** (optional) | The shared picker: **Agent default**, the account's favourites for this agent, the machine's list by provider, reet's suggestions and **Other…** for any model name made of letters, digits and `. _ : / @ + -`, up to 100 characters. A star adds or removes a favourite. A list is only a hint; if a model name doesn't exist, the agent says so itself. Nothing is sent for Agent default. |
 | **Thinking** | Only for an agent that takes an effort level (Claude Code, Codex, Cline, Google Antigravity and GitHub Copilot): **Agent default**, low, medium or high. It opens on the effort saved beside the agent's default model, when there is one ([Agent models](agent-models.md#favourites-and-defaults)). Nothing is sent for Agent default. |

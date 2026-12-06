@@ -827,8 +827,14 @@ says what is missing.
 
 ## Tools Gaffer can use
 
-Gaffer can use reet's own tools in your chats with it: the same tools an MCP
-client gets, run by the controller as your account. **Gaffer settings → Tools
+Gaffer can use reet's own tools in your chats with it, run by the controller as
+your account. They are the same tools an MCP client gets, except the two that
+change a started stage's crew or skills (`reet_set_pipeline_stage` and
+`reet_choose_stage_skill`), the two that take the Factory's decisions for you
+(`reet_answer_pipeline_agent` and `reet_decide_delivery`; Gaffer decides only for
+an outcome whose decisions you gave it), and the worker and context tools
+(`reet_list_worker_access`, `reet_send_worker_message`, `reet_get_worker_message`,
+`reet_list_context_access` and `reet_get_context`). **Gaffer settings → Tools
 Gaffer can use** lists each one, grouped, with three choices:
 
 - **Off.** Gaffer is not offered the tool. Every tool starts here.

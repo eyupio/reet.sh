@@ -417,6 +417,8 @@ func serve() error {
 	h.ResumeSoftwareBatches(ctx)
 	// Setup copies too; text past its 24 hours is deleted first.
 	h.ResumeSetupBatches(ctx)
+	// Skills still waiting for their files are copied again.
+	h.ResumeSkillCopies()
 	mux := http.NewServeMux()
 	mux.Handle("/api/", h)
 	mux.Handle("/quick", h)

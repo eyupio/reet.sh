@@ -177,6 +177,9 @@ func TestFakeACP(t *testing.T) {
 			if scenario == "no-images" {
 				capabilities = map[string]any{"promptCapabilities": map[string]bool{"image": false}}
 			}
+			if scenario == "mcp-http" {
+				capabilities["mcpCapabilities"] = map[string]bool{"http": true}
+			}
 			reply(message.ID, map[string]any{"protocolVersion": protocol, "agentInfo": map[string]string{"name": name, "version": version},
 				"agentCapabilities": capabilities, "_meta": map[string]any{"steering": map[string]bool{"supported": strings.HasPrefix(scenario, "live-controls")}}})
 			if codexLoginScenario {
@@ -354,6 +357,14 @@ func TestFakeACP(t *testing.T) {
 			// Reet must never initiate a login flow. Fail immediately if it does.
 			os.Exit(2)
 		case "session/new":
+			if strings.HasPrefix(scenario, "mcp-") {
+				// The MCP servers this start was given, for the test to read.
+				var params struct {
+					MCPServers json.RawMessage `json:"mcpServers"`
+				}
+				_ = json.Unmarshal(message.Params, &params)
+				_ = os.WriteFile(os.Getenv("ACP_ORPHAN_FILE")+".mcp", params.MCPServers, 0o600)
+			}
 			if scenario == "codex-auth-required" || scenario == "codex-other-error" || scenario == "other-auth-required" {
 				code, text := -32000, "Authentication required"
 				if scenario == "codex-other-error" {
@@ -684,7 +695,9 @@ func TestFakeACP(t *testing.T) {
 					update(session, "tool_call_update", map[string]any{"toolCallId": "call_run", "content": []map[string]any{{"type": "content", "content": map[string]string{"type": "text", "text": "checks passed"}}}})
 				}
 			case "ignore-cancel":
-				// Never answers the prompt and ignores session/cancel.
+				// Never answers the prompt and ignores session/cancel. The marker
+				// in its working directory says the prompt arrived.
+				_ = os.WriteFile(promptReceived, nil, 0o600)
 			case "steady-progress":
 				for i := 0; i < 10; i++ {
 					time.Sleep(30 * time.Millisecond)
@@ -830,6 +843,10 @@ func (e *events) text(text string) bool {
 }
 
 const testVersion = "1.19.5"
+
+// promptReceived is the file the ignore-cancel agent writes in its working
+// directory once it has the prompt.
+const promptReceived = "prompt-received"
 
 func options(t *testing.T, scenario, version string) (Options, *events) {
 	t.Helper()
@@ -1812,9 +1829,15 @@ func TestCancelIgnoredByTheAgentEndsTheChatAfterTheGracePeriod(t *testing.T) {
 	defer session.Close()
 	done := make(chan error, 1)
 	go func() { done <- session.Prompt(context.Background(), "start") }()
-	for deadline := time.Now().Add(5 * time.Second); !session.Working(); time.Sleep(10 * time.Millisecond) {
+	// Working is true before the prompt is written, and a Stop in that gap
+	// rightly withdraws the prompt instead of asking the agent to cancel it.
+	// Wait until the agent holds the prompt it is about to ignore.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(opts.Dir, promptReceived)); err == nil {
+			break
+		}
 		if time.Now().After(deadline) {
-			t.Fatal("the turn never started")
+			t.Fatal("the agent never received the prompt")
 		}
 	}
 	if err := session.Cancel(); err != nil {
@@ -2923,5 +2946,30 @@ func TestAGiveUpDuringATurnIsSaidAtItsEnd(t *testing.T) {
 	}
 	if last.Code != terminalproto.ACPCodeUnwatched || last.Background != 0 {
 		t.Fatalf("the turn's end hid the give-up: %+v", last)
+	}
+}
+
+// A chat given reet's MCP server passes it to an agent whose initialize answer
+// says it takes an HTTP server, and passes none to one that does not.
+func TestStartPassesReetsMCPServerOnlyToAnAgentThatTakesIt(t *testing.T) {
+	t.Parallel()
+	entry := &terminalproto.SessionMCP{URL: "https://reet.example/mcp", Token: "reet_mcp_" + strings.Repeat("b", 43)}
+	for scenario, want := range map[string]string{
+		"mcp-http": `[{"headers":[{"name":"Authorization","value":"Bearer ` + entry.Token + `"}],"name":"reet","type":"http","url":"https://reet.example/mcp"}]`,
+		"mcp-none": `[]`,
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			opts, _ := options(t, scenario, testVersion)
+			opts.MCP = entry
+			session, err := Start(t.Context(), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			got, err := os.ReadFile(opts.Binary + ".pid.mcp")
+			if err != nil || string(got) != want {
+				t.Fatalf("mcpServers: %s %v", got, err)
+			}
+		})
 	}
 }

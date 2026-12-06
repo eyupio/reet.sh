@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"strings"
 
 	"github.com/eyupio/reet.sh/internal/contentobs"
 	"github.com/eyupio/reet.sh/internal/ref"
@@ -212,6 +213,44 @@ func (s *Store) SkillInstalledAsFor(userID int64, source, folder string) (ref.Re
 	return found[0], true, nil
 }
 
+// ShelfSkillOfLibraryNameFor finds the library skill of that name by its one
+// linked (non-local) shelf row, which is what a scan of a skill reet installed
+// is a sighting of. ok is false when there is none or more than one.
+func (s *Store) ShelfSkillOfLibraryNameFor(userID int64, name string) (ref.Ref, bool, error) {
+	rows, err := s.db.Query(`SELECT k.id,k.source,k.slug,k.source_type,k.url FROM library_items i
+ JOIN library_aliases a ON a.user_id=i.user_id AND a.item_id=i.id AND a.kind='shelf'
+ JOIN shelf sh ON sh.user_id=a.user_id AND sh.skill_id=a.reference
+ JOIN skills k ON k.id=a.reference
+ WHERE i.user_id=? AND i.item_type=? AND i.deleted_at=0 AND lower(i.name)=lower(?) AND a.reference NOT LIKE 'local/%'`, userID, LibrarySkill, name)
+	if err != nil {
+		return ref.Ref{}, false, err
+	}
+	defer rows.Close()
+	var found []ref.Ref
+	for rows.Next() {
+		var r ref.Ref
+		if err := rows.Scan(&r.ID, &r.Source, &r.Slug, &r.SourceType, &r.URL); err != nil {
+			return ref.Ref{}, false, err
+		}
+		found = append(found, r)
+	}
+	if err := rows.Err(); err != nil || len(found) != 1 {
+		return ref.Ref{}, false, err
+	}
+	return found[0], true, nil
+}
+
+// DropLocalTwinSightingsFor removes this account's sightings of local/<name>
+// on environments that also hold skillID, the sightings an earlier scan wrote
+// for a skill reet installed. The twin's shelf row stays: deleting one can
+// retire a library item, and with no sightings it shows nowhere.
+func (s *Store) DropLocalTwinSightingsFor(userID int64, name, skillID string) error {
+	_, err := s.db.Exec(`DELETE FROM skill_envs WHERE lower(skill_id)=lower(?) AND env_id IN (
+ SELECT e.id FROM environments e JOIN skill_envs own ON own.env_id=e.id AND own.skill_id=? WHERE e.user_id=?)`,
+		"local/"+name, skillID, userID)
+	return err
+}
+
 func (s *Store) EnvironmentSkillsFor(userID int64, envID string) ([]SyncSkill, error) {
 	return environmentSkills(s.db, userID, envID)
 }
@@ -251,18 +290,19 @@ func GroupMachines(envs []SyncEnvironment) []Machine {
 	index := map[string]int{}
 	seen := map[string]map[string]bool{}
 	for _, env := range envs {
-		i, ok := index[env.Host]
+		key := strings.ToLower(env.Host)
+		i, ok := index[key]
 		if !ok {
 			i = len(out)
-			index[env.Host] = i
+			index[key] = i
 			out = append(out, Machine{Host: env.Host, Groups: []SyncEnvironment{}})
-			seen[env.Host] = map[string]bool{}
+			seen[key] = map[string]bool{}
 		}
 		out[i].Groups = append(out[i].Groups, env)
 		for _, skill := range env.Skills {
-			seen[env.Host][skill.ID] = true
+			seen[key][skill.ID] = true
 		}
-		out[i].SkillCount = len(seen[env.Host])
+		out[i].SkillCount = len(seen[key])
 	}
 	return out
 }

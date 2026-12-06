@@ -167,7 +167,7 @@ const api = async (route) => {
     return json({ mode: "accounts", user: { id: 1, name: "Sam", email: "sam@example.test", role: "owner" } });
   if (path === "/api/v2/profile")
     return json({ profile: { theme, shelfView: "list", cardsExpanded: false, timezone: "Europe/London" } });
-  if (path === "/api/skills") return json({ skills: [], counts: { all: 0, used: 0, liked: 0, bookmarked: 0 } });
+  if (path === "/api/skills") return json({ skills: [], counts: { all: 0, liked: 0, active: 0, archived: 0 } });
   if (path === "/api/environments") return json({ environments: [], machines: [] });
   if (path === "/api/tags") return json({ tags: [] });
   if (path === "/api/v2/lists") return json({ lists: [], linkEnabled: false });

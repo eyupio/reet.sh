@@ -52,9 +52,42 @@ Every account, including viewers, has its own **MCP access** section:
 | Replace token | Invalidates a manual bearer's old secret immediately and shows one replacement. OAuth clients reconnect through their own sign-in flow. |
 | Session access | Choose one session, then separately grant this connection a read of its retained context (**Read it**) and permission to queue instructions for it (**Send it messages**, management connections only). With no session chosen it grants account activity counts. Running sessions are listed first; an ended session cannot take a message. Requires an account with write access. |
 | May approve Factory merges | Lets a management connection approve a Factory pipeline's merge. Off until you turn it on. An agent using the connection could then approve its own work, so turn it on only for a client you trust. |
-| May choose the crew for Factory work | Lets a management connection's work order choose the crew when it starts Factory work, and lets it change the agent, model and effort of a stage that has not started (`reet_set_pipeline_stage`), only with agents, models and efforts the project's machine can run, for that outcome only. It also lets it choose or remove a skill on a stage that has not started (`reet_choose_stage_skill`). Off until you turn it on. Your saved crew is never changed. |
+| May choose the crew for Factory work | Lets a management connection's work order choose the crew when it starts Factory work, and lets it change the agent, model and effort of a stage that has not started (`reet_set_pipeline_stage`), only with agents, models and efforts the project's machine can run, for that outcome only. It also lets it choose or remove a skill on a stage that is not done (`reet_choose_stage_skill`). Off until you turn it on. Your saved crew is never changed. Gaffer has no such switch and is not offered either tool. |
 | Revoke | Permanently blocks that connection and its OAuth refresh family. |
 | Revoke all connections | Blocks all OAuth and bearer connections; browser access has its own switch. |
+
+A session reet starts for a Factory stage has exactly two reet tools, both read-only: `reet_recommend_skills` and
+`reet_load_skill`, and nothing else. reet passes them only when the stage's machine runs a reet that takes them, the
+stage's agent says it can use an HTTP MCP server, and MCP access is on for your account; otherwise the worker has no
+reet tools. They act as your account, reach only your own skills and the built-in ones, and load a skill by the same
+rules as any connection. A chat you start yourself is given no reet tools. Either way the worker gets the skills its
+stage holds, in its opening prompt, and the skills installed on its machine for its agent. An agent you connect
+yourself under Account → MCP access is separate and has the tools that connection allows.
+
+### A Factory stage's own connection
+
+For each Factory stage it starts, reet makes a connection of its own, of kind `session`, and passes it to the stage's
+agent at the start of its chat as an MCP server named `reet` (Streamable HTTP, this instance's `/mcp` URL, a bearer
+token in the `Authorization` header). It is made only when the stage's machine runs a reet that takes it (it negotiated
+`session-mcp`; an older machine is never sent it), MCP access is on for your account, this instance's public address is
+HTTPS, and the agent's own answer says it can use an HTTP MCP server; otherwise the stage starts as before, with no reet
+tools. A plain HTTP address, even a loopback one such as `http://localhost:8080`, gets none: a machine that reaches the
+controller another way would be told to send the token to its own `localhost`, where another program may be listening.
+
+- It is read only and lists exactly `reet_recommend_skills` and `reet_load_skill`; any other tool is refused.
+- It acts as your account, so it reaches only your own skills and the built-in ones, and it loads a skill by the same
+  rules as any connection: a SKILL.md over 12,000 bytes is refused, and a stage that holds such a skill names its
+  installed copy in its opening prompt instead.
+- It works while its session is starting or running, is refused while the session is lost, and ends when the session
+  ends or after 24 hours, whichever comes first. Pausing all MCP access for your account pauses it too.
+- It is not listed under Account → MCP access and cannot be changed there; **Revoke all connections** revokes it.
+- Its token is sent to the machine once, held there only in memory for that start, and passed to the agent; reet keeps
+  only its hash. It is never stored with the session's launch or written to the activity log. A chat reconnected in
+  place, or a stage started again, gets a new connection or none.
+- reet keeps the token in memory on the machine and sends it only over the agent's own channel. An agent's adapter may
+  still hand its MCP settings to the agent's command-line program as an argument, where another local user of that
+  machine could read it while the stage runs. Such a token would let them do what the connection does: for at most 24
+  hours, read only, and only your account's skills. It stops working when the session ends.
 
 The page shows connection type, state, permission, expiry and last use. Secrets
 are shown once and stored only as hashes. Expired or revoked credentials cannot
@@ -257,8 +290,8 @@ Fifteen more are the person's own controls and need management scope:
 | --- | --- |
 | `reet_move_pipeline_on` | Closes the stage in hand as it stands and starts the next, without waiting for Gaffer's review. Needs `confirm: true` and `stage`, the name of the stage you read as in hand, as the outcome lists it (a built-in stage or one of the pathway's own): a pipeline that has moved on since is not moved again. The parts of a split stage share its name, so at one of them `part` (the `part_in_hand` you read) is needed too: a call made twice then does not close the next part. |
 | `reet_retry_pipeline` | Tries a pipeline that did not start, or stopped, again. |
-| `reet_set_pipeline_stage` | Changes the agent, model and effort of one stage that has not started, as the Factory page does; the stage in hand takes the change for its next start (tried again or sent back), and its running session is left alone. Needs `confirm: true`, `outcome_id`, `pipeline`, `stage` (the stage's name as the outcome lists it), `agent`, optionally `model` and `effort`, and `seen_updated_at`, the pipeline's `updated_at` from the read the change is made on: a pipeline that has changed since is not changed, and so the same call asked again is refused. The connection also needs **May choose the crew for Factory work** switched on under Account → MCP access; without it the call is refused. The agent, model and effort are checked against what the outcome's project machine can run, as a work order's crew is (`reet_list_crew_options` lists it), and a change it cannot take is refused with nothing changed. An effort the agent does not report for that machine is not applied: the stage starts on the agent's own effort and says so in `effort_not_offered`. A stage that is done, one of a pathway, a custom stage, a stage split into parts and an archived outcome are refused. The answer is the outcome in short and `stage`, that stage as `reet_get_factory_outcome` shows it. |
-| `reet_choose_stage_skill` | Gives one stage that has not started a skill, or takes one off, as **Use for this stage** and remove do under **Skills for** a stage on the Factory page. Needs `confirm: true`, `outcome_id`, `pipeline`, `stage` (the stage's name as the outcome lists it), `skill_id` (a `library:` or `builtin:` id from `reet_recommend_skills`), `action` (`use` or `remove`), optionally `revision` (the skill's revision from `reet_recommend_skills`; a skill that has changed since is refused), and `seen_updated_at`, the pipeline's `updated_at` from the read the choice is made on: a pipeline that has changed since is not changed. The connection also needs **May choose the crew for Factory work** switched on under Account → MCP access, the same switch as the crew; without it the call is refused. A stage holds at most two skills within 6,000 bytes of guidance, and a skill's guidance is pinned as it is when chosen, as on the page. A stage that has started or is the stage in hand, the parts of a split stage (they share a name), an archived outcome, an outcome on YOLO, and a skill that cannot be loaded (a community skill not yet in your library, say) are refused, and nothing is changed. The answer is the outcome in short and `stage`, that stage as `reet_get_factory_outcome` shows it, its skills as id, name and revision, never instructions. |
+| `reet_set_pipeline_stage` | Changes the agent, model and effort of one stage that has not started, as the Factory page does; the stage in hand takes the change for its next start (tried again or sent back), and its running session is left alone. Needs `confirm: true`, `outcome_id`, `pipeline`, `stage` (the stage's name as the outcome lists it), `agent`, optionally `model` and `effort`, and `seen_updated_at`, the pipeline's `updated_at` from the read the change is made on: a pipeline that has changed since is not changed, and so the same call asked again is refused. The connection also needs **May choose the crew for Factory work** switched on under Account → MCP access; without it the call is refused. The agent, model and effort are checked against what the outcome's project machine can run, as a work order's crew is (`reet_list_crew_options` lists it), and a change it cannot take is refused with nothing changed. An effort the agent does not report for that machine is not applied: the stage starts on the agent's own effort and says so in `effort_not_offered`. A stage that is done, one of a pathway, a custom stage, a stage split into parts and an archived outcome are refused. The answer is the outcome in short and `stage`, that stage as `reet_get_factory_outcome` shows it. Gaffer is not offered this tool: its connection cannot be allowed to choose the crew, so the call would always be refused. |
+| `reet_choose_stage_skill` | Gives one stage that is not done a skill, or takes one off, as **Use for this stage** and remove do under **Skills for** a stage on the Factory page. Needs `confirm: true`, `outcome_id`, `pipeline`, `stage` (the stage's name as the outcome lists it), optionally `part` (the part's name, for a stage split into parts: they share the stage's name, so without it the choice is refused and the parts are named), `skill_id` (a `library:` or `builtin:` id from `reet_recommend_skills`), `action` (`use` or `remove`), optionally `revision` (the skill's revision from `reet_recommend_skills`; a skill that has changed since is refused), and `seen_updated_at`, the pipeline's `updated_at` from the read the choice is made on: a pipeline that has changed since is not changed. The connection also needs **May choose the crew for Factory work** switched on under Account → MCP access, the same switch as the crew; without it the call is refused. A stage holds at most two skills within 6,000 bytes of guidance, and a skill's guidance is pinned as it is when chosen, as on the page. A skill that cannot be used is refused by name with the reason: the stage already has two skills, the skill does not fit within the 6,000 bytes (or beside the stage's own instructions and the pipeline's acceptance criteria), or it cannot be loaded. The stage in hand takes the change for its next start (tried again or sent back), as `reet_set_pipeline_stage` does: its running session is left alone, and sending a skill to a running session is done on the Factory page. A stage that is done, an archived outcome or pipeline, an outcome on YOLO, and a skill that cannot be loaded (a community skill not yet in your library, say) are refused, and nothing is changed. The answer is the outcome in short and `stage`, that stage as `reet_get_factory_outcome` shows it, its skills as id, name and revision, never instructions. Gaffer is not offered this tool, for the same reason as `reet_set_pipeline_stage`. |
 | `reet_set_pipeline_merge` | Makes a pipeline wait for your approval before merging. It cannot switch one to merge by itself; that is set on the Factory page. |
 | `reet_approve_pipeline_merge` | Records approval for a pipeline that is Ready to merge; its agent merges once checks pass. Needs `confirm: true` and `seen_updated_at`, the pipeline's `updated_at` from the read the approval is made on: a pipeline that has changed since is not approved. The same approval asked again answers `applied: false`, and a `pipeline` the outcome does not have is refused with the keys it has. The connection also needs **May approve Factory merges** switched on under Account → MCP access; without it the call is refused. |
 | `reet_stop_outcome` | Stops an outcome. Needs `confirm: true`. An outcome that had already finished answers `applied: false`. |
@@ -357,12 +390,12 @@ already consented OAuth grant. Clients with other OAuth grant types, private
 client secrets or client-ID metadata documents must use the supported public
 dynamic-registration flow or manual bearer authentication.
 
-The 59 tool definitions are shared with the optional stdio package. For accounts
-with write access, read-only connections discover twenty-two tools and management
-connections all fifty-nine, including the two separately granted context reads,
+The 64 tool definitions are shared with the optional stdio package. For accounts
+with write access, read-only connections discover twenty-six tools and management
+connections all sixty-four, including the two separately granted context reads,
 three management-only worker messaging tools and the twenty-two Factory tools
 (seven reads and fifteen management-only controls).
-Viewer accounts retain eleven read tools.
+Viewer accounts retain twelve read tools.
 Collections support bounded pages and filters. Responses are capped at 25,000
 characters; use smaller pages or more specific filters for large shelves.
 `reet_list_skills` has `compact: true` (or `fields`) for large libraries; it
@@ -387,12 +420,29 @@ long gone, and `compact: true` leaves out each environment's per-skill content r
 ## Machines
 
 `reet_list_machines` says which of your machines are up. It lists one row for each enrolled machine: `id`, `name`,
-`online` (connected to this controller now), `locked`, `paused`, `terminal_access`, `version`, `commit`, `last_seen`,
-`live_sessions` (sessions on it not yet closed; none for a read-only account) and `health`, the machine's last
-report when the controller holds one: `cpu_percent`, `memory_used_percent`, `disk_free_bytes`, `uptime_seconds`,
-`fresh` and `age_ms`. `read_at` is the controller's clock at the read. It is what the Machines page shows: no
+`online` (control connection to this controller now), `locked`, `paused`, `terminal_access`, `version`, `commit`, `last_seen`,
+`live_sessions` (sessions on it not yet closed; none for a read-only account), `aliases` (names merged into it),
+`enrolled_via` (`code`, `session`, `token` or `open`), `sync` (`online`, polled in the last five minutes; `state`;
+`failed`, how many skills failed), `tools` (agents found on the machine), `chat_tools` (those with a chat adapter
+available) and `health`, the machine's last report when the controller holds one: `cpu_percent`,
+`memory_used_percent`, `disk_free_bytes`, `uptime_seconds`, `fresh` and `age_ms`. `read_at` is the controller's clock at the read. It is what the Machines page shows: no
 machine is asked anything, and no path, command or session text is included. It is available to every connection,
 and changes nothing.
+
+`reet_get_sync_status` says whether each enrolled machine has caught up with your library: one row per machine with
+its state, the skills that failed there with the reason, and those still waiting, plus the skills found on a machine
+that are not in your library yet (`new_on_machines`). It changes nothing. `reet_sync_action` acts on what it shows:
+`action: "retry"` asks one machine (`agent_id`) to try the named failed skills again, `keep` makes skills found on a
+machine Active (installed on every machine) and `archive` makes them Archived (removed from the machines, with a
+backup). A refusal carries the controller's own sentence.
+
+`reet_forget_machine` removes a machine by its exact name, from `reet_list_machines` or `reet_list_environments`: it
+deletes its scan reports and ends its enrolment, so it stops receiving skills until it is enrolled again. It is a dry
+run until `confirm: true`. On the hosted server the dry run also counts its open sessions and projects, and a machine
+with open sessions is refused unless `force: true`.
+
+`reet_merge_machines` merges the name `from` into `to`. When `to` is a name no machine or report has, it renames
+`from` instead and the answer says `rename: true`; a dry run says so too. `from` must be a name that exists.
 
 ## Active, Archived and Delete
 
@@ -425,17 +475,14 @@ gone with saved sync plans: every connected machine follows the library, so read
 `reet_list_skills` with `status` instead. Calling a removed tool fails as an
 unknown tool. `reet_list_skills` and `reet_bulk_update_skills` take `status` in
 place of `stage`, and `reet_update_skill` takes `status` in place of `used` and
-`bookmarked`. `reet_remove_skill` no longer takes `ignore`.
+`bookmarked`. `reet_remove_skill` no longer takes `ignore`. Skill replies still carry
+`bookmarked` and `used` for the JSON backup; read `status`.
 
 Environment reports can be deleted or merged by ID. Deletes and merges default
 to a dry run and need `confirm: true`. A delete refuses a report that still has skills
-(`environment_has_skills`) or still holds private skill ownership receipts
-(`environment_has_receipts`) unless `force: true`; a forced delete forgets the
-receipts with the report, and pins always go with it. A merge has no `force`: it
-refuses a report that holds private skill pins (`environment_has_pins`) or ownership
-receipts (`environment_has_receipts`) with a 409, and its dry run reports the same
-refusal. Pins, previews and receipts themselves are not available through MCP. Owner
-settings can prune empty `reet-server` reports older than a chosen number of days.
+(`environment_has_skills`) unless `force: true`. A merge has no `force`. Owner
+settings prune empty `reet-server` reports after one day unless an administrator sets another number
+of days, or 0 to keep them.
 Local skills can be added to personal lists only; shared or published lists return
 `local_skill_not_allowed_in_list`. Ambiguous display names return
 `ambiguous_skill_id` with the exact candidate IDs.
@@ -448,3 +495,20 @@ TypeScript package tests real SDK interoperability with the Go HTTP endpoint
 and scoped stdio forwarding. The web UI is type-checked with `npm run check` in
 `web/`. Reproducible read-only evaluation tasks live in
 [`mcp/evaluations`](https://github.com/eyupio/reet.sh/blob/main/mcp/evaluations/README.md).
+
+## Setups
+
+Three reads show the setups reet keeps. They need a scoped connection to a reet server and are not offered to viewer
+accounts. None starts, undoes or applies a copy: that stays a reviewed step, with its typed confirmation, on the
+Setups page.
+
+- `reet_list_setups` lists the saved setups (`id`, `name`, `source_host`, `read_at`, `files` as agent, kind, name and
+  bytes, `offered_to_new_machines`, `machines` as they stood the last time they were compared, and `new_machines`) and
+  the account's setup `profiles` (`name`, `revision`, `updated_at`). Nothing is asked of a machine.
+- `reet_compare_setup` takes a `setup_id` and, optionally, up to 100 `machine_ids`. It asks each machine for its plan
+  against the whole saved setup and answers each machine's `state` (`same`, `differs` or `left_out`, with a `code` and
+  `reason` for one left out) and, for each file, its `state` and the `fields` that would change. No diff line,
+  fingerprint, path or file text is returned. The answer is remembered, so the Setups page shows it too. It holds no
+  read, so a copy cannot be started from it.
+- `reet_get_setup_copy` reads one copy of a setup, the newest or the one named by `copy_id`: where it was read from,
+  its `state` and each machine's `state`, `code` and whether it was `undone`. No journal or text is returned.

@@ -132,11 +132,48 @@ func (s *Store) SkillBuddyRecordsFor(uid int64, scope string) ([]SkillBuddyRecor
 	return out, rows.Err()
 }
 
+// SkillBuddyProjectSkillsFor lists the ids of the skills used in other sessions
+// of the folder project projectID, those a person drafted, selected or had
+// prepared, newest use first, once each and ten at most. A suggestion or a
+// dismissal is not a use, and exceptSession's own receipts are left out.
+func (s *Store) SkillBuddyProjectSkillsFor(uid int64, projectID, exceptSession string) ([]string, error) {
+	if projectID == "" {
+		return []string{}, nil
+	}
+	rows, err := s.db.Query(`SELECT c.skill_id FROM skill_buddy_choices c
+	JOIN terminal_sessions t ON t.id=c.session_id AND t.user_id=c.user_id
+	WHERE c.user_id=? AND t.project_id=? AND t.id<>? AND c.state IN ('drafted','selected','prepared')
+	GROUP BY c.skill_id ORDER BY MAX(c.at) DESC,c.skill_id LIMIT 10`, uid, projectID, exceptSession)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // SkillBuddyPreparedFor links selected stage guidance to the session whose opening
 // prompt contained it. A restarted stage points to its replacement session.
 // Prepared does not mean the agent followed the instructions.
 func (s *Store) SkillBuddyPreparedFor(uid int64, scope, session string) error {
-	_, err := s.db.Exec(`UPDATE skill_buddy_choices SET session_id=?,state='prepared',at=? WHERE user_id=? AND scope=? AND state IN ('selected','prepared')`, session, now(), uid, scope)
+	_, err := s.db.Exec(`UPDATE skill_buddy_choices SET session_id=?,state='prepared',at=? WHERE user_id=? AND scope=? AND state IN ('selected','prepared','sent')`, session, now(), uid, scope)
+	return err
+}
+
+// SkillBuddySentFor marks the receipt of a skill a stage holds as sent to the
+// session that was running when it was chosen: the stage keeps it for its next
+// start, and the running session was told it. Sent is not prepared: only an
+// opening prompt makes it that, and the next start does. It changes nothing for
+// a skill with no receipt or one that was taken off.
+func (s *Store) SkillBuddySentFor(uid int64, scope, skill, session string) error {
+	_, err := s.db.Exec(`UPDATE skill_buddy_choices SET session_id=?,state='sent',at=? WHERE user_id=? AND scope=? AND skill_id=? AND state IN ('selected','prepared','sent')`, session, now(), uid, scope, skill)
 	return err
 }
 

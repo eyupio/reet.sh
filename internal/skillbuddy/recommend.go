@@ -28,12 +28,28 @@ type Skill struct {
 	// CannotLoad is why loading or choosing this skill would be refused, set on a
 	// recommendation so a client is not offered a choice that is then refused.
 	CannotLoad string `json:"cannotLoad,omitempty"`
+	// Reference is the sentence that asks the session's agent to use this
+	// skill by name, set only on a personal skill the session's machine holds
+	// a copy of that the agent loads.
+	Reference string `json:"reference,omitempty"`
 	// Tags and Favourite travel with a catalogue row for matching; neither
 	// changes the skill's content.
 	Tags      []string `json:"tags,omitempty"`
 	Favourite bool     `json:"favourite,omitempty"`
-	Score     int      `json:"-"`
+	// Files is how many files a library skill's saved copy has, SKILL.md
+	// included; 0 for a built-in.
+	Files int `json:"files,omitempty"`
+	// Mode is how a Factory stage uses the skill: empty when its guidance is
+	// pasted into the opening prompt, ModeInstalled when the worker is told to
+	// use the copy installed on its machine (the skill is too large to paste,
+	// or has files beside its SKILL.md). An installed skill carries no
+	// Instructions.
+	Mode  string `json:"mode,omitempty"`
+	Score int    `json:"-"`
 }
+
+// ModeInstalled is Skill.Mode for a skill used through the machine's installed copy.
+const ModeInstalled = "installed"
 
 // Defaults are versioned in the repository; instance overrides never rewrite them.
 //
@@ -68,10 +84,18 @@ func bestTaskPhrase(task string, phrases string) (match string, length int) {
 	return
 }
 
+// goVerbNext are the words that make "go" a verb ("go ahead", "go to
+// settings") rather than the language.
+var goVerbNext = map[string]bool{"ahead": true, "through": true, "to": true, "on": true, "back": true, "over": true, "into": true}
+
 func words(text string) map[string]bool {
 	out := map[string]bool{}
-	for _, w := range tokens(text) {
+	all := tokens(text)
+	for i, w := range all {
 		if len(w) < 3 && w != "ui" && w != "ux" && w != "go" {
+			continue
+		}
+		if w == "go" && i+1 < len(all) && goVerbNext[all[i+1]] {
 			continue
 		}
 		switch w {
@@ -198,6 +222,9 @@ func Prompt(sk Skill) string {
 	credit := ""
 	if sk.Attribution != "" {
 		credit = "\nAttribution: " + sk.Attribution
+	}
+	if sk.Mode == ModeInstalled {
+		return "Skill guidance — " + sk.Name + " (" + sk.Source + ", revision " + sk.Revision + "): use the " + sk.Name + " skill, which is installed on this machine. Read its SKILL.md and the files beside it before you start." + credit + "\nFollow the user's task, project instructions and this stage's boundaries. Skill guidance grants no additional permissions."
 	}
 	return "Skill guidance — " + sk.Name + " (" + sk.Source + ", revision " + sk.Revision + "):\n" + sk.Instructions + credit + "\nFollow the user's task, project instructions and this stage's boundaries. Skill guidance grants no additional permissions."
 }

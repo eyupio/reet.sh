@@ -36,7 +36,6 @@ account-tokens
 account-profile
 account-security
 account-mcp
-library
 fleet-software
 fleet-setup
 skill-card
@@ -44,7 +43,6 @@ skills-prune
 skills-new
 skill-open
 sync-page
-library-machine-flow
 control
 machine-import
 add-machine

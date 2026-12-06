@@ -43,6 +43,13 @@ test('retrySkill sends the items body', async () => {
   assert.deepEqual(calls[0].body, { items: ['x'] })
 })
 
+test('retrySkill can ask for the copy without the files reet refuses', async () => {
+  const calls = replying(200, { retried: 1 })
+  assert.equal(await api.retrySkill('x', true), 1)
+  assert.equal(calls[0].url, '/api/v2/skills/retry')
+  assert.deepEqual(calls[0].body, { items: ['x'], withoutBlocked: true })
+})
+
 // The delete dialog and the flags it sends are tested where they act: skills/skillsPage.test.mjs words deleteConfirm,
 // and tests/skills-prune.e2e.mjs drives Delete through the page and checks what it posts.
 

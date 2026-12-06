@@ -94,7 +94,7 @@ func TestUnsourcedActiveSkillGetsAProblem(t *testing.T) {
 	// A machine that reports it later is a source once Retry clears the problem.
 	agent := reportAgent(t, s, uid, "elitebook")
 	reportOf(t, s, uid, agent, reportT0, installedAt("lonely", "d1"))
-	if n, err := s.RetrySkillCopiesFor(uid, []string{item.id}); err != nil || n != 1 {
+	if n, err := s.RetrySkillCopiesFor(uid, []string{item.id}, false); err != nil || n != 1 {
 		t.Fatalf("retry cleared %d, %v", n, err)
 	}
 	needs, _ := s.SkillsNeedingCopyFor(uid)
@@ -323,7 +323,7 @@ func TestCaptureNeedSkipsMachinesThatCannotBeAsked(t *testing.T) {
 		t.Fatalf("health: %+v", h)
 	}
 	// Once thinkpad reports it in a managed folder, it is the one asked.
-	if _, err := s.RetrySkillCopiesFor(uid, []string{item.id}); err != nil {
+	if _, err := s.RetrySkillCopiesFor(uid, []string{item.id}, false); err != nil {
 		t.Fatal(err)
 	}
 	reportOf(t, s, uid, think, reportT0, installedAt("x", "d1"))
@@ -612,5 +612,298 @@ func TestMachineCaptureReusesTheSkillsBundle(t *testing.T) {
 	}
 	if again := skillStateNamed(t, s, uid, "demo"); again.bundle != item.bundle || again.revision != item.revision {
 		t.Fatalf("the item moved to another bundle: %+v, was %+v", again, item)
+	}
+}
+
+// capturePreviewing is a capture of a machine's skill, claimed so it waits for the machine's preview.
+func capturePreviewing(t *testing.T, name string) (*Store, int64, SyncAgent, skillStateRow, RemoteImport) {
+	t.Helper()
+	s, uid, agent, _ := observationFixture(t)
+	item := localItem(t, s, uid, agent.Host, name)
+	if _, err := s.ClaimRemoteImportFor(uid, agent.ID, strings.Repeat("a", 48)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RequestSkillCaptureFor(uid, item.id, agent.ID, "~/.agents/skills/"+name); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	if err := s.db.QueryRow(`SELECT id FROM machine_import_requests WHERE user_id=?`, uid).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	req, err := s.RemoteImportFor(uid, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.ClaimRemoteImportFor(uid, agent.ID, req.Instance); err != nil {
+		t.Fatal(err)
+	}
+	return s, uid, agent, item, req
+}
+
+func TestACaptureTheMachineCannotReadFailsAtOnceAndSaysWhy(t *testing.T) {
+	s, uid, agent, item, req := capturePreviewing(t, "pdf_tools")
+	p := remotePreview(t, contentFiles("pdf_tools", "body"))
+	p.SkillValid = false // what a machine on an older reet still answers
+	if err := s.RecordRemotePreviewFor(uid, agent.ID, req.ID, req.Instance, p); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.RemoteImportFor(uid, req.ID)
+	var problem string
+	_ = s.db.QueryRow(`SELECT copy_problem FROM library_items WHERE user_id=? AND id=?`, uid, item.id).Scan(&problem)
+	want := "the SKILL.md on laptop needs a name that matches the folder, and a description. If it has both, update reet on laptop"
+	if got.State != "failed" || problem != want {
+		t.Fatalf("state=%q problem=%q", got.State, problem)
+	}
+}
+
+func TestACaptureWithARefusedFileNamesTheFile(t *testing.T) {
+	s, uid, agent, item, req := capturePreviewing(t, "pdf_tools")
+	files := append(contentFiles("pdf_tools", "body"), skillbundle.ContentFile{Path: "assets/settings.json", Data: []byte("{}")})
+	if err := s.RecordRemotePreviewFor(uid, agent.ID, req.ID, req.Instance, remotePreview(t, files)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.RemoteImportFor(uid, req.ID)
+	var problem string
+	_ = s.db.QueryRow(`SELECT copy_problem FROM library_items WHERE user_id=? AND id=?`, uid, item.id).Scan(&problem)
+	want := "reet will not copy assets/settings.json on laptop (credential or configuration path)"
+	if got.State != "reviewing" || problem != want {
+		t.Fatalf("state=%q problem=%q", got.State, problem)
+	}
+	// Retry asks the machine again at once.
+	if _, err := s.RetrySkillCopiesFor(uid, []string{item.id}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RemoteImportFor(uid, req.ID); err == nil {
+		t.Fatal("the waiting review should be forgotten by Retry")
+	}
+}
+
+func TestACaptureLeavesOutTheRefusedFilesOnceAsked(t *testing.T) {
+	s, uid, agent, item, req := capturePreviewing(t, "pdf_tools")
+	files := append(contentFiles("pdf_tools", "body"), skillbundle.ContentFile{Path: "assets/settings.json", Data: []byte("{}")})
+	p := remotePreview(t, files)
+	if err := s.RecordRemotePreviewFor(uid, agent.ID, req.ID, req.Instance, p); err != nil {
+		t.Fatal(err)
+	}
+	if skip, err := s.SkillCopySkipFor(uid, item.id); err != nil || skip != 1 {
+		t.Fatalf("a refused file offers to leave it out: skip=%d err=%v", skip, err)
+	}
+	if h, _ := s.SkillHealthFor(uid, time.Now()); !h[item.id].CanSkipFile {
+		t.Fatalf("health: %+v", h[item.id])
+	}
+	if n, err := s.RetrySkillCopiesFor(uid, []string{item.id}, true); err != nil || n != 1 {
+		t.Fatalf("retry without: n=%d err=%v", n, err)
+	}
+	if skip, _ := s.SkillCopySkipFor(uid, item.id); skip != 2 {
+		t.Fatalf("skip after Copy without it: %d", skip)
+	}
+	if err := s.RequestSkillCaptureFor(uid, item.id, agent.ID, "~/.agents/skills/pdf_tools"); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	if err := s.db.QueryRow(`SELECT id FROM machine_import_requests WHERE user_id=?`, uid).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.RemoteImportFor(uid, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.ClaimRemoteImportFor(uid, agent.ID, again.Instance); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RecordRemotePreviewFor(uid, agent.ID, again.ID, again.Instance, p); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.RemoteImportFor(uid, again.ID)
+	if got.State != "approved" || !reflect.DeepEqual(got.Excluded, []string{"assets/settings.json"}) {
+		t.Fatalf("state=%q excluded=%v", got.State, got.Excluded)
+	}
+	if _, err = s.ClaimRemoteImportFor(uid, agent.ID, got.Instance); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.CommitRemoteImportFor(uid, agent.ID, got.ID, got.Instance, p.SourceDigest, contentFiles("pdf_tools", "body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Revision.Manifest.Files) != 1 || res.Revision.Manifest.Files[0].Path != "SKILL.md" {
+		t.Fatalf("saved: %+v", res.Revision.Manifest.Files)
+	}
+	if skip, _ := s.SkillCopySkipFor(uid, item.id); skip != 2 {
+		t.Fatalf("a later copy leaves the same files out: skip=%d", skip)
+	}
+}
+
+func TestAPlainRetryOrAnotherProblemDoesNotOfferToLeaveAFileOut(t *testing.T) {
+	s, uid, agent, item, req := capturePreviewing(t, "pdf_tools")
+	p := remotePreview(t, contentFiles("pdf_tools", "body"))
+	p.SkillValid = false
+	if err := s.RecordRemotePreviewFor(uid, agent.ID, req.ID, req.Instance, p); err != nil {
+		t.Fatal(err)
+	}
+	if skip, _ := s.SkillCopySkipFor(uid, item.id); skip != 0 {
+		t.Fatalf("an unreadable SKILL.md has no file to leave out: %d", skip)
+	}
+	if _, err := s.db.Exec(`UPDATE library_items SET copy_skip=1 WHERE user_id=? AND id=?`, uid, item.id); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.RetrySkillCopiesFor(uid, []string{item.id}, false); err != nil || n != 1 {
+		t.Fatalf("retry: n=%d err=%v", n, err)
+	}
+	if skip, _ := s.SkillCopySkipFor(uid, item.id); skip != 1 {
+		t.Fatalf("a plain Retry leaves the choice to the person: %d", skip)
+	}
+	if err := s.SetSkillCopyProblemFor(uid, item.id, "The skill is no longer at its original link"); err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := s.SkillHealthFor(uid, time.Now()); h[item.id].CanSkipFile {
+		t.Fatalf("another problem offers no file to leave out: %+v", h[item.id])
+	}
+}
+
+// A person's own import of a skill the library lists as waiting reaches their
+// review as it is: a refused file neither fails it nor leaves the file out by
+// itself, even when the skill is set to copy without such files, and Retry or
+// Copy without it does not take the review away.
+func TestAPersonsOwnImportOfAWaitingSkillKeepsItsReview(t *testing.T) {
+	s, uid, agent, _ := observationFixture(t)
+	item := localItem(t, s, uid, agent.Host, "pdf_tools")
+	if _, err := s.ClaimRemoteImportFor(uid, agent.ID, strings.Repeat("a", 48)); err != nil {
+		t.Fatal(err)
+	}
+	req, err := s.CreateRemoteImportFor(uid, RemoteImportCreate{RequestKey: "browser_" + strings.Repeat("b", 24), AgentID: agent.ID, EnvironmentID: EnvironmentIDFor(uid, agent.Host, "agents", ""), Name: "pdf_tools"})
+	if err != nil || req.SyncSkillID != "local/pdf_tools" {
+		t.Fatalf("the import does not fill the waiting skill: %+v %v", req, err)
+	}
+	if _, err = s.ClaimRemoteImportFor(uid, agent.ID, req.Instance); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`UPDATE library_items SET copy_skip=? WHERE user_id=? AND id=?`, SkillCopySkipChosen, uid, item.id); err != nil {
+		t.Fatal(err)
+	}
+	files := append(contentFiles("pdf_tools", "body"), skillbundle.ContentFile{Path: "assets/settings.json", Data: []byte("{}")})
+	if err = s.RecordRemotePreviewFor(uid, agent.ID, req.ID, req.Instance, remotePreview(t, files)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.RemoteImportFor(uid, req.ID)
+	var problem string
+	_ = s.db.QueryRow(`SELECT copy_problem FROM library_items WHERE user_id=? AND id=?`, uid, item.id).Scan(&problem)
+	if got.State != "reviewing" || len(got.Excluded) != 0 || problem != "" {
+		t.Fatalf("state=%q excluded=%v problem=%q", got.State, got.Excluded, problem)
+	}
+	for _, without := range []bool{false, true} {
+		if _, err = s.RetrySkillCopiesFor(uid, []string{item.id}, without); err != nil {
+			t.Fatal(err)
+		}
+		if again, err := s.RemoteImportFor(uid, req.ID); err != nil || again.State != "reviewing" {
+			t.Fatalf("retry (without=%v) took the review away: %+v %v", without, again, err)
+		}
+	}
+}
+
+// A database from before the fix can hold failed and completed captures for
+// one name. Asking again for an item with no content ignores the completed one
+// (it belonged to an item kept earlier) and removes it, but keeps counting the
+// failed one.
+func TestCaptureIgnoresFinishedRequestsOfAnEarlierItem(t *testing.T) {
+	s, uid, agent, _ := observationFixture(t)
+	if err := s.SetAgentSkillsProtocolFor(uid, agent.ID, CurrentSkillsProtocol); err != nil {
+		t.Fatal(err)
+	}
+	m, err := skillbundle.FromContents(machineImportFixture(t).Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportOf(t, s, uid, agent.ID, time.Now(), unknownOn("demo", m.Digest))
+	kept, err := s.KeepNewSkillsFor(uid, []string{"demo"}, SkillActive, "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := kept[0]
+	if _, err = s.ClaimRemoteImportFor(uid, agent.ID, strings.Repeat("a", 48)); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"failed", "completed"} {
+		if _, err = s.db.Exec(`INSERT INTO machine_import_requests(id,user_id,agent_id,request_key,state,data,created_at) VALUES(?,?,?,?,?,?,?)`,
+			"old_"+state, uid, agent.ID, "old_key_"+state, state, `{"syncSkillId":"local/demo"}`, time.Now().UnixMilli()-1000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = s.RequestSkillCaptureFor(uid, k.Item, k.AgentID, k.Folder+"/"+k.Name); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	rows, err := s.db.Query(`SELECT state,count(*) FROM machine_import_requests WHERE user_id=? AND json_extract(data,'$.syncSkillId')='local/demo' GROUP BY state`, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var state string
+		var n int
+		if err := rows.Scan(&state, &n); err != nil {
+			t.Fatal(err)
+		}
+		counts[state] = n
+	}
+	if counts["queued"] != 1 || counts["completed"] != 0 || counts["failed"] != 1 {
+		t.Fatalf("requests for local/demo by state: %v", counts)
+	}
+}
+
+// When the machine has failed to send a copy three times, the page says why,
+// and for a copy reet could not read, what in it stopped that.
+func TestCaptureProblemSaysWhy(t *testing.T) {
+	s, uid, agent, _ := observationFixture(t)
+	if err := s.SetAgentSkillsProtocolFor(uid, agent.ID, CurrentSkillsProtocol); err != nil {
+		t.Fatal(err)
+	}
+	m, err := skillbundle.FromContents(machineImportFixture(t).Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportOf(t, s, uid, agent.ID, time.Now(), unknownOn("demo", m.Digest))
+	kept, err := s.KeepNewSkillsFor(uid, []string{"demo"}, SkillActive, "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := kept[0]
+	grant, err := s.PrepareContentObservationFor(uid, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := observationReport(grant)
+	report.Scopes[0].Complete = false
+	report.Scopes[0].Skills[0].Complete = false
+	report.Scopes[0].Skills[0].Digest = ""
+	report.Scopes[0].Skills[0].Issues = []string{"symlink"}
+	if err = s.RecordContentObservationFor(uid, agent.ID, report); err != nil {
+		t.Fatal(err)
+	}
+	instance := strings.Repeat("a", 48)
+	if _, err = s.ClaimRemoteImportFor(uid, agent.ID, instance); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < libraryCaptureAttempts; i++ {
+		if err = s.RequestSkillCaptureFor(uid, k.Item, k.AgentID, k.Folder+"/"+k.Name); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		if err = s.db.QueryRow(`SELECT id FROM machine_import_requests WHERE user_id=? AND state NOT IN ('failed','expired','cancelled')`, uid).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.FailRemoteImportFor(uid, agent.ID, id, instance, "capture_failed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = s.RequestSkillCaptureFor(uid, k.Item, k.AgentID, k.Folder+"/"+k.Name); err != nil {
+		t.Fatal(err)
+	}
+	var problem string
+	if err = s.db.QueryRow(`SELECT copy_problem FROM library_items WHERE user_id=? AND id=?`, uid, k.Item).Scan(&problem); err != nil {
+		t.Fatal(err)
+	}
+	want := "laptop did not send its files after 3 tries: reet couldn't read it (it holds a link)"
+	if problem != want {
+		t.Fatalf("copy problem %q, want %q", problem, want)
 	}
 }

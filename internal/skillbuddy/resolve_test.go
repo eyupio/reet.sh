@@ -104,3 +104,96 @@ func equal(a, b []string) bool {
 	}
 	return true
 }
+
+func TestAStagePinAppliesInAChatThatNamesTheStage(t *testing.T) {
+	prefs := SkillPreferences{Pins: []SkillPin{{SkillID: "library:rev", Stage: "review"}}}
+	got := Resolve(MatchContext{Task: "please review this change"}, []Skill{{ID: "library:rev", Source: "personal"}}, prefs)
+	if got.UsedDefault || !equal(ids(got.Skills), []string{"library:rev"}) {
+		t.Fatalf("got %v usedDefault=%v", ids(got.Skills), got.UsedDefault)
+	}
+}
+
+func TestACallThatTurnsOffTheStageGuessKeepsStagePinsOut(t *testing.T) {
+	prefs := SkillPreferences{Pins: []SkillPin{{SkillID: "library:rev", Stage: "review"}}}
+	cat := []Skill{{ID: "library:rev", Source: "personal"}}
+	got := Resolve(MatchContext{Task: "please review this change", NoStageFromTask: true}, cat, prefs)
+	if !got.UsedDefault {
+		t.Fatalf("a stage pin applied without a stage: %v", ids(got.Skills))
+	}
+	got = Resolve(MatchContext{Task: "please review this change"}, cat, prefs)
+	if got.UsedDefault || !equal(ids(got.Skills), []string{"library:rev"}) {
+		t.Fatalf("the guess no longer applies: %v", ids(got.Skills))
+	}
+}
+
+func TestATaskNamingTwoStagesNamesNone(t *testing.T) {
+	for task, want := range map[string]string{
+		"please review this change":    "review",
+		"reviewing the reviews":        "review",
+		"plan the tests then review":   "",
+		"tidy the notes":               "",
+		"design, then test the design": "",
+	} {
+		if got := stageFromTask(task); got != want {
+			t.Errorf("%q: stage %q, want %q", task, got, want)
+		}
+	}
+	// A Factory stage is still authoritative: the task's words do not replace it.
+	prefs := SkillPreferences{Pins: []SkillPin{{SkillID: "library:rev", Stage: "review"}}}
+	got := Resolve(MatchContext{Task: "please review this change", Stage: "code"}, []Skill{{ID: "library:rev", Source: "personal"}}, prefs)
+	if !got.UsedDefault {
+		t.Fatalf("a review pin applied in a code stage: %v", ids(got.Skills))
+	}
+}
+
+func TestEverySelectorThePageOffersCanBeInferred(t *testing.T) {
+	for _, c := range []struct {
+		task string
+		pin  SkillPin
+	}{
+		{"add a feature to the importer", SkillPin{Scenario: "feature"}}, {"refactor the importer", SkillPin{Scenario: "refactor"}},
+		{"update the documentation", SkillPin{Scenario: "documentation"}}, {"design the database schema", SkillPin{DesignType: "data"}},
+		{"fix a concurrency fault", SkillPin{DesignType: "concurrency"}}, {"harden security", SkillPin{DesignType: "security"}},
+		{"improve reliability", SkillPin{DesignType: "reliability"}}, {"polish the frontend", SkillPin{DesignType: "frontend"}},
+		{"write an integration test", SkillPin{TestType: "integration"}}, {"an end-to-end run", SkillPin{TestType: "end-to-end"}},
+		{"measure performance", SkillPin{TestType: "performance"}}, {"check accessibility of the form", SkillPin{TestType: "accessibility"}},
+	} {
+		c.pin.SkillID = "library:x"
+		got := Resolve(MatchContext{Task: c.task}, []Skill{{ID: "library:x", Source: "personal"}}, SkillPreferences{Pins: []SkillPin{c.pin}})
+		if got.UsedDefault || len(got.Skills) != 1 {
+			t.Errorf("%q: pin %+v did not apply", c.task, c.pin)
+		}
+	}
+}
+
+func TestEveryTaxonomyValueHasAWordThatInfersIt(t *testing.T) {
+	have := map[string]bool{}
+	for _, p := range phraseFields {
+		have[p.field+":"+p.value] = true
+	}
+	for field, values := range map[string][]string{"scenario": Scenarios, "design": DesignTypes, "test": TestTypes} {
+		for _, v := range values {
+			if !have[field+":"+v] {
+				t.Errorf("no task word infers %s %q", field, v)
+			}
+		}
+	}
+}
+
+func TestPreferencesLeadAndTextMatchesFill(t *testing.T) {
+	catalogue := append([]Skill{{ID: "library:any", Source: "personal", Tags: []string{"match:any"}},
+		{ID: "library:fav", Source: "personal", Favourite: true, Tags: []string{"match:any"}}}, Builtins()...)
+	res := Resolve(MatchContext{Task: "review the security of the login form"}, catalogue, SkillPreferences{})
+	if !equal(ids(res.Skills), []string{"library:fav", "library:any"}) ||
+		!equal(ids(res.Shown()), []string{"library:fav", "library:any", "builtin:review", "builtin:upstream-security-diff"}) {
+		t.Fatalf("skills %v shown %v", ids(res.Skills), ids(res.Shown()))
+	}
+	if res.UsedDefault || res.Skills[1].Reason != "Tagged for any work." {
+		t.Fatalf("usedDefault=%v reason %q", res.UsedDefault, res.Skills[1].Reason)
+	}
+	// With no preference the fallback is the whole answer, shown once.
+	res = Resolve(MatchContext{Task: "review the security of the login form"}, Builtins(), SkillPreferences{})
+	if !res.UsedDefault || len(res.Fill) != 0 || !equal(ids(res.Shown()), ids(res.Skills)) {
+		t.Fatalf("fallback skills %v fill %v", ids(res.Skills), ids(res.Fill))
+	}
+}

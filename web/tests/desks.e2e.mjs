@@ -52,7 +52,7 @@ let renames, folderProjects, createFail, patchFail, deskReadFail
 // Set, a create is answered as the controller answers a refusal the machine made after the session was reserved: the closed row, 200.
 let createClosed
 // Whether the folder projects read and a session rename fail, and how many times the projects were read.
-let projectsFail, renameFail, projectReads
+let projectsFail, renameFail, projectReads, resourceMachines
 // The person's End setting (Account › Profile); desk deletes as sent, and the sessions a delete cannot end; ends that
 // fail (by session); a refusal for the next desk create and for each desk's document saves; and what the controller
 // does to a saved document (it keeps a folder a machine reported, say) before it answers.
@@ -76,7 +76,7 @@ function reset({ empty = false } = {}) {
   reopens = []; reopenFail = new Map(); staleReopens = 0; reopenDelay = 0; reopenNow = 0; reopenMost = 0; conflicted = new Set()
   posts = []; bracketed = new Set(); savedList = null; folders = null; histories = new Map(); historyReads = 0; delete machines[0].capabilities.commandHistory; delete machines[0].capabilities.resume
   renames = []; folderProjects = []; createFail = []; createClosed = false; patchFail = new Set(); deskReadFail = false
-  projectsFail = false; renameFail = false; projectReads = 0
+  projectsFail = false; renameFail = false; projectReads = 0; resourceMachines = []
   profileRemove = false; deletes = []; deleteLeft = new Set(); endFail = new Set(); createDeskFail = null; docRefuse = new Map(); adjustDoc = null
   machines.splice(1)
   for (const k of ['launch', 'tools', 'agentsV2', 'paneLog', 'acp', 'acpAgents']) delete machines[0].capabilities[k]
@@ -111,14 +111,14 @@ const api = async route => {
   let data = {}
   if (path === '/api/v2/auth/status') data = { mode: 'accounts', user: { id: 1, name: 'Desk tester', email: 'test@example.test', role: 'owner' } }
   else if (path === '/api/v2/profile') data = { profile: { theme: profileTheme, shelfView: 'list', cardsExpanded: false, terminalRemoveOnClose: profileRemove } }
-  else if (path === '/api/skills') data = { skills: [], counts: { all: 0, used: 0, liked: 0, bookmarked: 0 } }
+  else if (path === '/api/skills') data = { skills: [], counts: { all: 0, liked: 0, active: 0, archived: 0 } }
   else if (path === '/api/environments') data = { environments: [], machines: [] }
   else if (path === '/api/tags') data = { tags: [] }
   else if (path === '/api/v2/lists') data = { lists: [], linkEnabled: false }
   else if (path === '/api/v2/sync') data = { environments: [], machines: [], targets: [], agents: [], jobs: [] }
   else if (path === '/api/v2/notifications/count') data = { unread: 0 }
   else if (path === '/api/version') data = { version: 'fixture', commit: 'fixture' }
-  else if (path === '/api/v2/machines/health') data = { serverNow: Date.now(), machines: [], history: [] }
+  else if (path === '/api/v2/machines/health') data = { serverNow: Date.now(), machines: resourceMachines, history: [] }
   else if (path === '/api/v2/terminal/machines') data = { machines }
   else if (path === '/api/v2/terminal/status') data = { available: true, configured: true, reason: '' }
   else if (path === '/api/v2/folder-projects') {
@@ -146,7 +146,7 @@ const api = async route => {
       creates.push(body)
       if (createFail.length) return route.fulfill(createFail.shift())
       if (createClosed) return route.fulfill({ status: 200, json: { ...running(`sess-closed-${creates.length}`, body.title), dir: body.dir || '/home/dev', state: 'lost', tool: body.tool, ...(body.structured ? { structured: true } : {}) } })
-      const created = { ...running(`sess-new-${creates.length}`, body.title), dir: body.dir || '/home/dev', ...(body.tool ? { tool: body.tool } : {}), ...(body.structured ? { structured: true } : {}) }
+      const created = { ...running(`sess-new-${creates.length}`, body.title), agentId: body.agentId, dir: body.dir || '/home/dev', ...(body.tool ? { tool: body.tool } : {}), ...(body.structured ? { structured: true } : {}) }
       sessions = [created, ...sessions]
       return route.fulfill({ status: 201, json: created })
     }
@@ -267,6 +267,7 @@ const api = async route => {
     data = { path: at, home: '/home/dev', parent: at.replace(/\/[^/]+$/, '') || '/', repo: {}, repoTop: '', more: false, partial: false, scanned: 0, omitted: 0,
       entries: (folders.get(at) ?? []).map(name => ({ name, dir: true, hidden: name.startsWith('.') })) }
   }
+  else if (path === '/api/v2/skill-buddy/recommendations' && method === 'POST') data = { skills: [], stage: '', editable: true, scope: 'session:sess-a' }
   else return route.fulfill({ status: 404, json: { error: `Unmocked ${path}` } })
   await route.fulfill({ json: data })
 }
@@ -283,7 +284,10 @@ const socketStub = socket => {
       socket.onClose(() => { record.closed = true })
       // A session whose machine cannot be reached: the socket closes before it is ready.
       if (failing.has(id)) { socket.close({ code: 1011, reason: 'machine unreachable' }); return }
-      socket.send('{"type":"ready"}'); socket.send(Buffer.from('\x1b[2J\x1b[Hdev@studio:~/PROD_reet$ '))
+      const session = sessions.find(s => s.id === id)
+      const host = machines.find(m => m.agentId === session?.agentId)?.host ?? 'studio'
+      const dir = session?.dir?.replace(/^\/home\/dev/, '~') || '~/PROD_reet'
+      socket.send('{"type":"ready"}'); socket.send(Buffer.from(`\x1b[2J\x1b[Hdev@${host}:${dir}$ `))
       // A shell that turned bracketed paste on takes a pasted block as one.
       if (bracketed.has(id)) socket.send(Buffer.from('\x1b[?2004h'))
     } else if (data.type === 'resize') record?.resizes.push([data.cols, data.rows])
@@ -477,16 +481,27 @@ async function commandBarPart() {
   folders = new Map([['/home/dev/PROD_reet', ['.git', 'cmd', 'web']], ['/home/dev/PROD_reet/web', ['src', 'tests']]])
   await openDesk()
   const bar = page.getByRole('form', { name: 'Command bar for reet' })
-  const field = bar.getByRole('combobox'), labels = bar.locator('[role=option] > span')
+  const field = bar.getByRole('combobox'), labels = bar.locator('[role=option] .command')
   // The bar is drawn inside the focused pane's terminal area, not under the panes as a whole.
   expect(await bar.evaluate(el => el.closest('.desk-pane')?.getAttribute('data-pane'))).toBe('pane-deploy')
   expect(await page.locator('.desk-screen > form[aria-label^="Command bar"]').count()).toBe(0)
+  await expect(field).toHaveAttribute('aria-expanded', 'false')
+  await field.focus()
   // Empty: the folders of the shell's folder to cd into, then the commands run lately and saved.
   await expect(labels).toHaveText(['cd cmd/', 'cd web/', 'cd ..', 'git status', 'go test ./...', 'df -h'])
   // Alt+Shift+K moves from the terminal to the bar; Tab takes the suggestion and runs nothing.
   await pane('pane-deploy').locator('textarea').focus()
   await page.keyboard.press('Alt+Shift+K')
   await expect(field).toBeFocused()
+  await field.fill('git s')
+  await expect(labels).toHaveText(['git status'])
+  await field.press('Escape')
+  await expect(field).toBeFocused()
+  await expect(field).toHaveAttribute('aria-expanded', 'false')
+  await field.press('ArrowDown')
+  await expect(labels).toHaveText(['git status'])
+  expect(sent('sess-deploy')).toBe('')
+  await field.fill('')
   await field.pressSequentially('cd w')
   await expect(labels).toHaveText(['web/'])
   await page.keyboard.press('Tab')
@@ -515,13 +530,43 @@ async function commandBarPart() {
   if (shots) {
     await field.fill('')
     await page.screenshot({ path: `${shots}/desk-command-bar-next-light.png` })
-    await page.setViewportSize({ width: 390, height: 780 })
-    await page.screenshot({ path: `${shots}/desk-command-bar-phone.png` })
-    await page.setViewportSize({ width: 1360, height: 860 })
+    await field.fill('git status')
   }
-  // Esc gives the keyboard back to the terminal.
+  // Once the suggestions are closed, Esc gives the keyboard back to the terminal.
+  await expect(field).toHaveAttribute('aria-expanded', 'false')
   await page.keyboard.press('Escape')
   await expect(pane('pane-deploy').locator('textarea')).toBeFocused()
+  // A touch phone gets a tap-sized list inside the pane, not hardware keyboard hints.
+  {
+    const desk = desks.get('desk-prod'), mobileDesk = structuredClone(desk)
+    mobileDesk.id = 'desk-phone-command'
+    mobileDesk.doc.tabs[0].panes['pane-deploy'].session = 'sess-phone-command'
+    desks.set(mobileDesk.id, mobileDesk)
+    sessions.push(running('sess-phone-command', 'reet'))
+    histories.set('sess-phone-command', histories.get('sess-deploy'))
+    const phone = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true })
+    const pp = await phone.newPage()
+    pp.on('pageerror', error => errors.push(error.message))
+    await pp.route('**/api/**', api)
+    await pp.routeWebSocket('**/api/v2/terminal/socket', socketStub)
+    await pp.goto(`${base}/desks/desk-phone-command`)
+    const phoneField = pp.getByRole('combobox', { name: 'Command to run in reet' })
+    await expect(phoneField).toBeEnabled()
+    await phoneField.tap()
+    await phoneField.fill('git s')
+    const match = pp.getByRole('option', { name: 'git status Recent' })
+    await expect(match).toBeVisible()
+    const matchBox = await match.boundingBox()
+    expect(matchBox.height).toBeGreaterThanOrEqual(44)
+    expect(matchBox.x >= 0 && matchBox.x + matchBox.width <= 390).toBe(true)
+    await expect(pp.locator('.popup .keys')).not.toBeVisible()
+    if (shots) await pp.screenshot({ path: `${shots}/desk-command-bar-phone.png` })
+    await match.tap()
+    await expect(phoneField).toHaveValue('git status')
+    await expect(phoneField).toBeFocused()
+    expect(sent('sess-phone-command')).toBe('')
+    await phone.close()
+  }
   // A pane with no shell running has a bar that says so and takes nothing.
   sessions = sessions.map(x => x.id === 'sess-logs' ? { ...x, state: 'exited', exitCode: 0 } : x)
   await tab('logs').click()
@@ -554,7 +599,90 @@ async function commandBarPart() {
 }
 
 
+async function terminalTargetsPart() {
+  reset()
+  const other = 'b'.repeat(agent.length)
+  machines.push({ ...machines[0], agentId: other, host: 'db-prod' })
+  const sample = (agentId, host, cpu, fresh) => ({
+    agentId, host, state: 'online',
+    connection: { connected: true, reportFresh: fresh, reportAt: Date.now() - (fresh ? 0 : 120_000),
+      report: { cpuPercent: { value: cpu }, memory: { totalBytes: { value: 100 }, availableBytes: { value: 25 } },
+        disk: { totalBytes: { value: 100 }, availableBytes: { value: 40 } }, scope: 'host' } },
+  })
+  resourceMachines = [sample(agent, 'studio', 24, true), sample(other, 'db-prod', 83, false)]
+  const old = desks.get('desk-prod').doc.tabs[1].panes['pane-logs']
+  old.host = other; old.dir = '/home/dev/remote-logs'; old.dirAt = Date.now()
+  await openDesk()
+  const local = page.getByRole('region', { name: 'Terminal target and resources for studio' })
+  await expect(local).toContainText('24%')
+  await expect(local).toContainText('75%')
+  await expect(local).toContainText('60%')
+  await expect(local).toHaveAttribute('data-state', 'Normal usage')
+  const split = page.getByRole('button', { name: 'Split on another machine' })
+  await split.click()
+  const dialog = page.getByRole('dialog', { name: 'Split on another machine' })
+  await expect(dialog.getByLabel('Machine')).toHaveValue(other)
+  await expect(dialog.getByLabel('Machine').getByRole('option')).toHaveCount(1)
+  await expect(dialog.getByRole('textbox', { name: 'Folder' })).toHaveValue('')
+  await dialog.getByRole('button', { name: 'Use last folder: /home/dev/remote-logs' }).click()
+  await expect(dialog.getByRole('textbox', { name: 'Folder' })).toHaveValue('/home/dev/remote-logs')
+  await dialog.getByRole('radio', { name: 'Below' }).check()
+  createFail.push({ status: 503, json: { error: 'Not reporting' } })
+  await dialog.getByRole('button', { name: 'Open pane' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText('db-prod is not reporting. Try again once it is back.')
+  await expect(dialog.getByRole('textbox', { name: 'Folder' })).toHaveValue('/home/dev/remote-logs')
+  if (shots) await page.screenshot({ path: `${shots}/desk-cross-host-split.png` })
+  await dialog.getByRole('button', { name: 'Try again' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(() => lastDoc()?.tabs.find(t => t.id === 'tab-deploy')?.root.split).toBe('down')
+  expect(creates.at(-1)).toMatchObject({ agentId: other, dir: '/home/dev/remote-logs' })
+  expect(creates).toHaveLength(2)
+  expect(creates[0].requestId).toBe(creates[1].requestId)
+  const remote = page.getByRole('region', { name: 'Terminal target and resources for db-prod' })
+  await expect(remote).toContainText('~/remote-logs')
+  await expect(remote).toContainText('83%')
+  await expect(remote).toContainText('Last known')
+  await expect(remote).not.toContainText('24%')
+  await expect(page.locator('.desk-pane .machine[title="Machine: studio"]')).toBeVisible()
+  await expect(page.locator('.desk-pane .machine[title="Machine: db-prod"]')).toBeVisible()
+
+  // Polling changes the data without a page refresh. Samples stay scoped to the focused machine.
+  const livePage = await context.newPage()
+  livePage.on('pageerror', error => errors.push(error.message))
+  await livePage.route('**/api/**', api)
+  await livePage.routeWebSocket('**/api/v2/terminal/socket', socketStub)
+  await livePage.clock.install()
+  await livePage.goto(`${base}/desks/desk-prod`)
+  const liveBand = livePage.getByRole('region', { name: 'Terminal target and resources for db-prod' })
+  await expect(liveBand).toHaveAttribute('data-state', 'Last known')
+  resourceMachines[1] = sample(other, 'db-prod', 86, true)
+  await livePage.clock.fastForward(11_000)
+  await expect(liveBand).toHaveAttribute('data-state', 'High usage')
+  await expect(liveBand.locator('[data-level="High"] dd')).toContainText('86%')
+  resourceMachines[1] = sample(other, 'db-prod', 96, true)
+  await livePage.clock.fastForward(11_000)
+  await expect(liveBand).toHaveAttribute('data-state', 'Critical usage')
+  await expect(liveBand.locator('[data-level="Critical"] dd')).toContainText('96%')
+  await livePage.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await liveBand.locator('.meter > span').first().evaluate(el => getComputedStyle(el).transitionDuration)).toBe('0s')
+  await livePage.emulateMedia({ reducedMotion: null })
+  if (shots) {
+    await livePage.screenshot({ path: `${shots}/desk-target-light.png` })
+    await livePage.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+    await livePage.screenshot({ path: `${shots}/desk-target-dark.png` })
+    await livePage.evaluate(() => { document.documentElement.dataset.theme = 'light' })
+  }
+  await livePage.close()
+  expect(errors).toEqual([])
+  console.log('ok - split on another host uses a per-host folder and follows the correct resource sample')
+}
+
 try {
+  if (process.env.REET_DESKS_ONLY === 'terminal-targets') {
+    await terminalTargetsPart()
+    await browser.close()
+    process.exit(0)
+  }
   if (process.env.REET_DESKS_ONLY === 'command-bar') {
     await commandBarPart()
     expect(errors).toEqual([])
@@ -1314,6 +1442,28 @@ try {
   await expect(page.locator('.desk-pane .terminal-toolbar, .desk-pane .pane > header, .desk-pane .pane > footer')).toHaveCount(0)
   console.log('ok - the toolbar acts on the focused pane')
 
+  // ── Suggested skills is a toolbar button for an agent's pane, and off for a shell ──
+  reset()
+  sessions = sessions.map(x => x.id === 'sess-a' ? { ...x, tool: 'claude' } : x)
+  await openSplit()
+  await attached(['sess-a', 'sess-b', 'sess-c'])
+  {
+    const suggest = page.getByRole('toolbar').getByRole('button', { name: 'Suggested skills', exact: true })
+    await pane('pane-b').locator('.xterm').click()
+    await expect(page.getByRole('toolbar', { name: 'Terminal tools for beta' })).toBeVisible()
+    await expect(suggest).toBeDisabled()
+    await pane('pane-a').locator('.xterm').click()
+    await expect(page.getByRole('toolbar', { name: 'Terminal tools for alpha' })).toBeVisible()
+    await expect(suggest).toBeEnabled()
+    await suggest.click()
+    const dialog = page.getByRole('dialog', { name: 'Suggested skills', exact: true })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByLabel('What are you working on?')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Close Suggested skills', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+  }
+  console.log('ok - Suggested skills opens from the desk toolbar for an agent pane only')
+
   // ── the toolbar stays where it is whichever pane is focused ──
   // A long pane name does not push the tools along or bring a scroll bar: the name has a column of its own, and the
   // labels follow the toolbar's width.
@@ -1712,7 +1862,8 @@ try {
     await pp.routeWebSocket('**/api/v2/terminal/socket', socketStub)
     await pp.goto(`${base}/desks/desk-split`)
     const chips = pp.getByRole('group', { name: 'Panes on this tab' })
-    await expect(chips.getByRole('button')).toHaveText(['alpha', 'beta', 'gamma'])
+    await expect(chips.locator('.chip-name')).toHaveText(['alpha', 'beta', 'gamma'])
+    await expect(chips.locator('.chip-host')).toHaveText(['studio', 'studio', 'studio'])
     await expect(chips.getByRole('button', { name: 'alpha' })).toHaveAttribute('aria-pressed', 'true')
     await expect(pp.locator('.desk-pane:visible')).toHaveCount(1)
     await expect(pp.locator('.desk-pane[data-pane="pane-a"]')).toBeVisible()
@@ -3287,6 +3438,8 @@ try {
     await kp.close()
     console.log('ok - a change made just before the page goes is still saved')
   }
+
+  await terminalTargetsPart()
 
   // ── A shell beside the focused pane on another machine, from the one dialog; and tab chords with no tab go to the shell ──
   {

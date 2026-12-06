@@ -105,7 +105,7 @@ func TestEnrolCodeEnrolsOneMachineOnce(t *testing.T) {
 		Agent  store.SyncAgent `json:"agent"`
 		Secret string          `json:"secret"`
 	}
-	if status != 201 || json.Unmarshal([]byte(body), &got) != nil || got.Agent.ID == "" || got.Secret == "" || !got.Agent.KeepSynced {
+	if status != 201 || json.Unmarshal([]byte(body), &got) != nil || got.Agent.ID == "" || got.Secret == "" {
 		t.Fatalf("enrolment: %d %s", status, body)
 	}
 	if id, _ := e.st.EnrolCodeAgent(auth.HashToken(code)); id != got.Agent.ID {
@@ -202,4 +202,19 @@ func TestPersonalTokenStillEnrolsAMachine(t *testing.T) {
 		}
 	}
 	t.Fatal("no enrolment event")
+}
+
+func TestAnOlderEnrolAgainIsRefusedAndKeepsTheCode(t *testing.T) {
+	e := newEnrolAccounts(t)
+	if status, body := e.enrol(t, "studio", "X-Reet-Token", e.token); status != 201 {
+		t.Fatal(status, body)
+	}
+	code := e.newCode(t)
+	status, body := e.enrol(t, "studio", "X-Reet-Token", code) // no "replaces": what an older connector sends
+	if status != 409 || !strings.Contains(body, "run reet agent enroll --again on it with an up-to-date reet") {
+		t.Fatalf("%d %s", status, body)
+	}
+	if status, body = e.enrol(t, "studio-2", "X-Reet-Token", code); status != 201 {
+		t.Fatalf("the refusal spent the code: %d %s", status, body)
+	}
 }

@@ -9,7 +9,7 @@ after(async () => { await client?.close(); await api?.close(); });
 
 test('stdio discovery declares schemas, strict inputs and correct mutation hints', async () => {
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 59);
+  assert.equal(tools.length, 64);
   for (const tool of tools) {
     assert.ok(tool.title && tool.description && tool.outputSchema);
     assert.equal(tool.inputSchema.additionalProperties, false);
@@ -183,9 +183,27 @@ test('lists accept shelf IDs and machine cleanup is a dry run until confirmed', 
   assert.equal(preview.applied, false);
   assert.equal(preview.skillCount, 3);
   await assert.rejects(call(client, 'forget_machine', { host: 'laptop', confirm: true }), /still lists 3 skills/);
-  await assert.rejects(call(client, 'forget_machine', { host: 'no-such-host' }), /No environments/);
+  await assert.rejects(call(client, 'forget_machine', { host: 'no-such-host' }), /No machine with that name/);
   await assert.rejects(call(client, 'merge_machines', { from: 'laptop', to: 'laptop' }), /different/);
+  await assert.rejects(call(client, 'merge_machines', { from: 'no-such-host', to: 'laptop' }), /No machine or report is called no-such-host/);
+  const rename = await call(client, 'merge_machines', { from: 'laptop', to: 'a-new-name' });
+  assert.equal(rename.rename, true);
+  assert.equal(rename.applied, false);
+  // A known name in another case is a merge, not a rename.
+  assert.equal((await call(client, 'merge_machines', { from: 'laptop', to: 'DESKTOP' })).rename, false);
   assert.equal((await call(client, 'list_environments', { host: 'laptop' })).items.length, 1);
+});
+
+test('sync status reads machines and new skills, and a refused action keeps the route\u2019s own sentence', async () => {
+  const status = await call(client, 'get_sync_status', {});
+  assert.ok(Array.isArray(status.machines));
+  assert.ok(Array.isArray(status.new_on_machines));
+  assert.equal(status.activity, undefined);
+  await assert.rejects(call(client, 'sync_action', { action: 'retry', names: ['demo'] }), /retry needs agent_id, the machine to ask\./);
+  await assert.rejects(call(client, 'sync_action', { action: 'retry', agent_id: 'no-such-machine', names: ['demo'] }), /machine_not_found.*No such machine on this account\./);
+  await assert.rejects(call(client, 'sync_action', { action: 'keep', names: ['demo'] }), /demo is not new on any machine\./);
+  await assert.rejects(call(client, 'sync_action', { action: 'forget', names: ['demo'] }), /action/);
+  await assert.rejects(call(client, 'sync_action', { action: 'keep', names: [] }), /names/);
 });
 
 test('invalid arguments are rejected before HTTP and errors do not leak credentials', async () => {
@@ -228,8 +246,8 @@ test('hosted HTTP and stdio forwarding preserve user scope across SDK languages'
   const bridge = await connect(accounts.url, 'reet_mcp_fixture_read');
   try {
     await remote.connect(new StreamableHTTPClientTransport(new URL(`${accounts.url}/mcp`), { requestInit: { headers: { Authorization: 'Bearer reet_mcp_fixture_write' } } }));
-    assert.equal((await remote.listTools()).tools.length, 59);
-    assert.equal((await bridge.listTools()).tools.length, 22);
+    assert.equal((await remote.listTools()).tools.length, 64);
+    assert.equal((await bridge.listTools()).tools.length, 26);
     // An empty list says where a person grants access, and the bridge forwards it unchanged.
     const none = await call(remote, 'list_context_access', {});
     assert.deepEqual(none.scopes, []);

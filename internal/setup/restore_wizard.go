@@ -102,7 +102,7 @@ func runRestoreWizard(out io.Writer, dir, project, machine string, opts restoreW
 		}
 	}
 	plan := BuildRestorePlan(snapshot, manifest, destination)
-	if _, err := fmt.Fprintln(out, "Stop the destination agents before restoring settings or memory. Replace writes selected snapshot content and removes destination-only fields in that file; a rollback copy is retained. File verification does not check runtime health."); err != nil {
+	if _, err := fmt.Fprintln(out, "Stop the destination agents before restoring settings or memory. Merge keeps a file's other settings and changes only the saved ones. Replace writes only the saved settings and removes everything else in that file. A rollback copy is kept either way. File verification does not check runtime health."); err != nil {
 		return err
 	}
 	if err := renderRestorePlan(out, plan); err != nil {
@@ -132,18 +132,18 @@ func runRestoreWizard(out io.Writer, dir, project, machine string, opts restoreW
 		if action.State != "conflict" {
 			continue
 		}
-		answer, err := wizardPrompt(out, "Conflict at "+action.Destination+": skip, replace or cancel", "skip")
+		answer, err := wizardPrompt(out, "Conflict at "+action.Destination+": merge, skip, replace or cancel", "merge")
 		if err != nil {
 			return err
 		}
 		switch answer {
-		case "skip", "replace":
+		case "merge", "skip", "replace":
 			choices[action.Destination] = answer
 		case "cancel":
 			_, err = fmt.Fprintln(out, "Plan not applied.")
 			return err
 		default:
-			return errors.New("choose skip, replace or cancel; nothing was applied")
+			return errors.New("choose merge, skip, replace or cancel; nothing was applied")
 		}
 	}
 	apply, err := wizardYesNo(out, "Apply the reviewed plan and conflict choices now?", false)

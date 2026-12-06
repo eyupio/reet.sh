@@ -5,23 +5,56 @@ import (
 	"strings"
 )
 
-// Resolution is a resolver answer. UsedDefault is true when no pin, favourite
-// or match tag applied and Recommend's unchanged answer was returned.
+// Resolution is a resolver answer. Skills are what the person explicitly
+// prefers for this work (a pin, a favourite or a match tag); Fill is the text
+// matches that are not among them, in rank order. UsedDefault is true when no
+// preference applied and Skills is Recommend's unchanged answer.
 type Resolution struct {
 	Skills      []Skill
+	Fill        []Skill
 	Warnings    []string
 	UsedDefault bool
 }
 
+// Shown is what a person is offered: their preferences first, then the text
+// matches, at most four. The Factory reads Skills alone, so a text match never
+// enters a stage on its own.
+func (r Resolution) Shown() []Skill {
+	out := append(append([]Skill{}, r.Skills...), r.Fill...)
+	if len(out) > 4 {
+		out = out[:4]
+	}
+	return out
+}
+
 // phraseFields is the small deterministic map that fills a context field the
-// caller left empty. It never guesses a stage: a Factory stage is authoritative.
+// caller left empty: a whole word (or words) of the task names the value. Every
+// value a pin or a match tag can carry has at least one word here, and the
+// first entry that matches a field wins.
 var phraseFields = []struct {
-	field, word string
+	field, word, value string
 }{
-	{"scenario", "bug"},
-	{"test", "regression"},
-	{"design", "api"},
-	{"test", "unit test"},
+	{"scenario", "bug", "bugfix"},
+	{"test", "regression", "regression"},
+	{"design", "api", "api"},
+	{"test", "unit test", "unit"},
+	{"scenario", "feature", "feature"},
+	{"scenario", "refactor", "refactor"},
+	{"scenario", "refactoring", "refactor"},
+	{"scenario", "documentation", "documentation"},
+	{"scenario", "docs", "documentation"},
+	{"design", "schema", "data"},
+	{"design", "database", "data"},
+	{"design", "concurrency", "concurrency"},
+	{"design", "security", "security"},
+	{"design", "reliability", "reliability"},
+	{"design", "frontend", "frontend"},
+	{"test", "integration", "integration"},
+	{"test", "end to end", "end-to-end"},
+	{"test", "e2e", "end-to-end"},
+	{"test", "performance", "performance"},
+	{"test", "accessibility", "accessibility"},
+	{"test", "security", "security"},
 }
 
 func inferred(c MatchContext) MatchContext {
@@ -33,22 +66,37 @@ func inferred(c MatchContext) MatchContext {
 		switch p.field {
 		case "scenario":
 			if c.Scenario == "" {
-				c.Scenario = "bugfix"
+				c.Scenario = p.value
 			}
 		case "design":
 			if c.DesignType == "" {
-				c.DesignType = "api"
+				c.DesignType = p.value
 			}
 		case "test":
 			if c.TestType == "" {
-				c.TestType = p.word
-				if p.word == "unit test" {
-					c.TestType = "unit"
-				}
+				c.TestType = p.value
 			}
 		}
 	}
 	return c
+}
+
+// stageFromTask is the one stage the task's words name, for a chat that has no
+// Factory stage. A task that names none, or two different ones, names no stage:
+// a pin or a stage tag then waits for clearer words rather than guessing.
+func stageFromTask(task string) string {
+	stage := ""
+	for w := range words(task) {
+		named, ok := stageForms[w]
+		if !ok {
+			continue
+		}
+		if stage != "" && stage != named {
+			return ""
+		}
+		stage = named
+	}
+	return stage
 }
 
 type resolved struct {
@@ -58,13 +106,23 @@ type resolved struct {
 	score int
 }
 
+// PinnedReason is the reason Resolve gives a skill chosen by a pin, so a caller
+// can tell a pin from a tag match.
+const PinnedReason = "Pinned for this work."
+
 // Resolve picks the skills for one context from what the person explicitly
 // prefers. It is pure: no storage, network, clock, random or model. Pins win
-// over favourites, favourites over other tag matches, and Recommend is only
-// the fallback when no preference applies.
+// over favourites, favourites over other tag matches, and a skill tagged for
+// any work comes after every specific match. Recommend's text matches follow
+// in Fill, and are the whole answer only when no preference applies.
 func Resolve(ctx MatchContext, catalogue []Skill, prefs SkillPreferences) Resolution {
 	c := inferred(ctx)
-	recommended := Recommend(c.Task, c.Stage, catalogue)
+	recommended := Recommend(c.Task, ctx.Stage, catalogue)
+	// A stage the task names stands in for pins and tags only: Recommend keeps
+	// the caller's stage and its own reading of the task.
+	if c.Stage == "" && !c.NoStageFromTask {
+		c.Stage = stageFromTask(c.Task)
+	}
 	score := map[string]int{}
 	for _, sk := range recommended {
 		score[sk.ID] = sk.Score
@@ -107,7 +165,7 @@ func Resolve(ctx MatchContext, catalogue []Skill, prefs SkillPreferences) Resolu
 			}
 		}
 		if sel >= 0 {
-			sk.Reason = "Pinned for this work."
+			sk.Reason = PinnedReason
 			add(resolved{sk: sk, class: 0, sel: sel, score: score[id]})
 		}
 	}
@@ -124,8 +182,12 @@ func Resolve(ctx MatchContext, catalogue []Skill, prefs SkillPreferences) Resolu
 		class := 2
 		if sk.Favourite {
 			class = 1
-			if matched == 0 {
-				class = 3 // match:any alone loses to a specific tag match
+		}
+		if matched == 0 {
+			// match:any alone loses to every specific match, a favourite first.
+			class = 4
+			if sk.Favourite {
+				class = 3
 			}
 		}
 		sk.Reason = reasonFor(class, c)
@@ -156,6 +218,17 @@ func Resolve(ctx MatchContext, catalogue []Skill, prefs SkillPreferences) Resolu
 	}
 	if len(res.Skills) > 4 {
 		res.Skills = res.Skills[:4]
+	}
+	if !res.UsedDefault {
+		preferred := map[string]bool{}
+		for _, r := range out {
+			preferred[r.sk.ID] = true
+		}
+		for _, sk := range recommended {
+			if !preferred[sk.ID] {
+				res.Fill = append(res.Fill, sk)
+			}
+		}
 	}
 	return res
 }
@@ -192,6 +265,8 @@ func reasonFor(class int, c MatchContext) string {
 		return "Favourite for this work."
 	case 3:
 		return "Favourite for any work."
+	case 4:
+		return "Tagged for any work."
 	default:
 		if len(parts) > 0 {
 			return "Matches " + strings.Join(parts, ", ") + "."

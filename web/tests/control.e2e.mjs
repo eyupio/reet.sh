@@ -23,12 +23,11 @@ await page.route('**/api/**',async route=>{
  let data={}
  if(path==='/api/v2/auth/status')data={mode:'accounts',user:{id:1,name:'Demo operator',email:'demo@example.test',role:viewer?'viewer':'owner'}}
  else if(path==='/api/v2/profile')data={profile:{theme:'light',shelfView:'list',cardsExpanded:false}}
- else if(path==='/api/skills')data={skills,counts:{all:3,used:3,liked:0,bookmarked:0}}
+ else if(path==='/api/skills')data={skills,counts:{all:3,liked:0,active:3,archived:0}}
  else if(path==='/api/v2/skills'&&request.method()==='GET'){const status=new URL(request.url()).searchParams.get('status')||'active';data={skills:status==='active'?skills.map(s=>({id:s.id,shelfId:s.id,name:s.name,description:s.description,status:'active',originKind:'imported',origin:s.url,yours:false,published:false,hasCopy:true,liked:false,notes:'',tags:[],lists:[],health:{state:'ok',pending:0,total:2,hosts:[],machines:[]}})):[],counts:{active:skills.length,archived:0},newOnMachines:[],machines:2,notice:null}}
  else if(path==='/api/environments')data={environments,machines:snapshot.machines}
  else if(path==='/api/tags')data={tags:[]}
  else if(path==='/api/v2/lists')data={lists:[],linkEnabled:false}
- else if(path==='/api/v2/library')data={schemaVersion:1,items:[]}
  else if(path==='/api/v2/sync'){
   if(failState)return route.fulfill({status:503,json:{error:'Inventory unavailable'}})
   data=snapshot
@@ -54,6 +53,8 @@ await page.route('**/api/**',async route=>{
  else if(path==='/api/v2/sync/skills')data={active:0,work:{failed:0,installing:0,removing:0,updating:0},activity:[],machines:[]}
  else if(path==='/api/v2/machines/health')data={serverNow:now,machines:[]}
  else if(path==='/api/v2/setup/fleet/batches/active')data=null
+ else if(path==='/api/v2/setup/fleet/batches')data={batches:[]}
+ else if(path==='/api/v2/setup/saved')data={saved:[]}
  else if(path==='/api/v2/setup/profiles')data={profiles:[]}
  else if(path==='/api/v2/terminal/machines'){if(failState)return route.fulfill({status:503,json:{error:'Inventory unavailable'}});data={machines:snapshot.agents.map(item=>({agentId:item.id,host:item.host,ready:terminalReady,serverEnabled:true,capabilities:{terminalControl:true,osUser:'developer',terminalEnabled:true,readiness:'ready',launch:true,agentsV2:true,tools:['claude','codex'],acpAgents:[{tool:'claude',adapter:'claude-agent-acp',state:'missing',minimumVersion:'0.99.1'},{tool:'codex',adapter:'codex-acp',state:'missing',minimumVersion:'2.6.0'}]}}))}}
  else if(path==='/api/v2/terminal/sessions')data={sessions:[]}

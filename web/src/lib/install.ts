@@ -87,8 +87,9 @@ export function hostedPrompt(skill: Skill): string | null {
   return prompt.startsWith('Run ') ? prompt : null
 }
 
-/** The text a session's prompt pickers put in a prompt to use a library skill. reet's copy is on every machine, so the
- *  agent is asked to use it by name, published or not; the skill's original link is never used. */
+/** The text a session's prompt pickers put in a prompt to use a library skill. The agent is asked to
+ *  use it by name, published or not, and the skill's original link is never used. A dialog that knows the machine
+ *  says when the agent cannot load it there. */
 export function useSkillPrompt(skill: Pick<Skill, 'name' | 'slug' | 'description'>): string | null {
   const name = (skill.name || skill.slug || '').trim()
   if (!name) return null

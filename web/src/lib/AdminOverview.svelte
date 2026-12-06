@@ -40,9 +40,8 @@
 </div>
 
 <div class="stages">
-  <span><strong>{status.stages.use}</strong> in use</span>
-  <span><strong>{status.stages.try}</strong> to test</span>
-  <span><strong>{status.stages.shelf}</strong> parked</span>
+  <span><strong>{status.counts.active}</strong> active</span>
+  <span><strong>{status.counts.archived}</strong> archived</span>
   <span><strong>{status.counts.liked}</strong> liked</span>
 </div>
 

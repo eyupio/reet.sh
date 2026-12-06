@@ -519,6 +519,34 @@ func (s *Store) TerminalSessionsFor(uid int64) ([]TerminalSession, error) {
 	return s.terminalSessionsFor(uid, "")
 }
 
+// LiveTerminalSessionIDsOn is the id of every session of the account that still reserves quota on any of the given
+// enrolments. Unlike the listing it has no cap, so removing a machine can end all of its sessions.
+func (s *Store) LiveTerminalSessionIDsOn(uid int64, agents []string) ([]string, error) {
+	var ids []string
+	for _, agent := range agents {
+		rows, err := s.db.Query(`SELECT id,state FROM terminal_sessions WHERE user_id=? AND agent_id=?`, uid, agent)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id, state string
+			if err := rows.Scan(&id, &state); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if terminalproto.SessionState(state).ReservesQuota() {
+				ids = append(ids, id)
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
+}
+
 // listingOutcomeRefs selects the ids of the sessions the account's outcomes name
 // in their pipelines or stages, each with whether its outcome is archived. It is
 // written to be read once for the whole list: a test per listed session read
@@ -726,7 +754,12 @@ func (s *Store) ReserveTerminalCreateFor(uid int64, agentID, requestID string, g
 	if !validIDs || in.Validate() != nil {
 		return t, false, terminalproto.ErrInvalid
 	}
-	parameters, _ := json.Marshal(in)
+	// reet's MCP server for the chat carries a credential: it is sent to the
+	// machine once and never stored with the create, so a retry that mints a
+	// new one is still the same request.
+	stored := in
+	stored.MCP = nil
+	parameters, _ := json.Marshal(stored)
 	err := s.withTx(func(tx *sql.Tx) error {
 		if err := lockRemoteAgent(tx, uid, agentID, true); err != nil {
 			return err
@@ -958,6 +991,12 @@ func (s *Store) PendingTerminalOperationsFor(uid int64, agentID string, generati
 // gone: the controller removes it once the machine is no longer using it, so
 // the archive never leaves a worktree behind.
 func archiveTerminalOnClose(tx *sql.Tx, uid int64, agentID, sessionID string) error {
+	// A Factory stage's MCP connection ends with its session. A lost chat may
+	// still be reopened, so it is only refused while lost (MCPUserFor), and
+	// revoked once the session has ended or exited.
+	if _, err := tx.Exec(`UPDATE mcp_connections SET revoked_at=? WHERE user_id=? AND kind='session' AND session_id=? AND revoked_at=0 AND EXISTS(SELECT 1 FROM terminal_sessions WHERE id=? AND user_id=? AND agent_id=? AND state IN ('ended','exited'))`, now(), uid, sessionID, sessionID, uid, agentID); err != nil {
+		return err
+	}
 	_, err := tx.Exec(`INSERT INTO terminal_session_archives(session_id,user_id,agent_id,archived_at) SELECT id,user_id,agent_id,? FROM terminal_sessions WHERE id=? AND user_id=? AND agent_id=? AND worktree_path='' AND state IN ('ended','exited','lost') AND EXISTS(SELECT 1 FROM terminal_operations WHERE session_id=? AND user_id=? AND agent_id=? AND kind='end' AND parameters='{"removeHistory":true}') ON CONFLICT(session_id) DO NOTHING`, now(), sessionID, uid, agentID, sessionID, uid, agentID)
 	if err != nil {
 		return err

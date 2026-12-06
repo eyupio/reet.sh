@@ -65,7 +65,7 @@ func TestHostedStorageSurvivesReopenAndShelfRestore(t *testing.T) {
 		t.Fatalf("reopened: %+v %v", got, err)
 	}
 	restored := Skill{ID: "hosted/reet.sh/alice/demo", SourceType: "hosted", URL: "https://reet.sh/alice/demo"}
-	if err := st.RestoreSnapshotFor(u.ID, Snapshot{Skills: []Skill{restored}}); err != nil {
+	if _, err := st.RestoreSnapshotFor(u.ID, Snapshot{Skills: []Skill{restored}}); err != nil {
 		t.Fatal(err)
 	}
 	shelf, ok, err := st.GetFor(u.ID, restored.ID)
@@ -73,7 +73,7 @@ func TestHostedStorageSurvivesReopenAndShelfRestore(t *testing.T) {
 		t.Fatalf("restore: %+v %v", shelf, err)
 	}
 	restored.URL = "https://other.example/alice/demo"
-	if err := st.RestoreSnapshotFor(u.ID, Snapshot{Skills: []Skill{restored}}); err == nil {
+	if _, err := st.RestoreSnapshotFor(u.ID, Snapshot{Skills: []Skill{restored}}); err == nil {
 		t.Fatal("accepted mismatched hosted URL")
 	}
 }
@@ -361,5 +361,32 @@ func TestPublishedHostedSummaryNamesFilesWithoutTheBundle(t *testing.T) {
 	}
 	if sum, err = st.PublishedHostedSummary("alice", "demo", true); err != nil || !reflect.DeepEqual(sum.Files, []string{"SKILL.md"}) {
 		t.Fatalf("summary of an undecodable bundle: %+v %v", sum, err)
+	}
+}
+
+func TestAPageRefusesTheFilesACopyRefuses(t *testing.T) {
+	sk := canonicalHostedFixture("demo", "body")
+	sk.Files = map[string][]byte{"assets/credentials.json": []byte("{}")}
+	err := ValidateHostedSkill(&sk)
+	want := "reet will not hold assets/credentials.json: files with that name usually carry settings or credentials. Rename it or take it out, then save again."
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLibraryCopyRuleIsTheOneTheSaveUses(t *testing.T) {
+	for _, c := range []struct {
+		folder, md string
+		ok         bool
+	}{
+		{"pdf_tools", "---\nname: pdf_tools\ndescription: d\n---\nbody\n", true},
+		{"frontend-design", "---\nname: Frontend Design\ndescription: d\n---\nbody\n", true},
+		{"demo", "---\nname: demo\ndescription: d\n---\nbody\n", true},
+		{"demo", "---\nname: other\ndescription: d\n---\nbody\n", false},
+		{"notes", "# Notes\nno front matter\n", false},
+	} {
+		if err := ValidateLibrarySkillCopy(c.folder, []byte(c.md)); (err == nil) != c.ok {
+			t.Errorf("%s: err=%v, want ok=%v", c.folder, err, c.ok)
+		}
 	}
 }

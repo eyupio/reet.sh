@@ -1,0 +1,1 @@
+- **Suggested skills**: a skill too long to add as text can be added by name when the session's machine has it.

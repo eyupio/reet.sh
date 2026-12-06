@@ -88,10 +88,10 @@ export type Rollup = {
   skills: RollupSkill[]
   drift: { unlisted: string[]; unused: RollupUnused[] }
 }
-export type Counts = { all: number; liked: number; bookmarked: number; used: number }
-export type Tab = 'all' | 'liked' | 'bookmarked' | 'used'
+export type Counts = { all: number; liked: number; active: number; archived: number }
+export type Tab = 'all' | 'liked' | 'active' | 'archived'
 export type Sort = 'recent' | 'name' | 'installs'
-export type Flags = { liked?: boolean; bookmarked?: boolean; used?: boolean; notes?: string; status?: 'active' | 'archived' }
+export type Flags = { liked?: boolean; notes?: string; status?: 'active' | 'archived' }
 export type AddResult = Skill & { created: boolean }
 
 export type User = { id: number; email: string; name: string; role: string }
@@ -138,7 +138,7 @@ export type Event = {
   detail?: string
 }
 export type Ignored = { id: string; name: string; reason?: string; at: number }
-export type SkillQuery = { tab: Tab; q: string; sort: Sort; tags?: number[]; env?: string; machine?: string; only?: string; stage?: string }
+export type SkillQuery = { tab: Tab; q: string; sort: Sort; tags?: number[]; env?: string; machine?: string; only?: string; stage?: string; library?: boolean }
 export type Backup = { version?: number; exportedAt?: number; skills: Skill[]; ignored?: Ignored[]; events?: Event[] }
 
 const KEY = 'reet-token'
@@ -427,6 +427,10 @@ export async function listGafferOutcomeHistory(id: string, signal?: AbortSignal)
 export async function getGafferOutcome(id: string, signal?: AbortSignal): Promise<GafferOutcome> { return (await req(`/api/v2/gaffer/outcomes/${encodeURIComponent(id)}`, { signal, cache: 'no-store' })).json() }
 /** Saves the approved plan; the controller then starts and follows each session, with or without this browser. */
 export async function createGafferOutcome(input: GafferOutcomeInput, signal?: AbortSignal): Promise<GafferOutcome> { return (await req('/api/v2/gaffer/outcomes', { method: 'POST', body: json(input), signal })).json() }
+/** What the plan step shows before approval: for each pipeline, the skills each stage would carry. Nothing is saved. */
+export type GafferPlanSkills = { pipelines: { title: string; stages: { stage: string; skills: { id: string; name: string }[] }[] }[] }
+/** The plan as it would start, short of saving: the skills each stage will carry, or the create route's own refusal. */
+export async function checkGafferOutcome(input: Omit<GafferOutcomeInput, 'requestId'>, signal?: AbortSignal): Promise<GafferPlanSkills> { return (await req('/api/v2/gaffer/outcomes/check', { method: 'POST', body: json(input), signal })).json() }
 /** What a pasted work order would do: the order, or the problems with their line numbers (line 0 is the whole text).
  *  It starts nothing and makes no model request. `order` is null whenever there are problems. */
 /** A Tell or Send back read from a continuation, resolved against the outcome as it stood: `stage` is '' for a tell,
@@ -456,12 +460,12 @@ export async function restoreGafferPipeline(o: Pick<GafferOutcome, 'id' | 'revis
 export async function deleteGafferPipeline(o: Pick<GafferOutcome, 'id' | 'revision'>, key: string, signal?: AbortSignal): Promise<void> { await req(`/api/v2/gaffer/outcomes/${encodeURIComponent(o.id)}/sessions/${encodeURIComponent(key)}?revision=${o.revision}`, { method: 'DELETE', signal }) }
 // Private Factory templates: a plan saved from a finished outcome, versioned, with the machine and sign-ins left to the launch.
 export type TemplateSkill = { id: string; name: string; source: string; revision: string }
-export type TemplateStage = { kind: string; part?: string; brief?: string; tier: string; tierWhy?: string; skills: TemplateSkill[] }
+export type TemplateStage = { kind: string; part?: string; brief?: string; tier: string; tierWhy?: string; /** Left out when the stage holds none. */ skills?: TemplateSkill[] }
 export type TemplatePipeline = { title: string; prompt: string; autoMerge: boolean; stages: TemplateStage[]; criteria: { id: string; text: string }[] }
 export type TemplateContent = { name: string; description: string; objective: string; maxReviews: number; hours: number; pipelines: TemplatePipeline[] }
 export type TemplateSummary = { id: string; version: number; name: string; description: string; pipelines: number; createdAt: number; updatedAt: number; lastUsedVersion?: number; /** When the newest outcome started from it was made; 0 when none is kept. */ lastUsedAt?: number }
 /** A skill the template names that is no longer approved at its revision. `key` is what a launch sends to start without it. */
-export type TemplateSkillGap = { pipeline: number; stage: number; id: string; name: string; revision: string; status: 'changed' | 'unavailable'; key: string }
+export type TemplateSkillGap = { pipeline: number; stage: number; id: string; name: string; revision: string; status: 'changed' | 'unavailable'; key: string; /** The revision approved now, for a `changed` gap. */ current?: string }
 export type Template = { id: string; version: number; latest: number; versions: number[]; requestId: string; outcomeId: string; createdAt: number; lastUsedVersion?: number; lastUsedAt?: number; content: TemplateContent; skillGaps?: TemplateSkillGap[] }
 export type TemplateDiff = {
   from: number; to: number; changed: boolean; nameChanged: boolean; descriptionChanged: boolean; objectiveChanged: boolean; limitsChanged: boolean
@@ -493,7 +497,7 @@ export async function launchGafferTemplate(id: string, input: TemplateLaunchInpu
 /** Removes the template and every version; `latest` is the newest version the person saw. Outcomes already started are untouched. */
 export async function deleteGafferTemplate(id: string, latest: number, signal?: AbortSignal): Promise<void> { await req(`${templatePath(id)}?version=${latest}`, { method: 'DELETE', signal }) }
 export type PathwayAgent = { tool: string; model?: string; effort?: string; provider?: string }
-export type PathwayStage = { kind: string; name?: string; prompt?: string; tier?: CrewTier; agent?: PathwayAgent; skills?: string[] }
+export type PathwayStage = { kind: string; name?: string; prompt?: string; tier?: CrewTier; agent?: PathwayAgent; skills?: string[]; /** Each skill's name when the pathway was last saved; the server sets it. */ skillNames?: Record<string, string> }
 /** A person's saved line of stages. `problems` is what would refuse a start on it now; the server sends it and ignores it on a save. */
 export type Pathway = { id: string; name: string; description: string; enabled: boolean; stages: PathwayStage[]; createdAt: number; updatedAt: number; problems?: string[] }
 export type PathwaySkill = { id: string; name: string; description: string; bytes: number }
@@ -638,12 +642,13 @@ export async function saveAdminSso(settings: import('./sso').SsoSettings): Promi
 export async function signOutAccount(): Promise<void> {
   await req('/api/v2/auth/sign-out', { method: 'POST', body: json({}) })
 }
-export async function listSkills({ tab, q, sort, tags, env, machine, only }: SkillQuery): Promise<{ skills: Skill[]; counts: Counts }> {
+export async function listSkills({ tab, q, sort, tags, env, machine, only, library }: SkillQuery): Promise<{ skills: Skill[]; counts: Counts }> {
   const p = new URLSearchParams({ tab, q, sort })
   if (tags?.length) p.set('tag', tags.join(','))
   if (env) p.set('env', env)
   if (machine) p.set('machine', machine)
   if (only) p.set('only', only)
+  if (library) p.set('library', '1')
   return (await req(`/api/skills?${p}`)).json()
 }
 export async function addSkill(input: string, flags: Flags = {}): Promise<AddResult> {
@@ -658,8 +663,9 @@ export async function tagSkills(ids: string[], add: string[], remove: number[]):
 
 // The Skills page: one API keyed by library item. Likes, notes, tags and lists keep their endpoints, keyed by each
 // row's shelfId.
-export type HealthState = 'ok' | 'installing' | 'removing' | 'failed' | 'offline' | 'blocked' | 'copying' | 'copy-failed' | 'getting' | 'fetch-failed' | 'needs-update' | 'off'
-export type SkillHealth = { state: HealthState; pending: number; total: number; hosts: string[]; reason?: string; machines: { host: string; agentId?: string; state: string; detail?: string }[] }
+export type HealthState = 'ok' | 'installing' | 'removing' | 'failed' | 'offline' | 'blocked' | 'copying' | 'copy-failed' | 'getting' | 'fetch-failed' | 'off' | 'untouched'
+/** canSkipFile: a file reet will not hold stopped the copy, so it can be copied without it. */
+export type SkillHealth = { state: HealthState; pending: number; total: number; hosts: string[]; reason?: string; canSkipFile?: boolean; machines: { host: string; agentId?: string; state: string; detail?: string }[] }
 export type SkillRow = {
   id: string
   shelfId: string
@@ -712,15 +718,20 @@ export async function deleteSkills(ids: string[], opts: { noCopyConfirmed?: bool
 export async function undeleteSkills(ids: string[]): Promise<void> {
   await req('/api/v2/skills/undelete', { method: 'POST', body: json({ ids }) })
 }
-/** Retry a skill whose files could not be fetched or copied into reet. */
-/** Retry a skill reet could not fetch or copy; resolves to how many skills the server cleared to try again. */
-export async function retrySkill(id: string): Promise<number> {
-  const r = await (await req('/api/v2/skills/retry', { method: 'POST', body: json({ items: [id] }) })).json() as { retried?: number }
+/**
+ * Retry a skill reet could not fetch or copy; resolves to how many skills the server cleared to try again. With
+ * withoutBlocked it is Copy without it: the skill is copied, now and later, without the files reet will not hold.
+ */
+export async function retrySkill(id: string, withoutBlocked = false): Promise<number> {
+  const body = withoutBlocked ? { items: [id], withoutBlocked: true } : { items: [id] }
+  const r = await (await req('/api/v2/skills/retry', { method: 'POST', body: json(body) })).json() as { retried?: number }
   return r.retried ?? 0
 }
 /** The Sync page: each machine and what it is doing, and what the machines did, newest first (GET /api/v2/sync/skills). */
 export type SyncMachineState = 'ok' | 'installing' | 'removing' | 'updating' | 'failed' | 'offline' | 'blocked' | 'paused' | 'needs-update' | 'needs-newer-controller'
-export type SyncMachine = { agentId: string; host: string; paused: boolean; online: boolean; protocol: number; state: SyncMachineState; failed: { name: string; detail: string }[]; waiting: string[]; lastSeen: number; /** false when it is enrolled but has no card on Machines */ listed?: boolean }
+/** Whether one agent reads the skills a machine holds; note says why when it is not plainly reached. */
+export type SkillReach = { tool: string; label: string; state: 'reached' | 'partly' | 'not'; note: string }
+export type SyncMachine = { agentId: string; host: string; paused: boolean; online: boolean; protocol: number; state: SyncMachineState; failed: { name: string; detail: string }[]; waiting: string[]; lastSeen: number; /** false when it is enrolled but has no card on Machines */ listed?: boolean; /** which agents read this machine's skills; empty when it holds none */ reach?: SkillReach[]; /** why a blocked machine leaves skills alone */ blocked?: 'allow-apply' | 'locked' | 'other-enrolment' | '' }
 export type SkillActivity = { at: number; host: string; name: string; action: string; detail: string }
 export type SyncSkills = { machines: SyncMachine[]; activity: SkillActivity[]; work: SkillWork; active: number }
 export async function loadSyncSkills(signal?: AbortSignal): Promise<SyncSkills> {
@@ -797,8 +808,19 @@ export async function exportAll(includeEvents = true, format: 'json' | 'md' | 'c
   const qs = p.toString()
   return (await req(`/api/export${qs ? `?${qs}` : ''}`)).blob()
 }
-export async function restoreAll(data: unknown): Promise<{ restored: number }> {
+export async function restoreAll(data: unknown): Promise<{ restored: number; skipped?: string[] }> {
   return (await req('/api/restore', { method: 'POST', body: json(data) })).json()
+}
+/** The library with each skill's current files, as the .tar.gz an import on another reet takes. */
+export async function exportLibraryArchive(): Promise<Blob> {
+  return (await req('/api/v2/skills/export')).blob()
+}
+/** What an archive import brought back: skills restored, how many with their files, names left out because the
+ *  library already has them, and skills whose files reet would not hold, each with why. */
+export type LibraryImport = { restored: number; withFiles: number; skipped: string[]; refused: { name: string; reason: string }[] }
+/** Sends the archive as it is. The marker header is what a form from another website cannot add. */
+export async function importLibraryArchive(file: Blob): Promise<LibraryImport> {
+  return (await req('/api/v2/skills/import', { method: 'POST', body: file, headers: { 'Content-Type': 'application/gzip', 'X-Reet-Import': '1' } })).json()
 }
 export async function listTokens(): Promise<{ tokens: APIToken[] }> {
   return (await req('/api/v2/tokens')).json()
@@ -914,7 +936,6 @@ export type AdminStatus = {
   commit: string
   db: { path: string; size: number }
   counts: Counts
-  stages: { use: number; try: number; shelf: number }
   environments: Environment[]
   events: Event[]
   skillsSh: boolean
@@ -1676,17 +1697,6 @@ export async function getPrivateRevisions(id: string, signal?: AbortSignal): Pro
 
 export async function stopImport(id: string): Promise<ImportRequest> { return (await req(`/api/v2/skill-imports/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: json({}) })).json() }
 
-export type LibraryItem = {
-  id: string; name: string; itemType: string; status: string; contentState: string; problem?: string; revisionId?: string
-  /** For safe status changes: the version this view was read at. */
-  version?: number; published?: boolean; createdAt?: number; updatedAt?: number
-  /** The shelf details migration preserves (likes, lists, tags). */
-  metadata?: { liked?: boolean; bookmarked?: boolean; lists?: { id: number; name: string }[]; tags?: { id: number; name: string }[] }
-  aliases?: { kind: string; reference: string }[]
-}
-/** One saved version of an item: whether it became current or was kept beside the current one. */
-export async function setLibraryStatus(id: string, status: string, expectedVersion: number): Promise<LibraryItem> { return (await req(`/api/v2/library/${encodeURIComponent(id)}`, { method: 'PATCH', body: json({ status, expectedVersion }) })).json() }
-export async function getLibrary(): Promise<{ schemaVersion: number; items: LibraryItem[] }> { return (await req('/api/v2/library')).json() }
 /** One saved version of a library skill. kind is how it was saved: user or fork (written in reet), edit, original
  *  (fetched from its link), capture or import (kept from a machine, named by machine), use-version, or restore (put back). */
 export type SkillVersion = { revision: string; kind: string; reference?: string; machine?: string; derivedFrom?: string; digest: string; files: number; savedAt: number; current: boolean }

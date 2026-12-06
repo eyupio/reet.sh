@@ -67,7 +67,7 @@ func TestCanonicalLibraryAuthoringStatusAndOrganisation(t *testing.T) {
 	if item.Metadata == nil || !item.Metadata.Liked || item.Metadata.Notes != notes || len(item.Metadata.Lists) != 1 || len(item.Metadata.Tags) == 0 {
 		t.Fatalf("organisation not projected: %+v", item)
 	}
-	if err = s.SetLibraryStatusFor(uid, item.ID, SkillArchived, item.Version); err != nil {
+	if err = s.SetSkillStatusFor(uid, []string{item.ID}, SkillArchived, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	item, _ = s.LibraryItemFor(uid, item.ID)
@@ -88,9 +88,6 @@ func TestCanonicalLibraryAuthoringStatusAndOrganisation(t *testing.T) {
 	active, _, err := s.ListFor(uid, Filter{Stage: "active"})
 	if err != nil || len(active) != 0 {
 		t.Fatal("archived item was classified as Active", active, err)
-	}
-	if err = s.SetLibraryStatusFor(uid, item.ID, SkillActive, first.Version); !errors.Is(err, ErrLibraryConflict) {
-		t.Fatal("stale lifecycle write accepted", err)
 	}
 	// A bulk status change moves the canonical status.
 	if _, _, err = s.BulkUpdateFor(uid, []string{rf.ID}, BulkChange{Status: SkillActive, StatusAt: time.Now()}, false); err != nil {
@@ -147,6 +144,26 @@ func TestCanonicalLibraryAuthoringStatusAndOrganisation(t *testing.T) {
 	}
 }
 
+func TestTheLibraryNoLongerTakesSettingsFiles(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	base := ""
+	for i, in := range []PrivateSkillWrite{
+		{Name: "preferences", Format: "json", Application: "claude", Files: []skillbundle.ContentFile{{Path: "settings.json", Data: []byte(`{"outputStyle":"plain"}`)}}},
+		{Name: "codex-preferences", Format: "toml", Application: "codex", Files: []skillbundle.ContentFile{{Path: "config.toml", Data: []byte("approval_policy = 'on-request'\n")}}},
+	} {
+		in.ItemType = LibrarySettings
+		in.RequestID = fmt.Sprintf("library_settings_%04d", i)
+		in.ExpectedBase = &base
+		if _, err := s.SavePrivateSkillRevisionFor(uid, "", in); !errors.Is(err, ErrPrivateSkillInvalid) {
+			t.Fatalf("a settings file was stored as a library item: %v", err)
+		}
+	}
+	if got := canonicalItems(t, s, uid); len(got) != 0 {
+		t.Fatal("a refused settings write left an item behind", got)
+	}
+}
+
 func TestCanonicalLibraryTypedContentAndReceiptCompatibility(t *testing.T) {
 	s := newStore(t)
 	uid, _ := s.DefaultOwner()
@@ -154,8 +171,6 @@ func TestCanonicalLibraryTypedContentAndReceiptCompatibility(t *testing.T) {
 	cases := []PrivateSkillWrite{
 		{Name: "review", ItemType: LibraryAgent, Format: "markdown", Application: "claude", Files: []skillbundle.ContentFile{{Path: "review.md", Data: []byte("---\nname: review\ndescription: Review code\n---\nInspect the diff.\n")}}},
 		{Name: "codex-review", ItemType: LibraryAgent, Format: "toml", Application: "codex", Files: []skillbundle.ContentFile{{Path: "review.toml", Data: []byte("developer_instructions = 'Review the patch'\nmodel = 'example-model'\n")}}},
-		{Name: "preferences", ItemType: LibrarySettings, Format: "json", Application: "claude", Files: []skillbundle.ContentFile{{Path: "settings.json", Data: []byte("{\"model\":\"example-model\",\"alwaysThinkingEnabled\":true}\n")}}},
-		{Name: "codex-preferences", ItemType: LibrarySettings, Format: "toml", Application: "codex", Files: []skillbundle.ContentFile{{Path: "config.toml", Data: []byte("model = 'example-model'\napproval_policy = 'on-request'\n")}}},
 	}
 	for i, in := range cases {
 		in.RequestID = fmt.Sprintf("typed_request_%08d", i)
@@ -171,15 +186,6 @@ func TestCanonicalLibraryTypedContentAndReceiptCompatibility(t *testing.T) {
 		in.ItemType = LibrarySkill
 		if _, err = s.SavePrivateSkillRevisionFor(uid, out.Bundle.ID, in); err == nil {
 			t.Fatal("item type was mutable")
-		}
-	}
-	for _, data := range []string{`{"env":{"API_KEY":"private"}}`, `{"model":"x","hooks":{"onStart":"run"}}`, `{"unlisted":"value"}`} {
-		in := cases[2]
-		in.RequestID = "reject_settings_0001"
-		in.ExpectedBase = &base
-		in.Files = []skillbundle.ContentFile{{Path: "settings.json", Data: []byte(data)}}
-		if _, err := s.SavePrivateSkillRevisionFor(uid, "", in); !errors.Is(err, ErrPrivateSkillInvalid) {
-			t.Fatal("excluded settings accepted", err)
 		}
 	}
 	// Omitted and explicit default types produce the original skill fingerprint.

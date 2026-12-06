@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/auth"
 	"github.com/eyupio/reet.sh/internal/gaffer"
@@ -145,16 +146,11 @@ func TestPathwayInvalidStagesAndProblems(t *testing.T) {
 	if code != 422 || !strings.Contains(got, `"stages"`) {
 		t.Fatalf("invalid stages: %d %s", code, got)
 	}
+	// A skill that cannot be used is refused when the pathway is saved; a problem is for one that stops working later
+	// (TestASkillIsCheckedWhenAPathwayOrCrewIsSaved).
 	code, got = gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/pathways", `{"name":"Skilled","enabled":true,"stages":[{"kind":"code","skills":["no-such-skill"]}]}`)
-	if code != 201 {
+	if code != 422 || !strings.Contains(got, "The code stage's skill cannot be used: ") || !strings.Contains(got, "Remove it from the stage.") {
 		t.Fatalf("skilled: %d %s", code, got)
-	}
-	var made struct{ Problems []string }
-	if err := json.Unmarshal([]byte(got), &made); err != nil {
-		t.Fatal(err)
-	}
-	if len(made.Problems) != 1 || !strings.Contains(made.Problems[0], "no-such-skill") {
-		t.Fatalf("problems: %s", got)
 	}
 }
 
@@ -305,7 +301,7 @@ func TestPathwaySkillsListsWhatAStageCanLoad(t *testing.T) {
 			it = x
 		}
 	}
-	if err := st.SetLibraryStatusFor(1, it.ID, store.SkillArchived, it.Version); err != nil {
+	if err := st.SetSkillStatusFor(1, []string{it.ID}, store.SkillArchived, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	code, got := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/pathways/skills", "")
@@ -355,14 +351,10 @@ func TestPathwaySkillsListsWhatAStageCanLoad(t *testing.T) {
 }
 
 // A skill is left out of the shelf only when it cannot be loaded (switched
-// off, too large); a failed read answers 500, so the editor never calls a
-// skill gone that is not.
+// off); a failed read answers 500, so the editor never calls a skill gone that
+// is not.
 func TestPathwaySkillsLeavesOutOnlyWhatCannotLoad(t *testing.T) {
 	st, srv, owner := templateServer(t)
-	base := ""
-	if _, err := st.SaveLibraryContentFor(1, "", store.PrivateSkillWrite{RequestID: strings.Repeat("b", 32), ExpectedBase: &base, Name: "huge", Files: []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte("---\nname: huge\ndescription: Too long\n---\n" + strings.Repeat("x", 13000))}}}); err != nil {
-		t.Fatal(err)
-	}
 	off, err := json.Marshal(buddySystemConfig{Version: 1, Overrides: []skillbuddy.Skill{{ID: "builtin:review", Name: "Review", Source: "builtin", Disabled: true}}})
 	if err != nil {
 		t.Fatal(err)
@@ -371,7 +363,7 @@ func TestPathwaySkillsLeavesOutOnlyWhatCannotLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, got := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/pathways/skills", "")
-	if code != 200 || strings.Contains(got, `"huge"`) || strings.Contains(got, `"builtin:review"`) || !strings.Contains(got, `"builtin:`) {
+	if code != 200 || strings.Contains(got, `"builtin:review"`) || !strings.Contains(got, `"builtin:`) {
 		t.Fatalf("unloadable skills: %d %s", code, got)
 	}
 	was := pathwaySkillLoad
@@ -381,6 +373,50 @@ func TestPathwaySkillsLeavesOutOnlyWhatCannotLoad(t *testing.T) {
 	}
 	if code, got := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/pathways/skills", ""); code != 500 || strings.Contains(got, "skills\":") {
 		t.Fatalf("a failed read: %d %s", code, got)
+	}
+}
+
+// A skill too large to paste, or with files beside its SKILL.md, is on the
+// shelf: a pathway saves it and a stage holds it by reference, so it counts
+// the bytes of the sentence that points the agent at its installed copy.
+func TestPathwaySkillsListALargeSkillAtItsByReferenceSize(t *testing.T) {
+	st, srv, owner := templateServer(t)
+	base := ""
+	if _, err := st.SaveLibraryContentFor(1, "", store.PrivateSkillWrite{RequestID: strings.Repeat("b", 32), ExpectedBase: &base, Name: "huge", Files: []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte("---\nname: huge\ndescription: Too long\n---\n" + strings.Repeat("x", 13000))}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveLibraryContentFor(1, "", store.PrivateSkillWrite{RequestID: strings.Repeat("c", 32), ExpectedBase: &base, Name: "bundled", Files: []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte("---\nname: bundled\ndescription: Has notes\n---\n" + strings.Repeat("y", 4000))}, {Path: "notes.md", Data: []byte("Notes.\n")}}}); err != nil {
+		t.Fatal(err)
+	}
+	code, got := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/pathways/skills", "")
+	if code != 200 {
+		t.Fatalf("skills: %d %s", code, got)
+	}
+	var out struct {
+		Skills []struct {
+			ID, Name string
+			Bytes    int
+		}
+	}
+	if err := json.Unmarshal([]byte(got), &out); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, row := range out.Skills {
+		if row.Name != "huge" && row.Name != "bundled" {
+			continue
+		}
+		seen[row.Name] = true
+		sk, err := (&server{st: st}).stageSkill(1, row.ID)
+		if err != nil || sk.Mode != skillbuddy.ModeInstalled {
+			t.Fatalf("%s on a stage: %+v %v", row.Name, sk, err)
+		}
+		if want := len(skillbuddy.Prompt(sk)); row.Bytes != want || row.Bytes > 1000 {
+			t.Fatalf("%s counts %d bytes, want its by-reference sentence's %d", row.Name, row.Bytes, want)
+		}
+	}
+	if !seen["huge"] || !seen["bundled"] {
+		t.Fatalf("a large or multi-file skill is missing from the shelf: %s", got)
 	}
 }
 
@@ -433,5 +469,321 @@ func TestARetriedPathwayStartAnswersTheFirstOutcome(t *testing.T) {
 	switchPathwayOff(t, st, 1, pathway)
 	if code, got = gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes", body); code != 201 || !strings.Contains(got, first.ID) {
 		t.Fatalf("retry once the pathway is off: %d %s", code, got)
+	}
+}
+
+func TestPathwayProblemsUseAPersonsWords(t *testing.T) {
+	st, srv, owner, _, _ := pathwayStart(t)
+	id := stageLibrarySkill(t, st, "audit-skill", "Audit it.")
+	code, got := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/pathways", `{"name":"Audited","enabled":true,"stages":[{"kind":"code","skills":["`+id+`"]}]}`)
+	if code != 201 {
+		t.Fatalf("create: %d %s", code, got)
+	}
+	var made struct{ ID string }
+	if err := json.Unmarshal([]byte(got), &made); err != nil {
+		t.Fatal(err)
+	}
+	it, err := st.LibraryItemFor(1, strings.TrimPrefix(id, "library:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = st.SetSkillStatusFor(1, []string{it.ID}, store.SkillArchived, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	code, got = gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/pathways/"+made.ID, "")
+	var view struct{ Problems []string }
+	if err = json.Unmarshal([]byte(got), &view); err != nil || code != 200 || len(view.Problems) != 1 {
+		t.Fatalf("pathway: %d %s", code, got)
+	}
+	if strings.Contains(view.Problems[0], "private skill unavailable") || !strings.HasSuffix(view.Problems[0], "This skill needs an Active saved copy in your library first.") {
+		t.Fatalf("problem: %s", view.Problems[0])
+	}
+	// A library skill that is no longer there is refused when the pathway is saved, in the same words and with no storage error.
+	gone := "library:" + strings.Repeat("f", 32)
+	code, got = gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/pathways", `{"name":"Gone","enabled":true,"stages":[{"kind":"code","skills":["`+gone+`"]}]}`)
+	if code != 422 || !strings.Contains(got, "That skill is no longer in your library.") || strings.Contains(got, "private skill") || strings.Contains(got, "sql") {
+		t.Fatalf("a skill that is gone: %d %s", code, got)
+	}
+}
+
+// startWithStages starts one pipeline with criteria and the given stages, and
+// returns each stage's kind and the ids of the skills it holds, in order.
+func startWithStages(t *testing.T, srv *httptest.Server, owner *http.Client, project, stages string) (id, key string, got [][]string, kinds []string) {
+	t.Helper()
+	body := `{"objective":"Tidy the logs.","projectId":"` + project + `","tool":"opencode","maxReviews":8,"hours":24,"confirmed":true,"sessions":[{"title":"Export","prompt":"Add the export endpoint. Do not merge.","criteria":["It exports."],"stages":` + stages + `}]}`
+	code, raw := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes", body)
+	if code != 201 {
+		t.Fatalf("start: %d %s", code, raw)
+	}
+	var o struct {
+		ID       string
+		Sessions []struct {
+			Key    string
+			Stages []struct {
+				Kind          string
+				SkillGuidance []struct{ ID string }
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(raw), &o); err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range o.Sessions[0].Stages {
+		var ids []string
+		for _, sk := range stage.SkillGuidance {
+			ids = append(ids, sk.ID)
+		}
+		got, kinds = append(got, ids), append(kinds, stage.Kind)
+	}
+	return o.ID, o.Sessions[0].Key, got, kinds
+}
+
+func TestAVerifyPinReachesTheVerifyStage(t *testing.T) {
+	st, srv, owner, project, _ := pathwayStart(t)
+	id := stageLibrarySkill(t, st, "verify-evidence", "Give evidence for every criterion.")
+	if _, err := st.SaveSkillPreferencesFor(1, skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{{SkillID: id, Stage: "verify"}}}); err != nil {
+		t.Fatal(err)
+	}
+	outcome, key, held, kinds := startWithStages(t, srv, owner, project, `[{"kind":"code"},{"kind":"pr"},{"kind":"merge"}]`)
+	if len(kinds) != 4 || kinds[2] != "verify" || len(held[2]) != 1 || held[2][0] != id || len(held[0])+len(held[1])+len(held[3]) != 0 {
+		t.Fatalf("the pin did not reach the verify stage only: %v %v", kinds, held)
+	}
+	if !stageSkillShown(t, st, outcome, key, 2, id) {
+		t.Fatal("the verify stage's skill is not in its Skills panel")
+	}
+	crewSkill := stageLibrarySkill(t, st, "crew-verify", "Check it the crew's way.")
+	if code, raw := gafferClient(t, owner, srv, "PUT", "/api/v2/gaffer/crew", `{"verifySkills":["`+crewSkill+`"]}`); code != 200 {
+		t.Fatalf("crew: %d %s", code, raw)
+	}
+	_, _, held, kinds = startWithStages(t, srv, owner, project, `[{"kind":"code"},{"kind":"pr"},{"kind":"merge"}]`)
+	if len(kinds) != 4 || kinds[2] != "verify" || len(held[2]) != 1 || held[2][0] != crewSkill {
+		t.Fatalf("the crew's verify skill did not come before the pin: %v %v", kinds, held)
+	}
+}
+
+func TestASkillIsCheckedWhenAPathwayOrCrewIsSaved(t *testing.T) {
+	st, srv, owner, _, _ := pathwayStart(t)
+	stages := func(skill string) string {
+		return `{"name":"Checked","enabled":true,"stages":[{"kind":"code","skills":["` + skill + `"]}]}`
+	}
+	code, raw := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/pathways", stages("library:0123456789abcdef"))
+	if code != 422 || !strings.Contains(raw, "The code stage's skill cannot be used: That skill is no longer in your library. Remove it from the stage.") {
+		t.Fatalf("a missing skill was saved on a pathway: %d %s", code, raw)
+	}
+	code, raw = gafferClient(t, owner, srv, "PUT", "/api/v2/gaffer/crew", `{"verifySkills":["builtin:no-such"]}`)
+	if code != 422 || !strings.Contains(raw, "A verify skill cannot be used: That built-in skill is switched off or no longer exists.") {
+		t.Fatalf("a missing verify skill was saved: %d %s", code, raw)
+	}
+	id := stageLibrarySkill(t, st, "audit-notes", "Note what you audited.")
+	code, raw = gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/pathways", `{"name":"Checked","enabled":true,"stages":[{"kind":"code","skills":["`+id+`"],"skillNames":{"`+id+`":"forged"}}]}`)
+	if code != 201 || !strings.Contains(raw, `"skillNames":{"`+id+`":"audit-notes"}`) {
+		t.Fatalf("a good skill: %d %s", code, raw)
+	}
+	var saved struct{ ID string }
+	if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+		t.Fatal(err)
+	}
+	it, err := st.LibraryItemFor(1, strings.TrimPrefix(id, "library:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSkillStatusFor(1, []string{it.ID}, store.SkillArchived, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	code, raw = gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/pathways/"+saved.ID, "")
+	if code != 200 || !strings.Contains(raw, `"skillNames":{"`+id+`":"audit-notes"}`) || !strings.Contains(raw, "the skill audit-notes in its code stage") {
+		t.Fatalf("the problem does not name the archived skill: %d %s", code, raw)
+	}
+}
+
+// A template is a saved plan: it starts exactly what it saved, so a pin made
+// since does not reach it. The docs say so in the table of skill holders.
+func TestATemplateStartsOnlyTheSkillsItSaved(t *testing.T) {
+	st, srv, owner, project, _ := pathwayStart(t)
+	id := stageLibrarySkill(t, st, "review-pinned", "Review it closely.")
+	outcome, _, _, _ := startWithStages(t, srv, owner, project, `[{"kind":"code"},{"kind":"review"}]`)
+	started, err := st.GafferOutcomeFor(1, outcome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateGafferOutcomeFor(1, outcome, started.Revision, func(o *store.GafferOutcome) bool {
+		o.State, o.Sessions[0].State = "settled", "done"
+		return true
+	}); err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	code, raw := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/templates", `{"requestId":"`+strings.Repeat("1", 32)+`","outcomeId":"`+outcome+`","name":"Export"}`)
+	if code != 201 {
+		t.Fatalf("save: %d %s", code, raw)
+	}
+	var tpl struct{ ID string }
+	if err := json.Unmarshal([]byte(raw), &tpl); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveSkillPreferencesFor(1, skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{{SkillID: id, Stage: "review"}}}); err != nil {
+		t.Fatal(err)
+	}
+	code, raw = gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/templates/"+tpl.ID+"/launch", `{"requestId":"`+strings.Repeat("2", 32)+`","version":1,"projectId":"`+project+`","tool":"opencode","confirmed":true}`)
+	if code != 201 && code != 200 {
+		t.Fatalf("launch: %d %s", code, raw)
+	}
+	var o struct {
+		Sessions []struct {
+			Stages []struct {
+				Kind          string
+				SkillGuidance []struct{ ID string }
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(raw), &o); err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range o.Sessions[0].Stages {
+		if stage.Kind == "review" && len(stage.SkillGuidance) != 0 {
+			t.Fatalf("a pin reached a template's review stage: %s", raw)
+		}
+	}
+}
+
+func archiveStoredSkill(t *testing.T, st *store.Store, id string) {
+	t.Helper()
+	it, err := st.LibraryItemFor(1, strings.TrimPrefix(id, "library:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSkillStatusFor(1, []string{it.ID}, store.SkillArchived, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Once a skill a saved pathway holds is archived, switching the pathway off or
+// editing anything else on it still saves; only a skill newly added is
+// checked, and a copy is a create, which checks every skill.
+func TestOnlyANewlyAddedSkillIsCheckedWhenAPathwayIsEdited(t *testing.T) {
+	st, srv, owner, _, _ := pathwayStart(t)
+	id := stageLibrarySkill(t, st, "audit-notes", "Note what you audited.")
+	code, raw := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/pathways", `{"name":"Checked","enabled":true,"stages":[{"kind":"code","skills":["`+id+`"]},{"kind":"pr"}]}`)
+	if code != 201 {
+		t.Fatalf("create: %d %s", code, raw)
+	}
+	var saved struct {
+		ID        string
+		UpdatedAt int64
+	}
+	if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+		t.Fatal(err)
+	}
+	archiveStoredSkill(t, st, id)
+	put := func(stages string, enabled bool) (int, string) {
+		return gafferClient(t, owner, srv, "PUT", "/api/v2/gaffer/pathways/"+saved.ID,
+			`{"name":"Checked","enabled":`+strconv.FormatBool(enabled)+`,"updatedAt":`+strconv.FormatInt(saved.UpdatedAt, 10)+`,"stages":`+stages+`}`)
+	}
+	code, raw = put(`[{"kind":"code","skills":["`+id+`"]},{"kind":"pr"}]`, false)
+	if code != 200 || !strings.Contains(raw, `"skillNames":{"`+id+`":"audit-notes"}`) {
+		t.Fatalf("switching a pathway off with an archived skill: %d %s", code, raw)
+	}
+	if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+		t.Fatal(err)
+	}
+	// The same skill on another stage is not newly added to the pathway.
+	code, raw = put(`[{"kind":"code"},{"kind":"pr","skills":["`+id+`"]}]`, false)
+	if code != 200 {
+		t.Fatalf("moving a stored skill to another stage: %d %s", code, raw)
+	}
+	if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+		t.Fatal(err)
+	}
+	// A skill that is new is checked.
+	code, raw = put(`[{"kind":"code","skills":["library:0123456789abcdef"]},{"kind":"pr","skills":["`+id+`"]}]`, false)
+	if code != 422 || !strings.Contains(raw, "The code stage's skill cannot be used: That skill is no longer in your library. Remove it from the stage.") {
+		t.Fatalf("a new missing skill was saved: %d %s", code, raw)
+	}
+	// A copy is a create: every skill is checked.
+	code, raw = gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/pathways", `{"name":"Checked copy","enabled":false,"stages":[{"kind":"code"},{"kind":"pr","skills":["`+id+`"]}]}`)
+	if code != 422 || !strings.Contains(raw, "The pr stage's skill cannot be used: ") {
+		t.Fatalf("a copy holding an archived skill was saved: %d %s", code, raw)
+	}
+}
+
+func TestAPathwaySkillsShapeIsJudgedBeforeAnySkillIsLoaded(t *testing.T) {
+	_, srv, owner, _, _ := pathwayStart(t)
+	for _, c := range []struct{ skills, want string }{
+		{`["library:0123456789abcdef",""]`, "A stage's skills must each be named once."},
+		{`["library:0123456789abcdef","library:0123456789abcdef"]`, "A stage's skills must each be named once."},
+		{`["library:0123456789abcdef","library:0123456789abcdee","library:0123456789abcded"]`, "A stage can use up to 2 skills."},
+	} {
+		code, raw := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/pathways", `{"name":"Shape","enabled":true,"stages":[{"kind":"code","skills":`+c.skills+`}]}`)
+		if code != 422 || !strings.Contains(raw, c.want) {
+			t.Fatalf("%s: %d %s", c.skills, code, raw)
+		}
+	}
+	// A stage with neither a kind nor a name is still named in the sentence.
+	code, raw := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/pathways", `{"name":"Shape","enabled":true,"stages":[{"kind":"","skills":["library:0123456789abcdef"]}]}`)
+	if code != 422 || strings.Contains(raw, "The  stage") || !strings.Contains(raw, "The unnamed stage's skill cannot be used: ") {
+		t.Fatalf("an unlabelled stage: %d %s", code, raw)
+	}
+}
+
+func TestOnlyANewVerifySkillIsCheckedWhenTheCrewIsSaved(t *testing.T) {
+	st, srv, owner, _, _ := pathwayStart(t)
+	id := stageLibrarySkill(t, st, "crew-verify", "Check it the crew's way.")
+	if code, raw := gafferClient(t, owner, srv, "PUT", "/api/v2/gaffer/crew", `{"verifySkills":["`+id+`"]}`); code != 200 {
+		t.Fatalf("crew: %d %s", code, raw)
+	}
+	archiveStoredSkill(t, st, id)
+	if code, raw := gafferClient(t, owner, srv, "PUT", "/api/v2/gaffer/crew", `{"verifySkills":["`+id+`"],"balanceBelow":40}`); code != 200 {
+		t.Fatalf("another crew setting with an archived verify skill: %d %s", code, raw)
+	}
+	code, raw := gafferClient(t, owner, srv, "PUT", "/api/v2/gaffer/crew", `{"verifySkills":["`+id+`","builtin:no-such"]}`)
+	if code != 422 || !strings.Contains(raw, "A verify skill cannot be used: That built-in skill is switched off or no longer exists.") {
+		t.Fatalf("a new missing verify skill was saved: %d %s", code, raw)
+	}
+	code, raw = gafferClient(t, owner, srv, "PUT", "/api/v2/gaffer/crew", `{"verifySkills":["",""]}`)
+	if code != 422 || strings.Contains(raw, "cannot be used") || !strings.Contains(raw, "Name each verify skill once.") {
+		t.Fatalf("blank verify skills: %d %s", code, raw)
+	}
+}
+
+func TestThePlanCheckListsEachStagesSkills(t *testing.T) {
+	st, srv, owner, project, _ := pathwayStart(t)
+	id := stageLibrarySkill(t, st, "pinned-review", "Check the tenant boundary.")
+	if _, err := st.SaveSkillPreferencesFor(1, skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{{SkillID: id, Stage: "review"}}}); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"objective":"Tidy the logs.","projectId":"` + project + `","tool":"opencode","maxReviews":8,"hours":24,"confirmed":true,"sessions":[{"title":"Export","prompt":"Add the export endpoint. Do not merge.","stages":[{"kind":"code"},{"kind":"review"}]}]}`
+	code, raw := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes/check", body)
+	if code != 200 {
+		t.Fatalf("check: %d %s", code, raw)
+	}
+	var got struct {
+		Pipelines []struct {
+			Title  string
+			Stages []struct {
+				Stage  string
+				Skills []struct{ ID, Name string }
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Pipelines) != 1 || got.Pipelines[0].Title != "Export" || len(got.Pipelines[0].Stages) != 2 {
+		t.Fatalf("the plan: %s", raw)
+	}
+	stages := got.Pipelines[0].Stages
+	if stages[0].Stage != "code" || len(stages[0].Skills) != 0 || !strings.Contains(raw, `"skills":[]`) {
+		t.Fatalf("the code stage holds skills, or its list is not empty: %s", raw)
+	}
+	if stages[1].Stage != "review" || len(stages[1].Skills) != 1 || stages[1].Skills[0].ID != id || stages[1].Skills[0].Name != "pinned-review" {
+		t.Fatalf("the review stage does not list the pin: %s", raw)
+	}
+	code, raw = gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/outcomes", "")
+	if code != 200 || strings.Contains(raw, `"objective"`) {
+		t.Fatalf("the check saved an outcome: %d %s", code, raw)
+	}
+	// A plan the create route would refuse is refused the same way.
+	code, raw = gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes/check", strings.Replace(body, `"confirmed":true`, `"confirmed":false`, 1))
+	if code != 422 {
+		t.Fatalf("an unconfirmed plan: %d %s", code, raw)
 	}
 }

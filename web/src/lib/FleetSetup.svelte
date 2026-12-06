@@ -9,12 +9,17 @@
     createFleetSetupBatch,
     fleetSetupBatch,
     readFleetSetup,
+    reviewSavedFleetSetup,
+    savedFleetSetups,
+    saveFleetSetup,
     steerFleetSetupBatch,
     terminalMachines,
     type FleetSetupBatch,
     type FleetSetupMachine,
     type FleetSetupMember,
+    type FleetSetupItem,
     type FleetSetupReview,
+    type SavedFleetSetup,
     type TerminalMachine,
   } from './terminal/api'
   import {
@@ -33,6 +38,7 @@
     setupBatchSummary,
     setupErrorMessage,
     setupItemName,
+    leftOutReason,
     setupMemberCanUndo,
     setupMemberLabel,
     setupMemberNote,
@@ -40,14 +46,22 @@
     widenWarning,
     NEVER_COPIED,
     KEPT_ONLY_WHILE_COPYING,
+    MERGE_NOTE,
+    SAVED_KEPT,
+    savedAsLine,
+    savedSourceHint,
     fileChip,
     widenEntries,
     confirmLabel,
+    reviewAgainButton,
+    setupItemId,
   } from './fleetSetup'
 
-  let { onclose, timeZone = '', dateFormat = 'locale' }: { onclose: () => void; timeZone?: string; dateFormat?: string } = $props()
+  let { onclose, timeZone = '', dateFormat = 'locale', saved = '', to = undefined, open = '' }: { onclose: (copied?: boolean) => void; timeZone?: string; dateFormat?: string; saved?: string; to?: string[]; open?: string } = $props()
   const id = $props.id()
-  const LAST = 'reet-fleet-setup-last'
+  // The copy this dialog was opened on; Start another copy lets go of it.
+  // svelte-ignore state_referenced_locally
+  let openId = open
   let dialog = $state<HTMLDialogElement>()
   let confirmDialog = $state<HTMLDialogElement>()
   let undoDialog = $state<HTMLDialogElement>()
@@ -57,12 +71,24 @@
   let loading = $state(true)
   let error = $state('')
   let machines = $state<TerminalMachine[]>([])
-  let source = $state('')
+  let savedSetups = $state<SavedFleetSetup[]>([])
+  // A machine's agent id, or `saved:` and a saved setup's id.
+  // svelte-ignore state_referenced_locally
+  let source = $state(saved ? `saved:${saved}` : '')
+  // The machines the dialog was opened for. Changing the source clears them, so the next review covers every machine.
+  // svelte-ignore state_referenced_locally
+  let narrowed = $state(to)
   let review = $state<FleetSetupReview | null>(null)
   let reading = $state(false)
   let readError = $state('')
   let selection = $state<string[]>([])
+  // Every file the setup holds, and which of them are ticked. The review covers `review.items`; when the ticks differ the
+  // person reviews again, and the files left unticked stay listed so they can be brought back.
+  let allItems = $state<FleetSetupItem[]>([])
+  let ticked = $state<string[]>([])
   let batch = $state<FleetSetupBatch | null>(null)
+  // A copy was started from this dialog, so what the machines now hold has changed.
+  let startedHere = false
   let busy = $state(false)
   let batchError = $state('')
   let pollError = ''
@@ -72,13 +98,22 @@
   let undoError = $state('')
   let pollTimer: ReturnType<typeof setTimeout> | undefined
   let focused = false
+  let autoRead = false
+  let saveName = $state('')
+  let saving = $state(false)
+  let saveError = $state('')
+  let saveClash = $state(false)
+  let savedLine = $state('')
 
+  const savedSource = $derived(source.startsWith('saved:') ? savedSetups.find((item) => `saved:${item.id}` === source) : undefined)
   const when = (at: number) => formatWhen(at, timeZone, dateFormat)
   const byId = (agentId: string) => review?.machines.find((machine) => machine.agentId === agentId)
   const chosen = $derived(selection.map(byId).filter((machine): machine is FleetSetupMachine => !!machine))
   const confirmMachines = $derived(confirming.map(byId).filter((machine): machine is FleetSetupMachine => !!machine))
   const needsWord = $derived(anyWidens(confirmMachines))
   const ready = $derived(readyMachines(review?.machines ?? []))
+  const reviewedKeys = $derived((review?.items ?? []).map(setupItemId))
+  const itemsChanged = $derived(ticked.length !== reviewedKeys.length || ticked.some((key) => !reviewedKeys.includes(key)))
   const batchActive = $derived(!!batch && batch.state !== 'done' && batch.state !== 'abandoned')
   const summary = $derived(batch ? setupBatchSummary(batch) : null)
   const widening = $derived(confirmMachines.filter((machine) => machine.widens))
@@ -89,23 +124,21 @@
     headline?.focus()
   }
 
-  function remember(next: FleetSetupBatch | null) {
-    try { next ? localStorage.setItem(LAST, next.id) : localStorage.removeItem(LAST) } catch { /* the last copy just isn't remembered */ }
-  }
-
   async function load() {
     loading = true
     error = ''
     try {
       machines = await terminalMachines()
-      if (!machines.some((machine) => machine.agentId === source)) source = (machines.find((machine) => machine.ready) ?? machines[0])?.agentId ?? ''
-      // The dialog unmounts when closed; a copy keeps running without it. A finished one stays reachable so it can be undone.
+      try { savedSetups = await savedFleetSetups() } catch { savedSetups = [] }
+      if (source.startsWith('saved:') && !savedSetups.some((item) => `saved:${item.id}` === source)) source = ''
+      if (!source.startsWith('saved:') && !machines.some((machine) => machine.agentId === source)) source = (machines.find((machine) => machine.ready) ?? machines[0])?.agentId ?? ''
+      // The dialog unmounts when closed; a copy keeps running without it. A finished one is opened from the Recent copies list on the Setups page, by `open`.
       if (!batch) {
-        try { batch = await activeFleetSetupBatch() } catch { /* the progress panel just stays hidden */ }
-        if (!batch) {
-          let last = ''
-          try { last = localStorage.getItem(LAST) ?? '' } catch { /* nothing remembered */ }
-          if (last) try { batch = await fleetSetupBatch(last) } catch { remember(null) }
+        if (openId) {
+          try { batch = await fleetSetupBatch(openId) } catch (caught) { error = setupErrorMessage(caught, "Couldn't read that copy.") }
+        }
+        if (!batch && !error) {
+          try { batch = await activeFleetSetupBatch() } catch { /* the progress panel just stays hidden */ }
         }
         queuePoll()
       }
@@ -119,22 +152,61 @@
       await tick()
       if (!batch) sourceSelect?.focus()
     }
+    if (saved && !autoRead && !batch && savedSource) {
+      autoRead = true
+      void read()
+    }
   }
 
-  async function read() {
+  // `only` is the files to copy; left out, every file the source holds is reviewed.
+  async function read(only?: FleetSetupItem[]) {
     if (reading || !source) return
     reading = true
     readError = ''
     try {
-      review = await readFleetSetup(source)
+      saveName = ''; saveError = ''; saveClash = false; savedLine = ''
+      const items = only?.map(({ agent, kind, name }) => ({ agent, kind, name }))
+      review = savedSource ? await reviewSavedFleetSetup(savedSource.id, narrowed, undefined, items) : await readFleetSetup(source, undefined, undefined, items)
       selection = readyMachines(review.machines).map((machine) => machine.agentId)
+      if (!only) allItems = review.items
+      ticked = review.items.map(setupItemId)
     } catch (caught) {
       review = null
       selection = []
+      allItems = []
+      ticked = []
       readError = setupErrorMessage(caught, "Couldn't read that machine's setup.")
     } finally {
       reading = false
     }
+  }
+
+  async function save(replace = false) {
+    if (saving || !review || !saveName.trim()) return
+    const host = review.source.host, name = saveName.trim()
+    saving = true
+    saveError = ''
+    saveClash = false
+    try {
+      const saved = await saveFleetSetup(review.readId, name, replace)
+      savedLine = savedAsLine(saved.name, host)
+      saveName = ''
+    } catch (caught) {
+      savedLine = ''
+      saveError = setupErrorMessage(caught, "That setup couldn't be saved.")
+      saveClash = (caught as { code?: string })?.code === 'setup_saved_exists'
+      if ((caught as { code?: string })?.code === 'setup_read_expired') {
+        readError = saveError
+        review = null
+        selection = []
+      }
+    } finally {
+      saving = false
+    }
+  }
+
+  function tickItem(key: string) {
+    ticked = ticked.includes(key) ? ticked.filter((other) => other !== key) : [...ticked, key]
   }
 
   function toggle(agentId: string) {
@@ -165,7 +237,7 @@
     batchError = ''
     try {
       batch = await createFleetSetupBatch(crypto.randomUUID(), review.readId, confirming, confirmToSend(typedWord, needsWord))
-      remember(batch)
+      startedHere = true
       review = null
       selection = []
       confirmDialog?.close()
@@ -251,7 +323,7 @@
   }
 
   function another() {
-    remember(null)
+    openId = ''
     batch = null
     batchError = ''
     review = null
@@ -303,7 +375,7 @@
   </ul>
 {/snippet}
 
-<dialog bind:this={dialog} use:shell onclose={onclose} aria-labelledby={`${id}-title`}>
+<dialog bind:this={dialog} use:shell onclose={() => onclose(startedHere)} aria-labelledby={`${id}-title`}>
   <div class="sheet" data-shell-body>
     <div class="stack">
     <header>
@@ -369,38 +441,68 @@
         </section>
       {:else}
         <section class="source" aria-label="Source machine">
-          {#if machines.length < 2}
-            <p class="hint">Connect at least two machines to copy a setup between them.</p>
+          {#if machines.length === 0 && savedSetups.length === 0}
+            <p class="hint">Connect a machine to read its setup.</p>
           {:else}
             <div class="source-row">
               <div class="field"><label for={`${id}-source`}>Copy from</label>
-                <select id={`${id}-source`} bind:this={sourceSelect} bind:value={source} disabled={reading} onchange={() => { review = null; selection = []; readError = '' }}>
-                  {#each machines as machine (machine.agentId)}<option value={machine.agentId}>{machine.host}{machine.ready ? '' : ' (not ready)'}</option>{/each}
+                <select id={`${id}-source`} bind:this={sourceSelect} bind:value={source} disabled={reading} onchange={() => { review = null; selection = []; readError = ''; narrowed = undefined }}>
+                  {#if savedSetups.length > 0}
+                    <optgroup label="Saved setups">
+                      {#each savedSetups as item (item.id)}<option value={`saved:${item.id}`}>{item.name}</option>{/each}
+                    </optgroup>
+                    <optgroup label="Machines">
+                      {#each machines as machine (machine.agentId)}<option value={machine.agentId}>{machine.host}{machine.ready ? '' : ' (not ready)'}</option>{/each}
+                    </optgroup>
+                  {:else}
+                    {#each machines as machine (machine.agentId)}<option value={machine.agentId}>{machine.host}{machine.ready ? '' : ' (not ready)'}</option>{/each}
+                  {/if}
                 </select>
               </div>
-              <button class="btn" class:primary={!review} type="button" disabled={reading || !source} aria-busy={reading} onclick={() => void read()}>{reading ? 'Reading…' : review ? 'Read again' : 'Read setup'}</button>
+              <button class="btn" class:primary={!review} type="button" disabled={reading || !source} aria-busy={reading} onclick={() => void read()}>{reading ? (savedSource ? 'Reviewing…' : 'Reading…') : review ? (savedSource ? 'Review again' : 'Read again') : savedSource ? 'Review setup' : 'Read setup'}</button>
             </div>
-            {#if !review}<p class="hint">Reads its global instruction files and portable settings for Claude Code, Codex, OpenCode and Pi. Nothing is written yet. {NEVER_COPIED} {KEPT_ONLY_WHILE_COPYING}</p>{/if}
+            {#if savedSource}<p class="hint">{savedSourceHint(savedSource.sourceHost)}</p>{/if}
+            {#if !review && !savedSource}<p class="hint">Reads its global instruction files and portable settings for Claude Code, Codex, OpenCode and Pi. Nothing is written yet. {NEVER_COPIED} {KEPT_ONLY_WHILE_COPYING}</p>{/if}
           {/if}
           {#if readError}<p class="error" role="alert">{readError}</p>{/if}
         </section>
 
         {#if review}
           <section class="review" aria-label="What would be copied">
-            <h3>From {review.source.host}, read {when(review.source.readAt)}</h3>
+            <h3>{review.source.savedName ? `Saved setup ${review.source.savedName}, from ${review.source.host}` : `From ${review.source.host}`}, read {when(review.source.readAt)}</h3>
             <ul class="items">
-              {#each review.items as item (item.agent + item.kind + item.name)}
-                <li><span>{setupItemName(item)}</span><small>{sizeLabel(item.bytes)}</small></li>
+              {#each allItems as item, index (setupItemId(item))}
+                <li>
+                  <input id={`${id}-item-${index}`} type="checkbox" checked={ticked.includes(setupItemId(item))} onchange={() => tickItem(setupItemId(item))} disabled={reading} />
+                  <label for={`${id}-item-${index}`}>{setupItemName(item)}</label>
+                  <small>{sizeLabel(item.bytes)}</small>
+                </li>
               {/each}
             </ul>
+            {#if review.leftOut?.length}
+              <div class="left-out" data-left-out>
+                <p class="hint">Left out on {review.source.host}:</p>
+                <ul>{#each review.leftOut as file (`${file.agent}/${file.kind}/${file.name}`)}<li><span aria-hidden="true">!</span> {setupItemName(file)}: {leftOutReason(file.reason)}</li>{/each}</ul>
+              </div>
+            {/if}
             <p class="never">{NEVER_COPIED}</p>
-            <p class="hint">Settings are copied field by field and a machine's other settings stay. An instruction file's text is replaced. {KEPT_ONLY_WHILE_COPYING} Read again after {when(review.expiresAt)}.</p>
+            <p class="hint">Settings are copied field by field. {MERGE_NOTE} An instruction file's text is replaced. {KEPT_ONLY_WHILE_COPYING} Read again after {when(review.expiresAt)}.</p>
+            {#if !review.source.savedId}
+            <form class="save" onsubmit={(event) => { event.preventDefault(); void save() }}>
+              <div class="field"><label for={`${id}-save-name`}>Save this setup on the controller</label>
+                <input id={`${id}-save-name`} type="text" maxlength="64" autocomplete="off" placeholder="Name" aria-label="Name" bind:value={saveName} disabled={saving} oninput={() => { saveClash = false; saveError = '' }} />
+              </div>
+              <button class="btn" type="submit" disabled={saving || itemsChanged || !saveName.trim()} aria-busy={saving}>{saving ? 'Saving…' : 'Save setup'}</button>
+            </form>
+            {#if saveError}<p class="error" role="alert">{saveError}{#if saveClash} <button class="btn quiet" type="button" disabled={saving} onclick={() => void save(true)}>Save over it</button>{/if}</p>{/if}
+            {#if savedLine}<p class="hint" role="status">{savedLine} {SAVED_KEPT}</p>{/if}
+            {/if}
           </section>
 
           <section class="targets" aria-label="Other machines">
             <h3>Other machines · {review.machines.length}</h3>
             {#if review.machines.length === 0}
-              <p class="hint">There are no other machines to copy to.</p>
+              <p class="hint">{review.source.savedId ? 'There are no other machines to copy to.' : 'Connect another machine to copy this setup to it. You can still save it.'}</p>
             {:else}
               <ul class="rows">
                 {#each review.machines as machine (machine.agentId)}
@@ -454,10 +556,15 @@
       {/if}
     {/if}
     </div>
-    {#if review && !batch && !loading && !error && ready.length > 0}
+    {#if review && !batch && !loading && !error && (itemsChanged || ready.length > 0)}
       <div class="bar" data-shell-foot>
-        <p class="hint">{chosen.length === 0 ? 'Tick at least one machine above.' : "A machine that isn't connected when its turn comes is skipped."}</p>
-        {#if chosen.length > 0}<button class="btn primary" type="button" onclick={() => void ask()}>{copyButton(chosen.length)}</button>{/if}
+        {#if itemsChanged}
+          <p class="hint">{ticked.length === 0 ? 'Tick at least one file.' : 'The machines below still show the files reviewed before. Review again to see what the files you ticked would change.'}</p>
+          {#if ticked.length > 0}<button class="btn primary" type="button" disabled={reading} aria-busy={reading} onclick={() => void read(allItems.filter((item) => ticked.includes(setupItemId(item))))}>{reviewAgainButton(ticked.length)}</button>{/if}
+        {:else}
+          <p class="hint">{chosen.length === 0 ? 'Tick at least one machine above.' : "A machine that isn't connected when its turn comes is skipped."}</p>
+          {#if chosen.length > 0}<button class="btn primary" type="button" onclick={() => void ask()}>{copyButton(chosen.length)}</button>{/if}
+        {/if}
       </div>
     {/if}
   </div>
@@ -544,8 +651,12 @@
   .field { display: grid; gap: 6px; flex: 1 1 220px; min-width: 0; font-size: 0.875rem; font-weight: 600; }
   .field select { height: 40px; padding: 0 10px; border: 1px solid var(--line-deep); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; }
   .source-row .btn { flex: none; min-height: 40px; }
+  .save { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+  .save .btn { flex: none; min-height: 40px; }
+  .field input { height: 40px; padding: 0 10px; border: 1px solid var(--line-deep); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-weight: 400; }
   .items, .rows, .files, .members, .ordered { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-  .items li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 0.875rem; }
+  .items li { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 0.875rem; }
+  .items label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .items small { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .rows > li, .members > li, .ordered > li { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
   .rows > li[data-state='excluded'], .rows > li[data-state='unchanged'] { opacity: 0.85; }
@@ -564,6 +675,9 @@
   .widen.block ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
   .widen.block li { display: grid; gap: 2px; }
   .widen.block code { font: 0.875rem/1.45 var(--mono, monospace); overflow-wrap: anywhere; white-space: pre-wrap; }
+  .left-out { display: grid; gap: 4px; }
+  .left-out ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 0.875rem; line-height: 1.5; overflow-wrap: anywhere; }
+  .left-out li span { color: var(--warn); font-weight: 600; }
   .never { margin: 0; color: var(--ink); font-size: 0.875rem; line-height: 1.5; font-weight: 600; }
   .confirm p.never { font-size: 0.875rem; font-weight: 600; }
   .bar { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 calc(-1 * var(--pad)) calc(-1 * var(--pad)); padding: 12px var(--pad) max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--card); }
@@ -638,8 +752,9 @@
     .chip { width: auto; align-self: flex-start; }
   }
   @media (pointer: coarse) {
-    .actions .btn, .foot .btn, .bar .btn, .btn.quiet, .icon, .source-row .btn, .overview .btn, .confirm-actions .btn, .field select, .typed-confirm input { min-height: 44px; }
+    .actions .btn, .foot .btn, .bar .btn, .btn.quiet, .icon, .source-row .btn, .overview .btn, .confirm-actions .btn, .save .btn, .field select, .field input, .typed-confirm input { min-height: 44px; }
     .icon, .icon.small { width: 44px; height: 44px; }
+    .items label { min-height: 44px; display: flex; align-items: center; }
     .btn.quiet { min-width: 44px; }
     .row-head label { min-height: 44px; display: flex; align-items: center; }
     .row-head input { width: 22px; height: 22px; }

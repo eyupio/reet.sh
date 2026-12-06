@@ -23,7 +23,6 @@ func secretHash(secret string) string {
 }
 
 type SyncAgent struct {
-	KeepSynced bool   `json:"keepSynced"`
 	ID         string `json:"id"`
 	Host       string `json:"host"`
 	Version    string `json:"version"`
@@ -160,12 +159,12 @@ func (s *Store) EnrollSyncAgentVia(uid int64, host, version, commit, via string)
 	return a, secret, nil
 }
 
-const agentCols = `id,host,version,source_commit,last_seen,paused,auto_update,keep_synced,skills_protocol,enrolled_via`
+const agentCols = `id,host,version,source_commit,last_seen,paused,auto_update,skills_protocol,enrolled_via`
 
 func scanAgent(row interface{ Scan(...any) error }) (SyncAgent, error) {
 	var a SyncAgent
 	var protocol int
-	err := row.Scan(&a.ID, &a.Host, &a.Version, &a.Commit, &a.LastSeen, &a.Paused, &a.AutoUpdate, &a.KeepSynced, &protocol, &a.EnrolledVia)
+	err := row.Scan(&a.ID, &a.Host, &a.Version, &a.Commit, &a.LastSeen, &a.Paused, &a.AutoUpdate, &protocol, &a.EnrolledVia)
 	a.SetSkillsProtocol(protocol)
 	a.LegacyToken = a.EnrolledVia == EnrolledByToken
 	return a, err
@@ -267,7 +266,7 @@ func (s *Store) AuthenticateRemoteAgent(id, secret, version string) (int64, Sync
 	if !validCredentials || !validVersion {
 		return 0, a, ErrUnknownMachine
 	}
-	err := s.read.QueryRow(`SELECT a.user_id,a.id,a.host,a.version,a.source_commit,a.last_seen,a.paused,a.auto_update,a.keep_synced,a.enrolled_via FROM sync_agents a JOIN users u ON u.id=a.user_id WHERE a.id=? AND a.secret_hash=? AND u.disabled_at=0`, id, secretHash(secret)).Scan(&uid, &a.ID, &a.Host, &a.Version, &a.Commit, &a.LastSeen, &a.Paused, &a.AutoUpdate, &a.KeepSynced, &a.EnrolledVia)
+	err := s.read.QueryRow(`SELECT a.user_id,a.id,a.host,a.version,a.source_commit,a.last_seen,a.paused,a.auto_update,a.enrolled_via FROM sync_agents a JOIN users u ON u.id=a.user_id WHERE a.id=? AND a.secret_hash=? AND u.disabled_at=0`, id, secretHash(secret)).Scan(&uid, &a.ID, &a.Host, &a.Version, &a.Commit, &a.LastSeen, &a.Paused, &a.AutoUpdate, &a.EnrolledVia)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, a, ErrUnknownMachine
 	}
@@ -286,9 +285,6 @@ func (s *Store) AuthenticateRemoteAgent(id, secret, version string) (int64, Sync
 
 func (s *Store) ControlSyncAgent(uid int64, id, action string) error {
 	switch action {
-	case "keep-sync-on", "keep-sync-off":
-		_, err := s.db.Exec(`UPDATE sync_agents SET keep_synced=? WHERE id=? AND user_id=?`, action == "keep-sync-on", id, uid)
-		return err
 	case "pause", "resume":
 		_, err := s.db.Exec(`UPDATE sync_agents SET paused=? WHERE id=? AND user_id=?`, action == "pause", id, uid)
 		return err
@@ -310,6 +306,10 @@ func revokeSyncAgentTx(tx *sql.Tx, uid int64, id string) error {
 		return err
 	}
 	if err := clearDeskSessionsForAgentTx(tx, uid, id); err != nil {
+		return err
+	}
+	// The transcripts of the machine's sessions go with it; usage rows stay as they are.
+	if _, err := tx.Exec(`DELETE FROM terminal_chat_events WHERE user_id=? AND session_id IN (SELECT id FROM terminal_sessions WHERE user_id=? AND agent_id=?)`, uid, uid, id); err != nil {
 		return err
 	}
 	_, err := tx.Exec(`DELETE FROM sync_agents WHERE id=? AND user_id=?`, id, uid)

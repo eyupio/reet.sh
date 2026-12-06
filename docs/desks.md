@@ -81,6 +81,9 @@ command…, Open in Sessions (when the pane has a session) and Close, with the c
 - **Split right** and **Split down** start a new plain shell on the focused pane's machine, in the folder its shell is
   in now, beside it. A tab holds at most nine panes. A split that would leave either half smaller than 20 columns by 8
   rows is refused: "There isn't room to split this pane."
+- **Split on another machine** opens a machine and folder picker from the same toolbar. Pick right or below when both fit.
+  If the desk has used a folder on that machine before, you can select it. The normal home-folder rule still applies.
+  A failed start keeps the picker open. The original shell stays where it is.
 - **Separators** sit between panes. Drag one, or focus it and use the arrow keys (2% a press), Home and End (to 10% and
   90%); a double-click puts it back at half. A drag stops at the last place where every pane still has 20 × 8 cells. The
   terminals keep their size while you drag and are resized once, when you let go.
@@ -101,12 +104,11 @@ command…, Open in Sessions (when the pane has a session) and Close, with the c
   it will take.
 - **Theatre view** (the last toolbar button) folds the top bar and the desk header away, leaving the tab bar, the toolbar
   and the panes. It is not saved.
-- **The command bar** inside the focused pane's terminal area runs a command in its shell. Empty, it offers what you might do
-  next: `cd` into each folder of the folder the shell is in, then the commands you ran lately and the ones you saved.
-  As you type it completes the command, and the last word to a folder (`cd w` offers `web/`, and `cd web/` then offers
-  that folder's own folders). The arrow keys choose a suggestion and Tab or a press takes it; that only fills the field.
-  Enter or **Run** types the line into the shell and presses Enter. Esc goes back to the terminal. It is for shell
-  panes: an agent's pane has Compose. A line with a quote or a backslash is not completed.
+- **The command bar** runs a command in the focused shell. Focus it to see folders, recent commands and saved commands.
+  The list updates as you type: `cd w` might offer `web/`, then offer the folders inside it. Use the arrows to choose
+  and Tab or a tap to insert. Nothing runs until you press Enter or **Run**. Esc first dismisses suggestions; Esc again
+  returns to the terminal. Alt+Shift+K focuses the bar. Suggestions are for the bar, not the terminal prompt itself,
+  and the machine's folder browser does not offer files. Agent panes use Compose instead.
 
 The layout of every tab, its zoomed pane and its focused pane are saved with the desk.
 
@@ -167,6 +169,15 @@ One terminal toolbar sits above the panes and acts on the focused pane, so nine 
 output, Compose, Search, Copy, Screen, Select text, Paste, Attach (where the machine takes images), Interrupt, Commands,
 Prompts, Skills (for an agent's pane), History and Appearance, then Split right, Split down, Zoom and Theatre view. The
 toolbar names the pane it acts on. A pane with no live terminal leaves the terminal's buttons off.
+
+A machine badge leads each pane header and phone pane chip, independently of the pane name or colour.
+The target band under the toolbar shows the focused pane's machine and current or last reported folder, with CPU,
+memory and disk utilisation from the machine's resource report. CPU and memory are OS-visible utilisation; disk is
+the agent's home filesystem. A stale sample is marked **Last known**, missing readings are not counted as zero, and
+container-scoped readings are marked **Container view**. The visible desk checks for new values every 10 seconds; agents
+typically report every 30 seconds. Fresh readings are green below 80%, amber from 80%, and red from 95%, with
+text labels as well as colour. Stale readings are neutral and show their age. The band does not check the filesystem of the current
+folder or the resources of an SSH host opened inside that shell.
 
 The toolbar holds still as the focus moves between panes. The pane's name has a column of a fixed width and is cut short
 with an ellipsis when it is longer (the whole name is in its tooltip and on the pane's own header). Attach and Skills
@@ -436,7 +447,9 @@ and the pane says **Not continued**.
 ## On a phone
 
 A phone shows one pane at a time, edge to edge, with the tab bar (it scrolls) and the pane names as chips under it to
-switch panes. Splits, separators, Layout, zoom, swap, move and Type in all panes are not offered, and the saved layout is
+switch panes. Each chip names its machine and distinguishes an offline machine from a lost shell.
+The back button opens **All desks**. If a layout change has not been saved, the warning stays visible on a phone.
+Splits, separators, Layout, zoom, swap, move and Type in all panes are not offered, and the saved layout is
 left as it is for a larger screen. Alt+Shift+arrows step through the panes in order. Every target is at least 44 px.
 
 ## Limits

@@ -143,7 +143,7 @@ func TestRemoveShelfSkillsDeletesTheLibrarySkill(t *testing.T) {
 	if _, ok, _ := s.GetFor(uid, "vercel-labs/skills/find-skills"); ok {
 		t.Fatal("remove left the shelf row")
 	}
-	if err = s.RestoreSnapshotFor(uid, Snapshot{Version: 2, Skills: []Skill{sk}}); err != nil {
+	if _, err = s.RestoreSnapshotFor(uid, Snapshot{Version: 2, Skills: []Skill{sk}}); err != nil {
 		t.Fatal(err)
 	}
 	if r := skillStateNamed(t, s, uid, "find-skills"); r.deletedAt != 0 || r.revision == "" {

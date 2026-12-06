@@ -147,6 +147,10 @@ func mcpFactoryTool(name string) bool { return mcpFactoryReads[name] || mcpFacto
 // notes can be 4,000 bytes each, and a reply is capped at 25,000 characters.
 const mcpHandoverBytes = 600
 
+// mcpReviewBytes is the most of Gaffer's latest review of a goal a read carries. It is session text, so only a
+// connection that may read it gets it.
+const mcpReviewBytes = 1500
+
 // mcpOutcomeMore is said with every outcome in short, so a client knows where the rest is.
 const mcpOutcomeMore = "This is the outcome in short. reet_get_factory_outcome has every stage."
 
@@ -392,7 +396,12 @@ func (s *server) mcpOutcome(ctx context.Context, uid int64, o store.GafferOutcom
 		if piece.ConversationID != "" {
 			if g, err := s.st.GafferGoalFor(uid, piece.ConversationID); err == nil {
 				goal = &g
-				row["goal"] = map[string]any{"state": g.State, "note": g.Note, "reviews_used": g.UsedReviews, "reviews_max": g.MaxReviews, "expires_at": g.ExpiresAt, "waiting_on_agent": g.WaitingOnWorker, "review_failed": g.ReviewFailed, "last_reviewed_at": g.LastReviewedAt}
+				goalRow := map[string]any{"state": g.State, "note": g.Note, "reviews_used": g.UsedReviews, "reviews_max": g.MaxReviews, "expires_at": g.ExpiresAt, "waiting_on_agent": g.WaitingOnWorker, "review_failed": g.ReviewFailed, "last_reviewed_at": g.LastReviewedAt}
+				// A goal that needs the person says "read its latest review"; the review is session text, as a handover is.
+				if full && g.Summary != "" {
+					goalRow["review"] = truncate(g.Summary, mcpReviewBytes)
+				}
+				row["goal"] = goalRow
 			}
 		}
 		needs := mcpNeeds(o, piece, goal)
@@ -835,7 +844,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		if existing, eerr := s.gafferProviders.Outcome(uid, rid); eerr == nil {
 			return map[string]any{"outcome": mcpOutcomeRow(existing, s.mcpGoals(uid)), "applied": false, "note": "This request_id already started this outcome. Nothing more was started. " + mcpOutcomeMore}, nil
 		}
-		in, pathway, ignored, chose, perr := s.mcpStartInput(uid, access, args)
+		in, _, ignored, chose, perr := s.mcpStartInput(uid, access, args)
 		if perr != nil {
 			return nil, perr
 		}
@@ -845,7 +854,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		id = o.ID
 		delivery = slices.ContainsFunc(in.Sessions, func(p gaffer.OutcomeSession) bool { return len(p.Criteria) > 0 })
 		if err == nil {
-			s.recordPathwaySkills(uid, pathway, o, len(in.Sessions))
+			s.recordAddedSkills(uid, o, len(in.Sessions))
 		}
 	case "reet_add_pipelines":
 		_, pathwayName, pipelines, crew, perr := s.mcpPipelinesFor(uid, name, args, id)
@@ -858,19 +867,19 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		if crewIgnored && access.Connection.ChooseCrew {
 			return nil, errors.New("reet_add_pipelines takes no crew: added pipelines run on the crew the outcome resolves for them. Remove crew: from the work order and give the stages a tier with tiers: instead. Nothing was added.")
 		}
-		pathway, perr := s.mcpUsePathway(uid, pathwayName, pipelines)
+		_, perr = s.mcpUsePathway(uid, pathwayName, pipelines)
 		if perr != nil {
 			return nil, perr
 		}
-		objective := ""
+		objective, where := "", stageWhere{}
 		if existing, e := s.gafferProviders.Outcome(uid, id); e == nil {
-			objective = existing.Objective
+			objective, where = existing.Objective, s.existingOutcomeWhere(uid, existing.AgentID, existing.Tool)
 		}
-		s.resolveStageSkills(uid, objective, pipelines)
+		s.resolveStageSkills(uid, objective, pipelines, where)
 		o, err = s.gafferProviders.AddPipelines(uid, id, gaffer.AddPipelinesInput{Confirmed: true, Sessions: pipelines})
 		delivery = slices.ContainsFunc(pipelines, func(p gaffer.OutcomeSession) bool { return len(p.Criteria) > 0 })
 		if err == nil {
-			s.recordPathwaySkills(uid, pathway, o, len(pipelines))
+			s.recordAddedSkills(uid, o, len(pipelines))
 		}
 	case "reet_send_pipeline_back":
 		// A stage sent back starts again, so the same call made twice would
@@ -1051,6 +1060,9 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		detail["stage"] = str("stage")
 		if name == "reet_choose_stage_skill" {
 			detail["skill"], detail["action"] = str("skill_id"), str("action")
+			if str("part") != "" {
+				detail["part"] = str("part")
+			}
 		} else {
 			detail["agent"], detail["model"], detail["effort"] = str("agent"), str("model"), str("effort")
 		}
@@ -1142,10 +1154,12 @@ func (s *server) mcpSetPipelineStage(uid int64, id, key string, args map[string]
 	return o, view, nil
 }
 
-// mcpChooseStageSkill gives a stage that has not started one of its skills, or
+// mcpChooseStageSkill gives a stage that is not done one of its skills, or
 // takes one off, as "Use for this stage" and remove do on the Factory page: the
-// choice is the page's own, made by buddyApply. It is of the pipeline as the
-// caller read it, and answers with the stage as a read of the outcome shows it.
+// choice is the page's own, made by buddyApply. The stage in hand takes it for
+// its next start, as reet_set_pipeline_stage does for its worker; its running
+// session is not told. It is of the pipeline as the caller read it, and answers
+// with the stage as a read of the outcome shows it.
 func (s *server) mcpChooseStageSkill(uid int64, id, key string, args map[string]any) (store.GafferOutcome, map[string]any, error) {
 	str := func(key string) string { v, _ := args[key].(string); return v }
 	cur, err := s.gafferProviders.Outcome(uid, id)
@@ -1159,19 +1173,33 @@ func (s *server) mcpChooseStageSkill(uid int64, id, key string, args map[string]
 	if err := mcpStageNamed(cur, key, str("stage")); err != nil {
 		return cur, nil, err
 	}
-	// The parts of a split stage share a name, so which of them is meant is the page's to say.
-	at := -1
+	// The parts of a split stage share a name, so which of them is meant is the part's to say.
+	var named []int
+	var parts []string
 	for i, st := range piece.Stages {
-		if st.Label() != str("stage") {
-			continue
+		if st.Label() == str("stage") {
+			named = append(named, i)
+			parts = append(parts, st.Part)
 		}
-		if at >= 0 {
-			return cur, nil, errors.New("More than one stage of that pipeline is called “" + str("stage") + "” (the parts of a split stage share its name), so its skills are chosen on the Factory page. Nothing was changed.")
-		}
-		at = i
 	}
-	if at < 0 {
+	at := -1
+	switch {
+	case len(named) == 0:
 		return cur, nil, errors.New("Pass stage, the name of the stage to change as the outcome lists it. Nothing was changed.")
+	case len(named) == 1 && str("part") == "":
+		at = named[0]
+	default:
+		for _, i := range named {
+			if piece.Stages[i].Part == str("part") && str("part") != "" {
+				at = i
+			}
+		}
+		if at < 0 && len(named) == 1 {
+			return cur, nil, errors.New("The “" + str("stage") + "” stage has no parts, so pass no part. Nothing was changed.")
+		}
+		if at < 0 {
+			return cur, nil, errors.New("More than one stage of that pipeline is called “" + str("stage") + "”. Pass part, one of: " + strings.Join(parts, ", ") + ". Nothing was changed.")
+		}
 	}
 	action := map[string]string{"use": "selected", "remove": "dismissed"}[str("action")]
 	if action == "" {
@@ -1181,18 +1209,16 @@ func (s *server) mcpChooseStageSkill(uid int64, id, key string, args map[string]
 		return cur, nil, errors.New("Pass skill_id, the id of a skill from reet_recommend_skills. Nothing was changed.")
 	}
 	in := buddyContext{OutcomeID: id, Pipeline: key, Stage: at, SkillID: str("skill_id"), Action: action, Revision: str("revision")}
-	scope, kind, _, editable, err := s.buddyScope(uid, in)
+	place, err := s.buddyScope(uid, in)
 	if err != nil {
 		return cur, nil, errors.New(err.Error() + " Nothing was changed.")
 	}
+	scope, kind, editable := place.scope, place.stage, place.editable
 	if !editable {
-		switch {
-		case cur.ArchivedAt > 0:
+		if cur.ArchivedAt > 0 {
 			return cur, nil, errors.New("That outcome is archived, so its stages' skills cannot be changed. Nothing was changed.")
-		case at == piece.Stage && piece.Stages[at].State != "done":
-			return cur, nil, errors.New("That stage is the stage in hand, so it has started or is about to, and its skills cannot be changed. Only a stage still to come can be given skills. Nothing was changed.")
 		}
-		return cur, nil, errors.New("That stage has already started, so its skills cannot be changed. Only a stage still to come can be given skills. Nothing was changed.")
+		return cur, nil, errors.New(place.refusal + " Nothing was changed.")
 	}
 	// Taking off a skill the stage does not hold changes nothing, and is answered as that.
 	held := false
@@ -1219,6 +1245,9 @@ func (s *server) mcpChooseStageSkill(uid int64, id, key string, args map[string]
 	stage := o.Sessions[row].Stages[at]
 	view := mcpStageWho(stage)
 	view["state"] = stage.State
+	if at == o.Sessions[row].Stage {
+		view["in_hand"] = true
+	}
 	return o, view, nil
 }
 
@@ -1319,7 +1348,7 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 	if err != nil {
 		return in, "", false, false, err
 	}
-	s.resolveStageSkills(uid, objective, pipelines)
+	s.resolveStageSkills(uid, objective, pipelines, s.outcomeWhere(uid, str("project_id"), str("agent")))
 	in = gaffer.OutcomeInput{Objective: objective, ProjectID: str("project_id"), Tool: str("agent"), Model: str("model"), Sessions: pipelines, BalanceBelow: balanceBelow, MaxReviews: 12, Hours: 24, Confirmed: true, AutoReport: args["reports_by_itself"] == true}
 	return in, pathway, crewIgnored, choseCrew, nil
 }

@@ -6,6 +6,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -197,7 +198,8 @@ func TestSkillLoadSaysWhichIdsItTakes(t *testing.T) {
 	for id, want := range map[string]string{
 		"local/ponytail-help":       "reet_recommend_skills gives",
 		"no-such-skill":             "reet_recommend_skills gives",
-		"builtin:upstream-ponytail": "Add community skills",
+		"builtin:upstream-ponytail": "That built-in skill is switched off or no longer exists.",
+		"community:upstream":        "Add community skills",
 	} {
 		_, err := f.srv.s.executeMCPBuddy(access, "reet_load_skill", map[string]any{"id": id})
 		if err == nil || !strings.Contains(err.Error(), want) {
@@ -206,7 +208,7 @@ func TestSkillLoadSaysWhichIdsItTakes(t *testing.T) {
 	}
 }
 
-func TestSkillBuddyFutureStagePinsReviewedGuidanceAndRefusesRunningStage(t *testing.T) {
+func TestSkillBuddyFutureStagePinsReviewedGuidanceAndRefusesADoneStage(t *testing.T) {
 	f := launchAPIFixture(t, chatCaps())
 	o, err := f.st.CreateGafferOutcomeFor(f.uid, store.GafferOutcome{ID: strings.Repeat("b", 32), Objective: "Ship the fix", Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Fix login", Prompt: "Fix login and verify it", Stages: []store.GafferOutcomeStage{{Kind: "code"}, {Kind: "review"}}}}})
 	if err != nil {
@@ -255,12 +257,22 @@ func TestSkillBuddyFutureStagePinsReviewedGuidanceAndRefusesRunningStage(t *test
 	if len(o.Sessions[0].Stages[1].SkillGuidance) != 0 {
 		t.Fatal("removed guidance retained")
 	}
+	// The stage in hand takes a skill for its next start while it is not done; a done stage does not.
 	body["stage"] = 0
 	body["skillId"] = "builtin:code"
 	body["revision"] = "1"
-	code, _, _ = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", body)
-	if code != 409 {
-		t.Fatalf("current stage rewritten %d", code)
+	body["action"] = "selected"
+	code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", body)
+	if code != 200 {
+		t.Fatalf("the stage in hand refused a skill for its next start: %d %s", code, raw)
+	}
+	o, _ = f.st.GafferOutcomeFor(f.uid, o.ID)
+	if _, err = f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool { o.Sessions[0].Stages[0].State = "done"; return true }); err != nil {
+		t.Fatal(err)
+	}
+	code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", body)
+	if code != 409 || !strings.Contains(raw, "This stage is done, so its skills cannot be changed.") {
+		t.Fatalf("a done stage rewritten %d %s", code, raw)
 	}
 }
 
@@ -349,5 +361,253 @@ func TestSkillBuddyRanksACustomStageByItsPrompt(t *testing.T) {
 	}
 	if at["builtin:upstream-security-diff"] == 0 || at["builtin:upstream-ponytail"] != 0 && at["builtin:upstream-security-diff"] > at["builtin:upstream-ponytail"] {
 		t.Fatalf("a security stage did not rank the security skill above an unrelated one: %s", raw)
+	}
+}
+
+// A chat's composer sends its whole draft as the task, guidance already added
+// included. That guidance is not the person's task, and stays out of matching
+// even after the skill it came from was changed.
+func TestGuidanceAlreadyInTheDraftDoesNotSteerSuggestions(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	code, session, body := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "opencode", "structured": true, "trust": true, "dir": "/tmp", "title": "Review security"}))
+	if code != 200 {
+		t.Fatalf("create %d %s", code, body)
+	}
+	suggested := func(task string) []string {
+		t.Helper()
+		code, out, body := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", map[string]any{"sessionId": session["id"], "task": task})
+		if code != 200 {
+			t.Fatalf("recommend %d %s", code, body)
+		}
+		ids := []string{}
+		for _, v := range out["skills"].([]any) {
+			if id := v.(map[string]any)["id"].(string); id != "builtin:code" {
+				ids = append(ids, id)
+			}
+		}
+		return ids
+	}
+	before := suggested("tidy the notes")
+	if len(before) == 0 {
+		t.Fatal("nothing suggested for the task")
+	}
+	code, out, body := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", map[string]any{"sessionId": session["id"], "skillId": "builtin:code", "action": "inspect"})
+	if code != 200 {
+		t.Fatalf("inspect %d %s", code, body)
+	}
+	revision := out["skill"].(map[string]any)["revision"]
+	code, out, body = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", map[string]any{"sessionId": session["id"], "skillId": "builtin:code", "action": "drafted", "revision": revision})
+	if code != 200 {
+		t.Fatalf("draft %d %s", code, body)
+	}
+	drafted := out["text"].(string)
+	var sk skillbuddy.Skill
+	for _, b := range skillbuddy.Builtins() {
+		if b.ID == "builtin:code" {
+			sk = b
+		}
+	}
+	sk.Instructions = "Plan the database migration, design the API and test accessibility."
+	_, admin, _ := f.do(t, f.cookie, "GET", "/api/v2/admin/system-skills", nil)
+	if code, _, body = f.do(t, f.cookie, "PUT", "/api/v2/admin/system-skills", map[string]any{"version": admin["version"], "skill": sk}); code != 200 {
+		t.Fatalf("change the skill %d %s", code, body)
+	}
+	if strings.Contains(drafted, sk.Instructions) {
+		t.Fatal("the draft holds the new text; this test needs the old one")
+	}
+	after := suggested("tidy the notes\n\n" + drafted)
+	if strings.Join(after, ",") != strings.Join(before, ",") {
+		t.Fatalf("guidance in the draft steered the suggestions: %v, then %v", before, after)
+	}
+}
+
+func TestASessionCanAddASkillAgainAfterItsGuidanceChanges(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	code, session, body := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "opencode", "structured": true, "trust": true, "dir": "/tmp", "title": "Review security"}))
+	if code != 200 {
+		t.Fatalf("create %d %s", code, body)
+	}
+	choose := func(action, revision string) (int, map[string]any) {
+		code, out, _ := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", map[string]any{"sessionId": session["id"], "skillId": "builtin:review", "action": action, "revision": revision})
+		return code, out
+	}
+	code, out := choose("inspect", "")
+	if code != 200 {
+		t.Fatalf("first inspect %d %v", code, out)
+	}
+	old := out["skill"].(map[string]any)["revision"].(string)
+	if out["changed"] == true {
+		t.Fatalf("an unchosen skill reads as changed: %v", out)
+	}
+	if code, out = choose("drafted", old); code != 200 {
+		t.Fatalf("draft %d %v", code, out)
+	}
+	// Nothing has changed yet: the receipt and the library agree.
+	if code, out = choose("inspect", ""); code != 200 || out["changed"] == true {
+		t.Fatalf("an unchanged draft reads as changed %d %v", code, out)
+	}
+	var sk skillbuddy.Skill
+	for _, b := range skillbuddy.Builtins() {
+		if b.ID == "builtin:review" {
+			sk = b
+		}
+	}
+	sk.Instructions = "NEW ADMIN TEXT for review."
+	_, admin, _ := f.do(t, f.cookie, "GET", "/api/v2/admin/system-skills", nil)
+	if code, _, body = f.do(t, f.cookie, "PUT", "/api/v2/admin/system-skills", map[string]any{"version": admin["version"], "skill": sk}); code != 200 {
+		t.Fatalf("change the skill %d %s", code, body)
+	}
+	code, out = choose("inspect", "")
+	skill, _ := out["skill"].(map[string]any)
+	if code != 200 || out["changed"] != true || skill["revision"] == old || !strings.Contains(out["text"].(string), "NEW ADMIN TEXT") {
+		t.Fatalf("inspect %d %v", code, out)
+	}
+	if code, out = choose("drafted", skill["revision"].(string)); code != 200 {
+		t.Fatalf("add again %d %v", code, out)
+	}
+	if !strings.Contains(out["text"].(string), "NEW ADMIN TEXT") {
+		t.Fatalf("adding again gave the old text: %v", out)
+	}
+	if code, out = choose("inspect", ""); code != 200 || out["changed"] == true {
+		t.Fatalf("after adding again it still reads as changed %d %v", code, out)
+	}
+	if code, out = choose("dismissed", ""); code != 200 {
+		t.Fatalf("remove %d %v", code, out)
+	}
+}
+
+func TestReferencesForNamesOnlyAPersonalSkillWithANativeRow(t *testing.T) {
+	rows := []SessionSkill{{Name: "Long", Native: true, Invocation: "Use the Long skill.", LibraryItem: "1"}, {Name: "other", LibraryItem: "2"},
+		{Name: "same", Native: true, Invocation: "Use the repo's same skill."}}
+	skills := []skillbuddy.Skill{{ID: "library:1", Name: "long", Source: "personal"}, {ID: "library:2", Name: "other", Source: "personal"},
+		{ID: "builtin:x", Name: "Long", Source: "builtin"}, {ID: "library:3", Name: "same", Source: "personal"}}
+	referencesFor(rows, skills)
+	// The project's own skill of the same name has no library item, so the
+	// library skill is not named by it.
+	if skills[0].Reference != "Use the Long skill." || skills[1].Reference != "" || skills[2].Reference != "" || skills[3].Reference != "" {
+		t.Fatalf("%+v", skills)
+	}
+}
+
+func TestATooLongSkillNotOnTheMachineIsRefusedByName(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	code, session, body := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "opencode", "structured": true, "trust": true, "dir": "/tmp", "title": "Long skill"}))
+	if code != 200 {
+		t.Fatalf("create %d %s", code, body)
+	}
+	base := ""
+	text := "---\nname: long\ndescription: about long\n---\n" + strings.Repeat("Do it carefully.\n", 180)
+	if len(text) < 3000 {
+		t.Fatalf("fixture too short: %d", len(text))
+	}
+	if _, err := f.st.SaveLibraryContentFor(f.uid, "", storeWrite("long", skillbundle.ContentFile{Path: "SKILL.md", Data: []byte(text)}, &base)); err != nil {
+		t.Fatal(err)
+	}
+	items, err := f.st.LibraryFor(f.uid)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("library %v %v", items, err)
+	}
+	id := "library:" + items[0].ID
+	choose := func(action string, extra map[string]any) (int, map[string]any, string) {
+		in := map[string]any{"sessionId": session["id"], "skillId": id, "action": action}
+		for k, v := range extra {
+			in[k] = v
+		}
+		return f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", in)
+	}
+	code, out, body := choose("inspect", nil)
+	if code != 200 || out["tooLong"] != true {
+		t.Fatalf("inspect %d %s", code, body)
+	}
+	skill := out["skill"].(map[string]any)
+	if _, has := skill["reference"]; has || skill["files"] != float64(1) {
+		t.Fatalf("a skill the machine lacks has a reference or the wrong file count: %v", skill)
+	}
+	if code, _, body = choose("drafted", map[string]any{"reference": true}); code != 409 || !strings.Contains(body, "This skill is not on this session's machine for this agent.") {
+		t.Fatalf("reference %d %s", code, body)
+	}
+	if code, _, body = choose("drafted", nil); code != 400 {
+		t.Fatalf("plain %d %s", code, body)
+	}
+}
+
+func TestSkillsUsedInAProjectLeadItsNextSession(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	project, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent.ID, Dir: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func(extra map[string]any) string {
+		t.Helper()
+		body := map[string]any{"tool": "opencode", "structured": true, "trust": true, "dir": "/tmp", "title": "Plain work"}
+		for k, v := range extra {
+			body[k] = v
+		}
+		code, session, raw := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), body))
+		if code != 200 {
+			t.Fatalf("create %d %s", code, raw)
+		}
+		return session["id"].(string)
+	}
+	base := ""
+	if _, err = f.st.SaveLibraryContentFor(f.uid, "", store.PrivateSkillWrite{RequestID: strings.Repeat("d", 32), ExpectedBase: &base, Name: "house-style", Files: []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte("---\nname: house-style\ndescription: House style\n---\nKeep to it.")}}}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := f.st.LibraryFor(f.uid)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("library %v %+v", err, items)
+	}
+	used := "library:" + items[0].ID
+	first := start(map[string]any{"projectId": project.ID})
+	if err = f.st.RecordSkillBuddyFor(f.uid, "session:"+first, first, "", skillbuddy.Skill{ID: used, Name: "house-style", Source: "personal", State: "drafted"}); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(session string) (got []string, reasons map[string]string) {
+		t.Helper()
+		code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/recommendations", map[string]any{"sessionId": session})
+		if code != 200 {
+			t.Fatalf("recommend %d %s", code, raw)
+		}
+		reasons = map[string]string{}
+		for _, v := range out["skills"].([]any) {
+			m := v.(map[string]any)
+			got = append(got, m["id"].(string))
+			reasons[m["id"].(string)], _ = m["reason"].(string)
+		}
+		if len(got) > 4 {
+			t.Fatalf("more than four: %v", got)
+		}
+		return
+	}
+	second := start(map[string]any{"projectId": project.ID})
+	got, reasons := ids(second)
+	if len(got) == 0 || got[0] != used || reasons[used] != "Used in this project before." {
+		t.Fatalf("project skill not first: %v %v", got, reasons)
+	}
+	if got, _ = ids(start(nil)); slices.Contains(got, used) {
+		t.Fatalf("a session outside the project was led by it: %v", got)
+	}
+}
+
+func TestADisabledSystemSkillSaysItIsSwitchedOff(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	code, session, body := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "opencode", "structured": true, "trust": true, "dir": "/tmp", "title": "Review security"}))
+	if code != 200 {
+		t.Fatalf("create %d %s", code, body)
+	}
+	var sk skillbuddy.Skill
+	for _, b := range skillbuddy.Builtins() {
+		if b.ID == "builtin:review" {
+			sk = b
+		}
+	}
+	sk.Disabled = true
+	_, admin, _ := f.do(t, f.cookie, "GET", "/api/v2/admin/system-skills", nil)
+	if code, _, body = f.do(t, f.cookie, "PUT", "/api/v2/admin/system-skills", map[string]any{"version": admin["version"], "skill": sk}); code != 200 {
+		t.Fatalf("switch off %d %s", code, body)
+	}
+	code, _, body = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", map[string]any{"sessionId": session["id"], "skillId": "builtin:review", "action": "inspect"})
+	if code != 400 || !strings.Contains(body, "An administrator switched this system skill off.") {
+		t.Fatalf("inspect a switched-off skill %d %s", code, body)
 	}
 }

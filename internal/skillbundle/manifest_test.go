@@ -447,3 +447,25 @@ func TestIncompleteTraversalDoesNotClaimInstructionsAreAbsent(t *testing.T) {
 		}
 	}
 }
+
+func TestIssueWords(t *testing.T) {
+	for _, c := range []struct{ code, path, want string }{
+		{"symlink", "docs/latest", "it holds a link at docs/latest"},
+		{"symlink", "", "it holds a link"},
+		{"symlink", ".", "it holds a link"},
+		{"special_file", "run/pipe", "run/pipe is not a regular file"},
+		{"special_file", "", "it holds something that is not a regular file"},
+		{"special_file", ".", "it holds something that is not a regular file"},
+		{"file_limit", "a.txt", "it holds more than 256 files"},
+		{"byte_limit", "big.bin", "it is larger than 8 MiB"},
+		{"entry_limit", "", "it holds more than 1,024 files and folders"},
+		{"depth_limit", "a/b", "its folders go more than 32 deep"},
+		{"skill_manifest_missing", "SKILL.md", "it has no SKILL.md"},
+		{"case_collision", "A", "it could not be read (case_collision)"},
+		{"", "", "it could not be read ()"},
+	} {
+		if got := IssueWords(c.code, c.path); got != c.want {
+			t.Errorf("IssueWords(%q, %q) = %q, want %q", c.code, c.path, got, c.want)
+		}
+	}
+}

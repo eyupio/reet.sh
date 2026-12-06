@@ -92,6 +92,8 @@ type TemplateSkillGap struct {
 	Revision string `json:"revision"`
 	Status   string `json:"status"`
 	Key      string `json:"key"`
+	// Current is the revision approved now, set when Status is "changed".
+	Current string `json:"current,omitempty"`
 }
 
 type TemplateView struct {
@@ -471,7 +473,7 @@ func templateSkills(c store.GafferTemplateContent, load SkillLoader) (map[string
 				case err != nil:
 					gaps = append(gaps, TemplateSkillGap{Pipeline: i, Stage: j, ID: ref.ID, Name: ref.Name, Revision: ref.Revision, Status: "unavailable", Key: key})
 				case sk.Revision != ref.Revision:
-					gaps = append(gaps, TemplateSkillGap{Pipeline: i, Stage: j, ID: ref.ID, Name: ref.Name, Revision: ref.Revision, Status: "changed", Key: key})
+					gaps = append(gaps, TemplateSkillGap{Pipeline: i, Stage: j, ID: ref.ID, Name: ref.Name, Revision: ref.Revision, Status: "changed", Key: key, Current: sk.Revision})
 				default:
 					loaded[key] = sk
 				}

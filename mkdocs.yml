@@ -106,7 +106,11 @@ exclude_docs: |
   superpowers/
   desk-terminal-ux-audit.md
   handoff-golang-code-style.md
+  add-machine-in-context.md
+  browser-skill-import.md
   loading.md
+  machine-content-observations.md
+  machine-skill-import.md
   roadmap.md
   private-skill-revisions.md
   skill-bundle-manifests.md
@@ -145,7 +149,6 @@ nav:
   - Quick start: quick-start.md
   - Get started:
     - Install the reet binary: binary-installation.md
-    - Add a machine: add-machine-in-context.md
     - Interactive CLI home: cli-home.md
     - Local setup discovery: setup-discovery.md
   - Machines and agents:
@@ -168,9 +171,6 @@ nav:
     - Enrolled machines: controller-sync.md
     - Environments: environment-sync.md
     - Connect an AI client with MCP: mcp.md
-    - Browser skill imports: browser-skill-import.md
-    - Machine skill import: machine-skill-import.md
-    - Machine content observations: machine-content-observations.md
     - Sharing and audiences: sharing.md
   - Work:
     - Projects: projects.md

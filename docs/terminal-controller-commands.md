@@ -128,8 +128,8 @@ Repeat with `--upload`, then type `IMPORT` to copy the reviewed files into your
 account's private revision store. Use `--exclude RELATIVE_FILE` to omit supporting
 files; SKILL.md remains required. This does not publish, install or execute the skill.
 The CLI and controller must support this feature and the enrollment must use an
-active account personal token. See [machine skill import](machine-skill-import.md)
-for project scopes, credential blocking, explicit revision bases and stable retries.
+active account personal token. See [Sync skills between machines](sync-skills-between-machines.md)
+for how a skill from a machine reaches your library.
 
 ## Sudo in a machine terminal
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/ref"
 )
@@ -72,7 +73,7 @@ func TestListForWholeLibraryMatchesPagedProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetLibraryStatusFor(owner.ID, item.ID, SkillArchived, item.Version); err != nil {
+	if err := s.SetSkillStatusFor(owner.ID, []string{item.ID}, SkillArchived, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	// A hidden skill stays on the shelf but out of listings; its tags, item and

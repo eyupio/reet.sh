@@ -7,7 +7,7 @@
  import { composerPrefill } from '../sessions/composerPrefill'
  import { prefillText } from '../sessions/fixMessages'
  import { alreadyThere } from '../sessions/fixDelivery'
- import { chatToolName, TerminalError, setAgentMode, chatAnswer, chatCancel, chatQuestionAnswer, chatModel, machineModels, chatPrompt, chatURL, getSessionSkills, chatCommands, launchUpload, terminalClosed, type TerminalSession } from './api'
+ import { chatToolName, TerminalError, setAgentMode, chatAnswer, chatCancel, chatQuestionAnswer, chatModel, machineModels, chatPrompt, chatURL, getSessionSkills, skillUsed, chatCommands, launchUpload, terminalClosed, type TerminalSession } from './api'
  import { addModelFavourite, ApiError, getProfile, listModelFavourites, saveProfile, setModelFavouriteDefault, setModelFavouriteDefaultEffort } from '../api'
  import { creditGuidance, sourceChoices, sourceLabel } from '../clineSource'
  import { CATALOGUE } from '../catalogue'
@@ -354,11 +354,12 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
   slashDismissed = false
   promptMenu.typed(value, input.selectionStart ?? value.length)
  }
- function insertInvocation(invocation: string) {
+ function insertInvocation(invocation: string, picked?: SessionSkill) {
   if (skillsOff) { feedback = ended ? `${skillsOff} Nothing was inserted.` : chat.connection !== 'open' ? 'Connection changed. Nothing was inserted.' : 'The message box is busy. Nothing was inserted.'; void closeSkills(); return }
   const result = applyInvocation(draft, invocation, MAX_CHAT_BYTES)
   if ('error' in result) { feedback = result.error; void closeSkills(); return }
   feedback = ''; draft = result.draft
+  if (picked) void skillUsed(session.id, picked.id).catch(() => {})
   void closeSkills(false)
  }
  // What the person sent: the machine's path for each upload maps to a picture held in this browser, so a message shows the
@@ -1133,7 +1134,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
       other={{ label: 'Other…', field: 'Model name', validate: validateModel }}
       onpick={value => { selectedModel = value; modelOpen = false; void changeModel() }} onclose={() => modelOpen = false} />
     {/if}
-    {#if skillsOpen}<SkillPicker data={skillData} loading={skillsLoading} error={skillsError} tool={toolName} initialQuery={skillQuery} {commands} {commandsNote} onpickcommand={command => insertInvocation(`/${command.name} `)} onrefresh={() => void loadSkills()} onpick={skill => insertInvocation(skill.invocation)} onclose={() => void closeSkills()} onretry={() => void loadSkills()} />{/if}
+    {#if skillsOpen}<SkillPicker data={skillData} loading={skillsLoading} error={skillsError} tool={toolName} initialQuery={skillQuery} {commands} {commandsNote} onpickcommand={command => insertInvocation(`/${command.name} `)} onrefresh={() => void loadSkills()} onpick={skill => insertInvocation(skill.invocation, skill)} onclose={() => void closeSkills()} onretry={() => void loadSkills()} />{/if}
     {#if promptPickerOpen}<PromptPicker opener={promptButton ?? null} sheet={touchModels} context={promptContext} limit={MAX_CHAT_BYTES} oninsert={usePromptFromPicker} onclose={() => { promptPickerOpen = false; void tick().then(() => composerInput?.focus()) }} />{/if}
    {#if canAttach}<input class="vh" bind:this={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple onchange={picked} />{/if}
   </div>

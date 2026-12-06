@@ -46,7 +46,7 @@ test('widening names the fields, and counts of changed lines read plainly', () =
 })
 
 test('every exclusion has a plain reason, and an unknown one keeps the controller\'s own', () => {
-  for (const code of ['same_machine', 'not_enrolled', 'unsupported', 'terminal_off', 'locked', 'not_allowed', 'offline', 'busy', 'plan_failed', 'unchanged']) {
+  for (const code of ['same_machine', 'not_enrolled', 'unsupported', 'platform', 'terminal_off', 'locked', 'not_allowed', 'offline', 'busy', 'plan_failed', 'unchanged']) {
     assert.ok(f.machineExcluded({ code, reason: 'controller sentence' }).length > 10, code)
     assert.notEqual(f.machineExcluded({ code, reason: 'controller sentence' }), 'controller sentence', code)
   }
@@ -76,6 +76,9 @@ test('the typed word is needed only when a chosen machine widens, and the reques
   assert.equal(f.confirmToSend('nope', true), undefined)
   assert.equal(f.copyButton(1), 'Copy to 1 machine')
   assert.equal(f.copyButton(3), 'Copy to 3 machines')
+  assert.equal(f.reviewAgainButton(1), 'Review again with 1 file')
+  assert.equal(f.reviewAgainButton(2), 'Review again with 2 files')
+  assert.notEqual(f.setupItemId({ agent: 'a', kind: 'b', name: 'c' }), f.setupItemId({ agent: 'a', kind: 'bc', name: '' }))
 })
 
 test('members have a label, a note and an undo only when one can be undone', () => {
@@ -93,6 +96,11 @@ test('members have a label, a note and an undo only when one can be undone', () 
   // A skipped machine was never reached; a dropped connection may have applied.
   assert.match(f.setupMemberNote({ state: 'skipped', code: 'offline' }), /nothing was changed/)
   assert.match(f.setupMemberNote({ state: 'failed', code: 'connection_lost' }), /may or may not have finished/)
+  // A skipped machine whose answer was lost says where to look, not that nothing changed. An abandoned or expired
+  // copy keeps that code for such a machine, so the same line shows.
+  for (const code of ['connection_lost', 'timed_out']) {
+    assert.match(f.setupMemberNote({ state: 'skipped', code }), /reet setup journals, then reet setup rollback --journal FILE/)
+  }
   assert.match(f.setupMemberNote({ state: 'failed', code: 'changed' }), /read the source again/)
   assert.match(f.setupMemberNote({ state: 'failed', code: 'not_allowed' }), /allow-apply/)
   assert.match(f.setupMemberNote({ state: 'failed', code: 'content_expired' }), /read the source again/)
@@ -111,7 +119,7 @@ test('instruction files say Replace, settings say Merge, and the never-copied li
   assert.equal(f.fileChip({ kind: 'instructions', state: 'create' }), 'Create')
   assert.equal(f.fileChip({ kind: 'settings', state: 'unchanged' }), 'Unchanged')
   assert.equal(f.fileChip({ kind: 'settings', state: 'blocked' }), 'Blocked')
-  assert.equal(f.NEVER_COPIED, 'Credentials, MCP servers, model defaults and project files are never copied.')
+  assert.equal(f.NEVER_COPIED, 'MCP servers, model defaults and project files are never copied. A file that looks like it holds a credential is refused.')
 })
 
 test('the warning lists only what the plan says, and the typed word names who widens', () => {
@@ -147,10 +155,10 @@ test('the batch reads as one sentence', () => {
 })
 
 test('every error code in the reference becomes a plain sentence', () => {
-  const codes = ['machine_not_found', 'setup_unsupported', 'setup_offline', 'setup_terminal_off', 'setup_locked', 'setup_busy', 'setup_nothing', 'setup_too_large', 'setup_credential', 'setup_read_invalid', 'setup_failed', 'setup_timed_out',
+  const codes = ['machine_not_found', 'setup_unsupported', 'setup_platform', 'setup_offline', 'setup_terminal_off', 'setup_locked', 'setup_busy', 'setup_nothing', 'setup_too_large', 'setup_credential', 'setup_read_invalid', 'setup_failed', 'setup_timed_out',
     'setup_request_invalid', 'setup_batch_empty', 'setup_batch_duplicate', 'setup_batch_source_only', 'setup_batch_in_progress', 'setup_read_expired', 'request_id_required', 'setup_confirm_required',
     'setup_batch_not_found', 'setup_batch_member_not_failed', 'setup_batch_finished', 'setup_batch_running', 'software_batch_position_invalid',
-    'setup_undo_done', 'setup_undo_unavailable', 'setup_changed', 'setup_no_journal', 'setup_not_allowed']
+    'setup_undo_done', 'setup_undo_unavailable', 'setup_changed', 'setup_no_journal', 'setup_undo_incomplete', 'setup_not_allowed']
   for (const code of codes) {
     const sentence = f.setupErrorMessage({ code, message: 'raw server text' }, 'fallback')
     assert.notEqual(sentence, 'raw server text', code)
@@ -160,9 +168,59 @@ test('every error code in the reference becomes a plain sentence', () => {
   }
   assert.match(f.setupErrorMessage({ code: 'setup_read_expired' }, ''), /Read the source machine again/)
   assert.match(f.setupErrorMessage({ code: 'setup_changed' }, ''), /Nothing was changed/)
+  // An undo whose journal the machine has cleared says how long one is kept.
+  assert.match(f.setupErrorMessage({ code: 'setup_no_journal' }, ''), /A machine keeps a copy's undo files for 90 days\.$/)
   // A credential refusal keeps the controller's sentence, which names the file and agent, and never shows text.
   assert.equal(f.setupErrorMessage({ code: 'setup_credential', message: "reet won't copy CLAUDE.md (claude): it looks like it holds a credential. Remove it on that machine and read it again." }, ''), "reet won't copy CLAUDE.md (claude): it looks like it holds a credential. Remove it on that machine and read it again.")
   assert.match(f.setupErrorMessage({ code: 'setup_credential', message: 'odd' }, ''), /credential/)
   assert.equal(f.setupErrorMessage({ message: 'The terminal connection is unavailable.' }, 'x'), 'The terminal connection is unavailable.')
   assert.equal(f.setupErrorMessage(undefined, 'fallback'), 'fallback')
+})
+
+test('a saved setup is named, kept and deleted in plain words', () => {
+  assert.equal(f.SAVED_KEPT, 'A saved setup stays on the controller, and in its backups, until you delete it.')
+  assert.equal(f.savedAsLine('work', 'Laptop'), 'Saved as work. You can copy it later without Laptop being online.')
+  assert.equal(f.savedSourceHint('Laptop'), 'Uses the copy saved on the controller. Laptop does not need to be online.')
+  assert.equal(f.deleteSavedQuestion('work'), 'Delete the saved setup work? Machines keep the files they already have.')
+  assert.equal(f.savedFilesLabel(1), '1 file')
+  assert.equal(f.savedFilesLabel(3), '3 files')
+  const clash = 'A saved setup called work already exists. Save over it, or choose another name.'
+  assert.equal(f.setupErrorMessage({ code: 'setup_saved_exists', message: clash }, 'fallback'), clash)
+  assert.equal(f.setupErrorMessage({ code: 'setup_saved_name', message: 'raw' }, ''), 'Give the setup a name of up to 64 characters.')
+  assert.equal(f.setupErrorMessage({ code: 'setup_saved_limit', message: 'raw' }, ''), 'You have 50 saved setups. Delete one to save another.')
+  assert.equal(f.setupErrorMessage({ code: 'setup_saved_not_found', message: 'raw' }, ''), "That saved setup doesn't exist any more.")
+})
+
+test('a saved setup says which machines are the same, differ or were not checked', () => {
+  const m = (host, state) => ({ agentId: host, host, state, code: state === 'left_out' ? 'offline' : '', checkedAt: 1 })
+  const saved = machines => ({ id: 's1', name: 'work', sourceHost: 'Studio', readAt: 1, items: [], forNewMachines: false, createdAt: 1, updatedAt: 1, machines })
+  assert.equal(f.savedSetupLine(saved([])), 'Not compared with any machine yet.')
+  assert.equal(f.savedSetupLine(saved([m('a', 'same')])), 'Same on 1 machine.')
+  assert.equal(f.savedSetupLine(saved([m('a', 'same'), m('b', 'same')])), 'Same on 2 machines.')
+  assert.equal(f.savedSetupLine(saved([m('a', 'same'), m('b', 'differs'), m('c', 'differs'), m('d', 'left_out')])), 'Same on 1 machine. Differs on b, c. Not checked: d.')
+  assert.equal(f.savedSetupLine(saved([m('b', 'differs')])), 'Differs on b.')
+  assert.equal(f.savedSetupLine(saved([m('d', 'left_out')])), 'Not checked: d.')
+  assert.equal(f.savedSetupLine({ ...saved([]), machines: undefined }), 'Not compared with any machine yet.')
+})
+
+test('a saved setup is offered to a new machine through one address', () => {
+  const saved = (id, forNewMachines) => ({ id, name: id, sourceHost: 'Studio', readAt: 1, items: [], forNewMachines, createdAt: 1, updatedAt: 1, machines: [], newMachines: [] })
+  assert.equal(f.offeredSavedSetup([saved('a', false), saved('b', true), saved('c', true)])?.id, 'b')
+  assert.equal(f.offeredSavedSetup([saved('a', false)]), undefined)
+  assert.equal(f.offeredSavedSetup([]), undefined)
+  assert.equal(f.savedSetupReviewLink('s 1', 'a/1'), '/setups?saved=s%201&to=a%2F1')
+  assert.deepEqual(f.savedSetupReviewRequest('?saved=s1&to=a-build'), { saved: 's1', to: ['a-build'] })
+  assert.deepEqual(f.savedSetupReviewRequest('?saved=s1'), { saved: 's1', to: undefined })
+  assert.equal(f.savedSetupReviewRequest('?to=a-build'), undefined)
+  assert.equal(f.savedSetupReviewRequest(''), undefined)
+  assert.equal(f.OFFER_TO_NEW_MACHINES, 'Offer this setup when a machine is added')
+  assert.equal(f.newMachineLine('Pi box'), 'Pi box has not had this setup yet.')
+  assert.equal(f.readyForMachineLine('work'), 'Your saved setup work is ready for this machine.')
+})
+
+test('a file the source left out says why in plain words', () => {
+  assert.match(f.leftOutReason('symlink'), /it is a link, and reet does not follow links/)
+  assert.match(f.leftOutReason('unreadable'), /reet could not read it; check that it is valid/)
+  assert.match(f.leftOutReason('too_large'), /too large to send \(a copy carries about 60 KB in all\)/)
+  assert.equal(f.leftOutReason('brand_new'), 'reet left it out')
 })

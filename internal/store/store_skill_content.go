@@ -2,12 +2,15 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
+	"github.com/eyupio/reet.sh/internal/contentobs"
 	"github.com/eyupio/reet.sh/internal/ref"
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 )
@@ -28,8 +31,21 @@ const SkillNoSourceProblem = "No machine has a copy and there is no link to get 
 // SkillCopyNeed is a library skill with no content in reet and where its
 // content can come from. Kind is "fetch" (the controller downloads the
 // original) or "capture" (a machine that reports the skill sends its files);
-// AgentID and Folder are set for a capture.
-type SkillCopyNeed struct{ Item, Name, Kind, AgentID, Folder string }
+// AgentID and Folder are set for a capture. WithoutBlocked is set once the
+// person chose to copy it without the files reet will not hold.
+type SkillCopyNeed struct {
+	Item, Name, Kind, AgentID, Folder string
+	WithoutBlocked                    bool
+}
+
+// SkillCopySkip* are what library_items.copy_skip holds: nothing to choose, a file reet will not
+// copy stopped the copy (so the person may leave it out), or the person chose
+// to leave such files out, which stays for later copies of the skill.
+const (
+	SkillCopySkipNone    = 0
+	SkillCopySkipOffered = 1
+	SkillCopySkipChosen  = 2
+)
 
 // managedSkillFolders are the folders machines keep skills in, with the agent
 // each belongs to.
@@ -77,6 +93,14 @@ func (s *Store) migrateSkillContent() error {
 			return err
 		}
 	}
+	if ok, err = hasColumn(s.db, "library_items", "copy_skip"); err != nil {
+		return err
+	}
+	if !ok {
+		if _, err = s.db.Exec(`ALTER TABLE library_items ADD COLUMN copy_skip INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
 	// An earlier build stored the skills.sh page here; that is not the original.
 	if _, err = s.db.Exec(`UPDATE library_items SET origin_ref='' WHERE origin_ref LIKE 'https://www.skills.sh/%'`); err != nil {
 		return err
@@ -105,15 +129,18 @@ func (s *Store) SkillSourceFor(uid int64, item string) (r ref.Ref, ok bool, err 
 // ones with neither. It walks every such skill, so a caller that needs both
 // lists takes them from one plan (MarkSkillsUnsourcedFor takes the second).
 func (s *Store) SkillCopyPlanFor(uid int64) (needs []SkillCopyNeed, unsourced []string, err error) {
-	rows, err := s.db.Query(`SELECT id,name,status,copy_problem FROM library_items WHERE user_id=? AND item_type=? AND deleted_at=0 AND revision_id='' AND copy_problem IN ('',?) ORDER BY lower(name),id`, uid, LibrarySkill, SkillNoSourceProblem)
+	rows, err := s.db.Query(`SELECT id,name,status,copy_problem,copy_skip FROM library_items WHERE user_id=? AND item_type=? AND deleted_at=0 AND revision_id='' AND copy_problem IN ('',?) ORDER BY lower(name),id`, uid, LibrarySkill, SkillNoSourceProblem)
 	if err != nil {
 		return nil, nil, err
 	}
-	type item struct{ id, name, status, problem string }
+	type item struct {
+		id, name, status, problem string
+		skip                      int
+	}
 	var items []item
 	for rows.Next() {
 		var it item
-		if err = rows.Scan(&it.id, &it.name, &it.status, &it.problem); err != nil {
+		if err = rows.Scan(&it.id, &it.name, &it.status, &it.problem, &it.skip); err != nil {
 			break
 		}
 		items = append(items, it)
@@ -147,12 +174,12 @@ func (s *Store) SkillCopyPlanFor(uid int64) (needs []SkillCopyNeed, unsourced []
 			}
 		}
 		if fetch {
-			needs = append(needs, SkillCopyNeed{Item: it.id, Name: it.name, Kind: "fetch"})
+			needs = append(needs, SkillCopyNeed{Item: it.id, Name: it.name, Kind: "fetch", WithoutBlocked: it.skip == SkillCopySkipChosen})
 			continue
 		}
 		switch {
 		case found:
-			needs = append(needs, SkillCopyNeed{Item: it.id, Name: it.name, Kind: "capture", AgentID: agent, Folder: folder})
+			needs = append(needs, SkillCopyNeed{Item: it.id, Name: it.name, Kind: "capture", AgentID: agent, Folder: folder, WithoutBlocked: it.skip == SkillCopySkipChosen})
 		case it.status == SkillActive:
 			unsourced = append(unsourced, it.id)
 		}
@@ -239,8 +266,20 @@ func (s *Store) MarkSkillsUnsourcedFor(uid int64, unsourced []string) (int, erro
 
 // SetSkillCopyProblemFor says why a skill's content could not be fetched or
 // copied. The skill stays where it is: held if Active, and not taken off any
-// machine if Archived.
+// machine if Archived. A problem that is not a refused file takes back the
+// offer to leave one out.
 func (s *Store) SetSkillCopyProblemFor(uid int64, item, problem string) error {
+	return s.setSkillCopyProblem(uid, item, problem, false)
+}
+
+// SetSkillCopyRefusedFor is SetSkillCopyProblemFor for a copy stopped by a
+// file reet will not hold (not the SKILL.md): the person may then copy the
+// skill without it.
+func (s *Store) SetSkillCopyRefusedFor(uid int64, item, problem string) error {
+	return s.setSkillCopyProblem(uid, item, problem, true)
+}
+
+func (s *Store) setSkillCopyProblem(uid int64, item, problem string, refused bool) error {
 	problem = strings.TrimSpace(problem)
 	if len(problem) > 500 {
 		problem = strings.ToValidUTF8(problem[:500], "")
@@ -252,7 +291,7 @@ func (s *Store) SetSkillCopyProblemFor(uid int64, item, problem string) error {
 		if err := privateSkillOwner(tx, uid); err != nil {
 			return err
 		}
-		res, err := tx.Exec(`UPDATE library_items SET copy_problem=? WHERE user_id=? AND id=? AND item_type=? AND deleted_at=0 AND revision_id=''`, problem, uid, item, LibrarySkill)
+		res, err := tx.Exec(`UPDATE library_items SET copy_problem=?,copy_skip=`+copySkipAfterProblem(refused)+` WHERE user_id=? AND id=? AND item_type=? AND deleted_at=0 AND revision_id=''`, problem, uid, item, LibrarySkill)
 		if err != nil {
 			return err
 		}
@@ -263,23 +302,53 @@ func (s *Store) SetSkillCopyProblemFor(uid int64, item, problem string) error {
 	})
 }
 
+// copySkipAfterProblem is the SQL for copy_skip once a copy problem is
+// recorded: a refused file offers to leave it out unless the person already
+// chose to; any other problem takes the offer back.
+func copySkipAfterProblem(refused bool) string {
+	if refused {
+		return fmt.Sprintf("CASE copy_skip WHEN %d THEN %d ELSE %d END", SkillCopySkipChosen, SkillCopySkipChosen, SkillCopySkipOffered)
+	}
+	return fmt.Sprintf("CASE copy_skip WHEN %d THEN %d ELSE copy_skip END", SkillCopySkipOffered, SkillCopySkipNone)
+}
+
+// SkillCopySkipFor is the item's copy_skip: 0 nothing to choose, 1 a refused
+// file stopped its copy, 2 the person chose to copy it without such files.
+func (s *Store) SkillCopySkipFor(uid int64, item string) (int, error) {
+	var skip int
+	err := s.db.QueryRow(`SELECT copy_skip FROM library_items WHERE user_id=? AND id=? AND item_type=? AND deleted_at=0`, uid, item, LibrarySkill).Scan(&skip)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrPrivateSkillMissing
+	}
+	return skip, err
+}
+
 // RetrySkillCopiesFor clears the copy problem of live skills so the next run
 // tries again, and forgets their failed captures so a machine is asked afresh.
-// It returns how many skills it cleared.
-func (s *Store) RetrySkillCopiesFor(uid int64, items []string) (int, error) {
+// With withoutBlocked, a skill whose copy a refused file stopped is copied
+// from now on without the files reet will not hold. It returns how many
+// skills it cleared.
+func (s *Store) RetrySkillCopiesFor(uid int64, items []string, withoutBlocked bool) (int, error) {
 	cleared := 0
 	err := s.withTx(func(tx *sql.Tx) error {
 		if err := privateSkillOwner(tx, uid); err != nil {
 			return err
 		}
 		for _, id := range items {
+			if withoutBlocked {
+				if _, err := tx.Exec(`UPDATE library_items SET copy_skip=? WHERE user_id=? AND id=? AND item_type=? AND deleted_at=0 AND revision_id='' AND copy_problem<>'' AND copy_skip=?`, SkillCopySkipChosen, uid, id, LibrarySkill, SkillCopySkipOffered); err != nil {
+					return err
+				}
+			}
 			res, err := tx.Exec(`UPDATE library_items SET copy_problem='' WHERE user_id=? AND id=? AND item_type=? AND deleted_at=0 AND revision_id='' AND copy_problem<>''`, uid, id, LibrarySkill)
 			if err != nil {
 				return err
 			}
 			n, _ := res.RowsAffected()
 			cleared += int(n)
-			if _, err = tx.Exec(`DELETE FROM machine_import_requests WHERE user_id=? AND state IN ('failed','expired','cancelled') AND json_extract(data,'$.syncSkillId') IN (SELECT reference FROM library_aliases WHERE user_id=? AND item_id=? AND kind='shelf')`, uid, uid, id); err != nil {
+			// A review waiting on reet's own capture goes too, so the machine is asked again at once; a
+			// person's own import of the skill stays in their review.
+			if _, err = tx.Exec(`DELETE FROM machine_import_requests WHERE user_id=? AND (state IN ('failed','expired','cancelled') OR (state='reviewing' AND substr(request_key,1,?)=?)) AND json_extract(data,'$.syncSkillId') IN (SELECT reference FROM library_aliases WHERE user_id=? AND item_id=? AND kind='shelf')`, uid, len(libraryCaptureKey), libraryCaptureKey, uid, id); err != nil {
 				return err
 			}
 		}
@@ -317,24 +386,67 @@ func (s *Store) RequestSkillCaptureFor(uid int64, item, agentID, p string) error
 	if !found {
 		return ErrSkillNoCaptureSource
 	}
+	// This item has no content, so a completed capture of the name belongs to
+	// an item kept (and since deleted) earlier: it is history, not a reason to
+	// skip the machine's files now.
+	if _, err = s.db.Exec(`DELETE FROM machine_import_requests WHERE user_id=? AND state='completed' AND json_extract(data,'$.syncSkillId')=?`, uid, skill); err != nil {
+		return err
+	}
 	var active, ended int
-	if err = s.db.QueryRow(`SELECT COALESCE(SUM(state IN ('queued','previewing','reviewing','approved','uploading','completed')),0),COALESCE(SUM(state IN ('failed','expired','cancelled')),0) FROM machine_import_requests WHERE user_id=? AND json_extract(data,'$.syncSkillId')=?`, uid, skill).Scan(&active, &ended); err != nil {
+	if err = s.db.QueryRow(`SELECT COALESCE(SUM(state IN ('queued','previewing','reviewing','approved','uploading')),0),COALESCE(SUM(state IN ('failed','expired','cancelled')),0) FROM machine_import_requests WHERE user_id=? AND json_extract(data,'$.syncSkillId')=?`, uid, skill).Scan(&active, &ended); err != nil {
 		return err
 	}
 	if active > 0 {
 		return nil
 	}
 	if ended >= libraryCaptureAttempts {
-		return s.SetSkillCopyProblemFor(uid, item, fmt.Sprintf("%s did not send its files after %d tries", host, ended))
+		problem := fmt.Sprintf("%s did not send its files after %d tries", host, ended)
+		if why := s.captureFailureWhy(uid, agentID, kind, skill, slug); why != "" {
+			problem += ": " + why
+		}
+		return s.SetSkillCopyProblemFor(uid, item, problem)
 	}
 	// A skill copied from a machine is a machine skill, whatever it was
 	// before reet knew where it came from.
 	if _, err = s.db.Exec(`UPDATE library_items SET origin='machine' WHERE user_id=? AND id=? AND origin=''`, uid, item); err != nil {
 		return err
 	}
-	key := "capture_" + secretHash(skill+"\x00"+string(rune('0'+ended)))
+	key := libraryCaptureKey + secretHash(skill+"\x00"+string(rune('0'+ended)))
 	_, err = s.CreateRemoteImportFor(uid, RemoteImportCreate{RequestKey: key, AgentID: agentID, EnvironmentID: environment, Name: slug, SyncSkillID: skill})
 	return err
+}
+
+// captureFailureWhy words the newest failed capture of a skill, and for a
+// copy reet could not read, adds in brackets what in it stopped that, as the
+// machine's last content observation of that agent's folder reported it. It
+// returns "" when no capture failed with a reason.
+func (s *Store) captureFailureWhy(uid int64, agentID, kind, skill, slug string) string {
+	var code string
+	err := s.db.QueryRow(`SELECT COALESCE(json_extract(data,'$.error'),'') FROM machine_import_requests WHERE user_id=? AND state='failed' AND json_extract(data,'$.syncSkillId')=? ORDER BY created_at DESC LIMIT 1`, uid, skill).Scan(&code)
+	if err != nil {
+		return ""
+	}
+	why := remoteImportFailure[code]
+	if why == "" {
+		why = "it could not be read"
+	}
+	if code != "capture_failed" {
+		return why
+	}
+	var raw string
+	if err = s.db.QueryRow(`SELECT skills FROM content_observation_scopes WHERE agent_id=? AND user_id=? AND agent=? AND project=''`, agentID, uid, kind).Scan(&raw); err != nil {
+		return why
+	}
+	var skills []contentobs.Skill
+	if json.Unmarshal([]byte(raw), &skills) != nil {
+		return why
+	}
+	for _, sk := range skills {
+		if sk.Name == slug && len(sk.Issues) > 0 {
+			return why + " (" + skillbundle.IssueWords(sk.Issues[0], "") + ")"
+		}
+	}
+	return why
 }
 
 // SetSkillContentFor saves files as a new revision of a library skill and
@@ -385,6 +497,18 @@ func (s *Store) setSkillContent(uid int64, item string, files []skillbundle.Cont
 	}
 	var before string // the item's revision before this write
 	write := PrivateSkillWrite{RequestID: "content_" + id, ExpectedBase: &head, Name: name, Origin: origin, Files: files}
+	if origin.Kind == "edit" && bundle != "" {
+		// An edit of a skill that began as a copy keeps the copy's name rule.
+		var first string
+		e := s.db.QueryRow(`SELECT json_extract(origin,'$.kind') FROM private_skill_revisions WHERE user_id=? AND bundle_id=? AND parent=''`, uid, bundle).Scan(&first)
+		if e != nil && !errors.Is(e, sql.ErrNoRows) {
+			return PrivateSkillResult{}, e
+		}
+		switch first {
+		case "import", "original", "capture", "use-version", "restore":
+			write.copyRule = true
+		}
+	}
 	return s.savePrivateSkillRevisionWithReceipt(uid, bundle, write, func(tx *sql.Tx) error {
 		var live int
 		if err := tx.QueryRow(`SELECT count(*) FROM library_items WHERE user_id=? AND id=? AND deleted_at=0`, uid, item).Scan(&live); err != nil {
@@ -421,7 +545,8 @@ func skillCopyLandedTx(tx *sql.Tx, uid int64, item, originRef string, copied boo
 	if err := refreshHostedTx(tx, uid, item); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE library_items SET copy_problem='' WHERE user_id=? AND id=?`, uid, item); err != nil {
+	// A choice to leave refused files out stays, so a later copy leaves out the same.
+	if _, err := tx.Exec(`UPDATE library_items SET copy_problem='',copy_skip=CASE copy_skip WHEN ? THEN ? ELSE copy_skip END WHERE user_id=? AND id=?`, SkillCopySkipOffered, SkillCopySkipNone, uid, item); err != nil {
 		return err
 	}
 	if originRef != "" {
@@ -508,4 +633,42 @@ func (s *Store) SkillOriginFor(uid int64, item string) (origin, reference string
 		err = ErrPrivateSkillMissing
 	}
 	return
+}
+
+// FillSkillOriginFor records how a skill arrived (written, imported or machine)
+// and the reference it is a copy of, where the item has none of its own yet:
+// an import of a library from another reet carries them. Another value of
+// origin, or a reference that is too long or holds control characters, is
+// ignored.
+func (s *Store) FillSkillOriginFor(uid int64, item, origin, reference string) error {
+	switch origin {
+	case "written", "imported", "machine":
+	default:
+		origin = ""
+	}
+	if len(reference) > 2048 || !utf8.ValidString(reference) || strings.IndexFunc(reference, unicode.IsControl) >= 0 {
+		reference = ""
+	}
+	_, err := s.db.Exec(`UPDATE library_items SET origin=CASE WHEN origin='' THEN ? ELSE origin END,origin_ref=CASE WHEN origin_ref='' THEN ? ELSE origin_ref END WHERE user_id=? AND id=? AND item_type=? AND deleted_at=0`, origin, reference, uid, item, LibrarySkill)
+	return err
+}
+
+// AccountsWithPendingSkillCopies lists the accounts that hold a skill with no
+// content in reet and no recorded reason, which is a copy still waiting for
+// the worker to run.
+func (s *Store) AccountsWithPendingSkillCopies() ([]int64, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT user_id FROM library_items WHERE item_type=? AND deleted_at=0 AND revision_id='' AND copy_problem='' ORDER BY user_id`, LibrarySkill)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }

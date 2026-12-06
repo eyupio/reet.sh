@@ -51,6 +51,41 @@ func TestSkillPreferencesRoundTripValidationAndStale(t *testing.T) {
 	}
 }
 
+func TestADeadPinDoesNotBlockSavingAndIsDropped(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	for _, name := range []string{"alpha", "beta"} {
+		base := ""
+		if _, err := f.st.SaveLibraryContentFor(f.uid, "", storeWrite(name, skillbundle.ContentFile{Path: "SKILL.md", Data: []byte("---\nname: " + name + "\ndescription: about " + name + "\n---\nDo it.\n")}, &base)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, err := f.st.LibraryFor(f.uid)
+	if err != nil || len(items) != 2 {
+		t.Fatal(items, err)
+	}
+	a, b := items[0], items[1]
+	path := "/api/v2/profile/skill-preferences"
+	pinA := map[string]any{"skillId": "library:" + a.ID, "stage": "code"}
+	pinB := map[string]any{"skillId": "library:" + b.ID, "stage": "review"}
+	code, first, raw := f.do(t, f.cookie, "PUT", path, map[string]any{"version": 0, "pins": []map[string]any{pinA}})
+	if code != 200 {
+		t.Fatalf("first save: %d %s", code, raw)
+	}
+	if err := f.st.SetSkillStatusFor(f.uid, []string{a.ID}, store.SkillArchived, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	code, out, raw := f.do(t, f.cookie, "PUT", path, map[string]any{"version": first["version"], "pins": []map[string]any{pinA, pinB}})
+	if pins, _ := out["pins"].([]any); code != 200 || len(pins) != 1 || pins[0].(map[string]any)["skillId"] != "library:"+b.ID {
+		t.Fatalf("save with a dead pin: %d %s", code, raw)
+	}
+	if code, _, raw = f.do(t, f.cookie, "PUT", path, map[string]any{"version": out["version"], "pins": []map[string]any{pinB, pinA}}); code != 422 {
+		t.Fatalf("a new pin for an Archived skill: %d %s", code, raw)
+	}
+	if code, _, raw = f.do(t, f.cookie, "PUT", path, map[string]any{"version": first["version"], "pins": []map[string]any{pinB}}); code != 409 {
+		t.Fatalf("a stale form: %d %s", code, raw)
+	}
+}
+
 func storeWrite(name string, file skillbundle.ContentFile, base *string) store.PrivateSkillWrite {
 	return store.PrivateSkillWrite{RequestID: hex.EncodeToString([]byte(name + strings.Repeat("-", 16)))[:32], ExpectedBase: base, Name: name, Files: []skillbundle.ContentFile{file}}
 }
@@ -67,14 +102,14 @@ func TestFactoryApprovalAddsOnlyPinnedSkills(t *testing.T) {
 	}
 	id := "library:" + items[0].ID
 	sessions := []gaffer.OutcomeSession{{Title: "Export", Prompt: "Add the export endpoint.", Stages: []gaffer.OutcomeStageInput{{Kind: "code"}}}}
-	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions)
+	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, stageWhere{})
 	if len(sessions[0].Stages[0].Skills) != 0 {
 		t.Fatalf("a skill was added with no preference: %+v", sessions[0].Stages[0].Skills)
 	}
 	if _, err := f.st.SaveSkillPreferencesFor(f.uid, skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{{SkillID: id, Stage: "code"}}}); err != nil {
 		t.Fatal(err)
 	}
-	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions)
+	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, stageWhere{})
 	if len(sessions[0].Stages[0].Skills) != 1 || sessions[0].Stages[0].Skills[0].ID != id || sessions[0].Stages[0].Skills[0].State != "selected" {
 		t.Fatalf("pin not added: %+v", sessions[0].Stages[0].Skills)
 	}
@@ -105,7 +140,7 @@ func TestTheCrewsVerifySkillsReachAVerifyStageThatChoseNone(t *testing.T) {
 		{Title: "Chosen", Prompt: "Add the import endpoint.", Criteria: []string{"It imports."}, Stages: []gaffer.OutcomeStageInput{{Kind: "code"}, {Kind: "verify", Skills: []skillbuddy.Skill{own}}}},
 		{Title: "Plain", Prompt: "Tidy the docs.", Stages: []gaffer.OutcomeStageInput{{Kind: "code"}}},
 	}
-	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions)
+	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, stageWhere{})
 	if got := sessions[0].Stages; len(got) != 4 || got[2].Kind != "verify" || len(got[2].Skills) != 1 || got[2].Skills[0].ID != id || got[2].Skills[0].State != "selected" || len(got[0].Skills) != 0 {
 		t.Fatalf("the crew's verify skill did not reach the verify stage: %+v", got)
 	}
@@ -156,5 +191,19 @@ func TestChatRecommendationWarnsAboutASkippedPin(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no skipped-pin warning: %s", raw)
+	}
+}
+
+func TestAPinRefusalGivesTheLoadsOwnReason(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	id := stageLibrarySkill(t, f.st, "shelved-pin", "Do it.")
+	archiveLibrarySkill(t, f, id)
+	code, _, raw := f.do(t, f.cookie, "PUT", "/api/v2/profile/skill-preferences", map[string]any{"version": 0, "pins": []map[string]any{{"skillId": id, "stage": "code"}}})
+	if code != 422 || !strings.Contains(raw, "This skill needs an Active saved copy in your library first.") {
+		t.Fatalf("pin of an archived skill: %d %s", code, raw)
+	}
+	code, _, raw = f.do(t, f.cookie, "PUT", "/api/v2/profile/skill-preferences", map[string]any{"version": 0, "pins": []map[string]any{{"skillId": "builtin:code", "stage": "code"}}})
+	if code != 422 || !strings.Contains(raw, "A pinned skill must be an Active skill in your library.") {
+		t.Fatalf("pin of a built-in skill: %d %s", code, raw)
 	}
 }

@@ -36,7 +36,7 @@ try {
     const { context, page, errors, state } = await openWorkspace(browser, {
       width: 1280, sync, hosting: { username: 'sam', prefix: 'reet-', skills: hosted },
       routes: {
-        '/api/skills': () => ({ skills: shelf, counts: { all: shelf.length, used: 0, liked: 0, bookmarked: 0 } }),
+        '/api/skills': () => ({ skills: shelf, counts: { all: shelf.length, liked: 0, active: 0, archived: 0 } }),
         '/api/environments': { environments: [], machines: [] },
         '/api/v2/hosting': () => ({ username: 'sam', prefix: 'reet-', skills: hosted }),
         '/api/v2/hosting/skills/reet-draft': saveHosted,

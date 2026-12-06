@@ -3,8 +3,10 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/skillimport"
@@ -230,4 +232,41 @@ func finishMachineCopy(t *testing.T, s *Store, uid int64, a SyncAgent, r RemoteI
 		t.Fatal(err)
 	}
 	return r
+}
+
+// Requests that have finished are history: they never count against the
+// caps, and those older than 30 days are deleted when a new one is made.
+func TestFinishedFileRequestsDoNotCountAgainstTheCap(t *testing.T) {
+	s, uid, a, env := observationFixture(t)
+	if _, err := s.ClaimRemoteImportFor(uid, a.ID, strings.Repeat("a", 48)); err != nil {
+		t.Fatal(err)
+	}
+	insert := func(id, state string, created int64) {
+		t.Helper()
+		if _, err := s.db.Exec(`INSERT INTO machine_import_requests(id,user_id,agent_id,request_key,state,data,created_at) VALUES(?,?,?,?,?,?,?)`,
+			id, uid, a.ID, "key_"+id, state, `{}`, created); err != nil {
+			t.Fatal(err)
+		}
+	}
+	today := time.Now().UnixMilli()
+	for i := 0; i < 128; i++ {
+		insert(fmt.Sprintf("done_%d", i), "completed", today)
+	}
+	insert("old_failed", "failed", today-31*24*60*60*1000)
+	if _, err := s.CreateRemoteImportFor(uid, RemoteImportCreate{RequestKey: "remote_after_history_0001", AgentID: a.ID, EnvironmentID: env, Name: "demo"}); err != nil {
+		t.Fatal(err) // was ErrRemoteImportCapacity
+	}
+	count := func(where string) (n int) {
+		t.Helper()
+		if err := s.db.QueryRow(`SELECT count(*) FROM machine_import_requests WHERE user_id=? AND `+where, uid).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if count(`id='old_failed'`) != 0 {
+		t.Fatal("the 31-day-old finished request was kept")
+	}
+	if count(`state='completed'`) != 128 {
+		t.Fatalf("finished requests of today: %d, want 128", count(`state='completed'`))
+	}
 }

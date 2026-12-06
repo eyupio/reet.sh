@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 func TestSemverFloor(t *testing.T) {
@@ -58,11 +60,11 @@ func TestProviderAllowlistIsPerAgent(t *testing.T) {
 }
 
 func TestSessionRequestMeta(t *testing.T) {
-	method, params := sessionRequest(Spec{}, "/p", "")
+	method, params := sessionRequest(Spec{}, "/p", "", nil, false)
 	if _, has := params["_meta"]; method != "session/new" || has || params["sessionId"] != nil {
 		t.Fatalf("plain new %s %v", method, params)
 	}
-	method, params = sessionRequest(Spec{SessionMeta: ClaudeSessionMeta}, "/p", "abc")
+	method, params = sessionRequest(Spec{SessionMeta: ClaudeSessionMeta}, "/p", "abc", nil, false)
 	if method != "session/load" || params["sessionId"] != "abc" || params["cwd"] != "/p" {
 		t.Fatalf("load %s %v", method, params)
 	}
@@ -101,5 +103,31 @@ func TestClaudeCandidateEnvironment(t *testing.T) {
 	}
 	if registered, ok := Lookup("claude"); !ok || registered.Command != ClaudeCandidate.Command {
 		t.Fatal("the candidate is the registered Claude profile")
+	}
+}
+
+// reet's own MCP server is listed at session/new only when the chat was given
+// one and the agent's initialize answer said it takes an HTTP server.
+func TestSessionRequestPassesTheEntryOnlyWhenAsked(t *testing.T) {
+	servers := func(params map[string]any) string {
+		t.Helper()
+		raw, err := json.Marshal(params["mcpServers"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	_, params := sessionRequest(Spec{}, "/p", "", nil, true)
+	if got := servers(params); got != `[]` {
+		t.Fatalf("no entry: %s", got)
+	}
+	entry := &terminalproto.SessionMCP{URL: "https://reet.example/mcp", Token: "reet_mcp_" + strings.Repeat("a", 43)}
+	method, params := sessionRequest(Spec{}, "/p", "", entry, true)
+	want := `[{"headers":[{"name":"Authorization","value":"Bearer reet_mcp_` + strings.Repeat("a", 43) + `"}],"name":"reet","type":"http","url":"https://reet.example/mcp"}]`
+	if got := servers(params); method != "session/new" || got != want {
+		t.Fatalf("an agent that takes HTTP: %s %s", method, got)
+	}
+	if _, params = sessionRequest(Spec{}, "/p", "", entry, false); servers(params) != `[]` {
+		t.Fatalf("an agent that did not say it takes HTTP: %s", servers(params))
 	}
 }

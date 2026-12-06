@@ -18,7 +18,7 @@
   import YoloDialog from './launch/YoloDialog.svelte'
   import { startsFromLatest, yoloCanStart, type YoloGate } from './launchBar'
   import LatestCodeChoice, { type LatestChoice } from './launch/LatestCodeChoice.svelte'
-  import { CATALOGUE } from './catalogue'
+  import { CATALOGUE, CHAT_AGENTS } from './catalogue'
   import type { MachineModels, ModelFavourite } from './models'
   import { reportedEfforts } from './terminal/launchOptions'
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
@@ -28,6 +28,7 @@
   import { copyLater } from './clipboard'
   import StageParts from './factory/StageParts.svelte'
   import LaunchReadiness from './factory/LaunchReadiness.svelte'
+  import PlanSkills from './factory/PlanSkills.svelte'
   import TemplateChanges from './factory/TemplateChanges.svelte'
   import TemplatePlan from './factory/TemplatePlan.svelte'
   import Templates from './factory/Templates.svelte'
@@ -53,7 +54,6 @@
     /** The project the page had chosen when the dialog opened; it starts selected and can be changed. */
     projectId?: string; initialObjective?: string; onclose: () => void; onstarted: () => void | Promise<void> } = $props()
   const formId = $props.id()
-  const CHAT_TOOLS = ['claude', 'codex', 'opencode', 'cline', 'antigravity']
   const life = new AbortController()
   let step = $state<'objective' | 'plan' | 'results'>(untrack(() => initialTemplate ? 'plan' : 'objective'))
   // Starting from a template: its plan is read only, and everything that belongs to a launch is chosen here. The skills
@@ -244,7 +244,7 @@
   let accountLatest = $state(false)
   const machine = $derived(project ? machines.find(item => item.agentId === project.host) ?? null : github ? cloners.find(item => item.agentId === ghHost) ?? null : null)
   const ghKnown = $derived(github && machine && ghParsed ? repoProject(projects, { host: machine.agentId, repo: `${ghParsed.owner}/${ghParsed.repo}` }) : undefined)
-  const tools = $derived(machine ? CHAT_TOOLS.filter(id => structuredAgent(machine.capabilities, id)) : [])
+  const tools = $derived(machine ? CHAT_AGENTS.filter(id => structuredAgent(machine.capabilities, id)) : [])
   const cap = $derived(Math.max(1, Math.min(MAX_OUTCOME_SESSIONS, room)))
   const githubBlocker = $derived(!github ? '' : !cloners.length ? 'No machine here can clone from GitHub yet. It needs a current reet, git and the GitHub CLI.' : !machine ? 'Choose the machine to clone it on.' : !ghParsed ? 'Choose a repository, or type owner/name.' : '')
   const blocker = $derived(loading ? '' : !provider ? 'Choose a default Gaffer provider in Gaffer settings first.' : (objective.trim() && githubBlocker) || objectiveBlocker({ objective: tpl?.content.objective ?? objective, project: !!project || github, machineReady: !!machine?.ready, agent: !!tool && tools.includes(tool), room }))
@@ -853,17 +853,22 @@
     }
     return { paths: results.map(item => item.path), failed }
   }
+  /** The plan as the create route and the plan step's skills check both read it. */
+  function planBody(imagePaths: string[] = []): Omit<GafferOutcomeInput, 'requestId'> {
+    return {
+      objective: objective.trim(), ...(pathway ? { pathway: pathway.id } : {}), projectId: project?.id ?? '', tool, model: model.trim(), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), autoMerge: autoMerge && hasMerge, maxReviews, hours, confirmed: true, ...(imagePaths.length ? { images: imagePaths } : {}),
+      sessions: sessions.map((item, at) => ({ title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? {} : { stages: sentStages[at] }) })),
+      ...(latestOverride === null ? {} : { pullLatest: latestOverride ? 'yes' as const : 'no' as const }),
+    }
+  }
+  const planned = $derived(planBody())
   async function approve() {
     if (busy || approveBlocker || !limitsOk || !provider || !project || !tool) return
     busy = true; startError = ''; imageError = ''
     const upload = await uploadImages()
     if (upload === null) { busy = false; return }
     writeFloorDefaults(userId, { ...readFloorDefaults(userId, BUILT_IN_GOAL_PROMPTS[0].text), maxReviews, hours })
-    const body: Omit<GafferOutcomeInput, 'requestId'> = {
-      objective: objective.trim(), ...(pathway ? { pathway: pathway.id } : {}), projectId: project.id, tool, model: model.trim(), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), autoMerge: autoMerge && hasMerge, maxReviews, hours, confirmed: true, ...(upload.paths.length ? { images: upload.paths } : {}),
-      sessions: sessions.map((item, at) => ({ title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? {} : { stages: sentStages[at] }) })),
-      ...(latestOverride === null ? {} : { pullLatest: latestOverride ? 'yes' as const : 'no' as const }),
-    }
+    const body = planBody(upload.paths)
     try {
       record = await createGafferOutcome({ ...body, requestId: createIds.idFor(JSON.stringify(body)) }, life.signal)
       createIds.clear(); step = 'results'
@@ -1007,6 +1012,7 @@
         {#if tplDiff}{@const said = changesWords(tplDiff, tpl.lastUsedVersion)}<TemplateChanges diff={tplDiff} title={said.title} note={said.note} oncompare={() => { pickingId = tpl!.id; picking = true }}/>{/if}
         <TemplatePlan content={tpl.content} {gaps} diff={tplDiff} lines idPrefix={`${formId}-`}/>
         {#if gaps.length}<label class="trust consent"><input type="checkbox" bind:checked={skipOk} disabled={busy} aria-describedby={gaps.map(gap => `${formId}-gap-${gap.key}`).join(' ')}/><span><strong>Start without these skills.</strong> {gaps.length === 1 ? 'The skill' : `The ${gaps.length} skills`} marked in the plan above {gaps.length === 1 ? 'is' : 'are'} left out of {gaps.length === 1 ? 'its stage' : 'their stages'}. Nothing else changes.</span></label>{/if}
+        {#if gaps.some(gap => gap.status === 'changed')}<p class="hint">To keep a changed skill, open the template and choose Use the current version of these skills.</p>{/if}
         {@render where()}
         {@render savedCrewBlock()}
         {@render crewDetails()}
@@ -1089,6 +1095,7 @@
       </ol>{/if}
       {#if sessions.length < cap}<button class="btn quiet add" type="button" onclick={addSession}>Add a pipeline</button>{/if}
       {#if !adding}{@render launchChoices()}{/if}
+      {#if !adding && !approveBlocker && limitsOk && project && tool && provider && !closed}<PlanSkills body={planned}/>{/if}
       <p class="status" class:warning={!!approveBlocker && !waitOnly} class:hint={!approveBlocker || waitOnly} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (blockerSeen ? 'Nothing is holding the plan now.' : '')} /></p>
       {#if !approveBlocker && !limitsOk}<p class="warning" role="status">Choose a whole number of reviews from 1 to 48 and hours from 1 to 168.</p>{/if}
       {#if closed || startError}<p class="warning" role="alert" tabindex="-1" bind:this={errorLine}>{closed || startError}</p>{/if}

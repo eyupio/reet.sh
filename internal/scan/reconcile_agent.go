@@ -258,7 +258,16 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 		}
 	}
 	var rep store.SkillReport
+	foreign := false
+	var ownerErr error
 	if local.AllowApply && !local.Locked {
+		var ours bool
+		// Which connector keeps this folder is not known on an error, so
+		// nothing is changed; the next pass asks again.
+		ours, ownerErr = homeOwner(c.Home, config, c.Projects, now)
+		foreign = ownerErr == nil && !ours
+	}
+	if local.AllowApply && !local.Locked && !foreign && ownerErr == nil {
 		installed := readInstalledSkills(config, now, out)
 		// Each edit or removal is kept the moment its backup is made, so an
 		// agent stopped before the report still reports it.
@@ -284,6 +293,20 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 	} else {
 		rep = skillInventory(c.Home, *d, c.Projects)
 	}
+	if ownerErr != nil {
+		// The machine is not blocked, so the report says why each skill not in
+		// place is not, and the error is returned too, for the local status.
+		rep = ownerUnknown(rep, *d, ownerErr)
+		errs = append(errs, ownerErr)
+	}
+	if foreign {
+		rep.Blocked = "other-enrolment"
+		for i := range rep.Entries {
+			if rep.Entries[i].Detail == "allow-apply is off" {
+				rep.Entries[i].Detail = "another reet connector keeps this home folder"
+			}
+		}
+	}
 	if local.Locked {
 		// Installs wait for the owner to unlock, even with allow-apply on.
 		rep.Blocked = "locked"
@@ -293,6 +316,7 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 			}
 		}
 	}
+	rep.Notes = customConfigNotes(c.Home)
 	var undelivered []string
 	sent := capSkillReport(withUnsent(rep, unsent), d.Remove)
 	if err := postSkillReport(ctx, c, config, sent, version); err != nil {
@@ -311,10 +335,183 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 			undelivered = append(undelivered, fromTilde(c.Home, u.Backup))
 		}
 	}
-	if local.AllowApply {
+	if local.AllowApply && !foreign && ownerErr == nil {
 		errs = append(errs, pruneBackups(c.Home, now, c.Projects, undelivered...))
 	}
 	return errors.Join(errs...)
+}
+
+// ownerUnknown turns the inventory rep of a pass that could not tell which
+// connector keeps the home folder into its report: nothing is blocked, and
+// every Active skill not in place is failed with the cause, including one
+// that no folder holds, under ~/.agents/skills, where it would go first.
+func ownerUnknown(rep store.SkillReport, d store.DesiredState, cause error) store.SkillReport {
+	detail := "reet could not check which connector keeps this home folder: " + cause.Error()
+	rep.Blocked = ""
+	seen := map[string]bool{}
+	for i, e := range rep.Entries {
+		seen[skillKey(e.Name)] = true
+		if e.Detail == "allow-apply is off" {
+			rep.Entries[i].Detail = detail
+		}
+	}
+	active, _, _ := checkDesired(d)
+	for _, a := range active {
+		if !seen[skillKey(a.Name)] {
+			rep.Entries = append(rep.Entries, store.SkillReportEntry{Folder: "~/" + sharedSkillsDir, Name: a.Name, State: "failed", Detail: detail})
+		}
+	}
+	return rep
+}
+
+// homeOwnerFile names, in one line, the settings file of the connector that
+// keeps a home folder's skills in step with a library.
+const homeOwnerFile = ".agents/.reet-owner"
+
+// The connector that keeps a home folder refreshes the owner file's time when
+// it is older than ownerRefresh. One not refreshed for ownerStale belongs to
+// a connector that has stopped, though its settings file may still be on
+// disk, and another connector takes the home over.
+const (
+	ownerRefresh = time.Minute
+	ownerStale   = 10 * time.Minute
+)
+
+// homeOwner says whether the connector with settings file config keeps home's
+// skills at now. Two connectors on one home folder would each undo the other,
+// so the first to write ~/.agents/.reet-owner keeps it. A file that names this
+// one is refreshed; one that is empty, names a settings file that is gone, or
+// has not been refreshed for ownerStale is taken over; one that names another
+// settings file that exists is left alone. Only a connector that may write
+// calls this: it makes ~/.agents when the file is missing. Nothing is made or
+// written through a ~/.agents that is a link, or in one the pass leaves alone
+// (see managedRoots, with unmanaged the enrolled projects): the pass changes
+// nothing there, so it is ours. A link in place of the file is neither
+// followed nor written through; it is an error, and so is anything else that
+// is not a plain file.
+func homeOwner(home, config string, unmanaged []string, now time.Time) (ours bool, err error) {
+	agents := filepath.Join(home, filepath.Dir(filepath.FromSlash(homeOwnerFile)))
+	if st, err := os.Lstat(agents); err == nil && st.Mode()&os.ModeSymlink != 0 || managedRoots(home, unmanaged)[0].why != "" {
+		return true, nil
+	}
+	path := filepath.Join(home, filepath.FromSlash(homeOwnerFile))
+	st, err := os.Lstat(path)
+	existing := false // a file that is stale or names a settings file that is gone
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return false, fmt.Errorf("could not read %s: %w", path, err)
+	case !st.Mode().IsRegular():
+		return false, fmt.Errorf("%s is not a plain file, so reet cannot tell which connector keeps this home folder", path)
+	default:
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return false, fmt.Errorf("could not read %s: %w", path, err)
+		}
+		named := strings.TrimSpace(string(b))
+		if named == config || named != "" && sameFile(named, config) {
+			if now.Sub(st.ModTime()) > ownerRefresh {
+				if err := os.Chtimes(path, now, now); err != nil {
+					return false, fmt.Errorf("could not refresh %s: %w", path, err)
+				}
+			}
+			return true, nil
+		}
+		if named != "" && filepath.IsAbs(named) && now.Sub(st.ModTime()) < ownerStale {
+			if _, err := os.Stat(named); err == nil {
+				return false, nil
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return false, fmt.Errorf("could not check the settings file %s names: %w", path, err)
+			}
+		}
+		existing = true
+	}
+	if err = os.Mkdir(agents, 0755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return false, fmt.Errorf("could not write %s: %w", path, err)
+	}
+	// Made just now or there already: never written through a link.
+	if st, err := os.Lstat(agents); err != nil || !st.IsDir() {
+		return true, nil
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".reet-owner-*")
+	if err != nil {
+		return false, fmt.Errorf("could not write %s: %w", path, err)
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.WriteString(config + "\n"); err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(f.Name(), 0644)
+	}
+	if err != nil {
+		return false, fmt.Errorf("could not write %s: %w", path, err)
+	}
+	ownerClaimHook()
+	if existing {
+		// A stale claim goes first; the claim below still fails if another
+		// connector takes the home in the same moment.
+		if err = os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, fmt.Errorf("could not write %s: %w", path, err)
+		}
+	}
+	// The claim is exclusive: it fails when the file is there, so two
+	// connectors that start together on a home nobody keeps cannot both win.
+	err = os.Link(f.Name(), path)
+	if err != nil && !errors.Is(err, fs.ErrExist) {
+		// A disk that cannot link: an exclusive create names the same winner.
+		var w *os.File
+		if w, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644); err == nil {
+			_, err = w.WriteString(config + "\n")
+			if cerr := w.Close(); err == nil {
+				err = cerr
+			}
+		}
+	}
+	if errors.Is(err, fs.ErrExist) {
+		// Another connector claimed it first: it keeps the home unless the
+		// file names this one after all.
+		b, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return false, fmt.Errorf("could not read %s: %w", path, rerr)
+		}
+		named := strings.TrimSpace(string(b))
+		return named == config || named != "" && sameFile(named, config), nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("could not write %s: %w", path, err)
+	}
+	return true, nil
+}
+
+// ownerClaimHook runs just before the owner file is claimed; tests use it to
+// let another connector claim the home in that moment.
+var ownerClaimHook = func() {}
+
+// sameFile is whether a and b are the same file on disk, however each is spelled.
+func sameFile(a, b string) bool {
+	sa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	sb, err := os.Stat(b)
+	return err == nil && os.SameFile(sa, sb)
+}
+
+// customConfigNotes are the report's notes for a Claude Code or OpenCode
+// folder set elsewhere, which reet leaves alone.
+func customConfigNotes(home string) []string {
+	custom := customConfigRoots(home)
+	var notes []string
+	for _, n := range []struct{ env, code string }{{"CLAUDE_CONFIG_DIR", store.SkillNoteCustomClaudeDir}, {"XDG_CONFIG_HOME", store.SkillNoteCustomXDGHome}} {
+		if custom[n.env] != "" {
+			notes = append(notes, n.code)
+		}
+	}
+	return notes
 }
 
 // fromTilde turns a report's ~/ path back into the path under home.

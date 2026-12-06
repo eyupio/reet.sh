@@ -45,7 +45,7 @@
         <label>Stable ID<input bind:value={chosen.id} required pattern={'builtin:[a-z][a-z0-9-]{0,59}'} readonly={answer?.skills.some(s => s.id===chosen?.id)} placeholder="builtin:api-review"/></label>
         <label>Name<input bind:value={chosen.name} required maxlength="80"/></label>
         <label>When it helps<textarea bind:value={chosen.description} maxlength="600" rows="2"></textarea></label>
-        <label>Factory stage<select bind:value={chosen.stage}>{#each stages as stage}<option value={stage}>{stage}</option>{/each}</select></label>
+        <label>Suggest for stage<select bind:value={chosen.stage}>{#each stages as stage}<option value={stage}>{stage}</option>{/each}</select></label>
         <fieldset><legend>Also suggest during</legend><div class="stage-options">{#each stages.filter(s => s !== chosen?.stage) as stage}<label class="check"><input type="checkbox" checked={chosen.stages?.includes(stage) ?? false} onchange={event => { if(chosen) chosen.stages = event.currentTarget.checked ? [...(chosen.stages ?? []),stage] : (chosen.stages ?? []).filter(s => s !== stage) }}/>{stage}</label>{/each}</div></fieldset>
         <label>Match keywords<input bind:value={chosen.keywords} maxlength="600" disabled={!!chosen.matchPhrases?.trim()} placeholder="api endpoints contracts"/></label>
         <label>Match task phrases<input bind:value={chosen.matchPhrases} maxlength="600" placeholder="simplify the interface, remove duplicate actions"/><span class="muted">Optional. Separate phrases with commas. When present, a phrase must appear in the task and replaces keyword matching.</span></label>

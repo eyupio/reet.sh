@@ -105,7 +105,10 @@ func AgentConfigPath() string {
 	}
 	return filepath.Join(dir, "reet", "agent.json")
 }
-func loadAgentConfig(path string) (agentConfig, error) {
+
+// readAgentConfig reads the enrolment file and checks it is private, without
+// asking whether it belongs to this machine and user.
+func readAgentConfig(path string) (agentConfig, error) {
 	var c agentConfig
 	if err := terminalhost.CheckEnrollmentConfig(path); err != nil {
 		return c, err
@@ -117,8 +120,21 @@ func loadAgentConfig(path string) (agentConfig, error) {
 	if err = json.Unmarshal(b, &c); err != nil {
 		return c, err
 	}
+	return c, nil
+}
+
+// loadAgentConfig is readAgentConfig plus the check that the enrolment was
+// made by this machine and user.
+func loadAgentConfig(path string) (agentConfig, error) {
+	c, err := readAgentConfig(path)
+	if err != nil {
+		return c, err
+	}
 	hostname, _ := os.Hostname()
 	home, _ := os.UserHomeDir()
+	if c.Home == home && c.Hostname != hostname {
+		return c, fmt.Errorf("this enrolment was made when the machine was called %s, and it is now %s. If the machine was renamed, run reet agent enroll --again to keep it. If this is a copy of another machine, remove %s and enrol it with reet agent enroll", c.Hostname, hostname, path)
+	}
 	if c.Hostname != hostname || c.Home != home {
 		return c, errors.New("enrollment belongs to another local machine or user; enroll this installation separately")
 	}
@@ -389,6 +405,9 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 			}
 			if cred.Token != "" && errors.As(err, &refused) && refused.Status == http.StatusUnauthorized {
 				return fmt.Errorf("the personal API token from %s was not accepted; enrol with an enrolment code from Machines, Add a machine, instead: %w", cred.Source, err)
+			}
+			if cred.Code != "" && errors.As(err, &refused) && refused.Status == http.StatusConflict {
+				return errors.New(refused.Message)
 			}
 			return err
 		}
@@ -689,15 +708,22 @@ func agentCycle(ctx context.Context, c agentConfig, config string, out io.Writer
 	c.Locked = lockedNow(config)()
 	handled, err := processRemoteImport(ctx, c, version)
 	if handled {
-		return err
-	}
-	// A controller that has moved refuses every request that follows too,
-	// so the cycle ends here with the one reason.
-	if _, moved := movedTo(err); moved {
-		return err
-	}
-	if err != nil {
-		fmt.Fprintln(out, "Skill import channel unavailable; continuing inventory and sync work.")
+		// A step that went through does not end the cycle: the poll below is
+		// how the machine keeps its library's skills. Only a failed one does.
+		// The step is done and the controller has moved on from it, so the
+		// poll cannot run it a second time; this cycle polls once.
+		if err != nil {
+			return err
+		}
+	} else {
+		// A controller that has moved refuses every request that follows too,
+		// so the cycle ends here with the one reason.
+		if _, moved := movedTo(err); moved {
+			return err
+		}
+		if err != nil {
+			fmt.Fprintln(out, "Skill import channel unavailable; continuing inventory and sync work.")
+		}
 	}
 	// The controller sends the skills this machine should have only when they
 	// differ from the version it last received; the copy kept then is what

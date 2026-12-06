@@ -114,12 +114,20 @@ func runAgentRestore(args []string, out io.Writer) error {
 	return err
 }
 
+// ownFolderAgents are the agents whose home skills folders are scanned and
+// never written to, not even to put a backup back.
+var ownFolderAgents = map[string]bool{"pi": true, "antigravity": true, "copilot": true}
+
 // jobBackupFolders are the skills folders a sync job may have backed up
-// from: every home skills folder the agent reads, Codex's included, and the
+// from: every home skills folder the agent reads that reet may write to (Codex's
+// included, those of Pi, Antigravity and Copilot not), and the
 // skills folders of the enrolled projects.
 func jobBackupFolders(c agentConfig) []string {
 	var out []string
 	for _, d := range homeDirs {
+		if ownFolderAgents[d.Agent] {
+			continue
+		}
 		out = append(out, filepath.Join(c.Home, filepath.FromSlash(d.Dir)))
 	}
 	for _, p := range c.Projects {

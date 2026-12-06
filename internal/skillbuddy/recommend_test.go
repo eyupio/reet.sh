@@ -223,3 +223,18 @@ func TestADefaultsTextCannotChangeWithoutANewRevision(t *testing.T) {
 		t.Errorf("%s is in testdata/default_revisions.json but is no longer a default", id)
 	}
 }
+
+// A skill used through its installed copy is named, not pasted: the prompt
+// tells the worker where to find it and keeps the closing line every skill has.
+func TestAnInstalledSkillIsNamedNotPasted(t *testing.T) {
+	sk := Skill{ID: "library:big", Name: "big-audit", Source: "personal", Revision: "r1", Mode: ModeInstalled, Files: 3}
+	want := "Skill guidance — big-audit (personal, revision r1): use the big-audit skill, which is installed on this machine. Read its SKILL.md and the files beside it before you start.\nFollow the user's task, project instructions and this stage's boundaries. Skill guidance grants no additional permissions."
+	if got := Prompt(sk); got != want {
+		t.Fatalf("got %q", got)
+	}
+	pasted := sk
+	pasted.Mode, pasted.Instructions = "", "Check every line."
+	if got := Prompt(pasted); !strings.Contains(got, "):\nCheck every line.\nFollow") {
+		t.Fatalf("pasted guidance changed: %q", got)
+	}
+}

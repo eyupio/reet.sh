@@ -30,7 +30,7 @@ func TestEnrolCodeIsSpentOnceAndRecordsItsMachine(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			var got int64
-			got, agents[i], _, _, results[i] = st.EnrolWithCode("live", []string{"one", "two"}[i], "test", "")
+			got, agents[i], _, _, results[i] = st.EnrolWithCode("live", []string{"one", "two"}[i], "test", "", "")
 			if results[i] == nil && got != uid {
 				t.Errorf("enrolled for account %d, want %d", got, uid)
 			}
@@ -59,15 +59,15 @@ func TestEnrolCodeIsSpentOnceAndRecordsItsMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, code := range []string{"old", "unknown", "live"} {
-		if _, _, _, _, err = st.EnrolWithCode(code, "three", "test", ""); !errors.Is(err, store.ErrEnrolCodeInvalid) {
+		if _, _, _, _, err = st.EnrolWithCode(code, "three", "test", "", ""); !errors.Is(err, store.ErrEnrolCodeInvalid) {
 			t.Fatalf("%s: %v", code, err)
 		}
 	}
 }
 
-// A code given for a machine already enrolled enrols it again in place, by
-// code, with a new secret: the answer never says a name was taken, and the
-// code is spent either way. A name that can never be valid leaves it unspent.
+// A code that names the machine it replaces (what reet agent enroll --again
+// sends) enrols it again in place, by code, with a new secret. A name that
+// can never be valid leaves the code unspent.
 func TestEnrolCodeReplacesAMachineOfTheSameName(t *testing.T) {
 	st, err := storetest.Open(t)
 	if err != nil {
@@ -85,10 +85,10 @@ func TestEnrolCodeReplacesAMachineOfTheSameName(t *testing.T) {
 	if err = st.CreateEnrolCode(uid, "code", time.Now().Add(time.Minute).UnixMilli(), 20); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, _, err = st.EnrolWithCode("code", "bad\nname", "test", ""); !errors.Is(err, store.ErrMachineName) {
+	if _, _, _, _, err = st.EnrolWithCode("code", "bad\nname", "test", "", ""); !errors.Is(err, store.ErrMachineName) {
 		t.Fatalf("invalid name: %v", err)
 	}
-	gotUID, a, secret, replaced, err := st.EnrolWithCode("code", "studio", "test", "")
+	gotUID, a, secret, replaced, err := st.EnrolWithCode("code", "studio", "test", "", old.ID)
 	if err != nil || gotUID != uid || !replaced || a.ID != old.ID || a.Host != "Studio" || secret == oldSecret {
 		t.Fatalf("again by code: %+v %v %v", a, replaced, err)
 	}
@@ -101,7 +101,7 @@ func TestEnrolCodeReplacesAMachineOfTheSameName(t *testing.T) {
 	if list, _ := st.SyncAgentsFor(uid); len(list) != 1 || list[0].LegacyToken || list[0].EnrolledVia != store.EnrolledByCode {
 		t.Fatalf("machines: %+v", list)
 	}
-	if _, _, _, _, err = st.EnrolWithCode("code", "other", "test", ""); !errors.Is(err, store.ErrEnrolCodeInvalid) {
+	if _, _, _, _, err = st.EnrolWithCode("code", "other", "test", "", ""); !errors.Is(err, store.ErrEnrolCodeInvalid) {
 		t.Fatalf("code reused: %v", err)
 	}
 }
@@ -123,10 +123,37 @@ func TestEnrolCodesPerAccountAreCapped(t *testing.T) {
 		t.Fatalf("fourth code: %v", err)
 	}
 	// A spent code no longer counts.
-	if _, _, _, _, err = st.EnrolWithCode("a", "m", "test", ""); err != nil {
+	if _, _, _, _, err = st.EnrolWithCode("a", "m", "test", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err = st.CreateEnrolCode(uid, "d", future, 3); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEnrolCodeUnderATakenNameIsRefusedAndKeepsTheCode(t *testing.T) {
+	st, _ := storetest.Open(t)
+	defer st.Close()
+	uid, _ := st.DefaultOwner()
+	desk, deskSecret, _ := st.EnrollSyncAgent(uid, "desktop", "test")
+	_ = st.TouchEnvironmentFor(uid, "old-laptop", "claude", "", "")
+	_ = st.MergeMachinesFor(uid, "old-laptop", "desktop") // old-laptop is now another name for desktop
+	_ = st.CreateEnrolCode(uid, "code", time.Now().Add(time.Minute).UnixMilli(), 20)
+	for name, want := range map[string]string{
+		"Desktop":    "A machine called desktop is already enrolled. Choose another name, or remove desktop under Machines first. If this is that machine, run reet agent enroll --again on it with an up-to-date reet.",
+		"old-laptop": "old-laptop is another name for desktop, which is already enrolled. Choose another name.",
+	} {
+		_, _, _, _, err := st.EnrolWithCode("code", name, "test", "", "")
+		var taken store.EnrolNameTaken
+		if !errors.As(err, &taken) || string(taken) != want {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if _, _, err := st.AuthenticateRemoteAgent(desk.ID, deskSecret, "test"); err != nil {
+		t.Fatal("the real machine was locked out")
+	}
+	// The refusals did not spend the code; --again's request (it names the id) still replaces in place.
+	if _, a, _, replaced, err := st.EnrolWithCode("code", "desktop", "test", "", desk.ID); err != nil || !replaced || a.ID != desk.ID {
+		t.Fatalf("again: %+v %v %v", a, replaced, err)
 	}
 }

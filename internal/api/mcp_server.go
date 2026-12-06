@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/eyupio/reet.sh/internal/store"
 )
 
 // Generated from the stdio server by `cd mcp && npm run export-tools`.
@@ -85,6 +87,10 @@ func (s *server) hostedMCP(api http.Handler) http.Handler {
 			}
 		})
 		for _, tool := range mcpToolDefinitions {
+			// A Factory stage's own connection sees the two skill tools and nothing else.
+			if access.Connection.Kind == store.MCPSessionKind && !mcpSessionTool(tool.Name) {
+				continue
+			}
 			if mcpWorkerTool(tool.Name) && !access.canWrite() {
 				continue
 			}
@@ -350,22 +356,35 @@ func (s *server) executeMCPMachines(ctx context.Context, api http.Handler, acces
 	if name == "reet_merge_machines" {
 		from, to := str("from"), str("to")
 		if _, ok := byHost[from]; !ok {
-			return nil, errors.New("Both hosts must exist. Use reet_list_environments to find exact host names.")
+			return nil, fmt.Errorf("No machine or report is called %s. Use reet_list_machines or reet_list_environments to find exact names.", from)
 		}
-		if _, ok := byHost[to]; !ok {
-			return nil, errors.New("Both hosts must exist. Use reet_list_environments to find exact host names.")
+		// A name no report has, and that is no machine's alias, is a rename.
+		// The store resolves a name through aliases and without regard to case.
+		_, known := byHost[to]
+		if !known {
+			for host := range byHost {
+				if strings.EqualFold(host, to) {
+					known = true
+					break
+				}
+			}
 		}
+		if !known {
+			aliases, _ := s.st.MachineAliasesFor(access.User.ID)
+			_, known = aliases[strings.ToLower(to)]
+		}
+		rename := !known
 		if from == to {
 			return nil, errors.New("from and to must be different hosts.")
 		}
 		if !confirm {
-			return map[string]any{"dry_run": true, "from": from, "to": to, "applied": false}, nil
+			return map[string]any{"dry_run": true, "from": from, "to": to, "rename": rename, "applied": false}, nil
 		}
 		if _, err = s.mcpDo(ctx, api, access, origin, "POST", "/api/v2/machines/merge", url.Values{}, map[string]any{"from": from, "to": to}); err != nil {
 			return nil, err
 		}
 		s.event(access.User.ID, "mcp", "mcp-call", "", map[string]any{"connection": access.Connection.Name, "tool": name})
-		return map[string]any{"dry_run": false, "from": from, "to": to, "applied": true}, nil
+		return map[string]any{"dry_run": false, "from": from, "to": to, "rename": rename, "applied": true}, nil
 	}
 	host := str("host")
 	envs, ok := byHost[host]
@@ -392,6 +411,9 @@ func (s *server) executeMCPMachines(ctx context.Context, api http.Handler, acces
 }
 
 func (s *server) executeMCP(ctx context.Context, api http.Handler, access mcpAccess, origin, name string, args map[string]any) (map[string]any, error) {
+	if access.Connection.Kind == store.MCPSessionKind && !mcpSessionTool(name) {
+		return nil, errSessionToolRefused
+	}
 	if mcpBuddyTool(name) {
 		return s.executeMCPBuddy(access, name, args)
 	}

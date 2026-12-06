@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 
@@ -131,6 +132,43 @@ func TestCreateWithProviderNeedsTheNegotiatedFeature(t *testing.T) {
 		headers.Set(terminalproto.FeatureHeader, tc.features)
 		handle, cleanup := Factory(terminalhost.ManagerOptions{})(t.Context(), http.DefaultClient, headers, 1, send)
 		in := terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "cline", Structured: true, Provider: "cline-pass"}
+		if err := handle(t.Context(), terminalproto.Message{Version: 1, Generation: 1, RequestID: "r", SessionID: "s", Body: &in}); err != nil {
+			t.Fatal(err)
+		}
+		cleanup()
+		mu.Lock()
+		body := got.Body
+		mu.Unlock()
+		r, ok := body.(terminalproto.Result)
+		if refused := ok && r.Code == terminalproto.LaunchOptionUnsupported; refused != tc.refused {
+			t.Fatalf("features %q: refused=%v body=%+v", tc.features, refused, body)
+		}
+	}
+}
+
+// A create that carries reet's own MCP server is served only on a generation
+// that negotiated session-mcp; an older controller never sends the field.
+func TestCreateWithReetsMCPServerNeedsTheNegotiatedFeature(t *testing.T) {
+	base := terminalproto.LaunchFeature + "," + terminalproto.AgentsFeature + "," + terminalproto.ACPFeature
+	for _, tc := range []struct {
+		features string
+		refused  bool
+	}{
+		{base, true},
+		{base + "," + terminalproto.SessionMCPFeature, false},
+	} {
+		var mu sync.Mutex
+		var got terminalproto.Message
+		send := func(_ context.Context, m terminalproto.Message) error {
+			mu.Lock()
+			defer mu.Unlock()
+			got = m
+			return nil
+		}
+		headers := http.Header{}
+		headers.Set(terminalproto.FeatureHeader, tc.features)
+		handle, cleanup := Factory(terminalhost.ManagerOptions{})(t.Context(), http.DefaultClient, headers, 1, send)
+		in := terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "opencode", Structured: true, MCP: &terminalproto.SessionMCP{URL: "https://reet.example/mcp", Token: "reet_mcp_" + strings.Repeat("a", 43)}}
 		if err := handle(t.Context(), terminalproto.Message{Version: 1, Generation: 1, RequestID: "r", SessionID: "s", Body: &in}); err != nil {
 			t.Fatal(err)
 		}

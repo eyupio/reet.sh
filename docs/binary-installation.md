@@ -51,9 +51,13 @@ This verifies and installs the binary, saves the connection, asks for the
 enrolment code that page made (hidden input; it works once, for 15 minutes),
 enables skill sync and installs the native sync service. The machine keeps only
 its own id and secret, never a personal API token. It
-creates a shared skills folder on a blank machine. The first scan sets up the
+creates a shared skills folder on a blank machine, and one for an installed Claude Code or OpenCode. The first scan sets up the
 library automatically, including private drafts you wrote. New skills and edits
 to written skills follow on agent polls. No browser needs to remain open.
+
+Adding `--terminal` to that command also lets the site start sessions on the
+machine (it needs tmux 3.2 or newer), and `reet agent terminal disable` on the
+machine turns that off.
 
 The sync service needs neither tmux nor shell access. Terminal setup is separate:
 run `reet agent terminal setup` when you want it. `reet agent service install

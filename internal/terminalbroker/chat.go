@@ -142,6 +142,8 @@ type chatLog struct {
 	st        *store.Store
 	uid       int64
 	sessionID string
+	// agent is the enrolment id of the machine the session runs on, read once under mu; a session never changes machine.
+	agent string
 	// loaded says the stored transcript is in the ring. A closed chat's ring is
 	// unloaded, and loaded again for its next reader or event.
 	loaded bool
@@ -1131,6 +1133,38 @@ func (b *Broker) chatExists(uid int64, session string) bool {
 	defer b.mu.Unlock()
 	_, ok := b.chats[chatKey{uid, session}]
 	return ok
+}
+
+// sessionRunsOn says whether the session runs on the machine with this enrolment id.
+func (b *Broker) sessionRunsOn(uid int64, session, agent string) bool {
+	s, err := b.st.TerminalSessionFor(uid, session)
+	return err == nil && s.AgentID == agent
+}
+
+// chatOwnedBy says whether a chat's log is in memory and its session runs on this machine. The machine is read once
+// and kept on the log, since a session never changes machine.
+func (b *Broker) chatOwnedBy(uid int64, session, agent string) bool {
+	b.mu.Lock()
+	l := b.chats[chatKey{uid, session}]
+	st := b.st
+	b.mu.Unlock()
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	owner := l.agent
+	l.mu.Unlock()
+	if owner == "" {
+		s, err := st.TerminalSessionFor(uid, session)
+		if err != nil {
+			return false
+		}
+		owner = s.AgentID
+		l.mu.Lock()
+		l.agent = owner
+		l.mu.Unlock()
+	}
+	return owner == agent
 }
 
 // structuredSession is a running chat the account may still use. A chat whose switch the account has turned off is

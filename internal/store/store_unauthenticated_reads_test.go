@@ -38,7 +38,7 @@ func TestUnauthenticatedLookupsDoNotWaitForTheWriteConnection(t *testing.T) {
 		}
 	})
 	within("EnrolWithCode with a code that does not exist", func() {
-		if _, _, _, _, err := s.EnrolWithCode("no-such-code-hash", "desktop", "test", ""); !errors.Is(err, ErrEnrolCodeInvalid) {
+		if _, _, _, _, err := s.EnrolWithCode("no-such-code-hash", "desktop", "test", "", ""); !errors.Is(err, ErrEnrolCodeInvalid) {
 			t.Errorf("an unknown code: %v", err)
 		}
 	})

@@ -62,7 +62,7 @@ func desiredSkills(q privateSkillQuery, uid int64, now time.Time) (DesiredState,
 		if status != SkillActive {
 			continue
 		}
-		active[strings.ToLower(name)] = true
+		active[skillNameFold(name)] = true
 		if revision != "" {
 			state.Active = append(state.Active, DesiredSkill{Name: name, Item: id, Revision: revision, Bundle: bundle, Digest: digest})
 		}
@@ -79,18 +79,18 @@ func desiredSkills(q privateSkillQuery, uid int64, now time.Time) (DesiredState,
 		return state, err
 	}
 	for _, r := range removals {
-		if at-r.CreatedAt >= grace && !active[strings.ToLower(r.Name)] {
+		if at-r.CreatedAt >= grace && !active[skillNameFold(r.Name)] {
 			state.Remove = append(state.Remove, DesiredRemoval{Name: r.Name, Reason: r.Reason})
 		}
 	}
 	slices.SortFunc(state.Active, func(a, b DesiredSkill) int {
-		if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
+		if c := strings.Compare(skillNameFold(a.Name), skillNameFold(b.Name)); c != 0 {
 			return c
 		}
 		return strings.Compare(a.Item, b.Item)
 	})
 	slices.SortFunc(state.Remove, func(a, b DesiredRemoval) int {
-		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+		return strings.Compare(skillNameFold(a.Name), skillNameFold(b.Name))
 	})
 	raw, err := json.Marshal([]any{state.Active, state.Remove})
 	if err != nil {

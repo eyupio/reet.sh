@@ -102,14 +102,14 @@ func TestFactoryApprovalAddsOnlyPinnedSkills(t *testing.T) {
 	}
 	id := "library:" + items[0].ID
 	sessions := []gaffer.OutcomeSession{{Title: "Export", Prompt: "Add the export endpoint.", Stages: []gaffer.OutcomeStageInput{{Kind: "code"}}}}
-	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions)
+	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, stageWhere{})
 	if len(sessions[0].Stages[0].Skills) != 0 {
 		t.Fatalf("a skill was added with no preference: %+v", sessions[0].Stages[0].Skills)
 	}
 	if _, err := f.st.SaveSkillPreferencesFor(f.uid, skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{{SkillID: id, Stage: "code"}}}); err != nil {
 		t.Fatal(err)
 	}
-	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions)
+	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, stageWhere{})
 	if len(sessions[0].Stages[0].Skills) != 1 || sessions[0].Stages[0].Skills[0].ID != id || sessions[0].Stages[0].Skills[0].State != "selected" {
 		t.Fatalf("pin not added: %+v", sessions[0].Stages[0].Skills)
 	}
@@ -140,7 +140,7 @@ func TestTheCrewsVerifySkillsReachAVerifyStageThatChoseNone(t *testing.T) {
 		{Title: "Chosen", Prompt: "Add the import endpoint.", Criteria: []string{"It imports."}, Stages: []gaffer.OutcomeStageInput{{Kind: "code"}, {Kind: "verify", Skills: []skillbuddy.Skill{own}}}},
 		{Title: "Plain", Prompt: "Tidy the docs.", Stages: []gaffer.OutcomeStageInput{{Kind: "code"}}},
 	}
-	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions)
+	f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, stageWhere{})
 	if got := sessions[0].Stages; len(got) != 4 || got[2].Kind != "verify" || len(got[2].Skills) != 1 || got[2].Skills[0].ID != id || got[2].Skills[0].State != "selected" || len(got[0].Skills) != 0 {
 		t.Fatalf("the crew's verify skill did not reach the verify stage: %+v", got)
 	}
@@ -191,5 +191,19 @@ func TestChatRecommendationWarnsAboutASkippedPin(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no skipped-pin warning: %s", raw)
+	}
+}
+
+func TestAPinRefusalGivesTheLoadsOwnReason(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	id := stageLibrarySkill(t, f.st, "shelved-pin", "Do it.")
+	archiveLibrarySkill(t, f, id)
+	code, _, raw := f.do(t, f.cookie, "PUT", "/api/v2/profile/skill-preferences", map[string]any{"version": 0, "pins": []map[string]any{{"skillId": id, "stage": "code"}}})
+	if code != 422 || !strings.Contains(raw, "This skill needs an Active saved copy in your library first.") {
+		t.Fatalf("pin of an archived skill: %d %s", code, raw)
+	}
+	code, _, raw = f.do(t, f.cookie, "PUT", "/api/v2/profile/skill-preferences", map[string]any{"version": 0, "pins": []map[string]any{{"skillId": "builtin:code", "stage": "code"}}})
+	if code != 422 || !strings.Contains(raw, "A pinned skill must be an Active skill in your library.") {
+		t.Fatalf("pin of a built-in skill: %d %s", code, raw)
 	}
 }

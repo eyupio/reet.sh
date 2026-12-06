@@ -237,10 +237,11 @@
   let switching = $state<Record<string, 'terminal' | 'chat'>>({})
   let switchAsk = $state<{ to: 'terminal' | 'chat'; trust?: { detail: string } } | null>(null), switchOpener: HTMLElement | null = null
   const modeSwitching = $derived(!!switching[session.id])
-  const chatIsBusy = $derived(chatBusy ?? (session.attention === 'working' || session.attention === 'waiting'))
-  // A turn that ended while work it started still runs: the open chat says so, else the last list read does.
-  const chatHeld = $derived(insightChat?.connection === 'open' ? insightChat.status.state === 'idle' && (insightChat.status.background ?? 0) > 0 : heldWork(session))
-  const switchState = $derived(switchModeState(session, machineCaps, chatIsBusy, chatHeld))
+  // Until the open chat reports, the list's word stands in; a chat holding work its turn left running is not mid-turn.
+  const chatIsBusy = $derived(chatBusy ?? ((session.attention === 'working' || session.attention === 'waiting') && !heldWork(session)))
+  // Work an ended turn left running stops with a switch: how many tasks, from the open chat, else only that there is some, from the list's row.
+  const chatHeld = $derived<number | boolean>(!session.structured ? false : insightChat?.connection === 'open' ? (insightChat.status.state === 'idle' ? insightChat.status.background ?? 0 : 0) : heldWork(session))
+  const switchState = $derived(switchModeState(session, machineCaps, chatIsBusy))
   const tuiName = (to: 'terminal' | 'chat') => to === 'chat' ? 'Gaffer' : terminalLabel
   const canSwitch = $derived(switchState.enabled && !modeSwitching && !busy)
   const whyNot = $derived(switchWhy(switchState, switching[session.id] ? tuiName(switching[session.id]) : undefined, busy))
@@ -565,7 +566,7 @@
   <WorktreeDialog member={removing} {host} opener={null} onremoved={onrefresh} {onsignedout} onclose={() => (removing = null)} />
 {/if}
 {#if switchAsk}
-  <SwitchModeDialog to={switchAsk.to} agentTui={terminalLabel} machine={host} trust={switchAsk.trust} sandboxOff={session.tool === 'codex' && !!session.yolo} model={session.model ?? ''} factory={!!factory?.working}
+  <SwitchModeDialog to={switchAsk.to} agentTui={terminalLabel} machine={host} trust={switchAsk.trust} sandboxOff={session.tool === 'codex' && !!session.yolo} model={session.model ?? ''} factory={!!factory?.working} held={chatHeld}
     onconfirm={trust => void confirmSwitch(trust)} oncancel={closeSwitch} />
 {/if}
 {#if yoloOpen}

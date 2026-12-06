@@ -342,23 +342,25 @@ func TestSwitchRefusedWhenBusyPendingApprovalOrQuestion(t *testing.T) {
 	}
 }
 
-// A turn that ended while work it started still runs is not idle: the switch would stop that work, so it is refused,
-// in words that name the work, until the work ends. Work reet stopped waiting for (unwatched) no longer holds it.
-func TestSwitchRefusedWhileTheChatHoldsBackgroundWork(t *testing.T) {
+// A turn that ended while work it started still runs does not hold the switch back: the browser tells the person the work
+// will stop and asks, so by the time the request arrives the controller has nothing to refuse.
+func TestSwitchGoesThroughWhileTheChatHoldsBackgroundWork(t *testing.T) {
 	b, p, uid, agent, machine := switchFixture(t, true)
 	s := switchChat(t, b, uid, agent)
 	receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "status", State: "working"})
 	receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "status", State: "idle", Background: 2})
-	err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false)
-	if !errors.Is(err, ErrSessionModeHeld) || err.Error() != "Work the agent started is still running in the background. Wait for it to finish, then switch." {
-		t.Fatalf("err %v", err)
+	waitStored(t, func() bool { return row(t, b, uid, s.ID).ChatStatus == "background" }, "held chat")
+	if b.chatBusy(uid, s.ID) {
+		t.Fatal("held work reads as busy")
 	}
-	if len(machine.sent()) != 0 || !row(t, b, uid, s.ID).Structured {
-		t.Fatal("a switch over held work reached the machine or changed the row")
-	}
-	receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "status", State: "idle"})
 	if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
-		t.Fatalf("switch once the work ended: %v", err)
+		t.Fatalf("switch over held work: %v", err)
+	}
+	if got := row(t, b, uid, s.ID); got.Structured {
+		t.Fatalf("row after switch %+v", got)
+	}
+	if sent := machine.sent(); len(sent) != 1 || sent[0].Body.(*terminalproto.SessionMode).To != terminalproto.SessionModeTerminal {
+		t.Fatalf("sent %+v", sent)
 	}
 }
 

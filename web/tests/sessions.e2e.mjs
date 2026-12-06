@@ -1351,26 +1351,57 @@ try {
   await context.close()
  }
 
- // A turn that ended with work it started still running is not idle: a switch would stop that work, so it waits and says why.
- if (run('switch waits for work a turn left running')) {
-  const HELD = 'Work the agent started is still running in the background. Wait for it to finish, then switch.'
-  const {context,page,errors,box} = await open({sessions:[...sessions(), ...opencodeSessions().map(x => x.id === 's9' ? {...x, attention:'working', attentionSource:'chat', chatStatus:'background', heldSince:Date.now()-5*MIN} : x)], machines:switchMachines(), chat:true, chatHold:true})
+ // A turn that ended with work it started still running does not hold the switch back: the dialog says how much will stop.
+ if (run('a chat holding work can switch, and the dialog says what will stop')) {
+  for (const [width,height,theme,touch] of [[1280,900,'light',false],[390,844,'dark',true]]) {
+   const {context,page,errors,box} = await open({width,height,theme,touch,sessions:[...sessions(), ...opencodeSessions().map(x => x.id === 's9' ? {...x, attention:'working', attentionSource:'chat', chatStatus:'background', heldSince:Date.now()-5*MIN} : x)], machines:switchMachines(), chat:true, chatHold:true})
+   const dialog = page.getByRole('alertdialog',{name:'Switch to the OpenCode TUI?'})
+   const ask = async () => { await tuiSelect(page).selectOption('terminal'); await expect(dialog).toBeVisible() }
+   const cancel = async () => { await dialog.getByRole('button',{name:'Cancel'}).click(); await expect(dialog).toBeHidden() }
+   await page.goto(`${base}/sessions?agent=a1&session=s9`)
+   await openActions(page)
+   await page.waitForFunction(() => !!window.__chatStream)
+   // Before the chat has replayed, only the list knows work is running: the switch is offered and says so, without a count.
+   await expect(tuiSelect(page)).toBeEnabled()
+   await ask()
+   await expect(dialog.locator('li').first()).toHaveText('Work the agent started in the background is still running, and will stop.')
+   await cancel()
+   // The open chat has the count: one task, then three.
+   await page.evaluate(() => window.__chatStream.start({seq:1, kind:'user', text:'run the suite'}, {seq:2, kind:'status', state:'idle', background:1}))
+   await expect(page.locator('.conversation-status')).toHaveAttribute('data-phase', 'background')
+   await expect(tuiSelect(page)).toBeEnabled()
+   await ask()
+   await expect(dialog.locator('li').first()).toHaveText('1 task the agent started in the background is still running, and will stop.')
+   await cancel()
+   await page.evaluate(() => window.__chatStream.emit('chat', {seq:3, kind:'status', state:'idle', background:3}))
+   await ask()
+   await expect(dialog.locator('li').first()).toHaveText('3 tasks the agent started in the background are still running, and will stop.')
+   // The line is the first thing a person reads in the terms, and the dialog stays inside the screen.
+   const bounds = await dialog.locator('.box').boundingBox()
+   expect(bounds.x).toBeGreaterThanOrEqual(0)
+   expect(bounds.x + bounds.width).toBeLessThanOrEqual(width + 1)
+   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `the dialog at ${width}px does not scroll sideways`).toBe(true)
+   await cancel()
+   expect(box.writes.filter(w => w.kind === 'mode')).toEqual([])
+   // Confirming sends the switch: nothing refuses it.
+   await ask()
+   await dialog.getByRole('button',{name:'Switch to the OpenCode TUI'}).click()
+   await expect.poll(() => box.writes.filter(w => w.kind === 'mode').length).toBe(1)
+   expect(box.writes.find(w => w.kind === 'mode')).toEqual({kind:'mode',id:'s9',body:{mode:'terminal',trust:false}})
+   expect(errors).toEqual([])
+   await context.close()
+  }
+  // A chat with nothing held gets the dialog it had: no line about background work.
+  const {context,page,errors} = await open({sessions:[...sessions(), ...opencodeSessions().map(x => x.id === 's9' ? {...x, attention:'quiet', attentionSource:'chat'} : x)], machines:switchMachines(), chat:true, chatHold:true})
   await page.goto(`${base}/sessions?agent=a1&session=s9`)
   await openActions(page)
   await page.waitForFunction(() => !!window.__chatStream)
-  // Before the chat has replayed, the list's own word holds the switch.
-  await expect(tuiSelect(page)).toHaveCount(0)
-  await expect(tuiPill(page)).toHaveAttribute('title', HELD)
-  // The open chat says the same once it has replayed a turn that ended with a task still running.
-  await page.evaluate(() => window.__chatStream.start({seq:1, kind:'user', text:'run the suite'}, {seq:2, kind:'status', state:'idle', background:1}))
-  await expect(page.locator('.conversation-status')).toHaveAttribute('data-phase', 'background')
-  await expect(tuiSelect(page)).toHaveCount(0)
-  await expect(tuiPill(page)).toHaveAttribute('title', HELD)
-  await expect(tuiPill(page)).toHaveAttribute('aria-label', `Gaffer. ${HELD}`)
-  // The work ends: the switch is offered, and nothing was sent in between.
-  await page.evaluate(() => window.__chatStream.emit('chat', {seq:3, kind:'status', state:'idle'}))
-  await expect(tuiSelect(page)).toBeEnabled()
-  expect(box.writes.filter(w => w.kind === 'mode')).toEqual([])
+  await page.evaluate(() => window.__chatStream.start({seq:1, kind:'user', text:'run the suite'}, {seq:2, kind:'status', state:'idle'}))
+  await tuiSelect(page).selectOption('terminal')
+  const plain = page.getByRole('alertdialog',{name:'Switch to the OpenCode TUI?'})
+  await expect(plain).toBeVisible()
+  await expect(plain).not.toContainText('in the background')
+  await expect(plain.locator('li').first()).toContainText('anything the agent was doing in Gaffer is stopped with it')
   expect(errors).toEqual([])
   await context.close()
  }

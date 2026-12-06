@@ -4,6 +4,7 @@
   import { onMount, tick } from 'svelte'
   import { shell } from '../dialogShell'
   import { yoloSandboxOffNotice } from '../launch/yoloWording'
+  import { heldLine } from '../sessionStatus'
 
   // Switch a running agent session between Gaffer and the agent's TUI: what happens on the machine, what is not
   // kept, and (to Gaffer, when the machine answers that the folder has plugins) the folder-trust confirmation.
@@ -15,6 +16,7 @@
     sandboxOff = false,
     model = '',
     factory = false,
+    held = false,
     onconfirm,
     oncancel,
   }: {
@@ -30,6 +32,8 @@
     model?: string
     /** The session is a Factory worker: the Factory follows it, and a switch stops that. */
     factory?: boolean
+    /** The chat's turn ended with work it started still running: how many tasks, or true when only that there is some. */
+    held?: number | boolean
     onconfirm: (trust: boolean) => void
     oncancel: () => void
   } = $props()
@@ -60,6 +64,7 @@
     <h2 id={titleId}>Switch to {to === 'chat' ? target : `the ${target}`}?</h2>
     <p id={`${titleId}-body`}>reet stops {to === 'chat' ? `the ${from}` : from} and starts {to === 'chat' ? target : `the ${target}`} on {machine}, on the same conversation in the same folder.</p>
     <ul class="terms">
+      {#if held}<li class="held">{heldLine(held)}</li>{/if}
       <li>One process is stopped and another started: anything the agent was doing in {to === 'chat' ? `the ${from}` : from} is stopped with it.</li>
       {#if to === 'chat'}
         <li>Terminal scrollback is not kept. Gaffer rebuilds the conversation from the agent's history.</li>
@@ -98,6 +103,7 @@
   h2 { margin: 0; font: 600 1.5rem/1.15 var(--serif); letter-spacing: -0.02em; text-wrap: balance; }
   p { margin: 10px 0 0; color: var(--muted); }
   .terms { margin: 16px 0 0; padding: 12px 0 0 20px; border-top: 1px solid var(--line); display: grid; gap: 8px; color: var(--muted); font-size: 0.875rem; list-style: disc; }
+  .terms .held { color: var(--ink); font-weight: 500; }
   .trust { margin-top: 16px; padding: 12px 14px; border: 1px solid var(--warn); border-radius: 10px; background: color-mix(in srgb, var(--warn) 8%, transparent); }
   .trust .warn { margin: 0; display: flex; gap: 8px; align-items: flex-start; color: var(--ink); font-weight: 500; }
   .trust .mark { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border: 1px solid var(--warn); border-radius: 50%; color: var(--warn); font-size: 0.875rem; font-weight: 700; }

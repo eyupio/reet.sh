@@ -265,25 +265,22 @@ func TestSwapRefusedWhileTurnRunning(t *testing.T) {
 	}
 }
 
-func TestSwapRefusedWhileTheEndedTurnLeftWorkRunning(t *testing.T) {
+// Work an ended turn left running does not hold a swap back: the person was told it will stop and confirmed.
+func TestSwapGoesThroughWhileTheEndedTurnLeftWorkRunning(t *testing.T) {
 	h, proc, _ := testChatHost(t)
 	sw, shells := openSwapChat(t, h)
 	held := &heldChat{fakeChat: proc, held: 1}
 	h.sup.mu.Lock()
 	h.sup.sessions[swapSession].process = held
 	h.sup.mu.Unlock()
-	if h.idle(swapSession) {
-		t.Fatal("a chat holding work its turn left running reads as idle")
-	}
-	if _, err := sw.swap(t.Context(), "request-swap-000001", swapSession, toTerminal(h.sup.opts.Home)); !errors.Is(err, terminalhost.ErrOperationConflict) {
-		t.Fatalf("err = %v", err)
-	}
-	if shells.createCount() != 0 {
-		t.Fatal("a terminal was started")
-	}
-	held.held = 0
 	if !h.idle(swapSession) {
-		t.Fatal("a chat whose held work ended still blocks the swap")
+		t.Fatal("a chat holding work its turn left running reads as busy")
+	}
+	if _, err := sw.swap(t.Context(), "request-swap-000001", swapSession, toTerminal(h.sup.opts.Home)); err != nil {
+		t.Fatalf("swap over held work: %v", err)
+	}
+	if shells.createCount() != 1 {
+		t.Fatal("no terminal was started")
 	}
 }
 

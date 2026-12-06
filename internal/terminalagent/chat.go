@@ -1091,8 +1091,8 @@ func (s *chatSupervisor) ended(cs *chatSession, code int) {
 func (h *chatHost) close() { h.sup.detach(h) }
 
 // idle reports whether a running chat has nothing in flight: no turn, no
-// approval, no question waiting on the person and no work an ended turn left
-// running. Only an idle chat may be swapped to a terminal.
+// approval and no question waiting on the person. Only an idle chat may be
+// swapped to a terminal.
 func (h *chatHost) idle(sessionID string) bool {
 	h.sup.mu.Lock()
 	defer h.sup.mu.Unlock()
@@ -1103,15 +1103,7 @@ func (h *chatHost) idle(sessionID string) bool {
 // idleLocked is idle for a session the caller holds the supervisor lock for.
 func idleLocked(cs *chatSession) bool {
 	return cs.state == terminalproto.Running && cs.process != nil && !cs.busy && !cs.changing && !cs.quiet &&
-		len(cs.pending) == 0 && len(cs.questions) == 0 && !cs.process.Working() && !holdsWork(cs.process)
-}
-
-// holdsWork reports whether an ended turn left tool calls running: a swap would stop them.
-func holdsWork(p chatProcess) bool {
-	c, ok := p.(interface {
-		Controls() terminalproto.ACPControls
-	})
-	return ok && c.Controls().Background > 0
+		len(cs.pending) == 0 && len(cs.questions) == 0 && !cs.process.Working()
 }
 
 // forget drops an ended chat's receipt, and the request ids that name it, so

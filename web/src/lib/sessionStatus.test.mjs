@@ -62,6 +62,13 @@ test('a chat whose turn ended with work still running keeps the working colour, 
   assert.equal(statusLabel('waiting', true), 'Waiting')
 })
 
+test('the switch dialog names the held work, by count when the chat has it', () => {
+  const { heldLine } = await_module
+  assert.equal(heldLine(1), '1 task the agent started in the background is still running, and will stop.')
+  assert.equal(heldLine(3), '3 tasks the agent started in the background are still running, and will stop.')
+  assert.equal(heldLine(true), 'Work the agent started in the background is still running, and will stop.')
+})
+
 test('reet stopping waiting reads as its own outcome, with how long ago the turn ended and when the wait stops', () => {
   const { stoppedWaiting, turnEndedAgo, stopsWaitingIn } = await_module
   assert.equal(stoppedWaiting(session({ attention: 'finished', attentionSource: 'chat', chatStatus: 'unwatched' })), true)

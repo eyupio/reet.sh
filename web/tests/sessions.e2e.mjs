@@ -1409,15 +1409,30 @@ try {
  // Which interface a session is in: one mark, the word Chat or Terminal, beside its name in the Sessions list, the workspace's
  // sessions panel and Home's list. A plain shell has none. It never moves the name off a row or the page sideways.
  if (run('every list says whether a session is a chat or a terminal')) {
+  const LONG = 'Rework the whole session list so a very long title keeps its mark in view on a phone, and again on a desktop where the row is wide, so that the name has to clip with an ellipsis'
   for (const [width,height,theme,touch] of [[1280,900,'light',false],[390,844,'dark',true]]) {
    const phone = width <= 650
-   const {context,page,errors} = await open({width,height,theme,touch,sessions:[...sessions(), ...opencodeSessions()],machines:switchMachines(),chat:true,sessionFocus:phone ? false : 'default'})
+   const long = session('sl','a1',LONG,4*MIN,{tool:'opencode',structured:true,acpSessionId:'ses_long',attention:'quiet',attentionSource:'chat'})
+   const {context,page,errors} = await open({width,height,theme,touch,sessions:[...sessions(), ...opencodeSessions(), long],machines:switchMachines(),chat:true,sessionFocus:phone ? false : 'default'})
    const noSideways = async where => expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${where} at ${width}px does not scroll sideways`).toBe(true)
+   const TITLES = {Chat:'This session is a chat', Terminal:'This session is the agent’s own terminal'}
    const marked = async (row, word, where) => {
     await expect(row.locator('.iface'), `${where}: ${word} mark`).toHaveText(word)
     await expect(row.locator('.iface')).toBeVisible()
+    await expect(row.locator('.iface')).toHaveAttribute('title', TITLES[word])
     const [mark, line] = [await row.locator('.iface').boundingBox(), await row.boundingBox()]
     expect(mark.x + mark.width, `${where}: mark inside the row at ${width}px`).toBeLessThanOrEqual(line.x + line.width + 1)
+   }
+   // A long title clips with an ellipsis; the mark sits beside the clipping element, whole and in view, never inside it.
+   const besideName = async (row, name, where) => {
+    const title = row.locator(name), mark = row.locator('.iface')
+    expect(await title.evaluate(el => el.scrollWidth > el.clientWidth), `${where}: the long title is clipped at ${width}px`).toBe(true)
+    expect(await mark.evaluate(el => !el.closest('.title, .ended-name')), `${where}: the mark is not inside the clipped name`).toBe(true)
+    const [t, m] = [await title.boundingBox(), await mark.boundingBox()]
+    expect(m.x, `${where}: the mark starts after the name's box at ${width}px`).toBeGreaterThanOrEqual(t.x + t.width - 1)
+    expect(m.width, `${where}: the mark keeps its width at ${width}px`).toBeGreaterThan(30)
+    const line = await row.boundingBox()
+    expect(m.x + m.width, `${where}: the whole mark is inside the row at ${width}px`).toBeLessThanOrEqual(line.x + line.width + 1)
    }
    // The Sessions list.
    await page.goto(`${base}/sessions?view=list`)
@@ -1436,7 +1451,19 @@ try {
    if (await more.count()) await more.click()
    await marked(flight.locator('li[data-status]').filter({hasText:'Chat about the store'}), 'Chat', 'Home')
    await marked(flight.locator('li[data-status]').filter({hasText:'Refactor the store layer'}), 'Terminal', 'Home')
+   const longHome = flight.locator('li[data-status]').filter({hasText:LONG})
+   await marked(longHome, 'Chat', 'Home')
+   await besideName(longHome, '.title', 'Home')
+   await expect(longHome.getByRole('link').first()).toHaveAccessibleName(new RegExp(`^${LONG}\\s+Chat\\s`))
    await noSideways('Home')
+   // The card a Home row shows on hover says it too, in the line that names the agent.
+   if (!phone) {
+    await flight.locator('li[data-status]').filter({hasText:'Refactor the store layer'}).getByRole('link').hover()
+    await expect(page.locator('.session-card-pop .agent .iface')).toHaveText('Terminal')
+    await flight.locator('li[data-status]').filter({hasText:'Chat about the store'}).getByRole('link').hover()
+    await expect(page.locator('.session-card-pop .agent .iface')).toHaveText('Chat')
+    await page.mouse.move(0, 0)
+   }
    // The workspace's sessions panel, docked on a desktop and a drawer on a phone; its row's name says it too.
    await page.goto(`${base}/sessions?agent=a1&session=s9`)
    if (phone) await page.locator('.workspace-actions').getByRole('button',{name:/^(Sessions|Show sessions)/}).click()
@@ -1446,6 +1473,15 @@ try {
    await expect(side.locator('button.session-row').filter({hasText:'Chat about the store'})).toHaveAccessibleName(/, chat, /)
    await expect(side.locator('button.session-row strong').filter({hasText:'Chat about the store'})).toHaveText('Chat about the store')
    await noSideways('Sessions panel')
+   // The resume list on the workspace screen with nothing chosen.
+   await page.goto(`${base}/sessions?view=terminal`)
+   const resume = page.getByLabel('Running sessions')
+   await marked(resume.getByRole('button').filter({hasText:'Chat about the store'}), 'Chat', 'Resume list')
+   await marked(resume.getByRole('button').filter({hasText:'Refactor the store layer'}), 'Terminal', 'Resume list')
+   const longResume = resume.getByRole('button').filter({hasText:LONG})
+   await marked(longResume, 'Chat', 'Resume list')
+   await besideName(longResume, '.ended-name', 'Resume list')
+   await noSideways('Resume list')
    expect(errors).toEqual([])
    await context.close()
   }

@@ -6,6 +6,7 @@
   import { projectColourHex } from '../projectColour'
   import { toolName } from '../agentLaunch'
   import { modelLabel } from '../models'
+  import InterfaceMark from '../sessions/InterfaceMark.svelte'
   import { chatUsageView } from '../chatUsage'
   import { chatUsages, rememberChatUsage } from '../chatUsageStore'
 
@@ -53,7 +54,7 @@
   <p class="where">{project ? `${project} · ` : ''}{host}{#if session.worktreeBranch}{' · '}<code>{session.worktreeBranch}</code>{/if}</p>
   <p class="age">{['running', 'creating', 'end_requested'].includes(session.state) ? `Running for ${shortAge(Math.max(0, serverNow - session.createdAt))}` : `Changed ${shortAge(Math.max(0, serverNow - session.updatedAt))} ago`}</p>
   {#if session.tool || session.model}
-    <p class="agent">{toolName(session.tool)}{session.model ? ` · ${modelLabel(session.model)}` : ''}</p>
+    <p class="agent">{toolName(session.tool)}{session.model ? ` · ${modelLabel(session.model)}` : ''}{' '}<InterfaceMark {session} /></p>
   {/if}
   {#if usage}<p class="usage" class:low={usage.low}>Usage: {usage.label}</p>{/if}
   <dl class="resources">

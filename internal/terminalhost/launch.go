@@ -117,6 +117,12 @@ func launchArgv(in terminalproto.Create, lookPath func(string) (string, error), 
 		}
 		argv = append(argv, args...)
 	}
+	if in.Provider != "" {
+		if p.providerFlag == "" {
+			return nil, ErrLaunchOptionUnsupported
+		}
+		argv = append(argv, p.providerFlag, in.Provider)
+	}
 	if in.Model != "" {
 		if p.modelFlag == "" {
 			return nil, ErrLaunchOptionUnsupported

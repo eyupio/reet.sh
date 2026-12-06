@@ -61,7 +61,12 @@ func (r *agentReq) checkFeatures() (answered bool, err error) {
 			r.reply.Body = terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}
 			return true, r.send(callCtx, r.reply)
 		}
-		if create.Provider != "" && !features.Has(terminalproto.ACPProviderFeature) {
+		// A chat's source needs acp-provider-v1, a terminal session's terminal-provider-v1.
+		providerFeature := terminalproto.TerminalProviderFeature
+		if create.Structured {
+			providerFeature = terminalproto.ACPProviderFeature
+		}
+		if create.Provider != "" && !features.Has(providerFeature) {
 			r.reply.Body = terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}
 			return true, r.send(callCtx, r.reply)
 		}

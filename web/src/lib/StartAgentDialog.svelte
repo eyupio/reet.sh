@@ -12,7 +12,7 @@
  import type { TerminalPrompt } from './terminal/api'
  import { suggestedAgent, suggestedOptions } from './terminal/prompts'
  import { CATALOGUE } from './catalogue'
- import { launchEfforts, effortHelp, launchSource } from './terminal/launchOptions'
+ import { launchEfforts, effortHelp, launchSource, terminalSource } from './terminal/launchOptions'
  import { chatAdapterHint, chatAdapterInstall, HINTED_TOOLS } from './chatAdapter'
  import { accountFor, startHint, type MachineAccounts } from './agentAccounts'
  import { machineAccounts, machineSkills } from './terminal/api'
@@ -163,9 +163,10 @@
  })
  const signInHint = $derived(machine && signIns?.agentId === machine.agentId && chosenTool ? startHint(accountFor(signIns.answer, chosenTool), toolName(chosenTool), machine.host) : '')
  const availableAgents = $derived(choices.filter(c => c.available).map(c => c.id))
- // A Cline chat on a machine that negotiated acp-provider-v1 can start on a chosen billing source. The default model follows
- // the saved default source, so the chosen source feeds the defaults below.
- const sourceShown = $derived(chosenTool === 'cline' && structured && !!machine?.capabilities?.acpProvider)
+ // A Cline chat on a machine that negotiated acp-provider-v1, or its TUI on one that negotiated terminal-provider-v1, can
+ // start on a chosen billing source. The default model follows the saved default source, so the chosen source feeds the
+ // defaults below.
+ const sourceShown = $derived(chosenTool === 'cline' && !!(structured ? machine?.capabilities?.acpProvider : machine?.capabilities?.terminalProvider))
  // A source reet has no label for still applies: a chat's star saves whatever id Cline reports, and this dialog cannot know
  // what the machine's Cline offers, so a saved id is shown as given. Cline's own refusal at launch is the one that says no.
  const sourceOffered = $derived(sourceOptions({ saved: accountDefaults?.defaultClineSource ?? '' }))
@@ -361,7 +362,8 @@
  function cancelYolo() { yoloOpen = false; yoloChosen = false; void focusAfter(() => yoloRadio) }
  function startYolo() { if (!yoloCanStart(yoloGateList)) return; yoloChosen = true; yoloOpen = false; edited() }
  // While a request is held, the line says what was asked for, not what the current machine list would offer.
- const sentence = $derived(operation ? launchSentence(operation.launch.tool, operation.launch.dir ?? '', operation.host, !!operation.launch.prompt, !!operation.launch.structured, operation.launch.provider ?? '') : machine && chosenTool ? launchSentence(chosenTool, dir, machine.host, prompt !== '', structured, launchSource(chosenTool, structured, machine.capabilities, chosenSource)) : '')
+ const launchProvider = $derived(launchSource(chosenTool, structured, machine?.capabilities, chosenSource) || terminalSource(chosenTool, structured, machine?.capabilities, chosenSource))
+ const sentence = $derived(operation ? launchSentence(operation.launch.tool, operation.launch.dir ?? '', operation.host, !!operation.launch.prompt, !!operation.launch.structured, operation.launch.provider ?? '') : machine && chosenTool ? launchSentence(chosenTool, dir, machine.host, prompt !== '', structured, launchProvider) : '')
 
  // The machine's list follows the machine and agent. A read failure is a status line: suggestions, Other and Start stay.
  function failedModels(tool: string, sentence: string, previous: MachineModels | null): MachineModels {
@@ -656,8 +658,7 @@
    if (structured) { launch.structured = true; if (chatNeedsTrust(chosenTool)) launch.trust = true }
    if (model) launch.model = model
    if (effort) launch.effort = effort as NonNullable<LaunchRequest['effort']>
-   const provider = launchSource(chosenTool, structured, machine?.capabilities, chosenSource)
-   if (provider) launch.provider = provider
+   if (launchProvider) launch.provider = launchProvider
    if (dir) launch.dir = dir
    if (prompt) launch.prompt = prompt
    if (yoloChosen && !yoloWhy) launch.yolo = true

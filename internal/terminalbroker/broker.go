@@ -1157,7 +1157,7 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		// check, so it is never answered with "update reet".
 		badEffort := !in.Structured && !terminalproto.ToolTakesEffortLevel(in.Tool, in.Effort)
 		badModel := in.Model != "" && !terminalproto.ToolTakesModel(in.Tool)
-		badProvider := in.Provider != "" && !(in.Structured && terminalproto.ToolTakesProvider(in.Tool))
+		badProvider := in.Provider != "" && !(in.Structured && terminalproto.ToolTakesProvider(in.Tool) || !in.Structured && terminalproto.ToolTakesTerminalProvider(in.Tool))
 		badChatEffort := in.Structured && in.Effort != "" && !terminalproto.ChatTakesEffort(in.Tool)
 		if badEffort || badModel || badProvider || badChatEffort {
 			return store.TerminalSession{}, false, ErrLaunchOptionUnsupported
@@ -1173,9 +1173,10 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		if needsStartOptions && !caps.Capabilities.ACPStartOptions {
 			return store.TerminalSession{}, false, ErrLaunchOptionNeedsReet
 		}
-		// A provider is a Cline chat's billing source. It is sent only to a
-		// machine that negotiated acp-provider-v1, and only for a chat.
-		if in.Provider != "" && !caps.Capabilities.ACPProvider {
+		// A provider is a Cline session's billing source. A chat sends it only to
+		// a machine that negotiated acp-provider-v1, a terminal session only to
+		// one that negotiated terminal-provider-v1; an older one refuses it.
+		if in.Provider != "" && !(in.Structured && caps.Capabilities.ACPProvider || !in.Structured && caps.Capabilities.TerminalProvider) {
 			return store.TerminalSession{}, false, ErrLaunchOptionNeedsReet
 		}
 		// A level beyond low, medium and high goes only to a machine that

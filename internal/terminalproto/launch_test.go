@@ -300,26 +300,32 @@ func TestLargestPromptFitsTheControlFrame(t *testing.T) {
 	}
 }
 
-func TestCreateProviderIsAClineChatOnly(t *testing.T) {
+func TestCreateProviderIsAClineOnly(t *testing.T) {
 	create := func(tool string, structured bool, provider string) Create {
 		return Create{Title: "Review", Cols: 100, Rows: 30, Tool: tool, Structured: structured, Provider: provider}
 	}
 	if err := create("cline", true, "cline-pass").Validate(); err != nil {
 		t.Fatalf("a Cline chat with a source was refused: %v", err)
 	}
+	// The Cline TUI takes the same provider id as -P/--provider.
+	if err := create("cline", false, "cline-pass").Validate(); err != nil {
+		t.Fatalf("a Cline terminal session with a source was refused: %v", err)
+	}
 	for _, tool := range []string{"cline", "codex", "claude"} {
 		if err := create(tool, true, "").Validate(); err != nil && tool == "cline" {
 			t.Fatalf("an empty provider was refused: %v", err)
 		}
 	}
-	if create("codex", true, "cline-pass").Validate() == nil {
-		t.Fatal("a provider was accepted for another agent")
+	for _, structured := range []bool{true, false} {
+		if create("codex", structured, "cline-pass").Validate() == nil {
+			t.Fatalf("a provider was accepted for another agent (structured %v)", structured)
+		}
 	}
-	if create("cline", false, "cline-pass").Validate() == nil {
-		t.Fatal("a provider was accepted for a terminal session")
-	}
-	if create("cline", true, "bad value").Validate() == nil {
+	if create("cline", true, "bad value").Validate() == nil || create("cline", false, "bad value").Validate() == nil {
 		t.Fatal("a provider that fails the model-name rule was accepted")
+	}
+	if create("cline", false, "-P").Validate() == nil {
+		t.Fatal("a provider that reads as a flag was accepted")
 	}
 	if (Create{Title: "Review", Cols: 100, Rows: 30, Provider: "cline"}).Validate() == nil {
 		t.Fatal("a provider was accepted without a tool")
@@ -329,6 +335,26 @@ func TestCreateProviderIsAClineChatOnly(t *testing.T) {
 	}
 	if !ToolTakesProvider("cline") || ToolTakesProvider("codex") || ToolTakesProvider("") {
 		t.Fatal("ToolTakesProvider rule")
+	}
+	if !ToolTakesTerminalProvider("cline") || ToolTakesTerminalProvider("codex") || ToolTakesTerminalProvider("") {
+		t.Fatal("ToolTakesTerminalProvider rule")
+	}
+}
+
+func TestTerminalProviderCapabilityNeedsItsFeatureAndLaunch(t *testing.T) {
+	c := Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "dev", TerminalEnabled: true, TerminalControl: true, Launch: true, AgentsV2: true, TerminalProvider: true, Readiness: Ready}
+	if c.ValidateFor(LaunchFeature+","+AgentsFeature) == nil {
+		t.Fatal("a terminal provider was advertised on a connection that did not negotiate it")
+	}
+	if err := c.ValidateFor(LaunchFeature + "," + AgentsFeature + "," + TerminalProviderFeature); err != nil {
+		t.Fatal(err)
+	}
+	if !SupportsTerminalProvider("a,"+TerminalProviderFeature) || SupportsTerminalProvider("a,"+ACPProviderFeature) {
+		t.Fatal("feature token not recognised")
+	}
+	c.Launch = false
+	if c.Validate() == nil {
+		t.Fatal("a terminal provider was accepted without launch")
 	}
 }
 

@@ -18,8 +18,10 @@ type ModelList struct {
 // Preset is connector-owned data. No controller-supplied command line is used.
 // DisabledReason keeps unconfirmed commands unavailable even when installed.
 type Preset struct {
-	ID, Name, Binary   string
-	ModelFlag          string
+	ID, Name, Binary string
+	ModelFlag        string
+	// ProviderFlag takes a provider id (a Cline source), when the CLI has one.
+	ProviderFlag       string
 	PromptPositional   bool
 	PromptFlag         string
 	EffortArgs         map[string][]string
@@ -68,7 +70,7 @@ var Catalogue = []Preset{
 	{ID: "opencode", Name: "OpenCode", Binary: "opencode", ModelFlag: "--model", PromptFlag: "--prompt", YoloArgs: []string{"--auto"}, ResumeArgs: []string{"--continue"}, SessionArgs: []string{"--session"}, ACP: "native", ModelList: &ModelList{Argv: []string{"models"}, Env: []string{"OPENCODE_DISABLE_AUTOUPDATE=1", "NO_COLOR=1", "LANG=C.UTF-8", "CI=1"}}},
 	{ID: "pi", Name: "Pi", Binary: "pi", DisabledReason: "This CLI has no built-in approval policy for tool execution."},
 	{ID: "cursor", Name: "Cursor Agent", Binary: "cursor-agent", DisabledReason: "CLI help and permission defaults have not been confirmed."},
-	{ID: "cline", Name: "Cline", Binary: "cline", ModelFlag: "--model", PromptPositional: true, YoloArgs: []string{"--yolo", "--tui"}, SafeArgs: []string{"--auto-approve", "false", "--tui"}, SessionArgs: []string{"--id"}, EffortArgs: map[string][]string{"low": {"--thinking", "low"}, "medium": {"--thinking", "medium"}, "high": {"--thinking", "high"}, "xhigh": {"--thinking", "xhigh"}}, ACP: "native"},
+	{ID: "cline", Name: "Cline", Binary: "cline", ModelFlag: "--model", ProviderFlag: "--provider", PromptPositional: true, YoloArgs: []string{"--yolo", "--tui"}, SafeArgs: []string{"--auto-approve", "false", "--tui"}, SessionArgs: []string{"--id"}, EffortArgs: map[string][]string{"low": {"--thinking", "low"}, "medium": {"--thinking", "medium"}, "high": {"--thinking", "high"}, "xhigh": {"--thinking", "xhigh"}}, ACP: "native"},
 	{ID: "antigravity", Name: "Google Antigravity (AGY)", Binary: "agy", ModelFlag: "--model", PromptFlag: "--prompt-interactive", YoloArgs: []string{"--dangerously-skip-permissions"}, SessionArgs: []string{"--conversation"}, EffortArgs: map[string][]string{"low": {"--effort", "low"}, "medium": {"--effort", "medium"}, "high": {"--effort", "high"}, "xhigh": {"--effort", "xhigh"}, "max": {"--effort", "max"}}, ACP: "native"},
 	{ID: "copilot", Name: "GitHub Copilot", Binary: "copilot", ModelFlag: "--model", PromptFlag: "--interactive", SafeArgs: []string{"--no-auto-update"}, YoloArgs: []string{"--allow-all", "--no-auto-update"}, EffortArgs: map[string][]string{"low": {"--reasoning-effort", "low"}, "medium": {"--reasoning-effort", "medium"}, "high": {"--reasoning-effort", "high"}, "xhigh": {"--reasoning-effort", "xhigh"}, "max": {"--reasoning-effort", "max"}}},
 }
@@ -76,6 +78,7 @@ var Catalogue = []Preset{
 // launchPreset is a private execution view of the confirmed catalogue rows.
 type launchPreset struct {
 	binary, modelFlag, promptFlag  string
+	providerFlag                   string
 	effortArgs                     map[string][]string
 	safeArgs, yoloArgs, resumeArgs []string
 	sessionArgs                    []string
@@ -89,7 +92,7 @@ var launchPresets = func() map[string]launchPreset {
 		if p.DisabledReason != "" {
 			continue
 		}
-		out[p.ID] = launchPreset{binary: p.Binary, modelFlag: p.ModelFlag, promptFlag: p.PromptFlag, effortArgs: p.EffortArgs, safeArgs: p.SafeArgs, yoloArgs: p.YoloArgs, resumeArgs: p.ResumeArgs, sessionArgs: p.SessionArgs, optionsFloor: p.OptionsFloor, modelList: p.ModelList}
+		out[p.ID] = launchPreset{binary: p.Binary, modelFlag: p.ModelFlag, providerFlag: p.ProviderFlag, promptFlag: p.PromptFlag, effortArgs: p.EffortArgs, safeArgs: p.SafeArgs, yoloArgs: p.YoloArgs, resumeArgs: p.ResumeArgs, sessionArgs: p.SessionArgs, optionsFloor: p.OptionsFloor, modelList: p.ModelList}
 	}
 	return out
 }()

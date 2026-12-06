@@ -1,6 +1,7 @@
 // Start an agent, Cline: the billing source beside the model. It appears for a Cline chat on a machine that negotiated
-// acp-provider-v1, opens on the saved default source, is sent only when chosen, can be saved as the default, and a saved
-// source Cline no longer offers never blocks Start. The default model follows the saved source.
+// acp-provider-v1 (or, for its terminal session, terminal-provider-v1), opens on the saved default source, is sent only when
+// chosen, can be saved as the default, and a saved source Cline no longer offers never blocks Start. The default model
+// follows the saved source.
 import { chromium, expect } from '@playwright/test'
 import { active, openWorkspace } from './helpers/workspace.mjs'
 
@@ -135,6 +136,42 @@ try {
   await start(dialog)
   await page.waitForURL(new RegExp(`session=${S}`))
   expect(state.create.provider).toBeUndefined()
+
+  // A Cline TUI session takes a source only from a machine that negotiated terminal-provider-v1: acp-provider-v1 is for
+  // the chat, and an older connector refuses a provider on a terminal session.
+  const asTerminal = async dialog => { await dialog.getByRole('combobox', { name: 'Session', exact: true }).selectOption('terminal'); return dialog }
+  machine.capabilities.acpProvider = true
+  dialog = await asTerminal(await openDialog())
+  await expect(sourceOf(dialog)).toHaveCount(0)
+  await start(dialog)
+  await page.waitForURL(new RegExp(`session=${S}`))
+  expect(state.create.provider).toBeUndefined()
+  expect(state.create.structured).toBeUndefined()
+
+  machine.capabilities.terminalProvider = true
+  dialog = await asTerminal(await openDialog())
+  await expect(sourceOf(dialog)).toBeVisible()
+  await expect(sourceOf(dialog)).toHaveValue('')
+  await sourceOf(dialog).selectOption('cline-pass')
+  await expect(dialog.getByText('Starts Cline using ClinePass in', { exact: false })).toBeVisible()
+  await start(dialog)
+  await page.waitForURL(new RegExp(`session=${S}`))
+  expect(state.create).toMatchObject({ tool: 'cline', provider: 'cline-pass' })
+  expect(state.create.structured).toBeUndefined()
+
+  // A saved default opens the TUI dialog on that source too, and Cline's own choice sends none.
+  savedSource = 'cline-pass'
+  dialog = await asTerminal(await openDialog())
+  await expect(sourceOf(dialog)).toHaveValue('cline-pass')
+  await sourceOf(dialog).selectOption('')
+  await start(dialog)
+  await page.waitForURL(new RegExp(`session=${S}`))
+  expect(state.create.provider).toBeUndefined()
+
+  // A machine with terminal-provider-v1 alone offers no source for the chat.
+  machine.capabilities.acpProvider = false
+  dialog = await openDialog()
+  await expect(sourceOf(dialog)).toHaveCount(0)
 
   expect(errors).toEqual([])
   console.log('Start an agent Cline source passed.')

@@ -197,6 +197,9 @@ type Capabilities struct {
 	// EffortLevels is set on a connection that negotiated effort-levels-v1:
 	// a terminal launch may then carry a level beyond low, medium and high.
 	EffortLevels bool `json:"effortLevels,omitempty"`
+	// TerminalProvider is set on a connection that negotiated terminal-provider-v1:
+	// a terminal launch of an agent whose preset maps a provider may then carry one.
+	TerminalProvider bool `json:"terminalProvider,omitempty"`
 	// ACPProvider is set on a connection that negotiated acp-provider-v1 and
 	// live controls: the connector may report a provider setting and take a
 	// provider on a structured Cline create.
@@ -311,6 +314,9 @@ func (c Capabilities) Validate() error {
 	if c.EffortLevels {
 		features = append(features, EffortLevelsFeature)
 	}
+	if c.TerminalProvider {
+		features = append(features, TerminalProviderFeature)
+	}
 	if c.ACPProvider {
 		features = append(features, ACPProviderFeature)
 	}
@@ -422,6 +428,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if c.EffortLevels && !(SupportsEffortLevels(features) && c.Launch) {
+		return ErrInvalid
+	}
+	if c.TerminalProvider && !(SupportsTerminalProvider(features) && c.Launch && c.AgentsV2) {
 		return ErrInvalid
 	}
 	validProvider := SupportsACPProvider(features) && c.ACPLiveControls
@@ -728,9 +737,10 @@ type Create struct {
 	// naming GitHub's own branch (origin/<base>) to the machine.
 	PullLatest string `json:"-"`
 	Effort     string `json:"effort,omitempty"`
-	// Provider is the billing source a structured Cline chat starts on (a
-	// provider id Cline reports). Empty keeps Cline's own choice. It is only
-	// sent to a connector that negotiated acp-provider-v1.
+	// Provider is the billing source a Cline session starts on (a provider id
+	// Cline reports). Empty keeps Cline's own choice. A chat's is only sent to
+	// a connector that negotiated acp-provider-v1, a terminal session's only to
+	// one that negotiated terminal-provider-v1.
 	Provider string `json:"provider,omitempty"`
 	Yolo     bool   `json:"yolo,omitempty"`
 	// Resume continues the agent's last conversation in Dir. It is offered

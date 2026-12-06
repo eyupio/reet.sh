@@ -49,10 +49,11 @@ comparable struct and `omitempty` keeps a plain create unchanged. They are named
 | --- | --- | --- |
 | `tool` | Tool id | One of `claude`, `codex`, `opencode`; `cline`, `antigravity` and `copilot` under `agents-v2`. `gemini` is retired and refused like any unknown tool |
 | `model` | Model id, optional | 1 to 100 bytes; letters, digits and `. _ : / @ + -`; the first character must be a letter or digit |
+| `provider` | Billing source, optional | A provider id written like a model id. Only for Cline, and only to a connector that negotiated `terminal-provider-v1`, which the controller sends to a machine that reports `terminalProvider`; an older connector refuses the field as invalid. It becomes `--provider <id>` ahead of `--model`. Cline 3.0.74's captured help lists `-P, --provider <id>` (default `cline`) but not which ids the TUI accepts |
 | `dir` | Folder, optional | Absolute; at most 4,096 bytes; valid UTF-8; no control characters |
 | `prompt` | Opening prompt, optional | At most 8,000 bytes; valid UTF-8; no control characters except newline; must not begin with `-` |
 
-`model`, `dir` or `prompt` without `tool` is refused. Strict decoding is
+`model`, `provider`, `dir` or `prompt` without `tool` is refused. Strict decoding is
 unchanged: an unknown field is refused. The controller and the connector both
 validate; the connector validates again before it starts anything.
 

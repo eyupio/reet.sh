@@ -66,6 +66,7 @@ type AgentConfig struct {
 	antigravityACP     bool
 	copilot            bool
 	effortLevels       bool
+	terminalProvider   bool
 	worktree           bool
 	browse             bool
 	branches           bool
@@ -1114,6 +1115,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.antigravityACP = cfg.antigravity && terminalproto.SupportsAntigravityACP(advertised)
 	cfg.copilot = cfg.agentsV2 && terminalproto.SupportsCopilot(advertised)
 	cfg.effortLevels = cfg.agentsV2 && terminalproto.SupportsEffortLevels(advertised)
+	cfg.terminalProvider = cfg.agentsV2 && terminalproto.SupportsTerminalProvider(advertised)
 	cfg.worktree = terminalproto.SupportsWorktree(advertised)
 	cfg.browse = terminalproto.SupportsBrowse(advertised)
 	cfg.branches = terminalproto.SupportsBranches(advertised)
@@ -1231,6 +1233,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.effortLevels {
 		features = append(features, terminalproto.EffortLevelsFeature)
+	}
+	if cfg.terminalProvider {
+		features = append(features, terminalproto.TerminalProviderFeature)
 	}
 	if cfg.launch {
 		features = append(features, terminalproto.LaunchFeature)
@@ -1593,11 +1598,13 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		// Only on a connection that negotiated effort-levels-v1: an older
 		// controller's strict decoder would refuse the field.
 		EffortLevels: launch && cfg.effortLevels,
-		Yolo:         launch && cfg.agentsV2 && enabled && cfg.yoloAllowed,
-		OSVersion:    reportedOSVersion(cfg.agentsV2),
-		Tools:        tools,
-		Worktree:     worktree,
-		Browse:       cfg.browse && control && enabled && cfg.browseAllowed,
+		// Likewise only on a connection that negotiated terminal-provider-v1.
+		TerminalProvider: launch && cfg.terminalProvider,
+		Yolo:             launch && cfg.agentsV2 && enabled && cfg.yoloAllowed,
+		OSVersion:        reportedOSVersion(cfg.agentsV2),
+		Tools:            tools,
+		Worktree:         worktree,
+		Browse:           cfg.browse && control && enabled && cfg.browseAllowed,
 		// Only on a connection that negotiated browse-v1: an older
 		// controller's strict decoder would refuse the field.
 		BrowseOff:       cfg.browse && control && enabled && !cfg.browseAllowed,

@@ -529,7 +529,7 @@
     if (splitting) return refuse('Another split is still opening. Try again in a moment.')
     const host = on?.host ?? p.host
     if (ids.length >= MAX_PANES) return refuse('A tab holds at most nine panes.')
-    if (split && !split.roomFor(p.id, dir)) return refuse("There isn't room to split this pane in that direction.")
+    if (split && !split.roomFor(p.id, dir)) return refuse(on ? "There isn't room to split this pane in that direction." : "There isn't room to split this pane.")
     const limit = limited(host)
     if (limit) return refuse(limitSentence(limit, host))
     splitting = true

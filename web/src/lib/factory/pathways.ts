@@ -123,7 +123,7 @@ export function pathwayProblems(p: Pathway, shelf: PathwaySkill[] | null): { pat
     if (skills.length > MAX_STAGE_SKILLS) add('skills', `A stage can have up to ${MAX_STAGE_SKILLS} skills.`)
     else if (new Set(skills).size < skills.length) add('skills', 'Each skill can be on a stage once.')
     else if (shelf) {
-      for (const id of skills) if (!shelf.some(s => s.id === id)) add('skills', `The skill ${id} is no longer available. Remove it.`)
+      for (const id of skills) if (!shelf.some(s => s.id === id)) add('skills', `The skill ${stage.skillNames?.[id] ?? id} is no longer available. Remove it.`)
       if (guidance(skills, shelf) > MAX_STAGE_GUIDANCE_BYTES) add('skills', OVER)
     }
   })

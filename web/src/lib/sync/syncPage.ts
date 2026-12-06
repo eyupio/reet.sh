@@ -1,4 +1,4 @@
-import type { SkillActivity, SkillWork, SyncMachine } from '../api'
+import type { SkillActivity, SkillReach, SkillWork, SyncMachine } from '../api'
 import { pausedSentence, syncSentence, type Tone } from '../skills/skillsPage'
 
 const MINUTE = 60_000
@@ -74,6 +74,15 @@ export function machineLine(m: SyncMachine, active: number, now = Date.now(), lo
       return { text: `${m.host} runs a newer reet than this controller; update the controller to keep its skills in sync`, tone: 'bad' }
   }
   return { text: 'Checking', tone: 'work' }
+}
+
+/** Which agents a machine's skills reach, as one sentence, and a line for each agent that gets them only in part or not at all. */
+export function reachText(reach: SkillReach[]): { reaches: string; notes: string[] } {
+  const names = reach.filter(r => r.state === 'reached').map(r => r.label)
+  return {
+    reaches: names.length ? `Reaches ${andList(names)}.` : '',
+    notes: reach.filter(r => r.note).map(r => `${r.label}: ${r.note}`),
+  }
 }
 
 export type ActivityGroup = { at: number; name: string; action: string; detail: string; hosts: string[] }

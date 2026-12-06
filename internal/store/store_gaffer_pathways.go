@@ -24,6 +24,9 @@ type GafferPathwayStage struct {
 	Tier   string            `json:"tier,omitempty"`   // set, or Agent is
 	Agent  *GafferStageAgent `json:"agent,omitempty"`  // existing type: tool, model, effort, provider
 	Skills []string          `json:"skills,omitempty"` // skill ids
+	// SkillNames is each skill's name when the pathway was last saved, set by the server, so a skill that has
+	// since gone is named rather than shown as an id.
+	SkillNames map[string]string `json:"skillNames,omitempty"`
 }
 
 type GafferPathway struct {

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -334,5 +335,34 @@ func TestEmptyScanRegistersMachine(t *testing.T) {
 	}
 	if machine.Host != "server" || !machine.Server || machine.Version != "v1.2.3" || machine.OS == "" {
 		t.Fatalf("missing host info: %+v", machine)
+	}
+}
+
+func TestCollectReadsAgentsOwnFolders(t *testing.T) {
+	home := t.TempDir()
+	for _, dir := range []string{".pi/agent/skills", ".gemini/config/skills", ".copilot/skills"} {
+		writeSkill(t, filepath.Join(home, filepath.FromSlash(dir), "mine"))
+	}
+	got := map[string][]string{}
+	for _, env := range CollectScan(home, home, nil, "studio").Envs {
+		got[env.Agent] = env.Skills
+	}
+	for _, agent := range []string{"pi", "antigravity", "copilot"} {
+		if !slices.Equal(got[agent], []string{"mine"}) {
+			t.Fatalf("%s: %v", agent, got[agent])
+		}
+	}
+}
+
+// The folders of Pi, Antigravity and Copilot are read, never written: a backup
+// a person names there is not restored into them.
+func TestJobBackupFoldersLeaveAgentsOwnFoldersAlone(t *testing.T) {
+	home := t.TempDir()
+	for _, f := range jobBackupFolders(agentConfig{Home: home}) {
+		for _, own := range []string{".pi", ".gemini", ".copilot"} {
+			if strings.HasPrefix(f, filepath.Join(home, own)+string(filepath.Separator)) {
+				t.Fatalf("a backup may be restored into %s", f)
+			}
+		}
 	}
 }

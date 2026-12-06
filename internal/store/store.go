@@ -1158,6 +1158,12 @@ func AgentLabel(agent string) string {
 		return "Codex"
 	case "opencode":
 		return "OpenCode"
+	case "pi":
+		return "Pi"
+	case "antigravity":
+		return "Antigravity"
+	case "copilot":
+		return "Copilot"
 	case "agents":
 		return "Shared agents / Codex"
 	case "other":

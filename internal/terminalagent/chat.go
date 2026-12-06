@@ -83,6 +83,9 @@ type chatSession struct {
 	// controller's ring, shedding old output before current approval state.
 	outbox      []terminalproto.ACPEvent
 	outboxBytes int
+	// unannounced is a chat opened from the TUI that no connection has been
+	// told of yet: the next one is told before its buffered replay.
+	unannounced bool
 }
 
 const (
@@ -385,6 +388,18 @@ func (s *chatSupervisor) flush(h *chatHost) {
 			}
 			s.mu.Unlock()
 			return
+		}
+		if cs.unannounced {
+			s.mu.Unlock()
+			if s.announceOn(h.link, cs) != nil {
+				s.mu.Lock()
+				if s.link == h.link {
+					h.link.live = false
+				}
+				s.mu.Unlock()
+				return
+			}
+			continue
 		}
 		cs.outbox = cs.outbox[1:]
 		cs.outboxBytes -= chatEventBytes(event)
@@ -1061,13 +1076,24 @@ func (h *chatHost) end(sessionID string) (terminalproto.SessionChanged, error) {
 func (s *chatSupervisor) announceRunning(cs *chatSession) {
 	s.mu.Lock()
 	link := s.link
+	s.mu.Unlock()
+	if link != nil {
+		_ = s.announceOn(link, cs)
+	}
+}
+
+func (s *chatSupervisor) announceOn(link *chatLink, cs *chatSession) error {
+	s.mu.Lock()
 	acpID := cs.acpID
 	s.mu.Unlock()
-	if link == nil {
-		return
-	}
-	_ = link.send(s.ctx, terminalproto.Message{Version: terminalproto.Version, RequestID: newID(), SessionID: cs.id,
+	err := link.send(s.ctx, terminalproto.Message{Version: terminalproto.Version, RequestID: newID(), SessionID: cs.id,
 		Generation: link.generation, Body: &terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: reportedACP(cs.tool, acpID, link.history), WorktreePath: cs.worktreePath, WorktreeRepo: cs.worktreeRepo}})
+	if err == nil {
+		s.mu.Lock()
+		cs.unannounced = false
+		s.mu.Unlock()
+	}
+	return err
 }
 
 func (s *chatSupervisor) ended(cs *chatSession, code int) {

@@ -26,9 +26,13 @@ What changed.
   stays and the chat record goes; with no terminal, or an ended one, the chat opens. While tmux does not answer it asks
   every 500 ms for as long as the connector runs, keeping the session as it was and holding an end or a switch (the
   controller retries them). When the terminal registry cannot be opened, listed or cleaned it asks for up to 60 s, then
-  leaves the record marked for the next start, three starts in all. Only proof that no terminal can run (terminal
-  never set up, or no tmux binary and no tmux server socket) opens the chat without asking tmux. Nothing is added to
-  the wire and the controller follows the machine through its existing reconcile.
+  leaves the record marked for the next start, three starts in all. Only proof that no terminal can run (terminal never
+  set up, or no tmux binary and no tmux server socket) opens the chat without asking tmux. A chat opened from the TUI is
+  announced (`SessionChanged` running, with its agent session id) before its replay, and on a link that attaches later
+  before anything buffered (`flush`); the controller adopts the row in `Peer.Receive` order (`adoptLateChat`, the same
+  rule the observation loop applies later) when no earlier observation of that session waits, so the replay finds its
+  ring. A chat event for a session nobody announced is still dropped. Nothing is added to the wire and the controller
+  follows the machine through its existing reconcile.
 - **Usage claim.** A machine claims that it reports usage (`acpUsage`) only when its chats send both usage features,
   `acp-usage-v1` and `acp-usage-v2`.
 
@@ -36,7 +40,4 @@ Checked. Each change has a test seen to fail without it (the H4 fix round's test
 the code instead); the whole Go suite and the browser suites that list sessions or open the switch dialog passed on the
 tree of each task.
 
-Not checked. Nothing here ran against a real agent, a real tmux server stopped mid-switch, or a real reboot. A
-TUI-to-chat switch cut short by a restart can open the chat without its earlier messages and without its notice: the
-controller shows a chat's events only once it has adopted the session as a chat, and the connector announces the chat
-before the agent replays without any way to wait for that. The conversation is intact in the agent's own store.
+Not checked. Nothing here ran against a real agent, a real tmux server stopped mid-switch, or a real reboot.

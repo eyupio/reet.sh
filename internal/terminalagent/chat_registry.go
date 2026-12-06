@@ -692,9 +692,13 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 	var restored atomic.Bool
 	restored.Store(fromTUI)
 	if fromTUI {
-		// The controller shows a chat's events only once it has adopted the
-		// row as a chat: announced before the agent starts, it may do so before
-		// the replay. Not guaranteed; a failed start is reported by ended below.
+		// The controller adopts the row as a chat when told before the replay
+		// (internal/terminalbroker Peer.Receive); with no connection yet, the
+		// one that attaches is told first (flush). A failed start is reported by
+		// ended below.
+		s.mu.Lock()
+		cs.unannounced = true
+		s.mu.Unlock()
 		s.announceRunning(cs)
 	}
 	process, err := s.start(startCtx, acpagent.Options{

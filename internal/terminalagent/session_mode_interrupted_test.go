@@ -134,7 +134,9 @@ func restartConnector(t *testing.T, home, layout string, open func() (swapSettle
 		opts.OnEvent(acpagent.Event{Kind: "agent", MessageID: "msg_replayed", Text: "replayed"})
 		return resumedChat{&fakeChat{done: make(chan struct{}, 1), closed: make(chan struct{}), onEvent: opts.OnEvent}, opts.Resume}, nil
 	}
-	sup.attach(ctx, 1, r.out.send, true, true)
+	if !restartDetached {
+		sup.attach(ctx, 1, r.out.send, true, true)
+	}
 	sup.startResume()
 	return r
 }
@@ -144,6 +146,8 @@ func restartConnector(t *testing.T, home, layout string, open func() (swapSettle
 var (
 	restartSocket string
 	restartGate   chan struct{}
+	// restartDetached starts the connector with no control connection.
+	restartDetached bool
 )
 
 // settleWaitInTests is how long a restarted connector in these tests asks tmux.
@@ -333,6 +337,39 @@ func TestSwapToChatStoppedBetweenTheHalvesOpensTheChat(t *testing.T) {
 	}
 	if sessions, _ := tmux.List(t.Context()); len(sessions) != 0 {
 		t.Fatalf("the ended terminal was kept beside the chat: %+v", sessions)
+	}
+}
+
+// A chat reopened from the TUI before the control connection attaches buffers
+// its replay; the connection that attaches is told of the chat before the
+// replay, so the controller adopts the row before reading it.
+func TestSwapToChatRecoveredBeforeTheLinkIsAnnouncedFirst(t *testing.T) {
+	home, layout := t.TempDir(), t.TempDir()
+	writeMarkedRecord(t, home, layout, terminalproto.SessionModeChat, 0)
+	restartDetached = true
+	t.Cleanup(func() { restartDetached = false })
+	tmux := tmuxWith(t, terminalproto.Ended)
+	r := restartConnector(t, home, layout, on(tmux))
+	waitForStart(t, r.started)
+	waitUntil(t, "the replay and notice buffered", func() bool {
+		r.sup.mu.Lock()
+		defer r.sup.mu.Unlock()
+		cs := r.sup.sessions[swapSession]
+		return cs != nil && len(cs.outbox) >= 2
+	})
+	r.sup.attach(t.Context(), 1, r.out.send, true, true)
+	r.out.mu.Lock()
+	defer r.out.mu.Unlock()
+	if len(r.out.msgs) < 3 {
+		t.Fatalf("sent %d messages, want the announcement and two events", len(r.out.msgs))
+	}
+	if b, ok := r.out.msgs[0].Body.(*terminalproto.SessionChanged); !ok || b.State != terminalproto.Running || b.ACPSessionID != swapACP {
+		t.Fatalf("first message %#v, want the chat announced", r.out.msgs[0].Body)
+	}
+	for _, m := range r.out.msgs[1:] {
+		if _, ok := m.Body.(*terminalproto.SessionChanged); ok {
+			t.Fatalf("announced again after the replay began: %#v", m.Body)
+		}
 	}
 }
 

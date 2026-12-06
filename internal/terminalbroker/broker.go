@@ -474,6 +474,14 @@ func (p *Peer) queueObservation(m terminalproto.Message, repeat bool) bool {
 	return true
 }
 
+// observing reports whether an observation of the session still waits, which a
+// change read now must not overtake.
+func (p *Peer) observing(session string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.ContainsFunc(p.observations, func(q queuedObservation) bool { return q.m.SessionID == session })
+}
+
 // nextObservation waits for the oldest queued observation; false means the
 // connection closed.
 func (p *Peer) nextObservation() (terminalproto.Message, bool) {
@@ -708,6 +716,11 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 		return nil
 	}
 	if s, ok := m.Body.(*terminalproto.SessionChanged); ok {
+		if s.State == terminalproto.Running && s.ACPSessionID != "" && !p.b.chatExists(p.key.uid, m.SessionID) && !p.observing(m.SessionID) {
+			// A chat reopened from its TUI replays at once: adopt it before the next message is read, so the replay finds
+			// its ring. The observation loop would adopt it too, after the replay was dropped.
+			p.adoptLateChat(m.SessionID, s)
+		}
 		// A full queue drops reports that carry only times and keeps the
 		// connection; only a state change with no room ends it.
 		if p.queueObservation(m, p.repeats(m.SessionID, s)) {

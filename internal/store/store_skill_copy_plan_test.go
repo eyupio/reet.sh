@@ -18,7 +18,7 @@ func TestOnePlanFeedsFetchingAndMarkingUnsourcedSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	counter := countStatements(t, s)
-	const plan = "SELECT id,name,status,copy_problem FROM library_items"
+	const plan = "SELECT id,name,status,copy_problem,copy_skip FROM library_items"
 
 	needs, unsourced, err := s.SkillCopyPlanFor(uid)
 	if err != nil {

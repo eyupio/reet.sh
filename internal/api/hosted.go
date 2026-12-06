@@ -376,7 +376,19 @@ func (s *server) hostedIndex(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, 200, map[string]any{"skills": []any{map[string]any{"name": sk.Slug, "description": sk.Description, "files": sk.IndexFiles()}}})
+	entry := map[string]any{"name": sk.Slug, "description": sk.Description, "files": sk.IndexFiles()}
+	if _, builtin := builtinSkill(r.PathValue("username"), r.PathValue("slug")); !builtin {
+		// Which files are scripts: a copy made from this page keeps them runnable.
+		exec, err := s.st.PublishedHostedExecutable(r.PathValue("username"), sk.Slug)
+		if err != nil {
+			http.Error(w, "could not load skill", 500)
+			return
+		}
+		if len(exec) > 0 {
+			entry["executable"] = exec
+		}
+	}
+	writeJSON(w, 200, map[string]any{"skills": []any{entry}})
 }
 
 func (s *server) hostedFile(w http.ResponseWriter, r *http.Request) {
@@ -515,6 +527,9 @@ func (s *server) parseSkillInput(r *http.Request, input string) (ref.Ref, error)
 	rf, err := ref.ParseAt(input, r.Host)
 	if err == nil && rf.SourceType == "hosted" {
 		_, username, _ := strings.Cut(rf.Source, "/")
+		if _, ok := builtinSkill(username, rf.Slug); ok {
+			return rf, nil
+		}
 		if _, err := s.st.PublishedHostedSkill(username, rf.Slug); err != nil {
 			return ref.Ref{}, errors.New("published skill not found")
 		}

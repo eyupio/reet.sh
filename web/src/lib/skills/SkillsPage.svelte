@@ -240,12 +240,13 @@
     }, DELETE_UNDO_MS)
   }
 
-  async function retry(row: SkillRow) {
+  async function retry(row: SkillRow, withoutBlocked = false) {
     if (row.health.state === 'failed') return retryOnMachines(row)
     try {
-      const retried = await write(() => retrySkill(row.id))
+      const retried = await write(() => retrySkill(row.id, withoutBlocked))
       // Only a skill the server cleared is tried again now; otherwise it is on its way already.
-      say(retried > 0 ? `Trying ${row.name} again.` : `${row.name} is already being tried again.`)
+      const trying = withoutBlocked ? `Copying ${row.name} without the files reet will not copy.` : `Trying ${row.name} again.`
+      say(retried > 0 ? trying : `${row.name} is already being tried again.`)
       void read(page.tab)
     } catch (e) {
       fail(e)

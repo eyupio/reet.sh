@@ -105,7 +105,7 @@ func TestMachineMergePreservesInventoriesAndAliases(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("old-name report not redirected: %+v", got)
 	}
-	if err := s.RestoreSnapshotFor(owner, before); err != nil {
+	if _, err := s.RestoreSnapshotFor(owner, before); err != nil {
 		t.Fatal(err)
 	}
 	restoredEnvs, _ := s.ListEnvironmentsFor(owner)

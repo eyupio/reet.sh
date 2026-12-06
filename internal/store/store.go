@@ -1607,6 +1607,15 @@ func rederive(k *Skill) error {
 	return nil
 }
 
+// RestoredSkillName is the name a library skill restored from this backup row
+// has: the row's slug as reet derives it from the id, not as the row says.
+func RestoredSkillName(k Skill) (string, error) {
+	if err := rederive(&k); err != nil {
+		return "", err
+	}
+	return k.Slug, nil
+}
+
 // Restore inserts or replaces every skill given, in one transaction.
 func (s *Store) Restore(all []Skill) error {
 	return s.withTx(func(tx *sql.Tx) error { return restoreSkills(tx, all) })

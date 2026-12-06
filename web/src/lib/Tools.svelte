@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { exportAll, importText, listSkills, restoreAll, type Backup, type SkillQuery } from './api'
+  import { exportAll, exportLibraryArchive, importLibraryArchive, importText, listSkills, restoreAll, type Backup, type SkillQuery } from './api'
+  import { restoreNotice } from './restoreNotice'
   import Bookmarklets from './Bookmarklets.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import ManageTags from './ManageTags.svelte'
@@ -21,10 +22,12 @@
   let open = $state(false)
   let importBox = $state('')
   let pending = $state<{ data: Backup; overwrite: number } | null>(null)
+  let pendingArchive = $state<File | null>(null)
   let includeHistory = $state(true)
-  let format = $state<'json' | 'md' | 'csv'>('json')
+  let format = $state<'json' | 'archive' | 'md' | 'csv'>('json')
   let showTags = $state(false)
   let restoreInput = $state<HTMLInputElement>()
+  let archiveInput = $state<HTMLInputElement>()
   const noBookmarklets = $derived(hideBookmarklets || quiet)
   const title = $derived(noBookmarklets ? 'tools' : 'bookmarklets and tools')
   const toggle = () => { open = !open }
@@ -48,10 +51,10 @@
   }
   async function backup() {
     try {
-      const blob = await exportAll(includeHistory, format, filters)
+      const blob = format === 'archive' ? await exportLibraryArchive() : await exportAll(includeHistory, format, filters)
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
-      a.download = format === 'json' ? 'reet-export.json' : `reet-skills.${format}`
+      a.download = format === 'archive' ? 'reet-library.tar.gz' : format === 'json' ? 'reet-export.json' : `reet-skills.${format}`
       a.click()
       URL.revokeObjectURL(a.href)
       await onchange()
@@ -76,13 +79,31 @@
     }
   }
 
+  function pickArchive(e: Event) {
+    const input = e.currentTarget as HTMLInputElement
+    pendingArchive = input.files?.[0] ?? null
+    input.value = ''
+  }
+
+  async function runArchiveRestore() {
+    const file = pendingArchive
+    if (!file) return
+    pendingArchive = null
+    try {
+      ok(restoreNotice(await importLibraryArchive(file)))
+      await onchange()
+    } catch (err) {
+      fail(err)
+    }
+  }
+
   async function runRestore() {
     const p = pending
     if (!p) return
     pending = null
     try {
       const r = await restoreAll(p.data)
-      ok(`Restored ${r.restored} ${r.restored === 1 ? 'skill' : 'skills'}`)
+      ok(restoreNotice(r))
       await onchange()
     } catch (err) {
       fail(err)
@@ -121,12 +142,13 @@
       {/if}
       <section class="tool-card" aria-labelledby="backup-title">
         <h3 id="backup-title">Backup and export</h3>
-        <p>Take your library with you. JSON backs up your personal skills, flags, tags, notes and optional history. Markdown and CSV follow the Skills tab, search, Liked and tag you have chosen.</p>
+        <p>Take your library with you. Both ways out list which skills you have, whether each is Active or Archived, and your likes, tags and notes; JSON can add your history. JSON does not hold the skills' files: after a restore reet fetches them again from their links, and skills you wrote or kept from a machine are not in it. The archive holds each skill's current files too, so it brings back every skill reet holds a copy of, links or not, on this reet or another. Earlier versions, public pages and history stay behind. Markdown and CSV follow the Skills tab, search, Liked and tag you have chosen.</p>
         <p>Lists, teams, accounts and sync references are not included. For encrypted, scheduled copies, open <a href="/account/backups">Account → Backups</a>. Instance backups are managed in <a href="/admin/backups">Admin → Backups</a>.</p>
         <div class="export-row">
           <label for="export-format">Format</label>
           <select id="export-format" bind:value={format}>
-            <option value="json">JSON (personal library backup)</option>
+            <option value="json">JSON (list of skills, no files)</option>
+            <option value="archive">Archive with files (.tar.gz)</option>
             <option value="md">Markdown (as filtered above)</option>
             <option value="csv">CSV (as filtered above)</option>
           </select>
@@ -138,6 +160,8 @@
         <p class="links">
           <button type="button" class="btn" onclick={() => restoreInput?.click()}>Restore from JSON</button>
           <input bind:this={restoreInput} type="file" accept="application/json" aria-label="Choose a JSON backup" onchange={pickRestore} hidden />
+          <button type="button" class="btn" onclick={() => archiveInput?.click()}>Restore from an archive</button>
+          <input bind:this={archiveInput} type="file" accept=".tar.gz,.tgz,application/gzip" aria-label="Choose a library archive" onchange={pickArchive} hidden />
         </p>
       </section>
       {#if canManageTags}
@@ -166,6 +190,17 @@
       danger
       onconfirm={runRestore}
       oncancel={() => (pending = null)}
+    />
+  {/if}
+
+  {#if pendingArchive}
+    <ConfirmDialog
+      title="Restore this archive?"
+      body="Its skills join your library with their files and the status each had. A skill your library already has stays exactly as it is and is left out. Only one still waiting for its files takes them from the archive."
+      confirmLabel="Restore"
+      danger
+      onconfirm={runArchiveRestore}
+      oncancel={() => (pendingArchive = null)}
     />
   {/if}
 </section>

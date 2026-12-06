@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/eyupio/reet.sh/internal/skillbundle"
+	"github.com/eyupio/reet.sh/internal/skillimport"
 	"github.com/eyupio/reet.sh/internal/store"
 )
 
@@ -89,9 +90,13 @@ func (s *server) skillContentSave(w http.ResponseWriter, r *http.Request) {
 	}
 	uid := s.uid(r)
 	res, err := s.st.SetSkillContentFromFor(uid, item, in.Files, store.PrivateSkillOrigin{Kind: "edit"}, *in.Revision)
+	var blocked *skillimport.BlockedError
 	switch {
 	case errors.Is(err, store.ErrPrivateSkillConflict):
 		writeErr(w, 409, "The skill changed since you opened it. Open it again to edit what is there now.")
+		return
+	case errors.As(err, &blocked):
+		writeErr(w, 400, store.RefusedFileSentence(blocked.Path, blocked.Reason))
 		return
 	case errors.Is(err, store.ErrPrivateSkillInvalid):
 		writeErr(w, 400, "That isn't a skill reet can save: it needs a SKILL.md with a name and description, and plain relative file paths.")

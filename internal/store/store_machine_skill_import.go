@@ -31,7 +31,7 @@ type MachineSkillImport struct {
 // enrolment started. An import a person reviewed and approved in the browser (CommitRemoteImportFor) is authorised by that
 // approval and may add to any of their bundles.
 func (s *Store) SaveMachineSkillImportFor(uid int64, enrollment string, in MachineSkillImport) (PrivateSkillResult, error) {
-	return s.saveMachineSkillImportFor(uid, enrollment, in, machineStartedBundle(uid, enrollment, in.BundleID), nil)
+	return s.saveMachineSkillImportFor(uid, enrollment, in, in.BundleID == "", machineStartedBundle(uid, enrollment, in.BundleID), nil)
 }
 
 // machineStartedBundle refuses an existing bundle with no revision from this enrolment: it was made by another machine or in
@@ -55,7 +55,7 @@ func machineStartedBundle(uid int64, enrollment, bundle string) func(*sql.Tx) er
 		return nil
 	}
 }
-func (s *Store) saveMachineSkillImportFor(uid int64, enrollment string, in MachineSkillImport, guard func(*sql.Tx) error, finish func(*sql.Tx, PrivateSkillResult) error) (PrivateSkillResult, error) {
+func (s *Store) saveMachineSkillImportFor(uid int64, enrollment string, in MachineSkillImport, reviewed bool, guard func(*sql.Tx) error, finish func(*sql.Tx, PrivateSkillResult) error) (PrivateSkillResult, error) {
 	var empty PrivateSkillResult
 	if in.SchemaVersion != 1 || !contentobs.ValidScope(in.Agent, in.Project) {
 		return empty, ErrPrivateSkillInvalid
@@ -95,7 +95,23 @@ func (s *Store) saveMachineSkillImportFor(uid int64, enrollment string, in Machi
 		if err := refuseSecondSkillName(tx, uid, result); err != nil {
 			return err
 		}
-		return machineCopyLandedTx(tx, uid, enrollment, in.Agent, result)
+		if err := machineCopyLandedTx(tx, uid, enrollment, in.Agent, result); err != nil {
+			return err
+		}
+		if !reviewed {
+			return nil
+		}
+		// A new skill a person reviewed lands Archived, as its dialog says: reet holds a copy, installs nothing, and writes no
+		// removal, so the only installed copy on the machine stays. The copy had to land Active above, or it would be removed.
+		id, err := libraryAliasID(tx, uid, "bundle", result.Bundle.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE library_items SET status='archived',prev_status='',origin='machine' WHERE user_id=? AND id=? AND origin=''`, uid, id)
+		return err
 	}, func(tx *sql.Tx, result PrivateSkillResult) error {
 		return recordLibraryMachineCapture(tx, uid, enrollment, in.Agent, in.Project, in.Name, result)
 	})

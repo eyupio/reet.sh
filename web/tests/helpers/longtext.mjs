@@ -108,7 +108,6 @@ export async function installApi(page, { status = null, extra = {} } = {}) {
     if (/^\/api\/v2\/lists\/\d+$/.test(path)) return json(listDetail)
     if (/^\/api\/v2\/public\/lists\//.test(path)) return json({ ...listDetail, visibility: 'public', canEdit: false, canManage: false, canTransfer: false, members: undefined })
     if (path === '/api/community') return json({ lists, skills: listDetail.skills })
-    if (path === '/api/v2/library') return json({schemaVersion:1,items:[]})
     if (path === '/api/v2/sync') return json(sync)
     if (path === '/api/v2/sync/candidates') return json({ skills })
     // The Sync page, with the long host and a long skill name in a failure, a waiting list and the activity.

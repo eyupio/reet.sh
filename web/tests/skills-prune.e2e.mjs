@@ -56,7 +56,7 @@ function routes(w) {
    w.deleted = w.deleted.filter(r => !b.ids.includes(r.id)); w.rows = [...w.rows, ...back]
    return {restored:back.length}
   },
-  '/api/v2/skills/retry': req => { w.posts.push(['retry', req.postDataJSON()]); return {retried:w.retried ?? 1} },
+  '/api/v2/skills/retry': req => { const b = req.postDataJSON(); w.posts.push(['retry', b]); w.onRetry?.(b); return {retried:w.retried ?? 1} },
   '/api/v2/sync/skills/retry': req => { const b = req.postDataJSON(); w.posts.push(['machine retry', b]); return {names:b.names} },
   '/api/v2/skills/notice': req => {
    const b = req.postDataJSON(); w.posts.push(['notice', b])
@@ -841,7 +841,7 @@ try {
   await expect(row(page, 'writing-plans').locator('.health')).toContainText('Installing on 1 of 3')
   await expect(row(page, 'seo-bing').locator('.health')).toContainText('On all 3 machines')
   await expect(row(page, 'seo-bing').getByRole('button', {name:/^Retry/})).toHaveCount(0)
-  await expect(row(page, 'svg-animations').locator('.health')).toContainText("Couldn't fetch the files")
+  await expect(row(page, 'svg-animations').locator('.health')).toContainText('404 from github.com')
   let request = page.waitForRequest(r => new URL(r.url()).pathname === '/api/v2/skills/retry')
   await row(page, 'svg-animations').getByRole('button', {name:'Retry svg-animations'}).click()
   await request
@@ -855,6 +855,40 @@ try {
   await expect(page.getByRole('status').filter({hasText:'svg-animations is already being tried again.'})).toBeVisible()
   expect(errors).toEqual([])
   await context.close()
+ }
+
+ // A copy a refused file stopped, fetched or from a machine, has Copy without it beside Retry, a 44 px target on a phone
+ // in light and dark. It asks for the copy without the refused files; the row then says it is getting the files.
+ if (run('copy without')) {
+  for (const [theme, touch, width] of [['light', false, 1440], ['dark', true, 390]]) {
+   const fetchRefused = {state:'fetch-failed',pending:0,total:3,hosts:[],reason:'The original has a file reet will not copy: assets/settings.json (credential or configuration path)',canSkipFile:true,machines:[]}
+   const captureRefused = {state:'copy-failed',pending:0,total:3,hosts:['Elitebook'],reason:'reet will not copy .env on Elitebook (credential or configuration path)',canSkipFile:true,machines:[]}
+   const notFound = {state:'fetch-failed',pending:0,total:3,hosts:[],reason:'The skill is no longer at its original link',machines:[]}
+   const healthOf = {'svg-animations':fetchRefused, 'ui-ux-pro-max':captureRefused, 'seo-bing':notFound}
+   const {context, page, errors, w} = await open({theme, touch, width, height:812, edit: w => {
+    w.rows = w.rows.map(r => healthOf[r.name] ? {...r, health:healthOf[r.name]} : r)
+    w.onRetry = b => { if (b.withoutBlocked) w.rows = w.rows.map(r => b.items.includes(r.id) ? {...r, health:{state:'getting',pending:0,total:3,hosts:[],machines:[]}} : r) }
+   }})
+   await expect(row(page, 'seo-bing').getByRole('button', {name:'Retry seo-bing'})).toBeVisible()
+   await expect(row(page, 'seo-bing').getByRole('button', {name:/without/})).toHaveCount(0)
+   await expect(row(page, 'ui-ux-pro-max').getByRole('button', {name:'Copy ui-ux-pro-max without that file'})).toHaveText('Copy without it')
+   const button = row(page, 'svg-animations').getByRole('button', {name:'Copy svg-animations without that file'})
+   await expect(button).toHaveText('Copy without it')
+   await expect(row(page, 'svg-animations').getByRole('button', {name:'Retry svg-animations'})).toBeVisible()
+   const box = await button.boundingBox()
+   if (touch && (box.height < 44 || box.width < 44)) throw new Error(`Copy without it is ${box.width}x${box.height} on a phone`)
+   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+   if (overflow > 0) throw new Error(`the page scrolls sideways by ${overflow}px at ${width}px`)
+   const request = page.waitForRequest(r => new URL(r.url()).pathname === '/api/v2/skills/retry')
+   await button.click()
+   await request
+   expect(posts(w, 'retry')).toEqual([{items:['item-svg-animations'], withoutBlocked:true}])
+   await expect(page.getByRole('status').filter({hasText:'Copying svg-animations without the files reet will not copy.'})).toBeVisible()
+   await expect(row(page, 'svg-animations').locator('.health')).toContainText('Getting the files')
+   await expect(row(page, 'svg-animations').getByRole('button', {name:/without that file/})).toHaveCount(0)
+   expect(errors).toEqual([])
+   await context.close()
+  }
  }
 
  // A Retry that one machine refuses still says which machines were asked, and why the other was not.

@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/ref"
+	"github.com/eyupio/reet.sh/internal/skillfetch"
+	"github.com/eyupio/reet.sh/internal/skillimport"
 	"gopkg.in/yaml.v3"
 )
 
@@ -122,7 +124,26 @@ func ValidateHostedSkill(sk *HostedSkill) error {
 	if !ValidHostedName(sk.Slug) {
 		return errors.New("skill names must use lowercase letters, numbers and single hyphens (up to 64 characters)")
 	}
-	return validateSkillContent(sk, func(md string) bool { return md == sk.Slug })
+	if err := validateSkillContent(sk, func(md string) bool { return md == sk.Slug }); err != nil {
+		return err
+	}
+	var blocked *skillimport.BlockedError
+	if errors.As(refusedFile(hostedContentFiles(*sk)), &blocked) {
+		return errors.New(RefusedFileSentence(blocked.Path, blocked.Reason))
+	}
+	return nil
+}
+
+// ValidateLibrarySkillCopy is the rule for reet's copy of a skill from a link or
+// a machine: any folder name a machine accepts, and a SKILL.md that names it
+// loosely (case, spaces, hyphens and underscores aside) and has a description.
+// The connector, the CLI and every save of a copy all call it.
+func ValidateLibrarySkillCopy(name string, skillMD []byte) error {
+	if !ValidLibrarySkillName(name) {
+		return ErrPrivateSkillInvalid
+	}
+	return validateSkillContent(&HostedSkill{Slug: name, Content: string(skillMD)},
+		func(md string) bool { return skillfetch.SameName(md, name) })
 }
 
 // validateSkillContent checks a skill's SKILL.md and files; sameName says
@@ -510,6 +531,14 @@ func (s *Store) RenameHostedSkill(userID int64, slug, newSlug string, oldRef, ne
 		renamed = HostedSkill{Slug: newSlug, Description: old.Description, Content: content, Files: old.Files, Published: old.Published, CreatedAt: old.CreatedAt, UpdatedAt: at}
 		return nil
 	})
+	if err != nil || slug == newSlug {
+		return renamed, err
+	}
+	// Bind the renamed skill to its private copy now, as a save does, so
+	// machines are told the renamed files at once and not at the next listing.
+	if _, captureErr := s.hostedPrivateSource(userID, renamed); captureErr != nil {
+		_, err = s.db.Exec(`UPDATE library_items SET problem=? WHERE user_id=? AND id=(SELECT item_id FROM library_aliases WHERE user_id=? AND kind='hosted' AND reference=?)`, captureErr.Error(), userID, userID, newSlug)
+	}
 	return renamed, err
 }
 

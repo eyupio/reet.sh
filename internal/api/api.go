@@ -439,6 +439,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("PUT /api/v2/settings/branch-prune", s.adminBrowser(s.requireAdmin(s.branchPruneSettingPut)))
 	mux.HandleFunc("GET /api/export", s.requireWriter(s.export))
 	mux.HandleFunc("POST /api/restore", s.requireWriter(s.restore))
+	mux.HandleFunc("GET /api/v2/skills/export", s.requireWriter(s.libraryExport))
+	mux.HandleFunc("POST "+libraryArchivePath, s.requireWriter(s.libraryImport))
 	s.registerBackupRoutes(mux)
 	s.registerFenceRoutes(mux)
 	s.registerProfileRoutes(mux)
@@ -633,11 +635,12 @@ func (s *server) auth(next http.Handler) http.Handler {
 			}
 			// An identity provider's logout call is a form post, by its standard;
 			// it is exempt on its exact path and nowhere else. An image upload is
-			// the one other non-JSON write: its own handler requires an exact
-			// image Content-Type and the terminal wrapper checks the origin.
+			// one other non-JSON write: its own handler requires an exact
+			// image Content-Type and the terminal wrapper checks the origin. The
+			// sealed-copy and library-archive uploads carry the import marker.
 			writeMethod := r.Method == http.MethodPost || r.Method == http.MethodPatch
 			jsonType := strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json")
-			exempt := r.URL.Path == ssoLogoutPath || terminalUploadPath(r.URL.Path) || backupImportUpload(r)
+			exempt := r.URL.Path == ssoLogoutPath || terminalUploadPath(r.URL.Path) || backupImportUpload(r) || libraryImportUpload(r)
 			needsJSON := writeMethod && !jsonType
 			if needsJSON && !exempt {
 				writeErr(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")

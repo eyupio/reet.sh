@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"testing"
+	"time"
 )
 
 func machineImportFixture(t *testing.T) MachineSkillImport {
@@ -115,5 +116,22 @@ func TestMachineSkillImportRollbackAndUnreportedScope(t *testing.T) {
 		if err := s.db.QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil || n != 0 {
 			t.Fatal(table, n, err)
 		}
+	}
+}
+
+func TestAReviewedMachineImportLandsArchivedAndTouchesNoMachine(t *testing.T) {
+	s, uid, a, _ := observationFixture(t)
+	in := machineImportFixture(t)
+	if _, err := s.SaveMachineSkillImportFor(uid, a.ID, in); err != nil {
+		t.Fatal(err)
+	}
+	var status, origin string
+	_ = s.db.QueryRow(`SELECT status,origin FROM library_items WHERE user_id=? AND name=?`, uid, in.Name).Scan(&status, &origin)
+	d, err := s.DesiredSkillsFor(uid, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status != SkillArchived || origin != "machine" || len(d.Active) != 0 || len(d.Remove) != 0 {
+		t.Fatalf("status=%s origin=%q active=%d remove=%d", status, origin, len(d.Active), len(d.Remove))
 	}
 }

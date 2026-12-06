@@ -34,16 +34,24 @@ func (s *Store) CreateEnrolCode(uid int64, hash string, expiresAt int64, max int
 	})
 }
 
+// EnrolNameTaken says why a code cannot enrol a machine under a name: it
+// belongs to a machine already enrolled.
+type EnrolNameTaken string
+
+func (e EnrolNameTaken) Error() string { return string(e) }
+
 // EnrolWithCode spends a code and enrols a machine for the code's account.
 // The claim is one conditional UPDATE in the same transaction as the
 // enrolment, so of two enrolments racing for a code only one gets it, and a
-// storage failure rolls the claim back. A machine of that name already enrolled
-// is enrolled again in place: same id, a new secret (the old one stops
-// working), and now by code. So the answer never says whether a name was
-// taken, and the code is spent on every decision. Only a name that could never
-// be valid is refused before the code is touched. replaced says the machine
-// existed.
-func (s *Store) EnrolWithCode(hash, host, version, commit string) (uid int64, a SyncAgent, secret string, replaced bool, err error) {
+// storage failure rolls the claim back. A code never replaces a machine that
+// is already enrolled unless replaces is that machine's id (what reet agent
+// enroll --again sends): then it is enrolled again in place, with the same id
+// and a new secret (the old one stops working), now by code. Under any other
+// request for a taken name, or a name that is another name of an enrolled
+// machine, it returns EnrolNameTaken and the code is not spent. A name that
+// could never be valid is refused before the code is touched. replaced says
+// the machine existed.
+func (s *Store) EnrolWithCode(hash, host, version, commit, replaces string) (uid int64, a SyncAgent, secret string, replaced bool, err error) {
 	host = strings.TrimSpace(host)
 	if !validMachineName(host) {
 		return 0, a, "", false, ErrMachineName
@@ -81,6 +89,12 @@ func (s *Store) EnrolWithCode(hash, host, version, commit string) (uid int64, a 
 			a = SyncAgent{ID: syncID(), Host: canonical, Version: cleanAgentBuild(version), Commit: cleanAgentBuild(commit), LastSeen: now(), AutoUpdate: true}
 			_, err = tx.Exec(`INSERT INTO sync_agents(id,user_id,host,secret_hash,version,source_commit,last_seen,paused,auto_update,enrolled_via) VALUES(?,?,?,?,?,?,?,0,1,?)`, a.ID, uid, a.Host, secretHash(secret), a.Version, a.Commit, a.LastSeen, EnrolledByCode)
 		} else if err == nil {
+			if replaces != existing.ID {
+				if !strings.EqualFold(host, canonical) {
+					return EnrolNameTaken(host + " is another name for " + existing.Host + ", which is already enrolled. Choose another name.")
+				}
+				return EnrolNameTaken("A machine called " + existing.Host + " is already enrolled. Choose another name, or remove " + existing.Host + " under Machines first. If this is that machine, run reet agent enroll --again on it with an up-to-date reet.")
+			}
 			a, replaced = existing, true
 			a.Version, a.Commit, a.LastSeen = cleanAgentBuild(version), cleanAgentBuild(commit), now()
 			_, err = tx.Exec(`UPDATE sync_agents SET secret_hash=?,enrolled_via=?,version=?,source_commit=?,last_seen=? WHERE id=? AND user_id=?`, secretHash(secret), EnrolledByCode, a.Version, a.Commit, a.LastSeen, a.ID, uid)

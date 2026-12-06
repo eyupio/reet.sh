@@ -156,3 +156,33 @@ func TestEnrolAgainLeavesASavedTokenAndSaysSo(t *testing.T) {
 		t.Fatalf("output: %q", out.String())
 	}
 }
+
+func TestEnrolAgainKeepsARenamedMachine(t *testing.T) {
+	c := newCodeController(t)
+	config, _ := tokenEnrolled(t, c, true)
+	before, _ := loadAgentConfig(config)
+	renamed := before
+	renamed.Hostname = "old-name.local"
+	_ = writePrivate(config, renamed)
+	if _, err := loadAgentConfig(config); err == nil || !strings.Contains(err.Error(), "reet agent enroll --again") {
+		t.Fatalf("the refusal does not name the way out: %v", err)
+	}
+	// A refused code changes nothing, the recorded hostname included.
+	if err := RunAgentInput([]string{"enroll", "--again", "--code", "reet_enrol_wrong", "--config", config}, strings.NewReader(""), &bytes.Buffer{}, "test"); err == nil {
+		t.Fatal("a wrong code was accepted")
+	}
+	if raw, _ := os.ReadFile(config); !strings.Contains(string(raw), "old-name.local") {
+		t.Fatal("a refused code rewrote the hostname")
+	}
+	var out bytes.Buffer
+	if err := RunAgentInput([]string{"enroll", "--again", "--code", c.code(t), "--config", config}, strings.NewReader(""), &out, "test"); err != nil {
+		t.Fatal(err)
+	}
+	after, err := loadAgentConfig(config)
+	if err != nil || after.ID != before.ID || after.Hostname != before.Hostname || !after.AllowApply || !after.TerminalEnabled {
+		t.Fatalf("after: %+v %v", after, err)
+	}
+	if !strings.Contains(out.String(), "This machine was called old-name.local when it was enrolled") {
+		t.Fatalf("output: %s", out.String())
+	}
+}

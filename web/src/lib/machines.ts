@@ -1,5 +1,17 @@
 import type { Environment, Machine, ReleaseInfo, SyncAgent, SyncEnvironment, SyncJob, SyncSkill } from './api'
 
+/** The one sentence set every Remove machine confirmation shows. */
+export const REMOVE_MACHINE_BODY = 'This removes its inventory reports, its enrolment and its session history here. reet first ends the sessions running on it; if the machine is offline or does not answer, they keep running there until you stop them on the machine. Files and worktrees on the machine stay. Enrolling it again adds it as a new machine, and its projects then need that machine chosen again.'
+
+/** Added to the remove-machine confirmation for a machine enrolled with a personal token. */
+export const REMOVE_TOKEN_NOTE = 'This machine was enrolled with a personal token, which stays on its disk and still works for your account. Revoke it under Account, API tokens.'
+
+/** A sync agent counts as online for this long after its last poll; Sync shows the same five minutes. */
+export const OFFLINE_AFTER_MS = 5 * 60_000
+export function agentOnline(agent: Pick<SyncAgent, 'lastSeen'>, now: number): boolean {
+  return agent.lastSeen > now - OFFLINE_AFTER_MS
+}
+
 export function groupLabel(env: Environment & { project?: string }): string {
   const names: Record<string, string> = { agents: 'Shared agents / Codex', claude: 'Claude Code', codex: 'Legacy Codex (scan only)', cursor: 'Cursor', opencode: 'OpenCode', pi: 'Pi (scan only)', antigravity: 'Antigravity (scan only)', copilot: 'Copilot (scan only)', reet: 'Scanner', 'reet-server': 'Server' }
   return `${names[env.agent] ?? env.agent}${env.project ? ` · ${env.project}` : ''}`

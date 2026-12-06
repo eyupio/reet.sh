@@ -43,7 +43,7 @@ func privateFixture(t *testing.T, mode AuthMode, token string) (*Server, *store.
 	if _, err := st.CreateAPIToken(uid, "owner", auth.HashToken("fixture-owner")); err != nil {
 		t.Fatal(err)
 	}
-	agent, secret, err := st.EnrollSyncAgent(uid, "laptop", "test")
+	agent, secret, err := st.EnrollSyncAgentVia(uid, "laptop", "test", "", store.EnrolledByCode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,12 @@ func privateRequest(t *testing.T, handler http.Handler, method, path, body, agen
 }
 
 func TestPrivateBootstrapReturnsCapabilityOnlyToTheOwningEnrollment(t *testing.T) {
-	srv, st, agent, secret, ownerToken := privateFixture(t, AuthAccounts, "")
+	srv, st, _, _, ownerToken := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	agent, secret, err := st.EnrollSyncAgent(uid, "token-box", "test") // enrolled with a personal token
+	if err != nil {
+		t.Fatal(err)
+	}
 	fake := &fakePrivateTransport{address: "tc-private-capability-fixture"}
 	srv.s.private = fake
 	ts := httptest.NewServer(srv)
@@ -156,7 +161,12 @@ func TestPrivateBootstrapRefusesUnauthenticatedInstances(t *testing.T) {
 }
 
 func TestPrivateBootstrapTokenModeUsesTheInstanceToken(t *testing.T) {
-	srv, _, agent, secret, _ := privateFixture(t, AuthToken, "fixture-instance-token")
+	srv, st, _, _, _ := privateFixture(t, AuthToken, "fixture-instance-token")
+	uid, _ := st.DefaultOwner()
+	agent, secret, err := st.EnrollSyncAgent(uid, "token-box", "test") // labelled token
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv.s.private = &fakePrivateTransport{address: "tc-token-mode-capability"}
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
@@ -168,6 +178,16 @@ func TestPrivateBootstrapTokenModeUsesTheInstanceToken(t *testing.T) {
 	if code, _ := doClient(t, ts.Client(), ts, "POST", "/api/v2/sync/private", `{}`,
 		"X-Reet-Token", "wrong", "X-Reet-Agent", agent.ID, "X-Reet-Agent-Key", secret); code != 401 {
 		t.Fatalf("wrong instance token status = %d", code)
+	}
+	req := httptest.NewRequest("POST", "http://private.invalid/private/v1/hello", strings.NewReader(handshakeBody(t, strings.Repeat("t", 32), healthOnlyCapabilities())))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Reet-Agent", agent.ID)
+	req.Header.Set("X-Reet-Agent-Key", secret)
+	req.Header.Set("X-Reet-Version", "test")
+	rec := httptest.NewRecorder()
+	srv.s.privateHandler().ServeHTTP(rec, req.WithContext(privateconn.WithPrivateTransport(req.Context())))
+	if rec.Code != 200 {
+		t.Fatalf("private hello by secret alone in token mode: %d %s", rec.Code, rec.Body.String())
 	}
 }
 

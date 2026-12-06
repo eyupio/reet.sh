@@ -26,7 +26,7 @@ command is not run because it may print provider settings. A request for GitHub 
 models is sent only to a machine that lists the tool; any other machine is answered
 `not_installed` by the controller, because a connector that predates the `copilot`
 id would refuse the request and drop its connection. Disabled presets (Pi,
-Cursor) never list. A machine with the token but not an installed binary answers
+Cursor Agent) never list. A machine with the token but not an installed binary answers
 `not_installed`.
 
 The parser rejects the whole output if it contains a control byte or ESC, drops

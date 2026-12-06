@@ -10,7 +10,8 @@ import (
 )
 
 // Cursor has one name wherever a person reads it, and the launch table's
-// decides it: the setup reports, the skills pages and the web client's tables.
+// decides it: the setup reports, the skills pages, the web client's tables and
+// the three docs whose tables mirror them.
 func TestCursorHasOneNameEverywhere(t *testing.T) {
 	want := ""
 	for _, p := range terminalhost.Catalogue {
@@ -42,7 +43,11 @@ func TestCursorHasOneNameEverywhere(t *testing.T) {
 		}
 	}
 	// The web client names it in four tables: the catalogue as {id, name}, the others as cursor: 'name'.
+	// The docs name it in the support matrix, the adapter table and the models page's list of disabled presets.
 	for file, pattern := range map[string]string{
+		"../../docs/fleet-setup.md":                    `(?m)^\| (Cursor[^|]*?) \| unsupported \|`,
+		"../../docs/setup-discovery.md":                `(?m)^\| (Cursor[^|]*?) \| \x60cursor\x60 \|`,
+		"../../docs/agent-models.md":                   `\(Pi,\s+(Cursor[^)]*)\) never list`,
 		"../../web/src/lib/catalogue.ts":               `id: 'cursor', name: '([^']+)'`,
 		"../../web/src/lib/terminal/api.ts":            `\bcursor: '([^']+)'`,
 		"../../web/src/lib/machines.ts":                `\bcursor: '([^']+)'`,
@@ -63,7 +68,7 @@ func TestCursorHasOneNameEverywhere(t *testing.T) {
 			t.Errorf("%s calls Cursor %q, the launch table %q", place, name, want)
 		}
 	}
-	if len(got) != 8 {
-		t.Errorf("checked %d places, want 8: %v", len(got), got)
+	if len(got) != 11 {
+		t.Errorf("checked %d places, want 11: %v", len(got), got)
 	}
 }

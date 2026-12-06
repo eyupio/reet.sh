@@ -26,7 +26,7 @@ inspected implicitly just because the command runs inside one.
 | Codex | `codex` | `~/.codex`, `~/.codex/AGENTS.md` | `.codex`, shared `AGENTS.md` |
 | OpenCode | `opencode` | `~/.config/opencode`, `~/.config/opencode/AGENTS.md` | `.opencode`, `opencode.json`, `opencode.jsonc` |
 | Pi | `pi` | `~/.pi/agent`, `~/.pi/agent/AGENTS.md` | `.pi` |
-| Cursor | `cursor` | `~/.cursor` | `.cursor`, `.cursorrules` |
+| Cursor Agent | `cursor` | `~/.cursor` | `.cursor`, `.cursorrules` |
 
 Skill folders are not Setup locations. Skills come from your reet library, which puts every Active skill on
 every machine, so a Setup neither captures nor restores them.

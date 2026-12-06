@@ -223,8 +223,13 @@ func (s *Store) CreateRemoteImportFor(uid int64, in RemoteImportCreate) (out Rem
 		if err = tx.QueryRow(`SELECT instance,observed_at FROM machine_import_capabilities WHERE agent_id=? AND user_id=?`, in.AgentID, uid).Scan(&instance, &observed); err != nil || observed < now()-90000 {
 			return ErrRemoteImport
 		}
+		// Finished requests are history: those older than 30 days go, and the
+		// caps count only the requests still waiting on a machine.
+		if _, err = tx.Exec(`DELETE FROM machine_import_requests WHERE user_id=? AND state IN ('completed','failed','expired','cancelled') AND created_at<?`, uid, now()-30*24*60*60*1000); err != nil {
+			return err
+		}
 		var total, busy int
-		if err = tx.QueryRow(`SELECT count(*) FROM machine_import_requests WHERE user_id=?`, uid).Scan(&total); err != nil {
+		if err = tx.QueryRow(`SELECT count(*) FROM machine_import_requests WHERE user_id=? AND state IN ('queued','previewing','reviewing','approved','uploading')`, uid).Scan(&total); err != nil {
 			return err
 		}
 		limit := 128

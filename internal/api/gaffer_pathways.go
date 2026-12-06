@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/skillbuddy"
 	"github.com/eyupio/reet.sh/internal/store"
 )
@@ -79,6 +80,66 @@ func (s *server) gafferPathway(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.pathwayView(uid, p))
 }
 
+// checkPathwaySkills loads the skills a pathway's stages name the way a start
+// would, so a skill that cannot be used is refused when the pathway is saved,
+// and sets each stage's skillNames from what loaded. The names the client sent
+// are replaced.
+//
+// stored is the pathway as it is saved now, when this is an edit: a skill it
+// already holds (on any stage) is not refused, so a pathway whose skill has
+// since gone can still be switched off or changed in other ways, and it keeps
+// the name it was saved under. Only a skill new to the pathway is checked. A
+// create passes nil and every skill is checked. A stage whose skills are
+// blank, repeated or more than a stage can use is left for the save to refuse
+// in its own words; nothing is loaded for it.
+func (s *server) checkPathwaySkills(uid int64, p *store.GafferPathway, stored *store.GafferPathway) error {
+	load := s.templateSkills(uid)
+	held := map[string]string{} // id -> the name it was saved under
+	if stored != nil {
+		for _, st := range stored.Stages {
+			for _, id := range st.Skills {
+				if _, ok := held[id]; !ok || held[id] == "" {
+					held[id] = st.SkillNames[id]
+				}
+			}
+		}
+	}
+	for i := range p.Stages {
+		st := &p.Stages[i]
+		st.SkillNames = nil
+		if !gaffer.SkillsShapeOK(st.Skills) {
+			continue
+		}
+		for _, id := range st.Skills {
+			id = strings.TrimSpace(id)
+			sk, err := load(id)
+			name := sk.Name
+			if err != nil {
+				storedName, wasHeld := held[id]
+				if !wasHeld {
+					label := st.Name
+					if label == "" {
+						label = st.Kind
+					}
+					if label == "" {
+						label = "unnamed"
+					}
+					return &gaffer.Invalid{Field: "stages", Message: "The " + label + " stage's skill cannot be used: " + err.Error() + " Remove it from the stage."}
+				}
+				name = storedName
+			}
+			if name == "" {
+				continue
+			}
+			if st.SkillNames == nil {
+				st.SkillNames = map[string]string{}
+			}
+			st.SkillNames[id] = name
+		}
+	}
+	return nil
+}
+
 func (s *server) gafferPathwayCreate(w http.ResponseWriter, r *http.Request) {
 	var in store.GafferPathway
 	if !decodeStrictJSON(w, r, 128<<10, &in, "That pathway is invalid or too large.") {
@@ -86,6 +147,10 @@ func (s *server) gafferPathwayCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	uid := s.uid(r)
 	in.ID, in.CreatedAt, in.UpdatedAt = "", 0, 0
+	if err := s.checkPathwaySkills(uid, &in, nil); err != nil {
+		gafferPathwayError(w, err)
+		return
+	}
 	saved, err := s.gafferProviders.SavePathway(uid, in, 0)
 	if err != nil {
 		gafferPathwayError(w, err)
@@ -107,6 +172,18 @@ func (s *server) gafferPathwayEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.ID = r.PathValue("id")
+	var stored *store.GafferPathway
+	switch was, err := s.gafferProviders.Pathway(uid, in.ID); {
+	case err == nil:
+		stored = &was
+	case !errors.Is(err, store.ErrNotFound): // a missing pathway is the save's to refuse
+		gafferPathwayError(w, err)
+		return
+	}
+	if err := s.checkPathwaySkills(uid, &in, stored); err != nil {
+		gafferPathwayError(w, err)
+		return
+	}
 	saved, err := s.gafferProviders.SavePathway(uid, in, readAt)
 	if err != nil {
 		gafferPathwayError(w, err)
@@ -128,8 +205,11 @@ func (s *server) gafferPathwayDelete(w http.ResponseWriter, r *http.Request) {
 
 // gafferPathwaySkills lists what a pathway stage can load for the account: the
 // built-ins that are on and its Active library skills, each with the bytes it
-// adds to a stage's guidance. A skill that cannot be loaded is left out; a
-// failed read is a 500, so no skill is called gone that is not.
+// adds to a stage's guidance. A skill too large to paste, or with files beside
+// its SKILL.md, is listed as a stage holds it: by reference, at the size of the
+// sentence that points the agent at its installed copy. A skill that cannot be
+// loaded is left out; a failed read is a 500, so no skill is called gone that
+// is not.
 func (s *server) gafferPathwaySkills(w http.ResponseWriter, r *http.Request) {
 	uid := s.uid(r)
 	catalogue, err := s.buddyCatalogue(uid)
@@ -163,5 +243,6 @@ func (s *server) gafferPathwaySkills(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"skills": out})
 }
 
-// pathwaySkillLoad loads a skill for the shelf; a test stands in a failing read.
-var pathwaySkillLoad = func(s *server, uid int64, id string) (skillbuddy.Skill, error) { return s.buddyLoad(uid, id) }
+// pathwaySkillLoad loads a skill for the shelf as a stage holds it; a test
+// stands in a failing read.
+var pathwaySkillLoad = func(s *server, uid int64, id string) (skillbuddy.Skill, error) { return s.stageSkill(uid, id) }

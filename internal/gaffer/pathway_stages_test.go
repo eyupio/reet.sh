@@ -82,7 +82,7 @@ func pathwayItem(prompt string, custom store.GafferOutcomeStage) store.GafferOut
 func TestCustomStagePrompt(t *testing.T) {
 	item := pathwayItem("Tidy the logs.", store.GafferOutcomeStage{Kind: "custom", Name: "Audit", Prompt: "Audit the logging for secrets."})
 	item.Stages[0].Summary = "Reviewed."
-	got := stagePrompt(store.GafferOutcome{}, item, 1)
+	got, _ := stagePrompt(store.GafferOutcome{}, item, 1)
 	for _, want := range []string{"the “Audit” stage", "Audit the logging for secrets.", "what this stage’s instructions ask for", "The later stages (pr, merge)", "Handover from the review stage"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("prompt lacks %q:\n%s", want, got)
@@ -95,7 +95,7 @@ func TestCustomStagePrompt(t *testing.T) {
 
 func TestBuiltInStageExtraInstructions(t *testing.T) {
 	item := store.GafferOutcomeSession{Prompt: "p", Stages: []store.GafferOutcomeStage{{Kind: "code", Prompt: "Use the new logger."}}}
-	got := stagePrompt(store.GafferOutcome{}, item, 0)
+	got, _ := stagePrompt(store.GafferOutcome{}, item, 0)
 	work, extra := strings.Index(got, stageWork["code"]), strings.Index(got, "Extra instructions for this stage:\nUse the new logger.")
 	if work < 0 || extra < work {
 		t.Fatalf("built-in work then extra instructions expected:\n%s", got)
@@ -105,7 +105,7 @@ func TestBuiltInStageExtraInstructions(t *testing.T) {
 func TestLongCustomPromptKeepsTheBoundary(t *testing.T) {
 	item := pathwayItem(strings.Repeat("p", MaxOutcomePromptBytes), store.GafferOutcomeStage{Kind: "custom", Name: "Audit", Prompt: strings.Repeat("é", MaxStagePromptBytes/2)})
 	item.Stages[0].Summary = strings.Repeat("s", 2000)
-	got := stagePrompt(store.GafferOutcome{}, item, 1)
+	got, _ := stagePrompt(store.GafferOutcome{}, item, 1)
 	if len(got) > MaxOutcomePromptBytes || !utf8.ValidString(got) || !strings.Contains(got, "Do not merge.") {
 		t.Fatalf("len %d, valid %v, boundary %v", len(got), utf8.ValidString(got), strings.Contains(got, "Do not merge."))
 	}

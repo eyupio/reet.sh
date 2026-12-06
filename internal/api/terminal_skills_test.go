@@ -624,3 +624,13 @@ func TestAProjectSkillOfTheSameNameStopsALibrarySkillClaimingTheNativeCopy(t *te
 		t.Fatalf("a different project copy was named for the library skill: %q", buddy[0].Reference)
 	}
 }
+
+// Both copies native: which one the name loads is the agent's choice, so neither is claimed for the library skill.
+func TestANativeProjectSkillOfTheSameNameStopsANativeLibrarySkillClaimingTheRow(t *testing.T) {
+	lib := tsSkill("library:s1", "release", "release", tsEnv("box", "claude", 1))
+	lib.LibraryItemID = "s1"
+	got := buildSessionSkills([]string{"claude"}, "box", "/work/app", "agent-box", []store.Skill{lib}, nil, projectSkill("claude", "/work/app", "release"))
+	if len(got.Skills) != 1 || !got.Skills[0].Native || got.Skills[0].Invocation == "" || got.Skills[0].LibraryItem != "" {
+		t.Fatalf("%+v", got.Skills)
+	}
+}

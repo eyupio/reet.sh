@@ -211,10 +211,13 @@ func buildSessionSkills(reads []string, host, dir, agentID string, skills []stor
 			entry.Invocation = skillInvocation(entry.Name, description)
 		}
 		if had := byName[key]; had != nil {
-			if !had.Native && entry.Native {
-				had.Agent, had.Native, had.Invocation = entry.Agent, true, skillInvocation(had.Name, cmp.Or(had.Description, description))
+			if entry.Native {
+				if !had.Native {
+					had.Agent, had.Native, had.Invocation = entry.Agent, true, skillInvocation(had.Name, cmp.Or(had.Description, description))
+				}
 				// A native copy that is not the library item's (the project's
-				// own skill) is not what the library skill would insert.
+				// own skill) may be what the name loads, so the row claims no
+				// library item: which copy wins is the agent's choice.
 				if had.LibraryItem != entry.LibraryItem {
 					had.LibraryItem = ""
 				}

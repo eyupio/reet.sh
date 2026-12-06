@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/notify"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -138,5 +139,38 @@ func TestRemovingAnOfflineMachineStillRemovesIt(t *testing.T) {
 	agents, _ := st.SyncAgentsFor(uid)
 	if w.Code != 200 || len(agents) != 0 || time.Since(start) >= 2*time.Second {
 		t.Fatalf("%d, enrolments left %d, took %v", w.Code, len(agents), time.Since(start))
+	}
+}
+
+// A removed machine is never reported offline, whether it dropped before the
+// removal or because of it.
+func TestARemovedMachineIsNotReportedOffline(t *testing.T) {
+	srv, st, agent, _, _ := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	cookie := terminalLogin(t, st, uid)
+	srv.s.notify = &notify.Service{Store: st}
+	caps, err := st.BeginRemoteConnectionFor(uid, agent.ID, terminalbroker.ID(), terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "test", TerminalEnabled: true, TerminalControl: true, HealthEnabled: true, Readiness: terminalproto.Ready})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := srv.s.healthHub.Connect(uid, agent.ID, caps.Generation, caps.InstanceID, caps.Capabilities, func(context.Context, terminalproto.Message) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now()
+	conn.Close()
+	srv.s.machineDisconnected(uid, agent.ID, at)
+	r := httptest.NewRequest("DELETE", "/api/v2/machines?host="+agent.Host, nil)
+	r.Header.Set("Origin", "https://reet.example")
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	after := at.Add(time.Second)
+	srv.s.machineDisconnected(uid, agent.ID, after)
+	if srv.s.machineStillOffline(uid, agent.ID, at, at.Add(machineOfflineAfter)) || srv.s.machineStillOffline(uid, agent.ID, after, after.Add(machineOfflineAfter)) {
+		t.Fatal("a removed machine was reported offline")
 	}
 }

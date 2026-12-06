@@ -157,7 +157,6 @@ func TestSetupFleetApplyAndUndoKeepTheSlotUntilTheyEnd(t *testing.T) {
 	} {
 		call, _, _ := setupConnector(t, allSetupFeatures, true)
 		originalAfter := setupAnswerAfter
-		setupAnswerAfter = 50 * time.Millisecond
 		t.Cleanup(func() { setupAnswerAfter = originalAfter })
 		journals := t.TempDir()
 		release := make(chan struct{})
@@ -171,7 +170,13 @@ func TestSetupFleetApplyAndUndoKeepTheSlotUntilTheyEnd(t *testing.T) {
 			}
 			return journals, nil
 		}
-		if late := call(message("setup-fleet-000030", op)); late.State != terminalproto.SetupFailed || late.Reason != terminalproto.SetupReasonTimedOut {
+		// Only the blocked operation is meant to outlast its answer. The bound is
+		// read when a request arrives, so the reads that follow get the real one:
+		// held to 50 ms, a read on a loaded runner could answer timed out itself.
+		setupAnswerAfter = 50 * time.Millisecond
+		late := call(message("setup-fleet-000030", op))
+		setupAnswerAfter = originalAfter
+		if late.State != terminalproto.SetupFailed || late.Reason != terminalproto.SetupReasonTimedOut {
 			t.Fatalf("%s that outlasted its answer: %+v", op.Op, late)
 		}
 		if again := call(message("setup-fleet-000031", op)); again.Reason != terminalproto.SetupReasonBusy {

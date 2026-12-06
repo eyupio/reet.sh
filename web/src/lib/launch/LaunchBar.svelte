@@ -87,9 +87,13 @@
   // What the held level belongs to: the same agent in the same projects and machine. Any other change forgets it, whichever
   // way the project changed (the rail, an address, a removed project, a pick).
   let heldFor = ''
+  // An agent picked belongs to the projects and machine it was picked for, as the held level does.
+  let pickedFor = ''
   $effect(() => {
-    const key = choice ? `${choice.projectIds.join('\u0000')}\u0001${choice.homeMachine}\u0001${choice.agent}` : ''
+    const where = choice ? `${choice.projectIds.join('\u0000')}\u0001${choice.homeMachine}` : ''
+    const key = choice ? `${where}\u0001${choice.agent}` : ''
     if (key !== heldFor) { heldFor = key; heldEffort = '' }
+    if (where !== pickedFor) { pickedFor = where; pickedAgent = '' }
   })
   let busy = $state(false), leaving = $state(false), message = $state(''), failed = $state(false)
   // How long the current start has been going, so a slow machine reads as working rather than stuck.

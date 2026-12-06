@@ -217,6 +217,25 @@ try {
    expect(await startFromPrompt(false)).toMatchObject({model:'provider/two',effort:'high',structured:true})
    expect(await startFromPrompt(true)).toMatchObject({model:'provider/one',effort:'ultra',structured:true})
 
+   // An agent picked for one project is not a pick in another whose default is that agent: the prompt's agent is applied there.
+   machines[0]={...machine,capabilities:{...machine.capabilities,tools:['codex','claude'],acpAgents:[agent,{tool:'claude',adapter:'claude-agent-acp',state:'available',model:true,options:[]}]}}
+   const projectsBefore=projects.splice(0,projects.length,project,{...project,id:'project-claude',name:'Claude project',defaultTool:'claude',defaultModel:''})
+   await page.goto(`${base}/#launch`)
+   const pickBar=page.getByRole('dialog',{name:'Start a session',exact:true})
+   await changing(pickBar,async where=>{
+    await chooseIn(where,'Agent','Claude Code')
+    await where.getByRole('button',{name:/^Project: /}).click()
+    await page.getByRole('listbox',{name:'Project',exact:true}).getByRole('option',{name:/^Claude project/}).click()
+    await expect(where.getByRole('button',{name:/^Agent: /})).toHaveAccessibleName('Agent: Claude Code')
+   })
+   const pickField=pickBar.getByPlaceholder(/Describe the job/)
+   await pickField.pressSequentially('\\Care')
+   await expect(page.getByRole('dialog',{name:'Saved prompts'}).getByRole('option',{name:/Careful review/})).toBeVisible()
+   await pickField.press('Enter')
+   await changing(pickBar,async where=>{await expect(where.getByRole('button',{name:/^Agent: /})).toHaveAccessibleName('Agent: Codex')})
+   machines[0]={...machine}
+   projects.splice(0,projects.length,...projectsBefore)
+
    // The same in the backlog composer.
    async function draftFromPrompt(picks){
     await page.goto(`${base}/`)

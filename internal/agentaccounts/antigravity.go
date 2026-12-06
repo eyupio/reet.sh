@@ -193,7 +193,7 @@ func askAntigravity(ctx context.Context, r *Reader, s signIn) allowance {
 		if b.Remaining != nil {
 			left = *b.Remaining
 		}
-		limits = append(limits, terminalproto.AccountLimit{Kind: w.kind, Label: w.label, UsedPercent: percent(100 - left*100), ResetsAt: rfc3339Millis(b.ResetTime)})
+		limits = append(limits, terminalproto.AccountLimit{Kind: w.kind, Label: w.label, UsedPercent: r.percent("antigravity", 100-left*100), ResetsAt: rfc3339Millis(b.ResetTime)})
 	}
 	if len(limits) == 0 {
 		// Buckets this reader does not know are an answer in another shape.

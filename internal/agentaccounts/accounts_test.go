@@ -1,11 +1,13 @@
 package agentaccounts
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -518,6 +520,46 @@ func TestAStrangeAnswerIsAFailureNotFigures(t *testing.T) {
 	want := []terminalproto.AccountLimit{{Kind: terminalproto.AccountLimitSession, UsedPercent: 100}, {Kind: terminalproto.AccountLimitWeek, UsedPercent: 0}}
 	if fmt.Sprint(claude.Limits) != fmt.Sprint(want) {
 		t.Fatalf("limits = %+v, want %+v", claude.Limits, want)
+	}
+}
+
+// A provider's figure outside 0 to 100 is still held to it, which hides a provider that has changed what it sends, so
+// the reader says so once, in the log: the answer to the controller has no room for a note.
+func TestAFigureOutsideZeroToOneHundredIsHeldToItAndSaidOncePerAgent(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	f := newFixture(t)
+	f.write(".claude/.credentials.json", claudeCredentials(f.now.Add(24*time.Hour)))
+	f.write(".codex/auth.json", codexAuth(f.now.Add(24*time.Hour)))
+	f.claude.answer(200, `{"five_hour":{"utilization":250},"seven_day":{"utilization":-4}}`)
+	f.codex.answer(200, `{"rate_limit":{"primary_window":{"used_percent":140,"limit_window_seconds":18000}}}`)
+	claude, codex := f.read(true, false)
+	if len(claude.Limits) != 2 || claude.Limits[0].UsedPercent != 100 || claude.Limits[1].UsedPercent != 0 || len(codex.Limits) != 1 || codex.Limits[0].UsedPercent != 100 {
+		t.Fatalf("figures were not held to 0 to 100: %+v %+v", claude.Limits, codex.Limits)
+	}
+	// Read again: both agents are asked again and clamped again, and neither is said twice.
+	f.now = f.now.Add(6 * time.Minute)
+	f.read(true, false)
+	if f.claude.count() != 2 || f.codex.count() != 2 {
+		t.Fatalf("the providers were not asked again (%d, %d)", f.claude.count(), f.codex.count())
+	}
+	for _, tool := range []string{"claude", "codex"} {
+		if n := strings.Count(logged.String(), tool+" reported"); n != 1 {
+			t.Fatalf("%s was logged %d times: %q", tool, n, logged.String())
+		}
+	}
+	if !strings.Contains(logged.String(), "250") || !strings.Contains(logged.String(), "140") {
+		t.Fatalf("the log does not say what was reported: %q", logged.String())
+	}
+
+	// A figure that only rounds to the end of the range is not outside it.
+	logged.Reset()
+	g := newFixture(t)
+	g.write(".claude/.credentials.json", claudeCredentials(g.now.Add(24*time.Hour)))
+	g.claude.answer(200, `{"five_hour":{"utilization":100.2},"seven_day":{"utilization":-0.2}}`)
+	if claude, _ := g.read(true, false); len(claude.Limits) != 2 || logged.Len() != 0 {
+		t.Fatalf("a rounding difference was logged: %q %+v", logged.String(), claude.Limits)
 	}
 }
 

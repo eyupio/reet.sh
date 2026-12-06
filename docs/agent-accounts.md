@@ -69,7 +69,11 @@ What this cannot see is said plainly rather than guessed:
   `secret-tool` is not installed, a machine with no sign-in file reads as *No sign-in found*.
 - GitHub Copilot can be used with only the GitHub CLI's sign-in, which reet reads through `gh`. Where `gh` is not
   installed, only the files above are read.
-- An agent signed in only through an environment variable is not seen, except the OpenCode and Cline credentials above when set for reet's connector itself.
+- An agent signed in only through an environment variable is not seen, except the OpenCode, Cline and Ollama
+  credentials above when set for reet's connector itself.
+- One account is read for each agent on a machine: the sign-in the agent holds for the user the connector runs as
+  (for Copilot, the first of the GitHub CLI's tokens that the provider answers for). Another account that agent keeps
+  but is not signed in to, or one held by another user of the machine, is not read.
 - A folder variable that is not an absolute path, a file that is not a plain file, one over 256 KiB or one that does
   not parse reads as unreadable; so does an OpenCode store that cannot be opened or holds a key that does not parse.
 
@@ -111,6 +115,9 @@ antigravity`). A token is only ever sent to its own provider.
 - **Cline, Google Antigravity and OpenCode sign-ins are not renewed.** One that has run out is reported as needing
   renewal, which the agent does itself the next time it runs: start it on the machine once. Nothing is sent with a
   token that expires within 30 seconds.
+- **A provider's figure outside 0 to 100 is held to it.** It is shown as 0 or 100, and the connector logs it once for
+  each agent while it runs (*agent accounts: claude reported 250% of its allowance used, which is outside 0 to 100*).
+  The answer has no field to say so. Cline's and Ollama Cloud's windows with such a figure are left out instead.
 - **No redirect is followed**, so a sign-in is never sent on to another host.
 - **Providers are asked sparingly.** Figures answer for five minutes; a provider is asked at most once in 30 seconds
   for an agent, a pressed **Check sign-ins** included; a failure stands for a minute before an unprompted retry, and a

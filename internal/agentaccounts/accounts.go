@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -125,6 +126,8 @@ type Reader struct {
 	mu       sync.Mutex
 	last     map[string]remembered
 	renewals map[string]renewal
+	// clamped holds the agents whose out-of-range figure has been logged.
+	clamped sync.Map
 }
 
 // remembered is the last allowance read for one agent and account.
@@ -620,12 +623,21 @@ func rfc3339Millis(text string) int64 {
 }
 
 // percent rounds a provider's used share to a whole percentage within 0–100.
-func percent(used float64) int {
+// A figure that is outside it is held to it and logged, once for each agent a
+// Reader reads: the answer to the controller has no room to say so.
+func (r *Reader) percent(tool string, used float64) int {
+	out := 0
 	switch {
 	case used != used || used <= 0: // NaN reads as nothing used
-		return 0
 	case used >= 100:
-		return 100
+		out = 100
+	default:
+		out = int(used + 0.5)
 	}
-	return int(used + 0.5)
+	if used != used || used < -0.5 || used >= 100.5 {
+		if _, said := r.clamped.LoadOrStore(tool, true); !said {
+			log.Printf("agent accounts: %s reported %v%% of its allowance used, which is outside 0 to 100; it is shown as %d%%", tool, used, out)
+		}
+	}
+	return out
 }

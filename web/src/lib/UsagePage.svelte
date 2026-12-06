@@ -14,7 +14,7 @@
   import { formatWhen } from './time'
   import { chatToolName, terminalMachines, TerminalError, usageFor } from './terminal/api'
   import {
-    GROUPINGS, PERIODS, USAGE_VIEWS, agentPlans, agentTokens, contextLeftText, dayLabel, keepPeriod, periodRange, planLines, planNote, planSentence, readPeriod, usageView,
+    GROUPINGS, PERIODS, USAGE_VIEWS, agentPlans, agentTokens, contextLeftText, dayLabel, groupFigures, keepPeriod, periodRange, planLines, planNote, planSentence, readPeriod, usageView,
     sessionHref, sessionTitle, tokens, totalsLine, type MachinePlanRead, type UsageAnswer, type UsageGroupBy, type UsagePeriod, type UsageView,
   } from './usage'
 
@@ -257,11 +257,13 @@
         {#if view.groups?.length}
           <ul class="agent-rows">
             {#each view.groups as row (row.key)}
+              {@const figures = groupFigures(row)}
               <li data-usage-group={row.key}>
                 <h3>{groupName(row.name)}</h3>
                 <div data-tokens>
                   <strong data-figure>{tokens(row.input + row.output)} {row.input + row.output === 1 ? 'token' : 'tokens'}</strong>
-                  <p class="detail">{row.turns.toLocaleString('en-GB')} {row.turns === 1 ? 'report' : 'reports'} · Input {tokens(row.input)} · Output {tokens(row.output)}{row.cached ? ` · Cached (read and written) ${tokens(row.cached)}` : ''}</p>
+                  <p class="detail">{figures.detail}</p>
+                  {#if figures.cost}<p class="detail" data-cost>{figures.cost}</p>{/if}
                 </div>
               </li>
             {/each}
@@ -369,6 +371,7 @@
       {#if used.figure}<strong data-figure>{used.figure}</strong>{/if}
       <p class="line">{used.line}</p>
       {#if used.detail}<p class="detail">{used.detail}</p>{/if}
+      {#if used.cost}<p class="detail" data-cost>{used.cost}</p>{/if}
       {#if used.note}<p class="detail" data-retired>{used.note}</p>{/if}
     </div>
   </li>

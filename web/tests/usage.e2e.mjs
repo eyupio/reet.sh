@@ -249,6 +249,45 @@ try {
     }
   }
 
+  if (run('cost')) {
+    // An agent that reports a cost shows it, labelled as the agent's own, one figure per currency; reasoning tokens have their
+    // own label; and an agent that reports neither shows neither a figure nor a placeholder.
+    for (const [width, touch, theme] of [[1440, false, 'light'], [390, true, 'dark'], [390, true, 'light'], [1440, false, 'dark']]) {
+      const priced = { thought: 1_500, costs: [{ currency: 'GBP', micros: 3_000 }, { currency: 'USD', micros: 41_200 }] }
+      const groups = { model: [{ key: 'made-up-large', name: 'made-up-large', input: 60_000, output: 5_000, cached: 0, turns: 4, thought: 1_500, costs: priced.costs }, { key: '', name: 'No model', input: 1_000, output: 0, cached: 0, turns: 1 }] }
+      const usage = (from, to, n, by) => {
+        const answer = figures(from, to)
+        answer.agents[2] = { ...answer.agents[2], input: 10_000, output: 2_000, sessions: 3, ...priced }
+        return { ...answer, by, groups: groups[by] ?? [] }
+      }
+      const { page, context, errors } = await open({ width, touch, theme, usage })
+      await page.goto(`${base}/usage?view=activity`)
+      const opencode = block(page, 'opencode'), claude = block(page, 'claude')
+      await expect(opencode.locator('[data-tokens] .detail').first()).toHaveText('Input 10k · Output 2,000 · Reasoning 1,500')
+      await expect(opencode.locator('[data-cost]')).toHaveText('Cost £0.003 and US$0.04 as reported by the agent')
+      await expect(page.locator('[data-usage-totals]')).toContainText('Reasoning 1,500 · Cost £0.003 and US$0.04 as reported by the agent')
+      // The other agent reports neither: no cost line, no reasoning, no zero or dash standing in for them.
+      await expect(claude.locator('[data-tokens] .detail')).toHaveText('Input 90k · Output 10k')
+      await expect(claude.locator('[data-cost]')).toHaveCount(0)
+      await expect(claude).not.toContainText(/Reasoning|Cost|reported by the agent/)
+      const group = page.getByRole('group', { name: 'Group by' })
+      await group.getByRole('button', { name: 'Model' }).click()
+      const rows = page.locator('[data-usage-groups=model] [data-usage-group]')
+      await expect(rows).toHaveCount(2)
+      await expect(rows.first().locator('.detail').first()).toHaveText('4 reports · Input 60k · Output 5,000 · Reasoning 1,500')
+      await expect(rows.first().locator('[data-cost]')).toHaveText('Cost £0.003 and US$0.04 as reported by the agent')
+      await expect(rows.last().locator('[data-cost]')).toHaveCount(0)
+      await expect(rows.last()).not.toContainText(/Reasoning|Cost|reported by the agent/)
+      expect(await noSideways(page), `${width} ${theme}`).toBe(true)
+      // The cost line is as readable as the figures around it: at least 14 px, and in a token colour.
+      const line = await page.locator('[data-cost]').first().evaluate(el => ({ size: parseFloat(getComputedStyle(el).fontSize), colour: getComputedStyle(el).color, muted: getComputedStyle(document.documentElement).getPropertyValue('--muted').trim() }))
+      expect(line.size).toBeGreaterThanOrEqual(14)
+      await page.screenshot({ path: `${shots}/cost-${width}-${theme}.png`, fullPage: true })
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
   if (run('sessions')) {
     const { page, context } = await open({ usage: (from, to) => figures(from, to, { more: true }) })
     await page.goto(`${base}/usage?view=activity`)

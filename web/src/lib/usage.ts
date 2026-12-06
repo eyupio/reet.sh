@@ -20,7 +20,8 @@ export const PERIODS: { id: UsagePeriod; label: string; days: number }[] = [
 
 /** What reet can count for an agent: "chat" reports tokens in a chat; "terminal_only" has no chat here; "retired" is an
  *  agent reet no longer starts whose earlier figures still count. The controller decides, from its own catalogue. */
-export type UsageAgent = { tool: string; name: string; reports: 'chat' | 'terminal_only' | 'retired'; input: number; output: number; cached: number; sessions: number; factoryStages: number; firstAt?: number }
+export type UsageAgent = { tool: string; name: string; reports: 'chat' | 'terminal_only' | 'retired'; input: number; output: number; cached: number; /** Reasoning tokens the agent reported, apart from its output; absent when none did. */ thought?: number; /** What agents reported spending, one entry per currency (millionths); absent when none reported a cost. */ costs?: UsageCost[]; sessions: number; factoryStages: number; firstAt?: number }
+export type UsageCost = { currency: string; micros: number }
 export type UsageGaffer = { provider: string; model: string; input: number; output: number; replies: number }
 export type UsageDay = { date: string; input: number; output: number; reports: number }
 export type UsageSession = { id: string; title: string; tool: string; model: string; agentId: string; host: string; projectId: string | null; structured: boolean; state: string; archived: boolean; factory: boolean; input: number; output: number; cached: number; lastAt: number; contextUsed: number; contextSize: number }
@@ -29,7 +30,7 @@ export const GROUPINGS: { id: UsageGroupBy; label: string }[] = [
   { id: 'agent', label: 'Agent' }, { id: 'model', label: 'Model' }, { id: 'machine', label: 'Machine' }, { id: 'project', label: 'Project' },
 ]
 /** What the reports in the range add up to under one model, machine or project (`key` is empty for none). */
-export type UsageGroup = { key: string; name: string; input: number; output: number; cached: number; turns: number }
+export type UsageGroup = { key: string; name: string; input: number; output: number; cached: number; thought?: number; costs?: UsageCost[]; turns: number }
 export type UsageAnswer = { from: number; by?: UsageGroupBy; groups?: UsageGroup[]; to: number; since: number; /** Each session that reported in the range, once (a session whose agent changed is under each agent in `agents`). */ sessionCount?: number; agents: UsageAgent[]; gaffer: UsageGaffer[]; sessions: UsageSession[]; days?: UsageDay[]; more: boolean }
 
 /** One machine as the page knows it: whether it reads sign-ins, whether terminal access is off, and its last answer. */
@@ -87,6 +88,19 @@ export function dayLabel(at: number, timeZone: string, dateFormat = 'locale'): s
 
 const spent = (a: { input: number; output: number }) => (a.input || 0) + (a.output || 0)
 
+/** An amount an agent reported, in the currency it reported it in. The figures are millionths, so a cost under a penny keeps its
+ *  digits; only this display goes through a float, and amounts of two currencies are never added. */
+export function costText(cost: UsageCost): string {
+  const amount = cost.micros / 1_000_000
+  try { return new Intl.NumberFormat('en-GB', { style: 'currency', currency: cost.currency, minimumFractionDigits: 2, maximumFractionDigits: amount > 0 && amount < 0.01 ? 6 : 2 }).format(amount) } catch { return `${amount.toFixed(2)} ${cost.currency}` }
+}
+/** "Cost US$1.25 and £0.50 as reported by the agent": each currency on its own, and nothing at all when no agent reported one. */
+function costLine(costs?: UsageCost[]): string {
+  return costs?.length ? `Cost ${new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' }).format(costs.map(costText))} as reported by the agent` : ''
+}
+/** The figures of one row after its tokens: Reasoning where the agent reported it, and the cost where it reported one. */
+const reasoning = (thought?: number) => thought ? [`Reasoning ${tokens(thought)}`] : []
+
 /** The line under the page's title: the period's total, and since when reet has counted when the period starts before. */
 export function totalsLine(answer: UsageAnswer, timeZone: string, dateFormat = 'locale'): string {
   if (!answer.since) return 'Nothing has been counted yet. reet counts what your agents report from now on.'
@@ -96,20 +110,33 @@ export function totalsLine(answer: UsageAnswer, timeZone: string, dateFormat = '
   const sessions = typeof answer.sessionCount === 'number' ? answer.sessionCount : answer.agents.reduce((sum, a) => sum + (a.sessions || 0), 0)
   const since = answer.since > answer.from ? ` · counted since ${dayLabel(answer.since, timeZone, dateFormat)}` : ''
   if (!total && !sessions) return `No tokens reported in this period${since}`
-  return `${tokens(total)} ${total === 1 ? 'token' : 'tokens'} across ${plural(sessions, 'session')}${since}`
+  // Reasoning adds up; a cost adds up within its own currency only.
+  const thought = answer.agents.reduce((sum, a) => sum + (a.thought || 0), 0)
+  const priced = new Map<string, number>()
+  for (const agent of answer.agents) for (const cost of agent.costs ?? []) priced.set(cost.currency, (priced.get(cost.currency) ?? 0) + cost.micros)
+  const cost = costLine([...priced].sort(([a], [b]) => a < b ? -1 : 1).map(([currency, micros]) => ({ currency, micros })))
+  return `${tokens(total)} ${total === 1 ? 'token' : 'tokens'} across ${plural(sessions, 'session')}${thought ? ` · Reasoning ${tokens(thought)}` : ''}${cost ? ` · ${cost}` : ''}${since}`
 }
 
 /** What one agent used in the period: the figure itself (the most prominent thing for an agent with no plan to read),
  *  the sessions behind it, and a quieter detail; or, with no figure, the sentence that says why. An agent reet no
  *  longer starts also has a note saying why it is still listed. */
-export function agentTokens(agent: UsageAgent): { figure: string; line: string; detail: string; note?: string } {
+export function agentTokens(agent: UsageAgent): { figure: string; line: string; detail: string; cost?: string; note?: string } {
   if (agent.reports === 'terminal_only') return { figure: '', line: `${agent.name} runs only in a terminal here, which reports no token counts.`, detail: '' }
   const total = spent(agent)
-  if (!total && !agent.cached && !agent.sessions) return { figure: '', line: 'No tokens reported in this period.', detail: '' }
+  if (!total && !agent.cached && !agent.thought && !agent.costs?.length && !agent.sessions) return { figure: '', line: 'No tokens reported in this period.', detail: '' }
   const factory = agent.factoryStages ? ` · ${plural(agent.factoryStages, 'Factory stage')}` : ''
-  const detail = [`Input ${tokens(agent.input || 0)}`, `Output ${tokens(agent.output || 0)}`, ...(agent.cached ? [`Cached (read and written) ${tokens(agent.cached)}`] : [])].join(' · ')
-  const used = { figure: `${tokens(total)} ${total === 1 ? 'token' : 'tokens'}`, line: `${plural(agent.sessions, 'session')}${factory}`, detail }
+  const detail = [`Input ${tokens(agent.input || 0)}`, `Output ${tokens(agent.output || 0)}`, ...reasoning(agent.thought), ...(agent.cached ? [`Cached (read and written) ${tokens(agent.cached)}`] : [])].join(' · ')
+  const cost = costLine(agent.costs)
+  const used = { figure: `${tokens(total)} ${total === 1 ? 'token' : 'tokens'}`, line: `${plural(agent.sessions, 'session')}${factory}`, detail, ...(cost ? { cost } : {}) }
   return agent.reports === 'retired' ? { ...used, note: `reet no longer starts ${agent.name}. These figures are from sessions it ran before.` } : used
+}
+
+/** What a group (a model, machine or project) used, in the same words as an agent's row. */
+export function groupFigures(row: UsageGroup): { detail: string; cost?: string } {
+  const detail = [`${row.turns.toLocaleString('en-GB')} ${row.turns === 1 ? 'report' : 'reports'}`, `Input ${tokens(row.input)}`, `Output ${tokens(row.output)}`, ...reasoning(row.thought), ...(row.cached ? [`Cached (read and written) ${tokens(row.cached)}`] : [])].join(' · ')
+  const cost = costLine(row.costs)
+  return cost ? { detail, cost } : { detail }
 }
 
 /** The plans signed in for an agent across the machines, one per account (the freshest read wins, as the chips do). */

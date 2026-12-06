@@ -892,3 +892,30 @@ func TestFinishedSwapLeavesNoMark(t *testing.T) {
 		t.Fatalf("the TUI was not restored: %+v", shells.sessions)
 	}
 }
+
+// An announcement sent on a link that a newer attach has replaced tells only
+// the old peer: the chat stays marked so the newer link is told before its
+// replay, and the stale flush stops instead of announcing again and again.
+func TestAnAnnouncementOnAReplacedLinkLeavesTheChatUnannounced(t *testing.T) {
+	sup := newChatSupervisor(t.Context(), terminalhost.ManagerOptions{Home: t.TempDir(), Layout: terminalhost.Layout{Dir: t.TempDir()}})
+	t.Cleanup(sup.Close)
+	sent := func(context.Context, terminalproto.Message) error { return nil }
+	old, current := &chatLink{generation: 1, send: sent}, &chatLink{generation: 2, send: sent}
+	cs := &chatSession{id: swapSession, tool: "opencode", acpID: swapACP, unannounced: true}
+	sup.mu.Lock()
+	sup.sessions[swapSession] = cs
+	sup.link = current
+	sup.mu.Unlock()
+	done := make(chan struct{})
+	go func() { sup.flush(&chatHost{sup: sup, link: old}); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stale flush did not stop")
+	}
+	sup.mu.Lock()
+	defer sup.mu.Unlock()
+	if !cs.unannounced {
+		t.Fatal("an announcement to the replaced link cleared the mark")
+	}
+}

@@ -392,12 +392,15 @@ func (s *chatSupervisor) flush(h *chatHost) {
 		}
 		if cs.unannounced {
 			s.mu.Unlock()
-			if s.announceOn(h.link, cs) != nil {
-				s.mu.Lock()
-				if s.link == h.link {
-					h.link.live = false
-				}
-				s.mu.Unlock()
+			err := s.announceOn(h.link, cs)
+			s.mu.Lock()
+			stale := s.link != h.link
+			if err != nil && !stale {
+				h.link.live = false
+			}
+			s.mu.Unlock()
+			if err != nil || stale {
+				// A replaced link's flush stops: the newer link's own flush tells its peer.
 				return
 			}
 			continue
@@ -1092,7 +1095,10 @@ func (s *chatSupervisor) announceOn(link *chatLink, cs *chatSession) error {
 		Generation: link.generation, Body: &terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: reportedACP(cs.tool, acpID, link.history), WorktreePath: cs.worktreePath, WorktreeRepo: cs.worktreeRepo}})
 	if err == nil {
 		s.mu.Lock()
-		cs.unannounced = false
+		// Only the current link's peer is the one that reads the replay.
+		if s.link == link {
+			cs.unannounced = false
+		}
 		s.mu.Unlock()
 	}
 	return err

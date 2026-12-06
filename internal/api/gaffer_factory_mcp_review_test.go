@@ -48,4 +48,10 @@ func TestFactoryMCPReadCarriesGaffersLatestReview(t *testing.T) {
 	if !strings.HasPrefix(got, "The file is written but not committed.") || len(got) > mcpReviewBytes+3 || strings.Contains(got, "Tail.") {
 		t.Fatalf("the goal's review: %d bytes, %.80q", len(got), got)
 	}
+	// The store keeps 2,000 bytes of a review, and the part that says what the person must decide comes last.
+	whole := strings.Repeat("x", 1990) + "decide me"
+	setGoalReview(t, s.st, conversation, whole)
+	if got, _ := read()["review"].(string); got != whole {
+		t.Fatalf("a review the store keeps whole: %d of %d bytes", len(got), len(whole))
+	}
 }

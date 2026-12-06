@@ -103,6 +103,7 @@ type AgentConfig struct {
 	acpStartOptions    bool
 	acpProvider        bool
 	acpProviderKeep    bool
+	acpUsageV2         bool
 	acpCommands        bool
 	acpPreviews        bool
 	acpAgentMode       bool
@@ -1141,6 +1142,8 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.acpStartOptions = terminalproto.SupportsACPStartOptions(advertised)
 	cfg.acpProvider = terminalproto.SupportsACPProvider(advertised)
 	cfg.acpProviderKeep = cfg.acpProvider && cfg.acpLiveControls && terminalproto.SupportsACPProviderKeep(advertised)
+	// Passed on as advertised; the dispatcher also needs acp-usage-v1 before it sends the fields.
+	cfg.acpUsageV2 = terminalproto.ParseFeatures(advertised).Has(terminalproto.ACPUsageV2Feature)
 	cfg.acpCommands = terminalproto.SupportsACPCommands(advertised)
 	cfg.acpPreviews = terminalproto.SupportsACPPreviews(advertised)
 	cfg.acpAgentMode = terminalproto.SupportsACPAgentMode(advertised)
@@ -1293,6 +1296,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.acpProviderKeep {
 		features = append(features, terminalproto.ACPProviderKeepFeature)
+	}
+	if cfg.acpUsageV2 {
+		features = append(features, terminalproto.ACPUsageV2Feature)
 	}
 	if cfg.acpCommands {
 		features = append(features, terminalproto.ACPCommandsFeature)

@@ -1234,7 +1234,7 @@
           "description": "The outcome’s own agent. It does a stage only when the user has no saved crew for that stage’s tier; a saved crew decides the others, and reet_get_factory_outcome shows who runs each. It must be able to run a chat on the project’s machine."
         },
         "model": {
-          "description": "The model for the stages the outcome’s own agent does (see agent), as that agent names it; a saved crew’s model decides the others. Omit for the model the user starred as that agent’s default, or the agent’s own when they starred none; a stage that names no model, the saved crew’s included, gets its agent’s starred default the same way, with the effort saved beside it when the project’s machine lists that effort. A name the agent does not offer stops the pipeline at launch.",
+          "description": "The model for the stages the outcome’s own agent does (see agent), as that agent names it; a saved crew’s model decides the others. Omit for the model the user starred as that agent’s default, or the agent’s own when they starred none; a stage that names no model, the saved crew’s included, gets its agent’s starred default the same way, with the effort saved beside it when the project’s machine lists that effort. For Cline, when the user has saved a billing source, this does not apply: a Cline model belongs to its source and this tool names none, so Cline keeps its own. A name the agent does not offer stops the pipeline at launch.",
           "type": "string",
           "maxLength": 200
         },
@@ -1810,7 +1810,7 @@
           "description": "The coding agent that does this stage. It must be able to run a chat on the project’s machine. Antigravity is refused for an outcome started without folder trust."
         },
         "model": {
-          "description": "The model, as that agent names it. Omit for the model the user starred as that agent’s default, or the agent’s own when they starred none. Refused if the machine lists that agent’s models and this is not one of them.",
+          "description": "The model, as that agent names it. Omit for the model the user starred as that agent’s default, or the agent’s own when they starred none. For Cline, when the user has saved a billing source, this does not apply: a Cline model belongs to its source and this tool names none, so Cline keeps its own. Refused if the machine lists that agent’s models and this is not one of them.",
           "type": "string",
           "maxLength": 200
         },

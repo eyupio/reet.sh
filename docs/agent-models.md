@@ -139,8 +139,11 @@ reason, sentence}`; the browser adds the relative age.
   Factory page, a work order or MCP, an added pipeline, a stage changed later)
   that names no model or effort: the server gives it the favourite marked as its
   agent's default, and the effort saved beside it only where the machine's last
-  report lists that effort for the agent's chat. What a stage names wins. An
-  outcome already under way is not changed.
+  report lists that effort for the agent's chat. What a stage names wins. A Cline
+  model belongs to a billing source, so with a source saved the starred model is
+  filled only for a stage that runs on that source (an MCP start names none). A
+  stage that already has a recorded model is not rewritten; a stage changed later
+  is filled.
 
 API:
 

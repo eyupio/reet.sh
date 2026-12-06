@@ -17,7 +17,7 @@ const { cleanModel, validateDir, MAX_PROMPT_BYTES, modelSuggestions, validateMod
 const autoTitles = JSON.parse(readFileSync(new URL('../../../internal/terminalproto/testdata/autotitle.json', import.meta.url), 'utf8'))
 
 test('model suggestions are short hints', () => {
-  assert.deepEqual(modelSuggestions('claude'), ['sonnet', 'opus', 'haiku'])
+  assert.deepEqual(modelSuggestions('claude'), ['sonnet', 'opus', 'haiku', 'fable'])
   assert.deepEqual(modelSuggestions('codex'), ['gpt-5-codex'])
   assert.deepEqual(modelSuggestions('opencode'), [])
   assert.deepEqual(modelSuggestions('nope'), [])

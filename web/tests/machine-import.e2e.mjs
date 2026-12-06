@@ -96,7 +96,7 @@ try{
  active={...active,state:'completed',receipt:{bundle:second,revision:{id:'revision-second',manifestDigest:'e'.repeat(64)}}}
  await dialog.getByRole('button',{name:'Cancel import'}).click()
  await expect(dialog).toContainText('revision-second')
- await expect(dialog).toContainText('Saved privately in reet.')
+ await expect(dialog).toContainText('Saved in reet. A new skill is Archived: nothing was installed or removed.')
  expect(writes.at(-1).path).toMatch(/\/cancel$/)
  await dialog.getByRole('button',{name:'Dismiss import history'}).click()
  expect(bundles).toHaveLength(2)

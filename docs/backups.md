@@ -775,8 +775,23 @@ people's shelves and the instance's catalogue are untouched.
 
 For a one-off, **Download JSON** (or `GET /api/export`) is the unsealed
 snapshot, and **Restore from JSON** (or `POST /api/restore`) brings it back.
-It is useful for moving between instances and for reading the data with other
-tools. It is not encrypted, so treat it accordingly.
+It lists skills without their files: a restore fetches each again from its
+link, and skills written in reet or kept from a machine are not in it.
+
+**Archive with files** (or `GET /api/v2/skills/export`) is a `.tar.gz` of the
+same list plus each skill's current files, and **Restore from an archive** (or
+`POST /api/v2/skills/import`, the archive as an `application/gzip` body with an
+`X-Reet-Import` header) brings it into the signed-in account, on this reet or
+another, without fetching anything. The import takes up to 256 MiB, unpacks in
+memory only, refuses an archive with a path outside its folders or a damaged
+one, checks every file as any save does, and lands each skill whole or not at
+all: one whose name the library already has, or whose files reet will not hold,
+is left out and named in the reply. A skill already in the library keeps its
+own files, status and page; only one still waiting for its files takes them
+from the archive. Earlier versions and public pages stay behind.
+
+Both are useful for moving between instances and for reading the data with
+other tools. Neither is encrypted, so treat them accordingly.
 
 ## Where things live
 

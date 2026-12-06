@@ -3,6 +3,8 @@ package store
 import (
 	"slices"
 	"testing"
+
+	"github.com/eyupio/reet.sh/internal/ref"
 )
 
 func TestPruneEmptyServerEnvironmentsOnlyRemovesOldEmptyReports(t *testing.T) {
@@ -74,6 +76,31 @@ func TestAutomaticPruneSettingRunsOnHeartbeat(t *testing.T) {
 		if env.Host == "stale" {
 			t.Fatal("heartbeat did not apply the prune setting")
 		}
+	}
+}
+
+// A library skill and the machine sighting row that joined it are one library
+// item, so they are not a duplicate of each other.
+func TestFindDuplicatesSkipsAGroupThatIsOneLibraryItem(t *testing.T) {
+	s := newStore(t)
+	owner, err := s.DefaultOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertFor(owner, ref.Ref{ID: "acme/skills/tidy-me", Source: "acme/skills", Slug: "tidy-me", SourceType: "github"}, Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	// The sighting row of the same name joins the same library item.
+	if _, err := s.UpsertLocalFor(owner, "tidy-me", Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	skills, _, err := s.ListFor(owner, Filter{})
+	if err != nil || len(skills) != 2 || skills[0].LibraryItemID == "" || skills[0].LibraryItemID != skills[1].LibraryItemID {
+		t.Fatalf("setup: %+v %v", skills, err)
+	}
+	groups, err := s.FindDuplicatesFor(owner)
+	if err != nil || len(groups) != 0 {
+		t.Fatalf("groups=%+v err=%v", groups, err)
 	}
 }
 

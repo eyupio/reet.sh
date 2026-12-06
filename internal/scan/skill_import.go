@@ -215,9 +215,8 @@ func runAgentSkillImport(args []string, in io.Reader, out io.Writer, version str
 	// Match the storage validation now, before prompting or sending any payload.
 	for _, f := range selected {
 		if f.Path == "SKILL.md" {
-			h := store.HostedSkill{Slug: *name, Content: string(f.Data)}
-			if store.ValidateHostedSkill(&h) != nil {
-				return errors.New("SKILL.md needs valid matching name, description and instructions")
+			if store.ValidateLibrarySkillCopy(*name, f.Data) != nil {
+				return errors.New("SKILL.md needs a name that matches the folder, a description and instructions")
 			}
 		}
 	}
@@ -289,6 +288,10 @@ func runAgentSkillImport(args []string, in io.Reader, out io.Writer, version str
 		result.Bundle.Head == result.Revision.ID && result.Bundle.ID != "" && result.Revision.ID != ""
 	if !valid {
 		return errors.New("invalid import receipt; resolve the original request ID before another import")
+	}
+	if *bundle == "" {
+		fmt.Fprintf(out, "Imported as Archived. Nothing was installed or removed.\nRestore it on the Skills page to install it on your machines.\nBundle: %s\nRevision: %s\n", result.Bundle.ID, result.Revision.ID)
+		return nil
 	}
 	fmt.Fprintf(out, "Imported privately. Bundle: %s\nRevision: %s\n", result.Bundle.ID, result.Revision.ID)
 	return nil

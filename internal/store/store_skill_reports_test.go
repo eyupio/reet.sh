@@ -887,3 +887,21 @@ func TestSkillsPageWorkCountsPausedMachines(t *testing.T) {
 		t.Fatalf("two paused, neither named: %+v", w)
 	}
 }
+
+func TestAnArchivedImportStillOnAMachineSaysWhere(t *testing.T) {
+	s, uid, a, _ := observationFixture(t)
+	in := machineImportFixture(t)
+	if _, err := s.SaveMachineSkillImportFor(uid, a.ID, in); err != nil {
+		t.Fatal(err)
+	}
+	var item string
+	if err := s.db.QueryRow(`SELECT id FROM library_items WHERE user_id=? AND name=?`, uid, in.Name).Scan(&item); err != nil {
+		t.Fatal(err)
+	}
+	m := reportAgent(t, s, uid, "elitebook")
+	reportOf(t, s, uid, m, reportT0, installedAt(in.Name, ""))
+	h := healthOf(t, s, uid, item, reportT0)
+	if h.State != "untouched" || len(h.Hosts) != 1 || h.Hosts[0] != "elitebook" {
+		t.Fatalf("health: %+v", h)
+	}
+}

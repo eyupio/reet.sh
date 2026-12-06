@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/auth"
 	"github.com/eyupio/reet.sh/internal/gaffer"
@@ -300,7 +301,7 @@ func TestPathwaySkillsListsWhatAStageCanLoad(t *testing.T) {
 			it = x
 		}
 	}
-	if err := st.SetLibraryStatusFor(1, it.ID, store.SkillArchived, it.Version); err != nil {
+	if err := st.SetSkillStatusFor(1, []string{it.ID}, store.SkillArchived, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	code, got := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/pathways/skills", "")
@@ -486,7 +487,7 @@ func TestPathwayProblemsUseAPersonsWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = st.SetLibraryStatusFor(1, it.ID, store.SkillArchived, it.Version); err != nil {
+	if err = st.SetSkillStatusFor(1, []string{it.ID}, store.SkillArchived, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	code, got = gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/pathways/"+made.ID, "")
@@ -586,7 +587,7 @@ func TestASkillIsCheckedWhenAPathwayOrCrewIsSaved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetLibraryStatusFor(1, it.ID, store.SkillArchived, it.Version); err != nil {
+	if err := st.SetSkillStatusFor(1, []string{it.ID}, store.SkillArchived, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	code, raw = gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/pathways/"+saved.ID, "")
@@ -650,7 +651,7 @@ func archiveStoredSkill(t *testing.T, st *store.Store, id string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetLibraryStatusFor(1, it.ID, store.SkillArchived, it.Version); err != nil {
+	if err := st.SetSkillStatusFor(1, []string{it.ID}, store.SkillArchived, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 }

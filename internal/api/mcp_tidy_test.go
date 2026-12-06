@@ -239,8 +239,10 @@ func TestMCPTidyTools(t *testing.T) {
 			foundWeb = true
 		}
 	}
-	if !foundSVG || !foundWeb {
-		t.Fatalf("duplicate groups missing: %+v", groups)
+	// The web design skill's local row joined its library item, so the two
+	// are one skill and not a duplicate; the svg one has a separate copy too.
+	if !foundSVG || foundWeb {
+		t.Fatalf("duplicate groups: svg=%v web=%v %+v", foundSVG, foundWeb, groups)
 	}
 
 	events := mcpData(t, session, "reet_list_events", map[string]any{"source": "mcp", "action": "bulk-update", "limit": 10})

@@ -209,10 +209,15 @@ func TestFetchRefusesCredentials(t *testing.T) {
 		{name: "r-abc/skills/pdf/SKILL.md", body: "x"},
 		{name: "r-abc/skills/pdf/.env", body: "KEY=sk-abcdefghijklmnopqrstuvwxyz123456"},
 	}))
-	_, err := f.Fetch(context.Background(), ghRef("pdf"))
+	res, err := f.Fetch(context.Background(), ghRef("pdf"))
 	var blocked *skillimport.BlockedError
 	if !errors.As(err, &blocked) {
 		t.Fatalf("err = %v", err)
+	}
+	// The files reet accepts come back with the error, so a person can copy the
+	// skill without the refused one; the refused content never leaves the fetcher.
+	if len(res.Files) != 1 || res.Files[0].Path != "SKILL.md" || res.Origin == "" {
+		t.Fatalf("result with the refusal: %+v", res)
 	}
 }
 
@@ -266,6 +271,31 @@ func demoHandler() http.Handler {
 	mux.HandleFunc("/.well-known/agent-skills/demo/SKILL.md", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("---\nname: demo\n---\n")) })
 	mux.HandleFunc("/.well-known/agent-skills/demo/references/help.md", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("help")) })
 	return mux
+}
+
+// SKILL.md is read by the agent, never run: an index that names it executable is not believed.
+func TestFetchWellKnownKeepsExecutable(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/.well-known/agent-skills/index.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"skills":[{"name":"demo","files":["SKILL.md","scripts/run.sh","references/help.md"],"executable":["SKILL.md","scripts/run.sh","not/listed.sh"]}]}`))
+	})
+	mux.HandleFunc("/.well-known/agent-skills/demo/SKILL.md", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("---\nname: demo\n---\n")) })
+	mux.HandleFunc("/.well-known/agent-skills/demo/scripts/run.sh", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("#!/bin/sh\n")) })
+	mux.HandleFunc("/.well-known/agent-skills/demo/references/help.md", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("help")) })
+	f, r := wellKnownServer(t, mux)
+	res, err := f.Fetch(context.Background(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exec []string
+	for _, file := range res.Files {
+		if file.Executable {
+			exec = append(exec, file.Path)
+		}
+	}
+	if strings.Join(exec, ",") != "scripts/run.sh" || len(res.Files) != 3 {
+		t.Fatalf("executable = %v of %v", exec, paths(res.Files))
+	}
 }
 
 func TestFetchWellKnown(t *testing.T) {

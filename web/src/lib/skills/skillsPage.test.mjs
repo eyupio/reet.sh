@@ -8,7 +8,7 @@ const compile = name => ts.transpileModule(readFileSync(new URL(name, import.met
 const dataUrl = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
 const install = dataUrl(compile('../install.ts'))
 const page = await import(dataUrl(compile('./skillsPage.ts').replace(/(['"])\.\.\/install\1/, JSON.stringify(install))))
-const { arrivedOn, pausedSentence, savedSkillNotice, healthLine, toastText, focusAfterRemoval, deleteConfirm, copyPrompt, installCommandFor, syncSentence, matchesSearch, historyWhat, historyLine, versionDay } = page
+const { arrivedOn, pausedSentence, savedSkillNotice, healthLine, toastText, focusAfterRemoval, deleteConfirm, onMachines, copyPrompt, installCommandFor, syncSentence, matchesSearch, historyWhat, historyLine, versionDay } = page
 
 const h = (state, o = {}) => ({ state, pending: 0, total: 0, hosts: [], machines: [], ...o })
 const row = (o = {}) => ({ id: 'x', name: 'demo', description: 'Demo.', yours: false, published: false, hasCopy: true, origin: 'https://github.com/o/r', health: h('ok'), ...o })
@@ -36,9 +36,11 @@ test('healthLine words every state', () => {
     [h('getting', { hosts: ['Elitebook'] }), 'Getting a copy from Elitebook', 'work', false],
     [h('getting'), 'Getting the files', 'work', false],
     [h('fetch-failed'), "Couldn't fetch the files", 'bad', true],
+    [h('fetch-failed', { reason: 'The skill is no longer at its original link' }), 'The skill is no longer at its original link', 'bad', true],
     [h('needs-update', { hosts: ['ThinkPad'] }), 'Update reet on ThinkPad to keep its skills in sync', 'bad', false],
     [h('needs-update', { hosts: ['a', 'b'] }), 'Update reet on 2 machines to keep their skills in sync', 'bad', false],
     [h('off'), 'Off every machine', 'off', false],
+    [h('untouched', { hosts: ['Elitebook'] }), 'Saved in reet, not installed. Still on Elitebook.', 'off', false],
   ]
   for (const [health, text, tone, retry] of cases) {
     const got = healthLine(health)
@@ -46,9 +48,19 @@ test('healthLine words every state', () => {
     assert.equal(got.tone, tone, text)
     assert.equal(got.retry, retry, text)
   }
-  for (const s of ['ok', 'installing', 'removing', 'failed', 'offline', 'blocked', 'copying', 'copy-failed', 'getting', 'fetch-failed', 'needs-update', 'off']) {
+  for (const s of ['ok', 'installing', 'removing', 'failed', 'offline', 'blocked', 'copying', 'copy-failed', 'getting', 'fetch-failed', 'needs-update', 'off', 'untouched']) {
     assert.notEqual(healthLine(h(s)).text, '', s)
   }
+})
+
+test('Copy without it is offered only beside Retry of a copy that a refused file stopped', () => {
+  assert.equal(page.canCopyWithout(h('fetch-failed', { reason: 'The original has a file reet will not copy: .env (credential or configuration path)', canSkipFile: true })), true)
+  assert.equal(page.canCopyWithout(h('copy-failed', { reason: 'reet will not copy .env on laptop (credential or configuration path)', hosts: ['laptop'], canSkipFile: true })), true)
+  assert.equal(page.canCopyWithout(h('fetch-failed', { reason: 'The skill is no longer at its original link' })), false)
+  assert.equal(page.canCopyWithout(h('copy-failed', { hosts: ['laptop'] })), false)
+  // A copy that landed, or one on its way, has nothing to leave out, whatever the flag says.
+  assert.equal(page.canCopyWithout(h('getting', { canSkipFile: true })), false)
+  assert.equal(page.canCopyWithout(h('ok', { canSkipFile: true })), false)
 })
 
 test('an offline machine waits to install an Active skill and to remove an Archived one', () => {
@@ -234,4 +246,8 @@ test('versionDay: the day, with the time when another version shares it', () => 
   assert.equal(versionDay(all[1], all, now), '3 Nov, 14:05')
   assert.equal(versionDay(all[2], all, now), '3 Nov, 09:05')
   assert.equal(historyLine({ kind: 'original', savedAt: all[2].savedAt }, true, now, versionDay(all[2], all, now)), 'Imported 3 Nov, 09:05')
+})
+
+test('an Archived skill reet left on a machine counts as on that machine', () => {
+  assert.equal(onMachines({ status: 'archived', health: h('untouched') }), true)
 })

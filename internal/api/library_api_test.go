@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
 )
 
-// The canonical library's own routes keep an item's status behind its
-// version, keep it across publishing, and stay private to the account.
+// The canonical library's own routes keep an item's status across publishing, and stay private to the account.
 func TestCanonicalLibraryAPIPreservesAccountAndLifecycleBoundaries(t *testing.T) {
 	e := newReconcileEnv(t)
 	e.writtenSkill(t, "lifecycle")
@@ -18,17 +18,12 @@ func TestCanonicalLibraryAPIPreservesAccountAndLifecycleBoundaries(t *testing.T)
 		t.Fatal(items, err)
 	}
 	item := items[0]
-	patch := func(status string, version int64) int {
-		t.Helper()
-		body, _ := json.Marshal(map[string]any{"status": status, "expectedVersion": version})
-		code, _ := e.owner(t, http.MethodPatch, "/api/v2/library/"+item.ID, string(body))
-		return code
+	// The item's status is set through the Skills page's route; the library has no PATCH of its own.
+	if code, _ := e.owner(t, http.MethodPatch, "/api/v2/library/"+item.ID, `{"status":"archived","expectedVersion":1}`); code != http.StatusMethodNotAllowed {
+		t.Fatal("the library kept a status route of its own", code)
 	}
-	if code := patch("archived", item.Version); code != 200 {
-		t.Fatal("canonical lifecycle patch failed", code)
-	}
-	if code := patch("active", item.Version); code != 409 {
-		t.Fatal("stale lifecycle patch accepted", code)
+	if err := e.st.SetSkillStatusFor(e.uid, []string{item.ID}, store.SkillArchived, time.Now()); err != nil {
+		t.Fatal(err)
 	}
 	// A first publication, repeated save and unpublication each keep an
 	// Archived status.

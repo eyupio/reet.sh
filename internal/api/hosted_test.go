@@ -1,16 +1,19 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/auth"
 	"github.com/eyupio/reet.sh/internal/ref"
+	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
@@ -522,5 +525,120 @@ func TestBuiltinSkillsServedPublicly(t *testing.T) {
 	}
 	if code, _ := do(t, srv, "GET", "/eyupio/not-a-skill/SKILL.md", ""); code != 404 {
 		t.Fatalf("unknown built-in: %d", code)
+	}
+}
+
+// keptSkillWithAScript keeps a machine's skill "demo" for uid, one of whose files is an executable script, and returns
+// its library item. It is not published.
+func keptSkillWithAScript(t *testing.T, st *store.Store, uid int64) string {
+	t.Helper()
+	agent, _, err := st.EnrollSyncAgent(uid, "laptop", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []skillbundle.ContentFile{
+		{Path: "SKILL.md", Data: []byte("---\nname: demo\ndescription: Machine instructions\n---\nUse this skill.\n")},
+		{Path: "scripts/run.sh", Data: []byte("#!/bin/sh\necho hi\n"), Executable: true},
+	}
+	m, err := skillbundle.FromContents(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = st.TouchEnvironmentFor(uid, "laptop", "agents", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.RecordInventoryFor(uid, store.EnvironmentIDFor(uid, "laptop", "agents", ""), true, store.MachineInfo{}); err != nil {
+		t.Fatal(err)
+	}
+	base := ""
+	out, err := st.SaveMachineSkillImportFor(uid, agent.ID, store.MachineSkillImport{SchemaVersion: 1, RequestID: "machine_import_000001", ExpectedBase: &base, Agent: "agents", Name: "demo", Digest: m.Digest, Files: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	library, err := st.LibraryFor(uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := ""
+	for _, it := range library {
+		if it.BundleID == out.Bundle.ID {
+			item = it.ID
+		}
+	}
+	if item == "" {
+		t.Fatal("the kept skill is not in the library")
+	}
+	return item
+}
+
+// The index of a page says which of its files are executable, so a copy made from it can run them; a page with none
+// carries no such field.
+func TestHostedIndexNamesTheExecutableFiles(t *testing.T) {
+	srv, st := newAccountsSrvStore(t, "")
+	alice, _ := st.CreateUser("author@example.com", "Author", "member", "hash")
+	if err := st.ClaimPublishingUsername(alice.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	item := keptSkillWithAScript(t, st, alice.ID)
+	if _, err := st.PublishSkillFor(alice.ID, item, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveHostedSkill(alice.ID, store.HostedSkill{Slug: "plain", Content: "---\nname: plain\ndescription: d\n---\nbody\n", Published: true}); err != nil {
+		t.Fatal(err)
+	}
+	index := func(slug string) string {
+		code, body := do(t, srv, "GET", "/alice/"+slug+"/.well-known/agent-skills/index.json", "")
+		if code != 200 {
+			t.Fatalf("%s: %d %s", slug, code, body)
+		}
+		return body
+	}
+	var got struct {
+		Skills []struct {
+			Files      []string
+			Executable []string
+		}
+	}
+	if err := json.Unmarshal([]byte(index("demo")), &got); err != nil || len(got.Skills) != 1 || strings.Join(got.Skills[0].Executable, ",") != "scripts/run.sh" || len(got.Skills[0].Files) != 2 {
+		t.Fatalf("index = %s", index("demo"))
+	}
+	if strings.Contains(index("plain"), "executable") {
+		t.Fatalf("a page with no executable file names some: %s", index("plain"))
+	}
+}
+
+// An index never lists an executable file that is not among its files, and never SKILL.md.
+func TestHostedIndexNamesNoExecutableItDoesNotServe(t *testing.T) {
+	srv, st := newAccountsSrvStore(t, "")
+	alice, _ := st.CreateUser("author@example.com", "Author", "member", "hash")
+	if err := st.ClaimPublishingUsername(alice.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	item := keptSkillWithAScript(t, st, alice.ID)
+	if _, err := st.PublishSkillFor(alice.ID, item, true); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(st.Dir(), "reet.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{
+		`INSERT INTO private_skill_revision_files(user_id,bundle_id,revision_id,path,digest,executable) SELECT user_id,bundle_id,revision_id,'scripts/unserved.sh',digest,1 FROM private_skill_revision_files WHERE path='scripts/run.sh'`,
+		`UPDATE private_skill_revision_files SET executable=1 WHERE path='SKILL.md'`,
+	} {
+		if _, err = db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, body := do(t, srv, "GET", "/alice/demo/.well-known/agent-skills/index.json", "")
+	var got struct {
+		Skills []struct {
+			Files      []string
+			Executable []string
+		}
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &got) != nil || len(got.Skills) != 1 || strings.Join(got.Skills[0].Executable, ",") != "scripts/run.sh" {
+		t.Fatalf("index: %d %s", code, body)
 	}
 }

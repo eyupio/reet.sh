@@ -25,7 +25,7 @@
  import { createTerminal, getFolderProject, launchUpload, machineModels, readiness, refreshMachineModels, refusalSentence, TerminalError, type FolderProject, type LaunchRequest, type TerminalMachine, type TerminalSession } from './terminal/api'
  import { formatImageSize, imageFiles, imagePrompt, MAX_IMAGES, MAX_IMAGE_TOTAL_BYTES, validateImage } from './terminal/upload'
  import { rememberUpload } from './terminal/thumbs'
- import { MAX_PROMPT_BYTES, cleanModel, notStartedText, folderChoices, launchSentence, modelSuggestions, preselect, refusalField, refusalText, rekey, promptTitle, titleOriginFor, titleFor, toolChoices, toolName, validateDir, validateModel, validatePrompt } from './agentLaunch'
+ import { MAX_PROMPT_BYTES, cleanModel, holdEffort, notStartedText, folderChoices, launchSentence, modelSuggestions, preselect, refusalField, refusalText, rekey, promptTitle, titleOriginFor, titleFor, toolChoices, toolName, validateDir, validateModel, validatePrompt } from './agentLaunch'
  import { projectSlug } from './launchBar'
  import { chatNeedsTrust, chatToolName, structuredAgent } from './terminal/api'
  import { codexModesPredate2x } from './launch/yoloWording'
@@ -226,12 +226,9 @@
  // clears its terminal thinking choice rather than blocking Start with an option the chat does not have. The level is held
  // aside, and comes back when the person switches to the TUI again, unless they chose another effort or agent meanwhile.
  $effect(() => {
-  if (structured && effort && !effortOptions.includes(effort)) { heldEffort = effort; effort = '' }
-  else if (!structured && heldEffort) {
-   const back = heldEffort
-   heldEffort = ''
-   if (!effort && effortOptions.includes(back)) effort = back
-  }
+  const next = holdEffort(heldEffort, effort, structured, effortOptions)
+  heldEffort = next.held
+  if (next.effort !== effort) effort = next.effort
  })
  const chatCapable = $derived(!!structuredAgent(machine?.capabilities, chosenTool))
  // OpenCode is a chat by default when the machine offers ACP; the checkbox is

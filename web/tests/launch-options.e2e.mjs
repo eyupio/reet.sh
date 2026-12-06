@@ -20,7 +20,7 @@ try {
    '/api/v2/terminal/prompts':{prompts:[suggesting]},
    '/api/v2/folder-projects/project-held':heldProject,
    [`/api/v2/machines/${A}/models`]:{tool:'codex',state:'listed',models:[{id:'provider/one'},{id:'provider/two'}],more:false,source:'',version:'',fetchedAt:now,checkedAt:now,reason:'',sentence:''},
-   '/api/v2/session-backlog':req=>{if(req.method()==='POST'){const body=req.postDataJSON(),row={...body,id:D,version:1,imageCount:0,images:[],createdAt:now,updatedAt:now};drafts.push(row);return row}return {drafts}},
+   '/api/v2/session-backlog':req=>{if(req.method()==='POST'){const body=req.postDataJSON(),row={...body,id:drafts.length?`${D}-${drafts.length}`:D,version:1,imageCount:0,images:[],createdAt:now,updatedAt:now};drafts.push(row);return row}return {drafts}},
    [`/api/v2/session-backlog/${D}`]:req=>{if(req.method()==='PUT')Object.assign(drafts[0],req.postDataJSON());return drafts[0]},
    [`/api/v2/session-backlog/${D}/start`]:()=>{const row=made(drafts[0]);drafts[0].sessionId=row.id;sessions.splice(0,sessions.length,row);return row},
    [`/api/v2/terminal/sessions/${S}/chat/controls`]:{controls:{working:false,waiting:false,compacting:false,configuring:false,steering:false,model:'provider/two',options:[{id:'reasoning_effort',category:'thought_level',current:'ultra',values:['low','high','ultra']}]}},
@@ -157,35 +157,72 @@ try {
    await session.selectOption('terminal')
    await expect(heldDialog.getByRole('combobox',{name:'Thinking',exact:true})).toHaveValue('high')
 
-   // A saved prompt's suggested model and effort are set in the launch bar, as the Start dialog sets them.
+   // The launch bar holds a thinking level Gaffer cannot take, as the dialog does, and gives it back to the terminal.
+   const chooseIn=async(where,slot,option)=>{await where.getByRole('button',{name:new RegExp(`^${slot}: `)}).click();await page.getByRole('listbox',{name:slot,exact:true}).getByRole('option',{name:option,exact:true}).click()}
+   const changing=async(bar,fn)=>{if(wide)return fn(bar);await bar.getByRole('button',{name:'Change',exact:true}).last().click();await fn(bar.getByRole('dialog',{name:'Change the launch'}));await bar.getByRole('button',{name:'Done',exact:true}).click()}
    await page.goto(`${base}/#launch`)
-   const suggestBar=page.getByRole('dialog',{name:'Start a session',exact:true})
-   const field=suggestBar.getByPlaceholder(/Describe the job/)
-   await field.pressSequentially('\\Care')
-   await expect(page.getByRole('dialog',{name:'Saved prompts'}).getByRole('option',{name:/Careful review/})).toBeVisible()
-   await field.press('Enter')
-   await expect(field).toHaveValue('Review the change carefully.')
-   const before=requests.length
-   await suggestBar.getByRole('button',{name:/^Start the session$/}).click()
-   await expect.poll(()=>requests.length).toBe(before+1)
-   expect(requests.at(-1)).toMatchObject({model:'provider/two',effort:'high',structured:true})
-   await page.waitForURL(new RegExp(`session=${S}`))
+   const heldBar=page.getByRole('dialog',{name:'Start a session',exact:true})
+   await changing(heldBar,async where=>{
+    await chooseIn(where,'TUI','Codex TUI')
+    await chooseIn(where,'Thinking','medium')
+    await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: medium')
+    await chooseIn(where,'TUI','Gaffer')
+    await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: default')
+    await chooseIn(where,'TUI','Codex TUI')
+    await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: medium')
+    // A level chosen in the chat is not overwritten by the one set aside.
+    await chooseIn(where,'TUI','Gaffer')
+    await chooseIn(where,'Thinking','high')
+    await chooseIn(where,'TUI','Codex TUI')
+    await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: high')
+    await chooseIn(where,'TUI','Gaffer')
+   })
 
-   // The same in the backlog composer, unless the person has chosen a model or effort of their own.
-   await page.goto(`${base}/`)
-   await page.getByRole('button',{name:'Add session to backlog',exact:true}).click()
-   const suggestComposer=page.getByRole('dialog',{name:'A little planning. Proper progress.',exact:true})
-   await suggestComposer.getByLabel('Project',{exact:true}).selectOption('project-options')
-   await expect(suggestComposer.getByRole('button',{name:'Model: provider/one',exact:true})).toBeVisible()
-   const typed=suggestComposer.getByRole('textbox',{name:'Prompt',exact:true})
-   await typed.pressSequentially('\\Care')
-   await expect(page.getByRole('dialog',{name:'Saved prompts'}).getByRole('option',{name:/Careful review/})).toBeVisible()
-   await typed.press('Enter')
-   await expect(suggestComposer.getByRole('button',{name:'Model: provider/two',exact:true})).toBeVisible()
-   await expect(suggestComposer.getByRole('button',{name:'Effort: high',exact:true})).toBeVisible()
-   await suggestComposer.getByRole('button',{name:'Add to backlog',exact:true}).click()
-   await expect.poll(()=>drafts.length).toBe(2)
-   expect(drafts.at(-1)).toMatchObject({model:'provider/two',effort:'high',tool:'codex'})
+   // A saved prompt's suggested model and effort are set in the launch bar, as the Start dialog sets them, unless the person chose.
+   async function startFromPrompt(picks){
+    await page.goto(`${base}/#launch`)
+    const bar=page.getByRole('dialog',{name:'Start a session',exact:true})
+    if(picks)await changing(bar,async where=>{await chooseIn(where,'Model','provider/one');await chooseIn(where,'Thinking','ultra')})
+    const field=bar.getByPlaceholder(/Describe the job/)
+    await field.pressSequentially('\\Care')
+    await expect(page.getByRole('dialog',{name:'Saved prompts'}).getByRole('option',{name:/Careful review/})).toBeVisible()
+    await field.press('Enter')
+    await expect(field).toHaveValue('Review the change carefully.')
+    const before=requests.length
+    await bar.getByRole('button',{name:/^Start the session$/}).click()
+    await expect.poll(()=>requests.length).toBe(before+1)
+    await page.waitForURL(new RegExp(`session=${S}`))
+    return requests.at(-1)
+   }
+   expect(await startFromPrompt(false)).toMatchObject({model:'provider/two',effort:'high',structured:true})
+   expect(await startFromPrompt(true)).toMatchObject({model:'provider/one',effort:'ultra',structured:true})
+
+   // The same in the backlog composer.
+   async function draftFromPrompt(picks){
+    await page.goto(`${base}/`)
+    await page.getByRole('button',{name:'Add session to backlog',exact:true}).click()
+    const composer=page.getByRole('dialog',{name:'A little planning. Proper progress.',exact:true})
+    await composer.getByLabel('Project',{exact:true}).selectOption('project-options')
+    await expect(composer.getByRole('button',{name:'Model: provider/one',exact:true})).toBeVisible()
+    if(picks){
+     await composer.getByRole('button',{name:/^Model:/}).click()
+     await page.getByRole('listbox',{name:'Model',exact:true}).getByRole('option',{name:'provider/one',exact:true}).click()
+     await pickEffort(composer)
+    }
+    const typed=composer.getByRole('textbox',{name:'Prompt',exact:true})
+    await typed.pressSequentially('\\Care')
+    await expect(page.getByRole('dialog',{name:'Saved prompts'}).getByRole('option',{name:/Careful review/})).toBeVisible()
+    await typed.press('Enter')
+    const model=picks?'provider/one':'provider/two',effort=picks?'ultra':'high'
+    await expect(composer.getByRole('button',{name:`Model: ${model}`,exact:true})).toBeVisible()
+    await expect(composer.getByRole('button',{name:`Effort: ${effort}`,exact:true})).toBeVisible()
+    const saved=drafts.length
+    await composer.getByRole('button',{name:'Add to backlog',exact:true}).click()
+    await expect.poll(()=>drafts.length).toBe(saved+1)
+    return drafts.at(-1)
+   }
+   expect(await draftFromPrompt(false)).toMatchObject({model:'provider/two',effort:'high',tool:'codex'})
+   expect(await draftFromPrompt(true)).toMatchObject({model:'provider/one',effort:'ultra',tool:'codex'})
    expect(errors).toEqual([])
   } catch(e) {
    console.log((await page.locator('body').innerText()).slice(0,7000));console.log(await page.getByRole('button').allTextContents());throw e

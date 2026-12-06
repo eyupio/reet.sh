@@ -9,7 +9,7 @@
   import { CATALOGUE, agentChoices } from '../catalogue'
   import { createFavouriteModels } from '../favouriteModels'
   import { defaultLabel, modelOptions, modelStatus, recentModels, starLabel, type MachineModels, type ModelFavourite } from '../models'
-  import { MAX_PROMPT_BYTES, cleanModel, modelSuggestions, notStartedText, refusalText, toolName, validateModel } from '../agentLaunch'
+  import { MAX_PROMPT_BYTES, cleanModel, holdEffort, modelSuggestions, notStartedText, refusalText, toolName, validateModel } from '../agentLaunch'
   import { baseKey, baseQuestion, type BaseLaunch } from '../baseGate'
   import { afterLaunch, baseFor, chatEffort, defaultTitle, effortsFor, initialChoice, runRefusalText, sentence, startable, startedLine, summary, toCreate, toSelectionRun, withAgent, withHome, withProject, withSelection, sendKey, yoloCanStart, yoloGates,
     type LaunchChoice, type LaunchCreate, type LaunchDefaults, type SelectionRunRequest, type SentencePart } from '../launchBar'
@@ -82,6 +82,8 @@
   let explicitEffort = $state(false)
   // The agent the person picked in the bar (a project's own default is not a pick): a saved prompt's suggested agent leaves it alone.
   let pickedAgent = ''
+  // A thinking level the chat could not take, set aside so a switch back to the terminal can restore it.
+  let heldEffort = ''
   let busy = $state(false), leaving = $state(false), message = $state(''), failed = $state(false)
   // How long the current start has been going, so a slow machine reads as working rather than stuck.
   const working = $derived(busy || leaving)
@@ -577,6 +579,7 @@
     message = ''
     // A YOLO yes was given for one agent, in a chat or its terminal, in a worktree or the checkout: Start asks again.
     if (slot === 'agent' || slot === 'chat' || slot === 'worktree') yoloConfirmed = false
+    if (slot === 'agent' || slot === 'project' || slot === 'machine' || slot === 'effort') heldEffort = ''
     if (slot === 'agent') {
       const project = picked.length === 1 ? picked[0] : null
       explicitModel = false; explicitEffort = false
@@ -585,7 +588,10 @@
     } else if (slot === 'chat') {
       const next: LaunchChoice = { ...choice, chat: value === 'chat' }
       const host = picked.length === 1 ? picked[0].host : choice.homeMachine
-      choice = { ...next, effort: chatEffort(next, host, machines ?? []) }
+      // A level the chat cannot take is held, and the terminal gets it back.
+      const kept = holdEffort(heldEffort, choice.effort, next.chat === true, effortsFor(next, [host], machines ?? []))
+      heldEffort = kept.held
+      choice = { ...next, effort: kept.effort }
     }
     else if (slot === 'model') { explicitModel = true; choice = { ...choice, model: value } }
     else if (slot === 'project') {

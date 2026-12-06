@@ -737,3 +737,43 @@ func TestLibraryAgentDefinitionForAntigravityUsesTheAgentsOwnID(t *testing.T) {
 		}
 	}
 }
+
+// A request saved under the old id before the change was fingerprinted with it.
+// Retried with the same requestId after the change, it returns its receipt and
+// is not a conflict; a different write reusing the id still is.
+func TestAnAntigravityRequestSavedUnderTheOldIDIsReplayedWithItsReceipt(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	body := []skillbundle.ContentFile{{Path: "planner.md", Data: []byte("Plan the change before you edit.\n")}}
+	empty := ""
+	write := func(application string, files []skillbundle.ContentFile) PrivateSkillWrite {
+		return PrivateSkillWrite{Name: "planner", RequestID: "antigravity_replay_0001", ExpectedBase: &empty, ItemType: LibraryAgent, Format: "markdown", Application: application, Files: files}
+	}
+	first, err := s.SavePrivateSkillRevisionFor(uid, "", write("antigravity", body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Leave the store as a server from before the change did: the bundle under "agy" and its request fingerprinted with it.
+	oldWrite := write("agy", body)
+	oldWrite.Origin.Kind = "user"
+	if _, err := s.db.Exec(`UPDATE private_skill_bundles SET application='agy' WHERE user_id=? AND id=?`, uid, first.Bundle.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE private_skill_revisions SET fingerprint=? WHERE user_id=? AND request_id=?`, privateSkillFingerprint("", oldWrite, first.Revision.ManifestDigest), uid, oldWrite.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.migratePrivateSkills(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.SavePrivateSkillRevisionFor(uid, "", write("agy", body))
+	if err != nil {
+		t.Fatalf("the replay of a request saved under the old id was refused: %v", err)
+	}
+	if again.Revision.ID != first.Revision.ID || again.Bundle.ID != first.Bundle.ID || again.Bundle.Application != "antigravity" {
+		t.Fatalf("the replay did not return its receipt: %+v vs %+v", again, first)
+	}
+	other := []skillbundle.ContentFile{{Path: "planner.md", Data: []byte("A different body.\n")}}
+	if _, err := s.SavePrivateSkillRevisionFor(uid, "", write("agy", other)); !errors.Is(err, ErrPrivateSkillConflict) {
+		t.Fatalf("a different write reusing the request id was not a conflict: %v", err)
+	}
+}

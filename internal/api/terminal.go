@@ -743,6 +743,10 @@ func (s *server) privateTerminalData(w http.ResponseWriter, r *http.Request) {
 		refuseMachine(w, err)
 		return
 	}
+	if !s.tokenStillLive(r, uid, agent) {
+		writeErr(w, http.StatusForbidden, tokenRefusal)
+		return
+	}
 	c, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return

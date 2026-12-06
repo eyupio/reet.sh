@@ -157,21 +157,33 @@ const (
 // Merely advertising another tool cannot enable its launch or history access.
 func ReviewedChatTool(tool string) bool { return chatAdapter(tool) != "" }
 
+// chatAdapters is the one ordered list of reviewed chat tools and the adapter name a descriptor must carry for each.
+var chatAdapters = []struct{ tool, adapter string }{
+	{"claude", "claude-agent-acp"},
+	{"codex", "codex-acp"},
+	{"opencode", "opencode"},
+	{"cline", "cline"},
+	{"antigravity", "agy"},
+}
+
+// ReviewedChatTools lists the reviewed chat tools in the order every list of them is shown. The web client and the
+// MCP tool schemas carry the same five, and a test holds them to this.
+func ReviewedChatTools() []string {
+	tools := make([]string, 0, len(chatAdapters))
+	for _, one := range chatAdapters {
+		tools = append(tools, one.tool)
+	}
+	return tools
+}
+
 // chatAdapter is the adapter name a reviewed tool's descriptor must carry. A
 // descriptor can only ever be "available" for the adapter that was reviewed for
 // that tool, never for another one claiming its name.
 func chatAdapter(tool string) string {
-	switch tool {
-	case "opencode":
-		return "opencode"
-	case "claude":
-		return "claude-agent-acp"
-	case "codex":
-		return "codex-acp"
-	case "cline":
-		return "cline"
-	case "antigravity":
-		return "agy"
+	for _, one := range chatAdapters {
+		if one.tool == tool {
+			return one.adapter
+		}
 	}
 	return ""
 }

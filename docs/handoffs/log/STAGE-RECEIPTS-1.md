@@ -30,6 +30,10 @@ Checked.
   `TestAReaskedLaunchStillMarksSkillsPrepared` failed on their first assertion and pass.
 - `web/tests/skill-buddy.e2e.mjs` gains a prepared skill on a stage sent back (Remove, Read guidance, Use the current
   version); it passes at 1440 px light and 390 px dark.
+- Review fixes: on a Factory stage, **Remove** also finds the skill in the stage's held list, so a held skill with no
+  receipt whose library skill was since deleted or archived can still be taken off. `inspect` prefers the stage's held
+  copy to a receipt (receipts stay the fallback, and sessions are unchanged), compares its revision for `changed`, and
+  answers the held text when the skill no longer loads.
 
 Not changed.
 

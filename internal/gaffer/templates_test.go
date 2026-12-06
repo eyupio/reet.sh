@@ -680,3 +680,22 @@ func TestAPathwayOutcomeIsNotSavedAsATemplate(t *testing.T) {
 		t.Fatalf("refusal: %v", err)
 	}
 }
+
+// A changed skill names the revision approved now, so the page can move the template to it; an unavailable one has none.
+func TestAChangedTemplateSkillNamesItsCurrentRevision(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	o := finishedOutcome(t, r)
+	saved, err := r.s.SaveTemplate(r.p.UserID, TemplateSaveInput{RequestID: request(1), OutcomeID: o.ID, Name: "CSV export"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := r.s.Template(r.p.UserID, saved.ID, 1, skillsAt(map[string]string{"library:review": "rev-2"}))
+	if err != nil || len(view.SkillGaps) != 1 || view.SkillGaps[0].Status != "changed" || view.SkillGaps[0].Current != "rev-2" {
+		t.Fatalf("a changed gap: %+v %v", view.SkillGaps, err)
+	}
+	gone, err := r.s.Template(r.p.UserID, saved.ID, 1, skillsAt(nil))
+	if err != nil || len(gone.SkillGaps) != 1 || gone.SkillGaps[0].Status != "unavailable" || gone.SkillGaps[0].Current != "" {
+		t.Fatalf("an unavailable gap: %+v %v", gone.SkillGaps, err)
+	}
+}

@@ -695,12 +695,12 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 		if event.Kind == "usage" {
 			// The agent's own numbers. They are kept beside the session, not in
 			// its conversation, and only for a session this account owns.
-			if u := event.Usage; u != nil {
+			if u := event.Usage; u != nil && p.b.sessionRunsOn(p.key.uid, m.SessionID, p.key.agent) {
 				_ = p.b.st.AddTerminalSessionUsage(p.key.uid, m.SessionID, u.InputTokens, u.OutputTokens, u.CachedTokens, u.ContextUsed, u.ContextSize)
 			}
 			return nil
 		}
-		if p.b.chatExists(p.key.uid, m.SessionID) {
+		if p.b.chatOwnedBy(p.key.uid, m.SessionID, p.key.agent) {
 			p.b.publishChat(p.key.uid, m.SessionID, *event)
 		}
 		return nil
@@ -1157,6 +1157,12 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		badModel := in.Model != "" && !terminalproto.ToolTakesModel(in.Tool)
 		if badEffort || badModel {
 			return store.TerminalSession{}, false, ErrLaunchOptionUnsupported
+		}
+		// reet's own MCP server goes only to a machine that negotiated
+		// session-mcp, and only for a chat; an older one would refuse the
+		// field, so it is left off and the chat starts without the tools.
+		if in.MCP != nil && !(caps.Capabilities.SessionMCP && in.Structured) {
+			in.MCP = nil
 		}
 		// A peer without resume-v1 is never sent the resume field.
 		if in.Resume && !caps.Capabilities.Resume {

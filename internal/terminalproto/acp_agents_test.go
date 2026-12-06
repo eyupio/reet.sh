@@ -2,6 +2,7 @@ package terminalproto
 
 import (
 	"encoding/json"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -526,5 +527,27 @@ func TestWithoutChatsMasksAMissingDescriptorToo(t *testing.T) {
 	var none Capabilities
 	if got := none.WithoutChats([]string{"claude"}); got.ACPAgents != nil {
 		t.Fatal("masking invented a descriptor list")
+	}
+}
+
+func TestReviewedChatToolsIsTheOneList(t *testing.T) {
+	want := []string{"claude", "codex", "opencode", "cline", "antigravity"}
+	if got := ReviewedChatTools(); !slices.Equal(got, want) {
+		t.Fatalf("chat agents: %v", got)
+	}
+	for _, tool := range want {
+		if !ReviewedChatTool(tool) {
+			t.Fatalf("%s has no adapter", tool)
+		}
+	}
+	src, _ := os.ReadFile("../../web/src/lib/catalogue.ts")
+	if line := "export const CHAT_AGENTS = ['" + strings.Join(want, "', '") + "']"; !strings.Contains(string(src), line) {
+		t.Fatalf("web/src/lib/catalogue.ts lacks %q", line)
+	}
+	opts, _ := os.ReadFile("../../web/src/lib/draftOptions.ts") // loaded by its test without imports: keeps its own copy
+	for _, tool := range want {
+		if !strings.Contains(string(opts), "'"+tool+"'") {
+			t.Fatalf("draftOptions.ts does not know %s", tool)
+		}
 	}
 }

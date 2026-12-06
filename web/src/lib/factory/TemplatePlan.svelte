@@ -21,7 +21,7 @@
         <span class="name">{stageLabel(stage.kind)}{stage.part ? ` · ${stage.part}` : ''}</span>
         <span class="tier">{tierLabel(stage.tier)}</span>
         {#if stage.brief}<span class="brief">{stage.brief}</span>{/if}
-        {#each stage.skills as skill (skill.id)}{@const gap = gapFor(p, s, skill.id)}{@const mark = skillMark(pipeline.title, stage, skill)}
+        {#each stage.skills ?? [] as skill (skill.id)}{@const gap = gapFor(p, s, skill.id)}{@const mark = skillMark(pipeline.title, stage, skill)}
           <span class="skill">{skill.name} · revision {skill.revision.slice(0, 8)}{#if mark}{' '}<span class="badge">{mark}</span>{/if}</span>
           {#if gap}<span class="gap" class:gone={gap.status === 'unavailable'} id={idPrefix ? `${idPrefix}gap-${gap.key}` : undefined}><span class="mark" aria-hidden="true">!</span> {gapWords(gap)}</span>{/if}
         {/each}

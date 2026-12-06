@@ -22,7 +22,18 @@ type MCPConnection struct {
 	ChooseCrew bool `json:"chooseCrew"`
 	// FactoryDecisions lets the connection answer a stage agent's approval or question and decide a delivery review. It is off until its owner allows it.
 	FactoryDecisions bool `json:"factoryDecisions"`
+	// SessionID is the terminal session a connection of kind "session" was made for. It reads two skill tools only,
+	// and only while that session is starting or running.
+	SessionID string `json:"-"`
 }
+
+// MCPSessionKind is the kind of connection reet makes for one Factory stage's chat: read only, two skill tools,
+// ending with its session and after SessionMCPLifetime. It is never listed under Account → MCP access and cannot be
+// changed there.
+const MCPSessionKind = "session"
+
+// SessionMCPLifetime is the longest a session connection lasts, however long its session runs.
+const SessionMCPLifetime = 24 * 60 * 60 * 1000
 
 func (s *Store) migrateMCP() error {
 	for _, stmt := range []string{
@@ -39,7 +50,7 @@ func (s *Store) migrateMCP() error {
 		}
 	}
 	// Add columns for installations that first enabled the bearer-token bridge.
-	for _, c := range []struct{ table, ddl string }{{"mcp_access", "browser_enabled INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "browser_scope TEXT NOT NULL DEFAULT 'read'"}, {"mcp_connections", "kind TEXT NOT NULL DEFAULT 'bearer'"}, {"mcp_connections", "approve_merges INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "choose_crew INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "factory_decisions INTEGER NOT NULL DEFAULT 0"}} {
+	for _, c := range []struct{ table, ddl string }{{"mcp_access", "browser_enabled INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "browser_scope TEXT NOT NULL DEFAULT 'read'"}, {"mcp_connections", "kind TEXT NOT NULL DEFAULT 'bearer'"}, {"mcp_connections", "approve_merges INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "choose_crew INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "factory_decisions INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "session_id TEXT NOT NULL DEFAULT ''"}} {
 		ok, err := hasColumn(s.db, c.table, strings.Fields(c.ddl)[0])
 		if err != nil {
 			return err
@@ -81,12 +92,27 @@ func validMCP(name, scope string, expiresAt int64) error {
 }
 
 func (s *Store) CreateMCPConnection(userID int64, name, scope, hash string, expiresAt int64) (MCPConnection, error) {
+	return s.CreateMCPConnectionOfKind(userID, "bearer", name, scope, hash, expiresAt)
+}
+
+// CreateMCPConnectionOfKind makes a bearer connection ("bearer") or one for a Factory stage's chat (MCPSessionKind),
+// which is read only, ends within SessionMCPLifetime and works only once BindMCPConnectionSession names its session.
+func (s *Store) CreateMCPConnectionOfKind(userID int64, kind, name, scope, hash string, expiresAt int64) (MCPConnection, error) {
 	name = strings.TrimSpace(name)
 	if err := validMCP(name, scope, expiresAt); err != nil {
 		return MCPConnection{}, err
 	}
-	c := MCPConnection{Name: name, Scope: scope, Kind: "bearer", Enabled: true, CreatedAt: now(), ExpiresAt: expiresAt}
-	res, err := s.db.Exec(`INSERT INTO mcp_connections(user_id,name,hash,scope,created_at,expires_at) VALUES(?,?,?,?,?,?)`, userID, name, hash, scope, c.CreatedAt, expiresAt)
+	switch kind {
+	case "bearer":
+	case MCPSessionKind:
+		if scope != "read" || expiresAt > now()+SessionMCPLifetime {
+			return MCPConnection{}, errors.New("a session connection is read only and lasts at most 24 hours")
+		}
+	default:
+		return MCPConnection{}, errors.New("unknown connection kind")
+	}
+	c := MCPConnection{Name: name, Scope: scope, Kind: kind, Enabled: true, CreatedAt: now(), ExpiresAt: expiresAt}
+	res, err := s.db.Exec(`INSERT INTO mcp_connections(user_id,name,hash,scope,kind,created_at,expires_at) VALUES(?,?,?,?,?,?,?)`, userID, name, hash, scope, kind, c.CreatedAt, expiresAt)
 	if err != nil {
 		return c, err
 	}
@@ -94,8 +120,19 @@ func (s *Store) CreateMCPConnection(userID int64, name, scope, hash string, expi
 	return c, err
 }
 
+// BindMCPConnectionSession names the terminal session a session connection was made for. It is set once.
+func (s *Store) BindMCPConnectionSession(userID, id int64, sessionID string) error {
+	if sessionID == "" {
+		return errors.New("a session connection needs its session")
+	}
+	res, err := s.db.Exec(`UPDATE mcp_connections SET session_id=? WHERE id=? AND user_id=? AND kind='session' AND session_id='' AND revoked_at=0`, sessionID, id, userID)
+	return mcpChanged(res, err)
+}
+
+// MCPConnections lists the account's own connections. A session connection is reet's, made for one stage's chat,
+// and is not listed.
 func (s *Store) MCPConnections(userID int64) ([]MCPConnection, error) {
-	rows, err := s.db.Query(`SELECT id,name,scope,enabled,created_at,expires_at,last_used_at,kind,approve_merges,choose_crew,factory_decisions FROM mcp_connections WHERE user_id=? AND revoked_at=0 ORDER BY created_at DESC,id DESC`, userID)
+	rows, err := s.db.Query(`SELECT id,name,scope,enabled,created_at,expires_at,last_used_at,kind,approve_merges,choose_crew,factory_decisions FROM mcp_connections WHERE user_id=? AND revoked_at=0 AND kind<>'session' ORDER BY created_at DESC,id DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -118,30 +155,30 @@ func (s *Store) UpdateMCPConnection(userID, id int64, name, scope string, enable
 	if !validName || !validScope {
 		return errors.New("invalid connection name or scope")
 	}
-	res, err := s.db.Exec(`UPDATE mcp_connections SET name=?,scope=?,enabled=?,expires_at=? WHERE id=? AND user_id=? AND revoked_at=0`, strings.TrimSpace(name), scope, enabled, expiresAt, id, userID)
+	res, err := s.db.Exec(`UPDATE mcp_connections SET name=?,scope=?,enabled=?,expires_at=? WHERE id=? AND user_id=? AND revoked_at=0 AND kind<>'session'`, strings.TrimSpace(name), scope, enabled, expiresAt, id, userID)
 	return mcpChanged(res, err)
 }
 
 // SetMCPConnectionApproveMerges says whether one of the account's own connections may approve Factory merges.
 func (s *Store) SetMCPConnectionApproveMerges(userID, id int64, allowed bool) error {
-	res, err := s.db.Exec(`UPDATE mcp_connections SET approve_merges=? WHERE id=? AND user_id=? AND revoked_at=0`, allowed, id, userID)
+	res, err := s.db.Exec(`UPDATE mcp_connections SET approve_merges=? WHERE id=? AND user_id=? AND revoked_at=0 AND kind<>'session'`, allowed, id, userID)
 	return mcpChanged(res, err)
 }
 
 // SetMCPConnectionChooseCrew says whether one of the account's own connections may choose the crew for Factory work.
 func (s *Store) SetMCPConnectionChooseCrew(userID, id int64, allowed bool) error {
-	res, err := s.db.Exec(`UPDATE mcp_connections SET choose_crew=? WHERE id=? AND user_id=? AND revoked_at=0`, allowed, id, userID)
+	res, err := s.db.Exec(`UPDATE mcp_connections SET choose_crew=? WHERE id=? AND user_id=? AND revoked_at=0 AND kind<>'session'`, allowed, id, userID)
 	return mcpChanged(res, err)
 }
 
 // SetMCPConnectionFactoryDecisions says whether one of the account's own connections may answer stage agents and decide delivery reviews.
 func (s *Store) SetMCPConnectionFactoryDecisions(userID, id int64, allowed bool) error {
-	res, err := s.db.Exec(`UPDATE mcp_connections SET factory_decisions=? WHERE id=? AND user_id=? AND revoked_at=0`, allowed, id, userID)
+	res, err := s.db.Exec(`UPDATE mcp_connections SET factory_decisions=? WHERE id=? AND user_id=? AND revoked_at=0 AND kind<>'session'`, allowed, id, userID)
 	return mcpChanged(res, err)
 }
 
 func (s *Store) RotateMCPConnection(userID, id int64, hash string) error {
-	res, err := s.db.Exec(`UPDATE mcp_connections SET hash=? WHERE id=? AND user_id=? AND revoked_at=0`, hash, id, userID)
+	res, err := s.db.Exec(`UPDATE mcp_connections SET hash=? WHERE id=? AND user_id=? AND revoked_at=0 AND kind<>'session'`, hash, id, userID)
 	return mcpChanged(res, err)
 }
 
@@ -178,8 +215,8 @@ func (s *Store) MCPUserFor(hash string, at int64, resource string) (User, MCPCon
 	 CASE WHEN c.kind='oauth' AND (SELECT scope FROM mcp_oauth_access WHERE hash=? AND connection_id=c.id)='read' THEN 'read' ELSE c.scope END,
 	 c.enabled,c.created_at,c.expires_at,c.last_used_at,c.kind,c.approve_merges,c.choose_crew,c.factory_decisions
 	 FROM mcp_connections c JOIN users u ON u.id=c.user_id JOIN mcp_access a ON a.user_id=u.id
-	 WHERE ((c.kind='bearer' AND c.hash=?) OR EXISTS (SELECT 1 FROM mcp_oauth_access t WHERE t.connection_id=c.id AND t.hash=? AND t.expires_at>? AND (?='' OR t.resource=?)))
-	 AND c.revoked_at=0 AND c.enabled=1 AND c.expires_at>? AND a.enabled=1 AND u.disabled_at=0`, hash, hash, hash, at, resource, resource, at).
+	 WHERE ((c.kind='bearer' AND c.hash=?) OR (c.kind='session' AND c.hash=? AND c.scope='read' AND EXISTS (SELECT 1 FROM terminal_sessions t WHERE t.id=c.session_id AND t.user_id=c.user_id AND t.state IN ('creating','running'))) OR EXISTS (SELECT 1 FROM mcp_oauth_access t WHERE t.connection_id=c.id AND t.hash=? AND t.expires_at>? AND (?='' OR t.resource=?)))
+	 AND c.revoked_at=0 AND c.enabled=1 AND c.expires_at>? AND a.enabled=1 AND u.disabled_at=0`, hash, hash, hash, hash, at, resource, resource, at).
 		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.DisabledAt, &c.ID, &c.Name, &c.Scope, &c.Enabled, &c.CreatedAt, &c.ExpiresAt, &c.LastUsedAt, &c.Kind, &c.ApproveMerges, &c.ChooseCrew, &c.FactoryDecisions)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, c, false, nil

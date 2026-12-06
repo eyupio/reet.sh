@@ -18,7 +18,10 @@ function world() {
  return {
   machines: [
    machine('a-think', 'ThinkPad', 'failed', {failed:[{name:'seo-cluster', detail:'No write access to ~/.claude/skills'}, {name:'seo-profound', detail:'Disk full'}]}),
-   machine('a-elite', 'Elitebook', 'ok'),
+   machine('a-elite', 'Elitebook', 'ok', {reach:[
+    {tool:'claude', label:'Claude Code', state:'reached', note:''}, {tool:'codex', label:'Codex', state:'reached', note:''},
+    {tool:'opencode', label:'OpenCode', state:'partly', note:'OpenCode chats started by reet read $XDG_CONFIG_HOME/opencode/skills here, which reet does not write. OpenCode in a terminal gets your skills.'},
+    {tool:'antigravity', label:'Antigravity', state:'not', note:'Needs AGY 1.5.16 or newer; this machine has 1.5.0.'}]}),
    machine('a-studio', 'studio', 'offline', {online:false, lastSeen:now - 3 * 3600_000, waiting:['seo-bing', 'seo-profound']}),
    machine('a-build', 'build-box', 'paused', {paused:true}),
    machine('a-old', 'old-mac', 'needs-update', {protocol:1}),
@@ -101,6 +104,12 @@ try {
   await expect(row(page, 'ThinkPad')).toContainText('seo-cluster: No write access to ~/.claude/skills')
   await expect(row(page, 'ThinkPad')).toContainText('seo-profound: Disk full')
   await expect(row(page, 'Elitebook')).toContainText('In sync · 118 skills · connector seen 2 min ago')
+  // Which agents the machine's skills reach, and a line for each that gets them in part or not at all.
+  await expect(row(page, 'Elitebook')).toContainText('Reaches Claude Code and Codex.')
+  await expect(row(page, 'Elitebook')).toContainText('OpenCode: OpenCode chats started by reet read $XDG_CONFIG_HOME/opencode/skills here')
+  await expect(row(page, 'Elitebook')).toContainText('Antigravity: Needs AGY 1.5.16 or newer; this machine has 1.5.0.')
+  await expect(row(page, 'ThinkPad')).not.toContainText('Reaches')
+  await expect(row(page, 'studio')).not.toContainText('Reaches')
   await expect(row(page, 'studio')).toContainText("Offline · last seen 3 h ago · catches up when it's back")
   await expect(row(page, 'studio')).toContainText('Waiting: seo-bing and seo-profound.')
   await expect(row(page, 'build-box')).toContainText('Paused by you · left alone')
@@ -191,11 +200,11 @@ try {
  // A blocked machine says why: allow-apply being off, or its owner having locked it, which only the agent list can tell apart.
  if (run('blocked')) {
   const w = world()
-  w.machines = [machine('a-lock', 'vault', 'blocked', {waiting:['seo-bing']}), machine('a-apply', 'bench', 'blocked')]
-  const agents = [{id:'a-lock', host:'vault', version:'1.4.0', lastSeen:now, paused:false, autoUpdate:false, locked:true}, {id:'a-apply', host:'bench', version:'1.4.0', lastSeen:now, paused:false, autoUpdate:false, locked:false}]
+  w.machines = [machine('a-lock', 'vault', 'blocked', {waiting:['seo-bing']}), machine('a-apply', 'bench', 'blocked'), machine('a-twin', 'twin', 'blocked', {blocked:'other-enrolment'})]
+  const agents = [{id:'a-lock', host:'vault', version:'1.4.0', lastSeen:now, paused:false, autoUpdate:false, locked:true}, {id:'a-apply', host:'bench', version:'1.4.0', lastSeen:now, paused:false, autoUpdate:false, locked:false}, {id:'a-twin', host:'twin', version:'1.4.0', lastSeen:now, paused:false, autoUpdate:false, locked:false}]
   for (const [width, theme] of [[1280, 'light'], [390, 'dark']]) {
    const {context, page, errors} = await open({width, height:width < 600 ? 844 : 800, theme, touch:width < 600, scale:2, sync:{...sync, agents}}, w)
-   const vault = row(page, 'vault'), bench = row(page, 'bench')
+   const vault = row(page, 'vault'), bench = row(page, 'bench'), twin = row(page, 'twin')
    await expect(vault.locator('.health')).toHaveText('Locked, waiting')
    await expect(vault.locator('.health')).toHaveAttribute('data-tone', 'off')
    await expect(vault).not.toContainText("Can't write skills here")
@@ -207,6 +216,8 @@ try {
    await expect(bench.locator('p.why')).toContainText('Run reet agent allow-apply on on bench.')
    expect(await page.evaluate(() => document.body.innerText.includes('`')), 'a literal backtick').toBe(false)
    await expect(bench).not.toContainText('unlock')
+   await expect(twin.locator('p.why')).toHaveText("Another reet connector on twin already keeps this home folder's skills in step with a library, so this one leaves them alone. Stop one of the two there, then remove its machine here.")
+   await expect(twin).not.toContainText('allow-apply')
    if (process.env.REET_E2E_SHOTS) await page.screenshot({path:`${process.env.REET_E2E_SHOTS}/skills-blocked-locked-${width}-${theme}.png`})
    expect(errors).toEqual([])
    await context.close()

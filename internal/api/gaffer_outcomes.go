@@ -29,6 +29,7 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes", access(s.gafferOutcomes))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes", access(s.gafferOutcomeCreate))
+	mux.HandleFunc("POST /api/v2/gaffer/outcomes/check", access(s.gafferOutcomeCheck))
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}", access(s.gafferOutcome))
 	mux.HandleFunc("POST /api/v2/gaffer/work-orders/check", access(s.gafferWorkOrderCheck))
 	mux.HandleFunc("GET /api/v2/gaffer/crew-options", access(s.gafferCrewOptions))
@@ -113,50 +114,105 @@ func (s *server) gafferOutcomeHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"events": events})
 }
 
-func (s *server) gafferOutcomeCreate(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		gaffer.OutcomeInput
-		Pathway string `json:"pathway"`
-	}
+// outcomeRequest is the body of the create route and of the plan check.
+type outcomeRequest struct {
+	gaffer.OutcomeInput
+	Pathway string `json:"pathway"`
+}
+
+// outcomePlan runs the steps a start and the plan check share, up to saving:
+// it decodes the body, applies the remote-session and YOLO gates, gives the
+// pipelines their pathway's stages and settles each stage's skills. It has
+// already answered when ok is false. With replay set, a request asked again is
+// answered with the outcome it already made, before the pathway is read: the
+// pathway may be off since, and the receipts written then may have been
+// changed by the person.
+func (s *server) outcomePlan(w http.ResponseWriter, r *http.Request, replay bool) (in outcomeRequest, ok bool) {
 	if !decodeStrictJSON(w, r, 96<<10, &in, "That outcome is invalid or too large.") {
-		return
+		return in, false
 	}
 	if !s.terminalEnabled() {
 		writeErr(w, 403, "Remote sessions are disabled on this controller, so Gaffer cannot start any.")
-		return
+		return in, false
 	}
 	if in.Yolo {
 		// Refused here, before anything is saved, with the words a launch would
 		// give. The broker checks again, with the machine, at every start.
 		if setting, err := s.yoloSetting(); err != nil || !setting.Allowed {
 			writeErrCode(w, http.StatusForbidden, "yolo_not_allowed", "", sentenceYoloNotAllowed, "")
-			return
+			return in, false
 		}
 	}
-	// A request asked again is answered with the outcome it already made, as
-	// CreateOutcome would, before the pathway is read: it may be off since,
-	// and the receipts written then may have been changed by the person.
-	if in.RequestID != "" {
+	if replay && in.RequestID != "" {
 		if existing, err := s.gafferProviders.Outcome(s.uid(r), in.RequestID); err == nil {
 			w.Header().Set("Cache-Control", "no-store")
 			writeJSON(w, 201, existing)
-			return
+			return in, false
 		}
 	}
 	if err := s.usePathway(s.uid(r), in.Pathway, in.Sessions); err != nil {
 		gafferDeliveryError(w, err)
+		return in, false
+	}
+	s.resolveStageSkills(s.uid(r), in.Objective, in.Sessions, s.outcomeWhere(s.uid(r), in.ProjectID, in.Tool))
+	return in, true
+}
+
+func (s *server) gafferOutcomeCreate(w http.ResponseWriter, r *http.Request) {
+	in, ok := s.outcomePlan(w, r, true)
+	if !ok {
 		return
 	}
-	s.resolveStageSkills(s.uid(r), in.Objective, in.Sessions)
 	o, err := s.gafferProviders.CreateOutcome(s.uid(r), in.OutcomeInput)
 	if err != nil {
 		gafferOutcomeError(w, err)
 		return
 	}
-	s.recordPathwaySkills(s.uid(r), in.Pathway, o, len(in.Sessions))
+	s.recordAddedSkills(s.uid(r), o, len(in.Sessions))
 	s.eventRequest(r, "gaffer-outcome-approved", "", map[string]any{"outcome": o.ID, "sessions": len(o.Sessions), "machine": o.AgentID, "projectId": o.ProjectID, "tool": o.Tool, "yolo": o.Yolo})
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 201, o)
+}
+
+// gafferOutcomeCheck is the plan step asking what a start would do: the same
+// steps as the create route, short of saving, answered with the skills each
+// stage of each pipeline would carry. A refusal is the create route's own.
+func (s *server) gafferOutcomeCheck(w http.ResponseWriter, r *http.Request) {
+	in, ok := s.outcomePlan(w, r, false)
+	if !ok {
+		return
+	}
+	planned, err := s.gafferProviders.DryRunOutcome(s.uid(r), in.OutcomeInput)
+	if err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
+	type skillRow struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	type stageRow struct {
+		Stage  string     `json:"stage"`
+		Skills []skillRow `json:"skills"`
+	}
+	type pipelineRow struct {
+		Title  string     `json:"title"`
+		Stages []stageRow `json:"stages"`
+	}
+	out := make([]pipelineRow, 0, len(planned.Sessions))
+	for _, piece := range planned.Sessions {
+		row := pipelineRow{Title: piece.Title, Stages: make([]stageRow, 0, len(piece.Stages))}
+		for _, st := range piece.Stages {
+			skills := make([]skillRow, 0, len(st.SkillGuidance))
+			for _, sk := range st.SkillGuidance {
+				skills = append(skills, skillRow{ID: sk.ID, Name: sk.Name})
+			}
+			row.Stages = append(row.Stages, stageRow{Stage: st.Label(), Skills: skills})
+		}
+		out = append(out, row)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"pipelines": out})
 }
 
 // outcomeRevision reads the {"revision"} body that stop, stop following, archive
@@ -662,17 +718,17 @@ func (s *server) gafferOutcomeAdd(w http.ResponseWriter, r *http.Request) {
 		gafferDeliveryError(w, err)
 		return
 	}
-	objective := ""
+	objective, where := "", stageWhere{}
 	if existing, e := s.gafferProviders.Outcome(s.uid(r), r.PathValue("id")); e == nil {
-		objective = existing.Objective
+		objective, where = existing.Objective, s.existingOutcomeWhere(s.uid(r), existing.AgentID, existing.Tool)
 	}
-	s.resolveStageSkills(s.uid(r), objective, in.Sessions)
+	s.resolveStageSkills(s.uid(r), objective, in.Sessions, where)
 	o, err := s.gafferProviders.AddPipelines(s.uid(r), r.PathValue("id"), in.AddPipelinesInput)
 	if err != nil {
 		gafferOutcomeError(w, err)
 		return
 	}
-	s.recordPathwaySkills(s.uid(r), in.Pathway, o, len(in.Sessions))
+	s.recordAddedSkills(s.uid(r), o, len(in.Sessions))
 	s.eventRequest(r, "gaffer-pipelines-added", "", map[string]any{"outcome": o.ID, "sessions": len(in.Sessions)})
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, o)
@@ -841,6 +897,17 @@ func (o outcomeStarter) StartOutcomeSession(ctx context.Context, uid int64, in g
 		}
 		return "", "", errors.New(message)
 	}
+	// A stage that holds a skill by reference starts only on an agent that
+	// reads its installed copy on this machine; nothing is sent otherwise, and
+	// Try again works once Skills has installed it. A request already recorded
+	// is answered from its record.
+	if len(in.InstalledSkills) > 0 && !s.terminalCreateRecorded(uid, in.AgentID, in.RequestID) {
+		for _, name := range in.InstalledSkills {
+			if why := s.stageSkillReach(uid, in.AgentID, in.Tool, name); why != "" {
+				return "", "", errors.New(why)
+			}
+		}
+	}
 	// A later pipeline stage works in the folder its first stage was given and
 	// names no project: it is not a new project launch.
 	if in.ProjectID != "" && !s.terminalCreateRecorded(uid, in.AgentID, in.RequestID) {
@@ -849,16 +916,42 @@ func (o outcomeStarter) StartOutcomeSession(ctx context.Context, uid int64, in g
 		}
 	}
 	s.isolateWorktree(uid, in.AgentID, in.RequestID, &create)
-	session, started, err := s.terminals.CreateSession(ctx, uid, in.AgentID, in.RequestID, create)
+	// The stage's worker is given reet's two skill tools where its machine
+	// takes them. The connection is bound to the session as it is reserved,
+	// before the machine is asked, so it works from the agent's first turn and
+	// ends with that session; one this call did not bind (a replay, or a
+	// create refused before it was reserved) is revoked at once.
+	var connection int64
+	create.MCP, connection = s.sessionMCPFor(uid, in.AgentID, in.RequestID, in.Title, create)
+	bound := false
+	session, started, err := s.terminals.CreateSessionReserved(ctx, uid, in.AgentID, in.RequestID, create, func(reserved store.TerminalSession) error {
+		if connection == 0 {
+			return nil
+		}
+		if err := s.st.BindMCPConnectionSession(uid, connection, reserved.ID); err != nil {
+			log.Printf("gaffer: session %q was not given its skill tools: %v", reserved.ID, err)
+			return nil
+		}
+		bound = true
+		return nil
+	})
+	if connection != 0 && !bound {
+		if err := s.st.RevokeMCPConnection(uid, connection); err != nil {
+			log.Printf("gaffer: an unused stage connection was not revoked: %v", err)
+		}
+	}
 	if err != nil {
 		return refusal(err)
 	}
 	if started {
 		s.auditTerminalLaunch(uid, in.AgentID, create, session)
-		if in.SkillScope != "" {
-			if err := s.st.SkillBuddyPreparedFor(uid, in.SkillScope, session.ID); err != nil {
-				s.event(uid, "skills", "skill-receipt-failed", "", map[string]any{"scope": in.SkillScope})
-			}
+	}
+	// A start asked for again comes back with the session the first one made,
+	// and its stage's skills are marked all the same: the first answer may have
+	// been lost before they were.
+	if in.SkillScope != "" {
+		if err := s.st.SkillBuddyPreparedFor(uid, in.SkillScope, session.ID); err != nil {
+			s.event(uid, "skills", "skill-receipt-failed", "", map[string]any{"scope": in.SkillScope})
 		}
 	}
 	if in.LinkProjectID != "" {

@@ -148,3 +148,20 @@ func TestGafferToolsAreOffUntilChosenAndRunAsTheAccount(t *testing.T) {
 		t.Fatalf("%d gaffer-tools-changed events", changed)
 	}
 }
+
+func TestGafferIsNotOfferedToolsItIsAlwaysRefused(t *testing.T) {
+	t.Parallel()
+	f := launchAPIFixture(t, chatCaps())
+	views, err := f.srv.s.gafferToolViews(f.uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(views) < 30 {
+		t.Fatalf("only %d tools are offered", len(views))
+	}
+	for _, v := range views {
+		if v.Name == "reet_set_pipeline_stage" || v.Name == "reet_choose_stage_skill" {
+			t.Fatalf("%s is offered to Gaffer", v.Name)
+		}
+	}
+}

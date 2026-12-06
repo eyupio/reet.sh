@@ -555,6 +555,22 @@ func TestScanImportDoesNotCreateItems(t *testing.T) {
 	}
 }
 
+// Skills in Pi's, Antigravity's and Copilot's own folders are listed for a
+// machine and make no library item.
+func TestScanOfAgentsOwnFoldersDoesNotCreateItems(t *testing.T) {
+	e := newReconcileEnv(t)
+	e.poll(t, "", false)
+	before := e.libraryNames(t)
+	e.scanItems(t, "studio",
+		scanItem{Name: "mine", Host: "studio", Agent: "pi", Path: ".pi/agent/skills"},
+		scanItem{Name: "mine", Host: "studio", Agent: "antigravity", Path: ".gemini/config/skills"},
+		scanItem{Name: "mine", Host: "studio", Agent: "copilot", Path: ".copilot/skills"})
+	after := e.libraryNames(t)
+	if _, ok := after["mine"]; ok || len(after) != len(before) {
+		t.Fatalf("a scan of an agent's own folder changed the library: before %+v, after %+v", before, after)
+	}
+}
+
 // secondMachine enrolls studio and returns a call that speaks as it.
 func (e reconcileEnv) secondMachine(t *testing.T) (store.SyncAgent, func(path, body string, protocol bool) (int, string)) {
 	t.Helper()

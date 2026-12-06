@@ -57,14 +57,22 @@ figure an agent reported, not a bill.
   any; Cline's figures here come from Cline's own history on the controller's host. Whether a Google Antigravity chat
   reports is not measured. Plain terminals, GitHub Copilot and machines whose reet does not report usage count nothing.
 - **A chat's input does not include cached tokens.** Cline's and Ollama's history figures do.
-- **A cost is the agent's own figure, not a bill.** The Claude Code adapter and OpenCode report the cost of a chat so
-  far; Codex and Cline do not, and whether a Google Antigravity chat does is not measured. An agent reports a running
-  total for the session, so a later report replaces the last one and the period shows what each report added, in the
-  currency the agent used. If an agent's total falls (it began counting again), the new total counts as new.
-- **Reasoning tokens are their own figure.** The Codex 2.x adapter and OpenCode report them. reet shows them beside
-  input and output and does not add them to either; whether an agent's output already includes them is not known.
+- **A cost is the agent's own figure, not a bill.** By their published source, the Claude Code adapter and OpenCode
+  report the cost of a chat so far, and Codex and Cline do not; whether a Google Antigravity chat does is not measured,
+  and nothing here was measured on a real adapter. An agent reports a running total for the session, so a later report
+  replaces the last one and the period shows what each report added, in the currency the agent used. If an agent's
+  total falls, or the session changes agent or currency, the new figure counts as a new count and all of it is new.
+- **The cost for a period can be low after an agent restarts.** A restarted count that begins above the old total
+  looks like the same count rising, so only the rise is counted: the cost for a period can be low by the part of a
+  restarted count that the old total already covers. The session's own stored cost is always the agent's last figure.
+- **Reasoning tokens are their own figure.** By their published source, the Codex 2.x adapter and OpenCode report them.
+  reet shows them beside input and output and does not add them to either; whether an agent's output already includes
+  them is not known.
 - **Cost and reasoning need an up-to-date machine and controller.** A machine or controller that does not have
-  `acp-usage-v2` sends or shows neither, and its chats look as they did before.
+  `acp-usage-v2` sends or shows neither, and its chats look as they did before. `acp-usage-v2` also needs
+  `acp-usage-v1`, which is what sends a chat's usage at all, and a machine passes that on to its chat dispatcher only
+  once the commit "Pass the four chat features on to the terminal dispatcher" is in the build. Without it a chat
+  reports no usage, so no cost or reasoning either.
 - **A turn that ends in an error or a timeout reports no tokens.**
 - **A report made while a machine is disconnected from the controller is lost.** Reports are not queued.
 - **Factory marks rely on the pipelines the controller keeps** (the latest 30). A stage's session from an older

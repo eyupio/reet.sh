@@ -26,8 +26,11 @@ What changed.
   `cost_currency`) are added by the existing check-then-`ALTER TABLE` pattern, with defaults, so rows from before read
   as no reasoning and no cost.
 - Each dated event keeps what its report added to the cost, so a period's cost is a sum of events, in each currency on
-  its own. A total that rises adds the rise; a total that falls, or arrives in another currency, counts all of it as
-  new (the agent began counting again). A report that only moves the cost is dated, so a turn that failed after the
+  its own. A total that rises adds the rise; a total that falls, arrives in another currency or comes from another
+  agent than the one whose total is stored counts all of it as new (the count began again). The stored total
+  remembers its agent (`cost_tool` on `terminal_session_usage`, a column added by the same check-then-`ALTER TABLE`
+  pattern with an empty default, which reads as the session's own agent), so a session that moves from Claude to
+  OpenCode is not charged OpenCode's figure less Claude's. A report that only moves the cost is dated, so a turn that failed after the
   agent priced it still shows; it is not counted as a report of tokens (`Turns`, the daily report count).
 - `GET /api/v2/usage` rows for an agent and for a group (`by` model, machine or project, and agent) carry `thought` and
   `costs` (`[{currency, micros}]` in the order of the codes), left out when nothing was reported.
@@ -51,10 +54,27 @@ What was checked.
   of replacing it, and one that replaced the reasoning instead of adding it, each failed), the broker test, the API test
   (dropping either the agent's or the group's fields failed it), the fake adapter's `usage-cost` scenario test (ignoring
   the cost failed it) and the browser suite (removing the cost line failed it).
-- Per-currency sums by agent and by model, the daily report count, a total that falls or changes currency, a reported
-  zero against no cost, and rows from before the migration are in `store_usage_test.go` and
+- Written first and seen to fail, in a later commit ("Count a cost from another agent in the same session as a fresh
+  count"): a session that moves from Claude (US$0.50) to OpenCode (US$0.70, then US$0.90) showed OpenCode US$0.40
+  (`TestACostFromAnotherAgentInTheSameSessionIsAFreshCount`); it now shows US$0.90, the session keeps US$0.90 and
+  Claude keeps US$0.50. A mutation that put the check back failed it again.
+- Per-currency sums by agent and by model, the daily report count, a total that falls or changes currency or agent, a
+  reported zero against no cost, and rows from before the migration are in `store_usage_test.go` and
   `store_terminal_usage_test.go`.
 - `go build ./... && go vet ./...` and the tests of the packages touched; `npm run check` in `web/`.
+
+Known limits.
+
+- The cost for a period can be low by the part of a restarted count that the old total already covers. An agent process
+  that restarts (a reattach, a switch to the TUI and back, a load if the Claude adapter restarts its count, which the
+  audit lists as unknown) and whose first figure is above the old total looks like the same count rising, and only the
+  rise is counted. No wire signal says a count restarted, and none was added. The session's own stored cost is always
+  the agent's last figure.
+- `acp-usage-v2` needs `acp-usage-v1` on the same connection, and on this branch the chat dispatcher is not passed
+  `acp-usage-v1` (`terminalFeatures` in `internal/agenthealth/agent.go` leaves it out) until main's commit "Pass the
+  four chat features on to the terminal dispatcher" (7a929d32) is merged. Until then no chat reports usage, so no cost
+  or reasoning reaches the page; "need an up-to-date machine and controller" is true only with that commit in. The v2
+  wiring here is placed to merge with it.
 
 Not checked.
 

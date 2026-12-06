@@ -14,6 +14,8 @@
  import { SIGNED_OUT, isSignedOut, sameHost } from './contentReview'
  import { JOIN_WATCH_CAP_MS, canonicalHost, joinBaseline, joinCommands, nextSteps, reenrolCommand, joinDelay, joinState, joinSyncState, validateMachineName, type JoinBaseline } from './machineJoin'
  import type { ReleaseChannel } from './machineSetup'
+ import { savedFleetSetups, type SavedFleetSetup } from './terminal/api'
+ import { offeredSavedSetup, readyForMachineLine, savedSetupReviewLink } from './fleetSetup'
 
  // Bring another machine in from where you are working. One block of commands to paste on that machine, and a status line that
  // watches the controller for it. It writes nothing to any machine and sends nothing but the enrolment code request and the
@@ -89,6 +91,11 @@
  })
  const canUse = $derived(status.canUse && !signedOut)
  const codeUsed = $derived(reenrol ? reenrolled : ['connected', 'first_scan', 'syncing', 'sync_issue', 'ready'].includes(status.stage))
+ // The saved setup offered to new machines, read once the machine is ready.
+ let offer = $state<SavedFleetSetup | undefined>()
+ let offerAsked = false
+ $effect(() => { if (!canUse || offerAsked) return; offerAsked = true; savedFleetSetups(life.signal).then((list) => { offer = offeredSavedSetup(list) }).catch(() => {}) })
+ const offerTo = $derived(canUse && offer ? snapshot?.agents?.find((a) => sameHost(a.host, canonical))?.id : undefined)
  const waitingOut = $derived(capped && !signedOut && !canUse)
  const decided = $derived(!!host && loaded && captured?.key === key)
  const commands = $derived(decided ? joinCommands(site, host, channel, terminal) : '')
@@ -260,6 +267,7 @@
   {#if waitingOut}<p class="again"><button type="button" class="btn" onclick={checkAgain}>Check again</button></p>{/if}
   {#if status.stage === 'sync_issue'}<a class="btn" href="/sync">Open sync activity</a>{/if}
   {#if reenrolled}<a class="btn" href="/account/tokens">Open API tokens</a>{/if}
+  {#if offer && offerTo}<p class="hint" data-saved-offer>{readyForMachineLine(offer.name)}</p><a class="btn" href={savedSetupReviewLink(offer.id, offerTo)}>Review and copy setup</a>{/if}
  </div>
  <footer data-shell-foot>
   <small data-shell-aside>Active skills follow your library. Sync continues after you close this dialog.</small>

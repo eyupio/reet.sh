@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -31,11 +32,8 @@ func TestFleetAllowlistDropsModelDefaultsAndCommandFields(t *testing.T) {
 			t.Errorf("%s %s: %v, want %v", c.agent, c.base, got, c.want)
 		}
 	}
-	// The portable policy still takes a model; the fleet one never does.
+	// The fleet allowlist never takes a model default.
 	model := []byte(`{"model":"m","permissions":{"allow":["Read"]}}`)
-	if err := ValidatePortableSettings("claude", "json", "settings.json", model); err != nil {
-		t.Fatalf("portable: %v", err)
-	}
 	if err := ValidateFleetSettings("claude", "json", "settings.json", model); err == nil {
 		t.Fatal("the fleet allowlist took a model default")
 	}
@@ -96,6 +94,20 @@ func TestFleetWideningPerAgent(t *testing.T) {
 		{"opencode new allow tool", "opencode", perm("permission", perm("edit", "ask")), perm("permission", perm("edit", "ask", "bash", "allow")), true},
 		{"opencode new ask tool", "opencode", perm("permission", perm("edit", "ask")), perm("permission", perm("edit", "ask", "bash", "ask")), false},
 		{"opencode deny dropped", "opencode", perm("permission", perm("bash", perm("rm *", "deny"))), perm("permission", perm("bash", perm())), true},
+		{"opencode shares sessions by itself", "opencode", perm("share", "disabled"), perm("share", "auto"), true},
+		{"opencode sharing turned off", "opencode", perm("share", "auto"), perm("share", "disabled"), false},
+		{"opencode sharing off in a new file", "opencode", map[string]any{}, perm("share", "disabled"), false},
+		{"opencode manual sharing in a new file", "opencode", map[string]any{}, perm("share", "manual"), true},
+		{"opencode instructions from an address", "opencode", perm("instructions", list()), perm("instructions", list("https://example.test/rules.md")), true},
+		{"opencode same instructions", "opencode", perm("instructions", list("a.md")), perm("instructions", list("a.md"), "theme", "dark"), false},
+		{"opencode default agent", "opencode", perm("default_agent", "plan"), perm("default_agent", "build"), true},
+		{"opencode updates itself", "opencode", perm("autoupdate", false), perm("autoupdate", true), true},
+		{"opencode stops updating itself", "opencode", perm("autoupdate", true), perm("autoupdate", false), false},
+		{"opencode no updates in a new file", "opencode", map[string]any{}, perm("autoupdate", false), false},
+		{"opencode another provider", "opencode", perm("enabled_providers", list("a")), perm("enabled_providers", list("a", "b")), true},
+		{"opencode provider no longer disabled", "opencode", perm("disabled_providers", list("a")), perm("disabled_providers", list()), true},
+		{"codex web search", "codex", perm("tools", perm("web_search", false)), perm("tools", perm("web_search", true)), true},
+		{"codex same tools", "codex", perm("tools", perm("web_search", true)), perm("tools", perm("web_search", true)), false},
 		{"opencode deny everything", "opencode", perm("permission", "allow"), perm("permission", "deny"), false},
 		{"pi has no permissions", "pi", map[string]any{}, perm("theme", "dark"), false},
 	}
@@ -135,7 +147,7 @@ func itemNamed(t *testing.T, items []terminalproto.SetupItem, agent, name string
 }
 
 func TestReadFleetCarriesOnlyAllowlistedGlobalSetup(t *testing.T) {
-	items, err := readFleet(fleetSource(t))
+	items, _, err := readFleet(fleetSource(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +184,7 @@ func TestReadFleetRefusesCredentialWithoutEchoingIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = readFleet(r)
+	_, _, err = readFleet(r)
 	var refusal *FleetRefusal
 	if !errors.As(err, &refusal) || refusal.Reason != "credential" || refusal.Agent != "codex" || refusal.Name != "AGENTS.md" {
 		t.Fatalf("refusal: %v", err)
@@ -186,6 +198,71 @@ func TestReadFleetRefusesCredentialWithoutEchoingIt(t *testing.T) {
 	err = CheckFleetItems([]terminalproto.SetupItem{item})
 	if !errors.As(err, &refusal) || refusal.Reason != "credential" || strings.Contains(err.Error(), token) {
 		t.Fatalf("check: %v", err)
+	}
+}
+
+// A password written into an approved command refuses the read and names the
+// settings file, so the person knows which file to edit.
+func TestReadFleetRefusesAPasswordInAnApprovedCommand(t *testing.T) {
+	e := fixture(t)
+	writeConfig(t, filepath.Join(e.home, ".claude", "settings.json"), `{"permissions":{"allow":["Bash(PGPASSWORD=Sup3r`+`S3cretPassw0rd psql)"]}}`)
+	r, err := discover(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = readFleet(r)
+	var refusal *FleetRefusal
+	if !errors.As(err, &refusal) || refusal.Reason != "credential" || refusal.Agent != "claude" || refusal.Name != "settings.json" {
+		t.Fatalf("refusal: %v", err)
+	}
+	if strings.Contains(err.Error(), "Sup3rS3cret") {
+		t.Fatal("the refusal echoed the password")
+	}
+}
+
+func TestFleetRefusesMoreCredentialShapes(t *testing.T) {
+	text := func(content string) terminalproto.SetupItem {
+		item := terminalproto.SetupItem{Agent: "codex", Scope: "global", Kind: "instructions", Name: "AGENTS.md", Format: "text", Content: content}
+		item.SHA256 = terminalproto.SetupItemSHA256(content)
+		return item
+	}
+	allow := func(rule string) terminalproto.SetupItem {
+		return settingsItem(t, "claude", "settings.json", "json", `{"permissions":{"allow":[`+strconv.Quote(rule)+`]}}`)
+	}
+	refused := []terminalproto.SetupItem{
+		text("xoxb-" + "123456789012-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx"),
+		text("glpat-" + "AbCdEfGhIjKlMnOpQrSt"),
+		text("sk_live_" + "AbCdEfGhIjKlMnOpQrStUvWx"),
+		text("npm_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"),
+		text("hf_" + "AbCdEfGhIjKlMnOpQrStUvWxYz01234567"),
+		text("Bearer " + "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlc2lnbmF0dXJl"),
+		allow("Bash(PGPASSWORD=Sup3r" + "S3cretPassw0rd psql -h db.example.test)"),
+		allow("Bash(mytool --token=abcd1234" + "efgh5678 sync)"),
+		allow(`Bash(curl -H "Authorization: Bearer 0123456789abcdef` + `0123456789abcdef" https://api.example.test)`),
+		allow("Bash(git clone https://deploy:Sup3r" + "S3cretPassw0rd@git.example.test/repo.git)"),
+	}
+	for _, item := range refused {
+		err := CheckFleetItems([]terminalproto.SetupItem{item})
+		var refusal *FleetRefusal
+		if !errors.As(err, &refusal) || refusal.Reason != "credential" || refusal.Name != item.Name {
+			t.Errorf("%s %q: %v", item.Name, item.Content, err)
+			continue
+		}
+		if strings.Contains(err.Error(), item.Content) {
+			t.Errorf("%s: the refusal echoed the text", item.Name)
+		}
+	}
+	// A placeholder in an instruction file, and an ordinary approved command, are copied.
+	kept := []terminalproto.SetupItem{
+		text("Run PGPASSWORD=your-password-here psql\n"),
+		text("DATABASE_URL=postgres://user:password@localhost/app\n"),
+		allow("Bash(go test:*)"),
+		allow("Bash(ssh deploy@host.example.test uptime)"),
+	}
+	for _, item := range kept {
+		if err := CheckFleetItems([]terminalproto.SetupItem{item}); err != nil {
+			t.Errorf("%s %q: %v", item.Name, item.Content, err)
+		}
 	}
 }
 
@@ -209,7 +286,7 @@ func rediscover(t *testing.T, e environment) Report {
 }
 
 func TestPlanFleetMapsByNameIgnoringSourcePathsAndBlocksSymlinks(t *testing.T) {
-	items, err := readFleet(fleetSource(t))
+	items, _, err := readFleet(fleetSource(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,5 +520,213 @@ func TestPlanFleetNeverQuotesATargetFileThatHoldsACredential(t *testing.T) {
 	// Applying still works: the reviewed plan says the file is replaced.
 	if _, err := applyFleet(rediscover(t, e), t.TempDir(), "fleet-cred", plan.Fingerprint, items); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The same holds for a target file with a password written as a plain
+// assignment: the file is marked and none of its lines are quoted.
+func TestPlanFleetNeverQuotesATargetFileThatHoldsAPlainPassword(t *testing.T) {
+	e, _ := fleetTarget(t)
+	writeConfig(t, filepath.Join(e.home, ".claude", "CLAUDE.md"), "Old line.\nPGPASSWORD=Sup3r"+"S3cretPassw0rd\n")
+	md := terminalproto.SetupItem{Agent: "claude", Scope: "global", Kind: "instructions", Name: "CLAUDE.md", Format: "text", Content: "New line.\n"}
+	md.SHA256 = terminalproto.SetupItemSHA256(md.Content)
+	plan, err := planFleet(rediscover(t, e), []terminalproto.SetupItem{md})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(plan)
+	if strings.Contains(string(data), "Sup3rS3cret") || strings.Contains(string(data), "Old line.") {
+		t.Fatalf("the plan quotes the target: %s", data)
+	}
+	if len(plan.Files) != 1 || !plan.Files[0].HoldsCredential || len(plan.Files[0].Removed) != 0 {
+		t.Fatalf("file not marked: %+v", plan.Files)
+	}
+}
+
+func TestReadFleetNamesFilesItLeavesOut(t *testing.T) {
+	e := fixture(t)
+	if err := os.MkdirAll(filepath.Join(e.home, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "CLAUDE.md")
+	writeConfig(t, outside, "elsewhere\n")
+	if err := os.Symlink(outside, filepath.Join(e.home, ".claude", "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, filepath.Join(e.home, ".claude", "settings.json"), `{"outputStyle":`)
+	writeConfig(t, filepath.Join(e.home, ".codex", "AGENTS.md"), "Run the tests.\n")
+	items, left, err := readFleet(rediscover(t, e))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Agent != "codex" || items[0].Name != "AGENTS.md" {
+		t.Fatalf("items: %+v", items)
+	}
+	want := map[string]string{"CLAUDE.md": "symlink", "settings.json": "unreadable"}
+	if len(left) != len(want) {
+		t.Fatalf("left out: %+v", left)
+	}
+	for _, f := range left {
+		if f.Agent != "claude" || f.State != "blocked" || want[f.Name] != f.Reason {
+			t.Fatalf("left out entry: %+v", f)
+		}
+	}
+}
+
+func TestReadFleetLeavesNothingOutForAMissingFile(t *testing.T) {
+	_, left, err := readFleet(fleetSource(t))
+	if err != nil || len(left) != 0 {
+		t.Fatalf("left %+v err %v", left, err)
+	}
+}
+
+// settingsCandidate is the path of the fleetCandidates(r) entry with that agent
+// and base name.
+func settingsCandidate(t *testing.T, r Report, agent, name string) string {
+	t.Helper()
+	for _, c := range fleetCandidates(r) {
+		if c.agent == agent && filepath.Base(c.path) == name {
+			return c.path
+		}
+	}
+	t.Fatalf("no candidate %s %s", agent, name)
+	return ""
+}
+
+func TestFleetMergeKeepsTheOrderOfTheTargetsFile(t *testing.T) {
+	e, r := fleetTarget(t)
+	path := settingsCandidate(t, r, "opencode", "opencode.json")
+	mkdir(t, filepath.Dir(path))
+	writeConfig(t, path, `{"zebra":1,"permission":{"bash":{"*":"ask","zeta *":"allow","alpha *":"deny"}},"theme":"dark","alpha":2}`)
+	items := []terminalproto.SetupItem{settingsItem(t, "opencode", "opencode.json", "json", `{"theme":"light"}`)}
+	plan, err := planFleet(rediscover(t, e), items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := applyFleet(rediscover(t, e), t.TempDir(), "fleet-order", plan.Fingerprint, items); err != nil {
+		t.Fatal(err)
+	}
+	after := string(mustRead(t, path))
+	order := func(parts ...string) {
+		t.Helper()
+		last := -1
+		for _, part := range parts {
+			i := strings.Index(after, part)
+			if i < 0 || i <= last {
+				t.Fatalf("%q is not after the earlier parts in:\n%s", part, after)
+			}
+			last = i
+		}
+	}
+	order(`"zebra"`, `"permission"`, `"theme"`, `"alpha":`)
+	order(`"zeta *"`, `"alpha *"`)
+	if !strings.Contains(after, `"theme": "light"`) {
+		t.Fatalf("theme not merged:\n%s", after)
+	}
+}
+
+func TestFleetPlanUsesTheSettingsFileTheTargetHas(t *testing.T) {
+	e, r := fleetTarget(t)
+	jsonc := settingsCandidate(t, r, "opencode", "opencode.jsonc")
+	mkdir(t, filepath.Dir(jsonc))
+	writeConfig(t, jsonc, "{\n  // mine\n  \"permission\": {\"bash\": \"allow\"},\n  \"theme\": \"dark\",\n}")
+	same := []terminalproto.SetupItem{settingsItem(t, "opencode", "opencode.json", "json", `{"permission":{"bash":"allow"},"theme":"dark"}`)}
+	plan, err := planFleet(rediscover(t, e), same)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Files) != 1 || plan.Files[0].State != "unchanged" || filepath.Base(plan.Files[0].Destination) != "opencode.jsonc" {
+		t.Fatalf("plan for the same settings: %+v", plan.Files)
+	}
+	items := []terminalproto.SetupItem{settingsItem(t, "opencode", "opencode.json", "json", `{"permission":{"bash":"allow"},"theme":"light"}`)}
+	plan, err = planFleet(rediscover(t, e), items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Files[0].State != "merge" || filepath.Base(plan.Files[0].Destination) != "opencode.jsonc" {
+		t.Fatalf("plan for changed settings: %+v", plan.Files)
+	}
+	if _, err := applyFleet(rediscover(t, e), t.TempDir(), "fleet-jsonc", plan.Fingerprint, items); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(jsonc), "opencode.json")); err == nil {
+		t.Fatal("opencode.json was created beside opencode.jsonc")
+	}
+	object, err := parseSource(mustRead(t, jsonc), "jsonc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if object["theme"] != "light" || object["permission"] == nil {
+		t.Fatalf("merged file: %v", object)
+	}
+	text := string(mustRead(t, jsonc))
+	if strings.Index(text, `"permission"`) > strings.Index(text, `"theme"`) {
+		t.Fatalf("order lost:\n%s", text)
+	}
+}
+
+// A source with both opencode.json and opencode.jsonc sends two items. On a machine with only one of the files
+// each item still gets a file of its own, and both are written.
+func TestPlanFleetGivesTwoItemsTwoDestinations(t *testing.T) {
+	e, r := fleetTarget(t)
+	jsonc := settingsCandidate(t, r, "opencode", "opencode.jsonc")
+	mkdir(t, filepath.Dir(jsonc))
+	writeConfig(t, jsonc, `{"theme":"dark"}`)
+	items := []terminalproto.SetupItem{
+		settingsItem(t, "opencode", "opencode.json", "json", `{"theme":"light"}`),
+		settingsItem(t, "opencode", "opencode.jsonc", "jsonc", `{"share":"manual"}`),
+	}
+	plan, err := planFleet(rediscover(t, e), items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Files) != 2 {
+		t.Fatalf("plan: %+v", plan.Files)
+	}
+	seen := map[string]bool{}
+	for _, f := range plan.Files {
+		if f.State == "blocked" {
+			continue
+		}
+		if seen[f.Destination] {
+			t.Fatalf("two items share %s: %+v", f.Destination, plan.Files)
+		}
+		seen[f.Destination] = true
+	}
+	if len(plan.restore.Actions) != len(plan.restore.files) {
+		t.Fatalf("%d actions for %d files", len(plan.restore.Actions), len(plan.restore.files))
+	}
+	byName := map[string]terminalproto.SetupFilePlan{}
+	for _, f := range plan.Files {
+		byName[f.Name] = f
+	}
+	if f := byName["opencode.jsonc"]; f.State != "merge" || f.Destination != jsonc {
+		t.Fatalf("the item named as the file is: %+v", f)
+	}
+	if f := byName["opencode.json"]; f.State != "create" || filepath.Base(f.Destination) != "opencode.json" {
+		t.Fatalf("the other item: %+v", f)
+	}
+	if _, err := applyFleet(rediscover(t, e), t.TempDir(), "fleet-two", plan.Fingerprint, items); err != nil {
+		t.Fatal(err)
+	}
+	merged, err := parseSource(mustRead(t, jsonc), "jsonc")
+	if err != nil || merged["share"] != "manual" || merged["theme"] != "dark" {
+		t.Fatalf("opencode.jsonc after the copy: %v %v", merged, err)
+	}
+	created, err := parseSource(mustRead(t, byName["opencode.json"].Destination), "json")
+	if err != nil || created["theme"] != "light" {
+		t.Fatalf("opencode.json after the copy: %v %v", created, err)
+	}
+}
+
+// Should two items ever resolve to one file, the later one is left alone and said to be, never dropped silently.
+func TestPlanFleetBlocksAnItemWhoseDestinationIsTaken(t *testing.T) {
+	taken := map[string]bool{}
+	first := terminalproto.SetupFilePlan{State: "merge", Destination: "/x/opencode.jsonc"}
+	second := terminalproto.SetupFilePlan{State: "create", Destination: "/x/opencode.jsonc", Fields: []string{"theme"}, Widens: []string{"share"}}
+	claimFleetDestination(taken, &first)
+	claimFleetDestination(taken, &second)
+	if first.State != "merge" || second.State != "blocked" || second.Reason != "no_location" || second.Fields != nil || second.Widens != nil {
+		t.Fatalf("first %+v, second %+v", first, second)
 	}
 }

@@ -541,6 +541,10 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := st.migrateSetupSaved(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := st.pruneFactoryGoalsAtStart(); err != nil {
 		db.Close()
 		return nil, err

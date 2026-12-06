@@ -421,6 +421,8 @@ func (s *Store) InstalledSkillsFor(userID int64, host string) ([]Skill, error) {
 	rows, err := s.readStmts.query(`SELECT `+shelfCols+` FROM skills s JOIN shelf sh ON sh.skill_id=s.id AND sh.user_id=?
 		WHERE s.id IN (SELECT se.skill_id FROM skill_envs se JOIN environments e ON e.id=se.env_id
 			WHERE e.user_id=? AND e.host=? COLLATE NOCASE)
+		AND NOT EXISTS (SELECT 1 FROM library_aliases a JOIN library_items i ON i.user_id=a.user_id AND i.id=a.item_id
+			WHERE a.user_id=sh.user_id AND a.kind='shelf' AND a.reference=s.id AND i.deleted_at<>0)
 		ORDER BY lower(s.name),s.id`, userID, userID, host)
 	if err != nil {
 		return nil, err

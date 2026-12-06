@@ -51,6 +51,41 @@ func TestSkillPreferencesRoundTripValidationAndStale(t *testing.T) {
 	}
 }
 
+func TestADeadPinDoesNotBlockSavingAndIsDropped(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	for _, name := range []string{"alpha", "beta"} {
+		base := ""
+		if _, err := f.st.SaveLibraryContentFor(f.uid, "", storeWrite(name, skillbundle.ContentFile{Path: "SKILL.md", Data: []byte("---\nname: " + name + "\ndescription: about " + name + "\n---\nDo it.\n")}, &base)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, err := f.st.LibraryFor(f.uid)
+	if err != nil || len(items) != 2 {
+		t.Fatal(items, err)
+	}
+	a, b := items[0], items[1]
+	path := "/api/v2/profile/skill-preferences"
+	pinA := map[string]any{"skillId": "library:" + a.ID, "stage": "code"}
+	pinB := map[string]any{"skillId": "library:" + b.ID, "stage": "review"}
+	code, first, raw := f.do(t, f.cookie, "PUT", path, map[string]any{"version": 0, "pins": []map[string]any{pinA}})
+	if code != 200 {
+		t.Fatalf("first save: %d %s", code, raw)
+	}
+	if err := f.st.SetSkillStatusFor(f.uid, []string{a.ID}, store.SkillArchived, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	code, out, raw := f.do(t, f.cookie, "PUT", path, map[string]any{"version": first["version"], "pins": []map[string]any{pinA, pinB}})
+	if pins, _ := out["pins"].([]any); code != 200 || len(pins) != 1 || pins[0].(map[string]any)["skillId"] != "library:"+b.ID {
+		t.Fatalf("save with a dead pin: %d %s", code, raw)
+	}
+	if code, _, raw = f.do(t, f.cookie, "PUT", path, map[string]any{"version": out["version"], "pins": []map[string]any{pinB, pinA}}); code != 422 {
+		t.Fatalf("a new pin for an Archived skill: %d %s", code, raw)
+	}
+	if code, _, raw = f.do(t, f.cookie, "PUT", path, map[string]any{"version": first["version"], "pins": []map[string]any{pinB}}); code != 409 {
+		t.Fatalf("a stale form: %d %s", code, raw)
+	}
+}
+
 func storeWrite(name string, file skillbundle.ContentFile, base *string) store.PrivateSkillWrite {
 	return store.PrivateSkillWrite{RequestID: hex.EncodeToString([]byte(name + strings.Repeat("-", 16)))[:32], ExpectedBase: base, Name: name, Files: []skillbundle.ContentFile{file}}
 }

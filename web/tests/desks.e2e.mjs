@@ -264,6 +264,7 @@ const api = async route => {
     data = { path: at, home: '/home/dev', parent: at.replace(/\/[^/]+$/, '') || '/', repo: {}, repoTop: '', more: false, partial: false, scanned: 0, omitted: 0,
       entries: (folders.get(at) ?? []).map(name => ({ name, dir: true, hidden: name.startsWith('.') })) }
   }
+  else if (path === '/api/v2/skill-buddy/recommendations' && method === 'POST') data = { skills: [], stage: '', editable: true, scope: 'session:sess-a' }
   else return route.fulfill({ status: 404, json: { error: `Unmocked ${path}` } })
   await route.fulfill({ json: data })
 }
@@ -1310,6 +1311,28 @@ try {
   await expect(page.getByRole('toolbar')).toHaveCount(1)
   await expect(page.locator('.desk-pane .terminal-toolbar, .desk-pane .pane > header, .desk-pane .pane > footer')).toHaveCount(0)
   console.log('ok - the toolbar acts on the focused pane')
+
+  // ── Suggested skills is a toolbar button for an agent's pane, and off for a shell ──
+  reset()
+  sessions = sessions.map(x => x.id === 'sess-a' ? { ...x, tool: 'claude' } : x)
+  await openSplit()
+  await attached(['sess-a', 'sess-b', 'sess-c'])
+  {
+    const suggest = page.getByRole('toolbar').getByRole('button', { name: 'Suggested skills', exact: true })
+    await pane('pane-b').locator('.xterm').click()
+    await expect(page.getByRole('toolbar', { name: 'Terminal tools for beta' })).toBeVisible()
+    await expect(suggest).toBeDisabled()
+    await pane('pane-a').locator('.xterm').click()
+    await expect(page.getByRole('toolbar', { name: 'Terminal tools for alpha' })).toBeVisible()
+    await expect(suggest).toBeEnabled()
+    await suggest.click()
+    const dialog = page.getByRole('dialog', { name: 'Suggested skills', exact: true })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByLabel('What are you working on?')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Close Suggested skills', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+  }
+  console.log('ok - Suggested skills opens from the desk toolbar for an agent pane only')
 
   // ── the toolbar stays where it is whichever pane is focused ──
   // A long pane name does not push the tools along or bring a scroll bar: the name has a column of its own, and the

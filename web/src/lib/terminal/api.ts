@@ -376,7 +376,17 @@ export type CommandHistoryEntry={command:string;source:CommandHistorySource;time
 export type CommandHistorySnapshot={entries:CommandHistoryEntry[];sources:{source:CommandHistorySource;available:boolean;reason?:string}[];truncated:boolean;skipped:number}
 export async function commandHistory(id:string,signal?:AbortSignal):Promise<CommandHistorySnapshot>{return(await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/command-history`,{signal:signal?AbortSignal.any([signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)})).json()}
 
+const withTimeout = (signal?: AbortSignal) => signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000)
+/** Records that a skill row of the session's list was inserted, so the session and its project remember it. */
+export async function skillUsed(sessionId: string, skillId: string): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/skills/used`, { method: 'POST', body: JSON.stringify({ skillId }), signal: AbortSignal.timeout(15000) }) }
 export async function getSessionSkills(sessionId: string, signal?: AbortSignal): Promise<SessionSkills> { return (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/skills`, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) })).json() }
+/** The skills an agent would load on a machine before any session exists, for the start dialog. `chat` is a chat, not a terminal. */
+export async function machineSkills(agentId: string, tool: string, chat: boolean, signal?: AbortSignal, dir = ''): Promise<SessionSkills> {
+  const p = new URLSearchParams({ tool })
+  if (chat) p.set('chat', '1')
+  if (dir) p.set('dir', dir)
+  return (await terminalRequest(`/api/v2/machines/${encodeURIComponent(agentId)}/skills?${p}`, { signal: withTimeout(signal) })).json()
+}
 
 // Saved Projects, kept to read: the list, their runs and a run, and the worktree status and remove a run's worktree
 // takes. Same cookie-only requests as terminals; every call gives up after 15 seconds. Nothing here changes a Project.

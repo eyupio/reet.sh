@@ -1,0 +1,1 @@
+- **Desks**: Suggested skills is in the desk toolbar, and a terminal session can say what it is working on.

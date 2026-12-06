@@ -60,6 +60,21 @@ func installFixture(t *testing.T) *installFx {
 }
 
 // itemNamed is the person's live library item called name.
+// post sends one request to the fixture's server as the browser would.
+func (f *installFx) post(path, body, cookie, origin string) (int, string) {
+	r := httptest.NewRequest("POST", path, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	if origin != "" {
+		r.Header.Set("Origin", origin)
+	}
+	if cookie != "" {
+		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+	}
+	w := httptest.NewRecorder()
+	f.srv.ServeHTTP(w, r)
+	return w.Code, w.Body.String()
+}
+
 func (f *installFx) itemNamed(t *testing.T, name string) store.LibraryItem {
 	t.Helper()
 	items, err := f.st.LibraryFor(f.uid)

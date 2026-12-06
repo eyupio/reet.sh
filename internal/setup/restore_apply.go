@@ -26,8 +26,8 @@ const (
 type RestoreApplyOptions struct {
 	JournalDir    string
 	Now           func() time.Time
-	Conflict      string            // "", "skip" or "replace"
-	Conflicts     map[string]string // destination path -> skip or replace
+	Conflict      string            // "", "merge", "skip" or "replace"
+	Conflicts     map[string]string // destination path -> merge, skip or replace
 	ResumeJournal string
 	beforeWrite   func(string) error
 }
@@ -63,7 +63,10 @@ type restoreJournalAction struct {
 	BackupMode    uint32 `json:"backup_mode,omitempty"`
 	AppliedSHA256 string `json:"applied_sha256,omitempty"`
 	BackupSHA256  string `json:"backup_sha256,omitempty"`
-	Error         string `json:"error,omitempty"`
+	// Merged says the file was merged into, so what was written is the
+	// destination's content with the snapshot's laid over it.
+	Merged bool   `json:"merged,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // ApplyRestorePlan creates new files or replaces conflicts according to the
@@ -81,9 +84,9 @@ func ApplyRestorePlan(plan RestorePlan, opts RestoreApplyOptions) (RestoreApplyR
 		return RestoreApplyResult{}, errors.New("the restore plan has no selected content; rebuild it from the snapshot")
 	}
 	opts.Conflict = strings.ToLower(strings.TrimSpace(opts.Conflict))
-	valid := opts.Conflict == "" || opts.Conflict == "skip" || opts.Conflict == "replace"
+	valid := opts.Conflict == "" || opts.Conflict == "merge" || opts.Conflict == "skip" || opts.Conflict == "replace"
 	if !valid {
-		return RestoreApplyResult{}, fmt.Errorf("unknown conflict policy %q; use skip or replace", opts.Conflict)
+		return RestoreApplyResult{}, fmt.Errorf("unknown conflict policy %q; use merge, skip or replace", opts.Conflict)
 	}
 	actionsByDestination := map[string]RestoreAction{}
 	for _, action := range plan.Actions {
@@ -93,8 +96,8 @@ func ApplyRestorePlan(plan RestorePlan, opts RestoreApplyOptions) (RestoreApplyR
 	for path, policy := range opts.Conflicts {
 		path = filepath.Clean(path)
 		policy = strings.ToLower(strings.TrimSpace(policy))
-		if policy != "skip" && policy != "replace" {
-			return RestoreApplyResult{}, fmt.Errorf("unknown conflict policy %q for %q; use skip or replace", policy, path)
+		if policy != "merge" && policy != "skip" && policy != "replace" {
+			return RestoreApplyResult{}, fmt.Errorf("unknown conflict policy %q for %q; use merge, skip or replace", policy, path)
 		}
 		action, ok := actionsByDestination[path]
 		if !ok {
@@ -134,6 +137,44 @@ func ApplyRestorePlan(plan RestorePlan, opts RestoreApplyOptions) (RestoreApplyR
 			}
 		}
 	}
+	// A conflict chosen as merge becomes a merge action on a copy of the plan,
+	// so the caller's plan is never changed.
+	actions := append([]RestoreAction(nil), plan.Actions...)
+	files := make(map[string]restoreFile, len(plan.files))
+	for path, file := range plan.files {
+		files[path] = file
+	}
+	var mergeNotes []string
+	for i, action := range actions {
+		dest := filepath.Clean(action.Destination)
+		policy := opts.Conflict
+		if choice, ok := choices[dest]; ok {
+			policy = choice
+		}
+		if action.State != "conflict" || policy != "merge" {
+			continue
+		}
+		if resuming && journal.Actions[journalIndex[dest]].State == "skipped" {
+			continue
+		}
+		file, ok := files[action.Destination]
+		if !ok {
+			return RestoreApplyResult{}, fmt.Errorf("the plan has no selected content for %q", action.Destination)
+		}
+		switch file.format {
+		case "text", "sqlite", "skill":
+			choices[dest] = "skip"
+			mergeNotes = append(mergeNotes, "Skipped "+action.Destination+": instruction and memory files cannot be merged; use --conflict "+action.Destination+"=replace to replace it.")
+			continue
+		}
+		merged, err := mergeConflict(file, action.Destination)
+		if err != nil {
+			return RestoreApplyResult{}, err
+		}
+		files[action.Destination] = merged
+		actions[i].State = "merge"
+	}
+	plan.Actions, plan.files = actions, files
 	for _, action := range plan.Actions {
 		dest := filepath.Clean(action.Destination)
 		if resuming {
@@ -160,7 +201,7 @@ func ApplyRestorePlan(plan RestorePlan, opts RestoreApplyOptions) (RestoreApplyR
 			return RestoreApplyResult{}, fmt.Errorf("the restore plan has a blocked action for %q; resolve it before applying", action.Destination)
 		case "conflict":
 			if policy == "" {
-				return RestoreApplyResult{}, fmt.Errorf("the restore plan has a conflict for %q; give --on-conflict skip or replace, or --conflict %s=skip|replace", action.Destination, action.Destination)
+				return RestoreApplyResult{}, fmt.Errorf("the restore plan has a conflict for %q; give --on-conflict merge, skip or replace, or --conflict %s=merge|skip|replace", action.Destination, action.Destination)
 			}
 			if policy == "replace" {
 				info, err := os.Lstat(action.Destination)
@@ -380,6 +421,7 @@ func ApplyRestorePlan(plan RestorePlan, opts RestoreApplyOptions) (RestoreApplyR
 			return fail(journalIndexForAction, err)
 		}
 		journal.Actions[journalIndexForAction].AppliedSHA256 = sha256Bytes(data)
+		journal.Actions[journalIndexForAction].Merged = merge
 		switch action.State {
 		case "create":
 			created = append(created, action.Destination)
@@ -410,8 +452,58 @@ func ApplyRestorePlan(plan RestorePlan, opts RestoreApplyOptions) (RestoreApplyR
 		SchemaVersion: restoreApplySchemaVersion, SnapshotID: plan.SnapshotID,
 		PlanFingerprint: fingerprint, Created: created, Replaced: replaced,
 		Skipped: skipped, Backups: backups, JournalPath: journalPath, Resumed: resuming, CompletedAt: finished,
-		Notes: append([]string(nil), plan.Notes...),
+		Notes: append(append([]string(nil), plan.Notes...), mergeNotes...),
 	}, nil
+}
+
+// mergeConflict turns the content of a file that already exists at its
+// destination into a field-level merge: the destination's own settings stay,
+// the saved ones overwrite, and the destination's servers are kept beside the
+// saved ones; a server on both sides keeps its own fields under the saved
+// ones. It refuses a destination it cannot parse, so a damaged file is
+// never rewritten from a guess.
+func mergeConflict(file restoreFile, destination string) (restoreFile, error) {
+	info, err := os.Lstat(destination)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return file, fmt.Errorf("conflicting destination %q must be a regular file before it can be merged into", destination)
+	}
+	current, issue := readConfig(destination, info)
+	if issue != "" {
+		return file, fmt.Errorf("cannot merge into %q: it cannot be read (%s); fix the file, or choose skip or replace", destination, issue)
+	}
+	base, err := parseSource(current, file.format)
+	if err != nil {
+		return file, fmt.Errorf("cannot merge into %q: it is not valid %s; fix the file, or choose skip or replace", destination, file.format)
+	}
+	file.base, file.baseDigest, file.baseText = base, sha256Bytes(current), current
+	if len(file.mcp) > 0 {
+		servers := map[string]any{}
+		if existing, ok := base[file.container].(map[string]any); ok {
+			for name, declaration := range existing {
+				servers[name] = declaration
+			}
+		}
+		for name, declaration := range file.mcp {
+			// A server on both sides keeps its own fields the saved one
+			// does not carry, such as its env or its address.
+			own, isObject := servers[name].(map[string]any)
+			saved, savedIsObject := declaration.(map[string]any)
+			if !isObject || !savedIsObject {
+				servers[name] = declaration
+				continue
+			}
+			overlaid := make(map[string]any, len(own)+len(saved))
+			for key, value := range own {
+				overlaid[key] = value
+			}
+			for key, value := range saved {
+				overlaid[key] = value
+			}
+			servers[name] = overlaid
+		}
+		file.mcp = servers
+	}
+	return file, nil
 }
 
 func restoreBackupPath(journalPath string, index int) string {
@@ -492,6 +584,9 @@ func restoreContent(file restoreFile) ([]byte, error) {
 		}
 		return append(data, '\n'), nil
 	case "json", "jsonc":
+		if len(file.baseText) > 0 {
+			return orderedJSON(file.baseText, file.format, content)
+		}
 		data, err := json.MarshalIndent(content, "", "  ")
 		if err != nil {
 			return nil, fmt.Errorf("encode JSON restore content: %w", err)

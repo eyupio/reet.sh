@@ -393,7 +393,7 @@ reet setup restore --password-file FILE --project /path/to/project --json SNAPSH
 
 `reet setup restore` with no arguments runs a local wizard: choose a local profile,
 fetch its snapshot from S3 if available, enter the passphrase, review the plan,
-confirm apply, choose skip/replace for conflicts and see verification results. The
+confirm apply, choose merge/skip/replace for conflicts and see verification results. The
 flag-driven command opens and verifies the snapshot, discovers the destination
 metadata-only, and prints a plan. It writes nothing without `--apply`.
 With `--probe-versions` and/or `--inspect-installation`, it compares the snapshot's
@@ -423,6 +423,7 @@ No files, installers, hooks, package managers or authentication flows run withou
 ```sh
 reet setup restore --apply --password-file FILE SNAPSHOT
 reet setup restore --apply --on-conflict skip --password-file FILE SNAPSHOT
+reet setup restore --apply --on-conflict merge --password-file FILE SNAPSHOT
 reet setup restore --apply --on-conflict replace --password-file FILE SNAPSHOT
 reet setup restore --apply --on-conflict skip \
   --conflict /home/me/.claude.json=replace --password-file FILE SNAPSHOT
@@ -431,9 +432,13 @@ reet setup restore --apply --on-conflict skip \
 `--apply` is a local confirmation. Without a conflict policy, it writes only when every
 action is `create`; any `conflict` or `blocked` action refuses the whole run before
 writing. `--on-conflict skip` leaves conflicting destinations unchanged and creates
-the other files. `--on-conflict replace` copies each conflicting destination to a
-mode-0600 rollback copy beside the journal, then replaces it. Repeat `--conflict
-PATH=skip|replace` to override the global policy for exact destination paths shown in
+the other files. `--on-conflict merge` keeps every other setting and server in a
+conflicting settings file and changes only the saved ones; an instruction or memory file
+cannot be merged and is skipped with a note, and a destination that does not parse is
+refused. `--on-conflict replace` copies each conflicting destination to a
+mode-0600 rollback copy beside the journal, then writes only the saved settings, so
+everything else in that file is removed. Merge keeps the same rollback copy. Repeat `--conflict
+PATH=merge|skip|replace` to override the global policy for exact destination paths shown in
 the plan; a choice that does not match a conflict is refused. Blocked actions such as
 symlinks still refuse the run.
 

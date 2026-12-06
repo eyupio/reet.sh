@@ -10,7 +10,8 @@
   import PageHeader from './PageHeader.svelte'
   import CopyButton from './CopyButton.svelte'
   import FleetSetup from './FleetSetup.svelte'
-  import { activeFleetSetupBatch } from './terminal/api'
+  import { activeFleetSetupBatch, deleteSavedFleetSetup, fleetSetupBatches, offerSavedFleetSetup, reviewSavedFleetSetup, savedFleetSetups, type FleetSetupBatch, type SavedFleetSetup } from './terminal/api'
+  import { OFFER_TO_NEW_MACHINES, SAVED_KEPT, deleteSavedQuestion, newMachineLine, savedFilesLabel, savedSetupLine, savedSetupReviewRequest, setupBatchSummary, setupErrorMessage } from './fleetSetup'
   import { setupContents, compareSetups, shellQuote } from './setupProfiles'
   import { formatWhen } from './time'
 
@@ -69,10 +70,109 @@
   const emptyAgents = $derived((latest?.preview?.agents ?? []).filter((agent) => (agent.components?.length ?? 0) === 0))
 
   let copyOpen = $state(false)
+  // The saved setup the copy dialog starts from, or none to start from a machine.
+  let copySaved = $state('')
+  // The machines the dialog reviews and ticks, or none for every machine.
+  let copyTo = $state<string[] | undefined>(undefined)
+  // The saved setup being compared with every machine now.
+  let comparing = $state('')
+  // The recent copy the dialog opens on, or none.
+  let copyBatch = $state('')
   let copyRunning = $state(false)
+  let recent = $state<FleetSetupBatch[]>([])
+  let recentError = $state('')
+  let saved = $state<SavedFleetSetup[]>([])
+  let deleteSaved = $state<SavedFleetSetup | null>(null)
+  let savedError = $state('')
+  let savedNotice = $state('')
+
+  async function loadSaved() {
+    // Saved setups and copies live on the accounts-only fleet routes.
+    if (!canWrite || !accounts) return
+    try {
+      saved = await savedFleetSetups()
+      savedError = ''
+    } catch (e) {
+      savedError = setupErrorMessage(e, "Couldn't read your saved setups.")
+    }
+  }
+
+  async function loadRecent() {
+    if (!canWrite || !accounts) return
+    try {
+      recent = await fleetSetupBatches()
+      recentError = ''
+    } catch (e) {
+      recentError = setupErrorMessage(e, "Couldn't read your recent copies.")
+    }
+  }
+
+  async function offerToNew(item: SavedFleetSetup, on: boolean) {
+    savedNotice = ''
+    try {
+      await offerSavedFleetSetup(item.id, on)
+      savedError = ''
+    } catch (e) {
+      savedError = setupErrorMessage(e, "Couldn't change whether that setup is offered to new machines.")
+    }
+    await loadSaved()
+  }
+
+  // Asking each machine for its plan writes nothing; the controller remembers how each stood.
+  async function compareSaved(id: string) {
+    if (comparing) return
+    comparing = id
+    savedNotice = ''
+    try {
+      await reviewSavedFleetSetup(id)
+      savedError = ''
+    } catch (e) {
+      savedError = setupErrorMessage(e, "That saved setup couldn't be compared with your machines.")
+    } finally {
+      comparing = ''
+    }
+    await loadSaved()
+  }
+
+  // A copy made from a saved setup has changed some machines, so compare again once it is over.
+  async function closedCopy(copied: boolean) {
+    const from = copySaved
+    copyOpen = false
+    copyBatch = ''
+    copyRunning = false
+    try { copyRunning = !!(await activeFleetSetupBatch()) } catch { /* the page just does not offer it */ }
+    if (copied && from && !copyRunning) {
+      try { await reviewSavedFleetSetup(from) } catch { /* the last comparison stays */ }
+    }
+    await loadSaved()
+    await loadRecent()
+  }
+
+  async function removeSaved() {
+    const target = deleteSaved
+    deleteSaved = null
+    if (!target) return
+    savedNotice = ''
+    try {
+      await deleteSavedFleetSetup(target.id)
+      savedNotice = `Deleted the saved setup ${target.name}.`
+      savedError = ''
+    } catch (e) {
+      savedError = setupErrorMessage(e, "That saved setup couldn't be deleted.")
+    }
+    await loadSaved()
+  }
 
   onMount(() => {
     void load()
+    void loadSaved()
+    void loadRecent()
+    // /setups?saved=<id>&to=<agentId> (the Add a machine dialog's link) opens the review of that saved setup with that machine ticked.
+    const asked = canWrite && accounts ? savedSetupReviewRequest(location.search) : undefined
+    if (asked) {
+      copySaved = asked.saved; copyTo = asked.to; copyOpen = true
+      history.replaceState(history.state, '', location.pathname + location.hash)
+    }
     // A copy that is still waiting, running or stopped is offered again here, as Fleet software does for its batch.
     if (canWrite && accounts) activeFleetSetupBatch().then((batch) => { copyRunning = !!batch }).catch(() => {})
   })
@@ -237,13 +337,71 @@
   title="Setups"
   lede="Keep a portable record of your agent settings and supported memory; your skills come from your library. Review coverage before restoring on another machine."
 >
- {#snippet actions()}{#if canWrite}{#if accounts}<button class="btn" type="button" onclick={() => copyOpen = true}>Copy to other machines</button>{/if}<button class="btn primary" onclick={() => creating = !creating} aria-expanded={creating}>Create a setup</button>{/if}{/snippet}
+ {#snippet actions()}{#if canWrite}{#if accounts}<button class="btn" type="button" onclick={() => { copySaved = ''; copyTo = undefined; copyBatch = ''; copyOpen = true }}>Copy to other machines</button>{/if}<button class="btn primary" onclick={() => creating = !creating} aria-expanded={creating}>Create a setup</button>{/if}{/snippet}
 </PageHeader>
 {#if canWrite && !accounts}<p class="muted">Copying a setup to other machines needs an account.</p>{/if}
-{#if copyRunning && !copyOpen}<p class="notice"><span role="status">A setup copy is in progress.</span> <button class="btn quiet" type="button" onclick={() => copyOpen = true}>Open it</button></p>{/if}
-{#if copyOpen}<FleetSetup {timeZone} {dateFormat} onclose={() => { copyOpen = false; copyRunning = false; activeFleetSetupBatch().then((batch) => { copyRunning = !!batch }).catch(() => {}) }} />{/if}
+{#if copyRunning && !copyOpen}<p class="notice"><span role="status">A setup copy is in progress.</span> <button class="btn quiet" type="button" onclick={() => { copySaved = ''; copyTo = undefined; copyBatch = ''; copyOpen = true }}>Open it</button></p>{/if}
+{#if copyOpen}<FleetSetup {timeZone} {dateFormat} saved={copySaved} to={copyTo} open={copyBatch} onclose={(copied) => void closedCopy(!!copied)} />{/if}
 {#if creating}
- <section class="empty-state"><h2>Create a setup locally</h2><p>Run the wizard on the machine you want to capture. It creates an encrypted snapshot, saves a named profile and offers to sync its metadata here.</p><pre><code>reet setup profile</code></pre><CopyButton text="reet setup profile" label="Copy wizard command" /><p>The snapshot stays local unless you explicitly upload it to S3. Keep its passphrase somewhere you can recover independently.</p><a class="btn quiet" href="/machines#connect-machine">Install or connect the CLI →</a></section>
+ <section class="empty-state"><h2>Create a setup locally</h2><p>Run the wizard on the machine you want to capture. It creates an encrypted snapshot, saves a named profile and offers to sync its metadata here.</p><pre><code>reet setup profile</code></pre><CopyButton text="reet setup profile" label="Copy wizard command" /><p>The snapshot stays on that machine. The wizard offers to upload it when S3 is set up there; later, run reet setup remote put SNAPSHOT. Keep its passphrase somewhere you can recover independently.</p><a class="btn quiet" href="/machines#connect-machine">Install or connect the CLI →</a></section>
+{/if}
+
+{#if canWrite && (saved.length > 0 || savedError || savedNotice)}
+  <section class="saved" aria-label="Saved setups">
+    <h2 class="saved-title">Saved setups</h2>
+    {#if savedError}<p class="notice bad" role="alert">{savedError}</p>{/if}
+    {#if savedNotice}<p class="muted small" role="status">{savedNotice}</p>{/if}
+    {#if saved.length > 0}
+      <ul class="saved-list">
+        {#each saved as item (item.id)}
+          <li data-saved={item.name}>
+            <div class="saved-text">
+              <span class="name">{item.name}</span>
+              <span class="muted small">Read from {item.sourceHost} on <time datetime={new Date(item.readAt).toISOString()}>{formatWhen(item.readAt, timeZone, dateFormat)}</time></span>
+              <span class="muted small">{savedFilesLabel(item.items.length)}</span>
+              <span class="muted small" data-saved-line>{savedSetupLine(item)}</span>
+              {#each (item.machines ?? []).filter((machine) => machine.state === 'differs') as machine (machine.agentId)}
+                <span class="saved-differs small">{machine.host} <button class="btn quiet" type="button" onclick={() => { copySaved = item.id; copyTo = [machine.agentId]; copyBatch = ''; copyOpen = true }}>Review and copy<span class="sr-only"> to {machine.host} from {item.name}</span></button></span>
+              {/each}
+              <label class="saved-offer small"><input type="checkbox" checked={item.forNewMachines} onchange={(event) => void offerToNew(item, event.currentTarget.checked)} /> {OFFER_TO_NEW_MACHINES}<span class="sr-only"> ({item.name})</span></label>
+              {#each (item.forNewMachines ? (item.newMachines ?? []) : []) as machine (machine.agentId)}
+                <span class="saved-differs small" data-new-machine={machine.host}>{newMachineLine(machine.host)} <button class="btn quiet" type="button" onclick={() => { copySaved = item.id; copyTo = [machine.agentId]; copyBatch = ''; copyOpen = true }}>Review and copy<span class="sr-only"> to {machine.host} from {item.name}</span></button></span>
+              {/each}
+            </div>
+            <div class="saved-actions">
+              <button class="btn" type="button" disabled={comparing !== ''} aria-busy={comparing === item.id} onclick={() => void compareSaved(item.id)}>{comparing === item.id ? 'Comparing…' : 'Compare with machines'}<span class="sr-only"> with {item.name}</span></button>
+              <button class="btn" type="button" onclick={() => { copySaved = item.id; copyTo = undefined; copyBatch = ''; copyOpen = true }}>Copy to machines<span class="sr-only"> from {item.name}</span></button>
+              <button class="btn quiet" type="button" onclick={() => { savedNotice = ''; deleteSaved = item }}>Delete<span class="sr-only"> {item.name}</span></button>
+            </div>
+          </li>
+        {/each}
+      </ul>
+      <p class="muted small">{SAVED_KEPT}</p>
+    {/if}
+  </section>
+{/if}
+
+{#if canWrite && (recent.length > 0 || recentError)}
+  <section class="saved" aria-label="Recent copies">
+    <h2 class="saved-title">Recent copies</h2>
+    {#if recentError}<p class="notice bad" role="alert">{recentError}</p>{/if}
+    {#if recent.length > 0}
+      <ul class="saved-list">
+        {#each recent as batch (batch.id)}
+          {@const summary = setupBatchSummary(batch)}
+          <li data-recent={batch.id}>
+            <div class="saved-text">
+              <span class="name">From {batch.sourceHost}, <time datetime={new Date(batch.createdAt).toISOString()}>{formatWhen(batch.createdAt, timeZone, dateFormat)}</time></span>
+              <span class="muted small" data-recent-line>{summary.headline}</span>
+            </div>
+            <div class="saved-actions">
+              <button class="btn" type="button" onclick={() => { copySaved = ''; copyTo = undefined; copyBatch = batch.id; copyOpen = true }}>Open<span class="sr-only"> the copy from {batch.sourceHost}</span></button>
+            </div>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </section>
 {/if}
 
 {#if error}<p class="notice bad" role="alert">{error} <button class="btn quiet" onclick={() => selected ? choose(selected.name) : load()} disabled={busy !== ''}>Reload setup</button></p>{/if}
@@ -366,9 +524,9 @@ reet setup profile push work</code></pre>
           <ol>
             <li><strong>Install and authenticate.</strong> <a href="/machines#connect-machine">Get the CLI</a>, then check <code>reet setup support</code>. Use a personal token from this site when prompted.</li>
             <li><strong>Pull the profile.</strong><pre>{pullCommand}</pre><CopyButton text={pullCommand} label="Copy pull command" /><p>A divergent local copy is preserved. Rename it locally before pulling if you need to keep both histories.</p></li>
-            <li><strong>Obtain the encrypted snapshot.</strong> Copy it securely from the source machine, or use your configured S3 destination:<pre>{fetchCommand}</pre><CopyButton text={fetchCommand} label="Copy fetch command" /><p>Syncing a profile does not upload the snapshot. S3 must already be configured on this machine.</p></li>
+            <li><strong>Obtain the encrypted snapshot.</strong> Copy it securely from the source machine, or use your configured S3 destination:<pre>{fetchCommand}</pre><CopyButton text={fetchCommand} label="Copy fetch command" /><p>Syncing a profile does not upload the snapshot. S3 must already be configured on this machine. If fetch finds nothing, run reet setup remote put on the machine that made the snapshot.</p></li>
             <li><strong>Stop destination agents and preview.</strong><pre>{restoreCommand}</pre><CopyButton text={restoreCommand} label="Copy restore preview" /><p>Enter the snapshot passphrase locally. Review paths, omissions and compatibility warnings. Without <code>--project</code>, project files are omitted.</p></li>
-            <li><strong>Apply and verify locally.</strong> Re-run the reviewed command with <code>--apply</code>. Conflicts require explicit per-path skip/replace choices. Then verify the selected files:<pre>{verifyCommand}</pre><CopyButton text={verifyCommand} label="Copy verification command" /><p>Keep the journal for rollback; a file match does not establish working agents.</p></li>
+            <li><strong>Apply and verify locally.</strong> Re-run the reviewed command with <code>--apply</code>. Where a file already exists, choose merge (keeps its other settings), skip or replace. Then verify the selected files:<pre>{verifyCommand}</pre><CopyButton text={verifyCommand} label="Copy verification command" /><p>Keep the journal for rollback; a file match does not establish working agents.</p></li>
           </ol>
         </details>
 
@@ -567,6 +725,17 @@ reet setup profile push work</code></pre>
   </div>
 {/if}
 
+{#if deleteSaved}
+  <ConfirmDialog
+    title={`Delete ${deleteSaved.name}?`}
+    body={deleteSavedQuestion(deleteSaved.name)}
+    confirmLabel="Delete"
+    danger
+    onconfirm={removeSaved}
+    oncancel={() => (deleteSaved = null)}
+  />
+{/if}
+
 {#if deleteFor}
   <ConfirmDialog
     title={`Delete ${deleteFor.name}?`}
@@ -583,6 +752,17 @@ reet setup profile push work</code></pre>
   .coverage-count {font-size:1.05rem;font-weight:600;margin:8px 0;font-variant-numeric:tabular-nums}
   .scope-controls {display:flex;gap:12px;flex-wrap:wrap;margin:14px 0}.scope-controls label {display:grid;gap:6px;font-size:0.875rem;min-width:0;flex:1}.scope-controls select,.scope-controls input {max-width:100%;min-width:0}
   .prepare,.technical,.revision-diff {border-top:1px solid var(--line);padding:14px 0;margin-top:12px} .prepare summary,.technical summary,.revision-diff summary {cursor:pointer;font-weight:600;font-size:.9rem}.prepare ol {padding-left:22px}.prepare li {margin:16px 0;font-size:0.875rem}.prepare p {color:var(--muted)}
+  .saved { margin: 0 0 18px; display: grid; gap: 10px; }
+  .saved-title { margin: 0; font: 500 1.15rem/1.2 var(--serif); letter-spacing: -0.01em; }
+  .saved-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .saved-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+  .saved-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .saved-text { display: grid; gap: 2px; min-width: 0; }
+  .saved-differs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .saved-offer { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+  .saved .small, .saved .muted { margin: 0; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (pointer: coarse) { .saved-list .btn { min-height: 44px; } .saved-offer { min-height: 44px; } }
   .profiles { display: grid; grid-template-columns: minmax(200px, 0.55fr) minmax(0, 1.6fr); gap: 18px; align-items: start; }
   .profile-list { display: grid; }
   .profile-toolbar { display: flex; align-items: end; gap: 12px; }

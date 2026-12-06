@@ -67,6 +67,12 @@ func RollbackRestore(journalPath string, snapshot SetupSnapshot, manifest sealed
 			if action.State != "created" && action.State != "replaced" {
 				continue
 			}
+			if action.Merged {
+				// A merged file is the destination's content with the snapshot's
+				// laid over it, so it never equals the snapshot's own content.
+				// The journal's digests still guard it below.
+				continue
+			}
 			file, ok := plan.files[action.Destination]
 			if !ok {
 				return RestoreRollbackResult{}, fmt.Errorf("restore journal destination %q is not in the snapshot plan", action.Destination)
@@ -103,7 +109,7 @@ func rollbackJournal(journalPath string, journal restoreJournal, opts RestoreRol
 		result.CompletedAt = time.Now().UTC()
 		return result, nil
 	}
-	if journal.State != "completed" {
+	if journal.State != "completed" && journal.State != "rollback_failed" {
 		return RestoreRollbackResult{}, fmt.Errorf("the restore journal is %s, not a completed apply", journal.State)
 	}
 	journalDir := filepath.Clean(filepath.Dir(journalPath))
@@ -111,6 +117,9 @@ func rollbackJournal(journalPath string, journal restoreJournal, opts RestoreRol
 	for i, action := range journal.Actions {
 		switch action.State {
 		case "created", "replaced":
+		case "rolled_back":
+			// Put back by an earlier undo that stopped part way.
+			continue
 		case "skipped":
 			result.Skipped = append(result.Skipped, action.Destination)
 			continue
@@ -121,6 +130,12 @@ func rollbackJournal(journalPath string, journal restoreJournal, opts RestoreRol
 			return RestoreRollbackResult{}, fmt.Errorf("restore journal for %q has no applied digest", action.Destination)
 		}
 		info, err := os.Lstat(action.Destination)
+		if os.IsNotExist(err) && action.State == "created" {
+			// Already gone: an earlier undo removed it and stopped before it
+			// could write that down.
+			journal.Actions[i].State = "rolled_back"
+			continue
+		}
 		if os.IsNotExist(err) {
 			return RestoreRollbackResult{}, fmt.Errorf("%q was removed after the apply (%w); refusing to roll back", action.Destination, ErrRollbackChanged)
 		}
@@ -130,7 +145,14 @@ func rollbackJournal(journalPath string, journal restoreJournal, opts RestoreRol
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return RestoreRollbackResult{}, fmt.Errorf("%q is no longer a regular file (%w)", action.Destination, ErrRollbackChanged)
 		}
-		if fileSHA256(action.Destination) != action.AppliedSHA256 {
+		current := fileSHA256(action.Destination)
+		if action.State == "replaced" && current != action.AppliedSHA256 && action.BackupSHA256 != "" && current == action.BackupSHA256 {
+			// Already what it was before the apply: an earlier undo put it
+			// back and stopped before it could write that down.
+			journal.Actions[i].State = "rolled_back"
+			continue
+		}
+		if current != action.AppliedSHA256 {
 			return RestoreRollbackResult{}, fmt.Errorf("%q %w; refusing to roll back", action.Destination, ErrRollbackChanged)
 		}
 		target := rollbackTarget{index: i, action: action, destination: action.Destination}
@@ -194,7 +216,6 @@ func rollbackJournal(journalPath string, journal restoreJournal, opts RestoreRol
 
 func rollbackFailure(journalPath string, journal restoreJournal, target rollbackTarget, cause error) (RestoreRollbackResult, error) {
 	journal.State = "rollback_failed"
-	journal.Actions[target.index].State = "rollback_failed"
 	journal.Actions[target.index].Error = cause.Error()
 	finished := time.Now().UTC()
 	journal.FinishedAt = &finished

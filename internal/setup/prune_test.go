@@ -104,3 +104,104 @@ func TestSetupPruneCLI(t *testing.T) {
 		t.Fatal("CLI prune did not remove oldest")
 	}
 }
+
+func TestPruneRestoreJournalsRemovesUndoneAndOldOnes(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	mk := func(name, state string, finished time.Time) (string, string) {
+		path := filepath.Join(dir, "restore-"+name+".json")
+		journal := restoreJournal{
+			SchemaVersion: restoreJournalSchemaVersion, SnapshotID: name, PlanFingerprint: "test", State: state,
+			StartedAt: finished, FinishedAt: &finished,
+			Actions: []restoreJournalAction{{Destination: "/tmp/" + name, State: "replaced", Backup: restoreBackupPath(path, 0)}},
+		}
+		if err := writeRestoreJournal(path, journal); err != nil {
+			t.Fatal(err)
+		}
+		bak := restoreBackupPath(path, 0)
+		if err := os.WriteFile(bak, []byte("copy"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path, bak
+	}
+	undone, undoneBak := mk("undone", "rolled_back", now.Add(-24*time.Hour))
+	old, oldBak := mk("old", "completed", now.Add(-100*24*time.Hour))
+	fresh, freshBak := mk("fresh", "completed", now)
+	// Not a journal state to clear: a failed undo still holds the only way back.
+	stuck, stuckBak := mk("stuck", "rollback_failed", now.Add(-200*24*time.Hour))
+
+	dry, err := PruneRestoreJournals(dir, 90*24*time.Hour, false, "")
+	if err != nil || len(dry) != 2 {
+		t.Fatalf("a dry run should name two journals: %v %v", dry, err)
+	}
+	for _, p := range []string{undone, undoneBak, old, oldBak} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("a dry run removed %s", p)
+		}
+	}
+	removed, err := PruneRestoreJournals(dir, 90*24*time.Hour, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(removed) != 2 {
+		t.Fatalf("removed %v", removed)
+	}
+	for _, p := range []string{undone, undoneBak, old, oldBak} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s should be gone (%v)", p, err)
+		}
+	}
+	for _, p := range []string{fresh, freshBak, stuck, stuckBak} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("%s should remain: %v", p, err)
+		}
+	}
+}
+
+// A machine's own housekeeping names the journals it may clear by the start of their label. A journal of a failed
+// apply that could not put a file back is kept whatever its age: it is the only record of what is left to do.
+func TestPruneRestoreJournalsKeepsOtherLabelsAndUnfinishedFailures(t *testing.T) {
+	dir := t.TempDir()
+	old := time.Now().UTC().Add(-100 * 24 * time.Hour)
+	mk := func(label, state, actionState string) string {
+		path := filepath.Join(dir, "restore-"+label+".json")
+		journal := restoreJournal{
+			SchemaVersion: restoreJournalSchemaVersion, SnapshotID: label, PlanFingerprint: "test", State: state,
+			StartedAt: old, FinishedAt: &old,
+			Actions: []restoreJournalAction{{Destination: "/tmp/" + label, State: actionState}},
+		}
+		if err := writeRestoreJournal(path, journal); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	own := mk("setup-mine", "completed", "replaced")
+	fleet := mk("fleet-b1", "completed", "replaced")
+	failed := mk("fleet-b2", "failed", "rolled_back")
+	stuck := mk("fleet-b3", "failed", "rollback_failed")
+	removed, err := PruneRestoreJournals(dir, 90*24*time.Hour, true, "fleet-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(removed) != 2 {
+		t.Fatalf("removed %v", removed)
+	}
+	for _, p := range []string{fleet, failed} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s should be gone (%v)", p, err)
+		}
+	}
+	for _, p := range []string{own, stuck} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("%s should remain: %v", p, err)
+		}
+	}
+	// With no label named, every journal is covered, as reet setup prune --journals-older-than says.
+	removed, err = PruneRestoreJournals(dir, 90*24*time.Hour, true, "")
+	if err != nil || len(removed) != 1 || removed[0] != own {
+		t.Fatalf("removed %v %v", removed, err)
+	}
+	if _, err := os.Stat(stuck); err != nil {
+		t.Fatalf("%s should remain: %v", stuck, err)
+	}
+}

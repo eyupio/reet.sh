@@ -32,9 +32,30 @@ export policy keeps back without explicit credential selection. Claude Code's
 `~/.claude.json` and `settings.local.json` are not copied: the first holds account state
 the agent rewrites all the time, the second is machine-specific.
 
-A file that looks like it holds a credential (a private key block or a well-known token
-shape) refuses the whole read. The machine checks before it sends anything, and the
-controller checks again; the refusal names the agent and file, never the text.
+A file that looks like it holds a credential refuses the whole read: a private key block
+or a well-known token shape in any file, and in a settings file also a password, token or
+secret written into a command or an address. The check knows shapes, not secrets, so read
+what would be copied before you start. The machine checks before it sends anything, and
+the controller checks again; the refusal names the agent and file, never the text.
+
+## Which agents and platforms a copy covers
+
+A fleet setup copy needs Linux or macOS on both machines. A machine that runs Windows is
+refused as a source (`409 setup_platform`) and left out as a target (code `platform`),
+both with `Setup copies work on Linux and macOS machines. That one runs Windows.`
+
+`reet setup support` prints the same table, and `--json` adds `fleet_copy` to each row.
+
+| Agent | Settings | MCP | Instructions | Fleet copy |
+| --- | --- | --- | --- | --- |
+| Claude Code | supported | supported | supported | supported |
+| Codex | supported | supported | supported | supported |
+| OpenCode | supported | supported | supported | supported |
+| Pi | supported | unsupported | supported | supported |
+| Cursor | unsupported | supported | supported | unsupported |
+| Cline | unsupported | unsupported | unsupported | unsupported |
+| Antigravity | unsupported | unsupported | unsupported | unsupported |
+| GitHub Copilot | unsupported | unsupported | unsupported | unsupported |
 
 ## Who may copy, and to which machines
 
@@ -68,7 +89,10 @@ allow-apply. Every other machine is left out with a plain reason (see below).
    `approval_policy` further along `untrusted`, `on-request`, `on-failure`, `never`, or a
    `sandbox_mode` further along `read-only`, `workspace-write`, `danger-full-access`; an
    OpenCode permission that becomes more permissive (`deny`, `ask`, `allow`), a new
-   `allow`, or a dropped `deny` or `ask`. Anything reet cannot show to be the same or
+   `allow`, or a dropped `deny` or `ask`. Also flagged: a change to Codex `tools`; an
+   OpenCode `share` further along `disabled`, `manual`, `auto`, `autoupdate` turned on,
+   or a change to `instructions`, `default_agent`, `enabled_providers` or
+   `disabled_providers`. Anything reet cannot show to be the same or
    narrower counts as wider. A batch with such a machine needs the typed word `copy`.
 3. **Apply.** Machines are applied in the order you chose, one at a time. Each machine
    rebuilds its plan and refuses with `changed` if it no longer matches the one you
@@ -78,19 +102,29 @@ allow-apply. Every other machine is left out with a plain reason (see below).
    you then retry it, skip it and continue, or abandon the batch. A machine that was not
    connected when its turn came is skipped (nothing reached it); one whose connection
    dropped after the request went out is a failure, because it may have applied. A retry
-   finds the machine's own completed journal and does not write twice. A controller restart
+   finds the machine's own completed journal and does not write twice. Skipping or abandoning
+   such a machine first asks it whether the copy finished: a plan that no longer matches the
+   reviewed one means something was written, so reet asks for its journal and records the
+   machine as applied (and undoable) instead of skipped. When the machine cannot be asked, it
+   is skipped and the member says to look for the journal on the machine. A controller restart
    resumes the batch.
 4. **Undo.** Each applied machine can be undone from its journal, once, even after the
-   batch has finished. The machine refuses if a file changed after the copy. On the
+   batch has finished. A machine keeps a copy's undo files for 90 days: after each copy it clears its own fleet copy
+   journals that finished longer ago than that, and the ones already undone. It leaves the journals of
+   `reet setup restore` alone, and keeps a journal whose files could not all be put back. An Undo on a copy whose
+   journal is gone answers `setup_no_journal`. The machine refuses if a file changed after the copy. On the
    machine, `reet setup journals` lists the journal and `reet setup rollback --journal FILE`
    reverses it too.
 
-Settings files are written back as plain JSON or TOML, so comments in a merged
-`opencode.jsonc` or `config.toml` are not kept. The rollback copy keeps the original.
+A merged JSON or JSONC settings file keeps the order of its keys, new keys go after the ones it has, and a target that
+keeps `opencode.jsonc` is merged into that file rather than a new `opencode.json`. When the copy carries both
+`opencode.json` and `opencode.jsonc`, each goes to the file of its own name, so no two files of a copy are written to
+one file. Comments in a merged `opencode.jsonc`
+or `config.toml` are not kept. The rollback copy keeps the original.
 
 ## Where the copied text is held
 
-This is the one place the controller ever holds setup text. Between the read and the
+Apart from a saved setup (below), this is the one place the controller holds setup text. Between the read and the
 batch it is in the controller's memory only, for at most 15 minutes and one review per
 person. A review nobody comes back to is deleted from memory within 10 minutes after
 that, without any further request. A batch then keeps it in its own table (`setup_batch_content`), and it is deleted
@@ -101,26 +135,58 @@ table in the copy (with `secure_delete`) before it is used. Restoring a backup t
 abandons any unfinished setup copy, and says so. The batch record itself keeps machine
 names, file names, field names and plan fingerprints, never text.
 
+### A saved setup
+
+A person can also keep a reviewed read on purpose, under a name. A saved setup (table `setup_saved`)
+holds the same checked items a batch would, so it stays until the person deletes it, and unlike a
+batch's text it is part of every controller backup and comes back when a backup is restored.
+Nothing else about it is kept longer: the review it was saved from still expires after 15 minutes, and
+no answer and no audit event carries its text (the `setup-saved` event records the action, the name and the
+number of files). A name is 1 to 64 characters of plain text and is unique for a person without regard to
+case. An account keeps up to 50 saved setups; saving over one that exists is always allowed. Anyone who is not a
+viewer can save one, list them and delete them.
+
+The controller also remembers how each enrolled machine stood the last time it was compared with the setup (table
+`setup_saved_machines`: `same`, `differs`, or `left_out` with the code that says why it was not checked). Saving writes
+the machines of the review it was saved from, and the machine it was read from as `same`; saving over a name starts
+again from that review. Every review of a saved setup updates the machines it reviewed. Nothing compares on a timer.
+
 A machine's read must fit in one control message: about 60 KB of instruction and settings
-text in all. A larger setup is refused as `too_large`.
+text in all. When it does not, the largest file is left out (reason `too_large`) until the rest fits, so one large file
+does not block the others. A file the machine has but cannot send is named in the same way: a link (`symlink`, reet does
+not follow links) or a file reet could not read or parse (`unreadable`). The review lists them under **Left out on
+<host>**, and the answer carries them as `leftOut`: `[{"agent","kind","name","reason"}]`, 32 at most. A machine whose
+files were all left out is refused as `nothing`, naming the first, or as `too_large` when every one of them was too
+large to send. A file that looks like it holds a credential still
+refuses the whole read. A saved setup has no left-out list.
 
 ## Use it in the web
 
 Open **Setups** and press **Copy to other machines**. You need a signed-in account that is not a viewer.
 
-1. Choose the machine under **Copy from** and press **Read setup**. Nothing is written.
+1. Choose the machine under **Copy from** and press **Read setup**. Nothing is written. With one machine and no other
+   to copy to, its setup can still be read and saved. A saved setup is chosen from the
+   same list (under **Saved setups**, above **Machines**) and reviewed with **Review setup**; the machine it came from
+   does not need to be online. **Copy to machines** on a saved setup on the Setups page opens the dialog on it.
 2. Check what would be copied (each file by its plain name and size), then each other machine: **Ready** machines list every
    file as Create, Merge, Unchanged or Blocked, the settings fields that change and the instruction lines added and
    removed. **Already the same** and **Left out** machines say why. A machine where the copy would let agents do more
-   without asking carries a warning that names what widens.
+   without asking carries a warning that names what widens. What counts: Claude Code permissions; Codex approval_policy,
+   sandbox_mode and tools; OpenCode permission, share, instructions, default_agent, autoupdate and its provider lists.
+   To keep the setup, type a name under **Save this setup on the controller** and press **Save setup**. The review stays
+   open, so you can still start a copy. The Setups page lists saved setups above the profiles, each with where and when
+   it was read, its number of files and **Delete**, which asks first. Deleting one does not change any machine. Under each
+   it says on how many machines it is the same, which differ and which were not checked. **Compare with machines**
+   reviews it against every machine and updates that line; **Review and copy** beside a differing machine opens the dialog
+   on that machine alone. A copy made from a saved setup compares again when its dialog is closed.
 3. Tick the machines (ready ones start ticked) and put them in order with the arrows, or **Leave out** the ones you don't
    want. Press **Copy to N machines**.
 4. The question names the source machine and when it was read, and each machine in order with what happens to it. It asks
    you to type `copy` only when a chosen machine would widen what agents may do.
 5. Follow the copy. On a failure it stops: **Retry**, **Skip and continue** or **Abandon copy**. Each finished machine has
    **Undo copy**, which puts back the files from the machine's rollback copy, or says that a file changed since and leaves
-   everything as it is. If you reload the page the copy in progress is offered again, and this browser remembers your last
-   finished copy so you can still undo it.
+   everything as it is. If you reload the page the copy in progress is offered again. Past copies are listed on the
+   Setups page under **Recent copies**, newest first, from any browser: **Open** one to follow it or undo a machine.
 
 ## HTTP API
 
@@ -132,8 +198,12 @@ controller's own origin. Request bodies are JSON and refuse unknown fields. Erro
 
 Reads the source machine and reviews every target. Nothing is written.
 
-Request: `{"agentId": "SOURCE", "targets": ["ID", ...]}`. `targets` is optional; without
-it every enrolled machine except the source is reviewed (at most 100).
+Request: `{"agentId": "SOURCE", "targets": ["ID", ...]}`, or `{"savedId": "ID", "targets": [...]}` to review a saved
+setup instead (exactly one of `agentId` and `savedId`). With `savedId` no machine is read and none is left out as the
+source, so the machine the setup came from is reviewed like any other; `source` then carries `savedId` and `savedName`
+and an empty `agentId`. A saved setup is checked again as a read is: a `422 setup_saved_invalid` says it holds
+something this version of reet won't copy, and `404 setup_saved_not_found` that it is gone. `targets` is optional;
+without it every enrolled machine except the source is reviewed (at most 100).
 
 Response `200`:
 
@@ -177,11 +247,32 @@ Errors: `404 machine_not_found`; `409 setup_unsupported`, `setup_offline`,
 `413 setup_too_large`; `422 setup_credential` (names the file and agent);
 `502 setup_read_invalid`, `setup_failed`; `504 setup_timed_out`.
 
+### `POST /api/v2/setup/saved`, `GET /api/v2/setup/saved`, `DELETE /api/v2/setup/saved/{id}`
+
+`POST` keeps a held review under a name. Request: `{"readId": "...", "name": "work", "replace": false}`. Response `201`:
+a saved setup, with the names and sizes of its files and never their text.
+
+```json
+{"id": "...", "name": "work", "sourceHost": "studio", "readAt": 1764000000000,
+ "items": [{"agent": "claude", "kind": "instructions", "name": "CLAUDE.md", "format": "text", "bytes": 812}],
+ "forNewMachines": false, "createdAt": 0, "updatedAt": 0,
+ "machines": [{"agentId": "...", "host": "laptop", "state": "differs", "code": "", "checkedAt": 1764000000000}]}
+```
+
+`machines` lists enrolled machines only; `state` is `same`, `differs` or `left_out`.
+
+`replace: true` overwrites the saved setup of that name (compared without regard to case) and keeps its id. The review
+stays held. `GET` answers `{"saved": [...]}`, newest first. `DELETE` answers `204`. Errors: `410 setup_read_expired`,
+`409 setup_saved_exists` (a name already in use and no `replace`), `409 setup_saved_limit` (the account already has 50
+saved setups and this would be a new one), `422 setup_saved_name` (no name, or more than 64
+characters) and `404 setup_saved_not_found`.
+
 ### `POST /api/v2/setup/fleet/batches`
 
 Request: `{"requestId": "16-128 letters, digits, - or _", "readId": "...", "agents": ["ID", ...], "confirm": ""}`.
 `agents` is the order to apply in. `confirm` must be exactly `copy` when any included
-machine has `widens`; otherwise it is not checked.
+machine has `widens`; otherwise it is not checked. What counts as widening is listed under step 2 of
+[Use it in the web](#use-it-in-the-web).
 
 Response `201` (new) or `200` (a repeated `requestId` answers the batch it made, even
 after the review expired): a batch.
@@ -218,6 +309,8 @@ Errors: `400 setup_request_invalid`, `setup_batch_empty`, `setup_batch_duplicate
 
 - `GET /api/v2/setup/fleet/batches/active`: the person's pending, running or stopped batch,
   or `null`.
+- `GET /api/v2/setup/fleet/batches`: `{"batches":[...]}`, the person's recent batches of any state,
+  newest first, at most 20.
 - `GET /api/v2/setup/fleet/batches/{batchId}`: one batch.
 - `POST .../batches/{batchId}/members/{position}/retry` and `.../skip`: for a failed
   machine. `POST .../batches/{batchId}/abandon`: between machines.
@@ -230,7 +323,8 @@ Errors: `400 setup_request_invalid`, `setup_batch_empty`, `setup_batch_duplicate
   `setup_unsupported`, `502 setup_failed`.
 
 Each step is audited: `setup-read`, `setup-batch` (start and finish), `setup-batch-retry`,
-`setup-batch-skip`, `setup-batch-abandon` and `setup-batch-undo`. The audit names machines,
+`setup-batch-skip` (`setup-batch-landed` instead when the skip found that the copy had finished on the machine, which is
+then recorded as applied), `setup-batch-abandon` and `setup-batch-undo`. The audit names machines,
 files, fields and journals, never text.
 
 ## Protocol

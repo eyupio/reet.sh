@@ -31,7 +31,7 @@ func Run(args []string, out io.Writer, remote ...ProfileRemote) error {
        reet setup backup [--password-file FILE] [--dir DIR] [--json] [--project PATH] [--probe-versions] [--inspect-installation] [--include-credentials] [--s3]
        reet setup list [--json] [--dir DIR]
        reet setup inspect [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE]
-       reet setup restore [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH] [--probe-versions] [--inspect-installation] [--apply] [--resume JOURNAL] [--on-conflict skip|replace] [--conflict PATH=skip|replace]...
+       reet setup restore [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH] [--probe-versions] [--inspect-installation] [--apply] [--resume JOURNAL] [--on-conflict merge|skip|replace] [--conflict PATH=merge|skip|replace]...
        reet setup verify [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH] [--machine NAME] [--probe-versions] [--inspect-installation]
        reet setup rollback (--journal FILE | --last) [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH]
        reet setup journals [--json] [--dir DIR]
@@ -39,7 +39,7 @@ func Run(args []string, out io.Writer, remote ...ProfileRemote) error {
        reet setup fetch --s3 [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR]
        reet setup remote (list [--json] | test [--json] | delete --yes [--json] SNAPSHOT | prune --keep N [--apply] [--json])
        reet setup profile (save [--exclude-kind KIND] [--exclude-source PATH] [--json] [--dir DIR] [--password-file FILE] NAME SNAPSHOT | list [--json] [--dir DIR] | show [--json] [--dir DIR] [--revision N] NAME | remove [--yes] [--dir DIR] NAME | rename [--dir DIR] OLD NEW | push [--server URL] [--token TOKEN] NAME | pull [--server URL] [--token TOKEN] NAME)
-       reet setup prune --keep N [--apply] [--json] [--dir DIR]
+       reet setup prune [--keep N] [--journals-older-than DAYS] [--apply] [--json] [--dir DIR]
        reet setup support [--json]
 
 Discover known agent setup locations and executables locally.
@@ -50,13 +50,13 @@ Use --export-policy to declare component and field selection for future encrypte
 --preview shows the policy-driven selection without writing an archive.
 Without --preview, write a passphrase-encrypted local setup snapshot.
 list and inspect read clear headers; inspect opens the payload only with a passphrase.
-restore previews a mapped plan; --apply creates or replaces conflicts when chosen, with optional per-path choices.
+restore previews a mapped plan; --apply creates files, and merges into, skips or replaces a file that already exists, as chosen.
 verify compares the selected fields in the destination without repairing them.
 rollback reverses a completed create/replace journal after checking it against the snapshot; --last picks the newest completed one. --journal FILE alone checks the journal's own digests, as for a copy made from another machine.
 journals lists local apply/rollback records without opening snapshots.
 health gives conservative local evidence and authentication guidance.
 fetch downloads a snapshot from the configured S3 destination.
-remote list reads the configured S3 snapshot prefix; remote test checks put/get/delete; remote delete/prune manage remote objects.
+remote list reads the configured S3 snapshot prefix; remote test checks put/get/delete; remote put uploads a local snapshot; remote delete/prune manage remote objects.
 profile saves, lists and shows named local snapshot revisions; restore/verify/inspect/rollback accept --profile.
 prune removes old local snapshots, protecting profile and journal references.
 support prints the conservative per-agent component and restore support matrix.`)
@@ -309,9 +309,9 @@ func runRestore(args []string, out io.Writer) error {
 	inspectInstallation := f.Bool("inspect-installation", false, "compare bounded local Node package evidence before planning")
 	apply := f.Bool("apply", false, "apply the plan; conflicts need --on-conflict")
 	resume := f.String("resume", "", "resume this running restore journal; implies --apply")
-	onConflict := f.String("on-conflict", "", "for conflicting destinations: skip or replace; default refuses the run")
+	onConflict := f.String("on-conflict", "", "for conflicting destinations: merge, skip or replace; default refuses the run")
 	conflicts := conflictChoicesFlag{}
-	f.Var(conflicts, "conflict", "per-destination conflict policy PATH=skip|replace; repeat for several")
+	f.Var(conflicts, "conflict", "per-destination conflict policy PATH=merge|skip|replace; repeat for several")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -324,7 +324,7 @@ func runRestore(args []string, out io.Writer) error {
 		return runRestoreWizard(out, *dir, *project, *machine, restoreWizardOptions{PasswordFile: *passwordFile, Revision: *revision, ProbeVersions: *probeVersions, InspectInstallation: *inspectInstallation})
 	}
 	if (*profile == "") == (f.NArg() != 1) {
-		return fmt.Errorf("usage: reet setup restore [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH] [--probe-versions] [--inspect-installation] [--apply] [--resume JOURNAL] [--on-conflict skip|replace] [--conflict PATH=skip|replace]...")
+		return fmt.Errorf("usage: reet setup restore [--profile NAME [--revision N] | SNAPSHOT] [--json] [--dir DIR] [--password-file FILE] [--project PATH] [--probe-versions] [--inspect-installation] [--apply] [--resume JOURNAL] [--on-conflict merge|skip|replace] [--conflict PATH=merge|skip|replace]...")
 	}
 	if *resume != "" {
 		*apply = true
@@ -940,18 +940,31 @@ func runPrune(args []string, out io.Writer) error {
 	apply := f.Bool("apply", false, "delete the planned snapshots; default is a dry run")
 	asJSON := f.Bool("json", false, "write a versioned JSON prune result")
 	dir := f.String("dir", "", "prune snapshots here (default REET_SETUP_DIR or the user config directory)")
+	journalDays := f.Int("journals-older-than", 0, "also remove undone restore journals, and finished ones older than this many days (0 leaves journals alone)")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
 	}
-	if f.NArg() != 0 || *keep < 1 {
-		return fmt.Errorf("usage: reet setup prune --keep N [--apply] [--json] [--dir DIR]")
+	if f.NArg() != 0 || *journalDays < 0 || (*keep < 1 && *journalDays < 1) {
+		return fmt.Errorf("usage: reet setup prune [--keep N] [--journals-older-than DAYS] [--apply] [--json] [--dir DIR]")
 	}
-	result, err := PruneSetupSnapshots(*dir, *keep, *apply)
-	if err != nil {
-		return err
+	var result SetupPruneResult
+	if *keep >= 1 {
+		var err error
+		if result, err = PruneSetupSnapshots(*dir, *keep, *apply); err != nil {
+			return err
+		}
+	} else {
+		result = SetupPruneResult{SchemaVersion: setupPruneSchemaVersion, Dir: *dir, Applied: *apply, Protected: []SetupPruneProtected{}, WouldRemove: []string{}, Removed: []string{}, Limitations: []string{}}
+	}
+	if *journalDays > 0 {
+		journals, err := PruneRestoreJournals(*dir, time.Duration(*journalDays)*24*time.Hour, *apply, "")
+		if err != nil {
+			return err
+		}
+		result.Journals = journals
 	}
 	if *asJSON {
 		return writeJSON(out, result)
@@ -962,7 +975,7 @@ func runPrune(args []string, out io.Writer) error {
 func runRemote(args []string, out io.Writer) error {
 	help := len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h"
 	if help {
-		_, err := fmt.Fprintln(out, "Usage: reet setup remote list [--json]\n       reet setup remote test [--json]\n       reet setup remote delete --yes [--json] SNAPSHOT\n       reet setup remote prune --keep N [--apply] [--json]")
+		_, err := fmt.Fprintln(out, "Usage: reet setup remote list [--json]\n       reet setup remote test [--json]\n       reet setup remote put [--json] [--dir DIR] SNAPSHOT\n       reet setup remote delete --yes [--json] SNAPSHOT\n       reet setup remote prune --keep N [--apply] [--json]")
 		return err
 	}
 	switch args[0] {
@@ -1008,6 +1021,34 @@ func runRemote(args []string, out io.Writer) error {
 			return writeJSON(out, map[string]any{"schema_version": 1, "steps": steps})
 		}
 		return renderSetupS3Test(out, steps)
+	case "put":
+		f := flag.NewFlagSet("reet setup remote put", flag.ContinueOnError)
+		f.SetOutput(out)
+		asJSON := f.Bool("json", false, "write a versioned JSON upload result")
+		dir := f.String("dir", "", "read the snapshot from here (default REET_SETUP_DIR or the user config directory)")
+		if err := f.Parse(reorderFlags(f, args[1:])); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
+			return err
+		}
+		if f.NArg() != 1 {
+			return fmt.Errorf("usage: reet setup remote put [--json] [--dir DIR] SNAPSHOT")
+		}
+		id := f.Arg(0)
+		path, err := resolveSetupSnapshotPath(id, *dir)
+		if err != nil {
+			return err
+		}
+		result, err := uploadSetupSnapshotFile(path, id)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return writeJSON(out, result)
+		}
+		_, err = fmt.Fprintf(out, "Uploaded %s to %s.\n", id, result.Key)
+		return err
 	case "delete":
 		f := flag.NewFlagSet("reet setup remote delete", flag.ContinueOnError)
 		f.SetOutput(out)
@@ -1179,7 +1220,7 @@ func runSupport(args []string, out io.Writer) error {
 		return err
 	}
 	for _, row := range matrix.Agents {
-		if _, err := fmt.Fprintf(out, "\n%s (%s)\n  settings=%s mcp=%s instructions=%s skills=%s\n  memory=%s history=%s credentials=%s restore=%s\n  %s\n", row.Name, row.AgentID, row.Settings, row.MCP, row.Instructions, row.Skills, row.Memory, row.History, row.Credentials, row.Restore, row.Notes); err != nil {
+		if _, err := fmt.Fprintf(out, "\n%s (%s)\n  settings=%s mcp=%s instructions=%s skills=%s\n  memory=%s history=%s credentials=%s restore=%s fleet_copy=%s\n  %s\n", row.Name, row.AgentID, row.Settings, row.MCP, row.Instructions, row.Skills, row.Memory, row.History, row.Credentials, row.Restore, row.FleetCopy, row.Notes); err != nil {
 			return err
 		}
 	}
@@ -1353,10 +1394,10 @@ func (c conflictChoicesFlag) Set(value string) error {
 	path = strings.TrimSpace(path)
 	policy = strings.ToLower(strings.TrimSpace(policy))
 	if !ok || path == "" {
-		return errors.New("conflict choice must be PATH=skip|replace")
+		return errors.New("conflict choice must be PATH=merge|skip|replace")
 	}
-	if policy != "skip" && policy != "replace" {
-		return fmt.Errorf("conflict choice for %q must be skip or replace", path)
+	if policy != "merge" && policy != "skip" && policy != "replace" {
+		return fmt.Errorf("conflict choice for %q must be merge, skip or replace", path)
 	}
 	if _, exists := c[path]; exists {
 		return fmt.Errorf("duplicate conflict choice for %q", path)

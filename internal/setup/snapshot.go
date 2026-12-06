@@ -240,6 +240,9 @@ func addIncludedComponent(agent *SnapshotAgent, selection *SnapshotSelection, so
 			preview.DeclarationNames = append(preview.DeclarationNames, name)
 		}
 		sort.Strings(preview.DeclarationNames)
+		if mcp.incomplete > 0 {
+			agent.Omitted = append(agent.Omitted, SnapshotOmission{Kind: component.Kind, Source: source.Path, Reason: "mcp_server_incomplete", Count: mcp.incomplete})
+		}
 		if !mcp.valid {
 			agent.Omitted = append(agent.Omitted, SnapshotOmission{Kind: component.Kind, Source: source.Path, Reason: "invalid_mcp_declarations", Count: 1})
 		}
@@ -328,6 +331,7 @@ type snapshotMCPSelection struct {
 	content                map[string]any
 	stats                  snapshotFieldStats
 	declarations, selected int
+	incomplete             int
 	valid                  bool
 }
 
@@ -370,6 +374,11 @@ func selectMCPContent(object map[string]any, policy ComponentExportPolicy, agent
 				selected[field] = value
 			}
 		}
+		if len(selected) > 0 && !hasMCPAddress(selected) {
+			// A server with a switch but no command or address cannot be started on restore.
+			result.incomplete++
+			continue
+		}
 		if len(selected) > 0 {
 			result.content[name] = selected
 			result.selected++
@@ -377,6 +386,15 @@ func selectMCPContent(object map[string]any, policy ComponentExportPolicy, agent
 	}
 	result.stats.sort()
 	return result
+}
+
+func hasMCPAddress(declaration map[string]any) bool {
+	for _, field := range []string{"command", "url", "httpUrl"} {
+		if _, ok := declaration[field]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func contentDigest(content map[string]any) string {

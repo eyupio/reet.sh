@@ -468,6 +468,12 @@ func TestFakeACP(t *testing.T) {
 				}
 				update(session, "agent_message_chunk", map[string]any{"messageId": "msg_image", "content": map[string]string{"type": "text", "text": text}})
 				reply(promptID, map[string]any{"stopReason": "end_turn"})
+			case "usage-cost":
+				// What the Claude adapter and OpenCode send for cost (a running total on usage_update) and what
+				// the Codex 2.x adapter and OpenCode send for reasoning (thoughtTokens on the prompt result),
+				// as their published source describes them. No real adapter was run.
+				update(session, "usage_update", map[string]any{"used": 53000, "size": 200000, "cost": map[string]any{"amount": 0.0412, "currency": "USD"}})
+				reply(promptID, map[string]any{"stopReason": "end_turn", "usage": map[string]any{"inputTokens": 1200, "outputTokens": 340, "thoughtTokens": 75, "totalTokens": 1615}})
 			case "basic":
 				update(session, "agent_message_chunk", map[string]any{"messageId": "msg_1", "content": map[string]string{"type": "text", "text": "hello "}})
 				update(session, "agent_message_chunk", map[string]any{"messageId": "msg_1", "content": map[string]string{"type": "text", "text": "there"}})

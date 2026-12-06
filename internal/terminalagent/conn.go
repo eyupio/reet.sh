@@ -109,6 +109,7 @@ func newAgentConn(ctx context.Context, opts terminalhost.ManagerOptions, supervi
 		catalogue:  features.Has(terminalproto.ACPModelCatalogueFeature),
 		provider:   features.Has(terminalproto.ACPProviderFeature),
 		usage:      features.Has(terminalproto.ACPUsageFeature),
+		usageV2:    features.Has(terminalproto.ACPUsageFeature) && features.Has(terminalproto.ACPUsageV2Feature),
 		background: features.Has(terminalproto.ACPBackgroundFeature),
 	})
 	// One cap for the machine: each side counts the other's live sessions.

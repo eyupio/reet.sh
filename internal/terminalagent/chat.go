@@ -139,6 +139,9 @@ type chatLink struct {
 	// usage is acp-usage-v1 on this connection: the controller takes the
 	// agent's token and context reports. An older one would refuse the kind.
 	usage bool
+	// usageV2 is acp-usage-v2 on a connection that also has usage: reasoning tokens and the agent's cost
+	// may then ride on the report. An older controller's strict decoder refuses the keys.
+	usageV2 bool
 	// catalogue is acp-model-catalogue-v1 on this connection: a model selector
 	// may then carry the agent's whole catalogue instead of 16 values.
 	catalogue bool
@@ -271,6 +274,7 @@ type chatFeatures struct {
 	catalogue  bool
 	provider   bool
 	usage      bool
+	usageV2    bool
 	background bool
 }
 
@@ -285,11 +289,11 @@ func attachChats(supervisor *ChatSupervisor, ctx context.Context, opts terminalh
 		s = newChatSupervisor(ctx, opts)
 		s.startResume()
 	}
-	return s.attach(ctx, generation, send, f.history, f.details, f.questions, f.previews, f.catalogue, f.provider, f.usage, f.background)
+	return s.attach(ctx, generation, send, f.history, f.details, f.questions, f.previews, f.catalogue, f.provider, f.usage, f.background, f.usageV2)
 }
 
 func (s *chatSupervisor) attach(ctx context.Context, generation int64, send func(context.Context, terminalproto.Message) error, history, details bool, flags ...bool) *chatHost {
-	link := &chatLink{generation: generation, send: send, history: history, details: details, questions: len(flags) > 0 && flags[0], previews: len(flags) > 1 && flags[1], catalogue: len(flags) > 2 && flags[2], provider: len(flags) > 3 && flags[3], usage: len(flags) > 4 && flags[4], background: len(flags) > 5 && flags[5]}
+	link := &chatLink{generation: generation, send: send, history: history, details: details, questions: len(flags) > 0 && flags[0], previews: len(flags) > 1 && flags[1], catalogue: len(flags) > 2 && flags[2], provider: len(flags) > 3 && flags[3], usage: len(flags) > 4 && flags[4], background: len(flags) > 5 && flags[5], usageV2: len(flags) > 6 && flags[6]}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -1124,7 +1128,15 @@ func (s *chatSupervisor) publish(cs *chatSession, event acpagent.Event) {
 			return
 		}
 		u := event.Usage
-		wire := terminalproto.ACPEvent{Kind: "usage", Usage: &terminalproto.ACPUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedTokens, ContextUsed: u.ContextUsed, ContextSize: u.ContextSize}}
+		report := terminalproto.ACPUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedTokens, ContextUsed: u.ContextUsed, ContextSize: u.ContextSize}
+		if link.usageV2 {
+			report.ThoughtTokens, report.CostMicros, report.CostCurrency = u.ThoughtTokens, u.CostMicros, u.CostCurrency
+		}
+		if report == (terminalproto.ACPUsage{}) {
+			// Only what this controller cannot take: an empty report is not a valid one.
+			return
+		}
+		wire := terminalproto.ACPEvent{Kind: "usage", Usage: &report}
 		_ = link.send(s.ctx, terminalproto.Message{Version: terminalproto.Version, RequestID: newID(), Generation: link.generation, SessionID: cs.id, Body: &wire})
 		return
 	}

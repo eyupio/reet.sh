@@ -34,9 +34,19 @@ type UsageToolTotal struct {
 	Input         int64
 	Output        int64
 	Cached        int64
+	Thought       int64
+	Costs         []UsageCost
 	Sessions      int
 	FactoryStages int
 	FirstAt       int64
+}
+
+// UsageCost is what agents reported spending in one currency, in millionths of
+// it. Currencies are never added to each other, so a total has one per currency
+// reported, in the order of their codes, and none when no agent reported a cost.
+type UsageCost struct {
+	Currency string
+	Micros   int64
 }
 
 // UsageSession is one session's reports in a range. Archived is true for a
@@ -102,7 +112,7 @@ func (s *Store) UsageDays(uid, from, to int64, zone *time.Location) ([]UsageDay,
 		return nil, err
 	}
 	rows, err := s.db.Query(`SELECT json_extract(b.value,'$.date'), COALESCE(SUM(e.input_tokens),0),
-		COALESCE(SUM(e.output_tokens),0), COUNT(e.at) FROM json_each(?) b
+		COALESCE(SUM(e.output_tokens),0), COALESCE(SUM(`+usageTokenReport+`),0) FROM json_each(?) b
 		LEFT JOIN terminal_usage_events e ON e.user_id=? AND e.at>=json_extract(b.value,'$.from') AND e.at<json_extract(b.value,'$.to')
 		GROUP BY 1 ORDER BY 1`, string(bounds), uid)
 	if err != nil {
@@ -146,19 +156,28 @@ func (s *Store) migrateUsageEvents() error {
 	CREATE TRIGGER IF NOT EXISTS terminal_usage_events_owner AFTER DELETE ON users BEGIN
 		DELETE FROM terminal_usage_events WHERE user_id=old.id;
 		DELETE FROM terminal_usage_sessions WHERE user_id=old.id; END;`)
-	return err
+	if err != nil {
+		return err
+	}
+	// An event's cost is what its report added to the session's total, in the currency it was reported in.
+	return addUsageColumns(s.db, "terminal_usage_events")
 }
 
-// recordUsageEventTx dates one report that carried tokens, with what the
-// session is now, and drops a bounded batch of the account's events that are
-// past keeping, with the titles no kept event needs.
-func recordUsageEventTx(tx *sql.Tx, uid int64, session TerminalSession, input, output, cached, at int64) error {
+// usageTokenReport is true for an event that carries tokens, which is what a
+// "report" is counted by: an event that only moved the cost is not another one.
+const usageTokenReport = `(e.input_tokens+e.output_tokens+e.cached_tokens+e.thought_tokens>0)`
+
+// recordUsageEventTx dates one report that carried tokens or moved the cost,
+// with what the session is now, and drops a bounded batch of the account's
+// events that are past keeping, with the titles no kept event needs. The
+// report's CostMicros is what it added, not the agent's total.
+func recordUsageEventTx(tx *sql.Tx, uid int64, session TerminalSession, r TerminalUsageReport, at int64) error {
 	var host string
 	if err := tx.QueryRow(`SELECT host FROM sync_agents WHERE id=? AND user_id=?`, session.AgentID, uid).Scan(&host); err != nil && err != sql.ErrNoRows {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO terminal_usage_events(user_id,session_id,agent_id,tool,model,structured,at,input_tokens,output_tokens,cached_tokens) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		uid, session.ID, session.AgentID, session.Tool, session.Model, session.Structured, at, input, output, cached); err != nil {
+	if _, err := tx.Exec(`INSERT INTO terminal_usage_events(user_id,session_id,agent_id,tool,model,structured,at,input_tokens,output_tokens,cached_tokens,thought_tokens,cost_micros,cost_currency) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		uid, session.ID, session.AgentID, session.Tool, session.Model, session.Structured, at, r.Input, r.Output, r.Cached, r.Thought, r.CostMicros, r.CostCurrency); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`INSERT INTO terminal_usage_sessions(user_id,session_id,title,host,project_id,updated_at) VALUES(?,?,?,?,?,?)
@@ -197,7 +216,7 @@ func (s *Store) UsageFor(uid, from, to int64, limit int) (UsageReport, error) {
 
 	rows, err := s.db.Query(`WITH factory(id) AS (`+usageFactorySessions+`),
 		spans AS (SELECT session_id, tool FROM terminal_usage_events WHERE user_id=?1 AND at>=?2 AND at<?3 GROUP BY session_id, tool)
-		SELECT e.tool, SUM(e.input_tokens), SUM(e.output_tokens), SUM(e.cached_tokens), COUNT(DISTINCT e.session_id), MIN(e.at),
+		SELECT e.tool, SUM(e.input_tokens), SUM(e.output_tokens), SUM(e.cached_tokens), SUM(e.thought_tokens), COUNT(DISTINCT e.session_id), MIN(e.at),
 			(SELECT COUNT(*) FROM spans p WHERE p.tool=e.tool AND p.session_id IN (SELECT id FROM factory))
 		FROM terminal_usage_events e WHERE e.user_id=?1 AND e.at>=?2 AND e.at<?3 GROUP BY e.tool ORDER BY e.tool`, uid, from, to)
 	if err != nil {
@@ -205,7 +224,7 @@ func (s *Store) UsageFor(uid, from, to int64, limit int) (UsageReport, error) {
 	}
 	for rows.Next() {
 		var t UsageToolTotal
-		if err := rows.Scan(&t.Tool, &t.Input, &t.Output, &t.Cached, &t.Sessions, &t.FirstAt, &t.FactoryStages); err != nil {
+		if err := rows.Scan(&t.Tool, &t.Input, &t.Output, &t.Cached, &t.Thought, &t.Sessions, &t.FirstAt, &t.FactoryStages); err != nil {
 			rows.Close()
 			return out, err
 		}
@@ -216,6 +235,13 @@ func (s *Store) UsageFor(uid, from, to int64, limit int) (UsageReport, error) {
 	rows.Close()
 	if err != nil {
 		return out, err
+	}
+	costs, err := s.usageCostsBy(uid, from, to, `e.tool`, `FROM terminal_usage_events e`)
+	if err != nil {
+		return out, err
+	}
+	for i := range out.Tools {
+		out.Tools[i].Costs = costs[out.Tools[i].Tool]
 	}
 
 	// SQLite takes a bare column of a MAX() aggregate from the row that holds
@@ -277,12 +303,37 @@ func (s *Store) UsageFor(uid, from, to int64, limit int) (UsageReport, error) {
 	return out, rows.Err()
 }
 
+// usageCostsBy sums what agents reported spending in [from, to) under each key
+// (a SQL expression over the events in from), one entry per currency, in the
+// order of the currency codes. A key with no reported cost has no entry.
+func (s *Store) usageCostsBy(uid, from, to int64, key, source string) (map[string][]UsageCost, error) {
+	rows, err := s.db.Query(`SELECT `+key+`, e.cost_currency, SUM(e.cost_micros) `+source+`
+		WHERE e.user_id=? AND e.at>=? AND e.at<? AND e.cost_currency<>'' GROUP BY 1, 2 ORDER BY 1, 2`, uid, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]UsageCost{}
+	for rows.Next() {
+		var key string
+		var c UsageCost
+		if err := rows.Scan(&key, &c.Currency, &c.Micros); err != nil {
+			return nil, err
+		}
+		out[key] = append(out[key], c)
+	}
+	return out, rows.Err()
+}
+
 // UsageGroup is what the reports in a range add up to under one agent, model,
 // machine or project. Key is what the reports share (empty for none); Name is
 // the words for it, which for a machine or project is the last the store has.
+// Turns counts the reports that carried tokens. Costs has an entry for each
+// currency an agent reported a cost in, and none when none did.
 type UsageGroup struct {
-	Key, Name                    string
-	Input, Output, Cached, Turns int64
+	Key, Name                             string
+	Input, Output, Cached, Thought, Turns int64
+	Costs                                 []UsageCost
 }
 
 // UsageGroupsFor sums an account's reports in [from, to) by "agent", "model",
@@ -307,10 +358,15 @@ func (s *Store) UsageGroupsFor(uid int64, from, to time.Time, by string) ([]Usag
 	default:
 		return nil, terminalproto.ErrInvalid
 	}
-	rows, err := s.db.Query(`SELECT `+key+`, `+name+`, SUM(e.input_tokens), SUM(e.output_tokens), SUM(e.cached_tokens), COUNT(*)
-		FROM terminal_usage_events e
+	const source = `FROM terminal_usage_events e
 		LEFT JOIN terminal_sessions t ON t.id=e.session_id AND t.user_id=e.user_id
-		LEFT JOIN terminal_usage_sessions k ON k.user_id=e.user_id AND k.session_id=e.session_id
+		LEFT JOIN terminal_usage_sessions k ON k.user_id=e.user_id AND k.session_id=e.session_id`
+	costs, err := s.usageCostsBy(uid, from.UnixMilli(), to.UnixMilli(), key, source)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT `+key+`, `+name+`, SUM(e.input_tokens), SUM(e.output_tokens), SUM(e.cached_tokens), SUM(e.thought_tokens), SUM(`+usageTokenReport+`)
+		`+source+`
 		WHERE e.user_id=? AND e.at>=? AND e.at<? GROUP BY 1 ORDER BY SUM(e.input_tokens+e.output_tokens) DESC, 1`, uid, from.UnixMilli(), to.UnixMilli())
 	if err != nil {
 		return nil, err
@@ -319,9 +375,10 @@ func (s *Store) UsageGroupsFor(uid int64, from, to time.Time, by string) ([]Usag
 	out := []UsageGroup{}
 	for rows.Next() {
 		var g UsageGroup
-		if err := rows.Scan(&g.Key, &g.Name, &g.Input, &g.Output, &g.Cached, &g.Turns); err != nil {
+		if err := rows.Scan(&g.Key, &g.Name, &g.Input, &g.Output, &g.Cached, &g.Thought, &g.Turns); err != nil {
 			return nil, err
 		}
+		g.Costs = costs[g.Key]
 		switch {
 		case by == "agent":
 			g.Name = terminalproto.ToolName(g.Key)

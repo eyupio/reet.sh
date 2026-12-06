@@ -3,19 +3,38 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strings"
+
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // TerminalSessionUsage is what a chat's agent has reported using. The tokens
-// are summed over its finished turns; the context figures are its last report.
+// (reasoning tokens too, kept apart from the output) are summed over its
+// finished turns; the context figures are its last report, and so is the cost,
+// which is the agent's running total, not a sum. CostCurrency is empty when the
+// agent never reported a cost; a reported zero has a currency and no amount.
 // Reported is false for a session whose agent has said nothing.
 type TerminalSessionUsage struct {
-	InputTokens  int64 `json:"inputTokens"`
-	OutputTokens int64 `json:"outputTokens"`
-	CachedTokens int64 `json:"cachedTokens"`
-	ContextUsed  int64 `json:"contextUsed"`
-	ContextSize  int64 `json:"contextSize"`
-	UpdatedAt    int64 `json:"updatedAt"`
-	Reported     bool  `json:"reported"`
+	InputTokens   int64  `json:"inputTokens"`
+	OutputTokens  int64  `json:"outputTokens"`
+	CachedTokens  int64  `json:"cachedTokens"`
+	ContextUsed   int64  `json:"contextUsed"`
+	ContextSize   int64  `json:"contextSize"`
+	ThoughtTokens int64  `json:"thoughtTokens,omitempty"`
+	CostMicros    int64  `json:"costMicros,omitempty"`
+	CostCurrency  string `json:"costCurrency,omitempty"`
+	UpdatedAt     int64  `json:"updatedAt"`
+	Reported      bool   `json:"reported"`
+}
+
+// TerminalUsageReport is one report from a chat's agent. The cost is the
+// agent's total for the session so far, in millionths of CostCurrency; an empty
+// CostCurrency means the report carries none.
+type TerminalUsageReport struct {
+	Input, Output, Cached, Thought int64
+	ContextUsed, ContextSize       int64
+	CostMicros                     int64
+	CostCurrency                   string
 }
 
 func (s *Store) migrateTerminalUsage() error {
@@ -30,38 +49,98 @@ func (s *Store) migrateTerminalUsage() error {
 	// The table has no foreign key, so what an account's sessions reported goes with the account.
 	_, err = s.db.Exec(`CREATE TRIGGER IF NOT EXISTS terminal_session_usage_owner AFTER DELETE ON users BEGIN
 		DELETE FROM terminal_session_usage WHERE user_id=old.id; END`)
-	return err
+	if err != nil {
+		return err
+	}
+	return addUsageColumns(s.db, "terminal_session_usage")
 }
 
-// AddTerminalSessionUsage records one report: token counts are added to the
-// session's totals, and a context report (size above zero) replaces the last.
-// A report that carries tokens is also dated (terminal_usage_events), in the
-// same transaction. It is kept only for a session this account owns.
+// addUsageColumns gives a usage table the reasoning-token and cost columns it
+// had before they were kept. Rows from before have no reasoning tokens and no
+// currency, which reads as no cost reported.
+func addUsageColumns(db *sql.DB, table string) error {
+	for _, ddl := range []string{"thought_tokens INTEGER NOT NULL DEFAULT 0", "cost_micros INTEGER NOT NULL DEFAULT 0", "cost_currency TEXT NOT NULL DEFAULT ''"} {
+		ok, err := hasColumn(db, table, strings.Fields(ddl)[0])
+		if err != nil {
+			return err
+		}
+		if !ok {
+			if _, err := db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + ddl); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AddTerminalSessionUsage records one report of tokens and context, with no
+// cost. See RecordTerminalSessionUsage.
 func (s *Store) AddTerminalSessionUsage(uid int64, session string, input, output, cached, contextUsed, contextSize int64) error {
-	return s.addTerminalSessionUsageAt(uid, session, input, output, cached, contextUsed, contextSize, now())
+	return s.RecordTerminalSessionUsage(uid, session, TerminalUsageReport{Input: input, Output: output, Cached: cached, ContextUsed: contextUsed, ContextSize: contextSize})
 }
 
 func (s *Store) addTerminalSessionUsageAt(uid int64, session string, input, output, cached, contextUsed, contextSize, at int64) error {
-	if input < 0 || output < 0 || cached < 0 || contextUsed < 0 || contextSize < 0 {
+	return s.recordTerminalSessionUsageAt(uid, session, TerminalUsageReport{Input: input, Output: output, Cached: cached, ContextUsed: contextUsed, ContextSize: contextSize}, at)
+}
+
+// RecordTerminalSessionUsage records one report: token counts (reasoning ones
+// too) are added to the session's totals, a context report (size above zero)
+// replaces the last, and a cost, which is the agent's running total, replaces
+// the last cost. A cost in another currency replaces both, never adds to it.
+// A report that carries tokens, or changes the cost, is also dated
+// (terminal_usage_events), in the same transaction, with the cost as what it
+// added since the last report. It is kept only for a session this account owns.
+func (s *Store) RecordTerminalSessionUsage(uid int64, session string, r TerminalUsageReport) error {
+	return s.recordTerminalSessionUsageAt(uid, session, r, now())
+}
+
+func (s *Store) recordTerminalSessionUsageAt(uid int64, session string, r TerminalUsageReport, at int64) error {
+	if r.Input < 0 || r.Output < 0 || r.Cached < 0 || r.Thought < 0 || r.ContextUsed < 0 || r.ContextSize < 0 || r.CostMicros < 0 {
 		return errors.New("usage cannot be negative")
+	}
+	if r.CostCurrency == "" && r.CostMicros != 0 || r.CostCurrency != "" && !terminalproto.ValidUsageCurrency(r.CostCurrency) {
+		return errors.New("a cost needs a currency")
 	}
 	owned, err := s.TerminalSessionFor(uid, session)
 	if err != nil {
 		return err
 	}
 	return s.withTx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO terminal_session_usage(user_id,session_id,input_tokens,output_tokens,cached_tokens,context_used,context_size,updated_at) VALUES(?,?,?,?,?,?,?,?)
+		// What the event adds is the rise in the agent's total. A total that falls, or arrives in another
+		// currency, is a count that started again, so all of it is new.
+		added, costChanged := r.CostMicros, r.CostCurrency != ""
+		if costChanged {
+			var was int64
+			var currency string
+			err := tx.QueryRow(`SELECT cost_micros, cost_currency FROM terminal_session_usage WHERE user_id=? AND session_id=?`, uid, session).Scan(&was, &currency)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if currency == r.CostCurrency && r.CostMicros >= was {
+				added = r.CostMicros - was
+				costChanged = added != 0
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO terminal_session_usage(user_id,session_id,input_tokens,output_tokens,cached_tokens,thought_tokens,context_used,context_size,cost_micros,cost_currency,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(user_id,session_id) DO UPDATE SET
 			input_tokens=input_tokens+excluded.input_tokens, output_tokens=output_tokens+excluded.output_tokens, cached_tokens=cached_tokens+excluded.cached_tokens,
+			thought_tokens=thought_tokens+excluded.thought_tokens,
 			context_used=CASE WHEN excluded.context_size>0 THEN excluded.context_used ELSE context_used END,
 			context_size=CASE WHEN excluded.context_size>0 THEN excluded.context_size ELSE context_size END,
-			updated_at=excluded.updated_at`, uid, session, input, output, cached, contextUsed, contextSize, at); err != nil {
+			cost_micros=CASE WHEN excluded.cost_currency<>'' THEN excluded.cost_micros ELSE cost_micros END,
+			cost_currency=CASE WHEN excluded.cost_currency<>'' THEN excluded.cost_currency ELSE cost_currency END,
+			updated_at=excluded.updated_at`, uid, session, r.Input, r.Output, r.Cached, r.Thought, r.ContextUsed, r.ContextSize, r.CostMicros, r.CostCurrency, at); err != nil {
 			return err
 		}
-		if input+output+cached == 0 {
+		if r.Input+r.Output+r.Cached+r.Thought == 0 && !costChanged {
 			return nil
 		}
-		return recordUsageEventTx(tx, uid, owned, input, output, cached, at)
+		event := r
+		event.CostMicros = added
+		if r.CostCurrency == "" {
+			event.CostMicros = 0
+		}
+		return recordUsageEventTx(tx, uid, owned, event, at)
 	})
 }
 
@@ -69,8 +148,8 @@ func (s *Store) addTerminalSessionUsageAt(uid int64, session string, input, outp
 // report answers the zero value with Reported false.
 func (s *Store) TerminalSessionUsageFor(uid int64, session string) (TerminalSessionUsage, error) {
 	var u TerminalSessionUsage
-	err := s.db.QueryRow(`SELECT input_tokens,output_tokens,cached_tokens,context_used,context_size,updated_at FROM terminal_session_usage WHERE user_id=? AND session_id=?`, uid, session).
-		Scan(&u.InputTokens, &u.OutputTokens, &u.CachedTokens, &u.ContextUsed, &u.ContextSize, &u.UpdatedAt)
+	err := s.db.QueryRow(`SELECT input_tokens,output_tokens,cached_tokens,thought_tokens,context_used,context_size,cost_micros,cost_currency,updated_at FROM terminal_session_usage WHERE user_id=? AND session_id=?`, uid, session).
+		Scan(&u.InputTokens, &u.OutputTokens, &u.CachedTokens, &u.ThoughtTokens, &u.ContextUsed, &u.ContextSize, &u.CostMicros, &u.CostCurrency, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, nil
 	}

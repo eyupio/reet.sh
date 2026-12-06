@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -170,4 +171,70 @@ func (f *launchAPI) doSite(t *testing.T, cookie, path, site string) (int, map[st
 	w := httptest.NewRecorder()
 	f.srv.ServeHTTP(w, r)
 	return w.Code, nil, w.Body.String()
+}
+
+// The page is told each agent's reasoning tokens and the cost the agent itself reported, one figure per currency, and
+// is told nothing for an agent that reported neither.
+func TestUsageCarriesReasoningTokensAndCostPerCurrency(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	start := func(tool, title string) string {
+		code, out, body := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": tool, "structured": true, "trust": true, "dir": "/tmp", "title": title}))
+		if code != 200 {
+			t.Fatalf("create %d %s", code, body)
+		}
+		return out["id"].(string)
+	}
+	priced, abroad := start("opencode", "Priced"), start("opencode", "Abroad")
+	for id, r := range map[string]store.TerminalUsageReport{
+		priced: {Input: 1000, Output: 200, Thought: 75, CostMicros: 41_200, CostCurrency: "USD"},
+		abroad: {Input: 1, CostMicros: 3_000, CostCurrency: "GBP"},
+	} {
+		if err := f.st.RecordTerminalSessionUsage(f.uid, id, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UnixMilli()
+	from, to := now-time.Hour.Milliseconds(), now+time.Hour.Milliseconds()
+	code, out, body := f.do(t, f.cookie, "GET", usageURL(from, to), nil)
+	if code != 200 {
+		t.Fatalf("usage %d %s", code, body)
+	}
+	agents := map[string]map[string]any{}
+	for _, a := range out["agents"].([]any) {
+		agents[a.(map[string]any)["tool"].(string)] = a.(map[string]any)
+	}
+	opencode, claude := agents["opencode"], agents["claude"]
+	costs, _ := opencode["costs"].([]any)
+	if opencode["thought"] != float64(75) || len(costs) != 2 ||
+		costs[0].(map[string]any)["currency"] != "GBP" || costs[0].(map[string]any)["micros"] != float64(3_000) ||
+		costs[1].(map[string]any)["currency"] != "USD" || costs[1].(map[string]any)["micros"] != float64(41_200) {
+		t.Fatalf("opencode: %v", opencode)
+	}
+	// An agent that reported neither (Claude Code here has no session) has no key at all, so the page has nothing to show.
+	for _, key := range []string{"thought", "costs"} {
+		if _, has := claude[key]; has {
+			t.Fatalf("claude has %s: %v", key, claude)
+		}
+	}
+	// The same figures are in the groups.
+	code, out, body = f.do(t, f.cookie, "GET", usageURL(from, to)+"&by=agent", nil)
+	if code != 200 {
+		t.Fatalf("usage by agent %d %s", code, body)
+	}
+	for _, g := range out["groups"].([]any) {
+		row := g.(map[string]any)
+		switch row["key"] {
+		case "opencode":
+			if row["thought"] != float64(75) || len(row["costs"].([]any)) != 2 {
+				t.Fatalf("opencode group: %v", row)
+			}
+		case "claude":
+			if _, has := row["costs"]; has {
+				t.Fatalf("claude group has costs: %v", row)
+			}
+			if _, has := row["thought"]; has {
+				t.Fatalf("claude group has reasoning: %v", row)
+			}
+		}
+	}
 }

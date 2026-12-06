@@ -37,13 +37,32 @@ type usageAgent struct {
 	// in a chat) or "terminal_only" (it has no chat here, and a terminal
 	// reports nothing). An agent reet no longer starts that still has
 	// figures in the range reports "retired".
-	Reports       string `json:"reports"`
-	Input         int64  `json:"input"`
-	Output        int64  `json:"output"`
-	Cached        int64  `json:"cached"`
-	Sessions      int    `json:"sessions"`
-	FactoryStages int    `json:"factoryStages"`
-	FirstAt       int64  `json:"firstAt,omitempty"`
+	Reports string `json:"reports"`
+	Input   int64  `json:"input"`
+	Output  int64  `json:"output"`
+	Cached  int64  `json:"cached"`
+	// Thought is the reasoning tokens agents reported, apart from Output. Costs is what agents themselves
+	// reported spending, one entry per currency. Both are left out when nothing was reported, so an agent
+	// with neither has no key for the page to show.
+	Thought       int64       `json:"thought,omitempty"`
+	Costs         []usageCost `json:"costs,omitempty"`
+	Sessions      int         `json:"sessions"`
+	FactoryStages int         `json:"factoryStages"`
+	FirstAt       int64       `json:"firstAt,omitempty"`
+}
+
+// usageCost is an amount in millionths of one currency. Currencies are never added to each other.
+type usageCost struct {
+	Currency string `json:"currency"`
+	Micros   int64  `json:"micros"`
+}
+
+func usageCosts(in []store.UsageCost) []usageCost {
+	var out []usageCost
+	for _, c := range in {
+		out = append(out, usageCost(c))
+	}
+	return out
 }
 
 type usageGaffer struct {
@@ -75,18 +94,20 @@ type usageSession struct {
 }
 
 type usageGroup struct {
-	Key    string `json:"key"`
-	Name   string `json:"name"`
-	Input  int64  `json:"input"`
-	Output int64  `json:"output"`
-	Cached int64  `json:"cached"`
-	Turns  int64  `json:"turns"`
+	Key     string      `json:"key"`
+	Name    string      `json:"name"`
+	Input   int64       `json:"input"`
+	Output  int64       `json:"output"`
+	Cached  int64       `json:"cached"`
+	Thought int64       `json:"thought,omitempty"`
+	Costs   []usageCost `json:"costs,omitempty"`
+	Turns   int64       `json:"turns"`
 }
 
 func usageGroups(in []store.UsageGroup) []usageGroup {
 	out := make([]usageGroup, 0, len(in))
 	for _, g := range in {
-		out = append(out, usageGroup(g))
+		out = append(out, usageGroup{Key: g.Key, Name: g.Name, Input: g.Input, Output: g.Output, Cached: g.Cached, Thought: g.Thought, Costs: usageCosts(g.Costs), Turns: g.Turns})
 	}
 	return out
 }
@@ -126,7 +147,7 @@ func (s *server) usage(w http.ResponseWriter, r *http.Request) {
 	}
 	totals := map[string]usageAgent{}
 	for _, t := range report.Tools {
-		totals[t.Tool] = usageAgent{Tool: t.Tool, Input: t.Input, Output: t.Output, Cached: t.Cached, Sessions: t.Sessions, FactoryStages: t.FactoryStages, FirstAt: t.FirstAt}
+		totals[t.Tool] = usageAgent{Tool: t.Tool, Input: t.Input, Output: t.Output, Cached: t.Cached, Thought: t.Thought, Costs: usageCosts(t.Costs), Sessions: t.Sessions, FactoryStages: t.FactoryStages, FirstAt: t.FirstAt}
 	}
 	agents := []usageAgent{}
 	add := func(tool string) {

@@ -700,7 +700,8 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 				return nil
 			}
 			if u := event.Usage; u != nil {
-				_ = p.b.st.AddTerminalSessionUsage(p.key.uid, m.SessionID, u.InputTokens, u.OutputTokens, u.CachedTokens, u.ContextUsed, u.ContextSize)
+				_ = p.b.st.RecordTerminalSessionUsage(p.key.uid, m.SessionID, store.TerminalUsageReport{Input: u.InputTokens, Output: u.OutputTokens, Cached: u.CachedTokens, Thought: u.ThoughtTokens,
+					ContextUsed: u.ContextUsed, ContextSize: u.ContextSize, CostMicros: u.CostMicros, CostCurrency: u.CostCurrency})
 			}
 			return nil
 		}

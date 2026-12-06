@@ -38,7 +38,15 @@ What changed.
   reads "Continue with history" when it reopens a chat and "Continue session" otherwise. A row that is still a chat is
   never turned into a terminal resume, as before. A desk pane uses it for its card and its launch too: a chat
   continuation creates the session and then says "It is in Sessions." without binding it into the pane, because a pane
-  cannot show a chat (the same notice an agent started as a chat gets); a terminal resume is bound as before.
+  cannot show a chat (the same notice an agent started as a chat gets); a terminal resume is bound as before. If the
+  machine refuses the continuation because that conversation is already open as a chat, the controller answers with a
+  closed row and status 200, so the pane shows "That conversation is already open as a chat." and not the notice. Its
+  request id for the retry is kept after an uncertain failure (a timeout) and dropped after a stated refusal (400, 401,
+  403, 409, 422), as the Sessions screen does, for the chat continuation and the terminal resume alike.
+
+In a desk pane, a chat that ended in its TUI on a machine that keeps the agent's history is now offered "Continue with
+history" in place of the terminal resume that used to bind into the pane; the only pane-bound action left for it is
+"Start a shell here". That is intended, and the Sessions screen offers the same.
 
 Checked.
 
@@ -47,14 +55,18 @@ Checked.
   source on a machine that offers sources and no source on one whose capabilities were unknown; moving a saved Cline chat
   to a machine that takes no source kept its source; a late favourite filled an agent and model into a composer whose
   project was not found), `sessions.test.mjs` (`continuationFor` did not exist), `chat-recovery.e2e.mjs` (a TUI-ended chat
-  row had no Continue with history) and `desks.e2e.mjs` (an ended Cline pane offered only "Start a shell here").
+  row had no Continue with history) and `desks.e2e.mjs` (an ended Cline pane offered only "Start a shell here"; a chat
+  continuation the machine refused with a closed row still said "It is in Sessions."). A chat continuation on a pane whose session has a project while the
+  project list cannot be read still starts, because the chat launch carries the project itself, and a refused one asks
+  afresh next time; the existing desk test that a pressed-again resume repeats one request id now expects a new id
+  after a 409 limit refusal and the same id after a timeout.
   The guards beside them pass before and after: a model picked before the list arrived is kept, a prompt typed or an
   agent chosen before it arrived still makes Cancel ask, an agent chosen first gets its own favourite, a new Cline chat
   takes the account default, a TUI choice sends no source, a Claude TUI row and a plain terminal row (on the session
   screen and in a desk pane) still get the terminal resume, and a row that is still a chat gets no terminal resume.
-- `npm run check` in `web/`; the browser suites `session-board`, `desks`, `desks-phone`, `chat-recovery`, `chat`,
-  `chat-antigravity`, `chat-cline`, `chat-codex`, `launch-options`, `home`, `terminal-workspace`, `sessions` and
-  `session-workspace`.
+- `npm run check` in `web/`; the browser suites `session-board`, `desks`, `desks-phone`, `chat-recovery`, `chat-cline`,
+  `launch-options`, `home`, `terminal-workspace`, `sessions` and `session-workspace`. `chat`, `chat-antigravity` and
+  `chat-codex` passed on the first version of these fixes and were not rerun after the later commits.
 
 Not checked.
 
@@ -62,8 +74,13 @@ Not checked.
   source or a real ended TUI chat in a real desk pane.
 - `loading-workspace.e2e.mjs` was not run for this change: it fails at "/sessions 390: toolbar moved horizontally" on the
   commit these fixes sit on, before any of them.
-- The desks suite failed once with "the desk is fitted above an on-screen keyboard" (the viewport meta kept
-  `interactive-widget` after leaving a desk) on a first run against a freshly started preview, and passed on the next run
-  and on the unchanged suite; its cause was not found, and nothing in these changes touches it.
-- A model chosen from a different source in the same edit still keeps the item's old source; that was already so before
-  these fixes and was left alone.
+- The desks suite failed once in the block "the desk asks the browser to resize for the keyboard and fills the page it is
+  given" (`web/tests/desks.e2e.mjs`, about line 1110: `meta[name="viewport"]` still had `interactive-widget` after
+  going from a desk to `/desks`) on a first run against a freshly started preview, and passed on the next run and on the
+  unchanged suite. Its cause was not found. An untested candidate: `resizeForKeyboard` (`web/src/lib/terminal/sizing.ts`,
+  lines 159 to 163, called from `DeskScreen.svelte` at about line 138) restores the viewport meta it read when it ran, so
+  desk screens that overlap or remount can run their restores out of order and leave `interactive-widget` set. That
+  code was there before these fixes and nothing here touches it.
+- Keeping the item's old source when a new model is chosen in the same edit is new behaviour from the second fix (before
+  it, an edit sent the account default). A source that does not match a newly chosen model was possible before and still
+  is. It is a known limit of the fix: the composer has no control for the source, so it is not resolved here.

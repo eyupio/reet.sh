@@ -43,32 +43,35 @@ func TestCursorHasOneNameEverywhere(t *testing.T) {
 		}
 	}
 	// The web client names it in four tables: the catalogue as {id, name}, the others as cursor: 'name'.
-	// The docs name it in the support matrix, the adapter table and the models page's list of disabled presets.
-	for file, pattern := range map[string]string{
-		"../../docs/fleet-setup.md":                    `(?m)^\| (Cursor[^|]*?) \| unsupported \|`,
-		"../../docs/setup-discovery.md":                `(?m)^\| (Cursor[^|]*?) \| \x60cursor\x60 \|`,
-		"../../docs/agent-models.md":                   `\(Pi,\s+(Cursor[^)]*)\) never list`,
-		"../../web/src/lib/catalogue.ts":               `id: 'cursor', name: '([^']+)'`,
-		"../../web/src/lib/terminal/api.ts":            `\bcursor: '([^']+)'`,
-		"../../web/src/lib/machines.ts":                `\bcursor: '([^']+)'`,
-		"../../web/src/lib/MachineSkillImports.svelte": `\bcursor: '([^']+)'`,
+	// The docs name it in the support matrix, the adapter table, the table of configuration sources, the sentence on
+	// installation evidence and the models page's list of disabled presets.
+	for _, c := range []struct{ place, file, pattern string }{
+		{"../../docs/fleet-setup.md", "../../docs/fleet-setup.md", `(?m)^\| (Cursor[^|]*?) \| unsupported \|`},
+		{"../../docs/setup-discovery.md", "../../docs/setup-discovery.md", `(?m)^\| (Cursor[^|]*?) \| \x60cursor\x60 \|`},
+		{"../../docs/setup-discovery.md sources", "../../docs/setup-discovery.md", `(?m)^\| (Cursor[^|]*?) \| \x60mcp\.json\x60 under`},
+		{"../../docs/setup-discovery.md installation", "../../docs/setup-discovery.md", `\x60not_supported\x60 for (Cursor[^.]*)\.`},
+		{"../../docs/agent-models.md", "../../docs/agent-models.md", `\(Pi,\s+(Cursor[^)]*)\) never list`},
+		{"../../web/src/lib/catalogue.ts", "../../web/src/lib/catalogue.ts", `id: 'cursor', name: '([^']+)'`},
+		{"../../web/src/lib/terminal/api.ts", "../../web/src/lib/terminal/api.ts", `\bcursor: '([^']+)'`},
+		{"../../web/src/lib/machines.ts", "../../web/src/lib/machines.ts", `\bcursor: '([^']+)'`},
+		{"../../web/src/lib/MachineSkillImports.svelte", "../../web/src/lib/MachineSkillImports.svelte", `\bcursor: '([^']+)'`},
 	} {
-		src, err := os.ReadFile(file)
+		src, err := os.ReadFile(c.file)
 		if err != nil {
 			t.Fatal(err)
 		}
-		m := regexp.MustCompile(pattern).FindSubmatch(src)
+		m := regexp.MustCompile(c.pattern).FindSubmatch(src)
 		if m == nil {
-			t.Fatalf("%s names no cursor", file)
+			t.Fatalf("%s names no cursor", c.place)
 		}
-		got[file] = string(m[1])
+		got[c.place] = string(m[1])
 	}
 	for place, name := range got {
 		if name != want {
 			t.Errorf("%s calls Cursor %q, the launch table %q", place, name, want)
 		}
 	}
-	if len(got) != 11 {
-		t.Errorf("checked %d places, want 11: %v", len(got), got)
+	if len(got) != 13 {
+		t.Errorf("checked %d places, want 13: %v", len(got), got)
 	}
 }

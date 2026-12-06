@@ -67,3 +67,11 @@ test('a name as one shell word', () => {
   assert.equal(c.shellWord('my docs'), "'my docs'")
   assert.equal(c.shellWord("it's"), "'it'\\''s'")
 })
+
+test('exact-case folders lead and generic arguments leave space for real commands', () => {
+  assert.deepEqual(texts(c.suggest('cd W', from)), ['cd Worktrees/', 'cd web/'])
+  const many = Array.from({ length: 20 }, (_, i) => ({ name: `s${i}` }))
+  const result = c.suggest('git s', { ...from, folders: many })
+  assert.equal(result[0].text, 'git status')
+  assert.equal(result.filter(item => item.kind === 'folder').length, 11)
+})

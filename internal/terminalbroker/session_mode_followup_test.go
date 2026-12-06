@@ -872,3 +872,68 @@ func TestASettledSwitchThatKeepsTheTUIMakesTheRowATerminal(t *testing.T) {
 		t.Fatal("the reopened chat was not adopted")
 	}
 }
+
+// A report the machine sent before it answered a switch, and handled after the
+// switch changed the row, says what the session was, not what it is: it does
+// not undo the switch, in either direction.
+func TestAReportReceivedBeforeASwitchAnsweredDoesNotUndoIt(t *testing.T) {
+	t.Run("a TUI report after a switch to the chat", func(t *testing.T) {
+		b, p, uid, agent, _ := switchFixture(t, true)
+		s := switchChat(t, b, uid, agent)
+		if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+			t.Fatal(err)
+		}
+		before := p.arrived.Load()
+		if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeChat, true); err != nil {
+			t.Fatal(err)
+		}
+		receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "agent", MessageID: "msg_1", Text: "replayed answer"})
+		p.adoptLateTerminalAt(s.ID, &terminalproto.SessionChanged{State: terminalproto.Running, ActivityAt: time.Now().UnixMilli()}, before)
+		if !row(t, b, uid, s.ID).Structured || !b.chatExists(uid, s.ID) {
+			t.Fatal("a TUI report older than the switch turned the chat into a terminal")
+		}
+		snapshot, _, _, cancel := b.SubscribeChat(uid, s.ID)
+		cancel()
+		if len(snapshot) != 1 || snapshot[0].Text != "replayed answer" {
+			t.Fatalf("the chat's events: %+v", snapshot)
+		}
+	})
+	t.Run("a chat announcement after a switch to the TUI", func(t *testing.T) {
+		b, p, uid, agent, _ := switchFixture(t, true)
+		s := switchChat(t, b, uid, agent)
+		before := p.arrived.Load()
+		if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+			t.Fatal(err)
+		}
+		p.adoptLateChatAt(s.ID, &terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: switchACPID}, before)
+		if row(t, b, uid, s.ID).Structured || b.chatExists(uid, s.ID) {
+			t.Fatal("a chat report older than the switch turned the terminal back into a chat")
+		}
+	})
+}
+
+// The same through the observation loop: the machine sends the TUI's last
+// activity report just before its answer to a switch to the chat. The loop may
+// handle it before or after the switch changes the row; either way the chat
+// stays. Several attempts, as the order is the scheduler's.
+func TestAStaleTUIReportThroughTheLoopLeavesTheChat(t *testing.T) {
+	for attempt := 0; attempt < 20; attempt++ {
+		b, p, uid, agent, machine := switchFixture(t, true)
+		s := switchChat(t, b, uid, agent)
+		if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+			t.Fatal(err)
+		}
+		setMode(machine, func(p *Peer, m terminalproto.Message, in *terminalproto.SessionMode) terminalproto.Body {
+			_ = p.Receive(terminalproto.Message{Version: 1, RequestID: ID(), SessionID: s.ID, Generation: p.Generation,
+				Body: &terminalproto.SessionChanged{State: terminalproto.Running, ActivityAt: time.Now().UnixMilli()}})
+			return terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: in.ACPSessionID}
+		})
+		if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeChat, true); err != nil {
+			t.Fatal(err)
+		}
+		p.settleObservations(5 * time.Second)
+		if got := row(t, b, uid, s.ID); !got.Structured || !b.chatExists(uid, s.ID) {
+			t.Fatalf("attempt %d: the chat flipped: structured=%v ring=%v", attempt, got.Structured, b.chatExists(uid, s.ID))
+		}
+	}
+}

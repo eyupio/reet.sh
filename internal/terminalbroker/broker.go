@@ -145,6 +145,13 @@ type Peer struct {
 	questions map[string]terminalproto.TerminalQuestion
 	answered  map[string]string
 	answering map[string]bool
+	// arrived counts the messages Receive has read, so a queued observation
+	// knows when it came. fences holds, per session, the count when this
+	// controller's own switch of it was answered: a report read before then
+	// says what the session was, and does not undo the switch. In memory
+	// only; a session's fence goes when it closes.
+	arrived atomic.Int64
+	fences  map[string]int64
 }
 
 // pendingCreate is one create the machine has not answered yet. done closes
@@ -421,6 +428,8 @@ const maxObservations = 64
 
 type queuedObservation struct {
 	m terminalproto.Message
+	// at is arrived when it was queued.
+	at int64
 	// repeat marks a session change that says nothing but times (activity,
 	// bell): one may be dropped, because a later one carries newer times.
 	repeat bool
@@ -466,7 +475,7 @@ func (p *Peer) queueObservation(m terminalproto.Message, repeat bool) bool {
 		}
 		p.observations = slices.Delete(p.observations, oldest, oldest+1)
 	}
-	p.observations = append(p.observations, queuedObservation{m, repeat})
+	p.observations = append(p.observations, queuedObservation{m: m, at: p.arrived.Load(), repeat: repeat})
 	select {
 	case p.wake <- struct{}{}:
 	default:
@@ -484,24 +493,24 @@ func (p *Peer) observing(session string) bool {
 
 // nextObservation waits for the oldest queued observation; false means the
 // connection closed.
-func (p *Peer) nextObservation() (terminalproto.Message, bool) {
+func (p *Peer) nextObservation() (queuedObservation, bool) {
 	for {
 		select {
 		case <-p.done:
-			return terminalproto.Message{}, false
+			return queuedObservation{}, false
 		default:
 		}
 		p.mu.Lock()
 		if len(p.observations) > 0 {
-			m := p.observations[0].m
+			q := p.observations[0]
 			p.observations = p.observations[1:]
 			p.mu.Unlock()
-			return m, true
+			return q, true
 		}
 		p.mu.Unlock()
 		select {
 		case <-p.done:
-			return terminalproto.Message{}, false
+			return queuedObservation{}, false
 		case <-p.wake:
 		}
 	}
@@ -509,10 +518,11 @@ func (p *Peer) nextObservation() (terminalproto.Message, bool) {
 
 func (p *Peer) observe() {
 	for {
-		m, ok := p.nextObservation()
+		q, ok := p.nextObservation()
 		if !ok {
 			return
 		}
+		m := q.m
 		if m.Body == nil {
 			// A settleObservations marker: everything before it is done.
 			p.mu.Lock()
@@ -543,9 +553,12 @@ func (p *Peer) observe() {
 		}
 		if err == nil {
 			// A switch to chat whose answer came after its call gave up.
-			p.adoptLateChat(m.SessionID, s)
+			p.adoptLateChatAt(m.SessionID, s, q.at)
 			// A chat row whose machine runs the agent's TUI instead.
-			p.adoptLateTerminal(m.SessionID, s)
+			p.adoptLateTerminalAt(m.SessionID, s, q.at)
+			if s.State.Closed() {
+				p.dropFence(m.SessionID)
+			}
 			p.noteQuestion(m.SessionID, s.State, s.TerminalQuestion)
 		}
 		if err == nil && s.ACPSessionID != "" {
@@ -676,6 +689,7 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 	if m.Generation != p.Generation {
 		return ErrConflict
 	}
+	at := p.arrived.Add(1)
 	// A launch stage is not the call's answer, though it carries the call's
 	// request id: it is noted and never reaches the waiting call.
 	if note, ok := m.Body.(*terminalproto.LaunchProgress); ok {
@@ -723,7 +737,7 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 		if s.State == terminalproto.Running && s.ACPSessionID != "" && !p.b.chatExists(p.key.uid, m.SessionID) && !p.observing(m.SessionID) {
 			// A chat reopened from its TUI replays at once: adopt it before the next message is read, so the replay finds
 			// its ring. The observation loop would adopt it too, after the replay was dropped.
-			p.adoptLateChat(m.SessionID, s)
+			p.adoptLateChatAt(m.SessionID, s, at)
 		}
 		// A full queue drops reports that carry only times and keeps the
 		// connection; only a state change with no room ends it.

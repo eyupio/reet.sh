@@ -34,8 +34,13 @@ What changed.
   loop applies later) when no earlier observation of that session waits, so the replay finds its ring. A chat event for
   a session nobody announced is still dropped. While hidden, a swap to the TUI is reported as the chat it was; when the
   settle keeps the TUI the connector reports it running with no agent session id, and the controller makes a chat row
-  whose machine reports that a terminal (`adoptLateTerminal`, the rule the reconcile already applies). Nothing is added
-  to the wire and the controller follows the machine through its existing reconcile.
+  whose machine reports that a terminal (`adoptLateTerminal`, the rule the reconcile already applies). A report the
+  controller read before its own switch of the session was answered changes nothing afterwards (`fence`, per connection
+  and in memory), so a TUI's last activity report cannot turn a chat just switched to back into a terminal, nor a chat's
+  earlier announcement turn a terminal just switched to back into a chat. A reconcile read before the hide ended but
+  handled after the TUI's report can still show the session as a chat; an idle TUI sends no further report, so that can
+  last until the machine reconnects. Nothing is added to the wire and the controller follows the machine through its
+  existing reconcile.
 - **A saved prompt's agent, model and effort (PRE-7).** The launch bar and the backlog composer now apply them as the
   Start dialog did, through the shared helpers `suggestedAgent` and `suggestedOptions` in
   `web/src/lib/terminal/prompts.ts`: only what the person has not chosen, and an effort only where the agent offers it.

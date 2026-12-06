@@ -679,7 +679,9 @@ When the shared terminal view is not available, the header's **Terminal** button
   asking, with the session shown as it was: an end is sent once it answers, and a switch is refused as busy until then.
   When the machine's record of terminals cannot be read at all, it asks for a minute, then leaves the chat closed until
   its next start, at most three starts in all. It opens the chat without asking tmux only where no TUI can run: no
-  terminal set up, or no tmux installed and no tmux server running.
+  terminal set up, or no tmux installed and no tmux server running. Rarely, a session whose TUI was kept can still be
+  shown as a chat until the machine reconnects, if the server read the machine's list of sessions just before the TUI
+  was found running.
 - **Gaffer is as durable as any chat.** A session in the agent's TUI runs in tmux; once switched to Gaffer it is a chat
   like any other, so a restart of reet on the machine reopens it from its restart record (see
   [Recovery after a connector restart or reboot](#recovery-after-a-connector-restart-or-reboot)).

@@ -12,7 +12,7 @@ const now = Date.now()
 const DAY = 86_400_000
 const adminStatus = {
   version: 'v1.4.2', commit: 'fixture', db: { path: '/data/reet.db', size: 1024 },
-  counts: { all: 0, liked: 0, bookmarked: 0, used: 0 }, stages: { use: 0, try: 0, shelf: 0 },
+  counts: { all: 0, liked: 0, active: 0, archived: 0 },
   environments: [], events: [], skillsSh: true, metaLastOK: '', metaLastError: '',
   topics: { lastSynced: '', lastError: '' },
   settings: { refreshEnabled: true, topicsEnabled: true, linkListsEnabled: false, rollupIndividual: true, pruneServerEnvironmentsDays: 0, instanceName: 'Test' },

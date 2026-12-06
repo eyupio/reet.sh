@@ -1008,7 +1008,7 @@ try {
  // machines, nor just that it is already there.
  if (run('add archived')) {
   const {context, page, errors} = await open()
-  await page.route('**/api/skills', route => route.fulfill({json: route.request().method() === 'POST' ? {id:'demo/toolkit/seo-sxo', name:'seo-sxo', status:'archived', created:false} : {skills:[], counts:{all:0, used:0, liked:0, bookmarked:0}}}))
+  await page.route('**/api/skills', route => route.fulfill({json: route.request().method() === 'POST' ? {id:'demo/toolkit/seo-sxo', name:'seo-sxo', status:'archived', created:false} : {skills:[], counts:{all:0,liked:0,active:0,archived:0}}}))
   await page.getByRole('textbox', {name:'Add a skill'}).fill('demo/toolkit/seo-sxo')
   await page.getByRole('textbox', {name:'Add a skill'}).press('Enter')
   await expect(page.getByRole('status').filter({hasText:'seo-sxo is in your library as Archived. Restore it to put it back on your machines.'})).toBeVisible()

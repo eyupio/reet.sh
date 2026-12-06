@@ -387,20 +387,65 @@ func (s *server) executeMCPMachines(ctx context.Context, api http.Handler, acces
 		return map[string]any{"dry_run": false, "from": from, "to": to, "rename": rename, "applied": true}, nil
 	}
 	host := str("host")
-	envs, ok := byHost[host]
-	if !ok {
-		return nil, errors.New("No environments for that host. Use reet_list_environments to find its exact host name.")
+	// A machine is known by its scan reports or by its enrolment, in either spelling of its name.
+	envs := byHost[host]
+	for name, found := range byHost {
+		if envs == nil && strings.EqualFold(name, host) {
+			host, envs = name, found
+		}
+	}
+	agents, err := s.st.SyncAgentsFor(access.User.ID)
+	if err != nil {
+		return nil, errors.New("could not read machines")
+	}
+	enrolledIDs := map[string]bool{}
+	for _, a := range agents {
+		if strings.EqualFold(a.Host, host) {
+			enrolledIDs[a.ID] = true
+			if envs == nil {
+				host = a.Host
+			}
+		}
+	}
+	if envs == nil && len(enrolledIDs) == 0 {
+		return nil, errors.New("No machine with that name. Use reet_list_machines or reet_list_environments to find its exact name.")
 	}
 	skillCount := 0
 	for _, env := range envs {
 		skillCount += env["skillCount"].(int)
 	}
-	result := map[string]any{"dry_run": !confirm, "host": host, "environments": envs, "skillCount": skillCount, "applied": false}
+	liveSessions, projects := 0, 0
+	if sessions, err := s.st.TerminalSessionsFor(access.User.ID); err == nil {
+		for _, t := range sessions {
+			if enrolledIDs[t.AgentID] && t.State.ReservesQuota() {
+				liveSessions++
+			}
+		}
+	}
+	if folders, err := s.st.ListFolderProjectsFor(access.User.ID); err == nil {
+		for _, p := range folders {
+			if strings.EqualFold(p.Host, host) {
+				projects++
+			}
+		}
+	}
+	if envs == nil {
+		envs = []map[string]any{}
+	}
+	result := map[string]any{"dry_run": !confirm, "host": host, "environments": envs, "skillCount": skillCount, "enrolled": len(enrolledIDs) > 0,
+		"live_sessions": liveSessions, "projects": projects, "applied": false}
 	if !confirm {
 		return result, nil
 	}
 	if skillCount > 0 && args["force"] != true {
 		return nil, fmt.Errorf("That machine still lists %d skills. Pass force=true to forget it anyway.", skillCount)
+	}
+	if liveSessions > 0 && args["force"] != true {
+		noun := "sessions"
+		if liveSessions == 1 {
+			noun = "session"
+		}
+		return nil, fmt.Errorf("That machine has %d open %s. Pass force=true to remove it anyway.", liveSessions, noun)
 	}
 	if _, err = s.mcpDo(ctx, api, access, origin, "DELETE", "/api/v2/machines", url.Values{"host": {host}}, nil); err != nil {
 		return nil, err
@@ -408,6 +453,72 @@ func (s *server) executeMCPMachines(ctx context.Context, api http.Handler, acces
 	s.event(access.User.ID, "mcp", "mcp-call", "", map[string]any{"connection": access.Connection.Name, "tool": name})
 	result["applied"] = true
 	return result, nil
+}
+
+// executeMCPSync reads whether each machine has caught up with the library and
+// acts on what the read shows, through the routes the Sync page uses. A refusal
+// carries the route's own sentence.
+func (s *server) executeMCPSync(ctx context.Context, api http.Handler, access mcpAccess, origin, name string, args map[string]any) (map[string]any, error) {
+	if name == "reet_get_sync_status" {
+		state, err := s.mcpGet(ctx, api, access, origin, "/api/v2/sync/skills", url.Values{})
+		if err != nil {
+			return nil, err
+		}
+		found, err := s.mcpGet(ctx, api, access, origin, "/api/v2/skills/new", url.Values{})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"machines": state["machines"], "work": state["work"], "active": state["active"], "new_on_machines": found["newOnMachines"]}, nil
+	}
+	action, _ := args["action"].(string)
+	agentID, _ := args["agent_id"].(string)
+	agentID = strings.TrimSpace(agentID)
+	from, _ := args["from"].(string)
+	from = strings.TrimSpace(from)
+	names := []string{}
+	if raw, ok := args["names"].([]any); ok {
+		for _, v := range raw {
+			if n, ok := v.(string); ok {
+				names = append(names, n)
+			}
+		}
+	}
+	switch action {
+	case "retry":
+		if agentID == "" {
+			return nil, errors.New("retry needs agent_id, the machine to ask.")
+		}
+		w, err := s.mcpDo(ctx, api, access, origin, "POST", "/api/v2/sync/skills/retry", url.Values{}, map[string]any{"agentId": agentID, "names": names})
+		if err != nil {
+			return nil, err
+		}
+		var out struct {
+			Names []string `json:"names"`
+		}
+		if json.Unmarshal(w.body.Bytes(), &out) != nil {
+			return nil, errors.New("unexpected API response")
+		}
+		s.event(access.User.ID, "mcp", "mcp-call", "", map[string]any{"connection": access.Connection.Name, "tool": name})
+		return map[string]any{"action": action, "agent_id": agentID, "names": out.Names}, nil
+	case "keep", "archive":
+		body := map[string]any{"names": names, "action": action}
+		if from != "" {
+			body["from"] = from
+		}
+		w, err := s.mcpDo(ctx, api, access, origin, "POST", "/api/v2/skills/new", url.Values{}, body)
+		if err != nil {
+			return nil, err
+		}
+		var out struct {
+			Items []string `json:"items"`
+		}
+		if json.Unmarshal(w.body.Bytes(), &out) != nil {
+			return nil, errors.New("unexpected API response")
+		}
+		s.event(access.User.ID, "mcp", "mcp-call", "", map[string]any{"connection": access.Connection.Name, "tool": name})
+		return map[string]any{"action": action, "names": names, "items": out.Items}, nil
+	}
+	return nil, errors.New("action must be retry, keep or archive.")
 }
 
 func (s *server) executeMCP(ctx context.Context, api http.Handler, access mcpAccess, origin, name string, args map[string]any) (map[string]any, error) {
@@ -434,6 +545,9 @@ func (s *server) executeMCP(ctx context.Context, api http.Handler, access mcpAcc
 	}
 	if name == "reet_forget_machine" || name == "reet_merge_machines" {
 		return s.executeMCPMachines(ctx, api, access, origin, name, args)
+	}
+	if name == "reet_get_sync_status" || name == "reet_sync_action" {
+		return s.executeMCPSync(ctx, api, access, origin, name, args)
 	}
 	switch name {
 	case "reet_update_skill", "reet_remove_skill", "reet_list_archived", "reet_restore_skill":
@@ -581,8 +695,11 @@ func (s *server) executeMCP(ctx context.Context, api http.Handler, access mcpAcc
 	if json.Unmarshal(w.body.Bytes(), &data) != nil {
 		return nil, errors.New("unexpected API response")
 	}
-	if name == "reet_add_list_skill" {
+	switch name {
+	case "reet_add_list_skill", "reet_remove_list_skill":
 		return map[string]any{"id": data["id"], "name": data["name"], "skillCount": data["skillCount"]}, nil
+	case "reet_update_list":
+		return map[string]any{"id": data["id"], "name": data["name"], "description": data["description"], "skillCount": data["skillCount"]}, nil
 	}
 	if name == "reet_list_events" {
 		data["limit"] = args["limit"]

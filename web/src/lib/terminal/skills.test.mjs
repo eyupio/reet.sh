@@ -87,24 +87,6 @@ function fetchReplying(status, body) {
   return calls
 }
 
-test('addSessionSkill', async () => {
-  const added = { name: 'slides', status: 'active', added: true }
-  const calls = fetchReplying(200, added)
-  assert.deepEqual(await api.addSessionSkill('s/1', 'reet:pub/slides'), added)
-  assert.equal(calls[0].url, '/api/v2/terminal/sessions/s%2F1/skills/install')
-  assert.equal(calls[0].init.method, 'POST')
-  assert.deepEqual(JSON.parse(calls[0].init.body), { skill: 'reet:pub/slides' })
-  assert.equal(calls[0].init.credentials, 'same-origin')
-
-  const text = 'This skill is no longer available. Refresh the list.'
-  fetchReplying(422, { error: text, code: 'missing' })
-  const err = await api.addSessionSkill('s1', 'reet:gone').then(() => assert.fail('resolved'), e => e)
-  assert.equal(err.code, 'missing')
-  assert.equal(err.message, text)
-  assert.equal(err.status, 422)
-  assert.equal(api.cancelSessionSkillInstall, undefined)
-})
-
 test('skillUsed posts the picked row and resolves on 204', async () => {
   const calls = []
   globalThis.fetch = async (url, init = {}) => { calls.push({ url, init }); return new Response(null, { status: 204 }) }

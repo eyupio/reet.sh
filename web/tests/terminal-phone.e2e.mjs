@@ -52,7 +52,7 @@ async function open({width,height,touch,query='',layout=null,motion='no-preferen
   else if(path==='/api/v2/terminal/sessions'){if(request.method()!=='GET')return route.fulfill({status:400,json:{error:'No implicit creation permitted'}});data={sessions}}
   else if(path.endsWith('/history'))return route.fulfill({body:Array.from({length:400},(_,i)=>`saved output ${i}`).join('\n')})
   else if(path.endsWith('/attachments')){tickets.push(request.postDataJSON());data={ticket:'fixture-ticket00000000000'}}
-  else if(path==='/api/skills')data={skills:[],counts:{all:0,used:0,liked:0,bookmarked:0}}
+  else if(path==='/api/skills')data={skills:[],counts:{all:0,liked:0,active:0,archived:0}}
   else if(path==='/api/environments')data={environments:[],machines:[]}
   else if(path==='/api/tags')data={tags:[]}
   else if(path==='/api/v2/lists')data={lists:[],linkEnabled:false}

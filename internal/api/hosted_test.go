@@ -172,7 +172,6 @@ func TestHostedSkillsPublicationAndOwnership(t *testing.T) {
 	if !shelfHas(alice.ID, aliceSkill.ID) || !shelfHas(bob.ID, aliceSkill.ID) {
 		t.Fatal("published skill missing from a shelf")
 	}
-	expect(bob.ID, "POST", "/api/skill/refresh", map[string]string{"id": aliceSkill.ID}, 200)
 	sk.Published = false
 	expect(alice.ID, "PUT", "/api/v2/hosting/skills/reet-demo", sk, 200)
 	if shelfHas(alice.ID, aliceSkill.ID) || shelfHas(bob.ID, aliceSkill.ID) {

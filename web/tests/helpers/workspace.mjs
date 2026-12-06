@@ -36,7 +36,7 @@ export async function openWorkspace(browser, {width, height=812, theme='light', 
    return json({user:owner,sessionCount:1,accounts:true,profile:{theme:state.theme,timezone:'Europe/London',dateFormat:'',shelfView:'list',cardsExpanded:false,hostedPrefix:'reet-',updatedAt:now}})
   }
   if(path==='/api/version')return json({version:'test',commit:'fixture'})
-  if(path==='/api/skills')return json({skills,counts:{all:skills.length,used:skills.filter(s=>s.used).length,liked:0,bookmarked:0}})
+  if(path==='/api/skills')return json({skills,counts:{all:skills.length,liked:0,active:skills.filter(s=>s.used).length,archived:0}})
   // The Skills page: the `skills` fixtures, all Active and on no machine. A test about the page answers the route itself.
   if(path==='/api/v2/skills'&&route.request().method()==='GET')return json(skillsPageOf(skills.map(shelfRow),new URL(route.request().url()).searchParams.get('status')||'active',{machines:0}))
   // Skills New on a machine, for Home's Waiting for you and the bell: none unless a test answers the route itself.

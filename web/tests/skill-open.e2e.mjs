@@ -6,7 +6,7 @@
 // lists the skill's saved versions and Put back makes an earlier one current again, after asking.
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
-import { openWorkspace, skillRow, skillsPageOf } from './helpers/workspace.mjs'
+import { openWorkspace, owner, skillRow, skillsPageOf } from './helpers/workspace.mjs'
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args:['--no-sandbox']})
 // REET_E2E_ONLY=<section> runs one section, so each can be watched failing before its fix.
@@ -641,6 +641,20 @@ try {
    await context.close()
   }
   passed.push('layout')
+ }
+ // History is a library-history route, which only accounts answer: a token or open instance names that in a line, a
+ // viewer in accounts mode sees neither the control nor the line, and an accounts writer still gets the control.
+ if (run('history needs an account')) {
+  for (const [what, status, line, button] of [['accounts', {}, 0, 1], ['open', {mode:'none', user:null}, 1, 0], ['viewer', {user:{...owner, role:'viewer'}}, 0, 0]]) {
+   const {context, page, errors, w} = await open({status})
+   const detail = await openRow(page, 'seo-cluster')
+   await expect(detail.getByRole('button', {name:'Show history'}), what).toHaveCount(button)
+   await expect(detail.getByText('History needs an account.'), what).toHaveCount(line)
+   if (!button) expect(w.gets.filter(g => g[0] === 'history'), what).toEqual([])
+   expect(errors).toEqual([])
+   await context.close()
+  }
+  passed.push('history needs an account')
  }
  console.log(`Opened skill passed: ${passed.join(', ')}`)
 } finally {

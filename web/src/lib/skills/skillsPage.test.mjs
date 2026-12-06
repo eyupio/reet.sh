@@ -23,7 +23,6 @@ test('healthLine words every state', () => {
   const cases = [
     [h('ok', { total: 3 }), 'On all 3 machines', 'ok', false],
     [h('ok', { total: 1 }), 'On 1 machine', 'ok', false],
-    [h('needs-update'), 'Update reet on your machines to keep their skills in sync', 'bad', false],
     [h('installing', { pending: 2, total: 3 }), 'Installing on 2 of 3', 'work', false],
     [h('removing', { pending: 3 }), 'Coming off 3 machines', 'work', false],
     [h('removing', { pending: 1, hosts: ['ThinkPad'] }), 'Coming off ThinkPad', 'work', false],
@@ -37,8 +36,6 @@ test('healthLine words every state', () => {
     [h('getting'), 'Getting the files', 'work', false],
     [h('fetch-failed'), "Couldn't fetch the files", 'bad', true],
     [h('fetch-failed', { reason: 'The skill is no longer at its original link' }), 'The skill is no longer at its original link', 'bad', true],
-    [h('needs-update', { hosts: ['ThinkPad'] }), 'Update reet on ThinkPad to keep its skills in sync', 'bad', false],
-    [h('needs-update', { hosts: ['a', 'b'] }), 'Update reet on 2 machines to keep their skills in sync', 'bad', false],
     [h('off'), 'Off every machine', 'off', false],
     [h('untouched', { hosts: ['Elitebook'] }), 'Saved in reet, not installed. Still on Elitebook.', 'off', false],
   ]
@@ -48,9 +45,13 @@ test('healthLine words every state', () => {
     assert.equal(got.tone, tone, text)
     assert.equal(got.retry, retry, text)
   }
-  for (const s of ['ok', 'installing', 'removing', 'failed', 'offline', 'blocked', 'copying', 'copy-failed', 'getting', 'fetch-failed', 'needs-update', 'off', 'untouched']) {
+  for (const s of ['ok', 'installing', 'removing', 'failed', 'offline', 'blocked', 'copying', 'copy-failed', 'getting', 'fetch-failed', 'off', 'untouched']) {
     assert.notEqual(healthLine(h(s)).text, '', s)
   }
+  assert.equal(healthLine(h('off'), 'active').text, 'No machine is following your library yet')
+  assert.equal(healthLine(h('off'), 'active').tone, 'off')
+  assert.equal(healthLine(h('off'), 'archived').text, 'Off every machine')
+  assert.equal(healthLine(h('needs-update')).text, 'Checking')
 })
 
 test('Copy without it is offered only beside Retry of a copy that a refused file stopped', () => {

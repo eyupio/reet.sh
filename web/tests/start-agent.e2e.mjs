@@ -57,7 +57,7 @@ await page.route('**/api/**',async route=>{
  }
  else if(path===`/api/v2/machines/${A}/skills`){machineSkillReads.push(new URL(req.url()).search);data=machineSkillAnswer}
  // A skill written and never published is listed only when the request carries library=1.
- else if(path==='/api/skills')data={skills:new URL(req.url()).searchParams.get('library')==='1'?[librarySkill('pdf'),librarySkill('draft-only'),librarySkill('review')]:[librarySkill('pdf')],counts:{all:3,used:0}}
+ else if(path==='/api/skills')data={skills:new URL(req.url()).searchParams.get('library')==='1'?[librarySkill('pdf'),librarySkill('draft-only'),librarySkill('review')]:[librarySkill('pdf')],counts:{all:3,active:0,archived:0}}
  else if(path==='/api/v2/terminal/prompts')data={prompts:[{id:'prompt-codex',title:'Codex review',description:'',body:'Review the current change.',category:'',tool:'codex',model:'gpt-5-codex',effort:'medium',revision:1,createdAt:now,updatedAt:now}]}
  else if(path==='/api/environments')data={environments:scopes,machines:machinesOf()}
  else if(path==='/api/tags')data={tags:[]}

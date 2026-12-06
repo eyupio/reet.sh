@@ -811,49 +811,6 @@ func (s *Store) removeShelfTx(tx *sql.Tx, userID int64, id string, keepCatalogue
 	return nil
 }
 
-func (s *Store) ResolveFor(userID int64, oldID string, r ref.Ref) (Skill, error) {
-	old, ok, err := s.GetFor(userID, oldID)
-	if err != nil {
-		return Skill{}, err
-	}
-	if !ok {
-		return Skill{}, ErrNotFound
-	}
-	// Linking a copy to its source keeps it the same library skill: the source
-	// becomes another reference of the item that holds the name.
-	if old.LibraryItemID != "" {
-		if _, err = s.db.Exec(`INSERT OR IGNORE INTO library_aliases(user_id,kind,reference,item_id) SELECT user_id,'shelf',?,id FROM library_items WHERE user_id=? AND id=? AND deleted_at=0 AND lower(name)=lower(?)`, r.ID, userID, old.LibraryItemID, r.Slug); err != nil {
-			return Skill{}, err
-		}
-	}
-	nk, err := s.UpsertFor(userID, r, Patch{Liked: &old.Liked})
-	if err != nil {
-		return Skill{}, err
-	}
-	if nk.Notes == "" && old.Notes != "" {
-		if nk, err = s.PatchFor(userID, nk.ID, Patch{Notes: &old.Notes}); err != nil {
-			return Skill{}, err
-		}
-	}
-	if oldID != nk.ID {
-		if err := s.withTx(func(tx *sql.Tx) error {
-			if _, err := tx.Exec(`INSERT OR IGNORE INTO skill_tags(user_id,skill_id,tag_id,source,hidden)
-				SELECT user_id,?,tag_id,source,hidden FROM skill_tags WHERE user_id=? AND skill_id=?`, nk.ID, userID, oldID); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(`INSERT OR IGNORE INTO skill_envs(skill_id,env_id,installed_at,last_seen,source_path)
-				SELECT ?,env_id,installed_at,last_seen,source_path FROM skill_envs
-				WHERE skill_id=? AND env_id IN (SELECT id FROM environments WHERE user_id=?)`, nk.ID, oldID, userID); err != nil {
-				return err
-			}
-			return s.removeShelfTx(tx, userID, oldID, false)
-		}); err != nil {
-			return Skill{}, err
-		}
-	}
-	return nk, nil
-}
-
 func (s *Store) PatchManyFor(userID int64, ids []string, p Patch) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil

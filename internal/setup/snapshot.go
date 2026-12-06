@@ -113,7 +113,7 @@ func BuildSnapshotSelectionWithOptions(r Report, opts SnapshotBuildOptions) (Sna
 			"Credential-bearing fields are counted but not selected; portable credentials remain unimplemented.",
 			"Opt-in sources are not read. Unsupported classes and unknown fields are reported, not collected.",
 			"Skill folders are not selected: your skills come from your reet library.",
-			"This is a preview, not a backup: archive writing, encryption, key management, restore and cross-OS translation are not implemented.",
+			"This is a preview: nothing is written. Run reet setup backup without --preview to write an encrypted snapshot.",
 		},
 	}
 	preview.CredentialsIncluded = opts.IncludeCredentials

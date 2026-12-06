@@ -21,6 +21,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/ref"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/store/storetest"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -333,14 +334,14 @@ func TestMCPExistingClientsFollowRoleChangesDisablingAndAdminRevocation(t *testi
 	}
 	session := mcpSession(t, ts, token)
 	tools, err := session.ListTools(context.Background(), nil)
-	if err != nil || len(tools.Tools) != 62 {
+	if err != nil || len(tools.Tools) != 64 {
 		t.Fatalf("member tools: %v", err)
 	}
 	if err = st.UpdateUserRole(u.ID, "viewer"); err != nil {
 		t.Fatal(err)
 	}
 	tools, err = session.ListTools(context.Background(), nil)
-	if err != nil || len(tools.Tools) != 11 {
+	if err != nil || len(tools.Tools) != 12 {
 		t.Fatalf("viewer tools: %v", err)
 	}
 	if err = st.SetUserDisabled(u.ID, true); err != nil {
@@ -544,6 +545,30 @@ func TestMCPLocalSkillsAndMachineCleanup(t *testing.T) {
 	}
 }
 
+func TestMCPForgetMachineCountsWhatIsOpenAndFindsEnrolments(t *testing.T) {
+	s, ts, owner, user := factoryMCPServer(t)
+	token, _ := mcpManual(t, owner, ts, "write")
+	session := mcpSession(t, ts, token)
+	agent, caps := operatorMachine(t, s, user.ID, "bare-box") // enrolled, never scanned
+	dry := mcpData(t, session, "reet_forget_machine", map[string]any{"host": "Bare-Box"})
+	if dry["enrolled"] != true || dry["live_sessions"] != float64(0) || dry["projects"] != float64(0) || dry["applied"] != false {
+		t.Fatalf("dry run: %+v", dry)
+	}
+	if text := mcpError(t, session, "reet_forget_machine", map[string]any{"host": "no-such-box"}); !strings.Contains(text, "No machine with that name. Use reet_list_machines or reet_list_environments to find its exact name.") {
+		t.Fatal(text)
+	}
+	if _, _, err := s.st.ReserveTerminalCreateFor(user.ID, agent.ID, terminalbroker.ID(), caps.Generation, terminalproto.Create{Title: "Agent run", Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	if text := mcpError(t, session, "reet_forget_machine", map[string]any{"host": "bare-box", "confirm": true}); !strings.Contains(text, "That machine has 1 open session. Pass force=true to remove it anyway.") {
+		t.Fatal(text)
+	}
+	done := mcpData(t, session, "reet_forget_machine", map[string]any{"host": "bare-box", "confirm": true, "force": true})
+	if agents, _ := s.st.SyncAgentsFor(user.ID); done["applied"] != true || len(agents) != 0 {
+		t.Fatalf("applied: %+v, %d enrolments left", done, len(agents))
+	}
+}
+
 func TestMCPMachineToolsNeedWriteScope(t *testing.T) {
 	ts, _, browser, _ := mcpAccounts(t)
 	token, _ := mcpManual(t, browser, ts, "read")
@@ -555,6 +580,51 @@ func TestMCPMachineToolsNeedWriteScope(t *testing.T) {
 		if tool.Name == "reet_forget_machine" || tool.Name == "reet_merge_machines" {
 			t.Fatalf("read-only connection exposes %s", tool.Name)
 		}
+	}
+}
+
+func TestMCPHostedListWritesAnswerShort(t *testing.T) {
+	ts, st, browser, uid := mcpAccounts(t)
+	token, _ := mcpManual(t, browser, ts, "write")
+	session := mcpSession(t, ts, token)
+	id := int64(mcpJSON(t, browser, ts, "POST", "/api/v2/lists", map[string]any{"name": "Big", "visibility": "personal"}, 200)["id"].(float64))
+	for i := 0; i < 200; i++ {
+		rf, _ := ref.Parse(fmt.Sprintf("demo/skills/s%03d", i))
+		if _, err := st.UpsertFor(uid, rf, store.Patch{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.AddListSkill(id, rf.ID, "", uid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upd := mcpData(t, session, "reet_update_list", map[string]any{"list_id": id, "description": "x"})
+	if len(upd) != 4 || upd["description"] != "x" || upd["skillCount"] != float64(200) {
+		t.Fatalf("update: %+v", upd)
+	}
+	rem := mcpData(t, session, "reet_remove_list_skill", map[string]any{"list_id": id, "id": "demo/skills/s000"})
+	if len(rem) != 3 || rem["skillCount"] != float64(199) {
+		t.Fatalf("remove: %+v", rem)
+	}
+}
+
+func TestMCPForgetMachineCountsAnEnrolmentUnderAMergedName(t *testing.T) {
+	s, ts, owner, user := factoryMCPServer(t)
+	token, _ := mcpManual(t, owner, ts, "write")
+	session := mcpSession(t, ts, token)
+	if err := s.st.MergeMachinesFor(user.ID, "laptop", "studio"); err != nil {
+		t.Fatal(err)
+	}
+	// A machine enrolled under a name already merged into studio is enrolled as studio, so removing studio counts it.
+	agent, caps := operatorMachine(t, s, user.ID, "laptop")
+	if _, _, err := s.st.ReserveTerminalCreateFor(user.ID, agent.ID, terminalbroker.ID(), caps.Generation, terminalproto.Create{Title: "Agent run", Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	dry := mcpData(t, session, "reet_forget_machine", map[string]any{"host": "studio"})
+	if dry["enrolled"] != true || dry["live_sessions"] != float64(1) {
+		t.Fatalf("dry run: %+v", dry)
+	}
+	if text := mcpError(t, session, "reet_forget_machine", map[string]any{"host": "studio", "confirm": true}); !strings.Contains(text, "That machine has 1 open session.") {
+		t.Fatal(text)
 	}
 }
 

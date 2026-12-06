@@ -55,7 +55,6 @@ func (s *server) registerTerminalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/terminal/sessions/{id}/prompt", s.terminalAccess(s.terminalPrompt, true))
 	mux.HandleFunc("GET /api/v2/terminal/sessions/{id}/skills", s.terminal(s.terminalSessionSkills))
 	mux.HandleFunc("GET /api/v2/machines/{agentId}/skills", s.terminal(s.sameOriginRead(s.machineSkills)))
-	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/skills/install", s.terminal(s.terminalSkillInstall))
 	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/skills/used", s.terminal(s.terminalSkillUsed))
 	mux.HandleFunc("GET /api/v2/terminal/socket", s.terminal(s.terminalSocket))
 	mux.HandleFunc("POST /api/v2/terminal/worktrees/status", s.terminal(s.terminalWorktreeStatus))

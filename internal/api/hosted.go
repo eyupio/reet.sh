@@ -233,7 +233,7 @@ func (s *server) ownHostedRef(r *http.Request, username, slug string) (ref.Ref, 
 }
 
 // addHostedSkillToShelf keeps a published reet skill in the shared catalogue
-// and puts it on the author's shelf in To test so they can try what they ship.
+// and puts it in the author's library as Active so they can try what they ship.
 func (s *server) addHostedSkillToShelf(r *http.Request, username string, skill store.HostedSkill) {
 	rf, err := s.ownHostedRef(r, username, skill.Slug)
 	if err != nil {

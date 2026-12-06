@@ -345,7 +345,11 @@ func (s *server) terminalSessionModeError(w http.ResponseWriter, err error) {
 		return
 	}
 	var trust *terminalbroker.ACPTrustError
+	var unavailable *terminalbroker.ACPUnavailableError
 	switch {
+	case errors.As(err, &unavailable):
+		// The machine's own sentence (a switch it could not record, an agent that could not start), as a create shows it.
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": unavailable.Detail, "code": "acp_unavailable", "detail": unavailable.Detail})
 	case errors.As(err, &trust):
 		// The structured create's trust refusal, with the plugin files it names.
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "This folder has agent plugins. Start only in a folder you trust.", "code": "acp_trust_required", "detail": trust.Detail})

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -286,7 +287,7 @@ func TestMachineModelsStatesWithoutACache(t *testing.T) {
 		})
 		code, out, raw := f.get(t, f.cookie, modelsPath(f.agent, "opencode"))
 		if code != 200 || out["state"] != store.MachineModelsUnsupported || out["reason"] != "unsupported" ||
-			out["sentence"] != "reet can't read this agent's models; it uses its own list." {
+			out["sentence"] != "reet can’t read this agent’s models; showing suggestions." {
 			t.Fatal(code, raw)
 		}
 		row, ok, err := f.st.MachineModelsFor(f.uid, f.agent, "opencode")
@@ -596,5 +597,20 @@ func TestModelsAuditIsRefreshOnlyAndMetadataOnly(t *testing.T) {
 	}
 	if events := worktreeEvents(t, f.st, f.uid, "machine-models-read"); len(events) != 1 {
 		t.Fatal("a cache read was audited", events)
+	}
+}
+
+// A model list reet cannot read is worded one way: the sentence the controller
+// sends, the one the web client falls back to and the one a machine's settings
+// show are the same words.
+func TestShowingSuggestionsIsWordedOneWay(t *testing.T) {
+	for _, file := range []string{"../../web/src/lib/models.ts", "../../web/src/lib/MachineSettings.svelte"} {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(src), sentenceModelsUnsupported) {
+			t.Errorf("%s does not say %q", file, sentenceModelsUnsupported)
+		}
 	}
 }

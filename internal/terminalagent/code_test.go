@@ -44,6 +44,11 @@ func TestLaunchFieldsRequireNegotiatedFeature(t *testing.T) {
 		{terminalproto.LaunchFeature + "," + terminalproto.AgentsFeature, terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "claude", Effort: "max"}, terminalproto.LaunchOptionUnsupported},
 		{terminalproto.LaunchFeature + "," + terminalproto.AgentsFeature + "," + terminalproto.EffortLevelsFeature, terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "claude", Effort: "max"}, terminalproto.Unavailable},
 		{terminalproto.LaunchFeature + "," + terminalproto.AgentsFeature, terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "claude", Effort: "high"}, terminalproto.Unavailable},
+		// A terminal launch takes a source only under terminal-provider-v1; a chat's acp-provider-v1 does not count for it.
+		{terminalproto.LaunchFeature + "," + terminalproto.AgentsFeature, terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "cline", Provider: "cline-pass"}, terminalproto.LaunchOptionUnsupported},
+		{terminalproto.LaunchFeature + "," + terminalproto.AgentsFeature + "," + terminalproto.ACPProviderFeature, terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "cline", Provider: "cline-pass"}, terminalproto.LaunchOptionUnsupported},
+		{terminalproto.LaunchFeature + "," + terminalproto.AgentsFeature + "," + terminalproto.TerminalProviderFeature, terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "cline", Provider: "cline-pass"}, terminalproto.Unavailable},
+		{terminalproto.LaunchFeature + "," + terminalproto.AgentsFeature + "," + terminalproto.TerminalProviderFeature, terminalproto.Create{Title: "a", Cols: 80, Rows: 24, Tool: "cline", Structured: true, Trust: true, Provider: "cline-pass"}, terminalproto.LaunchOptionUnsupported},
 		{"", terminalproto.Create{Title: "a", Cols: 80, Rows: 24}, terminalproto.Unavailable},
 	} {
 		var got terminalproto.Message

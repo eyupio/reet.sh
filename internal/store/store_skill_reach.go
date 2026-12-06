@@ -39,7 +39,7 @@ var skillReachTools = []struct {
 	{"cline", "Cline", []string{reachSharedFolder}},
 	{"copilot", "Copilot", []string{reachSharedFolder}},
 	{"pi", "Pi", []string{reachSharedFolder}},
-	{"cursor", "Cursor", []string{reachCursorFolder, reachSharedFolder}},
+	{"cursor", "Cursor Agent", []string{reachCursorFolder, reachSharedFolder}},
 	{"opencode", "OpenCode", []string{reachOpenCodeFolder, reachSharedFolder}},
 	{"antigravity", "Antigravity", []string{reachSharedFolder}},
 }

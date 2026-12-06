@@ -727,12 +727,14 @@ are those of every machine on your account:
 - **Agent** lists every agent, so a crew can be set before a machine connects;
   one that none of your machines can run says "(not on your machines)".
 - **Model** lists every model your machines have listed for that agent, each
-  once, with your favourites, reet's suggestions, **Agent's default model** and
-  **Other…** for a name none of them has. A saved model none of your machines
-  lists stays chosen, with a line under it: if the agent does not offer it, the
-  stage stops when it starts.
+  once, with your favourites, reet's suggestions, **Agent's default model** (the one
+  you starred for the agent, else the agent's own; for Cline, with a billing source
+  saved, only on that source) and **Other…** for a name none of them has. A saved
+  model none of your machines lists stays chosen, with a line under it: if the
+  agent does not offer it, the stage stops when it starts.
 - **Effort** lists every level your machines report for that agent, low,
-  medium and high first, and **Default effort**. An agent a machine runs and
+  medium and high first, and **Default effort** (the effort saved beside that starred
+  model where the machine lists it, else the agent's own). An agent a machine runs and
   reports no level for (OpenCode and Cline, for example) shows **No effort
   setting** and saves none. An agent none of your machines runs, or any agent
   when you have no machines, offers **Default effort**, low, medium and high,

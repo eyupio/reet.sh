@@ -52,7 +52,7 @@ both with `Setup copies work on Linux and macOS machines. That one runs Windows.
 | Codex | supported | supported | supported | supported |
 | OpenCode | supported | supported | supported | supported |
 | Pi | supported | unsupported | supported | supported |
-| Cursor | unsupported | supported | supported | unsupported |
+| Cursor Agent | unsupported | supported | supported | unsupported |
 | Cline | unsupported | unsupported | unsupported | unsupported |
 | Antigravity | unsupported | unsupported | unsupported | unsupported |
 | GitHub Copilot | unsupported | unsupported | unsupported | unsupported |

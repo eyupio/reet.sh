@@ -1351,6 +1351,142 @@ try {
   await context.close()
  }
 
+ // A turn that ended with work it started still running does not hold the switch back: the dialog says how much will stop.
+ if (run('a chat holding work can switch, and the dialog says what will stop')) {
+  for (const [width,height,theme,touch] of [[1280,900,'light',false],[390,844,'dark',true]]) {
+   const {context,page,errors,box} = await open({width,height,theme,touch,sessions:[...sessions(), ...opencodeSessions().map(x => x.id === 's9' ? {...x, attention:'working', attentionSource:'chat', chatStatus:'background', heldSince:Date.now()-5*MIN} : x)], machines:switchMachines(), chat:true, chatHold:true})
+   const dialog = page.getByRole('alertdialog',{name:'Switch to the OpenCode TUI?'})
+   const ask = async () => { await tuiSelect(page).selectOption('terminal'); await expect(dialog).toBeVisible() }
+   const cancel = async () => { await dialog.getByRole('button',{name:'Cancel'}).click(); await expect(dialog).toBeHidden() }
+   await page.goto(`${base}/sessions?agent=a1&session=s9`)
+   await openActions(page)
+   await page.waitForFunction(() => !!window.__chatStream)
+   // Before the chat has replayed, only the list knows work is running: the switch is offered and says so, without a count.
+   await expect(tuiSelect(page)).toBeEnabled()
+   await ask()
+   await expect(dialog.locator('li').first()).toHaveText('Work the agent started in the background is still running, and will stop.')
+   await cancel()
+   // The open chat has the count: one task, then three.
+   await page.evaluate(() => window.__chatStream.start({seq:1, kind:'user', text:'run the suite'}, {seq:2, kind:'status', state:'idle', background:1}))
+   await expect(page.locator('.conversation-status')).toHaveAttribute('data-phase', 'background')
+   await expect(tuiSelect(page)).toBeEnabled()
+   await ask()
+   await expect(dialog.locator('li').first()).toHaveText('1 task the agent started in the background is still running, and will stop.')
+   await cancel()
+   await page.evaluate(() => window.__chatStream.emit('chat', {seq:3, kind:'status', state:'idle', background:3}))
+   await ask()
+   await expect(dialog.locator('li').first()).toHaveText('3 tasks the agent started in the background are still running, and will stop.')
+   // The line is the first thing a person reads in the terms, and the dialog stays inside the screen.
+   const bounds = await dialog.locator('.box').boundingBox()
+   expect(bounds.x).toBeGreaterThanOrEqual(0)
+   expect(bounds.x + bounds.width).toBeLessThanOrEqual(width + 1)
+   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `the dialog at ${width}px does not scroll sideways`).toBe(true)
+   await cancel()
+   expect(box.writes.filter(w => w.kind === 'mode')).toEqual([])
+   // Confirming sends the switch: nothing refuses it.
+   await ask()
+   await dialog.getByRole('button',{name:'Switch to the OpenCode TUI'}).click()
+   await expect.poll(() => box.writes.filter(w => w.kind === 'mode').length).toBe(1)
+   expect(box.writes.find(w => w.kind === 'mode')).toEqual({kind:'mode',id:'s9',body:{mode:'terminal',trust:false}})
+   expect(errors).toEqual([])
+   await context.close()
+  }
+  // A chat with nothing held gets the dialog it had: no line about background work.
+  const {context,page,errors} = await open({sessions:[...sessions(), ...opencodeSessions().map(x => x.id === 's9' ? {...x, attention:'quiet', attentionSource:'chat'} : x)], machines:switchMachines(), chat:true, chatHold:true})
+  await page.goto(`${base}/sessions?agent=a1&session=s9`)
+  await openActions(page)
+  await page.waitForFunction(() => !!window.__chatStream)
+  await page.evaluate(() => window.__chatStream.start({seq:1, kind:'user', text:'run the suite'}, {seq:2, kind:'status', state:'idle'}))
+  await tuiSelect(page).selectOption('terminal')
+  const plain = page.getByRole('alertdialog',{name:'Switch to the OpenCode TUI?'})
+  await expect(plain).toBeVisible()
+  await expect(plain).not.toContainText('in the background')
+  await expect(plain.locator('li').first()).toContainText('anything the agent was doing in Gaffer is stopped with it')
+  expect(errors).toEqual([])
+  await context.close()
+ }
+
+ // Which interface a session is in: one mark, the word Chat or Terminal, beside its name in the Sessions list, the workspace's
+ // sessions panel and Home's list. A plain shell has none. It never moves the name off a row or the page sideways.
+ if (run('every list says whether a session is a chat or a terminal')) {
+  const LONG = 'Rework the whole session list so a very long title keeps its mark in view on a phone, and again on a desktop where the row is wide, so that the name has to clip with an ellipsis'
+  for (const [width,height,theme,touch] of [[1280,900,'light',false],[390,844,'dark',true]]) {
+   const phone = width <= 650
+   const long = session('sl','a1',LONG,4*MIN,{tool:'opencode',structured:true,acpSessionId:'ses_long',attention:'quiet',attentionSource:'chat'})
+   const {context,page,errors} = await open({width,height,theme,touch,sessions:[...sessions(), ...opencodeSessions(), long],machines:switchMachines(),chat:true,sessionFocus:phone ? false : 'default'})
+   const noSideways = async where => expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${where} at ${width}px does not scroll sideways`).toBe(true)
+   const TITLES = {Chat:'This session is a chat', Terminal:'This session is the agent’s own terminal'}
+   const marked = async (row, word, where) => {
+    await expect(row.locator('.iface'), `${where}: ${word} mark`).toHaveText(word)
+    await expect(row.locator('.iface')).toBeVisible()
+    await expect(row.locator('.iface')).toHaveAttribute('title', TITLES[word])
+    const [mark, line] = [await row.locator('.iface').boundingBox(), await row.boundingBox()]
+    expect(mark.x + mark.width, `${where}: mark inside the row at ${width}px`).toBeLessThanOrEqual(line.x + line.width + 1)
+   }
+   // A long title clips with an ellipsis; the mark sits beside the clipping element, whole and in view, never inside it.
+   const besideName = async (row, name, where) => {
+    const title = row.locator(name), mark = row.locator('.iface')
+    expect(await title.evaluate(el => el.scrollWidth > el.clientWidth), `${where}: the long title is clipped at ${width}px`).toBe(true)
+    expect(await mark.evaluate(el => !el.closest('.title, .ended-name')), `${where}: the mark is not inside the clipped name`).toBe(true)
+    const [t, m] = [await title.boundingBox(), await mark.boundingBox()]
+    expect(m.x, `${where}: the mark starts after the name's box at ${width}px`).toBeGreaterThanOrEqual(t.x + t.width - 1)
+    expect(m.width, `${where}: the mark keeps its width at ${width}px`).toBeGreaterThan(30)
+    const line = await row.boundingBox()
+    expect(m.x + m.width, `${where}: the whole mark is inside the row at ${width}px`).toBeLessThanOrEqual(line.x + line.width + 1)
+   }
+   // The Sessions list.
+   await page.goto(`${base}/sessions?view=list`)
+   await expect(rows(page).first()).toBeVisible()
+   await marked(rows(page).filter({hasText:'Chat about the store'}), 'Chat', 'Sessions list')
+   await marked(rows(page).filter({hasText:'Chat moved to the OpenCode TUI'}), 'Terminal', 'Sessions list')
+   await marked(rows(page).filter({hasText:'Refactor the store layer'}), 'Terminal', 'Sessions list')
+   await expect(rows(page).filter({hasText:'Shell'}).locator('.iface')).toHaveCount(0)
+   await expect(rows(page).filter({hasText:'Chat about the store'}).locator('.title')).toHaveText('Chat about the store')
+   await noSideways('Sessions list')
+   // Home's list.
+   await page.goto(`${base}/`)
+   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Continue working',exact:true}).click()
+   const flight = page.getByRole('region',{name:'Continue working',exact:true})
+   const more = flight.getByRole('button',{name:/^Show \d+ more/})
+   if (await more.count()) await more.click()
+   await marked(flight.locator('li[data-status]').filter({hasText:'Chat about the store'}), 'Chat', 'Home')
+   await marked(flight.locator('li[data-status]').filter({hasText:'Refactor the store layer'}), 'Terminal', 'Home')
+   const longHome = flight.locator('li[data-status]').filter({hasText:LONG})
+   await marked(longHome, 'Chat', 'Home')
+   await besideName(longHome, '.title', 'Home')
+   await expect(longHome.getByRole('link').first()).toHaveAccessibleName(new RegExp(`^${LONG}\\s+Chat\\s`))
+   await noSideways('Home')
+   // The card a Home row shows on hover says it too, in the line that names the agent.
+   if (!phone) {
+    await flight.locator('li[data-status]').filter({hasText:'Refactor the store layer'}).getByRole('link').hover()
+    await expect(page.locator('.session-card-pop .agent .iface')).toHaveText('Terminal')
+    await flight.locator('li[data-status]').filter({hasText:'Chat about the store'}).getByRole('link').hover()
+    await expect(page.locator('.session-card-pop .agent .iface')).toHaveText('Chat')
+    await page.mouse.move(0, 0)
+   }
+   // The workspace's sessions panel, docked on a desktop and a drawer on a phone; its row's name says it too.
+   await page.goto(`${base}/sessions?agent=a1&session=s9`)
+   if (phone) await page.locator('.workspace-actions').getByRole('button',{name:/^(Sessions|Show sessions)/}).click()
+   const side = page.getByRole('navigation',{name:'Terminal sessions'})
+   await marked(side.locator('button.session-row').filter({hasText:'Chat about the store'}), 'Chat', 'Sessions panel')
+   await marked(side.locator('button.session-row').filter({hasText:'Refactor the store layer'}), 'Terminal', 'Sessions panel')
+   await expect(side.locator('button.session-row').filter({hasText:'Chat about the store'})).toHaveAccessibleName(/, chat, /)
+   await expect(side.locator('button.session-row strong').filter({hasText:'Chat about the store'})).toHaveText('Chat about the store')
+   await noSideways('Sessions panel')
+   // The resume list on the workspace screen with nothing chosen.
+   await page.goto(`${base}/sessions?view=terminal`)
+   const resume = page.getByLabel('Running sessions')
+   await marked(resume.getByRole('button').filter({hasText:'Chat about the store'}), 'Chat', 'Resume list')
+   await marked(resume.getByRole('button').filter({hasText:'Refactor the store layer'}), 'Terminal', 'Resume list')
+   const longResume = resume.getByRole('button').filter({hasText:LONG})
+   await marked(longResume, 'Chat', 'Resume list')
+   await besideName(longResume, '.ended-name', 'Resume list')
+   await noSideways('Resume list')
+   expect(errors).toEqual([])
+   await context.close()
+  }
+ }
+
  // D2: each session has its own switch in flight; one held on the machine never drops another's.
  if (run('a switch on one session does not hold another')) {
   const {context,page,errors,box} = await open({sessions:[...sessions(), ...opencodeSessions()], machines:switchMachines(), chat:true})

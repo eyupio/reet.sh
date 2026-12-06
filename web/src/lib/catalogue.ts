@@ -5,7 +5,7 @@ export type CatalogueAgent = { id: string; name: string; models: string[]; effor
 // The chat agents, in the order every picker shows them. internal/terminalproto ReviewedChatTools is the same list; a Go test holds them together.
 export const CHAT_AGENTS = ['claude', 'codex', 'opencode', 'cline', 'antigravity']
 export const CATALOGUE: CatalogueAgent[] = [
-  { id: 'claude', name: 'Claude Code', models: ['sonnet', 'opus', 'haiku'], effort: true, moreEfforts: ['xhigh', 'max'], enabled: true, resume: true, yolo: true },
+  { id: 'claude', name: 'Claude Code', models: ['sonnet', 'opus', 'haiku', 'fable'], effort: true, moreEfforts: ['xhigh', 'max'], enabled: true, resume: true, yolo: true },
   { id: 'codex', name: 'Codex', models: ['gpt-5-codex'], effort: true, moreEfforts: ['xhigh', 'max'], enabled: true, resume: true, yolo: true },
   { id: 'opencode', name: 'OpenCode', models: [], effort: false, enabled: true, resume: true, yolo: true },
   { id: 'pi', name: 'Pi', models: [], effort: false, enabled: false, disabledReason: "reet doesn't start this agent yet." },

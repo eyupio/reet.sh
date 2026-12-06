@@ -313,7 +313,7 @@ func (s *server) terminalCreate(w http.ResponseWriter, r *http.Request) {
 		// copy (false). Absent uses the project's setting, else the account's.
 		PullLatest *bool  `json:"pullLatest"`
 		Effort     string `json:"effort"`
-		// Provider is the billing source a structured Cline chat starts on.
+		// Provider is the billing source a Cline chat or terminal session starts on.
 		Provider string `json:"provider"`
 		Yolo     bool   `json:"yolo"`
 		Resume   bool   `json:"resume"`

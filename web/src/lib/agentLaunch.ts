@@ -340,6 +340,13 @@ export function rekey(prev: LaunchChoices, key: string, defaults: { model?: stri
   return prev.key === key ? prev : { key, model: defaults.model ?? '', folder: defaults.folder ?? '', effort: defaults.effort ?? '' }
 }
 
+/** A thinking level the chat cannot take is set aside rather than lost, and comes back when the terminal is chosen again,
+ *  unless another was chosen meanwhile. offered is what the chosen mode offers; held is the level set aside. */
+export function holdEffort(held: string, effort: string, chat: boolean, offered: string[]): { effort: string; held: string } {
+  if (chat) return effort && !offered.includes(effort) ? { effort: '', held: effort } : { effort, held }
+  return { effort: effort || (offered.includes(held) ? held : ''), held: '' }
+}
+
 /**
  * Whether this launch will be isolated into a worktree of its own, which is when where it starts from is worth checking
  * first (`checkBase`). The controller's rule (internal/api/session_isolation.go): an agent start, in a folder, that is

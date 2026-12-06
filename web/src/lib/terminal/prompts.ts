@@ -134,3 +134,19 @@ export function suggestionLine(prompt: Pick<PromptWrite, 'tool' | 'model' | 'eff
   const parts = [prompt.tool ? toolName(prompt.tool) : '', prompt.model, prompt.effort].filter(Boolean)
   return parts.length ? `Suggests ${parts.join(' · ')}` : ''
 }
+
+/** What the person has already chosen in the start being filled in. */
+export type PromptChosen = { agent: boolean; model: boolean; effort: boolean }
+
+/** The agent a saved prompt suggests, or '' to leave the agent alone. Only while the person has chosen none of agent, model and
+ *  effort (a model or effort they chose belongs to their agent), and only an agent this machine offers. */
+export function suggestedAgent(prompt: Pick<PromptWrite, 'tool'>, chosen: PromptChosen, available: string[]): string {
+  return prompt.tool && !chosen.agent && !chosen.model && !chosen.effort && available.includes(prompt.tool) ? prompt.tool : ''
+}
+
+/** The model and effort a saved prompt suggests for `agent`, '' for none. Each only where the person has not chosen it, only for
+ *  the agent the prompt was written for (one that names no agent suits any), and an effort only when `efforts` lists it. */
+export function suggestedOptions(prompt: Pick<PromptWrite, 'tool' | 'model' | 'effort'>, agent: string, chosen: Pick<PromptChosen, 'model' | 'effort'>, efforts: string[]): { model: string; effort: string } {
+  const suits = !prompt.tool || prompt.tool === agent
+  return { model: suits && !chosen.model ? prompt.model : '', effort: suits && !chosen.effort && efforts.includes(prompt.effort) ? prompt.effort : '' }
+}

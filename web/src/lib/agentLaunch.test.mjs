@@ -11,13 +11,13 @@ const source = compile('./agentLaunch.ts')
   .replace("from './catalogue'", `from '${asURL(compile('./catalogue.ts'))}'`)
   .replace("from './clineSource'", `from '${asURL(compile('./clineSource.ts'))}'`)
 const m = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
-const { cleanModel, validateDir, MAX_PROMPT_BYTES, modelSuggestions, validateModel, validatePrompt, folderChoices, launchSentence, refusalText, titleFor, promptTitle, titleOriginFor, notStartedText } = m
+const { cleanModel, validateDir, MAX_PROMPT_BYTES, modelSuggestions, validateModel, validatePrompt, folderChoices, launchSentence, refusalText, titleFor, promptTitle, titleOriginFor, notStartedText, holdEffort } = m
 // The controller's cases (internal/terminalproto/testdata/autotitle.json): the same file drives its Go tests, so the
 // name the dialog suggests is the name the controller would give.
 const autoTitles = JSON.parse(readFileSync(new URL('../../../internal/terminalproto/testdata/autotitle.json', import.meta.url), 'utf8'))
 
 test('model suggestions are short hints', () => {
-  assert.deepEqual(modelSuggestions('claude'), ['sonnet', 'opus', 'haiku'])
+  assert.deepEqual(modelSuggestions('claude'), ['sonnet', 'opus', 'haiku', 'fable'])
   assert.deepEqual(modelSuggestions('codex'), ['gpt-5-codex'])
   assert.deepEqual(modelSuggestions('opencode'), [])
   assert.deepEqual(modelSuggestions('nope'), [])
@@ -329,4 +329,20 @@ test('Gaffer refusals have plain sentences', () => {
   assert.match(refusalText(409, 'acp_version', 'Cline reported 3.0.73; Cline 3.0.74 is required.'), /Cline 3\.0\.74 is required/)
   assert.match(refusalText(409, 'acp_unavailable', 'No OpenCode here.'), /No OpenCode here\./)
   assert.match(refusalText(409, 'acp_trust_required', 'This folder has OpenCode plugins.'), /OpenCode plugins/)
+})
+
+test('a thinking level the chat cannot take is held and comes back with the terminal', () => {
+  const terminal = ['', 'low', 'medium', 'high'], chat = ['', 'low', 'high', 'ultra']
+  // Gaffer cannot take medium: it is set aside, and nothing else is touched.
+  assert.deepEqual(holdEffort('', 'medium', true, chat), { effort: '', held: 'medium' })
+  assert.deepEqual(holdEffort('', 'high', true, chat), { effort: 'high', held: '' })
+  assert.deepEqual(holdEffort('', '', true, chat), { effort: '', held: '' })
+  // The terminal gets it back while the effort is still empty and the level is offered there.
+  assert.deepEqual(holdEffort('medium', '', false, terminal), { effort: 'medium', held: '' })
+  assert.deepEqual(holdEffort('ultra', '', false, terminal), { effort: '', held: '' })
+  // A level chosen meanwhile is not overwritten, and a held one is not kept for ever.
+  assert.deepEqual(holdEffort('medium', 'low', false, terminal), { effort: 'low', held: '' })
+  assert.deepEqual(holdEffort('', 'high', false, terminal), { effort: 'high', held: '' })
+  // Still in the chat, the held level stays held.
+  assert.deepEqual(holdEffort('medium', '', true, chat), { effort: '', held: 'medium' })
 })

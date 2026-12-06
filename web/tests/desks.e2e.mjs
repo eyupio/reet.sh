@@ -2180,6 +2180,35 @@ try {
     console.log('ok - a chat that ended in its TUI continues as a chat in Sessions and is not bound into the pane')
   }
 
+  // ── A session switched back to its chat, in a pane: the pane says so, offers the chat and attaches nothing ──
+  {
+    resetStates()
+    machines[0].capabilities.acp = true
+    const chatNow = on => { sessions = sessions.map(x => x.id === 'sess-agent' ? { ...x, state: 'running', exitCode: null, tool: 'opencode', structured: on, acpSessionId: 'ses_chat000000000000000000001' } : x) }
+    chatNow(true)
+    await openStates()
+    await expectCard('pane-agent', 'chat', 'Chat', 'OpenCode is a chat now.', 'Open the chat')
+    await expect(pane('pane-agent')).toContainText('A desk pane shows a terminal. Open the chat in Sessions, or switch it back to its terminal there.')
+    await expect(pane('pane-agent').locator('.ph .word')).toHaveText('Chat')
+    await expect(pane('pane-agent').locator('.xterm')).toHaveCount(0)
+    await expect(pane('pane-agent').getByRole('button', { name: 'Close pane' })).toBeVisible()
+    await quiet()
+    expect(sockets.get('sess-agent')).toBeUndefined()
+    // The action opens the chat in Sessions (the page is stood in for, so only the address is read).
+    const sessionsAt = url => url.pathname === '/sessions'
+    await page.route(sessionsAt, route => route.fulfill({ contentType: 'text/html', body: '<title>Sessions</title>' }))
+    const opened = page.waitForRequest(request => request.isNavigationRequest() && request.url().includes('/sessions?agent=') && request.url().includes('session=sess-agent'))
+    await pane('pane-agent').getByRole('button', { name: 'Open the chat' }).click()
+    await opened
+    await page.unroute(sessionsAt)
+    // Switched back to its terminal, the same pane is a terminal again and attaches.
+    chatNow(false)
+    await openStates()
+    await expect(pane('pane-agent')).toHaveAttribute('data-state', 'live')
+    await attached(['sess-agent'])
+    console.log('ok - a session switched back to its chat says so in its pane and offers the chat, and attaches nothing')
+  }
+
   // ── A chat continuation in a pane: a refused one shows the refusal, a stated refusal starts afresh, a project list that fails does not stop it ──
   {
     const clineChat = () => {

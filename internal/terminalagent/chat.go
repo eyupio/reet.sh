@@ -83,6 +83,9 @@ type chatSession struct {
 	// controller's ring, shedding old output before current approval state.
 	outbox      []terminalproto.ACPEvent
 	outboxBytes int
+	// unannounced is a chat opened from the TUI that no connection has been
+	// told of yet: the next one is told before its buffered replay.
+	unannounced bool
 }
 
 const (
@@ -121,6 +124,10 @@ type chatSupervisor struct {
 	// change to it so an observer can tell that a listing raced a swap.
 	swapping  map[string]string
 	swapEpoch uint64
+	// settling holds the sessions an interrupted swap left marked while a
+	// restart settles them (hideSwaps); each is also in swapping. The value is
+	// the conversation the session is reported with, "" for one shown as a TUI.
+	settling map[string]string
 	// holds counts the creates and ends in flight per session; a swap is
 	// refused while any runs, and they are refused while a swap runs.
 	holds map[string]int
@@ -202,7 +209,7 @@ func newChatSupervisor(ctx context.Context, opts terminalhost.ManagerOptions) *c
 		},
 		lookPath: exec.LookPath,
 		sessions: map[string]*chatSession{}, requests: map[string]string{}, starting: map[string]string{},
-		swapping: map[string]string{}, holds: map[string]int{}, stop: make(chan struct{}),
+		swapping: map[string]string{}, settling: map[string]string{}, holds: map[string]int{}, stop: make(chan struct{}),
 	}
 	if opts.Layout.Dir != "" {
 		s.registry = newChatRegistry(filepath.Join(opts.Layout.Dir, "structured-chats.json"))
@@ -222,6 +229,7 @@ func (s *chatSupervisor) startResume() {
 		return
 	}
 	s.resumeOnce.Do(func() {
+		s.hideSwaps()
 		s.mu.Lock()
 		if s.closed {
 			s.mu.Unlock()
@@ -351,9 +359,10 @@ func (s *chatSupervisor) flush(h *chatHost) {
 			event terminalproto.ACPEvent
 		)
 		for _, candidate := range s.sessions {
-			if len(candidate.outbox) > 0 {
+			// A chat not yet announced is announced before the link goes live,
+			// even with nothing buffered: its replay may still be coming.
+			if len(candidate.outbox) > 0 || candidate.unannounced {
 				cs = candidate
-				event = candidate.outbox[0]
 				break
 			}
 		}
@@ -381,6 +390,22 @@ func (s *chatSupervisor) flush(h *chatHost) {
 			s.mu.Unlock()
 			return
 		}
+		if cs.unannounced {
+			s.mu.Unlock()
+			err := s.announceOn(h.link, cs)
+			s.mu.Lock()
+			stale := s.link != h.link
+			if err != nil && !stale {
+				h.link.live = false
+			}
+			s.mu.Unlock()
+			if err != nil || stale {
+				// A replaced link's flush stops: the newer link's own flush tells its peer.
+				return
+			}
+			continue
+		}
+		event = cs.outbox[0]
 		cs.outbox = cs.outbox[1:]
 		cs.outboxBytes -= chatEventBytes(event)
 		if event.Kind == "preview" && !h.link.previews {
@@ -1056,13 +1081,27 @@ func (h *chatHost) end(sessionID string) (terminalproto.SessionChanged, error) {
 func (s *chatSupervisor) announceRunning(cs *chatSession) {
 	s.mu.Lock()
 	link := s.link
+	s.mu.Unlock()
+	if link != nil {
+		_ = s.announceOn(link, cs)
+	}
+}
+
+func (s *chatSupervisor) announceOn(link *chatLink, cs *chatSession) error {
+	s.mu.Lock()
 	acpID := cs.acpID
 	s.mu.Unlock()
-	if link == nil {
-		return
-	}
-	_ = link.send(s.ctx, terminalproto.Message{Version: terminalproto.Version, RequestID: newID(), SessionID: cs.id,
+	err := link.send(s.ctx, terminalproto.Message{Version: terminalproto.Version, RequestID: newID(), SessionID: cs.id,
 		Generation: link.generation, Body: &terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: reportedACP(cs.tool, acpID, link.history), WorktreePath: cs.worktreePath, WorktreeRepo: cs.worktreeRepo}})
+	if err == nil {
+		s.mu.Lock()
+		// Only the current link's peer is the one that reads the replay.
+		if s.link == link {
+			cs.unannounced = false
+		}
+		s.mu.Unlock()
+	}
+	return err
 }
 
 func (s *chatSupervisor) ended(cs *chatSession, code int) {
@@ -1679,6 +1718,8 @@ func chatResult(err error) terminalproto.Result {
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: acpagent.ErrAntigravityLogin.Error()}
 	case errors.Is(err, acpagent.ErrUnsupported):
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "That agent does not support chats on this machine."}
+	case errors.Is(err, errSwapNotRecorded):
+		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "The machine could not save a note of the switch, so nothing was stopped. Check that its disk has room, then try again."}
 	case errors.Is(err, acpagent.ErrPluginsUnreadable):
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "The folder's agent extensions could not be read, so the chat was not started."}
 	case errors.Is(err, acpagent.ErrControl):

@@ -388,8 +388,9 @@ type TerminalSession struct {
 	Tool   string `json:"tool"`
 	Model  string `json:"model"`
 	Effort string `json:"effort"`
-	// Provider is the source a Cline chat runs on (its provider), kept so a reconnect, restart, continue or switch
-	// brings the chat back on it. Empty for any other session, and for a chat that never had one recorded.
+	// Provider is the source a Cline session runs on (its provider), kept so a reconnect, restart, continue or switch
+	// brings the chat back on it, and a terminal session started on one keeps it for the way to the chat. Empty for
+	// any other session, and for one that never had one recorded.
 	Provider  string  `json:"provider"`
 	Yolo      bool    `json:"yolo"`
 	ProjectID *string `json:"projectId"`
@@ -804,7 +805,7 @@ func (s *Store) ReserveTerminalCreateFor(uid int64, agentID, requestID string, g
 			return ErrTerminalNotReady
 		}
 		t = TerminalSession{ID: syncID(), AgentID: agentID, Title: in.Title, State: terminalproto.Creating, CreatedAt: now(), UpdatedAt: now(), Tool: in.Tool, Model: in.Model, Effort: in.Effort, Yolo: in.Yolo, Dir: in.Dir, Structured: in.Structured, ACPSessionID: in.ResumeACP}
-		if in.Structured && terminalproto.ToolTakesProvider(in.Tool) && terminalproto.ValidProvider(in.Provider) {
+		if terminalproto.ToolTakesProvider(in.Tool) && terminalproto.ValidProvider(in.Provider) {
 			t.Provider = in.Provider
 		}
 		if project.Valid {

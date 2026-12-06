@@ -5,7 +5,10 @@ package terminalagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -42,6 +45,11 @@ type chatRecord struct {
 	ACPSID    string `json:"acpSessionId"`
 	UpdatedAt int64  `json:"updatedAt"`
 	Attempts  int    `json:"attempts,omitempty"`
+	// Swapping is the mode a swap is moving the session to (terminalproto's
+	// SessionModeTerminal or SessionModeChat), set before the swap stops either
+	// side and cleared once it has settled, so a connector that stopped in
+	// between can tell (settleSwap). "" for a chat no swap is moving.
+	Swapping string `json:"swapping,omitempty"`
 }
 
 type chatRegistryFile struct {
@@ -307,7 +315,50 @@ func (r *chatRegistry) remove(id string) {
 	r.saveLocked()
 }
 
-func (r *chatRegistry) saveLocked() {
+// removeUnmarked removes a record no swap has marked; a marked one is left
+// for its swap to settle.
+func (r *chatRegistry) removeUnmarked(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if rec, ok := r.chats[id]; !ok || rec.Swapping != "" {
+		return
+	}
+	delete(r.chats, id)
+	r.saveLocked()
+}
+
+// markSwap writes rec marked as moving to the chat, for a chat a swap is about
+// to start; unlike remember it leaves other records of the conversation alone.
+// It reports a record that did not reach the disk.
+func (r *chatRegistry) markSwap(rec chatRecord) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec.UpdatedAt = time.Now().UnixMilli()
+	rec.Swapping = terminalproto.SessionModeChat
+	r.chats[rec.ID] = rec
+	return r.saveLocked()
+}
+
+// setSwapping marks an existing record as moving to mode to, or clears the
+// mark with "". A mark refreshes the record's age, so a chat idle for days is
+// not dropped as stale before its swap settles. It never creates a record,
+// and reports a change that did not reach the disk.
+func (r *chatRegistry) setSwapping(id, to string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec, ok := r.chats[id]
+	if !ok || rec.Swapping == to {
+		return nil
+	}
+	rec.Swapping = to
+	if to != "" {
+		rec.UpdatedAt = time.Now().UnixMilli()
+	}
+	r.chats[id] = rec
+	return r.saveLocked()
+}
+
+func (r *chatRegistry) saveLocked() error {
 	file := chatRegistryFile{Version: 1, Chats: make([]chatRecord, 0, len(r.chats))}
 	for _, rec := range r.chats {
 		file.Chats = append(file.Chats, rec)
@@ -315,17 +366,17 @@ func (r *chatRegistry) saveLocked() {
 	sort.Slice(file.Chats, func(i, j int) bool { return file.Chats[i].ID < file.Chats[j].ID })
 	data, err := json.Marshal(file)
 	if err != nil {
-		return
+		return err
 	}
 	dir := filepath.Dir(r.path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return
+		return err
 	}
 	tmp := r.path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0600); err != nil {
-		return
+		return err
 	}
-	_ = os.Rename(tmp, r.path)
+	return os.Rename(tmp, r.path)
 }
 
 // remember records a live chat so the next connector process can reopen it.
@@ -357,8 +408,17 @@ func (s *chatSupervisor) touchRecord(id string, yolo bool) {
 	}
 }
 
-// forgetRecord removes a chat the person ended or handed to the agent's TUI.
+// forgetRecord removes a chat the person ended. A chat a swap is handing to
+// the agent's TUI keeps its marked record until the TUI runs (dropSwapRecord).
 func (s *chatSupervisor) forgetRecord(id string) {
+	if s.registry != nil {
+		s.registry.removeUnmarked(id)
+	}
+}
+
+// dropSwapRecord removes the record of a chat a swap left the session without,
+// marked or not.
+func (s *chatSupervisor) dropSwapRecord(id string) {
 	if s.registry != nil {
 		s.registry.remove(id)
 	}
@@ -389,13 +449,202 @@ func (s *chatSupervisor) chatBinary(tool string) (acpagent.Spec, string, error) 
 // previous process stopped. The agent keeps the conversation; reet only needs
 // to start its ACP process again with session/load and the same reet session
 // id, so a controller reconnect adopts the row instead of marking it lost.
+// Every chat an interrupted swap left marked is settled first, each on its own
+// goroutine, so none waits behind another chat's start or holds one up.
 func (s *chatSupervisor) resumePersisted() {
-	for _, rec := range s.registry.snapshot() {
+	records := s.registry.snapshot()
+	for _, rec := range records {
+		if rec.Swapping == "" {
+			continue
+		}
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return
+		}
+		s.wg.Add(1)
+		s.mu.Unlock()
+		go func() {
+			defer s.wg.Done()
+			s.settleSwap(rec)
+		}()
+	}
+	for _, rec := range records {
 		if s.ctx.Err() != nil {
 			return
 		}
-		s.resumeChat(rec)
+		if rec.Swapping == "" {
+			s.resumeChat(rec)
+		}
 	}
+}
+
+// swapSettleWait bounds how long a starting connector keeps trying when it
+// cannot read the terminal registry about a swap its previous process left
+// between the two halves; swapSettlePoll is the gap between asks. Variables
+// so tests can shorten them.
+var (
+	swapSettleWait = 60 * time.Second
+	swapSettlePoll = 500 * time.Millisecond
+)
+
+// tmuxNotInstalled reports whether no tmux is on PATH at all; a variable so
+// tests can choose.
+var tmuxNotInstalled = func() bool {
+	_, err := exec.LookPath("tmux")
+	return errors.Is(err, exec.ErrNotFound)
+}
+
+// hideSwaps keeps each session an interrupted swap left marked out of every
+// report of its terminal entry until settleSwap has decided it, as a swap in
+// flight is. It is reported running, with its conversation when the swap was
+// leaving a chat, so the controller keeps showing the session as it was.
+func (s *chatSupervisor) hideSwaps() {
+	for _, rec := range s.registry.snapshot() {
+		if rec.Swapping == "" {
+			continue
+		}
+		s.mu.Lock()
+		s.markSwapLocked(rec.ID, rec.Title)
+		s.settling[rec.ID] = ""
+		if rec.Swapping == terminalproto.SessionModeTerminal {
+			s.settling[rec.ID] = rec.ACPSID
+		}
+		s.mu.Unlock()
+	}
+}
+
+// endSettleLocked shows a settled session as it is again; the caller holds s.mu.
+func (s *chatSupervisor) endSettleLocked(id string) {
+	if _, ok := s.settling[id]; !ok {
+		return
+	}
+	delete(s.settling, id)
+	delete(s.swapping, id)
+	s.swapEpoch++
+}
+
+// settleSwap decides a chat whose record a swap marked and never cleared: the
+// connector stopped between the swap's two halves. A TUI that runs under the
+// id keeps the session and the record goes. A TUI that is verifiably not
+// there (no entry, or an ended one, which is forgotten so the id is reported
+// once) leaves the chat, which is reopened.
+//
+// While tmux does not answer it keeps asking, for as long as the supervisor
+// runs: no connection can reconcile then either, so the hide changes nothing
+// the controller sees. While the terminal registry cannot be opened, listed or
+// cleaned, which a connection may still get past, it asks for swapSettleWait
+// and then leaves the record marked for the next start, at most
+// maxChatResumeAttempts in all.
+func (s *chatSupervisor) settleSwap(rec chatRecord) {
+	defer func() {
+		s.mu.Lock()
+		s.endSettleLocked(rec.ID)
+		s.mu.Unlock()
+	}()
+	var shells swapSettler
+	closeShells := func() {}
+	defer func() { closeShells() }()
+	var deadline time.Time
+	for {
+		state := swapUnreadable
+		if shells == nil {
+			ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+			opened, closer, err := swapRecoveryShells(ctx, s.opts)
+			cancel()
+			switch {
+			case err == nil:
+				shells, closeShells = opened, closer
+			case s.noTUIWithout(err):
+				state = swapTUIGone
+			}
+		}
+		if shells != nil {
+			state = s.swapLeftTUI(shells, rec.ID)
+		}
+		switch state {
+		case swapTUIRuns:
+			s.registry.remove(rec.ID)
+			s.mu.Lock()
+			s.endSettleLocked(rec.ID)
+			link := s.link
+			s.mu.Unlock()
+			if link != nil {
+				// While hidden the session was reported as it was, which for a swap to the TUI is the chat;
+				// the controller follows a running report with no agent session id (adoptLateTerminal). With
+				// no connection, the next one's reconcile reports the TUI.
+				_ = link.send(s.ctx, terminalproto.Message{Version: terminalproto.Version, RequestID: newID(), SessionID: rec.ID,
+					Generation: link.generation, Body: &terminalproto.SessionChanged{State: terminalproto.Running}})
+			}
+			return
+		case swapTUIGone:
+			s.resumeChat(rec)
+			return
+		case swapTmuxSilent:
+			deadline = time.Time{}
+		case swapUnreadable:
+			if deadline.IsZero() {
+				deadline = time.Now().Add(swapSettleWait)
+			} else if time.Now().After(deadline) {
+				s.registry.failed(rec.ID)
+				return
+			}
+		}
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-time.After(swapSettlePoll):
+		}
+	}
+}
+
+// What one ask of the terminal manager found about an interrupted swap's TUI.
+const (
+	swapUnreadable = iota // the terminal registry could not be opened, listed or cleaned
+	swapTmuxSilent        // tmux did not answer, so the registry's states are unread
+	swapTUIRuns
+	swapTUIGone
+)
+
+// noTUIWithout reports whether a terminal manager that would not open proves
+// that no TUI runs: no terminal is set up on this connector, or no tmux is
+// installed and no tmux server's socket is there.
+func (s *chatSupervisor) noTUIWithout(err error) bool {
+	switch {
+	case errors.Is(err, terminalhost.ErrTerminalDisabled), errors.Is(err, fs.ErrNotExist):
+		return true
+	case errors.Is(err, terminalhost.ErrTmuxUnavailable):
+		// tmux -V can time out or fail mid-upgrade while a server still runs.
+		return tmuxNotInstalled() && !terminalhost.SocketActive(s.opts.Layout)
+	}
+	return false
+}
+
+// swapLeftTUI asks the terminal manager once whether the agent's TUI runs
+// under id.
+func (s *chatSupervisor) swapLeftTUI(shells swapSettler, id string) int {
+	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+	defer cancel()
+	// Any failed reconcile also fails every connection's own (conn_session.go handleReconcile).
+	answered := shells.Reconcile(ctx) == nil
+	sessions, err := shells.List(ctx)
+	if err != nil {
+		return swapUnreadable
+	}
+	for _, t := range sessions {
+		switch {
+		case t.ID != id:
+		case !answered:
+			// The registry's state is not what tmux shows until a reconcile has read it.
+			return swapTmuxSilent
+		case t.State.ReservesQuota():
+			return swapTUIRuns
+		case shells.Forget(ctx, id) != nil:
+			return swapUnreadable
+		}
+	}
+	// A swap writes its terminal entry before tmux starts it, so no entry means no TUI.
+	return swapTUIGone
 }
 
 func (s *chatSupervisor) resumeChat(rec chatRecord) {
@@ -435,6 +684,8 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 		return
 	}
 	s.sessions[rec.ID] = cs
+	// From here the chat is reported as itself, with its conversation.
+	s.endSettleLocked(rec.ID)
 	s.mu.Unlock()
 
 	startCtx, cancel := context.WithTimeout(s.ctx, 60*time.Second)
@@ -446,7 +697,21 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 	// session/load replays the whole conversation to OnEvent. The controller
 	// already shows that conversation (its live ring, or its stored one), so
 	// the replay is dropped here and only events after startup are forwarded.
+	// A chat a swap from the TUI was opening has never been shown: its replay
+	// is forwarded, as the swap's own start does.
+	fromTUI := rec.Swapping == terminalproto.SessionModeChat
 	var restored atomic.Bool
+	restored.Store(fromTUI)
+	if fromTUI {
+		// The controller adopts the row as a chat when told before the replay
+		// (internal/terminalbroker Peer.Receive); with no connection yet, the
+		// one that attaches is told first (flush). A failed start is reported by
+		// ended below.
+		s.mu.Lock()
+		cs.unannounced = true
+		s.mu.Unlock()
+		s.announceRunning(cs)
+	}
 	process, err := s.start(startCtx, acpagent.Options{
 		NativeTerminal: rec.Tool == "opencode",
 		Agent:          spec, Binary: binary, Dir: dir, Home: s.opts.Home, Model: rec.Model, Effort: rec.Effort, Provider: rec.Provider, Trust: rec.Trust, Resume: rec.ACPSID,
@@ -481,6 +746,10 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 		delete(s.sessions, rec.ID)
 		s.mu.Unlock()
 		process.Close()
+		if fromTUI {
+			// The controller was told this chat runs.
+			s.ended(cs, -1)
+		}
 		return
 	}
 	restored.Store(true)
@@ -506,8 +775,11 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 	s.registry.remember(chatRecord{ID: rec.ID, Title: rec.Title, Tool: rec.Tool, Dir: rec.Dir,
 		Model: rec.Model, Effort: rec.Effort, Provider: rec.Provider, Mode: rec.Mode, Yolo: yolo, Trust: rec.Trust, ACPSID: acpID, WorktreePath: rec.WorktreePath, WorktreeRepo: rec.WorktreeRepo})
 	s.announceRunning(cs)
-	s.publish(cs, acpagent.Event{Kind: "notice",
-		Text: "This chat was restored after reet restarted on the machine. A reply that was still running then was stopped."})
+	notice := "This chat was restored after reet restarted on the machine. A reply that was still running then was stopped."
+	if fromTUI {
+		notice = "reet restarted on the machine while this session was moving from the agent’s TUI to Gaffer. It has opened here as a chat."
+	}
+	s.publish(cs, acpagent.Event{Kind: "notice", Text: notice})
 	s.publish(cs, acpagent.Event{Kind: "status", State: "idle"})
 	go func() {
 		defer s.wg.Done()

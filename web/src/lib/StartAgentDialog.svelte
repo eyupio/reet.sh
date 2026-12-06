@@ -10,8 +10,9 @@
  import InlinePromptMenu from './prompts/InlinePromptMenu.svelte'
  import { PromptMenu } from './prompts/promptMenu.svelte'
  import type { TerminalPrompt } from './terminal/api'
+ import { suggestedAgent, suggestedOptions } from './terminal/prompts'
  import { CATALOGUE } from './catalogue'
- import { launchEfforts, effortHelp, launchSource } from './terminal/launchOptions'
+ import { launchEfforts, effortHelp, launchSource, terminalSource } from './terminal/launchOptions'
  import { chatAdapterHint, chatAdapterInstall, HINTED_TOOLS } from './chatAdapter'
  import { accountFor, startHint, type MachineAccounts } from './agentAccounts'
  import { machineAccounts, machineSkills } from './terminal/api'
@@ -24,7 +25,7 @@
  import { createTerminal, getFolderProject, launchUpload, machineModels, readiness, refreshMachineModels, refusalSentence, TerminalError, type FolderProject, type LaunchRequest, type TerminalMachine, type TerminalSession } from './terminal/api'
  import { formatImageSize, imageFiles, imagePrompt, MAX_IMAGES, MAX_IMAGE_TOTAL_BYTES, validateImage } from './terminal/upload'
  import { rememberUpload } from './terminal/thumbs'
- import { MAX_PROMPT_BYTES, cleanModel, notStartedText, folderChoices, launchSentence, modelSuggestions, preselect, refusalField, refusalText, rekey, promptTitle, titleOriginFor, titleFor, toolChoices, toolName, validateDir, validateModel, validatePrompt } from './agentLaunch'
+ import { MAX_PROMPT_BYTES, cleanModel, holdEffort, notStartedText, folderChoices, launchSentence, modelSuggestions, preselect, refusalField, refusalText, rekey, promptTitle, titleOriginFor, titleFor, toolChoices, toolName, validateDir, validateModel, validatePrompt } from './agentLaunch'
  import { projectSlug } from './launchBar'
  import { chatNeedsTrust, chatToolName, structuredAgent } from './terminal/api'
  import { codexModesPredate2x } from './launch/yoloWording'
@@ -110,6 +111,8 @@
  // svelte-ignore state_referenced_locally
  let explicitTool = $state(CATALOGUE.some(agent => agent.id === initialAgent) ? initialAgent : '')
  let explicitModel = $state(false), explicitEffort = $state(false)
+ // A thinking level the chat could not take, set aside so a switch back to the TUI can restore it.
+ let heldEffort = ''
  // The Cline billing source: the person's own choice (an empty one is Cline's own), kept apart from the saved default.
  let sourceChoice = $state(''), explicitSource = $state(false)
  let attempted = $state(false), busy = $state(false), message = $state(''), failed = $state(false)
@@ -160,9 +163,10 @@
  })
  const signInHint = $derived(machine && signIns?.agentId === machine.agentId && chosenTool ? startHint(accountFor(signIns.answer, chosenTool), toolName(chosenTool), machine.host) : '')
  const availableAgents = $derived(choices.filter(c => c.available).map(c => c.id))
- // A Cline chat on a machine that negotiated acp-provider-v1 can start on a chosen billing source. The default model follows
- // the saved default source, so the chosen source feeds the defaults below.
- const sourceShown = $derived(chosenTool === 'cline' && structured && !!machine?.capabilities?.acpProvider)
+ // A Cline chat on a machine that negotiated acp-provider-v1, or its TUI on one that negotiated terminal-provider-v1, can
+ // start on a chosen billing source. The default model follows the saved default source, so the chosen source feeds the
+ // defaults below.
+ const sourceShown = $derived(chosenTool === 'cline' && !!(structured ? machine?.capabilities?.acpProvider : machine?.capabilities?.terminalProvider))
  // A source reet has no label for still applies: a chat's star saves whatever id Cline reports, and this dialog cannot know
  // what the machine's Cline offers, so a saved id is shown as given. Cline's own refusal at launch is the one that says no.
  const sourceOffered = $derived(sourceOptions({ saved: accountDefaults?.defaultClineSource ?? '' }))
@@ -197,7 +201,7 @@
    const next = rekey({ key: choiceKey, model: modelChoice, folder: folderChoice, effort }, key, { model: defaults.model, effort: defaults.effort })
    if (next.key === choiceKey) return
    choiceKey = next.key
-   explicitModel = false; explicitEffort = false; explicitSource = false; sourceChoice = ''
+   explicitModel = false; explicitEffort = false; explicitSource = false; sourceChoice = ''; heldEffort = ''
  modelChoice = next.model; effort = next.effort ?? ''; folderChoice = next.folder; modelOther = ''; typedDir = ''; browseOpen = false
    tool = defaults.agent
   })
@@ -219,9 +223,12 @@
  const effortError = $derived(effort && !effortOptions.includes(effort) ? 'Choose an effort offered by this machine, or Agent default.' : '')
  const effortHint = $derived(effortHelp(chosenTool, machine?.capabilities, structured))
  // A chat takes an effort only when this agent's descriptor offers it. Cline's chat offers no effort, so switching to Gaffer
- // clears its terminal thinking choice rather than blocking Start with an option the chat does not have.
+ // clears its terminal thinking choice rather than blocking Start with an option the chat does not have. The level is held
+ // aside, and comes back when the person switches to the TUI again, unless they chose another effort or agent meanwhile.
  $effect(() => {
-  if (structured && effort && !effortOptions.includes(effort)) effort = ''
+  const next = holdEffort(heldEffort, effort, structured, effortOptions)
+  heldEffort = next.held
+  if (next.effort !== effort) effort = next.effort
  })
  const chatCapable = $derived(!!structuredAgent(machine?.capabilities, chosenTool))
  // OpenCode is a chat by default when the machine offers ACP; the checkbox is
@@ -352,7 +359,8 @@
  function cancelYolo() { yoloOpen = false; yoloChosen = false; void focusAfter(() => yoloRadio) }
  function startYolo() { if (!yoloCanStart(yoloGateList)) return; yoloChosen = true; yoloOpen = false; edited() }
  // While a request is held, the line says what was asked for, not what the current machine list would offer.
- const sentence = $derived(operation ? launchSentence(operation.launch.tool, operation.launch.dir ?? '', operation.host, !!operation.launch.prompt, !!operation.launch.structured, operation.launch.provider ?? '') : machine && chosenTool ? launchSentence(chosenTool, dir, machine.host, prompt !== '', structured, launchSource(chosenTool, structured, machine.capabilities, chosenSource)) : '')
+ const launchProvider = $derived(launchSource(chosenTool, structured, machine?.capabilities, chosenSource) || terminalSource(chosenTool, structured, machine?.capabilities, chosenSource))
+ const sentence = $derived(operation ? launchSentence(operation.launch.tool, operation.launch.dir ?? '', operation.host, !!operation.launch.prompt, !!operation.launch.structured, operation.launch.provider ?? '') : machine && chosenTool ? launchSentence(chosenTool, dir, machine.host, prompt !== '', structured, launchProvider) : '')
 
  // The machine's list follows the machine and agent. A read failure is a status line: suggestions, Other and Start stay.
  function failedModels(tool: string, sentence: string, previous: MachineModels | null): MachineModels {
@@ -483,16 +491,17 @@
  async function applyPromptSuggestions(item: TerminalPrompt, unresolved: string[]) {
   // A model or effort the person chose also belongs to their current agent.
   // Switching it implicitly would let the rekey erase those explicit choices.
-  if (item.tool && !explicitTool && !explicitModel && !explicitEffort && availableAgents.includes(item.tool)) {
-   explicitTool = item.tool
+  const wanted = suggestedAgent(item, { agent: !!explicitTool, model: explicitModel, effort: explicitEffort }, availableAgents)
+  if (wanted) {
+   explicitTool = wanted
    // The agent rekey resets its dependent defaults. Apply template defaults
    // after that reset, using the resolved agent rather than the previous one.
    await tick()
   }
   if (locked) return
-  const agent = chosenTool
-  if (item.model && !explicitModel && (!item.tool || item.tool === agent)) { explicitModel = true; modelChoice = item.model; modelOther = '' }
-  if (item.effort && !explicitEffort && (!item.tool || item.tool === agent) && effortOptions.includes(item.effort)) { explicitEffort = true; effort = item.effort }
+  const next = suggestedOptions(item, chosenTool, { model: explicitModel, effort: explicitEffort }, effortOptions)
+  if (next.model) { explicitModel = true; modelChoice = next.model; modelOther = '' }
+  if (next.effort) { explicitEffort = true; effort = next.effort }
   if (unresolved.length) {
    failed = false
    message = `Inserted “${item.title}”. ${unresolved.join(', ')} ${unresolved.length === 1 ? 'was' : 'were'} not known here, so ${unresolved.length === 1 ? 'it stays' : 'they stay'} as written.`
@@ -646,8 +655,7 @@
    if (structured) { launch.structured = true; if (chatNeedsTrust(chosenTool)) launch.trust = true }
    if (model) launch.model = model
    if (effort) launch.effort = effort as NonNullable<LaunchRequest['effort']>
-   const provider = launchSource(chosenTool, structured, machine?.capabilities, chosenSource)
-   if (provider) launch.provider = provider
+   if (launchProvider) launch.provider = launchProvider
    if (dir) launch.dir = dir
    if (prompt) launch.prompt = prompt
    if (yoloChosen && !yoloWhy) launch.yolo = true
@@ -952,7 +960,7 @@
    {#if structured || effortOptions.length > 1 || effort}
     <div class="field">
      <label for={`${id}-effort`}>{structured ? 'Effort' : 'Thinking'}</label>
-     <select id={`${id}-effort`} bind:this={effortSelect} bind:value={effort} onchange={() => { explicitEffort = true; edited() }} disabled={!chosenTool || effortOptions.length < 2 && !effort}>
+     <select id={`${id}-effort`} bind:this={effortSelect} bind:value={effort} onchange={() => { explicitEffort = true; heldEffort = ''; edited() }} disabled={!chosenTool || effortOptions.length < 2 && !effort}>
       {#if effortError}<option value={effort} disabled>{effort} — unavailable</option>{/if}
       {#each effortOptions as value (value || 'default')}<option value={value}>{value || 'Agent default'}</option>{/each}
      </select>

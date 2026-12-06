@@ -281,6 +281,9 @@ try {
   const app = await workspace(), { page, box } = app
   page.setDefaultTimeout(7000)
   await page.screenshot({ path: '../work/screenshots/session-board-desktop.png', fullPage: true })
+  // A card for a session in an agent's own terminal says so beside its project; a saved draft is not a session and says nothing.
+  await expect(page.locator('.session-card').filter({ hasText: 'Build a faster project picker' }).locator('.card-top .iface')).toHaveText('Terminal')
+  await expect(page.locator('.session-card').filter({ hasText: 'Give the settings page a proper polish' }).locator('.iface')).toHaveCount(0)
   // Cards open from their core details: the saved prompt or branch waits behind Details, and closes again.
   const detailCard = page.locator('.session-card').filter({ hasText: 'Give the settings page a proper polish' })
   const showDetails = detailCard.getByRole('button', { name: 'Show details for Give the settings page a proper polish', exact: true })

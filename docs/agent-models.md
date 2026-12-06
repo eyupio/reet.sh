@@ -26,7 +26,7 @@ command is not run because it may print provider settings. A request for GitHub 
 models is sent only to a machine that lists the tool; any other machine is answered
 `not_installed` by the controller, because a connector that predates the `copilot`
 id would refuse the request and drop its connection. Disabled presets (Pi,
-Cursor) never list. A machine with the token but not an installed binary answers
+Cursor Agent) never list. A machine with the token but not an installed binary answers
 `not_installed`.
 
 The parser rejects the whole output if it contains a control byte or ESC, drops
@@ -134,8 +134,16 @@ reason, sentence}`; the browser adds the relative age.
   a project or the account names another model; the effort saved beside it is
   applied the same way, and where none is saved the project and account efforts
   still fill it in. The server stores and validates
-  these values but never substitutes one into a launch; what the browser sends
-  is what runs.
+  these values and substitutes none into a launch from the browser: what the
+  browser sends is what runs. The exception is a Factory stage (a start from the
+  Factory page, a work order or MCP, an added pipeline, a stage changed later)
+  that names no model or effort: the server gives it the favourite marked as its
+  agent's default, and the effort saved beside it only where the machine's last
+  report lists that effort for the agent's chat. What a stage names wins. A Cline
+  model belongs to a billing source, so with a source saved the starred model is
+  filled only for a stage that runs on that source (an MCP start names none). A
+  stage that already has a recorded model is not rewritten; a stage changed later
+  is filled.
 
 API:
 

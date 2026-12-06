@@ -38,6 +38,11 @@ test('the state of each kind of pane', () => {
     ['a reopen found the machine removed', [pane(), session({ state: 'lost' }), online, fine, 'machineGone'], 'machineGone'],
     ['a pane never started', [pane({ session: '' }), undefined, online, fine], 'empty'],
     ['an ended shell on a machine without desk shells is still ended', [pane(), session({ state: 'exited' }), { online: true, deskShell: false }, fine], 'ended'],
+    ['a running session that is a chat now', [pane({ kind: 'agent' }), session({ tool: 'opencode', structured: true }), online, fine], 'chat'],
+    ['a chat wins over a failure kept from before', [pane({ kind: 'agent' }), session({ tool: 'opencode', structured: true }), online, fine, 'folderGone'], 'chat'],
+    ['a chat whose machine is offline is still a chat', [pane({ kind: 'agent' }), session({ tool: 'opencode', structured: true }), { online: false, deskShell: true }, fine], 'chat'],
+    ['a chat that ended is an ended agent, as before', [pane({ kind: 'agent' }), session({ state: 'exited', tool: 'opencode', structured: true }), online, fine], 'agentEnded'],
+    ['a session that is a terminal again is live', [pane({ kind: 'agent' }), session({ tool: 'opencode', structured: false }), online, fine], 'live'],
     ['a live pane on an older machine is still live', [pane(), session(), { online: true, deskShell: false }, fine], 'live'],
   ]
   for (const [name, args, want] of cases) assert.equal(p.paneState(...args), want, name)
@@ -56,6 +61,7 @@ test('each card has its tag, heading and main action', () => {
     ['reconnecting', ctx(), 'Reconnecting', 'The connection to this shell was interrupted.', 'reet keeps trying; nothing you typed is resent.', ['Retry now']],
     ['machineOffline', ctx(), 'Machine offline', 'studio is not reporting.', 'The shell may still be running there. Nothing you typed is resent.', ['Retry now']],
     ['elsewhere', ctx(), 'Open elsewhere', 'This terminal is open in another window.', 'A terminal has one keyboard at a time.', ['Use it here']],
+    ['chat', ctx({ agent: 'OpenCode' }), 'Chat', 'OpenCode is a chat now.', 'A desk pane shows a terminal. Open the chat in Sessions, or switch it back to its terminal there.', ['Open the chat', 'Close pane']],
     ['agentEnded', ctx({ canContinue: true, dir: '~/app' }), 'Agent ended', 'Claude Code finished in this pane.', 'Continue the same conversation, or start a plain shell in ~/app.', ['Continue', 'Start a shell here']],
     ['agentEnded', ctx({ dir: '~/app' }), 'Agent ended', 'Claude Code finished in this pane.', 'Start a plain shell in ~/app.', ['Start a shell here']],
     ['agentLost', ctx({ canContinue: true, dir: '~/app' }), 'Lost', 'studio restarted, so this shell was lost.', 'Continue the same conversation, or start a plain shell in ~/app.', ['Continue', 'Start a shell here']],

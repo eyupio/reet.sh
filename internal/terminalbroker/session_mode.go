@@ -92,7 +92,9 @@ func (b *Broker) releaseSwitch(uid int64, session string) {
 }
 
 // chatBusy reports whether the controller's ring for a chat shows a running
-// turn, a pending approval or a waiting question.
+// turn, a pending approval or a waiting question. Work an ended turn left
+// running does not count and does not refuse the switch: the web client's
+// switch dialog says it will stop, and the controller requires no confirmation.
 func (b *Broker) chatBusy(uid int64, session string) bool {
 	b.mu.Lock()
 	l := b.chats[chatKey{uid, session}]
@@ -203,6 +205,9 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	// conflict even when the earlier switch succeeded.
 	reply, err := p.callWithin(ctx, terminalproto.Message{RequestID: ID(), SessionID: session, Body: &in}, sessionModeCallTimeout)
 	if err == nil {
+		// Set while the slot is held: a report the observation loop or Receive reads after the slot is
+		// released, but which came before this answer, says what the session was and undoes nothing.
+		p.fence(session)
 		if changed, ok := reply.Body.(*terminalproto.SessionChanged); ok && !changed.State.ReservesQuota() {
 			// The machine says the session is gone: record it as the
 			// observation loop would.
@@ -370,7 +375,14 @@ func (p *Peer) adoptSessionMode(s store.TerminalSession, observed terminalproto.
 // machine runs the chat. Closed rows and the stored id are never touched, and
 // nothing is adopted while a switch of the session is in flight.
 func (p *Peer) adoptLateChat(session string, changed *terminalproto.SessionChanged) {
-	if changed.State != terminalproto.Running || changed.ACPSessionID == "" {
+	p.adoptLateChatAt(session, changed, 0)
+}
+
+// adoptLateChatAt is adoptLateChat for a report read when arrived was at; one
+// read before this controller's own switch of the session was answered is
+// older than the switch and changes nothing (fence).
+func (p *Peer) adoptLateChatAt(session string, changed *terminalproto.SessionChanged, at int64) {
+	if changed.State != terminalproto.Running || changed.ACPSessionID == "" || p.fenced(session, at) {
 		return
 	}
 	if p.b.switchInFlight(p.key.uid, session) {
@@ -399,6 +411,64 @@ func (p *Peer) adoptLateChat(session string, changed *terminalproto.SessionChang
 	// The ring first: a reader that sees the row as a chat must find its ring, and the store write is slow.
 	p.b.restoreSwitchedChat(p.key.uid, s)
 	p.b.resetSwitchedAgentMode(p.key.uid, s)
+}
+
+// adoptLateTerminal settles a chat row the machine reports running with no
+// agent session id, on a connection that negotiated session-mode-v1 and
+// acp-history-v1: a chat there always reports its id, so the machine runs the
+// agent's TUI (a switch to it answered late, or a restart that kept the TUI a
+// cut-short switch had started). The reconcile applies the same rule
+// (adoptSessionMode). Closed rows and the stored id are never touched, and
+// nothing is changed while a switch of the session is in flight.
+func (p *Peer) adoptLateTerminal(session string, changed *terminalproto.SessionChanged) {
+	p.adoptLateTerminalAt(session, changed, 0)
+}
+
+// adoptLateTerminalAt is adoptLateTerminal for a report read when arrived was
+// at, under the same fence as adoptLateChatAt.
+func (p *Peer) adoptLateTerminalAt(session string, changed *terminalproto.SessionChanged, at int64) {
+	// A shell's every report comes here: one with no chat ring is no chat row's, and costs no read.
+	if changed.State != terminalproto.Running || changed.ACPSessionID != "" || !p.b.chatExists(p.key.uid, session) || p.b.switchInFlight(p.key.uid, session) || p.fenced(session, at) {
+		return
+	}
+	s, err := p.b.st.TerminalSessionFor(p.key.uid, session)
+	if err != nil || s.AgentID != p.key.agent || s.State != terminalproto.Running || !s.Structured || s.ACPSessionID == "" {
+		return
+	}
+	caps, err := p.b.st.RemoteCapabilitiesFor(p.key.uid, p.key.agent)
+	if err != nil || caps.Generation != p.Generation || !caps.Capabilities.SessionMode || !caps.Capabilities.ACPHistory {
+		return
+	}
+	if p.b.st.SetTerminalStructuredFor(p.key.uid, session, false) != nil {
+		return
+	}
+	p.b.closeChat(p.key.uid, session)
+}
+
+// fence marks the session as switched by this controller now: every report
+// read so far is older than the switch.
+func (p *Peer) fence(session string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.fences == nil {
+		p.fences = map[string]int64{}
+	}
+	p.fences[session] = p.arrived.Load()
+}
+
+// fenced reports whether a report read when arrived was at is older than this
+// controller's last switch of the session.
+func (p *Peer) fenced(session string, at int64) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	fence, ok := p.fences[session]
+	return ok && at <= fence
+}
+
+func (p *Peer) dropFence(session string) {
+	p.mu.Lock()
+	delete(p.fences, session)
+	p.mu.Unlock()
 }
 
 // resetSwitchedAgentMode stores the mode a chat opened by a switch really

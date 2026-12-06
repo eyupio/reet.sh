@@ -126,7 +126,7 @@
   const card = $derived(drawn && template ? { ...drawn, actions: drawn.actions.filter(a => !STARTS.has(a.kind)) } : drawn)
   const note = $derived(paneNote(pane, shown, machine ? { deskShell } : undefined))
   const status = $derived(session && mounted ? sessionStatus(session) : undefined)
-  const WORDS: Record<PaneState, string> = { live: 'Running', reconnecting: 'Reconnecting', machineOffline: 'Machine offline', elsewhere: 'Elsewhere', ended: 'Ended', lost: 'Lost', agentEnded: 'Ended', agentLost: 'Lost', folderGone: 'Folder gone', folderUnavailable: 'Folder unavailable', limit: 'At the limit', machineGone: 'Machine removed', projectsUnread: 'Not continued', empty: 'Not started' }
+  const WORDS: Record<PaneState, string> = { live: 'Running', chat: 'Chat', reconnecting: 'Reconnecting', machineOffline: 'Machine offline', elsewhere: 'Elsewhere', ended: 'Ended', lost: 'Lost', agentEnded: 'Ended', agentLost: 'Lost', folderGone: 'Folder gone', folderUnavailable: 'Folder unavailable', limit: 'At the limit', machineGone: 'Machine removed', projectsUnread: 'Not continued', empty: 'Not started' }
   const held = $derived(!!session && shown === 'live' && heldWork(session))
   const stopped = $derived(!!session && shown === 'live' && stoppedWaiting(session))
   const word = $derived(shown === 'live' && status && !(status === 'working' && !session?.tool) ? statusLabel(status, held, stopped) : WORDS[shown])
@@ -233,6 +233,7 @@
     // A machine that did not answer a reopen: Retry now asks again.
     else if (kind === 'retry') onreopen?.('again')
     else if (kind === 'close') onclose()
+    else if (kind === 'openChat') { if (session) location.assign(sessionHref(session)) }
     else onreopen?.(kind)
   }
 </script>

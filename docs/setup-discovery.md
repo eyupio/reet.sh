@@ -26,7 +26,7 @@ inspected implicitly just because the command runs inside one.
 | Codex | `codex` | `~/.codex`, `~/.codex/AGENTS.md` | `.codex`, shared `AGENTS.md` |
 | OpenCode | `opencode` | `~/.config/opencode`, `~/.config/opencode/AGENTS.md` | `.opencode`, `opencode.json`, `opencode.jsonc` |
 | Pi | `pi` | `~/.pi/agent`, `~/.pi/agent/AGENTS.md` | `.pi` |
-| Cursor | `cursor` | `~/.cursor` | `.cursor`, `.cursorrules` |
+| Cursor Agent | `cursor` | `~/.cursor` | `.cursor`, `.cursorrules` |
 
 Skill folders are not Setup locations. Skills come from your reet library, which puts every Active skill on
 every machine, so a Setup neither captures nor restores them.
@@ -112,7 +112,7 @@ capability becomes `metadata_and_config_summary`; backup and restore remain
 | Codex | `config.toml` under discovered global/project config directories | TOML settings and `mcp_servers` |
 | OpenCode | `opencode.json` / `opencode.jsonc` under discovered config directories and project root; explicit `OPENCODE_CONFIG` | JSON/JSONC settings and `mcp` |
 | Pi | `settings.json` under discovered global/project config directories | Selected settings; no built-in MCP parser claimed |
-| Cursor | `mcp.json` under discovered global/project config directories | `mcpServers` |
+| Cursor Agent | `mcp.json` under discovered global/project config directories | `mcpServers` |
 
 Path overrides from discovery are honoured. No directory walking, nested project
 config evaluation, include expansion, shell evaluation, network calls or provider
@@ -676,7 +676,7 @@ package managers, lifecycle scripts or network requests. It is independent of
 configuration reads and version probes; the default metadata-only scan is unchanged.
 Reports use schema v2, `installation_inspection: true`, and a separate `installation`
 observation per agent. The installation capability is `local_node_package_evidence`
-for the four supported adapters and `not_supported` for Cursor.
+for the four supported adapters and `not_supported` for Cursor Agent.
 
 | Agent | Recognised package name |
 | --- | --- |

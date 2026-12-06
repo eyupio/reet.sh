@@ -13,6 +13,7 @@ const {
   providerOf, dedupeModels, recentModels, modelOptions, resolveLaunchDefaults,
   modelStatus, formatAge, effortChoices, moveFavourite, favouriteKey, starLabel, defaultLabel,
 } = await import(asURL(modelSource))
+const { CATALOGUE } = await import(catalogue)
 const terminal = await import(asURL(compile('./terminal/api.ts').replace("from '../projects'", `from '${asURL('export {}')}'`)))
 const api = await import(asURL(compile('./api.ts').replace("from './inflight'", `from '${asURL(compile('./inflight.ts'))}'`)))
 const launchOptions = await import(asURL(compile('./terminal/launchOptions.ts')
@@ -517,4 +518,14 @@ test('the default model follows the saved Cline source', () => {
   assert.equal(resolveLaunchDefaults({ explicitAgent: 'cline', account: withModel, chosenSource: 'cline-pass', availableAgents: ['cline'] }).model, 'm/acct')
   // Another agent's model is never touched by a Cline source.
   assert.equal(resolveLaunchDefaults({ explicitAgent: 'codex', account: { defaultTool: 'codex', defaultModel: 'm/codex', defaultClineSource: 'cline-pass' }, chosenSource: 'cline', availableAgents: ['codex'] }).model, 'm/codex')
+})
+
+// The captured Claude Code help (internal/terminalhost/testdata/help/claude.txt) names fable, opus and sonnet as the aliases for
+// the latest models. The suggestions follow what the repository measured.
+test('Claude Code suggests every model alias its own help names', () => {
+  const help = readFileSync(new URL('../../../internal/terminalhost/testdata/help/claude.txt', import.meta.url), 'utf8')
+  const named = [...help.match(/--model <model>[^]*?full name\./)[0].matchAll(/'([a-z]+)'/g)].map(m => m[1])
+  assert.deepEqual(named, ['fable', 'opus', 'sonnet'])
+  const suggested = CATALOGUE.find(agent => agent.id === 'claude').models
+  for (const alias of named) assert.ok(suggested.includes(alias), `${alias} is not suggested`)
 })

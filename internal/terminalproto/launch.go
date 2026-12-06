@@ -144,7 +144,7 @@ func (c Create) validLaunch() bool {
 	if c.Tool == "" {
 		return c.Model == "" && (c.Dir == "" || validDir(c.Dir)) && c.Prompt == "" && c.Effort == "" && c.Provider == "" && !c.Yolo && !c.Resume
 	}
-	if c.Provider != "" && !(ToolTakesProvider(c.Tool) && c.Structured && validModel(c.Provider)) {
+	if c.Provider != "" && !(validModel(c.Provider) && (c.Structured && ToolTakesProvider(c.Tool) || !c.Structured && ToolTakesTerminalProvider(c.Tool))) {
 		return false
 	}
 	validEffort := ValidEffort(c.Effort)

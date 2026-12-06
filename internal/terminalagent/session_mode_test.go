@@ -38,6 +38,8 @@ type fakeShells struct {
 	// forgetGate, when set, holds Forget (after End) until it is closed.
 	forgetGate    chan struct{}
 	forgetEntered chan struct{}
+	// reconcileErr is what Reconcile answers, as a tmux server that is not running.
+	reconcileErr error
 }
 
 func newFakeShells() *fakeShells {
@@ -105,6 +107,13 @@ func (f *fakeShells) Forget(_ context.Context, sessionID string) error {
 	}
 	delete(f.sessions, sessionID)
 	return nil
+}
+
+// Reconcile answers reconcileErr: the fake's states are already what tmux shows.
+func (f *fakeShells) Reconcile(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reconcileErr
 }
 
 // PaneProcesses reports no processes: a fake terminal has none to wait for.
@@ -253,6 +262,25 @@ func TestSwapRefusedWhileTurnRunning(t *testing.T) {
 	}
 	if s, ok := h.snapshot(swapSession); !ok || s.State != terminalproto.Running {
 		t.Fatal("the chat was disturbed")
+	}
+}
+
+// Work an ended turn left running does not hold a swap back: the person was told it will stop and confirmed.
+func TestSwapGoesThroughWhileTheEndedTurnLeftWorkRunning(t *testing.T) {
+	h, proc, _ := testChatHost(t)
+	sw, shells := openSwapChat(t, h)
+	held := &heldChat{fakeChat: proc, held: 1}
+	h.sup.mu.Lock()
+	h.sup.sessions[swapSession].process = held
+	h.sup.mu.Unlock()
+	if !h.idle(swapSession) {
+		t.Fatal("a chat holding work its turn left running reads as busy")
+	}
+	if _, err := sw.swap(t.Context(), "request-swap-000001", swapSession, toTerminal(h.sup.opts.Home)); err != nil {
+		t.Fatalf("swap over held work: %v", err)
+	}
+	if shells.createCount() != 1 {
+		t.Fatal("no terminal was started")
 	}
 }
 

@@ -664,6 +664,9 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	if err != nil {
 		return o, false, err
 	}
+	if err = s.presetStages(uid, project.Host, sessions); err != nil {
+		return o, false, err
+	}
 	if in.Crew != nil {
 		// Chosen by the outcome's own crew, not the account's: such stages keep their tier when sent back.
 		for i := range sessions {

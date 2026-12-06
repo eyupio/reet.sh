@@ -524,3 +524,28 @@ func TestACPCommandsCapabilityNeedsLiveControlsAndItsFeature(t *testing.T) {
 		t.Fatal("commands feature survived a reconnect to an older controller")
 	}
 }
+
+// A terminal launch carries a source only to a controller that offered terminal-provider-v1, and only on agents-v2: the
+// machine claims the capability and passes the feature on to its dispatcher on those terms alone.
+func TestTerminalProviderIsClaimedOnlyWhereTheControllerOffersIt(t *testing.T) {
+	cfg := AgentConfig{TerminalSession: testTerminalFactory, LaunchTools: func() []string { return []string{"cline"} }}
+	base := terminalproto.LaunchFeature + "," + terminalproto.AgentsFeature
+	for _, tc := range []struct {
+		advertised string
+		want       bool
+	}{
+		{base, false},
+		{base + "," + terminalproto.ACPProviderFeature, false},
+		{terminalproto.LaunchFeature + "," + terminalproto.TerminalProviderFeature, false},
+		{base + "," + terminalproto.TerminalProviderFeature, true},
+	} {
+		negotiateFeatures(&cfg, tc.advertised)
+		caps := capabilitiesFor(cfg, true, terminalproto.Ready)
+		if caps.TerminalProvider != tc.want || terminalproto.SupportsTerminalProvider(terminalFeatures(cfg)) != tc.want {
+			t.Fatalf("advertised %q: capability %v, passed on %v, want %v", tc.advertised, caps.TerminalProvider, terminalproto.SupportsTerminalProvider(terminalFeatures(cfg)), tc.want)
+		}
+		if err := caps.ValidateFor(tc.advertised); err != nil {
+			t.Fatalf("advertised %q: %v", tc.advertised, err)
+		}
+	}
+}

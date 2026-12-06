@@ -65,6 +65,12 @@ func (s *Service) SetPipelineStage(uid int64, id, key string, index int, worker 
 	if err = stageWorkerRefusal(current, worker.Tool); err != nil {
 		return outcomeView(current), err
 	}
+	// An agent chosen with no model starts on its default, as a planned stage does.
+	d, err := s.launchDefaultsFor(uid, current.AgentID)
+	if err != nil {
+		return current, err
+	}
+	worker.Model, worker.Effort = d.fill(worker.Tool, worker.Model, worker.Effort, worker.Provider)
 	dropEffort, instead := s.effortNotReported(uid, current.AgentID, worker.Tool, worker.Effort)
 	found, refused, archived := false, error(nil), false
 	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
@@ -162,6 +168,12 @@ func (s *Service) AddPipelineStage(uid int64, id, key, kind string, worker Stage
 	if err = stageWorkerRefusal(current, worker.Tool); err != nil {
 		return outcomeView(current), err
 	}
+	// An agent chosen with no model starts on its default, as a planned stage does.
+	d, err := s.launchDefaultsFor(uid, current.AgentID)
+	if err != nil {
+		return current, err
+	}
+	worker.Model, worker.Effort = d.fill(worker.Tool, worker.Model, worker.Effort, worker.Provider)
 	dropEffort, instead := s.effortNotReported(uid, current.AgentID, worker.Tool, worker.Effort)
 	first, err := newChatID()
 	if err != nil {

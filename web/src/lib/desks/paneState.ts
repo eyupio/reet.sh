@@ -5,8 +5,8 @@
 import { hasHiddenChars, type TerminalSession } from '../terminal/api'
 import type { Pane } from './tree'
 
-export type PaneState = 'live' | 'reconnecting' | 'machineOffline' | 'elsewhere' | 'ended' | 'lost' | 'agentEnded' | 'agentLost' | 'folderGone' | 'folderUnavailable' | 'limit' | 'machineGone' | 'projectsUnread' | 'empty'
-export type PaneActionKind = 'reopen' | 'reopenHome' | 'continue' | 'start' | 'again' | 'takeover' | 'retry' | 'chooseFolder' | 'chooseMachine' | 'close'
+export type PaneState = 'live' | 'chat' | 'reconnecting' | 'machineOffline' | 'elsewhere' | 'ended' | 'lost' | 'agentEnded' | 'agentLost' | 'folderGone' | 'folderUnavailable' | 'limit' | 'machineGone' | 'projectsUnread' | 'empty'
+export type PaneActionKind = 'reopen' | 'reopenHome' | 'continue' | 'start' | 'again' | 'takeover' | 'openChat' | 'retry' | 'chooseFolder' | 'chooseMachine' | 'close'
 export type PaneAction = { label: string; kind: PaneActionKind }
 /** Why the last reopen of this pane was refused, kept by the screen until the next try. `offline`: the machine did not
  *  answer; `machineLimit` and `accountLimit`: the browser's own check of the session limits. */
@@ -23,6 +23,8 @@ export function paneState(pane: Pane, session: TerminalSession | undefined, mach
   if (!machine) return 'machineGone'
   // A running session wins over a failure kept from an earlier try: the pane has a shell again.
   if (pane.session && isRunning(session)) {
+    // A session switched back to its chat cannot be attached: a pane shows a terminal.
+    if (session?.structured) return 'chat'
     if (attach.conflict) return 'elsewhere'
     if (!machine.online) return 'machineOffline'
     if (attach.down) return 'reconnecting'
@@ -82,6 +84,7 @@ export const PANE_CARDS: Record<Exclude<PaneState, 'live'>, CardRow> = {
   reconnecting: { tag: 'Reconnecting', heading: () => 'The connection to this shell was interrupted.', body: () => 'reet keeps trying; nothing you typed is resent.', actions: () => [{ label: 'Retry now', kind: 'retry' }] },
   machineOffline: { tag: 'Machine offline', heading: c => `${where(c)} is not reporting.`, body: () => 'The shell may still be running there. Nothing you typed is resent.', actions: () => [{ label: 'Retry now', kind: 'retry' }] },
   elsewhere: { tag: 'Open elsewhere', heading: () => 'This terminal is open in another window.', body: () => 'A terminal has one keyboard at a time.', actions: () => [{ label: 'Use it here', kind: 'takeover' }] },
+  chat: { tag: 'Chat', heading: c => `${c.agent} is a chat now.`, body: () => 'A desk pane shows a terminal. Open the chat in Sessions, or switch it back to its terminal there.', actions: () => [{ label: 'Open the chat', kind: 'openChat' }, { label: 'Close pane', kind: 'close' }] },
   agentEnded: { tag: 'Agent ended', heading: c => `${c.agent} finished in this pane.`, body: agentBody, actions: agentActions },
   agentLost: { tag: 'Lost', heading: c => `${where(c)} restarted, so this shell was lost.`, body: agentBody, actions: agentActions },
   // Continue for an agent session in a project, when the projects could not be read: nothing was started without it.

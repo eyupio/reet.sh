@@ -9,12 +9,12 @@
   import { CATALOGUE, agentChoices } from '../catalogue'
   import { createFavouriteModels } from '../favouriteModels'
   import { defaultLabel, modelOptions, modelStatus, recentModels, starLabel, type MachineModels, type ModelFavourite } from '../models'
-  import { MAX_PROMPT_BYTES, cleanModel, modelSuggestions, notStartedText, refusalText, toolName, validateModel } from '../agentLaunch'
+  import { MAX_PROMPT_BYTES, cleanModel, holdEffort, modelSuggestions, notStartedText, refusalText, toolName, validateModel } from '../agentLaunch'
   import { baseKey, baseQuestion, type BaseLaunch } from '../baseGate'
   import { afterLaunch, baseFor, chatEffort, defaultTitle, effortsFor, initialChoice, runRefusalText, sentence, startable, startedLine, summary, toCreate, toSelectionRun, withAgent, withHome, withProject, withSelection, sendKey, yoloCanStart, yoloGates,
     type LaunchChoice, type LaunchCreate, type LaunchDefaults, type SelectionRunRequest, type SentencePart } from '../launchBar'
   import { createTerminal, getFolderProject, getSelectionRun, launchProgress, launchUpload, listBranches, machineModels, readiness, refreshMachineModels, refusalSentence, retrySelectionMember, sessionHref, startSelectionRun, TerminalError,
-    type BranchesResult, type FolderProject, type TerminalMachine, type TerminalSession } from '../terminal/api'
+    type BranchesResult, type FolderProject, type TerminalMachine, type TerminalPrompt, type TerminalSession } from '../terminal/api'
   import { formatImageSize, imageFiles, imagePrompt, MAX_IMAGES, MAX_IMAGE_TOTAL_BYTES, validateImage } from '../terminal/upload'
   import { rememberUpload } from '../terminal/thumbs'
   import { hostLabel, memberLine, runPending, STARTED_MEANS, type ProjectRun } from '../projects'
@@ -24,6 +24,7 @@
  import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
  import PromptPicker from '../prompts/PromptPicker.svelte'
  import { PromptMenu } from '../prompts/promptMenu.svelte'
+ import { suggestedAgent, suggestedOptions } from '../terminal/prompts'
  import { insertSkillPrompt } from '../skillPrompt'
   import YoloDialog from './YoloDialog.svelte'
   import LaunchRepoDialog from './LaunchRepoDialog.svelte'
@@ -79,6 +80,21 @@
   // Whether the person picked the model in this bar: an explicit model survives a project change for the same agent.
   let explicitModel = $state(false)
   let explicitEffort = $state(false)
+  // The agent the person picked in the bar (a project's own default is not a pick): a saved prompt's suggested agent leaves it alone.
+  let pickedAgent = ''
+  // A thinking level the chat could not take, set aside so a switch back to the terminal can restore it.
+  let heldEffort = ''
+  // What the held level belongs to: the same agent in the same projects and machine. Any other change forgets it, whichever
+  // way the project changed (the rail, an address, a removed project, a pick).
+  let heldFor = ''
+  // An agent picked belongs to the projects and machine it was picked for, as the held level does.
+  let pickedFor = ''
+  $effect(() => {
+    const where = choice ? `${choice.projectIds.join('\u0000')}\u0001${choice.homeMachine}` : ''
+    const key = choice ? `${where}\u0001${choice.agent}` : ''
+    if (key !== heldFor) { heldFor = key; heldEffort = '' }
+    if (where !== pickedFor) { pickedFor = where; pickedAgent = '' }
+  })
   let busy = $state(false), leaving = $state(false), message = $state(''), failed = $state(false)
   // How long the current start has been going, so a slow machine reads as working rather than stuck.
   const working = $derived(busy || leaving)
@@ -146,18 +162,29 @@
     failed = false
     void tick().then(() => { field?.focus(); field?.setSelectionRange(caret, caret) })
   }
-  function pickPrompt(result: { prompt: { title: string }; text: string; unresolved: string[] }) {
+  // A saved prompt's suggested agent, model and effort are set as the person's own picks are, by the Start dialog's rule.
+  function applyPromptSuggestions(item: TerminalPrompt) {
+    if (!choice || locked) return
+    const agent = suggestedAgent(item, { agent: pickedAgent === choice.agent, model: explicitModel, effort: explicitEffort }, optionsFor('agent').filter(o => !o.disabled).map(o => o.value))
+    if (agent) set('agent', agent)
+    const next = suggestedOptions(item, choice.agent, { model: explicitModel, effort: explicitEffort }, optionsFor('effort').map(o => o.value))
+    if (next.model) set('model', next.model)
+    if (next.effort) set('effort', next.effort)
+  }
+  function pickPrompt(result: { prompt: TerminalPrompt; text: string; unresolved: string[] }) {
     if (!choice) return
     const out = promptMenu.insert(choice.prompt, result.text, MAX_PROMPT_BYTES)
     if (!out) return
     if ('error' in out) { failed = true; message = out.error; return }
+    applyPromptSuggestions(result.prompt)
     promptText(out.draft, result.prompt.title, result.unresolved, out.caret)
   }
-  function usePromptFromPicker(result: { prompt: { title: string }; text: string; unresolved: string[] }) {
+  function usePromptFromPicker(result: { prompt: TerminalPrompt; text: string; unresolved: string[] }) {
     if (!choice) return
     const at = field?.selectionStart ?? choice.prompt.length, end = field?.selectionEnd ?? at
     const inserted = insertSkillPrompt(choice.prompt, result.text, at, end)
     if (new TextEncoder().encode(inserted.text).length > MAX_PROMPT_BYTES) { failed = true; message = `That prompt is too long for this bar. Keep it under ${MAX_PROMPT_BYTES.toLocaleString('en-GB')} bytes.`; return }
+    applyPromptSuggestions(result.prompt)
     promptText(inserted.text, result.prompt.title, result.unresolved, inserted.caret)
   }
   function typedPrompt(event: Event) {
@@ -563,14 +590,19 @@
     message = ''
     // A YOLO yes was given for one agent, in a chat or its terminal, in a worktree or the checkout: Start asks again.
     if (slot === 'agent' || slot === 'chat' || slot === 'worktree') yoloConfirmed = false
+    if (slot === 'agent' || slot === 'project' || slot === 'machine' || slot === 'effort') heldEffort = ''
     if (slot === 'agent') {
       const project = picked.length === 1 ? picked[0] : null
       explicitModel = false; explicitEffort = false
       choice = withAgent(choice, value, project, profile, { machines: machines ?? [], favourites })
+      pickedAgent = choice.agent
     } else if (slot === 'chat') {
       const next: LaunchChoice = { ...choice, chat: value === 'chat' }
       const host = picked.length === 1 ? picked[0].host : choice.homeMachine
-      choice = { ...next, effort: chatEffort(next, host, machines ?? []) }
+      // A level the chat cannot take is held, and the terminal gets it back.
+      const kept = holdEffort(heldEffort, choice.effort, next.chat === true, effortsFor(next, [host], machines ?? []))
+      heldEffort = kept.held
+      choice = { ...next, effort: kept.effort }
     }
     else if (slot === 'model') { explicitModel = true; choice = { ...choice, model: value } }
     else if (slot === 'project') {

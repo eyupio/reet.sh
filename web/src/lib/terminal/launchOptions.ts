@@ -38,6 +38,12 @@ export function launchSource(tool: string, structured: boolean, caps: Capabiliti
  return tool === 'cline' && structured && caps?.acpProvider === true ? source : ''
 }
 
+/** The source a Cline terminal session carries, only on a machine that negotiated terminal-provider-v1. Only the Start
+ * dialog offers it: the launch bar has no picker and a backlog item refuses a provider on anything but a chat. */
+export function terminalSource(tool: string, structured: boolean, caps: Capabilities | undefined, source: string): string {
+ return tool === 'cline' && !structured && caps?.terminalProvider === true ? source : ''
+}
+
 export function effortHelp(tool: string, caps: Capabilities | undefined, chat: boolean): string {
  if (!chat) return effortChoices(tool).length > 1 ? 'Use the agent default, or choose its thinking effort.' : 'This agent’s terminal interface uses its own effort.'
  if (!caps?.acpStartOptions) return 'Update reet on this machine to choose Gaffer effort before starting.'

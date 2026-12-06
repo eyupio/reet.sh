@@ -52,7 +52,10 @@ Each stage, and each part of a split stage, is one line: a mark, the agent, mode
 the choice came from. **✓** is ready, and says nothing more; **!** (**Look at**), **✕** (**Cannot start**) and **…**
 (**Reading**) carry their word. The source is your **Saved crew** for that tier, **Your choice** made in this dialog, or
 **Outcome's agent**, which is the outcome's own agent because no crew is saved for the tier or because the saved agent is
-not on this machine. A model or effort you left to the agent reads as a choice: **Agent's default model and effort**.
+not on this machine. A model or effort you left to the agent reads as a choice: **Agent's default model and effort**. It
+runs on the model you starred as that agent's default, and the effort saved beside it when the machine lists that effort
+for the agent's chat; where you starred none, it is the agent's own. A Cline model belongs to a billing source, so when
+you have saved a source the starred model is filled only for a stage that runs on that source.
 Under the line are the backups, folded until you open them:
 
 - **Backups: …**, in the order tried, with what each will do. It **can take over** when balancing can move a stage
@@ -161,7 +164,8 @@ Each member is `agent`, `agent/model` or `agent/model/effort`. A model may hold 
 `opencode/anthropic/claude-sonnet-4-5/high` is OpenCode on `anthropic/claude-sonnet-4-5` at high effort. With three or
 more parts the last is the effort only when it is one of the efforts agents offer (`low`, `medium`, `high`, `xhigh`,
 `max`, `ultra`; the crew list says which each agent has); with two, the second is always the model. `default` is never
-an effort: leave the effort out for the agent's own default. A last part that is not an effort is read as part of the
+an effort: leave the effort out, and the stage gets the effort saved beside the agent's starred default model when the
+machine lists it, else the agent's own. A last part that is not an effort is read as part of the
 model, so a mistyped effort such as `codex/gpt-6.1-sol/extreme` becomes the model `gpt-6.1-sol/extreme`: the check says so
 in its notes, with the line, for an agent whose efforts the crew list gives, and the start still goes ahead as written.
 An empty part between slashes is a problem with its line.
@@ -442,10 +446,12 @@ its pathway chose any, and who accepts a delivery that passes it: **Gaffer accep
 In Gaffer settings the choices are those of every machine on your account, since no one machine is in view:
 
 - **Agent**: every agent; one none of your machines can run says "(not on your machines)".
-- **Model**: every model your machines list for the agent, with **Agent's default model** and **Other…**. A saved
+- **Model**: every model your machines list for the agent, with **Agent's default model** (the one you starred for the
+  agent, else the agent's own; for Cline, with a billing source saved, only on that source) and **Other…**. A saved
   model none of them lists stays, with a line saying the stage stops if the agent does not offer it.
-- **Effort**: every level your machines report for the agent, and **Default effort**. An agent a machine runs that has
-  none, such as OpenCode, shows **No effort setting**. An agent none of your machines runs, or any agent when you have
+- **Effort**: every level your machines report for the agent, and **Default effort** (the effort saved beside that
+  starred model where the machine lists it, else the agent's own). An agent a machine runs that has none, such as
+  OpenCode, shows **No effort setting**. An agent none of your machines runs, or any agent when you have
   no machines, offers **Default effort**, low, medium and high. A saved level none of them offers stays, marked "(not
   offered by your machines)": the stage then starts on the nearest lower level the agent offers, or on its default.
 

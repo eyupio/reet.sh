@@ -53,7 +53,7 @@ func adapters() []adapter {
 			file("global", "instructions", ".pi/agent/AGENTS.md", "PI_CODING_AGENT_DIR", "AGENTS.md"),
 			directory("project", "configuration", ".pi", "", ""),
 		}},
-		{"cursor", "Cursor", "cursor", []locationSpec{
+		{"cursor", "Cursor Agent", "cursor", []locationSpec{
 			directory("global", "configuration", ".cursor", "", ""),
 			directory("project", "configuration", ".cursor", "", ""),
 			file("project", "instructions", ".cursorrules", "", ""),

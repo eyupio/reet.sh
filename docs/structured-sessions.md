@@ -636,6 +636,12 @@ When the shared terminal view is not available, the header's **Terminal** button
   `codex resume`, `opencode --session`, `cline --id`, `agy --conversation`).
 - **Idle only.** A chat with a running turn, an approval card or a question waiting does not switch: "Wait for the agent
   to finish or answer what it is asking." The controller refuses it too.
+- **Work a turn left running stops with the switch, and the dialog says so.** A chat whose turn has ended while work the
+  agent started is still running in the background (the adapter reports it as held work; the header says "In
+  background") can be switched, because the person can accept that the work stops. The dialog adds a first line: "3
+  tasks the agent started in the background are still running, and will stop." ("1 task ... is still running", and
+  "Work the agent started in the background is still running, and will stop." while the chat is not open and only the
+  list knows there is some). Nothing is refused for it: neither the controller nor the machine looks at held work.
 - **`session-mode-v1` machines only** (and, for any agent but OpenCode, `session-mode-agents-v1`, which a connector that
   can open that agent's terminal on a saved conversation negotiates). A connector that did not negotiate it, has no chat history for the agent, or
   cannot launch the agent in a terminal (it is not among its launch tools) is not asked: "Update reet on this
@@ -657,6 +663,25 @@ When the shared terminal view is not available, the header's **Terminal** button
   previous one and the switch reports "The session could not be switched. Try again, or end it and start a new
   session." When neither mode could be left running, the machine ends the session and the switch reports "The session
   could not be switched and has ended. Start a new session or continue it with history."
+- **A switch cut short by a restart leaves one of the two.** The machine marks the chat's restart record, with the
+  direction of the switch, before it stops either side, and clears the mark once the switch has settled. A mark that
+  cannot be saved stops the switch before anything is stopped ("The machine could not save a note of the switch, so
+  nothing was stopped. Check that its disk has room, then try again."). If reet on the machine stops in between (a
+  crash, an upgrade, a reboot), its next start settles the switch before it reopens any other chat: it keeps the agent's
+  TUI when tmux shows it still running, and otherwise opens the chat. A chat the switch was leaving comes back with the
+  usual "This chat was restored after reet restarted on the machine." notice. A chat the switch was opening from the TUI
+  says "reet restarted on the machine while this session was moving from the agent's TUI to Gaffer. It has opened here
+  as a chat." below its earlier messages. The machine tells the server of the chat before the agent replays them (on a
+  connection that attaches later, before anything else for that chat), and the server takes the session for a chat as
+  soon as it reads that, so the replay is kept. If the server still has an earlier report of that session waiting to be
+  read, it takes the session for a chat only after that report, and the replay can still be dropped; the conversation is
+  intact in the agent's own store. While tmux does not answer (after a reboot it may start after reet) the machine keeps
+  asking, with the session shown as it was: an end is sent once it answers, and a switch is refused as busy until then.
+  When the machine's record of terminals cannot be read at all, it asks for a minute, then leaves the chat closed until
+  its next start, at most three starts in all. It opens the chat without asking tmux only where no TUI can run: no
+  terminal set up, or no tmux installed and no tmux server running. Rarely, a session whose TUI was kept can still be
+  shown as a chat until the machine reconnects, if the server read the machine's list of sessions just before the TUI
+  was found running.
 - **Gaffer is as durable as any chat.** A session in the agent's TUI runs in tmux; once switched to Gaffer it is a chat
   like any other, so a restart of reet on the machine reopens it from its restart record (see
   [Recovery after a connector restart or reboot](#recovery-after-a-connector-restart-or-reboot)).

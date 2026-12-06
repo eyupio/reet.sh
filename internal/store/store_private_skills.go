@@ -117,7 +117,9 @@ func (s *Store) migratePrivateSkills() error {
 			}
 		}
 	}
-	return nil
+	// A bundle saved before the id matched the agent's own holds "agy".
+	_, err = s.db.Exec(`UPDATE private_skill_bundles SET application='antigravity' WHERE application='agy'`)
+	return err
 }
 func privateSkillRandomID() (string, error) {
 	var raw [16]byte
@@ -241,6 +243,24 @@ func validatePrivateSkill(in PrivateSkillWrite) (skillbundle.Manifest, error) {
 	return m, nil
 }
 
+// privateSkillFingerprint identifies a write, so a retried request is told from a different one reusing its id.
+func privateSkillFingerprint(id string, in PrivateSkillWrite, digest string) string {
+	data, _ := json.Marshal(struct {
+		Target, Name, Base, Digest string
+		Origin                     PrivateSkillOrigin
+	}{id, in.Name, *in.ExpectedBase, digest, in.Origin})
+	// Preserve the pre-Stage-2 skill fingerprint so existing receipt retries do
+	// not conflict merely because an additive type field was introduced.
+	if in.ItemType != LibrarySkill {
+		data, _ = json.Marshal(struct {
+			Legacy                        json.RawMessage
+			ItemType, Format, Application string
+		}{data, in.ItemType, in.Format, in.Application})
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 // SavePrivateSkillRevisionFor atomically creates an immutable revision and moves
 // only its owned bundle's head. A digest never identifies an account or revision.
 // Reusing an identical request returns its original receipt, even after later edits.
@@ -264,26 +284,25 @@ func (s *Store) savePrivateSkillRevisionWithReceipt(uid int64, id string, in Pri
 	if in.ItemType == "" {
 		in.ItemType = LibrarySkill
 	}
+	// "agy" is the id this field took for Antigravity before it matched the agent's own.
+	wasAgy := in.Application == "agy"
+	if wasAgy {
+		in.Application = "antigravity"
+	}
 	m, err := validatePrivateSkill(in)
 	if err != nil {
 		return out, err
 	}
 	manifest, _ := json.Marshal(m)
 	origin, _ := json.Marshal(in.Origin)
-	fingerprintData, _ := json.Marshal(struct {
-		Target, Name, Base, Digest string
-		Origin                     PrivateSkillOrigin
-	}{id, in.Name, *in.ExpectedBase, m.Digest, in.Origin})
-	// Preserve the pre-Stage-2 skill fingerprint so existing receipt retries do
-	// not conflict merely because an additive type field was introduced.
-	if in.ItemType != LibrarySkill {
-		fingerprintData, _ = json.Marshal(struct {
-			Legacy                        json.RawMessage
-			ItemType, Format, Application string
-		}{fingerprintData, in.ItemType, in.Format, in.Application})
+	fingerprint := privateSkillFingerprint(id, in, m.Digest)
+	// A request saved under "agy" before the change was fingerprinted with it; its retry is not a conflict.
+	oldFingerprint := fingerprint
+	if wasAgy {
+		old := in
+		old.Application = "agy"
+		oldFingerprint = privateSkillFingerprint(id, old, m.Digest)
 	}
-	fingerprintSum := sha256.Sum256(fingerprintData)
-	fingerprint := hex.EncodeToString(fingerprintSum[:])
 	err = s.withTx(func(tx *sql.Tx) error {
 		if err := privateSkillOwner(tx, uid); err != nil {
 			return err
@@ -296,7 +315,7 @@ func (s *Store) savePrivateSkillRevisionWithReceipt(uid int64, id string, in Pri
 		var priorBundle, priorRevision, priorFingerprint string
 		e := tx.QueryRow(`SELECT bundle_id,id,fingerprint FROM private_skill_revisions WHERE user_id=? AND request_id=?`, uid, in.RequestID).Scan(&priorBundle, &priorRevision, &priorFingerprint)
 		if e == nil {
-			if priorFingerprint != fingerprint {
+			if priorFingerprint != fingerprint && priorFingerprint != oldFingerprint {
 				return ErrPrivateSkillConflict
 			}
 			var err error

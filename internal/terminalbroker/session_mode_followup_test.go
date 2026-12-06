@@ -744,3 +744,196 @@ func TestSwitchCarriesTheSourceOnlyToTheChatOnAMachineThatKeepsIt(t *testing.T) 
 		})
 	}
 }
+
+// A machine that reopens a chat from the agent's TUI after a restart announces
+// it and replays its conversation straight away, on a link that may have just
+// attached. The announcement adopts the row before the next message is read,
+// so the replay lands in the chat; a chat event for a TUI it does not announce
+// is still dropped and makes no ring.
+func TestAnnouncedChatIsAdoptedBeforeItsReplay(t *testing.T) {
+	b, p, uid, agent, _ := switchFixture(t, true)
+	s := switchChat(t, b, uid, agent)
+	stray := switchChat(t, b, uid, agent)
+	for _, id := range []string{s.ID, stray.ID} {
+		if err := b.SwitchSessionMode(t.Context(), uid, id, terminalproto.SessionModeTerminal, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	receive(t, p, stray.ID, terminalproto.ACPEvent{Kind: "agent", MessageID: "msg_0", Text: "stray"})
+	if err := p.Receive(terminalproto.Message{Version: 1, RequestID: ID(), SessionID: s.ID, Generation: p.Generation,
+		Body: &terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: switchACPID}}); err != nil {
+		t.Fatal(err)
+	}
+	receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "agent", MessageID: "msg_1", Text: "earlier answer"})
+	snapshot, _, _, cancel := b.SubscribeChat(uid, s.ID)
+	cancel()
+	if len(snapshot) != 1 || snapshot[0].Text != "earlier answer" {
+		t.Fatalf("replay after the announcement: %+v", snapshot)
+	}
+	if !row(t, b, uid, s.ID).Structured {
+		t.Fatal("the announced chat's row is still a terminal")
+	}
+	if b.chatExists(uid, stray.ID) || row(t, b, uid, stray.ID).Structured {
+		t.Fatal("a chat event for a TUI made it a chat")
+	}
+}
+
+// The same on a connection that has just attached: the announcement and the
+// replay arrive before the controller has reconciled, and the reconcile that
+// follows keeps the replay.
+func TestAnnouncedChatOnANewConnectionKeepsItsReplay(t *testing.T) {
+	b, _, uid, agent, _ := switchFixture(t, true)
+	s := switchChat(t, b, uid, agent)
+	if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+		t.Fatal(err)
+	}
+	caps, err := b.st.RemoteCapabilitiesFor(uid, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := b.st.BeginRemoteConnectionFor(uid, agent, ID(), caps.Capabilities)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p *Peer
+	p, err = b.Connect(uid, agent, record.Generation, true, func(_ context.Context, m terminalproto.Message) error {
+		reply := m
+		switch m.Body.(type) {
+		case terminalproto.Reconcile, *terminalproto.Reconcile:
+			reply.Body = terminalproto.Reconcile{Complete: true, Sessions: []terminalproto.SessionSnapshot{
+				{ID: s.ID, Title: "Chat", State: terminalproto.Running, ACPSessionID: switchACPID}}}
+		default:
+			reply.Body = terminalproto.Result{Code: terminalproto.OK}
+		}
+		data, err := terminalproto.Encode(reply)
+		if err != nil {
+			return err
+		}
+		decoded, err := terminalproto.Decode(data)
+		if err != nil {
+			return err
+		}
+		return p.Receive(decoded)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Receive(terminalproto.Message{Version: 1, RequestID: ID(), SessionID: s.ID, Generation: p.Generation,
+		Body: &terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: switchACPID}}); err != nil {
+		t.Fatal(err)
+	}
+	receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "agent", MessageID: "msg_1", Text: "earlier answer"})
+	if err := p.Synchronize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _, _, cancel := b.SubscribeChat(uid, s.ID)
+	cancel()
+	if len(snapshot) != 1 || snapshot[0].Text != "earlier answer" {
+		t.Fatalf("replay on a new connection: %+v", snapshot)
+	}
+}
+
+// A machine restarted mid switch from a chat to its TUI reports the session as
+// the chat while it checks tmux. When it finds the TUI running it says so with
+// a running report that carries no agent session id: the row follows, as a
+// reconcile would make it, so it never shows a chat the machine does not run.
+func TestASettledSwitchThatKeepsTheTUIMakesTheRowATerminal(t *testing.T) {
+	b, p, uid, agent, machine := switchFixture(t, true)
+	s := switchChat(t, b, uid, agent)
+	machine.mu.Lock()
+	machine.sessions = []terminalproto.SessionSnapshot{{ID: s.ID, Title: "Chat", State: terminalproto.Running, ACPSessionID: switchACPID}}
+	machine.mu.Unlock()
+	if err := p.Synchronize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !row(t, b, uid, s.ID).Structured {
+		t.Fatal("the hidden switch was not reported as the chat")
+	}
+	if err := p.Receive(terminalproto.Message{Version: 1, RequestID: ID(), SessionID: s.ID, Generation: p.Generation,
+		Body: &terminalproto.SessionChanged{State: terminalproto.Running}}); err != nil {
+		t.Fatal(err)
+	}
+	if !eventually(t, func() bool { return !row(t, b, uid, s.ID).Structured }) {
+		t.Fatal("the row still shows a chat beside the TUI the machine kept")
+	}
+	if b.chatExists(uid, s.ID) {
+		t.Fatal("the chat's ring was left beside the TUI")
+	}
+	if got := row(t, b, uid, s.ID); got.ACPSessionID != switchACPID || got.State != terminalproto.Running {
+		t.Fatalf("row %+v", got)
+	}
+	// A later settle that finds the TUI gone reopens the chat and announces
+	// it: the row reported as a terminal becomes the chat again.
+	if err := p.Receive(terminalproto.Message{Version: 1, RequestID: ID(), SessionID: s.ID, Generation: p.Generation,
+		Body: &terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: switchACPID}}); err != nil {
+		t.Fatal(err)
+	}
+	if !row(t, b, uid, s.ID).Structured || !b.chatExists(uid, s.ID) {
+		t.Fatal("the reopened chat was not adopted")
+	}
+}
+
+// A report the machine sent before it answered a switch, and handled after the
+// switch changed the row, says what the session was, not what it is: it does
+// not undo the switch, in either direction.
+func TestAReportReceivedBeforeASwitchAnsweredDoesNotUndoIt(t *testing.T) {
+	t.Run("a TUI report after a switch to the chat", func(t *testing.T) {
+		b, p, uid, agent, _ := switchFixture(t, true)
+		s := switchChat(t, b, uid, agent)
+		if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+			t.Fatal(err)
+		}
+		before := p.arrived.Load()
+		if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeChat, true); err != nil {
+			t.Fatal(err)
+		}
+		receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "agent", MessageID: "msg_1", Text: "replayed answer"})
+		p.adoptLateTerminalAt(s.ID, &terminalproto.SessionChanged{State: terminalproto.Running, ActivityAt: time.Now().UnixMilli()}, before)
+		if !row(t, b, uid, s.ID).Structured || !b.chatExists(uid, s.ID) {
+			t.Fatal("a TUI report older than the switch turned the chat into a terminal")
+		}
+		snapshot, _, _, cancel := b.SubscribeChat(uid, s.ID)
+		cancel()
+		if len(snapshot) != 1 || snapshot[0].Text != "replayed answer" {
+			t.Fatalf("the chat's events: %+v", snapshot)
+		}
+	})
+	t.Run("a chat announcement after a switch to the TUI", func(t *testing.T) {
+		b, p, uid, agent, _ := switchFixture(t, true)
+		s := switchChat(t, b, uid, agent)
+		before := p.arrived.Load()
+		if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+			t.Fatal(err)
+		}
+		p.adoptLateChatAt(s.ID, &terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: switchACPID}, before)
+		if row(t, b, uid, s.ID).Structured || b.chatExists(uid, s.ID) {
+			t.Fatal("a chat report older than the switch turned the terminal back into a chat")
+		}
+	})
+}
+
+// The same through the observation loop: the machine sends the TUI's last
+// activity report just before its answer to a switch to the chat. The loop may
+// handle it before or after the switch changes the row; either way the chat
+// stays. Several attempts, as the order is the scheduler's.
+func TestAStaleTUIReportThroughTheLoopLeavesTheChat(t *testing.T) {
+	for attempt := 0; attempt < 20; attempt++ {
+		b, p, uid, agent, machine := switchFixture(t, true)
+		s := switchChat(t, b, uid, agent)
+		if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+			t.Fatal(err)
+		}
+		setMode(machine, func(p *Peer, m terminalproto.Message, in *terminalproto.SessionMode) terminalproto.Body {
+			_ = p.Receive(terminalproto.Message{Version: 1, RequestID: ID(), SessionID: s.ID, Generation: p.Generation,
+				Body: &terminalproto.SessionChanged{State: terminalproto.Running, ActivityAt: time.Now().UnixMilli()}})
+			return terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: in.ACPSessionID}
+		})
+		if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeChat, true); err != nil {
+			t.Fatal(err)
+		}
+		p.settleObservations(5 * time.Second)
+		if got := row(t, b, uid, s.ID); !got.Structured || !b.chatExists(uid, s.ID) {
+			t.Fatalf("attempt %d: the chat flipped: structured=%v ring=%v", attempt, got.Structured, b.chatExists(uid, s.ID))
+		}
+	}
+}

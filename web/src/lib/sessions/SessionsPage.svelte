@@ -1,6 +1,7 @@
 <script lang="ts">
   import { projectRepo, projectSource } from '../githubRepo'
   import { onMount, tick } from 'svelte'
+  import InterfaceMark from './InterfaceMark.svelte'
   import { onAttentionChanged } from '../attentionSignal'
   import { getProfile, listGafferOutcomes, UnauthorizedError } from '../api'
   import { stoppedDevice } from '../push'
@@ -366,7 +367,7 @@
                   <a class="open" href={sessionHref(s)} oncontextmenu={event => openMenu(event, s)} onkeydown={event => { if (menuKeyOpens(event)) openMenu(event, s) }}>
                     {#if sessionStatus(s) === 'finished' && !stoppedWaiting(s)}<span class="status-tick" aria-hidden="true"></span>{:else if held}<span class="status-ring" aria-hidden="true"></span>{:else if stoppedWaiting(s)}<span class="status-mark" aria-hidden="true"></span>{:else}<span class="dot" aria-hidden="true"></span>{/if}
                     <span class="main">
-                      <span class="line"><span class="title" title={s.title}>{s.title}</span>{#if s.yolo}<span class="badge yolo">YOLO</span>{/if}{#if s.worktreePath}<span class="badge wt">worktree</span>{/if}{#if colour}<span class="badge colour-name"><span class="swatch" aria-hidden="true"></span>{colourName(colour)}</span>{/if}</span>
+                      <span class="line"><span class="title" title={s.title}>{s.title}</span><InterfaceMark session={s} />{#if s.yolo}<span class="badge yolo">YOLO</span>{/if}{#if s.worktreePath}<span class="badge wt">worktree</span>{/if}{#if colour}<span class="badge colour-name"><span class="swatch" aria-hidden="true"></span>{colourName(colour)}</span>{/if}</span>
                       <span class="meta" title={rowMeta(s)}>{rowMeta(s)}</span>
                     </span>
                     <span class="word" title={held ? HELD_SENTENCE : stoppedWaiting(s) ? STOPPED_LINE : word.source}>{#if held}{statusLabel('working', true)}<span class="vh">. {HELD_SENTENCE}</span>{:else}{word.word}{#if stoppedWaiting(s)}<span class="vh">. {STOPPED_LINE}</span>{/if}{/if}{#if offline.has(s.agentId)}{' '}<span class="lk">· last known</span>{/if}</span>

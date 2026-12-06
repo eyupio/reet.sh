@@ -7,7 +7,8 @@ Captures were made with the owner’s permission for install/version/help only.
 No model request, task, interactive agent session or ACP command was run.
 
 Cline 3.0.74 help establishes `--auto-approve <boolean>` (default true),
-`--tui`, `--model`, and `--thinking` low/medium/high/xhigh (reet sends xhigh under effort-levels-v1). The preset explicitly
+`--tui`, `--model`, `-P, --provider <id>` ("Provider id (default: cline)"; reet sends it under terminal-provider-v1; the help
+does not say which ids the TUI accepts) and `--thinking` low/medium/high/xhigh (reet sends xhigh under effort-levels-v1). The preset explicitly
 passes `--auto-approve false --tui` before other options and the positional prompt.
 Single-word prompts are refused because command dispatch may treat them as subcommands.
 The help also includes `--acp`; that mode was measured separately, without a

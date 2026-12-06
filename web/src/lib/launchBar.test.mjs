@@ -27,7 +27,7 @@ const source = compile('./launchBar.ts')
   .replace("from './projects'", `from '${projectsModule}'`)
 const { initialChoice, afterLaunch, baseBranchFor, baseFor, sentence, startable, toCreate, defaultTitle, sendKey, projectSlug, startsFromLatest, lastChoice, withProject, withAgent, withHome, summary, toSelectionRun, startedLine, withSelection, runRefusalText, yoloGates, yoloCanStart, chatEffort, effortsFor } = await import(asURL(source))
 const { refusalText } = await import(agentLaunch)
-const { launchSource, launchEfforts } = await import(launchOptions)
+const { launchSource, terminalSource, launchEfforts } = await import(launchOptions)
 const { CATALOGUE } = await import(catalogue)
 // Every enabled agent now takes YOLO, so the case of an agent with no YOLO option switches it off for one call.
 const without = (id, key, fn) => { const entry = CATALOGUE.find(agent => agent.id === id), was = entry[key]; entry[key] = false; try { return fn() } finally { entry[key] = was } }
@@ -633,6 +633,20 @@ test('a fresh worktree starts from GitHub’s latest only when asked to', () => 
   assert.equal(startsFromLatest({ pullLatest: 'inherit' }, { pullLatestByDefault: false }), false)
   assert.equal(startsFromLatest({ pullLatest: 'inherit' }, {}), false)
   assert.equal(startsFromLatest(null, {}), false)
+})
+
+test('a Cline terminal session carries a source only from a machine with terminal-provider-v1, and never from the launch bar', () => {
+  const terminal = { terminalProvider: true }
+  assert.equal(terminalSource('cline', false, terminal, 'cline-pass'), 'cline-pass')
+  assert.equal(terminalSource('cline', true, terminal, 'cline-pass'), '')
+  assert.equal(terminalSource('codex', false, terminal, 'cline-pass'), '')
+  assert.equal(terminalSource('cline', false, { acpProvider: true }, 'cline-pass'), '')
+  assert.equal(terminalSource('cline', false, {}, 'cline-pass'), '')
+  // The launch bar and the backlog composer stay chat-only: a backlog item refuses a provider on a terminal session.
+  assert.equal(launchSource('cline', false, terminal, 'cline-pass'), '')
+  const saved = { ...profile, defaultClineSource: 'cline-pass' }
+  const request = toCreate(choice({ agent: 'cline', model: '', projectIds: ['p-reet'], chat: false }), reet, 'r'.repeat(16), 'a'.repeat(16), saved, terminal).launch
+  assert.equal(request.provider, undefined)
 })
 
 test('a Cline Gaffer start from the launch bar carries the default source', () => {

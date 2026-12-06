@@ -244,6 +244,9 @@ func (s *Service) addPipelinesOnce(uid int64, id string, in AddPipelinesInput) (
 	if err != nil {
 		return current, err
 	}
+	if err = s.presetStages(uid, current.AgentID, pieces); err != nil {
+		return current, err
+	}
 	// Keys no pipeline of the outcome has used, deleted ones included: the page, its links and its history use a key
 	// as the pipeline's identity, and a deleted one must not name new work.
 	used := append([]string(nil), current.UsedKeys...)
@@ -843,6 +846,9 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 	crew, crewErr := s.store.GafferCrewFor(uid)
 	if crewErr != nil {
 		crew = store.GafferCrew{}
+	} else if d, err := s.launchDefaultsFor(uid, o.AgentID); err == nil {
+		// The stage took its agent's default when it was planned, so the crew it is judged against does too.
+		crew = d.crew(crew)
 	}
 	found := false
 	var refused error

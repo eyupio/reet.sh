@@ -150,7 +150,7 @@ try {
       await expect(outcome.getByRole('combobox',{name:'Standard agent',exact:true})).toHaveValue('claude')
       // Models are chosen from what the machine really offers, the person's favourites and reet's suggestions.
       const thinking=outcome.getByRole('combobox',{name:'Heavy model',exact:true})
-      await expect(thinking.getByRole('option')).toHaveText(['Agent’s default model','starred-model (not in workshop’s list)','claude/on-the-machine','sonnet (not in workshop’s list)','opus (not in workshop’s list)','haiku (not in workshop’s list)','Other…'])
+      await expect(thinking.getByRole('option')).toHaveText(['Agent’s default model','starred-model (not in workshop’s list)','claude/on-the-machine','sonnet (not in workshop’s list)','opus (not in workshop’s list)','haiku (not in workshop’s list)','fable (not in workshop’s list)','Other…'])
       await expect(outcome.getByRole('combobox',{name:'Model',exact:true}).getByRole('option',{name:'claude/on-the-machine',exact:true})).toBeAttached()
       // A tier nobody has changed offers nothing to undo. Changed, it can be put back as the dialog started it: here,
       // with no saved crew, on the outcome's own agent and model, which it then follows again.

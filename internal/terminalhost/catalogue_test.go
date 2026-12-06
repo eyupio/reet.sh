@@ -278,7 +278,7 @@ func TestPresetFlagsAppearInHelpText(t *testing.T) {
 			continue
 		}
 		checkCapturedVersion(t, p, string(help))
-		flags := []string{p.ModelFlag, p.PromptFlag}
+		flags := []string{p.ModelFlag, p.PromptFlag, p.ProviderFlag}
 		flags = append(flags, p.SafeArgs...)
 		flags = append(flags, p.YoloArgs...)
 		flags = append(flags, p.ResumeArgs...)
@@ -552,6 +552,37 @@ func TestLaunchArgvClineConfirmedOptions(t *testing.T) {
 	}
 }
 
+// The captured Cline help has -P, --provider <id> ("Provider id (default: cline)"), the same ids a Cline chat reports as its
+// source. The source goes before the model, which Cline reads as a model of that provider, and no other agent takes one.
+func TestLaunchArgvClineProvider(t *testing.T) {
+	in := terminalproto.Create{Title: "test", Cols: 80, Rows: 24, Tool: "cline", Provider: "cline-pass", Model: "m", Effort: "high", Prompt: "fix the tests"}
+	got, err := LaunchArgv(in, fakeLookPath("cline"))
+	want := []string{"/opt/fake/bin/cline", "--auto-approve", "false", "--tui", "--thinking", "high", "--provider", "cline-pass", "--model", "m", "--", "fix the tests"}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatal(got, err)
+	}
+	in.Provider = ""
+	if got, err := LaunchArgv(in, fakeLookPath("cline")); err != nil || slicesContains(got, "--provider") {
+		t.Fatal("a launch with no source named one", got, err)
+	}
+	for _, tool := range []string{"claude", "codex", "opencode", "antigravity", "copilot"} {
+		in := terminalproto.Create{Title: "test", Cols: 80, Rows: 24, Tool: tool, Provider: "cline"}
+		if got, err := LaunchArgv(in, fakeLookPath(tool)); got != nil || !errors.Is(err, terminalproto.ErrInvalid) {
+			t.Fatal(tool, "took a provider", got, err)
+		}
+	}
+	// A preset that maps no provider refuses one even when the request passes the protocol's own check.
+	orig := launchPresets["cline"]
+	stripped := orig
+	stripped.providerFlag = ""
+	launchPresets["cline"] = stripped
+	defer func() { launchPresets["cline"] = orig }()
+	in.Provider = "cline"
+	if got, err := LaunchArgv(in, fakeLookPath("cline")); got != nil || !errors.Is(err, ErrLaunchOptionUnsupported) {
+		t.Fatal("a provider was dropped rather than refused", got, err)
+	}
+}
+
 func TestClinePromptCannotChangeApprovalMode(t *testing.T) {
 	in := terminalproto.Create{Title: "test", Cols: 80, Rows: 24, Tool: "cline", Prompt: "--auto-approve true"}
 	if argv, err := LaunchArgv(in, fakeLookPath("cline")); argv != nil || !errors.Is(err, terminalproto.ErrInvalid) {
@@ -618,7 +649,7 @@ func TestControllerOptionTableMatchesCatalogue(t *testing.T) {
 		for _, level := range levels {
 			mapped = mapped && len(p.EffortArgs[level]) > 0
 		}
-		if !mapped || terminalproto.ToolTakesModel(p.ID) != (p.ModelFlag != "") || terminalproto.ToolTakesYolo(p.ID) != (len(p.YoloArgs) > 0) {
+		if !mapped || terminalproto.ToolTakesModel(p.ID) != (p.ModelFlag != "") || terminalproto.ToolTakesYolo(p.ID) != (len(p.YoloArgs) > 0) || terminalproto.ToolTakesTerminalProvider(p.ID) != (p.ProviderFlag != "") {
 			t.Fatal(p.ID, "controller option table differs from the catalogue")
 		}
 	}

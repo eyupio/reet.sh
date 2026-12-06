@@ -342,6 +342,28 @@ func TestSwitchRefusedWhenBusyPendingApprovalOrQuestion(t *testing.T) {
 	}
 }
 
+// A turn that ended while work it started still runs does not hold the switch back: the browser tells the person the work
+// will stop and asks, so by the time the request arrives the controller has nothing to refuse.
+func TestSwitchGoesThroughWhileTheChatHoldsBackgroundWork(t *testing.T) {
+	b, p, uid, agent, machine := switchFixture(t, true)
+	s := switchChat(t, b, uid, agent)
+	receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "status", State: "working"})
+	receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "status", State: "idle", Background: 2})
+	waitStored(t, func() bool { return row(t, b, uid, s.ID).ChatStatus == "background" }, "held chat")
+	if b.chatBusy(uid, s.ID) {
+		t.Fatal("held work reads as busy")
+	}
+	if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+		t.Fatalf("switch over held work: %v", err)
+	}
+	if got := row(t, b, uid, s.ID); got.Structured {
+		t.Fatalf("row after switch %+v", got)
+	}
+	if sent := machine.sent(); len(sent) != 1 || sent[0].Body.(*terminalproto.SessionMode).To != terminalproto.SessionModeTerminal {
+		t.Fatalf("sent %+v", sent)
+	}
+}
+
 func TestSwitchRefusedWhenUnsupportedOrOffline(t *testing.T) {
 	b, _, uid, agent, machine := switchFixture(t, false)
 	s := switchChat(t, b, uid, agent)

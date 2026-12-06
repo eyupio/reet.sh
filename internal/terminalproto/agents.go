@@ -52,6 +52,20 @@ func SupportsEffortLevels(features string) bool {
 	return false
 }
 
+// TerminalProviderFeature negotiates a provider ("source") on a terminal launch.
+// A connector that took a provider only for a chat refuses it on a terminal
+// session as invalid.
+const TerminalProviderFeature = "terminal-provider-v1"
+
+func SupportsTerminalProvider(features string) bool {
+	for _, feature := range strings.Split(features, ",") {
+		if strings.TrimSpace(feature) == TerminalProviderFeature {
+			return true
+		}
+	}
+	return false
+}
+
 func SupportsAgents(features string) bool {
 	for _, feature := range strings.Split(features, ",") {
 		if strings.TrimSpace(feature) == AgentsFeature {
@@ -71,7 +85,7 @@ var launchAgents = []agentLaunchOptions{
 	{id: "claude", efforts: []string{"low", "medium", "high", "xhigh", "max"}, model: true, yolo: true},
 	{id: "codex", efforts: moreEfforts, model: true, yolo: true},
 	{id: "opencode", model: true, yolo: true},
-	{id: "cline", efforts: []string{"low", "medium", "high", "xhigh"}, model: true, yolo: true},
+	{id: "cline", efforts: []string{"low", "medium", "high", "xhigh"}, model: true, provider: true, yolo: true},
 	{id: "antigravity", efforts: moreEfforts, model: true, yolo: true},
 	{id: "copilot", efforts: moreEfforts, model: true, yolo: true},
 }
@@ -79,8 +93,9 @@ var launchAgents = []agentLaunchOptions{
 type agentLaunchOptions struct {
 	id string
 	// efforts are the levels the preset maps, lightest first.
-	efforts     []string
-	model, yolo bool
+	efforts []string
+	// provider is set when the preset maps a provider (-P/--provider on Cline).
+	model, provider, yolo bool
 }
 
 var basicEfforts = []string{"low", "medium", "high"}
@@ -121,6 +136,11 @@ func ToolListsModels(id string) bool { return id == "opencode" }
 // ToolTakesProvider reports whether a structured chat of this agent can start
 // on a chosen provider. Only Cline reports one.
 func ToolTakesProvider(id string) bool { return id == "cline" }
+
+// ToolTakesTerminalProvider reports whether the agent's preset maps a provider
+// onto its TUI's own flag, behind terminal-provider-v1. A terminalhost test
+// keeps it equal to the catalogue's provider flags.
+func ToolTakesTerminalProvider(id string) bool { return agentOptions[id].provider }
 
 // ChatTakesEffort reports whether a structured chat of this agent has an
 // effort setting. Cline's chat has none, and a tool with no reviewed chat has

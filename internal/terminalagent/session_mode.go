@@ -5,6 +5,7 @@ package terminalagent
 import (
 	"context"
 	"errors"
+	"maps"
 	"sort"
 	"time"
 
@@ -13,6 +14,10 @@ import (
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
+
+// errSwapNotRecorded means the restart record could not be marked before a
+// swap stopped either side, so nothing was stopped.
+var errSwapNotRecorded = errors.New("the switch could not be recorded on the machine")
 
 // errAgentStillRunning means a swapped-out chat's process group could not be
 // confirmed gone, so nothing else is started on its session store.
@@ -122,13 +127,17 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 			title = in.Title
 		}
 		// The chat's record stays, marked, until the TUI runs: a connector
-		// that stops in between reopens the chat when it starts (settleSwaps).
-		sup.markSwapRecord(sessionID, true)
-		if _, err := a.chats.end(sessionID); err != nil {
+		// that stops in between reopens the chat when it starts (settleSwap).
+		// A mark that does not reach the disk stops the swap here.
+		err := sup.markSwapRecord(sessionID, terminalproto.SessionModeTerminal)
+		if err == nil {
+			_, err = a.chats.end(sessionID)
+		}
+		if err != nil {
 			sup.mu.Lock()
 			cs.quiet = false
 			sup.mu.Unlock()
-			sup.markSwapRecord(sessionID, false)
+			_ = sup.markSwapRecord(sessionID, "")
 			return terminalproto.SessionChanged{}, err
 		}
 		if retired, ok := process.(interface{ GroupRetired() bool }); ok && !retired.GroupRetired() {
@@ -137,6 +146,8 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 			// may still be alive, so the receipt that replaces it keeps
 			// counting against the quota and liveTool until it is gone.
 			sup.retireSwapped(sessionID, title, in.Tool, in.ACPSessionID, process)
+			// retireSwapped keeps the record on a supervisor that is closing; a chat must not reopen beside this one.
+			sup.dropSwapRecord(sessionID)
 			return terminalproto.SessionChanged{}, errAgentStillRunning
 		}
 		if !sup.forget(sessionID) {
@@ -169,9 +180,12 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 		return terminalproto.SessionChanged{}, err
 	}
 	// The chat's record is written, marked, before the TUI ends: a connector
-	// that stops in between opens the chat when it starts (settleSwaps). Every
-	// way out that leaves no chat removes it.
-	sup.recordSwapChat(sessionID, title, in)
+	// that stops in between opens the chat when it starts (settleSwap). Every
+	// way out that leaves no chat removes it. A record that does not reach the
+	// disk stops the swap here, with the TUI running.
+	if err := sup.recordSwapChat(sessionID, title, in); err != nil {
+		return terminalproto.SessionChanged{}, err
+	}
 	ended, err := a.shells.End(ctx, requestID, sessionID)
 	if err != nil {
 		sup.dropSwapRecord(sessionID)
@@ -190,6 +204,8 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 		// It may still write the OpenCode store: no chat opens on it, and
 		// nothing runs the row any more.
 		sup.retireSwapped(sessionID, title, in.Tool, "", nil)
+		// retireSwapped keeps the record on a supervisor that is closing; a chat must not reopen beside this TUI.
+		sup.dropSwapRecord(sessionID)
 		return terminalproto.SessionChanged{}, errAgentStillRunning
 	}
 	changed, err := a.startChat(requestID, sessionID, title, in, in.Trust, false)
@@ -209,23 +225,33 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 
 // recordSwapChat writes the restart record of the chat a swap to chat is about
 // to start, marked as moving, as openChat would record it once it runs.
-func (s *chatSupervisor) recordSwapChat(sessionID, title string, in terminalproto.SessionMode) {
+// A folder that does not resolve is left to the chat's start, which refuses it.
+func (s *chatSupervisor) recordSwapChat(sessionID, title string, in terminalproto.SessionMode) error {
 	if s.registry == nil {
-		return
+		return nil
 	}
 	dir, err := terminalhost.ResolveDir(s.opts.Home, in.Dir)
 	if err != nil {
-		return
+		return nil
 	}
-	s.registry.markSwap(chatRecord{ID: sessionID, Title: title, Tool: in.Tool, Dir: dir, Model: in.Model, Effort: in.Effort,
-		Provider: in.Provider, Yolo: in.Yolo, Trust: in.Trust, ACPSID: in.ACPSessionID})
+	if s.registry.markSwap(chatRecord{ID: sessionID, Title: title, Tool: in.Tool, Dir: dir, Model: in.Model, Effort: in.Effort,
+		Provider: in.Provider, Yolo: in.Yolo, Trust: in.Trust, ACPSID: in.ACPSessionID}) != nil {
+		s.registry.remove(sessionID)
+		return errSwapNotRecorded
+	}
+	return nil
 }
 
-// markSwapRecord marks or unmarks a chat's existing restart record.
-func (s *chatSupervisor) markSwapRecord(sessionID string, on bool) {
-	if s.registry != nil {
-		s.registry.setSwapping(sessionID, on)
+// markSwapRecord marks a chat's existing restart record as moving to mode to,
+// or clears the mark with "".
+func (s *chatSupervisor) markSwapRecord(sessionID, to string) error {
+	if s.registry == nil {
+		return nil
 	}
+	if s.registry.setSwapping(sessionID, to) != nil {
+		return errSwapNotRecorded
+	}
+	return nil
 }
 
 // groupsExited polls until no live process remains in any of groups, for at
@@ -509,6 +535,14 @@ func (s *chatSupervisor) swapView() (uint64, map[string]string) {
 	return s.swapEpoch, hidden
 }
 
+// settlingView copies the sessions a restart is settling (hideSwaps) and the
+// conversation each is reported with.
+func (s *chatSupervisor) settlingView() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.settling)
+}
+
 // listShells lists the terminal sessions without those a swap is moving, and
 // returns the ones it left out with the title each is reported under. The
 // listing is retried until no swap started or finished while it ran, so a
@@ -571,6 +605,7 @@ func (a *agentSwitch) reconcile(ctx context.Context, features string) (terminalp
 		// Both reads must see the same swaps: a swap landing between them
 		// could leave its id out of both, or in both.
 		epoch, moving := sup.swapView()
+		settling := sup.settlingView()
 		var sessions []terminalhost.ManagedSession
 		if a.shells != nil {
 			var err error
@@ -594,6 +629,13 @@ func (a *agentSwitch) reconcile(ctx context.Context, features string) (terminalp
 			}
 		}
 		chats = withSwaps(chats, moving)
+		if terminalproto.ParseFeatures(features).Has(terminalproto.ACPHistoryFeature) {
+			for i := range chats {
+				if acp := settling[chats[i].ID]; acp != "" {
+					chats[i].ACPSessionID = acp
+				}
+			}
+		}
 		for i := range chats {
 			chats[i] = chats[i].ForFeatures(features)
 		}

@@ -121,6 +121,10 @@ type chatSupervisor struct {
 	// change to it so an observer can tell that a listing raced a swap.
 	swapping  map[string]string
 	swapEpoch uint64
+	// settling holds the sessions an interrupted swap left marked while a
+	// restart settles them (hideSwaps); each is also in swapping. The value is
+	// the conversation the session is reported with, "" for one shown as a TUI.
+	settling map[string]string
 	// holds counts the creates and ends in flight per session; a swap is
 	// refused while any runs, and they are refused while a swap runs.
 	holds map[string]int
@@ -202,7 +206,7 @@ func newChatSupervisor(ctx context.Context, opts terminalhost.ManagerOptions) *c
 		},
 		lookPath: exec.LookPath,
 		sessions: map[string]*chatSession{}, requests: map[string]string{}, starting: map[string]string{},
-		swapping: map[string]string{}, holds: map[string]int{}, stop: make(chan struct{}),
+		swapping: map[string]string{}, settling: map[string]string{}, holds: map[string]int{}, stop: make(chan struct{}),
 	}
 	if opts.Layout.Dir != "" {
 		s.registry = newChatRegistry(filepath.Join(opts.Layout.Dir, "structured-chats.json"))
@@ -222,7 +226,7 @@ func (s *chatSupervisor) startResume() {
 		return
 	}
 	s.resumeOnce.Do(func() {
-		s.settleSwaps()
+		s.hideSwaps()
 		s.mu.Lock()
 		if s.closed {
 			s.mu.Unlock()
@@ -1680,6 +1684,8 @@ func chatResult(err error) terminalproto.Result {
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: acpagent.ErrAntigravityLogin.Error()}
 	case errors.Is(err, acpagent.ErrUnsupported):
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "That agent does not support chats on this machine."}
+	case errors.Is(err, errSwapNotRecorded):
+		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "The machine could not save a note of the switch, so nothing was stopped. Check that its disk has room, then try again."}
 	case errors.Is(err, acpagent.ErrPluginsUnreadable):
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "The folder's agent extensions could not be read, so the chat was not started."}
 	case errors.Is(err, acpagent.ErrControl):

@@ -6,9 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -58,28 +63,119 @@ type resumedChat struct {
 
 func (c resumedChat) SessionID() string { return c.id }
 
-// restartConnector starts the next connector process on what the last one
-// left, and reports every chat it starts.
-func restartConnector(t *testing.T, home, layout string, tmux *fakeShells) <-chan acpagent.Options {
-	t.Helper()
-	previous := swapRecoveryShells
-	swapRecoveryShells = func(context.Context, terminalhost.ManagerOptions) (swapSettler, func(), error) {
-		return tmux, func() {}, nil
+// settleShells is the tmux a restarted connector settles an interrupted swap
+// against. reconcile, when set, answers the nth Reconcile and may change the
+// entries as a real reconcile does; listErr and forgetErr fail those calls.
+type settleShells struct {
+	*fakeShells
+	reconcile          func(n int, f *fakeShells) error
+	listErr, forgetErr error
+	reconciles         atomic.Int32
+}
+
+func (s *settleShells) Reconcile(context.Context) error {
+	n := int(s.reconciles.Add(1))
+	if s.reconcile == nil {
+		return nil
 	}
-	t.Cleanup(func() { swapRecoveryShells = previous })
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reconcile(n, s.fakeShells)
+}
+
+func (s *settleShells) List(ctx context.Context) ([]terminalhost.ManagedSession, error) {
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
+	return s.fakeShells.List(ctx)
+}
+
+func (s *settleShells) Forget(ctx context.Context, id string) error {
+	if s.forgetErr != nil {
+		return s.forgetErr
+	}
+	return s.fakeShells.Forget(ctx, id)
+}
+
+// restarted is a connector started again on what the last one left: every
+// chat it starts, and what it sent the controller.
+type restarted struct {
+	sup     *chatSupervisor
+	started chan acpagent.Options
+	out     *sent
+}
+
+// restartConnector starts the next connector process on layout, settling
+// against what open gives. Each chat it starts replays one message first,
+// as session/load does.
+func restartConnector(t *testing.T, home, layout string, open func() (swapSettler, error)) restarted {
+	t.Helper()
+	previous, wait, poll := swapRecoveryShells, swapSettleWait, swapSettlePoll
+	swapRecoveryShells = func(context.Context, terminalhost.ManagerOptions) (swapSettler, func(), error) {
+		shells, err := open()
+		return shells, func() {}, err
+	}
+	swapSettleWait, swapSettlePoll = settleWaitInTests, 10*time.Millisecond
+	t.Cleanup(func() { swapRecoveryShells, swapSettleWait, swapSettlePoll = previous, wait, poll })
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	sup := newChatSupervisor(ctx, terminalhost.ManagerOptions{Home: home, Layout: terminalhost.Layout{Dir: layout}})
 	t.Cleanup(sup.Close)
 	sup.lookPath = func(string) (string, error) { return "/bin/true", nil }
-	started := make(chan acpagent.Options, 4)
+	r := restarted{sup: sup, started: make(chan acpagent.Options, 4), out: &sent{}}
 	sup.start = func(_ context.Context, opts acpagent.Options) (chatProcess, error) {
-		started <- opts
+		r.started <- opts
+		opts.OnEvent(acpagent.Event{Kind: "agent", MessageID: "msg_replayed", Text: "replayed"})
 		return resumedChat{&fakeChat{done: make(chan struct{}, 1), closed: make(chan struct{}), onEvent: opts.OnEvent}, opts.Resume}, nil
 	}
-	sup.attach(ctx, 1, (&sent{}).send, true, true)
+	sup.attach(ctx, 1, r.out.send, true, true)
 	sup.startResume()
-	return started
+	return r
+}
+
+// settleWaitInTests is how long a restarted connector in these tests asks tmux.
+var settleWaitInTests = 300 * time.Millisecond
+
+// on is an open that always gives shells.
+func on(shells swapSettler) func() (swapSettler, error) {
+	return func() (swapSettler, error) { return shells, nil }
+}
+
+// texts is every chat message text the restarted connector sent.
+func (r restarted) texts() []string {
+	r.out.mu.Lock()
+	defer r.out.mu.Unlock()
+	var out []string
+	for _, m := range r.out.msgs {
+		if e, ok := m.Body.(*terminalproto.ACPEvent); ok && e.Text != "" {
+			out = append(out, e.Text)
+		}
+	}
+	return out
+}
+
+// writeMarkedRecord writes the restart record a swap left marked as moving to
+// mode to, after attempts failed starts, beside an unmarked chat when other.
+func writeMarkedRecord(t *testing.T, home, layout, to string, attempts int) {
+	t.Helper()
+	data, err := json.Marshal(map[string]any{"version": 1, "chats": []map[string]any{
+		{"id": swapSession, "title": "Chat", "tool": "opencode", "dir": home, "acpSessionId": swapACP, "trust": true,
+			"updatedAt": time.Now().UnixMilli(), "swapping": to, "attempts": attempts},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(layout, "structured-chats.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// tmuxWith is a fake tmux holding the swapped session's terminal entry in state.
+func tmuxWith(t *testing.T, state terminalproto.SessionState) *settleShells {
+	t.Helper()
+	f := newFakeShells()
+	f.sessions[swapSession] = terminalhost.ManagedSession{ID: swapSession, Title: "Chat", Tool: "opencode", State: state, CreatedAt: 1, UpdatedAt: 1}
+	return &settleShells{fakeShells: f}
 }
 
 // recordedChatFields reads the restart record from disk, one map per chat by id.
@@ -116,8 +212,26 @@ func waitForStart(t *testing.T, started <-chan acpagent.Options) acpagent.Option
 	}
 }
 
+// leftUnsettled waits until the restarted connector has given up on the swap
+// for this start, and checks it opened no chat and left the record marked
+// with attempts failed starts counted, or dropped it when keep is false.
+func leftUnsettled(t *testing.T, r restarted, layout string, attempts float64, keep bool) {
+	t.Helper()
+	waitUntil(t, "the swap left for the next start", func() bool {
+		rec, ok := recordedChatFields(t, layout)[swapSession]
+		return !keep && !ok || keep && ok && rec["attempts"] == attempts
+	})
+	if rec, ok := recordedChatFields(t, layout)[swapSession]; ok && rec["swapping"] != terminalproto.SessionModeTerminal {
+		t.Fatalf("record lost its mark: %v", rec)
+	}
+	if len(r.started) != 0 {
+		t.Fatal("a chat was opened while the TUI could not be checked")
+	}
+}
+
 // A connector that stops after a swap to the TUI closed the chat and before
-// the TUI started leaves no terminal: the next start reopens the chat.
+// the TUI started leaves no terminal: the next start reopens the chat, which
+// the controller still shows, so its replay is dropped.
 func TestSwapToTerminalStoppedBetweenTheHalvesReopensTheChat(t *testing.T) {
 	h, home, layout := recordedSwapHost(t)
 	sw, shells := openSwapChat(t, h)
@@ -135,18 +249,26 @@ func TestSwapToTerminalStoppedBetweenTheHalvesReopensTheChat(t *testing.T) {
 	close(shells.gate)
 	<-done
 
-	opts := waitForStart(t, restartConnector(t, home, left, tmux))
-	if opts.Resume != swapACP {
+	r := restartConnector(t, home, left, on(&settleShells{fakeShells: tmux}))
+	if opts := waitForStart(t, r.started); opts.Resume != swapACP {
 		t.Fatalf("reopened %q, want the chat's conversation %s", opts.Resume, swapACP)
+	}
+	waitUntil(t, "the reopened chat's notice", func() bool { return len(r.texts()) > 0 })
+	if got := r.texts(); len(got) != 1 || !strings.HasPrefix(got[0], "This chat was restored after reet restarted") {
+		t.Fatalf("sent %q, want only the restored notice and no replay", got)
 	}
 	if sessions, _ := tmux.List(t.Context()); len(sessions) != 0 {
 		t.Fatalf("a terminal appeared: %+v", sessions)
 	}
+	if rec := recordedChatFields(t, left)[swapSession]; rec == nil || rec["swapping"] != nil {
+		t.Fatalf("reopened chat's record = %v, want it unmarked", rec)
+	}
 }
 
 // A connector that stops after a swap to the chat ended the TUI and before the
-// chat started leaves no chat: the next start opens it, and forgets the
-// ended terminal so the id is reported once.
+// chat started leaves no chat: the next start opens it with its replay, since
+// the controller showed a TUI, says so, and forgets the ended terminal so the
+// id is reported once.
 func TestSwapToChatStoppedBetweenTheHalvesOpensTheChat(t *testing.T) {
 	h, home, layout := recordedSwapHost(t)
 	shells := newFakeShells()
@@ -167,9 +289,14 @@ func TestSwapToChatStoppedBetweenTheHalvesOpensTheChat(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	opts := waitForStart(t, restartConnector(t, home, left, tmux))
-	if opts.Resume != swapACP || !opts.Trust {
+	r := restartConnector(t, home, left, on(&settleShells{fakeShells: tmux}))
+	if opts := waitForStart(t, r.started); opts.Resume != swapACP || !opts.Trust {
 		t.Fatalf("opened %q trust %v, want %s with the switch's trust", opts.Resume, opts.Trust, swapACP)
+	}
+	waitUntil(t, "the opened chat's notice", func() bool { return len(r.texts()) > 1 })
+	got := r.texts()
+	if len(got) != 2 || got[0] != "replayed" || strings.Contains(got[1], "restored") || !strings.Contains(got[1], "from the agent’s TUI to Gaffer") {
+		t.Fatalf("sent %q, want the replay, then a notice that does not call the chat restored", got)
 	}
 	if sessions, _ := tmux.List(t.Context()); len(sessions) != 0 {
 		t.Fatalf("the ended terminal was kept beside the chat: %+v", sessions)
@@ -177,49 +304,260 @@ func TestSwapToChatStoppedBetweenTheHalvesOpensTheChat(t *testing.T) {
 }
 
 // A swap whose TUI runs when the connector starts again (the swap to the TUI
-// started it, or the swap to the chat had not ended it) keeps the TUI: the
-// chat is not opened beside it on the same conversation. A TUI whose state
-// cannot be read is left alone too, and the chat is kept for the next start.
+// started it, or the swap to the chat had not ended it) keeps the TUI: no chat
+// is opened beside it on the same conversation, and the record goes.
 func TestInterruptedSwapKeepsTheTerminalThatRuns(t *testing.T) {
-	for _, tc := range []struct {
-		name         string
-		reconcileErr error
-		keep         bool
-	}{{"running", nil, false}, {"unreadable", terminalhost.ErrNotRunning, true}} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, to := range []string{terminalproto.SessionModeTerminal, terminalproto.SessionModeChat} {
+		t.Run(to, func(t *testing.T) {
 			home, layout := t.TempDir(), t.TempDir()
-			const other = "session-other00001"
-			const otherACP = "ses_fake000000000000000000000002"
-			now := time.Now().UnixMilli()
-			data, err := json.Marshal(map[string]any{"version": 1, "chats": []map[string]any{
-				{"id": swapSession, "title": "Chat", "tool": "opencode", "dir": home, "acpSessionId": swapACP, "trust": true, "updatedAt": now - 1000, "swapping": true},
-				{"id": other, "title": "Other", "tool": "opencode", "dir": home, "acpSessionId": otherACP, "trust": true, "updatedAt": now},
-			}})
-			if err != nil {
-				t.Fatal(err)
+			writeMarkedRecord(t, home, layout, to, 0)
+			tmux := tmuxWith(t, terminalproto.Running)
+			r := restartConnector(t, home, layout, on(tmux))
+			waitUntil(t, "the record dropped", func() bool { return recordedChatFields(t, layout)[swapSession] == nil })
+			if len(r.started) != 0 {
+				t.Fatal("a chat was opened beside the running TUI")
 			}
-			if err := os.WriteFile(filepath.Join(layout, "structured-chats.json"), data, 0600); err != nil {
-				t.Fatal(err)
-			}
-			tmux := newFakeShells()
-			tmux.reconcileErr = tc.reconcileErr
-			if _, err := tmux.Create(t.Context(), "request-0123456789", swapSession, terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode", LaunchSession: swapACP}); err != nil {
-				t.Fatal(err)
-			}
-
-			// Records reopen oldest first: once the other chat starts, the swapped one has been decided.
-			if opts := waitForStart(t, restartConnector(t, home, layout, tmux)); opts.Resume != otherACP {
-				t.Fatalf("opened %q beside the running TUI", opts.Resume)
-			}
-			if s, ok := tmux.sessions[swapSession]; !ok || s.State != terminalproto.Running {
+			if tmux.sessions[swapSession].State != terminalproto.Running {
 				t.Fatalf("the TUI was touched: %+v", tmux.sessions)
-			}
-			rec, kept := recordedChatFields(t, layout)[swapSession]
-			if kept != tc.keep || kept && rec["swapping"] != true {
-				t.Fatalf("swapped chat's record = %v (kept %v), want kept %v and still marked", rec, kept, tc.keep)
 			}
 		})
 	}
+}
+
+// After a reboot tmux may start after reet: the connector keeps asking, and
+// once tmux answers that the TUI is gone (its entry lost) the chat reopens.
+func TestInterruptedSwapWaitsForTmuxAfterAReboot(t *testing.T) {
+	home, layout := t.TempDir(), t.TempDir()
+	writeMarkedRecord(t, home, layout, terminalproto.SessionModeTerminal, 0)
+	tmux := tmuxWith(t, terminalproto.Running)
+	tmux.reconcile = func(n int, f *fakeShells) error {
+		if n < 3 {
+			return terminalhost.ErrNotRunning
+		}
+		s := f.sessions[swapSession]
+		s.State = terminalproto.Lost
+		f.sessions[swapSession] = s
+		return nil
+	}
+	r := restartConnector(t, home, layout, on(tmux))
+	if opts := waitForStart(t, r.started); opts.Resume != swapACP {
+		t.Fatalf("reopened %q", opts.Resume)
+	}
+	if len(tmux.sessions) != 0 {
+		t.Fatalf("the lost terminal was kept beside the chat: %+v", tmux.sessions)
+	}
+}
+
+// A swap that stopped after the TUI's entry was written and before tmux
+// started it: tmux reports the entry lost, and the chat reopens.
+func TestInterruptedSwapWhoseTUINeverStartedReopensTheChat(t *testing.T) {
+	home, layout := t.TempDir(), t.TempDir()
+	writeMarkedRecord(t, home, layout, terminalproto.SessionModeTerminal, 0)
+	tmux := tmuxWith(t, terminalproto.Creating)
+	tmux.reconcile = func(_ int, f *fakeShells) error {
+		s := f.sessions[swapSession]
+		s.State = terminalproto.Lost
+		f.sessions[swapSession] = s
+		return nil
+	}
+	if opts := waitForStart(t, restartConnector(t, home, layout, on(tmux)).started); opts.Resume != swapACP {
+		t.Fatalf("reopened %q", opts.Resume)
+	}
+}
+
+// A TUI whose state cannot be read is never taken for gone: tmux that does not
+// answer, a terminal registry that cannot be listed, an ended entry that cannot
+// be forgotten, a registry locked or unreadable. The connector asks again until
+// its wait runs out, opens no chat, and leaves the record marked for the next
+// start, counting the attempt.
+func TestInterruptedSwapThatCannotBeCheckedWaitsForTheNextStart(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		open func() (swapSettler, error)
+	}{
+		{"tmux does not answer", func() (swapSettler, error) {
+			tmux := tmuxWith(t, terminalproto.Running)
+			tmux.reconcile = func(int, *fakeShells) error { return terminalhost.ErrNotRunning }
+			return tmux, nil
+		}},
+		{"list fails", func() (swapSettler, error) {
+			tmux := tmuxWith(t, terminalproto.Running)
+			tmux.listErr = terminalhost.ErrRegistry
+			return tmux, nil
+		}},
+		{"forget fails", func() (swapSettler, error) {
+			tmux := tmuxWith(t, terminalproto.Ended)
+			tmux.forgetErr = terminalhost.ErrOperationConflict
+			return tmux, nil
+		}},
+		{"registry locked", func() (swapSettler, error) { return nil, context.DeadlineExceeded }},
+		{"registry unreadable", func() (swapSettler, error) { return nil, terminalhost.ErrRegistry }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, layout := t.TempDir(), t.TempDir()
+			writeMarkedRecord(t, home, layout, terminalproto.SessionModeTerminal, 0)
+			var opens atomic.Int32
+			r := restartConnector(t, home, layout, func() (swapSettler, error) {
+				opens.Add(1)
+				return tc.open()
+			})
+			leftUnsettled(t, r, layout, 1, true)
+			if opens.Load() < 2 {
+				t.Fatalf("asked tmux %d times, want it asked again before giving up", opens.Load())
+			}
+		})
+	}
+}
+
+// The third start that cannot check the TUI drops the record: the bound on
+// failed reopens is the same as for any chat.
+func TestInterruptedSwapIsDroppedAfterThreeStartsThatCannotCheck(t *testing.T) {
+	home, layout := t.TempDir(), t.TempDir()
+	writeMarkedRecord(t, home, layout, terminalproto.SessionModeTerminal, maxChatResumeAttempts-1)
+	tmux := tmuxWith(t, terminalproto.Running)
+	tmux.reconcile = func(int, *fakeShells) error { return terminalhost.ErrNotRunning }
+	leftUnsettled(t, restartConnector(t, home, layout, on(tmux)), layout, 0, false)
+}
+
+// A machine without tmux, or whose terminal was never set up, runs no TUI: the
+// chat reopens at once.
+func TestInterruptedSwapOnAMachineWithoutTmuxReopensTheChat(t *testing.T) {
+	for _, err := range []error{
+		fmt.Errorf("%w: tmux was not found on PATH", terminalhost.ErrTmuxUnavailable),
+		terminalhost.ErrTerminalDisabled,
+		&fs.PathError{Op: "lstat", Path: "/nowhere", Err: fs.ErrNotExist},
+	} {
+		t.Run(err.Error(), func(t *testing.T) {
+			home, layout := t.TempDir(), t.TempDir()
+			writeMarkedRecord(t, home, layout, terminalproto.SessionModeTerminal, 0)
+			r := restartConnector(t, home, layout, func() (swapSettler, error) { return nil, err })
+			if opts := waitForStart(t, r.started); opts.Resume != swapACP {
+				t.Fatalf("reopened %q", opts.Resume)
+			}
+		})
+	}
+}
+
+// While the connector waits on tmux, its reconcile reports the session once,
+// running, as the controller last saw it: with its conversation when the swap
+// was leaving a chat, without when it was leaving the TUI. The terminal entry
+// is not listed beside it.
+func TestInterruptedSwapIsReportedAsItWasWhileItWaits(t *testing.T) {
+	for _, tc := range []struct {
+		to, acp string
+	}{{terminalproto.SessionModeTerminal, swapACP}, {terminalproto.SessionModeChat, ""}} {
+		t.Run(tc.to, func(t *testing.T) {
+			home, layout := t.TempDir(), t.TempDir()
+			writeMarkedRecord(t, home, layout, tc.to, 0)
+			tmux := tmuxWith(t, terminalproto.Running)
+			tmux.reconcile = func(int, *fakeShells) error { return terminalhost.ErrNotRunning }
+			settleWaitInTests = time.Minute
+			t.Cleanup(func() { settleWaitInTests = 300 * time.Millisecond })
+			r := restartConnector(t, home, layout, on(tmux))
+			h := &chatHost{sup: r.sup, link: &chatLink{history: true}}
+			snapshot, err := (&agentSwitch{chats: h, shells: tmux.fakeShells}).reconcile(t.Context(), terminalproto.ACPHistoryFeature)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(snapshot.Sessions) != 1 || snapshot.Sessions[0].State != terminalproto.Running || snapshot.Sessions[0].ACPSessionID != tc.acp {
+				t.Fatalf("reported %+v, want one running entry with conversation %q", snapshot.Sessions, tc.acp)
+			}
+		})
+	}
+}
+
+// A mark that does not reach the disk stops the swap before either side is
+// stopped, in both directions, with a sentence the person can read.
+func TestSwapThatCannotBeRecordedStopsNothing(t *testing.T) {
+	t.Run("chat to terminal", func(t *testing.T) {
+		h, home, layout := recordedSwapHost(t)
+		sw, shells := openSwapChat(t, h)
+		blockRegistryWrites(t, layout)
+		if _, err := sw.swap(t.Context(), "request-swap-000001", swapSession, toTerminal(home)); !errors.Is(err, errSwapNotRecorded) {
+			t.Fatalf("err = %v", err)
+		}
+		if shells.createCount() != 0 {
+			t.Fatal("a terminal was started")
+		}
+		if !h.idle(swapSession) {
+			t.Fatal("the chat was stopped or left quiet")
+		}
+	})
+	t.Run("terminal to chat", func(t *testing.T) {
+		h, home, layout := recordedSwapHost(t)
+		shells := newFakeShells()
+		if _, err := shells.Create(t.Context(), "request-0123456789", swapSession, terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode", LaunchSession: swapACP}); err != nil {
+			t.Fatal(err)
+		}
+		blockRegistryWrites(t, layout)
+		sw := &agentSwitch{chats: h, shells: shells}
+		if _, err := sw.swap(t.Context(), "request-swap-000001", swapSession, toChat(home)); !errors.Is(err, errSwapNotRecorded) {
+			t.Fatalf("err = %v", err)
+		}
+		if shells.ends != 0 || shells.sessions[swapSession].State != terminalproto.Running {
+			t.Fatalf("the TUI was stopped: ends %d, %+v", shells.ends, shells.sessions)
+		}
+		if _, ok := h.snapshot(swapSession); ok {
+			t.Fatal("a chat was started")
+		}
+	})
+	if r := chatResult(errSwapNotRecorded); r.Code != terminalproto.ACPUnavailable || !strings.Contains(r.Detail, "nothing was stopped") {
+		t.Fatalf("result = %+v", r)
+	}
+}
+
+// blockRegistryWrites makes every later write of the restart record fail.
+func blockRegistryWrites(t *testing.T, layout string) {
+	t.Helper()
+	if err := os.Mkdir(filepath.Join(layout, "structured-chats.json.tmp"), 0700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A chat idle for longer than the record's age bound, switched and cut short,
+// is not dropped as stale at the next start: the mark refreshes its age.
+func TestSwapMarkRefreshesTheRecordsAge(t *testing.T) {
+	r := newChatRegistry(filepath.Join(t.TempDir(), "structured-chats.json"))
+	old := time.Now().Add(-maxChatResumeAge - time.Hour).UnixMilli()
+	r.chats[swapSession] = chatRecord{ID: swapSession, Title: "Chat", Tool: "opencode", Dir: "/tmp", ACPSID: swapACP, UpdatedAt: old}
+	if err := r.setSwapping(swapSession, terminalproto.SessionModeTerminal); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.snapshot(); len(got) != 1 || got[0].Swapping != terminalproto.SessionModeTerminal {
+		t.Fatalf("snapshot = %+v, want the marked chat kept", got)
+	}
+}
+
+// A TUI that outlived SIGKILL while the supervisor was closing (an upgrade)
+// leaves no record behind: the next start must not open a chat beside it.
+func TestSwapToChatWhoseTUISurvivesAClosingSupervisorLeavesNoRecord(t *testing.T) {
+	h, home, layout := recordedSwapHost(t)
+	shells := newFakeShells()
+	if _, err := shells.Create(t.Context(), "request-0123456789", swapSession, terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode", LaunchSession: swapACP}); err != nil {
+		t.Fatal(err)
+	}
+	previousExit, previousTerminate := swapShellExitTimeout, terminateShellGroups
+	swapShellExitTimeout = 10 * time.Millisecond
+	terminateShellGroups = func([]int) bool {
+		h.sup.Close()
+		return false
+	}
+	t.Cleanup(func() { swapShellExitTimeout, terminateShellGroups = previousExit, previousTerminate })
+	sw := &agentSwitch{chats: h, shells: livePanes{shells}}
+	if _, err := sw.swap(t.Context(), "request-swap-000001", swapSession, toChat(home)); !errors.Is(err, errAgentStillRunning) {
+		t.Fatalf("err = %v", err)
+	}
+	if rec, ok := recordedChatFields(t, layout)[swapSession]; ok {
+		t.Fatalf("record left for the next start: %v", rec)
+	}
+}
+
+// livePanes reports the test's own process group as the TUI's pane, so the
+// swap finds it still running.
+type livePanes struct{ *fakeShells }
+
+func (livePanes) PaneProcesses(context.Context, string) ([]int, error) {
+	return []int{syscall.Getpgrp()}, nil
 }
 
 // A swap that finishes, or rolls back, leaves the record as a plain chat

@@ -178,6 +178,26 @@ try {
     await chooseIn(where,'TUI','Gaffer')
    })
 
+   // The level the bar holds belongs to the project it was held for: when that project goes and the bar falls back to another,
+   // the terminal does not get the level back for it.
+   await page.goto(`${base}/#launch`)
+   const staleBar=page.getByRole('dialog',{name:'Start a session',exact:true})
+   await changing(staleBar,async where=>{
+    await chooseIn(where,'TUI','Codex TUI')
+    await chooseIn(where,'Thinking','medium')
+    await chooseIn(where,'TUI','Gaffer')
+    await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: default')
+   })
+   const before=projects.splice(0,projects.length,{...project,id:'project-other',name:'Other project'})
+   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+   await expect(wide?staleBar.getByText('Other project').first():staleBar.locator('.summary-text')).toContainText('Other project')
+   await changing(staleBar,async where=>{
+    await chooseIn(where,'TUI','Codex TUI')
+    await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: default')
+    await chooseIn(where,'TUI','Gaffer')
+   })
+   projects.splice(0,projects.length,...before)
+
    // A saved prompt's suggested model and effort are set in the launch bar, as the Start dialog sets them, unless the person chose.
    async function startFromPrompt(picks){
     await page.goto(`${base}/#launch`)

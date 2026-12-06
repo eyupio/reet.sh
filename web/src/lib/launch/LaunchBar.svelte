@@ -84,6 +84,13 @@
   let pickedAgent = ''
   // A thinking level the chat could not take, set aside so a switch back to the terminal can restore it.
   let heldEffort = ''
+  // What the held level belongs to: the same agent in the same projects and machine. Any other change forgets it, whichever
+  // way the project changed (the rail, an address, a removed project, a pick).
+  let heldFor = ''
+  $effect(() => {
+    const key = choice ? `${choice.projectIds.join('\u0000')}\u0001${choice.homeMachine}\u0001${choice.agent}` : ''
+    if (key !== heldFor) { heldFor = key; heldEffort = '' }
+  })
   let busy = $state(false), leaving = $state(false), message = $state(''), failed = $state(false)
   // How long the current start has been going, so a slow machine reads as working rather than stuck.
   const working = $derived(busy || leaving)

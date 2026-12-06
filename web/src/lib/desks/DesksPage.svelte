@@ -4,7 +4,7 @@
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import { shell } from '../dialogShell'
   import type { ProjectColour } from '../projectColour'
-  import { endTerminal, terminalClosed, terminalMachines, terminalSessions, TerminalError, type TerminalMachine, type TerminalSession } from '../terminal/api'
+  import { endTerminal, machineHealth, terminalClosed, terminalMachines, terminalSessions, TerminalError, type HealthResponse, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { createDesk, deleteDesk, listDesks, patchDesk, StaleDesk, type Desk, type DeskSummary } from './api'
   import DeskList from './DeskList.svelte'
   import DeskScreen from './DeskScreen.svelte'
@@ -37,6 +37,21 @@
   let deciding = $state(route.kind === 'list')
   let desks = $state<DeskSummary[]>([]), listed = $state(false), listFailed = $state(false)
   let sessions = $state<TerminalSession[]>([]), machines = $state<TerminalMachine[]>([]), ready = $state(false)
+  let health = $state<HealthResponse>(), healthNow = $state(0), healthUnavailable = $state(false)
+  let healthReadAt = 0, pollingHealth = false
+  async function loadHealth() {
+    if (route.kind !== 'desk' || pollingHealth) return
+    pollingHealth = true
+    try {
+      const next = await machineHealth(bounded())
+      if (life.signal.aborted) return
+      health = next; healthNow = next.serverNow; healthReadAt = performance.now(); healthUnavailable = false
+    } catch {
+      if (life.signal.aborted) return
+      healthNow = (health?.serverNow ?? 0) + performance.now() - healthReadAt
+      healthUnavailable = true
+    } finally { pollingHealth = false }
+  }
   let busy = $state(false), notice = $state<{ text: string; bad: boolean } | null>(null)
   // The person's setting for a session that ends: it leaves Sessions, or stays there as ended (the safe default keeps it).
   let removeOnClose = $state(false)
@@ -44,7 +59,7 @@
   const life = new AbortController()
 
   $effect(() => { onscreen?.(route.kind === 'desk') })
-  $effect(() => { if (route.kind === 'desk') writeLast(route.id) })
+  $effect(() => { if (route.kind === 'desk') { writeLast(route.id); void loadHealth() } })
 
   function signedOut(e: unknown): boolean {
     if (e instanceof UnauthorizedError) { onsignedout(e); return true }
@@ -88,7 +103,7 @@
       }
       deciding = false
     })
-    const poll = () => { if (document.visibilityState === 'visible') { void loadLive(); void loadDesks() } }
+    const poll = () => { if (document.visibilityState === 'visible') { void loadLive(); void loadDesks(); void loadHealth() } }
     const timer = setInterval(poll, POLL_MS)
     document.addEventListener('visibilitychange', poll)
     const back = () => { route = parse(); deciding = false }
@@ -225,7 +240,7 @@
 
 {#if notice}<p class="page-notice" class:bad={notice.bad} role={notice.bad ? 'alert' : 'status'}>{notice.text}</p>{/if}
 {#if route.kind === 'desk'}
-  <DeskScreen bind:this={screen} id={route.id} {desks} {sessions} {machines} {ready} {removeOnClose}
+  <DeskScreen bind:this={screen} id={route.id} {desks} {sessions} {machines} {ready} {health} {healthNow} {healthUnavailable} {removeOnClose}
     onopen={open} onlist={showList} onnew={() => void newDesk()} ondesk={(a, d) => void desk(a, d)} onfromtemplate={t => void fromTemplate(t)} onrefresh={refreshLive} onsignedout={e => signedOut(e) || onsignedout(e)} />
 {:else if deciding || !listed && !listFailed}
   <div class="loading" role="status">Reading your desks…</div>

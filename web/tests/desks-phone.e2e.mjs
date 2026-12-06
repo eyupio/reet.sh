@@ -25,10 +25,11 @@ function deskDoc() {
   ]
   return { tabs, active: 'tab-three' }
 }
-let desk, patches, sessions, reopens
+let desk, patches, sessions, reopens, failSave
 function reset() {
   desk = { id: 'desk-split', name: 'split desk', colour: 'violet', template: false, position: 0, version: 1, schema: 1, doc: deskDoc() }
-  patches = []; reopens = []
+  patches = []; reopens = []; failSave = false
+  machines.splice(1)
   sessions = [running('sess-a', 'alpha'), running('sess-b', 'beta'), running('sess-c', 'gamma'), { ...running('sess-lost', 'lost one'), state: 'lost' }, running('sess-l2', 'other')]
 }
 reset()
@@ -69,6 +70,7 @@ const api = async route => {
     else if (method === 'PATCH') {
       const body = request.postDataJSON()
       patches.push(body)
+      if (failSave) return route.fulfill({ status: 503, json: { error: "Save unavailable" } })
       if (body.expect !== desk.version) return route.fulfill({ status: 409, json: { error: 'desk_stale', code: 'desk_stale', desk } })
       desk = { ...desk, ...(body.doc ? { doc: body.doc } : {}), version: desk.version + 1 }
       data = desk
@@ -105,7 +107,7 @@ try {
     await page.goto(`${base}/desks/desk-split`)
     await expect(page.getByRole('heading', { name: 'split desk', level: 1 })).toBeVisible()
     const chips = page.getByRole('group', { name: 'Panes on this tab' })
-    await expect(chips.getByRole('button')).toHaveText(['alpha', 'beta', 'gamma'])
+    await expect(chips.getByRole('button')).toHaveText(['alphastudio', 'betastudio', 'gammastudio'])
     await expect(chips.getByRole('button', { name: 'alpha' })).toHaveAttribute('aria-pressed', 'true')
     await expect(page.locator('.desk-pane:visible')).toHaveCount(1)
     // The pane fills the width, edge to edge.
@@ -159,7 +161,7 @@ try {
     for (const name of ['beta', 'gamma', 'alpha']) await chips.getByRole('button', { name }).tap()
     // A zoomed tab shows its panes one at a time too, and keeps its zoom.
     await page.getByRole('tab', { name: 'after reboot', exact: true }).tap()
-    await expect(chips.getByRole('button')).toHaveText(['lost one', 'other'])
+    await expect(chips.getByRole('button')).toHaveText(['lost onestudio · Lost', 'otherstudio'])
     await chips.getByRole('button', { name: 'other' }).tap()
     await expect(page.locator('.desk-pane[data-pane="pane-l2"]')).toBeVisible()
     // A lost shell is reopened from its card, on the phone as anywhere.
@@ -187,6 +189,7 @@ try {
     await expect(chips.getByRole('button', { name: 'alpha' })).toBeVisible()
     const height = async locator => (await locator.boundingBox()).height
     const targets = [
+      ['all desks', page.getByRole('button', { name: 'All desks' })],
       ['desk name', page.getByRole('button', { name: 'split desk, switch desk' })],
       ['desk menu', page.getByRole('button', { name: 'Desk menu' })],
       ['tab', page.getByRole('tab', { name: 'deploy', exact: true })],
@@ -209,6 +212,25 @@ try {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await context.close()
     console.log('ok - targets are at least 44 px')
+  }
+
+  // A failed save remains visible at phone width, and All desks is one tap away.
+  {
+    reset()
+    failSave = true
+    ;({ context, page } = await phonePage())
+    await page.goto(`${base}/desks/desk-split`)
+    await page.getByRole('button', { name: 'Actions for tab deploy' }).tap()
+    await page.getByRole('menuitem', { name: 'Rename' }).tap()
+    const name = page.getByRole('textbox', { name: 'Tab name' })
+    await name.fill('Staging')
+    await name.press('Enter')
+    await expect(page.getByText('Not saved yet', { exact: true }).filter({ visible: true })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Terminal target and resources for studio' })).toContainText('No resource readings')
+    if (shots) { await mkdir(shots, { recursive: true }); await page.screenshot({ path: `${shots}/desk-phone-unsaved.png` }) }
+    await page.getByRole('button', { name: 'All desks' }).tap()
+    await expect(page).toHaveURL(/\/desks$/)
+    await context.close()
   }
 
   // ── a tablet keeps every control reachable ──

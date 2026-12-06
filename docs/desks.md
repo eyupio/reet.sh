@@ -81,6 +81,9 @@ command…, Open in Sessions (when the pane has a session) and Close, with the c
 - **Split right** and **Split down** start a new plain shell on the focused pane's machine, in the folder its shell is
   in now, beside it. A tab holds at most nine panes. A split that would leave either half smaller than 20 columns by 8
   rows is refused: "There isn't room to split this pane."
+- **Split on another machine** opens a machine and folder picker from the same toolbar. Pick right or below when both fit.
+  If the desk has used a folder on that machine before, you can select it. The normal home-folder rule still applies.
+  A failed start keeps the picker open. The original shell stays where it is.
 - **Separators** sit between panes. Drag one, or focus it and use the arrow keys (2% a press), Home and End (to 10% and
   90%); a double-click puts it back at half. A drag stops at the last place where every pane still has 20 × 8 cells. The
   terminals keep their size while you drag and are resized once, when you let go.
@@ -167,6 +170,12 @@ One terminal toolbar sits above the panes and acts on the focused pane, so nine 
 output, Compose, Search, Copy, Screen, Select text, Paste, Attach (where the machine takes images), Interrupt, Commands,
 Prompts, Skills (for an agent's pane), History and Appearance, then Split right, Split down, Zoom and Theatre view. The
 toolbar names the pane it acts on. A pane with no live terminal leaves the terminal's buttons off.
+
+The target band under the toolbar shows the focused pane's machine and current or last reported folder, with CPU,
+memory and disk utilisation from the machine's resource report. CPU and memory are OS-visible utilisation; disk is
+the agent's home filesystem. A stale sample is marked **Last known**, missing readings are not counted as zero, and
+container-scoped readings are marked **Container view**. The band does not check the filesystem of the current
+folder or the resources of an SSH host opened inside that shell.
 
 The toolbar holds still as the focus moves between panes. The pane's name has a column of a fixed width and is cut short
 with an ellipsis when it is longer (the whole name is in its tooltip and on the pane's own header). Attach and Skills
@@ -436,7 +445,9 @@ and the pane says **Not continued**.
 ## On a phone
 
 A phone shows one pane at a time, edge to edge, with the tab bar (it scrolls) and the pane names as chips under it to
-switch panes. Splits, separators, Layout, zoom, swap, move and Type in all panes are not offered, and the saved layout is
+switch panes. Each chip names its machine and distinguishes an offline machine from a lost shell.
+The back button opens **All desks**. If a layout change has not been saved, the warning stays visible on a phone.
+Splits, separators, Layout, zoom, swap, move and Type in all panes are not offered, and the saved layout is
 left as it is for a larger screen. Alt+Shift+arrows step through the panes in order. Every target is at least 44 px.
 
 ## Limits

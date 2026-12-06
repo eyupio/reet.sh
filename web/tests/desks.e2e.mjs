@@ -50,7 +50,7 @@ let reopens, reopenFail, staleReopens, reopenDelay, reopenNow, reopenMost, confl
 // whether a desk read fails.
 let renames, folderProjects, createFail, patchFail, deskReadFail
 // Whether the folder projects read and a session rename fail, and how many times the projects were read.
-let projectsFail, renameFail, projectReads
+let projectsFail, renameFail, projectReads, resourceMachines
 // The person's End setting (Account › Profile); desk deletes as sent, and the sessions a delete cannot end; ends that
 // fail (by session); a refusal for the next desk create and for each desk's document saves; and what the controller
 // does to a saved document (it keeps a folder a machine reported, say) before it answers.
@@ -74,7 +74,7 @@ function reset({ empty = false } = {}) {
   reopens = []; reopenFail = new Map(); staleReopens = 0; reopenDelay = 0; reopenNow = 0; reopenMost = 0; conflicted = new Set()
   posts = []; bracketed = new Set(); savedList = null; folders = null; histories = new Map(); historyReads = 0; delete machines[0].capabilities.commandHistory; delete machines[0].capabilities.resume
   renames = []; folderProjects = []; createFail = []; patchFail = new Set(); deskReadFail = false
-  projectsFail = false; renameFail = false; projectReads = 0
+  projectsFail = false; renameFail = false; projectReads = 0; resourceMachines = []
   profileRemove = false; deletes = []; deleteLeft = new Set(); endFail = new Set(); createDeskFail = null; docRefuse = new Map(); adjustDoc = null
   machines.splice(1)
   for (const k of ['launch', 'tools', 'agentsV2', 'paneLog']) delete machines[0].capabilities[k]
@@ -116,7 +116,7 @@ const api = async route => {
   else if (path === '/api/v2/sync') data = { environments: [], machines: [], targets: [], agents: [], jobs: [] }
   else if (path === '/api/v2/notifications/count') data = { unread: 0 }
   else if (path === '/api/version') data = { version: 'fixture', commit: 'fixture' }
-  else if (path === '/api/v2/machines/health') data = { serverNow: Date.now(), machines: [], history: [] }
+  else if (path === '/api/v2/machines/health') data = { serverNow: Date.now(), machines: resourceMachines, history: [] }
   else if (path === '/api/v2/terminal/machines') data = { machines }
   else if (path === '/api/v2/terminal/status') data = { available: true, configured: true, reason: '' }
   else if (path === '/api/v2/folder-projects') {
@@ -551,7 +551,65 @@ async function commandBarPart() {
 }
 
 
+async function terminalTargetsPart() {
+  reset()
+  const other = 'b'.repeat(agent.length)
+  machines.push({ ...machines[0], agentId: other, host: 'db-prod' })
+  const sample = (agentId, host, cpu, fresh) => ({
+    agentId, host, state: 'online',
+    connection: { connected: true, reportFresh: fresh, reportAt: Date.now() - (fresh ? 0 : 120_000),
+      report: { cpuPercent: { value: cpu }, memory: { totalBytes: { value: 100 }, availableBytes: { value: 25 } },
+        disk: { totalBytes: { value: 100 }, availableBytes: { value: 40 } }, scope: 'host' } },
+  })
+  resourceMachines = [sample(agent, 'studio', 24, true), sample(other, 'db-prod', 83, false)]
+  const old = desks.get('desk-prod').doc.tabs[1].panes['pane-logs']
+  old.host = other; old.dir = '/home/dev/remote-logs'; old.dirAt = Date.now()
+  await openDesk()
+  const local = page.getByRole('region', { name: 'Terminal target and resources for studio' })
+  await expect(local).toContainText('24%')
+  await expect(local).toContainText('75%')
+  await expect(local).toContainText('60%')
+  const split = page.getByRole('button', { name: 'Split on another machine' })
+  await split.click()
+  const dialog = page.getByRole('dialog', { name: 'Split on another machine' })
+  await expect(dialog.getByLabel('Machine')).toHaveValue(other)
+  await expect(dialog.getByLabel('Machine').getByRole('option')).toHaveCount(1)
+  await expect(dialog.getByRole('textbox', { name: 'Folder' })).toHaveValue('')
+  await dialog.getByRole('button', { name: 'Use last folder: /home/dev/remote-logs' }).click()
+  await expect(dialog.getByRole('textbox', { name: 'Folder' })).toHaveValue('/home/dev/remote-logs')
+  await dialog.getByRole('radio', { name: 'Below' }).check()
+  createFail.push({ status: 503, json: { error: 'Not reporting' } })
+  await dialog.getByRole('button', { name: 'Open pane' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText('db-prod is not reporting. Try again once it is back.')
+  await expect(dialog.getByRole('textbox', { name: 'Folder' })).toHaveValue('/home/dev/remote-logs')
+  if (shots) await page.screenshot({ path: `${shots}/desk-cross-host-split.png` })
+  await dialog.getByRole('button', { name: 'Try again' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(() => lastDoc()?.tabs.find(t => t.id === 'tab-deploy')?.root.split).toBe('down')
+  expect(creates.at(-1)).toMatchObject({ agentId: other, dir: '/home/dev/remote-logs' })
+  expect(creates).toHaveLength(2)
+  expect(creates[0].requestId).toBe(creates[1].requestId)
+  const remote = page.getByRole('region', { name: 'Terminal target and resources for db-prod' })
+  await expect(remote).toContainText('~/remote-logs')
+  await expect(remote).toContainText('83%')
+  await expect(remote).toContainText('Last known')
+  await expect(remote).not.toContainText('24%')
+  if (shots) {
+    await page.screenshot({ path: `${shots}/desk-target-light.png` })
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+    await page.screenshot({ path: `${shots}/desk-target-dark.png` })
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light' })
+  }
+  expect(errors).toEqual([])
+  console.log('ok - split on another host uses a per-host folder and follows the correct resource sample')
+}
+
 try {
+  if (process.env.REET_DESKS_ONLY === 'terminal-targets') {
+    await terminalTargetsPart()
+    await browser.close()
+    process.exit(0)
+  }
   if (process.env.REET_DESKS_ONLY === 'command-bar') {
     await commandBarPart()
     expect(errors).toEqual([])
@@ -3198,6 +3256,8 @@ try {
     await kp.close()
     console.log('ok - a change made just before the page goes is still saved')
   }
+
+  await terminalTargetsPart()
 
   // ── A shell beside the focused pane on another machine, from the one dialog; and tab chords with no tab go to the shell ──
   {

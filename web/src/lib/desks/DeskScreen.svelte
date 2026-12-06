@@ -7,10 +7,10 @@
   import { onMount, tick, untrack } from 'svelte'
   import { projectColourHex, type ProjectColour } from '../projectColour'
   import { sessionStatus } from '../sessionStatus'
-  import { createTerminal, endTerminal, listFolderProjects, renameTerminal, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, TerminalError, terminalClosed, validTerminalTitle, type FolderProject, type TerminalMachine, type TerminalSession } from '../terminal/api'
+  import { createTerminal, endTerminal, listFolderProjects, renameTerminal, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, TerminalError, terminalClosed, validTerminalTitle, type FolderProject, type HealthResponse, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { canContinue, continueLaunch } from '../sessions'
   import { getDesk, patchDesk, reopenPane, StaleDesk, type Desk, type DeskSummary } from './api'
-  import { agentName, isRunning, PANE_CARDS, paneState, reopenable, type PaneActionKind, type PaneFailure } from './paneState'
+  import { agentName, dirLabel, isRunning, PANE_CARDS, paneState, reopenable, type PaneActionKind, type PaneFailure } from './paneState'
   import { createAutosave, type Autosave, type Change, type SaveState } from './autosave'
   import type { TerminalActions } from '../terminal/TerminalPane.svelte'
   import { isPhone, screenShortSide } from '../terminal/panelLayout'
@@ -26,6 +26,7 @@
   import DeskPane from './DeskPane.svelte'
   import DeskTabs from './DeskTabs.svelte'
   import DeskToolbar from './DeskToolbar.svelte'
+  import DeskTarget from './DeskTarget.svelte'
   import CommandBar from './CommandBar.svelte'
   import NewTabDialog from './NewTabDialog.svelte'
   import AddSessionDialog from './AddSessionDialog.svelte'
@@ -39,12 +40,15 @@
   // desk starts nothing: a shell starts only from New tab, a split or a press on a pane's card (Reopen, Start, Reopen
   // all). The desk's keys are Alt+Shift chords, caught
   // before the terminal sees them.
-  let { id, desks, sessions, machines, ready, removeOnClose = false, onopen, onlist, onnew, ondesk, onfromtemplate, onrefresh, onsignedout }: {
+  let { id, desks, sessions, machines, ready, health, healthNow = 0, healthUnavailable = false, removeOnClose = false, onopen, onlist, onnew, ondesk, onfromtemplate, onrefresh, onsignedout }: {
     id: string
     /** Every desk, for the switcher; read again every 15 seconds, so a newer version of this desk is read in. */
     desks: DeskSummary[]
     sessions: TerminalSession[]
     machines: TerminalMachine[]
+    health?: HealthResponse
+    healthNow?: number
+    healthUnavailable?: boolean
     /** Sessions and machines have been read at least once. */
     ready: boolean
     /** The person's setting for a session that ends (Account › Profile): it leaves Sessions, or stays there as ended. End
@@ -76,7 +80,7 @@
     // Nothing of the desk being left carries over: its dialogs, menus, offers, failures and notices go with it.
     desk = null; failure = ''; saveState = 'saved'; typeAll = null; askAll = false; localTab = readTab(deskId)
     offered = {}; failures = {}; closing = null; choosing = null; menu = null; reopenNotice = ''; notice = ''; reopening = {}
-    adding = null; agentStart = null; addingRunning = null; combining = null
+    adding = null; remoteSplit = null; agentStart = null; addingRunning = null; combining = null
     continueIds.clear(); attempts.clear()
     const mine = createAutosave({
       load: () => getDesk(deskId),
@@ -492,17 +496,42 @@
     else section?.querySelector<HTMLElement>(`[data-pane="${CSS.escape(paneId)}"] .more`)?.focus()
   }
 
-  // Split: a new plain shell on the focused pane's machine, in the folder its shell is in now, beside it. `on` is the
-  // New shell dialog's own machine and folder, for a pane beside this one on another machine.
-  let splitting = false
-  async function splitPane(dir: Split, paneId = activePaneId, on?: { host: string; dir: string }) {
-    const t = activeTab, p = t?.panes[paneId]
-    if (!t || !p || phone || template || splitting) return
-    const host = on?.host ?? p.host
+  // Keep the source pane specific to the dialog even if the desk changes elsewhere while it is open.
+  let remoteSplit = $state<{ tab: string; pane: string; host: string; opener: HTMLButtonElement; choices: Split[] } | null>(null)
+  const remoteMachines = $derived(machines.filter(m => m.agentId !== (remoteSplit?.host ?? activePane?.host) && m.capabilities?.terminalEnabled !== false))
+  const recentFolders = $derived.by(() => {
+    const last = new Map<string, Pane>()
+    for (const tab of tabs) for (const p of Object.values(tab.panes)) {
+      if (p.dir && (!last.has(p.host) || p.dirAt > last.get(p.host)!.dirAt)) last.set(p.host, p)
+    }
+    return new Map([...last].map(([host, p]) => [host, p.dir]))
+  })
+  function chooseRemoteSplit(opener: HTMLButtonElement) {
+    if (!activeTab || !activePane) return
     if (ids.length >= MAX_PANES) { notice = 'A tab holds at most nine panes.'; return }
-    if (split && !split.roomFor(p.id, dir)) { notice = "There isn't room to split this pane."; return }
+    const choices = (['right', 'down'] as const).filter(dir => !split || split.roomFor(activePaneId, dir))
+    if (!choices.length) { notice = "There isn't room to split this pane."; return }
+    remoteSplit = { tab: activeTab.id, pane: activePaneId, host: activePane.host, opener, choices }
+  }
+  async function closeRemoteSplit() {
+    const opener = remoteSplit?.opener
+    remoteSplit = null
+    await tick()
+    if (opener?.isConnected && (document.activeElement === document.body || document.activeElement === null)) opener.focus()
+  }
+
+  // Same-host split stays one click. A split from a dialog reports failures there, so retry keeps the same request id.
+  let splitting = false
+  async function splitPane(dir: Split, paneId = activePaneId, on?: { host: string; dir: string; tab?: string }) {
+    const t = activeTab, p = t?.panes[paneId]
+    const refuse = (message: string) => { if (on) throw new Error(message); notice = message }
+    if (!t || !p || (on?.tab && t.id !== on.tab) || phone || template) return refuse('This pane can no longer be split. Close this dialog and try again.')
+    if (splitting) return refuse('Another split is still opening. Try again in a moment.')
+    const host = on?.host ?? p.host
+    if (ids.length >= MAX_PANES) return refuse('A tab holds at most nine panes.')
+    if (split && !split.roomFor(p.id, dir)) return refuse("There isn't room to split this pane in that direction.")
     const limit = limited(host)
-    if (limit) { notice = limitSentence(limit, host); return }
+    if (limit) return refuse(limitSentence(limit, host))
     splitting = true
     const mine = auto
     const key = `split\n${t.id}\n${p.id}\n${dir}\n${on ? `${on.host}\n${on.dir}` : ''}`
@@ -526,7 +555,7 @@
     } catch (e) {
       if (refused(e)) attempts.delete(key)
       if (e instanceof TerminalError && e.status === 401) { onsignedout(e); return }
-      notice = startProblem(e, host)
+      refuse(startProblem(e, host))
     } finally { splitting = false }
   }
   function zoom(paneId = activePaneId) {
@@ -948,6 +977,7 @@
     <div class="dhead"><span class="loading" role="status">Opening the desk…</span></div>
   {:else}
     <header class="dhead" data-keeps-focus>
+      <button type="button" class="btn quiet desk-back" aria-label="All desks" title="All desks" onclick={onlist}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3 5.5 8l5 5"/></svg></button>
       <button type="button" class="dname" aria-haspopup="menu" aria-expanded={menu?.kind === 'switch'} aria-label={`${desk.name}, switch desk`} onclick={event => openMenu('switch', event)}>
         <span class="sw" style={`--swatch:${projectColourHex(desk.colour)}`} aria-hidden="true"></span>
         <h1>{desk.name}</h1><span class="chev" aria-hidden="true">▾</span>
@@ -987,6 +1017,7 @@
       {@const current = desk}
       <p class="notice tpl" role="status"><span>This is a template. Make a desk from it to start shells.</span> <button type="button" class="btn primary" onclick={() => onfromtemplate(current)}>New desk from this template</button></p>
     {/if}
+    {#if saveState === 'unsaved' || saveState === 'refused'}<p class="mobile-save" role="status">{saveWord}</p>{/if}
     {#if saveState === 'stale'}<p class="notice" role="status">This desk was changed in another window. Showing the latest.</p>{/if}
     {#if reopenNotice}<p class="notice done" role="status">{reopenNotice} <button type="button" class="btn quiet" onclick={() => (reopenNotice = '')}>Dismiss</button></p>{/if}
     {#if notice}<p class="notice bad" role="alert">{notice} <button type="button" class="btn quiet" onclick={() => (notice = '')}>Dismiss</button></p>{/if}
@@ -1003,13 +1034,24 @@
       <div class="chips" role="group" aria-label="Panes on this tab">
         {#each ids as pid (pid)}
           {@const p = activeTab.panes[pid]}
-          <button type="button" class="chip" aria-pressed={pid === activePaneId} style={`--pc:${projectColourHex(p?.colour || activeTab.colour) || 'var(--line-strong)'}`} onclick={() => void focusPane(pid)}>{paneName(p)}</button>
+          {@const machine = machineById.get(p.host)}
+          {@const state = ready ? paneState(p, sessionById.get(p.session), machine ? { online: machine.ready } : undefined, { conflict: false, down: false }, failures[pid]?.kind) : 'live'}
+          {@const status = state === 'live' || state === 'empty' ? '' : PANE_CARDS[state].tag}
+          <button type="button" class="chip" aria-pressed={pid === activePaneId} style={`--pc:${projectColourHex(p?.colour || activeTab.colour) || 'var(--line-strong)'}`} onclick={() => void focusPane(pid)}>
+            <span class="chip-copy"><span>{paneName(p)}</span><span class="chip-host">{machine?.host ?? 'Unknown machine'}{status ? ` · ${status}` : ''}</span></span>
+          </button>
         {/each}
       </div>
     {/if}
     {#if activeTab && activePane && !typing}
       <DeskToolbar name={paneName(activePane)} actions={actionsFor[activePaneId]} splits={!phone && !template} zoomed={!!zoomed} {theatre}
-        canZoom={ids.length > 1} onsplit={dir => void splitPane(dir)} onzoom={() => zoom()} ontheatre={() => (theatre = !theatre)} />
+        canZoom={ids.length > 1} onsplit={dir => void splitPane(dir)} onremoteSplit={remoteMachines.length ? chooseRemoteSplit : undefined} onzoom={() => zoom()} ontheatre={() => (theatre = !theatre)} />
+      {#if !template}
+        {@const machine = machineById.get(activePane.host)}
+        <DeskTarget host={machine?.host ?? (ready ? 'Unknown machine' : 'Finding machine…')} dir={dirLabel(startDir)}
+          health={health?.machines.find(m => m.agentId === activePane.host)} now={healthNow}
+          unavailable={healthUnavailable || !machine?.ready} />
+      {/if}
     {/if}
     <div class="area" id={panelId} role="tabpanel" aria-labelledby={activeTab ? `desk-tab-${activeTab.id}` : undefined}>
       {#if activeTab && activePane}
@@ -1130,7 +1172,14 @@
 {/if}
 
 {#if adding}
-  <NewTabDialog {machines} agentId={startAgent} dir={startDir} beside={!phone && !template && !!activeTab && ids.length > 0 && ids.length < MAX_PANES} oncreate={(agentId, dir, beside) => beside ? splitPane('right', activePaneId, { host: agentId, dir }) : createTab(agentId, dir)} onclose={() => void closeNewTab()} />
+  <NewTabDialog {machines} agentId={startAgent} dir={startDir} beside={!phone && !template && !!activeTab && ids.length > 0 && ids.length < MAX_PANES} oncreate={(agentId, dir, place) => place === 'tab' ? createTab(agentId, dir) : splitPane(place, activePaneId, { host: agentId, dir })} onclose={() => void closeNewTab()} />
+{/if}
+
+{#if remoteSplit}
+  {@const target = remoteSplit}
+  <NewTabDialog machines={remoteMachines} splitChoices={target.choices} {recentFolders}
+    title="Split on another machine" aside={target.choices.length === 1 ? `A new shell opens ${target.choices[0] === 'down' ? 'below' : 'to the right of'} this pane. The current shell stays where it is.` : 'A new shell opens next to this pane. The current shell stays where it is.'} submit="Open pane"
+    oncreate={(host, dir, place) => splitPane(place === 'tab' ? target.choices[0] : place, target.pane, { host, dir, tab: target.tab })} onclose={() => void closeRemoteSplit()} />
 {/if}
 
 {#if agentStart}
@@ -1184,6 +1233,11 @@
   /* The phone's pane switcher: the pane names as chips under the tab bar. */
   .chips { flex: none; display: flex; gap: 6px; padding: 6px 10px; overflow-x: auto; border-bottom: 1px solid var(--line-soft); scrollbar-width: none; }
   .chip { flex: none; display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--muted); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
+  .chip-copy { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.25; }
+  .chip-host { color: var(--muted); font-size: 14px; }
+  .desk-back, .mobile-save { display: none; }
+  .desk-back svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+  .mobile-save { margin: 0; padding: 4px 10px; color: var(--warn); background: var(--card); border-bottom: 1px solid var(--line-soft); font-size: 14px; }
   .chip::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--pc); flex: none; }
   .chip[aria-pressed='true'] { border-color: var(--pc); color: var(--ink); background: color-mix(in srgb, var(--pc) 20%, var(--card)); }
   /* Theatre: the top bar (App's .site-header) and the desk header fold away; the tab bar, toolbar and panes stay. */
@@ -1214,6 +1268,8 @@
   @media (max-width: 700px) {
     .dhead { padding: 6px 10px; gap: 8px; }
     .sub { display: none; }
+    .desk-back { display: inline-flex; justify-content: center; flex: none; width: 44px; min-height: 44px; padding: 0; }
+    .mobile-save { display: block; }
     .area { padding: 0; }
   }
 </style>

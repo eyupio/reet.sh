@@ -16,7 +16,7 @@
   // scroll the page or open another one: the row leaves the list where it is, focus moves to the next row's button
   // (the one before when it was last, the tab when none is left), and a toast names the skill and the machines with Undo.
   // What the page holds, and how it reads and writes it, is in skillsState.svelte.ts.
-  let { canWrite }: { canWrite: boolean } = $props()
+  let { canWrite, accounts = false }: { canWrite: boolean; accounts?: boolean } = $props()
 
   type Flags = { written: boolean; noCopy: boolean }
   type Act = 'archive' | 'restore' | 'delete'
@@ -668,7 +668,7 @@
     {:else if page.shown.length}
       <ul class="list" bind:this={listEl} aria-label={page.tab === 'active' ? 'Active skills' : 'Archived skills'}>
         {#each page.shown as row (row.id)}
-          <SkillRowView {row} {selecting} selected={selected.includes(row.id)} open={openId === row.id} machines={page.machines} {canWrite} busy={pending.get(row.id) ?? ''}
+          <SkillRowView {row} {selecting} selected={selected.includes(row.id)} open={openId === row.id} machines={page.machines} {canWrite} {accounts} busy={pending.get(row.id) ?? ''}
             onarchive={r => changeStatus([r], 'archived', 'archive')}
             onrestore={r => changeStatus([r], 'active', 'restore')}
             ondelete={r => askDelete([r])}

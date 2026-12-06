@@ -318,7 +318,7 @@ func classExportPolicies() []ClassExportPolicy {
 	return []ClassExportPolicy{
 		{
 			Kind: "instructions", Selection: "include", Handling: "portable",
-			Reason: "Discovered project instruction files are selected as whole bounded text; global or unlisted instruction locations are not inventoried.",
+			Reason: "Discovered instruction files are selected as whole bounded text; unlisted instruction locations are not inventoried.",
 		},
 		{
 			Kind: "skills", Selection: "exclude", Handling: "library",

@@ -186,7 +186,6 @@ func ListRemoteSetupSnapshots() (SetupRemoteList, error) {
 		SchemaVersion: 1, Prefix: prefix, Snapshots: []SetupRemoteSnapshot{},
 		Limitations: []string{
 			"Remote listing reads object metadata only; snapshots are not downloaded or opened.",
-			"Remote deletion, retention and destination testing are not implemented.",
 		},
 	}
 	for _, object := range objects {

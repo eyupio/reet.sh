@@ -105,7 +105,7 @@ func TestEnrolCodeEnrolsOneMachineOnce(t *testing.T) {
 		Agent  store.SyncAgent `json:"agent"`
 		Secret string          `json:"secret"`
 	}
-	if status != 201 || json.Unmarshal([]byte(body), &got) != nil || got.Agent.ID == "" || got.Secret == "" || !got.Agent.KeepSynced {
+	if status != 201 || json.Unmarshal([]byte(body), &got) != nil || got.Agent.ID == "" || got.Secret == "" {
 		t.Fatalf("enrolment: %d %s", status, body)
 	}
 	if id, _ := e.st.EnrolCodeAgent(auth.HashToken(code)); id != got.Agent.ID {

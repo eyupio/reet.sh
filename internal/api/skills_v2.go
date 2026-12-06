@@ -293,30 +293,6 @@ func writeNoCopy(w http.ResponseWriter, names []string) {
 	writeJSON(w, 409, map[string]any{"code": "no-copy", "names": names, "error": msg, "message": msg, "hint": hint})
 }
 
-// writeNotRemoved is the old Remove's refusal, which changed nothing: of a
-// skill the person wrote, or of one reet holds no copy of (err says which).
-// It says plainly that nothing was removed, and how to go ahead where one can.
-func writeNotRemoved(w http.ResponseWriter, err error, names []string) {
-	list := nameList(names)
-	if errors.Is(err, store.ErrSkillWritten) {
-		msg := "You wrote " + list + ". Delete it from Write a skill."
-		if len(names) > 1 {
-			msg = "You wrote " + list + ". Delete them from Write a skill."
-		}
-		writeJSON(w, 409, map[string]any{"code": "written", "names": names, "error": msg, "message": msg})
-		return
-	}
-	msg := "reet has no copy of " + list + ", so it was not removed. Removing it deletes it from every machine, which keeps a backup for 30 days."
-	if len(names) > 1 {
-		msg = "reet has no copy of " + list + ", so they were not removed. Removing them deletes them from every machine, which keeps a backup for 30 days."
-	}
-	hint := "Remove it again with noCopyConfirmed to delete it from every machine."
-	if len(names) > 1 {
-		hint = "Remove them again with noCopyConfirmed to delete them from every machine."
-	}
-	writeJSON(w, 409, map[string]any{"code": "no-copy", "names": names, "error": msg, "message": msg, "hint": hint})
-}
-
 // nameList names skills in a sentence: up to three, then how many more.
 // The full list goes in a refusal's names.
 func nameList(names []string) string {

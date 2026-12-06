@@ -52,7 +52,7 @@ await page.route('**/api/**',async route=>{
   else if(method==='DELETE'){const u=new URL(req.url()),t=u.searchParams.get('tool'),m=u.searchParams.get('model');favourites=favourites.filter(f=>!(f.tool===t&&f.model===m));return route.fulfill({status:204,body:''})}
   else data=modelFavourites(favourites)
  }
- else if(path==='/api/skills')data={skills:[],counts:{all:0,used:0}}
+ else if(path==='/api/skills')data={skills:[],counts:{all:0,active:0,archived:0}}
  else if(path==='/api/v2/terminal/prompts')data={prompts:[{id:'prompt-codex',title:'Codex review',description:'',body:'Review the current change.',category:'',tool:'codex',model:'gpt-5-codex',effort:'medium',revision:1,createdAt:now,updatedAt:now}]}
  else if(path==='/api/environments')data={environments:scopes,machines:machinesOf()}
  else if(path==='/api/tags')data={tags:[]}

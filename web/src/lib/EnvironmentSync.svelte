@@ -233,7 +233,8 @@
     {#if canAdd}<button class="btn primary" type="button" data-add-machine onclick={(event) => openJoin(event.currentTarget)}>Add a machine</button>{/if}
     {#if canWrite && !canAdd}<button class="btn" type="button" onclick={() => openSetup()}>Connect a machine</button>{/if}
     {#if !canWrite}<p class="hint viewer-note">Your account can look but not add machines. Ask an owner or editor to add one.</p>{/if}
-    {#if canWrite && visibleMachines.length}<button class="btn quiet" type="button" onclick={() => (importSource = { environmentId: '', name: '' })}>Import a machine skill…</button>{/if}
+    {#if canAdd && visibleMachines.length}<button class="btn quiet" type="button" onclick={() => (importSource = { environmentId: '', name: '' })}>Import a machine skill…</button>{/if}
+    {#if canWrite && !canAdd && visibleMachines.length}<p class="hint">Importing a skill from a machine needs an account.</p>{/if}
     <button class="btn quiet" type="button" onclick={() => load()} disabled={loading || busy}>{loading ? 'Refreshing…' : 'Refresh status'}</button>
     <p class="hint tools-status">{#if loading && !loaded}Reading your machines…{:else if lastRefresh}Updated {agoLabel(lastRefresh)}. This page refreshes itself.{/if}</p>
   </div>

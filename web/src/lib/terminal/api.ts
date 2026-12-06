@@ -376,10 +376,6 @@ export type CommandHistoryEntry={command:string;source:CommandHistorySource;time
 export type CommandHistorySnapshot={entries:CommandHistoryEntry[];sources:{source:CommandHistorySource;available:boolean;reason?:string}[];truncated:boolean;skipped:number}
 export async function commandHistory(id:string,signal?:AbortSignal):Promise<CommandHistorySnapshot>{return(await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/command-history`,{signal:signal?AbortSignal.any([signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)})).json()}
 
-/** Add to your skills: a reet skill made Active in the library, which puts it on every machine. */
-export type SkillAdded = { name: string; status: 'active'; added: boolean }
-const withTimeout = (signal?: AbortSignal) => signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000)
-export async function addSessionSkill(sessionId: string, skillId: string, signal?: AbortSignal): Promise<SkillAdded> { return (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/skills/install`, { method: 'POST', body: JSON.stringify({ skill: skillId }), signal: withTimeout(signal) })).json() }
 export async function getSessionSkills(sessionId: string, signal?: AbortSignal): Promise<SessionSkills> { return (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/skills`, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) })).json() }
 
 // Saved Projects, kept to read: the list, their runs and a run, and the worktree status and remove a run's worktree

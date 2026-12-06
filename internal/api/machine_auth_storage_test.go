@@ -20,8 +20,8 @@ func TestRefuseMachineSeparatesARefusalFromAStorageFailure(t *testing.T) {
 		t.Fatalf("a refusal: %d %s", w.Code, w.Body.String())
 	}
 	w = httptest.NewRecorder()
-	refuseMachine(w, errors.New(`no such column: keep_synced`))
-	if w.Code != 500 || strings.Contains(w.Body.String(), "missing or revoked") || strings.Contains(w.Body.String(), "keep_synced") {
+	refuseMachine(w, errors.New(`no such column: auto_update`))
+	if w.Code != 500 || strings.Contains(w.Body.String(), "missing or revoked") || strings.Contains(w.Body.String(), "auto_update") {
 		t.Fatalf("a storage failure: %d %s", w.Code, w.Body.String())
 	}
 }
@@ -46,10 +46,10 @@ func TestThePrivateHelloAnswers500ForAStorageFailureNot403(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec(`ALTER TABLE sync_agents RENAME COLUMN keep_synced TO keep_synced_lost`); err != nil {
+	if _, err = db.Exec(`ALTER TABLE sync_agents RENAME COLUMN auto_update TO auto_update_lost`); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := hello(secret); code != 500 || strings.Contains(body, "missing or revoked") || strings.Contains(body, "keep_synced") {
+	if code, body := hello(secret); code != 500 || strings.Contains(body, "missing or revoked") || strings.Contains(body, "auto_update") {
 		t.Fatalf("storage failure: %d %s", code, body)
 	}
 }

@@ -301,7 +301,7 @@ func ListSetupProfiles(dir string) (SetupProfileList, error) {
 		SchemaVersion: setupProfileSchemaVersion, Dir: profilesDir,
 		Profiles: []SetupProfileSummary{},
 		Limitations: []string{
-			"Profiles are local named snapshot revisions; they are not synced to an account or another machine.",
+			"Profiles are local named snapshot revisions; reet setup profile push sends one to your account and pull brings it to another machine.",
 			"A profile records a snapshot revision; taking a new backup does not change it.",
 		},
 	}

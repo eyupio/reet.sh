@@ -308,3 +308,19 @@ func TestRemovedSkillCommandsAreNotOffered(t *testing.T) {
 		t.Fatal("the reference does not say what replaced the removed commands")
 	}
 }
+
+func TestNewCatalogueEntriesOnlyRead(t *testing.T) {
+	var ref bytes.Buffer
+	Reference(&ref)
+	for _, line := range []string{"`reet agent allow-apply status`", "`reet agent restore --list`", "`reet agent lock status`", "`reet agent follow-moves status`",
+		"`reet agent terminal status`", "`reet agent service status`", "`reet agent run`", "`reet setup remote list`", "`reet setup verify`", "`reet setup support`"} {
+		if !strings.Contains(ref.String(), "- "+line) {
+			t.Fatal(line)
+		}
+	}
+	for _, bare := range []string{"`reet agent allow-apply`", "`reet agent lock`", "`reet agent unlock`", "`reet agent service`", "`reet setup remote`"} {
+		if strings.Contains(ref.String(), "- "+bare+" ") {
+			t.Fatalf("%s would run bare from home", bare)
+		}
+	}
+}

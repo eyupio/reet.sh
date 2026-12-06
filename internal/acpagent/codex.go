@@ -12,14 +12,32 @@ import (
 )
 
 // CodexCandidate is the launch profile for the Codex ACP adapter (SC2 probes and
-// the 1 November 2026 gate re-run). Whether an account is offered its chat is the
-// controller's per-account setting, never an environment variable.
+// the 1 November 2026 gate re-run, then read again for the 2.x line). Whether an
+// account is offered its chat is the controller's per-account setting, never an
+// environment variable.
 //
-// Codex starts in "agent" ("Approve for me"), where an automatic reviewer decides
-// and the person is never asked. reet starts every chat in "read-only", the only
-// mode that can ask before a command leaves the sandbox, and refuses the chat if
-// the adapter does not confirm it. Choosing "agent" for a chat is a later,
-// explicit step in the browser, never the default.
+// What the modes mean below was read from the source of codex-acp 2.13.0
+// (dist/index.js, class AgentMode) and 1.13.1. No 2.x adapter has been run against
+// this profile, so none of it is measured. In 2.x:
+//   - "read-only" is a real read-only sandbox, and the person is asked before an
+//     edit or any use of the network. In 1.x the same id was an ask-for-approval
+//     mode inside a workspace-write sandbox, which is 2.x's "workspace-write".
+//   - "workspace-write" edits files in the workspace without asking, and asks
+//     before writing outside it or reaching the network.
+//   - "agent" ("Auto review"; "Approve for me" in 1.x) is the adapter's own start
+//     mode: an automatic reviewer decides, and the person is asked only for what
+//     it judged unsafe.
+//   - "agent-full-access" never asks and is never offered.
+//
+// reet starts every chat in "read-only", the mode that asks the most, and refuses
+// the chat if the adapter does not confirm it. Moving a live chat to
+// "workspace-write" or "agent" is a later, explicit step in the browser, never
+// the default.
+//
+// MinVersion 2.6.0 is the first 2.x release probed here. By source it answers a
+// steer that finds no running turn as "promptRequired" and reports a prompt's
+// usage for the whole prompt, where 1.13.1 started a turn and counted only the last
+// model request. The package brings its own Codex CLI; reet sets no CODEX_PATH.
 //
 // The adapter uses the person's existing Codex folder, never an ACP authenticate
 // call. The signed-in runtime check remains a release gate.
@@ -28,7 +46,8 @@ var CodexCandidate = Spec{
 	Command:      "codex-acp",
 	DisplayName:  "Codex",
 	ExpectedName: "@agentclientprotocol/codex-acp",
-	MinVersion:   "1.13.1",
+	MinVersion:   "2.6.0",
+	UpdateHint:   "The Gaffer chat runs through the codex-acp adapter, and the version above is the adapter's, not the Codex CLI's. Update it on that machine with: npm install --global @agentclientprotocol/codex-acp@2.13.0",
 	LoginHomeEnv: "CODEX_HOME",
 	LoginHomeDir: ".codex",
 	// codex refuses to start when CODEX_HOME names a folder that does not exist,
@@ -37,14 +56,17 @@ var CodexCandidate = Spec{
 	LoginFolderMustExist: true,
 	RequireMode:          "read-only",
 	StartMode:            "read-only",
-	// A person may move a chat between the mode that can ask before a command
-	// leaves the sandbox and the one where an automatic reviewer decides. Never
+	// A person may move a chat between the modes that ask them and the one where
+	// an automatic reviewer decides. The first is the start mode, and the
+	// controller opens a chat in the first mode a descriptor lists. Never
 	// "agent-full-access".
-	ChoosableModes: []string{"read-only", "agent"},
-	// Measured from codex-acp 1.13.1 (2 November 2026). These are what
-	// the descriptor reports as the chat's controls. The effort values
-	// depend on the model (probe report, "Codex parity probes"); the adapters
-	// measured on 9 November carry no effort in a model id.
+	ChoosableModes: []string{"read-only", "workspace-write", "agent"},
+	// Measured from codex-acp 1.13.1 (2 November 2026), and the same ids read in
+	// the 2.13.0 source (fast-mode's category there is "speed"; this row only
+	// describes it and nothing offers it). These are what the descriptor reports
+	// as the chat's controls. The effort values depend on the model (probe
+	// report, "Codex parity probes"); the adapters measured on 9 November carry
+	// no effort in a model id.
 	Options: []terminalproto.ACPAgentOption{
 		{ID: "collaboration_mode", Category: terminalproto.AgentOptionCollaborationMode, Values: []string{"default", "plan"}},
 		{ID: "reasoning_effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"low", "medium", "high", "xhigh", "max", "ultra"}},
@@ -58,9 +80,11 @@ var CodexCandidate = Spec{
 	// (measured: every listed model reads back). The effort list follows the
 	// model, so a model is always applied before an effort.
 	ConfirmModelBySwitch: true,
-	// session/load reopens a stored conversation, and one the adapter never
-	// stored is refused with a -32603 whose details name the thread, which the
-	// connector maps to the missing stored conversation (measured).
+	// session/load reopens a stored conversation. One the adapter never stored
+	// was refused by 1.13.1 with a -32603 whose details name the thread
+	// (measured), and the connector maps it to the missing stored conversation.
+	// The 2.13.0 source also has -32002 "Session not found: <id>" and does not
+	// show which of the two its session/load gives, so both are mapped.
 	Reattach: true,
 }
 

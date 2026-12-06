@@ -328,8 +328,8 @@ func TestChatHostYoloAllowsOnce(t *testing.T) {
 	}
 }
 
-// Codex asks only in read-only. In agent mode its own reviewer decides, and the cards that still arrive are the ones it judged unsafe,
-// so YOLO leaves those to the person instead of allowing them.
+// Codex asks the person in read-only and workspace-write. In agent mode its own reviewer decides, and the cards that still arrive are the
+// ones it judged unsafe, so YOLO leaves those to the person instead of allowing them.
 func TestChatHostYoloAnswersCodexOnlyWhereItAsks(t *testing.T) {
 	for mode, want := range map[string]bool{"read-only": true, "agent": false} {
 		h, proc, _ := testChatHost(t)
@@ -350,7 +350,7 @@ func TestChatHostYoloAnswersCodexOnlyWhereItAsks(t *testing.T) {
 	}
 }
 
-// Turning YOLO on in a live chat answers the cards already waiting, and the same Codex rule applies: only in read-only.
+// Turning YOLO on in a live chat answers the cards already waiting, and the same Codex rule applies: not in agent mode.
 func TestChatHostSwitchingYoloOnAnswersWaitingCodexCardsOnlyWhereItAsks(t *testing.T) {
 	for mode, want := range map[string]int{"read-only": 1, "agent": 0} {
 		h, proc, _ := testChatHost(t)
@@ -370,6 +370,44 @@ func TestChatHostSwitchingYoloOnAnswersWaitingCodexCardsOnlyWhereItAsks(t *testi
 		if got != want {
 			t.Fatalf("Codex in %s: waiting cards answered %d times, want %d", mode, got, want)
 		}
+	}
+}
+
+// Codex's "workspace-write" asks the person before it writes outside the folder or uses the network, so YOLO answers there as it does in
+// read-only, for a card that arrives and for one already waiting. "agent" is the mode where it does not.
+func TestYoloAnswersInWorkspaceWrite(t *testing.T) {
+	h, proc, _ := testChatHost(t)
+	h.sup.opts.YoloConsent = func() error { return nil }
+	proc.mode = "workspace-write"
+	if _, err := h.open("request-0123456789", "session-0123456789", terminalproto.Create{
+		Title: "Chat", Cols: 100, Rows: 30, Tool: "codex", Structured: true, Trust: true, Yolo: true, Dir: h.sup.opts.Home,
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	proc.onEvent(acpagent.Event{Kind: "permission", PermissionID: "permission-0123456789", Title: "write outside the folder"})
+	proc.mu.Lock()
+	answered := len(proc.allow) == 1 && proc.allow[0]
+	proc.mu.Unlock()
+	if !answered {
+		t.Fatal("YOLO left a Codex card in workspace-write to the person")
+	}
+
+	h, proc, _ = testChatHost(t)
+	h.sup.opts.YoloConsent = func() error { return nil }
+	proc.mode = "workspace-write"
+	if _, err := h.open("request-0123456789", "session-0123456789", terminalproto.Create{
+		Title: "Chat", Cols: 100, Rows: 30, Tool: "codex", Structured: true, Trust: true, Dir: h.sup.opts.Home,
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.mode("session-0123456789", true); err != nil {
+		t.Fatal(err)
+	}
+	proc.mu.Lock()
+	waiting := proc.allPending
+	proc.mu.Unlock()
+	if waiting != 1 {
+		t.Fatalf("waiting cards answered %d times, want 1", waiting)
 	}
 }
 

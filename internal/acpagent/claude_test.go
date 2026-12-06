@@ -47,7 +47,7 @@ func TestClaudeMissingLoginAtTheFirstPromptIsActionable(t *testing.T) {
 // Codex normally refuses at session/new, but the same refusal can arrive at the
 // first prompt; it names Codex wherever it is seen.
 func TestCodexMissingLoginAtTheFirstPromptIsActionable(t *testing.T) {
-	opts, _ := options(t, "codex-prompt-auth-required", "1.13.1")
+	opts, _ := options(t, "codex-prompt-auth-required", "2.13.0")
 	opts.Agent = CodexCandidate
 	opts.BaseEnv = append(opts.BaseEnv, codexFolderHome(t))
 	session, err := Start(context.Background(), opts)

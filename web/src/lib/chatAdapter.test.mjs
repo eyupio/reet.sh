@@ -16,7 +16,7 @@ const codexEntry = state => ({ tool: 'codex', adapter: 'codex-acp', state })
 
 test('the install commands name the adapters reet was checked against', () => {
   assert.equal(CLAUDE_ADAPTER_INSTALL, 'npm install --global @agentclientprotocol/claude-agent-acp@0.99.1')
-  assert.equal(chatAdapterInstall('codex'), 'npm install --global @agentclientprotocol/codex-acp@1.13.1')
+  assert.equal(chatAdapterInstall('codex'), 'npm install --global @agentclientprotocol/codex-acp@2.13.0')
   assert.deepEqual(HINTED_TOOLS, ['claude', 'codex'])
   assert.equal(chatAdapterInstall('opencode'), '')
 })

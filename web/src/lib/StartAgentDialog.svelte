@@ -897,7 +897,7 @@
       {#if chosenTool === 'claude'}
        <p class="hint">In Gaffer, Claude Code asks before it edits a file or runs a command. Only your own Claude settings apply; this folder's repository settings and hooks are ignored. Its transcript is kept with the session.</p>
       {:else if chosenTool === 'codex'}
-       <p class="hint">In Gaffer, Codex starts in the mode where it runs commands inside its sandbox and asks before one leaves it. You can switch it to let Codex decide for itself, in which case you may not be asked. Its transcript is kept with the session.</p>
+       <p class="hint">In Gaffer, Codex starts read only and asks before it changes a file. You can switch it to change files in the folder without asking, or to let Codex decide for itself, in which case you may not be asked. Its transcript is kept with the session.</p>
       {:else if chosenTool === 'cline'}
        <p class="hint">In Gaffer, Cline asks before it reads a file, edits one or runs a command. Its own settings and hooks apply, and its transcript is kept with the session, which can be restored after reet restarts on the machine.</p>
       {:else if chosenTool === 'antigravity'}

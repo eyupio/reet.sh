@@ -51,7 +51,7 @@ func TestFakeACP(t *testing.T) {
 		t.Skip("fake child")
 	}
 	scenario, version := os.Getenv("ACP_SCENARIO"), os.Getenv("ACP_VERSION")
-	codexLoginScenario := scenario == "codex-login" || scenario == "codex-auth-required" || scenario == "codex-other-error" || scenario == "codex-no-store" || scenario == "codex-load-error" || scenario == "codex-load"
+	codexLoginScenario := scenario == "codex-login" || scenario == "codex-auth-required" || scenario == "codex-other-error" || scenario == "codex-no-store" || scenario == "codex-load-error" || scenario == "codex-load" || scenario == "codex-session-not-found"
 	claudeScenario := scenario == "claude-prompt-auth-required"
 	clineScenario := scenario == "cline" || strings.HasPrefix(scenario, "cline-")
 	in := bufio.NewScanner(os.Stdin)
@@ -311,6 +311,11 @@ func TestFakeACP(t *testing.T) {
 			if scenario == "codex-load" {
 				// A stored Codex conversation loads in the adapter's default mode, as the probe measured, whatever mode it was left in.
 				reply(message.ID, map[string]any{"configOptions": []map[string]any{{"id": "mode", "currentValue": "agent"}, {"id": "model", "currentValue": "gpt-6-astra"}}})
+				continue
+			}
+			if scenario == "codex-session-not-found" {
+				// The form codex-acp 2.x gives a session it has no record of (sessionNotFoundRequestError in its source). Read, not run.
+				send(map[string]any{"jsonrpc": "2.0", "id": message.ID, "error": map[string]any{"code": -32002, "message": "Session not found: " + params.SessionID, "data": map[string]any{"sessionId": params.SessionID}}})
 				continue
 			}
 			if scenario == "codex-no-store" || scenario == "codex-load-error" {

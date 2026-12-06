@@ -512,7 +512,7 @@ test('Claude gets a native chat only from a machine that reports the reviewed ad
 })
 
 test('Codex gets a native chat only from a machine that reports the reviewed adapter as available, and takes no plugin trust', () => {
-  const codexAgent = (extra = {}) => ({ tool: 'codex', adapter: 'codex-acp', state: 'available', minimumVersion: '1.13.1', approval: true, modes: ['read-only', 'agent'], ...extra })
+  const codexAgent = (extra = {}) => ({ tool: 'codex', adapter: 'codex-acp', state: 'available', minimumVersion: '2.6.0', approval: true, modes: ['read-only', 'workspace-write', 'agent'], ...extra })
   const optedIn = machine('m-studio', 'studio', { tools: ['codex'], acp: true, acpAgents: [codexAgent()] })
   const codexProject = { ...reet, defaultTool: 'codex' }
   const start = initialChoice([codexProject], profile, { machines: [optedIn] })

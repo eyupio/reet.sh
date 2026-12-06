@@ -341,7 +341,7 @@ func TestFactoryWorkerUsageLimit(t *testing.T) {
 				if err = r.st.SaveProfileFor(r.p.UserID, profile); err != nil {
 					t.Fatal(err)
 				}
-				*caps.ACPAgents = append(*caps.ACPAgents, terminalproto.ACPAgent{Tool: "codex", Adapter: "codex-acp", State: "available", MinimumVersion: "1.13.1"})
+				*caps.ACPAgents = append(*caps.ACPAgents, terminalproto.ACPAgent{Tool: "codex", Adapter: "codex-acp", State: "available", MinimumVersion: "2.6.0"})
 				r.reconnect(t, caps)
 			} else {
 				standard.Backup = &store.GafferStageAgent{Tool: "opencode", Model: "paid/backup"}

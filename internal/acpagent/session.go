@@ -107,15 +107,17 @@ func signInError(spec Spec) error {
 
 // noStoredConversation reports an adapter's refusal to load a conversation it
 // does not have. Cline answers -32002 "Resource not found: <id>", because it
-// stores a chat only when its first prompt arrives. Codex answers a thread it has
-// no rollout for with a generic -32603 "Internal error" whose details name the
-// missing thread; an internal error that names anything else is not this.
+// stores a chat only when its first prompt arrives, and codex-acp 2.x has a
+// -32002 "Session not found: <id>" for a session it has no record of. Codex 1.x
+// answers a thread it has no rollout for with a generic -32603 "Internal error"
+// whose details name the missing thread; an internal error that names anything
+// else is not this.
 func noStoredConversation(err error) bool {
 	var rpcErr *rpcError
 	if !errors.As(err, &rpcErr) {
 		return false
 	}
-	if rpcErr.Code == -32002 && strings.HasPrefix(rpcErr.Message, "Resource not found") {
+	if rpcErr.Code == -32002 && (strings.HasPrefix(rpcErr.Message, "Resource not found") || strings.HasPrefix(rpcErr.Message, "Session not found")) {
 		return true
 	}
 	var data struct {

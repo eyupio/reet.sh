@@ -639,14 +639,18 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 }
 
 // yoloAnswers reports whether YOLO may answer a permission card for this chat, whether the card arrives now or was already waiting
-// when YOLO was switched on. Codex asks only in read-only; in agent mode its own reviewer decides, so a card that still arrives is
-// left to the person.
+// when YOLO was switched on. Codex asks the person in read-only and workspace-write; in agent mode its own reviewer decides, so a card
+// that still arrives is left to the person.
 func yoloAnswers(tool string, process chatProcess) bool {
 	if tool != "codex" {
 		return true
 	}
 	reader, ok := process.(interface{ Mode() string })
-	return ok && reader.Mode() == "read-only"
+	if !ok {
+		return false
+	}
+	mode := reader.Mode()
+	return mode == "read-only" || mode == "workspace-write"
 }
 
 // reportedACP is the native session id sent to the controller. It is sent only

@@ -266,9 +266,9 @@ try{
  await reopen()
  await expect(d.locator('p.chat-adapter')).toHaveCount(0)
  // Codex has the same hint with its own adapter, and one agent's missing adapter is never shown for another.
- claudeCaps.acpAgents=[{tool:'codex',adapter:'codex-acp',state:'missing',minimumVersion:'1.13.1'}]
+ claudeCaps.acpAgents=[{tool:'codex',adapter:'codex-acp',state:'missing',minimumVersion:'2.6.0'}]
  await reopen('Codex')
- await expect(d.locator('p.chat-adapter')).toContainText('npm install --global @agentclientprotocol/codex-acp@1.13.1')
+ await expect(d.locator('p.chat-adapter')).toContainText('npm install --global @agentclientprotocol/codex-acp@2.13.0')
  await expect(d.locator('p.chat-adapter')).toContainText('Codex is installed on dev-laptop')
  claudeCaps.acpAgents=[{tool:'claude',adapter:'claude-agent-acp',state:'missing',minimumVersion:'0.99.1'}]
  await reopen('Codex')
@@ -1241,7 +1241,7 @@ try{
  await expect.poll(()=>posts.length).toBe(yoloPosts+1)
  expect(JSON.parse(posts.at(-1))).toMatchObject({yolo:true})
  // So does changing between a chat and the agent's own terminal: the confirmation's sentence was about one of them.
- Object.assign(tmachines[0].capabilities,{acp:true,acpAgents:[{tool:'codex',adapter:'codex-acp',state:'available',minimumVersion:'1.13.1'}]})
+ Object.assign(tmachines[0].capabilities,{acp:true,acpAgents:[{tool:'codex',adapter:'codex-acp',state:'available',minimumVersion:'2.6.0'}]})
  d=await openAt(A);p=parts(d)
  await p.pick('Codex')
  await expect(d.getByLabel('Session',{exact:true})).toHaveValue('reet')

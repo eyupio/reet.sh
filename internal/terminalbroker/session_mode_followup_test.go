@@ -513,7 +513,7 @@ func TestSwitchCarriesTheEffortTheTargetTakes(t *testing.T) {
 				c.SessionMode, c.SessionModeAgents, c.SessionModeEffort, c.AgentsV2, c.Launch = true, true, tc.feature, true, true
 				c.ACPLiveControls = tc.live
 				c.Tools = []string{tc.tool, "opencode"}
-				c.ACPAgents = &[]terminalproto.ACPAgent{{Tool: tc.tool, Adapter: map[string]string{"claude": "claude-agent-acp", "codex": "codex-acp"}[tc.tool], State: "available", MinimumVersion: map[string]string{"claude": "0.99.1", "codex": "1.13.1"}[tc.tool], Model: true, Approval: true, History: true}}
+				c.ACPAgents = &[]terminalproto.ACPAgent{{Tool: tc.tool, Adapter: map[string]string{"claude": "claude-agent-acp", "codex": "codex-acp"}[tc.tool], State: "available", MinimumVersion: map[string]string{"claude": "0.99.1", "codex": "2.6.0"}[tc.tool], Model: true, Approval: true, History: true}}
 			})
 			machine.createID = "5d0a3b57-7c2e-4f58-9d1b-3b8a2c1e9f40"
 			profile, err := b.st.ProfileFor(uid)

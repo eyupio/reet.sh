@@ -56,14 +56,14 @@ func TestDescribeClaudeReportsOnlyProvenCapabilities(t *testing.T) {
 	}
 }
 
-// Codex starts in read-only (the only mode that can ask) and reports what the probes proved: approvals, a read-back model switch,
+// Codex starts in read-only (the mode that asks the most) and reports what the probes proved: approvals, a read-back model switch,
 // stored conversations that session/load reopens, in-place reconnect and image prompts. Questions stay off.
 func TestCodexReportsWhatTheProbesProved(t *testing.T) {
 	spec, ok := Lookup("codex")
 	if !ok || spec.RequireMode != "read-only" || spec.StartMode != "read-only" || spec.Command != "codex-acp" {
 		t.Fatalf("lookup: %+v %v", spec, ok)
 	}
-	if len(spec.ChoosableModes) != 2 || spec.ChoosableModes[0] != "read-only" || spec.ChoosableModes[1] != "agent" {
+	if !slices.Equal(spec.ChoosableModes, []string{"read-only", "workspace-write", "agent"}) {
 		t.Fatalf("choosable modes: %v", spec.ChoosableModes)
 	}
 	// A chat opens in the first choosable mode: the broker records it as the start mode.
@@ -71,13 +71,13 @@ func TestCodexReportsWhatTheProbesProved(t *testing.T) {
 		t.Fatalf("the first choosable mode %q is not the start mode %q", spec.ChoosableModes[0], spec.StartMode)
 	}
 	got := Describe("codex", true, "")
-	if got.State != "available" || !got.Valid() || got.Adapter != "codex-acp" || got.MinimumVersion != "1.13.1" {
+	if got.State != "available" || !got.Valid() || got.Adapter != "codex-acp" || got.MinimumVersion != "2.6.0" {
 		t.Fatalf("codex: %+v", got)
 	}
 	if !got.Approval || !got.Model || !got.History || !got.Images || !got.Reattach || got.Questions {
 		t.Fatalf("codex capabilities: %+v", got)
 	}
-	if old := Describe("codex", true, "1.0.0"); old.State != "incompatible" || !old.Valid() {
+	if old := Describe("codex", true, "1.13.1"); old.State != "incompatible" || !old.Valid() {
 		t.Fatalf("old codex: %+v", old)
 	}
 }
@@ -94,7 +94,7 @@ func TestDescribeAgentOptionValues(t *testing.T) {
 			{ID: "fast", Category: terminalproto.AgentOptionModelConfig, Values: []string{"on", "off"}},
 			{ID: "ultracode", Category: terminalproto.AgentOptionModelConfig, Values: []string{"on", "off"}},
 		}},
-		{"codex", "1.13.1", []terminalproto.ACPAgentOption{
+		{"codex", "2.13.0", []terminalproto.ACPAgentOption{
 			{ID: "collaboration_mode", Category: terminalproto.AgentOptionCollaborationMode, Values: []string{"default", "plan"}},
 			{ID: "reasoning_effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"low", "medium", "high", "xhigh", "max", "ultra"}},
 			{ID: "fast-mode", Category: terminalproto.AgentOptionModelConfig, Values: []string{"off", "on"}},

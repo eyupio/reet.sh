@@ -16,20 +16,24 @@ test('a chat on most agents says YOLO answers every permission request, as befor
   }
 })
 
-// Codex asks only in "Ask before leaving the sandbox"; in "Let Codex decide" its own reviewer decides and the cards it still raises are left to the person.
+// Codex asks the person in "Read only: asks before every change" and "Ask before leaving the folder"; in "Let Codex decide" its own reviewer decides and
+// the cards it still raises are left to the person.
 test('a Codex chat says where YOLO answers and where it does not', () => {
   const sentence = yoloChatSentence('studio', 'codex')
   assert.match(sentence, /on studio/)
-  assert.match(sentence, /Ask before leaving the sandbox/)
+  assert.match(sentence, /Read only: asks before every change/)
+  assert.match(sentence, /Ask before leaving the folder/)
   assert.match(sentence, /Let Codex decide/)
   assert.match(sentence, /left to you/)
   assert.doesNotMatch(sentence, /every permission request/)
   assert.doesNotMatch(yoloSwitchTitle('codex'), /every approval/)
-  assert.match(yoloSwitchTitle('codex'), /sandbox/i)
+  assert.match(yoloSwitchTitle('codex'), /Codex asks/)
 })
 
 test('the mode text with YOLO on says what happens in each Codex mode', () => {
   assert.match(yoloModeMeaning('read-only', 'Codex'), /YOLO is on.*not asked/)
+  const workspace = yoloModeMeaning('workspace-write', 'Codex')
+  assert.match(workspace, /YOLO is on.*outside the folder.*not asked/)
   const agent = yoloModeMeaning('agent', 'Codex')
   assert.match(agent, /YOLO is on/)
   assert.match(agent, /left to you/)

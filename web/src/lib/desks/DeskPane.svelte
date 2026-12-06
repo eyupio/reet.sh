@@ -18,7 +18,7 @@
   // either the terminal or a card that says what happened and offers its actions (PaneStateCard). A pane never shows a
   // blank terminal. Reopening is the desk's to do (it owns the desk's version); the pane only asks.
   // The terminal draws no chrome of its own: the desk draws one toolbar for the focused pane from its `actions`.
-  let { tab, pane, session, machine, ready, focused = true, failure, busy = false, error = '', canContinue = false, visible = true, hold = false, admitted = true, layout = true, zoomed = false, tabs = [], startup = '', receiving = false, template = false, phone = false,
+  let { tab, pane, session, machine, ready, focused = true, failure, busy = false, error = '', canContinue = false, continueChat = false, visible = true, hold = false, admitted = true, layout = true, zoomed = false, tabs = [], startup = '', receiving = false, template = false, phone = false,
     onfocus, onrename, oncolour, onclose, onreopen, onactions, onsettled, onsplit, onzoom, onswap, onmovetab, onmovetonewtab, onstartcommand, onstartup, onreceivable, oninput, bar }: {
     tab: Tab
     pane: Pane
@@ -35,6 +35,8 @@
     error?: string
     /** The agent's own resume is on offer (the Sessions screen's `canContinue`). */
     canContinue?: boolean
+    /** That resume is a chat's history, which opens in Sessions. */
+    continueChat?: boolean
     /** False while another pane is zoomed (or a phone shows another pane): the terminal stays attached, unsized. */
     visible?: boolean
     /** A separator is being dragged: the terminal refits locally and tells its machine the size once, on release. */
@@ -119,7 +121,7 @@
   const dir = $derived(dirLabel(pane.dir))
   // A template's panes are never started: its card keeps only what does not start a shell.
   const STARTS = new Set<PaneActionKind>(['start', 'reopen', 'reopenHome', 'again', 'continue', 'chooseFolder', 'chooseMachine', 'retry', 'takeover'])
-  const drawn = $derived(paneCard(shown, { host, dir, agent: agentName(session?.tool), perMachine: SESSIONS_PER_MACHINE, perAccount: SESSIONS_PER_ACCOUNT, accountLimit: failure === 'accountLimit', canContinue }))
+  const drawn = $derived(paneCard(shown, { host, dir, agent: agentName(session?.tool), perMachine: SESSIONS_PER_MACHINE, perAccount: SESSIONS_PER_ACCOUNT, accountLimit: failure === 'accountLimit', canContinue, continueChat }))
   const card = $derived(drawn && template ? { ...drawn, actions: drawn.actions.filter(a => !STARTS.has(a.kind)) } : drawn)
   const note = $derived(paneNote(pane, shown, machine ? { deskShell } : undefined))
   const status = $derived(session && mounted ? sessionStatus(session) : undefined)

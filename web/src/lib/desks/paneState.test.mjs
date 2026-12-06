@@ -60,6 +60,7 @@ test('each card has its tag, heading and main action', () => {
     ['agentEnded', ctx({ dir: '~/app' }), 'Agent ended', 'Claude Code finished in this pane.', 'Start a plain shell in ~/app.', ['Start a shell here']],
     ['agentLost', ctx({ canContinue: true, dir: '~/app' }), 'Lost', 'studio restarted, so this shell was lost.', 'Continue the same conversation, or start a plain shell in ~/app.', ['Continue', 'Start a shell here']],
     ['agentLost', ctx({ dir: '~/app' }), 'Lost', 'studio restarted, so this shell was lost.', 'Start a plain shell in ~/app.', ['Start a shell here']],
+    ['agentEnded', ctx({ canContinue: true, continueChat: true, agent: 'Cline', dir: '~/app' }), 'Agent ended', 'Cline finished in this pane.', 'Continue the same conversation in Sessions, or start a plain shell in ~/app.', ['Continue with history', 'Start a shell here']],
     ['projectsUnread', ctx({ dir: '~/app' }), 'Not continued', "reet couldn't read your projects just now, so this conversation was not continued.", '', ['Try again', 'Start a shell here']],
     ['empty', ctx(), 'Not started', 'studio · ~/PROD_reet', '', ['Start']],
   ]

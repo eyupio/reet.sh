@@ -77,7 +77,7 @@ function reset({ empty = false } = {}) {
   projectsFail = false; renameFail = false; projectReads = 0
   profileRemove = false; deletes = []; deleteLeft = new Set(); endFail = new Set(); createDeskFail = null; docRefuse = new Map(); adjustDoc = null
   machines.splice(1)
-  for (const k of ['launch', 'tools', 'agentsV2', 'paneLog']) delete machines[0].capabilities[k]
+  for (const k of ['launch', 'tools', 'agentsV2', 'paneLog', 'acp', 'acpAgents']) delete machines[0].capabilities[k]
   logs = new Map(); logCalls = []
 }
 let posts = []
@@ -143,7 +143,7 @@ const api = async route => {
       const body = request.postDataJSON()
       creates.push(body)
       if (createFail.length) return route.fulfill(createFail.shift())
-      const created = { ...running(`sess-new-${creates.length}`, body.title), dir: body.dir || '/home/dev', ...(body.tool ? { tool: body.tool } : {}) }
+      const created = { ...running(`sess-new-${creates.length}`, body.title), dir: body.dir || '/home/dev', ...(body.tool ? { tool: body.tool } : {}), ...(body.structured ? { structured: true } : {}) }
       sessions = [created, ...sessions]
       return route.fulfill({ status: 201, json: created })
     }
@@ -1994,6 +1994,36 @@ try {
     const bound = patches.at(-1).doc.tabs[0].panes['pane-agent']
     expect(bound).toMatchObject({ session: 'sess-new-1', kind: 'agent' })
     console.log('ok - Continue on an ended agent pane binds the new session')
+  }
+
+  // ── A chat that ended in its TUI, in a pane, continues as a chat in Sessions and is not bound into the pane ──
+  {
+    resetStates()
+    // Cline has no terminal resume, so only its chat history can continue it; Claude's chat is not on this machine.
+    machines[0].capabilities.acp = true
+    machines[0].capabilities.acpAgents = [{ tool: 'cline', adapter: 'cline', state: 'available', history: true }]
+    sessions = sessions.map(x => x.id === 'sess-agent' ? { ...x, tool: 'cline', acpSessionId: '1764950000000_abcde_cli' } : x)
+    await openStates()
+    await expectCard('pane-agent', 'agentEnded', 'Agent ended', 'Cline finished in this pane.', 'Continue with history')
+    await expect(pane('pane-agent')).toContainText('Continue the same conversation in Sessions, or start a plain shell in ~/app.')
+    await quiet(); patches = []
+    await pane('pane-agent').getByRole('button', { name: 'Continue with history' }).click()
+    await expect.poll(() => creates.length).toBe(1)
+    expect(creates[0]).toMatchObject({ agentId: agent, tool: 'cline', structured: true, resumeAcp: '1764950000000_abcde_cli', dir: '/home/dev/app' })
+    expect(creates[0].resume).toBeUndefined()
+    await expect(page.getByRole('alert').filter({ hasText: 'continued as a chat' })).toContainText('“agent” continued as a chat, which a desk pane can\'t show. It is in Sessions.')
+    // The pane keeps its card and its old session: a pane cannot show a chat, so nothing is bound into it.
+    await expect(pane('pane-agent')).toHaveAttribute('data-state', 'agentEnded')
+    await quiet()
+    expect(patches.filter(x => x.doc.tabs[0].panes['pane-agent'].session !== 'sess-agent')).toEqual([])
+    // Claude's chat is not on this machine and it has a terminal resume: the pane keeps offering that, bound as before.
+    machines[0].capabilities.resume = true
+    sessions = sessions.map(x => x.id === 'sess-agent' ? { ...x, tool: 'claude' } : x)
+    await openStates()
+    await expectCard('pane-agent', 'agentEnded', 'Agent ended', 'Claude Code finished in this pane.', 'Continue')
+    await expect(pane('pane-agent')).toContainText('Continue the same conversation, or start a plain shell in ~/app.')
+    await expect(pane('pane-agent').getByRole('button', { name: 'Continue with history' })).toHaveCount(0)
+    console.log('ok - a chat that ended in its TUI continues as a chat in Sessions and is not bound into the pane')
   }
 
   // ── Start-up command… saves the command on the pane ──

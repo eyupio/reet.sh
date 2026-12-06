@@ -54,7 +54,7 @@ export function dirLabel(dir: string): string {
 }
 
 /** What a card's words are made from. `host` is the machine's name; `agent` the agent's name for an agent pane. */
-export type CardContext = { host: string; dir: string; agent: string; perMachine: number; perAccount: number; accountLimit: boolean; canContinue: boolean }
+export type CardContext = { host: string; dir: string; agent: string; perMachine: number; perAccount: number; accountLimit: boolean; canContinue: boolean; /** The continue reopens a chat with its history, which opens in Sessions: a pane cannot show a chat. */ continueChat?: boolean }
 export type PaneCard = { tag: string; heading: string; body: string; actions: PaneAction[] }
 
 type CardRow = { tag: string; heading: (c: CardContext) => string; body: (c: CardContext) => string; actions: (c: CardContext) => PaneAction[] }
@@ -62,8 +62,8 @@ const where = (c: CardContext) => c.host || 'That machine'
 const reopenHere = (c: CardContext): PaneAction[] => [{ label: `Reopen in ${c.dir}`, kind: 'reopen' }, { label: 'Close pane', kind: 'close' }]
 const history = (c: CardContext) => `It was in ${c.dir}. A new shell opens there with this pane's command history.`
 // An agent's pane offers the agent's own resume only where it is on offer (canContinue), and a plain shell always.
-const agentBody = (c: CardContext) => (c.canContinue ? `Continue the same conversation, or start a plain shell in ${c.dir}.` : `Start a plain shell in ${c.dir}.`)
-const agentActions = (c: CardContext): PaneAction[] => [...(c.canContinue ? [{ label: 'Continue', kind: 'continue' } as PaneAction] : []), { label: 'Start a shell here', kind: 'reopen' }]
+const agentBody = (c: CardContext) => (c.canContinue ? `Continue the same conversation${c.continueChat ? ' in Sessions' : ''}, or start a plain shell in ${c.dir}.` : `Start a plain shell in ${c.dir}.`)
+const agentActions = (c: CardContext): PaneAction[] => [...(c.canContinue ? [{ label: c.continueChat ? 'Continue with history' : 'Continue', kind: 'continue' } as PaneAction] : []), { label: 'Start a shell here', kind: 'reopen' }]
 const elsewhereFolder = (): PaneAction[] => [{ label: 'Choose a folder', kind: 'chooseFolder' }, { label: 'Reopen in home', kind: 'reopenHome' }]
 
 /** Every card, by state: the component draws from it and the unit test reads it, so the two cannot drift apart. */

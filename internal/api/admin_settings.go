@@ -62,8 +62,7 @@ func (s *server) adminStatus(w http.ResponseWriter, r *http.Request) {
 	metaOK, _ := s.st.GetSetting("meta_last_ok_at")
 	metaError, _ := s.st.GetSetting("meta_last_error")
 	instanceName, _ := s.st.GetSetting("instance_name")
-	pruneRaw, _ := s.st.GetSetting("prune_server_environments_days")
-	pruneDays, _ := strconv.Atoi(strings.TrimSpace(pruneRaw))
+	pruneDays := s.st.ServerPruneDays()
 	writeJSON(w, 200, map[string]any{
 		"version": s.version,
 		"commit":  s.commit,

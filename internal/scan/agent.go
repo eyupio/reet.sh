@@ -105,7 +105,10 @@ func AgentConfigPath() string {
 	}
 	return filepath.Join(dir, "reet", "agent.json")
 }
-func loadAgentConfig(path string) (agentConfig, error) {
+
+// readAgentConfig reads the enrolment file and checks it is private, without
+// asking whether it belongs to this machine and user.
+func readAgentConfig(path string) (agentConfig, error) {
 	var c agentConfig
 	if err := terminalhost.CheckEnrollmentConfig(path); err != nil {
 		return c, err
@@ -117,8 +120,21 @@ func loadAgentConfig(path string) (agentConfig, error) {
 	if err = json.Unmarshal(b, &c); err != nil {
 		return c, err
 	}
+	return c, nil
+}
+
+// loadAgentConfig is readAgentConfig plus the check that the enrolment was
+// made by this machine and user.
+func loadAgentConfig(path string) (agentConfig, error) {
+	c, err := readAgentConfig(path)
+	if err != nil {
+		return c, err
+	}
 	hostname, _ := os.Hostname()
 	home, _ := os.UserHomeDir()
+	if c.Home == home && c.Hostname != hostname {
+		return c, fmt.Errorf("this enrolment was made when the machine was called %s, and it is now %s. If the machine was renamed, run reet agent enroll --again to keep it. If this is a copy of another machine, remove %s and enrol it with reet agent enroll", c.Hostname, hostname, path)
+	}
 	if c.Hostname != hostname || c.Home != home {
 		return c, errors.New("enrollment belongs to another local machine or user; enroll this installation separately")
 	}
@@ -389,6 +405,9 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 			}
 			if cred.Token != "" && errors.As(err, &refused) && refused.Status == http.StatusUnauthorized {
 				return fmt.Errorf("the personal API token from %s was not accepted; enrol with an enrolment code from Machines, Add a machine, instead: %w", cred.Source, err)
+			}
+			if cred.Code != "" && errors.As(err, &refused) && refused.Status == http.StatusConflict {
+				return errors.New(refused.Message)
 			}
 			return err
 		}

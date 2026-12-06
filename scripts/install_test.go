@@ -37,6 +37,7 @@ func TestInstallRelease(t *testing.T) {
 		badVersion, cannotRun                bool
 		immutable                            bool
 		connect, failConnect, fallback       bool
+		terminal, failTerminal               bool
 	}{
 		{name: "environment dev", system: "Linux", arch: "x86_64", envVersion: "dev", omitVersion: true},
 		{name: "environment stable", system: "Linux", arch: "x86_64", envVersion: "latest", omitVersion: true},
@@ -53,6 +54,8 @@ func TestInstallRelease(t *testing.T) {
 		{name: "connect and sync stable", system: "Linux", arch: "x86_64", version: "latest", connect: true},
 		{name: "connect and sync dev", system: "Linux", arch: "x86_64", version: "dev", connect: true},
 		{name: "connect without native services", system: "Linux", arch: "x86_64", version: "latest", connect: true, fallback: true},
+		{name: "connect with sessions", system: "Linux", arch: "x86_64", version: "latest", connect: true, terminal: true},
+		{name: "connect with sessions but no tmux", system: "Linux", arch: "x86_64", version: "latest", connect: true, terminal: true, failTerminal: true},
 		{name: "connection failure stops enrollment", system: "Linux", arch: "x86_64", version: "latest", connect: true, failConnect: true},
 		{name: "linux latest", system: "Linux", arch: "x86_64", version: "latest"},
 		{name: "linux arm64", system: "Linux", arch: "aarch64", version: "9.8.7"},
@@ -119,7 +122,7 @@ esac
 			}
 			binary := []byte(fmt.Sprintf("#!/bin/sh\nprintf 'reet %s (%s)\\n'\n", fixtureVersion, fixtureCommit))
 			if tc.connect {
-				binary = []byte(fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = --version ]; then printf 'reet %s (%s)\\n'; exit; fi\nprintf '<%%s>' \"$@\" >> \"$REET_FIXTURE/commands\"\nprintf '\\n' >> \"$REET_FIXTURE/commands\"\nif [ \"${REET_CONNECT_FAIL:-}\" = \"$1\" ] || { [ \"${REET_SERVICE_FAIL:-}\" = true ] && [ \"${2:-}\" = service ]; }; then exit 17; fi\n", fixtureVersion, fixtureCommit))
+				binary = []byte(fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = --version ]; then printf 'reet %s (%s)\\n'; exit; fi\nprintf '<%%s>' \"$@\" >> \"$REET_FIXTURE/commands\"\nprintf '\\n' >> \"$REET_FIXTURE/commands\"\nif [ \"${REET_CONNECT_FAIL:-}\" = \"$1\" ] || { [ \"${REET_SERVICE_FAIL:-}\" = true ] && [ \"${2:-}\" = service ]; } || { [ \"${REET_TERMINAL_FAIL:-}\" = true ] && [ \"${2:-}\" = terminal ]; }; then exit 17; fi\n", fixtureVersion, fixtureCommit))
 			}
 			if tc.cannotRun {
 				binary = []byte("#!/bin/sh\nexit 1\n")
@@ -182,6 +185,9 @@ esac
 			machineName := "Sam's laptop $(printf ignored)"
 			if tc.connect {
 				args = append(args, "--server", "https://reet.example", "--name", machineName)
+				if tc.terminal {
+					args = append(args, "--terminal")
+				}
 			}
 			cmd := exec.Command("sh", args...)
 			cmd.Env = append(os.Environ(), "PATH="+mockBin+string(os.PathListSeparator)+os.Getenv("PATH"), "REET_FIXTURE="+root, "REET_VERSION="+tc.envVersion, fmt.Sprintf("REET_IMMUTABLE_FIXTURE=%t", tc.immutable))
@@ -190,6 +196,9 @@ esac
 			}
 			if tc.fallback {
 				cmd.Env = append(cmd.Env, "REET_SERVICE_FAIL=true")
+			}
+			if tc.failTerminal {
+				cmd.Env = append(cmd.Env, "REET_TERMINAL_FAIL=true")
 			}
 			output, installErr := cmd.CombinedOutput()
 			installed, err := os.ReadFile(filepath.Join(installDir, "reet"))
@@ -203,13 +212,36 @@ esac
 				}
 				want := "<configure><--url><https://reet.example><--version><" + tc.version + ">\n"
 				if !tc.failConnect {
-					want += "<agent><enroll><--server><https://reet.example><--env><" + machineName + "><--allow-apply><--if-needed><--skip-terminal-setup>\n<agent><service><install><--sync-only>\n"
+					want += "<agent><enroll><--server><https://reet.example><--env><" + machineName + "><--allow-apply><--if-needed><--skip-terminal-setup>\n"
+					switch {
+					case tc.terminal && !tc.failTerminal:
+						want += "<agent><terminal><enable>\n<agent><service><install>\n"
+					case tc.terminal:
+						want += "<agent><terminal><enable>\n<agent><service><install><--sync-only>\n"
+					default:
+						want += "<agent><service><install><--sync-only>\n"
+					}
 				}
 				if tc.fallback {
 					want += "<agent><restart>\n"
 				}
 				if string(commands) != want {
 					t.Fatalf("connection arguments changed: %q", commands)
+				}
+				if tc.failTerminal && !strings.Contains(string(output), "Sessions were not turned on") {
+					t.Fatalf("a failed terminal enable was not reported: %s", output)
+				}
+				if !tc.failConnect && !tc.fallback {
+					line := "Automatic startup is configured for skill sync.\n"
+					if tc.terminal && !tc.failTerminal {
+						line = "Automatic startup is configured for skill sync and sessions.\n"
+					}
+					if !strings.Contains(string(output), line) {
+						t.Fatalf("the startup line should be %q: %s", line, output)
+					}
+					if strings.Contains(string(output), "skill sync and sessions") != (tc.terminal && !tc.failTerminal) {
+						t.Fatalf("sessions named wrongly in the startup line: %s", output)
+					}
 				}
 				if tc.failConnect {
 					if installErr == nil || !bytes.Equal(installed, binary) {

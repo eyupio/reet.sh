@@ -5,6 +5,7 @@
 import { onMount } from 'svelte'
 import { addGafferPipelineStage, changeGafferPipelineStage, listModelFavourites, removeGafferPipelineStage, type GafferOutcome } from '../api'
 import { allModels, chatToolName, structuredAgent, terminalMachines, type TerminalMachine } from '../terminal/api'
+import { CHAT_AGENTS } from '../catalogue'
 import { reportedEfforts } from '../terminal/launchOptions'
 import { agentOptionLabel, crewEffortChoices, crewModelNote, effortUnion, mergeMachineModels } from '../crewChoices'
 import { defaultTier, stageChoice, stageName, tierLabel } from '../gafferOutcome'
@@ -26,7 +27,6 @@ let { record, pipelineKey, at, onchanged, onclose, onrestart, inline = false }: 
   inline?: boolean
 } = $props()
 
-const AGENTS = ['claude', 'codex', 'opencode', 'cline', 'antigravity']
 const uid = $props.id()
 const life = new AbortController()
 
@@ -176,7 +176,7 @@ function close() { onclose() }
           <div class="fields">
             <label class="field"><span class="label">Agent</span>
               <select value={tool} onchange={event => { tool = (event.currentTarget as HTMLSelectElement).value; provider = '' }}>
-                {#each AGENTS as id (id)}<option value={id}>{agentOptionLabel(chatToolName(id), onMachines(id))}</option>{/each}
+                {#each CHAT_AGENTS as id (id)}<option value={id}>{agentOptionLabel(chatToolName(id), onMachines(id))}</option>{/each}
               </select>
             </label>
             <div class="field"><span class="label">Model</span>

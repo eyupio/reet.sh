@@ -9,6 +9,7 @@
   import { MAX_STAGE_GUIDANCE_BYTES, MAX_STAGE_SKILLS } from './factory/pathways'
   import { BALANCE_LOW_PERCENT, BALANCE_MAX_PERCENT, BALANCE_MIN_PERCENT, CREW_TIERS, MAX_BACKUPS, balancePercent } from './gafferOutcome'
   import { allModels, chatToolName, structuredAgent, terminalMachines, type TerminalMachine } from './terminal/api'
+  import { CHAT_AGENTS } from './catalogue'
   import { reportedEfforts } from './terminal/launchOptions'
   import { agentOptionLabel, crewEffortChoices, crewModelNote, effortUnion, mergeMachineModels } from './crewChoices'
   import type { MachineModels, ModelFavourite } from './models'
@@ -16,7 +17,6 @@
   import ClineSourceSelect from './ClineSourceSelect.svelte'
 
   // A crew may be set before a machine connects, so every agent is listed; one no machine runs says so.
-  const AGENTS = ['claude', 'codex', 'opencode', 'cline', 'antigravity']
   // `source` is the billing source a Cline row starts on; empty is Cline's own. `key` tells further backups apart, so a
   // row keeps its own fields when one above it is removed; it is never saved.
   type Row = { tool: string; model: string; effort: string; source?: string; key?: number }
@@ -109,7 +109,7 @@
   }
 </script>
 
-{#snippet agents()}{#each AGENTS as id (id)}<option value={id}>{agentOptionLabel(chatToolName(id), onMachines(id))}</option>{/each}{/snippet}
+{#snippet agents()}{#each CHAT_AGENTS as id (id)}<option value={id}>{agentOptionLabel(chatToolName(id), onMachines(id))}</option>{/each}{/snippet}
 {#snippet fields(row: Row, label: string)}
   {@const effort = crewEffortChoices({ offered: offeredEfforts(row.tool), saved: row.effort })}
   {@const why = effort.unoffered ? idOf(label, 'effort-hint') : effort.disabled ? idOf(label, 'effort-none') : undefined}
@@ -149,7 +149,7 @@
               <select aria-label={`${item.label} backup ${n + 2} agent`} bind:value={extra.tool} disabled={busy} onchange={() => { if (!extra.tool) others[item.tier] = others[item.tier].filter(row => row.key !== extra.key); else others[item.tier][n] = { ...cleared(extra.tool), key: extra.key } }}><option value="">Remove this backup</option>{@render agents()}</select>
               {@render fields(extra, `${item.label} backup ${n + 2}`)}
             {/each}
-            {#if others[item.tier].length < MAX_BACKUPS - 1}<button class="link more" type="button" disabled={busy} aria-label={`Add another backup for ${item.label}`} onclick={() => others[item.tier] = [...others[item.tier], { tool: AGENTS.find(id => id !== spare[item.tier].tool) ?? AGENTS[0], model: '', effort: '', key: nextKey++ }]}>Add another backup</button>{/if}
+            {#if others[item.tier].length < MAX_BACKUPS - 1}<button class="link more" type="button" disabled={busy} aria-label={`Add another backup for ${item.label}`} onclick={() => others[item.tier] = [...others[item.tier], { tool: CHAT_AGENTS.find(id => id !== spare[item.tier].tool) ?? CHAT_AGENTS[0], model: '', effort: '', key: nextKey++ }]}>Add another backup</button>{/if}
           {:else}<span class="none">Stages stay on the first choice.</span>{/if}
         {:else}<span class="none">Stages of this tier run on whichever agent the outcome is given.</span>{/if}
       </div>{/each}

@@ -65,3 +65,24 @@ func TestRenamingAMachineLeavesItsUpdateJobsAlone(t *testing.T) {
 		t.Fatalf("the renamed machine could not report its update: %v", err)
 	}
 }
+
+// A reconcile reaches its machine through an alias. When another machine shares
+// the hostname, the alias belongs to the first one and must not rename it.
+func TestReconcileThroughAnAliasCannotRenameAnEnrolledMachine(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	_, _, _ = s.EnrollSyncAgent(uid, "A", "test")
+	_ = s.MergeMachinesFor(uid, "ubuntu", "A")    // machine A: reet scan --env A --reconcile, OS hostname ubuntu
+	err := s.MergeMachinesFor(uid, "ubuntu", "B") // machine B has the same OS hostname
+	agents, _ := s.SyncAgentsFor(uid)
+	var refused MergeRefused
+	if !errors.As(err, &refused) || agents[0].Host != "A" || string(refused) != "ubuntu is another name for A, an enrolled machine, so nothing was renamed. To report this machine as B, run the scan without --reconcile. To rename A, use Machines." {
+		t.Fatalf("second machine's reconcile: err=%v, enrolment is now %q", err, agents[0].Host)
+	}
+	if err := s.MergeMachinesFor(uid, "ubuntu", "A"); err != nil {
+		t.Fatalf("the machine's own reconcile, run again: %v", err)
+	}
+	if err := s.MergeMachinesFor(uid, "A", "Studio"); err != nil {
+		t.Fatalf("a rename by its own name: %v", err)
+	}
+}

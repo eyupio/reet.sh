@@ -174,6 +174,7 @@ const addButton=()=>page.getByRole('button',{name:'Add a machine',exact:true})
 const parts=dialog=>({
  name:dialog.getByLabel('Machine name',{exact:true}),
  commands:dialog.locator('pre.commands'),
+ sessions:dialog.getByLabel('Also let reet start sessions on this machine',{exact:true}),
  status:dialog.locator('.join-status'),
  use:name=>dialog.getByRole('button',{name:`Done, show ${name}`,exact:true}),
  anyUse:dialog.getByRole('button',{name:/^Done, show /}),
@@ -338,6 +339,14 @@ try{
  await dialog.getByRole('button',{name:'Copy commands'}).click()
  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(block('studio'))
  await commandsAre(p,'studio')
+ // The box is off to begin with and the command is as it was. Ticked, the command ends --terminal; unticked, it is back.
+ await expect(p.sessions).not.toBeChecked()
+ await expect(dialog.getByText('Needs tmux 3.2 or newer. Turn it off on the machine with reet agent terminal disable.')).toBeVisible()
+ await p.sessions.check()
+ await expect.poll(()=>p.commands.textContent()).toBe(block('studio')+' --terminal')
+ await capture(dialog,'sessions-on')
+ await p.sessions.uncheck()
+ await commandsAre(p,'studio')
  // Closing and reopening does not show the old code.
  await closeDialog(dialog)
  {
@@ -391,8 +400,15 @@ try{
  scopes.push(scope('studio'))
  await expect(p.status).toContainText('Ready')
  await expect(p.status).toContainText('Active skills follow your library automatically.')
+ await expect(p.status).toContainText('To start sessions on this machine later, run reet agent terminal setup on it.')
  await expect(p.use('studio')).toBeVisible()
  await words(dialog)
+ await p.sessions.check()
+ await expect(p.status).toContainText('Sessions are allowed on this machine. Install your agents there and sign in to them.')
+ await expect(p.status).not.toContainText('later, run reet agent terminal setup')
+ await expect.poll(()=>p.commands.textContent()).toBe(block('studio')+' --terminal')
+ await capture(dialog,'sessions-ready')
+ await p.sessions.uncheck()
 
  // A scan ages: the state is judged against the clock as it is when asked, not as it was when the dialog opened. (Moving the
  // clock on this far also passes the watch cap, which is why Check again is pressed before it moves back.)

@@ -1,11 +1,19 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/eyupio/reet.sh/internal/auth"
+	"github.com/eyupio/reet.sh/internal/privateconn"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 func listedAgent(t *testing.T, e enrolAccounts, id string) map[string]any {
@@ -116,7 +124,9 @@ func TestEnrollingAgainWithACodeClearsTheMark(t *testing.T) {
 	e := newEnrolAccounts(t)
 	old, oldSecret := enrolResult(t, func() (int, string) { return e.enrol(t, "studio", "X-Reet-Token", e.token) })
 	code := e.newCode(t)
-	again, secret := enrolResult(t, func() (int, string) { return e.enrol(t, "Studio", "X-Reet-Token", code) })
+	again, secret := enrolResult(t, func() (int, string) {
+		return do(t, e.ts, "POST", "/api/v2/sync/agents", `{"host":"Studio","version":"test","replaces":"`+old.ID+`"}`, "X-Reet-Token", code)
+	})
 	if again.ID != old.ID || again.LegacyToken || again.EnrolledVia != store.EnrolledByCode || secret == oldSecret {
 		t.Fatalf("again by code: %+v", again)
 	}
@@ -159,5 +169,171 @@ func TestAPausedMachineIsTreatedAlikeHoweverItAuthenticates(t *testing.T) {
 	}
 	if status, _ := do(t, e.ts, "GET", "/api/v2/sync/skill-import", "", machineHeaders(codeID, codeSecret)...); status != 409 {
 		t.Fatalf("skill import by a paused machine: %d", status)
+	}
+}
+
+func TestATokenEnrolledMachineStopsWithItsTokenOnThePrivateListenerToo(t *testing.T) {
+	srv, st, _, _, ownerToken := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	cookie := terminalLogin(t, st, uid)
+	old, secret, _ := st.EnrollSyncAgent(uid, "old-box", "test") // labelled token: enrolled with a personal token
+	n := 0
+	hello := func(token string) (int, string) {
+		n++
+		req := httptest.NewRequest("POST", "http://private.invalid/private/v1/hello", strings.NewReader(handshakeBody(t, strings.Repeat(string(rune('a'+n)), 32), healthOnlyCapabilities())))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Reet-Agent", old.ID)
+		req.Header.Set("X-Reet-Agent-Key", secret)
+		req.Header.Set("X-Reet-Version", "test")
+		if token != "" {
+			req.Header.Set("X-Reet-Token", token)
+		}
+		rec := httptest.NewRecorder()
+		srv.s.privateHandler().ServeHTTP(rec, req.WithContext(privateconn.WithPrivateTransport(req.Context())))
+		return rec.Code, rec.Body.String()
+	}
+	if code, _ := hello(ownerToken); code != 200 {
+		t.Fatalf("with its live token: %d", code)
+	}
+	if code, body := hello(""); code != 403 || !strings.Contains(body, "Run reet agent enroll --again on it with a code") {
+		t.Errorf("secret alone: %d %s", code, body)
+	}
+	record, _ := st.BeginRemoteConnectionFor(uid, old.ID, terminalbroker.ID(), worktreeCaps("claude"))
+	p, err := srv.s.terminals.Connect(uid, old.ID, record.Generation, true, func(context.Context, terminalproto.Message) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens, _ := st.ListAPITokens(uid) // one: the fixture's "owner"
+	if _, err := st.CreateAPIToken(uid, "second", auth.HashToken("second-token")); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("DELETE", "/api/v2/tokens?id="+strconv.FormatInt(tokens[0].ID, 10), nil)
+	r.Header.Set("Origin", "https://reet.example")
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, r)
+	select {
+	case <-p.Done():
+	default:
+		t.Errorf("%d: the machine's connection outlived its token", w.Code)
+	}
+	if code, _ := hello(ownerToken); code != 403 {
+		t.Errorf("revoked token: %d", code)
+	}
+	if code, _ := hello("second-token"); code != 200 {
+		t.Errorf("another live token of the account: %d", code)
+	}
+}
+
+// connectedTokenMachine enrols a machine of the account the way a personal
+// token does and connects it to the broker.
+func connectedTokenMachine(t *testing.T, srv *Server, st *store.Store, uid int64, host string) *terminalbroker.Peer {
+	t.Helper()
+	a, _, err := st.EnrollSyncAgent(uid, host, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := st.BeginRemoteConnectionFor(uid, a.ID, terminalbroker.ID(), worktreeCaps("claude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := srv.s.terminals.Connect(uid, a.ID, record.Generation, true, func(context.Context, terminalproto.Message) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestATokenEnrolledMachineIsCheckedAgainAfterEveryRevocation(t *testing.T) {
+	routes := []struct {
+		name, method, path, body string
+		want                     int
+	}{
+		{"disable", "PATCH", "/api/v2/admin/users", `{"id":%d,"disabled":true}`, 200},
+		{"password reset", "POST", "/api/v2/admin/users/reset", `{"id":%d}`, 200},
+		{"revoke tokens", "POST", "/api/v2/admin/users/revoke", `{"id":%d}`, 204},
+		{"delete", "DELETE", "/api/v2/admin/users?id=%d", ``, 204},
+	}
+	for _, rt := range routes {
+		t.Run(rt.name, func(t *testing.T) {
+			srv, st, _, _, _ := privateFixture(t, AuthAccounts, "")
+			owner, _ := st.DefaultOwner()
+			cookie := terminalLogin(t, st, owner)
+			hash, _ := auth.HashPassword("long-enough-password")
+			sam, err := st.CreateUser("sam@example.com", "Sam", "member", hash)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := connectedTokenMachine(t, srv, st, sam.ID, "sam-box")
+			id := strconv.FormatInt(sam.ID, 10)
+			path := strings.Replace(rt.path, "%d", id, 1)
+			body := strings.Replace(rt.body, "%d", id, 1)
+			r := httptest.NewRequest(rt.method, path, strings.NewReader(body))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Origin", "https://reet.example")
+			r.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, r)
+			if w.Code != rt.want {
+				t.Fatalf("%s: %d %s", rt.name, w.Code, w.Body.String())
+			}
+			select {
+			case <-p.Done():
+			default:
+				t.Errorf("the machine's connection outlived the %s", rt.name)
+			}
+		})
+	}
+}
+
+// privateStatus sends a plain request to a private route and reports the
+// status and body; without a WebSocket upgrade a request that gets past the
+// checks is refused with something other than the token sentence.
+func privateStatus(srv *Server, path, id, secret, token string) (int, string) {
+	req := httptest.NewRequest("GET", "http://private.invalid"+path, nil)
+	req.Header.Set("X-Reet-Agent", id)
+	req.Header.Set("X-Reet-Agent-Key", secret)
+	req.Header.Set("X-Reet-Version", "test")
+	if token != "" {
+		req.Header.Set("X-Reet-Token", token)
+	}
+	rec := httptest.NewRecorder()
+	srv.s.privateHandler().ServeHTTP(rec, req.WithContext(privateconn.WithPrivateTransport(req.Context())))
+	return rec.Code, rec.Body.String()
+}
+
+func TestATokenEnrolledMachineSendsItsTokenOnPrivateControlAndTerminalData(t *testing.T) {
+	srv, st, _, _, ownerToken := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	a, secret, err := st.EnrollSyncAgent(uid, "token-box", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/private/v1/control", "/private/v1/terminal/data"} {
+		if code, body := privateStatus(srv, path, a.ID, secret, ""); code != 403 || !strings.Contains(body, tokenRefusal) {
+			t.Errorf("%s without a token: %d %s", path, code, body)
+		}
+		if code, body := privateStatus(srv, path, a.ID, secret, ownerToken); strings.Contains(body, tokenRefusal) {
+			t.Errorf("%s with its live token: %d %s", path, code, body)
+		}
+	}
+}
+
+func TestAMachineEnrolledFromABrowserIsNotAskedForATokenOnAPrivateConnection(t *testing.T) {
+	srv, st, _, _, _ := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	a, secret, err := st.EnrollSyncAgentVia(uid, "browser-box", "test", "", store.EnrolledBySession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "http://private.invalid/private/v1/hello", strings.NewReader(handshakeBody(t, strings.Repeat("s", 32), healthOnlyCapabilities())))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Reet-Agent", a.ID)
+	req.Header.Set("X-Reet-Agent-Key", secret)
+	req.Header.Set("X-Reet-Version", "test")
+	rec := httptest.NewRecorder()
+	srv.s.privateHandler().ServeHTTP(rec, req.WithContext(privateconn.WithPrivateTransport(req.Context())))
+	if rec.Code != 200 {
+		t.Fatalf("private hello by id and secret alone: %d %s", rec.Code, rec.Body.String())
 	}
 }

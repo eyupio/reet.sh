@@ -29,6 +29,7 @@ func (mailTestSealer) OpenSecret(v string) (string, error) {
 }
 
 type mailSrv struct {
+	api    *Server
 	srv    *httptest.Server
 	st     *store.Store
 	fake   *mail.Fake
@@ -54,9 +55,10 @@ func newMailSrv(t *testing.T) mailSrv {
 	q := &mail.Queue{Store: st, Settings: settings, Sender: fake}
 	m := &mail.Mailer{Store: st, Settings: settings, Queue: q}
 	n := &notify.Service{Store: st, Mail: m}
-	srv := httptest.NewServer(New(st, deadFetcher(t), "bootstrap", WithAuthMode(AuthAccounts), WithMail(m), WithNotify(n), WithSupportDesk(true)))
+	api := New(st, deadFetcher(t), "bootstrap", WithAuthMode(AuthAccounts), WithMail(m), WithNotify(n), WithSupportDesk(true))
+	srv := httptest.NewServer(api)
 	t.Cleanup(func() { srv.Close(); st.Close() })
-	return mailSrv{srv: srv, st: st, fake: fake, q: q, notify: n}
+	return mailSrv{api: api, srv: srv, st: st, fake: fake, q: q, notify: n}
 }
 
 func setupMailOwner(t *testing.T, srv *httptest.Server) *http.Client {
@@ -145,6 +147,33 @@ func TestMailSettingsOutboxAndInvite(t *testing.T) {
 		"from":"hello@example.com","baseUrl":"https://reet.example"}`)
 	if code != 422 || !strings.Contains(body, "saved password is for") {
 		t.Fatalf("password followed a host change: %d %s", code, body)
+	}
+}
+
+func TestATokenEnrolledMachineIsCutWhenAResetLinkIsUsed(t *testing.T) {
+	t.Parallel()
+	m := newMailSrv(t)
+	setupMailOwner(t, m.srv)
+	hash, _ := auth.HashPassword("old-enough-password")
+	sam, err := m.st.CreateUser("sam@example.com", "Sam", "member", hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := connectedTokenMachine(t, m.api, m.st, sam.ID, "sam-box")
+	do(t, m.srv, "POST", "/api/v2/auth/forgot", `{"email":"sam@example.com"}`)
+	sendQueue(t, m.q)
+	msgs := m.fake.Messages()
+	if len(msgs) != 1 {
+		t.Fatalf("reset messages: %+v", msgs)
+	}
+	token := resetTokenFrom(t, msgs[0].Text)
+	if code, body := do(t, m.srv, "POST", "/api/v2/auth/reset", `{"token":`+strconv.Quote(token)+`,"password":"new-enough-password"}`); code != 200 {
+		t.Fatalf("reset: %d %s", code, body)
+	}
+	select {
+	case <-p.Done():
+	default:
+		t.Error("the machine's connection outlived the password reset")
 	}
 }
 

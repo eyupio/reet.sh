@@ -513,6 +513,34 @@ func (s *Store) TerminalSessionsFor(uid int64) ([]TerminalSession, error) {
 	return s.terminalSessionsFor(uid, "")
 }
 
+// LiveTerminalSessionIDsOn is the id of every session of the account that still reserves quota on any of the given
+// enrolments. Unlike the listing it has no cap, so removing a machine can end all of its sessions.
+func (s *Store) LiveTerminalSessionIDsOn(uid int64, agents []string) ([]string, error) {
+	var ids []string
+	for _, agent := range agents {
+		rows, err := s.db.Query(`SELECT id,state FROM terminal_sessions WHERE user_id=? AND agent_id=?`, uid, agent)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id, state string
+			if err := rows.Scan(&id, &state); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if terminalproto.SessionState(state).ReservesQuota() {
+				ids = append(ids, id)
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
+}
+
 // listingOutcomeRefs selects the ids of the sessions the account's outcomes name
 // in their pipelines or stages, each with whether its outcome is archived. It is
 // written to be read once for the whole list: a test per listed session read

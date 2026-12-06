@@ -14,6 +14,12 @@ var ErrMachineName = errors.New("machine names must be non-empty, at most 200 ch
 // ErrMergeTwoAgents is a merge of two machines that each have an installed agent.
 var ErrMergeTwoAgents = errors.New("revoke one enrollment before merging two installed agents")
 
+// MergeRefused is a reconcile that would rename an enrolled machine only because another machine shares its
+// hostname. Its text says what to do instead, and is what the caller shows.
+type MergeRefused string
+
+func (e MergeRefused) Error() string { return string(e) }
+
 type machineQuerier interface{ QueryRow(string, ...any) *sql.Row }
 
 func resolveMachineHost(q machineQuerier, userID int64, host string) (string, error) {
@@ -64,6 +70,16 @@ func (s *Store) MergeMachinesFor(userID int64, from, to string) error {
 		destination, err := resolveMachineHost(tx, userID, to)
 		if err != nil {
 			return err
+		}
+		// A name that reaches an enrolled machine only through an alias may be another machine's hostname.
+		if !strings.EqualFold(from, source) && !strings.EqualFold(destination, source) {
+			var enrolled int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM sync_agents WHERE user_id=? AND host=? COLLATE NOCASE`, userID, source).Scan(&enrolled); err != nil {
+				return err
+			}
+			if enrolled > 0 {
+				return MergeRefused(fmt.Sprintf("%s is another name for %s, an enrolled machine, so nothing was renamed. To report this machine as %s, run the scan without --reconcile. To rename %s, use Machines.", from, source, to, source))
+			}
 		}
 		// A name already attached to this machine can become its preferred name again.
 		if strings.EqualFold(destination, source) {
@@ -193,22 +209,7 @@ func (s *Store) ForgetMachineFor(userID int64, host string) error {
 			return err
 		}
 		// An enrolment may still carry a name since merged into this one.
-		rows, err := tx.Query(`SELECT id FROM sync_agents WHERE user_id=?1 AND (host=?2 COLLATE NOCASE OR lower(host) IN (SELECT alias FROM machine_aliases WHERE user_id=?1 AND host=?2 COLLATE NOCASE))`, userID, host)
-		if err != nil {
-			return err
-		}
-		var ids []string
-		for rows.Next() {
-			var id string
-			if err = rows.Scan(&id); err != nil {
-				break
-			}
-			ids = append(ids, id)
-		}
-		if err == nil {
-			err = rows.Err()
-		}
-		rows.Close()
+		ids, err := machineAgentIDs(tx, userID, host)
 		for _, id := range ids {
 			if err == nil {
 				err = revokeSyncAgentTx(tx, userID, id)
@@ -216,6 +217,37 @@ func (s *Store) ForgetMachineFor(userID int64, host string) error {
 		}
 		return err
 	})
+}
+
+// MachineAgentIDsFor names the enrolments ForgetMachineFor would end, aliases resolved.
+func (s *Store) MachineAgentIDsFor(userID int64, host string) ([]string, error) {
+	host, err := s.ResolveMachineHostFor(userID, host)
+	if err != nil {
+		return nil, err
+	}
+	if !validMachineName(host) {
+		return nil, ErrMachineName
+	}
+	return machineAgentIDs(s.db, userID, host)
+}
+
+func machineAgentIDs(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, userID int64, host string) ([]string, error) {
+	rows, err := q.Query(`SELECT id FROM sync_agents WHERE user_id=?1 AND (host=?2 COLLATE NOCASE OR lower(host) IN (SELECT alias FROM machine_aliases WHERE user_id=?1 AND host=?2 COLLATE NOCASE))`, userID, host)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func (s *Store) GroupMachinesFor(userID int64, envs []SyncEnvironment) ([]Machine, error) {

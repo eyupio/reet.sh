@@ -695,12 +695,12 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 		if event.Kind == "usage" {
 			// The agent's own numbers. They are kept beside the session, not in
 			// its conversation, and only for a session this account owns.
-			if u := event.Usage; u != nil {
+			if u := event.Usage; u != nil && p.b.sessionRunsOn(p.key.uid, m.SessionID, p.key.agent) {
 				_ = p.b.st.AddTerminalSessionUsage(p.key.uid, m.SessionID, u.InputTokens, u.OutputTokens, u.CachedTokens, u.ContextUsed, u.ContextSize)
 			}
 			return nil
 		}
-		if p.b.chatExists(p.key.uid, m.SessionID) {
+		if p.b.chatOwnedBy(p.key.uid, m.SessionID, p.key.agent) {
 			p.b.publishChat(p.key.uid, m.SessionID, *event)
 		}
 		return nil

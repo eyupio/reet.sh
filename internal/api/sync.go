@@ -1,11 +1,14 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/agentupdate"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
 )
 
 func (s *server) syncState(w http.ResponseWriter, r *http.Request) {
@@ -76,8 +79,17 @@ func (s *server) mergeMachines(w http.ResponseWriter, r *http.Request) {
 		code := http.StatusInternalServerError
 		if errors.Is(err, store.ErrMachineName) {
 			code = http.StatusBadRequest
-		} else if errors.Is(err, store.ErrMergeTwoAgents) {
-			code = http.StatusConflict
+		}
+		if errors.Is(err, store.ErrMergeTwoAgents) {
+			// Coded so an MCP caller reads the sentence; the error text is what the web and the scanner read.
+			writeErrCode(w, http.StatusConflict, "merge_two_agents", "", err.Error(), "")
+			return
+		}
+		var refused store.MergeRefused
+		if errors.As(err, &refused) {
+			// An MCP caller reads only a coded error's text, so the refusal carries one.
+			writeErrCode(w, http.StatusConflict, "merge_refused", "", err.Error(), "")
+			return
 		}
 		writeErr(w, code, err.Error())
 		return
@@ -85,13 +97,45 @@ func (s *server) mergeMachines(w http.ResponseWriter, r *http.Request) {
 	s.eventRequest(r, "merge-machines", "", map[string]string{"from": in.From, "to": in.To})
 	s.syncState(w, r)
 }
+
+// endMachineSessions asks the machine to end each live session of the given enrolments, so removing the machine does
+// not leave them running there. A machine that is offline has no peer and is not waited for; what has not answered
+// in 15 seconds is removed anyway. Errors are ignored: the removal goes ahead either way.
+func (s *server) endMachineSessions(ctx context.Context, uid int64, agents []string) {
+	if s.terminals == nil || len(agents) == 0 {
+		return
+	}
+	sessions, err := s.st.LiveTerminalSessionIDsOn(uid, agents)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	for _, id := range sessions {
+		_, _ = s.terminals.End(ctx, uid, id, terminalbroker.ID())
+	}
+}
+
 func (s *server) forgetMachine(w http.ResponseWriter, r *http.Request) {
-	s.importMu.Lock()
-	defer s.importMu.Unlock()
 	host := r.URL.Query().Get("host")
-	if err := s.st.ForgetMachineFor(s.uid(r), host); err != nil {
+	uid := s.uid(r)
+	ids, err := s.st.MachineAgentIDsFor(uid, host)
+	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
+	}
+	// Before the import lock: the machine's answers must not wait behind an import.
+	s.endMachineSessions(r.Context(), uid, ids)
+	s.importMu.Lock()
+	defer s.importMu.Unlock()
+	if err := s.st.ForgetMachineFor(uid, host); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if s.terminals != nil {
+		for _, id := range ids {
+			s.terminals.Revoke(uid, id)
+		}
 	}
 	s.eventRequest(r, "forget-machine", "", map[string]string{"host": host})
 	s.syncState(w, r)

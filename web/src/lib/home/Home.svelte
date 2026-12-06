@@ -4,6 +4,7 @@
   import FleetPlanMeters from '../FleetPlanMeters.svelte'
   import { onMount, tick } from 'svelte'
   import { signalAttentionChanged } from '../attentionSignal'
+  import { agentOnline } from '../machines'
   import { ApiError, getProfile, loadMachineState, listGafferGoals, listGafferOutcomes, loadNewSkills, UnauthorizedError, type NewSkill, type SyncState, type GafferGoalOverviewView } from '../api'
   import { FACTORY_SESSION_END_DEFAULT, factoryMembers, factorySessionEndModeOf, offFinishedFactory, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
   import { gafferChatEntry, GAFFER_GOALS_CHANGED } from '../gafferContext'
@@ -273,11 +274,11 @@
   // accounts-mode sign-in) every read. The health read is cookie-only, so a single-token or open instance never makes it.
   const refused = (e: unknown, cookie: boolean) => e instanceof UnauthorizedError || (cookie && accounts && e instanceof TerminalError && e.status === 401)
   // Machines from the health report when this sign-in can read it; otherwise (a single token, an open instance, or an account
-  // the health read refuses with 403) from the sync agents, connected when the agent reported in the last 90 seconds.
+  // the health read refuses with 403) from the sync agents, connected when the agent polled in the last five minutes, as Sync counts it.
   // svelte-ignore state_referenced_locally
   let healthReadable = accounts
   const fromAgents = (s: SyncState, at: number): MachineHealth[] =>
-    (s.agents ?? []).map(a => ({ agentId: a.id, host: a.host, state: a.lastSeen > at - 90_000 ? 'connected' : 'never_connected' }))
+    (s.agents ?? []).map(a => ({ agentId: a.id, host: a.host, state: agentOnline(a, at) ? 'connected' : 'never_connected' }))
   let sessionsFailed = $state(false), projectsFailed = $state(false), groupsFailed = $state(false)
 
   // Each load has a generation. A poll is skipped while another load runs; an explicit refresh (after a start or a save)

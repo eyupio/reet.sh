@@ -26,7 +26,7 @@ func validateTypedLibraryContent(in PrivateSkillWrite) (skillbundle.Manifest, er
 	}
 	switch in.ItemType {
 	case LibraryAgent:
-		if in.Application != "claude" && in.Application != "codex" && in.Application != "opencode" && in.Application != "agy" {
+		if in.Application != "claude" && in.Application != "codex" && in.Application != "opencode" && in.Application != "antigravity" {
 			return m, ErrPrivateSkillInvalid
 		}
 		switch in.Format {
@@ -44,11 +44,11 @@ func validateTypedLibraryContent(in PrivateSkillWrite) (skillbundle.Manifest, er
 				if yaml.Unmarshal([]byte(text[4:4+end]), &header) != nil || (header.Name != "" && header.Name != in.Name) {
 					return m, ErrPrivateSkillInvalid
 				}
-				if in.Application != "agy" && strings.TrimSpace(header.Description) == "" {
+				if in.Application != "antigravity" && strings.TrimSpace(header.Description) == "" {
 					return m, ErrPrivateSkillInvalid
 				}
 				text = text[4+end+5:]
-			} else if in.Application != "agy" {
+			} else if in.Application != "antigravity" {
 				return m, ErrPrivateSkillInvalid
 			}
 			if strings.TrimSpace(text) == "" || bytes.IndexByte(file.Data, 0) >= 0 {

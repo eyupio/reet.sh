@@ -117,7 +117,9 @@ func (s *Store) migratePrivateSkills() error {
 			}
 		}
 	}
-	return nil
+	// A bundle saved before the id matched the agent's own holds "agy".
+	_, err = s.db.Exec(`UPDATE private_skill_bundles SET application='antigravity' WHERE application='agy'`)
+	return err
 }
 func privateSkillRandomID() (string, error) {
 	var raw [16]byte
@@ -263,6 +265,10 @@ func (s *Store) savePrivateSkillRevisionWithReceipt(uid int64, id string, in Pri
 	}
 	if in.ItemType == "" {
 		in.ItemType = LibrarySkill
+	}
+	// "agy" is the id this field took for Antigravity before it matched the agent's own.
+	if in.Application == "agy" {
+		in.Application = "antigravity"
 	}
 	m, err := validatePrivateSkill(in)
 	if err != nil {

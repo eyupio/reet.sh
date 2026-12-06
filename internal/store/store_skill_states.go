@@ -304,8 +304,7 @@ func skillStateItemTx(tx *sql.Tx, uid int64, id string) (skillStateItem, error) 
 // Unicode composition, as the connector's skillKey does.
 func skillNameFold(name string) string { return strings.ToLower(norm.NFC.String(name)) }
 
-// SameSkillName is whether two names are one name in a library, as machines
-// compare them.
+// SameSkillName is whether two names are one name in a library: case does not count.
 func SameSkillName(a, b string) bool { return skillNameFold(a) == skillNameFold(b) }
 
 // skillNameTakenTx compares names as machines do, in Go: SQL lower() leaves a

@@ -27,7 +27,7 @@ const (
 	sentenceModelsUpdate      = "Update reet on that machine to read its models."
 	sentenceModelsOff         = "Models are switched off on that machine."
 	sentenceModelsBusy        = "That machine is already reading its models. Try again in a moment."
-	sentenceModelsUnsupported = "reet can't read this agent's models; it uses its own list."
+	sentenceModelsUnsupported = "reet can’t read this agent’s models; showing suggestions."
 	sentenceModelsFailed      = "That machine couldn't read its models."
 )
 

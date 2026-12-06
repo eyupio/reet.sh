@@ -182,7 +182,7 @@
     if (!list) return 'No model list has been read from this machine yet.'
     switch (list.state) {
       case 'listed': return `${list.models.length}${list.more ? '+' : ''} read${age ? ` ${age}` : ''}`
-      case 'unsupported': return 'Not supported; reet uses suggestions.'
+      case 'unsupported': return 'reet can’t read this agent’s models; showing suggestions.'
       case 'failed': {
         const reason = REASONS[list.reason] ?? ''
         const kept = list.models?.length

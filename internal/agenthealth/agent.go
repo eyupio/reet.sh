@@ -683,10 +683,10 @@ func readLockedAt(cfg AgentConfig) int64 {
 	return cfg.LockedAt()
 }
 
-// errChatsHeld is what a chat event send returns while the machine is
+// ErrChatsHeld is what a chat event send returns while the machine is
 // locked: the chat keeps the event in its own bounded buffer, as it does for
 // a lost connection, and replays it on the next connection.
-var errChatsHeld = errors.New("machine is locked; chat events are held")
+var ErrChatsHeld = errors.New("machine is locked; chat events are held")
 
 // holdChatEvents stops chat streams to the controller while the machine is
 // locked. Everything else, the session state reports included, still goes.
@@ -696,7 +696,7 @@ func holdChatEvents(cfg AgentConfig, held *atomic.Bool, send Sender) Sender {
 		case *terminalproto.ACPEvent, terminalproto.ACPEvent:
 			if readLocked(cfg) {
 				held.Store(true)
-				return errChatsHeld
+				return ErrChatsHeld
 			}
 		}
 		return send(ctx, m)

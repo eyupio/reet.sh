@@ -74,7 +74,11 @@ figure an agent reported, not a bill.
   once the commit "Pass the four chat features on to the terminal dispatcher" is in the build. Without it a chat
   reports no usage, so no cost or reasoning either.
 - **A turn that ends in an error or a timeout reports no tokens.**
-- **A report made while a machine is disconnected from the controller is lost.** Reports are not queued.
+- **A report made while a machine is disconnected from the controller waits for the next connection, in the machine's
+  memory.** The connector keeps the newest 200, sends them in order once it reconnects (so the context figure catches
+  up) and logs once how many it dropped if more came. A connector restart still loses what was waiting. Only a report
+  certain not to have reached the controller waits: a report adds to the totals, so one whose send failed part-way
+  (it may have arrived) is dropped rather than sent twice, and a report sent as the connection broke can still be lost.
 - **Factory marks rely on the pipelines the controller keeps** (the latest 30). A stage's session from an older
   pipeline is still counted, but is no longer marked Factory or counted as a Factory stage.
 - **Gaffer's figures go when a Gaffer conversation is deleted.**

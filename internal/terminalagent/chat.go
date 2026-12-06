@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/acpagent"
+	"github.com/eyupio/reet.sh/internal/agenthealth"
 	"github.com/eyupio/reet.sh/internal/agentsoftware"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -86,7 +88,16 @@ type chatSession struct {
 const (
 	maxDetachedChatEvents = 1000
 	maxDetachedChatBytes  = 256 << 10
+	// maxQueuedUsage bounds the usage reports kept for the next connection.
+	maxQueuedUsage = 200
 )
+
+// queuedUsage is an agent's usage report that no controller was sent. It keeps the agent's own figures, because
+// what a controller may be told of them depends on the connection it is sent on.
+type queuedUsage struct {
+	session string
+	usage   acpagent.Usage
+}
 
 // chatSupervisor owns chat sessions for the life of the agent process. A
 // control connection attaches to it; losing that connection detaches the link
@@ -113,6 +124,12 @@ type chatSupervisor struct {
 	// holds counts the creates and ends in flight per session; a swap is
 	// refused while any runs, and they are refused while a swap runs.
 	holds map[string]int
+	// usageQueue holds, oldest first, the usage reports made while no control connection could be sent them. Only a
+	// report certain not to have reached the controller waits here: it adds to the controller's totals, so one that
+	// may have arrived is never sent twice. It is in memory, so a connector restart loses it; usageDropped counts
+	// what the bound shed since the last delivery.
+	usageQueue   []queuedUsage
+	usageDropped int
 	// registry remembers live chats across connector restarts. It is nil when
 	// this connector has no private layout (tests and uninstalled callers).
 	registry *chatRegistry
@@ -341,6 +358,23 @@ func (s *chatSupervisor) flush(h *chatHost) {
 			}
 		}
 		if cs == nil {
+			if !h.link.usage {
+				// A controller that does not take usage is told none of what waited.
+				s.usageQueue = nil
+			}
+			if len(s.usageQueue) > 0 {
+				waiting := s.usageQueue[0]
+				s.usageQueue = s.usageQueue[1:]
+				s.mu.Unlock()
+				if !s.sendUsage(h.link, waiting) {
+					return
+				}
+				continue
+			}
+			if s.usageDropped > 0 {
+				log.Printf("usage: %d reports made while the controller was away were dropped: only the newest %d are kept", s.usageDropped, maxQueuedUsage)
+				s.usageDropped = 0
+			}
 			if s.link == h.link {
 				h.link.live = true
 			}
@@ -1104,6 +1138,49 @@ func isQuestionKind(kind string) bool {
 	return kind == "question" || kind == "question_resolved" || kind == "question_cancelled"
 }
 
+// queueUsageLocked keeps a report for the next connection, shedding the oldest when the bound is reached. The caller
+// holds s.mu.
+func (s *chatSupervisor) queueUsageLocked(waiting queuedUsage) {
+	if len(s.usageQueue) >= maxQueuedUsage {
+		s.usageQueue = s.usageQueue[1:]
+		s.usageDropped++
+	}
+	s.usageQueue = append(s.usageQueue, waiting)
+}
+
+// sendUsage sends one usage report on link and says whether the link still works. A report that cannot be sent
+// at all is not an error. A failed send may have reached the controller, which adds the report to its totals, so
+// it is dropped and the link counts as down; one the machine itself refused (it is locked) sent nothing, so it waits.
+func (s *chatSupervisor) sendUsage(link *chatLink, waiting queuedUsage) bool {
+	u := waiting.usage
+	report := terminalproto.ACPUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedTokens, ContextUsed: u.ContextUsed, ContextSize: u.ContextSize}
+	if link.usageV2 {
+		report.ThoughtTokens, report.CostMicros, report.CostCurrency = u.ThoughtTokens, u.CostMicros, u.CostCurrency
+	}
+	if report == (terminalproto.ACPUsage{}) {
+		// Only what this controller cannot take: an empty report is not a valid one.
+		return true
+	}
+	wire := terminalproto.ACPEvent{Kind: "usage", Usage: &report}
+	err := link.send(s.ctx, terminalproto.Message{Version: terminalproto.Version, RequestID: newID(), Generation: link.generation, SessionID: waiting.session, Body: &wire})
+	if err == nil {
+		return true
+	}
+	s.mu.Lock()
+	if s.link == link {
+		link.live = false
+	}
+	if errors.Is(err, agenthealth.ErrChatsHeld) {
+		s.usageQueue = append([]queuedUsage{waiting}, s.usageQueue...)
+		if len(s.usageQueue) > maxQueuedUsage {
+			s.usageQueue = s.usageQueue[1:]
+			s.usageDropped++
+		}
+	}
+	s.mu.Unlock()
+	return false
+}
+
 func (s *chatSupervisor) publish(cs *chatSession, event acpagent.Event) {
 	if event.Kind == "settings" {
 		s.followAgentControls(cs)
@@ -1118,26 +1195,23 @@ func (s *chatSupervisor) publish(cs *chatSession, event acpagent.Event) {
 		}
 	}
 	if event.Kind == "usage" {
-		// Numbers only, and only for a controller that asked for them. They are
-		// not part of the conversation, so they are never queued or replayed.
+		// Numbers only, and only for a controller that asked for them. They are not part of the conversation, so
+		// they are not replayed with it. A report made while no connection is live was sent nowhere, so it waits
+		// for the next one.
 		s.mu.Lock()
 		link := s.link
-		send := link != nil && link.usage && !cs.quiet
+		if event.Usage == nil || cs.quiet || link != nil && !link.usage {
+			s.mu.Unlock()
+			return
+		}
+		waiting := queuedUsage{session: cs.id, usage: *event.Usage}
+		if link == nil || !link.live {
+			s.queueUsageLocked(waiting)
+			s.mu.Unlock()
+			return
+		}
 		s.mu.Unlock()
-		if !send || event.Usage == nil {
-			return
-		}
-		u := event.Usage
-		report := terminalproto.ACPUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedTokens, ContextUsed: u.ContextUsed, ContextSize: u.ContextSize}
-		if link.usageV2 {
-			report.ThoughtTokens, report.CostMicros, report.CostCurrency = u.ThoughtTokens, u.CostMicros, u.CostCurrency
-		}
-		if report == (terminalproto.ACPUsage{}) {
-			// Only what this controller cannot take: an empty report is not a valid one.
-			return
-		}
-		wire := terminalproto.ACPEvent{Kind: "usage", Usage: &report}
-		_ = link.send(s.ctx, terminalproto.Message{Version: terminalproto.Version, RequestID: newID(), Generation: link.generation, SessionID: cs.id, Body: &wire})
+		s.sendUsage(link, waiting)
 		return
 	}
 	var wire terminalproto.ACPEvent

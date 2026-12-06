@@ -147,9 +147,9 @@ func mcpFactoryTool(name string) bool { return mcpFactoryReads[name] || mcpFacto
 // notes can be 4,000 bytes each, and a reply is capped at 25,000 characters.
 const mcpHandoverBytes = 600
 
-// mcpReviewBytes is the most of Gaffer's latest review of a goal a read carries. It is session text, so only a
-// connection that may read it gets it.
-const mcpReviewBytes = 1500
+// mcpReviewBytes is the most of Gaffer's latest review of a goal a read carries: all the store keeps of it, as what
+// the person must decide comes last. It is session text, so only a connection that may read it gets it.
+const mcpReviewBytes = 2000
 
 // mcpOutcomeMore is said with every outcome in short, so a client knows where the rest is.
 const mcpOutcomeMore = "This is the outcome in short. reet_get_factory_outcome has every stage."

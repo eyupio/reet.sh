@@ -108,7 +108,7 @@ below); it is off for every account until then.
 - **Thinking level.** The live control reads the levels from the session's own list. The Start dialog, which has no session yet,
   offers the levels the machine's descriptor lists; a start applies the chosen one and reads it back before any prompt, and is
   refused if the adapter does not confirm it. Which options exist depends
-  on the model. `fast` and `ultracode` are listed but not controlled.
+  on the model. The adapter's `fast` and `ultracode` options have no control, so the descriptor does not list them.
 - **History and reconnect.** The chat's transcript is kept by reet. A lost chat reconnects under the same session id by loading
   the adapter's stored conversation (the replay is dropped), and a closed one can continue with its history, in the same folder,
   machine and account only. A conversation the adapter never stored is refused with its own sentence.
@@ -122,6 +122,8 @@ below); it is off for every account until then.
   `npm install --global @agentclientprotocol/claude-agent-acp@0.99.1`, but only when the machine itself reports the adapter
   missing. An adapter installed where reet's `PATH` does not reach it reads as missing too, in which case the command installs
   nothing new. An older connector that reports nothing, and an account whose chat is off, get no hint.
+- **A machine with an older adapter** (below 0.99.1) is still listed as available, because reet does not run the adapter to read its
+  version before a start. The start is refused with the version it found, the version needed and the same install command.
 - **The terminal launch** is a separate path with its own options (resume, YOLO, thinking level); see
   [launch requests](terminal-launch.md).
 

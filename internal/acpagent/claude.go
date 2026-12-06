@@ -16,6 +16,7 @@ var ClaudeCandidate = Spec{
 	DisplayName:  "Claude Code",
 	ExpectedName: "@agentclientprotocol/claude-agent-acp",
 	MinVersion:   "0.99.1",
+	UpdateHint:   "The Gaffer chat runs through the claude-agent-acp adapter, and the version above is the adapter's, not the Claude CLI's. Update it on that machine with: npm install --global @agentclientprotocol/claude-agent-acp@0.99.1",
 	// default is the adapter's Manual mode, which asks before changes. From 0.101.0
 	// the adapter can start in auto; reet switches to default and refuses the chat
 	// unless the adapter confirms it.
@@ -24,11 +25,10 @@ var ClaudeCandidate = Spec{
 	// Measured from claude-agent-acp 0.99.1 (2 November 2026). These are
 	// what the descriptor reports as the chat's controls. The effort values are
 	// the ones that adapter reported for its default model, and can differ for
-	// another model.
+	// another model. The adapter's fast and ultracode options are not listed:
+	// reet has no control for either.
 	Options: []terminalproto.ACPAgentOption{
 		{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"default", "low", "medium", "high", "xhigh", "max"}},
-		{ID: "fast", Category: terminalproto.AgentOptionModelConfig, Values: []string{"on", "off"}},
-		{ID: "ultracode", Category: terminalproto.AgentOptionModelConfig, Values: []string{"on", "off"}},
 	},
 	// Only the variables the probe and the adapter source show it reads.
 	// Credentials are forwarded, along with the two Claude Code variables an

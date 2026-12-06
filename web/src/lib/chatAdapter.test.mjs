@@ -56,7 +56,23 @@ test('no hint when the adapter is there, Claude Code is not, or the machine cann
 test('no hint while the chat is not offered to this account, or the adapter is the wrong version', () => {
   // An account with the chat off (or a controller without the gate) sees Claude as unverified, whatever is installed.
   assert.equal(chatAdapterHint('claude', machine(['claude'], [entry('unverified')])), null)
-  assert.equal(chatAdapterHint('claude', machine(['claude'], [entry('incompatible')])), null)
   // Another agent's descriptor is not Claude's.
   assert.equal(chatAdapterHint('claude', machine(['claude'], [{ tool: 'codex', adapter: 'codex-acp', state: 'missing' }])), null)
+})
+
+// The machine compares the adapter's version with the descriptor's minimum and reports incompatible below it; the person is told
+// the version it found, the minimum and the one command that updates it. The same machine on a newer adapter offers the chat.
+test('an adapter below the minimum needs an update, with the command that installs a newer one', () => {
+  const old = { ...codexEntry('incompatible'), version: '2.5.9', minimumVersion: '2.6.0' }
+  const hint = chatAdapterHint('codex', machine(['codex'], [old]))
+  assert.match(hint, /needs an update/)
+  assert.match(hint, /codex-acp 2\.5\.9 on studio/)
+  assert.match(hint, /2\.6\.0 or later/)
+  assert.ok(hint.endsWith(chatAdapterInstall('codex')))
+  const claude = chatAdapterHint('claude', machine(['claude'], [{ ...entry('incompatible'), version: '0.99.0', minimumVersion: '0.99.1' }]))
+  assert.match(claude, /claude-agent-acp 0\.99\.0 on studio needs an update/)
+  assert.ok(claude.endsWith(CLAUDE_ADAPTER_INSTALL))
+  // A machine that cannot say which version it found still names the minimum.
+  assert.match(chatAdapterHint('codex', machine(['codex'], [{ ...codexEntry('incompatible'), minimumVersion: '2.6.0' }])), /2\.6\.0 or later/)
+  assert.equal(chatAdapterHint('codex', machine(['codex'], [{ ...old, state: 'available', version: '2.13.0' }])), null)
 })

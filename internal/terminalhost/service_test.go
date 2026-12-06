@@ -196,6 +196,21 @@ func TestSafeEnvironmentForwardsClaudeVariables(t *testing.T) {
 	}
 }
 
+// Copilot reads COPILOT_ALLOW_ALL as allow-all. The tmux server and the
+// service keep only the allowlist, so a variable in the connector's own
+// environment never turns a safe Copilot launch into an allow-all one.
+func TestCopilotAllowAllNeverReachesALaunch(t *testing.T) {
+	t.Setenv("COPILOT_ALLOW_ALL", "true")
+	for name, env := range map[string][]string{
+		"tmux server": safeEnvironment(),
+		"service":     validateEnvironment(os.Environ()),
+	} {
+		if strings.Contains(strings.Join(env, ","), "COPILOT_ALLOW_ALL") {
+			t.Fatalf("%s environment carries COPILOT_ALLOW_ALL: %v", name, env)
+		}
+	}
+}
+
 func TestServiceRefreshPreservesRunningTmux(t *testing.T) {
 	m, _ := managerFixture(t)
 	s := createManaged(t, m, 1)

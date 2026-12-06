@@ -599,6 +599,16 @@ test('explicit per-agent chat descriptors govern defaults and crafted launch cho
  assert.match(startable(selected, [chatProject], [target]), /does not offer/)
 })
 
+test('a non-OpenCode agent below its minimum is not offered a chat, and the same machine on a newer version is', () => {
+ const chatProject = project('codex-project', 'chat', 'codex-machine')
+ const old = { tool: 'codex', adapter: 'codex-acp', state: 'incompatible', version: '2.5.9', minimumVersion: '2.6.0' }
+ const target = machine('codex-machine', 'codex-host', { tools: ['codex'], acp: true, acpAgents: [old] })
+ const selected = choice({ agent: 'codex', model: '', projectIds: [chatProject.id], worktree: false, chat: true, trust: true })
+ assert.match(startable(selected, [chatProject], [target]), /does not offer/)
+ target.capabilities.acpAgents = [{ ...old, state: 'available', version: '2.13.0' }]
+ assert.equal(startable(selected, [chatProject], [target]), null)
+})
+
 test('Gaffer offers the effort its machine advertises', () => {
   const agent = { tool: 'codex', adapter: 'codex-acp', state: 'available', model: true, options: [{ id: 'reasoning_effort', category: 'thought_level', values: ['low', 'high', 'ultra'] }] }
   const acp = machine('m-studio', 'studio', { tools: ['codex'], acp: true, acpStartOptions: true, acpAgents: [agent] })

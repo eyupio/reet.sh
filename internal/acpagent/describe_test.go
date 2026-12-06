@@ -84,6 +84,8 @@ func TestCodexReportsWhatTheProbesProved(t *testing.T) {
 
 // The descriptor carries the option values measured from each pinned adapter,
 // in the adapter's order, and a caller cannot mutate the profile through it.
+// It lists only an option reet can set: fast, ultracode, fast-mode and
+// collaboration_mode have no control, so no descriptor offers them.
 func TestDescribeAgentOptionValues(t *testing.T) {
 	for _, tc := range []struct {
 		tool, version string
@@ -91,13 +93,9 @@ func TestDescribeAgentOptionValues(t *testing.T) {
 	}{
 		{"claude", "0.99.1", []terminalproto.ACPAgentOption{
 			{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"default", "low", "medium", "high", "xhigh", "max"}},
-			{ID: "fast", Category: terminalproto.AgentOptionModelConfig, Values: []string{"on", "off"}},
-			{ID: "ultracode", Category: terminalproto.AgentOptionModelConfig, Values: []string{"on", "off"}},
 		}},
 		{"codex", "2.13.0", []terminalproto.ACPAgentOption{
-			{ID: "collaboration_mode", Category: terminalproto.AgentOptionCollaborationMode, Values: []string{"default", "plan"}},
 			{ID: "reasoning_effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"low", "medium", "high", "xhigh", "max", "ultra"}},
-			{ID: "fast-mode", Category: terminalproto.AgentOptionModelConfig, Values: []string{"off", "on"}},
 		}},
 	} {
 		got := Describe(tc.tool, true, tc.version)

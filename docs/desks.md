@@ -101,12 +101,11 @@ command…, Open in Sessions (when the pane has a session) and Close, with the c
   it will take.
 - **Theatre view** (the last toolbar button) folds the top bar and the desk header away, leaving the tab bar, the toolbar
   and the panes. It is not saved.
-- **The command bar** inside the focused pane's terminal area runs a command in its shell. Empty, it offers what you might do
-  next: `cd` into each folder of the folder the shell is in, then the commands you ran lately and the ones you saved.
-  As you type it completes the command, and the last word to a folder (`cd w` offers `web/`, and `cd web/` then offers
-  that folder's own folders). The arrow keys choose a suggestion and Tab or a press takes it; that only fills the field.
-  Enter or **Run** types the line into the shell and presses Enter. Esc goes back to the terminal. It is for shell
-  panes: an agent's pane has Compose. A line with a quote or a backslash is not completed.
+- **The command bar** runs a command in the focused shell. Focus it to see folders, recent commands and saved commands.
+  The list updates as you type: `cd w` might offer `web/`, then offer the folders inside it. Use the arrows to choose
+  and Tab or a tap to insert. Nothing runs until you press Enter or **Run**. Esc first dismisses suggestions; Esc again
+  returns to the terminal. Alt+Shift+K focuses the bar. Suggestions are for the bar, not the terminal prompt itself,
+  and the machine's folder browser does not offer files. Agent panes use Compose instead.
 
 The layout of every tab, its zoomed pane and its focused pane are saved with the desk.
 

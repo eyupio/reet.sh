@@ -63,7 +63,7 @@ func (s *server) resolveStageSkills(uid int64, objective string, sessions []gaff
 				stage = ""
 			}
 			task := sessions[i].Title + " " + sessions[i].Prompt + " " + st.Name + " " + st.Prompt + " " + st.Brief + " " + objective
-			res := skillbuddy.Resolve(skillbuddy.MatchContext{Task: task, Stage: stage}, catalogue, prefs)
+			res := skillbuddy.Resolve(skillbuddy.MatchContext{Task: task, Stage: stage, NoStageFromTask: true}, catalogue, prefs)
 			if res.UsedDefault {
 				continue
 			}

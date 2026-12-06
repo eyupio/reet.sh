@@ -43,6 +43,7 @@
     <button type="button" disabled={off} onclick={() => a?.commands()} aria-label="Saved commands" title="Your saved commands"><TerminalIcon name="commands" /><span class="tl">Commands</span></button>
     <button type="button" disabled={off} onclick={event => a?.prompts(event.currentTarget)} aria-haspopup="dialog" aria-label="Prompts" title="Insert one of your saved prompts"><span>Prompts</span></button>
     <button type="button" disabled={off || !a?.skills || !!a?.skillsOff} onclick={() => a?.openSkills()} aria-haspopup="dialog" aria-label="Skills" title={!a?.skills ? 'Skills are for an agent’s pane.' : a.skillsOff || 'Insert a skill into the agent'}><span>Skills</span></button>
+    <button type="button" disabled={off || !a?.canSuggest} onclick={() => a?.suggestSkills()} aria-haspopup="dialog" aria-label="Suggested skills" title="Suggested system and personal skills for this task"><span>Suggest</span></button>
     <button type="button" disabled={off} onclick={() => a?.history()} aria-label="Recent history" title="Find saved shell commands or read terminal output"><TerminalIcon name="history" /><span class="tl">History</span></button>
     <button type="button" disabled={off} onclick={() => a?.appearance()} aria-label="Appearance" title="Theme, text size and cursor"><TerminalIcon name="appearance" /><span class="tl wide">Appearance</span></button>
     <span class="space"></span>
@@ -70,10 +71,10 @@
   .div { width: 1px; height: 16px; margin: 0 4px; flex: none; background: var(--line); }
   .space { flex: 1; min-width: 8px; }
   /* Labels go first, then nothing else changes: every button keeps its name for a screen reader through aria-label. */
-  @container desk-toolbar (max-width: 1829px) { .wide { display: none; } }
+  @container desk-toolbar (max-width: 1909px) { .wide { display: none; } }
   /* With icons only, the tools wrap onto a second line when they must rather than hide their last controls (Zoom,
      Theatre) off the end. */
-  @container desk-toolbar (max-width: 1559px) {
+  @container desk-toolbar (max-width: 1639px) {
     .tl { display: none; }
     button { padding: 6px; min-width: 32px; justify-content: center; }
     .tools { flex-wrap: wrap; row-gap: 2px; }

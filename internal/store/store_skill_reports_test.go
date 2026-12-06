@@ -2,6 +2,7 @@ package store
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -903,5 +904,39 @@ func TestAnArchivedImportStillOnAMachineSaysWhere(t *testing.T) {
 	h := healthOf(t, s, uid, item, reportT0)
 	if h.State != "untouched" || len(h.Hosts) != 1 || h.Hosts[0] != "elitebook" {
 		t.Fatalf("health: %+v", h)
+	}
+}
+
+func TestSkillsChangedOnMachineSinceListsInstallsAndRemovalsAfterATime(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	agent, folder := reportAgent(t, s, uid, "box"), "~/.agents/skills"
+	reportOf(t, s, uid, agent, time.UnixMilli(1_000), SkillReportEntry{Folder: folder, Name: "old", State: "installed"})
+	reportOf(t, s, uid, agent, time.UnixMilli(9_000), SkillReportEntry{Folder: folder, Name: "old", State: "installed"},
+		SkillReportEntry{Folder: folder, Name: "New", State: "installed"}, SkillReportEntry{Folder: folder, Name: "gone", State: "removed"},
+		SkillReportEntry{Folder: folder, Name: "bad", State: "failed"})
+	got, err := s.SkillsChangedOnMachineSince(uid, agent, 5_000)
+	if err != nil || !slices.Equal(got, []string{"gone", "New"}) {
+		t.Fatal(got, err)
+	}
+}
+
+func TestSkillsChangedOnMachineSinceSeesANewerRevisionInstalledOverTheOld(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	agent, folder := reportAgent(t, s, uid, "box"), "~/.agents/skills"
+	entry := func(name, digest string) SkillReportEntry {
+		return SkillReportEntry{Folder: folder, Name: name, State: "installed", Digest: digest}
+	}
+	reportOf(t, s, uid, agent, time.UnixMilli(1_000), entry("swapped", "a"), entry("same", "a"))
+	reportOf(t, s, uid, agent, time.UnixMilli(9_000), entry("swapped", "b"), entry("same", "a"))
+	got, err := s.SkillsChangedOnMachineSince(uid, agent, 5_000)
+	if err != nil || !slices.Equal(got, []string{"swapped"}) {
+		t.Fatal(got, err)
+	}
+	// Reported again with the same digest, it stays changed only at 9_000.
+	reportOf(t, s, uid, agent, time.UnixMilli(20_000), entry("swapped", "b"), entry("same", "a"))
+	if got, err = s.SkillsChangedOnMachineSince(uid, agent, 10_000); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
 	}
 }

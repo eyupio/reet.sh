@@ -32,6 +32,15 @@ const { context, page, state, errors } = await openWorkspace(browser, {
       return { sessions: [session] }
     },
     '/api/v2/folder-projects': { projects: [], savedWaiting: 0 },
+    // Suggested skills: a skill too long to load whose name the machine can be asked for, and one that has no copy there.
+    '/api/v2/skill-buddy/recommendations': () => ({ skills: state.buddySkills ?? [], stage: '', editable: true, scope: `session:${S}` }),
+    '/api/v2/skill-buddy/choose': req => {
+      const body = req.postDataJSON()
+      state.buddyChoose = [...(state.buddyChoose ?? []), body]
+      const skill = (state.buddySkills ?? []).find(k => k.id === body.skillId)
+      if (body.action === 'inspect') return { text: 'Skill guidance for ' + skill.name, skill: { ...skill, files: 3 }, tooLong: true }
+      return { text: body.reference ? skill.reference : 'Skill guidance for ' + skill.name, skill }
+    },
     '/api/v2/terminal/prompts': { prompts: [{ id: 'prompt-review', title: 'Review carefully', description: '', body: 'Review this change carefully.', category: '', tool: '', model: '', effort: '', revision: 1, createdAt: now, updatedAt: now }] },
     [`/api/v2/machines/${A}/models`]: { tool: 'opencode', state: 'listed', models: [{ id: 'anthropic/claude-sonnet-4-5', provider: 'anthropic' }], more: false, source: 'opencode models', version: '', fetchedAt: now, checkedAt: now, reason: '', sentence: '' },
     '/api/v2/profile/model-favourites': req => {
@@ -573,6 +582,31 @@ try {
   await expect(buddy.getByText('Only selected instructions enter your message.')).toHaveCount(0)
   await buddy.getByRole('button', { name: 'See skills', exact: true }).click()
   await expect(buddy.getByText('Only selected instructions enter your message.')).toBeVisible()
+  // A skill too long to add as text is offered by name where the machine has it, and says so plainly where it does not.
+  const tooLarge = 'This skill is too large for inline guidance. Use its installed version through Skills.'
+  state.buddySkills = [
+    { id: 'library:big', name: 'Big audit', description: '', source: 'personal', revision: 'r1', reason: 'Matches audit.', cannotLoad: tooLarge, reference: 'Use the Big audit skill: audits everything.' },
+    { id: 'library:mid', name: 'Mid audit', description: '', source: 'personal', revision: 'r1', reason: 'Matches audit.', reference: 'Use the Mid audit skill.' },
+    { id: 'library:far', name: 'Far audit', description: '', source: 'personal', revision: 'r1', reason: 'Matches audit.', cannotLoad: tooLarge },
+  ]
+  await composer.fill('audit the site')
+  const insertName = buddy.getByRole('button', { name: 'Insert its name' })
+  await expect(insertName).toHaveCount(1)
+  await expect(buddy.getByText(tooLarge)).toHaveCount(2)
+  expect((await insertName.boundingBox()).height).toBeGreaterThanOrEqual(44)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await buddy.getByRole('button', { name: 'Review skill', exact: true }).click()
+  const review = buddy.getByRole('region', { name: 'Review Mid audit' })
+  await review.scrollIntoViewIfNeeded()
+  await expect(review.getByText('This skill is too long to add as text.')).toBeVisible()
+  await expect(review.getByText('Its name asks the agent to use the copy installed on this machine.')).toBeVisible()
+  await expect(review.getByText('type /')).toHaveCount(0)
+  await review.getByRole('button', { name: 'Close' }).click()
+  await composer.fill('')
+  await insertName.click()
+  await expect(composer).toHaveValue('Use the Big audit skill: audits everything.')
+  expect(state.buddyChoose.at(-1)).toMatchObject({ skillId: 'library:big', action: 'drafted', reference: true })
+  state.buddySkills = []
   await page.setViewportSize({ width: 1360, height: 900 })
 
   // Tablet widths and both colour schemes: the picker stays inside the viewport with no sideways scroll, and its text stays

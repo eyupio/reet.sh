@@ -4,15 +4,21 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/eyupio/reet.sh/internal/agentupdate"
+	"github.com/eyupio/reet.sh/internal/skillbuddy"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // maxSkillInvocationName is the longest skill name, in runes, that is
@@ -32,6 +38,9 @@ type SessionSkill struct {
 	Native      bool   `json:"native"`
 	OnMachine   bool   `json:"onMachine"`
 	Invocation  string `json:"invocation"`
+	// LibraryItem is the library item behind a library skill, "" for a skill
+	// the library does not hold.
+	LibraryItem string `json:"libraryItem,omitempty"`
 }
 
 // SessionSkills is the catalogue offered for one session.
@@ -41,11 +50,38 @@ type SessionSkills struct {
 	Host        string         `json:"host"`
 	// AgentID is the session's machine, whose copy Keep takes.
 	AgentID string `json:"agentId,omitempty"`
+	// Note says why the session's agent loads fewer skills than the machine
+	// holds; empty when nothing is held back.
+	Note string `json:"note,omitempty"`
+	// Missing names the Active library skills this agent has no copy of on
+	// this machine, sorted by lower-cased name.
+	Missing []string `json:"missing,omitempty"`
+	// SyncState is what the machine's skill sync is doing (the Sync page's
+	// state), so a missing skill can say why it has not arrived.
+	SyncState string `json:"syncState,omitempty"`
+	// Changed names the skills installed or removed on the machine since the
+	// session started; Reload says what the agent needs to see them.
+	Changed []string `json:"changed,omitempty"`
+	Reload  string   `json:"reload,omitempty"`
+}
+
+// reloadNote is what a running session of tool needs done to see skills that
+// changed on its machine, "" when the agent reads its folders afresh.
+func reloadNote(tool string) string {
+	switch tool {
+	case "opencode":
+		return "Restart this session to pick up changes."
+	case "copilot", "antigravity":
+		return "Run /skills reload in this session to pick up changes."
+	case "pi":
+		return "Run /reload in this session to pick up changes."
+	}
+	return ""
 }
 
 // skillInvocation returns the single line of text that asks an agent to
 // use a skill, or "" when the name cannot be typed safely.
-func skillInvocation(agent, name, description string) string {
+func skillInvocation(name, description string) string {
 	if name == "" || utf8.RuneCountInString(name) > maxSkillInvocationName {
 		return ""
 	}
@@ -121,7 +157,36 @@ var newSkillFolderAgents = map[string]string{
 	"~/.config/opencode/skills": "opencode",
 }
 
-// buildSessionSkills builds the catalogue for a session running tool in dir
+// antigravityReadsAgents is the first Antigravity version that reads reet's
+// shared skills folder.
+const antigravityReadsAgents = "1.5.16"
+
+// sessionReads names the skill folders the session's agent loads, as the
+// machine's skills report labels them: the agent's own first, then the shared
+// folder and any other it reads. note says why a folder is left out or in doubt.
+// structured is an OpenCode chat, which loads only its own folder.
+func sessionReads(tool string, structured bool, agyVersion string) (reads []string, note string) {
+	switch tool {
+	case "claude":
+		return []string{"claude"}, ""
+	case "opencode":
+		if structured {
+			return []string{"opencode"}, "In a chat OpenCode loads only its own skills folder. Skills listed for other agents work in this session's terminal."
+		}
+		return []string{"opencode", "agents", "claude"}, ""
+	case "antigravity":
+		switch {
+		case agyVersion == "":
+			return []string{tool, "agents"}, "reet cannot tell which Antigravity version this machine runs. Skills need " + antigravityReadsAgents + " or newer."
+		case agentupdate.VersionLess(agyVersion, antigravityReadsAgents):
+			return []string{tool}, "Antigravity " + agyVersion + " does not read reet's skills folder. Update it to " + antigravityReadsAgents + " or newer."
+		}
+	}
+	return []string{tool, "agents"}, ""
+}
+
+// buildSessionSkills builds the catalogue for a session whose agent loads the
+// folders named in reads (see sessionReads), running in dir
 // on host: native machine skills, other-agent machine skills (each with the
 // session's project's own observed skills), then the skills New on this
 // machine. An environment scoped to a project counts only when dir
@@ -130,9 +195,9 @@ var newSkillFolderAgents = map[string]string{
 // machine, so the freshness line does not depend on where the session runs.
 // A new skill is listed when agentID, the session's machine, reported it; it
 // is in that machine's home folder, so the agent can use it there already.
-func buildSessionSkills(tool, host, dir, agentID string, skills []store.Skill, news []store.NewSkill, projects ...store.ObservedProjectSkill) SessionSkills {
+func buildSessionSkills(reads []string, host, dir, agentID string, skills []store.Skill, news []store.NewSkill, projects ...store.ObservedProjectSkill) SessionSkills {
 	out := SessionSkills{Skills: []SessionSkill{}, Host: host, AgentID: agentID}
-	isNative := func(agent string) bool { return agent == tool || agent == "agents" }
+	isNative := func(agent string) bool { return slices.Contains(reads, agent) }
 
 	// One entry per name, from the library or the session's project. A name
 	// seen more than once keeps the copy native to the session's tool, so it
@@ -143,11 +208,16 @@ func buildSessionSkills(tool, host, dir, agentID string, skills []store.Skill, n
 	offer := func(entry SessionSkill, description string) {
 		key := strings.ToLower(entry.Name)
 		if entry.Native {
-			entry.Invocation = skillInvocation(tool, entry.Name, description)
+			entry.Invocation = skillInvocation(entry.Name, description)
 		}
 		if had := byName[key]; had != nil {
 			if !had.Native && entry.Native {
-				had.Agent, had.Native, had.Invocation = entry.Agent, true, skillInvocation(tool, had.Name, cmp.Or(had.Description, description))
+				had.Agent, had.Native, had.Invocation = entry.Agent, true, skillInvocation(had.Name, cmp.Or(had.Description, description))
+				// A native copy that is not the library item's (the project's
+				// own skill) is not what the library skill would insert.
+				if had.LibraryItem != entry.LibraryItem {
+					had.LibraryItem = ""
+				}
 			}
 			return
 		}
@@ -180,7 +250,7 @@ func buildSessionSkills(tool, host, dir, agentID string, skills []store.Skill, n
 				break
 			}
 		}
-		offer(SessionSkill{ID: sk.ID, Name: sk.Name, Description: sk.Description, Source: "machine", Agent: agent, Native: hasNative, OnMachine: true}, sk.Description)
+		offer(SessionSkill{ID: sk.ID, Name: sk.Name, Description: sk.Description, Source: "machine", Agent: agent, Native: hasNative, OnMachine: true, LibraryItem: sk.LibraryItemID}, sk.Description)
 	}
 	// The session's project's own skills, as the machine observes them: they
 	// belong to the repository, so the library has no item of them and they
@@ -227,7 +297,7 @@ func buildSessionSkills(tool, host, dir, agentID string, skills []store.Skill, n
 		}
 		entry := SessionSkill{ID: "new:" + n.Name, Name: n.Name, Source: "new", Agent: agent, Native: hasNative, OnMachine: true}
 		if hasNative {
-			entry.Invocation = skillInvocation(tool, n.Name, "")
+			entry.Invocation = skillInvocation(n.Name, "")
 		}
 		found = append(found, entry)
 	}
@@ -254,30 +324,135 @@ func (s *server) terminalSessionSkills(w http.ResponseWriter, r *http.Request) {
 		terminalError(w, err)
 		return
 	}
-	if host == "" {
-		// The session's machine is not among the account's agents: no machine skills.
-		writeJSON(w, 200, buildSessionSkills(session.Tool, "", session.Dir, "", nil, nil))
+	out, err := s.sessionSkillsFor(uid, session.Tool, session.Structured, agentID, host, session.Dir)
+	if err != nil {
+		terminalError(w, err)
 		return
+	}
+	if out.AgentID != "" {
+		if out.Changed, err = s.st.SkillsChangedOnMachineSince(uid, agentID, session.CreatedAt); err != nil {
+			terminalError(w, err)
+			return
+		}
+		if len(out.Changed) > 0 {
+			out.Reload = reloadNote(session.Tool)
+		}
+	}
+	writeJSON(w, 200, out)
+}
+
+// machineSkills lists the skills an agent would load on a machine before any
+// session exists, for the start dialog: the same list a session there gets,
+// for the agent in ?tool= (and ?chat=1 for a chat) running in ?dir=. It only reads.
+func (s *server) machineSkills(w http.ResponseWriter, r *http.Request) {
+	agentID := r.PathValue("agentId")
+	tool := r.URL.Query().Get("tool")
+	if !terminalproto.ValidID(agentID) {
+		terminalError(w, terminalproto.ErrInvalid)
+		return
+	}
+	if !terminalproto.ValidTool(tool) {
+		writeErr(w, http.StatusBadRequest, "Choose an agent.")
+		return
+	}
+	uid := s.uid(r)
+	host, err := s.resolvedMachineHost(uid, agentID)
+	if err != nil {
+		terminalError(w, err)
+		return
+	}
+	if host == "" {
+		terminalError(w, terminalbroker.ErrDenied)
+		return
+	}
+	out, err := s.sessionSkillsFor(uid, tool, r.URL.Query().Get("chat") == "1", agentID, host, r.URL.Query().Get("dir"))
+	if err != nil {
+		terminalError(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+// sessionSkillsFor builds the catalogue for an agent running in dir on the
+// machine agentID, whose alias-resolved name is host ("" when the machine is
+// not among the account's agents: no machine skills). structured is a chat.
+// Missing names the Active library skills the agent has no native copy of
+// there, and those reet holds no copy of at all.
+func (s *server) sessionSkillsFor(uid int64, tool string, structured bool, agentID, host, dir string) (SessionSkills, error) {
+	if host == "" {
+		reads, note := sessionReads(tool, structured, "")
+		out := buildSessionSkills(reads, "", dir, "", nil, nil)
+		out.Note = note
+		return out, nil
 	}
 	// The machine inventory is the one source of truth for what is installed.
 	// ListFor would also hide a private draft's installed copy (shelf visibility),
 	// so the picker would keep reporting it as not on the machine.
 	skills, err := s.st.InstalledSkillsFor(uid, host)
 	if err != nil {
-		terminalError(w, err)
-		return
+		return SessionSkills{}, err
 	}
 	news, err := s.st.NewOnMachinesFor(uid)
 	if err != nil {
-		terminalError(w, err)
-		return
+		return SessionSkills{}, err
 	}
 	projects, err := s.st.ObservedProjectSkillsFor(uid, agentID)
 	if err != nil {
-		terminalError(w, err)
-		return
+		return SessionSkills{}, err
 	}
-	writeJSON(w, 200, buildSessionSkills(session.Tool, host, session.Dir, agentID, activeOnly(skills), news, projects...))
+	agyVersion := ""
+	if tool == "antigravity" {
+		models, ok, err := s.st.MachineModelsFor(uid, agentID, "antigravity")
+		if err != nil {
+			return SessionSkills{}, err
+		}
+		if ok {
+			agyVersion = models.AgentVersion
+		}
+	}
+	reads, note := sessionReads(tool, structured, agyVersion)
+	out := buildSessionSkills(reads, host, dir, agentID, activeOnly(skills), news, projects...)
+	out.Note = note
+	now := time.Now()
+	desired, err := s.st.DesiredSkillsFor(uid, now)
+	if err != nil {
+		return SessionSkills{}, err
+	}
+	page, err := s.st.SkillsPageFor(uid, store.SkillActive, now)
+	if err != nil {
+		return SessionSkills{}, err
+	}
+	have := map[string]bool{}
+	for _, sk := range out.Skills {
+		if sk.Native {
+			have[strings.ToLower(sk.Name)] = true
+		}
+	}
+	listed := map[string]string{}
+	for _, d := range desired.Active {
+		if k := strings.ToLower(d.Name); !have[k] {
+			listed[k] = d.Name
+		}
+	}
+	// A skill reet holds no copy of is due on no machine, so no desired list has it.
+	for _, row := range page.Skills {
+		if k := strings.ToLower(row.Name); !row.HasCopy && !have[k] {
+			listed[k] = row.Name
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(listed)) {
+		out.Missing = append(out.Missing, listed[k])
+	}
+	machines, err := s.st.SyncMachinesFor(uid, now)
+	if err != nil {
+		return SessionSkills{}, err
+	}
+	for _, m := range machines {
+		if m.AgentID == agentID {
+			out.SyncState = m.State
+		}
+	}
+	return out, nil
 }
 
 // activeOnly drops the skills whose library item is Archived: they are coming
@@ -301,21 +476,76 @@ func (s *server) sessionMachine(uid int64, id string) (session store.TerminalSes
 	if err != nil {
 		return session, "", "", terminalbroker.ErrDenied
 	}
-	agents, err := s.st.SyncAgentsFor(uid)
-	if err != nil {
-		return session, "", "", err
-	}
-	for _, a := range agents {
-		if a.ID == session.AgentID {
-			host = a.Host
-			break
-		}
-	}
-	if host == "" {
-		return session, session.AgentID, "", nil
-	}
-	if host, err = s.st.ResolveMachineHostFor(uid, host); err != nil {
+	if host, err = s.resolvedMachineHost(uid, session.AgentID); err != nil {
 		return session, "", "", err
 	}
 	return session, session.AgentID, host, nil
+}
+
+// resolvedMachineHost is the alias-resolved name of the account's machine agentID, or
+// "" when it is not among the account's agents.
+func (s *server) resolvedMachineHost(uid int64, agentID string) (string, error) {
+	agents, err := s.st.SyncAgentsFor(uid)
+	if err != nil {
+		return "", err
+	}
+	for _, a := range agents {
+		if a.ID == agentID {
+			if a.Host == "" {
+				return "", nil
+			}
+			return s.st.ResolveMachineHostFor(uid, a.Host)
+		}
+	}
+	return "", nil
+}
+
+// terminalSkillUsed records that a person inserted a skill from the session's
+// Skills list, so the session shows it was used and the project's next session
+// leads with it. skillId is a row of the session's own list; a row that is not
+// there answers 404, and a row with no library item (a project or New skill)
+// answers 204 with nothing recorded.
+func (s *server) terminalSkillUsed(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		SkillID string `json:"skillId"`
+	}
+	if !terminalJSON(w, r, &in) {
+		return
+	}
+	uid := s.uid(r)
+	id := r.PathValue("id")
+	session, agentID, host, err := s.sessionMachine(uid, id)
+	if err != nil {
+		terminalError(w, err)
+		return
+	}
+	list, err := s.sessionSkillsFor(uid, session.Tool, session.Structured, agentID, host, session.Dir)
+	if err != nil {
+		terminalError(w, err)
+		return
+	}
+	var row *SessionSkill
+	for i := range list.Skills {
+		if in.SkillID != "" && list.Skills[i].ID == in.SkillID {
+			row = &list.Skills[i]
+			break
+		}
+	}
+	if row == nil {
+		writeErr(w, 404, "That skill is not in this session's list.")
+		return
+	}
+	if row.LibraryItem != "" {
+		item, err := s.st.LibraryItemFor(uid, row.LibraryItem)
+		if err != nil {
+			writeErr(w, 404, "That skill is not in your library.")
+			return
+		}
+		sk := skillbuddy.Skill{ID: "library:" + item.ID, Name: item.Name, Source: "personal", Revision: item.RevisionID, Reason: "Inserted from Skills.", State: "drafted"}
+		if err = s.st.RecordSkillBuddyFor(uid, "session:"+session.ID, session.ID, "", sk); err != nil {
+			writeErr(w, 500, "The skill could not be recorded.")
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

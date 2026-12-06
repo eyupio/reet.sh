@@ -1,8 +1,11 @@
 package store
 
 import (
-	"github.com/eyupio/reet.sh/internal/skillbuddy"
+	"slices"
 	"testing"
+
+	"github.com/eyupio/reet.sh/internal/skillbuddy"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 func TestSkillBuddyPreparedReceiptTracksRestartedStage(t *testing.T) {
@@ -31,6 +34,51 @@ func TestSkillBuddyPreparedReceiptTracksRestartedStage(t *testing.T) {
 		if rows[0].SessionID != session || rows[0].Skill.State != "prepared" || rows[0].Skill.Instructions != sk.Instructions || rows[0].Skill.Revision != sk.Revision {
 			t.Fatalf("restart receipt stale: %+v", rows[0])
 		}
+	}
+}
+
+func TestSkillBuddyProjectSkillsForListsWhatOtherSessionsOfTheProjectUsed(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	project := mustFP(t, s, uid, fp(a.ID, "/home/tester/site"))
+	reserve := func(project string) string {
+		t.Helper()
+		in := terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude", Dir: "/home/tester/site", ProjectID: project}
+		got, created, err := s.ReserveTerminalCreateFor(uid, a.ID, syncID(), c.Generation, in)
+		if err != nil || !created {
+			t.Fatal(created, err)
+		}
+		return got.ID
+	}
+	one, two, three := reserve(project.ID), reserve(project.ID), reserve("")
+	record := func(session, id, state string) {
+		t.Helper()
+		sk := skillbuddy.Skill{ID: id, Name: id, Source: "personal", State: state}
+		if err := s.RecordSkillBuddyFor(uid, "session:"+session, session, "", sk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record(one, "library:a", "drafted")
+	record(one, "builtin:review", "dismissed")
+	record(one, "library:suggested", "suggested")
+	record(three, "library:c", "drafted")
+	got, err := s.SkillBuddyProjectSkillsFor(uid, project.ID, two)
+	if err != nil || !slices.Equal(got, []string{"library:a"}) {
+		t.Fatal(got, err)
+	}
+	// The session asking is left out, and a project nobody used skills in is empty.
+	if got, err = s.SkillBuddyProjectSkillsFor(uid, project.ID, one); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+	// Newest first, once each, ten at most.
+	for i := range 12 {
+		record(two, "library:n"+string(rune('a'+i)), "selected")
+	}
+	record(two, "library:a", "drafted")
+	if got, err = s.SkillBuddyProjectSkillsFor(uid, project.ID, three); err != nil || len(got) != 10 || got[0] != "library:a" {
+		t.Fatal(got, err)
+	}
+	if got, err = s.SkillBuddyProjectSkillsFor(uid+1, project.ID, three); err != nil || len(got) != 0 {
+		t.Fatal("another account saw", got, err)
 	}
 }
 

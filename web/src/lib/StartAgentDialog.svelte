@@ -14,7 +14,8 @@
  import { launchEfforts, effortHelp } from './terminal/launchOptions'
  import { chatAdapterHint, chatAdapterInstall, HINTED_TOOLS } from './chatAdapter'
  import { accountFor, startHint, type MachineAccounts } from './agentAccounts'
- import { machineAccounts } from './terminal/api'
+ import { machineAccounts, machineSkills } from './terminal/api'
+ import { missingSkills } from './terminal/skills'
  import { resolveStartSource, sourceOptions } from './clineSource'
  import Sentence from './Sentence.svelte'
  import ClineSourceSelect from './ClineSourceSelect.svelte'
@@ -452,6 +453,19 @@
   browseQueue = next.catch(() => undefined)
   return next
  }
+ // The skills this agent cannot load on the chosen machine. A failed read leaves it empty and blocks nothing.
+ let lacking = $state<string[]>([])
+ $effect(() => {
+  const target = machine?.agentId, agent = chosenTool, chat = structured, folder = dir
+  if (!target || !agent || operation) { lacking = []; return }
+  const stop = new AbortController()
+  const timer = setTimeout(() => {
+   machineSkills(target, agent, chat, stop.signal, folder).then(answer => { if (!stop.signal.aborted) lacking = answer.missing ?? [] }, () => { if (!stop.signal.aborted) lacking = [] })
+  }, 250)
+  return () => { clearTimeout(timer); stop.abort() }
+ })
+ const lackingNamed = $derived(missingSkills(prompt, lacking))
+ const lackingWhere = $derived(machine && chosenTool ? `${machine.host} for ${toolName(chosenTool)}` : '')
  let skillOpen = $state(false), skillButton = $state<HTMLButtonElement>(), promptInput = $state<HTMLTextAreaElement>()
  let promptOpen = $state(false), promptButton = $state<HTMLButtonElement>()
  function useSkill(skill: Skill) {
@@ -964,6 +978,7 @@
     {#if imageReason}<p class="reason" id={`${id}-image-error`}>{imageReason}</p>{/if}
     <p class="hint count" id={`${id}-prompt-count`} class:over={promptBytes > MAX_PROMPT_BYTES}>{promptBytes.toLocaleString('en-GB')} of {MAX_PROMPT_BYTES.toLocaleString('en-GB')} bytes. Secrets don't belong here.</p>
     {#if promptError}<p class="reason" id={`${id}-prompt-error`}>{promptError}</p>{/if}
+    {#if lackingNamed.length && machine && chosenTool}<p class="hint missing-skills" role="status" data-missing-skills><span aria-hidden="true">!</span> {machine.host} does not have these skills for {toolName(chosenTool)} yet: {lackingNamed.join(', ')}. The agent will not find them.</p>{/if}
    </div>
 
    <!-- Approvals: Ask me is the default. YOLO opens a confirmation first and is never remembered. -->
@@ -994,7 +1009,7 @@
   <YoloDialog gates={yoloGateList} tool={chosenTool} {structured} machine={machine.host} oncancel={cancelYolo} onstart={startYolo} />
  {/if}
  {#if skillOpen}
-  <SkillPromptPicker opener={skillButton ?? null} sheet={touch} oninsert={useSkill} onclose={() => { skillOpen = false }} />
+  <SkillPromptPicker opener={skillButton ?? null} sheet={touch} missing={lacking} where={lackingWhere} oninsert={useSkill} onclose={() => { skillOpen = false }} />
  {/if}
  {#if promptOpen}
   <PromptPicker opener={promptButton ?? null} sheet={touch}
@@ -1066,6 +1081,7 @@
  .reason { margin: 0; color: var(--bad); font-size: 0.875rem; line-height: 1.5; }
  /* A choice not made yet is the next step, not a mistake: it reads as guidance until something is actually wrong. */
  .reason.hint { color: var(--muted); }
+ .missing-skills { color: var(--warn); }
  .chat-choice code { font-size: max(0.875rem, .9em); }
  .sentence { margin: 0; padding: 12px 16px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--bg); font-size: 0.875rem; line-height: 1.5; }
  .status { flex: 1 0 100%; margin: 0; font-size: 0.875rem; line-height: 1.5; }

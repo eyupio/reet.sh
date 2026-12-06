@@ -93,7 +93,8 @@ func (b *Broker) releaseSwitch(uid int64, session string) {
 
 // chatBusy reports whether the controller's ring for a chat shows a running
 // turn, a pending approval or a waiting question. Work an ended turn left
-// running does not count: the person is told it will stop and confirms.
+// running does not count and does not refuse the switch: the web client's
+// switch dialog says it will stop, and the controller requires no confirmation.
 func (b *Broker) chatBusy(uid int64, session string) bool {
 	b.mu.Lock()
 	l := b.chats[chatKey{uid, session}]

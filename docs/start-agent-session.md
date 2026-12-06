@@ -321,8 +321,10 @@ Codex gets the same hint on a machine that has Codex but reports the adapter (`c
 Gaffer](https://github.com/eyupio/reet.sh/blob/main/docs/structured-sessions.md#codex-in-gaffer).
 
 When a machine reports either adapter as below the version reet needs, the same place says it needs an update,
-with the version it found, the minimum and the same install command, and no chat is offered for it. A machine does
-not yet read either adapter's version before a start, so for now this shows when the start is refused instead.
+with the version it found, the minimum and the same install command, and no chat is offered for it. The machine reads
+the version from the `package.json` of the npm package that owns the adapter command, without running anything. Where it
+cannot (the adapter was not installed by npm, or the file is missing or unreadable) it reports no version, the chat is
+offered, and an old adapter is refused when the chat starts, with the same command.
 
 Opening the dialog applies a model marked as the default for the chosen agent first; otherwise the
 project's default model applies (when the dialog has a project), then the account's. A project also

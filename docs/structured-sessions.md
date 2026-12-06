@@ -122,8 +122,9 @@ below); it is off for every account until then.
   `npm install --global @agentclientprotocol/claude-agent-acp@0.99.1`, but only when the machine itself reports the adapter
   missing. An adapter installed where reet's `PATH` does not reach it reads as missing too, in which case the command installs
   nothing new. An older connector that reports nothing, and an account whose chat is off, get no hint.
-- **A machine with an older adapter** (below 0.99.1) is still listed as available, because reet does not run the adapter to read its
-  version before a start. The start is refused with the version it found, the version needed and the same install command.
+- **A machine with an older adapter** (below 0.99.1) says it needs an update and is offered no chat, when the machine can read the
+  version from the npm package that owns `claude-agent-acp` (it runs nothing to do so). Where it cannot, the adapter is listed as
+  available and the start is refused with the version it found, the version needed and the same install command.
 - **The terminal launch** is a separate path with its own options (resume, YOLO, thinking level); see
   [launch requests](terminal-launch.md).
 
@@ -181,8 +182,8 @@ real-model turn has been run on any adapter: what each 2.x mode asks for, usage 
   cannot find `codex-acp` on its `PATH` and show `npm install --global @agentclientprotocol/codex-acp@2.13.0`, only when the machine itself reports the
   adapter missing. The package brings the Codex CLI it depends on, and a Gaffer chat runs that copy; the machine's own `codex` shows that Codex is there and runs terminal sessions. An older connector that reports nothing,
   and an account whose chat is off, get no hint.
-- **A machine with an older adapter** (1.x, below 2.6.0) is still listed as available, because reet does not run the adapter to read its version
-  before a start. The start is refused with the version it found, the version needed, and the same install command. A chat that was already
+- **A machine with an older adapter** (1.x, below 2.6.0) says it needs an update and is offered no chat, when the machine can read the version
+  from the npm package that owns `codex-acp` (it runs nothing to do so). Where it cannot, the start is refused with the version it found, the version needed, and the same install command. A chat that was already
   running keeps running on the adapter it started with. The version is checked again whenever the chat is reopened. After reet restarts on an
   updated machine it comes back in the mode the person last chose, now under 2.x's meaning of that mode; Continue with history opens it in
   `read-only`. On a machine still on 1.x either is refused.

@@ -27,6 +27,9 @@ func nodePackageNames(agent string) []string {
 		"claude": {"@anthropic-ai/claude-code"}, "codex": {"@openai/codex"},
 		"opencode": {"@opencode/cli", "opencode-ai"},
 		"pi":       {"@earendil-works/pi-coding-agent", "@mariozechner/pi-coding-agent"},
+		// The chat adapters, keyed by their command, are read the same way.
+		"claude-agent-acp": {"@agentclientprotocol/claude-agent-acp"},
+		"codex-acp":        {"@agentclientprotocol/codex-acp"},
 	}[agent]
 }
 

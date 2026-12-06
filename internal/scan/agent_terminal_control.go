@@ -11,6 +11,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/acpagent"
 	"github.com/eyupio/reet.sh/internal/agenthealth"
+	"github.com/eyupio/reet.sh/internal/setup"
 	"github.com/eyupio/reet.sh/internal/terminalagent"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -221,6 +222,10 @@ func structuredAgents(home string) []terminalproto.ACPAgent {
 	entries := []terminalproto.ACPAgent{}
 	for _, tool := range []string{"claude", "codex", "cline", "opencode", "antigravity"} {
 		found := installed(tool)
+		v := ""
+		if tool == "opencode" {
+			v = version
+		}
 		// Claude and Codex chats run through a separate adapter binary; Cline's
 		// ACP server is the cline binary itself, so its install evidence is the
 		// launch tool.
@@ -231,12 +236,26 @@ func structuredAgents(home string) []terminalproto.ACPAgent {
 			}
 			path, err := exec.LookPath(command)
 			found = err == nil && filepath.IsAbs(path)
-		}
-		v := ""
-		if tool == "opencode" {
-			v = version
+			if found {
+				v = adapterVersion(command, path)
+			}
 		}
 		entries = append(entries, acpagent.Describe(tool, found, v))
 	}
 	return entries
+}
+
+// adapterVersion reads the version from the package.json of the npm package
+// that owns the adapter command, as OpenCode's is read. It runs nothing, and
+// any doubt (no package, another package, a garbled file) reports no version.
+func adapterVersion(command, path string) string {
+	report := setup.Report{SchemaVersion: 2, Agents: []setup.Agent{{
+		ID:         command,
+		Executable: setup.Executable{Command: command, Path: path, State: "present"},
+	}}}
+	setup.InspectInstallations(&report)
+	if o := report.Agents[0].Installation; o != nil && o.State == "matched" {
+		return o.Version
+	}
+	return ""
 }

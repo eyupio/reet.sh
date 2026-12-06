@@ -147,6 +147,10 @@ func mcpFactoryTool(name string) bool { return mcpFactoryReads[name] || mcpFacto
 // notes can be 4,000 bytes each, and a reply is capped at 25,000 characters.
 const mcpHandoverBytes = 600
 
+// mcpReviewBytes is the most of Gaffer's latest review of a goal a read carries. It is session text, so only a
+// connection that may read it gets it.
+const mcpReviewBytes = 1500
+
 // mcpOutcomeMore is said with every outcome in short, so a client knows where the rest is.
 const mcpOutcomeMore = "This is the outcome in short. reet_get_factory_outcome has every stage."
 
@@ -377,7 +381,12 @@ func (s *server) mcpOutcome(ctx context.Context, uid int64, o store.GafferOutcom
 		if piece.ConversationID != "" {
 			if g, err := s.st.GafferGoalFor(uid, piece.ConversationID); err == nil {
 				goal = &g
-				row["goal"] = map[string]any{"state": g.State, "note": g.Note, "reviews_used": g.UsedReviews, "reviews_max": g.MaxReviews, "expires_at": g.ExpiresAt, "waiting_on_agent": g.WaitingOnWorker, "review_failed": g.ReviewFailed, "last_reviewed_at": g.LastReviewedAt}
+				goalRow := map[string]any{"state": g.State, "note": g.Note, "reviews_used": g.UsedReviews, "reviews_max": g.MaxReviews, "expires_at": g.ExpiresAt, "waiting_on_agent": g.WaitingOnWorker, "review_failed": g.ReviewFailed, "last_reviewed_at": g.LastReviewedAt}
+				// A goal that needs the person says "read its latest review"; the review is session text, as a handover is.
+				if full && g.Summary != "" {
+					goalRow["review"] = truncate(g.Summary, mcpReviewBytes)
+				}
+				row["goal"] = goalRow
 			}
 		}
 		needs := mcpNeeds(o, piece, goal)

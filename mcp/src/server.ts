@@ -306,6 +306,41 @@ export function createServer(client: ReetClient, forwarder?: MCPForwarder): McpS
     throw new Error('Machine health requires a scoped MCP connection to a reet server. Use OAuth or set REET_API_TOKEN to a reet_mcp_ bearer token.');
   });
 
+  tool('get_sync_status', 'Read whether machines have caught up', 'Read whether each enrolled machine has caught up with your library: one row per machine with its state (ok, installing, removing, updating, failed, offline, blocked, paused, needs-update or needs-newer-controller), the skills that failed there with the reason, and those still waiting; plus skills found on a machine that are not in your library yet (new_on_machines). Use it after adding, restoring or archiving a skill to check the change arrived. Does not change anything.', {}, async (): Promise<JsonObject> => {
+    const state = await client.request('/api/v2/sync/skills');
+    const found = await client.request('/api/v2/skills/new');
+    return { machines: state.machines, work: state.work, active: state.active, new_on_machines: found.newOnMachines };
+  });
+
+  tool('sync_action', 'Retry, keep or archive synced skills', 'Act on what reet_get_sync_status shows. action=retry asks one machine (agent_id) to try the named failed skills again on its next poll. action=keep makes skills found on a machine Active library skills, which installs them on every machine. action=archive makes them Archived, which removes them from the machines, with a backup. When machines hold different copies of a name, keep needs from: the agent_id whose copy to keep. Returns the names acted on.', {
+    action: z.enum(['retry', 'keep', 'archive']).describe('retry, keep or archive.'),
+    names: z.array(z.string().trim().min(1).max(255)).min(1).max(100).describe('Skill names, as reet_get_sync_status gives them.'),
+    agent_id: z.string().trim().min(1).max(64).optional().describe('retry only: the machine to ask, its agentId from reet_get_sync_status.'),
+    from: z.string().trim().min(1).max(64).optional().describe('keep only: the agent_id whose copy to keep when machines hold different copies.'),
+  }, async ({ action, names, agent_id, from }) => {
+    if (action === 'retry') {
+      if (!agent_id) throw new Error('retry needs agent_id, the machine to ask.');
+      const done = await client.request('/api/v2/sync/skills/retry', 'POST', { agentId: agent_id, names });
+      return { action, agent_id, names: done.names };
+    }
+    const done = await client.request('/api/v2/skills/new', 'POST', { names, action, ...(from ? { from } : {}) });
+    return { action, names, items: done.items };
+  }, { write: true, destructive: true });
+
+  // Setups: what the controller keeps, and how machines stand against it. They need a scoped connection to a hosted
+  // reet server; none starts, undoes or applies a copy, which stays a reviewed step on the Setups page.
+  const setupConnectionRequired = async (): Promise<JsonObject> => {
+    throw new Error('Setup tools require a scoped MCP connection to a reet server. Use OAuth or set REET_API_TOKEN to a reet_mcp_ bearer token.');
+  };
+  tool('list_setups', 'List saved setups and setup profiles', 'List the setups kept for this account. saved is each saved setup: id, name, source_host (the machine it was read from), read_at (when, in epoch milliseconds), files (agent, kind, name and bytes of each; never the text or a path), offered_to_new_machines, machines (how each machine stood the last time it was compared: id, name, state same, differs or left_out, a code for why one was left out, and checked_at) and new_machines (machines enrolled since, never compared or copied to, listed only while the setup is offered to new machines). profiles is the account’s setup profiles: name, revision and updated_at. Nothing is read from a machine: this is what the controller already holds. Not available to a viewer account. Does not change any machine.', {}, setupConnectionRequired);
+  tool('compare_setup', 'Compare a saved setup with machines', 'Ask machines how they stand against one saved setup, as the Setups page does when it reviews the whole setup. setup_id is from reet_list_setups; machine_ids (at most 100, from reet_list_machines) narrows the machines, else every enrolled machine is asked. Each machine answers its id, name, state (same, differs or left_out), code and reason for a machine left out, and files: agent, kind, name, state (create, merge, unchanged or blocked) and fields, the names of the settings that would change. No diff line, fingerprint, path or text is returned. The comparison is remembered, so reet_list_setups and the Setups page show it. It holds no read, so no copy can be started from it: a copy needs the person’s own review and typed confirmation on the Setups page. Machines are asked one plan each, so a large fleet can take a while. Not available to a viewer account. Does not change any machine.', {
+    setup_id: z.string().min(1).max(100).describe('The saved setup’s id from reet_list_setups.'),
+    machine_ids: z.array(z.string().min(1).max(100)).max(100).optional().describe('Compare with only these machines (ids from reet_list_machines), up to 100. Omit for every enrolled machine.'),
+  }, setupConnectionRequired);
+  tool('get_setup_copy', 'Read one setup copy', 'Read one copy of a setup to machines: copy_id from an earlier read, else the newest. Answers copy (id, source_host, read_at, state, widens, created_at, updated_at and members) or copy: null when there has been none. Each member is position, id, name, state (pending, running, applied, failed, skipped or excluded), code, reason and undone (the copy was undone on that machine). No journal, fingerprint or setup text is returned. Starting or undoing a copy is not offered here: both stay a reviewed step on the Setups page. Not available to a viewer account. Does not change any machine.', {
+    copy_id: z.string().min(1).max(100).optional().describe('The copy’s id. Omit for the newest copy.'),
+  }, setupConnectionRequired);
+
   tool('list_environments', 'List scanned environments', 'List machine/agent environments with scan completeness, timestamps and skill counts, most recently seen first. empty_only, agent and seen_within_days narrow the result; compact leaves out each environment’s per-skill content report and keeps its state and a count. This is the scanned inventory, not live machine health: reet_list_machines says which machines are online. Inventories may be stale; complete=false is not proof a missing skill is uninstalled. Does not scan or install anything.', {
     ...pagination,
     host: z.string().max(255).optional().describe('Exact host name filter.'),
@@ -353,19 +388,23 @@ export function createServer(client: ReetClient, forwarder?: MCPForwarder): McpS
   }, async body => client.request('/api/v2/environments/merge', 'POST', body), { write: true, destructive: true });
 
 
-  tool('forget_machine', 'Forget a machine', 'Delete a machine’s scanned environments by exact host name (see reet_list_environments). Dry run by default: returns what would be removed and changes nothing. Set confirm=true to apply. Refuses machines that still list skills unless force=true. Never touches shelf skills, lists or tags; the host name stays aliased so scans cannot resurrect duplicates.', {
-    host: z.string().trim().min(1).max(255).describe('Exact host name from reet_list_environments.'),
+  tool('forget_machine', 'Forget a machine', 'Remove a machine by exact name (the name in reet_list_machines, or the host in reet_list_environments). This deletes its scan reports and ends its enrolment: it stops receiving skills until it is enrolled again. Dry run by default: returns the reports that would be removed, whether it is enrolled and, on a scoped connection, its open sessions and projects, and changes nothing. Set confirm=true to apply. Refuses a machine whose reports still list skills, or that has open sessions, unless force=true. Files on the machine, library skills, lists and tags are not touched; the name stays aliased so scans cannot bring back duplicates.', {
+    host: z.string().trim().min(1).max(255).describe('Exact machine name from reet_list_machines, or host from reet_list_environments.'),
     confirm: z.boolean().default(false).describe('Apply the change. false returns a preview only.'),
-    force: z.boolean().default(false).describe('Allow forgetting a machine whose environments still list skills.'),
-  }, async ({ host, confirm, force }) => {
-    const environments = collection(await client.request('/api/environments'), 'environments').filter(env => env.host === host);
-    if (!environments.length) throw new Error('No environments for that host. Use reet_list_environments to find its exact host name.');
+    force: z.boolean().default(false).describe('Allow removing a machine whose reports still list skills or that has open sessions.'),
+  }, async ({ host: asked, confirm, force }) => {
+    const same = (name: unknown) => typeof name === 'string' && name.toLowerCase() === asked.toLowerCase();
+    const environments = collection(await client.request('/api/environments'), 'environments').filter(env => same(env.host));
+    const agents = collection(await client.request('/api/v2/sync'), 'agents').filter(agent => same(agent.host));
+    if (!environments.length && !agents.length) throw new Error('No machine with that name. Use reet_list_machines or reet_list_environments to find its exact name.');
+    const host = String((environments[0] ?? agents[0])?.host);
     const summary = environments.map(({ skills, ...env }) => ({ id: env.id, name: env.name, agent: env.agent, skillCount: Array.isArray(skills) ? skills.length : 0 }));
     const skillCount = summary.reduce((total, env) => total + env.skillCount, 0);
-    if (!confirm) return { dry_run: true, host, environments: summary, skillCount, applied: false };
+    const enrolled = agents.length > 0;
+    if (!confirm) return { dry_run: true, host, environments: summary, skillCount, enrolled, applied: false };
     if (skillCount > 0 && !force) throw new Error(`That machine still lists ${skillCount} skills. Pass force=true to forget it anyway.`);
     await client.request('/api/v2/machines', 'DELETE', undefined, new URLSearchParams({ host }));
-    return { dry_run: false, host, environments: summary, skillCount, applied: true };
+    return { dry_run: false, host, environments: summary, skillCount, enrolled, applied: true };
   }, { write: true, destructive: true, idempotent: true });
 
   tool('merge_machines', 'Merge or rename a machine', 'Merge one machine name into another, or rename a machine by giving a new name as `to` (the answer then has rename: true; a name written in another case, or a name that is another name of a machine, is a merge). A renamed host is then not counted twice. Dry run by default; set confirm=true to apply. Moves environments and aliases from the source host to the target host; skills, lists and tags are unchanged.', {

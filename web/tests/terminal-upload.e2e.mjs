@@ -55,7 +55,7 @@ async function open({ uploads = true, uploadsOff = false, hold = false, delay = 
     let data = {}
     if (path === '/api/v2/auth/status') data = { mode: 'accounts', user: { id: 1, name: 'Upload tester', email: 'upload@example.test', role: 'owner' } }
     else if (path === '/api/v2/profile') data = { profile: { theme: 'light', shelfView: 'list', cardsExpanded: false } }
-    else if (path === '/api/skills') data = { skills: [], counts: { all: 0, used: 0, liked: 0, bookmarked: 0 } }
+    else if (path === '/api/skills') data = { skills: [], counts: { all: 0, liked: 0, active: 0, archived: 0 } }
     else if (path === '/api/environments') data = { environments: [], machines: [] }
     else if (path === '/api/tags') data = { tags: [] }
     else if (path === '/api/v2/lists') data = { lists: [], linkEnabled: false }

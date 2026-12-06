@@ -31,23 +31,41 @@ const review = (over = {}) => ({
 })
 const member = (position, agentId, host, state, extra = {}) => ({ position, agentId, host, fingerprint: 'f'.repeat(64), widens: false, files: [file('claude', 'instructions', 'CLAUDE.md', 'merge')], state, code: '', reason: '', journal: '', undoneAt: 0, ...extra })
 const batch = (state, ...members) => ({ id: 'b1', sourceAgentId: 'a-studio', sourceHost: 'Studio', readAt: Date.now() - 60_000, state, widens: false, contentHeld: state !== 'done', createdAt: 1, updatedAt: 1, members })
+const savedSetup = (id, name, extra = {}) => ({ id, name, sourceHost: 'Studio', readAt: Date.parse('2026-12-01T10:00:00Z'), items: review().items, forNewMachines: false, createdAt: 1, updatedAt: 1, ...extra })
 const applied = (position, agentId, host, extra = {}) => member(position, agentId, host, 'applied', { journal: `j-${agentId}`, ...extra })
 
 async function open(options, world) {
-  const requests = { source: [], start: [], steps: [] }
+  const requests = { source: [], start: [], steps: [], save: [], deleted: [] }
   const fixture = await openWorkspace(browser, {
     ...options,
-    terminalMachines: machines,
+    terminalMachines: options.terminalMachines ?? machines,
     routes: {
       '/api/v2/setup/fleet/source': request => {
         requests.source.push(request.postDataJSON())
-        return world.sourceRefused ?? world.review ?? review()
+        return world.sourceRefused ?? (world.reviewFor ? world.reviewFor(request.postDataJSON()) : world.review) ?? review()
       },
       '/api/v2/setup/fleet/batches': request => {
+        if (request.method() === 'GET') return { json: { batches: world.recent ?? [] } }
         requests.start.push(request.postDataJSON())
         if (world.startRefused) return world.startRefused
         world.active = world.started
         return { status: 201, json: world.started }
+      },
+      '/api/v2/setup/saved': request => {
+        if (request.method() === 'GET') return { json: { saved: world.saved ?? [] } }
+        const body = request.postDataJSON()
+        requests.save.push(body)
+        if (world.saveRefused) return world.saveRefused
+        const taken = (world.saved ?? []).find(item => item.name.toLowerCase() === String(body.name).toLowerCase())
+        if (taken && !body.replace) return { status: 409, json: { error: `A saved setup called ${body.name} already exists. Save over it, or choose another name.`, code: 'setup_saved_exists', field: 'name' } }
+        const item = savedSetup(taken?.id ?? `s${(world.saved ?? []).length + 1}`, body.name)
+        world.saved = [...(world.saved ?? []).filter(other => other !== taken), item]
+        return { status: 201, json: item }
+      },
+      '/api/v2/setup/saved/s1': request => {
+        requests.deleted.push(request.method())
+        world.saved = (world.saved ?? []).filter(item => item.id !== 's1')
+        return { status: 204, json: null }
       },
       '/api/v2/setup/fleet/batches/active': () => ({ json: world.active ?? null }),
       '/api/v2/setup/fleet/batches/b1': () => world.poll ? world.poll() : world.active,
@@ -64,6 +82,15 @@ const openDialog = async (page, shot) => {
   await page.getByRole('button', { name: 'Copy to other machines', exact: true }).waitFor()
   if (shot) await capture(page, shot)
   await page.getByRole('button', { name: 'Copy to other machines', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Copy a setup to other machines' })
+  await expect(dialog).toBeVisible()
+  return dialog
+}
+// A finished copy is found again in the list of recent copies, from any browser, and opened from there.
+const openRecent = async (page, host = 'Studio') => {
+  await page.goto(`${base}/profiles`)
+  const recent = page.getByRole('region', { name: 'Recent copies' })
+  await recent.getByRole('button', { name: new RegExp(`^Open.*${host}`) }).first().click()
   const dialog = page.getByRole('dialog', { name: 'Copy a setup to other machines' })
   await expect(dialog).toBeVisible()
   return dialog
@@ -97,7 +124,7 @@ try {
       const dialog = await openDialog(page, `fleet-setup-page-${width}-${theme}`)
       // It opens on the first thing to do, and says plainly what is never copied and how long the text is held.
       await expect(dialog.getByRole('combobox', { name: 'Copy from' })).toBeFocused()
-      await expect(dialog).toContainText('Credentials, MCP servers, model defaults and project files are never copied.')
+      await expect(dialog).toContainText('MCP servers, model defaults and project files are never copied. A file that looks like it holds a credential is refused.')
       await expect(dialog).toContainText('The controller holds the copied text only until the copy finishes, and for 24 hours at most.')
       await readSource(dialog)
       expect(requests.source).toEqual([{ agentId: 'a-studio' }])
@@ -108,7 +135,8 @@ try {
       await expect(copied.getByText('1.5 KB')).toBeVisible()
       await expect(copied.getByText('Codex settings (config.toml)')).toBeVisible()
       // What is never copied is a line of its own, not part of a muted paragraph.
-      await expect(copied.locator('p.never')).toHaveText('Credentials, MCP servers, model defaults and project files are never copied.')
+      await expect(copied.locator('p.never')).toHaveText('MCP servers, model defaults and project files are never copied. A file that looks like it holds a credential is refused.')
+      await expect(copied).toContainText("Merge keeps the file's other settings and their order. Comments in the file are not kept.")
       // Every other machine has a row with its plan.
       const rows = dialog.getByRole('region', { name: 'Other machines' })
       await expect(rows.locator('li[data-machine="Laptop"]')).toContainText('Ready')
@@ -168,7 +196,7 @@ try {
       await expect(confirm.locator('li').nth(0)).toContainText('Creates Claude Code CLAUDE.md.')
       await expect(confirm.locator('li').nth(1)).toContainText('Laptop')
       await expect(confirm).toContainText('A machine that isn\'t connected is skipped.')
-      await expect(confirm.locator('p.never')).toHaveText('Credentials, MCP servers, model defaults and project files are never copied.')
+      await expect(confirm.locator('p.never')).toHaveText('MCP servers, model defaults and project files are never copied. A file that looks like it holds a credential is refused.')
       // Nothing needs typing without a widening machine.
       await expect(confirm.getByRole('textbox')).toHaveCount(0)
       expect(requests.start).toHaveLength(0)
@@ -180,6 +208,224 @@ try {
       expect(requests.start[0].requestId).toMatch(/^[A-Za-z0-9_-]{16,128}$/)
       await expect(dialog.getByRole('status').filter({ hasText: 'Copying to Laptop…' })).toBeVisible()
       await expect(dialog.getByRole('status').filter({ hasText: 'Copied to 2 machines.' })).toBeVisible({ timeout: 12000 })
+      expect(await notOverflowing(page)).toBe(true)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
+  // Choose which files to copy: every file starts ticked, unticking one changes the one button to Review again with the
+  // files that are left, and the second review request names them. A saved setup is reviewed the same way.
+  if (run('choose')) {
+    for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
+      const all = review()
+      const chosen = [all.items[0], all.items[2]]
+      const world = {
+        saved: [savedSetup('s1', 'work')],
+        reviewFor: body => (body.items ? review({ readId: 'read-2', items: all.items.filter(item => body.items.some(key => key.name === item.name)), machines: [laptop(false), build()] }) : all),
+        started: batch('running', member(0, 'a-laptop', 'Laptop', 'running'), member(1, 'a-build', 'Build server', 'pending')),
+        poll: () => batch('done', applied(0, 'a-laptop', 'Laptop'), applied(1, 'a-build', 'Build server')),
+      }
+      const { context, page, errors, requests } = await open(shape(width, theme), world)
+      const dialog = await openDialog(page)
+      await readSource(dialog)
+      expect(requests.source).toEqual([{ agentId: 'a-studio' }])
+      const copied = dialog.getByRole('region', { name: 'What would be copied' })
+      const boxes = copied.getByRole('checkbox')
+      await expect(boxes).toHaveCount(3)
+      for (const box of await boxes.all()) await expect(box).toBeChecked()
+      await expect(dialog.getByRole('button', { name: 'Copy to 2 machines', exact: true })).toBeVisible()
+      await expect(dialog.getByRole('button', { name: /^Review again with/ })).toHaveCount(0)
+      if (width === 390) {
+        const small = await copied.locator('.items label').evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().height)).filter(height => height < 44))
+        expect(small).toEqual([])
+      }
+      // Unticking a file swaps the copy button for a review of the files that are left.
+      await copied.getByRole('checkbox', { name: 'Claude Code settings (settings.json)' }).uncheck()
+      const again = dialog.getByRole('button', { name: 'Review again with 2 files', exact: true })
+      await expect(again).toBeVisible()
+      await expect(again).toBeInViewport({ ratio: 1 })
+      await expect(dialog.getByRole('button', { name: /^Copy to/ })).toHaveCount(0)
+      await copied.getByRole('checkbox', { name: 'Claude Code settings (settings.json)' }).check()
+      await expect(dialog.getByRole('button', { name: 'Copy to 2 machines', exact: true })).toBeVisible()
+      await copied.getByRole('checkbox', { name: 'Claude Code settings (settings.json)' }).uncheck()
+      await capture(page, `fleet-setup-choose-${width}-${theme}`)
+      await again.click()
+      await expect.poll(() => requests.source.length).toBe(2)
+      expect(requests.source[1]).toEqual({ agentId: 'a-studio', items: [{ agent: 'claude', kind: 'instructions', name: 'CLAUDE.md' }, { agent: 'codex', kind: 'settings', name: 'config.toml' }] })
+      // The unticked file stays in the list, unticked, so it can be brought back.
+      await expect(boxes).toHaveCount(3)
+      await expect(copied.getByRole('checkbox', { name: 'Claude Code settings (settings.json)' })).not.toBeChecked()
+      await expect(dialog.getByRole('button', { name: 'Copy to 2 machines', exact: true })).toBeVisible()
+      await dialog.getByRole('button', { name: 'Copy to 2 machines', exact: true }).click()
+      const confirm = page.getByRole('dialog', { name: 'Copy to 2 machines?', exact: true })
+      await confirm.getByRole('button', { name: 'Copy to 2 machines', exact: true }).click()
+      await expect.poll(() => requests.start.length).toBe(1)
+      expect(requests.start[0]).toMatchObject({ readId: 'read-2' })
+      await expect(dialog.getByRole('status').filter({ hasText: 'Copied to 2 machines.' })).toBeVisible({ timeout: 12000 })
+      expect(chosen).toHaveLength(2)
+      expect(await notOverflowing(page)).toBe(true)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+    // With every file unticked there is nothing to review.
+    {
+      const { context, page, errors, requests } = await open(shape(1280, 'light'), { review: review() })
+      const dialog = await openDialog(page)
+      await readSource(dialog)
+      const copied = dialog.getByRole('region', { name: 'What would be copied' })
+      for (const box of await copied.getByRole('checkbox').all()) await box.uncheck()
+      await expect(dialog.getByRole('button', { name: /^Review again with/ })).toHaveCount(0)
+      await expect(dialog).toContainText('Tick at least one file.')
+      expect(requests.source).toHaveLength(1)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
+  // Save the reviewed setup under a name, see the name clash and save over it, then delete it from the Setups page. The
+  // text is never in an answer: the list carries names and sizes only.
+  if (run('saved')) {
+    for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
+      const world = { review: review(), saved: [] }
+      const { context, page, errors, requests } = await open(shape(width, theme), world)
+      let dialog = await openDialog(page)
+      await readSource(dialog)
+      const copied = dialog.getByRole('region', { name: 'What would be copied' })
+      await expect(copied.getByText('Save this setup on the controller')).toBeVisible()
+      const save = copied.getByRole('button', { name: 'Save setup', exact: true })
+      // A name is needed first.
+      await expect(save).toBeDisabled()
+      await copied.getByRole('textbox', { name: 'Name' }).fill('  work  ')
+      await save.click()
+      await expect(copied.getByRole('status')).toContainText('Saved as work. You can copy it later without Studio being online.')
+      await expect(copied.getByRole('status')).toContainText('A saved setup stays on the controller, and in its backups, until you delete it.')
+      expect(requests.save).toEqual([{ readId: 'read-1', name: 'work' }])
+      await capture(page, `fleet-setup-saved-${width}-${theme}`)
+      // The same name, in any case, is refused with a way out: save over it, or choose another name.
+      await copied.getByRole('textbox', { name: 'Name' }).fill('WORK')
+      await save.click()
+      await expect(copied.getByRole('alert')).toContainText('A saved setup called WORK already exists. Save over it, or choose another name.')
+      await expect(copied.getByRole('status')).toHaveCount(0)
+      await capture(page, `fleet-setup-saved-clash-${width}-${theme}`)
+      await copied.getByRole('button', { name: 'Save over it', exact: true }).click()
+      await expect(copied.getByRole('status')).toContainText('Saved as WORK.')
+      expect(requests.save[2]).toEqual({ readId: 'read-1', name: 'WORK', replace: true })
+      expect(world.saved).toHaveLength(1)
+      // A name that is too long is the server's refusal, in plain words.
+      world.saveRefused = { status: 422, json: { error: 'Give the setup a name of up to 64 characters.', code: 'setup_saved_name', field: 'name' } }
+      await copied.getByRole('textbox', { name: 'Name' }).fill('x')
+      await save.click()
+      await expect(copied.getByRole('alert')).toContainText('Give the setup a name of up to 64 characters.')
+      if (width === 390) {
+        const small = await copied.locator('button, input:not([type=checkbox])').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => ({ name: (node.textContent || node.getAttribute('aria-label') || node.tagName).trim().slice(0, 30), height: Math.round(node.getBoundingClientRect().height), width: Math.round(node.getBoundingClientRect().width) })).filter(box => box.height < 44 || box.width < 44))
+        expect(small).toEqual([])
+      }
+      expect(await notOverflowing(page)).toBe(true)
+
+      // Closing the dialog brings the saved setup into the page, above the profiles.
+      await dialog.getByRole('button', { name: 'Close copy a setup' }).click()
+      const list = page.getByRole('region', { name: 'Saved setups' })
+      await expect(list.getByRole('heading', { name: 'Saved setups' })).toBeVisible()
+      await expect(list.locator('li[data-saved="WORK"]')).toContainText('Read from Studio on Dec 1, 2026')
+      await expect(list.locator('li[data-saved="WORK"]')).toContainText('3 files')
+      await expect(list).toContainText('A saved setup stays on the controller, and in its backups, until you delete it.')
+      await capture(page, `fleet-setup-saved-list-${width}-${theme}`)
+      // Deleting asks first, and Cancel keeps it.
+      await list.getByRole('button', { name: 'Delete WORK' }).click()
+      const ask = page.getByRole('dialog', { name: 'Delete WORK?', exact: true })
+      await expect(ask).toContainText('Delete the saved setup WORK? Machines keep the files they already have.')
+      await ask.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(list.locator('li[data-saved="WORK"]')).toBeVisible()
+      expect(requests.deleted).toEqual([])
+      world.saved = [savedSetup('s1', 'WORK')]
+      await list.getByRole('button', { name: 'Delete WORK' }).click()
+      await page.getByRole('dialog', { name: 'Delete WORK?', exact: true }).getByRole('button', { name: 'Delete', exact: true }).click()
+      await expect.poll(() => requests.deleted).toEqual(['DELETE'])
+      await expect(list.locator('li[data-saved="WORK"]')).toHaveCount(0)
+      await expect(list.getByRole('status')).toContainText('Deleted the saved setup WORK.')
+      expect(await notOverflowing(page)).toBe(true)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
+  // Copy from a saved setup: it is a choice in "Copy from" and has its own button on the Setups page. Reviewing it reads
+  // no machine, so the hint says the source need not be online, and the review is of the saved copy.
+  // One machine and no saved setup: its setup can still be read and saved. There is nothing to copy it to, and the
+  // review says so.
+  if (run('one machine')) {
+    for (const width of [390, 1280]) {
+      const world = { review: review({ machines: [] }), saved: [] }
+      const { context, page, errors, requests } = await open({ ...shape(width, 'light'), terminalMachines: [machines[0]] }, world)
+      const dialog = await openDialog(page)
+      await readSource(dialog)
+      expect(requests.source).toEqual([{ agentId: 'a-studio' }])
+      await expect(dialog.getByRole('region', { name: 'Other machines' })).toContainText('Connect another machine to copy this setup to it. You can still save it.')
+      await expect(dialog.getByRole('button', { name: /^Copy to \d+ machine/ })).toHaveCount(0)
+      const copied = dialog.getByRole('region', { name: 'What would be copied' })
+      await copied.getByRole('textbox', { name: 'Name' }).fill('work')
+      await copied.getByRole('button', { name: 'Save setup', exact: true }).click()
+      await expect(copied.getByRole('status')).toContainText('Saved as work. You can copy it later without Studio being online.')
+      expect(requests.save).toEqual([{ readId: 'read-1', name: 'work' }])
+      await expect(dialog.getByRole('button', { name: /^Copy to \d+ machine/ })).toHaveCount(0)
+      if (width === 390) {
+        const small = await dialog.locator('button, select, input:not([type=checkbox])').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => Math.round(node.getBoundingClientRect().height)).filter(height => height < 44))
+        expect(small).toEqual([])
+      }
+      expect(await notOverflowing(page)).toBe(true)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+    // No machine at all: nothing to read.
+    const { context, page, errors } = await open({ ...shape(1280, 'light'), terminalMachines: [] }, { saved: [] })
+    const dialog = await openDialog(page)
+    await expect(dialog.getByText('Connect a machine to read its setup.')).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Read setup', exact: true })).toHaveCount(0)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  if (run('saved source')) {
+    for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
+      const savedReview = review({ source: { agentId: '', host: 'Studio', readAt: Date.parse('2026-12-01T10:00:00Z'), savedId: 's1', savedName: 'WORK' } })
+      const world = {
+        saved: [savedSetup('s1', 'WORK')], review: savedReview,
+        started: batch('running', member(0, 'a-laptop', 'Laptop', 'running')),
+        poll: () => batch('done', applied(0, 'a-laptop', 'Laptop')),
+      }
+      const { context, page, errors, requests } = await open(shape(width, theme), world)
+      // From the dialog: the select has two groups, and choosing a saved setup says the source need not be online.
+      let dialog = await openDialog(page)
+      const from = dialog.getByRole('combobox', { name: 'Copy from' })
+      await expect(from.locator('optgroup')).toHaveCount(2)
+      await expect(from.locator('optgroup[label="Saved setups"] option')).toHaveText(['WORK'])
+      await from.selectOption({ label: 'WORK' })
+      await expect(dialog).toContainText('Uses the copy saved on the controller. Studio does not need to be online.')
+      await dialog.getByRole('button', { name: 'Review setup', exact: true }).click()
+      const copied = dialog.getByRole('region', { name: 'What would be copied' })
+      await expect(copied).toBeVisible()
+      await expect(copied).toContainText('Saved setup WORK, from Studio')
+      // A saved setup is not saved again.
+      await expect(copied.getByText('Save this setup on the controller')).toHaveCount(0)
+      expect(requests.source).toEqual([{ savedId: 's1' }])
+      await capture(page, `fleet-setup-saved-source-${width}-${theme}`)
+      await dialog.getByRole('button', { name: 'Close copy a setup' }).click()
+
+      // From the Setups page: the dialog opens on that saved setup and reviews it at once.
+      requests.source.length = 0
+      await page.getByRole('region', { name: 'Saved setups' }).getByRole('button', { name: 'Copy to machines from WORK' }).click()
+      dialog = page.getByRole('dialog', { name: 'Copy a setup to other machines' })
+      await expect(dialog.getByRole('region', { name: 'What would be copied' })).toBeVisible()
+      await expect(dialog).toContainText('Uses the copy saved on the controller. Studio does not need to be online.')
+      await expect(dialog.getByRole('combobox', { name: 'Copy from' })).toHaveValue('saved:s1')
+      expect(requests.source).toEqual([{ savedId: 's1' }])
+      const rows = dialog.getByRole('region', { name: 'Other machines' })
+      await expect(rows.locator('li[data-machine="Laptop"]')).toContainText('Ready')
+      if (width === 390) {
+        const small = await dialog.locator('button, select').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => ({ name: (node.textContent || node.getAttribute('aria-label') || node.tagName).trim().slice(0, 30), height: Math.round(node.getBoundingClientRect().height) })).filter(box => box.height < 44))
+        expect(small).toEqual([])
+      }
       expect(await notOverflowing(page)).toBe(true)
       expect(errors).toEqual([])
       await context.close()
@@ -234,7 +480,7 @@ try {
       await expect(warning).toContainText('Claude Code settings.json: permissions')
       expect(await warning.evaluate(node => getComputedStyle(node).borderLeftWidth === getComputedStyle(node).borderTopWidth)).toBe(true)
       expect(await warning.evaluate(node => node.compareDocumentPosition(node.parentElement.querySelector('ol')) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy()
-      await expect(confirm.locator('p.never')).toHaveText('Credentials, MCP servers, model defaults and project files are never copied.')
+      await expect(confirm.locator('p.never')).toHaveText('MCP servers, model defaults and project files are never copied. A file that looks like it holds a credential is refused.')
       const go = confirm.getByRole('button', { name: 'Copy to 2 machines', exact: true })
       // The word is still exactly `copy`; its label says whose permissions widen and it points at the warning.
       const word = confirm.getByRole('textbox', { name: 'Type copy to allow wider permissions on Laptop' })
@@ -426,9 +672,8 @@ try {
   if (run('all undone')) {
     for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
       const undone = batch('done', applied(0, 'a-laptop', 'Laptop', { undoneAt: 5 }), applied(1, 'a-build', 'Build server', { undoneAt: 6 }))
-      const { context, page, errors } = await open(shape(width, theme), { active: null, poll: () => undone })
-      await page.addInitScript(() => localStorage.setItem('reet-fleet-setup-last', 'b1'))
-      const dialog = await openDialog(page)
+      const { context, page, errors } = await open(shape(width, theme), { active: null, recent: [undone], poll: () => undone })
+      const dialog = await openRecent(page)
       const status = dialog.getByRole('status').filter({ hasText: 'Copy undone on 2 machines.' })
       await expect(status).toBeVisible()
       await expect(dialog.locator('.overview')).toHaveAttribute('data-state', 'undone')
@@ -442,13 +687,14 @@ try {
     }
   }
 
-  // A finished copy is remembered by this browser, so its machines can still be undone after the page is reloaded.
+  // A finished copy is listed under Recent copies by the controller, so its machines can still be undone after the page is
+  // reloaded, from any browser. Nothing is kept in this browser.
   if (run('remembered')) {
     const done = batch('done', applied(0, 'a-laptop', 'Laptop'), applied(1, 'a-build', 'Build server'))
     const world = {
       review: review(), started: batch('running', member(0, 'a-laptop', 'Laptop', 'running'), member(1, 'a-build', 'Build server', 'pending')),
       // Once it has finished, the controller no longer holds it as the active copy.
-      poll: () => { world.active = null; return done },
+      poll: () => { world.active = null; world.recent = [done]; return done },
       undo: () => ({ status: 409, json: { error: 'raw', code: 'setup_undo_done' } }),
     }
     const { context, page, errors } = await open({ width: 1280 }, world)
@@ -459,8 +705,9 @@ try {
     await page.getByRole('dialog', { name: 'Copy to 2 machines?', exact: true }).getByRole('button', { name: 'Copy to 2 machines', exact: true }).click()
     await expect(dialog.getByRole('status').filter({ hasText: 'Copied to 2 machines.' })).toBeVisible({ timeout: 12000 })
     await page.reload()
-    dialog = await openDialog(page)
+    dialog = await openRecent(page)
     await expect(dialog.getByRole('status').filter({ hasText: 'Copied to 2 machines.' })).toBeVisible()
+    expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('reet-fleet-setup')))).toEqual([])
     await dialog.getByRole('button', { name: 'Undo copy on Laptop' }).click()
     const ask = page.getByRole('dialog', { name: 'Undo the copy on Laptop?', exact: true })
     await ask.getByRole('button', { name: 'Undo copy', exact: true }).click()
@@ -470,6 +717,82 @@ try {
     await expect(dialog.getByRole('button', { name: 'Read setup', exact: true })).toBeVisible()
     expect(errors).toEqual([])
     await context.close()
+  }
+
+  // The Setups page lists recent copies, newest first, each as "From <host>, <date>" with the sentence that says how it ended
+  // and an Open button; an empty list shows no section. Open starts the dialog on that copy, not on the one in progress.
+  if (run('recent copies')) {
+    for (const width of [390, 1280]) {
+      const done = batch('done', applied(0, 'a-laptop', 'Laptop'), applied(1, 'a-build', 'Build server'))
+      const older = { ...batch('done', applied(0, 'a-laptop', 'Laptop', { undoneAt: 5 })), id: 'b0', sourceHost: 'Laptop', createdAt: 1 }
+      done.createdAt = Date.parse('2026-12-02T09:30:00Z')
+      const world = { review: review(), active: null, recent: [done, older], poll: () => done }
+      const { context, page, errors } = await open(shape(width, 'light'), world)
+      await page.goto(`${base}/profiles`)
+      const recent = page.getByRole('region', { name: 'Recent copies' })
+      await expect(recent).toBeVisible()
+      const rows = recent.locator('li[data-recent]')
+      await expect(rows).toHaveCount(2)
+      await expect(rows.nth(0)).toContainText('From Studio,')
+      await expect(rows.nth(0)).toContainText('Copied to 2 machines.')
+      await expect(rows.nth(1)).toContainText('From Laptop,')
+      await expect(rows.nth(1)).toContainText('Copy undone on 1 machine.')
+      expect(await notOverflowing(page)).toBe(true)
+      if (width === 390) {
+        const box = await rows.nth(0).getByRole('button', { name: /^Open/ }).boundingBox()
+        expect(box.height).toBeGreaterThanOrEqual(44)
+      }
+      await capture(page, `fleet-setup-recent-${width}`)
+      await rows.nth(0).getByRole('button', { name: /^Open/ }).click()
+      const dialog = page.getByRole('dialog', { name: 'Copy a setup to other machines' })
+      await expect(dialog.getByRole('status').filter({ hasText: 'Copied to 2 machines.' })).toBeVisible()
+      await expect(dialog.getByRole('button', { name: 'Undo copy on Laptop' })).toBeVisible()
+      await capture(page, `fleet-setup-recent-open-${width}`)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+    // With nothing to list, the section is not there.
+    const { context, page, errors } = await open(shape(1280, 'light'), { review: review() })
+    await page.goto(`${base}/profiles`)
+    await page.getByRole('button', { name: 'Copy to other machines', exact: true }).waitFor()
+    await expect(page.getByRole('region', { name: 'Recent copies' })).toHaveCount(0)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Files the source machine had but did not send are named under what would be copied, with the reason for each. A read
+  // that left nothing out says nothing.
+  if (run('leftout')) {
+    for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
+      const leftOut = [
+        { agent: 'claude', kind: 'instructions', name: 'CLAUDE.md', reason: 'too_large' },
+        { agent: 'claude', kind: 'settings', name: 'settings.json', reason: 'unreadable' },
+        { agent: 'codex', kind: 'instructions', name: 'AGENTS.md', reason: 'symlink' },
+      ]
+      const { context, page, errors } = await open(shape(width, theme), { review: review({ leftOut }) })
+      const dialog = await openDialog(page)
+      await readSource(dialog)
+      const copied = dialog.getByRole('region', { name: 'What would be copied' })
+      const left = copied.locator('[data-left-out]')
+      await expect(left).toBeVisible()
+      await expect(left).toContainText('Left out on Studio:')
+      await expect(left).toContainText('Claude Code instructions (CLAUDE.md): it is too large to send (a copy carries about 60 KB in all)')
+      await expect(left).toContainText('Claude Code settings (settings.json): reet could not read it; check that it is valid')
+      await expect(left).toContainText('Codex instructions (AGENTS.md): it is a link, and reet does not follow links')
+      await expect(left.locator('li')).toHaveCount(3)
+      expect(await notOverflowing(page)).toBe(true)
+      await capture(page, `fleet-setup-left-out-${width}-${theme}`)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+    {
+      const { context, page, errors } = await open(shape(390, 'light'), { review: review({ leftOut: [] }) })
+      const dialog = await openDialog(page)
+      await readSource(dialog)
+      await expect(dialog.locator('[data-left-out]')).toHaveCount(0)
+      expect(errors).toEqual([])
+      await context.close()
+    }
   }
 } finally {
   await browser.close()

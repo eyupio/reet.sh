@@ -31,7 +31,7 @@ await page.route('**/api/**',async route=>{
  let data={}
  if(path==='/api/v2/auth/status')data=authMode==='accounts'?{mode:'accounts',setupRequired:false,bootstrapRequired:false,user:{id:1,name:'Operator',email:'operator@example.test',role:viewer?'viewer':'owner'}}:{mode:authMode,setupRequired:false,bootstrapRequired:false}
  else if(path==='/api/v2/profile')data={profile:{theme:'system',shelfView:'list'}}
- else if(path==='/api/skills')data={skills:[],counts:{all:0,used:0}}
+ else if(path==='/api/skills')data={skills:[],counts:{all:0,active:0,archived:0}}
  else if(path==='/api/environments')data={environments:scopes,machines:machinesOf()}
  else if(path==='/api/tags')data={tags:[]}
  else if(path==='/api/v2/lists')data={lists:[],linkEnabled:false}
@@ -45,7 +45,10 @@ await page.route('**/api/**',async route=>{
  else if(path==='/api/v2/models')data={machines:[{agentId:'agent-ws',host:'workstation',state:'listed',models:[{id:'anthropic/claude-sonnet-4-5',provider:'anthropic'},{id:'openai/gpt-5',provider:'openai'}],more:false,source:'opencode models',version:'',fetchedAt:Date.now()-3*3600000,checkedAt:Date.now()-3*3600000,reason:'',sentence:''}]}
  else if(path==='/api/v2/machines/health')data={serverNow:Date.now(),machines:[]}
  else if(path==='/api/v2/setup/fleet/batches/active')data=null
+ else if(path==='/api/v2/setup/fleet/batches')data={batches:[]}
  else if(path==='/api/v2/setup/profiles')data={profiles:[]}
+ // Read once the new machine is ready, to offer the saved setup; this account has none.
+ else if(path==='/api/v2/setup/saved')data={saved:[]}
  else if(path==='/api/v2/terminal/machines')data={machines:[]}
  // Machines reads the server's terminal status for a writer in accounts mode: the first-terminal checklist moved here from
  // Control when Control was folded into Home and Machines (R4, PR H). A viewer and the legacy modes never read it (checked

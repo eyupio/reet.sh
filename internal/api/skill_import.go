@@ -100,6 +100,18 @@ func (s *server) importEntry(userID int64, item importItem, newItems bool, reque
 			}
 		}
 	}
+	sighting := false
+	if rf.ID == "" && source == "" && item.Host != "" && item.Agent != "" {
+		// A skill reet installed on the machine is that library skill, found
+		// there under its folder name, not a second one.
+		known, ok, err := s.st.ShelfSkillOfLibraryNameFor(userID, name)
+		if err != nil {
+			return "", false, err
+		}
+		if ok {
+			rf, sighting = known, true
+		}
+	}
 	if rf.ID == "" {
 		if r, err := s.parseSkillInput(request, name); err != nil {
 			if strings.ContainsAny(name, "/\\\t\r\n") {
@@ -168,6 +180,11 @@ func (s *server) importEntry(userID int64, item importItem, newItems bool, reque
 		}
 		if err := s.st.RecordEnvironmentFor(userID, sk.ID, item.Host, item.Agent, item.Project, item.Path, sourcePath); err != nil {
 			return id, false, err
+		}
+		if sighting && !local {
+			if err := s.st.DropLocalTwinSightingsFor(userID, name, sk.ID); err != nil {
+				return id, false, err
+			}
 		}
 	}
 	return sk.ID, !existed, nil
@@ -364,6 +381,7 @@ func (s *server) importSkills(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.event(s.uid(r), source, action, "", detail)
 	}
+	s.kickSkillCopies(s.uid(r))
 	writeJSON(w, 200, map[string]any{"imported": imported, "created": created, "pruned": pruned, "errors": errs, "user": s.currentUser(r).Name})
 }
 

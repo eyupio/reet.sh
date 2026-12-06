@@ -33,9 +33,11 @@
   let list = $state<HTMLUListElement>()
 
   // An answer or Mark seen that takes its entry away leaves the focus on the next entry (else the previous one, else the
-  // bell), never on the page's body.
+  // bell), never on the page's body: both at once, as Home takes the entry away before its requests end, and after them.
   async function settled(index: number, action: (() => void | Promise<void>) | undefined) {
-    try { await action?.() } finally { await tick(); keepFocusIn(list, index, button) }
+    const done = (async () => action?.())()
+    await tick(); keepFocusIn(list, index, button)
+    try { await done } finally { await tick(); keepFocusIn(list, index, button) }
   }
 
   function close(restoreFocus = false) {

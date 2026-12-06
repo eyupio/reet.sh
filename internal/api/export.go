@@ -262,25 +262,20 @@ func skillRowsCSV(rows []store.SkillPageRow) string {
 func markdown(skills []store.Skill) string {
 	var b strings.Builder
 	b.WriteString("# reet.sh library\n")
-	groups := []struct {
-		title string
-		match func(store.Skill) bool
-	}{
-		{"In use", func(s store.Skill) bool { return s.Used }},
-		{"To test", func(s store.Skill) bool { return !s.Used && s.Bookmarked }},
-		{"Parked", func(s store.Skill) bool { return !s.Used && !s.Bookmarked }},
-	}
+	// Active and Archived first; the older stages only for a row with no
+	// library status.
+	groups := []string{"Active", "Archived", "In use", "To test", "Parked"}
 	for _, group := range groups {
 		var items []store.Skill
 		for _, s := range skills {
-			if group.match(s) {
+			if stageLabel(s) == group {
 				items = append(items, s)
 			}
 		}
 		if len(items) == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, "\n## %s\n\n", group.title)
+		fmt.Fprintf(&b, "\n## %s\n\n", group)
 		for _, s := range items {
 			name := s.Name
 			if name == "" {
@@ -299,7 +294,7 @@ func markdown(skills []store.Skill) string {
 func csvExport(skills []store.Skill) string {
 	var b bytes.Buffer
 	w := csv.NewWriter(&b)
-	_ = w.Write([]string{"id", "name", "stage", "source", "url", "installs", "installs_week", "liked", "bookmarked", "used", "notes", "tags", "environments"})
+	_ = w.Write([]string{"id", "name", "stage", "source", "url", "installs", "installs_week", "liked", "notes", "tags", "environments"})
 	for _, s := range skills {
 		var tags, envs []string
 		for _, t := range s.Tags {
@@ -311,7 +306,7 @@ func csvExport(skills []store.Skill) string {
 		_ = w.Write(csvRow(
 			s.ID, s.Name, stageLabel(s), s.Source, s.URL,
 			strconv.FormatInt(s.Installs, 10), strconv.FormatInt(s.InstallsWeek, 10),
-			strconv.FormatBool(s.Liked), strconv.FormatBool(s.Bookmarked), strconv.FormatBool(s.Used),
+			strconv.FormatBool(s.Liked),
 			s.Notes, strings.Join(tags, "; "), strings.Join(envs, "; "),
 		))
 	}
@@ -328,10 +323,16 @@ func (s *server) restore(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "backup has no skills")
 		return
 	}
-	if err := s.st.RestoreSnapshotFor(s.uid(r), in); err != nil {
+	skipped, err := s.st.RestoreSnapshotFor(s.uid(r), in)
+	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	s.eventRequest(r, "restore", "", map[string]any{"restored": len(in.Skills), "ignored": len(in.Ignored)})
-	writeJSON(w, 200, map[string]int{"restored": len(in.Skills)})
+	if skipped == nil {
+		skipped = []string{}
+	}
+	restored := len(in.Skills) - len(skipped)
+	s.kickSkillCopies(s.uid(r))
+	s.eventRequest(r, "restore", "", map[string]any{"restored": restored, "skipped": len(skipped), "ignored": len(in.Ignored)})
+	writeJSON(w, 200, map[string]any{"restored": restored, "skipped": skipped})
 }

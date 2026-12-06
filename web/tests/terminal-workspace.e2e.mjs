@@ -18,12 +18,13 @@ await page.addInitScript(()=>{
  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:async()=>clipboard,writeText:async text=>{clipboard=text;window.__copied=text}}})
  window.__setClipboard=text=>clipboard=text
 })
+let skillState='';const chooses=[]
 await page.route('**/api/**',async route=>{
  const request=route.request(),url=new URL(request.url()),path=url.pathname
  let data={}
  if(path==='/api/v2/auth/status')data={mode:'accounts',user:{id:1,name:'Workspace tester',email:'test@example.test',role:viewer?'viewer':'owner'}}
  else if(path==='/api/v2/profile')data={profile:{theme:'light',shelfView:'list',cardsExpanded:false}}
- else if(path==='/api/skills')data={skills:[],counts:{all:0,used:0,liked:0,bookmarked:0}}
+ else if(path==='/api/skills')data={skills:[],counts:{all:0,liked:0,active:0,archived:0}}
  else if(path==='/api/environments')data={environments:[],machines:[]}
  else if(path==='/api/tags')data={tags:[]}
  else if(path==='/api/v2/lists')data={lists:[],linkEnabled:false}
@@ -34,7 +35,13 @@ await page.route('**/api/**',async route=>{
  else if(path==='/api/v2/terminal/machines')data={machines}
  else if(path==='/api/v2/terminal/status')data={available:true,configured:true,reason:''}
  else if(path==='/api/v2/desks')data={desks}
- else if(path==='/api/v2/skill-buddy/recommendations')data={skills:[{id:'builtin:unslop',name:'Unslop',description:'Polish the interface.',source:'builtin',revision:'1',reason:'Matches UI work.'}],stage:'code',editable:true,scope:'session:'+sessionA}
+ else if(path==='/api/v2/skill-buddy/recommendations')data={skills:[{id:'builtin:unslop',name:'Unslop',description:'Polish the interface.',source:'builtin',revision:'1',reason:'Matches UI work.',...(skillState?{state:skillState}:{})}],stage:'code',editable:true,scope:'session:'+sessionA}
+ else if(path==='/api/v2/skill-buddy/choose'){
+  const body=request.postDataJSON();chooses.push(body)
+  const skill={id:'builtin:unslop',name:'Unslop',description:'Polish the interface.',source:'builtin',revision:'2'}
+  if(body.action==='drafted')skillState='drafted';if(body.action==='dismissed')skillState=''
+  data=body.action==='inspect'?{text:'Skill guidance v2',skill,changed:true}:{text:'Skill guidance v2',skill}
+ }
  else if(path==='/api/v2/terminal/sessions'){
   if(request.method()!=='GET'){writes.push(request.postDataJSON());return route.fulfill({status:400,json:{error:'No implicit creation permitted'}})}
   if(failSessions||denied)return route.fulfill({status:denied?403:503,json:{error:'Unavailable'}})
@@ -294,9 +301,26 @@ try{
  await page.getByRole('button',{name:'Suggested skills',exact:true}).click()
  const suggestions=page.getByRole('dialog',{name:'Suggested skills',exact:true})
  await expect(suggestions.getByRole('heading',{name:'Unslop',exact:true})).toBeVisible()
+ // What the person is working on goes with the next request for suggestions.
+ const asked=page.waitForRequest(r=>new URL(r.url()).pathname==='/api/v2/skill-buddy/recommendations'&&r.postDataJSON().task==='review the login form')
+ await suggestions.getByLabel('What are you working on?').fill('review the login form')
+ await asked
  await suggestions.getByRole('button',{name:'Close Suggested skills',exact:true}).click()
  await expect(suggestions).toHaveCount(0)
  expect(websockets).toBe(socketsBeforeSkills);expect(inputs.length).toBe(inputsBeforeSkills)
+ // A skill whose guidance changed is read, added again at its new revision, then removed.
+ await page.getByRole('button',{name:'Suggested skills',exact:true}).click()
+ const again=page.getByRole('dialog',{name:'Suggested skills',exact:true})
+ await again.getByRole('button',{name:'Review skill',exact:true}).click()
+ await expect(again.getByText('This skill changed since you added it. This is its current guidance.',{exact:true})).toBeVisible()
+ await again.getByRole('button',{name:'Add to message',exact:true}).click()
+ await expect(again.getByRole('status').filter({hasText:'Added to your message'})).toBeVisible()
+ expect(chooses.find(b=>b.action==='drafted').revision).toBe('2')
+ await again.getByRole('button',{name:'Remove',exact:true}).click()
+ await expect(again.getByRole('status').filter({hasText:"Removed from this session's list. Text already in your message stays there."})).toBeVisible()
+ expect(chooses.at(-1).action).toBe('dismissed')
+ await again.getByRole('button',{name:'Close Suggested skills',exact:true}).click()
+ await expect(again).toHaveCount(0)
  await bounds(1360,900)
  const connections=websockets
  await page.locator('.workspace-actions').getByRole('button',{name:/^(Sessions|Show sessions)/}).click()

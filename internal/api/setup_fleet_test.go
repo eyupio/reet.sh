@@ -324,11 +324,15 @@ func TestSetupFleetWideningNeedsTheTypedWordAndRequestIDsAreIdempotent(t *testin
 func TestSetupFleetRefusesTheSourceAloneAndCredentials(t *testing.T) {
 	f := setupFleetFixture(t, 2)
 	token := "ghp_" + strings.Repeat("Z9y8", 9)
-	leaky := true
+	leaky, password := true, false
 	var mu sync.Mutex
 	f.connect(t, 0, func(in terminalproto.SetupFleet) terminalproto.SetupFleetResult {
 		mu.Lock()
 		defer mu.Unlock()
+		if in.Op == terminalproto.SetupOpRead && leaky && password {
+			items := []terminalproto.SetupItem{sourceItems()[0], setupTestItem("claude", "settings", "settings.json", "json", `{"permissions":{"allow":["Bash(PGPASSWORD=Sup3r`+`S3cretPassw0rd psql)"]}}`)}
+			return terminalproto.SetupFleetResult{Op: in.Op, State: terminalproto.SetupOK, Items: items}
+		}
 		if in.Op == terminalproto.SetupOpRead && leaky {
 			// A machine that skipped its own check: the controller checks again.
 			items := append(sourceItems(), setupTestItem("codex", "instructions", "AGENTS.md", "text", "key "+token))
@@ -340,6 +344,16 @@ func TestSetupFleetRefusesTheSourceAloneAndCredentials(t *testing.T) {
 	w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"agentId":%q}`, f.agents[0].ID))
 	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "setup_credential") || !strings.Contains(w.Body.String(), "AGENTS.md") || strings.Contains(w.Body.String(), token) {
 		t.Fatalf("credential: %d %s", w.Code, w.Body.String())
+	}
+	// The same for a password written into an approved command: the refusal
+	// names the settings file and holds no read.
+	mu.Lock()
+	password = true
+	mu.Unlock()
+	w = f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"agentId":%q}`, f.agents[0].ID))
+	if body := w.Body.String(); w.Code != http.StatusUnprocessableEntity || !strings.Contains(body, "setup_credential") || !strings.Contains(body, "settings.json") ||
+		strings.Contains(body, "readId") || strings.Contains(body, "Sup3rS3cret") {
+		t.Fatalf("password: %d %s", w.Code, body)
 	}
 	mu.Lock()
 	leaky = false
@@ -433,6 +447,63 @@ func TestSetupFleetStopsOnAChangedMachineAndUndoRefusesAChangedFile(t *testing.T
 	}
 }
 
+func TestSetupFleetListsRecentCopies(t *testing.T) {
+	f := setupFleetFixture(t, 3)
+	for i := 0; i < 3; i++ {
+		f.connect(t, i, machine(planFor(false)))
+	}
+	var ids []string
+	for i, request := range []string{"setup_request_00040", "setup_request_00041"} {
+		review := f.review(t, 0, 1, 2)
+		code, batch, body := f.start(t, request, review.ReadID, "", 1+i)
+		if code != http.StatusCreated {
+			t.Fatalf("start: %d %s", code, body)
+		}
+		f.wait(t, batch.ID, store.SoftwareBatchDone)
+		ids = append(ids, batch.ID)
+	}
+	// Another person's copy is never listed.
+	other, err := f.st.CreateUser("copies-other@example.test", "Other", "owner", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _, err := f.st.EnrollSyncAgent(other.ID, "elsewhere", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []byte(`[]`)
+	foreign, _, err := f.st.CreateSetupBatchFor(other.ID, "", store.SetupBatchSource{AgentID: "src", Host: "source"}, items,
+		[]store.SetupBatchMemberInput{{Position: 0, AgentID: agent.ID, Host: "elsewhere", Fingerprint: "fp"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := f.request(t, f.cookie, http.MethodGet, "/api/v2/setup/fleet/batches", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Batches []store.SetupBatch `json:"batches"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Batches) != 2 || out.Batches[0].ID != ids[1] || out.Batches[1].ID != ids[0] {
+		t.Fatalf("batches: %s", w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), foreign.ID) {
+		t.Fatal("another person's copy was listed")
+	}
+	if out.Batches[0].Members[0].Journal == "" || out.Batches[0].SourceHost != "machine0" {
+		t.Fatalf("a listed copy lacks its journal or source: %+v", out.Batches[0])
+	}
+
+	empty := f.request(t, terminalLogin(t, f.st, other.ID), http.MethodGet, "/api/v2/setup/fleet/batches", "")
+	if empty.Code != http.StatusOK || strings.Contains(empty.Body.String(), ids[0]) {
+		t.Fatalf("another person's list: %d %s", empty.Code, empty.Body.String())
+	}
+}
+
 // A review nobody comes back to is deleted on schedule: its copied text does
 // not wait in memory for a later request.
 func TestSetupFleetDeletesAnAbandonedReadWithoutAnotherRequest(t *testing.T) {
@@ -459,5 +530,258 @@ func TestSetupFleetDeletesAnAbandonedReadWithoutAnotherRequest(t *testing.T) {
 			t.Fatal("the abandoned read is still held")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestSetupFleetCopiesOnlyTheChosenFiles(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	var mu sync.Mutex
+	var planned, applied int
+	f.connect(t, 0, machine(planFor(false)))
+	f.connect(t, 1, func(in terminalproto.SetupFleet) terminalproto.SetupFleetResult {
+		mu.Lock()
+		if in.Op == terminalproto.SetupOpPlan {
+			planned = len(in.Items)
+		}
+		if in.Op == terminalproto.SetupOpApply {
+			applied = len(in.Items)
+		}
+		mu.Unlock()
+		return machine(planFor(false))(in)
+	})
+	post := func(body string) *httptest.ResponseRecorder {
+		return f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", body)
+	}
+	w := post(fmt.Sprintf(`{"agentId":%q,"targets":[%q],"items":[{"agent":"claude","kind":"instructions","name":"CLAUDE.md"}]}`, f.agents[0].ID, f.agents[1].ID))
+	if w.Code != http.StatusOK {
+		t.Fatalf("source: %d %s", w.Code, w.Body.String())
+	}
+	var review setupReview
+	if err := json.Unmarshal(w.Body.Bytes(), &review); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	gotPlanned := planned
+	mu.Unlock()
+	if len(review.Items) != 1 || review.Items[0].Name != "CLAUDE.md" || gotPlanned != 1 {
+		t.Fatalf("review items %+v, planned %d", review.Items, gotPlanned)
+	}
+	code, batch, body := f.start(t, "setup_request_00700", review.ReadID, "", 1)
+	if code != http.StatusCreated {
+		t.Fatalf("start: %d %s", code, body)
+	}
+	f.wait(t, batch.ID, "done")
+	mu.Lock()
+	gotApplied := applied
+	mu.Unlock()
+	if gotApplied != 1 {
+		t.Fatalf("applied %d files, want 1", gotApplied)
+	}
+	// A list that matches nothing is refused, as is one with a repeated or unknown field.
+	for _, items := range []string{`[]`, `[{"agent":"claude","kind":"instructions","name":"nope.md"}]`} {
+		w := post(fmt.Sprintf(`{"agentId":%q,"items":%s}`, f.agents[0].ID, items))
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"setup_request_invalid"`) || !strings.Contains(w.Body.String(), "Choose at least one file to copy.") {
+			t.Fatalf("items %s: %d %s", items, w.Code, w.Body.String())
+		}
+	}
+	// Leaving "items" out copies everything, as before.
+	if all := f.review(t, 0, 1); len(all.Items) != 2 {
+		t.Fatalf("unfiltered review: %+v", all.Items)
+	}
+}
+
+func TestFilterSetupItemsKeepsOrderAndIgnoresUnknownKeys(t *testing.T) {
+	items := sourceItems()
+	got := filterSetupItems(items, []setupItemKey{{"claude", "settings", "settings.json"}, {"claude", "settings", "gone.json"}})
+	if len(got) != 1 || got[0].Name != "settings.json" {
+		t.Fatalf("got %+v", got)
+	}
+	if got := filterSetupItems(items, []setupItemKey{{"claude", "settings", "settings.json"}, {"claude", "instructions", "CLAUDE.md"}}); len(got) != 2 || got[0].Name != "CLAUDE.md" {
+		t.Fatalf("order: %+v", got)
+	}
+	if got := filterSetupItems(items, nil); len(got) != 0 {
+		t.Fatalf("empty keep: %+v", got)
+	}
+}
+
+func TestSetupFleetReviewNamesFilesTheSourceLeftOut(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	nothing := false
+	var mu sync.Mutex
+	f.connect(t, 0, func(in terminalproto.SetupFleet) terminalproto.SetupFleetResult {
+		mu.Lock()
+		defer mu.Unlock()
+		if in.Op == terminalproto.SetupOpRead {
+			left := []terminalproto.SetupFilePlan{
+				{Agent: "claude", Kind: "instructions", Name: "CLAUDE.md", State: "blocked", Reason: "too_large"},
+				{Agent: "codex", Kind: "settings", Name: "config.toml", State: "blocked", Reason: "unreadable"},
+			}
+			if nothing {
+				return terminalproto.SetupFleetResult{Op: in.Op, State: terminalproto.SetupRefused, Reason: terminalproto.SetupReasonNothing, Agent: "claude", Name: "CLAUDE.md"}
+			}
+			return terminalproto.SetupFleetResult{Op: in.Op, State: terminalproto.SetupOK, Items: sourceItems()[1:], Files: left}
+		}
+		return machine(planFor(false))(in)
+	})
+	f.connect(t, 1, machine(planFor(false)))
+	w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"agentId":%q,"targets":[%q]}`, f.agents[0].ID, f.agents[1].ID))
+	if w.Code != http.StatusOK {
+		t.Fatalf("review: %d %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		LeftOut []struct{ Agent, Kind, Name, Reason string } `json:"leftOut"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.LeftOut) != 2 || out.LeftOut[0].Name != "CLAUDE.md" || out.LeftOut[0].Reason != "too_large" || out.LeftOut[0].Agent != "claude" || out.LeftOut[0].Kind != "instructions" || out.LeftOut[1].Reason != "unreadable" {
+		t.Fatalf("leftOut: %s", w.Body.String())
+	}
+	mu.Lock()
+	nothing = true
+	mu.Unlock()
+	w = f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"agentId":%q}`, f.agents[0].ID))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "setup_nothing") || !strings.Contains(w.Body.String(), "reet can't read CLAUDE.md (claude) on that machine, and found nothing else to copy.") {
+		t.Fatalf("nothing: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSetupFleetSaysWhenAMachineRunsWindows(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	f.connect(t, 0, machine(planFor(false)))
+	f.connect(t, 1, machine(planFor(false)))
+	a, _, err := f.st.EnrollSyncAgent(f.uid, "winbox", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps := setupTestCapabilities(true)
+	caps.OS, caps.Readiness = "windows", terminalproto.Unsupported // a Windows machine can never report Ready
+	record, err := f.st.BeginRemoteConnectionFor(f.uid, a.ID, terminalbroker.ID(), caps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.agents = append(f.agents, a)
+	f.generations = append(f.generations, record.Generation)
+	f.connect(t, 2, machine(planFor(false)))
+	const sentence = "Setup copies work on Linux and macOS machines. That one runs Windows."
+	review := f.review(t, 0, 1, 2)
+	for _, m := range review.Machines {
+		if m.Host == "winbox" && (m.State != "excluded" || m.Code != "platform" || m.Reason != sentence) {
+			t.Fatalf("windows target: %+v", m)
+		}
+		if m.Host == "machine1" && m.State != "ready" {
+			t.Fatalf("linux target: %+v", m)
+		}
+	}
+	w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"agentId":%q}`, a.ID))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "setup_platform") || !strings.Contains(w.Body.String(), sentence) {
+		t.Fatalf("windows source: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSetupFleetUndoThatStopsPartWayCanBePressedAgain(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	f.connect(t, 0, machine(planFor(false)))
+	var mu sync.Mutex
+	failures := []string{terminalproto.SetupReasonWrite, terminalproto.SetupReasonDamaged}
+	f.connect(t, 1, func(in terminalproto.SetupFleet) terminalproto.SetupFleetResult {
+		if in.Op == terminalproto.SetupOpRollback {
+			mu.Lock()
+			defer mu.Unlock()
+			if len(failures) > 0 {
+				reason := failures[0]
+				failures = failures[1:]
+				return terminalproto.SetupFleetResult{Op: in.Op, State: terminalproto.SetupFailed, Reason: reason}
+			}
+		}
+		return machine(planFor(false))(in)
+	})
+	review := f.review(t, 0, 1)
+	code, batch, body := f.start(t, "setup_request_00040", review.ReadID, "", 1)
+	if code != http.StatusCreated {
+		t.Fatalf("start: %d %s", code, body)
+	}
+	f.wait(t, batch.ID, store.SoftwareBatchDone)
+	undo := "/api/v2/setup/fleet/batches/" + batch.ID + "/members/0/undo"
+	for i := 0; i < 2; i++ {
+		w := f.request(t, f.cookie, http.MethodPost, undo, "")
+		if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "setup_undo_incomplete") ||
+			!strings.Contains(w.Body.String(), "Press Undo again to finish. If it keeps failing, run reet setup journals there.") {
+			t.Fatalf("undo that stopped part way (%d): %d %s", i, w.Code, w.Body.String())
+		}
+		if b, _ := f.st.SetupBatchFor(f.uid, batch.ID); b.Members[0].UndoneAt != 0 {
+			t.Fatal("an undo that stopped part way was recorded as done")
+		}
+	}
+	if w := f.request(t, f.cookie, http.MethodPost, undo, ""); w.Code != http.StatusOK {
+		t.Fatalf("the second press: %d %s", w.Code, w.Body.String())
+	}
+	if b, _ := f.st.SetupBatchFor(f.uid, batch.ID); b.Members[0].UndoneAt == 0 {
+		t.Fatal("the finished undo was not recorded")
+	}
+}
+
+// A Skip that finds the copy had finished on the machine records it as
+// applied, so the audit says the copy landed, not that the machine was skipped.
+func TestSetupFleetSkipThatFindsALandedCopyIsAuditedAsLanded(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	f.connect(t, 0, machine(planFor(false)))
+	var mu sync.Mutex
+	applies := 0
+	f.connect(t, 1, func(in terminalproto.SetupFleet) terminalproto.SetupFleetResult {
+		mu.Lock()
+		defer mu.Unlock()
+		switch in.Op {
+		case terminalproto.SetupOpApply:
+			applies++
+			if applies == 1 {
+				// The files were written, and the answer never came.
+				return terminalproto.SetupFleetResult{Op: in.Op, State: terminalproto.SetupFailed, Reason: terminalproto.SetupReasonTimedOut}
+			}
+			return terminalproto.SetupFleetResult{Op: in.Op, State: terminalproto.SetupOK, Journal: "restore-" + in.Label + "-1", Fingerprint: in.Fingerprint}
+		case terminalproto.SetupOpPlan:
+			if applies > 0 {
+				after := planFor(false)
+				after.Fingerprint = strings.Repeat("cd", 32)
+				after.Files[0].State, after.Files[0].Fields = "unchanged", nil
+				return after
+			}
+		case terminalproto.SetupOpRollback:
+			return terminalproto.SetupFleetResult{Op: in.Op, State: terminalproto.SetupRefused, Reason: terminalproto.SetupReasonNoJournal}
+		}
+		return machine(planFor(false))(in)
+	})
+	review := f.review(t, 0, 1)
+	code, batch, body := f.start(t, "setup_request_00090", review.ReadID, "", 1)
+	if code != http.StatusCreated {
+		t.Fatalf("start: %d %s", code, body)
+	}
+	stopped := f.wait(t, batch.ID, store.SoftwareBatchStopped)
+	if stopped.Members[0].Code != "timed_out" {
+		t.Fatalf("stopped: %+v", stopped.Members[0])
+	}
+	w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/batches/"+batch.ID+"/members/0/skip", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("skip: %d %s", w.Code, w.Body.String())
+	}
+	done := f.wait(t, batch.ID, store.SoftwareBatchDone)
+	if done.Members[0].State != store.SoftwareMemberApplied || done.Members[0].Journal == "" {
+		t.Fatalf("after skip: %+v", done.Members[0])
+	}
+	events, err := f.st.ListEventsFor(f.uid, 200, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, e := range events {
+		seen[e.Action] = true
+	}
+	if !seen["setup-batch-landed"] || seen["setup-batch-skip"] {
+		t.Fatalf("the audit should say the copy landed, not that it was skipped: %v", seen)
+	}
+	// The machine has cleared the journal since: the refusal says how long one is kept.
+	w = f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/batches/"+batch.ID+"/members/0/undo", "")
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "setup_no_journal") || !strings.Contains(w.Body.String(), "A machine keeps a copy's undo files for 90 days.") {
+		t.Fatalf("undo without a journal: %d %s", w.Code, w.Body.String())
 	}
 }

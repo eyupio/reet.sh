@@ -11,7 +11,6 @@ hero_title: Same skills. Every machine.
 hero_accent: One library to follow.
 related:
 - controller-sync.md
-- machine-skill-import.md
 layout: article
 ---
 
@@ -39,6 +38,8 @@ A skill that reet did not install waits under **Skills → New on a machine**, a
 
 - **Keep** takes a private copy from that machine and makes it Active. Other machines receive it once the capture succeeds.
 - **Archive** keeps it in reet and takes it off machines.
+
+**Import a machine skill…** on **Machines** brings in one skill from one machine after you review its files. It lands **Archived**: nothing is installed anywhere until you choose **Restore** on its row on the Skills page. **Keep** is the quick way: the skill becomes Active at once and goes to every machine.
 
 An Archived skill that reappears is removed again. A Deleted skill that reappears on a machine is removed again until every connected machine has confirmed the deletion, or for 30 days if one stays offline. After that it is treated as new, so you decide again. An inventory scan alone never adds a skill to your library.
 

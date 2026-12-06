@@ -390,12 +390,12 @@ already consented OAuth grant. Clients with other OAuth grant types, private
 client secrets or client-ID metadata documents must use the supported public
 dynamic-registration flow or manual bearer authentication.
 
-The 59 tool definitions are shared with the optional stdio package. For accounts
-with write access, read-only connections discover twenty-two tools and management
-connections all fifty-nine, including the two separately granted context reads,
+The 64 tool definitions are shared with the optional stdio package. For accounts
+with write access, read-only connections discover twenty-six tools and management
+connections all sixty-four, including the two separately granted context reads,
 three management-only worker messaging tools and the twenty-two Factory tools
 (seven reads and fifteen management-only controls).
-Viewer accounts retain eleven read tools.
+Viewer accounts retain twelve read tools.
 Collections support bounded pages and filters. Responses are capped at 25,000
 characters; use smaller pages or more specific filters for large shelves.
 `reet_list_skills` has `compact: true` (or `fields`) for large libraries; it
@@ -428,6 +428,18 @@ available) and `health`, the machine's last report when the controller holds one
 `memory_used_percent`, `disk_free_bytes`, `uptime_seconds`, `fresh` and `age_ms`. `read_at` is the controller's clock at the read. It is what the Machines page shows: no
 machine is asked anything, and no path, command or session text is included. It is available to every connection,
 and changes nothing.
+
+`reet_get_sync_status` says whether each enrolled machine has caught up with your library: one row per machine with
+its state, the skills that failed there with the reason, and those still waiting, plus the skills found on a machine
+that are not in your library yet (`new_on_machines`). It changes nothing. `reet_sync_action` acts on what it shows:
+`action: "retry"` asks one machine (`agent_id`) to try the named failed skills again, `keep` makes skills found on a
+machine Active (installed on every machine) and `archive` makes them Archived (removed from the machines, with a
+backup). A refusal carries the controller's own sentence.
+
+`reet_forget_machine` removes a machine by its exact name, from `reet_list_machines` or `reet_list_environments`: it
+deletes its scan reports and ends its enrolment, so it stops receiving skills until it is enrolled again. It is a dry
+run until `confirm: true`. On the hosted server the dry run also counts its open sessions and projects, and a machine
+with open sessions is refused unless `force: true`.
 
 `reet_merge_machines` merges the name `from` into `to`. When `to` is a name no machine or report has, it renames
 `from` instead and the answer says `rename: true`; a dry run says so too. `from` must be a name that exists.
@@ -463,16 +475,12 @@ gone with saved sync plans: every connected machine follows the library, so read
 `reet_list_skills` with `status` instead. Calling a removed tool fails as an
 unknown tool. `reet_list_skills` and `reet_bulk_update_skills` take `status` in
 place of `stage`, and `reet_update_skill` takes `status` in place of `used` and
-`bookmarked`. `reet_remove_skill` no longer takes `ignore`.
+`bookmarked`. `reet_remove_skill` no longer takes `ignore`. Skill replies still carry
+`bookmarked` and `used` for the JSON backup; read `status`.
 
 Environment reports can be deleted or merged by ID. Deletes and merges default
 to a dry run and need `confirm: true`. A delete refuses a report that still has skills
-(`environment_has_skills`) or still holds private skill ownership receipts
-(`environment_has_receipts`) unless `force: true`; a forced delete forgets the
-receipts with the report, and pins always go with it. A merge has no `force`: it
-refuses a report that holds private skill pins (`environment_has_pins`) or ownership
-receipts (`environment_has_receipts`) with a 409, and its dry run reports the same
-refusal. Pins, previews and receipts themselves are not available through MCP. Owner
+(`environment_has_skills`) unless `force: true`. A merge has no `force`. Owner
 settings prune empty `reet-server` reports after one day unless an administrator sets another number
 of days, or 0 to keep them.
 Local skills can be added to personal lists only; shared or published lists return
@@ -487,3 +495,20 @@ TypeScript package tests real SDK interoperability with the Go HTTP endpoint
 and scoped stdio forwarding. The web UI is type-checked with `npm run check` in
 `web/`. Reproducible read-only evaluation tasks live in
 [`mcp/evaluations`](https://github.com/eyupio/reet.sh/blob/main/mcp/evaluations/README.md).
+
+## Setups
+
+Three reads show the setups reet keeps. They need a scoped connection to a reet server and are not offered to viewer
+accounts. None starts, undoes or applies a copy: that stays a reviewed step, with its typed confirmation, on the
+Setups page.
+
+- `reet_list_setups` lists the saved setups (`id`, `name`, `source_host`, `read_at`, `files` as agent, kind, name and
+  bytes, `offered_to_new_machines`, `machines` as they stood the last time they were compared, and `new_machines`) and
+  the account's setup `profiles` (`name`, `revision`, `updated_at`). Nothing is asked of a machine.
+- `reet_compare_setup` takes a `setup_id` and, optionally, up to 100 `machine_ids`. It asks each machine for its plan
+  against the whole saved setup and answers each machine's `state` (`same`, `differs` or `left_out`, with a `code` and
+  `reason` for one left out) and, for each file, its `state` and the `fields` that would change. No diff line,
+  fingerprint, path or file text is returned. The answer is remembered, so the Setups page shows it too. It holds no
+  read, so a copy cannot be started from it.
+- `reet_get_setup_copy` reads one copy of a setup, the newest or the one named by `copy_id`: where it was read from,
+  its `state` and each machine's `state`, `code` and whether it was `undone`. No journal or text is returned.

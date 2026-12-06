@@ -10,7 +10,7 @@ const run = name => !only || only === name
 
 const adminStatus = {
   version: 'v1.4.2', commit: 'fixture', db: { path: '/data/reet.db', size: 1024 },
-  counts: { all: 0, liked: 0, bookmarked: 0, used: 0 }, stages: { use: 0, try: 0, shelf: 0 },
+  counts: { all: 0, liked: 0, active: 0, archived: 0 },
   environments: [], events: [], skillsSh: true, metaLastOK: '', metaLastError: '',
   topics: { lastSynced: '', lastError: '' },
   settings: { refreshEnabled: true, topicsEnabled: true, linkListsEnabled: false, rollupIndividual: true, pruneServerEnvironmentsDays: 0, instanceName: 'Test' },
@@ -72,6 +72,36 @@ try {
     await expect(page.getByRole('button', { name: 'Save skill' })).toBeInViewport()
     expect(errors).toEqual([])
     await context.close()
+  }
+
+  if (run('a custom skill can be deleted')) {
+    const sent = []
+    const answer = (request) => {
+      if (request.method() === 'PUT') { const body = request.postDataJSON(); sent.push(body); return { skills: skills.filter(s => s.id !== body.skill.id), defaults: skills.slice(0, 2), version: 2 } }
+      return { skills, defaults: skills.slice(0, 2), version: 1 }
+    }
+    for (const view of [{ width: 1440, height: 720, theme: 'light' }, { width: 390, height: 844, theme: 'dark', touch: true }]) {
+      sent.length = 0
+      const { context, page, errors } = await open({ ...view, routes: { ...routes, '/api/v2/admin/system-skills': answer } })
+      await page.goto(`${base}/admin/system-skills`)
+      await page.getByRole('button', { name: /Plan the change/ }).click()
+      await expect(page.getByRole('button', { name: 'Restore repo default' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Delete skill' })).toHaveCount(0)
+      await page.getByRole('button', { name: /Focused implementation/ }).click()
+      const del = page.getByRole('button', { name: 'Delete skill' })
+      await expect(del).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Restore repo default' })).toHaveCount(0)
+      if (view.touch) expect((await del.boundingBox()).height, 'a 44 px target').toBeGreaterThanOrEqual(44)
+      if (process.env.REET_SHOTS) await page.screenshot({ path: `${process.env.REET_SHOTS}/delete-${view.width}-${view.theme}.png` })
+      await del.click()
+      await expect(page.getByText('Skill deleted. Work that already chose it keeps its text.')).toBeVisible()
+      expect(sent.length).toBe(1)
+      expect(sent[0].reset).toBe(true)
+      expect(sent[0].skill.id).toBe('builtin:focused')
+      await expect(page.getByRole('button', { name: /Focused implementation/ })).toHaveCount(0)
+      expect(errors).toEqual([])
+      await context.close()
+    }
   }
 } finally {
   await browser.close()

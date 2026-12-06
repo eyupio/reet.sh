@@ -110,13 +110,15 @@ func ListRestoreJournals(dir string) (RestoreJournalList, error) {
 	return list, nil
 }
 
+// latestCompletedJournal is the newest journal of the snapshot that an undo
+// can work from: a completed apply, or an undo that stopped part way.
 func latestCompletedJournal(dir, snapshotID string) (string, error) {
 	list, err := ListRestoreJournals(dir)
 	if err != nil {
 		return "", err
 	}
 	for _, journal := range list.Journals {
-		if journal.SnapshotID == snapshotID && journal.State == "completed" {
+		if journal.SnapshotID == snapshotID && (journal.State == "completed" || journal.State == "rollback_failed") {
 			return journal.Path, nil
 		}
 	}

@@ -430,7 +430,8 @@ folder, as the connector's user. All seven conditions are mandatory:
 5. **An allowlist environment and opt-outs.** Only PATH, HOME, XDG directories, TMPDIR/TEMP/TMP, locale, timezone and the
    connector's own OpenCode settings reach the process. `SSH_AUTH_SOCK`, `DISPLAY`, DBus, GitHub/cloud tokens and shell
    settings do not. The model fetch, autoupdate, default plugins, LSP download, Claude Code compatibility and external
-   skills are off. OpenCode may still install `@opencode-ai/plugin` from npm in the background; the probe saw that with the
+   skills are off. In a chat OpenCode therefore loads only its own skills folder, and the Skills picker marks only
+   those skills for insertion; skills in the shared or Claude Code folders work in its terminal session instead. OpenCode may still install `@opencode-ai/plugin` from npm in the background; the probe saw that with the
    opt-outs set. OpenCode reads credentials from its own auth store or from the verified provider keys reet forwards
    (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, the Google/Gemini keys, `OPENROUTER_API_KEY`, `OPENCODE_API_KEY`); no other
    inherited variable reaches it.

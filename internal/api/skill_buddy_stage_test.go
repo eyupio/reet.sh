@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/sealed"
@@ -324,7 +325,7 @@ func archiveLibrarySkill(t *testing.T, f *launchAPI, id string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = f.st.SetLibraryStatusFor(f.uid, it.ID, store.SkillArchived, it.Version); err != nil {
+	if err = f.st.SetSkillStatusFor(f.uid, []string{it.ID}, store.SkillArchived, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 }

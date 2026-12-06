@@ -30,7 +30,7 @@ func gafferToolGroup(name string, readOnly bool) string {
 		return "Factory: start agents"
 	case mcpFactoryWrites[name]:
 		return "Factory: control"
-	case strings.Contains(name, "machine") || strings.Contains(name, "environment") || strings.Contains(name, "sync"):
+	case strings.Contains(name, "machine") || strings.Contains(name, "setup") || strings.Contains(name, "environment") || strings.Contains(name, "sync"):
 		if readOnly {
 			return "Machines: read"
 		}

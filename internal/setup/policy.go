@@ -174,6 +174,13 @@ func mcpExportPolicy(agent, selection string) ComponentExportPolicy {
 		{"*.type", "include"},
 		{"*.command", "include"},
 		{"*.args", "include"},
+		{"*.enabled", "include"},
+		{"*.disabled", "include"},
+		{"*.enabled_tools", "include"},
+		{"*.disabled_tools", "include"},
+		{"*.startup_timeout_sec", "include"},
+		{"*.tool_timeout_sec", "include"},
+		{"*.timeout", "include"},
 		{"*.url", "encrypted_only"},
 		{"*.httpUrl", "encrypted_only"},
 		{"*.env", "encrypted_only"},
@@ -311,7 +318,7 @@ func classExportPolicies() []ClassExportPolicy {
 	return []ClassExportPolicy{
 		{
 			Kind: "instructions", Selection: "include", Handling: "portable",
-			Reason: "Discovered project instruction files are selected as whole bounded text; global or unlisted instruction locations are not inventoried.",
+			Reason: "Discovered instruction files are selected as whole bounded text; unlisted instruction locations are not inventoried.",
 		},
 		{
 			Kind: "skills", Selection: "exclude", Handling: "library",

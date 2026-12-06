@@ -36,6 +36,9 @@ const scopes=[scope('dev-laptop',SITE,'s1'),scope('dev-laptop',SITE+'/','s2'),sc
 const machinesOf=()=>{const by=new Map();for(const s of scopes)by.set(s.host,[...(by.get(s.host)??[]),s]);return[...by].map(([host,groups])=>({host,groups,skillCount:1}))}
 const agents=[A,B,C].map((id,i)=>({id,host:tmachines[i].host,version:'dev',paused:false,autoUpdate:false,lastSeen:Date.now()}))
 let sessions=[]
+const machineSkillReads=[]
+let machineSkillAnswer={skills:[],missing:[],host:'dev-laptop',machineSeen:1}
+const librarySkill=name=>({id:`lib/${name}`,source:'reet',slug:name,sourceType:'local',url:'',name,description:`About ${name}.`,notes:'',installs:0,installsWeek:0,trend:[],liked:false,status:'active',bookmarked:false,used:false})
 const ghStarts=[];let ghReads=0
 const GH_PROJECT={id:'fp-gh',host:A,machine:'dev-laptop',dir:'/home/dev/reet/repos/acme/site',name:'site',isRepo:true,baseBranch:'main',worktreeDefault:'inherit',colour:'',defaultTool:'',defaultModel:'',defaultEffort:'',defaultYolo:false,hasStarterPrompt:false,note:'',position:9,createdAt:now,updatedAt:now,version:1,origin:'acme/site',cloned:true}
 // How the next create is answered: a queue of answers, each 'ok', 'drop', a held promise, or {status, json}.
@@ -52,7 +55,9 @@ await page.route('**/api/**',async route=>{
   else if(method==='DELETE'){const u=new URL(req.url()),t=u.searchParams.get('tool'),m=u.searchParams.get('model');favourites=favourites.filter(f=>!(f.tool===t&&f.model===m));return route.fulfill({status:204,body:''})}
   else data=modelFavourites(favourites)
  }
- else if(path==='/api/skills')data={skills:[],counts:{all:0,used:0}}
+ else if(path===`/api/v2/machines/${A}/skills`){machineSkillReads.push(new URL(req.url()).search);data=machineSkillAnswer}
+ // A skill written and never published is listed only when the request carries library=1.
+ else if(path==='/api/skills')data={skills:new URL(req.url()).searchParams.get('library')==='1'?[librarySkill('pdf'),librarySkill('draft-only'),librarySkill('review')]:[librarySkill('pdf')],counts:{all:3,active:0,archived:0}}
  else if(path==='/api/v2/terminal/prompts')data={prompts:[{id:'prompt-codex',title:'Codex review',description:'',body:'Review the current change.',category:'',tool:'codex',model:'gpt-5-codex',effort:'medium',revision:1,createdAt:now,updatedAt:now}]}
  else if(path==='/api/environments')data={environments:scopes,machines:machinesOf()}
  else if(path==='/api/tags')data={tags:[]}
@@ -1416,6 +1421,43 @@ try{
  GH_PROJECT.defaultTool=''
  folderProjects=folderProjects.filter(item=>item.id!=='fp-gh')
  delete tmachines[0].capabilities.repoClone;delete tmachines[0].capabilities.repoList
+ // ── Skills the chosen machine and agent do not have: a warning under the prompt, and a disabled row in Use a skill. ──
+ machineSkillAnswer={skills:[],missing:['pdf','draft-only'],host:'dev-laptop',machineSeen:1}
+ machineSkillReads.length=0
+ d=await openAt(A);p=parts(d)
+ await expect.poll(()=>machineSkillReads.length).toBeGreaterThan(0)
+ expect(machineSkillReads.at(-1)).toContain('tool=claude')
+ const lackLine=d.locator('[data-missing-skills]')
+ await p.prompt.fill('Use the pdf-forms skill.')
+ await expect(lackLine).toHaveCount(0)
+ await p.prompt.fill('Use the PDF skill: fill it. Use the draft-only skill.')
+ await expect(lackLine).toHaveText('! dev-laptop does not have these skills for Claude Code yet: pdf, draft-only. The agent will not find them.')
+ await expect(lackLine).toHaveAttribute('role','status')
+ await p.prompt.fill('')
+ await expect(lackLine).toHaveCount(0)
+ await d.getByRole('button',{name:'Use a skill',exact:true}).click()
+ const rows=page.getByRole('option')
+ await expect(rows.filter({hasText:'draft-only'})).toHaveCount(1)
+ await expect(rows.filter({hasText:'review'})).toBeEnabled()
+ await expect(rows.filter({hasText:'pdf'})).toBeDisabled()
+ await expect(rows.filter({hasText:'draft-only'})).toBeDisabled()
+ await expect(page.getByText('Not on dev-laptop for Claude Code yet.').first()).toBeVisible()
+ if(process.env.REET_SHOTS)await page.screenshot({path:`${process.env.REET_SHOTS}/picker.png`})
+ await page.keyboard.press('Escape')
+ // A failed read shows nothing and blocks nothing; a phone width and the dark theme keep the line readable.
+ await p.prompt.fill('Use the pdf skill.')
+ await expect(lackLine).toHaveCount(1)
+ for(const [width,scheme] of [[390,'light'],[390,'dark'],[1360,'dark'],[1360,'light']]){
+  await page.setViewportSize({width,height:900});await page.evaluate(t=>{document.documentElement.dataset.theme=t},scheme)
+  await lackLine.scrollIntoViewIfNeeded();await expect(lackLine).toBeVisible()
+  const box=await lackLine.boundingBox(),dbox=await d.boundingBox()
+  expect(box.x).toBeGreaterThanOrEqual(dbox.x);expect(box.x+box.width).toBeLessThanOrEqual(dbox.x+dbox.width+1)
+  const colour=await lackLine.evaluate(e=>getComputedStyle(e).color)
+  expect(colour).not.toBe(await p.prompt.evaluate(e=>getComputedStyle(e).backgroundColor))
+  if(process.env.REET_SHOTS)await d.screenshot({path:`${process.env.REET_SHOTS}/missing-${width}-${scheme}.png`})
+ }
+ await page.setViewportSize({width:1360,height:900});await page.evaluate(t=>{document.documentElement.dataset.theme=t},theme)
+ await page.keyboard.press('Escape')
  expect(ghStarts.length).toBe(1)
  expect(errors).toEqual([])
  console.log(`Start an agent UI passed: the three entry points with the machine preselected and focus returned, agents offered from the shared catalogue (Cline under agents-v2, the old three otherwise, not installed and update reet reasons), the shared model picker with the agent default, the machine list by provider, suggestions, favourites with a working star, Other with cleanModel sent, a project's model and thinking re-resolved on machine and agent changes, the account's defaults without a project, a failed model read as a status line only, the phone picker as a bottom sheet, folder choices and typed paths, prompt rules and byte counter, a pasted image uploaded before the start with its path joined to the opening prompt, the sentence with and without a prompt, exact create bodies (model and effort only when set, plain shells unchanged), the session opened with its title, a lost reply and a 5xx retried with the same id and body while Close and Escape wait and a second submit sends nothing, seven definite refusals with exact sentences, focus and a new id each, a 503 kept for retry, Not listed? from both pages, a failed readiness read said and cleared, nothing in storage or addresses, the Activity line, no entry for viewers or legacy sign-in, and a matrix of 24 states at 1360, 768, 390 and 320px in light and dark with no sideways scroll, nothing past the dialog's edges and each primary action reachable and uncovered, Escape from both entry points at every size returning focus without a request, a reduced-motion run and only numeric recap markers in tab storage. Unmocked: ${[...new Set(unmocked)].join(', ')||'none'}.`)

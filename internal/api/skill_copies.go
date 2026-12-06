@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/ref"
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/skillfetch"
+	"github.com/eyupio/reet.sh/internal/skillimport"
 	"github.com/eyupio/reet.sh/internal/store"
 )
 
@@ -288,7 +291,8 @@ func (s *server) fetchSkillCopies(uid int64, needs []store.SkillCopyNeed) {
 				return
 			}
 			for i, out := range s.fetchSkills(g.refs) {
-				s.saveSkillCopy(uid, g.needs[i], out.Result, out.Err)
+				res, err := withoutBlocked(out.Result, out.Err, g.needs[i].WithoutBlocked)
+				s.saveSkillCopy(uid, g.needs[i], res, err)
 			}
 		}()
 	}
@@ -299,8 +303,38 @@ func (s *server) fetchSkillCopies(uid int64, needs []store.SkillCopyNeed) {
 // no slot is taken; its link is the skill's origin, as a site's is.
 func (s *server) copyHostedSkill(uid int64, n store.SkillCopyNeed, r ref.Ref) {
 	_, username, _ := strings.Cut(r.Source, "/")
-	files, err := s.st.PublishedHostedFiles(username, r.Slug)
+	files, err := s.hostedPageFiles(username, r.Slug)
+	if err == nil && n.WithoutBlocked {
+		files = acceptedFiles(files)
+	}
 	s.saveSkillCopy(uid, n, skillfetch.Result{Files: files, Origin: r.URL}, err)
+}
+
+// acceptedFiles is files without the ones reet will not hold: what a person
+// who chose to copy a skill without them gets, on the copy and on each update.
+func acceptedFiles(files []skillbundle.ContentFile) []skillbundle.ContentFile {
+	kept := []skillbundle.ContentFile{}
+	for _, f := range files {
+		if skillimport.BlockedReason(f) == "" {
+			kept = append(kept, f)
+		}
+	}
+	return kept
+}
+
+// hostedPageFiles is the files of the page username/slug on this server: the
+// built-in skill's when the page is one shipped in the binary, else the
+// published skill's.
+func (s *server) hostedPageFiles(username, slug string) ([]skillbundle.ContentFile, error) {
+	sk, ok := builtinSkill(username, slug)
+	if !ok {
+		return s.st.PublishedHostedFiles(username, slug)
+	}
+	files := []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte(sk.Content)}}
+	for _, path := range slices.Sorted(maps.Keys(sk.Files)) {
+		files = append(files, skillbundle.ContentFile{Path: path, Data: sk.Files[path]})
+	}
+	return files, nil
 }
 
 // fetchSkills fetches refs, which are one skill or several of one repository.
@@ -317,6 +351,22 @@ func (s *server) fetchSkills(refs []ref.Ref) []skillfetch.Outcome {
 		cancel()
 	}
 	return out
+}
+
+// withoutBlocked is a fetch's answer once the person chose to copy the skill
+// without the files reet will not hold: when allowed and err is such a refusal,
+// the files reet accepts, which skillfetch returns with it, and no error.
+// Otherwise it returns its arguments.
+func withoutBlocked(res skillfetch.Result, err error, allowed bool) (skillfetch.Result, error) {
+	var blocked *skillimport.BlockedError
+	if !allowed || !errors.As(err, &blocked) {
+		return res, err
+	}
+	m, files, e := skillimport.Select(res.Files, nil)
+	if e != nil {
+		return res, err
+	}
+	return skillfetch.Result{Files: files, Manifest: m, Origin: res.Origin}, nil
 }
 
 // saveSkillCopy keeps what a fetch of the skill n returned, or notes why it
@@ -345,12 +395,31 @@ func (s *server) saveSkillCopy(uid int64, n store.SkillCopyNeed, res skillfetch.
 	if errors.Is(err, store.ErrPrivateSkillConflict) || errors.Is(err, store.ErrPrivateSkillMissing) {
 		return // changed under us; the next run looks again
 	}
+	set := s.st.SetSkillCopyProblemFor
 	if problem == "" {
 		problem = skillCopyProblem(err)
+		// A refused file may be left out only when the SKILL.md itself can
+		// be copied. The error names only the first refused file, so look at
+		// the files: the fetcher's list has dropped a refused SKILL.md, and a
+		// page published here is not filtered.
+		var blocked *skillimport.BlockedError
+		if errors.As(err, &blocked) && hasCopyableSkillMd(res.Files) {
+			set = s.st.SetSkillCopyRefusedFor
+		}
 	}
-	if perr := s.st.SetSkillCopyProblemFor(uid, n.Item, problem); perr != nil && !errors.Is(perr, store.ErrPrivateSkillMissing) {
+	if perr := set(uid, n.Item, problem); perr != nil && !errors.Is(perr, store.ErrPrivateSkillMissing) {
 		log.Printf("skill copies: %v", perr)
 	}
+}
+
+// hasCopyableSkillMd reports whether files hold a SKILL.md reet will accept.
+func hasCopyableSkillMd(files []skillbundle.ContentFile) bool {
+	for _, f := range files {
+		if f.Path == "SKILL.md" {
+			return skillimport.BlockedReason(f) == ""
+		}
+	}
+	return false
 }
 
 func truncate(s string, n int) string {
@@ -362,7 +431,10 @@ func truncate(s string, n int) string {
 
 // skillCopyProblem words why a skill's files could not be fetched or saved.
 func skillCopyProblem(err error) string {
+	var blocked *skillimport.BlockedError
 	switch {
+	case errors.As(err, &blocked):
+		return "The original has a file reet will not copy: " + blocked.Path + " (" + skillimport.BlockDescription(blocked.Reason) + ")"
 	case errors.Is(err, skillfetch.ErrNotFound):
 		return "The skill is no longer at its original link"
 	case errors.Is(err, store.ErrNotFound):
@@ -386,11 +458,14 @@ func skillCopyProblem(err error) string {
 }
 
 // retrySkillCopies is Retry on a skill that could not be fetched or copied.
-// The body is {"items":["<library item id>", ...]}. It clears each skill's
-// problem and runs the copy again.
+// The body is {"items":["<library item id>", ...]}, with "withoutBlocked":true
+// for Copy without it: a skill a refused file stopped is then copied without
+// the files reet will not hold, now and later. It clears each skill's problem
+// and runs the copy again.
 func (s *server) retrySkillCopies(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Items []string `json:"items"`
+		Items          []string `json:"items"`
+		WithoutBlocked bool     `json:"withoutBlocked"`
 	}
 	if !decodeStrictJSON(w, r, skillCopyBodyLimit, &in, "Invalid or oversized retry request.") {
 		return
@@ -400,7 +475,7 @@ func (s *server) retrySkillCopies(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, 400, errInvalidArgument, "items", "supply between 1 and 500 skill ids", "")
 		return
 	}
-	n, err := s.st.RetrySkillCopiesFor(s.uid(r), items)
+	n, err := s.st.RetrySkillCopiesFor(s.uid(r), items, in.WithoutBlocked)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -425,9 +500,7 @@ func (s *server) fetchOriginal(ctx context.Context, uid int64, item string, cach
 	if err != nil {
 		return none, nil, "", err
 	}
-	// A skill published here is copied from its page, not downloaded, so it has
-	// no original to update from.
-	if !ok || r.SourceType == "hosted" || li.ItemType != store.LibrarySkill {
+	if !ok || li.ItemType != store.LibrarySkill {
 		return none, nil, "", errNoOriginal
 	}
 	var current *skillbundle.Manifest
@@ -459,7 +532,36 @@ func (s *server) fetchOriginal(ctx context.Context, uid int64, item string, cach
 	}
 	ctx, cancel := context.WithTimeout(ctx, skillFetchTimeout)
 	defer cancel()
-	res, err := s.skillFetcher.Fetch(ctx, r)
+	var res skillfetch.Result
+	if r.SourceType == "hosted" {
+		// A page on this server is read, not downloaded.
+		_, username, _ := strings.Cut(r.Source, "/")
+		res.Files, err = s.hostedPageFiles(username, r.Slug)
+		if err == nil {
+			// A skill copied without the files reet will not hold is
+			// updated without them too.
+			skip, e := s.st.SkillCopySkipFor(uid, item)
+			if e != nil {
+				return none, nil, "", e
+			}
+			if skip == store.SkillCopySkipChosen {
+				res.Files = acceptedFiles(res.Files)
+			}
+			res.Origin = r.URL
+			res.Manifest, err = skillbundle.FromContents(res.Files)
+		}
+	} else {
+		res, err = s.skillFetcher.Fetch(ctx, r)
+	}
+	if err != nil {
+		// A skill copied without the files reet will not hold is updated
+		// without them too.
+		skip, e := s.st.SkillCopySkipFor(uid, item)
+		if e != nil {
+			return none, nil, "", e
+		}
+		res, err = withoutBlocked(res, err, skip == store.SkillCopySkipChosen)
+	}
 	if err != nil {
 		return none, nil, "", fetchError{err}
 	}
@@ -512,6 +614,8 @@ func originalError(w http.ResponseWriter, err error) {
 		writeErr(w, 504, "Getting the original took too long.")
 	case errors.Is(err, store.ErrPrivateSkillInvalid), errors.Is(err, store.ErrPrivateSkillConflict), errors.Is(err, store.ErrPrivateSkillCapacity):
 		privateSkillError(w, err)
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 502, "The page is no longer published.")
 	case errors.As(err, new(fetchError)):
 		writeErr(w, 502, "Couldn't get the original.")
 	default:
@@ -600,4 +704,26 @@ func (s *server) skillOriginalUpdate(w http.ResponseWriter, r *http.Request) {
 		out["publicProblem"] = problem
 	}
 	writeJSON(w, 200, out)
+}
+
+// ResumeSkillCopies starts the copy worker for every account that has a skill
+// still waiting for its files, so a restart does not leave them waiting for
+// the next kick. It never blocks start-up, and a fenced controller leaves
+// them until the fence is lifted.
+func (s *Server) ResumeSkillCopies() {
+	if s.s == nil {
+		return
+	}
+	if s.s.st.Fenced() {
+		log.Printf("skill copies: this controller is fenced; waiting copies wait until the fence is lifted")
+		return
+	}
+	accounts, err := s.s.st.AccountsWithPendingSkillCopies()
+	if err != nil {
+		log.Printf("skill copies: resume: %v", err)
+		return
+	}
+	for _, uid := range accounts {
+		s.s.kickSkillCopies(uid)
+	}
 }

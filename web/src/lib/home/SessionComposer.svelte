@@ -12,13 +12,14 @@
   import { modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from '../models'
   import { saveDraft } from '../sessionBacklog'
   import { insertSkillPrompt } from '../skillPrompt'
-  import { chatTrustText, machineModels, refreshMachineModels, structuredAgent, TerminalError, type FolderProject, type TerminalMachine } from '../terminal/api'
+  import { chatTrustText, machineModels, machineSkills, refreshMachineModels, structuredAgent, TerminalError, type FolderProject, type TerminalMachine } from '../terminal/api'
   import { cleanDraftOptions, draftOptionRules, ideaProblem, type StartPlace } from '../draftOptions'
   import SlotPicker, { type SlotOption } from '../launch/SlotPicker.svelte'
   import type { DraftImage, SessionDraft } from '../sessionBoard'
   import type { LaunchDefaults } from '../launchBar'
   import FolderBrowser from './FolderBrowser.svelte'
   import SkillPromptPicker from './SkillPromptPicker.svelte'
+  import { missingSkills } from '../terminal/skills'
   import PromptPicker from '../prompts/PromptPicker.svelte'
   import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
   import { PromptMenu } from '../prompts/promptMenu.svelte'
@@ -47,6 +48,19 @@
   const favs = createFavouriteModels({ signal: life.signal, list: () => favourites, setList: next => { favourites = next }, setNote: note => { favouriteNote = note }, onsignedout: e => onsignedout?.(e) })
   const enabled = CATALOGUE.filter(a => a.enabled)
   const machine = $derived(machines.find(m => m.agentId === agentId))
+  // The skills this agent cannot load on the chosen machine. A failed read leaves it empty and blocks nothing.
+  let lacking = $state<string[]>([])
+  $effect(() => {
+    const target = machine?.agentId, agent = tool, chatting = rules.chat, folder = dir
+    if (!target || !agent) { lacking = []; return }
+    const stop = new AbortController()
+    const timer = setTimeout(() => {
+      machineSkills(target, agent, chatting, stop.signal, folder).then(answer => { if (!stop.signal.aborted) lacking = answer.missing ?? [] }, () => { if (!stop.signal.aborted) lacking = [] })
+    }, 250)
+    return () => { clearTimeout(timer); stop.abort() }
+  })
+  const lackingNamed = $derived(missingSkills(prompt, lacking))
+  const lackingWhere = $derived(machine && tool ? `${machine.host} for ${toolName(tool)}` : '')
   const bytes = $derived(new TextEncoder().encode(prompt).length)
   const modelTargetKey = $derived(agentId && tool ? `${agentId}\u0000${tool}` : '')
   const modelMachine = $derived(modelKey === modelTargetKey ? modelRead : null)
@@ -289,6 +303,7 @@
         <label class="field"><span>Session title <small>{idea ? 'Required if there’s no note' : 'Optional · suggested from your prompt'}</small></span><input aria-label="Session title" bind:value={title} oninput={() => titleTouched = true} maxlength="80" placeholder="A short name for this piece of work" /></label>
         <label class="field"><span>{idea ? 'Note' : 'Prompt'} <em>{idea ? 'Optional' : 'Required'}</em></span><textarea bind:this={promptInput} aria-label="Prompt" bind:value={prompt} rows="6" required={!idea} placeholder={idea ? 'A rough note is plenty. You can turn it into a full prompt later.' : 'What should the agent do? Include the context, the outcome you want, and anything it should keep in mind.'} oninput={typedPrompt} onkeydown={event => promptMenu.keys(event)} onblur={() => promptMenu.close(false)} onpaste={e => { const files = Array.from(e.clipboardData?.files ?? []); if (files.length) { e.preventDefault(); void attach(files) } }}></textarea></label>
         {#if promptMenu.trigger}<InlinePromptMenu inline bind:this={promptMenu.el} prompts={promptMenu.library?.prompts ?? []} skills={promptMenu.library?.skills ?? {}} query={promptMenu.trigger.query} context={promptContext} loading={promptMenu.loading} error={promptMenu.error} oninsert={pickPrompt} onclose={() => promptMenu.close(false)} />{/if}
+        {#if lackingNamed.length && machine}<p class="hint missing-skills" role="status" data-missing-skills><span aria-hidden="true">!</span> {machine.host} does not have these skills for {toolName(tool)} yet: {lackingNamed.join(', ')}. The agent will not find them.</p>{/if}
         <div class="prompt-foot"><div class="prompt-actions"><label class="attach"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Attach images<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple disabled={reading} onchange={e => { void attach(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = '' }} /></label><button type="button" class="skill-add" bind:this={promptButton} aria-haspopup="dialog" aria-expanded={promptOpen} onclick={() => { promptMenu.close(false); promptOpen = true }}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Use a prompt</button><button type="button" class="skill-add" bind:this={skillButton} aria-haspopup="listbox" aria-expanded={skillOpen} onclick={() => skillOpen = !skillOpen}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Use a skill</button></div><span class="count" class:over={bytes > MAX_PROMPT_BYTES}>{bytes.toLocaleString()} / {MAX_PROMPT_BYTES.toLocaleString('en-GB')} bytes</span></div>
         {#if images.length}<div class="images">{#each images as image, i}<div class="image"><img src={image.data} alt={image.name} /><span>{image.name}</span><button type="button" aria-label={`Remove ${image.name}`} onclick={() => images = images.filter((_, index) => index !== i)}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div>{/each}</div>{/if}
         <div class="section-title">Where should it work?</div>
@@ -335,7 +350,7 @@
       onpick={value => { effort = value; effortOpen = false }} onclose={() => effortOpen = false} />
   {/if}
   {#if skillOpen}
-    <SkillPromptPicker opener={skillButton ?? null} sheet={touch} oninsert={useSkill} onclose={() => skillOpen = false} />
+    <SkillPromptPicker opener={skillButton ?? null} sheet={touch} missing={lacking} where={lackingWhere} oninsert={useSkill} onclose={() => skillOpen = false} />
   {/if}
   {#if promptOpen}<PromptPicker opener={promptButton ?? null} sheet={touch} context={{ project: project?.name, branch: project?.baseBranch || base || '', folder: project?.dir || dir || '', sessionTitle: title }} oninsert={usePrompt} onclose={() => { promptOpen = false; void tick().then(() => promptInput?.focus()) }} />{/if}
 </dialog>
@@ -390,6 +405,7 @@
   .picker .chev { flex: none; display: inline-flex; align-items: center; color: var(--muted); }
   .picker .chev svg { width: 14px; height: 14px; }
   .hint { font-size: 14px; color: var(--muted); margin: 0; line-height: 1.6; }
+  .missing-skills { color: var(--warn); }
   .idea-toggle { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 16px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-sunk); font-size: 14px; cursor: pointer; }
   .idea-toggle input { width: auto; margin-top: 3px; }
   .idea-toggle strong { display: block; font-weight: 600; }

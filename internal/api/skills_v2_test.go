@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -723,12 +722,12 @@ func TestUseVersionLandsAsARevision(t *testing.T) {
 	}
 }
 
-// The old shelf Remove deletes the library skill: it leaves every machine and
-// its name is free again.
-func TestOldRemoveDeletesTheLibrarySkill(t *testing.T) {
+// Deleting a skill from the Skills page deletes the library skill: it leaves
+// every machine and its name is free again.
+func TestDeleteLeavesEveryMachineAndFreesTheName(t *testing.T) {
 	e := newReconcileEnv(t)
 	item := e.linkedSkill(t, findSkills)
-	if code, raw := e.owner(t, "DELETE", "/api/skill?id=vercel-labs%2Fskills%2Ffind-skills", ""); code != 204 {
+	if code, raw := e.owner(t, "POST", "/api/v2/skills/delete", `{"ids":["`+item+`"]}`); code != 200 {
 		t.Fatalf("remove: %d %s", code, raw)
 	}
 	if e.live(t, item) || e.removals(t)["find-skills"] != "deleted" {
@@ -746,32 +745,6 @@ func TestOldRemoveDeletesTheLibrarySkill(t *testing.T) {
 	}
 }
 
-func TestOldRemoveWithoutCopyNeedsConfirm(t *testing.T) {
-	e := newReconcileEnv(t)
-	e.fetch.set("", errors.New("offline"))
-	one := e.linkedSkill(t, "a/b/one")
-	two := e.linkedSkill(t, "a/b/two")
-	code, raw := e.owner(t, "DELETE", "/api/skill?id=a%2Fb%2Fone", "")
-	if code != 409 || !strings.Contains(raw, `"code":"no-copy"`) || !strings.Contains(raw, `"names":["one"]`) || !e.live(t, one) {
-		t.Fatalf("remove without a copy: %d %s", code, raw)
-	}
-	// It says plainly that nothing was removed, and how to confirm.
-	var refusal struct{ Error, Hint string }
-	if err := json.Unmarshal([]byte(raw), &refusal); err != nil || refusal.Error != "reet has no copy of one, so it was not removed. Removing it deletes it from every machine, which keeps a backup for 30 days." || !strings.Contains(refusal.Hint, "noCopyConfirmed") {
-		t.Fatalf("refusal: %s", raw)
-	}
-	if code, raw = e.owner(t, "DELETE", "/api/skill?id=a%2Fb%2Fone&noCopyConfirmed=1", ""); code != 204 || e.live(t, one) {
-		t.Fatalf("confirmed remove: %d %s", code, raw)
-	}
-	code, raw = e.owner(t, "POST", "/api/skills/remove", `{"ids":["a/b/two"]}`)
-	if code != 409 || !strings.Contains(raw, `"names":["two"]`) || !e.live(t, two) {
-		t.Fatalf("bulk remove without a copy: %d %s", code, raw)
-	}
-	if code, raw = e.owner(t, "POST", "/api/skills/remove", `{"ids":["a/b/two"],"noCopyConfirmed":true}`); code != 200 || !strings.Contains(raw, `"removed":1`) || e.live(t, two) {
-		t.Fatalf("confirmed bulk remove: %d %s", code, raw)
-	}
-}
-
 // The old page's Undo of Remove puts the shelf row back, and with it the
 // library skill.
 func TestOldRemoveUndoBringsTheSkillBack(t *testing.T) {
@@ -784,7 +757,7 @@ func TestOldRemoveUndoBringsTheSkillBack(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &listed); err != nil || len(listed.Skills) != 1 {
 		t.Fatalf("list: %v %s", err, raw)
 	}
-	if code, raw := e.owner(t, "DELETE", "/api/skill?id=vercel-labs%2Fskills%2Ffind-skills", ""); code != 204 {
+	if code, raw := e.owner(t, "POST", "/api/v2/skills/delete", `{"ids":["`+item+`"]}`); code != 200 {
 		t.Fatalf("remove: %d %s", code, raw)
 	}
 	snapshot, _ := json.Marshal(map[string]any{"version": 2, "skills": listed.Skills})
@@ -821,10 +794,9 @@ func TestRestoreKeepsTheLibrarySkillsContent(t *testing.T) {
 	}
 }
 
-// A skill the person wrote shows its public link once published. The old
-// Remove of its shelf row refuses it and changes nothing, nor does the
-// bulk Remove: the writing is deleted from Write a skill.
-func TestOldRemoveRefusesAWrittenSkill(t *testing.T) {
+// A skill the person wrote shows its public link once published. Deleting it
+// without writtenConfirmed refuses and changes nothing, not even its shelf row.
+func TestDeleteRefusesAWrittenSkillUntilConfirmed(t *testing.T) {
 	e := newReconcileEnv(t)
 	item := e.writtenSkill(t, "demo")
 	body := `{"content":"---\nname: demo\ndescription: Written in reet\n---\nBody.\n","published":true}`
@@ -838,18 +810,13 @@ func TestOldRemoveRefusesAWrittenSkill(t *testing.T) {
 	if code, raw := e.owner(t, "PATCH", "/api/skill", `{"id":"`+row.ShelfID+`","liked":true,"notes":"mine"}`); code != 200 {
 		t.Fatalf("like: %d %s", code, raw)
 	}
-	for _, try := range []struct{ method, path, body string }{
-		{"DELETE", "/api/skill?id=" + url.QueryEscape(row.ShelfID) + "&noCopyConfirmed=1", ""},
-		{"POST", "/api/skills/remove", `{"ids":["` + row.ShelfID + `"],"noCopyConfirmed":true}`},
-	} {
-		code, raw := e.owner(t, try.method, try.path, try.body)
-		var refusal struct {
-			Code, Error string
-			Names       []string
-		}
-		if err := json.Unmarshal([]byte(raw), &refusal); err != nil || code != 409 || refusal.Code != "written" || !slices.Equal(refusal.Names, []string{"demo"}) || refusal.Error != "You wrote demo. Delete it from Write a skill." {
-			t.Fatalf("%s %s: %d %s", try.method, try.path, code, raw)
-		}
+	code, raw := e.owner(t, "POST", "/api/v2/skills/delete", `{"ids":["`+item+`"],"noCopyConfirmed":true}`)
+	var refusal struct {
+		Code, Error string
+		Names       []string
+	}
+	if err := json.Unmarshal([]byte(raw), &refusal); err != nil || code != 409 || refusal.Code != "written" || !slices.Equal(refusal.Names, []string{"demo"}) || refusal.Error != "You wrote demo. Deleting it deletes your writing and its public page too." {
+		t.Fatalf("delete: %d %s", code, raw)
 	}
 	if !e.live(t, item) || e.removals(t)["demo"] != "" {
 		t.Fatal("a refused remove changed the library skill")
@@ -932,27 +899,6 @@ func TestUseVersionRefusesALongItem(t *testing.T) {
 	code, raw := e.owner(t, "POST", "/api/v2/skills/"+strings.Repeat("a", 65)+"/use-version", `{"agentId":"`+e.agent.ID+`"}`)
 	if code != 400 {
 		t.Fatalf("a 65-byte item: %d %s", code, raw)
-	}
-}
-
-// A refusal of many skills names three of them and counts the rest; the
-// full list is in names.
-func TestOldRemoveRefusalNamesAFewAndCountsTheRest(t *testing.T) {
-	e := newReconcileEnv(t)
-	e.fetch.set("", errors.New("offline"))
-	ids := []string{}
-	for _, name := range []string{"one", "two", "three", "four", "five"} {
-		e.linkedSkill(t, "a/b/"+name)
-		ids = append(ids, `"a/b/`+name+`"`)
-	}
-	code, raw := e.owner(t, "POST", "/api/skills/remove", `{"ids":[`+strings.Join(ids, ",")+`]}`)
-	var refusal struct {
-		Code, Error string
-		Names       []string
-	}
-	if err := json.Unmarshal([]byte(raw), &refusal); err != nil || code != 409 || len(refusal.Names) != 5 ||
-		refusal.Error != "reet has no copy of one, two, three and 2 more, so they were not removed. Removing them deletes them from every machine, which keeps a backup for 30 days." {
-		t.Fatalf("%d %s", code, raw)
 	}
 }
 

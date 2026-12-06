@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/skillbuddy"
@@ -154,7 +155,7 @@ func TestStageSkillReach(t *testing.T) {
 	}
 	for _, it := range items {
 		if it.Name == "big-audit" {
-			if err = f.st.SetLibraryStatusFor(f.uid, it.ID, store.SkillArchived, it.Version); err != nil {
+			if err = f.st.SetSkillStatusFor(f.uid, []string{it.ID}, store.SkillArchived, time.Now()); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -71,6 +71,9 @@ type restoreFile struct {
 	data       []byte
 	mode       os.FileMode
 	baseDigest string
+	// baseText is the destination's file as read, for the key order of a JSON
+	// or JSONC merge. Empty when the file is written from scratch.
+	baseText []byte
 }
 
 type restoreComponent struct {

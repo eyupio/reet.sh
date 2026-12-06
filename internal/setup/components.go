@@ -65,7 +65,7 @@ func InspectComponents(r *Report) {
 		"Component summaries read only known configuration files; values are omitted, but paths and MCP names may identify private projects or services.",
 		noVersionProbeNote,
 		"Files are observed separately; agent merge precedence and effective settings are not resolved.",
-		"Setup backup and restore are not implemented; this report cannot recreate a setup.",
+		"This report cannot recreate a setup: it holds summaries, not values. Use reet setup backup and reet setup restore for that.",
 	}
 	for i := range r.Agents {
 		a := &r.Agents[i]

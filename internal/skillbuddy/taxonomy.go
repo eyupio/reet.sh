@@ -32,6 +32,10 @@ type MatchContext struct {
 	Scenario   string
 	DesignType string
 	TestType   string
+	// NoStageFromTask turns off the guess of a stage from the task's words, for
+	// a caller whose empty Stage means "no stage" (a Factory custom stage), not
+	// "none given".
+	NoStageFromTask bool
 }
 
 func ValidStage(stage string) bool {

@@ -421,6 +421,8 @@ func (s *Store) InstalledSkillsFor(userID int64, host string) ([]Skill, error) {
 	rows, err := s.readStmts.query(`SELECT `+shelfCols+` FROM skills s JOIN shelf sh ON sh.skill_id=s.id AND sh.user_id=?
 		WHERE s.id IN (SELECT se.skill_id FROM skill_envs se JOIN environments e ON e.id=se.env_id
 			WHERE e.user_id=? AND e.host=? COLLATE NOCASE)
+		AND NOT EXISTS (SELECT 1 FROM library_aliases a JOIN library_items i ON i.user_id=a.user_id AND i.id=a.item_id
+			WHERE a.user_id=sh.user_id AND a.kind='shelf' AND a.reference=s.id AND i.deleted_at<>0)
 		ORDER BY lower(s.name),s.id`, userID, userID, host)
 	if err != nil {
 		return nil, err
@@ -807,49 +809,6 @@ func (s *Store) removeShelfTx(tx *sql.Tx, userID int64, id string, keepCatalogue
 		return err
 	}
 	return nil
-}
-
-func (s *Store) ResolveFor(userID int64, oldID string, r ref.Ref) (Skill, error) {
-	old, ok, err := s.GetFor(userID, oldID)
-	if err != nil {
-		return Skill{}, err
-	}
-	if !ok {
-		return Skill{}, ErrNotFound
-	}
-	// Linking a copy to its source keeps it the same library skill: the source
-	// becomes another reference of the item that holds the name.
-	if old.LibraryItemID != "" {
-		if _, err = s.db.Exec(`INSERT OR IGNORE INTO library_aliases(user_id,kind,reference,item_id) SELECT user_id,'shelf',?,id FROM library_items WHERE user_id=? AND id=? AND deleted_at=0 AND lower(name)=lower(?)`, r.ID, userID, old.LibraryItemID, r.Slug); err != nil {
-			return Skill{}, err
-		}
-	}
-	nk, err := s.UpsertFor(userID, r, Patch{Liked: &old.Liked})
-	if err != nil {
-		return Skill{}, err
-	}
-	if nk.Notes == "" && old.Notes != "" {
-		if nk, err = s.PatchFor(userID, nk.ID, Patch{Notes: &old.Notes}); err != nil {
-			return Skill{}, err
-		}
-	}
-	if oldID != nk.ID {
-		if err := s.withTx(func(tx *sql.Tx) error {
-			if _, err := tx.Exec(`INSERT OR IGNORE INTO skill_tags(user_id,skill_id,tag_id,source,hidden)
-				SELECT user_id,?,tag_id,source,hidden FROM skill_tags WHERE user_id=? AND skill_id=?`, nk.ID, userID, oldID); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(`INSERT OR IGNORE INTO skill_envs(skill_id,env_id,installed_at,last_seen,source_path)
-				SELECT ?,env_id,installed_at,last_seen,source_path FROM skill_envs
-				WHERE skill_id=? AND env_id IN (SELECT id FROM environments WHERE user_id=?)`, nk.ID, oldID, userID); err != nil {
-				return err
-			}
-			return s.removeShelfTx(tx, userID, oldID, false)
-		}); err != nil {
-			return Skill{}, err
-		}
-	}
-	return nk, nil
 }
 
 func (s *Store) PatchManyFor(userID int64, ids []string, p Patch) (int, error) {
@@ -1264,10 +1223,19 @@ func (s *Store) ExportFor(userID int64, includeEvents bool) (Snapshot, error) {
 	return snap, nil
 }
 
-func (s *Store) RestoreSnapshotFor(userID int64, snapshot Snapshot) error {
-	return s.withTx(func(tx *sql.Tx) error {
+func (s *Store) RestoreSnapshotFor(userID int64, snapshot Snapshot) (skipped []string, err error) {
+	err = s.withTx(func(tx *sql.Tx) error {
 		for _, k := range snapshot.Skills {
 			if err := rederive(&k); err != nil {
+				return err
+			}
+			// A second skill of a name the library already holds would make a twin item, so it is left out and
+			// reported. A skill already on the shelf, or an alias of one, is let through: it is the same skill.
+			if err := linkedSkillNameFree(tx, userID, k.ID, k.Slug); err != nil {
+				if errors.Is(err, ErrSkillNameTaken) {
+					skipped = append(skipped, k.ID)
+					continue
+				}
 				return err
 			}
 			t := now()
@@ -1297,6 +1265,14 @@ func (s *Store) RestoreSnapshotFor(userID int64, snapshot Snapshot) error {
 			// back too.
 			if err := undeleteShelfItemTx(tx, userID, k.ID); err != nil {
 				return err
+			}
+			// A backup keeps each skill's status. One written before that, or with a status reet does not know,
+			// leaves the library's own status alone. The offset keeps the undo window from showing a restored
+			// Archived skill as Active.
+			if k.Status == SkillActive || k.Status == SkillArchived {
+				if err := shelfStageStatusTx(tx, userID, k.ID, k.Status, time.Now().Add(-SkillGrace)); err != nil {
+					return err
+				}
 			}
 			for _, tag := range k.Tags {
 				tagID, err := upsertTagTx(tx, tag.Name)
@@ -1378,6 +1354,7 @@ func (s *Store) RestoreSnapshotFor(userID int64, snapshot Snapshot) error {
 		// and Archived skills took its place.
 		return nil
 	})
+	return skipped, err
 }
 
 // APIToken is a named personal credential; the secret itself is never stored.

@@ -11,7 +11,6 @@ card_title: Remote coding agents, without setting up a VPN.
 hero_title: Your remote machines.
 hero_accent: Within reach.
 related:
-- add-machine-in-context.md
 - run-claude-code-on-a-vps.md
 layout: article
 ---
@@ -50,7 +49,7 @@ reet agent enroll --env home-lab --allow-apply
 reet agent run
 ```
 
-`--allow-apply` is optional. It lets plans approved in the web UI run on this machine. Without it, the machine can still scan and preview, but applying is refused locally.
+`--allow-apply` is optional. It lets reet install and remove skills on this machine so it follows your library. Without it, the machine still reports its skills and nothing on it is changed.
 
 Run `reet agent run` under the machine's normal process supervisor if it should survive logout. `reet agent status` shows whether it is reporting.
 

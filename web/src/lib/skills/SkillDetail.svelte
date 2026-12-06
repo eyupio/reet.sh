@@ -9,11 +9,13 @@
   // A skill, opened: where it is on each machine, its tags and lists, where it came from, its notes and what to do with
   // it. Nothing here chooses machines: it reports them. Each write goes through the page (the props below), which keeps
   // the row and says what happened; a refusal shows here, beside what was pressed.
-  let { row, id, canWrite, machines = 0, tagNames = [], onlike, onnotes, ontag, onlist, onpublish, onuseversion, onoriginal, onputback, onerror }: {
+  let { row, id, canWrite, accounts = false, machines = 0, tagNames = [], onlike, onnotes, ontag, onlist, onpublish, onuseversion, onoriginal, onputback, onerror }: {
     row: SkillRow
     /** The detail's element id, which the name's aria-controls names. */
     id: string
     canWrite: boolean
+    /** Library history is an accounts-mode feature; a token or open instance gets a line saying so. */
+    accounts?: boolean
     /** Every tag the library uses, offered as the person types one. */
     tagNames?: string[]
     /** Each write resolves once saved and rejects with why it wasn't. */
@@ -464,7 +466,7 @@
       {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
     </div>
   </div>
-  {#if canWrite}
+  {#if canWrite && accounts}
     <section class="history" aria-labelledby={`${uid}-history`}>
       <div class="history-head">
         <h4 id={`${uid}-history`}>History</h4>
@@ -496,6 +498,8 @@
         </div>
       {/if}
     </section>
+  {:else if canWrite}
+    <p class="hint">History needs an account.</p>
   {/if}
 </div>
 

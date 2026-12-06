@@ -12,6 +12,10 @@ instructions. **Add to message** inserts editable text for you to read and send.
 In a native terminal, open **Suggested skills** in its toolbar. Suggestions open
 in a dialog so they do not take space from terminal output. Adding
 guidance inserts without Enter and retains the terminal's paste safeguards.
+A skill you have added shows **Read guidance** and **Remove**. If its guidance has
+changed since, reading it shows the current text with **Add to message** to add
+it again. **Remove** takes it off the session's list; text already in your
+message stays there.
 
 **Pause** stops suggestions for this work in this browser. **Resume** brings
 them back. A failure leaves your draft alone and offers retry.
@@ -131,7 +135,9 @@ Personal and project instructions continue to apply.
 ## Dynamic lookup from an agent
 
 Connect the agent to reet's hosted MCP server through **Account → MCP access**.
-Two tools provide progressive loading:
+reet does not connect the sessions it starts to its MCP server. A chat is started
+with no MCP servers from reet; a terminal session uses what the agent's own
+configuration lists. Two tools provide progressive loading:
 
 1. `reet_recommend_skills`: pass the task and optional Factory stage; receive
    up to four metadata matches with reasons. A skill is matched on the words

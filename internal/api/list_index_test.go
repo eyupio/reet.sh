@@ -583,3 +583,48 @@ func TestListIndexExaminesAtMostTwoHundredSkills(t *testing.T) {
 		t.Fatalf("a skill past the ceiling: %d", code)
 	}
 }
+
+// A skill on a list is added from its own page, whose index names its executable files; the list's index says the
+// same, so a copy made through the list address keeps its scripts runnable, and a skill with none names none.
+func TestListIndexNamesTheExecutableFiles(t *testing.T) {
+	e := newListIndexEnv(t)
+	item := keptSkillWithAScript(t, e.st, e.alice.ID)
+	if _, err := e.st.PublishSkillFor(e.alice.ID, item, true); err != nil {
+		t.Fatal(err)
+	}
+	plain := e.publish("alice", "reet-plain", "No scripts.", nil)
+	list := e.newList("public")
+	e.add(list.ID, e.srv.URL+"/alice/demo")
+	e.add(list.ID, plain)
+
+	_, body, _ := e.get("/l/" + list.Slug + "/.well-known/agent-skills/index.json")
+	var doc struct {
+		Skills []struct {
+			Name       string
+			Executable []string
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &doc); err != nil || len(doc.Skills) != 2 {
+		t.Fatalf("index: %s", body)
+	}
+	for _, sk := range doc.Skills {
+		want := []string(nil)
+		if sk.Name == "demo" {
+			want = []string{"scripts/run.sh"}
+		}
+		if !reflect.DeepEqual(sk.Executable, want) {
+			t.Fatalf("%s names %v executable, want %v: %s", sk.Name, sk.Executable, want, body)
+		}
+	}
+	if strings.Count(body, "executable") != 1 {
+		t.Fatalf("a skill with none names some: %s", body)
+	}
+	// Each entry is what the skill's own index says of it.
+	_, own, _ := e.get("/alice/demo/.well-known/agent-skills/index.json")
+	var ownRaw, listRaw map[string][]any
+	json.Unmarshal([]byte(own), &ownRaw)
+	json.Unmarshal([]byte(body), &listRaw)
+	if !reflect.DeepEqual(listRaw["skills"][0], ownRaw["skills"][0]) && !reflect.DeepEqual(listRaw["skills"][1], ownRaw["skills"][0]) {
+		t.Fatalf("list index %s lacks the skill's own entry %s", body, own)
+	}
+}

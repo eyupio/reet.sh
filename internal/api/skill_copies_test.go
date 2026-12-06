@@ -19,6 +19,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/ref"
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/skillfetch"
+	"github.com/eyupio/reet.sh/internal/skillimport"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
@@ -30,9 +31,19 @@ type stubFetcher struct {
 	mu    sync.Mutex
 	body  string
 	err   error
-	gate  chan struct{} // when set, a fetch waits for it to close
-	name  string        // when set, the front-matter name of the fetched SKILL.md
+	gate  chan struct{}             // when set, a fetch waits for it to close
+	name  string                    // when set, the front-matter name of the fetched SKILL.md
+	files []skillbundle.ContentFile // when set, what the original holds
 	calls int
+}
+
+// setFiles makes Fetch answer as skillfetch does for these files: the files
+// skillimport.BlockedReason accepts, with a *BlockedError naming the first it
+// refuses.
+func (f *stubFetcher) setFiles(files []skillbundle.ContentFile) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.files = files
 }
 
 func (f *stubFetcher) setGate(g chan struct{}) {
@@ -67,7 +78,7 @@ func (f *stubFetcher) set(body string, err error) {
 
 func (f *stubFetcher) Fetch(ctx context.Context, r ref.Ref) (skillfetch.Result, error) {
 	f.mu.Lock()
-	gate, body, err, name := f.gate, f.body, f.err, f.name
+	gate, body, err, name, all := f.gate, f.body, f.err, f.name, f.files
 	f.calls++
 	f.mu.Unlock()
 	if gate != nil {
@@ -76,6 +87,24 @@ func (f *stubFetcher) Fetch(ctx context.Context, r ref.Ref) (skillfetch.Result, 
 		case <-ctx.Done():
 			return skillfetch.Result{}, ctx.Err()
 		}
+	}
+	if all != nil {
+		var kept []skillbundle.ContentFile
+		var blocked error
+		for _, file := range all {
+			if code := skillimport.BlockedReason(file); code != "" {
+				if blocked == nil {
+					blocked = &skillimport.BlockedError{Path: file.Path, Reason: skillimport.BlockDescription(code)}
+				}
+				continue
+			}
+			kept = append(kept, file)
+		}
+		if blocked != nil {
+			return skillfetch.Result{Files: kept, Origin: findSkillsOrigin}, blocked
+		}
+		m, e := skillbundle.FromContents(kept)
+		return skillfetch.Result{Files: kept, Manifest: m, Origin: findSkillsOrigin}, e
 	}
 	if err != nil {
 		return skillfetch.Result{}, err
@@ -171,6 +200,89 @@ func TestAddByLinkShowsGettingWhileFetching(t *testing.T) {
 	e.settle()
 	if d, _ := e.st.DesiredSkillsFor(e.uid, time.Now()); len(d.Active) != 1 {
 		t.Fatalf("desired after the fetch: %+v", d)
+	}
+}
+
+func TestAFetchWithARefusedFileNamesTheFile(t *testing.T) {
+	e := newCopyEnv(t)
+	e.fetch.set("", &skillimport.BlockedError{Path: "assets/settings.json", Reason: "credential_path"})
+	if code, body := do(t, e.srv, "POST", "/api/skills", `{"input":"`+findSkills+`"}`); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	e.settle()
+	h := e.health(t)
+	want := "The original has a file reet will not copy: assets/settings.json (credential or configuration path)"
+	if h.State != "fetch-failed" || h.Reason != want {
+		t.Fatalf("health: %+v", h)
+	}
+}
+
+func TestCopyWithoutARefusedFile(t *testing.T) {
+	e := newCopyEnv(t)
+	e.fetch.setFiles([]skillbundle.ContentFile{
+		{Path: "SKILL.md", Data: []byte("---\nname: find-skills\ndescription: d\n---\nbody\n")},
+		{Path: "assets/settings.json", Data: []byte("{}")},
+	})
+	if code, body := do(t, e.srv, "POST", "/api/skills", `{"input":"`+findSkills+`"}`); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	e.settle()
+	if h := e.health(t); h.State != "fetch-failed" || !h.CanSkipFile {
+		t.Fatalf("before: %+v", h)
+	}
+	if code, body := do(t, e.srv, "POST", "/api/v2/skills/retry", `{"items":["`+e.item(t)+`"],"withoutBlocked":true}`); code != 200 || !strings.Contains(body, `"retried":1`) {
+		t.Fatalf("retry: %d %s", code, body)
+	}
+	e.settle()
+	d, err := e.st.DesiredSkillsFor(e.uid, time.Now())
+	if err != nil || len(d.Active) != 1 {
+		t.Fatalf("desired: %+v %v", d, err)
+	}
+	rev, err := e.st.PrivateSkillRevisionFor(e.uid, d.Active[0].Bundle, d.Active[0].Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rev.Files) != 1 || rev.Files[0].Path != "SKILL.md" {
+		t.Fatalf("files: %+v", rev.Files)
+	}
+	if h := e.health(t); h.CanSkipFile {
+		t.Fatalf("after: %+v", h)
+	}
+	// Update from original leaves the same file out: the original compares equal.
+	code, body := do(t, e.srv, "GET", "/api/v2/skills/"+e.item(t)+"/original", "")
+	if code != 200 || !strings.Contains(body, `"state":"equal"`) {
+		t.Fatalf("original: %d %s", code, body)
+	}
+}
+
+func TestARefusedSkillMdNeverOffersToLeaveFilesOut(t *testing.T) {
+	e := newCopyEnv(t)
+	token := "ghp_" + strings.Repeat("Z9y8", 9)
+	e.fetch.setFiles([]skillbundle.ContentFile{
+		{Path: ".env", Data: []byte("A=1\n")},
+		{Path: "SKILL.md", Data: []byte("---\nname: find-skills\ndescription: d\n---\nuse " + token + "\n")},
+	})
+	if code, body := do(t, e.srv, "POST", "/api/skills", `{"input":"`+findSkills+`"}`); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	e.settle()
+	if h := e.health(t); h.State != "fetch-failed" || h.CanSkipFile {
+		t.Fatalf("health: %+v", h)
+	}
+}
+
+func TestAPlainRetryOfARefusedFileStillRefusesIt(t *testing.T) {
+	e := newCopyEnv(t)
+	e.fetch.setFiles([]skillbundle.ContentFile{
+		{Path: "SKILL.md", Data: []byte("---\nname: find-skills\ndescription: d\n---\nbody\n")},
+		{Path: "assets/settings.json", Data: []byte("{}")},
+	})
+	do(t, e.srv, "POST", "/api/skills", `{"input":"`+findSkills+`"}`)
+	e.settle()
+	do(t, e.srv, "POST", "/api/v2/skills/retry", `{"items":["`+e.item(t)+`"]}`)
+	e.settle()
+	if h := e.health(t); h.State != "fetch-failed" || !h.CanSkipFile || !strings.Contains(h.Reason, "assets/settings.json") {
+		t.Fatalf("after a plain Retry: %+v", h)
 	}
 }
 
@@ -892,5 +1004,90 @@ func TestSkillCopiesWaitForADownloadSlot(t *testing.T) {
 	e.settle()
 	if n := e.fetch.callCount(); n != 1 {
 		t.Fatalf("fetched %d times once a slot was free, want 1", n)
+	}
+}
+
+func TestCopiesLeftWaitingResumeAtStart(t *testing.T) {
+	e := newCopyEnv(t)
+	r, _ := ref.Parse("vercel-labs/skills/find-skills")
+	if _, err := e.st.UpsertFor(e.uid, r, store.Patch{}); err != nil { // a store call: nothing kicks the worker
+		t.Fatal(err)
+	}
+	e.settle()
+	if d, _ := e.st.DesiredSkillsFor(e.uid, time.Now()); len(d.Active) != 0 {
+		t.Fatalf("nothing should have kicked the worker: %+v", d)
+	}
+	pending, err := e.st.AccountsWithPendingSkillCopies()
+	if err != nil || len(pending) != 1 || pending[0] != e.uid {
+		t.Fatalf("pending accounts: %v %v", pending, err)
+	}
+	e.api.ResumeSkillCopies()
+	e.settle()
+	d, _ := e.st.DesiredSkillsFor(e.uid, time.Now())
+	if len(d.Active) != 1 || d.Active[0].Revision == "" {
+		t.Fatalf("desired: %+v health %+v", d, e.health(t))
+	}
+	if pending, _ := e.st.AccountsWithPendingSkillCopies(); len(pending) != 0 {
+		t.Fatalf("still pending: %v", pending)
+	}
+}
+
+func TestResumeOfSkillCopiesWaitsWhileFenced(t *testing.T) {
+	e := newCopyEnv(t)
+	r, _ := ref.Parse("vercel-labs/skills/find-skills")
+	if _, err := e.st.UpsertFor(e.uid, r, store.Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.SetFence("https://elsewhere.example"); err != nil {
+		t.Fatal(err)
+	}
+	e.api.ResumeSkillCopies()
+	e.settle()
+	if n := e.fetch.callCount(); n != 0 {
+		t.Fatalf("a fenced controller fetched %d times", n)
+	}
+}
+
+func TestARestoreLeavesItsSkillsToBeCopied(t *testing.T) {
+	e := newCopyEnv(t)
+	body := `{"skills":[{"id":"vercel-labs/skills/find-skills","name":"find-skills","sourceType":"github"}]}`
+	if code, b := do(t, e.srv, "POST", "/api/restore", body); code != 200 {
+		t.Fatalf("%d %s", code, b)
+	}
+	e.settle()
+	d, _ := e.st.DesiredSkillsFor(e.uid, time.Now())
+	if len(d.Active) != 1 || d.Active[0].Revision == "" {
+		t.Fatalf("desired: %+v", d)
+	}
+}
+
+func TestAScanLeavesItsSkillsToBeCopied(t *testing.T) {
+	e := newCopyEnv(t)
+	body := `{"items":[{"name":"find-skills","source":"vercel-labs/skills"}]}`
+	if code, b := do(t, e.srv, "POST", "/api/import", body); code != 200 {
+		t.Fatalf("%d %s", code, b)
+	}
+	e.settle()
+	d, _ := e.st.DesiredSkillsFor(e.uid, time.Now())
+	if len(d.Active) != 1 || d.Active[0].Revision == "" {
+		t.Fatalf("desired: %+v", d)
+	}
+}
+
+func TestACopyThatFailedIsNotStartedAgainAtStart(t *testing.T) {
+	e := newCopyEnv(t)
+	r, _ := ref.Parse("vercel-labs/skills/find-skills")
+	if _, err := e.st.UpsertFor(e.uid, r, store.Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := e.st.LibraryFor(e.uid)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("library: %v %v", items, err)
+	}
+	if err := e.st.SetSkillCopyProblemFor(e.uid, items[0].ID, "The skill is no longer at its original link"); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := e.st.AccountsWithPendingSkillCopies(); err != nil || len(pending) != 0 {
+		t.Fatalf("pending accounts: %v %v", pending, err)
 	}
 }

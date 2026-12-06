@@ -28,6 +28,10 @@ type Skill struct {
 	// CannotLoad is why loading or choosing this skill would be refused, set on a
 	// recommendation so a client is not offered a choice that is then refused.
 	CannotLoad string `json:"cannotLoad,omitempty"`
+	// Reference is the sentence that asks the session's agent to use this
+	// skill by name, set only on a personal skill the session's machine holds
+	// a copy of that the agent loads.
+	Reference string `json:"reference,omitempty"`
 	// Tags and Favourite travel with a catalogue row for matching; neither
 	// changes the skill's content.
 	Tags      []string `json:"tags,omitempty"`
@@ -80,10 +84,18 @@ func bestTaskPhrase(task string, phrases string) (match string, length int) {
 	return
 }
 
+// goVerbNext are the words that make "go" a verb ("go ahead", "go to
+// settings") rather than the language.
+var goVerbNext = map[string]bool{"ahead": true, "through": true, "to": true, "on": true, "back": true, "over": true, "into": true}
+
 func words(text string) map[string]bool {
 	out := map[string]bool{}
-	for _, w := range tokens(text) {
+	all := tokens(text)
+	for i, w := range all {
 		if len(w) < 3 && w != "ui" && w != "ux" && w != "go" {
+			continue
+		}
+		if w == "go" && i+1 < len(all) && goVerbNext[all[i+1]] {
 			continue
 		}
 		switch w {

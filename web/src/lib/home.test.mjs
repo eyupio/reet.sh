@@ -21,7 +21,7 @@ const machine = (agentId, host, { cpu = 12.4, state = 'connected', fresh = true,
   connection: connection === null ? undefined : (connection ?? { connected: state === 'connected', reportFresh: fresh, missedProbes: 0, reconnects: 0, path: 'direct', report: cpu === 'no report' ? undefined : report(cpu) }),
 })
 const session = (id, agentId, state = 'running', over = {}) => ({ id, agentId, title: `Session ${id}`, state, createdAt: NOW - 2 * HOUR, updatedAt: NOW - 5 * MIN, exitCode: null, ...over })
-const emptySync = () => ({ environments: [], targets: [], agents: [], jobs: [] })
+const emptySync = () => ({ environments: [], agents: [], jobs: [] })
 const target = (id, host) => ({ target: { id, host, agent: 'claude' }, sourceId: 's', sourceName: 'src', desired: [], missing: [], extra: [], revision: 'r', updatedAt: NOW })
 const job = (id, agentId, targetId, kind, status, actions, updatedAt) => ({ id, agentId, targetId, kind, status, revision: 'r', hash: 'h', plan: actions === undefined ? {} : { actions: Array.from({ length: actions }, (_, i) => ({ add: true, skill: { id: `k${i}`, name: `k${i}` } })) }, message: '', createdAt: updatedAt - MIN, updatedAt })
 const syncWith = (jobs, targets = [target('t1', 'studio')]) => ({ ...emptySync(), agents: [{ id: 'a1', host: 'studio', version: '1', lastSeen: NOW, paused: false, autoUpdate: false }], targets, jobs })

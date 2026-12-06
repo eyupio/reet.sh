@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"github.com/eyupio/reet.sh/internal/skillbundle"
 )
 
 // ErrSkillRevisionCurrent is a Put back of the version that is already the
@@ -50,40 +52,50 @@ func (s *Store) SkillHistoryFor(uid int64, item string) ([]SkillHistoryEntry, er
 	if li.BundleID == "" {
 		return out, nil
 	}
-	revs, err := s.PrivateSkillRevisionsFor(uid, li.BundleID)
+	bundles, err := s.itemBundles(uid, li)
 	if err != nil {
 		return nil, err
 	}
-	counts := map[string]int{}
-	rows, err := s.db.Query(`SELECT revision_id,count(*) FROM private_skill_revision_files WHERE user_id=? AND bundle_id=? GROUP BY revision_id`, uid, li.BundleID)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var id string
-		var n int
-		if err = rows.Scan(&id, &n); err != nil {
-			rows.Close()
+	for _, bundle := range bundles {
+		revs, err := s.PrivateSkillRevisionsFor(uid, bundle)
+		if err != nil {
 			return nil, err
 		}
-		counts[id] = n
-	}
-	rows.Close()
-	if err = rows.Err(); err != nil {
-		return nil, err
-	}
-	for _, r := range newestFirst(revs, li.RevisionID) {
-		e := SkillHistoryEntry{Revision: r.ID, Kind: r.Origin.Kind, DerivedFrom: r.Origin.DerivedFrom,
-			Digest: r.ManifestDigest, Files: counts[r.ID], SavedAt: r.CreatedAt, Current: r.ID == li.RevisionID}
-		// Only a link is shown as a reference; a machine's record is read
-		// for its name instead.
-		if r.Origin.Kind == "original" {
-			e.Reference = r.Origin.Reference
-		}
-		if e.Machine, err = s.historyMachine(uid, r.Origin.Reference); err != nil {
+		counts := map[string]int{}
+		rows, err := s.db.Query(`SELECT revision_id,count(*) FROM private_skill_revision_files WHERE user_id=? AND bundle_id=? GROUP BY revision_id`, uid, bundle)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, e)
+		for rows.Next() {
+			var id string
+			var n int
+			if err = rows.Scan(&id, &n); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			counts[id] = n
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
+			return nil, err
+		}
+		head := ""
+		if bundle == li.BundleID {
+			head = li.RevisionID
+		}
+		for _, r := range newestFirst(revs, head) {
+			e := SkillHistoryEntry{Revision: r.ID, Kind: r.Origin.Kind, DerivedFrom: r.Origin.DerivedFrom,
+				Digest: r.ManifestDigest, Files: counts[r.ID], SavedAt: r.CreatedAt, Current: r.ID == li.RevisionID}
+			// Only a link is shown as a reference; a machine's record is read
+			// for its name instead.
+			if r.Origin.Kind == "original" {
+				e.Reference = r.Origin.Reference
+			}
+			if e.Machine, err = s.historyMachine(uid, r.Origin.Reference); err != nil {
+				return nil, err
+			}
+			out = append(out, e)
+		}
 	}
 	return out, nil
 }
@@ -105,11 +117,56 @@ func (s *Store) RestoreSkillRevisionFor(uid int64, item, revision, head string) 
 	if revision == li.RevisionID {
 		return PrivateSkillResult{}, ErrSkillRevisionCurrent
 	}
-	old, err := s.PrivateSkillRevisionFor(uid, li.BundleID, revision)
+	bundles, err := s.itemBundles(uid, li)
 	if err != nil {
 		return PrivateSkillResult{}, err
 	}
+	var old PrivateSkillRevision
+	found := ""
+	for _, bundle := range bundles {
+		if old, err = s.PrivateSkillRevisionFor(uid, bundle, revision); err == nil {
+			found = bundle
+			break
+		} else if !errors.Is(err, ErrPrivateSkillMissing) {
+			return PrivateSkillResult{}, err
+		}
+	}
+	if found == "" {
+		return PrivateSkillResult{}, ErrPrivateSkillMissing
+	}
+	if found != li.BundleID {
+		// Saved under a name the skill no longer has: put back under its
+		// current one.
+		files := make([]skillbundle.ContentFile, len(old.Files))
+		copy(files, old.Files)
+		for i := range files {
+			if files[i].Path == "SKILL.md" {
+				files[i].Data = []byte(renameHostedContent(string(files[i].Data), li.Name))
+			}
+		}
+		old.Files = files
+	}
 	return s.SetSkillContentFromFor(uid, item, old.Files, PrivateSkillOrigin{Kind: "restore", DerivedFrom: revision}, head)
+}
+
+// itemBundles lists the bundles whose versions make up a skill's history: the
+// one it is on now first, then any it was saved under before (a rename binds
+// a written skill to a fresh bundle), newest first.
+func (s *Store) itemBundles(uid int64, li LibraryItem) ([]string, error) {
+	rows, err := s.db.Query(`SELECT b.id FROM library_aliases a JOIN private_skill_bundles b ON b.user_id=a.user_id AND b.id=a.reference WHERE a.user_id=? AND a.kind='bundle' AND a.item_id=? AND b.id<>? ORDER BY b.created_at DESC,b.id`, uid, li.ID, li.BundleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{li.BundleID}
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 // newestFirst orders revisions from head back through their parents, so two

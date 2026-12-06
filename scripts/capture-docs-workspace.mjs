@@ -241,23 +241,8 @@ const sync = {
     lastSeen: now,
     paused: false,
     autoUpdate: false,
-    keepSynced: true,
-  })),
-  targets: environments.map((target) => ({
-    target,
-    sourceId: "shelf",
-    sourceName: "Shelf",
-    desired: skills.slice(0, 2),
-    missing: [],
-    extra: [],
-    revision: "example",
-    appliedRevision: "example",
-    updatedAt: now,
-    mode: "additive",
-    followSource: true,
   })),
   jobs: [],
-  runs: [],
   updateJobs: [],
 };
 const manifest = {

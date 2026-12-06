@@ -3891,6 +3891,277 @@
     }
   },
   {
+    "name": "reet_get_sync_status",
+    "title": "Read whether machines have caught up",
+    "description": "Read whether each enrolled machine has caught up with your library: one row per machine with its state (ok, installing, removing, updating, failed, offline, blocked, paused, needs-update or needs-newer-controller), the skills that failed there with the reason, and those still waiting; plus skills found on a machine that are not in your library yet (new_on_machines). Use it after adding, restoring or archiving a skill to check the change arrived. Does not change anything. Returns {data: object} as structured content and text.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "response_format": {
+          "default": "json",
+          "description": "JSON or a Markdown JSON code block.",
+          "type": "string",
+          "enum": [
+            "json",
+            "markdown"
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "reet_sync_action",
+    "title": "Retry, keep or archive synced skills",
+    "description": "Act on what reet_get_sync_status shows. action=retry asks one machine (agent_id) to try the named failed skills again on its next poll. action=keep makes skills found on a machine Active library skills, which installs them on every machine. action=archive makes them Archived, which removes them from the machines, with a backup. When machines hold different copies of a name, keep needs from: the agent_id whose copy to keep. Returns the names acted on. Returns {data: object} as structured content and text.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "retry",
+            "keep",
+            "archive"
+          ],
+          "description": "retry, keep or archive."
+        },
+        "names": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "description": "Skill names, as reet_get_sync_status gives them."
+        },
+        "agent_id": {
+          "description": "retry only: the machine to ask, its agentId from reet_get_sync_status.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "from": {
+          "description": "keep only: the agent_id whose copy to keep when machines hold different copies.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "response_format": {
+          "default": "json",
+          "description": "JSON or a Markdown JSON code block.",
+          "type": "string",
+          "enum": [
+            "json",
+            "markdown"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "names"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "reet_list_setups",
+    "title": "List saved setups and setup profiles",
+    "description": "List the setups kept for this account. saved is each saved setup: id, name, source_host (the machine it was read from), read_at (when, in epoch milliseconds), files (agent, kind, name and bytes of each; never the text or a path), offered_to_new_machines, machines (how each machine stood the last time it was compared: id, name, state same, differs or left_out, a code for why one was left out, and checked_at) and new_machines (machines enrolled since, never compared or copied to, listed only while the setup is offered to new machines). profiles is the account’s setup profiles: name, revision and updated_at. Nothing is read from a machine: this is what the controller already holds. Not available to a viewer account. Does not change any machine. Returns {data: object} as structured content and text.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "response_format": {
+          "default": "json",
+          "description": "JSON or a Markdown JSON code block.",
+          "type": "string",
+          "enum": [
+            "json",
+            "markdown"
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "reet_compare_setup",
+    "title": "Compare a saved setup with machines",
+    "description": "Ask machines how they stand against one saved setup, as the Setups page does when it reviews the whole setup. setup_id is from reet_list_setups; machine_ids (at most 100, from reet_list_machines) narrows the machines, else every enrolled machine is asked. Each machine answers its id, name, state (same, differs or left_out), code and reason for a machine left out, and files: agent, kind, name, state (create, merge, unchanged or blocked) and fields, the names of the settings that would change. No diff line, fingerprint, path or text is returned. The comparison is remembered, so reet_list_setups and the Setups page show it. It holds no read, so no copy can be started from it: a copy needs the person’s own review and typed confirmation on the Setups page. Machines are asked one plan each, so a large fleet can take a while. Not available to a viewer account. Does not change any machine. Returns {data: object} as structured content and text.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "setup_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "The saved setup’s id from reet_list_setups."
+        },
+        "machine_ids": {
+          "description": "Compare with only these machines (ids from reet_list_machines), up to 100. Omit for every enrolled machine.",
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "response_format": {
+          "default": "json",
+          "description": "JSON or a Markdown JSON code block.",
+          "type": "string",
+          "enum": [
+            "json",
+            "markdown"
+          ]
+        }
+      },
+      "required": [
+        "setup_id"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "reet_get_setup_copy",
+    "title": "Read one setup copy",
+    "description": "Read one copy of a setup to machines: copy_id from an earlier read, else the newest. Answers copy (id, source_host, read_at, state, widens, created_at, updated_at and members) or copy: null when there has been none. Each member is position, id, name, state (pending, running, applied, failed, skipped or excluded), code, reason and undone (the copy was undone on that machine). No journal, fingerprint or setup text is returned. Starting or undoing a copy is not offered here: both stay a reviewed step on the Setups page. Not available to a viewer account. Does not change any machine. Returns {data: object} as structured content and text.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "copy_id": {
+          "description": "The copy’s id. Omit for the newest copy.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "response_format": {
+          "default": "json",
+          "description": "JSON or a Markdown JSON code block.",
+          "type": "string",
+          "enum": [
+            "json",
+            "markdown"
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "reet_list_environments",
     "title": "List scanned environments",
     "description": "List machine/agent environments with scan completeness, timestamps and skill counts, most recently seen first. empty_only, agent and seen_within_days narrow the result; compact leaves out each environment’s per-skill content report and keeps its state and a count. This is the scanned inventory, not live machine health: reet_list_machines says which machines are online. Inventories may be stale; complete=false is not proof a missing skill is uninstalled. Does not scan or install anything. Returns {data: object} as structured content and text. Pages contain items, count, total_count, has_more and next_offset.",
@@ -4777,7 +5048,7 @@
   {
     "name": "reet_forget_machine",
     "title": "Forget a machine",
-    "description": "Delete a machine’s scanned environments by exact host name (see reet_list_environments). Dry run by default: returns what would be removed and changes nothing. Set confirm=true to apply. Refuses machines that still list skills unless force=true. Never touches shelf skills, lists or tags; the host name stays aliased so scans cannot resurrect duplicates. Returns {data: object} as structured content and text.",
+    "description": "Remove a machine by exact name (the name in reet_list_machines, or the host in reet_list_environments). This deletes its scan reports and ends its enrolment: it stops receiving skills until it is enrolled again. Dry run by default: returns the reports that would be removed, whether it is enrolled and, on a scoped connection, its open sessions and projects, and changes nothing. Set confirm=true to apply. Refuses a machine whose reports still list skills, or that has open sessions, unless force=true. Files on the machine, library skills, lists and tags are not touched; the name stays aliased so scans cannot bring back duplicates. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4785,7 +5056,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 255,
-          "description": "Exact host name from reet_list_environments."
+          "description": "Exact machine name from reet_list_machines, or host from reet_list_environments."
         },
         "confirm": {
           "default": false,
@@ -4794,7 +5065,7 @@
         },
         "force": {
           "default": false,
-          "description": "Allow forgetting a machine whose environments still list skills.",
+          "description": "Allow removing a machine whose reports still list skills or that has open sessions.",
           "type": "boolean"
         },
         "response_format": {

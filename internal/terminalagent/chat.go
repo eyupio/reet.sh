@@ -1148,9 +1148,10 @@ func (s *chatSupervisor) queueUsageLocked(waiting queuedUsage) {
 	s.usageQueue = append(s.usageQueue, waiting)
 }
 
-// sendUsage sends one usage report on link and says whether the link still works. A report that cannot be sent
-// at all is not an error. A failed send may have reached the controller, which adds the report to its totals, so
-// it is dropped and the link counts as down; one the machine itself refused (it is locked) sent nothing, so it waits.
+// sendUsage sends one usage report on link and says whether the link still works. A report with nothing this
+// controller can take is not sent. A failed send may have reached the controller, which adds the report to its
+// totals, so it is dropped and the link counts as down; one the machine itself refused (it is locked) sent nothing,
+// so it waits.
 func (s *chatSupervisor) sendUsage(link *chatLink, waiting queuedUsage) bool {
 	u := waiting.usage
 	report := terminalproto.ACPUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedTokens, ContextUsed: u.ContextUsed, ContextSize: u.ContextSize}

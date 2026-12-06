@@ -430,9 +430,10 @@ function openLink() { const href = linkPrompt; linkPrompt = null; if (href) wind
  let usage = $state<ChatUsage | null>(null)
  const usageView = $derived(chatUsageView(usage, toolName))
  // What is left of this agent's plan, where its machine reads sign-ins: the same
- // figures as the machine's settings, beside the context left. The controller answers from the machine's last read.
+ // figures as the machine's settings, beside the context left, counting the windows that apply to this chat's model as the
+ // Factory does. The controller answers from the machine's last read.
  let plans = $state<MachineAccounts | null>(null), planClock = $state(Date.now())
- const planView = $derived(planEntries([{ host: planHost, answer: plans }], planClock).filter(entry => entry.tool === tool))
+ const planView = $derived(planEntries([{ host: planHost, answer: plans }], planClock, currentModel).filter(entry => entry.tool === tool))
  $effect(() => {
   const agentId = session.agentId
   plans = null

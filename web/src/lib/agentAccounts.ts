@@ -64,18 +64,31 @@ export function limitLines(account: AgentAccount | undefined, now: number): Limi
 
 /** A plan's allowance in one short line, for places with little room: beside a chat's status and on a Factory card. */
 export type PlanLeft = { label: string; left: number; summary: string; detail: string; low: boolean }
+/** The window that counts for `model`, by the rule the Factory judges a stage's plan by (planLeft in
+ *  internal/gaffer/outcome_balance.go): a plan-wide window always counts, a labelled one only for a model whose name holds
+ *  its label, and "Other models" only for a model no other labelled window names. With no model named (''), only plan-wide
+ *  windows count. */
+function windowsFor(limits: AccountLimit[], model: string): (limit: AccountLimit) => boolean {
+  const name = model.toLowerCase(), other = 'other models'
+  const named = !!name && limits.some(limit => { const label = (limit.label ?? '').toLowerCase(); return label !== '' && label !== other && name.includes(label) })
+  return limit => { const label = (limit.label ?? '').toLowerCase(); return label === '' || (!!name && (name.includes(label) || (label === other && !named))) }
+}
 /** The window with the least left is the one that will stop the agent first, so it is the one named. `summary` lists
- *  every window and `detail` adds when each starts again and, when the latest read failed, how old the figures are.
+ *  every window that counts and `detail` adds when each starts again and, when the latest read failed, how old the figures are.
+ *  Given a `model`, only the windows that count for that model decide (and fall back to the tightest of all when none do,
+ *  as the Factory does); without one, every window counts, as on the pages that are not about one model.
  *  Null when there are no figures: the agent is not signed in to a plan, the plan has not been read yet, or it is not one reet reads. */
-export function planLeft(account: AgentAccount | undefined, now: number): PlanLeft | null {
+export function planLeft(account: AgentAccount | undefined, now: number, model?: string): PlanLeft | null {
   const lines = limitLines(account, now)
   if (!lines.length) return null
   const current = lines.filter(line => !line.expired), eligible = current.length ? current : lines
-  const tight = eligible.reduce((least, line) => line.left < least.left ? line : least)
+  const limits = account?.limits ?? [], counts = model === undefined ? undefined : windowsFor(limits, model)
+  const own = counts ? eligible.filter(line => counts(limits[lines.indexOf(line)])) : eligible, decisive = own.length ? own : eligible
+  const tight = decisive.reduce((least, line) => line.left < least.left ? line : least)
   const stale = account!.limitsState !== 'read' && account!.limitsAt ? ` Read ${readAgo(account!.limitsAt, now)}.` : ''
   return {
     label: `Plan ${tight.left}% left${lines.length > 1 ? ` (${tight.name.toLowerCase()})` : ''}`, left: tight.left,
-    summary: eligible.map(line => line.text).join(' · '),
+    summary: decisive.map(line => line.text).join(' · '),
     detail: lines.map(line => `${line.text}${line.resets ? `, ${line.resets}` : ''}.`).join(' ') + stale,
     low: tight.low,
   }
@@ -85,8 +98,8 @@ export function planLeft(account: AgentAccount | undefined, now: number): PlanLe
 export type PlanEntry = { key: string; tool: string; host: string; account: AgentAccount; plan: PlanLeft; stale: boolean; sourceNote?: string }
 /** The plans across a set of machines, one per account. The same account signed in on two machines is one allowance,
  *  so it is listed once, from whichever machine read it last. An account with no figures (an API key, no sign-in, a plan
- *  not read yet) is left out. `stale` marks figures kept from a read that has since failed. */
-export function planEntries(machines: { host: string; answer: Pick<MachineAccounts, 'accounts'> & Partial<Pick<MachineAccounts, 'state' | 'sentence'>> | null | undefined }[], now: number): PlanEntry[] {
+ *  not read yet) is left out. `stale` marks figures kept from a read that has since failed. `model` is passed to `planLeft`. */
+export function planEntries(machines: { host: string; answer: Pick<MachineAccounts, 'accounts'> & Partial<Pick<MachineAccounts, 'state' | 'sentence'>> | null | undefined }[], now: number, model?: string): PlanEntry[] {
   const out = new Map<string, PlanEntry>()
   // During a rolling connector upgrade, an older connector has only the provider's display name while a newer one also
   // has the opaque account key. Join the old reading to that key only when the name identifies exactly one keyed account.
@@ -100,7 +113,7 @@ export function planEntries(machines: { host: string; answer: Pick<MachineAccoun
     keyedByLegacy.set(legacy, keys)
   }
   for (const machine of machines) for (const account of machine.answer?.accounts ?? []) {
-    const plan = planLeft(account, now)
+    const plan = planLeft(account, now, model)
     if (!plan) continue
     const legacy = account.account ? `${account.tool}:${account.account}` : ''
     const matches = legacy ? keyedByLegacy.get(legacy) : undefined

@@ -10,9 +10,10 @@ const session = { id: S, agentId: A, title: 'Usage', state: 'running', createdAt
 const machine = { agentId: A, host: 'usage-machine', ready: true, serverEnabled: true, capabilities: { protocolVersion: 1, terminalControl: true, os: 'linux', osUser: 'dev', terminalEnabled: true, healthEnabled: true, readiness: 'ready', acp: true, tools: ['codex'] } }
 const none = { reported: false, inputTokens: 0, outputTokens: 0, cachedTokens: 0, contextUsed: 0, contextSize: 0, updatedAt: 0 }
 let usage = none, reads = 0, fail = false
-// What the machine last read of its agents' plans: the session window has most of its allowance, the week less.
+// What the machine last read of its agents' plans: the session window has most of its allowance, the week less, and one
+// model has a week window of its own that is nearly used up.
 let planReads = 0
-const plans = { state: 'read', sentence: '', planLimits: true, checkedAt: now, accounts: [{ tool: 'codex', state: 'signed_in', method: 'subscription', account: 'dev@example.test', plan: 'plus', limitsState: 'read', limitsAt: now, limits: [{ kind: 'session', usedPercent: 19, resetsAt: now + 130 * 60_000 }, { kind: 'week', usedPercent: 60, resetsAt: now + 3 * 86_400_000 + 3_600_000 }] }] }
+const plans = { state: 'read', sentence: '', planLimits: true, checkedAt: now, accounts: [{ tool: 'codex', state: 'signed_in', method: 'subscription', account: 'dev@example.test', plan: 'plus', limitsState: 'read', limitsAt: now, limits: [{ kind: 'session', usedPercent: 19, resetsAt: now + 130 * 60_000 }, { kind: 'week', usedPercent: 60, resetsAt: now + 3 * 86_400_000 + 3_600_000 }, { kind: 'week', label: 'gpt-5.3-codex-spark', usedPercent: 97 }] }] }
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
 const { page, context, errors } = await openWorkspace(browser, {
  width: 1360, height: 900, terminalStatus: active, terminalMachines: [machine],
@@ -156,6 +157,14 @@ try {
   }), { message: `both figures inside the status line at ${width}px` }).toBe(true)
   if (process.env.REET_UI_SCREENSHOTS) await page.screenshot({ path: `${process.env.REET_UI_SCREENSHOTS}/chat-plan-${width}.png` })
  }
+ // The Factory counts a window for another model against none of this chat's: the Spark window, 97% used, leaves a chat
+ // on gpt-5-codex at 40% (asserted above), and a chat on the Spark model is shown that window's 3%, marked low.
+ await page.setViewportSize({ width: 1360, height: 900 })
+ session.model = 'gpt-5.3-codex-spark'
+ await open()
+ await expect(chips.locator('.value')).toHaveText('3%')
+ await expect(chips).toHaveAccessibleName(/Codex: Session 81% left · Week 40% left · gpt-5\.3-codex-spark this week 3% left\. Open for every limit/)
+ await expect(plan.locator('.chip')).toHaveClass(/low/)
  expect(errors).toEqual([])
  console.log('Chat usage line passed.')
 } finally { await context.close(); await browser.close() }

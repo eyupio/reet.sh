@@ -172,3 +172,44 @@ test('the age of a read is short and plain', () => {
   assert.equal(a.readAgo(now - 3 * day, now), '3 days ago')
   assert.equal(a.readAgo(null, now), '')
 })
+
+// The Factory judges a stage's plan per model (planLeft in internal/gaffer/outcome_balance.go); a chat's chip says what it says.
+// The cases below are that function's own (outcome_balance_test.go), so the two cannot drift apart unnoticed.
+test('a chip for one model counts the windows the Factory counts for that model', () => {
+  const read = (...windows) => signedIn({ limitsState: 'read', limitsAt: now, limits: windows })
+  const left = (account, model) => a.planLeft(account, now, model).left
+  const week = (usedPercent, label) => ({ kind: 'week', usedPercent, ...(label ? { label } : {}) })
+  // A window for one model does not count against another model of the same agent.
+  const claude = read(week(30), week(96, 'Opus'))
+  assert.equal(left(claude, 'opus'), 4)
+  assert.equal(left(claude, 'sonnet'), 70)
+  // Asked about no model at all (the Home and Sessions chips), the tightest of every window is still the answer.
+  assert.equal(a.planLeft(claude, now).left, 4)
+  // An agent's default model names nothing: only plan-wide windows count, as for a Factory stage on the default.
+  assert.equal(left(claude, ''), 70)
+  // A plan with only labelled windows, none of them the model's, is judged by its tightest rather than read as no figures.
+  const copilot = read({ kind: 'month', usedPercent: 95, label: 'Premium' }, { kind: 'month', usedPercent: 10, label: 'Chat' })
+  assert.equal(left(copilot, 'made-up-large'), 5)
+  // A plan-wide window still decides beside one for another model.
+  assert.equal(left(read({ kind: 'month', usedPercent: 40 }, { kind: 'month', usedPercent: 99, label: 'Premium' }), 'made-up-large'), 60)
+  // Other models counts only for a model no other labelled window names.
+  const gemini = [{ kind: 'session', usedPercent: 10, label: 'Gemini' }, { kind: 'session', usedPercent: 95, label: 'Other models' }]
+  assert.equal(left(read(...gemini), 'claude-sonnet-5'), 5)
+  assert.equal(left(read(...gemini), 'gemini-3-pro'), 90)
+  // A machine not yet updated sends its Gemini window unlabelled: nothing says it is Gemini's, so the tighter one decides.
+  const older = [{ kind: 'session', usedPercent: 10 }, { kind: 'session', usedPercent: 95, label: 'Other models' }]
+  assert.equal(left(read(...older), 'claude-sonnet-5'), 5)
+  assert.equal(left(read(...older), 'gemini-3-pro'), 5)
+  // The chip names the window it counted, and its summary says only the windows that count for the model.
+  const sonnet = a.planLeft(claude, now, 'sonnet')
+  assert.equal(sonnet.label, 'Plan 70% left (week)')
+  assert.equal(sonnet.summary, 'Week 70% left')
+  assert.equal(sonnet.low, false)
+  assert.equal(a.planLeft(claude, now, 'opus').low, true)
+  // A plan of one model: nothing is read as no figures just because the model is unknown to it.
+  assert.equal(a.planLeft(null, now, 'opus'), null)
+  // Entries carry the model on to the plan they draw.
+  const entries = model => a.planEntries([{ host: 'studio', answer: { accounts: [claude] } }], now, model)
+  assert.equal(entries('sonnet')[0].plan.left, 70)
+  assert.equal(entries(undefined)[0].plan.left, 4)
+})

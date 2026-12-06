@@ -36,6 +36,9 @@ type switchMachine struct {
 	createID string
 	// endExited answers an End as the real chat host does: exited, code 0.
 	endExited bool
+	// afterReconcile runs once the reconcile's answer was received, before
+	// Synchronize reads it.
+	afterReconcile func()
 }
 
 func (m *switchMachine) sent() []terminalproto.Message {
@@ -82,6 +85,7 @@ func switchFixtureCaps(t *testing.T, adjust func(*terminalproto.Capabilities)) (
 			return err
 		}
 		reply := in
+		var after func()
 		machine.mu.Lock()
 		switch op := in.Body.(type) {
 		case *terminalproto.Reconcile:
@@ -90,6 +94,7 @@ func switchFixtureCaps(t *testing.T, adjust func(*terminalproto.Capabilities)) (
 				sessions = []terminalproto.SessionSnapshot{}
 			}
 			reply.Body = terminalproto.Reconcile{Complete: true, Sessions: sessions}
+			after = machine.afterReconcile
 		case *terminalproto.Create:
 			reply.Body = terminalproto.SessionChanged{State: terminalproto.Running}
 			if op.Structured && !machine.noChatID {
@@ -147,7 +152,11 @@ func switchFixtureCaps(t *testing.T, adjust func(*terminalproto.Capabilities)) (
 		if err != nil {
 			return err
 		}
-		return p.Receive(decoded)
+		if err := p.Receive(decoded); err != nil || after == nil {
+			return err
+		}
+		after()
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)

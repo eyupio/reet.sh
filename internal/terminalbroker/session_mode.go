@@ -343,9 +343,11 @@ func sessionModeAck(reply terminalproto.Message) error {
 // snapshot: a reported agent session id is a chat, and on a connection
 // that negotiated session-mode-v1 a structured row with a known id reported
 // without one is the agent's TUI. Closed rows are never touched, and the
-// stored acp_session_id is never cleared. It returns the row as adopted.
-func (p *Peer) adoptSessionMode(s store.TerminalSession, observed terminalproto.SessionSnapshot, sessionMode bool) store.TerminalSession {
-	if observed.State != terminalproto.Running {
+// stored acp_session_id is never cleared. A snapshot read when arrived was at,
+// before this controller's own switch of the session was answered or while one
+// is in flight, changes nothing (fence). It returns the row as adopted.
+func (p *Peer) adoptSessionMode(s store.TerminalSession, observed terminalproto.SessionSnapshot, sessionMode bool, at int64) store.TerminalSession {
+	if observed.State != terminalproto.Running || p.b.switchInFlight(p.key.uid, s.ID) || p.fenced(s.ID, at) {
 		return s
 	}
 	var structured bool

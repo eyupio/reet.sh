@@ -1143,7 +1143,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.acpProvider = terminalproto.SupportsACPProvider(advertised)
 	cfg.acpProviderKeep = cfg.acpProvider && cfg.acpLiveControls && terminalproto.SupportsACPProviderKeep(advertised)
 	// Passed on as advertised; the dispatcher also needs acp-usage-v1 before it sends the fields.
-	cfg.acpUsageV2 = terminalproto.ParseFeatures(advertised).Has(terminalproto.ACPUsageV2Feature)
+	cfg.acpUsageV2 = features.Has(terminalproto.ACPUsageV2Feature)
 	cfg.acpCommands = terminalproto.SupportsACPCommands(advertised)
 	cfg.acpPreviews = terminalproto.SupportsACPPreviews(advertised)
 	cfg.acpAgentMode = terminalproto.SupportsACPAgentMode(advertised)

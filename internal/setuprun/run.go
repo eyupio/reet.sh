@@ -183,8 +183,14 @@ func (o *Orchestrator) Retry(uid int64, batchID string, position int) error {
 	return nil
 }
 
-// Skip marks one failed member skipped and continues.
+// Skip marks one failed member skipped and continues. A member whose
+// connection was lost may have finished its copy: that is checked first, and
+// a copy that landed is recorded as applied instead of skipped.
 func (o *Orchestrator) Skip(uid int64, batchID string, position int) error {
+	if o.landed(uid, batchID, position) {
+		o.Start(uid, batchID)
+		return nil
+	}
 	if err := o.cfg.Store.SkipSetupBatchMember(uid, batchID, position); err != nil {
 		return err
 	}
@@ -192,9 +198,77 @@ func (o *Orchestrator) Skip(uid int64, batchID string, position int) error {
 	return nil
 }
 
-// Abandon ends a batch between machines.
+// Abandon ends a batch between machines. A failed member whose copy turns out
+// to have landed is recorded as applied first; when that finishes the batch,
+// the finished batch is returned instead of an abandoned one.
 func (o *Orchestrator) Abandon(uid int64, batchID string) (store.SetupBatch, error) {
+	if batch, err := o.cfg.Store.SetupBatchFor(uid, batchID); err == nil {
+		for _, m := range batch.Members {
+			if m.State == store.SoftwareMemberFailed {
+				o.landed(uid, batchID, m.Position)
+			}
+		}
+		if current, err := o.cfg.Store.SetupBatchFor(uid, batchID); err == nil && current.State == store.SoftwareBatchDone {
+			return current, nil // the caller audits a finished batch
+		}
+	}
 	return o.cfg.Store.AbandonSetupBatch(uid, batchID)
+}
+
+// landed says whether a failed member's apply went through although its
+// answer was lost, and records the member as applied when it did. Only a
+// member that failed with a lost connection or a timeout can have landed.
+// The machine is asked for a plan first: a plan that still equals the one the
+// person reviewed means nothing was written. Otherwise the member's own apply
+// is sent again, which writes nothing: the machine returns the journal of the
+// copy that landed, or refuses because the files changed.
+func (o *Orchestrator) landed(uid int64, batchID string, position int) bool {
+	batch, err := o.cfg.Store.SetupBatchFor(uid, batchID)
+	if err != nil {
+		return false
+	}
+	var member *store.SetupBatchMember
+	for i := range batch.Members {
+		if batch.Members[i].Position == position {
+			member = &batch.Members[i]
+		}
+	}
+	if member == nil || member.State != store.SoftwareMemberFailed || member.Code != CodeConnectionLost && member.Code != CodeTimedOut {
+		return false
+	}
+	raw, err := o.cfg.Store.SetupBatchItems(uid, batchID)
+	var items []terminalproto.SetupItem
+	if err == nil {
+		err = json.Unmarshal(raw, &items)
+	}
+	if err != nil {
+		return false
+	}
+	planCtx, cancelPlan := context.WithTimeout(o.ctx, terminalbroker.SetupCallTimeout)
+	defer cancelPlan()
+	plan, err := o.cfg.Broker.SetupFleet(planCtx, uid, member.AgentID, terminalproto.SetupFleet{Op: terminalproto.SetupOpPlan, Items: items})
+	if err != nil || plan.State != terminalproto.SetupOK || plan.Fingerprint == member.Fingerprint {
+		return false
+	}
+	applyCtx, cancelApply := context.WithTimeout(o.ctx, ApplyTimeout)
+	defer cancelApply()
+	result, err := o.cfg.Broker.SetupFleet(applyCtx, uid, member.AgentID, terminalproto.SetupFleet{
+		Op: terminalproto.SetupOpApply, Items: items, Fingerprint: member.Fingerprint, Label: "fleet-" + batchID,
+	})
+	if err != nil || result.State != terminalproto.SetupOK || !terminalproto.ValidSetupJournal(result.Journal) {
+		return false
+	}
+	if _, err := o.cfg.Store.RetrySetupBatchMember(uid, batchID, position); err != nil {
+		return false
+	}
+	if _, err := o.cfg.Store.SetupBatchMemberStart(uid, batchID, position); err != nil {
+		o.cfg.Logf("setup batch %s member %d: found a landed copy but could not record it: %v", batchID, position, err)
+		return false
+	}
+	if err := o.cfg.Store.SetSetupBatchMemberState(uid, batchID, position, store.SoftwareMemberApplied, "", result.Journal); err != nil {
+		o.cfg.Logf("setup batch %s member %d: record applied: %v", batchID, position, err)
+	}
+	return true
 }
 
 func (o *Orchestrator) drive(k batchKey, d *driving) {

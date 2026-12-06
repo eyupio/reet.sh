@@ -14,7 +14,8 @@ import (
 // is a separate permission a connector negotiates on its own.
 const (
 	// SetupReadFeature lets a connector send its global instruction files and
-	// portable settings. Credentials never leave the machine.
+	// portable settings. A file that holds a known credential shape is refused
+	// on the machine before anything is sent.
 	SetupReadFeature = "setup-read-v1"
 	// SetupApplyFeature lets a connector plan (dry run) and apply a copy.
 	SetupApplyFeature = "setup-apply-v1"
@@ -233,7 +234,9 @@ func (s SetupFleet) valid() bool {
 	return false
 }
 
-// SetupFleetResult answers one SetupFleet. A read carries items; a plan or
+// SetupFleetResult answers one SetupFleet. A read carries items, and files
+// it left out (State "blocked", Reason symlink, unreadable or too_large; an
+// older controller ignores them); a plan or
 // apply carries the files and the plan's fingerprint; an apply carries the
 // journal id an undo names. A refusal for a credential names the agent and
 // file, never the matched text.

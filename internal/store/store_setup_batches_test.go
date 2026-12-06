@@ -146,8 +146,9 @@ func TestSetupBatchContentIsDeletedAfterADay(t *testing.T) {
 	}
 }
 
-// A controller backup is a VACUUM INTO copy; the copied setup text must not
-// be in it, not even in freed pages.
+// A controller backup is a VACUUM INTO copy; a batch's copied setup text must
+// not be in it, not even in freed pages. A saved setup is the one text a backup
+// does hold (TestBackupCopyHoldsASavedSetupButNotABatchText).
 func TestBackupCopyHoldsNoSetupText(t *testing.T) {
 	s, uid, a, _ := softwareBatchFixture(t)
 	batch := setupBatch(t, s, uid, "setup_request_0007", setupMember(0, a))
@@ -217,5 +218,41 @@ func TestRestoringAbandonsUnfinishedSetupBatches(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(ad.Paused, "\n"), "setup batch setup1 (from studio): abandoned with 2 machine(s)") {
 		t.Fatalf("report: %v", ad.Paused)
+	}
+}
+
+// A member that failed on a lost connection or a timeout may have been
+// written to. Abandoning the copy, or its expiry, keeps that code, so the
+// person is still told to look on the machine.
+func TestEndingASetupBatchKeepsACodeThatSaysTheCopyMayHaveLanded(t *testing.T) {
+	s, uid, a, b := softwareBatchFixture(t)
+	fail := func(request, code string) SetupBatch {
+		batch := setupBatch(t, s, uid, request, setupMember(0, a), setupMember(1, b))
+		if _, err := s.SetupBatchMemberStart(uid, batch.ID, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetSetupBatchMemberState(uid, batch.ID, 0, SoftwareMemberFailed, code, ""); err != nil {
+			t.Fatal(err)
+		}
+		return batch
+	}
+	for i, code := range []string{"connection_lost", "timed_out"} {
+		batch := fail("setup_request_010"+string(rune('0'+i)), code)
+		got, err := s.AbandonSetupBatch(uid, batch.ID)
+		if err != nil || got.State != SoftwareBatchAbandoned || got.Members[0].State != SoftwareMemberSkipped || got.Members[0].Code != code || got.Members[1].Code != "abandoned" {
+			t.Fatalf("abandon after %s: %+v %v", code, got, err)
+		}
+	}
+	// Any other failure wrote nothing, and says the copy was abandoned.
+	batch := fail("setup_request_0102", "changed")
+	if got, err := s.AbandonSetupBatch(uid, batch.ID); err != nil || got.Members[0].Code != "abandoned" {
+		t.Fatalf("abandon after changed: %+v %v", got, err)
+	}
+	batch = fail("setup_request_0103", "connection_lost")
+	if n, err := s.PurgeSetupBatchContent(now() + SetupBatchContentTTL + 1); err != nil || n != 1 {
+		t.Fatalf("purge: %d %v", n, err)
+	}
+	if got, _ := s.SetupBatchFor(uid, batch.ID); got.State != SoftwareBatchAbandoned || got.Members[0].State != SoftwareMemberSkipped || got.Members[0].Code != "connection_lost" || got.Members[1].Code != "expired" {
+		t.Fatalf("expired: %+v", got)
 	}
 }

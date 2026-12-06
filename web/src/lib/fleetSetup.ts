@@ -1,4 +1,4 @@
-import type { FleetSetupBatch, FleetSetupFile, FleetSetupItem, FleetSetupMachine, FleetSetupMember } from './terminal/api'
+import type { FleetSetupBatch, FleetSetupFile, FleetSetupItem, FleetSetupMachine, FleetSetupMember, SavedFleetSetup } from './terminal/api'
 
 const AGENTS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi' }
 
@@ -39,9 +39,73 @@ export function blockedReason(reason?: string): string {
   }
 }
 
+/** Why the source machine did not send a file, as the end of a line after "<file>: ". */
+export function leftOutReason(reason: string): string {
+  switch (reason) {
+    case 'symlink': return 'it is a link, and reet does not follow links'
+    case 'unreadable': return 'reet could not read it; check that it is valid'
+    case 'too_large': return 'it is too large to send (a copy carries about 60 KB in all)'
+    default: return 'reet left it out'
+  }
+}
+
 /** Said on its own line in the review and again in the question, so it is never missed. */
-export const NEVER_COPIED = 'Credentials, MCP servers, model defaults and project files are never copied.'
+export const NEVER_COPIED = 'MCP servers, model defaults and project files are never copied. A file that looks like it holds a credential is refused.'
+/** Said once on the review: a merge writes the file again, so its comments go. */
+export const MERGE_NOTE = "Merge keeps the file's other settings and their order. Comments in the file are not kept."
 export const KEPT_ONLY_WHILE_COPYING = 'The controller holds the copied text only until the copy finishes, and for 24 hours at most.'
+/** Said under a saved setup, in the review and on the Setups page. */
+export const SAVED_KEPT = 'A saved setup stays on the controller, and in its backups, until you delete it.'
+/** What a person is told once a setup is saved. */
+export function savedAsLine(name: string, host: string): string {
+  return `Saved as ${name}. You can copy it later without ${host} being online.`
+}
+/** Said under "Copy from" when a saved setup is chosen. */
+export function savedSourceHint(host: string): string {
+  return `Uses the copy saved on the controller. ${host} does not need to be online.`
+}
+export function deleteSavedQuestion(name: string): string {
+  return `Delete the saved setup ${name}? Machines keep the files they already have.`
+}
+/** Under a saved setup on the Setups page: which machines match it, differ from it, or could not be checked. */
+export function savedSetupLine(saved: SavedFleetSetup): string {
+  const machines = saved.machines ?? []
+  const hosts = (state: string) => machines.filter((machine) => machine.state === state).map((machine) => machine.host)
+  const same = hosts('same').length, differs = hosts('differs'), left = hosts('left_out')
+  const parts: string[] = []
+  if (same > 0) parts.push(`Same on ${machinesLabel(same)}.`)
+  if (differs.length > 0) parts.push(`Differs on ${differs.join(', ')}.`)
+  if (left.length > 0) parts.push(`Not checked: ${left.join(', ')}.`)
+  return parts.length > 0 ? parts.join(' ') : 'Not compared with any machine yet.'
+}
+/** The tick box on a saved setup: it is offered to each machine as it is added. */
+export const OFFER_TO_NEW_MACHINES = 'Offer this setup when a machine is added'
+export function newMachineLine(host: string): string {
+  return `${host} has not had this setup yet.`
+}
+/** Said in the Add a machine dialog once the new machine is ready. */
+export function readyForMachineLine(name: string): string {
+  return `Your saved setup ${name} is ready for this machine.`
+}
+/** The one saved setup offered to new machines, if any. */
+export function offeredSavedSetup(list: SavedFleetSetup[]): SavedFleetSetup | undefined {
+  return list.find((saved) => saved.forNewMachines)
+}
+/** The Setups page address that opens the review of a saved setup with one machine ticked. */
+export function savedSetupReviewLink(savedId: string, agentId: string): string {
+  return `/setups?saved=${encodeURIComponent(savedId)}&to=${encodeURIComponent(agentId)}`
+}
+/** What the Setups page address asks for: a saved setup, and optionally the one machine to review. */
+export function savedSetupReviewRequest(search: string): { saved: string; to: string[] | undefined } | undefined {
+  const params = new URLSearchParams(search)
+  const saved = params.get('saved')
+  if (!saved) return undefined
+  const to = params.get('to')
+  return { saved, to: to ? [to] : undefined }
+}
+export function savedFilesLabel(count: number): string {
+  return `${count} ${count === 1 ? 'file' : 'files'}`
+}
 
 /** The word on a file's chip: an instruction file's text is replaced, a settings file is merged field by field. */
 export function fileChip(file: Pick<FleetSetupFile, 'kind' | 'state'>): string {
@@ -111,6 +175,7 @@ export function machineExcluded(machine: Pick<FleetSetupMachine, 'code' | 'reaso
     case 'same_machine': return 'This is the machine the setup was read from.'
     case 'not_enrolled': return "That machine isn't enrolled."
     case 'unsupported': return 'Update reet on that machine to copy a setup to it.'
+    case 'platform': return 'Setup copies work on Linux and macOS machines. That one runs Windows.'
     case 'terminal_off': return 'Terminal access is off on that machine.'
     case 'locked': return 'That machine is locked.'
     case 'not_allowed': return "That machine doesn't allow setup changes. Run reet agent allow-apply on there to allow them."
@@ -152,6 +217,16 @@ export function copyButton(count: number): string {
   return `Copy to ${machinesLabel(count)}`
 }
 
+/** The key that tells one file of a read from another. */
+export function setupItemId(item: Pick<FleetSetupItem, 'agent' | 'kind' | 'name'>): string {
+  return `${item.agent}\u0000${item.kind}\u0000${item.name}`
+}
+
+/** The action that replaces Copy while the ticked files differ from the ones reviewed. */
+export function reviewAgainButton(count: number): string {
+  return `Review again with ${count} ${count === 1 ? 'file' : 'files'}`
+}
+
 /** One line for a machine's place in the batch. */
 export function setupMemberLabel(member: Pick<FleetSetupMember, 'state' | 'undoneAt'>): string {
   switch (member.state) {
@@ -167,6 +242,10 @@ export function setupMemberLabel(member: Pick<FleetSetupMember, 'state' | 'undon
 /** What a member's stored code or reason means, or '' when it says nothing. */
 export function setupMemberNote(member: Pick<FleetSetupMember, 'state' | 'code' | 'reason'>): string {
   if (member.state === 'excluded') return machineExcluded(member) || member.reason || ''
+  // Skipped after a lost answer: the machine could not be asked, so the copy may have finished there.
+  if (member.state === 'skipped' && (member.code === 'connection_lost' || member.code === 'timed_out')) {
+    return "reet couldn't reach that machine to check whether the copy finished. If it did, undo it there: run reet setup journals, then reet setup rollback --journal FILE."
+  }
   switch (member.code) {
     // Skipped: nothing reached the machine.
     case 'offline': return "That machine wasn't connected when its turn came, so nothing was changed on it."
@@ -244,6 +323,7 @@ export function setupErrorMessage(error: unknown, fallback: string): string {
   const { code, message } = (error ?? {}) as { code?: string; message?: string }
   switch (code) {
     case 'machine_not_found': return "That machine isn't enrolled."
+    case 'setup_platform': return 'Setup copies work on Linux and macOS machines. That one runs Windows.'
     case 'setup_unsupported': return 'That machine needs a newer reet, with terminal access on, for this. Update reet there and try again.'
     case 'setup_offline': return "That machine isn't connected. Try again when it reconnects."
     case 'setup_terminal_off': return 'Terminal access is off on that machine.'
@@ -261,6 +341,10 @@ export function setupErrorMessage(error: unknown, fallback: string): string {
     case 'setup_batch_duplicate': return 'A machine appears more than once in that copy.'
     case 'setup_batch_source_only': return 'Choose a machine other than the one the setup was read from.'
     case 'setup_batch_in_progress': return 'Another setup copy is still waiting or running. Finish or abandon it first.'
+    case 'setup_saved_exists': return message || 'A saved setup with that name already exists. Save over it, or choose another name.'
+    case 'setup_saved_limit': return 'You have 50 saved setups. Delete one to save another.'
+    case 'setup_saved_name': return 'Give the setup a name of up to 64 characters.'
+    case 'setup_saved_not_found': return "That saved setup doesn't exist any more."
     case 'setup_read_expired': return 'That review has expired. Read the source machine again.'
     case 'request_id_required': return "That copy couldn't be started. Try again."
     case 'setup_confirm_required': return 'Type copy to confirm. This copy lets agents do more without asking on at least one machine.'
@@ -272,7 +356,8 @@ export function setupErrorMessage(error: unknown, fallback: string): string {
     case 'setup_undo_done': return 'That copy was already undone.'
     case 'setup_undo_unavailable': return 'That machine has no applied copy to undo.'
     case 'setup_changed': return 'A file on that machine changed after the copy, so reet left it alone. Nothing was changed.'
-    case 'setup_no_journal': return "That machine no longer has the copy's journal, so it can't be undone from here."
+    case 'setup_undo_incomplete': return 'Some files on that machine could not be put back. Press Undo again to finish. If it keeps failing, run reet setup journals there.'
+    case 'setup_no_journal': return "That machine no longer has the copy's journal, so it can't be undone from here. A machine keeps a copy's undo files for 90 days."
   }
   return message || fallback
 }

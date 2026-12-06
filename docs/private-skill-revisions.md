@@ -11,11 +11,12 @@ identities; a rename or visibility change need not create a new library item.
 
 Private writes now accept optional `itemType`, `format` and `application` fields.
 The default `skill` retains its real `SKILL.md` contract and legacy retry
-fingerprints. `agent_definition` and `portable_settings` use their own bounded
-file/format validators and do not need a synthetic skill wrapper. Bundle type,
-format and application are immutable. Portable settings reuse the setup export
-allowlist, excluding credentials, executable hooks and unlisted fields. These
-types cannot be pinned to the legacy skill-only deployment adapter.
+fingerprints. `agent_definition` uses its own bounded file/format validator and
+does not need a synthetic skill wrapper. `portable_settings` is no longer
+accepted: a write with that type is refused, and a setup is saved from the Setups
+page instead. Items of that type stored earlier still list and delete. Bundle
+type, format and application are immutable. Typed items cannot be pinned to the
+legacy skill-only deployment adapter.
 
 `GET /api/v2/library` reports owned logical items, organisation and current
 complete content references. Explicit user uploads and completed, proven library

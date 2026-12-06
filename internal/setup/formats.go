@@ -1,7 +1,11 @@
 package setup
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
+	"sort"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -148,3 +152,127 @@ func stripJSONC(data []byte) ([]byte, error) {
 }
 
 func jsonSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+// keyOrder is the order the keys of one JSON object, and of the objects inside
+// it, were written in. Objects inside arrays are not tracked.
+type keyOrder struct {
+	keys     []string
+	children map[string]*keyOrder
+}
+
+func readKeyOrder(dec *json.Decoder) (*keyOrder, error) {
+	token, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	delim, ok := token.(json.Delim)
+	if !ok {
+		return nil, nil
+	}
+	if delim == '[' {
+		for dec.More() {
+			if _, err := readKeyOrder(dec); err != nil {
+				return nil, err
+			}
+		}
+		_, err := dec.Token()
+		return nil, err
+	}
+	order := &keyOrder{children: map[string]*keyOrder{}}
+	for dec.More() {
+		name, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, _ := name.(string)
+		child, err := readKeyOrder(dec)
+		if err != nil {
+			return nil, err
+		}
+		order.keys = append(order.keys, key)
+		order.children[key] = child
+	}
+	_, err = dec.Token()
+	return order, err
+}
+
+func writeOrdered(out *bytes.Buffer, value any, order *keyOrder) error {
+	object, ok := value.(map[string]any)
+	if !ok {
+		data, err := json.Marshal(value)
+		out.Write(data)
+		return err
+	}
+	var keys []string
+	seen := map[string]bool{}
+	if order != nil {
+		for _, key := range order.keys {
+			if _, present := object[key]; present && !seen[key] {
+				keys, seen[key] = append(keys, key), true
+			}
+		}
+	}
+	var added []string
+	for key := range object {
+		if !seen[key] {
+			added = append(added, key)
+		}
+	}
+	sort.Strings(added)
+	keys = append(keys, added...)
+	out.WriteByte('{')
+	for i, key := range keys {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		name, err := json.Marshal(key)
+		if err != nil {
+			return err
+		}
+		out.Write(name)
+		out.WriteByte(':')
+		var child *keyOrder
+		if order != nil {
+			child = order.children[key]
+		}
+		if err := writeOrdered(out, object[key], child); err != nil {
+			return err
+		}
+	}
+	out.WriteByte('}')
+	return nil
+}
+
+// orderedJSON writes content as indented JSON with the keys of every object in
+// the order original has them. Keys original lacks follow, sorted; keys only
+// original has are dropped; arrays are written as content has them. jsonc
+// original is read with its comments and trailing commas ignored, and none of
+// them is written back.
+func orderedJSON(original []byte, format string, content map[string]any) ([]byte, error) {
+	if _, err := parseSource(original, format); err != nil {
+		return nil, fmt.Errorf("read the file being merged into: %w", err)
+	}
+	clean := original
+	if format == "jsonc" {
+		var err error
+		if clean, err = stripJSONC(original); err != nil {
+			return nil, err
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(clean))
+	dec.UseNumber()
+	order, err := readKeyOrder(dec)
+	if err != nil && err != io.EOF {
+		return nil, fmt.Errorf("read the key order: %w", err)
+	}
+	var compact bytes.Buffer
+	if err := writeOrdered(&compact, content, order); err != nil {
+		return nil, fmt.Errorf("encode JSON restore content: %w", err)
+	}
+	var out bytes.Buffer
+	if err := json.Indent(&out, compact.Bytes(), "", "  "); err != nil {
+		return nil, err
+	}
+	out.WriteByte('\n')
+	return out.Bytes(), nil
+}

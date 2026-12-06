@@ -81,9 +81,9 @@ func TestSnapshotSelectionAppliesPolicyWithoutLeakingValues(t *testing.T) {
 		t.Fatalf("settings selection wrong: %+v", settings)
 	}
 	mcp := findSnapshotComponent(t, selection.Preview, "claude", "mcp")
-	if mcp.Declarations != 2 || mcp.SelectedDeclarations != 2 || !hasString(mcp.IncludedFields, "command") ||
+	if mcp.Declarations != 2 || mcp.SelectedDeclarations != 1 || !hasString(mcp.IncludedFields, "command") ||
 		!hasString(mcp.EncryptedFields, "env") || !hasString(mcp.EncryptedFields, "url") ||
-		!hasString(mcp.DeclarationNames, "local") || !hasString(mcp.DeclarationNames, "remote") {
+		!hasString(mcp.DeclarationNames, "local") || hasString(mcp.DeclarationNames, "remote") {
 		t.Fatalf("MCP selection wrong: %+v", mcp)
 	}
 
@@ -101,11 +101,10 @@ func TestSnapshotSelectionAppliesPolicyWithoutLeakingValues(t *testing.T) {
 		t.Fatalf("selected MCP content missing: %#v", mcpContent)
 	}
 	local, _ := mcpContent[0]["local"].(map[string]any)
-	remote, _ := mcpContent[0]["remote"].(map[string]any)
-	if local["command"] != "server" || remote["type"] != "http" {
-		t.Fatalf("allowed MCP fields missing: %#v", mcpContent[0])
+	if _, kept := mcpContent[0]["remote"]; kept || local["command"] != "server" {
+		t.Fatalf("allowed MCP fields missing, or a server without an address kept: %#v", mcpContent[0])
 	}
-	for _, declaration := range []map[string]any{local, remote} {
+	for _, declaration := range []map[string]any{local} {
 		for _, key := range []string{"env", "headers", "url"} {
 			if _, exists := declaration[key]; exists {
 				t.Fatalf("credential-bearing MCP field selected: %s", key)
@@ -220,5 +219,31 @@ func TestSnapshotPreviewOmitsUnsafeAndInvalidSources(t *testing.T) {
 		if strings.Contains(source.Path, ".claude.json") || strings.Contains(source.Path, "config.toml") {
 			t.Fatalf("unsafe source selected: %+v", source)
 		}
+	}
+}
+
+func TestMCPSelectionKeepsSwitchesAndDropsServersWithoutAnAddress(t *testing.T) {
+	object := map[string]any{"mcp": map[string]any{
+		"off":    map[string]any{"type": "local", "command": []any{"x"}, "enabled": false},
+		"remote": map[string]any{"type": "remote", "url": "https://mcp.example.test"},
+	}}
+	got := selectMCPContent(object, mcpExportPolicy("opencode", "include"), "opencode", false)
+	off, ok := got.content["off"].(map[string]any)
+	if !ok || off["enabled"] != false {
+		t.Fatalf("the switch was not kept: %+v", got.content)
+	}
+	if _, present := got.content["remote"]; present {
+		t.Fatalf("a server without an address was kept: %+v", got.content)
+	}
+	if got.incomplete != 1 {
+		t.Fatalf("incomplete = %d, want 1", got.incomplete)
+	}
+	with := selectMCPContent(object, mcpExportPolicy("opencode", "include"), "opencode", true)
+	remote, ok := with.content["remote"].(map[string]any)
+	if !ok || remote["url"] == nil {
+		t.Fatalf("the address was not kept with credentials: %+v", with.content)
+	}
+	if with.incomplete != 0 {
+		t.Fatalf("incomplete = %d, want 0", with.incomplete)
 	}
 }

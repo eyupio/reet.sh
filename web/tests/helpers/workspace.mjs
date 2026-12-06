@@ -52,6 +52,10 @@ export async function openWorkspace(browser, {width, height=812, theme='light', 
   if(path==='/api/v2/sync/skills')return json({machines:[],activity:[],work:noWork,active:0})
   if(path==='/api/v2/sync/candidates')return json({skills})
   if(path==='/api/v2/setup/fleet/batches/active')return json(null)
+  // No recent copies unless a test answers the route itself (setups.e2e.mjs, fleet-setup.e2e.mjs).
+  if(path==='/api/v2/setup/fleet/batches'&&route.request().method()==='GET')return json({batches:[]})
+  // No saved setups unless a test answers the route itself (fleet-setup.e2e.mjs).
+  if(path==='/api/v2/setup/saved'&&route.request().method()==='GET')return json({saved:[]})
   if(path==='/api/v2/setup/profiles')return json({profiles:[]})
   if(path==='/api/v2/hosting')return json(hosting)
   if(path==='/api/v2/skill-imports')return json({requests:[],capabilities:[]})

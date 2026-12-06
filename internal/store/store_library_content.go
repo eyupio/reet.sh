@@ -6,7 +6,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/eyupio/reet.sh/internal/setup"
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/skillimport"
 	"github.com/pelletier/go-toml/v2"
@@ -66,10 +65,6 @@ func validateTypedLibraryContent(in PrivateSkillWrite) (skillbundle.Manifest, er
 				return m, ErrPrivateSkillInvalid
 			}
 		default:
-			return m, ErrPrivateSkillInvalid
-		}
-	case LibrarySettings:
-		if strings.TrimPrefix(path.Ext(file.Path), ".") != in.Format || setup.ValidatePortableSettings(in.Application, in.Format, path.Base(file.Path), file.Data) != nil {
 			return m, ErrPrivateSkillInvalid
 		}
 	default:

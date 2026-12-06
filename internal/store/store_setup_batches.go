@@ -239,6 +239,40 @@ func (s *Store) ActiveSetupBatchFor(uid int64) (SetupBatch, bool, error) {
 	return batch, err == nil, err
 }
 
+// RecentSetupBatchesFor lists the person's setup batches of any state, newest
+// first, at most limit (and never more than 20), so a finished copy can be
+// found and undone from any browser.
+func (s *Store) RecentSetupBatchesFor(uid int64, limit int) ([]SetupBatch, error) {
+	if limit <= 0 || limit > 20 {
+		limit = 20
+	}
+	rows, err := s.db.Query(`SELECT id FROM setup_batches WHERE user_id=? ORDER BY created_at DESC,rowid DESC LIMIT ?`, uid, limit)
+	if err != nil {
+		return nil, err
+	}
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	out := make([]SetupBatch, 0, len(ids))
+	for _, id := range ids {
+		batch, err := loadSetupBatch(s.db, uid, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, batch)
+	}
+	return out, nil
+}
+
 // SetupBatchItems returns the copied items a batch holds, or
 // ErrSetupBatchContentGone once they were deleted.
 func (s *Store) SetupBatchItems(uid int64, batchID string) ([]byte, error) {
@@ -489,11 +523,19 @@ func (s *Store) AbandonSetupBatch(uid int64, batchID string) (SetupBatch, error)
 	return out, err
 }
 
+// skipSetupMembersSQL skips a batch's waiting and failed members with a code.
+// A member that failed on a lost connection or a timeout keeps its own code:
+// its copy may have been written, and the person is told to look on the
+// machine.
+const skipSetupMembersSQL = `UPDATE setup_batch_members SET
+	code=CASE WHEN state='failed' AND code IN ('connection_lost','timed_out') THEN code ELSE ? END,
+	state='skipped',updated_at=?
+	WHERE batch_id=? AND user_id=? AND state IN ('pending','failed')`
+
 // endSetupBatchTx abandons a batch: waiting and failed members are skipped
 // with code, and the copied text is deleted.
 func endSetupBatchTx(tx *sql.Tx, uid int64, batchID, code string) error {
-	if _, err := tx.Exec(`UPDATE setup_batch_members SET state='skipped',code=?,updated_at=?
-		WHERE batch_id=? AND user_id=? AND state IN ('pending','failed')`, code, now(), batchID, uid); err != nil {
+	if _, err := tx.Exec(skipSetupMembersSQL, code, now(), batchID, uid); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE setup_batches SET state='abandoned',updated_at=? WHERE id=? AND user_id=?`, now(), batchID, uid); err != nil {
@@ -586,7 +628,7 @@ func (s *Store) PurgeSetupBatchContent(at int64) (int, error) {
 				}
 			} else {
 				if active {
-					if _, err := tx.Exec(`UPDATE setup_batch_members SET state='skipped',code='expired',updated_at=? WHERE batch_id=? AND user_id=? AND state IN ('pending','failed')`, now(), e.id, e.uid); err != nil {
+					if _, err := tx.Exec(skipSetupMembersSQL, "expired", now(), e.id, e.uid); err != nil {
 						return err
 					}
 				}

@@ -2,7 +2,8 @@
   import Sentence from './Sentence.svelte'
   import type { Snippet } from 'svelte'
   import { tick, untrack } from 'svelte'
-  import { terminalControllerStatus, terminalMachines, readiness, type TerminalControllerStatus, type TerminalMachine } from './terminal/api'
+  import { savedFleetSetups, terminalControllerStatus, terminalMachines, readiness, type SavedFleetSetup, type TerminalControllerStatus, type TerminalMachine } from './terminal/api'
+  import { offeredSavedSetup, readyForMachineLine, savedSetupReviewLink } from './fleetSetup'
   import { controllerDetail } from './terminal/controllerStatus'
   import {
     updateSyncAgent,
@@ -109,6 +110,10 @@
     if (!wantedHost) return undefined
     return (snapshot?.agents ?? []).find((agent) => agent.host.toLowerCase() === wantedHost)
   })
+  // The saved setup offered to new machines, read when the restore step is first shown by a writer.
+  let offer = $state<SavedFleetSetup | undefined>()
+  let offerAsked = false
+  $effect(() => { if (!open || step !== 2 || !codes || offerAsked) return; offerAsked = true; savedFleetSetups().then((list) => { offer = offeredSavedSetup(list) }).catch(() => {}) })
   const latest = $derived(enrolledAgent ? latestRelease(enrolledAgent, snapshot?.releases) : null)
   const updateReady = $derived(!!enrolledAgent && !!snapshot && updateAvailable(enrolledAgent, snapshot.releases))
   const updateJob = $derived(enrolledAgent ? updateJobFor(snapshot?.updateJobs ?? snapshot?.jobs, enrolledAgent.id) : undefined)
@@ -387,8 +392,9 @@
         <header>
           <p class="eyebrow">Step 2 · Restore setup</p>
           <h3 tabindex="-1" bind:this={panelHeading}>Bring the machine's setup with you.</h3>
-          <p>Pull a setup profile from this server, fetch its encrypted snapshot, then restore it. Reet restores settings, skills and supported memory; it does not install the agent applications themselves.</p>
+          <p>Pull a setup profile from this server, fetch its encrypted snapshot, then restore it. reet restores settings and supported memory; your skills come from your library. It does not install the agent applications themselves.</p>
         </header>
+        {#if offer && enrolledAgent}<p class="hint" data-saved-offer>{readyForMachineLine(offer.name)}</p><a class="btn" href={savedSetupReviewLink(offer.id, enrolledAgent.id)}>Review and copy setup</a>{/if}
         {#if profiles.length === 0}
           <div class="empty-choice">
             <strong>No setups yet.</strong>

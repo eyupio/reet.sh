@@ -324,12 +324,14 @@
   })
   // A Factory session that has ended offers the pipeline's next stage, else a Factory session that is working now.
   // Auto-follow moves there on its own, but only from a session that was live while it was open here.
-  let followOn=$state(readFollow(typeof localStorage==='undefined'?undefined:localStorage)),followSeen='',followDismissed=$state('')
+  let followOn=$state(readFollow((()=>{try{return localStorage}catch{return undefined}})())),followSeen='',followDismissed=$state('')
   const sessionLive=(id:string)=>{const found=sessions.find(item=>item.id===id);return !!found&&!terminalClosed(found.state)}
   const follow=$derived(followTarget(selectedSession,factory,sessions,sessionLive))
   function setFollow(on:boolean){followOn=on;try{localStorage.setItem(FOLLOW_KEY,on?'1':'0')}catch{/* optional browser preference */}}
   function goFollow(){const item=follow&&sessions.find(row=>row.id===follow.id);if(item)chooseSession(item)}
   $effect(()=>{
+    // Only a session that ends while it is the one being watched is followed: any other selection clears the marker.
+    if(followSeen&&followSeen!==selectedSession)followSeen=''
     if(sessionLive(selectedSession)){followSeen=selectedSession;return}
     if(followOn&&follow&&followSeen===selectedSession)goFollow()
   })

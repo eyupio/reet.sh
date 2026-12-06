@@ -84,7 +84,7 @@
   let original = '', confirmClose = $state(false)
 
   // What defaults() last set, so a late favourites list can tell whether the person has chosen since.
-  let applied = { project: undefined as FolderProject | undefined, explicitAgent: '', tool: '', model: '', effort: '' }
+  let applied: { project: FolderProject | undefined; explicitAgent: string; tool: string; model: string; effort: string } | null = null
   function defaults(project?: FolderProject, explicitAgent = '') {
     const input = { explicitAgent, project, account: profile, availableAgents: enabled.map(a => a.id) }
     const favouriteDefault = favourites.find(f => f.agentDefault && f.tool === resolveLaunchDefaults(input).agent) ?? null
@@ -130,7 +130,7 @@
       else { agentId = machines[0]?.agentId ?? ''; defaults() }
       // The favourites arrive after this first paint. A new item takes their default then, unless the person has chosen since.
       void loaded.then(ok => {
-        if (!ok || tool !== applied.tool || model !== applied.model || effort !== applied.effort) return
+        if (!ok || !applied || tool !== applied.tool || model !== applied.model || effort !== applied.effort) return
         const untouched = original === initial()
         defaults(applied.project, applied.explicitAgent)
         if (untouched) original = initial()
@@ -276,8 +276,8 @@
     if (effort && !efforts.includes(effort) && !retainedNativeEffort) { message = 'Choose an effort offered by this machine, or Agent default.'; return }
     if (blocker) { message = blocker; return }
     busy = true; message = ''
-    // The composer has no control for the source, so a saved Cline chat keeps its own; only a new item, or one whose agent or chat choice changed, takes the account default.
-    const provider = draft && draft.tool === tool && draft.chat === true && rules.chat ? draft.provider ?? '' : launchSource(tool, rules.chat, machine?.capabilities, profile.defaultClineSource ?? '')
+    // The composer has no control for the source, so a saved Cline chat keeps its own; only a new item, or one whose machine, agent or chat choice changed, takes the account default.
+    const provider = draft && draft.agentId === agentId && draft.tool === tool && draft.chat === true && rules.chat ? draft.provider ?? '' : launchSource(tool, rules.chat, machine?.capabilities, profile.defaultClineSource ?? '')
     try {
       const saved = await saveDraft({ title: title.trim() || defaultTitle(prompt), prompt, idea, projectId: mode === 'project' ? projectId : '', agentId, dir, tool, model: model.trim(), effort, provider, ...cleanDraftOptions({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat, worktree, base, trust, yolo }), images, version: draft?.version ?? 0 }, draft?.id, AbortSignal.timeout(20_000))
       onsaved(saved)

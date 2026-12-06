@@ -139,35 +139,57 @@ try {
     await context.close()
   }
   // A favourite default that arrives after the composer has opened still sets a new item's agent, model and effort, unless the
-  // person has already chosen one of them.
-  for (const picked of [false, true]) {
+  // person has already chosen one of them. What they typed is never hidden by it, and an agent they chose gets its own favourite.
+  const lateFavourites = { version: 1, favourites: [{ tool: 'claude', model: 'opus', agentDefault: true, effort: 'high' }, { tool: 'codex', model: 'gpt-5.5', agentDefault: true, effort: 'high' }] }
+  async function lateWorkspace(entry = '/') {
     let arrive
     const arrives = new Promise(resolve => { arrive = resolve })
-    const favourites = { version: 1, favourites: [{ tool: 'claude', model: 'opus', agentDefault: true, effort: 'high' }] }
-    const { page, context } = await workspace(1440, 'light', false, '/', { '/api/v2/profile/model-favourites': async () => { await arrives; return favourites } })
-    await openComposer(page)
-    const composer = page.getByRole('dialog')
+    const app = await workspace(1440, 'light', false, '/', { '/api/v2/profile/model-favourites': async () => { await arrives; return lateFavourites } })
+    if (entry !== '/') await app.page.goto(new URL(entry, base).href)
+    await openComposer(app.page)
+    return { ...app, arrive, composer: app.page.getByRole('dialog') }
+  }
+  for (const variant of ['untouched', 'model picked', 'prompt typed', 'agent chosen']) {
+    const { page, context, composer, arrive } = await lateWorkspace()
     await expect(composer.getByLabel('Agent', { exact: true })).toHaveValue('claude')
     await expect(composer.getByRole('button', { name: 'Model: Agent default', exact: true })).toBeVisible()
-    if (picked) {
+    if (variant === 'model picked') {
       await composer.getByRole('button', { name: 'Model: Agent default', exact: true }).click()
       await page.getByRole('listbox', { name: 'Model' }).getByRole('option', { name: 'sonnet', exact: true }).click()
     }
+    if (variant === 'prompt typed') await composer.getByRole('textbox', { name: /^Prompt/ }).fill('Keep this thought')
+    if (variant === 'agent chosen') await composer.getByLabel('Agent', { exact: true }).selectOption('codex')
     arrive()
-    if (!picked) {
-      await expect(composer.getByRole('button', { name: 'Model: opus', exact: true })).toBeVisible()
-      await expect(composer.getByRole('button', { name: 'Effort: high', exact: true })).toBeVisible()
-      // A default the person never touched is not an unsaved change.
-      await composer.getByRole('button', { name: 'Cancel', exact: true }).click()
-      await expect(composer).toHaveCount(0)
-    } else {
+    if (variant === 'model picked') {
       // The list has landed once the picker shows opus starred; the person's own model and effort are still there.
       await composer.getByRole('button', { name: 'Model: sonnet', exact: true }).click()
       await expect(page.getByRole('button', { name: 'Unstar opus for Claude Code', exact: true })).toBeVisible()
       await page.keyboard.press('Escape')
       await expect(composer.getByRole('button', { name: 'Model: sonnet', exact: true })).toBeVisible()
       await expect(composer.getByRole('button', { name: 'Effort: Agent default', exact: true })).toBeVisible()
+    } else {
+      const [model, effort] = variant === 'agent chosen' ? ['gpt-5.5', 'high'] : ['opus', 'high']
+      await expect(composer.getByRole('button', { name: `Model: ${model}`, exact: true })).toBeVisible()
+      await expect(composer.getByRole('button', { name: `Effort: ${effort}`, exact: true })).toBeVisible()
+      await composer.getByRole('button', { name: 'Cancel', exact: true }).click()
+      if (variant === 'prompt typed' || variant === 'agent chosen') {
+        // A default the person never touched is not an unsaved change, but what they typed or chose still is.
+        await expect(composer.getByRole('alert')).toContainText('Discard your unsaved changes?')
+        await expect(composer).toBeVisible()
+      } else await expect(composer).toHaveCount(0)
     }
+    await context.close()
+  }
+  // A project the composer cannot find leaves it with no agent chosen; a favourite that arrives later must not pick one.
+  {
+    const { page, context, composer, arrive } = await lateWorkspace('/?project=gone')
+    await expect(composer.getByRole('button', { name: 'Model: Agent default', exact: true })).toBeVisible()
+    const landed = page.waitForResponse(response => response.url().includes('model-favourites'))
+    arrive()
+    await landed
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await expect(composer.getByRole('button', { name: 'Model: Agent default', exact: true })).toBeVisible()
+    await expect(composer.getByRole('button', { name: 'Effort: Agent default', exact: true })).toBeVisible()
     await context.close()
   }
   // Editing a saved Cline chat keeps the billing source it was saved with, wherever the account default points now and
@@ -202,6 +224,20 @@ try {
         await expect(edit).toHaveCount(0)
         expect(box.saves.at(-1)).toMatchObject({ tool: 'cline', chat: true, provider: 'cline-free' })
       }
+      await context.close()
+    }
+    // Moving a saved Cline chat to another machine is a change of where it starts, so the source follows that machine: none
+    // where it takes no source, and the account default where it does.
+    for (const [label, offersSources, expected] of [['a machine that takes no source', false, ''], ['a machine that takes sources', true, 'cline-free']]) {
+      const other = { ...machines[1], ready: true, capabilities: { ...caps, acpAgents: [clineChat], ...(offersSources ? { acpProvider: true } : {}) } }
+      const { page, context, box } = await workspace(1440, 'light', false, '/', profile, { drafts: [saved()], machines: [known[0], other] })
+      await page.getByRole('button', { name: 'Edit Trim the billing report', exact: true }).click()
+      const edit = page.getByRole('dialog')
+      await edit.getByLabel('Project', { exact: true }).selectOption('p3')
+      await edit.getByLabel('Agent', { exact: true }).selectOption('cline')
+      await edit.getByRole('button', { name: 'Save changes', exact: true }).click()
+      await expect(edit).toHaveCount(0)
+      expect(box.updates.at(-1), label).toMatchObject({ agentId: 'm2', tool: 'cline', chat: true, provider: expected })
       await context.close()
     }
   }

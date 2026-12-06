@@ -94,8 +94,13 @@ func TestACrewStageWithNoModelGetsItsAgentsFavouriteDefault(t *testing.T) {
 
 // An effort the agent cannot take is never applied, and the model still is:
 // the machine said it has no start options, the agent's chat does not list the
-// level, or the agent's chat has no effort setting at all.
+// level, or the agent's chat has no effort setting at all. The launch rule
+// (effortNotReported) is the gate: an effort it would drop is never put on a
+// stage, and one it says nothing of (a machine that describes no agent
+// options) is not put there either.
 func TestADefaultEffortTheAgentCannotTakeIsNotApplied(t *testing.T) {
+	// A machine that describes the agent's options and lists no thinking level among them.
+	described := effortCaps(true, terminalproto.ACPAgentOption{ID: "mode", Category: terminalproto.AgentOptionCollaborationMode, Values: []string{"build", "plan"}})
 	// A machine that lists thinking levels for Cline's chat all the same: the chat has no effort setting.
 	cline := effortCaps(true, levels("low", "medium", "high")...)
 	agents := []terminalproto.ACPAgent{{Tool: "cline", Adapter: "cline", State: "available", MinimumVersion: "3.0.74", Options: levels("low", "medium", "high")}}
@@ -105,12 +110,13 @@ func TestADefaultEffortTheAgentCannotTakeIsNotApplied(t *testing.T) {
 		caps         terminalproto.Capabilities
 		want         string
 	}{
-		"listed by the chat":            {"opencode", "medium", effortCaps(true, levels("low", "medium")...), "medium"},
-		"no level list: the start ones": {"opencode", "medium", effortCaps(true), "medium"},
-		"not listed by the chat":        {"opencode", "medium", effortCaps(true, levels("low", "high")...), ""},
-		"not a start level":             {"opencode", "xhigh", effortCaps(true), ""},
-		"no start options":              {"opencode", "medium", effortCaps(false, levels("low", "medium")...), ""},
-		"no chat effort setting":        {"cline", "high", cline, ""},
+		"listed by the chat":           {"opencode", "medium", effortCaps(true, levels("low", "medium")...), "medium"},
+		"options not described":        {"opencode", "medium", effortCaps(true), ""},
+		"described, no thinking level": {"opencode", "medium", described, ""},
+		"not listed by the chat":       {"opencode", "medium", effortCaps(true, levels("low", "high")...), ""},
+		"not a start level":            {"opencode", "xhigh", effortCaps(true), ""},
+		"no start options":             {"opencode", "medium", effortCaps(false, levels("low", "medium")...), ""},
+		"no chat effort setting":       {"cline", "high", cline, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := outcomeFixture(t)
@@ -119,6 +125,10 @@ func TestADefaultEffortTheAgentCannotTakeIsNotApplied(t *testing.T) {
 			st := planned(t, r, c.tool, OutcomeStageInput{Kind: "code"})[0]
 			if st.Model != "some/model" || st.Effort != c.want {
 				t.Fatalf("model %q effort %q, want some/model %q", st.Model, st.Effort, c.want)
+			}
+			// What the plan shows is what the start keeps.
+			if dropped, _ := r.s.effortNotReported(r.p.UserID, r.project.Host, c.tool, st.Effort); dropped {
+				t.Fatalf("the plan shows effort %q, which the start would drop", st.Effort)
 			}
 		})
 	}
@@ -209,5 +219,113 @@ func TestAStageStartsOnTheDefaultsItsPlanShowed(t *testing.T) {
 	asked := r.starter.asked()
 	if len(asked) != 1 || asked[0].Model != "cheap/coder" || asked[0].Effort != "medium" {
 		t.Fatalf("launches: %+v", asked)
+	}
+}
+
+// A crew member that names an agent and no model is still the stage's first
+// choice once the agent's favourite default is filled in, so the stage sent
+// back moves up a tier as it did before the default was filled.
+func TestASentBackCrewStageWithAFilledDefaultStillMovesUp(t *testing.T) {
+	r := outcomeFixture(t)
+	markDefault(t, r, "opencode", "cheap/coder", "")
+	markDefault(t, r, "claude", "big/claude", "")
+	if _, err := r.st.SetGafferCrewFor(r.p.UserID, store.GafferCrew{
+		Standard: store.GafferCrewTier{Tool: "opencode"},
+		Heavy:    store.GafferCrewTier{Tool: "claude", Backup: &store.GafferStageAgent{Tool: "opencode"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	in := r.in
+	in.Sessions = []OutcomeSession{{Title: "Export API", Prompt: "Add the CSV export endpoint with tests.", Stages: []OutcomeStageInput{{Kind: "code"}, {Kind: "test"}}}}
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := created.Sessions[0].Stages[0]; code.Tool != "opencode" || code.Model != "cheap/coder" {
+		t.Fatalf("the stage did not take its default: %+v", code)
+	}
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+	back, err := r.s.SendPipelineBack(r.p.UserID, created.ID, "a", "code", "The endpoint misses the header row.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, test := back.Sessions[0].Stages[0], back.Sessions[0].Stages[1]
+	if code.Tier != "heavy" || code.TierFrom != "standard" || code.Tool != "claude" || code.Model != "big/claude" {
+		t.Fatalf("the stage sent back was not moved up onto its heavy default: %+v", code)
+	}
+	if code.Backup == nil || code.Backup.Tool != "opencode" || code.Backup.Model != "cheap/coder" {
+		t.Fatalf("the heavy tier's backup does not name its default: %+v", code.Backup)
+	}
+	if test.Tier != "standard" || test.Model != "cheap/coder" {
+		t.Fatalf("a later stage moved too: %+v", test)
+	}
+}
+
+// A stage whose model a person chose is not the crew member's, however alike:
+// the crew with its defaults filled in is the only thing it is judged against.
+func TestAStageWithAModelOfItsOwnIsNotMovedUpEvenWithDefaultsFilled(t *testing.T) {
+	d := launchDefaults{favourites: []store.ModelFavourite{{Tool: "opencode", Model: "cheap/coder", AgentDefault: true}}}
+	crew := d.crew(store.GafferCrew{Standard: store.GafferCrewTier{Tool: "opencode"}, Heavy: store.GafferCrewTier{Tool: "opencode", Model: "strong/model"}})
+	for name, c := range map[string]struct {
+		model string
+		moved bool
+	}{
+		"the crew member with its default": {"cheap/coder", true},
+		"a model of its own":               {"my/pick", false},
+		"no model recorded":                {"", false},
+	} {
+		stage := store.GafferOutcomeStage{Kind: "code", Tier: "standard", FromCrew: true, Tool: "opencode", Model: c.model}
+		raiseTier(&stage, crew, true, false)
+		if moved := stage.Tier == "heavy"; moved != c.moved {
+			t.Errorf("%s: moved %v, want %v: %+v", name, moved, c.moved, stage)
+		}
+	}
+}
+
+// An agent chosen for a stage with no model, when a stage is changed or added
+// later, takes the agent's default as a planned stage does; a model or effort
+// the person names stays.
+func TestAStageEditedOrAddedWithNoModelTakesTheAgentsDefault(t *testing.T) {
+	r, o := stageOutcome(t, []store.GafferOutcomeStage{
+		{Kind: "code", Tool: "opencode", Model: "recorded/model", State: "running", SessionID: "s"},
+		{Kind: "review", Tool: "opencode", Model: "old/reviewer", State: "pending"},
+		{Kind: "pr", Tool: "opencode", Model: "pr/model", State: "pending"},
+	}, "following", 0)
+	r.reconnect(t, effortCaps(true, levels("low", "medium", "high")...))
+	markDefault(t, r, "opencode", "cheap/coder", "medium")
+	got, err := r.s.SetPipelineStage(r.p.UserID, o.ID, "a", 1, StageWorker{Tool: "opencode"}, o.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := stageAt(t, got, 1); st.Model != "cheap/coder" || st.Effort != "medium" {
+		t.Fatalf("a stage changed to an agent with no model: %+v", st)
+	}
+	got, err = r.s.SetPipelineStage(r.p.UserID, o.ID, "a", 1, StageWorker{Tool: "opencode", Model: "mine/model", Effort: "low"}, got.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := stageAt(t, got, 1); st.Model != "mine/model" || st.Effort != "low" {
+		t.Fatalf("a model and effort named were not kept: %+v", st)
+	}
+	// Stages the person did not touch are not rewritten.
+	if st := stageAt(t, got, 0); st.Model != "recorded/model" || st.Effort != "" {
+		t.Fatalf("the stage in hand was rewritten: %+v", st)
+	}
+	if st := stageAt(t, got, 2); st.Model != "pr/model" || st.Effort != "" {
+		t.Fatalf("a recorded model was rewritten: %+v", st)
+	}
+	r, o = stageOutcome(t, []store.GafferOutcomeStage{
+		{Kind: "code", Tool: "opencode", State: "running", SessionID: "s"},
+		{Kind: "pr", Tool: "opencode", State: "pending"},
+	}, "following", 0)
+	r.reconnect(t, effortCaps(true, levels("low", "medium", "high")...))
+	markDefault(t, r, "opencode", "cheap/coder", "medium")
+	got, err = r.s.AddPipelineStage(r.p.UserID, o.ID, "a", "review", StageWorker{Tool: "opencode"}, o.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := stageAt(t, got, 1); st.Kind != "review" || st.Model != "cheap/coder" || st.Effort != "medium" {
+		t.Fatalf("an added stage with no model: %+v", st)
 	}
 }

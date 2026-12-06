@@ -35,13 +35,47 @@ func nearestEffort(effort string, offered []string) string {
 	return ""
 }
 
+// effortSaid is what a machine's report says of an effort for an agent's chat.
+type effortSaid int
+
+const (
+	// effortUnsaid: nothing either way. A machine that has not reported, whose
+	// reet takes no start options, or that does not describe its agents'
+	// options, leaves it to its own refusal, handled when the start is answered.
+	effortUnsaid effortSaid = iota
+	// effortListed: the agent lists the level as a thinking level.
+	effortListed
+	// effortLacking: the agent's options are described and do not list it.
+	effortLacking
+)
+
+// reportedEffort reads a report of a machine's capabilities for the agent's
+// chat. When it is effortLacking, instead is the nearest lower level the agent
+// lists, or "" for the agent's default.
+func reportedEffort(caps terminalproto.Capabilities, tool, effort string) (said effortSaid, instead string) {
+	if !caps.ACP || !caps.ACPStartOptions || !caps.ACPAgentOptions {
+		return effortUnsaid, ""
+	}
+	chat, ok := caps.ChatAgent(tool)
+	if !ok {
+		// Not available as a chat at all: the start says why.
+		return effortUnsaid, ""
+	}
+	for _, option := range chat.Options {
+		if option.Category == terminalproto.AgentOptionThoughtLevel {
+			if slices.Contains(option.Values, effort) {
+				return effortListed, ""
+			}
+			return effortLacking, nearestEffort(effort, option.Values)
+		}
+	}
+	return effortLacking, ""
+}
+
 // effortNotReported reports whether the machine's last report of its
 // capabilities shows that the agent does not offer effort for a chat: it
 // describes the agent's options and lists no thought level, or not this one.
 // instead is the nearest lower level it lists, or "" for the agent's default.
-// A machine that has not reported, whose reet takes no start options, or that
-// does not describe its agents' options, says nothing either way; its
-// refusal, if it comes, is handled when the start is answered.
 func (s *Service) effortNotReported(uid int64, agentID, tool, effort string) (notOffered bool, instead string) {
 	if effort == "" {
 		return false, ""
@@ -55,29 +89,8 @@ func (s *Service) effortNotReported(uid int64, agentID, tool, effort string) (no
 	if err != nil {
 		return false, ""
 	}
-	caps := reported.Capabilities
-	if !caps.ACP {
-		return false, ""
-	}
-	// A machine whose reet takes no start options is too old to say: its own
-	// refusal, which tells the person to update it, stands.
-	if !caps.ACPStartOptions || !caps.ACPAgentOptions {
-		return false, ""
-	}
-	chat, ok := caps.ChatAgent(tool)
-	if !ok {
-		// Not available as a chat at all: the start says why.
-		return false, ""
-	}
-	for _, option := range chat.Options {
-		if option.Category == terminalproto.AgentOptionThoughtLevel {
-			if slices.Contains(option.Values, effort) {
-				return false, ""
-			}
-			return true, nearestEffort(effort, option.Values)
-		}
-	}
-	return true, ""
+	said, instead := reportedEffort(reported.Capabilities, tool, effort)
+	return said == effortLacking, instead
 }
 
 // dropStageEffort records on the stage in hand that its agent does not offer

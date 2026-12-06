@@ -14,13 +14,15 @@ import (
 // web/src/lib/models.ts). A stage made by the Factory page, a work order or an
 // MCP client names none of its own unless someone chose, so without this it ran
 // on the agent's own settings whatever the person had marked. What a stage
-// names always wins. The effort is filled only where the machine's last report
-// lists it for the agent's chat, as the browser offers none the machine did
-// not list: an older machine would refuse the start for it.
-
-// startEfforts are the levels a chat can be asked for when its agent describes
-// no thought-level setting: START_EFFORTS in web/src/lib/terminal/launchOptions.ts.
-var startEfforts = []string{"low", "medium", "high"}
+// names always wins.
+//
+// The server's rule is the browser's, with two differences. An effort is
+// filled only where the machine's last report lists it as a thinking level for
+// the agent's chat, so the launch rule (effortNotReported) never drops it and
+// a machine that describes no agent options is not sent one it may refuse. And
+// the browser leaves the effort empty for an agent whose catalogue says it
+// takes none in a terminal (OpenCode), where a chat of that agent can take one
+// and the server fills it.
 
 // launchDefaults is one account's favourites, the machine's last report and
 // the account's saved Cline source: everything the rule reads.
@@ -47,8 +49,9 @@ func (s *Service) launchDefaultsFor(uid int64, agentID string) (launchDefaults, 
 	return d, nil
 }
 
-// presetStages gives every stage of pieces the model and effort its agent's
-// default favourite carries, where the stage names none.
+// presetStages gives every stage of pieces, and the backups it can move to,
+// the model and effort its agent's default favourite carries, where they name
+// none.
 func (s *Service) presetStages(uid int64, agentID string, pieces []store.GafferOutcomeSession) error {
 	d, err := s.launchDefaultsFor(uid, agentID)
 	if err != nil {
@@ -56,11 +59,16 @@ func (s *Service) presetStages(uid int64, agentID string, pieces []store.GafferO
 	}
 	for i := range pieces {
 		for j := range pieces[i].Stages {
-			stage := &pieces[i].Stages[j]
-			stage.Model, stage.Effort = d.fill(stage.Tool, stage.Model, stage.Effort, stage.Provider)
+			d.preset(&pieces[i].Stages[j])
 		}
 	}
 	return nil
+}
+
+// preset is presetStages for one stage.
+func (d launchDefaults) preset(stage *store.GafferOutcomeStage) {
+	stage.Model, stage.Effort = d.fill(stage.Tool, stage.Model, stage.Effort, stage.Provider)
+	stage.Backup, stage.More = d.spares(stage.Backup, stage.More)
 }
 
 // fill is the model and effort a chat of tool starts on: the ones given, else
@@ -83,21 +91,45 @@ func (d launchDefaults) fill(tool, model, effort, provider string) (string, stri
 	return model, effort
 }
 
-// offersEffort reports whether the machine's last report shows that tool's
-// chat takes this effort at start. It is launchEfforts for a chat in
-// web/src/lib/terminal/launchOptions.ts.
+// offersEffort reports whether the machine's last report lists effort as a
+// thinking level of tool's chat: the one gate the launch rule uses, read the
+// same way, so what is filled is never dropped when the stage starts.
 func (d launchDefaults) offersEffort(tool, effort string) bool {
-	if effort == "" || effort == "default" || !terminalproto.ChatTakesEffort(tool) || !d.caps.ACPStartOptions {
+	if effort == "" || effort == "default" || !terminalproto.ChatTakesEffort(tool) {
 		return false
 	}
-	chat, ok := d.caps.ChatAgent(tool)
-	if !ok {
-		return false
+	said, _ := reportedEffort(d.caps, tool, effort)
+	return said == effortListed
+}
+
+// spares is a stage's backups with their defaults filled in, as copies: a
+// stage moved onto a backup starts on what the plan showed for it.
+func (d launchDefaults) spares(backup *store.GafferStageAgent, more []store.GafferStageAgent) (*store.GafferStageAgent, []store.GafferStageAgent) {
+	fill := func(a store.GafferStageAgent) store.GafferStageAgent {
+		a.Model, a.Effort = d.fill(a.Tool, a.Model, a.Effort, a.Provider)
+		return a
 	}
-	for _, option := range chat.Options {
-		if option.Category == terminalproto.AgentOptionThoughtLevel {
-			return slices.Contains(option.Values, effort)
+	if backup != nil {
+		one := fill(*backup)
+		backup = &one
+	}
+	if more != nil {
+		more = slices.Clone(more)
+		for i := range more {
+			more[i] = fill(more[i])
 		}
 	}
-	return slices.Contains(startEfforts, effort)
+	return backup, more
+}
+
+// crew is the saved crew as its stages start: each tier's first choice and
+// backups with the agent's defaults filled in. A stage is judged to be still
+// its tier's crew member against this (raiseTier), not against the crew as
+// saved, which names no model where the stage now has one.
+func (d launchDefaults) crew(c store.GafferCrew) store.GafferCrew {
+	for _, tier := range []*store.GafferCrewTier{&c.Light, &c.Standard, &c.Heavy} {
+		tier.Model, tier.Effort = d.fill(tier.Tool, tier.Model, tier.Effort, tier.Provider)
+		tier.Backup, tier.More = d.spares(tier.Backup, tier.More)
+	}
+	return c
 }

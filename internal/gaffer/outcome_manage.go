@@ -846,6 +846,9 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 	crew, crewErr := s.store.GafferCrewFor(uid)
 	if crewErr != nil {
 		crew = store.GafferCrew{}
+	} else if d, err := s.launchDefaultsFor(uid, o.AgentID); err == nil {
+		// The stage took its agent's default when it was planned, so the crew it is judged against does too.
+		crew = d.crew(crew)
 	}
 	found := false
 	var refused error

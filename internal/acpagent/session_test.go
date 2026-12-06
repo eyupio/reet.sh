@@ -672,7 +672,9 @@ func TestFakeACP(t *testing.T) {
 					update(session, "tool_call_update", map[string]any{"toolCallId": "call_run", "content": []map[string]any{{"type": "content", "content": map[string]string{"type": "text", "text": "checks passed"}}}})
 				}
 			case "ignore-cancel":
-				// Never answers the prompt and ignores session/cancel.
+				// Never answers the prompt and ignores session/cancel. The marker
+				// in its working directory says the prompt arrived.
+				_ = os.WriteFile(promptReceived, nil, 0o600)
 			case "steady-progress":
 				for i := 0; i < 10; i++ {
 					time.Sleep(30 * time.Millisecond)
@@ -818,6 +820,10 @@ func (e *events) text(text string) bool {
 }
 
 const testVersion = "1.19.5"
+
+// promptReceived is the file the ignore-cancel agent writes in its working
+// directory once it has the prompt.
+const promptReceived = "prompt-received"
 
 func options(t *testing.T, scenario, version string) (Options, *events) {
 	t.Helper()
@@ -1800,9 +1806,15 @@ func TestCancelIgnoredByTheAgentEndsTheChatAfterTheGracePeriod(t *testing.T) {
 	defer session.Close()
 	done := make(chan error, 1)
 	go func() { done <- session.Prompt(context.Background(), "start") }()
-	for deadline := time.Now().Add(5 * time.Second); !session.Working(); time.Sleep(10 * time.Millisecond) {
+	// Working is true before the prompt is written, and a Stop in that gap
+	// rightly withdraws the prompt instead of asking the agent to cancel it.
+	// Wait until the agent holds the prompt it is about to ignore.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(opts.Dir, promptReceived)); err == nil {
+			break
+		}
 		if time.Now().After(deadline) {
-			t.Fatal("the turn never started")
+			t.Fatal("the agent never received the prompt")
 		}
 	}
 	if err := session.Cancel(); err != nil {

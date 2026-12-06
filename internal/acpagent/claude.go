@@ -24,11 +24,10 @@ var ClaudeCandidate = Spec{
 	// Measured from claude-agent-acp 0.99.1 (2 November 2026). These are
 	// what the descriptor reports as the chat's controls. The effort values are
 	// the ones that adapter reported for its default model, and can differ for
-	// another model.
+	// another model. The adapter's fast and ultracode options are not listed:
+	// reet has no control for either.
 	Options: []terminalproto.ACPAgentOption{
 		{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"default", "low", "medium", "high", "xhigh", "max"}},
-		{ID: "fast", Category: terminalproto.AgentOptionModelConfig, Values: []string{"on", "off"}},
-		{ID: "ultracode", Category: terminalproto.AgentOptionModelConfig, Values: []string{"on", "off"}},
 	},
 	// Only the variables the probe and the adapter source show it reads.
 	// Credentials are forwarded, along with the two Claude Code variables an

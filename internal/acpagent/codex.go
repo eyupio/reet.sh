@@ -71,16 +71,14 @@ var CodexCandidate = Spec{
 	// "agent-full-access".
 	ChoosableModes: []string{"read-only", "workspace-write", "agent"},
 	// Measured from codex-acp 1.13.1 (2 November 2026); reasoning_effort was
-	// measured on 2.6.0 too (9 November), and the same ids are read in the 2.13.0
-	// source (fast-mode's category there is "speed"; this row only describes it
-	// and nothing offers it). These are what the descriptor reports
-	// as the chat's controls. The effort values depend on the model (probe
-	// report, "Codex parity probes"); the adapters measured on 9 November carry
-	// no effort in a model id.
+	// measured on 2.6.0 too (9 November), and the same id is read in the 2.13.0
+	// source. This is what the descriptor reports as the chat's controls. The
+	// effort values depend on the model (probe report, "Codex parity probes");
+	// the adapters measured on 9 November carry no effort in a model id. The
+	// adapter's collaboration_mode and fast-mode options are not listed: reet
+	// has no control for either.
 	Options: []terminalproto.ACPAgentOption{
-		{ID: "collaboration_mode", Category: terminalproto.AgentOptionCollaborationMode, Values: []string{"default", "plan"}},
 		{ID: "reasoning_effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"low", "medium", "high", "xhigh", "max", "ultra"}},
-		{ID: "fast-mode", Category: terminalproto.AgentOptionModelConfig, Values: []string{"off", "on"}},
 	},
 	// session/cancel ends a turn in about a second but leaves a running command
 	// alive (probe report, "Codex gates, re-run"). Stop therefore ends the chat

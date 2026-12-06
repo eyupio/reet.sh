@@ -108,7 +108,7 @@ below); it is off for every account until then.
 - **Thinking level.** The live control reads the levels from the session's own list. The Start dialog, which has no session yet,
   offers the levels the machine's descriptor lists; a start applies the chosen one and reads it back before any prompt, and is
   refused if the adapter does not confirm it. Which options exist depends
-  on the model. `fast` and `ultracode` are listed but not controlled.
+  on the model. The adapter's `fast` and `ultracode` options have no control, so the descriptor does not list them.
 - **History and reconnect.** The chat's transcript is kept by reet. A lost chat reconnects under the same session id by loading
   the adapter's stored conversation (the replay is dropped), and a closed one can continue with its history, in the same folder,
   machine and account only. A conversation the adapter never stored is refused with its own sentence.

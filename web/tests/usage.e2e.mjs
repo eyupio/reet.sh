@@ -279,9 +279,18 @@ try {
       await expect(rows.last().locator('[data-cost]')).toHaveCount(0)
       await expect(rows.last()).not.toContainText(/Reasoning|Cost|reported by the agent/)
       expect(await noSideways(page), `${width} ${theme}`).toBe(true)
-      // The cost line is as readable as the figures around it: at least 14 px, and in a token colour.
-      const line = await page.locator('[data-cost]').first().evaluate(el => ({ size: parseFloat(getComputedStyle(el).fontSize), colour: getComputedStyle(el).color, muted: getComputedStyle(document.documentElement).getPropertyValue('--muted').trim() }))
+      // The cost line is as readable as the figures around it: at least 14 px, and in the muted token colour the
+      // other figure lines use (--muted resolved through a probe, as the computed colour is not the raw token).
+      const line = await page.locator('[data-cost]').first().evaluate(el => {
+        const probe = document.createElement('span')
+        probe.style.color = 'var(--muted)'
+        document.body.append(probe)
+        const muted = getComputedStyle(probe).color
+        probe.remove()
+        return { size: parseFloat(getComputedStyle(el).fontSize), colour: getComputedStyle(el).color, muted }
+      })
       expect(line.size).toBeGreaterThanOrEqual(14)
+      expect(line.colour, `${width} ${theme}: the cost line is not in the --muted token`).toBe(line.muted)
       await page.screenshot({ path: `${shots}/cost-${width}-${theme}.png`, fullPage: true })
       expect(errors).toEqual([])
       await context.close()

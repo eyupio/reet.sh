@@ -10,7 +10,7 @@
   import AddMachineDialog from './AddMachineDialog.svelte'
   import { sameHost } from './contentReview'
   import { elapsed } from './time'
-  import { agentGroups, inventoryMachines } from './machines'
+  import { agentGroups, inventoryMachines, REMOVE_MACHINE_BODY } from './machines'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import MachineSkillImports from './MachineSkillImports.svelte'
   import { agoLabel } from './time'
@@ -112,7 +112,7 @@
     actionError = ''
     try {
       updateState(change.to ? await mergeMachines(change.from, change.to) : await forgetMachine(change.from))
-      notice = change.to ? `Reet, reports now belong to ${change.to}. Old names remain aliases; future scans update this machine.` : `Forgot ${change.from}. Installed files and library entries are unchanged; a future scan can report it again.`
+      notice = change.to ? `Reet, reports now belong to ${change.to}. Old names remain aliases; future scans update this machine.` : `Removed ${change.from}. Files on the machine are unchanged.`
       maintenanceFrom = ''
       maintenanceTo = ''
       await tick()
@@ -287,7 +287,7 @@
         <details class="maintenance">
           <summary>Server-only reports ({serverMachines.length})</summary>
           <p class="hint">These machines have checked in but have not reported any agents. A container that restarts can appear again under a new ID.</p>
-          <ul>{#each serverMachines as machine (machine.host)}{#each machine.groups as heartbeat (heartbeat.id)}<li><strong>{machine.host}</strong><p class="hint">{heartbeatStatus(heartbeat)} · <span title={when(heartbeat.scannedAt || heartbeat.lastSeen)}>{humanWhen(heartbeat.scannedAt || heartbeat.lastSeen)}</span></p>{#if canWrite}<button class="btn quiet" onclick={() => (machineChange = { from: machine.host })} disabled={busy}>Forget machine {machine.host}</button>{/if}</li>{/each}{/each}</ul>
+          <ul>{#each serverMachines as machine (machine.host)}{#each machine.groups as heartbeat (heartbeat.id)}<li><strong>{machine.host}</strong><p class="hint">{heartbeatStatus(heartbeat)} · <span title={when(heartbeat.scannedAt || heartbeat.lastSeen)}>{humanWhen(heartbeat.scannedAt || heartbeat.lastSeen)}</span></p>{#if canWrite}<button class="btn quiet" onclick={() => (machineChange = { from: machine.host })} disabled={busy}>Remove machine {machine.host}</button>{/if}</li>{/each}{/each}</ul>
         </details>
       {/if}
     </details>
@@ -305,9 +305,9 @@
 {/if}
 
 {#if machineChange}
-  <ConfirmDialog title={machineChange.to ? 'Combine or rename these reports?' : `Forget ${machineChange.from}?`}
-    body={machineChange.to ? `Move ${machineChange.from} into ${machineChange.to}. For matching agent/project groups, the most recent report is kept; distinct groups and saved references are preserved. Old names become aliases. Installed files and library entries are unchanged. Conflicting saved references block the whole change.` : 'Remove this machine’s reports and target references. Installed files and library entries stay. Snapshots used by other machines remain, and a future scan can report this machine again.'}
-    confirmLabel={machineChange.to ? 'Save machine identity' : 'Forget machine'} danger={!machineChange.to} onconfirm={changeMachine} oncancel={() => (machineChange = null)} />
+  <ConfirmDialog title={machineChange.to ? 'Combine or rename these reports?' : `Remove ${machineChange.from}?`}
+    body={machineChange.to ? `Move ${machineChange.from} into ${machineChange.to}. For matching agent/project groups, the most recent report is kept; distinct groups and saved references are preserved. Old names become aliases. Installed files and library entries are unchanged. Conflicting saved references block the whole change.` : REMOVE_MACHINE_BODY}
+    confirmLabel={machineChange.to ? 'Save machine identity' : 'Remove machine'} danger={!machineChange.to} onconfirm={changeMachine} oncancel={() => (machineChange = null)} />
 {/if}
 
 <FeedbackToast message={notice} resetKey={noticeId} actionLabel={noticeAction?.label ?? (noticeHref ? 'Open it' : undefined)}

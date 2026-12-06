@@ -1,0 +1,1 @@
+- **Remove machine and Revoke agree**: both end the machine's connection straight away.

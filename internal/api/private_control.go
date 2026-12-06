@@ -61,6 +61,10 @@ func (s *server) privateControl(w http.ResponseWriter, r *http.Request) {
 		refuseMachine(w, err)
 		return
 	}
+	if !s.tokenStillLive(r, uid, agent) {
+		writeErr(w, http.StatusForbidden, tokenRefusal)
+		return
+	}
 	w.Header().Set(terminalproto.FeatureHeader, privateControlFeatures)
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {

@@ -104,6 +104,10 @@ type AgentConfig struct {
 	acpProvider        bool
 	acpCommands        bool
 	acpPreviews        bool
+	acpToolDetails     bool
+	acpModelCatalogue  bool
+	acpUsage           bool
+	acpBackground      bool
 	acpAgentMode       bool
 	acpAgentOptions    bool
 	acpImages          bool
@@ -1141,6 +1145,10 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.acpProvider = terminalproto.SupportsACPProvider(advertised)
 	cfg.acpCommands = terminalproto.SupportsACPCommands(advertised)
 	cfg.acpPreviews = terminalproto.SupportsACPPreviews(advertised)
+	cfg.acpToolDetails = features.Has(terminalproto.ACPToolDetailsFeature)
+	cfg.acpModelCatalogue = features.Has(terminalproto.ACPModelCatalogueFeature)
+	cfg.acpUsage = features.Has(terminalproto.ACPUsageFeature)
+	cfg.acpBackground = features.Has(terminalproto.ACPBackgroundFeature)
 	cfg.acpAgentMode = terminalproto.SupportsACPAgentMode(advertised)
 	cfg.acpAgentOptions = terminalproto.SupportsACPAgentOptions(advertised)
 	cfg.acpAgentReattach = terminalproto.SupportsACPAgentReattach(advertised)
@@ -1279,6 +1287,18 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.acpPreviews {
 		features = append(features, terminalproto.ACPPreviewsFeature)
+	}
+	if cfg.acpToolDetails {
+		features = append(features, terminalproto.ACPToolDetailsFeature)
+	}
+	if cfg.acpModelCatalogue {
+		features = append(features, terminalproto.ACPModelCatalogueFeature)
+	}
+	if cfg.acpUsage {
+		features = append(features, terminalproto.ACPUsageFeature)
+	}
+	if cfg.acpBackground {
+		features = append(features, terminalproto.ACPBackgroundFeature)
 	}
 	if cfg.acpStartOptions {
 		features = append(features, terminalproto.ACPStartOptionsFeature)

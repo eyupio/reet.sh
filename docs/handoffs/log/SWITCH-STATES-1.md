@@ -1,8 +1,8 @@
-## SWITCH-STATES-1: switch warnings, desks refuse chats, interface marks, cut-short switches settle (2026-12-06)
+## SWITCH-STATES-1: switches settle and say what stops, presets reach every start, agents keep one name (2026-12-06)
 
 Follow-up to the agent compatibility audit (`docs/research/agent-compatibility-audit.md`, findings SW-12, SW-14, SW-17
-and SW-18), built after the audit's own pull request was merged. This entry is extended by the later commits on the
-same branch; the last of them lists everything the branch changed.
+and SW-18, then PRE-7, PRE-8 and PRE-16 (presets) and PAR-8, PRE-11, PRE-12 and PRE-13 (lists and names)), built after
+the audit's own pull request was merged, under the plan `docs/superpowers/plans/2026-12-05-agent-compatibility.md`.
 
 What changed.
 
@@ -33,6 +33,33 @@ What changed.
   adopts the row in `Peer.Receive` order (`adoptLateChat`, the same rule the observation loop applies later) when no
   earlier observation of that session waits, so the replay finds its ring. A chat event for a session nobody announced
   is still dropped. Nothing is added to the wire and the controller follows the machine through its existing reconcile.
+- **A saved prompt's agent, model and effort (PRE-7).** The launch bar and the backlog composer now apply them as the
+  Start dialog did, through the shared helpers `suggestedAgent` and `suggestedOptions` in
+  `web/src/lib/terminal/prompts.ts`: only what the person has not chosen, and an effort only where the agent offers it.
+  A restored backlog draft counts as all chosen. A Factory stage and an MCP start carry their own prompt text and read
+  no saved prompt.
+- **A thinking level the chat cannot take (PRE-8).** The Start dialog and the launch bar set it aside when they open in
+  Gaffer and put it back on the switch to the terminal, unless the person chose another meanwhile (`holdEffort`,
+  `web/src/lib/agentLaunch.ts`). The bar holds only a level it showed; a project default blanked on opening is not held.
+- **Starred defaults on the server (PRE-16).** One rule, `launchDefaults` in `internal/gaffer/outcome_defaults.go`,
+  fills a Factory stage that names no model with the favourite starred for its agent, and the effort saved beside it
+  only where the machine's last report lists it as a thinking level (`reportedEffort`). It runs when a plan is made, a
+  pipeline is added, a stage is changed or added (`SetPipelineStage`, `AddPipelineStage`, so MCP
+  `reet_set_pipeline_stage` too), on crew moves and send-back (`launchDefaults.crew`) and for backups. A model or effort
+  the stage names wins. The MCP argument texts, the Factory contract skill and `docs/factory.md`, `docs/gaffer-ai.md`
+  and `docs/agent-models.md` say so.
+- **One name per agent (PAR-8).** The library's Antigravity agent definition is stored as `antigravity`; `agy` is still
+  accepted on save, stored rows are migrated, and a replayed pre-upgrade request sent as `agy` gets its receipt. Cursor
+  is called "Cursor Agent", as the launch table names it, in the inventory, skill reach, support matrix, web labels and
+  three docs (`TestCursorHasOneNameEverywhere`).
+- **Model lists (PRE-11, PRE-12).** One sentence where a machine cannot list an agent's models ("reet can’t read this
+  agent’s models; showing suggestions."), and `fable` is suggested for Claude Code, from the captured help. PRE-11 is
+  not changed: each static effort list already equals the union of the measured per-model lists, and the live list
+  follows the model. `gpt-5-codex` stays: no measured source says it is gone.
+- **A Cline terminal session on a chosen source (PRE-13).** The launch's `provider` rides a terminal create behind the
+  new feature `terminal-provider-v1` (`--provider <id>`); the Start dialog offers Source for Cline's TUI, opening on the
+  saved default. An older machine refuses with "Update reet on that machine to use that option." The launch bar and the
+  backlog composer stay without a source for a terminal start, and a resume carries none.
 - **Usage claim.** A machine claims that it reports usage (`acpUsage`) only when its chats send both usage features,
   `acp-usage-v1` and `acp-usage-v2`.
 
@@ -40,4 +67,23 @@ Checked. Each change has a test seen to fail without it (the H4 fix round's test
 the code instead); the whole Go suite and the browser suites that list sessions or open the switch dialog passed on the
 tree of each task.
 
-Not checked. Nothing here ran against a real agent, a real tmux server stopped mid-switch, or a real reboot.
+Not checked. Nothing here ran against a real agent, a real tmux server stopped mid-switch, or a real reboot. Still open
+for the owner: the real-agent checks RC-1 to RC-13 of the plan, and whether the Cline TUI's `--provider` accepts `cline`
+and `cline-pass`.
+
+Limits, on purpose or for later.
+
+- Outcomes already in flight keep the model and effort they had: the fill runs only when a plan is made or a stage
+  changes. An outcome planned before the upgrade whose tier's crew names no model does not move up a tier on send-back
+  while a default is starred, and neither does a stage whose starred default (or the machine's listed efforts) changed
+  since it was planned.
+- The server fills a starred effort for an OpenCode chat when the machine lists it; the browser never preselects one for
+  OpenCode.
+- Where a default is starred there is no way left to ask for the agent's own model or effort. A machine that describes
+  no agent options gets the model but no effort. For Cline with a saved source, the omitted-model text does not hold for
+  MCP `reet_set_pipeline_stage`.
+- The setup adapter "Cursor Agent" detects the `cursor` command, `~/.cursor` and `.cursorrules`, while the launch
+  table's Cursor Agent is the `cursor-agent` binary: one name covers two things (owner to decide). A replay of a
+  pre-upgrade `agy` request sent as `antigravity` still conflicts.
+- Not built on purpose: D8, F3, F4 and F5, and the Claude Code part of E5 (each needs a real agent, or the owner chose
+  cost only). Still to do in a follow-up pull request: H7 (RUN-7, UP-6, UP-7) and H8 (PAR-7).

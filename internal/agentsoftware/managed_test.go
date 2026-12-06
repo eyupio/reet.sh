@@ -302,3 +302,27 @@ func TestRecoverManagedRemovesVersionsWithoutACurrentReceipt(t *testing.T) {
 		t.Fatalf("versions survived without a current receipt: %v", err)
 	}
 }
+
+// The managed binary is named after the tool it belongs to, so another tool's managed tree never answers with a file called opencode.
+func TestManagedBinaryIsNamedAfterItsTool(t *testing.T) {
+	home := t.TempDir()
+	if _, err := InstallStaged(home, "cline", "3.0.74", stagedFixture(t, "cline one")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallStaged(home, "cline", "3.0.75", stagedFixture(t, "cline two")); err != nil {
+		t.Fatal(err)
+	}
+	path, receipt, found, err := Current(home, "cline")
+	if err != nil || !found || receipt.Version != "3.0.75" || filepath.Base(path) != "cline" {
+		t.Fatalf("current: %q %+v %v %v", path, receipt, found, err)
+	}
+	if err := RecoverManaged(home, "cline"); err != nil {
+		t.Fatal(err)
+	}
+	if receipt, err := RollbackManaged(home, "cline"); err != nil || receipt.Version != "3.0.74" {
+		t.Fatalf("rollback: %+v %v", receipt, err)
+	}
+	if path, _, found, err := Current(home, "cline"); err != nil || !found || filepath.Base(path) != "cline" {
+		t.Fatalf("current after rollback: %q %v %v", path, found, err)
+	}
+}

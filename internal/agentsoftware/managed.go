@@ -90,7 +90,7 @@ func Current(home, tool string) (string, Receipt, bool, error) {
 	if _, found, err := readReceipt(filepath.Join(dir, "receipt.json")); err != nil || !found {
 		return "", receipt, false, ErrManagedBroken
 	}
-	path := filepath.Join(dir, "opencode")
+	path := filepath.Join(dir, tool)
 	info, err := os.Lstat(path)
 	invalid := err != nil || !info.Mode().IsRegular() || info.Size() != receipt.BinarySize
 	if invalid {
@@ -130,7 +130,7 @@ func InstallStaged(home, tool, version string, staged Staged) (Receipt, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Receipt{}, err
 	}
-	binary := filepath.Join(dir, "opencode")
+	binary := filepath.Join(dir, tool)
 	if err := copyVerified(staged.Path, binary, staged); err != nil {
 		return Receipt{}, err
 	}
@@ -183,7 +183,7 @@ func RollbackManaged(home, tool string) (Receipt, error) {
 	if !valid {
 		return Receipt{}, ErrNoRollback
 	}
-	if err := verifyFile(filepath.Join(dir, "opencode"), previous); err != nil {
+	if err := verifyFile(filepath.Join(dir, tool), previous); err != nil {
 		return Receipt{}, err
 	}
 	previous.Previous = current.Version
@@ -407,7 +407,8 @@ func verifyReceiptVersion(root string, receipt Receipt) error {
 	if _, found, err := readReceipt(filepath.Join(dir, "receipt.json")); err != nil || !found {
 		return ErrManagedBroken
 	}
-	return verifyFile(filepath.Join(dir, "opencode"), receipt)
+	// root is the tool's managed tree (see Root), so its last element is the tool, which names the binary.
+	return verifyFile(filepath.Join(dir, filepath.Base(root)), receipt)
 }
 
 func restorePrevious(root string, current Receipt) (Receipt, error) {
@@ -423,7 +424,7 @@ func restorePrevious(root string, current Receipt) (Receipt, error) {
 	if !valid {
 		return Receipt{}, ErrNoRollback
 	}
-	if err := verifyFile(filepath.Join(dir, "opencode"), previous); err != nil {
+	if err := verifyFile(filepath.Join(dir, filepath.Base(root)), previous); err != nil {
 		return Receipt{}, err
 	}
 	// The broken version is not kept as a rollback target.

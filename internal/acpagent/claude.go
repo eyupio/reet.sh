@@ -16,6 +16,7 @@ var ClaudeCandidate = Spec{
 	DisplayName:  "Claude Code",
 	ExpectedName: "@agentclientprotocol/claude-agent-acp",
 	MinVersion:   "0.99.1",
+	UpdateHint:   "The Gaffer chat runs through the claude-agent-acp adapter, and the version above is the adapter's, not the Claude CLI's. Update it on that machine with: npm install --global @agentclientprotocol/claude-agent-acp@0.99.1",
 	// default is the adapter's Manual mode, which asks before changes. From 0.101.0
 	// the adapter can start in auto; reet switches to default and refuses the chat
 	// unless the adapter confirms it.

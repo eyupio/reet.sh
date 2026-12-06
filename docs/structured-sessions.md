@@ -122,6 +122,8 @@ below); it is off for every account until then.
   `npm install --global @agentclientprotocol/claude-agent-acp@0.99.1`, but only when the machine itself reports the adapter
   missing. An adapter installed where reet's `PATH` does not reach it reads as missing too, in which case the command installs
   nothing new. An older connector that reports nothing, and an account whose chat is off, get no hint.
+- **A machine with an older adapter** (below 0.99.1) is still listed as available, because reet does not run the adapter to read its
+  version before a start. The start is refused with the version it found, the version needed and the same install command.
 - **The terminal launch** is a separate path with its own options (resume, YOLO, thinking level); see
   [launch requests](terminal-launch.md).
 

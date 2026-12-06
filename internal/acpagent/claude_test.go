@@ -246,3 +246,25 @@ func TestClaudeRefusedWhenTheSwitchToDefaultIsNotConfirmed(t *testing.T) {
 		t.Fatalf("err = %v, want the start-mode refusal", err)
 	}
 }
+
+// A Claude Code adapter below the floor is refused with the adapter's own name, the minimum and the one command that updates it,
+// because "Claude Code 0.99.1 is required" alone reads like the Claude CLI, whose versions are far higher.
+func TestClaudeRefusesAnOldAdapterWithItsInstallCommand(t *testing.T) {
+	opts, _ := options(t, "claudecode", "0.99.0")
+	opts.Agent = ClaudeCandidate
+	opts.BaseEnv = append(opts.BaseEnv, "HOME="+t.TempDir())
+	session, err := Start(context.Background(), opts)
+	if session != nil {
+		session.Close()
+		t.Fatal("started a chat on an adapter below the floor")
+	}
+	var refusal *VersionError
+	if !errors.As(err, &refusal) || refusal.Found != "0.99.0" || refusal.Required != "0.99.1" {
+		t.Fatalf("refusal: %v", err)
+	}
+	for _, want := range []string{"0.99.1 is required", "claude-agent-acp", "npm install --global @agentclientprotocol/claude-agent-acp@0.99.1"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the refusal %q does not say %q", err, want)
+		}
+	}
+}

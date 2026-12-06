@@ -44,6 +44,11 @@ latest model. A stage's session is marked **Factory**. A removed session keeps i
 These figures come from those agents’ local history, which can include work already counted in **Activity** or
 work done outside reet. OpenCode shows the cost it recorded. Cline shows its token counts.
 
+Both are read only on the machine the controller itself runs on, as the user the controller runs as. Another machine's
+OpenCode or Cline history is not read, and a chat there counts only through what it reported, in **Activity**. An
+OpenCode store whose layout this version of reet does not know is not shown as no usage: the card says it could not be
+read, and why.
+
 **Ollama Cloud activity** appears only when the controller has its own `OLLAMA_API_KEY`. It shows that account’s spend, requests and token totals for the provider’s own
 rolling window. The card shows the exact interval in UTC. That scope can include work outside this reet instance.
 
@@ -91,7 +96,8 @@ figure an agent reported, not a bill.
 ## Cline usage
 
 The **Cline usage** bookmark also opens the standalone history on the controller with all available UTC days.
-Both history views show input, output, cache-write and cache-read tokens and how many records were skipped.
+Both history views show input, output, cache-write and cache-read tokens and how many records were skipped. For
+Cline that count is of the selected period; a file that cannot be read has no date, so it is counted in every period.
 
 It reads the VS Code, Cursor and VSCodium extension task folders, plus `CLINE_DIR/data` (or `~/.cline/data`).
 `CLINE_DATA_DIR` replaces those defaults. It tolerates missing folders, truncated sessions and malformed files, and

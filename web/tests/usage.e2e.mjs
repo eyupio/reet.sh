@@ -51,12 +51,12 @@ function figures(from, to, { since = now - 20 * day, more = false } = {}) {
   }
 }
 
-async function open({ width = 1440, height = 900, touch = false, theme = 'light', machines = [machine('a1', 'studio'), machine('a2', 'laptop')], plans = { a1: accounts([claudePlan, codexKey, opencodePlan, copilotPlan, agyPlan, clinePlan, ollamaPlan]), a2: accounts([]) }, usage = (from, to) => figures(from, to), scale } = {}) {
+async function open({ width = 1440, height = 900, touch = false, theme = 'light', machines = [machine('a1', 'studio'), machine('a2', 'laptop')], plans = { a1: accounts([claudePlan, codexKey, opencodePlan, copilotPlan, agyPlan, clinePlan, ollamaPlan]), a2: accounts([]) }, usage = (from, to) => figures(from, to), opencode = () => opencodeUsage, scale } = {}) {
   const asked = [], reads = [], sourceReads = []
   const opened = await openWorkspace(browser, { width, height, touch, theme, scale, terminalStatus: active, terminalMachines: machines, sessionFocus: false, routes: {
     '/api/v2/usage': request => { const q = new URL(request.url()).searchParams, from = Number(q.get('from')), to = Number(q.get('to')); const by = q.get('by'); asked.push({ from, to, by }); return usage(from, to, asked.length, by) },
     '/api/v2/ollama/usage': request => ollama(new URL(request.url()).searchParams.get('range')),
-    '/api/v2/usage/opencode': request => { sourceReads.push({ tool: 'opencode', query: new URL(request.url()).search }); return opencodeUsage },
+    '/api/v2/usage/opencode': request => { sourceReads.push({ tool: 'opencode', query: new URL(request.url()).search }); return opencode() },
     '/api/v2/usage/cline': request => {
       sourceReads.push({ tool: 'cline', query: new URL(request.url()).search })
       return { directories: ['/home/sam/.cline/data'], from: '2026-11-27', to: '2026-11-27', skipped: 0, tasks: 1, totals: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, total: 110 }, days: [], models: [] }
@@ -161,6 +161,23 @@ try {
     expect(state.unexpected).toEqual([])
     expect(errors).toEqual([])
     await context.close()
+  }
+
+  if (run('opencode store')) {
+    // A store whose layout this version does not read is unreadable, with the reason; it is not shown as no usage.
+    const { page, context } = await open({ opencode: () => ({ status: 500, json: { error: 'opencode usage could not be read: the store has no message table this version of reet reads', code: 'opencode_store_unreadable' } }) })
+    await page.goto(`${base}/usage`)
+    await page.getByRole('button', { name: 'Sources', exact: true }).click()
+    const local = page.locator('[data-opencode-usage]')
+    await expect(local.getByRole('alert').locator('p')).toHaveText('opencode usage could not be read: the store has no message table this version of reet reads.')
+    await expect(local).not.toContainText('No OpenCode usage was found')
+    await context.close()
+    // Any other failure says what it always did.
+    const other = await open({ opencode: () => ({ status: 500, json: { error: 'opencode usage could not be read' } }) })
+    await other.page.goto(`${base}/usage`)
+    await other.page.getByRole('button', { name: 'Sources', exact: true }).click()
+    await expect(other.page.locator('[data-opencode-usage]').getByRole('alert').locator('p')).toHaveText('opencode usage could not be read.')
+    await other.context.close()
   }
 
   if (run('sentences')) {

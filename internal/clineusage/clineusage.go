@@ -47,7 +47,9 @@ type Model struct {
 	Totals
 }
 
-// Report is everything the page draws.
+// Report is everything the page draws. Skipped counts records that could not be
+// counted: with a period, the ones dated in it plus those with no date, which
+// belong to every period.
 type Report struct {
 	Directories []string `json:"directories"`
 	Tasks       int      `json:"tasks"`
@@ -175,7 +177,16 @@ func (c *collector) add(at int64, model string, input, output, cacheWrite, cache
 	return true
 }
 
+// skip counts a record that could not be read and has no date, so it belongs to every period.
 func (c *collector) skip() { c.report.Skipped++ }
+
+// skipAt counts a skipped record that has a date only when the date is in the selected period.
+func (c *collector) skipAt(at int64) {
+	if at > 0 && c.to > 0 && (at < c.from || at >= c.to) {
+		return
+	}
+	c.skip()
+}
 
 func (c *collector) finish() {
 	dates := make([]string, 0, len(c.days))

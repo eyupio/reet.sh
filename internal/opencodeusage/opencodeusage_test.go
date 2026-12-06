@@ -2,6 +2,7 @@ package opencodeusage
 
 import (
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -265,13 +266,35 @@ func TestReadUsesTheVersionTwoMessageTable(t *testing.T) {
 	}
 }
 
-func TestReadWithoutAMessageTableIsEmpty(t *testing.T) {
+// A store with tables but none this reader knows is a layout it cannot read, which is not the same as no usage.
+func TestReadOfAStoreWithAnUnknownLayoutIsNotReadable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "opencode.db")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`create table session (id text)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	got, err := Read(path)
+	if !errors.Is(err, ErrUnknownLayout) {
+		t.Fatalf("an unknown layout read as %+v, %v; want ErrUnknownLayout", got, err)
+	}
+	if _, err := Collect(env(map[string]string{"OPENCODE_DATA_DIR": filepath.Dir(path)})); !errors.Is(err, ErrUnknownLayout) {
+		t.Fatalf("Collect: %v", err)
+	}
+}
+
+// A store opencode has made but not yet written anything to has no tables, and no usage.
+func TestReadOfAStoreWithNoTablesIsEmpty(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`pragma user_version = 1`); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()

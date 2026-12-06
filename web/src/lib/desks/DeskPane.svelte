@@ -33,7 +33,7 @@
     busy?: boolean
     /** The last refusal, in the route's words, when it has no state of its own. */
     error?: string
-    /** The agent's own resume is on offer (the Sessions screen's `canContinue`). */
+    /** The agent's own resume is on offer (`continuationFor`, the rule the Sessions screen uses). */
     canContinue?: boolean
     /** That resume is a chat's history, which opens in Sessions. */
     continueChat?: boolean

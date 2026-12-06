@@ -664,8 +664,9 @@
     const s = p.session ? sessionById.get(p.session) : undefined
     return s ? continuationFor(s, machineById.get(p.host), []) : null
   }
-  // One request id per pane and the session it continues, kept until the pane holds the new session: a create that timed
-  // out and is pressed again asks about the same start, so it can never start a second agent session.
+  // One request id per pane and the session it continues, kept until the pane holds the new session (or the chat is
+  // started): a create that timed out and is pressed again asks about the same start, so it can never start a second agent
+  // session. A stated refusal drops it, since it started nothing.
   const continueIds = new Map<string, { from: string; id: string }>()
   async function continuePane(pid: string) {
     const mine = auto, found = paneById(pid)
@@ -688,6 +689,9 @@
       if (!op || op.from !== s.id) { op = { from: s.id, id: crypto.randomUUID() }; continueIds.set(pid, op) }
       const title = cleanName(s.title || found.pane.name || agentName(s.tool))
       const created = await createTerminal(s.agentId, op.id, title, 100, 30, AbortSignal.timeout(next.chat ? 60000 : 15000), next.launch)
+      // The machine refuses a conversation already open as a chat after the controller reserved the row, and the controller answers
+      // that row, closed, with 200: nothing started, so the pane says so and the next press asks afresh.
+      if (next.chat && terminalClosed(created.state)) { continueIds.delete(pid); setFailure(pid, { message: 'That conversation is already open as a chat.', resume: true }); return }
       fresh = [...fresh.filter(x => x.id !== created.id), created]
       onrefresh()
       if (next.chat) { continueIds.delete(pid); notice = `“${title}” continued as a chat, which a desk pane can't show. It is in Sessions.`; return }
@@ -698,6 +702,9 @@
       continueIds.delete(pid)
       await mine.flush()
     } catch (e) {
+      // A stated refusal of this request started nothing, so the next press is a new request; an uncertain failure may have
+      // started the session, so its request id is kept and asked about again.
+      if (e instanceof TerminalError && [400, 401, 403, 409, 422].includes(e.status)) continueIds.delete(pid)
       if (e instanceof TerminalError && e.status === 401) { onsignedout(e); return }
       // A session limit is the limit card, whose Try again continues again.
       if (e instanceof TerminalError && atLimit(e)) { setFailure(pid, { kind: limitKind(found.pane.host), resume: true }); return }

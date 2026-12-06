@@ -81,7 +81,7 @@ func newGM6Harness(t *testing.T) *gm6Harness {
 		t.Fatal(err)
 	}
 	h.uid = u.ID
-	h.agent, h.secret, err = h.st.EnrollSyncAgent(h.uid, "Synthetic worker machine", "test")
+	h.agent, h.secret, err = h.st.EnrollSyncAgentVia(h.uid, "Synthetic worker machine", "test", "", store.EnrolledByCode)
 	if err != nil {
 		t.Fatal(err)
 	}

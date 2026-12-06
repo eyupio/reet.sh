@@ -387,12 +387,17 @@ long gone, and `compact: true` leaves out each environment's per-skill content r
 ## Machines
 
 `reet_list_machines` says which of your machines are up. It lists one row for each enrolled machine: `id`, `name`,
-`online` (connected to this controller now), `locked`, `paused`, `terminal_access`, `version`, `commit`, `last_seen`,
-`live_sessions` (sessions on it not yet closed; none for a read-only account) and `health`, the machine's last
-report when the controller holds one: `cpu_percent`, `memory_used_percent`, `disk_free_bytes`, `uptime_seconds`,
-`fresh` and `age_ms`. `read_at` is the controller's clock at the read. It is what the Machines page shows: no
+`online` (control connection to this controller now), `locked`, `paused`, `terminal_access`, `version`, `commit`, `last_seen`,
+`live_sessions` (sessions on it not yet closed; none for a read-only account), `aliases` (names merged into it),
+`enrolled_via` (`code`, `session`, `token` or `open`), `sync` (`online`, polled in the last five minutes; `state`;
+`failed`, how many skills failed), `tools` (agents found on the machine), `chat_tools` (those with a chat adapter
+available) and `health`, the machine's last report when the controller holds one: `cpu_percent`,
+`memory_used_percent`, `disk_free_bytes`, `uptime_seconds`, `fresh` and `age_ms`. `read_at` is the controller's clock at the read. It is what the Machines page shows: no
 machine is asked anything, and no path, command or session text is included. It is available to every connection,
 and changes nothing.
+
+`reet_merge_machines` merges the name `from` into `to`. When `to` is a name no machine or report has, it renames
+`from` instead and the answer says `rename: true`; a dry run says so too. `from` must be a name that exists.
 
 ## Active, Archived and Delete
 
@@ -435,7 +440,8 @@ receipts with the report, and pins always go with it. A merge has no `force`: it
 refuses a report that holds private skill pins (`environment_has_pins`) or ownership
 receipts (`environment_has_receipts`) with a 409, and its dry run reports the same
 refusal. Pins, previews and receipts themselves are not available through MCP. Owner
-settings can prune empty `reet-server` reports older than a chosen number of days.
+settings prune empty `reet-server` reports after one day unless an administrator sets another number
+of days, or 0 to keep them.
 Local skills can be added to personal lists only; shared or published lists return
 `local_skill_not_allowed_in_list`. Ambiguous display names return
 `ambiguous_skill_id` with the exact candidate IDs.

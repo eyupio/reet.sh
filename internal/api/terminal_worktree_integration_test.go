@@ -271,7 +271,7 @@ func TestTerminalPrivateWorktreeStartsTheRecordedAgentInItsOwnWorktree(t *testin
 	public := httptest.NewServer(srv)
 	defer public.Close()
 	srv.s.publicURL = public.URL
-	oldAgent, oldSecret, err := st.EnrollSyncAgent(uid, "old-desktop", "test")
+	oldAgent, oldSecret, err := st.EnrollSyncAgentVia(uid, "old-desktop", "test", "", store.EnrolledByCode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -607,11 +607,11 @@ func TestTerminalPrivateBrowseAndBranches(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	uid, _ := st.DefaultOwner()
-	agent, secret, err := st.EnrollSyncAgent(uid, "studio", "test")
+	agent, secret, err := st.EnrollSyncAgentVia(uid, "studio", "test", "", store.EnrolledByCode)
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldAgent, oldSecret, err := st.EnrollSyncAgent(uid, "old-desktop", "test")
+	oldAgent, oldSecret, err := st.EnrollSyncAgentVia(uid, "old-desktop", "test", "", store.EnrolledByCode)
 	if err != nil {
 		t.Fatal(err)
 	}

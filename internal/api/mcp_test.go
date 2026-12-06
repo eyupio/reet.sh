@@ -11,6 +11,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/ref"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/store/storetest"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -513,6 +515,31 @@ func TestMCPLocalSkillsAndMachineCleanup(t *testing.T) {
 			if failed, text = call("reet_list_environments", map[string]any{"host": "renamed-box"}); failed || !strings.Contains(text, `"total_count":0`) {
 				t.Fatalf("merged host still listed: %s", text)
 			}
+
+			// A name no report has is a rename; a name no report has as the source is not.
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "ghost-box", "to": "main-box"}); !failed || !strings.Contains(text, "No machine or report is called ghost-box. Use reet_list_machines or reet_list_environments to find exact names.") {
+				t.Fatalf("unknown from: %s", text)
+			}
+			// A name written in another case, or another name of a machine, is a merge.
+			imp("other-box")
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "other-box", "to": "MAIN-BOX"}); failed || !strings.Contains(text, `"rename":false`) {
+				t.Fatalf("a different case of a known name is a merge: %s", text)
+			}
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "other-box", "to": "renamed-box"}); failed || !strings.Contains(text, `"rename":false`) {
+				t.Fatalf("an alias of a machine is a merge: %s", text)
+			}
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "other-box", "to": "Renamed-Box"}); failed || !strings.Contains(text, `"rename":false`) {
+				t.Fatalf("an alias in another case is a merge: %s", text)
+			}
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "main-box", "to": "fresh-name"}); failed || !strings.Contains(text, `"rename":true`) || !strings.Contains(text, `"applied":false`) || !strings.Contains(text, `"dry_run":true`) {
+				t.Fatalf("rename dry run: %s", text)
+			}
+			if failed, text = call("reet_merge_machines", map[string]any{"from": "main-box", "to": "fresh-name", "confirm": true}); failed || !strings.Contains(text, `"rename":true`) || !strings.Contains(text, `"applied":true`) {
+				t.Fatalf("rename: %s", text)
+			}
+			if failed, text = call("reet_list_environments", map[string]any{"host": "fresh-name"}); failed || strings.Contains(text, `"total_count":0`) {
+				t.Fatalf("renamed host not listed: %s", text)
+			}
 		})
 	}
 }
@@ -528,5 +555,31 @@ func TestMCPMachineToolsNeedWriteScope(t *testing.T) {
 		if tool.Name == "reet_forget_machine" || tool.Name == "reet_merge_machines" {
 			t.Fatalf("read-only connection exposes %s", tool.Name)
 		}
+	}
+}
+
+func TestMCPAgentChoicesAreTheChatAgents(t *testing.T) {
+	var tools []struct {
+		Name        string `json:"name"`
+		InputSchema struct {
+			Properties map[string]struct {
+				Enum []string `json:"enum"`
+			} `json:"properties"`
+		} `json:"inputSchema"`
+	}
+	if err := json.Unmarshal(mcpToolJSON, &tools); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, tool := range tools {
+		if tool.Name == "reet_check_work_order" || tool.Name == "reet_start_outcome" || tool.Name == "reet_set_pipeline_stage" {
+			seen++
+			if got := tool.InputSchema.Properties["agent"].Enum; !slices.Equal(got, terminalproto.ReviewedChatTools()) {
+				t.Errorf("%s offers %v", tool.Name, got)
+			}
+		}
+	}
+	if seen != 3 {
+		t.Fatalf("tools found: %d", seen)
 	}
 }

@@ -176,6 +176,12 @@ test('lists accept shelf IDs and machine cleanup is a dry run until confirmed', 
   await assert.rejects(call(client, 'forget_machine', { host: 'laptop', confirm: true }), /still lists 3 skills/);
   await assert.rejects(call(client, 'forget_machine', { host: 'no-such-host' }), /No environments/);
   await assert.rejects(call(client, 'merge_machines', { from: 'laptop', to: 'laptop' }), /different/);
+  await assert.rejects(call(client, 'merge_machines', { from: 'no-such-host', to: 'laptop' }), /No machine or report is called no-such-host/);
+  const rename = await call(client, 'merge_machines', { from: 'laptop', to: 'a-new-name' });
+  assert.equal(rename.rename, true);
+  assert.equal(rename.applied, false);
+  // A known name in another case is a merge, not a rename.
+  assert.equal((await call(client, 'merge_machines', { from: 'laptop', to: 'DESKTOP' })).rename, false);
   assert.equal((await call(client, 'list_environments', { host: 'laptop' })).items.length, 1);
 });
 

@@ -4,6 +4,7 @@
   import { onMount } from 'svelte'
   import { getGafferCrew, listGafferPathways, listModelFavourites, type GafferCrew, type GafferOutcome, type Pathway } from '../api'
   import { chatToolName, machineModels, structuredAgent, terminalMachines, type TerminalMachine } from '../terminal/api'
+  import { CHAT_AGENTS } from '../catalogue'
   import WorkspaceDialog from '../terminal/WorkspaceDialog.svelte'
   import GafferModelSelect from '../GafferModelSelect.svelte'
   import { CREW_TIERS, DEFAULT_STAGES, STAGES, cleanCriteria, criteriaBlocker, defaultTier, partsBlocker, stagePlan, tierLabel, stageParts, stageTakesParts, withNewPart, withPart, withoutParts, withReportedEfforts, type Crew, type CrewSpare, type StagePart } from '../gafferOutcome'
@@ -20,7 +21,6 @@
   let { record, proposals, busy = false, error = '', oncancel, onconfirm }: {
     record: GafferOutcome; proposals: Proposal[]; busy?: boolean; /** Why the last approval was refused. */ error?: string; oncancel: () => void; /** `pathway` is the pathway every added pipeline follows, or '' for the stages shown. */ onconfirm: (pipelines: AddedPipeline[], pathway: string) => void
   } = $props()
-  const CHAT_TOOLS = ['claude', 'codex', 'opencode', 'cline', 'antigravity']
   const life = new AbortController()
   // The pathway the added pipelines follow, or '' for the stages and crew chosen here. It starts on the one the outcome's
   // first pipeline used, while that one can still start.
@@ -34,7 +34,7 @@
   let main = $state<Record<string, Who>>({}), crews = $state<Record<string, Crew>>({})
   const known = $derived(!!machine?.capabilities)
   const tools = $derived.by(() => {
-    const found = machine ? CHAT_TOOLS.filter(id => structuredAgent(machine!.capabilities, id)) : []
+    const found = machine ? CHAT_AGENTS.filter(id => structuredAgent(machine!.capabilities, id)) : []
     // When the machine's report is known, only the agents it offers are listed: silence about the outcome's own agent
     // leaves it out rather than bringing it back. When the report is not known, every saved crew agent is offered too.
     const kept = known ? (found.includes(record.tool) ? [record.tool] : []) : [record.tool]

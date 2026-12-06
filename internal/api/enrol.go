@@ -111,6 +111,44 @@ func machineRoute(r *http.Request) bool {
 	return pattern != ""
 }
 
+// tokenRefusal is what a machine enrolled with a personal token is told on a
+// private connection when it did not send a live one.
+const tokenRefusal = "This machine was enrolled with a personal token that was not sent or is no longer valid. Run reet agent enroll --again on it with a code from Machines, Add a machine."
+
+// tokenStillLive reports whether a machine may use a private connection. One
+// enrolled with a personal token must send a live token of its account;
+// machines enrolled by code or by a signed-in browser, and any machine when
+// the instance does not use accounts, are not asked for one.
+func (s *server) tokenStillLive(r *http.Request, uid int64, a store.SyncAgent) bool {
+	if s.authMode != AuthAccounts || a.EnrolledVia != store.EnrolledByToken {
+		return true
+	}
+	tok := requestToken(r)
+	if tok == "" {
+		return false
+	}
+	u, ok, err := s.st.APITokenUser(auth.HashToken(tok), time.Now().UnixMilli())
+	return err == nil && ok && u.ID == uid
+}
+
+// cutTokenMachines ends the live connections of every machine of the account
+// that was enrolled with a personal token, so each one reconnects and sends
+// its token again.
+func (s *server) cutTokenMachines(uid int64) {
+	if s.terminals == nil {
+		return
+	}
+	agents, err := s.st.SyncAgentsFor(uid)
+	if err != nil {
+		return
+	}
+	for _, a := range agents {
+		if a.EnrolledVia == store.EnrolledByToken {
+			s.terminals.Revoke(uid, a.ID)
+		}
+	}
+}
+
 // machineUser is the account and record of the enrolled machine the request
 // names, when its secret matches, neither it nor the account has been
 // removed, and it was enrolled by code or by a signed-in browser. A machine

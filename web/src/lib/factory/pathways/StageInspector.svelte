@@ -3,6 +3,7 @@
   import type { GafferCrew } from '../../api'
   import type { MachineModels, ModelFavourite } from '../../models'
   import { chatToolName } from '../../terminal/api'
+  import { CHAT_AGENTS } from '../../catalogue'
   import { agentOptionLabel, crewEffortChoices, crewModelNote } from '../../crewChoices'
   import GafferModelSelect from '../../GafferModelSelect.svelte'
   import ClineSourceSelect from '../../ClineSourceSelect.svelte'
@@ -26,7 +27,6 @@
   } = $props()
 
   // A stage may be set before a machine connects, so every agent is listed, as in Gaffer settings' crew.
-  const AGENTS = ['claude', 'codex', 'opencode', 'cline', 'antigravity']
   const uid = $props.id()
   const stage = $derived(stages[at])
   const own = $derived(stage.kind === 'custom')
@@ -80,7 +80,7 @@
   <div class="named" data-inspector-model>
     <label class="field"><span class="label">Agent</span>
       <select value={agent.tool} onchange={e => onpatch({ agent: { tool: (e.currentTarget as HTMLSelectElement).value } })}>
-        {#each AGENTS as id (id)}<option value={id}>{agentOptionLabel(chatToolName(id), onMachines(id))}</option>{/each}
+        {#each CHAT_AGENTS as id (id)}<option value={id}>{agentOptionLabel(chatToolName(id), onMachines(id))}</option>{/each}
       </select>
     </label>
     <div class="field"><span class="label" aria-hidden="true">Model</span>

@@ -138,6 +138,10 @@ func (s *server) privateHello(w http.ResponseWriter, r *http.Request) {
 		refuseMachine(w, err)
 		return
 	}
+	if !s.tokenStillLive(r, uid, agent) {
+		writeErr(w, http.StatusForbidden, tokenRefusal)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, terminalproto.MaxControlBytes)
 	data, err := io.ReadAll(r.Body)
 	if err != nil || len(data) == 0 {

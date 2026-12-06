@@ -39,7 +39,7 @@
   // workspace toolbar like the sessions panel. A terminal session shows no steps and no progress bar (R10): only its
   // state word and where that word came from.
   let { factory = undefined, session, sessions, machines, health, projects, now, theatre = false, keyboard = false, busy = false, chatBusy, insightChat, insightProgress,
-    onaction, ontheatre, onrefresh, onmode, onsignedout, oncontinue, onterminal, onside, side, showSide = false, contextKey = 'reet-session-context-panel', onresizing, children,
+    onaction, ontheatre, onrefresh, onmode, onsignedout, oncontinue, continueChat = false, onterminal, onside, side, showSide = false, contextKey = 'reet-session-context-panel', onresizing, children,
     contextOpen = $bindable(false), contextId, oncontextclosed, contextControls, view, nativeAvailable = false, nativePending = false, nativeReason = '', onview }: {
     /** Set when this session is part of a Factory pipeline. */
     factory?: FactoryMember
@@ -66,8 +66,8 @@
     /** The machine switched this session to the other TUI: the workspace shows it at once and reads the listing again. */
     onmode?: (id: string, to: 'terminal' | 'chat') => void
     onsignedout?: (e: unknown) => void
-    /** Present only when this closed session can be continued here. */
-    oncontinue?: () => void; onterminal?: () => void; onside?: () => void; side?: Snippet; showSide?: boolean; children: Snippet
+    /** Present only when this closed session can be continued here; `continueChat` says it reopens a chat with its history. */
+    oncontinue?: () => void; continueChat?: boolean; onterminal?: () => void; onside?: () => void; side?: Snippet; showSide?: boolean; children: Snippet
   } = $props()
 
   $effect(() => {
@@ -508,7 +508,7 @@
             {#if live && onterminal}<button type="button" class="tool-action action-tile" aria-label="Terminal here" disabled={busy || serverOff || lockedHere} title={lockedHere ? SESSION_LOCKED : undefined} onclick={openTerminal}><TerminalIcon name="screen" /><span class="here-label">Terminal here</span></button>{/if}
             {#if live && onside}<button type="button" class="tool-action action-tile secondary-action" disabled={busy || serverOff || showSide || lockedHere} title={lockedHere ? SESSION_LOCKED : undefined} onclick={openSideTerminal}><TerminalIcon name="panel" />{showSide ? 'Terminal open beside' : 'Terminal beside'}</button>{/if}
             {#if target}<button type="button" class="tool-action action-tile secondary-action" disabled={live || away} title={live ? 'End the session first: it is working in this worktree.' : away ? offlineSentence(host) : undefined} onclick={checkWorktree}><TerminalIcon name="delete" />Check and remove worktree…</button>{/if}
-            {#if oncontinue}<button type="button" class="tool-action action-tile" disabled={busy} onclick={continueSession}><TerminalIcon name="history" />{session.structured ? 'Continue with history' : 'Continue session'}</button>{/if}
+            {#if oncontinue}<button type="button" class="tool-action action-tile" disabled={busy} onclick={continueSession}><TerminalIcon name="history" />{continueChat ? 'Continue with history' : 'Continue session'}</button>{/if}
           </div>
         </section>
 

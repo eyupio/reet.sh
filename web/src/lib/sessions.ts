@@ -177,6 +177,19 @@ export function canContinue(s: Pick<TerminalSession, 'state' | 'tool' | 'dir' | 
   return continueLaunch(s, projects) !== null && machine?.capabilities?.resume === true && CATALOGUE.find(agent => agent.id === s.tool)?.resume === true
 }
 
+/** How a closed session is continued, or null. A chat, or a chat's row that ended in its TUI (no longer `structured`, but still
+ *  holding its acpSessionId), reopens with its history where the machine can load it. Any other row resumes in a terminal, and
+ *  so does a TUI row whose machine cannot reopen the chat. A row that is still a chat is not turned into a terminal resume. */
+export function continuationFor(
+  s: Pick<TerminalSession, 'state' | 'tool' | 'structured' | 'acpSessionId' | 'dir' | 'projectId' | 'model' | 'effort' | 'provider'>,
+  machine: Pick<TerminalMachine, 'capabilities'> | undefined, projects: Pick<FolderProject, 'id' | 'dir'>[],
+): { launch: LaunchRequest; chat: boolean } | null {
+  const chat = continueChatLaunch(s)
+  if (chat && canContinueChat(s, machine)) return { launch: chat, chat: true }
+  const terminal = s.structured ? null : continueLaunch(s, projects)
+  return terminal && canContinue(s, machine, projects) ? { launch: terminal, chat: false } : null
+}
+
 // The session screen (/sessions?agent=…&session=…). Its tabs are the sessions opened in this browser tab since it loaded
 // (R20): held in memory only, never stored, at most eight in the order they were opened. Closing a tab closes the view,
 // never the session.

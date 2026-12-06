@@ -31,7 +31,7 @@
   import WorkspaceSkeleton from './WorkspaceSkeleton.svelte'
   import PanelResizer from '../shell/PanelResizer.svelte'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
-  import { canContinue, canContinueChat, canReattachChat, closeTab, continueChatLaunch, continueLaunch, openTab } from '../sessions'
+  import { canReattachChat, closeTab, continuationFor, openTab } from '../sessions'
   import { continuationFailureInPane, offersContinueAfterReattach, quietReattachRefusal, reattachTrust, recoveryInFlight, shouldAutoReattach } from './reattachState'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import HealthHistory from './HealthHistory.svelte'
@@ -218,6 +218,8 @@
   const accountActive = $derived(sessions.filter(item=>['creating','running','end_requested'].includes(item.state)).length)
   const createAtQuota=$derived(createActive>=SESSIONS_PER_MACHINE||accountActive>=SESSIONS_PER_ACCOUNT)
   const session = $derived(ownSessions.find(item=>item.id===selectedSession))
+  // How the open session can be continued, by chat history (also for a chat that ended in its TUI) or its terminal resume.
+  const continuation = $derived(session && continueOffered(session) ? continuationFor(session, machines.find(item => item.agentId === session.agentId), projects ?? []) : null)
   let presentations=$state<Record<string,'chat'|'terminal'>>({}), terminalMounted=$state<Record<string,boolean>>({})
   let nativeInfo=$state<{key:string;pending:boolean;info:NativeViewInfo}>({key:'',pending:false,info:{available:false}})
   const nativeKey=$derived(session?.structured ? JSON.stringify([session.id,session.state,session.acpSessionId,machine?.capabilities?.nativeView,machine?.ready]) : '')
@@ -576,7 +578,7 @@
   async function continueSession(target=session){
     if(!target||actionBusy||recoveryInFlight(target.id,reattach,continuing))return
     const existing=continuations[target.id]
-    const launch=existing?.launch??(target.structured?continueChatLaunch(target):continueLaunch(target,projects??[]))
+    const launch=existing?.launch??continuationFor(target,machines.find(item=>item.agentId===target.agentId),projects??[])?.launch
     if(!launch)return
     const operation=existing??{requestId:crypto.randomUUID(),title:target.title,launch}
     continuations={...continuations,[target.id]:operation}
@@ -837,9 +839,7 @@
           insightChat={insightChat?.id === session.id ? insightChat.state : undefined}
           insightProgress={insightChat?.id === session.id ? insightChat.progress : undefined}
           chatBusy={session.structured && chatBusy?.id === session.id ? chatBusy.busy : undefined} onmode={modeSwitched}
-          oncontinue={session.structured
-            ? (continueOffered(session) && canContinueChat(session, machines.find(item => item.agentId === session.agentId)) ? () => void continueSession(session) : undefined)
-            : (canContinue(session, machines.find(item => item.agentId === session.agentId), projects ?? []) ? () => void continueSession(session) : undefined)}
+          oncontinue={continuation ? () => void continueSession(session) : undefined} continueChat={continuation?.chat === true}
           onterminal={() => void openPlainTerminal(session)}
           onside={!phone ? () => void openSideTerminal(session) : undefined}
           showSide={!!sideSession}
@@ -860,7 +860,7 @@
             {#if session.structured}
               {@const reattachable = reconnectable(session)}
               <div class="session-presentation" data-session-presentation="chat" hidden={presentation !== 'chat'} inert={presentation !== 'chat'}>
-              <ChatPane {session} locked={machine?.locked?SESSION_LOCKED:''} project={projects?.find(p => p.id === session.projectId)} planLimits={machine?.capabilities?.agentAccounts===true} planHost={machine?.host??''} liveControls={machine?.capabilities?.acpLiveControls??false} reattach={reattach[session.id]} onreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false }) : undefined} ontrustreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false, trust: true }) : undefined} continuation={continuing[session.id]} oncontinue={continueOffered(session) && canContinueChat(session,machine)?()=>void continueSession(session):undefined} continueOff={actionBusy||accountActive>=SESSIONS_PER_ACCOUNT||!machine?.ready||machine?.serverEnabled===false} onnewchat={opener=>openAgentStart(session.agentId,opener)} onterminal={()=>sessionScreen?.showTerminal?.()} terminal={sessionScreen?.getTerminalWay?.()} newChatOff={actionBusy||!machines.length||accountActive>=SESSIONS_PER_ACCOUNT} onstate={(state, progress) => { insightChat = { id: session.id, state, progress } }} onbusy={busy => { chatBusy = { id: session.id, busy } }} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} acpImages={structuredAgent(machine?.capabilities, session.tool)?.images??false} acpModel={structuredAgent(machine?.capabilities, session.tool)?.model??false} agentModes={structuredAgent(machine?.capabilities, session.tool)?.modes??[]} />
+              <ChatPane {session} locked={machine?.locked?SESSION_LOCKED:''} project={projects?.find(p => p.id === session.projectId)} planLimits={machine?.capabilities?.agentAccounts===true} planHost={machine?.host??''} liveControls={machine?.capabilities?.acpLiveControls??false} reattach={reattach[session.id]} onreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false }) : undefined} ontrustreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false, trust: true }) : undefined} continuation={continuing[session.id]} oncontinue={continuation?.chat?()=>void continueSession(session):undefined} continueOff={actionBusy||accountActive>=SESSIONS_PER_ACCOUNT||!machine?.ready||machine?.serverEnabled===false} onnewchat={opener=>openAgentStart(session.agentId,opener)} onterminal={()=>sessionScreen?.showTerminal?.()} terminal={sessionScreen?.getTerminalWay?.()} newChatOff={actionBusy||!machines.length||accountActive>=SESSIONS_PER_ACCOUNT} onstate={(state, progress) => { insightChat = { id: session.id, state, progress } }} onbusy={busy => { chatBusy = { id: session.id, busy } }} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} acpImages={structuredAgent(machine?.capabilities, session.tool)?.images??false} acpModel={structuredAgent(machine?.capabilities, session.tool)?.model??false} agentModes={structuredAgent(machine?.capabilities, session.tool)?.modes??[]} />
               </div>
               {#if terminalMounted[session.id]}
                 <div class="session-presentation" data-session-presentation="terminal" hidden={presentation !== 'terminal'} inert={presentation !== 'terminal'}>

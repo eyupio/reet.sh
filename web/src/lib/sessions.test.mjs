@@ -18,7 +18,7 @@ const colour = asURL(compile('./projectColour.ts'))
 const projectsModule = asURL(compile('./projects.ts').replace("from './agentLaunch'", `from '${agentLaunch}'`))
 const api = asURL(compile('./terminal/api.ts'))
 const source = compile('./sessions.ts').replace("from './home'", `from '${home}'`).replace("from './agentLaunch'", `from '${agentLaunch}'`).replace("from './catalogue'", `from '${catalogue}'`).replace("from './models'", `from '${models}'`).replace("from './projectColour'", `from '${colour}'`).replace("from './projects'", `from '${projectsModule}'`).replaceAll("from './terminal/api'", `from '${api}'`)
-const { sessionColourOf, searchSessions, filterSessions, filtersOn, agentChoicesOf, sessionGroups, offlineSentence, rowMeta, sortSessions, stateBucket, worktreeTargetOf, continueLaunch, canContinue, continueChatLaunch, canContinueChat, canReattachChat, MAX_TABS, openTab, closeTab, startedAgo, headerMeta, decisionsLine, changedList, switchModeState, switchWhy, terminalWay, chatWay } = await import(asURL(source))
+const { sessionColourOf, searchSessions, filterSessions, filtersOn, agentChoicesOf, sessionGroups, offlineSentence, rowMeta, sortSessions, stateBucket, worktreeTargetOf, continueLaunch, canContinue, continueChatLaunch, canContinueChat, continuationFor, canReattachChat, MAX_TABS, openTab, closeTab, startedAgo, headerMeta, decisionsLine, changedList, switchModeState, switchWhy, terminalWay, chatWay } = await import(asURL(source))
 
 const NOW = 1_800_000_000_000
 const MIN = 60_000
@@ -207,6 +207,37 @@ test('session header: agent · model · started, and the decisions line', () => 
     assert.equal(canContinueChat({ ...closed, acpSessionId: '' }, { capabilities: { acp: true, acpHistory: true } }), false)
     assert.equal(canContinueChat({ ...closed, tool: 'claude' }, { capabilities: { acp: true, acpHistory: true } }), false)
   }
+})
+
+test('a closed chat continues with its history in whichever pane it ended, and a terminal row resumes as before', () => {
+  const chatAgents = [['opencode', 'opencode'], ['cline', 'cline'], ['codex', 'codex-acp']].map(([tool, adapter]) => ({ tool, adapter, state: 'available', history: true }))
+  const withHistory = { capabilities: { acp: true, resume: true, acpAgents: chatAgents } }
+  for (const tool of ['opencode', 'cline', 'codex']) {
+    // Switched to its TUI and ended there: no longer structured, but it still carries the chat's conversation id.
+    const ended = { tool, structured: false, acpSessionId: 'ses_1', state: 'exited', dir: '/home/u/reet', projectId: 'p-reet', model: 'm' }
+    const chat = continuationFor(ended, withHistory, projects)
+    assert.equal(chat?.chat, true, tool)
+    assert.equal(chat.launch.structured, true, tool)
+    assert.equal(chat.launch.resumeAcp, 'ses_1', tool)
+    assert.equal(chat.launch.resume, undefined, tool)
+    // The same row still in its chat gets the same launch.
+    assert.deepEqual(continuationFor({ ...ended, structured: true }, withHistory, projects), chat, tool)
+  }
+  // Claude's chat has no history on this machine: its TUI row keeps the terminal resume it was always offered.
+  const terminalOnly = { capabilities: { acp: true, resume: true, acpAgents: [{ tool: 'claude', adapter: 'claude-agent-acp', state: 'available', history: false }] } }
+  const claude = { tool: 'claude', structured: false, acpSessionId: 'ses_2', state: 'exited', dir: '/home/u/reet', projectId: 'p-reet' }
+  assert.deepEqual(continuationFor(claude, terminalOnly, projects), { launch: continueLaunch(claude, projects), chat: false })
+  assert.equal(continuationFor(claude, terminalOnly, projects).launch.resume, true)
+  // A plain terminal row, with no conversation id, is unchanged: the terminal resume on a machine that has it, else nothing.
+  const plain = { tool: 'claude', state: 'exited', dir: '/home/u/reet', projectId: 'p-reet' }
+  assert.deepEqual(continuationFor(plain, terminalOnly, projects), { launch: continueLaunch(plain, projects), chat: false })
+  assert.deepEqual(continuationFor(plain, withHistory, projects), { launch: continueLaunch(plain, projects), chat: false })
+  assert.equal(continuationFor(plain, { capabilities: {} }, projects), null)
+  // Cline has no terminal resume, so its TUI row without chat history on the machine is offered nothing.
+  assert.equal(continuationFor({ ...claude, tool: 'cline' }, terminalOnly, projects), null)
+  // A row that is still a chat is never turned into a terminal resume, and a live row is never offered either.
+  assert.equal(continuationFor({ ...claude, structured: true }, terminalOnly, projects), null)
+  assert.equal(continuationFor({ ...claude, tool: 'opencode', state: 'running' }, withHistory, projects), null)
 })
 
 test('changed files: at most twenty paths and the total', () => {

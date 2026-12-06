@@ -121,7 +121,9 @@ func restartConnector(t *testing.T, home, layout string, open func() (swapSettle
 	t.Cleanup(func() { swapRecoveryShells, swapSettleWait, swapSettlePoll = previous, wait, poll })
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	sup := newChatSupervisor(ctx, terminalhost.ManagerOptions{Home: home, Layout: terminalhost.Layout{Dir: layout, Socket: restartSocket}})
+	var locked atomic.Bool
+	lockAtStart := restartLockAtStart
+	sup := newChatSupervisor(ctx, terminalhost.ManagerOptions{Home: home, Layout: terminalhost.Layout{Dir: layout, Socket: restartSocket}, Locked: locked.Load})
 	t.Cleanup(sup.Close)
 	sup.lookPath = func(string) (string, error) { return "/bin/true", nil }
 	gate := restartGate
@@ -129,6 +131,9 @@ func restartConnector(t *testing.T, home, layout string, open func() (swapSettle
 	sup.start = func(_ context.Context, opts acpagent.Options) (chatProcess, error) {
 		if gate != nil && opts.Resume != swapACP {
 			<-gate
+		}
+		if lockAtStart {
+			locked.Store(true)
 		}
 		r.started <- opts
 		opts.OnEvent(acpagent.Event{Kind: "agent", MessageID: "msg_replayed", Text: "replayed"})
@@ -148,6 +153,8 @@ var (
 	restartGate   chan struct{}
 	// restartDetached starts the connector with no control connection.
 	restartDetached bool
+	// restartLockAtStart locks the machine while a chat is being reopened.
+	restartLockAtStart bool
 )
 
 // settleWaitInTests is how long a restarted connector in these tests asks tmux.
@@ -337,6 +344,30 @@ func TestSwapToChatStoppedBetweenTheHalvesOpensTheChat(t *testing.T) {
 	}
 	if sessions, _ := tmux.List(t.Context()); len(sessions) != 0 {
 		t.Fatalf("the ended terminal was kept beside the chat: %+v", sessions)
+	}
+}
+
+// A lock taken while a chat from the TUI is reopening stops it, and the
+// controller, already told of the chat, is told it ended; the record stays.
+func TestSwapToChatStoppedByALockIsReportedEnded(t *testing.T) {
+	home, layout := t.TempDir(), t.TempDir()
+	writeMarkedRecord(t, home, layout, terminalproto.SessionModeChat, 0)
+	restartLockAtStart = true
+	t.Cleanup(func() { restartLockAtStart = false })
+	r := restartConnector(t, home, layout, on(tmuxWith(t, terminalproto.Ended)))
+	waitForStart(t, r.started)
+	waitUntil(t, "the chat reported ended", func() bool {
+		r.out.mu.Lock()
+		defer r.out.mu.Unlock()
+		for _, m := range r.out.msgs {
+			if b, ok := m.Body.(*terminalproto.SessionChanged); ok && m.SessionID == swapSession && b.State == terminalproto.Exited {
+				return true
+			}
+		}
+		return false
+	})
+	if recordedChatFields(t, layout)[swapSession] == nil {
+		t.Fatal("the lock dropped the record")
 	}
 }
 

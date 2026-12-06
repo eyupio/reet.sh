@@ -24,15 +24,15 @@ What changed.
   switch before anything is stopped (422 `acp_unavailable` with the reason). On the next start `settleSwap` runs for
   every marked record before the other chats reopen one by one, and decides from what tmux shows: a terminal that runs
   stays and the chat record goes; with no terminal, or an ended one, the chat opens. While tmux does not answer it asks
-  every 500 ms for as long as the connector runs, keeping the session as it was and holding an end or a switch (the
-  controller retries them). When the terminal registry cannot be opened, listed or cleaned it asks for up to 60 s, then
-  leaves the record marked for the next start, three starts in all. Only proof that no terminal can run (terminal never
-  set up, or no tmux binary and no tmux server socket) opens the chat without asking tmux. A chat opened from the TUI is
-  announced (`SessionChanged` running, with its agent session id) before its replay, and on a link that attaches later
-  before anything buffered (`flush`); the controller adopts the row in `Peer.Receive` order (`adoptLateChat`, the same
-  rule the observation loop applies later) when no earlier observation of that session waits, so the replay finds its
-  ring. A chat event for a session nobody announced is still dropped. Nothing is added to the wire and the controller
-  follows the machine through its existing reconcile.
+  every 500 ms for as long as the connector runs, keeping the session as it was: the controller retries an end until
+  then (`retryEnd`), and a new switch is refused as busy (409 `session_mode_busy`). When the terminal registry cannot be
+  opened, listed or cleaned it asks for up to 60 s, then leaves the record marked for the next start, three starts in
+  all. Only proof that no terminal can run (terminal never set up, or no tmux binary and no tmux server socket) opens
+  the chat without asking tmux. A chat opened from the TUI is announced (`SessionChanged` running, with its agent
+  session id) before its replay, and on a link that attaches later before anything buffered (`flush`); the controller
+  adopts the row in `Peer.Receive` order (`adoptLateChat`, the same rule the observation loop applies later) when no
+  earlier observation of that session waits, so the replay finds its ring. A chat event for a session nobody announced
+  is still dropped. Nothing is added to the wire and the controller follows the machine through its existing reconcile.
 - **Usage claim.** A machine claims that it reports usage (`acpUsage`) only when its chats send both usage features,
   `acp-usage-v1` and `acp-usage-v2`.
 

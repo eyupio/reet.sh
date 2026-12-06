@@ -735,6 +735,10 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 		delete(s.sessions, rec.ID)
 		s.mu.Unlock()
 		process.Close()
+		if fromTUI {
+			// The controller was told this chat runs.
+			s.ended(cs, -1)
+		}
 		return
 	}
 	restored.Store(true)

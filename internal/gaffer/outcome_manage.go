@@ -244,6 +244,9 @@ func (s *Service) addPipelinesOnce(uid int64, id string, in AddPipelinesInput) (
 	if err != nil {
 		return current, err
 	}
+	if err = s.presetStages(uid, current.AgentID, pieces); err != nil {
+		return current, err
+	}
 	// Keys no pipeline of the outcome has used, deleted ones included: the page, its links and its history use a key
 	// as the pipeline's identity, and a deleted one must not name new work.
 	used := append([]string(nil), current.UsedKeys...)

@@ -29,10 +29,11 @@ What changed.
   opened, listed or cleaned it asks for up to 60 s, then leaves the record marked for the next start, three starts in
   all. Only proof that no terminal can run (terminal never set up, or no tmux binary and no tmux server socket) opens
   the chat without asking tmux. A chat opened from the TUI is announced (`SessionChanged` running, with its agent
-  session id) before its replay, and on a link that attaches later before anything buffered (`flush`); the controller
-  adopts the row in `Peer.Receive` order (`adoptLateChat`, the same rule the observation loop applies later) when no
-  earlier observation of that session waits, so the replay finds its ring. A chat event for a session nobody announced
-  is still dropped. Nothing is added to the wire and the controller follows the machine through its existing reconcile.
+  session id) before its replay, and on a link that attaches later before anything buffered and before the link goes
+  live (`flush`); the controller adopts the row in `Peer.Receive` order (`adoptLateChat`, the same rule the observation
+  loop applies later) when no earlier observation of that session waits, so the replay finds its ring. A chat event for
+  a session nobody announced is still dropped. Nothing is added to the wire and the controller follows the machine
+  through its existing reconcile.
 - **A saved prompt's agent, model and effort (PRE-7).** The launch bar and the backlog composer now apply them as the
   Start dialog did, through the shared helpers `suggestedAgent` and `suggestedOptions` in
   `web/src/lib/terminal/prompts.ts`: only what the person has not chosen, and an effort only where the agent offers it.

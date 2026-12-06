@@ -126,7 +126,7 @@ func restartConnector(t *testing.T, home, layout string, open func() (swapSettle
 	sup := newChatSupervisor(ctx, terminalhost.ManagerOptions{Home: home, Layout: terminalhost.Layout{Dir: layout, Socket: restartSocket}, Locked: locked.Load})
 	t.Cleanup(sup.Close)
 	sup.lookPath = func(string) (string, error) { return "/bin/true", nil }
-	gate := restartGate
+	gate, beforeReplay := restartGate, restartBeforeReplay
 	r := restarted{sup: sup, started: make(chan acpagent.Options, 4), out: &sent{}}
 	sup.start = func(_ context.Context, opts acpagent.Options) (chatProcess, error) {
 		if gate != nil && opts.Resume != swapACP {
@@ -136,6 +136,9 @@ func restartConnector(t *testing.T, home, layout string, open func() (swapSettle
 			locked.Store(true)
 		}
 		r.started <- opts
+		if beforeReplay != nil && opts.Resume == swapACP {
+			<-beforeReplay
+		}
 		opts.OnEvent(acpagent.Event{Kind: "agent", MessageID: "msg_replayed", Text: "replayed"})
 		return resumedChat{&fakeChat{done: make(chan struct{}, 1), closed: make(chan struct{}), onEvent: opts.OnEvent}, opts.Resume}, nil
 	}
@@ -153,6 +156,8 @@ var (
 	restartGate   chan struct{}
 	// restartDetached starts the connector with no control connection.
 	restartDetached bool
+	// restartBeforeReplay, when set, holds the swapped chat's replay.
+	restartBeforeReplay chan struct{}
 	// restartLockAtStart locks the machine while a chat is being reopened.
 	restartLockAtStart bool
 )
@@ -368,6 +373,26 @@ func TestSwapToChatStoppedByALockIsReportedEnded(t *testing.T) {
 	})
 	if recordedChatFields(t, layout)[swapSession] == nil {
 		t.Fatal("the lock dropped the record")
+	}
+}
+
+// A connection that attaches after the chat from the TUI started, but before
+// its agent replays, is told of the chat before the replay goes out live.
+func TestSwapToChatAnnouncedOnALinkThatAttachesBeforeTheReplay(t *testing.T) {
+	home, layout := t.TempDir(), t.TempDir()
+	writeMarkedRecord(t, home, layout, terminalproto.SessionModeChat, 0)
+	hold := make(chan struct{})
+	restartDetached, restartBeforeReplay = true, hold
+	t.Cleanup(func() { restartDetached, restartBeforeReplay = false, nil })
+	r := restartConnector(t, home, layout, on(tmuxWith(t, terminalproto.Ended)))
+	waitForStart(t, r.started)
+	r.sup.attach(t.Context(), 1, r.out.send, true, true)
+	close(hold)
+	waitUntil(t, "the replay sent", func() bool { return len(r.texts()) > 0 })
+	r.out.mu.Lock()
+	defer r.out.mu.Unlock()
+	if b, ok := r.out.msgs[0].Body.(*terminalproto.SessionChanged); !ok || b.State != terminalproto.Running || b.ACPSessionID != swapACP {
+		t.Fatalf("first message %#v, want the chat announced", r.out.msgs[0].Body)
 	}
 }
 

@@ -359,9 +359,10 @@ func (s *chatSupervisor) flush(h *chatHost) {
 			event terminalproto.ACPEvent
 		)
 		for _, candidate := range s.sessions {
-			if len(candidate.outbox) > 0 {
+			// A chat not yet announced is announced before the link goes live,
+			// even with nothing buffered: its replay may still be coming.
+			if len(candidate.outbox) > 0 || candidate.unannounced {
 				cs = candidate
-				event = candidate.outbox[0]
 				break
 			}
 		}
@@ -401,6 +402,7 @@ func (s *chatSupervisor) flush(h *chatHost) {
 			}
 			continue
 		}
+		event = cs.outbox[0]
 		cs.outbox = cs.outbox[1:]
 		cs.outboxBytes -= chatEventBytes(event)
 		if event.Kind == "preview" && !h.link.previews {

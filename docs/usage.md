@@ -30,7 +30,10 @@ remembers your choice. The page shows the agent totals, daily reports, the lates
 and Gaffer’s own requests. Counts from a session that changed agents can contribute to multiple agent rows while
 the overall session count includes that session once.
 
-Agent activity is ranked by reported input and output tokens. Agents with no reported activity can be expanded.
+Agent activity is ranked by reported input and output tokens. Under an agent's tokens, a row also shows **Reasoning**
+and a cost **as reported by the agent** when the agent reported them, and nothing at all when it did not: never a zero
+or a dash. Grouped rows and the line under the title say the same, and a cost is shown one currency at a time, so
+two currencies are never added into one figure. Agents with no reported activity can be expanded.
 The session list shows each session's latest reported agent and model. It does not allocate earlier tokens to that
 latest model. A stage's session is marked **Factory**. A removed session keeps its title. The list includes up to
 200 sessions and says when there are more. The separate Gaffer section covers its own model calls.
@@ -46,13 +49,22 @@ rolling window. The card shows the exact interval in UTC. That scope can include
 
 ## What the figures are, and their limits
 
-The figures are the agents' own counts, passed on as numbers. reet attaches no price.
+The figures are the agents' own counts, passed on as numbers. reet works out no price of its own: a cost shown is the
+figure an agent reported, not a bill.
 
 - **They start when this version is installed.** Nothing before it was dated, so earlier use is not in any period.
 - **Only chats report.** Claude Code, Codex and OpenCode report tokens in a chat. A Cline chat is not known to report
   any; Cline's figures here come from Cline's own history on the controller's host. Whether a Google Antigravity chat
   reports is not measured. Plain terminals, GitHub Copilot and machines whose reet does not report usage count nothing.
 - **A chat's input does not include cached tokens.** Cline's and Ollama's history figures do.
+- **A cost is the agent's own figure, not a bill.** The Claude Code adapter and OpenCode report the cost of a chat so
+  far; Codex and Cline do not, and whether a Google Antigravity chat does is not measured. An agent reports a running
+  total for the session, so a later report replaces the last one and the period shows what each report added, in the
+  currency the agent used. If an agent's total falls (it began counting again), the new total counts as new.
+- **Reasoning tokens are their own figure.** The Codex 2.x adapter and OpenCode report them. reet shows them beside
+  input and output and does not add them to either; whether an agent's output already includes them is not known.
+- **Cost and reasoning need an up-to-date machine and controller.** A machine or controller that does not have
+  `acp-usage-v2` sends or shows neither, and its chats look as they did before.
 - **A turn that ends in an error or a timeout reports no tokens.**
 - **A report made while a machine is disconnected from the controller is lost.** Reports are not queued.
 - **Factory marks rely on the pipelines the controller keeps** (the latest 30). A stage's session from an older
@@ -85,8 +97,12 @@ at most 92 days long. The answer is
 `{from, to, since, sessionCount, agents, gaffer, sessions, more}`. `sessionCount` is the sessions that reported in
 the range, each once. `agents` lists every agent the controller starts, zeros included, each with `reports`: `chat`
 (it reports tokens in a chat) or `terminal_only` (it has no chat here); after them comes any agent the controller no
-longer starts that has figures in the range, with `reports: retired`. Each token report is kept in the controller's
-database (`terminal_usage_events`, with the session's latest title, machine name and project in
+longer starts that has figures in the range, with `reports: retired`. An agent row and a group row (`by`) carry
+`thought` (reasoning tokens) and `costs` (`[{currency, micros}]`, millionths of the currency, one entry per currency)
+only when an agent reported them, and leave the keys out otherwise. Each token report is kept in the controller's
+database (`terminal_usage_events`, each with the reasoning tokens and the cost it added since the session's last
+report, `cost_micros` and `cost_currency`, an empty currency meaning no cost reported; the session's latest title,
+machine name and project are in
 `terminal_usage_sessions`); events older than 90 days are removed, a bounded batch at a time, when the same account's
 next report is written. Pass `tz` as an IANA time zone to include daily buckets.
 

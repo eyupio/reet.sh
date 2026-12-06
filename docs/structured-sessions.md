@@ -415,13 +415,20 @@ of the chat's finished turns added up, with cached tokens counted apart.
 - It is the controller's own record (`GET /api/v2/terminal/sessions/{id}/chat/usage`), so an ended chat, or one whose
   machine is away, still shows its last figures. No machine is asked.
 - The machine and the controller both need `acp-usage-v1`; an older machine reports nothing and the line stays empty.
+- Reasoning tokens and the agent's own cost ride on the same report with `acp-usage-v2`, which both need as well. A
+  machine sends them only to a controller that advertises it. The controller adds reasoning tokens up like the others
+  and replaces the cost with each new figure, because agents report it as a running total for the session. They are
+  kept for the [Usage page](usage.md); this line shows no price.
 - Every report that carries tokens is also dated, so the [Usage page](usage.md) (More → **Usage**) can add them up
   per agent for today, 7 days or 30 days, with the sessions behind them, even after a chat is removed from the history.
 
 The field names reet reads (`used` and `size` on a `usage_update`; `inputTokens`, `outputTokens`, `cachedReadTokens`
 and `cachedWriteTokens` on a finished turn) were checked against the published Agent Client Protocol schema
 (`@agentclientprotocol/sdk` 2.6.0) and against the Claude adapter's published source (`claude-agent-acp` 0.107.0),
-which uses the same names. Which other agents send them has not been observed on a signed-in run.
+which uses the same names. Which other agents send them has not been observed on a signed-in run. `thoughtTokens` on a
+finished turn and `cost` (`amount` and `currency`) on a `usage_update` are read as the adapters' published source
+describes them (see the [agent compatibility audit](research/agent-compatibility-audit.md)); none was measured on a
+signed-in run.
 
 ## The seven conditions
 

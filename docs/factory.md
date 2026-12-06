@@ -446,11 +446,11 @@ In Gaffer settings the choices are those of every machine on your account, since
 
 - **Agent**: every agent; one none of your machines can run says "(not on your machines)".
 - **Model**: every model your machines list for the agent, with **Agent's default model** (the one you starred for the
-  agent, else the agent's own) and **Other…**. A saved
-  model none of them lists stays, with a line saying the stage stops if the agent does not offer it.
-- **Effort**: every level your machines report for the agent, and **Default effort** (the effort saved beside that starred model where the machine lists it, else the agent's own).
-  An agent a machine runs that has
-  none, such as OpenCode, shows **No effort setting**. An agent none of your machines runs, or any agent when you have
+  agent, else the agent's own) and **Other…**. A saved model none of them lists stays, with a line saying the stage
+  stops if the agent does not offer it.
+- **Effort**: every level your machines report for the agent, and **Default effort** (the effort saved beside that
+  starred model where the machine lists it, else the agent's own). An agent a machine runs that has none, such as
+  OpenCode, shows **No effort setting**. An agent none of your machines runs, or any agent when you have
   no machines, offers **Default effort**, low, medium and high. A saved level none of them offers stays, marked "(not
   offered by your machines)": the stage then starts on the nearest lower level the agent offers, or on its default.
 

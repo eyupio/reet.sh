@@ -152,6 +152,9 @@ type Peer struct {
 	// only; a session's fence goes when it closes.
 	arrived atomic.Int64
 	fences  map[string]int64
+	// reconciledAt is arrived when the last reconcile answer was read, for
+	// the same fence (Synchronize runs one reconcile at a time).
+	reconciledAt atomic.Int64
 }
 
 // pendingCreate is one create the machine has not answered yet. done closes
@@ -706,6 +709,9 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 	ch := p.calls[m.RequestID]
 	p.mu.Unlock()
 	if ch != nil {
+		if _, ok := m.Body.(*terminalproto.Reconcile); ok {
+			p.reconciledAt.Store(at)
+		}
 		select {
 		case ch <- m:
 			return nil
@@ -912,6 +918,8 @@ func (p *Peer) Synchronize(ctx context.Context) error {
 	if !ok {
 		return ErrOffline
 	}
+	// A switch answered after this snapshot was read is newer than it.
+	readAt := p.reconciledAt.Load()
 	byID := map[string]terminalproto.SessionSnapshot{}
 	for _, s := range snapshot.Sessions {
 		byID[s.ID] = s
@@ -967,7 +975,7 @@ func (p *Peer) Synchronize(ctx context.Context) error {
 		if exists {
 			// A switch whose answer was lost still settles here: the row
 			// follows the mode the machine reports.
-			s = p.adoptSessionMode(s, observed, sessionMode)
+			s = p.adoptSessionMode(s, observed, sessionMode, readAt)
 		}
 		reserves := s.Structured && state.ReservesQuota()
 		if exists && reserves {

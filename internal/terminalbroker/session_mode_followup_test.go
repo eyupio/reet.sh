@@ -937,3 +937,70 @@ func TestAStaleTUIReportThroughTheLoopLeavesTheChat(t *testing.T) {
 		}
 	}
 }
+
+// A reconcile answer read before a switch's answer says what the session was:
+// the reconcile handled after the switch changed the row does not undo it, in
+// either direction, and a chat switched to keeps its events.
+func TestAReconcileReadBeforeASwitchAnsweredDoesNotUndoIt(t *testing.T) {
+	// reconcileAcrossSwitch starts a switch whose answer is held, then
+	// reconciles with the machine reporting the session as it was before the
+	// switch; the switch is answered after the reconcile's answer was read.
+	reconcileAcrossSwitch := func(t *testing.T, b *Broker, p *Peer, uid int64, machine *switchMachine, s store.TerminalSession, to string, before terminalproto.SessionSnapshot) {
+		t.Helper()
+		held := make(chan terminalproto.Message, 1)
+		setMode(machine, func(p *Peer, m terminalproto.Message, in *terminalproto.SessionMode) terminalproto.Body {
+			held <- m
+			return nil
+		})
+		done := make(chan error, 1)
+		go func() { done <- b.SwitchSessionMode(context.Background(), uid, s.ID, to, true) }()
+		m := <-held
+		machine.mu.Lock()
+		machine.sessions = []terminalproto.SessionSnapshot{before}
+		machine.afterReconcile = func() {
+			body := terminalproto.SessionChanged{State: terminalproto.Running}
+			if to == terminalproto.SessionModeChat {
+				body.ACPSessionID = switchACPID
+			}
+			if err := p.Receive(terminalproto.Message{Version: 1, RequestID: m.RequestID, SessionID: m.SessionID, Generation: p.Generation, Body: &body}); err != nil {
+				t.Error(err)
+			}
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+			if to == terminalproto.SessionModeChat {
+				receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "agent", MessageID: "msg_1", Text: "replayed answer"})
+			}
+		}
+		machine.mu.Unlock()
+		if err := p.Synchronize(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("a TUI in the reconcile after a switch to the chat", func(t *testing.T) {
+		b, p, uid, agent, machine := switchFixture(t, true)
+		s := switchChat(t, b, uid, agent)
+		if err := b.SwitchSessionMode(t.Context(), uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+			t.Fatal(err)
+		}
+		reconcileAcrossSwitch(t, b, p, uid, machine, s, terminalproto.SessionModeChat,
+			terminalproto.SessionSnapshot{ID: s.ID, Title: "Chat", State: terminalproto.Running})
+		if !row(t, b, uid, s.ID).Structured || !b.chatExists(uid, s.ID) {
+			t.Fatal("a reconcile older than the switch turned the chat into a terminal")
+		}
+		snapshot, _, _, cancel := b.SubscribeChat(uid, s.ID)
+		cancel()
+		if len(snapshot) != 1 || snapshot[0].Text != "replayed answer" {
+			t.Fatalf("the chat's events: %+v", snapshot)
+		}
+	})
+	t.Run("a chat in the reconcile after a switch to the TUI", func(t *testing.T) {
+		b, p, uid, agent, machine := switchFixture(t, true)
+		s := switchChat(t, b, uid, agent)
+		reconcileAcrossSwitch(t, b, p, uid, machine, s, terminalproto.SessionModeTerminal,
+			terminalproto.SessionSnapshot{ID: s.ID, Title: "Chat", State: terminalproto.Running, ACPSessionID: switchACPID})
+		if row(t, b, uid, s.ID).Structured || b.chatExists(uid, s.ID) {
+			t.Fatal("a reconcile older than the switch turned the terminal back into a chat")
+		}
+	})
+}

@@ -1347,12 +1347,12 @@ func TestABusyProviderDoesNotUseUpAnAutomaticReport(t *testing.T) {
 
 func TestTheFirstStageIsToldItsBoundaryBeforeTheWholeBrief(t *testing.T) {
 	item := store.GafferOutcomeSession{Title: "UI pass", Prompt: "Work in two phases: review the UI, then change it and raise a pull request.", Stages: []store.GafferOutcomeStage{{Kind: "plan"}, {Kind: "code"}, {Kind: "pr"}}}
-	got := stagePrompt(store.GafferOutcome{}, item, 0)
+	got, _ := stagePrompt(store.GafferOutcome{}, item, 0)
 	at := strings.Index(got, item.Prompt)
 	if !strings.HasPrefix(got, "You are doing ONE stage of a staged piece of work: the plan stage.") || at < 0 || strings.Index(got, "Change no code yet.") > at || !strings.Contains(got, "for context only") || !strings.Contains(got, "the written plan, as text in this session") || !strings.Contains(got, "The later stages (code, pr) are done separately") || !strings.HasSuffix(got, "Do not merge.") {
 		t.Fatalf("plan prompt: %q", got)
 	}
-	last := stagePrompt(store.GafferOutcome{}, store.GafferOutcomeSession{Prompt: "p", Stages: []store.GafferOutcomeStage{{Kind: "merge"}}}, 0)
+	last, _ := stagePrompt(store.GafferOutcome{}, store.GafferOutcomeSession{Prompt: "p", Stages: []store.GafferOutcomeStage{{Kind: "merge"}}}, 0)
 	if strings.Contains(last, "later stages") || strings.HasSuffix(last, "Do not merge.") {
 		t.Fatalf("merge prompt: %q", last)
 	}
@@ -1711,12 +1711,13 @@ func TestALongHandoverAndBriefKeepTheStagesBoundary(t *testing.T) {
 	handover := strings.Repeat("Step: change web/src/lib/ClineSourceSelect.svelte. ", maxHandoverBytes/52)
 	brief := strings.Repeat("The whole brief, for context. ", 7000/30)
 	item := store.GafferOutcomeSession{Prompt: brief, Stage: 1, Stages: []store.GafferOutcomeStage{{Kind: "plan", State: "done", Summary: handover}, {Kind: "design"}, {Kind: "code"}}}
-	got := stagePrompt(store.GafferOutcome{}, item, 1)
+	got, _ := stagePrompt(store.GafferOutcome{}, item, 1)
 	if len(got) > MaxOutcomePromptBytes || !utf8.ValidString(got) {
 		t.Fatalf("prompt is %d bytes", len(got))
 	}
-	if !strings.Contains(got, handover) {
-		t.Fatal("the handover was cut")
+	// The handover and the brief share the room, neither starving the other.
+	if !strings.Contains(got, handover[:3000]) || !strings.Contains(got, brief[:3000]) {
+		t.Fatal("the handover or the brief was cut to less than a fair share")
 	}
 	if !strings.Contains(got, "for context only") || !strings.Contains(got, "The later stages (code) are done separately") || !strings.HasSuffix(got, "Do not merge.") {
 		t.Fatalf("the boundary was lost: …%q", got[len(got)-400:])
@@ -1730,7 +1731,7 @@ func TestAStageAtTheLimitLeavesRoomForItsImages(t *testing.T) {
 	brief := strings.Repeat("The whole brief, for context. ", MaxOutcomePromptBytes/31+1)
 	item := store.GafferOutcomeSession{Prompt: brief, Stage: 1, Stages: []store.GafferOutcomeStage{{Kind: "plan", State: "done", Summary: "Plan done."}, {Kind: "code"}, {Kind: "pr"}}}
 	images := []string{"/home/dev/launch-uploads/one.png", "/home/dev/launch-uploads/two.webp"}
-	prompt := stagePrompt(store.GafferOutcome{Images: images}, item, 1)
+	prompt, _ := stagePrompt(store.GafferOutcome{Images: images}, item, 1)
 	if len(prompt) > MaxOutcomePromptBytes || !utf8.ValidString(prompt) {
 		t.Fatalf("prompt is %d bytes", len(prompt))
 	}

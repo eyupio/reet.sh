@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/eyupio/reet.sh/internal/skillbuddy"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -40,7 +41,13 @@ func (s *server) skillPreferencesPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, pin := range in.Pins {
-		sk, err := s.buddyLoad(s.uid(r), pin.SkillID)
+		// A pin reaches a Factory stage, which holds a large skill by reference.
+		sk, err := s.stageSkill(s.uid(r), pin.SkillID)
+		var refused skillCannotLoad
+		if errors.As(err, &refused) && strings.HasPrefix(pin.SkillID, "library:") {
+			writeErr(w, 422, refused.Error())
+			return
+		}
 		if err != nil || sk.Source != "personal" {
 			writeErr(w, 422, "A pinned skill must be an Active skill in your library.")
 			return

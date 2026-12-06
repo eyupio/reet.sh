@@ -43,6 +43,11 @@ type OutcomeLaunch struct {
 	// order. Every agent the outcome starts is given all of them, not only the
 	// first. Older outcomes have none, which starts an agent as before.
 	Images []string
+	// InstalledSkills are the names of the stage's skills held by reference:
+	// the worker is told to use the copy installed on its machine, so the
+	// launch checks that the agent it starts reads one, and starts nothing
+	// when it does not.
+	InstalledSkills []string
 }
 
 // SessionStarter starts an approved session as its owner through the same
@@ -297,6 +302,25 @@ func DefaultStageTier(kind string) string {
 	return "light"
 }
 
+// StageAgent is the agent a stage will start with, as a start settles it:
+// the stage's own, else its tier's (its kind's default tier when it names
+// none) from crew, else the outcome's tool. A caller judging what that agent
+// can read before the start asks this rather than the stage's Tool, which is
+// empty for a stage that takes its agent from the crew.
+func StageAgent(stage OutcomeStageInput, crew store.GafferCrew, tool string) string {
+	if stage.Tool != "" {
+		return stage.Tool
+	}
+	tier := stage.Tier
+	if tier == "" {
+		tier = DefaultStageTier(stage.Kind)
+	}
+	if member := crew.Tier(tier); member.Tool != "" {
+		return member.Tool
+	}
+	return tool
+}
+
 // StageKinds is the order a pipeline runs in. A pipeline may leave stages
 // out, never reorder them.
 // StageKinds is the canonical skillbuddy stage list, kept as an alias for
@@ -361,7 +385,7 @@ var stageDeliverable = map[string]string{
 // stagePrompt is what the working agent is told at the start of a stage. The
 // stage and its boundary come first and last: an agent given the whole brief
 // first and its stage as a footnote did the whole job in the plan stage.
-func stagePrompt(o store.GafferOutcome, item store.GafferOutcomeSession, n int) string {
+func stagePrompt(o store.GafferOutcome, item store.GafferOutcomeSession, n int) (string, bool) {
 	stage := item.Stages[n]
 	var later []string
 	for _, next := range item.Stages[n+1:] {
@@ -386,6 +410,9 @@ func stagePrompt(o store.GafferOutcome, item store.GafferOutcomeSession, n int) 
 			text += "\nThe other parts of this stage (" + strings.Join(others, ", ") + ") are done separately, in sessions of their own: do not do their work."
 		}
 	}
+	// The handover is the one part that is clipped to fit: it shares the room
+	// left with the brief. Its lead-in is kept with it.
+	handoverLead, handover := "", ""
 	if n > 0 {
 		text += "\n\nThe work is already under way in this folder and branch."
 		for i := n - 1; i >= 0; i-- {
@@ -394,24 +421,30 @@ func stagePrompt(o store.GafferOutcome, item store.GafferOutcomeSession, n int) 
 				if item.Stages[i].Part != "" {
 					from = "the “" + item.Stages[i].Part + "” part of " + from
 				}
-				text += " Handover from " + from + ": " + item.Stages[i].Summary
+				handoverLead, handover = " Handover from "+from+": ", item.Stages[i].Summary
 				break
 			}
 		}
 	}
-	if stage.SentBack != "" {
-		text += "\n\nThis stage is being done again: the work was sent back to it. Why: " + stage.SentBack + " Work in the same folder and branch, keep what is sound, and put right what was sent back."
+	sentBack := stage.SentBack
+	// after is what follows the handover: the sent-back and usage-limit
+	// sentences and the guidance, which is sent whole or not at all.
+	after := func() string {
+		var t string
+		if sentBack != "" {
+			t += "\n\nThis stage is being done again: the work was sent back to it. Why: " + sentBack + " Work in the same folder and branch, keep what is sound, and put right what was sent back."
+		}
+		if stage.UsageFailover {
+			t += "\n\nThe previous worker reached its usage limit. Inspect the existing changes and commits in this folder and branch, keep useful work, and finish this stage."
+		}
+		for _, sk := range stage.SkillGuidance {
+			t += "\n\n" + skillbuddy.Prompt(sk)
+		}
+		return t + "\n\nThe whole piece of work, for context only. Do not carry out the parts that belong to other stages:\n"
 	}
-	if stage.UsageFailover {
-		text += "\n\nThe previous worker reached its usage limit. Inspect the existing changes and commits in this folder and branch, keep useful work, and finish this stage."
-	}
-	for _, sk := range stage.SkillGuidance {
-		text += "\n\n" + skillbuddy.Prompt(sk)
-	}
-	lead := "\n\nThe whole piece of work, for context only. Do not carry out the parts that belong to other stages:\n"
+	brief := item.Prompt
 	// What follows the brief is the stage's boundary, which the agent must
 	// read last; it is built apart so that a long prompt loses brief, not it.
-	text, brief := text+lead, item.Prompt
 	// The criteria the person will review against are kept with the boundary:
 	// a long handover gives way to them, never the other way round.
 	end := criteriaPrompt(item.Criteria)
@@ -439,15 +472,32 @@ func stagePrompt(o store.GafferOutcome, item store.GafferOutcomeSession, n int) 
 	// for that line now so the boundary is not lost to it and the combined
 	// prompt stays within what the machine accepts.
 	imageRoom := len(outcomeImagesSuffix("x", o.Images))
-	if room := MaxOutcomePromptBytes - len(text) - len(end) - imageRoom; len(brief) > room {
-		if room < len("…") {
-			// Even the start is too long: it is cut, and the boundary kept.
-			return clipTo(text, MaxOutcomePromptBytes-len(end)-imageRoom) + end
+	tail := after()
+	fixed := func() int {
+		n := len(text) + len(tail) + len(end) + imageRoom + 2*len("…")
+		if handover != "" {
+			n += len(handoverLead)
 		}
-		brief = clipTo(brief, room)
+		return n
 	}
-	base := text + brief + end
-	return base + outcomeImagesSuffix(base, o.Images)
+	if fixed() > MaxOutcomePromptBytes && sentBack != "" {
+		sentBack = clipBytes(sentBack, 400)
+		tail = after()
+	}
+	if fixed() > MaxOutcomePromptBytes {
+		return "", false
+	}
+	// The handover and the brief share what is left: each is clipped to the
+	// larger of half the room and what the other leaves, so a short one is
+	// kept whole and neither starves the other.
+	room := MaxOutcomePromptBytes - fixed()
+	handoverRoom, briefRoom := max(room/2, room-len(brief)), max(room/2, room-len(handover))
+	if handover != "" {
+		text += handoverLead + clipTo(handover, handoverRoom)
+	}
+	text += tail
+	base := text + clipTo(brief, briefRoom) + end
+	return base + outcomeImagesSuffix(base, o.Images), true
 }
 
 // clipTo cuts text to at most limit bytes on a character boundary, marking
@@ -1729,7 +1779,21 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	if staged {
 		stage := item.Stages[item.Stage]
 		launch.SkillScope = "factory:" + o.ID + ":" + item.Key + ":" + strconv.Itoa(item.Stage)
-		launch.RequestID, launch.Tool, launch.Model, launch.Provider, launch.Prompt = stage.RequestID, stage.Tool, stage.Model, stage.Provider, stagePrompt(o, item, item.Stage)
+		launch.RequestID, launch.Tool, launch.Model, launch.Provider = stage.RequestID, stage.Tool, stage.Model, stage.Provider
+		for _, sk := range stage.SkillGuidance {
+			if sk.Mode == skillbuddy.ModeInstalled {
+				launch.InstalledSkills = append(launch.InstalledSkills, sk.Name)
+			}
+		}
+		prompt, fits := stagePrompt(o, item, item.Stage)
+		if !fits {
+			// Sent cut, a skill would reach the worker half told: the stage says why it did not start.
+			if item.Stage > 0 {
+				return fail("unfollowed", "The "+stage.Label()+" stage was not started: its skills, instructions and acceptance criteria do not fit in one opening prompt. Remove a skill from the stage or shorten the criteria, then try again.")
+			}
+			return fail("failed", "Not started: the "+stage.Label()+" stage's skills, instructions and acceptance criteria do not fit in one opening prompt. Remove a skill from the stage or shorten the criteria, then try again.")
+		}
+		launch.Prompt = prompt
 		launch.Effort = stage.Effort
 		launch.Trust = o.Trust && (stage.Tool == "opencode" || stage.Tool == "antigravity")
 		// A custom stage's name can be long: the pipeline's title gives way so the whole stays a valid title.

@@ -1,5 +1,5 @@
 // What a template's pages say, kept as plain functions so the wording can be tested without a page.
-import type { GafferCrewTier, TemplateDiff, TemplateSkillGap } from '../api'
+import type { GafferCrewTier, TemplateContent, TemplateDiff, TemplateSkillGap } from '../api'
 import { stageLabel, tierLabel } from '../gafferOutcome'
 
 const short = (revision: string) => revision.slice(0, 8)
@@ -27,6 +27,17 @@ export const changesSince = (lastUsed: number | undefined, version: number): num
 export const newerThanLastUsed = (t: { latest: number; lastUsedVersion?: number }): boolean => !!t.lastUsedVersion && t.latest > t.lastUsedVersion
 /** Exactly the gaps shown, in the form a launch sends. */
 export const skippedKeys = (gaps: readonly Pick<TemplateSkillGap, 'key'>[]): string[] => gaps.map(gap => gap.key)
+
+/** The template's content with each changed skill moved to the revision approved now. An unavailable skill is left as it is, and the input is not changed. */
+/** A stage that holds no skills has no `skills` key (the server leaves it out) and is kept as it is. */
+export function withCurrentSkills(content: TemplateContent, gaps: readonly TemplateSkillGap[]): TemplateContent {
+  const moves = gaps.filter(gap => gap.status === 'changed' && gap.current)
+  return { ...content, pipelines: content.pipelines.map((p, i) => ({ ...p, stages: p.stages.map((st, j) => (st.skills ? { ...st, skills: st.skills.map(sk => { const move = moves.find(gap => gap.pipeline === i && gap.stage === j && gap.id === sk.id); return move ? { ...sk, revision: move.current! } : { ...sk } }) } : { ...st })) })) }
+}
+/** The names of the skills a template can move to their current version, once each. */
+export const changedSkillNames = (gaps: readonly Pick<TemplateSkillGap, 'name' | 'status' | 'current'>[]): string[] => [...new Set(gaps.filter(gap => gap.status === 'changed' && gap.current).map(gap => gap.name))]
+/** The words after a template was moved to its current skills. */
+export const movedWords = (version: number, names: readonly string[]): string => `Saved as version ${version}. It now uses the current version of ${names.map(quoted).join(', ')}.`
 
 export function gapWords(gap: Pick<TemplateSkillGap, 'name' | 'status'>): string {
   return gap.status === 'changed'

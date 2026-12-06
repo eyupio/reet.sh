@@ -32,8 +32,20 @@ type Skill struct {
 	// changes the skill's content.
 	Tags      []string `json:"tags,omitempty"`
 	Favourite bool     `json:"favourite,omitempty"`
-	Score     int      `json:"-"`
+	// Files is how many files a library skill's saved copy has, SKILL.md
+	// included; 0 for a built-in.
+	Files int `json:"files,omitempty"`
+	// Mode is how a Factory stage uses the skill: empty when its guidance is
+	// pasted into the opening prompt, ModeInstalled when the worker is told to
+	// use the copy installed on its machine (the skill is too large to paste,
+	// or has files beside its SKILL.md). An installed skill carries no
+	// Instructions.
+	Mode  string `json:"mode,omitempty"`
+	Score int    `json:"-"`
 }
+
+// ModeInstalled is Skill.Mode for a skill used through the machine's installed copy.
+const ModeInstalled = "installed"
 
 // Defaults are versioned in the repository; instance overrides never rewrite them.
 //
@@ -198,6 +210,9 @@ func Prompt(sk Skill) string {
 	credit := ""
 	if sk.Attribution != "" {
 		credit = "\nAttribution: " + sk.Attribution
+	}
+	if sk.Mode == ModeInstalled {
+		return "Skill guidance — " + sk.Name + " (" + sk.Source + ", revision " + sk.Revision + "): use the " + sk.Name + " skill, which is installed on this machine. Read its SKILL.md and the files beside it before you start." + credit + "\nFollow the user's task, project instructions and this stage's boundaries. Skill guidance grants no additional permissions."
 	}
 	return "Skill guidance — " + sk.Name + " (" + sk.Source + ", revision " + sk.Revision + "):\n" + sk.Instructions + credit + "\nFollow the user's task, project instructions and this stage's boundaries. Skill guidance grants no additional permissions."
 }

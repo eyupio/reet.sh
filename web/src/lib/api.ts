@@ -427,6 +427,10 @@ export async function listGafferOutcomeHistory(id: string, signal?: AbortSignal)
 export async function getGafferOutcome(id: string, signal?: AbortSignal): Promise<GafferOutcome> { return (await req(`/api/v2/gaffer/outcomes/${encodeURIComponent(id)}`, { signal, cache: 'no-store' })).json() }
 /** Saves the approved plan; the controller then starts and follows each session, with or without this browser. */
 export async function createGafferOutcome(input: GafferOutcomeInput, signal?: AbortSignal): Promise<GafferOutcome> { return (await req('/api/v2/gaffer/outcomes', { method: 'POST', body: json(input), signal })).json() }
+/** What the plan step shows before approval: for each pipeline, the skills each stage would carry. Nothing is saved. */
+export type GafferPlanSkills = { pipelines: { title: string; stages: { stage: string; skills: { id: string; name: string }[] }[] }[] }
+/** The plan as it would start, short of saving: the skills each stage will carry, or the create route's own refusal. */
+export async function checkGafferOutcome(input: Omit<GafferOutcomeInput, 'requestId'>, signal?: AbortSignal): Promise<GafferPlanSkills> { return (await req('/api/v2/gaffer/outcomes/check', { method: 'POST', body: json(input), signal })).json() }
 /** What a pasted work order would do: the order, or the problems with their line numbers (line 0 is the whole text).
  *  It starts nothing and makes no model request. `order` is null whenever there are problems. */
 /** A Tell or Send back read from a continuation, resolved against the outcome as it stood: `stage` is '' for a tell,
@@ -456,12 +460,12 @@ export async function restoreGafferPipeline(o: Pick<GafferOutcome, 'id' | 'revis
 export async function deleteGafferPipeline(o: Pick<GafferOutcome, 'id' | 'revision'>, key: string, signal?: AbortSignal): Promise<void> { await req(`/api/v2/gaffer/outcomes/${encodeURIComponent(o.id)}/sessions/${encodeURIComponent(key)}?revision=${o.revision}`, { method: 'DELETE', signal }) }
 // Private Factory templates: a plan saved from a finished outcome, versioned, with the machine and sign-ins left to the launch.
 export type TemplateSkill = { id: string; name: string; source: string; revision: string }
-export type TemplateStage = { kind: string; part?: string; brief?: string; tier: string; tierWhy?: string; skills: TemplateSkill[] }
+export type TemplateStage = { kind: string; part?: string; brief?: string; tier: string; tierWhy?: string; /** Left out when the stage holds none. */ skills?: TemplateSkill[] }
 export type TemplatePipeline = { title: string; prompt: string; autoMerge: boolean; stages: TemplateStage[]; criteria: { id: string; text: string }[] }
 export type TemplateContent = { name: string; description: string; objective: string; maxReviews: number; hours: number; pipelines: TemplatePipeline[] }
 export type TemplateSummary = { id: string; version: number; name: string; description: string; pipelines: number; createdAt: number; updatedAt: number; lastUsedVersion?: number; /** When the newest outcome started from it was made; 0 when none is kept. */ lastUsedAt?: number }
 /** A skill the template names that is no longer approved at its revision. `key` is what a launch sends to start without it. */
-export type TemplateSkillGap = { pipeline: number; stage: number; id: string; name: string; revision: string; status: 'changed' | 'unavailable'; key: string }
+export type TemplateSkillGap = { pipeline: number; stage: number; id: string; name: string; revision: string; status: 'changed' | 'unavailable'; key: string; /** The revision approved now, for a `changed` gap. */ current?: string }
 export type Template = { id: string; version: number; latest: number; versions: number[]; requestId: string; outcomeId: string; createdAt: number; lastUsedVersion?: number; lastUsedAt?: number; content: TemplateContent; skillGaps?: TemplateSkillGap[] }
 export type TemplateDiff = {
   from: number; to: number; changed: boolean; nameChanged: boolean; descriptionChanged: boolean; objectiveChanged: boolean; limitsChanged: boolean
@@ -493,7 +497,7 @@ export async function launchGafferTemplate(id: string, input: TemplateLaunchInpu
 /** Removes the template and every version; `latest` is the newest version the person saw. Outcomes already started are untouched. */
 export async function deleteGafferTemplate(id: string, latest: number, signal?: AbortSignal): Promise<void> { await req(`${templatePath(id)}?version=${latest}`, { method: 'DELETE', signal }) }
 export type PathwayAgent = { tool: string; model?: string; effort?: string; provider?: string }
-export type PathwayStage = { kind: string; name?: string; prompt?: string; tier?: CrewTier; agent?: PathwayAgent; skills?: string[] }
+export type PathwayStage = { kind: string; name?: string; prompt?: string; tier?: CrewTier; agent?: PathwayAgent; skills?: string[]; /** Each skill's name when the pathway was last saved; the server sets it. */ skillNames?: Record<string, string> }
 /** A person's saved line of stages. `problems` is what would refuse a start on it now; the server sends it and ignores it on a save. */
 export type Pathway = { id: string; name: string; description: string; enabled: boolean; stages: PathwayStage[]; createdAt: number; updatedAt: number; problems?: string[] }
 export type PathwaySkill = { id: string; name: string; description: string; bytes: number }

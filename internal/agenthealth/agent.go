@@ -113,6 +113,7 @@ type AgentConfig struct {
 	acpImages          bool
 	acpLongPrompt      bool
 	acpApproval        bool
+	sessionMCP         bool
 	sessionMode        bool
 	sessionModeAgents  bool
 	nativeView         bool
@@ -1154,6 +1155,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.chatGate = terminalproto.SupportsChatGate(advertised)
 	cfg.acpImages = terminalproto.SupportsACPImages(advertised)
 	cfg.acpLongPrompt = terminalproto.SupportsACPLongPrompt(advertised)
+	cfg.sessionMCP = terminalproto.SupportsSessionMCP(advertised)
 	cfg.acpApproval = terminalproto.SupportsACPApproval(advertised)
 	// session-mode-v1 stands on chats, their history and launches; it is
 	// never claimed without all three.
@@ -1336,6 +1338,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.acpLongPrompt {
 		features = append(features, terminalproto.ACPLongPromptFeature)
+	}
+	if cfg.sessionMCP {
+		features = append(features, terminalproto.SessionMCPFeature)
 	}
 	if cfg.acpApproval {
 		features = append(features, terminalproto.ACPApprovalFeature)
@@ -1604,7 +1609,10 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		ACPAgentReattach: acp && cfg.acpAgentReattach && anyReattach(chatAgents),
 		ACPImages:        acp && cfg.acpImages,
 		ACPLongPrompt:    acp && cfg.acpLongPrompt,
-		ACPApproval:      acp && cfg.acpApproval,
+		// Only on a connection that negotiated session-mcp: a structured
+		// create may then carry reet's own MCP server for its agent.
+		SessionMCP:  acp && cfg.sessionMCP,
+		ACPApproval: acp && cfg.acpApproval,
 		// Only on a connection that negotiated session-mode-v1, with chats and
 		// their history, and only when a chat agent can be launched in a
 		// terminal: a switch opens that agent's TUI. NativeView stays OpenCode's.

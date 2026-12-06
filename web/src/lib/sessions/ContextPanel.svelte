@@ -6,7 +6,9 @@
   import type { WorktreeStatus } from '../projects'
   import { changedList, worktreeTargetOf } from '../sessions'
   import { controlGafferGoal, listGafferGoals, type GafferGoal } from '../api'
-  import { inspectSession, TerminalError, worktreeStatus, type TerminalSession } from '../terminal/api'
+  import { chatUsage, inspectSession, TerminalError, worktreeStatus, type TerminalSession } from '../terminal/api'
+  import { chatUsageView } from '../chatUsage'
+  import { chatUsages, rememberChatUsage } from '../chatUsageStore'
   import { elapsedWord, insightReason, type InsightFile, type InsightView, type SessionInsight } from '../sessionInsights'
   import { insightsAuto, pullReadAge, pullReadBusy, pullReadingIds, rememberInsight, sessionInsights, trackPullRead } from './insightStore'
   import { githubCadenceMs, githubReadDue } from './pullFacts'
@@ -72,6 +74,14 @@
       window.dispatchEvent(new Event(GAFFER_GOALS_CHANGED))
     } catch { /* the read below shows the goal that is actually there */ }
     finally { if (alive) { unfollowBusy = false; await readFollow() } }
+  }
+  // What the chat's agent has reported using. The chat pane keeps the figure fresh while it is open; the panel reads it once, so
+  // a chat shown some other way (the terminal view) still has its last figure here.
+  const usage = $derived(chatUsageView($chatUsages[session.id], chatToolName(session.tool)))
+  async function readUsage() {
+    if (!session.structured) return
+    const life = new AbortController(); requests.set('usage', life)
+    try { rememberChatUsage(session.id, await chatUsage(session.id, life.signal)) } catch { /* the Overview then says nothing has been reported */ }
   }
   const canRead = $derived(supported && !locked && status !== 'offline' && status !== 'paused')
   const view = $derived(tab === 'github' ? 'github' : tab === 'files' ? 'files' : 'status')
@@ -165,7 +175,7 @@
     const cached = get(sessionInsights)[session.id]; workspace = cached?.status ?? null; github = cached?.github ?? null
     if (supported) void read('status'); else if (target) void readLegacy()
     if (tab === 'files') void read('files', '')
-    void readFollow()
+    void readFollow(); void readUsage()
     const goalsChanged = () => void readFollow()
     window.addEventListener(GAFFER_GOALS_CHANGED, goalsChanged)
     const visibility = () => {
@@ -206,7 +216,7 @@
           {#if !chat || (chat.connection === 'connecting' && !chatProgress?.ended)}<p class="gaffer-loading">Loading session updates…</p>{/if}
         </div>
       {/if}
-      <OverviewTab {id} {session} {host} {status} {project} {skills} {now} {chat} {supported} {workspace} {github} checking={!!pending.github || !!$pullReadingIds[session.id]} base={github?.pull?.base} remote={workspace?.remote || github?.remote} {pending} {errors} {docked} following={following} {unfollowBusy} onunfollow={unfollow} {onterminal} onpick={pick} onfull={() => pick('github')} />
+      <OverviewTab {id} {session} {host} {status} {project} {skills} {now} {chat} {usage} {supported} {workspace} {github} checking={!!pending.github || !!$pullReadingIds[session.id]} base={github?.pull?.base} remote={workspace?.remote || github?.remote} {pending} {errors} {docked} following={following} {unfollowBusy} onunfollow={unfollow} {onterminal} onpick={pick} onfull={() => pick('github')} />
     {:else if !supported}
       {#if tab === 'changes'}<section aria-label="Changed files"><h3>Changed files</h3>{#if !session.worktreePath}<p class="empty">Update reet on this machine to inspect changes in the checkout.</p>{:else if !target}<p class="empty">reet can't name this worktree, so its changes aren't listed here.</p>{:else if legacyList}<p><span class="total">{legacyList.total}</span> changed files</p><ul class="legacy-files">{#each legacyList.shown as path}<li>{path}</li>{/each}</ul>{#if legacyList.more}<p class="quiet">and {legacyList.more} more not listed.</p>{/if}{:else}<p class="empty">{legacyFailed ? "Couldn't read the changed files just now." : 'Checking…'}</p>{/if}{#if target}<button class="secondary" disabled={legacyBusy} aria-busy={legacyBusy} onclick={() => void readLegacy()}>Refresh changed files</button>{/if}</section>{:else}<p class="empty">Update reet on this machine to use {tab === 'github' ? 'GitHub status' : 'read-only file browsing'}.</p>{/if}
     {:else}

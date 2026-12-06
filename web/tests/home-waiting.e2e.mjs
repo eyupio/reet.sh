@@ -166,6 +166,27 @@ try{
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  }
+ // The card a Continue working row shows on hover says what a chat's agent has reported using, and nothing for one that has said nothing.
+ for(const theme of ['light','dark']){
+  const w=await open(1440,theme,f=>{f.routes[`/api/v2/terminal/sessions/${sid}/chat/usage`]=()=>({reported:true,inputTokens:1300,outputTokens:250,cachedTokens:5000,contextUsed:180000,contextSize:200000,updatedAt:now})}),page=w.page
+  try{
+   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Continue working',exact:true}).click()
+   const resume=page.getByRole('region',{name:'Continue working',exact:true}),card=page.locator('.session-card-pop .session-card')
+   await resume.getByRole('link',{name:/Export API · code/}).hover()
+   await expect(card).toContainText('Export API · code')
+   await expect(card.locator('.usage')).toHaveText('Usage: Context 10% left')
+   await expect(card.locator('.usage')).toHaveClass(/low/)
+   // The card stays inside the window with the extra line, and the line is not under 14px.
+   expect(await card.evaluate(el=>{const b=el.getBoundingClientRect();return b.left>=0&&b.top>=0&&b.right<=innerWidth&&b.bottom<=innerHeight})).toBe(true)
+   expect(await card.locator('.usage').evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14)
+   await page.screenshot({path:`${shots}/home-waiting-1440-${theme}-hover-usage.png`})
+   // A chat that has said nothing gets no line, not a zero.
+   await resume.getByRole('link',{name:/Rename tunlx hosts/}).hover()
+   await expect(card).toContainText('Rename tunlx hosts')
+   await expect(card.locator('.usage')).toHaveCount(0)
+   expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
+  }finally{await w.context.close()}
+ }
  // Acting from Home: the decision's filled button opens the Factory page's confirmation, and confirming moves it on once.
  {
   const w=await open(1440),page=w.page

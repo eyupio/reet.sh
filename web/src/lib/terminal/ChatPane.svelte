@@ -38,6 +38,7 @@ import { PromptMenu } from '../prompts/promptMenu.svelte'
 import { insertSkillPrompt, skillPromptFits } from '../skillPrompt'
 import { chatControls, chatSetting, chatEnqueue, chatUsage, type ChatControls } from './api'
 import { chatUsageView, type ChatUsage } from '../chatUsage'
+import { rememberChatUsage } from '../chatUsageStore'
 import { planEntries, type MachineAccounts } from '../agentAccounts'
 import { machinePlans, PLAN_REFRESH } from '../planLimits'
 import { applyInvocation, slashQuery, unknownCommand, nameClosed, unlistedLine, type ChatCommand, type SessionSkill, type SessionSkills } from './skills'
@@ -442,7 +443,7 @@ function openLink() { const href = linkPrompt; linkPrompt = null; if (href) wind
  })
  let usageLife: AbortController | undefined, usageStatus: ChatState['status'] | undefined
  async function readUsage(id: string, signal: AbortSignal) {
-  try { const answer = await chatUsage(id, signal); if (!signal.aborted) usage = answer } catch { /* keep the last figures */ }
+  try { const answer = await chatUsage(id, signal); if (!signal.aborted) { usage = answer; rememberChatUsage(id, answer) } } catch { /* keep the last figures */ }
  }
  $effect(() => {
   const id = session.id

@@ -1,15 +1,18 @@
 <script lang="ts">
-  import type { MachineHealth, TerminalSession } from './api'
+  import { chatUsage, type MachineHealth, type TerminalSession } from './api'
   import { age, bytes, fresh, percent, value } from './health'
   import { shortAge, stateWord } from '../home'
   import { sessionStatus } from '../sessionStatus'
   import { projectColourHex } from '../projectColour'
   import { toolName } from '../agentLaunch'
   import { modelLabel } from '../models'
+  import { chatUsageView } from '../chatUsage'
+  import { chatUsages, rememberChatUsage } from '../chatUsageStore'
 
-  // The card a session row shows on hover or keyboard focus: what the session is, where it runs, the machine's last
-  // resource readings and the way in. It repeats the row's own label rather than replacing it, so it is presentational;
-  // the row stays the control. Readings are never shown as live when the report is stale.
+  // The card a session row shows on hover or keyboard focus: what the session is, where it runs, what its agent has
+  // reported using, the machine's last resource readings and the way in. It repeats the row's own label rather than
+  // replacing it, so it is presentational; the row stays the control. Readings are never shown as live when the report
+  // is stale.
   let { session, host, project, colour = '', health, serverNow, href }: {
     session: TerminalSession
     host: string
@@ -20,6 +23,15 @@
     href: string
   } = $props()
 
+  // A chat's figure is read from the controller's own record as the card opens, and the last one read shows at once.
+  const usage = $derived(session.structured ? chatUsageView($chatUsages[session.id], toolName(session.tool)) : null)
+  $effect(() => {
+    const id = session.id
+    if (!session.structured) return
+    const life = new AbortController()
+    chatUsage(id, life.signal).then(answer => rememberChatUsage(id, answer), () => { /* the card shows the last figure, or none */ })
+    return () => life.abort()
+  })
   const word = $derived(stateWord(session))
   const report = $derived(health?.connection?.report)
   const isFresh = $derived(fresh(health, serverNow))
@@ -43,6 +55,7 @@
   {#if session.tool || session.model}
     <p class="agent">{toolName(session.tool)}{session.model ? ` · ${modelLabel(session.model)}` : ''}</p>
   {/if}
+  {#if usage}<p class="usage" class:low={usage.low}>Usage: {usage.label}</p>{/if}
   <dl class="resources">
     <div class="cpu"><dt>CPU</dt><dd>{cpu == null ? '—' : reading(cpu)}</dd><span class="meter" aria-hidden="true"><span style:width={`${Math.max(0, Math.min(100, cpu ?? 0))}%`}></span></span></div>
     <div class="memory"><dt>Memory</dt><dd>{reading(memory)}</dd><span class="meter" aria-hidden="true"><span style:width={`${Math.max(0, Math.min(100, memory ?? 0))}%`}></span></span></div>
@@ -62,6 +75,8 @@
   code { font-family: var(--mono); font-size: 0.875rem; }
   .age { margin: 2px 0 0; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
   .agent { margin: 2px 0 0; color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
+  .usage { margin: 2px 0 0; color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .usage.low { color: var(--warn); }
   .resources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--line); }
   .resources > div { display: grid; gap: 4px; min-width: 0; }
   dt { color: var(--muted); font-size: 0.875rem; letter-spacing: 0.01em; }

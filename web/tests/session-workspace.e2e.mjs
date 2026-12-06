@@ -55,6 +55,8 @@ async function open(width=1600,theme='dark', supported=true, hold=null, opts={})
   [`/api/v2/terminal/sessions/${session.id}/skills`]:{skills:[],machineSeen:Date.now(),host:'studio'},
   '/api/v2/yolo':{allowed:false},
   [`/api/v2/terminal/sessions/${session.id}/inspect`]:inspect,
+  // What the chat's agent has reported using; the helper's own answer, which says nothing, stands unless a test gives one.
+  ...(opts.usage?{[`/api/v2/terminal/sessions/${session.id}/chat/usage`]:opts.usage}:{}),
  }
  const opened=await openWorkspace(browser,{width,height:1000,touch:width<800,theme,routes})
  await opened.page.addInitScript(({delay,thumb})=>{
@@ -156,6 +158,33 @@ try {
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
   await page.keyboard.press('Escape');await expect(panel).not.toBeVisible();await expect(page.getByRole('button',{name:'Session details panel',exact:true})).toBeFocused()
   expect(errors).toEqual([]);await context.close()
+ }
+ // The Overview says what the chat's agent has reported using, or that it has said nothing yet, and the line keeps its
+ // height in every case, so the sections under it are where they were.
+ {
+  const answer={reported:true,inputTokens:1300,outputTokens:250,cachedTokens:5000,contextUsed:90000,contextSize:200000,updatedAt:Date.now()}
+  const tops={}
+  for(const [name,usage,text,low] of [
+   ['nothing reported',null,'Usage: not reported yet',false],
+   ['context left',()=>answer,'Usage: Context 55% left',false],
+   ['nearly full',()=>({...answer,contextUsed:180000}),'Usage: Context 10% left',true],
+   ['tokens only',()=>({...answer,contextUsed:0,contextSize:0}),'Usage: 1,550 tokens',false],
+  ]) for(const [theme,width] of [['dark',1600],['light',375]]){
+   const {page,context,panel,errors}=await open(width,theme,true,null,{usage})
+   const line=panel.locator('.usage-line')
+   await expect(line).toContainText(text)
+   if(usage)await expect(line).toHaveAttribute('title',/OpenCode reports .* context window free|OpenCode reports this chat has used 1,550 tokens/)
+   else await expect(line).not.toHaveAttribute('title',/.+/)
+   if(low)await expect(line).toHaveClass(/low/);else await expect(line).not.toHaveClass(/low/)
+   // The words a screen reader gets carry the whole sentence, not only the figure.
+   if(usage)await expect(line.locator('.vh')).toContainText('OpenCode reports')
+   const top=await panel.evaluate(el=>Math.round([...el.querySelectorAll('.panel-body h4')].find(n=>n.textContent.trim().toLowerCase()==='workspace changes').getBoundingClientRect().top))
+   tops[width]??=top;expect(top,`${name} at ${width}px: the sections under the usage line moved`).toBe(tops[width])
+   expect(await panel.evaluate(el=>{const n=el.querySelector('.usage-line');return n.scrollWidth<=n.clientWidth+1&&parseFloat(getComputedStyle(n).fontSize)>=14})).toBe(true)
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+   if(process.env.REET_UI_SCREENSHOTS){await mkdir(process.env.REET_UI_SCREENSHOTS,{recursive:true});await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/session-usage-${name.replace(/ /g,'-')}-${theme}-${width}.png`})}
+   expect(errors).toEqual([]);await context.close()
+  }
  }
  // The overview keeps every section where it is while the current task changes: only the text inside the live slots changes.
  for(const width of [1600,375]){

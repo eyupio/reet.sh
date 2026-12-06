@@ -545,3 +545,36 @@ func TestReopenFolderUnavailable(t *testing.T) {
 		t.Fatalf("pane after a failed reopen: %+v", p)
 	}
 }
+
+// A desk pane shows a terminal, so a session open as a chat is refused when it is added, in words that say what to do.
+// A session already on the desk stays when it later becomes a chat: its pane says so, and the desk still saves.
+func TestDeskRefusesToAddAChatButKeepsOneThatBecameAChat(t *testing.T) {
+	f := launchAPIFixture(t, modeCaps())
+	chat := modeChat(t, f)
+	code, d, raw := f.do(t, f.cookie, "POST", "/api/v2/desks", `{"name":"Chats"}`)
+	if code != 201 {
+		t.Fatal(code, raw)
+	}
+	id := d["id"].(string)
+	doc := `{"tabs":[{"id":"t1","name":"Main","colour":"","root":{"pane":"p1"},"zoomed":"","active":"p1","panes":{
+"p1":{"id":"p1","name":"chat","colour":"","host":"` + f.agent.ID + `","session":"` + chat + `","kind":"agent","dir":"/tmp","dirAt":0,"start":""}}}],"active":"t1"}`
+	code, d, raw = f.do(t, f.cookie, "PATCH", "/api/v2/desks/"+id, `{"expect":1,"doc":`+doc+`}`)
+	if code != 409 || d["code"] != "desk_session_chat" || d["error"] != "“Agent” is open as a chat, and a desk pane shows a terminal. Switch it to its terminal first, from its header in Sessions, then add it." {
+		t.Fatalf("a chat on a desk: %d %s", code, raw)
+	}
+	if code, d, raw = f.do(t, f.cookie, "GET", "/api/v2/desks/"+id, ""); code != 200 || d["version"] != float64(1) || len(d["doc"].(map[string]any)["tabs"].([]any)) != 0 {
+		t.Fatalf("the refused desk changed: %d %s", code, raw)
+	}
+	if code, _, raw = f.do(t, f.cookie, "POST", modePath(chat), map[string]any{"mode": "terminal"}); code != http.StatusNoContent {
+		t.Fatalf("to terminal: %d %s", code, raw)
+	}
+	if code, _, raw = f.do(t, f.cookie, "PATCH", "/api/v2/desks/"+id, `{"expect":1,"doc":`+doc+`}`); code != 200 {
+		t.Fatalf("its terminal on a desk: %d %s", code, raw)
+	}
+	if code, _, raw = f.do(t, f.cookie, "POST", modePath(chat), map[string]any{"mode": "chat", "trust": true}); code != http.StatusNoContent {
+		t.Fatalf("back to chat: %d %s", code, raw)
+	}
+	if code, _, raw = f.do(t, f.cookie, "PATCH", "/api/v2/desks/"+id, `{"expect":2,"name":"Renamed","doc":`+doc+`}`); code != 200 {
+		t.Fatalf("a desk that already held it is refused: %d %s", code, raw)
+	}
+}

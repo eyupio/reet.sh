@@ -310,6 +310,17 @@ func (s *server) deskUpdate(w http.ResponseWriter, r *http.Request) {
 			writeErrCode(w, 400, "desk_invalid", "doc", "That desk can't be saved: "+err.Error(), "")
 			return
 		}
+		// A pane shows a terminal. A session already on the desk stays if it becomes a chat; its pane says so.
+		held := map[string]bool{}
+		for _, id := range cur.Doc.Sessions() {
+			held[id] = true
+		}
+		for _, id := range doc.Sessions() {
+			if row, err := s.st.TerminalSessionFor(uid, id); !held[id] && err == nil && row.Structured {
+				writeErrCode(w, 409, "desk_session_chat", "doc", "“"+row.Title+"” is open as a chat, and a desk pane shows a terminal. Switch it to its terminal first, from its header in Sessions, then add it.", "")
+				return
+			}
+		}
 		cur.Doc = doc
 	}
 	saved, err := s.st.UpdateDeskFor(uid, cur, cur.Version)

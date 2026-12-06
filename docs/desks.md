@@ -427,6 +427,11 @@ Templates count towards the 50 desks.
   here**: "It is on “`<desk>`” now. Moving it closes its pane on that desk; a tab’s only pane stays, empty." The old
   pane's neighbours take its space. If the move takes it off the old desk but cannot add it to the new one, the dialog
   says it is on neither desk and still running in Sessions.
+- **A pane shows a terminal, never a chat.** The controller refuses to save a desk that newly holds a session open as a
+  chat (409, `desk_session_chat`): "“`<title>`” is open as a chat, and a desk pane shows a terminal. Switch it to its
+  terminal first, from its header in Sessions, then add it." A session already on a desk that is switched back to its
+  chat stays there, and its pane says **“`<agent>` is a chat now.”** with **Open the chat** (to Sessions) and **Close
+  pane**; it attaches nothing, and the pane is a terminal again once the session is switched back.
 - **Home and Sessions leave desk sessions out, in every state.** A session on a desk is not in Home's Continue working,
   its planning board, its count of open sessions, **Waiting for you**, the bell or the tab title, and not in the Sessions
   page or its session panel; the desk is where you see it and recover it, even when it needs you (an approval, a

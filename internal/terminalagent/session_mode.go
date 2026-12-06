@@ -62,6 +62,24 @@ var swapShells = func(m *terminalhost.Manager) shellHost {
 	return m
 }
 
+// swapSettler is the part of the tmux manager a starting connector reads to
+// settle a swap its previous process left between the two halves.
+type swapSettler interface {
+	Reconcile(ctx context.Context) error
+	List(ctx context.Context) ([]terminalhost.ManagedSession, error)
+	Forget(ctx context.Context, sessionID string) error
+}
+
+// swapRecoveryShells opens the terminal manager settleSwaps reads, and its
+// close. A variable so tests can replace it with a fake.
+var swapRecoveryShells = func(ctx context.Context, opts terminalhost.ManagerOptions) (swapSettler, func(), error) {
+	m, err := terminalhost.NewManager(ctx, opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	return m, func() { _ = m.Close() }, nil
+}
+
 // shellLister is what the state observer and reconcile read from shellHost.
 type shellLister interface {
 	List(ctx context.Context) ([]terminalhost.ManagedSession, error)
@@ -103,10 +121,14 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 		if in.Title != "" {
 			title = in.Title
 		}
+		// The chat's record stays, marked, until the TUI runs: a connector
+		// that stops in between reopens the chat when it starts (settleSwaps).
+		sup.markSwapRecord(sessionID, true)
 		if _, err := a.chats.end(sessionID); err != nil {
 			sup.mu.Lock()
 			cs.quiet = false
 			sup.mu.Unlock()
+			sup.markSwapRecord(sessionID, false)
 			return terminalproto.SessionChanged{}, err
 		}
 		if retired, ok := process.(interface{ GroupRetired() bool }); ok && !retired.GroupRetired() {
@@ -126,6 +148,7 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 		}
 		changed, err := a.startTerminal(ctx, requestID, sessionID, title, in, in.Cols, in.Rows)
 		if err == nil {
+			sup.dropSwapRecord(sessionID)
 			return changed, nil
 		}
 		if _, restoreErr := a.startChat(newID(), sessionID, title, in, trust, true); restoreErr != nil {
@@ -145,14 +168,21 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 	if err != nil {
 		return terminalproto.SessionChanged{}, err
 	}
+	// The chat's record is written, marked, before the TUI ends: a connector
+	// that stops in between opens the chat when it starts (settleSwaps). Every
+	// way out that leaves no chat removes it.
+	sup.recordSwapChat(sessionID, title, in)
 	ended, err := a.shells.End(ctx, requestID, sessionID)
 	if err != nil {
+		sup.dropSwapRecord(sessionID)
 		return terminalproto.SessionChanged{}, err
 	}
 	if ended.State.ReservesQuota() {
+		sup.dropSwapRecord(sessionID)
 		return terminalproto.SessionChanged{}, terminalhost.ErrOperationConflict
 	}
 	if err := a.shells.Forget(ctx, sessionID); err != nil {
+		sup.dropSwapRecord(sessionID)
 		return terminalproto.SessionChanged{}, err
 	}
 	if !groupsExited(groups, swapShellExitTimeout) && !terminateShellGroups(groups) {
@@ -173,7 +203,29 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 	if _, restoreErr := a.startTerminal(ctx, newID(), sessionID, title, in, cols, rows); restoreErr != nil {
 		sup.retireSwapped(sessionID, title, in.Tool, "", nil)
 	}
+	sup.dropSwapRecord(sessionID)
 	return terminalproto.SessionChanged{}, err
+}
+
+// recordSwapChat writes the restart record of the chat a swap to chat is about
+// to start, marked as moving, as openChat would record it once it runs.
+func (s *chatSupervisor) recordSwapChat(sessionID, title string, in terminalproto.SessionMode) {
+	if s.registry == nil {
+		return
+	}
+	dir, err := terminalhost.ResolveDir(s.opts.Home, in.Dir)
+	if err != nil {
+		return
+	}
+	s.registry.markSwap(chatRecord{ID: sessionID, Title: title, Tool: in.Tool, Dir: dir, Model: in.Model, Effort: in.Effort,
+		Provider: in.Provider, Yolo: in.Yolo, Trust: in.Trust, ACPSID: in.ACPSessionID})
+}
+
+// markSwapRecord marks or unmarks a chat's existing restart record.
+func (s *chatSupervisor) markSwapRecord(sessionID string, on bool) {
+	if s.registry != nil {
+		s.registry.setSwapping(sessionID, on)
+	}
 }
 
 // groupsExited polls until no live process remains in any of groups, for at
@@ -389,6 +441,7 @@ func (s *chatSupervisor) retireSwapped(sessionID, title, tool, acpID string, str
 		return
 	}
 	s.dropLocked(sessionID)
+	s.dropSwapRecord(sessionID)
 	cs := &chatSession{id: sessionID, title: title, tool: tool, acpID: acpID, state: terminalproto.Exited, process: stray, stray: stray != nil}
 	s.sessions[sessionID] = cs
 	if stray != nil {

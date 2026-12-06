@@ -222,6 +222,7 @@ func (s *chatSupervisor) startResume() {
 		return
 	}
 	s.resumeOnce.Do(func() {
+		s.settleSwaps()
 		s.mu.Lock()
 		if s.closed {
 			s.mu.Unlock()

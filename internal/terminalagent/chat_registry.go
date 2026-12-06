@@ -42,6 +42,9 @@ type chatRecord struct {
 	ACPSID    string `json:"acpSessionId"`
 	UpdatedAt int64  `json:"updatedAt"`
 	Attempts  int    `json:"attempts,omitempty"`
+	// Swapping is set before a swap stops either side and cleared once it has
+	// settled, so a connector that stopped in between can tell (settleSwaps).
+	Swapping bool `json:"swapping,omitempty"`
 }
 
 type chatRegistryFile struct {
@@ -307,6 +310,42 @@ func (r *chatRegistry) remove(id string) {
 	r.saveLocked()
 }
 
+// removeUnmarked removes a record no swap has marked; a marked one is left
+// for its swap to settle.
+func (r *chatRegistry) removeUnmarked(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if rec, ok := r.chats[id]; !ok || rec.Swapping {
+		return
+	}
+	delete(r.chats, id)
+	r.saveLocked()
+}
+
+// markSwap writes rec marked as moving, for a chat a swap is about to start;
+// unlike remember it leaves other records of the conversation alone.
+func (r *chatRegistry) markSwap(rec chatRecord) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec.UpdatedAt = time.Now().UnixMilli()
+	rec.Swapping = true
+	r.chats[rec.ID] = rec
+	r.saveLocked()
+}
+
+// setSwapping marks or unmarks an existing record; it never creates one.
+func (r *chatRegistry) setSwapping(id string, on bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec, ok := r.chats[id]
+	if !ok || rec.Swapping == on {
+		return
+	}
+	rec.Swapping = on
+	r.chats[id] = rec
+	r.saveLocked()
+}
+
 func (r *chatRegistry) saveLocked() {
 	file := chatRegistryFile{Version: 1, Chats: make([]chatRecord, 0, len(r.chats))}
 	for _, rec := range r.chats {
@@ -357,8 +396,17 @@ func (s *chatSupervisor) touchRecord(id string, yolo bool) {
 	}
 }
 
-// forgetRecord removes a chat the person ended or handed to the agent's TUI.
+// forgetRecord removes a chat the person ended. A chat a swap is handing to
+// the agent's TUI keeps its marked record until the TUI runs (dropSwapRecord).
 func (s *chatSupervisor) forgetRecord(id string) {
+	if s.registry != nil {
+		s.registry.removeUnmarked(id)
+	}
+}
+
+// dropSwapRecord removes the record of a chat a swap left the session without,
+// marked or not.
+func (s *chatSupervisor) dropSwapRecord(id string) {
 	if s.registry != nil {
 		s.registry.remove(id)
 	}
@@ -394,7 +442,64 @@ func (s *chatSupervisor) resumePersisted() {
 		if s.ctx.Err() != nil {
 			return
 		}
+		if rec.Swapping {
+			// settleSwaps could not tell whether the TUI runs: a later start tries again, a bounded number of times.
+			s.registry.failed(rec.ID)
+			continue
+		}
 		s.resumeChat(rec)
+	}
+}
+
+// settleSwaps decides each chat whose record a swap marked and never cleared:
+// the connector stopped between the swap's two halves. A TUI that runs under
+// the id keeps the session and the record goes. Otherwise an ended terminal
+// entry is forgotten, so the id is reported once, and the record is unmarked
+// for resumePersisted to reopen the chat. A record whose TUI's state cannot
+// be read stays marked. It runs before the first resume, so no connection
+// reports the id meanwhile.
+func (s *chatSupervisor) settleSwaps() {
+	var marked []string
+	for _, rec := range s.registry.snapshot() {
+		if rec.Swapping {
+			marked = append(marked, rec.ID)
+		}
+	}
+	if len(marked) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+	defer cancel()
+	shells, closeShells, err := swapRecoveryShells(ctx, s.opts)
+	if err != nil {
+		// No terminal manager opens here, so no connection lists a terminal either.
+		for _, id := range marked {
+			s.registry.setSwapping(id, false)
+		}
+		return
+	}
+	defer closeShells()
+	read := shells.Reconcile(ctx) == nil
+	sessions, err := shells.List(ctx)
+	if err != nil {
+		return
+	}
+	terminals := map[string]terminalhost.ManagedSession{}
+	for _, t := range sessions {
+		terminals[t.ID] = t
+	}
+	for _, id := range marked {
+		t, found := terminals[id]
+		switch {
+		case !found:
+			s.registry.setSwapping(id, false)
+		case t.State.ReservesQuota() && read:
+			s.registry.remove(id)
+		case t.State.ReservesQuota():
+			// tmux did not answer: the registry's running state is not proof either way.
+		case shells.Forget(ctx, id) == nil:
+			s.registry.setSwapping(id, false)
+		}
 	}
 }
 

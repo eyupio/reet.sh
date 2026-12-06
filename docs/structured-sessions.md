@@ -661,6 +661,12 @@ When the shared terminal view is not available, the header's **Terminal** button
   previous one and the switch reports "The session could not be switched. Try again, or end it and start a new
   session." When neither mode could be left running, the machine ends the session and the switch reports "The session
   could not be switched and has ended. Start a new session or continue it with history."
+- **A switch cut short by a restart leaves one of the two.** The machine marks the chat's restart record before it
+  stops either side and clears the mark once the switch has settled. If reet on the machine stops in between (a crash,
+  an upgrade, a reboot), its next start keeps the agent's TUI when it is still running and otherwise reopens the chat
+  with the usual "This chat was restored after reet restarted on the machine." notice; the session list follows when
+  the machine reconnects. When tmux does not answer, the chat is left closed and tried again at the next start (at
+  most three times), so it is never opened beside a TUI that may still hold the conversation.
 - **Gaffer is as durable as any chat.** A session in the agent's TUI runs in tmux; once switched to Gaffer it is a chat
   like any other, so a restart of reet on the machine reopens it from its restart record (see
   [Recovery after a connector restart or reboot](#recovery-after-a-connector-restart-or-reboot)).

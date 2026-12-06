@@ -38,6 +38,8 @@ type fakeShells struct {
 	// forgetGate, when set, holds Forget (after End) until it is closed.
 	forgetGate    chan struct{}
 	forgetEntered chan struct{}
+	// reconcileErr is what Reconcile answers, as a tmux server that is not running.
+	reconcileErr error
 }
 
 func newFakeShells() *fakeShells {
@@ -105,6 +107,13 @@ func (f *fakeShells) Forget(_ context.Context, sessionID string) error {
 	}
 	delete(f.sessions, sessionID)
 	return nil
+}
+
+// Reconcile answers reconcileErr: the fake's states are already what tmux shows.
+func (f *fakeShells) Reconcile(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reconcileErr
 }
 
 // PaneProcesses reports no processes: a fake terminal has none to wait for.

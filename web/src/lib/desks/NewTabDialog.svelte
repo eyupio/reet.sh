@@ -4,12 +4,15 @@
   import FolderBrowser from '../home/FolderBrowser.svelte'
   import { validateFolderInput } from '../folderBrowser'
   import type { TerminalMachine } from '../terminal/api'
+  import type { Split } from './tree'
 
   // New tab: a plain shell on a machine, in a folder (typed, or found with the machine's folder browser). It starts on the
   // focused pane's machine and folder. Opening it is the press that starts the shell; nothing starts before. A pane's
   // Choose a folder and Choose a machine use the same fields under their own title (`fixed` keeps the pane's machine).
-  let { machines, agentId: startAgent = '', dir: startDir = '', title = 'New shell', aside = 'A plain shell, in the folder you choose. Desks are saved to your account, and opening one never starts a shell.', submit: submitLabel = 'Open tab', busyLabel = 'Opening…', fixed = false, browsing = false, beside: canBeside = false, oncreate, onclose }: {
+  let { machines, agentId: startAgent = '', dir: startDir = '', title = 'New shell', aside = 'A plain shell, in the folder you choose. Desks are saved to your account, and opening one never starts a shell.', submit: submitLabel = 'Open tab', busyLabel = 'Opening…', fixed = false, browsing = false, beside: canBeside = false, splitChoices, recentFolders, oncreate, onclose }: {
     machines: TerminalMachine[]
+    splitChoices?: Split[]
+    recentFolders?: ReadonlyMap<string, string>
     agentId?: string
     dir?: string
     title?: string
@@ -23,7 +26,7 @@
     /** Offer to open the shell as a pane beside the focused one, on this tab, instead of in a tab of its own. */
     beside?: boolean
     /** Starts the shell and adds the tab, or the pane when `beside`; a refusal is thrown and shown here. */
-    oncreate: (agentId: string, dir: string, beside: boolean) => Promise<void>
+    oncreate: (agentId: string, dir: string, place: 'tab' | Split) => Promise<void>
     onclose: () => void
   } = $props()
 
@@ -37,9 +40,10 @@
   // svelte-ignore state_referenced_locally
   let dir = $state(agentId === startAgent ? startDir : '')
   // svelte-ignore state_referenced_locally
-  let browse = $state(browsing), busy = $state(false), error = $state(''), folderBad = $state(false), failed = $state(false), where = $state<'tab' | 'beside'>('tab')
+  let browse = $state(browsing), busy = $state(false), error = $state(''), folderBad = $state(false), failed = $state(false), where = $state<'tab' | Split>(splitChoices?.[0] ?? 'tab')
   let folderInput = $state<HTMLInputElement>()
   const machine = $derived(usable.find(m => m.agentId === agentId))
+  const recentFolder = $derived(recentFolders?.get(agentId))
   const canBrowse = $derived(!!machine?.ready && !!machine.capabilities?.browse && !machine.capabilities.browseOff)
 
   onMount(() => {
@@ -60,7 +64,7 @@
     folderBad = false
     busy = true; error = ''
     try {
-      await oncreate(machine.agentId, folder, canBeside && where === 'beside')
+      await oncreate(machine.agentId, folder, canBeside || splitChoices ? where : 'tab')
       dialog?.close()
       onclose()
     } catch (e) {
@@ -88,9 +92,16 @@
         <div class="folder"><input bind:this={folderInput} aria-label="Folder" bind:value={dir} aria-invalid={folderBad} aria-describedby={folderBad ? folderErrorId : undefined} placeholder="~/project" autocomplete="off" spellcheck="false" /><button type="button" class="btn" disabled={!canBrowse} title={canBrowse ? '' : 'This machine cannot list its folders just now.'} onclick={() => (browse = !browse)}>Browse</button></div>
         {#if folderBad}<p id={folderErrorId} class="bad" role="alert">{error}</p>{/if}
       </label>
+      {#if recentFolder && recentFolder !== dir}
+        <button class="btn quiet recent-folder" type="button" title={recentFolder} onclick={() => { dir = recentFolder; error = ''; folderBad = false; folderInput?.focus() }}>Use last folder: {recentFolder}</button>
+      {/if}
+      {#if splitChoices && splitChoices.length > 1}<fieldset class="where"><legend>Split direction</legend>
+        <label><input type="radio" name={`${titleId}-where`} value="right" bind:group={where} /> Right</label>
+        <label><input type="radio" name={`${titleId}-where`} value="down" bind:group={where} /> Below</label>
+      </fieldset>{/if}
       {#if canBeside}<fieldset class="where"><legend>Open it</legend>
         <label><input type="radio" name={`${titleId}-where`} value="tab" bind:group={where} /> In a new tab</label>
-        <label><input type="radio" name={`${titleId}-where`} value="beside" bind:group={where} /> Beside the focused pane</label>
+        <label><input type="radio" name={`${titleId}-where`} value="right" bind:group={where} /> Beside the focused pane</label>
       </fieldset>{/if}
       {#if browse && machine}<FolderBrowser agentId={machine.agentId} host={machine.host} session={browseId} start={dir} chosen={dir} serial={job => job()} onuse={picked => { dir = picked.path; browse = false }} />{/if}
     {/if}
@@ -100,7 +111,7 @@
       {#if usable.length === 0}
         <a class="btn primary" href="/machines#connect-machine">Connect a machine</a>
       {:else}
-        <button type="submit" class="btn primary" disabled={!machine || unavailable || busy} aria-busy={busy}>{busy ? busyLabel : failed ? 'Try again' : canBeside && where === 'beside' ? 'Open pane' : submitLabel}</button>
+        <button type="submit" class="btn primary" disabled={!machine || unavailable || busy} aria-busy={busy}>{busy ? busyLabel : failed ? 'Try again' : canBeside && where === 'right' ? 'Open pane' : submitLabel}</button>
       {/if}
     </div>
   </form>
@@ -121,6 +132,7 @@
   .field small { font-weight: 400; color: var(--muted); font-size: 14px; }
   .folder { display: flex; gap: 8px; }
   .folder input { flex: 1; font-family: var(--mono); }
+  .recent-folder { align-self: flex-start; max-width: 100%; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bad { color: var(--bad); }
   .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
   @media (max-width: 560px) {

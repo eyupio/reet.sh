@@ -8,6 +8,7 @@
   import { middleEllipsis } from '../sessions/middleEllipsis'
   import { visiblePoll } from '../visiblePoll'
   import DeskMenu from './DeskMenu.svelte'
+  import DeskHost from './DeskHost.svelte'
   import { agentName, dirLabel, isRunning, paneCard, paneNote, paneState, startupInput, type PaneActionKind, type PaneFailure, type PaneState } from './paneState'
   import PaneStateCard from './PaneStateCard.svelte'
   import StartupBar from './StartupBar.svelte'
@@ -238,12 +239,12 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (a press anywhere in a pane focuses it, after any button in it has acted; a keyboard focus focuses it at once) -->
 <section class="desk-pane" class:focused class:phone data-pane={pane.id} data-state={shown} bind:this={section} aria-current={focused ? 'true' : undefined} style={`--pc:${colour ? projectColourHex(colour) : 'transparent'}`} aria-label={`${name} on ${host || 'a removed machine'}`} onpointerdown={() => (pressing = true)} onfocusin={() => { if (!pressing) onfocus?.() }} onclick={() => { pressing = false; onfocus?.() }}>
   <header class="ph" class:tinted={!!colour} draggable={layout && !editing && swappable.length > 0 ? 'true' : undefined} data-drag-pane={pane.id}>
+    <DeskHost name={host || (ready ? 'Unknown machine' : 'Finding machine…')} />
     {#if editing}
       <input class="rename" aria-label="Pane name" maxlength="80" bind:this={input} bind:value={draft} oninput={() => { const clean = stripHiddenChars(draft); if (clean !== draft) draft = clean }} onkeydown={event => { if (event.key === 'Enter') { event.preventDefault(); finishRename(true) } else if (event.key === 'Escape') { event.preventDefault(); finishRename(false) } }} onblur={() => finishRename(true)} />
     {:else}
       <span class="nm" title={name}>{name}</span>
     {/if}
-    {#if host}<span class="host" class:fit={phone} title={host}>{host}</span>{/if}
     {#if folder}<span class="dir" title={folder}>{middleEllipsis(dirLabel(folder), 48)}</span>{/if}
     <span class="st">{#if receiving}<span class="rcv">Receiving</span>{/if}{#if log?.on}<span class="rcv log" title={log.path}>Logging</span>{:else if log?.full}<span class="rcv log" title={log.path}>Log full</span>{/if}<span class={`word ${tone}`} data-status={shown === 'live' ? status : undefined} data-held={held ? '' : undefined}>{#if held}<span class="status-ring" aria-hidden="true"></span>{/if}{word}{#if held}<span class="vh">. {HELD_SENTENCE}</span>{:else if stopped}<span class="vh">. {STOPPED_LINE}</span>{/if}</span>
       <button type="button" class="more" aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={!!menu} onclick={openMenu}>⋮</button>
@@ -361,12 +362,9 @@
   .ph[draggable='true'] { cursor: grab; }
   .ph { flex: none; display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 4px 0 12px; font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; background: var(--card); border-bottom: 1px solid var(--line-soft); }
   .ph.tinted { background: color-mix(in srgb, var(--pc) 24%, var(--card)); border-bottom-color: color-mix(in srgb, var(--pc) 55%, var(--line)); }
-  .nm { color: var(--ink-soft); font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .nm { flex: 0 2 auto; color: var(--ink-soft); font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .focused .nm { color: var(--ink); }
-  .host { flex: none; }
-  /* On a phone the machine may be cut short, but it is never left out: two panes can be on different machines. */
-  .host.fit { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dir { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .dir { flex: 0 3 auto; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .st { margin-left: auto; display: flex; align-items: center; gap: 4px; flex: none; }
   .word.good { color: var(--good); } .word.bad { color: var(--bad); } .word.warn { color: var(--warn); }
   .word[data-status='waiting'] { color: var(--status-waiting); }

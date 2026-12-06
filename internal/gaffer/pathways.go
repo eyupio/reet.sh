@@ -26,6 +26,30 @@ const (
 	MaxStageGuidanceBytes = 6000
 )
 
+// stageFixedBytes is what reet's own sentences take of a stage's opening
+// prompt, whatever the stage: its instruction, the boundary, the notes for a
+// stage done again (its sent-back reason kept at 400 bytes) or after a usage
+// limit, the lead-ins and the names of the later stages. The largest measured
+// is about 1,500 bytes. It does NOT reserve the outcome's images line, nor the
+// names of a split stage's parts and of custom stages when they are at their
+// longest (80 and 40 runes). Where those push a stage over, GuidanceFits can
+// accept a skill that the stage then does not start with; the stage stops at
+// start with its note, which names the cause. It is not larger because one
+// full skill beside ten long acceptance criteria must still be accepted.
+const stageFixedBytes = 1800
+
+// GuidanceFits reports whether guidance bytes of skills can be sent whole in a
+// stage's opening prompt: within the stage's skill limit, and with the stage's
+// own prompt and brief (own bytes), the criteria and reet's own sentences still
+// inside MaxOutcomePromptBytes.
+func GuidanceFits(own int, criteria []string, guidance int) bool {
+	list := make([]store.GafferCriterion, len(criteria))
+	for i, c := range criteria {
+		list[i].Text = c
+	}
+	return guidance <= MaxStageGuidanceBytes && own+len(criteriaPrompt(list))+guidance+stageFixedBytes <= MaxOutcomePromptBytes
+}
+
 // validPathwayOrder reports the first broken order rule for stage labels in
 // order, or "" when the order is sound. Custom stages sit anywhere.
 func validPathwayOrder(kinds []string) string {
@@ -189,20 +213,55 @@ func pathwayStages(p store.GafferPathway, load SkillLoader) ([]OutcomeStageInput
 		for _, id := range st.Skills {
 			sk, err := load(id)
 			if err != nil {
-				problems = append(problems, fmt.Sprintf("The %s pathway cannot use the skill %s in its %s stage: %s", p.Name, id, label, err.Error()))
+				problems = append(problems, fmt.Sprintf("The %s pathway cannot use the skill %s in its %s stage: %s", p.Name, skillLabel(st, id), label, err.Error()))
 				continue
 			}
 			sk.State = "selected"
 			size += len(skillbuddy.Prompt(sk))
 			in.Skills = append(in.Skills, sk)
 			if size > MaxStageGuidanceBytes {
-				problems = append(problems, fmt.Sprintf("The %s pathway's %s stage has more guidance than fits in 6,000 bytes, with the skill %s. Use shorter skills.", p.Name, label, id))
+				problems = append(problems, fmt.Sprintf("The %s pathway's %s stage has more guidance than fits in 6,000 bytes, with the skill %s. Use shorter skills.", p.Name, label, skillLabel(st, id)))
+				break
+			}
+			if !GuidanceFits(len(st.Prompt), nil, size) {
+				problems = append(problems, fmt.Sprintf("The %s pathway's %s stage has more instructions and guidance than fit in one opening prompt, with the skill %s. Shorten the stage's prompt or use shorter skills.", p.Name, label, skillLabel(st, id)))
 				break
 			}
 		}
 		out[i] = in
 	}
 	return out, problems
+}
+
+// SkillsShapeOK reports whether a list of skill ids is one a stage or crew can
+// hold: no more than MaxStageSkills, none blank, none named twice. A caller
+// that would load the skills checks this first, so a malformed list is refused
+// in the save's own words rather than by a skill that happens to be missing.
+func SkillsShapeOK(ids []string) bool {
+	if len(ids) > MaxStageSkills {
+		return false
+	}
+	for j, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return false
+		}
+		for _, other := range ids[:j] {
+			if strings.TrimSpace(other) == id {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// skillLabel is a stage's skill by the name it had when the pathway was saved,
+// or its id when none was kept.
+func skillLabel(st store.GafferPathwayStage, id string) string {
+	if name := st.SkillNames[id]; name != "" {
+		return name
+	}
+	return id
 }
 
 // PathwayProblems lists what would refuse a start on p, for the "!" mark in

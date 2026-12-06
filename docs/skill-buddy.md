@@ -25,13 +25,76 @@ them. A Factory stage's suggestions stay open next to its plan.
 
 Select any stage in a pipeline to see suggestions for that stage, including
 stages that have not run yet. For a future pending stage, **Use for this stage**
-pins the reviewed guidance to its plan. Select up to two small skills, totalling
+pins the reviewed guidance to its plan. Select up to two skills, totalling
 6,000 bytes of formatted guidance. The stage's opening prompt includes them
 when it starts, with the existing stage boundary and merge policy retained.
 Changing a system skill later does not change instructions already selected.
+The opening prompt holds 8,000 bytes. The stage's own instructions, its skills
+and the pipeline's acceptance criteria come first and are kept whole (a stage
+they do not fit in is not started, and says why); the pipeline's brief and the
+handover from the previous stage share what is left and can be cut short.
 
-A stage that has started cannot have its opening prompt rewritten. Follow its
-session link and add guidance there. A completed stage remains readable.
+A library skill that is too large to paste (its guidance is over what a stage
+holds) or that has files beside its SKILL.md is used through its installed
+copy on the stage's machine. The opening prompt then names it and tells the
+worker to read its SKILL.md and the files beside it, in a line of a few hundred
+bytes; **Review skill** says so in place of the text. Such a skill is chosen
+only for a stage whose agent reads it on that machine: Claude Code from its own
+skills folder, Codex and Cline from the shared `.agents` folder, OpenCode from
+its own. Otherwise the row and the refusal say `<name> is not installed for
+<agent> on <machine> yet. Open Skills to see that machine's progress, then try
+again.` A stage run by Google Antigravity, or another agent reet does not yet
+check, cannot use one. A pin is attached when the plan is approved, before the
+stage's agent is known, so the check is made again each time the stage starts,
+for the agent that starts it (after a usage failover or a stage edit too): when
+that agent cannot read the copy, nothing is sent to the machine, the stage
+says why, and **Try again** works once Skills has installed it. Such a skill
+that reaches a stage by a match, a tag or the crew's verify skills, rather than
+a pin, is attached only where the agent that will start the stage already reads
+it on the outcome's machine, and is otherwise left off as a skill that does not
+fit is. That agent is the stage's own, else its tier's in your crew, else the
+outcome's. A pathway or the crew's verify skills can be saved with such a
+skill: the start checks whether it can be read. The pathway editor's skill
+shelf lists it, counting the few hundred bytes of the line that names its
+installed copy. A session and `reet_load_skill` still refuse a skill over
+12,000 bytes.
+
+The panel lists what the stage holds, however the skill got there: chosen on
+the page, set by a pathway, or attached at approval from a pin, a tag or the
+crew's verify skills. An outcome made before skills left receipts shows them
+too, because the stage's own record decides what is listed. **Remove** takes a
+held skill off while the stage can still be changed, that is until the stage is done.
+When a skill has been edited since it was chosen, **Read guidance** shows its
+current text with **Use the current version**, which replaces the held copy
+with it; the stage never holds two copies. A held skill that has since been switched off, or is no longer Active
+in your library, is marked so, and the stage still sends its copy until you press **Remove**.
+
+Five places can give a stage its skills. For a stage with no skills of its own,
+the order is: what the plan, pathway or template gave it; for a verify stage,
+the crew's verify skills; then pins, then tag matches. Before you approve, the
+plan step's **Skills each stage will carry** lists what each stage would get
+from them (read from `POST /api/v2/gaffer/outcomes/check`, which saves nothing).
+
+| Holder | When its text is fixed | A skill that is missing or archived |
+| --- | --- | --- |
+| A stage's own choice, made in the Skills panel | When you choose it. The stage holds that copy until you use the current version. | The stage keeps the copy it holds; **Remove** still works. |
+| A pathway | When the pipeline is approved or added: the skill is read as it is then, and the stage holds that copy. The pathway keeps each skill's name from when it was saved. | The pathway is refused at a start and shows a problem that names the skill. Saving it with a skill that cannot be used is refused. |
+| A template | When the template was saved. A pin or tag made since does not reach it. | The template lists it as a skill gap, naming it. |
+| A pin or a tag | When the stage is approved, for a stage with no skills of its own. A stage added later starts with none, and its panel offers the pin in one step. | The pin is skipped. |
+| The crew's verify skills | When the pipeline is approved, for a verify stage with no skills of its own. | Saving the crew with a skill that cannot be used is refused. A skill archived since is left off. |
+
+A stage that has started cannot have its opening prompt rewritten, but the stage
+in hand can still take a skill for its next start (when it is tried again or sent
+back): **Use for this stage** says so, and a session that is already running
+keeps what it started with. When the stage is running with a session, the
+preview also has **Send to the running session**, which gives the stage the skill
+and sends the same guidance to that session as an instruction. The skill is then
+shown as sent to the running session, and as prepared once a later start carries
+it. A completed stage remains readable, and a done or archived stage cannot be
+changed; a skill it has no room for is then not marked as needing a skill removed.
+Over MCP, `reet_choose_stage_skill` changes the stage in hand for its next start
+and takes `part` to name one part of a split stage; it does not send to a running
+session.
 
 ## Integrated Unslop
 
@@ -55,7 +118,7 @@ installation.
 - **Reet built-in:** small, original, versioned instructions that need no install.
 - **Your library:** your Active saved skills, loaded from their current immutable
   revision when you review them. Long skills are available through the existing
-  installed skill workflow or MCP rather than being cut into a short message.
+  installed skill workflow, or to an agent you connect over MCP, rather than being cut into a short message.
 - **Curated source:** a researched upstream candidate, with a source link. It is
   discovery only; inspect its bundle and dependencies before adding it.
 - **Community:** metadata from deliberately public lists on this instance.
@@ -83,15 +146,27 @@ Two tools provide progressive loading:
    `reet_check_work_order` show which, by name and revision. A personal skill
    that cannot be loaded (its SKILL.md is over 12,000 bytes, is missing, or the
    copy is not Active) comes with `cannotLoad` saying why, and the Factory page
-   shows that reason in place of the **Review skill** button.
+   shows that reason in place of the **Review skill** button. On a Factory stage
+   a skill over 12,000 bytes is held by reference instead (see Factory stages):
+   its row carries `mode: "installed"` and `files`, and `cannotLoad` only when
+   the stage's agent cannot read the installed copy.
 2. `reet_load_skill`: fetch one selected system or Active personal skill's exact
    current instructions and revision.
 
 The tools require an active writer account and a scoped MCP connection. They
 do not execute skills, install supporting files or record external agents as
 having followed the guidance. Existing agents without that MCP connection can
-use the session panel's ordinary prompt text. Reet does not silently configure
-an MCP connection or claim a terminal can report structured tool usage.
+use the session panel's ordinary prompt text. Apart from a Factory stage's own
+two tools (below), reet does not configure an MCP connection for an agent, or
+claim a terminal can report structured tool usage.
+
+A session reet starts for a Factory stage has exactly two reet tools, both read-only: `reet_recommend_skills` and
+`reet_load_skill`, and nothing else. reet passes them only when the stage's machine runs a reet that takes them, the
+stage's agent says it can use an HTTP MCP server, MCP access is on for your account, and the controller's public
+address is HTTPS; otherwise the worker has no reet tools. They act as your account, reach only your own skills and the built-in ones, and load a skill by the same
+rules as any connection. A chat you start yourself is given no reet tools. Either way the worker gets the skills its
+stage holds, in its opening prompt, and the skills installed on its machine for its agent. An agent you connect
+yourself under Account → MCP access is separate and has the tools that connection allows.
 
 ## Skill insights
 
@@ -108,7 +183,8 @@ to the whole session. Current insights do not claim time, money or token savings
 ## Maintain system skills
 
 An owner or administrator opens **Instance administration → System skills**.
-Inspect or edit a skill, choose its Factory stages, disable it, or add one.
+Inspect or edit a skill, choose the Factory stages it is suggested for (it can still be chosen for any stage), disable it,
+or add one.
 Use keywords for broad matching or comma-separated task phrases for focused
 suggestions. Task phrases match consecutive words in the task and replace
 keyword matching when configured. Inline guidance is limited to 1,000 bytes so it fits beside the person's

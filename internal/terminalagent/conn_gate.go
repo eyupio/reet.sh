@@ -65,6 +65,12 @@ func (r *agentReq) checkFeatures() (answered bool, err error) {
 			r.reply.Body = terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}
 			return true, r.send(callCtx, r.reply)
 		}
+		// reet's own MCP server is taken only on a generation that
+		// negotiated session-mcp; an older controller never sends it.
+		if create.MCP != nil && !features.Has(terminalproto.SessionMCPFeature) {
+			r.reply.Body = terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}
+			return true, r.send(callCtx, r.reply)
+		}
 		needsAgents := create.Base != "" || (!create.Structured && create.Effort != "") ||
 			create.Yolo || (create.Tool != "" && !terminalproto.ValidTool(create.Tool))
 		if needsAgents && !features.Has(terminalproto.AgentsFeature) {

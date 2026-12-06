@@ -27,6 +27,12 @@ type Options struct {
 	// Resume is set: a reattach restores what the agent stored.
 	Provider string
 	Trust    bool
+	// MCP is reet's own MCP server for this chat (a Factory stage's two skill
+	// tools). It is passed at session/new or session/load only when the agent's
+	// initialize answer says it takes an HTTP MCP server; otherwise the agent is
+	// given none, as before. Its token is a credential: it reaches the agent in
+	// the request's Authorization header and nowhere else.
+	MCP *terminalproto.SessionMCP
 	// Questions lets the session accept typed agent questions (elicitation/create).
 	// It is off in every launch today: the form capability is not advertised to
 	// the adapter, and a question that arrives anyway is cancelled.

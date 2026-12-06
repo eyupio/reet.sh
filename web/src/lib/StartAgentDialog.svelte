@@ -10,6 +10,7 @@
  import InlinePromptMenu from './prompts/InlinePromptMenu.svelte'
  import { PromptMenu } from './prompts/promptMenu.svelte'
  import type { TerminalPrompt } from './terminal/api'
+ import { suggestedAgent, suggestedOptions } from './terminal/prompts'
  import { CATALOGUE } from './catalogue'
  import { launchEfforts, effortHelp, launchSource } from './terminal/launchOptions'
  import { chatAdapterHint, chatAdapterInstall, HINTED_TOOLS } from './chatAdapter'
@@ -110,6 +111,8 @@
  // svelte-ignore state_referenced_locally
  let explicitTool = $state(CATALOGUE.some(agent => agent.id === initialAgent) ? initialAgent : '')
  let explicitModel = $state(false), explicitEffort = $state(false)
+ // A thinking level the chat could not take, set aside so a switch back to the TUI can restore it.
+ let heldEffort = ''
  // The Cline billing source: the person's own choice (an empty one is Cline's own), kept apart from the saved default.
  let sourceChoice = $state(''), explicitSource = $state(false)
  let attempted = $state(false), busy = $state(false), message = $state(''), failed = $state(false)
@@ -197,7 +200,7 @@
    const next = rekey({ key: choiceKey, model: modelChoice, folder: folderChoice, effort }, key, { model: defaults.model, effort: defaults.effort })
    if (next.key === choiceKey) return
    choiceKey = next.key
-   explicitModel = false; explicitEffort = false; explicitSource = false; sourceChoice = ''
+   explicitModel = false; explicitEffort = false; explicitSource = false; sourceChoice = ''; heldEffort = ''
  modelChoice = next.model; effort = next.effort ?? ''; folderChoice = next.folder; modelOther = ''; typedDir = ''; browseOpen = false
    tool = defaults.agent
   })
@@ -219,9 +222,15 @@
  const effortError = $derived(effort && !effortOptions.includes(effort) ? 'Choose an effort offered by this machine, or Agent default.' : '')
  const effortHint = $derived(effortHelp(chosenTool, machine?.capabilities, structured))
  // A chat takes an effort only when this agent's descriptor offers it. Cline's chat offers no effort, so switching to Gaffer
- // clears its terminal thinking choice rather than blocking Start with an option the chat does not have.
+ // clears its terminal thinking choice rather than blocking Start with an option the chat does not have. The level is held
+ // aside, and comes back when the person switches to the TUI again, unless they chose another effort or agent meanwhile.
  $effect(() => {
-  if (structured && effort && !effortOptions.includes(effort)) effort = ''
+  if (structured && effort && !effortOptions.includes(effort)) { heldEffort = effort; effort = '' }
+  else if (!structured && heldEffort) {
+   const back = heldEffort
+   heldEffort = ''
+   if (!effort && effortOptions.includes(back)) effort = back
+  }
  })
  const chatCapable = $derived(!!structuredAgent(machine?.capabilities, chosenTool))
  // OpenCode is a chat by default when the machine offers ACP; the checkbox is
@@ -483,16 +492,17 @@
  async function applyPromptSuggestions(item: TerminalPrompt, unresolved: string[]) {
   // A model or effort the person chose also belongs to their current agent.
   // Switching it implicitly would let the rekey erase those explicit choices.
-  if (item.tool && !explicitTool && !explicitModel && !explicitEffort && availableAgents.includes(item.tool)) {
-   explicitTool = item.tool
+  const wanted = suggestedAgent(item, { agent: !!explicitTool, model: explicitModel, effort: explicitEffort }, availableAgents)
+  if (wanted) {
+   explicitTool = wanted
    // The agent rekey resets its dependent defaults. Apply template defaults
    // after that reset, using the resolved agent rather than the previous one.
    await tick()
   }
   if (locked) return
-  const agent = chosenTool
-  if (item.model && !explicitModel && (!item.tool || item.tool === agent)) { explicitModel = true; modelChoice = item.model; modelOther = '' }
-  if (item.effort && !explicitEffort && (!item.tool || item.tool === agent) && effortOptions.includes(item.effort)) { explicitEffort = true; effort = item.effort }
+  const next = suggestedOptions(item, chosenTool, { model: explicitModel, effort: explicitEffort }, effortOptions)
+  if (next.model) { explicitModel = true; modelChoice = next.model; modelOther = '' }
+  if (next.effort) { explicitEffort = true; effort = next.effort }
   if (unresolved.length) {
    failed = false
    message = `Inserted “${item.title}”. ${unresolved.join(', ')} ${unresolved.length === 1 ? 'was' : 'were'} not known here, so ${unresolved.length === 1 ? 'it stays' : 'they stay'} as written.`
@@ -952,7 +962,7 @@
    {#if structured || effortOptions.length > 1 || effort}
     <div class="field">
      <label for={`${id}-effort`}>{structured ? 'Effort' : 'Thinking'}</label>
-     <select id={`${id}-effort`} bind:this={effortSelect} bind:value={effort} onchange={() => { explicitEffort = true; edited() }} disabled={!chosenTool || effortOptions.length < 2 && !effort}>
+     <select id={`${id}-effort`} bind:this={effortSelect} bind:value={effort} onchange={() => { explicitEffort = true; heldEffort = ''; edited() }} disabled={!chosenTool || effortOptions.length < 2 && !effort}>
       {#if effortError}<option value={effort} disabled>{effort} — unavailable</option>{/if}
       {#each effortOptions as value (value || 'default')}<option value={value}>{value || 'Agent default'}</option>{/each}
      </select>

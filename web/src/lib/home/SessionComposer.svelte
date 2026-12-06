@@ -24,6 +24,7 @@
   import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
   import { PromptMenu } from '../prompts/promptMenu.svelte'
   import type { TerminalPrompt } from '../terminal/api'
+  import { suggestedAgent, suggestedOptions } from '../terminal/prompts'
 
   let { draft = null, startNow = false, startCheck, projects, machines, profile, initialProject = '', onsaved, onclose, onerror, onsignedout }: {
     draft?: SessionDraft | null; projects: FolderProject[]; machines: TerminalMachine[]; profile: LaunchDefaults
@@ -99,7 +100,10 @@
 
   // What defaults() last set, so a late favourites list can tell whether the person has chosen since.
   let applied: { project: FolderProject | undefined; explicitAgent: string; tool: string; model: string; effort: string } | null = null
+  // What the person has picked since defaults() last ran: a saved prompt's suggestions leave those alone.
+  let chosen = { agent: false, model: false, effort: false }
   function defaults(project?: FolderProject, explicitAgent = '') {
+    chosen = { agent: !!explicitAgent, model: false, effort: false }
     const input = { explicitAgent, project, account: profile, availableAgents: enabled.map(a => a.id) }
     const favouriteDefault = favourites.find(f => f.agentDefault && f.tool === resolveLaunchDefaults(input).agent) ?? null
     const resolved = resolveLaunchDefaults({ ...input, favouriteDefault })
@@ -134,6 +138,7 @@
       title = draft.title; prompt = draft.prompt; projectId = draft.projectId; agentId = draft.agentId; dir = draft.dir
       tool = draft.tool; model = draft.model; effort = draft.effort; images = [...(draft.images ?? [])]
       idea = !startNow && draft.idea === true; yolo = draft.yolo === true; worktree = draft.worktree === true; base = draft.base ?? ''; chat = draft.chat === true; trust = draft.trust === true
+      chosen = { agent: true, model: true, effort: true }
       const entry = CATALOGUE.find(agent => agent.id === tool)
       if (draft.chat ? entry?.chatEffort === false : !entry?.effort) effort = ''
       mode = projectId ? 'project' : 'folder'; titleTouched = true
@@ -227,6 +232,14 @@
       promptInput.setSelectionRange(inserted.caret, inserted.caret)
     })
   }
+  // A saved prompt's suggested agent, model and effort are set as the person's own picks are, by the Start dialog's rule.
+  function applyPromptSuggestions(item: TerminalPrompt) {
+    const agent = suggestedAgent(item, chosen, enabled.map(a => a.id))
+    if (agent) defaults(project, agent)
+    const next = suggestedOptions(item, tool, chosen, efforts)
+    if (next.model) { model = next.model; chosen.model = true }
+    if (next.effort) { effort = next.effort; chosen.effort = true }
+  }
   function usePrompt(result: { prompt: TerminalPrompt; text: string; unresolved?: string[] }) {
     const { prompt: item, text } = result
     const start = promptInput?.selectionStart ?? prompt.length
@@ -234,6 +247,7 @@
     const inserted = insertSkillPrompt(prompt, text, start, end)
     if (new TextEncoder().encode(inserted.text).length > MAX_PROMPT_BYTES) { message = `That prompt is too long. Keep it under ${MAX_PROMPT_BYTES.toLocaleString('en-GB')} bytes.`; return }
     const firstPrompt = prompt.trim() === '' && !titleTouched
+    applyPromptSuggestions(item)
     prompt = inserted.text
     if (firstPrompt) { title = item.title; titleTouched = true }
     if (result.unresolved?.length) message = `${result.unresolved.join(', ')} ${result.unresolved.length === 1 ? 'was' : 'were'} not known here; ${result.unresolved.length === 1 ? 'it stays' : 'they stay'} as written.`
@@ -256,6 +270,7 @@
     if (!out) return
     if ('error' in out) { message = out.error; return }
     const firstPrompt = prompt.trim() === '' && !titleTouched
+    applyPromptSuggestions(result.prompt)
     prompt = out.draft
     if (firstPrompt) { title = result.prompt.title; titleTouched = true }
     message = result.unresolved.length ? `${result.unresolved.join(', ')} ${result.unresolved.length === 1 ? 'was' : 'were'} not known here; ${result.unresolved.length === 1 ? 'it stays' : 'they stay'} as written.` : ''
@@ -358,11 +373,11 @@
     <SlotPicker label="Model" options={modelOptionsFor()} value={model} sheet={touch} opener={modelButton ?? null}
       filter="Filter models" status={modelStatusLine} statusAction={modelStatusAction}
       other={{ label: 'Other…', field: 'Model name', validate: validateModel }}
-      onpick={value => { model = value; modelOpen = false }} onclose={() => modelOpen = false} />
+      onpick={value => { model = value; chosen.model = true; modelOpen = false }} onclose={() => modelOpen = false} />
   {/if}
   {#if effortOpen}
     <SlotPicker label="Effort" options={effortOptionsFor()} value={effort} sheet={touch} opener={effortButton ?? null}
-      onpick={value => { effort = value; effortOpen = false }} onclose={() => effortOpen = false} />
+      onpick={value => { effort = value; chosen.effort = true; effortOpen = false }} onclose={() => effortOpen = false} />
   {/if}
   {#if skillOpen}
     <SkillPromptPicker opener={skillButton ?? null} sheet={touch} missing={lacking} where={lackingWhere} oninsert={useSkill} onclose={() => skillOpen = false} />

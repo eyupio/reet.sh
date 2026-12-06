@@ -14,7 +14,7 @@
   import { afterLaunch, baseFor, chatEffort, defaultTitle, effortsFor, initialChoice, runRefusalText, sentence, startable, startedLine, summary, toCreate, toSelectionRun, withAgent, withHome, withProject, withSelection, sendKey, yoloCanStart, yoloGates,
     type LaunchChoice, type LaunchCreate, type LaunchDefaults, type SelectionRunRequest, type SentencePart } from '../launchBar'
   import { createTerminal, getFolderProject, getSelectionRun, launchProgress, launchUpload, listBranches, machineModels, readiness, refreshMachineModels, refusalSentence, retrySelectionMember, sessionHref, startSelectionRun, TerminalError,
-    type BranchesResult, type FolderProject, type TerminalMachine, type TerminalSession } from '../terminal/api'
+    type BranchesResult, type FolderProject, type TerminalMachine, type TerminalPrompt, type TerminalSession } from '../terminal/api'
   import { formatImageSize, imageFiles, imagePrompt, MAX_IMAGES, MAX_IMAGE_TOTAL_BYTES, validateImage } from '../terminal/upload'
   import { rememberUpload } from '../terminal/thumbs'
   import { hostLabel, memberLine, runPending, STARTED_MEANS, type ProjectRun } from '../projects'
@@ -24,6 +24,7 @@
  import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
  import PromptPicker from '../prompts/PromptPicker.svelte'
  import { PromptMenu } from '../prompts/promptMenu.svelte'
+ import { suggestedAgent, suggestedOptions } from '../terminal/prompts'
  import { insertSkillPrompt } from '../skillPrompt'
   import YoloDialog from './YoloDialog.svelte'
   import LaunchRepoDialog from './LaunchRepoDialog.svelte'
@@ -79,6 +80,8 @@
   // Whether the person picked the model in this bar: an explicit model survives a project change for the same agent.
   let explicitModel = $state(false)
   let explicitEffort = $state(false)
+  // The agent the person picked in the bar (a project's own default is not a pick): a saved prompt's suggested agent leaves it alone.
+  let pickedAgent = ''
   let busy = $state(false), leaving = $state(false), message = $state(''), failed = $state(false)
   // How long the current start has been going, so a slow machine reads as working rather than stuck.
   const working = $derived(busy || leaving)
@@ -146,18 +149,29 @@
     failed = false
     void tick().then(() => { field?.focus(); field?.setSelectionRange(caret, caret) })
   }
-  function pickPrompt(result: { prompt: { title: string }; text: string; unresolved: string[] }) {
+  // A saved prompt's suggested agent, model and effort are set as the person's own picks are, by the Start dialog's rule.
+  function applyPromptSuggestions(item: TerminalPrompt) {
+    if (!choice || locked) return
+    const agent = suggestedAgent(item, { agent: pickedAgent === choice.agent, model: explicitModel, effort: explicitEffort }, optionsFor('agent').filter(o => !o.disabled).map(o => o.value))
+    if (agent) set('agent', agent)
+    const next = suggestedOptions(item, choice.agent, { model: explicitModel, effort: explicitEffort }, optionsFor('effort').map(o => o.value))
+    if (next.model) set('model', next.model)
+    if (next.effort) set('effort', next.effort)
+  }
+  function pickPrompt(result: { prompt: TerminalPrompt; text: string; unresolved: string[] }) {
     if (!choice) return
     const out = promptMenu.insert(choice.prompt, result.text, MAX_PROMPT_BYTES)
     if (!out) return
     if ('error' in out) { failed = true; message = out.error; return }
+    applyPromptSuggestions(result.prompt)
     promptText(out.draft, result.prompt.title, result.unresolved, out.caret)
   }
-  function usePromptFromPicker(result: { prompt: { title: string }; text: string; unresolved: string[] }) {
+  function usePromptFromPicker(result: { prompt: TerminalPrompt; text: string; unresolved: string[] }) {
     if (!choice) return
     const at = field?.selectionStart ?? choice.prompt.length, end = field?.selectionEnd ?? at
     const inserted = insertSkillPrompt(choice.prompt, result.text, at, end)
     if (new TextEncoder().encode(inserted.text).length > MAX_PROMPT_BYTES) { failed = true; message = `That prompt is too long for this bar. Keep it under ${MAX_PROMPT_BYTES.toLocaleString('en-GB')} bytes.`; return }
+    applyPromptSuggestions(result.prompt)
     promptText(inserted.text, result.prompt.title, result.unresolved, inserted.caret)
   }
   function typedPrompt(event: Event) {
@@ -567,6 +581,7 @@
       const project = picked.length === 1 ? picked[0] : null
       explicitModel = false; explicitEffort = false
       choice = withAgent(choice, value, project, profile, { machines: machines ?? [], favourites })
+      pickedAgent = choice.agent
     } else if (slot === 'chat') {
       const next: LaunchChoice = { ...choice, chat: value === 'chat' }
       const host = picked.length === 1 ? picked[0].host : choice.homeMachine

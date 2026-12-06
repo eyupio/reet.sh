@@ -106,3 +106,30 @@ test('suggestionLine names only what the prompt suggests', () => {
   assert.equal(p.suggestionLine(prompt({ tool: 'claude', model: 'opus', effort: 'high' }), names), 'Suggests Claude Code · opus · high')
   assert.equal(p.suggestionLine(prompt({ model: 'opus' }), names), 'Suggests opus')
 })
+
+const none = { agent: false, model: false, effort: false }
+
+test('a saved prompt suggests its agent only while nothing was chosen and the machine offers it', () => {
+  const claude = prompt({ tool: 'claude' })
+  assert.equal(p.suggestedAgent(claude, none, ['claude', 'codex']), 'claude')
+  assert.equal(p.suggestedAgent(claude, none, ['codex']), '')
+  assert.equal(p.suggestedAgent(prompt(), none, ['claude']), '')
+  // The agent, a model or an effort the person chose is theirs: a model or effort belongs to their agent.
+  for (const chosen of [{ ...none, agent: true }, { ...none, model: true }, { ...none, effort: true }]) {
+    assert.equal(p.suggestedAgent(claude, chosen, ['claude', 'codex']), '', JSON.stringify(chosen))
+  }
+})
+
+test('a saved prompt suggests a model and effort only for its own agent and only where none was chosen', () => {
+  const both = prompt({ tool: 'codex', model: 'gpt-5', effort: 'high' })
+  const levels = ['', 'low', 'high']
+  assert.deepEqual(p.suggestedOptions(both, 'codex', none, levels), { model: 'gpt-5', effort: 'high' })
+  assert.deepEqual(p.suggestedOptions(both, 'claude', none, levels), { model: '', effort: '' })
+  // A prompt that names no agent suits any.
+  assert.deepEqual(p.suggestedOptions(prompt({ model: 'gpt-5', effort: 'low' }), 'claude', none, levels), { model: 'gpt-5', effort: 'low' })
+  assert.deepEqual(p.suggestedOptions(both, 'codex', { model: true, effort: false }, levels), { model: '', effort: 'high' })
+  assert.deepEqual(p.suggestedOptions(both, 'codex', { model: false, effort: true }, levels), { model: 'gpt-5', effort: '' })
+  // An effort the agent does not offer here is left out, and a prompt with no effort suggests none.
+  assert.deepEqual(p.suggestedOptions(both, 'codex', none, ['']), { model: 'gpt-5', effort: '' })
+  assert.deepEqual(p.suggestedOptions(prompt({ model: 'gpt-5' }), 'codex', none, levels), { model: 'gpt-5', effort: '' })
+})

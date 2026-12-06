@@ -1,5 +1,5 @@
 import { chromium, expect } from '@playwright/test'
-import { openWorkspace, skill } from './helpers/workspace.mjs'
+import { openWorkspace, owner, skill } from './helpers/workspace.mjs'
 import { mkdir } from 'node:fs/promises'
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:5173'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
@@ -12,16 +12,18 @@ const draft = (id, title, prompt, over = {}) => ({ id, title, prompt, agentId: '
 const session = (id, title, over = {}) => ({ id, title, agentId: 'm1', projectId: 'p1', dir: '/home/sam/reet', state: 'running', tool: 'codex', model: 'gpt-5-codex', attention: 'working', createdAt: now - 80 * minute, updatedAt: now - 5 * minute, exitCode: null, ...over })
 const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
 const referenceImages = [{ name: 'layout-reference.png', data: pixel }, { name: 'spacing-notes.png', data: pixel }]
-async function workspace(width = 1440, theme = 'light', touch = false, entry = '/', more = {}) {
+// `extra` adds saved items and swaps the machine list, for a test about an item the shared fixtures do not have.
+async function workspace(width = 1440, theme = 'light', touch = false, entry = '/', more = {}, extra = {}) {
+  const list = extra.machines ?? machines
   const box = {
-    drafts: [draft('draft-design', 'Give the settings page a proper polish', 'Refine the account settings layout. Focus on spacing, clear labels and a calmer visual hierarchy.', { imageCount: referenceImages.length, images: referenceImages }), draft('draft-tests', 'Cover the session recovery edge cases', 'Add focused coverage for a reconnect after the browser goes offline.', { tool: 'cline', model: 'anthropic/claude-sonnet', effort: 'high', projectId: 'p2', dir: '/home/sam/storefront' }), draft('draft-site', 'Bring the case studies up to date', 'Refresh the project stories and add the new screenshots.', { agentId: 'm2', projectId: 'p3', dir: '/Users/sam/site', tool: 'opencode', model: 'anthropic/claude-sonnet' })],
+    drafts: [draft('draft-design', 'Give the settings page a proper polish', 'Refine the account settings layout. Focus on spacing, clear labels and a calmer visual hierarchy.', { imageCount: referenceImages.length, images: referenceImages }), draft('draft-tests', 'Cover the session recovery edge cases', 'Add focused coverage for a reconnect after the browser goes offline.', { tool: 'cline', model: 'anthropic/claude-sonnet', effort: 'high', projectId: 'p2', dir: '/home/sam/storefront' }), draft('draft-site', 'Bring the case studies up to date', 'Refresh the project stories and add the new screenshots.', { agentId: 'm2', projectId: 'p3', dir: '/Users/sam/site', tool: 'opencode', model: 'anthropic/claude-sonnet' }), ...(extra.drafts ?? [])],
     sessions: [session('s1', 'Build a faster project picker'), session('s2', 'Review the checkout changes', { attention: 'waiting', tool: 'claude', model: 'opus', projectId: 'p2', dir: '/home/sam/storefront' }), session('s3', 'Tidy up the keyboard shortcuts', { state: 'exited', attention: 'finished', exitCode: 0, updatedAt: now - 35 * minute }), session('s4', 'Document the new launch options', { state: 'ended', attention: 'finished', tool: 'claude', model: 'sonnet', updatedAt: now - 90 * minute })],
     starts: [], saves: [], updates: [], deletes: [], failList: false,
   }
   const routes = {
     '/api/v2/terminal/prompts': { prompts: [{ id: 'prompt-review', title: 'Review carefully', description: '', body: 'Review this change carefully.', category: '', tool: '', model: '', effort: '', revision: 1, createdAt: now, updatedAt: now }] },
-    '/api/v2/machines/health': { serverNow: now, machines: machines.map(m => ({ agentId: m.agentId, host: m.host, state: m.ready ? 'connected' : 'unreachable', capabilities: caps })) },
-    '/api/v2/terminal/machines': { machines },
+    '/api/v2/machines/health': { serverNow: now, machines: list.map(m => ({ agentId: m.agentId, host: m.host, state: m.ready ? 'connected' : 'unreachable', capabilities: caps })) },
+    '/api/v2/terminal/machines': { machines: list },
     '/api/v2/terminal/sessions': () => ({ sessions: box.sessions }),
     '/api/v2/folder-projects': { projects, savedWaiting: 0 },
     '/api/v2/machines/m1/models': { models: [{ id: 'sonnet', provider: '' }, { id: 'opus', provider: '' }], state: 'listed' },
@@ -54,14 +56,14 @@ async function workspace(width = 1440, theme = 'light', touch = false, entry = '
     }
   }
   box.drafts.forEach(d => register(d.id))
-  const app = await openWorkspace(browser, { width, height: 1000, theme, touch, terminalMachines: machines, terminalStatus: { configured: true, available: true, reason: '' }, routes,
+  const app = await openWorkspace(browser, { width, height: 1000, theme, touch, terminalMachines: list, terminalStatus: { configured: true, available: true, reason: '' }, routes,
     skills: [skill('brainstorm'), skill('polish'), { ...skill('brainwave'), status: 'archived' }] })
   // Retain coverage of the explicitly saved full-card presentation; compact defaults have their own large-list acceptance.
   await app.page.addInitScript(() => { if (!localStorage.getItem('reet.sessionBoard.1')) localStorage.setItem('reet.sessionBoard.1', JSON.stringify({compact:false})) })
   await app.page.goto(new URL(entry, base).href)
   await expect(app.page.getByRole('region', { name: 'Your work, in good order.' })).toBeVisible()
   // An address naming one project narrows the board to that project's sessions.
-  await expect(app.page.locator('.session-card')).toHaveCount(entry.includes('?project=') ? 2 : 7)
+  await expect(app.page.locator('.session-card')).toHaveCount(entry.includes('?project=') ? 2 : 7 + (extra.drafts?.length ?? 0))
   return { ...app, box }
 }
 // The board's New session now starts now in the Start an agent dialog; backlog items are planned from the Backlog column.
@@ -167,6 +169,41 @@ try {
       await expect(composer.getByRole('button', { name: 'Effort: Agent default', exact: true })).toBeVisible()
     }
     await context.close()
+  }
+  // Editing a saved Cline chat keeps the billing source it was saved with, wherever the account default points now and
+  // whether or not the machine's capabilities are known; a new Cline chat takes the account default.
+  {
+    const clineChat = { tool: 'cline', adapter: 'cline', state: 'available', minimumVersion: '3.0.74', history: true, images: true, model: true, approval: true, modes: ['act', 'plan'] }
+    const known = [{ ...machines[0], capabilities: { ...caps, acpProvider: true, acpAgents: [clineChat] } }, machines[1]]
+    const unknown = [{ ...machines[0], ready: false, capabilities: undefined }, machines[1]]
+    const saved = () => draft('draft-cline', 'Trim the billing report', 'Make the billing report shorter.', { tool: 'cline', model: 'cline-pass/deepseek-v4', projectId: 'p2', dir: '/home/sam/storefront', chat: true, provider: 'cline-pass' })
+    const profile = { '/api/v2/profile': () => ({ user: owner, sessionCount: 1, accounts: true, profile: { theme: 'light', timezone: 'Europe/London', dateFormat: '', shelfView: 'list', cardsExpanded: false, hostedPrefix: 'reet-', defaultClineSource: 'cline-free', updatedAt: now } }) }
+    for (const [label, list] of [['a machine that offers sources', known], ['a machine whose capabilities are unknown', unknown]]) {
+      const { page, context, box } = await workspace(1440, 'light', false, '/', profile, { drafts: [saved()], machines: list })
+      await page.getByRole('button', { name: 'Edit Trim the billing report', exact: true }).click()
+      const edit = page.getByRole('dialog')
+      await edit.getByLabel('Session title', { exact: false }).fill('Trim the billing report a little')
+      await edit.getByRole('button', { name: 'Save changes', exact: true }).click()
+      await expect(edit).toHaveCount(0)
+      expect(box.updates.at(-1), label).toMatchObject({ tool: 'cline', chat: true, provider: 'cline-pass', title: 'Trim the billing report a little' })
+      if (list === known) {
+        // Choosing the TUI is a change of how it opens: the source belongs to a chat, so none is sent.
+        await page.getByRole('button', { name: 'Edit Trim the billing report a little', exact: true }).click()
+        await edit.getByRole('button', { name: 'Cline TUI', exact: true }).click()
+        await edit.getByRole('button', { name: 'Save changes', exact: true }).click()
+        await expect(edit).toHaveCount(0)
+        expect(box.updates.at(-1)).toMatchObject({ tool: 'cline', chat: false, provider: '' })
+        await openComposer(page)
+        await edit.getByLabel('Project', { exact: true }).selectOption('p1')
+        await edit.getByLabel('Agent', { exact: true }).selectOption('cline')
+        await edit.getByRole('textbox', { name: /^Prompt/ }).fill('Tidy the changelog')
+        await edit.getByRole('button', { name: 'Gaffer', exact: true }).click()
+        await edit.getByRole('button', { name: 'Add to backlog' }).click()
+        await expect(edit).toHaveCount(0)
+        expect(box.saves.at(-1)).toMatchObject({ tool: 'cline', chat: true, provider: 'cline-free' })
+      }
+      await context.close()
+    }
   }
   // Existing Sessions links and project handoffs open the launch modal, while a normal Home visit keeps the board as the
   // primary view and a chosen project narrows it.

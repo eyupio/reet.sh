@@ -374,7 +374,7 @@ func TestHelpTokenMatching(t *testing.T) {
 	if !blockHasToken(block, "high") || blockHasToken(block, "hig") || blockHasToken(block, "hi") {
 		t.Fatalf("token match wrong for %q", block)
 	}
-	if !blockHasToken("values: low|xhigh. Bare", "xhigh") || blockHasToken("values: xhigh.", "xhig") {
+	if !blockHasToken("values: low|xhigh. Bare", "xhigh") || blockHasToken("values: xhigh.", "xhig") || blockHasToken("xhigh..", "xhigh") {
 		t.Fatal("a trailing full stop matched wrongly")
 	}
 	if blockHasToken(flagBlock(help, "--thinking-budget"), "high") || flagBlock("  --thinking-budget x", "--thinking") != "" {

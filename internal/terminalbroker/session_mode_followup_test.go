@@ -505,6 +505,7 @@ func TestSwitchCarriesTheEffortTheTargetTakes(t *testing.T) {
 		{"no effort on the row", "claude", "", true, false, terminalproto.SessionModeTerminal, ""},
 		{"a level the TUI has no mapping for", "claude", "ultra", true, false, terminalproto.SessionModeTerminal, ""},
 		{"a higher level the tool maps", "codex", "xhigh", true, false, terminalproto.SessionModeTerminal, "xhigh"},
+		{"valid but not mapped for the tool", "opencode", "high", true, false, terminalproto.SessionModeTerminal, ""},
 		{"to chat with live controls", "claude", "high", true, true, terminalproto.SessionModeChat, "high"},
 		{"to chat without live controls", "claude", "high", true, false, terminalproto.SessionModeChat, ""},
 	} {
@@ -513,9 +514,14 @@ func TestSwitchCarriesTheEffortTheTargetTakes(t *testing.T) {
 				c.SessionMode, c.SessionModeAgents, c.SessionModeEffort, c.AgentsV2, c.Launch = true, true, tc.feature, true, true
 				c.ACPLiveControls = tc.live
 				c.Tools = []string{tc.tool, "opencode"}
-				c.ACPAgents = &[]terminalproto.ACPAgent{{Tool: tc.tool, Adapter: map[string]string{"claude": "claude-agent-acp", "codex": "codex-acp"}[tc.tool], State: "available", MinimumVersion: map[string]string{"claude": "0.99.1", "codex": "2.6.0"}[tc.tool], Model: true, Approval: true, History: true}}
+				if tc.tool == "opencode" { // a duplicate entry fails Validate
+					c.Tools = []string{"opencode"}
+				}
+				c.ACPAgents = &[]terminalproto.ACPAgent{{Tool: tc.tool, Adapter: map[string]string{"claude": "claude-agent-acp", "codex": "codex-acp", "opencode": "opencode"}[tc.tool], State: "available", MinimumVersion: map[string]string{"claude": "0.99.1", "codex": "2.6.0", "opencode": "1.19.5"}[tc.tool], Model: true, Approval: true, History: true}}
 			})
-			machine.createID = "5d0a3b57-7c2e-4f58-9d1b-3b8a2c1e9f40"
+			if tc.tool != "opencode" { // opencode's session id has its own shape
+				machine.createID = "5d0a3b57-7c2e-4f58-9d1b-3b8a2c1e9f40"
+			}
 			profile, err := b.st.ProfileFor(uid)
 			if err != nil {
 				t.Fatal(err)

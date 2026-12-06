@@ -98,7 +98,7 @@ try {
  await expect(page.getByText('Cleared the default for claude.')).toBeVisible()
  expect(state.calls).toEqual([['default', { tool: 'claude', model: '' }]])
  expect(state.favourites.every(f => !f.agentDefault && !f.effort)).toBe(true)
- // A level only the chat offers (Codex "xhigh", which its terminal also takes) is sent and kept, with no dropped-level notice.
+ // A level the chat offers and the terminal now also takes (Codex xhigh) is sent and kept, with no dropped-level notice.
  state.favourites = []; state.calls.length = 0
  Object.assign(session, { tool: 'codex', title: 'Codex · site' }); controls.options.find(o => o.id === 'effort').current = 'medium'
  await page.reload()

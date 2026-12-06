@@ -136,6 +136,38 @@ try {
     }
     await context.close()
   }
+  // A favourite default that arrives after the composer has opened still sets a new item's agent, model and effort, unless the
+  // person has already chosen one of them.
+  for (const picked of [false, true]) {
+    let arrive
+    const arrives = new Promise(resolve => { arrive = resolve })
+    const favourites = { version: 1, favourites: [{ tool: 'claude', model: 'opus', agentDefault: true, effort: 'high' }] }
+    const { page, context } = await workspace(1440, 'light', false, '/', { '/api/v2/profile/model-favourites': async () => { await arrives; return favourites } })
+    await openComposer(page)
+    const composer = page.getByRole('dialog')
+    await expect(composer.getByLabel('Agent', { exact: true })).toHaveValue('claude')
+    await expect(composer.getByRole('button', { name: 'Model: Agent default', exact: true })).toBeVisible()
+    if (picked) {
+      await composer.getByRole('button', { name: 'Model: Agent default', exact: true }).click()
+      await page.getByRole('listbox', { name: 'Model' }).getByRole('option', { name: 'sonnet', exact: true }).click()
+    }
+    arrive()
+    if (!picked) {
+      await expect(composer.getByRole('button', { name: 'Model: opus', exact: true })).toBeVisible()
+      await expect(composer.getByRole('button', { name: 'Effort: high', exact: true })).toBeVisible()
+      // A default the person never touched is not an unsaved change.
+      await composer.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(composer).toHaveCount(0)
+    } else {
+      // The list has landed once the picker shows opus starred; the person's own model and effort are still there.
+      await composer.getByRole('button', { name: 'Model: sonnet', exact: true }).click()
+      await expect(page.getByRole('button', { name: 'Unstar opus for Claude Code', exact: true })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(composer.getByRole('button', { name: 'Model: sonnet', exact: true })).toBeVisible()
+      await expect(composer.getByRole('button', { name: 'Effort: Agent default', exact: true })).toBeVisible()
+    }
+    await context.close()
+  }
   // Existing Sessions links and project handoffs open the launch modal, while a normal Home visit keeps the board as the
   // primary view and a chosen project narrows it.
   for (const [entry, projectLabel, focused, width, launches] of [

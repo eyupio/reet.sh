@@ -83,11 +83,14 @@
   const initial = () => JSON.stringify({ title, prompt, projectId, agentId, dir, tool, model, effort, mode, images, idea, yolo, worktree, base, chat, trust })
   let original = '', confirmClose = $state(false)
 
+  // What defaults() last set, so a late favourites list can tell whether the person has chosen since.
+  let applied = { project: undefined as FolderProject | undefined, explicitAgent: '', tool: '', model: '', effort: '' }
   function defaults(project?: FolderProject, explicitAgent = '') {
     const input = { explicitAgent, project, account: profile, availableAgents: enabled.map(a => a.id) }
     const favouriteDefault = favourites.find(f => f.agentDefault && f.tool === resolveLaunchDefaults(input).agent) ?? null
     const resolved = resolveLaunchDefaults({ ...input, favouriteDefault })
     tool = resolved.agent; model = resolved.model; effort = resolved.effort
+    applied = { project, explicitAgent, tool, model, effort }
   }
   function chooseProject() {
     const p = projects.find(p => p.id === projectId)
@@ -112,7 +115,7 @@
   })
   onMount(() => {
     touch = matchMedia('(pointer: coarse)').matches
-    void favs.load()
+    const loaded = favs.load()
     if (draft) {
       title = draft.title; prompt = draft.prompt; projectId = draft.projectId; agentId = draft.agentId; dir = draft.dir
       tool = draft.tool; model = draft.model; effort = draft.effort; images = [...(draft.images ?? [])]
@@ -125,6 +128,13 @@
       mode = projects.length ? 'project' : 'folder'
       if (projectId) chooseProject()
       else { agentId = machines[0]?.agentId ?? ''; defaults() }
+      // The favourites arrive after this first paint. A new item takes their default then, unless the person has chosen since.
+      void loaded.then(ok => {
+        if (!ok || tool !== applied.tool || model !== applied.model || effort !== applied.effort) return
+        const untouched = original === initial()
+        defaults(applied.project, applied.explicitAgent)
+        if (untouched) original = initial()
+      })
     }
     original = initial(); dialog.showModal()
     return () => life.abort()

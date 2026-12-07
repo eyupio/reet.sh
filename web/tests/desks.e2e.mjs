@@ -500,6 +500,26 @@ async function seenPart() {
   await expect(word).toHaveText('Running')
   expect(seenPosts.filter(id => id === 'sess-deploy')).toHaveLength(1)
   await quiet()
+  // A desk that loads in a background browser tab marks nothing; brought to the front, it clears the bell.
+  sessions = sessions.map(s => s.id === 'sess-deploy' ? { ...s, attention: 'waiting', changedSinceSeen: true, bellAt: now } : s)
+  seenPosts = []
+  const hidden = await context.newPage()
+  hidden.on('pageerror', error => errors.push(error.message))
+  await hidden.addInitScript(() => {
+    let state = 'hidden'
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => state === 'hidden' })
+    window.showPage = () => { state = 'visible'; document.dispatchEvent(new Event('visibilitychange')) }
+  })
+  await hidden.route('**/api/**', api)
+  await hidden.routeWebSocket('**/api/v2/terminal/socket', socketStub)
+  await hidden.goto(`${base}/desks/desk-prod`)
+  await expect(hidden.getByRole('heading', { name: 'prod deploy', level: 1 })).toBeVisible()
+  await hidden.waitForTimeout(700)
+  expect(seenPosts).toHaveLength(0)
+  await hidden.evaluate(() => window.showPage())
+  await expect.poll(() => seenPosts).toContain('sess-deploy')
+  await hidden.close()
   console.log('ok - a waiting shell on the tab in view is marked seen and its word stops saying Waiting')
 }
 

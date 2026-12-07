@@ -134,8 +134,9 @@
     // Whatever is waiting is sent as the page goes away.
     const leave = () => { void auto?.flush(true) }
     addEventListener('pagehide', leave)
-    const visible = () => { if (document.visibilityState === 'hidden') leave(); else reload() }
+    const visible = () => { pageVisible = document.visibilityState !== 'hidden'; if (document.visibilityState === 'hidden') leave(); else reload() }
     document.addEventListener('visibilitychange', visible)
+    pageVisible = document.visibilityState !== 'hidden'
     // The desk screen takes the window's height to the pixel, as the session workspace does.
     document.documentElement.toggleAttribute('data-desk-screen', true)
     // An on-screen keyboard that overlays the page leaves the window's height as it was, so the screen is fitted to
@@ -213,6 +214,9 @@
   const activePane = $derived(activeTab && activePaneId ? activeTab.panes[activePaneId] : undefined)
   // A shell started here (New tab, a split) counts as listed until the next read of the sessions lists it.
   let fresh = $state<TerminalSession[]>([])
+  // Reactive copy of the browser tab's visibility, so the seen effect subscribes to it (a page that loads hidden still
+  // marks waiting shells once it is shown).
+  let pageVisible = $state(false)
   const sessionById = $derived(new Map([...fresh, ...sessions].map(s => [s.id, s])))
   $effect(() => { const listed = new Set(sessions.map(s => s.id)); if (untrack(() => fresh).some(s => listed.has(s.id))) fresh = untrack(() => fresh).filter(s => !listed.has(s.id)) })
   const machineById = $derived(new Map(machines.map(m => [m.agentId, m])))
@@ -235,7 +239,7 @@
   const markedSeen = new Set<string>()
   $effect(() => {
     const shown = activeTab
-    if (!shown || template || document.visibilityState !== 'visible') return
+    if (!shown || template || !pageVisible) return
     const waiting = panesOf(shown).map(p => (p.session ? sessionById.get(p.session) : undefined)).filter((s): s is TerminalSession => !!s && clearedOnView(s))
     if (!waiting.length) return
     untrack(() => {

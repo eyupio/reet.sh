@@ -44,6 +44,8 @@ let historyReads = 0
 // The fixture's state: reset() before each part.
 let profileTheme = 'light'
 let desks, sessions, patches, patched, ends, creates, staleNext, hidden, sockets, failing, ticketDelay, attachingNow, attachingMost
+// Sessions marked seen from a desk, and a read that holds the seen answer so the test can catch the word before it clears.
+let seenPosts, holdSeen
 // Reopens: what each sent, the answers some panes get instead, how many desks moved on first, and how many were in flight.
 let reopens, reopenFail, staleReopens, reopenDelay, reopenNow, reopenMost, conflicted
 // Session renames, the account's folder projects, creates answered with a refusal (in order), desks whose writes fail and
@@ -71,7 +73,7 @@ function reset({ empty = false } = {}) {
     desks.set('desk-dev', deskOf('desk-dev', 'zoomies dev', [], { colour: 'green', position: 1 }))
     desks.set('desk-split', splitDesk())
   }
-  patches = []; patched = []; ends = []; creates = []; staleNext = null; hidden = false
+  patches = []; patched = []; ends = []; creates = []; staleNext = null; hidden = false; seenPosts = []; holdSeen = null
   sockets = new Map(); failing = new Set(); ticketDelay = 0; attachingNow = 0; attachingMost = 0
   reopens = []; reopenFail = new Map(); staleReopens = 0; reopenDelay = 0; reopenNow = 0; reopenMost = 0; conflicted = new Set()
   posts = []; bracketed = new Set(); savedList = null; folders = null; histories = new Map(); historyReads = 0; delete machines[0].capabilities.commandHistory; delete machines[0].capabilities.resume
@@ -132,6 +134,14 @@ const api = async route => {
     data = found
   }
   else if (path === '/api/v2/project-groups') data = { groups: [] }
+  else if (/^\/api\/v2\/terminal\/sessions\/[^/]+\/seen$/.test(path) && method === 'POST') {
+    const id = decodeURIComponent(path.split('/').at(-2))
+    seenPosts.push(id)
+    if (holdSeen) { const gate = holdSeen; holdSeen = null; await gate }
+    // As the controller: a seen bell with nothing held open stops waiting; an approval or question keeps it waiting.
+    sessions = sessions.map(s => s.id === id ? { ...s, changedSinceSeen: false, attention: s.attention === 'waiting' && !(s.pendingPermission?.permissionId || s.pendingQuestion?.questionId || s.terminalQuestion?.fingerprint) ? 'working' : s.attention } : s)
+    data = sessions.find(x => x.id === id) ?? {}
+  }
   else if (/^\/api\/v2\/terminal\/sessions\/[^/]+$/.test(path) && method === 'PATCH') {
     const id = decodeURIComponent(path.split('/').at(-1)), body = request.postDataJSON()
     renames.push({ id, ...body })
@@ -472,6 +482,47 @@ async function paneLogPart() {
   }
 }
 
+async function seenPart() {
+  // ── A waiting shell on the tab in view is marked seen: the word stops saying Waiting and does not stick ──
+  reset()
+  sessions = sessions.map(s => s.id === 'sess-deploy' ? { ...s, attention: 'waiting', changedSinceSeen: true, bellAt: now } : s)
+  let release
+  holdSeen = new Promise(resolve => { release = resolve })
+  await newWindow()
+  await page.goto(`${base}/desks/desk-prod`)
+  await expect(page.getByRole('heading', { name: 'prod deploy', level: 1 })).toBeVisible()
+  const word = pane('pane-deploy').locator('.ph .word')
+  // The bell is rung and the tab is in view: the word says Waiting while the seen mark is in flight.
+  await expect(word).toHaveText('Waiting')
+  await expect.poll(() => seenPosts).toContain('sess-deploy')
+  release()
+  // Seen: the word follows the session on the refresh the mark asks for, not the 15 second poll.
+  await expect(word).toHaveText('Running')
+  expect(seenPosts.filter(id => id === 'sess-deploy')).toHaveLength(1)
+  await quiet()
+  // A desk that loads in a background browser tab marks nothing; brought to the front, it clears the bell.
+  sessions = sessions.map(s => s.id === 'sess-deploy' ? { ...s, attention: 'waiting', changedSinceSeen: true, bellAt: now } : s)
+  seenPosts = []
+  const hidden = await context.newPage()
+  hidden.on('pageerror', error => errors.push(error.message))
+  await hidden.addInitScript(() => {
+    let state = 'hidden'
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => state === 'hidden' })
+    window.showPage = () => { state = 'visible'; document.dispatchEvent(new Event('visibilitychange')) }
+  })
+  await hidden.route('**/api/**', api)
+  await hidden.routeWebSocket('**/api/v2/terminal/socket', socketStub)
+  await hidden.goto(`${base}/desks/desk-prod`)
+  await expect(hidden.getByRole('heading', { name: 'prod deploy', level: 1 })).toBeVisible()
+  await hidden.waitForTimeout(700)
+  expect(seenPosts).toHaveLength(0)
+  await hidden.evaluate(() => window.showPage())
+  await expect.poll(() => seenPosts).toContain('sess-deploy')
+  await hidden.close()
+  console.log('ok - a waiting shell on the tab in view is marked seen and its word stops saying Waiting')
+}
+
 async function commandBarPart() {
   // ── the command bar: the next actions, completion, and Run in the focused pane's shell ──
   reset()
@@ -687,6 +738,13 @@ try {
     await commandBarPart()
     expect(errors).toEqual([])
     console.log('ok - only the command bar part ran')
+    await browser.close()
+    process.exit(0)
+  }
+  if (process.env.REET_DESKS_ONLY === 'seen') {
+    await seenPart()
+    expect(errors).toEqual([])
+    console.log('ok - only the seen part ran')
     await browser.close()
     process.exit(0)
   }
@@ -3749,6 +3807,7 @@ try {
 
   await commandBarPart()
   await paneLogPart()
+  await seenPart()
 
   // ── the look, in both themes and on a phone ──
   if (shots) {

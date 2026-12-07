@@ -7,7 +7,9 @@
   import { onMount, tick, untrack } from 'svelte'
   import { projectColourHex, type ProjectColour } from '../projectColour'
   import { sessionStatus } from '../sessionStatus'
-  import { createTerminal, endTerminal, listFolderProjects, renameTerminal, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, TerminalError, terminalClosed, validTerminalTitle, type FolderProject, type HealthResponse, type TerminalMachine, type TerminalSession } from '../terminal/api'
+  import { createTerminal, endTerminal, listFolderProjects, markSessionSeen, renameTerminal, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, TerminalError, terminalClosed, validTerminalTitle, type FolderProject, type HealthResponse, type TerminalMachine, type TerminalSession } from '../terminal/api'
+  import { clearedOnView } from '../attention'
+  import { signalAttentionChanged } from '../attentionSignal'
   import { continuationFor } from '../sessions'
   import { getDesk, patchDesk, reopenPane, StaleDesk, type Desk, type DeskSummary } from './api'
   import { agentName, dirLabel, isRunning, PANE_CARDS, paneState, reopenable, type PaneActionKind, type PaneFailure } from './paneState'
@@ -132,8 +134,9 @@
     // Whatever is waiting is sent as the page goes away.
     const leave = () => { void auto?.flush(true) }
     addEventListener('pagehide', leave)
-    const visible = () => { if (document.visibilityState === 'hidden') leave(); else reload() }
+    const visible = () => { pageVisible = document.visibilityState !== 'hidden'; if (document.visibilityState === 'hidden') leave(); else reload() }
     document.addEventListener('visibilitychange', visible)
+    pageVisible = document.visibilityState !== 'hidden'
     // The desk screen takes the window's height to the pixel, as the session workspace does.
     document.documentElement.toggleAttribute('data-desk-screen', true)
     // An on-screen keyboard that overlays the page leaves the window's height as it was, so the screen is fitted to
@@ -211,6 +214,9 @@
   const activePane = $derived(activeTab && activePaneId ? activeTab.panes[activePaneId] : undefined)
   // A shell started here (New tab, a split) counts as listed until the next read of the sessions lists it.
   let fresh = $state<TerminalSession[]>([])
+  // Reactive copy of the browser tab's visibility, so the seen effect subscribes to it (a page that loads hidden still
+  // marks waiting shells once it is shown).
+  let pageVisible = $state(false)
   const sessionById = $derived(new Map([...fresh, ...sessions].map(s => [s.id, s])))
   $effect(() => { const listed = new Set(sessions.map(s => s.id)); if (untrack(() => fresh).some(s => listed.has(s.id))) fresh = untrack(() => fresh).filter(s => !listed.has(s.id)) })
   const machineById = $derived(new Map(machines.map(m => [m.agentId, m])))
@@ -225,6 +231,26 @@
   const template = $derived(!!desk?.template)
   const saveWord = $derived(saveState === 'saving' ? 'Saving…' : saveState === 'unsaved' ? 'Not saved yet' : saveState === 'refused' ? 'last change not saved' : 'saved')
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+  // A waiting shell on the tab in view is marked seen, so its word stops saying "Waiting" and the tab's mark goes,
+  // without waiting for the next poll. An approval, question or terminal dialog keeps it waiting. The page must be
+  // visible: a background desk tab must not clear bells. A mark is sent once per session and bell (or once when the
+  // session has no bell), so a refresh cannot make it post again.
+  const markedSeen = new Set<string>()
+  $effect(() => {
+    const shown = activeTab
+    if (!shown || template || !pageVisible) return
+    const waiting = panesOf(shown).map(p => (p.session ? sessionById.get(p.session) : undefined)).filter((s): s is TerminalSession => !!s && clearedOnView(s))
+    if (!waiting.length) return
+    untrack(() => {
+      const send = waiting.filter(s => { const key = `${s.id}:${s.bellAt ?? 0}`; if (markedSeen.has(key)) return false; markedSeen.add(key); return true })
+      if (!send.length) return
+      void Promise.all(send.map(s => markSessionSeen(s.id))).then(() => { signalAttentionChanged(); onrefresh() }, () => {
+        // A mark that failed is tried again when the sessions are next read.
+        for (const s of send) markedSeen.delete(`${s.id}:${s.bellAt ?? 0}`)
+      })
+    })
+  })
 
   // Menus in the header: the switcher (the desk's name) and the desk menu (⋮).
   let menu = $state<{ kind: 'switch' | 'desk' | 'layout' | 'add'; list?: 'ownTab'; x: number; y: number; opener: HTMLElement } | null>(null)

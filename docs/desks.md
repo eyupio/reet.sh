@@ -75,6 +75,10 @@ Each pane has a one-line header washed in its colour (or the tab's): its name, i
 middle, in full in the tooltip), its state in a word, and a menu. The focused pane has an accent outline. Focus follows a
 click, never the pointer passing over.
 
+A shell that rang its bell says **Waiting** while you are not looking at its tab. When the tab is in view it is marked
+seen and says **Running** (or **Quiet**) again, unless an approval or question still holds it open. A desk in a
+background browser tab does not mark anything seen.
+
 The pane menu has Rename, Split right, Split down, Zoom (or Show all panes), Swap with…, Move to tab…, Start-up
 command…, Open in Sessions (when the pane has a session) and Close, with the colour swatches.
 

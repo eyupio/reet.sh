@@ -8,6 +8,12 @@ export function hasPending(s: Pick<TerminalSession, 'pendingPermission' | 'pendi
   return !!s.pendingPermission?.permissionId || !!s.pendingQuestion?.questionId || !!s.terminalQuestion?.fingerprint
 }
 
+/** A waiting terminal with nothing held open clears its bell once its tab is in view; an approval or question stays, and
+ *  a chat stays waiting because a desk pane shows only its "Chat" card, not the conversation. */
+export function clearedOnView(s: Pick<TerminalSession, 'attention' | 'structured' | 'pendingPermission' | 'pendingQuestion' | 'terminalQuestion'>): boolean {
+  return s.attention === 'waiting' && !s.structured && !hasPending(s)
+}
+
 /** Waiting on the person: newly waiting and unseen, or still holding an approval or question. */
 export function isBlocked(s: Pick<TerminalSession, 'attention' | 'changedSinceSeen' | 'pendingPermission' | 'pendingQuestion' | 'terminalQuestion'>): boolean {
   return s.attention === 'waiting' && (!!s.changedSinceSeen || hasPending(s))

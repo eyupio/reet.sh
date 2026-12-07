@@ -882,6 +882,10 @@ func resultOK(m terminalproto.Message) error {
 	return ErrDenied
 }
 
+// afterSynchronizeRead runs once Synchronize has read the rows and before it
+// acts on them; tests use it to change a row in between.
+var afterSynchronizeRead = func() {}
+
 // Synchronize never resends uncertain creates after reconnect. The host's
 // registry and actual tmux state are the only evidence of an existing shell.
 // Pending ends are dispatched before the connection becomes attachable.
@@ -928,6 +932,7 @@ func (p *Peer) Synchronize(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	afterSynchronizeRead()
 	caps, capsErr := p.b.st.RemoteCapabilitiesFor(p.key.uid, p.key.agent)
 	sessionMode := capsErr == nil && caps.Generation == p.Generation && caps.Capabilities.SessionMode
 	for _, s := range sessions {
@@ -977,7 +982,9 @@ func (p *Peer) Synchronize(ctx context.Context) error {
 			// follows the mode the machine reports.
 			s = p.adoptSessionMode(s, observed, sessionMode, readAt)
 		}
-		reserves := s.Structured && state.ReservesQuota()
+		// A row read before a switch was answered, or while one is in flight,
+		// may no longer be a chat: the switch keeps its ring, or closed it.
+		reserves := s.Structured && state.ReservesQuota() && !p.b.switchInFlight(p.key.uid, s.ID) && !p.fenced(s.ID, readAt)
 		if exists && reserves {
 			if observed.ActivityAt > s.ActivityAt {
 				s.ActivityAt = observed.ActivityAt

@@ -15,6 +15,9 @@ What changed.
   applied effort is offered too, so a failed live read still leaves the running level selectable instead of the
   disabled "No effort setting". The live values are used only while the chosen agent is the stage's own agent.
 
+PR. [#1093](https://github.com/eyupio/reet.sh/pull/1093), branch
+`reet/reet-d73c0c72a65f2db50bed30145c31b82f`.
+
 Checked. `npm test` (147 files), `npx svelte-check` and `npm run build` pass. No Go code changed.
 
 Not checked. The `stage-edit` and `gaffer-factory` browser suites were not run. Nothing ran against a real OpenCode

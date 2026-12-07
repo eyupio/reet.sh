@@ -45,6 +45,10 @@ test('clearedOnView: an approval, question or terminal dialog stays waiting', ()
   assert.equal(clearedOnView(s({ attention: 'waiting', terminalQuestion: dialog })), false)
 })
 
+test('clearedOnView: a chat waiting with nothing held open stays waiting', () => {
+  assert.equal(clearedOnView(s({ attention: 'waiting', structured: true })), false)
+})
+
 test('clearedOnView: working and quiet do not clear', () => {
   assert.equal(clearedOnView(s({ attention: 'working' })), false)
   assert.equal(clearedOnView(s({ attention: 'quiet' })), false)

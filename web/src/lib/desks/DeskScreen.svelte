@@ -9,6 +9,7 @@
   import { sessionStatus } from '../sessionStatus'
   import { createTerminal, endTerminal, listFolderProjects, markSessionSeen, renameTerminal, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, TerminalError, terminalClosed, validTerminalTitle, type FolderProject, type HealthResponse, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { clearedOnView } from '../attention'
+  import { signalAttentionChanged } from '../attentionSignal'
   import { continuationFor } from '../sessions'
   import { getDesk, patchDesk, reopenPane, StaleDesk, type Desk, type DeskSummary } from './api'
   import { agentName, dirLabel, isRunning, PANE_CARDS, paneState, reopenable, type PaneActionKind, type PaneFailure } from './paneState'
@@ -240,7 +241,7 @@
     untrack(() => {
       const send = waiting.filter(s => { const key = `${s.id}:${s.bellAt ?? 0}`; if (markedSeen.has(key)) return false; markedSeen.add(key); return true })
       if (!send.length) return
-      void Promise.all(send.map(s => markSessionSeen(s.id))).then(onrefresh, () => {
+      void Promise.all(send.map(s => markSessionSeen(s.id))).then(() => { signalAttentionChanged(); onrefresh() }, () => {
         // A mark that failed is tried again when the sessions are next read.
         for (const s of send) markedSeen.delete(`${s.id}:${s.bellAt ?? 0}`)
       })

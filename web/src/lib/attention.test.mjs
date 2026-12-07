@@ -6,7 +6,7 @@ import ts from 'typescript'
 const source = readFileSync(new URL('./attention.ts', import.meta.url), 'utf8')
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const a = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
-const { ATTENTION_WINDOW_MS, hasPending, isBlocked, attentionRuleOf, isApproval } = a
+const { ATTENTION_WINDOW_MS, hasPending, clearedOnView, isBlocked, attentionRuleOf, isApproval } = a
 
 const NOW = 1_800_000_000_000
 const HOUR = 60 * 60_000
@@ -31,6 +31,24 @@ test('a terminal dialog holds a waiting session blocked after it has been seen',
   assert.equal(hasPending(s({ terminalQuestion: { ...dialog, fingerprint: '' } })), false)
   assert.equal(isBlocked(s({ attention: 'waiting', terminalQuestion: dialog })), true)
   assert.equal(isBlocked(s({ attention: 'working', terminalQuestion: dialog })), false)
+})
+
+test('clearedOnView: a bell with nothing held open clears', () => {
+  assert.equal(clearedOnView(s({ attention: 'waiting' })), true)
+  assert.equal(clearedOnView(s({ attention: 'waiting', changedSinceSeen: true })), true)
+})
+
+test('clearedOnView: an approval, question or terminal dialog stays waiting', () => {
+  const dialog = { question: 'Run it?', options: [{ index: 1, label: 'Yes' }], fingerprint: 'f1' }
+  assert.equal(clearedOnView(s({ attention: 'waiting', pendingPermission: perm })), false)
+  assert.equal(clearedOnView(s({ attention: 'waiting', pendingQuestion: question })), false)
+  assert.equal(clearedOnView(s({ attention: 'waiting', terminalQuestion: dialog })), false)
+})
+
+test('clearedOnView: working and quiet do not clear', () => {
+  assert.equal(clearedOnView(s({ attention: 'working' })), false)
+  assert.equal(clearedOnView(s({ attention: 'quiet' })), false)
+  assert.equal(clearedOnView(s({ attention: undefined })), false)
 })
 
 test('isBlocked: waiting and unseen is blocked', () => {

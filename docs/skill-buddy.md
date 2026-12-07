@@ -145,10 +145,11 @@ configuration lists. Two tools provide progressive loading:
    several ranks above one that shares a single word. Words a task is written
    with that name no topic ("find", "check", "write") are not matched, and a
    skill your library holds twice, from its source and as a machine's copy,
-   is offered once. `usedDefault: true` means none of your pins or tagged
-   favourites matched, so these are plain recommendations: a Factory stage
-   is given none of them. Only pinned or tag-matched personal skills (two at
-   most) are attached to a stage, and `reet_get_factory_outcome` and
+   is offered once. `usedDefault: true` means none of your pins or favourites
+   applied, so these are plain recommendations: a Factory stage is given none
+   of them. A favourite with no match tags counts for any work. Only personal
+   skills that are pinned, are favourites or whose tags match (two at most) are
+   attached to a stage, and `reet_get_factory_outcome` and
    `reet_check_work_order` show which, by name and revision. A personal skill
    that cannot be loaded (its SKILL.md is over 12,000 bytes, is missing, or the
    copy is not Active) comes with `cannotLoad` saying why, and the Factory page

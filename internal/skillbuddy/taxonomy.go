@@ -122,6 +122,11 @@ type skillTags struct {
 	any                           bool
 }
 
+// selectors is how many match tags the skill carries, match:any aside.
+func (t skillTags) selectors() int {
+	return len(t.stage) + len(t.scenario) + len(t.design) + len(t.test)
+}
+
 func parseTags(tags []string) skillTags {
 	out := skillTags{}
 	for _, tag := range tags {
@@ -143,7 +148,8 @@ func parseTags(tags []string) skillTags {
 
 // tagEvidence counts the supplied context fields the skill's tags agree with,
 // and reports a contradiction when a supplied field's namespace is used for a
-// different value. A favourite is eligible through match:any or real evidence.
+// different value. A favourite is eligible through match:any, real evidence or
+// no match tags at all; Resolve treats the last as a favourite for any work.
 func (t skillTags) evidence(c MatchContext) (matched int, ok bool) {
 	for _, pair := range []struct {
 		want   string

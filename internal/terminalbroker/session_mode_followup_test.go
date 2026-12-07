@@ -1004,3 +1004,75 @@ func TestAReconcileReadBeforeASwitchAnsweredDoesNotUndoIt(t *testing.T) {
 		}
 	})
 }
+
+// A reconcile that read the rows while the session was a chat, and acts on
+// them after a switch to the TUI finished, leaves no chat ring beside the
+// terminal.
+func TestARowReadBeforeASwitchAnsweredLeavesNoRingBesideTheTerminal(t *testing.T) {
+	b, p, uid, agent, machine := switchFixture(t, true)
+	s := switchChat(t, b, uid, agent)
+	held := make(chan terminalproto.Message, 1)
+	setMode(machine, func(p *Peer, m terminalproto.Message, in *terminalproto.SessionMode) terminalproto.Body {
+		held <- m
+		return nil
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- b.SwitchSessionMode(context.Background(), uid, s.ID, terminalproto.SessionModeTerminal, true)
+	}()
+	m := <-held
+	machine.mu.Lock()
+	machine.sessions = []terminalproto.SessionSnapshot{{ID: s.ID, Title: "Chat", State: terminalproto.Running, ACPSessionID: switchACPID}}
+	machine.mu.Unlock()
+	old := afterSynchronizeRead
+	t.Cleanup(func() { afterSynchronizeRead = old })
+	afterSynchronizeRead = func() {
+		afterSynchronizeRead = old
+		if err := p.Receive(terminalproto.Message{Version: 1, RequestID: m.RequestID, SessionID: m.SessionID, Generation: p.Generation,
+			Body: &terminalproto.SessionChanged{State: terminalproto.Running}}); err != nil {
+			t.Error(err)
+		}
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	if err := p.Synchronize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if row(t, b, uid, s.ID).Structured || b.chatExists(uid, s.ID) {
+		t.Fatalf("after the switch to the TUI: structured=%v ring=%v", row(t, b, uid, s.ID).Structured, b.chatExists(uid, s.ID))
+	}
+}
+
+// A reconcile that reads the rows and checks the adoption while a switch's
+// answer is still held changes nothing: the machine may yet restore the chat.
+func TestAReconcileWhileASwitchIsHeldChangesNothing(t *testing.T) {
+	b, p, uid, agent, machine := switchFixture(t, true)
+	s := switchChat(t, b, uid, agent)
+	held := make(chan terminalproto.Message, 1)
+	setMode(machine, func(p *Peer, m terminalproto.Message, in *terminalproto.SessionMode) terminalproto.Body {
+		held <- m
+		return nil
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- b.SwitchSessionMode(context.Background(), uid, s.ID, terminalproto.SessionModeTerminal, true)
+	}()
+	m := <-held
+	machine.mu.Lock()
+	machine.sessions = []terminalproto.SessionSnapshot{{ID: s.ID, Title: "Chat", State: terminalproto.Running}}
+	machine.mu.Unlock()
+	if err := p.Synchronize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !row(t, b, uid, s.ID).Structured || !b.chatExists(uid, s.ID) {
+		t.Fatal("a reconcile while the switch was held made the chat a terminal")
+	}
+	if err := p.Receive(terminalproto.Message{Version: 1, RequestID: m.RequestID, SessionID: m.SessionID, Generation: p.Generation,
+		Body: &terminalproto.SessionChanged{State: terminalproto.Running}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

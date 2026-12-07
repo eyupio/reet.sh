@@ -4,10 +4,10 @@
 // it starts; the stage in hand takes it when it next starts, so the restart action sits beside the note.
 import { onMount } from 'svelte'
 import { addGafferPipelineStage, changeGafferPipelineStage, listModelFavourites, removeGafferPipelineStage, type GafferOutcome } from '../api'
-import { allModels, chatToolName, structuredAgent, terminalMachines, type TerminalMachine } from '../terminal/api'
+import { allModels, chatControls, chatToolName, structuredAgent, terminalMachines, type TerminalMachine } from '../terminal/api'
 import { CHAT_AGENTS } from '../catalogue'
 import { reportedEfforts } from '../terminal/launchOptions'
-import { agentOptionLabel, crewEffortChoices, crewModelNote, effortUnion, mergeMachineModels } from '../crewChoices'
+import { agentOptionLabel, crewEffortChoices, crewModelNote, effortUnion, mergeMachineModels, offeredEfforts } from '../crewChoices'
 import { defaultTier, stageChoice, stageName, tierLabel } from '../gafferOutcome'
 import { shell } from '../dialogShell'
 import GafferModelSelect from '../GafferModelSelect.svelte'
@@ -48,10 +48,29 @@ let models = $state<Record<string, MachineModels | null>>({})
 let modelsRead = $state<Record<string, boolean>>({})
 let modelsFailed = $state<Record<string, boolean>>({})
 
-const onMachines = (tool: string): boolean | null => machines ? machines.some(m => !!structuredAgent(m.capabilities, tool)) : null
-const offered = (tool: string): string[] | null | undefined => machinesFailed ? null : !machines ? undefined : onMachines(tool) ? effortUnion(machines.map(m => reportedEfforts(tool, m.capabilities))) : null
-
 let tool = $state(''), model = $state(''), effort = $state(''), provider = $state('')
+
+const onMachines = (tool: string): boolean | null => machines ? machines.some(m => !!structuredAgent(m.capabilities, tool)) : null
+const machineEfforts = (tool: string): string[] | null | undefined => machinesFailed ? null : !machines ? undefined : onMachines(tool) ? effortUnion(machines.map(m => reportedEfforts(tool, m.capabilities))) : null
+
+// A running session reports the effort levels its agent really offers, including any the machine's cached report omits.
+let liveEfforts = $state<string[] | null>(null)
+let liveFor = ''
+$effect(() => {
+  const id = here ? stage?.sessionId ?? '' : ''
+  if (!id || id === liveFor) return
+  liveFor = id
+  liveEfforts = null
+  void chatControls(id, life.signal).then(answer => {
+    if (life.signal.aborted || id !== liveFor) return
+    const option = answer.controls.options.find(one => one.category === 'thought_level')
+    liveEfforts = option ? option.values.filter(level => level && level !== 'default') : []
+  }).catch(() => { if (!life.signal.aborted && id === liveFor) liveEfforts = null })
+})
+// The running session's levels, and the level it is on, are offered for the stage's own agent.
+const liveLevels = $derived(here && tool === (stage?.tool ?? '') ? effortUnion([liveEfforts ?? [], ...(stage?.appliedEffort ? [[stage.appliedEffort]] : [])]) : [])
+const offered = (tool: string): readonly string[] | null | undefined => offeredEfforts(machineEfforts(tool), liveLevels)
+
 let busy = $state(false), notice = $state(''), bad = $state(false)
 
 $effect(() => {

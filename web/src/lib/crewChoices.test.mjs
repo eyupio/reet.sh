@@ -90,3 +90,15 @@ test('the line under a model no list has waits for the list, and says when no ma
   // The read failed.
   assert.equal(c.crewModelNote({ failed: true, read: false, listed: false }), 'Your machines’ models could not be read. If the agent does not offer this model, the stage stops when it starts.')
 })
+
+test('a running session adds the effort levels its machine’s report omits', () => {
+  // The descriptor lists nothing for the agent, but its live session reports max: max is offered, not "No effort setting".
+  assert.deepEqual(c.offeredEfforts([], ['max']), ['max'])
+  // Nothing known for the agent still gets the live levels, and the start levels are left out rather than guessed.
+  assert.deepEqual(c.offeredEfforts(null, ['low', 'max']), ['low', 'max'])
+  // The machine’s own levels keep their order, with the live ones after them.
+  assert.deepEqual(c.offeredEfforts(['low', 'high'], ['medium', 'max']), ['low', 'medium', 'high', 'max'])
+  // Without a live session nothing changes.
+  assert.deepEqual(c.offeredEfforts([], []), [])
+  assert.equal(c.offeredEfforts(undefined, []), undefined)
+})

@@ -47,6 +47,13 @@ export const agentOptionLabel = (name: string, onMachines: boolean | null): stri
 
 export type EffortChoice = { value: string; label: string }
 
+/** The levels offered for a stage's effort: what the machines report, plus the levels its running session reports and
+ *  the level it is on. A machine's cached descriptor can omit levels the live session offers, so when the session knows
+ *  any they are added rather than hidden. Null and undefined are kept as they are when there is nothing live. */
+export function offeredEfforts(reported: readonly string[] | null | undefined, live: readonly string[]): readonly string[] | null | undefined {
+  return live.length ? effortUnion([reported ?? [], live]) : reported
+}
+
 /** A tier's effort select. `offered` is what the machines report for the agent: undefined while they are being read,
  *  null when nothing is known for it (no machine runs it, the account has no machines, or the read failed). With
  *  nothing known the start levels (low, medium and high, as `START_EFFORTS` in terminal/launchOptions.ts) are offered,

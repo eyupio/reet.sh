@@ -113,8 +113,9 @@ const PinnedReason = "Pinned for this work."
 // Resolve picks the skills for one context from what the person explicitly
 // prefers. It is pure: no storage, network, clock, random or model. Pins win
 // over favourites, favourites over other tag matches, and a skill tagged for
-// any work comes after every specific match. Recommend's text matches follow
-// in Fill, and are the whole answer only when no preference applies.
+// any work comes after every specific match. A favourite with no match tags is
+// a favourite for any work. Recommend's text matches follow in Fill, and are
+// the whole answer only when no preference applies.
 func Resolve(ctx MatchContext, catalogue []Skill, prefs SkillPreferences) Resolution {
 	c := inferred(ctx)
 	recommended := Recommend(c.Task, ctx.Stage, catalogue)
@@ -177,6 +178,13 @@ func Resolve(ctx MatchContext, catalogue []Skill, prefs SkillPreferences) Resolu
 		tags := parseTags(sk.Tags)
 		matched, ok := tags.evidence(c)
 		if !ok {
+			// A favourite with no match tags is a favourite for any work; one
+			// tagged for other work waits for the work its tags name.
+			if !sk.Favourite || tags.selectors() > 0 {
+				continue
+			}
+			sk.Reason = reasonFor(3, c)
+			add(resolved{sk: sk, class: 3, sel: 0, score: score[sk.ID]})
 			continue
 		}
 		class := 2

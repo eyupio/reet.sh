@@ -35,6 +35,25 @@ func TestResolvePrefersPinThenFavouriteThenTag(t *testing.T) {
 	}
 }
 
+func TestAnUntaggedFavouriteIsPreferredForAnyWork(t *testing.T) {
+	catalogue := []Skill{{ID: "library:fav", Source: "personal", Favourite: true}}
+	got := Resolve(MatchContext{Task: "tidy the notes", Stage: "code"}, catalogue, SkillPreferences{})
+	if got.UsedDefault || !equal(ids(got.Skills), []string{"library:fav"}) {
+		t.Fatalf("got %v usedDefault=%v", ids(got.Skills), got.UsedDefault)
+	}
+	if got.Skills[0].Reason != "Favourite for any work." {
+		t.Fatalf("reason %q", got.Skills[0].Reason)
+	}
+}
+
+func TestAFavouriteTaggedForOtherWorkWaitsForThatWork(t *testing.T) {
+	catalogue := []Skill{{ID: "library:design", Source: "personal", Favourite: true, Tags: []string{"stage:design"}}}
+	got := Resolve(MatchContext{Task: "fix the bug", Stage: "code"}, catalogue, SkillPreferences{})
+	if !got.UsedDefault {
+		t.Fatalf("a design-tagged favourite matched code work: %v", got)
+	}
+}
+
 func TestResolveMoreSelectorsWinsAndMatchAnyLoses(t *testing.T) {
 	catalogue := []Skill{
 		{ID: "library:one", Source: "personal", Tags: []string{"stage:code"}},

@@ -30,11 +30,14 @@ What changed.
   `web/src/lib/factory/PlanSkills.svelte`, `web/src/lib/GafferOutcome.svelte`)**:
   - Every stage row (standard stages, split stage parts and pathway stages) now displays its effective skills inline
     under its launch readiness line and offers a `Customise` toggle opening `StagePlanEditor`.
+  - Pathway stage overrides are keyed by pathway ID and stage identity (`pathwayStageKey`) so switching pathways or
+    reordering pathway stages never applies one stage's overrides to another.
   - `StagePlanEditor` switches between following the crew tier / pathway and picking a custom agent, model, effort and
     Cline billing source for that stage only, and lets the person add, remove or reset the stage's skills using the
     account's skills shelf (`GET /api/v2/gaffer/pathways/skills`, loaded lazily on first open).
   - `GafferOutcome.svelte` shares one debounced `POST /api/v2/gaffer/outcomes/check` read between the inline stage rows
-    and `PlanSkills.svelte`.
+    and `PlanSkills.svelte` (including when adding pipelines to an existing outcome via work order, using that outcome's
+    context; if automatic skills cannot be read, stages show `Automatic (could not be read)` rather than `None`).
 
 Checked.
 

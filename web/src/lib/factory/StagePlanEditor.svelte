@@ -20,6 +20,7 @@
     explicitSkills,
     resolvedSkills,
     skillsReading = false,
+    skillsUnknown = false,
     shelf,
     shelfFailed = false,
     onretryshelf,
@@ -46,6 +47,7 @@
     explicitSkills: string[] | undefined
     resolvedSkills: { id: string; name: string }[]
     skillsReading?: boolean
+    skillsUnknown?: boolean
     shelf: PathwaySkill[] | null
     shelfFailed?: boolean
     onretryshelf?: () => void
@@ -179,6 +181,8 @@
 
     {#if skillsReading && explicitSkills === undefined}
       <p class="ed-note" role="status">Reading automatic skills for this stage…</p>
+    {:else if skillsUnknown && explicitSkills === undefined}
+      <p class="ed-note">Automatic skills could not be read. Choosing skills here replaces any pins, tags or verify skills on this stage.</p>
     {:else if effectiveSkills.length}
       <ul class="ed-chips" aria-label={`Skills for ${stageName} in ${where}`}>
         {#each effectiveSkills as sk (sk.id)}

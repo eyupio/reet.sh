@@ -24,7 +24,7 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
-  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, sheetStages, pipelineTiers, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, sheetStages, pipelineTiers, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyLater } from './clipboard'
   import StageParts from './factory/StageParts.svelte'
   import StagePlanEditor from './factory/StagePlanEditor.svelte'
@@ -739,7 +739,7 @@
         return
       }
       const added = () => sessions.map((item, at) => {
-        const overrides = pathway ? pathwayStageOverridesPayload(item.pathwayOverrides, pathway.stages.length, machine?.capabilities?.acpProvider === true, machine?.capabilities ? efforts : null) : undefined
+        const overrides = pathway ? pathwayStageOverridesPayload(item.pathwayOverrides, pathway, machine?.capabilities?.acpProvider === true, machine?.capabilities ? efforts : null) : undefined
         return { title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? (overrides ? { stageOverrides: overrides } : {}) : { stages: sentStages[at] }) }
       })
       if (ticked.length) { await applySteering(now, added()); return }
@@ -897,28 +897,49 @@
     return {
       objective: objective.trim(), ...(pathway ? { pathway: pathway.id } : {}), projectId: project?.id ?? '', tool, model: model.trim(), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), autoMerge: autoMerge && hasMerge, maxReviews, hours, confirmed: true, ...(imagePaths.length ? { images: imagePaths } : {}),
       sessions: sessions.map((item, at) => {
-        const overrides = pathway ? pathwayStageOverridesPayload(item.pathwayOverrides, pathway.stages.length, machine?.capabilities?.acpProvider === true, machine?.capabilities ? efforts : null) : undefined
+        const overrides = pathway ? pathwayStageOverridesPayload(item.pathwayOverrides, pathway, machine?.capabilities?.acpProvider === true, machine?.capabilities ? efforts : null) : undefined
         return { title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? (overrides ? { stageOverrides: overrides } : {}) : { stages: sentStages[at] }) }
       }),
       ...(latestOverride === null ? {} : { pullLatest: latestOverride ? 'yes' as const : 'no' as const }),
     }
   }
-  const planned = $derived(planBody())
-  const canCheckPlanSkills = $derived(step === 'plan' && !template && !adding && !approveBlocker && limitsOk && !!project && !!tool && !!provider && !closed)
-  const plannedKey = $derived(canCheckPlanSkills ? JSON.stringify(planned) : '')
+  /** The body sent to POST /api/v2/gaffer/outcomes/check: uses the existing outcome's context when adding pipelines,
+   *  so automatic skills (pins, tags and crew verify skills) resolve against that outcome's objective and project. */
+  const checkBody = $derived.by((): Omit<GafferOutcomeInput, 'requestId'> => {
+    const base = planBody()
+    if (!adding) return base
+    return {
+      ...base,
+      objective: adding.objective,
+      projectId: adding.projectId,
+      tool: adding.tool,
+      model: adding.model ?? '',
+      provider: adding.provider ?? '',
+      trust: !!adding.trust,
+      yolo: !!adding.yolo,
+      maxReviews: adding.maxReviews,
+      hours: adding.hours,
+      autoMerge: false,
+      autoReport: !!adding.autoReport,
+      automation: !!adding.automation,
+    }
+  })
+  const canCheckPlanSkills = $derived(step === 'plan' && !template && !approveBlocker && !closed && !!provider && sessions.length > 0 && (adding ? !!adding.projectId && !!adding.tool : limitsOk && !!project && !!tool))
+  const plannedKey = $derived(canCheckPlanSkills ? JSON.stringify(checkBody) : '')
   let planSkills = $state<GafferPlanSkills | null>(null)
   let planSkillsReading = $state(false)
+  let planSkillsFailed = $state(false)
   $effect(() => {
-    if (!canCheckPlanSkills) { planSkills = null; planSkillsReading = false; return }
-    const sent = planned, mine = plannedKey
+    if (!canCheckPlanSkills) { planSkills = null; planSkillsReading = false; planSkillsFailed = false; return }
+    const sent = checkBody, mine = plannedKey
     const abort = new AbortController()
-    planSkillsReading = true
+    planSkillsReading = true; planSkillsFailed = false
     const timer = setTimeout(async () => {
       try {
         const out = await checkGafferOutcome(sent, abort.signal)
-        if (!abort.signal.aborted && mine === plannedKey) planSkills = out
+        if (!abort.signal.aborted && mine === plannedKey) { planSkills = out; planSkillsFailed = false }
       } catch {
-        if (!abort.signal.aborted) planSkills = null
+        if (!abort.signal.aborted) { planSkills = null; planSkillsFailed = true }
       } finally {
         if (!abort.signal.aborted) planSkillsReading = false
       }
@@ -927,24 +948,26 @@
   })
   // Effective skills shown inline for one stage (or split stage part): explicit choice first, then the server's plan check,
   // then the pathway's own saved skill list so pathway skills appear immediately while the check is still in flight.
-  function stageSkillsView(pipelineIndex: number, stageKeyOrName: string, explicit: string[] | undefined, part?: string, pathwayStage?: { skills?: string[]; skillNames?: Record<string, string> }, stageIndex?: number): { list: { id: string; name: string }[]; custom: boolean; reading: boolean } {
+  function stageSkillsView(pipelineIndex: number, stageKeyOrName: string, explicit: string[] | undefined, part?: string, pathwayStage?: { skills?: string[]; skillNames?: Record<string, string> }, stageIndex?: number): { list: { id: string; name: string }[]; custom: boolean; reading: boolean; unknown: boolean } {
     const resolved = matchedStageSkills(planSkills, pipelineIndex, stageKeyOrName, part, stageIndex)
     if (explicit !== undefined) {
       return {
         list: explicit.map(id => ({ id, name: shelf?.find(s => s.id === id)?.name ?? pathwayStage?.skillNames?.[id] ?? resolved.find(s => s.id === id)?.name ?? id })),
         custom: true,
         reading: false,
+        unknown: false,
       }
     }
-    if (planSkills) return { list: resolved, custom: false, reading: false }
+    if (planSkills) return { list: resolved, custom: false, reading: false, unknown: false }
     if (pathwayStage?.skills?.length) {
       return {
         list: pathwayStage.skills.map(id => ({ id, name: pathwayStage.skillNames?.[id] ?? shelf?.find(s => s.id === id)?.name ?? id })),
         custom: false,
         reading: false,
+        unknown: false,
       }
     }
-    return { list: [], custom: false, reading: planSkillsReading && !planSkills }
+    return { list: [], custom: false, reading: planSkillsReading && !planSkills, unknown: planSkillsFailed }
   }
   const tierSummary = (tier: CrewTier) => {
     const m = crew[tier]
@@ -1156,9 +1179,10 @@
           {#if crewRead === 'reading'}<p class="hint" role="status">Reading your saved Factory crew, to see which agents these stages run on…</p>{:else}
           <ul class="pathway-stages" aria-label={`What each stage of pipeline ${index + 1} runs on`}>
             {#each pipeRuns as run, at (at)}
-              {@const override = item.pathwayOverrides?.[at]}
+              {@const pwKey = pathwayStageKey(pathway.id, run.stage)}
+              {@const override = item.pathwayOverrides?.[pwKey]}
               {@const defaultRun = pathwayRuns[at] ?? run}
-              {@const editorKey = `${item.key}:pw:${at}`}
+              {@const editorKey = `${item.key}:pw:${pwKey}`}
               {@const open = !!openEditors[editorKey]}
               {@const stageSkills = stageSkillsView(index, run.stage.kind === 'custom' && run.stage.name ? run.stage.name : run.stage.kind, override?.skills, undefined, run.stage, at)}
               <li class:changed={!!override?.worker || override?.skills !== undefined}>
@@ -1170,6 +1194,7 @@
                 <div class="stage-skills">
                   <span class="skills-label">Skills</span>
                   {#if stageSkills.reading}<span class="skills-muted">Reading…</span>
+                  {:else if stageSkills.unknown}<span class="skills-muted">Automatic (could not be read)</span>
                   {:else if stageSkills.list.length}
                     <ul class="skill-tags">{#each stageSkills.list as sk (sk.id)}<li>{sk.name}</li>{/each}</ul>
                   {:else}<span class="skills-muted">None</span>{/if}
@@ -1187,6 +1212,7 @@
                     explicitSkills={override?.skills}
                     resolvedSkills={stageSkills.custom ? (planSkills ? matchedStageSkills(planSkills, index, run.stage.kind === 'custom' && run.stage.name ? run.stage.name : run.stage.kind, undefined, at) : (run.stage.skills ?? []).map(id => ({ id, name: run.stage.skillNames?.[id] ?? shelf?.find(s => s.id === id)?.name ?? id }))) : stageSkills.list}
                     skillsReading={stageSkills.reading}
+                    skillsUnknown={stageSkills.unknown}
                     {shelf}
                     {shelfFailed}
                     onretryshelf={() => loadShelf(true)}
@@ -1200,8 +1226,8 @@
                     {sourceOffered}
                     onsavedsource={next => savedSource = next}
                     {busy}
-                    onworker={next => item.pathwayOverrides = withPathwayOverride(item.pathwayOverrides, at, { worker: next })}
-                    onskills={next => item.pathwayOverrides = withPathwayOverride(item.pathwayOverrides, at, { skills: next })}
+                    onworker={next => item.pathwayOverrides = withPathwayOverride(item.pathwayOverrides, pwKey, { worker: next })}
+                    onskills={next => item.pathwayOverrides = withPathwayOverride(item.pathwayOverrides, pwKey, { skills: next })}
                   />
                 {/if}
               </li>
@@ -1236,6 +1262,7 @@
                   explicitSkills={part.skills}
                   resolvedSkills={partResolved}
                   skillsReading={planSkillsReading && !planSkills}
+                  skillsUnknown={planSkillsFailed && !planSkills}
                   {shelf}
                   {shelfFailed}
                   onretryshelf={() => loadShelf(true)}
@@ -1270,6 +1297,7 @@
               <div class="stage-skills">
                 <span class="skills-label">Skills</span>
                 {#if stageSkills.reading}<span class="skills-muted">Reading…</span>
+                {:else if stageSkills.unknown}<span class="skills-muted">Automatic (could not be read)</span>
                 {:else if stageSkills.list.length}
                   <ul class="skill-tags">{#each stageSkills.list as sk (sk.id)}<li>{sk.name}</li>{/each}</ul>
                 {:else}<span class="skills-muted">None</span>{/if}
@@ -1287,6 +1315,7 @@
                   explicitSkills={item.skills?.[kind]}
                   resolvedSkills={matchedStageSkills(planSkills, index, kind)}
                   skillsReading={planSkillsReading && !planSkills}
+                  skillsUnknown={stageSkills.unknown}
                   {shelf}
                   {shelfFailed}
                   onretryshelf={() => loadShelf(true)}

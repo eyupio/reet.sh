@@ -13,7 +13,7 @@
     /** The agent, model and effort a tier means here, in words. */ who: (tier: StagePart['tier']) => string
     /** What a tier will run on, before approval; drawn under each part. */ ready?: (tier: StagePart['tier']) => StageReadiness
     /** Per-part readiness, taking any per-part custom agent into account. */ readyFor?: (index: number, part: StagePart) => StageReadiness
-    /** Per-part skills summary, drawn under readiness. */ skillsOf?: (index: number, part: StagePart) => { list: { id: string; name: string }[]; custom: boolean; reading: boolean }
+    /** Per-part skills summary, drawn under readiness. */ skillsOf?: (index: number, part: StagePart) => { list: { id: string; name: string }[]; custom: boolean; reading: boolean; unknown?: boolean }
     /** Whether a part's customisation editor is open. */ editorOpen?: (index: number) => boolean
     ontoggleeditor?: (index: number) => void
     editor?: Snippet<[number, StagePart]>
@@ -49,6 +49,7 @@
         <div class="part-skills">
           <span class="skills-label">Skills</span>
           {#if partSkills.reading}<span class="skills-muted">Reading…</span>
+          {:else if partSkills.unknown}<span class="skills-muted">Automatic (could not be read)</span>
           {:else if partSkills.list.length}
             <ul class="skill-tags">{#each partSkills.list as sk (sk.id)}<li>{sk.name}</li>{/each}</ul>
           {:else}<span class="skills-muted">None</span>{/if}

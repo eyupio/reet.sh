@@ -11,7 +11,7 @@ const OUTCOME_PREFIX = 'Outcome: '
 export type PlanStageWorker = { tool: string; model: string; effort?: string; source?: string }
 /** A per-stage override for a chosen pathway, replacing that stage's agent/model/effort and/or skills for this pipeline only. */
 export type PathwayStageOverride = { worker?: PlanStageWorker; skills?: string[] }
-export type PlanSession = { key: string; title: string; prompt: string; stages?: string[]; /** The acceptance criteria the person agrees for this pipeline; empty rows are dropped when sent. */ criteria?: string[]; /** The tier of each stage that is not on its default, and Gaffer's reasons. */ tiers?: Record<string, 'heavy' | 'standard' | 'light'>; whys?: Record<string, string>; /** The parts a stage is split into, by stage kind, in the order they run. */ parts?: Record<string, StagePart[]>; /** Per-stage custom agent, model, effort and Cline source overrides, keyed by stage kind. */ workers?: Record<string, PlanStageWorker>; /** Per-stage explicit skill IDs, keyed by stage kind. Absent means automatic resolution; empty array means no skills. */ skills?: Record<string, string[]>; /** Per-stage overrides for a chosen pathway, keyed by pathway stage index. */ pathwayOverrides?: Record<number, PathwayStageOverride>; /** The row came from a pasted work order, so a tier it set is the work order's, not Gaffer's. */ from?: 'order' }
+export type PlanSession = { key: string; title: string; prompt: string; stages?: string[]; /** The acceptance criteria the person agrees for this pipeline; empty rows are dropped when sent. */ criteria?: string[]; /** The tier of each stage that is not on its default, and Gaffer's reasons. */ tiers?: Record<string, 'heavy' | 'standard' | 'light'>; whys?: Record<string, string>; /** The parts a stage is split into, by stage kind, in the order they run. */ parts?: Record<string, StagePart[]>; /** Per-stage custom agent, model, effort and Cline source overrides, keyed by stage kind. */ workers?: Record<string, PlanStageWorker>; /** Per-stage explicit skill IDs, keyed by stage kind. Absent means automatic resolution; empty array means no skills. */ skills?: Record<string, string[]>; /** Per-stage overrides for a chosen pathway, keyed by pathwayStageKey(pathway.id, stage). */ pathwayOverrides?: Record<string, PathwayStageOverride>; /** The row came from a pasted work order, so a tier it set is the work order's, not Gaffer's. */ from?: 'order' }
 /** One part of a split stage: a short name, what it does, and how demanding it is. `why` is Gaffer's reason for the tier. */
 export type StagePart = { title: string; brief: string; tier: 'heavy' | 'standard' | 'light'; why?: string; /** Per-part custom agent, model, effort and Cline source override, replacing the tier crew. */ worker?: PlanStageWorker; /** Per-part explicit skill IDs. Absent means automatic resolution; empty array means no skills. */ skills?: string[] }
 /** How many parts a stage can be split into. */
@@ -385,14 +385,18 @@ export function withStageSkills(ratings: Pick<StageRatings, 'skills'> | undefine
   else delete skills[kind]
   return skills
 }
-/** Sets or clears a worker or skill override on a pathway stage for one pipeline. */
+/** Stable identity key for a pathway stage override, scoped to its pathway and stage identity so switching pathways or
+ *  reordering stages never applies one stage's override to another. */
+export const pathwayStageKey = (pathwayId: string, stage: { kind: string; name?: string }): string =>
+  `${pathwayId}:${stage.kind === 'custom' ? `custom:${(stage.name ?? '').trim().toLowerCase()}` : stage.kind}`
+/** Sets or clears a worker or skill override on a pathway stage for one pipeline, scoped by pathwayStageKey. */
 export function withPathwayOverride(
-  overrides: Record<number, PathwayStageOverride> | undefined,
-  index: number,
+  overrides: Record<string, PathwayStageOverride> | undefined,
+  stageKey: string,
   patch: { worker?: PlanStageWorker | null; skills?: string[] | null },
-): Record<number, PathwayStageOverride> {
+): Record<string, PathwayStageOverride> {
   const out = { ...(overrides ?? {}) }
-  const current: PathwayStageOverride = { ...(out[index] ?? {}) }
+  const current: PathwayStageOverride = { ...(out[stageKey] ?? {}) }
   if ('worker' in patch) {
     if (patch.worker && patch.worker.tool) current.worker = { tool: patch.worker.tool, model: patch.worker.model ?? '', effort: patch.worker.effort ?? '', ...(patch.worker.source ? { source: patch.worker.source } : {}) }
     else delete current.worker
@@ -401,21 +405,22 @@ export function withPathwayOverride(
     if (patch.skills !== null && patch.skills !== undefined) current.skills = [...patch.skills]
     else delete current.skills
   }
-  if (current.worker || current.skills !== undefined) out[index] = current
-  else delete out[index]
+  if (current.worker || current.skills !== undefined) out[stageKey] = current
+  else delete out[stageKey]
   return out
 }
-/** Formats a pipeline's pathway stage overrides for the create/check/add API payload, or undefined when none are set. */
+/** Formats a pipeline's pathway stage overrides for the create/check/add API payload, resolving only overrides belonging
+ *  to the given pathway and its current stages, or undefined when none apply. */
 export function pathwayStageOverridesPayload(
-  overrides: Record<number, PathwayStageOverride> | undefined,
-  stageCount: number,
+  overrides: Record<string, PathwayStageOverride> | undefined,
+  pathway: { id: string; stages: readonly { kind: string; name?: string }[] },
   sourceSupported: boolean,
   efforts: ((tool: string) => string[]) | null,
 ): { index: number; tool?: string; model?: string; effort?: string; provider?: string; skills?: string[] }[] | undefined {
   if (!overrides) return undefined
   const out: { index: number; tool?: string; model?: string; effort?: string; provider?: string; skills?: string[] }[] = []
-  for (let index = 0; index < stageCount; index++) {
-    const ov = overrides[index]
+  for (let index = 0; index < pathway.stages.length; index++) {
+    const ov = overrides[pathwayStageKey(pathway.id, pathway.stages[index])]
     if (!ov) continue
     const row: { index: number; tool?: string; model?: string; effort?: string; provider?: string; skills?: string[] } = { index }
     if (ov.worker?.tool) {

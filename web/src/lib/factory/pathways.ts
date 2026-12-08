@@ -1,4 +1,4 @@
-import { STAGES, defaultTier, stageLabel, type CrewTier } from '../gafferOutcome'
+import { STAGES, defaultTier, pathwayStageKey, stageLabel, type CrewTier } from '../gafferOutcome'
 import type { GafferCrew, Pathway, PathwayAgent, PathwaySkill, PathwayStage } from '../api'
 
 // A pathway is a person's saved line of stages. These are the rules the server holds it to (internal/gaffer/pathways.go),
@@ -160,10 +160,10 @@ const memberOf = (one: { tool?: string; model?: string; effort?: string; provide
 export function resolvePathwayRuns(
   pathway: Pathway, savedCrew: GafferCrew | null | undefined,
   outcome: { tool: string; model: string; effort?: string }, crewKnown = true,
-  overrides?: Record<number, { worker?: { tool: string; model: string; effort?: string; source?: string } }>,
+  overrides?: Record<string, { worker?: { tool: string; model: string; effort?: string; source?: string } }>,
 ): PathwayRun[] {
-  return pathway.stages.map((stage, index) => {
-    const custom = overrides?.[index]?.worker
+  return pathway.stages.map(stage => {
+    const custom = overrides?.[pathwayStageKey(pathway.id, stage)]?.worker
     if (custom?.tool) return { stage, tier: null, origin: 'stage' as const, member: memberOf({ tool: custom.tool, model: custom.model, effort: custom.effort, provider: custom.source }), spares: [] }
     if (stage.agent) return { stage, tier: null, origin: 'pathway' as const, member: memberOf(stage.agent), spares: [] }
     const tier = stage.tier ?? defaultTier(stage.kind)

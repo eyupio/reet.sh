@@ -725,18 +725,28 @@ test('per-stage worker and skill overrides shape stagePlan without leaking tier 
   assert.equal('skills' in split[1], false)
 })
 
-test('pathwayStageOverridesPayload emits only set overrides and strips unreported efforts', () => {
-  assert.equal(o.pathwayStageOverridesPayload(undefined, 3, true, null), undefined)
-  let ov = o.withPathwayOverride(undefined, 0, { worker: { tool: 'claude', model: 'opus', effort: 'max' }, skills: [] })
-  ov = o.withPathwayOverride(ov, 2, { skills: ['lib:a'] })
-  const sent = o.pathwayStageOverridesPayload(ov, 3, true, tool => tool === 'claude' ? ['', 'low', 'high'] : [''])
+test('pathwayStageOverridesPayload scopes overrides by pathway and stage identity across switches and reorders', () => {
+  const pwA = { id: 'pw-a', stages: [{ kind: 'code' }, { kind: 'review' }, { kind: 'custom', name: 'Audit' }] }
+  const pwB = { id: 'pw-b', stages: [{ kind: 'review' }, { kind: 'code' }] }
+  const pwAReordered = { id: 'pw-a', stages: [{ kind: 'custom', name: 'Audit' }, { kind: 'code' }, { kind: 'review' }] }
+  assert.equal(o.pathwayStageOverridesPayload(undefined, pwA, true, null), undefined)
+  let ov = o.withPathwayOverride(undefined, o.pathwayStageKey('pw-a', { kind: 'code' }), { worker: { tool: 'claude', model: 'opus', effort: 'max' }, skills: [] })
+  ov = o.withPathwayOverride(ov, o.pathwayStageKey('pw-a', { kind: 'custom', name: 'Audit' }), { skills: ['lib:a'] })
+  const sent = o.pathwayStageOverridesPayload(ov, pwA, true, tool => tool === 'claude' ? ['', 'low', 'high'] : [''])
   assert.deepEqual(sent, [
     { index: 0, tool: 'claude', model: 'opus', skills: [] },
     { index: 2, skills: ['lib:a'] },
   ])
-  ov = o.withPathwayOverride(ov, 0, { worker: null, skills: null })
-  ov = o.withPathwayOverride(ov, 2, { skills: null })
-  assert.equal(o.pathwayStageOverridesPayload(ov, 3, true, null), undefined)
+  // Switching to pathway B does not leak pathway A's overrides.
+  assert.equal(o.pathwayStageOverridesPayload(ov, pwB, true, null), undefined)
+  // Reordering stages inside pathway A follows stage identity, not bare index.
+  assert.deepEqual(o.pathwayStageOverridesPayload(ov, pwAReordered, true, tool => tool === 'claude' ? ['', 'low', 'high'] : ['']), [
+    { index: 0, skills: ['lib:a'] },
+    { index: 1, tool: 'claude', model: 'opus', skills: [] },
+  ])
+  ov = o.withPathwayOverride(ov, o.pathwayStageKey('pw-a', { kind: 'code' }), { worker: null, skills: null })
+  ov = o.withPathwayOverride(ov, o.pathwayStageKey('pw-a', { kind: 'custom', name: 'Audit' }), { skills: null })
+  assert.equal(o.pathwayStageOverridesPayload(ov, pwA, true, null), undefined)
 })
 
 test('matchedStageSkills matches standard, custom and split stage parts from checkGafferOutcome', () => {

@@ -152,6 +152,12 @@ try {
     await expect(item.getByRole('button',{name:'Allow once'})).toBeVisible();await expect(item.getByRole('button',{name:'Deny'})).toBeVisible()
     await expect(item.getByText('Gaffer’s goal also needs you',{exact:true})).toHaveCount(1)
     await expect(page.getByText('Factory · Plan 1 of 2',{exact:true}).first()).toBeVisible()
+    // Continue working's row keeps a long Factory badge clear of the state word beside it instead of letting the badge
+    // run over it; the title still gets room to be read.
+    await page.getByRole('button',{name:'Continue working',exact:true}).click()
+    const resume=page.getByRole('region',{name:'Continue working',exact:true}),resumeBadge=resume.locator('.badge.factory').first()
+    await expect(resumeBadge).toBeVisible()
+    expect(await page.evaluate(()=>{const b=document.querySelector('.badge.factory'),s=b.closest('li').querySelector('.state');return {clear:b.getBoundingClientRect().right<=s.getBoundingClientRect().left,readable:b.closest('.name').querySelector('.title').getBoundingClientRect().width>0}}),'the Factory badge stays clear of the state word').toEqual({clear:true,readable:true})
     await expect(waiting.getByRole('button',{name:/^Waiting for you /})).toContainText('· 1')
     await expect(page.getByRole('button',{name:/^Factory, working without you /})).toContainText('Release review')
     await expect(page.getByRole('button',{name:'Needs you: 1',exact:true})).toBeVisible()

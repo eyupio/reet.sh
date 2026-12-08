@@ -186,10 +186,11 @@
   .status-mark { margin-inline: -2.5px; } /* 14px round a 9px dot's slot, so titles stay in line */
   li[data-status='waiting'], li[data-status='failed'] { box-shadow: inset 2px 0 var(--status); }
   .main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
-  /* The name clips with an ellipsis; the interface mark and badges beside it keep their size and stay in view. */
-  .name { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 500; }
+  /* The name clips with an ellipsis; the interface mark and badges beside it keep their size and stay in view. A long
+     Factory badge wraps under the name rather than running over the state word beside it. */
+  .name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; row-gap: 2px; min-width: 0; font-weight: 500; }
   .title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .badge.factory { flex: none; padding: 0 5px; border: 1px solid var(--accent); border-radius: 5px; color: var(--accent-text); font-size: 14px; font-weight: 600; vertical-align: 1px; }
+  .badge.factory { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 0 5px; border: 1px solid var(--accent); border-radius: 5px; color: var(--accent-text); font-size: 14px; font-weight: 600; vertical-align: 1px; }
   .badge.yolo { flex: none; padding: 0 5px; border: 1px solid var(--warn); border-radius: 5px; color: var(--warn); font-size: 14px; font-weight: 600; vertical-align: 1px; }
   .where { font-size: 14px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .item-details code { font-family: var(--mono); font-size: 14px; }

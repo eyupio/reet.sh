@@ -1333,7 +1333,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .field.busy { border-style: dashed; }
  .field-prompt { align-self: flex-start; padding-top: 7px; font: 600 18px/1.3 var(--mono); color: var(--accent-text); user-select: none; }
  .composer-input { flex: 1; min-width: 0; min-height: 44px; max-height: 12rem; padding: 7px 0 4px; border: 0; background: none; color: var(--ink); font-size: 14.5px; line-height: 1.5; resize: none; field-sizing: content; }
- .composer-input::placeholder { color: var(--muted); }
+ .composer-input::placeholder { color: var(--muted); white-space: nowrap; }
  .composer-input:focus-visible { outline: none; }
  .field-actions { display: flex; align-items: center; gap: 6px; flex: none; }
  .field-actions .btn { min-height: 36px; padding: 0 14px; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; }
@@ -1420,6 +1420,13 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   .icon-btn { width: 36px; height: 36px; }
   .skills-btn { height: 36px; }
   .composer-bar { flex-wrap: wrap; }
+ }
+ /* A phone's pane is often shorter than the session (the browser's own chrome, the keyboard): the status and the
+    conversation scroll as one and the composer stays pinned at the foot, so its own toolbar is never out of reach. */
+ @media (max-width: 650px), (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
+  .chat-pane { overflow-y: auto; overscroll-behavior: contain; }
+  .log { flex: 1 1 0; min-height: 8rem; }
+  .chat-pane > .composer { flex: none; position: sticky; bottom: 0; z-index: 2; }
  }
  @media (max-width: 767px), (pointer: coarse) { .gaffer-entry { display: inline-flex; } }
  /* Typing on a phone with the keyboard up: the conversation keeps the room. The model, effort and source settings and the

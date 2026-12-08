@@ -252,6 +252,13 @@ try {
     await expect(page.locator('.chat-status')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Prompts', exact: true })).toBeVisible()
     await expect(screen(page).getByRole('group', { name: 'Session view', exact: true })).toBeVisible()
+    // A short phone (a browser's own chrome takes the height) still reaches the whole composer: the pane scrolls its
+    // status and conversation as one, and the composer's toolbar stays pinned at the foot instead of being clipped.
+    await page.setViewportSize({ width: 390, height: 560 })
+    await expect(page.getByRole('button', { name: 'Prompts', exact: true })).toBeVisible()
+    const bar = await page.locator('.composer-bar').boundingBox()
+    expect(bar.y + bar.height).toBeLessThanOrEqual(560)
+    expect(await page.locator('.composer').evaluate(node => node.scrollHeight <= node.clientHeight + 1)).toBe(true)
     await context.close()
   }
 

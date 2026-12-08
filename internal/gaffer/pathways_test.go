@@ -228,3 +228,57 @@ func TestRunningWorkKeepsItsStages(t *testing.T) {
 		t.Fatalf("after edit and delete %+v", got)
 	}
 }
+
+func TestUsePathwayStageOverrides(t *testing.T) {
+	r, p := usePathwayRig(t, true)
+	empty := []string{}
+	custom := []string{"b"}
+	sessions := []OutcomeSession{
+		{
+			Title:  "First",
+			Prompt: "Tidy the logs.",
+			StageOverrides: []OutcomeStageOverride{
+				{Index: 0, Tool: "codex", Model: "gpt-5", Effort: "high", SkillIDs: &empty},
+				{Index: 2, SkillIDs: &custom},
+			},
+		},
+		{Title: "Second", Prompt: "Check the docs."},
+	}
+	if err := r.s.UsePathway(r.p.UserID, p.ID, sessions, skillsAt(map[string]string{"a": "1", "b": "2"})); err != nil {
+		t.Fatal(err)
+	}
+	// First pipeline's stage 0 has overridden agent, model, effort and cleared skills; stage 2 has explicit skill IDs.
+	s0 := sessions[0].Stages[0]
+	if s0.Tool != "codex" || s0.Model != "gpt-5" || s0.Effort != "high" || s0.SkillIDs == nil || len(*s0.SkillIDs) != 0 || len(s0.Skills) != 0 {
+		t.Fatalf("stage 0 override not applied: %+v", s0)
+	}
+	s2 := sessions[0].Stages[2]
+	if s2.SkillIDs == nil || len(*s2.SkillIDs) != 1 || (*s2.SkillIDs)[0] != "b" || len(s2.Skills) != 0 {
+		t.Fatalf("stage 2 skill override not applied: %+v", s2)
+	}
+	// Second pipeline is unaffected and keeps pathway defaults.
+	if sessions[1].Stages[0].Tool != "" || sessions[1].Stages[0].SkillIDs != nil {
+		t.Fatalf("second pipeline was mutated by first pipeline overrides: %+v", sessions[1].Stages[0])
+	}
+	// Invalid overrides are refused.
+	for name, ovs := range map[string][]OutcomeStageOverride{
+		"out of range":     {{Index: 99, Tool: "codex"}},
+		"duplicate index":  {{Index: 0, Tool: "codex"}, {Index: 0, Tool: "claude"}},
+		"model without id": {{Index: 0, Model: "gpt-5"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := []OutcomeSession{{Title: "Bad", Prompt: "Work.", StageOverrides: ovs}}
+			err := r.s.UsePathway(r.p.UserID, p.ID, bad, skillsAt(map[string]string{"a": "1", "b": "2"}))
+			var inv *Invalid
+			if !errors.As(err, &inv) {
+				t.Fatalf("want Invalid, got %v", err)
+			}
+		})
+	}
+	// StageOverrides without a pathway are refused by DryRunOutcome/CreateOutcome.
+	in := r.in
+	in.Sessions = []OutcomeSession{{Title: "NoPathway", Prompt: "Work.", StageOverrides: []OutcomeStageOverride{{Index: 0, Tool: "codex"}}}}
+	if _, err := r.s.DryRunOutcome(r.p.UserID, in); err == nil {
+		t.Fatal("expected refusal for stageOverrides without pathway")
+	}
+}

@@ -1,10 +1,59 @@
 package api
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/skillbuddy"
 	"github.com/eyupio/reet.sh/internal/store"
 )
+
+// loadChosenStageSkills validates and loads any stage skills chosen explicitly
+// by the person in the plan review. A nil SkillIDs leaves the stage alone for
+// pathway or automatic resolution; an empty non-nil list clears its skills and
+// stops automatic resolution from adding any.
+func (s *server) loadChosenStageSkills(uid int64, sessions []gaffer.OutcomeSession) error {
+	for i := range sessions {
+		for j := range sessions[i].Stages {
+			st := &sessions[i].Stages[j]
+			if st.SkillIDs == nil {
+				continue
+			}
+			ids := *st.SkillIDs
+			label := st.Name
+			if label == "" {
+				label = st.Kind
+			}
+			if label == "" {
+				label = "stage"
+			}
+			if !gaffer.SkillsShapeOK(ids) {
+				return &gaffer.Invalid{Field: "stages", Message: "Choose up to " + strconv.Itoa(gaffer.MaxStageSkills) + " distinct skills for the " + label + " stage."}
+			}
+			st.Skills = nil
+			size := 0
+			for _, raw := range ids {
+				id := strings.TrimSpace(raw)
+				sk, err := s.stageSkill(uid, id)
+				if err != nil {
+					return &gaffer.Invalid{Field: "stages", Message: "The " + label + " stage’s skill cannot be used: " + err.Error()}
+				}
+				sk.State = "selected"
+				n := len(skillbuddy.Prompt(sk))
+				size += n
+				if size > gaffer.MaxStageGuidanceBytes {
+					return &gaffer.Invalid{Field: "stages", Message: "The " + label + " stage has more skill guidance than fits in 6,000 bytes. Use shorter skills."}
+				}
+				if !gaffer.GuidanceFits(len(st.Prompt)+len(st.Brief), sessions[i].Criteria, size) {
+					return &gaffer.Invalid{Field: "stages", Message: "The " + label + " stage has more instructions and skill guidance than fit in one opening prompt. Use shorter skills."}
+				}
+				st.Skills = append(st.Skills, sk)
+			}
+		}
+	}
+	return nil
+}
 
 // resolveStageSkills fills stages the person left with no skills from their
 // explicit preferences. A pin, favourite or matching tag is required: plain
@@ -35,7 +84,7 @@ func (s *server) resolveStageSkills(uid int64, objective string, sessions []gaff
 	if err == nil && len(crew.VerifySkills) > 0 {
 		for i := range sessions {
 			for j := range sessions[i].Stages {
-				if st := &sessions[i].Stages[j]; st.Kind == "verify" && len(st.Skills) == 0 {
+				if st := &sessions[i].Stages[j]; st.Kind == "verify" && st.SkillIDs == nil && len(st.Skills) == 0 {
 					size := 0
 					for _, id := range crew.VerifySkills {
 						s.addStageSkill(uid, st, id, &size, len(st.Prompt)+len(st.Brief), sessions[i].Criteria, &where)
@@ -55,7 +104,7 @@ func (s *server) resolveStageSkills(uid int64, objective string, sessions []gaff
 	for i := range sessions {
 		for j := range sessions[i].Stages {
 			st := &sessions[i].Stages[j]
-			if len(st.Skills) > 0 {
+			if st.SkillIDs != nil || len(st.Skills) > 0 {
 				continue
 			}
 			stage := st.Kind

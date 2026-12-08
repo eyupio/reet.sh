@@ -4,7 +4,7 @@
   // controller start each session through the ordinary launch and put it in Gaffer's care. This dialog only watches:
   // the work carries on if it is closed. Nothing starts on the model's say-so: a proposed session is text until Approve.
   import { onMount, tick, untrack } from 'svelte'
-  import { ApiError, addGafferPipelines, checkWorkOrder, sendGafferPipelineBack, tellGafferPipelineAgent, type WorkOrderSteer, getGafferCrewOptions, createGafferOutcome, diffGafferTemplate, getGafferCrew, getGafferTemplate, launchGafferTemplate, type Template, type TemplateDiff, type TemplateLaunchInput, type GafferOutcomeInput, saveGafferCrew, type GafferCrew, getGafferOutcome, getGafferSettings, getProfile, getYoloSetting, listGafferPathways, listModelFavourites, planGafferOutcome, type GafferOutcomePlan, type Pathway, type GafferPlanPhase, stopGafferOutcome, type GafferOutcome, type GafferProvider, type YoloSetting } from './api'
+  import { ApiError, addGafferPipelines, checkGafferOutcome, checkWorkOrder, sendGafferPipelineBack, tellGafferPipelineAgent, type WorkOrderSteer, getGafferCrewOptions, createGafferOutcome, diffGafferTemplate, getGafferCrew, getGafferTemplate, launchGafferTemplate, type Template, type TemplateDiff, type TemplateLaunchInput, type GafferOutcomeInput, type GafferPlanSkills, saveGafferCrew, type GafferCrew, getGafferOutcome, getGafferSettings, getProfile, getYoloSetting, listGafferPathways, listGafferPathwaySkills, listModelFavourites, planGafferOutcome, type GafferOutcomePlan, type Pathway, type PathwaySkill, type GafferPlanPhase, stopGafferOutcome, type GafferOutcome, type GafferProvider, type YoloSetting } from './api'
   import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalMachines, type FolderProject, type TerminalMachine } from './terminal/api'
   import { imageFiles } from './terminal/upload'
   import ImageAttachment from './ImageAttachment.svelte'
@@ -24,9 +24,10 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
-  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, sheetStages, pipelineTiers, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, sheetStages, pipelineTiers, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyLater } from './clipboard'
   import StageParts from './factory/StageParts.svelte'
+  import StagePlanEditor from './factory/StagePlanEditor.svelte'
   import LaunchReadiness from './factory/LaunchReadiness.svelte'
   import PlanSkills from './factory/PlanSkills.svelte'
   import TemplateChanges from './factory/TemplateChanges.svelte'
@@ -452,42 +453,77 @@
       return [tier, launchReadiness({ machine, tools, efforts, models: modelsFor, accounts: machine ? accounts[machine.agentId] : undefined, now, member: { tool: one.tool, model: one.model, effort: asked, provider: one.provider }, spares, saved: savedFor(tier), edited: !!chosenRoles[tier], suggested: orderFrom[tier] })]
     })) as Record<'heavy' | 'standard' | 'light', ReturnType<typeof launchReadiness>>
   })
-  // With a pathway, what each of its stages runs on, as the controller resolves it (outcomePieces): the stage's own agent
-  // with no backups, else its tier's saved crew member with that member's backups, whether or not this machine has them,
-  // else (a tier not saved) the outcome's own agent. The crew edited here is not sent.
+  // Skills shelf for per-stage skill customisation, loaded lazily when the person opens any stage customiser.
+  let shelf = $state<PathwaySkill[] | null>(null), shelfFailed = $state(false), shelfLoading = false
+  function loadShelf(retry = false) {
+    if (shelfLoading || (shelf !== null && !retry)) return
+    shelfLoading = true; shelfFailed = false
+    void listGafferPathwaySkills(life.signal).then(found => { if (!life.signal.aborted) shelf = found }).catch(() => { if (!life.signal.aborted) shelfFailed = true }).finally(() => { shelfLoading = false })
+  }
+  // Which stage customisation editors are open, keyed by pipeline key + stage kind / index.
+  let openEditors = $state<Record<string, boolean>>({})
+  function toggleEditor(editorKey: string) {
+    const next = !openEditors[editorKey]
+    openEditors = { ...openEditors, [editorKey]: next }
+    if (next) loadShelf()
+  }
+  // Per-stage custom worker readiness, computed identically to tier readiness but with no tier backups and source 'stage'.
+  const workerReady = (worker: PlanStageWorker) => launchReadiness({
+    machine, tools, efforts, models: modelsFor,
+    accounts: machine ? accounts[machine.agentId] : undefined,
+    now: Date.now(),
+    member: { tool: worker.tool, model: worker.model, effort: worker.effort ?? '', provider: worker.source },
+    spares: [], saved: undefined, edited: true, origin: 'stage',
+  })
+  // With a pathway, what each stage of a pipeline runs on, taking any per-stage worker overrides into account.
   const crewKnown = $derived(crewRead === 'saved' || crewRead === 'empty')
+  const pathwayRunsOf = (item: PlanSession) => !pathway ? [] : resolvePathwayRuns(pathway, savedCrew, { tool, model, effort }, crewKnown, item.pathwayOverrides)
   const pathwayRuns = $derived(!pathway ? [] : resolvePathwayRuns(pathway, savedCrew, { tool, model, effort }, crewKnown))
+  const pathwayRunsByPipeline = $derived(!pathway ? [] : sessions.map(item => pathwayRunsOf(item)))
   // The stages each pipeline sends under standard stages; the start's body is built from these.
   const sentStages = $derived(sessions.map(item => withReportedEfforts(stagePlan(item.stages ?? DEFAULT_STAGES, crewSent, machine?.capabilities?.acpProvider === true, item), machine?.capabilities ? efforts : null)))
   const agentsOf = (plan: { tool: string; backup?: { tool: string }; moreBackups?: { tool: string }[] }[]) => plan.flatMap(one => [one.tool, one.backup?.tool ?? '', ...(one.moreBackups ?? []).map(spare => spare.tool)]).filter(Boolean)
   // Every agent the start can use, as the controller counts them for folder trust and YOLO: the outcome's own agent, and the
   // first choice and backups of each stage it sends, so a tier no stage uses counts for nothing. A template's stages run on
   // the crew sent for their tiers.
-  const stageTools = $derived([...new Set(pathway ? pathwayRuns.flatMap(run => [run.member.tool, ...run.spares.map(one => one.tool)])
+  const stageTools = $derived([...new Set(pathway
+    ? (pathwayRunsByPipeline.length ? pathwayRunsByPipeline.flatMap(runs => runs) : pathwayRuns).flatMap(run => [run.member.tool, ...run.spares.map(one => one.tool)])
     : template && tpl ? [...new Set(tpl.content.pipelines.flatMap(item => item.stages.map(stage => stage.tier)))].flatMap(tier => CREW_TIERS.some(one => one.tier === tier) ? agentsOf([sentFor(tier as 'heavy' | 'standard' | 'light')]) : [])
     : sentStages.flatMap(agentsOf))].filter(Boolean))
   const runTools = $derived([...new Set([tool, ...stageTools])])
-  const pathwayReadiness = $derived.by(() => {
+  const pathwayReadinessByPipeline = $derived.by(() => {
     if (!pathway) return []
     const now = Date.now(), held = machine ? accounts[machine.agentId] : undefined
-    return pathwayRuns.map(run => launchReadiness({ machine, tools, efforts, models: modelsFor, accounts: held, now, member: run.member, spares: run.spares, saved: run.tier ? savedFor(run.tier) : undefined, edited: false, origin: run.origin }))
+    return pathwayRunsByPipeline.map(runs => runs.map(run => launchReadiness({ machine, tools, efforts, models: modelsFor, accounts: held, now, member: run.member, spares: run.spares, saved: run.tier ? savedFor(run.tier) : undefined, edited: run.origin === 'stage', origin: run.origin })))
   })
   const pathwayLaunch = $derived.by(() => {
     if (!pathway) return null
-    const summary = launchSummary(pathwayRuns.map((run, at) => ({ stage: stageTitle(run.stage), crew: run.tier ? tierLabel(run.tier) : chatToolName(run.member.tool), readiness: pathwayReadiness[at] })))
-    // There is no crew to change here: what holds a stage is fixed where the stage is, in the pathway, the saved crew or on the machine.
+    const allRuns = pathwayRunsByPipeline.length ? pathwayRunsByPipeline.flatMap((runs, pi) => runs.map((run, at) => ({ run, readiness: pathwayReadinessByPipeline[pi][at] }))) : []
+    const summary = launchSummary(allRuns.map(({ run, readiness }) => ({ stage: stageTitle(run.stage), crew: run.tier ? tierLabel(run.tier) : chatToolName(run.member.tool), readiness })))
     const first = summary.causes.find(cause => cause.level === 'blocked')
-    const away = first && !first.machine ? pathwayRuns.find(run => run.origin === 'saved-crew' && first.stages.includes(stageTitle(run.stage)) && !tools.includes(run.member.tool)) : undefined
-    const blocker = !first ? '' : first.machine ? first.text : away ? missingCrewLine(tierLabel(away.tier!), chatToolName(away.member.tool), pathwayRuns.filter(run => run.tier === away.tier && run.origin === 'saved-crew').map(run => stageTitle(run.stage)), machine?.host || 'this machine')
+    const flatRuns = allRuns.map(entry => entry.run)
+    const customBlocked = first && !first.machine ? flatRuns.find(run => run.origin === 'stage' && first.stages.includes(stageTitle(run.stage)) && !tools.includes(run.member.tool)) : undefined
+    const away = first && !first.machine && !customBlocked ? flatRuns.find(run => run.origin === 'saved-crew' && first.stages.includes(stageTitle(run.stage)) && !tools.includes(run.member.tool)) : undefined
+    const blocker = !first ? '' : first.machine ? first.text
+      : customBlocked ? `${first.text} Change the custom stage agent below, or install it there.`
+      : away ? missingCrewLine(tierLabel(away.tier!), chatToolName(away.member.tool), [...new Set(flatRuns.filter(run => run.tier === away.tier && run.origin === 'saved-crew').map(run => stageTitle(run.stage)))], machine?.host || 'this machine')
       : `${first.text} This pathway’s ${inWords(first.stages)} ${first.stages.length === 1 ? 'stage runs' : 'stages run'} on it. Install it there, or change the stage in the pathway.`
     return { ...summary, blocker }
   })
-  // Every stage, and every part of a split stage, with the readiness of the tier it is on.
+  // Every stage, and every part of a split stage, with the readiness of its custom worker or its tier.
   const launch = $derived(pathwayLaunch ?? launchSummary(sessions.flatMap(item => (item.stages ?? []).flatMap(kind => {
     const split = stageParts(item, kind), stage = stageLabel(kind)
-    return split.length > 1 ? split.map(part => ({ stage, crew: tierLabel(part.tier), readiness: tierReady[part.tier] })) : [{ stage, crew: tierLabel(stageTier(kind, item).tier), readiness: tierReady[stageTier(kind, item).tier] }]
+    if (split.length > 1) {
+      return split.map(part => part.worker?.tool
+        ? { stage, crew: chatToolName(part.worker.tool), readiness: workerReady(part.worker) }
+        : { stage, crew: tierLabel(part.tier), readiness: tierReady[part.tier] })
+    }
+    const custom = item.workers?.[kind]
+    if (custom?.tool) return [{ stage, crew: chatToolName(custom.tool), readiness: workerReady(custom) }]
+    const tier = stageTier(kind, item).tier
+    return [{ stage, crew: tierLabel(tier), readiness: tierReady[tier] }]
   }))))
-  const unknownCrew = $derived(crewRead === 'failed' && pathwayRuns.some(run => run.origin === 'unknown-crew') ? 'Your saved Factory crew could not be read, so reet cannot tell which agent this pathway’s stages run on. Nothing can start until the crew can be read.' : '')
+  const unknownCrew = $derived(crewRead === 'failed' && (pathwayRunsByPipeline.length ? pathwayRunsByPipeline.some(runs => runs.some(run => run.origin === 'unknown-crew')) : pathwayRuns.some(run => run.origin === 'unknown-crew')) ? 'Your saved Factory crew could not be read, so reet cannot tell which agent this pathway’s stages run on. Nothing can start until the crew can be read.' : '')
   const approveBlocker = $derived(crewRead === 'reading' ? 'Reading your saved Factory crew…' : ((template || (order && !adding)) && blocker) || (steering.length && !sessions.length ? (ticked.length ? '' : 'Tick at least one action to apply it, or go back.') : pathway ? planBlocker(sessions.map(item => ({ ...item, stages: undefined })), room) : planBlocker(sessions, room) || partsBlocker(sessions)) || unknownCrew || launch.blocker || (template && gaps.length && !skipOk ? 'Tick “Start without these skills” to go on, or choose another version.' : '') || (!adding && runTools.includes('antigravity') && !trust ? `Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or ${pathway ? 'change the stage in the pathway' : 'choose another agent'}.` : ''))
   // A machine that is only locked is waiting, not failing: the hold is said quietly.
   const waitOnly = $derived(!!approveBlocker && approveBlocker === launch.blocker && launch.waiting === launch.blocked)
@@ -702,7 +738,10 @@
         await tick(); errorLine?.focus()
         return
       }
-      const added = () => sessions.map((item, at) => ({ title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? {} : { stages: sentStages[at] }) }))
+      const added = () => sessions.map((item, at) => {
+        const overrides = pathway ? pathwayStageOverridesPayload(item.pathwayOverrides, pathway, machine?.capabilities?.acpProvider === true, machine?.capabilities ? efforts : null) : undefined
+        return { title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? (overrides ? { stageOverrides: overrides } : {}) : { stages: sentStages[at] }) }
+      })
       if (ticked.length) { await applySteering(now, added()); return }
       record = await addGafferPipelines(now, added(), life.signal, pathway?.id)
       step = 'results'; watch(record.id)
@@ -857,11 +896,85 @@
   function planBody(imagePaths: string[] = []): Omit<GafferOutcomeInput, 'requestId'> {
     return {
       objective: objective.trim(), ...(pathway ? { pathway: pathway.id } : {}), projectId: project?.id ?? '', tool, model: model.trim(), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), autoMerge: autoMerge && hasMerge, maxReviews, hours, confirmed: true, ...(imagePaths.length ? { images: imagePaths } : {}),
-      sessions: sessions.map((item, at) => ({ title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? {} : { stages: sentStages[at] }) })),
+      sessions: sessions.map((item, at) => {
+        const overrides = pathway ? pathwayStageOverridesPayload(item.pathwayOverrides, pathway, machine?.capabilities?.acpProvider === true, machine?.capabilities ? efforts : null) : undefined
+        return { title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? (overrides ? { stageOverrides: overrides } : {}) : { stages: sentStages[at] }) }
+      }),
       ...(latestOverride === null ? {} : { pullLatest: latestOverride ? 'yes' as const : 'no' as const }),
     }
   }
-  const planned = $derived(planBody())
+  /** The body sent to POST /api/v2/gaffer/outcomes/check: uses the existing outcome's context when adding pipelines,
+   *  so automatic skills (pins, tags and crew verify skills) resolve against that outcome's objective and project. */
+  const checkBody = $derived.by((): Omit<GafferOutcomeInput, 'requestId'> => {
+    const base = planBody()
+    if (!adding) return base
+    return {
+      ...base,
+      objective: adding.objective,
+      projectId: adding.projectId,
+      tool: adding.tool,
+      model: adding.model ?? '',
+      provider: adding.provider ?? '',
+      trust: !!adding.trust,
+      yolo: !!adding.yolo,
+      maxReviews: adding.maxReviews,
+      hours: adding.hours,
+      autoMerge: false,
+      autoReport: !!adding.autoReport,
+      automation: !!adding.automation,
+    }
+  })
+  const canCheckPlanSkills = $derived(step === 'plan' && !template && !approveBlocker && !closed && !!provider && sessions.length > 0 && (adding ? !!adding.projectId && !!adding.tool : limitsOk && !!project && !!tool))
+  const plannedKey = $derived(canCheckPlanSkills ? JSON.stringify(checkBody) : '')
+  let planSkills = $state<GafferPlanSkills | null>(null)
+  let planSkillsReading = $state(false)
+  let planSkillsFailed = $state(false)
+  $effect(() => {
+    if (!canCheckPlanSkills) { planSkills = null; planSkillsReading = false; planSkillsFailed = false; return }
+    const sent = checkBody, mine = plannedKey
+    const abort = new AbortController()
+    planSkillsReading = true; planSkillsFailed = false
+    const timer = setTimeout(async () => {
+      try {
+        const out = await checkGafferOutcome(sent, abort.signal)
+        if (!abort.signal.aborted && mine === plannedKey) { planSkills = out; planSkillsFailed = false }
+      } catch {
+        if (!abort.signal.aborted) { planSkills = null; planSkillsFailed = true }
+      } finally {
+        if (!abort.signal.aborted) planSkillsReading = false
+      }
+    }, 650)
+    return () => { clearTimeout(timer); abort.abort() }
+  })
+  // Effective skills shown inline for one stage (or split stage part): explicit choice first, then the server's plan check,
+  // then the pathway's own saved skill list so pathway skills appear immediately while the check is still in flight.
+  function stageSkillsView(pipelineIndex: number, stageKeyOrName: string, explicit: string[] | undefined, part?: string, pathwayStage?: { skills?: string[]; skillNames?: Record<string, string> }, stageIndex?: number): { list: { id: string; name: string }[]; custom: boolean; reading: boolean; unknown: boolean } {
+    const resolved = matchedStageSkills(planSkills, pipelineIndex, stageKeyOrName, part, stageIndex)
+    if (explicit !== undefined) {
+      return {
+        list: explicit.map(id => ({ id, name: shelf?.find(s => s.id === id)?.name ?? pathwayStage?.skillNames?.[id] ?? resolved.find(s => s.id === id)?.name ?? id })),
+        custom: true,
+        reading: false,
+        unknown: false,
+      }
+    }
+    if (planSkills) return { list: resolved, custom: false, reading: false, unknown: false }
+    if (pathwayStage?.skills?.length) {
+      return {
+        list: pathwayStage.skills.map(id => ({ id, name: pathwayStage.skillNames?.[id] ?? shelf?.find(s => s.id === id)?.name ?? id })),
+        custom: false,
+        reading: false,
+        unknown: false,
+      }
+    }
+    return { list: [], custom: false, reading: planSkillsReading && !planSkills, unknown: planSkillsFailed }
+  }
+  const tierSummary = (tier: CrewTier) => {
+    const m = crew[tier]
+    return `${tierLabel(tier)} tier · ${m.tool ? chatToolName(m.tool) : 'No agent'}${m.model.trim() ? ` · ${m.model.trim()}` : ''}${m.effort ? ` · ${m.effort} effort` : ''}`
+  }
+  const pathwayDefaultSummary = (run: { tier: CrewTier | null; member: { tool: string; model: string; effort: string } }) =>
+    `${run.tier ? `${tierLabel(run.tier)} tier` : 'Pathway agent'} · ${run.member.tool ? chatToolName(run.member.tool) : 'No agent'}${run.member.model ? ` · ${run.member.model}` : ''}${run.member.effort ? ` · ${run.member.effort} effort` : ''}`
   async function approve() {
     if (busy || approveBlocker || !limitsOk || !provider || !project || !tool) return
     busy = true; startError = ''; imageError = ''
@@ -1058,17 +1171,69 @@
           <input id={`${formId}-${item.key}-title`} aria-label={`Pipeline ${index + 1} title`} bind:value={item.title} maxlength="80" placeholder="Short title"/>
           <textarea aria-label={`Pipeline ${index + 1} prompt`} bind:value={item.prompt} rows="5" placeholder="What this pipeline should build, how to check it, and to raise a pull request. Do not merge." onpaste={pasted}></textarea>
           {#if pathway}
+          {@const pipeRuns = pathwayRunsByPipeline[index] ?? pathwayRuns}
+          {@const pipeReadiness = pathwayReadinessByPipeline[index] ?? []}
           {@render stageLine(pathway.name, pathway.stages)}
           <p class="hint">Each pipeline follows this pathway. Its stages, models, skills and prompts come from it.</p>
-          <p class="hint">A stage with its own agent runs on it. Otherwise a stage runs on your saved crew for its tier; the agent chosen here is used only where no crew is saved for that tier.</p>
+          <p class="hint">A stage with its own agent runs on it. Otherwise a stage runs on your saved crew for its tier; the agent chosen here is used only where no crew is saved for that tier. Use Customise on any stage to override its agent, model, effort or skills for this run.</p>
           {#if crewRead === 'reading'}<p class="hint" role="status">Reading your saved Factory crew, to see which agents these stages run on…</p>{:else}
           <ul class="pathway-stages" aria-label={`What each stage of pipeline ${index + 1} runs on`}>
-            {#each pathwayRuns as run, at (at)}<li>
-              <span class="pathway-stage"><strong>{stageTitle(run.stage)}</strong><span>{run.tier ? tierLabel(run.tier) : 'Pathway agent'}</span></span>
-              <LaunchReadiness ready={pathwayReadiness[at]} label={`${stageTitle(run.stage)} in pipeline ${index + 1}`}/>
-            </li>{/each}
+            {#each pipeRuns as run, at (at)}
+              {@const pwKey = pathwayStageKey(pathway.id, run.stage)}
+              {@const override = item.pathwayOverrides?.[pwKey]}
+              {@const defaultRun = pathwayRuns[at] ?? run}
+              {@const editorKey = `${item.key}:pw:${pwKey}`}
+              {@const open = !!openEditors[editorKey]}
+              {@const stageSkills = stageSkillsView(index, run.stage.kind === 'custom' && run.stage.name ? run.stage.name : run.stage.kind, override?.skills, undefined, run.stage, at)}
+              <li class:changed={!!override?.worker || override?.skills !== undefined}>
+                <div class="pathway-stage-head">
+                  <span class="pathway-stage"><strong>{stageTitle(run.stage)}</strong><span>{override?.worker ? 'Custom' : run.tier ? tierLabel(run.tier) : 'Pathway agent'}</span></span>
+                  <button class="link stage-action" type="button" disabled={busy} aria-expanded={open} aria-label={`Customise ${stageTitle(run.stage)} in pipeline ${index + 1}`} onclick={() => toggleEditor(editorKey)}>{open ? 'Done' : 'Customise'}</button>
+                </div>
+                {#if pipeReadiness[at]}<LaunchReadiness ready={pipeReadiness[at]} label={`${stageTitle(run.stage)} in pipeline ${index + 1}`}/>{/if}
+                <div class="stage-skills">
+                  <span class="skills-label">Skills</span>
+                  {#if stageSkills.reading}<span class="skills-muted">Reading…</span>
+                  {:else if stageSkills.unknown}<span class="skills-muted">Automatic (could not be read)</span>
+                  {:else if stageSkills.list.length}
+                    <ul class="skill-tags">{#each stageSkills.list as sk (sk.id)}<li>{sk.name}</li>{/each}</ul>
+                  {:else}<span class="skills-muted">None</span>{/if}
+                  {#if stageSkills.custom}<span class="custom-note">Custom</span>{/if}
+                </div>
+                {#if open}
+                  <StagePlanEditor
+                    stageName={stageTitle(run.stage)}
+                    where={`pipeline ${index + 1}`}
+                    defaultModeLabel="From pathway"
+                    defaultSummary={pathwayDefaultSummary(defaultRun)}
+                    defaultWorker={{ tool: defaultRun.member.tool || tool, model: defaultRun.member.model, effort: defaultRun.member.effort, source: defaultRun.member.provider }}
+                    resetSkillsLabel="Reset to pathway"
+                    worker={override?.worker}
+                    explicitSkills={override?.skills}
+                    resolvedSkills={stageSkills.custom ? (planSkills ? matchedStageSkills(planSkills, index, run.stage.kind === 'custom' && run.stage.name ? run.stage.name : run.stage.kind, undefined, at) : (run.stage.skills ?? []).map(id => ({ id, name: run.stage.skillNames?.[id] ?? shelf?.find(s => s.id === id)?.name ?? id }))) : stageSkills.list}
+                    skillsReading={stageSkills.reading}
+                    skillsUnknown={stageSkills.unknown}
+                    {shelf}
+                    {shelfFailed}
+                    onretryshelf={() => loadShelf(true)}
+                    {tools}
+                    {efforts}
+                    {offeredFor}
+                    {favourites}
+                    host={machine?.host ?? ''}
+                    clineSourceSupported={machine?.capabilities?.acpProvider === true}
+                    {savedSource}
+                    {sourceOffered}
+                    onsavedsource={next => savedSource = next}
+                    {busy}
+                    onworker={next => item.pathwayOverrides = withPathwayOverride(item.pathwayOverrides, pwKey, { worker: next })}
+                    onskills={next => item.pathwayOverrides = withPathwayOverride(item.pathwayOverrides, pwKey, { skills: next })}
+                  />
+                {/if}
+              </li>
+            {/each}
           </ul>
-          {#if pathwayRuns.length && pathwayRuns.every(run => run.origin === 'pathway')}<p class="hint">Every stage names its own agent, so no saved crew is used.</p>{/if}
+          {#if pipeRuns.length && pipeRuns.every(run => run.origin === 'pathway')}<p class="hint">Every stage names its own agent, so no saved crew is used.</p>{/if}
           {#if CREW_TIERS.some(({ tier }) => editedRoles[tier])}<p class="warning" role="status">The crew you changed before choosing this pathway is not used: a pathway’s tier stages run on the crew saved in Gaffer settings.</p>{/if}
           {/if}
           {:else}
@@ -1077,15 +1242,97 @@
           </div>
           {#if item.stages?.length}<div class="stage-tiers" role="group" aria-label={`Pipeline ${index + 1} stage tiers`}>
             {#each item.stages as kind (kind)}{@const split = stageParts(item, kind)}{#if split.length > 1}
-            <StageParts {kind} where={`pipeline ${index + 1}`} parts={split} {busy} whyBy={item.from === 'order' ? 'Suggested by the work order' : 'Gaffer’s assessment'} ready={tier => tierReady[tier]} who={tier => { const one = crew[tier]; return `${one.tool ? chatToolName(one.tool) : 'No agent'}${one.model.trim() ? ` · ${one.model.trim()}` : ' · Agent’s default model'}${one.effort ? ` · ${one.effort} effort` : ''}` }}
-              onchange={(at, next) => item.parts = withPart(item, kind, at, next)} onadd={() => item.parts = withNewPart(item, kind)} onjoin={() => item.parts = withoutParts(item, kind)}/>
-            {:else}{@const rated = stageTier(kind, item)}{@const member = crew[rated.tier]}
-            <div class="stage-tier" class:changed={rated.changed} data-stage={kind}>
+            <StageParts {kind} where={`pipeline ${index + 1}`} parts={split} {busy} whyBy={item.from === 'order' ? 'Suggested by the work order' : 'Gaffer’s assessment'}
+              ready={tier => tierReady[tier]}
+              readyFor={(_at, part) => part.worker?.tool ? workerReady(part.worker) : tierReady[part.tier]}
+              skillsOf={(_at, part) => stageSkillsView(index, kind, part.skills, part.title.trim())}
+              editorOpen={at => !!openEditors[`${item.key}:${kind}:${at}`]}
+              ontoggleeditor={at => toggleEditor(`${item.key}:${kind}:${at}`)}
+              who={tier => { const one = crew[tier]; return `${one.tool ? chatToolName(one.tool) : 'No agent'}${one.model.trim() ? ` · ${one.model.trim()}` : ' · Agent’s default model'}${one.effort ? ` · ${one.effort} effort` : ''}` }}
+              onchange={(at, next) => item.parts = withPart(item, kind, at, next)} onadd={() => item.parts = withNewPart(item, kind)} onjoin={() => item.parts = withoutParts(item, kind)}>
+              {#snippet editor(partAt, part)}
+                {@const partResolved = matchedStageSkills(planSkills, index, kind, part.title.trim())}
+                <StagePlanEditor
+                  stageName={`${stageLabel(kind)} part ${partAt + 1}`}
+                  where={`pipeline ${index + 1}`}
+                  defaultModeLabel="Crew tier"
+                  defaultSummary={tierSummary(part.tier)}
+                  defaultWorker={{ tool: crew[part.tier].tool || tool, model: crew[part.tier].model, effort: crew[part.tier].effort, source: crew[part.tier].source }}
+                  worker={part.worker}
+                  explicitSkills={part.skills}
+                  resolvedSkills={partResolved}
+                  skillsReading={planSkillsReading && !planSkills}
+                  skillsUnknown={planSkillsFailed && !planSkills}
+                  {shelf}
+                  {shelfFailed}
+                  onretryshelf={() => loadShelf(true)}
+                  {tools}
+                  {efforts}
+                  {offeredFor}
+                  {favourites}
+                  host={machine?.host ?? ''}
+                  clineSourceSupported={machine?.capabilities?.acpProvider === true}
+                  {savedSource}
+                  {sourceOffered}
+                  onsavedsource={next => savedSource = next}
+                  {busy}
+                  onworker={next => item.parts = withPart(item, kind, partAt, { worker: next ?? undefined })}
+                  onskills={next => item.parts = withPart(item, kind, partAt, { skills: next ?? undefined })}
+                />
+              {/snippet}
+            </StageParts>
+            {:else}{@const rated = stageTier(kind, item)}{@const customWorker = item.workers?.[kind]}{@const editorKey = `${item.key}:${kind}`}{@const open = !!openEditors[editorKey]}{@const stageSkills = stageSkillsView(index, kind, item.skills?.[kind])}
+            <div class="stage-tier" class:changed={rated.changed || !!customWorker || item.skills?.[kind] !== undefined} data-stage={kind}>
               <span class="stage-name">{stageLabel(kind)}</span>
-              <select aria-label={`${stageLabel(kind)} tier in pipeline ${index + 1}`} value={rated.tier} onchange={event => setTier(item, kind, event.currentTarget.value)}>{#each CREW_TIERS as choice (choice.tier)}<option value={choice.tier}>{choice.label}</option>{/each}</select>
-              <LaunchReadiness ready={tierReady[rated.tier]} label={`${stageLabel(kind)} in pipeline ${index + 1}`}/>
-              {#if stageTakesParts(kind)}<button class="link stage-splitter" type="button" disabled={busy} aria-label={`Split ${stageLabel(kind)} in pipeline ${index + 1} into parts`} onclick={() => item.parts = withNewPart(item, kind)}>Split into parts</button>{/if}
-              {#if rated.changed || rated.why}<p class="stage-why"><strong>{rated.by === 'gaffer' ? item.from === 'order' ? 'Suggested by the work order' : 'Gaffer’s assessment' : 'Your choice'}.</strong> {rated.why || `The default for ${stageLabel(kind).toLowerCase()} is ${tierLabel(rated.standard)}.`}{#if rated.changed} <button class="link" type="button" aria-label={`Put ${stageLabel(kind)} in pipeline ${index + 1} back on ${tierLabel(rated.standard)}`} onclick={() => setTier(item, kind, rated.standard)}>Move back to {tierLabel(rated.standard)} tier</button>{/if}</p>{/if}
+              {#if customWorker?.tool}
+                <span class="custom-pill">Custom</span>
+              {:else}
+                <select aria-label={`${stageLabel(kind)} tier in pipeline ${index + 1}`} value={rated.tier} onchange={event => setTier(item, kind, event.currentTarget.value)}>{#each CREW_TIERS as choice (choice.tier)}<option value={choice.tier}>{choice.label}</option>{/each}</select>
+              {/if}
+              <div class="stage-actions">
+                <button class="link stage-action" type="button" disabled={busy} aria-expanded={open} aria-label={`Customise ${stageLabel(kind)} in pipeline ${index + 1}`} onclick={() => toggleEditor(editorKey)}>{open ? 'Done' : 'Customise'}</button>
+                {#if stageTakesParts(kind)}<button class="link stage-splitter" type="button" disabled={busy} aria-label={`Split ${stageLabel(kind)} in pipeline ${index + 1} into parts`} onclick={() => item.parts = withNewPart(item, kind)}>Split into parts</button>{/if}
+              </div>
+              <LaunchReadiness ready={customWorker?.tool ? workerReady(customWorker) : tierReady[rated.tier]} label={`${stageLabel(kind)} in pipeline ${index + 1}`}/>
+              <div class="stage-skills">
+                <span class="skills-label">Skills</span>
+                {#if stageSkills.reading}<span class="skills-muted">Reading…</span>
+                {:else if stageSkills.unknown}<span class="skills-muted">Automatic (could not be read)</span>
+                {:else if stageSkills.list.length}
+                  <ul class="skill-tags">{#each stageSkills.list as sk (sk.id)}<li>{sk.name}</li>{/each}</ul>
+                {:else}<span class="skills-muted">None</span>{/if}
+                {#if stageSkills.custom}<span class="custom-note">Custom</span>{/if}
+              </div>
+              {#if !customWorker && (rated.changed || rated.why)}<p class="stage-why"><strong>{rated.by === 'gaffer' ? item.from === 'order' ? 'Suggested by the work order' : 'Gaffer’s assessment' : 'Your choice'}.</strong> {rated.why || `The default for ${stageLabel(kind).toLowerCase()} is ${tierLabel(rated.standard)}.`}{#if rated.changed} <button class="link" type="button" aria-label={`Put ${stageLabel(kind)} in pipeline ${index + 1} back on ${tierLabel(rated.standard)}`} onclick={() => setTier(item, kind, rated.standard)}>Move back to {tierLabel(rated.standard)} tier</button>{/if}</p>{/if}
+              {#if open}
+                <StagePlanEditor
+                  stageName={stageLabel(kind)}
+                  where={`pipeline ${index + 1}`}
+                  defaultModeLabel="Crew tier"
+                  defaultSummary={tierSummary(rated.tier)}
+                  defaultWorker={{ tool: crew[rated.tier].tool || tool, model: crew[rated.tier].model, effort: crew[rated.tier].effort, source: crew[rated.tier].source }}
+                  worker={customWorker}
+                  explicitSkills={item.skills?.[kind]}
+                  resolvedSkills={matchedStageSkills(planSkills, index, kind)}
+                  skillsReading={planSkillsReading && !planSkills}
+                  skillsUnknown={stageSkills.unknown}
+                  {shelf}
+                  {shelfFailed}
+                  onretryshelf={() => loadShelf(true)}
+                  {tools}
+                  {efforts}
+                  {offeredFor}
+                  {favourites}
+                  host={machine?.host ?? ''}
+                  clineSourceSupported={machine?.capabilities?.acpProvider === true}
+                  {savedSource}
+                  {sourceOffered}
+                  onsavedsource={next => savedSource = next}
+                  {busy}
+                  onworker={next => item.workers = withStageWorker(item, kind, next)}
+                  onskills={next => item.skills = withStageSkills(item, kind, next)}
+                />
+              {/if}
             </div>{/if}{/each}
           </div>{/if}
           {#if true}{@const count = (item.stages ?? []).reduce((sum, kind) => sum + Math.max(1, stageParts(item, kind).length), 0)}{@const splits = (item.stages ?? []).filter(kind => stageParts(item, kind).length > 1).length}<p class="hint">{item.stages?.length ?? 0} {item.stages?.length === 1 ? 'stage' : 'stages'}{splits ? `, ${splits} split into parts: ${count} agent sessions in all, one after another.` : ', each in an agent session of its own.'}</p>{/if}
@@ -1095,7 +1342,7 @@
       </ol>{/if}
       {#if sessions.length < cap}<button class="btn quiet add" type="button" onclick={addSession}>Add a pipeline</button>{/if}
       {#if !adding}{@render launchChoices()}{/if}
-      {#if !adding && !approveBlocker && limitsOk && project && tool && provider && !closed}<PlanSkills body={planned}/>{/if}
+      {#if canCheckPlanSkills}<PlanSkills checked={planSkills} checking={planSkillsReading}/>{/if}
       <p class="status" class:warning={!!approveBlocker && !waitOnly} class:hint={!approveBlocker || waitOnly} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (blockerSeen ? 'Nothing is holding the plan now.' : '')} /></p>
       {#if !approveBlocker && !limitsOk}<p class="warning" role="status">Choose a whole number of reviews from 1 to 48 and hours from 1 to 168.</p>{/if}
       {#if closed || startError}<p class="warning" role="alert" tabindex="-1" bind:this={errorLine}>{closed || startError}</p>{/if}
@@ -1291,7 +1538,7 @@
         {#if launch.causes.length}<ul>{#each launch.causes as cause (cause.text)}<li class={cause.waiting ? 'waiting' : cause.level}>
           <span class="mark" aria-hidden="true">{cause.waiting ? '!' : cause.level === 'blocked' ? '✕' : cause.level === 'look' ? '!' : '·'}</span>
           <span class="text"><strong>{cause.waiting ? 'Waiting to be unlocked' : cause.level === 'blocked' ? 'Cannot start' : cause.level === 'look' ? 'Look at' : 'Note'}</strong> · {cause.machine ? 'Every stage' : pathway ? `Used by ${inWords(cause.stages)}` : `${inWords(cause.crews)} ${cause.crews.length === 1 ? 'crew' : 'crews'}, used by ${inWords(cause.stages)}`}. <Sentence text={cause.text} /></span>
-          {#if cause.level !== 'note' && !cause.machine && !pathway && !adding}<button class="btn" type="button" onclick={() => void chooseWho(cause.crews)}>Choose who does what<span class="sr-only"> for the {inWords(cause.crews)} {cause.crews.length === 1 ? 'crew' : 'crews'}</span></button>{/if}
+          {#if cause.level !== 'note' && !cause.machine && !pathway && !adding && cause.crews.some(c => CREW_TIERS.some(t => t.label === c))}<button class="btn" type="button" onclick={() => void chooseWho(cause.crews)}>Choose who does what<span class="sr-only"> for the {inWords(cause.crews)} {cause.crews.length === 1 ? 'crew' : 'crews'}</span></button>{/if}
         </li>{/each}</ul>{/if}
       </section>{/if}
 {/snippet}
@@ -1419,13 +1666,20 @@
   .crew-rows{display:grid;gap:10px;padding-top:6px}.crew-row{display:grid;grid-template-columns:5.5rem minmax(0,1fr) minmax(0,1.25fr) minmax(0,1.05fr);gap:8px 10px;align-items:start}.crew-row+.crew-row{padding-top:12px;border-top:1px solid var(--line)}.crew-source{grid-column:2/-1}.crew-role{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-width:0}.crew-role span{font-size:0.875rem;color:var(--muted);font-weight:400}
   .stage-pick{display:flex;flex-wrap:wrap;gap:6px}.stage-chip{font:inherit;font-size:0.875rem;min-height:36px;padding:4px 12px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--muted);cursor:pointer}.stage-chip[aria-pressed=true]{background:var(--tint);border-color:var(--accent);color:var(--ink);font-weight:600}
   /* Each chosen stage with its tier and who that means. One the plan or the person moved off its default is marked, with why. */
-  .stage-tiers{margin:8px 0 0;display:grid;gap:6px}.stage-tier{display:grid;grid-template-columns:5.5rem 8rem minmax(0,1fr) auto;align-items:center;gap:2px 10px;padding:4px 8px;border:1px solid var(--line-soft);border-radius:8px}
-  .stage-tier.changed{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:var(--accent-wash)}.stage-name{font-weight:600}.stage-tiers select{min-height:36px;font:inherit;font-size:0.875rem}
-  .stage-tier :global(.ready-line){grid-column:1/-1}.stage-splitter{grid-column:3/-1;grid-row:1;justify-self:end}.stage-why{grid-column:1/-1;margin:2px 0 0;font-size:0.875rem;color:var(--ink-soft)}
+  .stage-tiers{margin:8px 0 0;display:grid;gap:6px}.stage-tier{display:grid;grid-template-columns:5.5rem 8rem minmax(0,1fr) auto;align-items:center;gap:2px 10px;padding:6px 8px;border:1px solid var(--line-soft);border-radius:8px}
+  .stage-tier.changed,.pathway-stages li.changed{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:var(--accent-wash)}.stage-name{font-weight:600}.stage-tiers select{min-height:36px;font:inherit;font-size:0.875rem}
+  .stage-tier :global(.ready-line){grid-column:1/-1}.stage-actions{grid-column:3/-1;grid-row:1;justify-self:end;display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px}.stage-action{font-size:0.875rem;white-space:nowrap}.stage-why{grid-column:1/-1;margin:2px 0 0;font-size:0.875rem;color:var(--ink-soft)}
+  .custom-pill{display:inline-flex;align-items:center;justify-self:start;padding:4px 10px;border:1px solid var(--accent);border-radius:999px;background:var(--accent-wash);color:var(--accent-text);font-size:0.875rem;font-weight:600}
+  .stage-skills{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:2px;font-size:0.875rem;color:var(--muted)}
+  .skills-label{font-weight:600;color:var(--ink-soft)}.skills-muted{color:var(--muted)}
+  .skill-tags{list-style:none;margin:0;padding:0;display:inline-flex;flex-wrap:wrap;gap:4px}
+  .skill-tags li{display:inline-flex;align-items:center;gap:0;padding:1px 8px;border:1px solid var(--line);border-radius:999px;background:var(--bg);color:var(--ink);font-size:0.875rem}
+  .custom-note{color:var(--accent-text);font-size:0.875rem;font-weight:600}
   .pathway-stages{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}.pathway-stages li{display:grid;gap:2px;padding:6px 8px;border:1px solid var(--line-soft);border-radius:8px;min-width:0}
+  .pathway-stage-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 10px;min-width:0}
   .pathway-stage{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-width:0}.pathway-stage span{font-size:0.875rem;color:var(--muted)}
   .crew-save{margin:12px 0 0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:0.875rem;color:var(--muted)}
-  @media(max-width:479px){.crew-row{grid-template-columns:1fr}.crew-slot{line-height:1.4;margin-top:4px}.crew-none,.crew-source{grid-column:1/-1}.stage-tier{grid-template-columns:5rem minmax(0,1fr)}.stage-splitter{grid-column:1/-1;grid-row:auto;justify-self:start;min-height:44px}}@media(pointer:coarse){.stage-chip{min-height:44px}.stage-tiers select{min-height:44px}}
+  @media(max-width:479px){.crew-row{grid-template-columns:1fr}.crew-slot{line-height:1.4;margin-top:4px}.crew-none,.crew-source{grid-column:1/-1}.stage-tier{grid-template-columns:5rem minmax(0,1fr)}.stage-actions{grid-column:1/-1;grid-row:auto;justify-self:start}.stage-action,.stage-splitter{min-height:44px}}@media(pointer:coarse){.stage-chip{min-height:44px}.stage-tiers select{min-height:44px}}
   .approvals{border:0;margin:0;padding:0;display:grid;gap:6px;min-width:0}.approvals legend{font-weight:600;padding:0;margin-bottom:6px}
   .choice{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;justify-self:start}.choice label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;font-weight:600;cursor:pointer;color:var(--muted)}.choice label+label{border-left:1px solid var(--line)}.choice label.on{background:var(--tint);color:var(--ink)}.choice label.off{cursor:not-allowed;opacity:.6}.choice input{width:18px;height:18px;min-height:0;margin:0;padding:0;accent-color:var(--accent)}
   .hint.warn{color:var(--warn)}

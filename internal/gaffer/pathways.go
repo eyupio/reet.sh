@@ -299,8 +299,51 @@ func (s *Service) UsePathway(uid int64, id string, sessions []OutcomeSession, lo
 		return invalid("pathway", problems[0])
 	}
 	for i := range sessions {
-		sessions[i].Stages = slices.Clone(stages)
+		cloned := make([]OutcomeStageInput, len(stages))
+		for j, st := range stages {
+			st.Skills = slices.Clone(st.Skills)
+			cloned[j] = st
+		}
+		if err := applyPathwayStageOverrides(cloned, sessions[i].StageOverrides); err != nil {
+			return err
+		}
+		sessions[i].Stages = cloned
 		sessions[i].Pathway = &store.GafferPathwayRef{ID: p.ID, Name: p.Name}
+	}
+	return nil
+}
+
+// applyPathwayStageOverrides applies per-stage worker and skill overrides to a
+// cloned pathway stage list for one planned pipeline.
+func applyPathwayStageOverrides(stages []OutcomeStageInput, overrides []OutcomeStageOverride) error {
+	if len(overrides) == 0 {
+		return nil
+	}
+	seen := make(map[int]bool, len(overrides))
+	for _, ov := range overrides {
+		if ov.Index < 0 || ov.Index >= len(stages) {
+			return invalid("stageOverrides", "That stage override does not match a stage in this pathway.")
+		}
+		if seen[ov.Index] {
+			return invalid("stageOverrides", "Override each stage of a pathway at most once.")
+		}
+		seen[ov.Index] = true
+		st := &stages[ov.Index]
+		tool := strings.TrimSpace(ov.Tool)
+		model := strings.TrimSpace(ov.Model)
+		effort := strings.TrimSpace(ov.Effort)
+		provider := strings.TrimSpace(ov.Provider)
+		if tool != "" {
+			st.Tool, st.Model, st.Effort, st.Provider = tool, model, effort, provider
+			st.Backup, st.More = nil, nil
+		} else if model != "" || effort != "" || provider != "" {
+			return invalid("stageOverrides", "Choose an agent when overriding a stage’s model, effort or billing source.")
+		}
+		if ov.SkillIDs != nil {
+			ids := slices.Clone(*ov.SkillIDs)
+			st.SkillIDs = &ids
+			st.Skills = nil
+		}
 	}
 	return nil
 }

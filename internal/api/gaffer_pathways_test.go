@@ -787,3 +787,109 @@ func TestThePlanCheckListsEachStagesSkills(t *testing.T) {
 		t.Fatalf("an unconfirmed plan: %d %s", code, raw)
 	}
 }
+
+func TestOutcomeCreateAndCheckAcceptPerStageSkillsAndPathwayOverrides(t *testing.T) {
+	st, srv, owner, project, _ := pathwayStart(t)
+	pinnedID := stageLibrarySkill(t, st, "pinned-review", "Check the tenant boundary.")
+	extraID := stageLibrarySkill(t, st, "extra-code", "Write clear table-driven tests.")
+	if _, err := st.SaveSkillPreferencesFor(1, skillbuddy.SkillPreferences{Pins: []skillbuddy.SkillPin{{SkillID: pinnedID, Stage: "review"}}}); err != nil {
+		t.Fatal(err)
+	}
+	// Standard stages: code gets explicit extraID, review explicitly clears pinnedID with skills:[].
+	body := `{"objective":"Tidy the logs.","projectId":"` + project + `","tool":"opencode","maxReviews":8,"hours":24,"confirmed":true,"sessions":[{"title":"Export","prompt":"Add the export endpoint. Do not merge.","stages":[{"kind":"code","tool":"claude","model":"claude-sonnet-4-6","effort":"high","skills":["` + extraID + `"]},{"kind":"review","skills":[]}]}]}`
+	code, raw := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes/check", body)
+	if code != 200 {
+		t.Fatalf("check custom skills: %d %s", code, raw)
+	}
+	var checked struct {
+		Pipelines []struct {
+			Title  string
+			Stages []struct {
+				Stage  string
+				Skills []struct{ ID, Name string }
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(raw), &checked); err != nil {
+		t.Fatal(err)
+	}
+	if len(checked.Pipelines) != 1 || len(checked.Pipelines[0].Stages) != 2 {
+		t.Fatalf("unexpected check shape: %s", raw)
+	}
+	if got := checked.Pipelines[0].Stages[0].Skills; len(got) != 1 || got[0].ID != extraID {
+		t.Fatalf("code stage skills = %+v, want [%s]", got, extraID)
+	}
+	if got := checked.Pipelines[0].Stages[1].Skills; len(got) != 0 {
+		t.Fatalf("review stage explicit empty skills should suppress pin, got %+v", got)
+	}
+	// Create persists the custom stage agent, model, effort and skills.
+	code, raw = gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes", body)
+	if code != 201 {
+		t.Fatalf("create with custom stage skills: %d %s", code, raw)
+	}
+	var created store.GafferOutcome
+	if err := json.Unmarshal([]byte(raw), &created); err != nil {
+		t.Fatal(err)
+	}
+	codeStage := created.Sessions[0].Stages[0]
+	reviewStage := created.Sessions[0].Stages[1]
+	if codeStage.Tool != "claude" || codeStage.Model != "claude-sonnet-4-6" || codeStage.Effort != "high" {
+		t.Fatalf("code stage worker not persisted: %+v", codeStage)
+	}
+	if len(codeStage.SkillGuidance) != 1 || codeStage.SkillGuidance[0].ID != extraID {
+		t.Fatalf("code stage guidance = %+v", codeStage.SkillGuidance)
+	}
+	if len(reviewStage.SkillGuidance) != 0 {
+		t.Fatalf("review stage guidance should be empty, got %+v", reviewStage.SkillGuidance)
+	}
+	// Refusals: missing skill, duplicate skills, more than 3 skills.
+	badSkill := `{"objective":"Tidy.","projectId":"` + project + `","tool":"opencode","maxReviews":8,"hours":24,"confirmed":true,"sessions":[{"title":"Bad","prompt":"Work.","stages":[{"kind":"code","skills":["builtin:no-such"]}]}]}`
+	if code, raw := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes/check", badSkill); code != 422 || !strings.Contains(raw, "cannot be used") {
+		t.Fatalf("missing skill should be 422: %d %s", code, raw)
+	}
+	dupSkill := `{"objective":"Tidy.","projectId":"` + project + `","tool":"opencode","maxReviews":8,"hours":24,"confirmed":true,"sessions":[{"title":"Dup","prompt":"Work.","stages":[{"kind":"code","skills":["` + extraID + `","` + extraID + `"]}]}]}`
+	if code, raw := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes/check", dupSkill); code != 422 || !strings.Contains(raw, "distinct skills") {
+		t.Fatalf("duplicate skills should be 422: %d %s", code, raw)
+	}
+
+	// Pathway mode with per-stage worker and skill overrides.
+	pwBody := `{"name":"Customisable","enabled":true,"stages":[{"kind":"code","tier":"standard","skills":["` + extraID + `"]},{"kind":"review","tier":"heavy"}]}`
+	code, raw = gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/pathways", pwBody)
+	if code != 201 {
+		t.Fatalf("create pathway: %d %s", code, raw)
+	}
+	var pw struct{ ID string }
+	if err := json.Unmarshal([]byte(raw), &pw); err != nil {
+		t.Fatal(err)
+	}
+	pwOutcome := `{"objective":"Pathway override.","pathway":"` + pw.ID + `","projectId":"` + project + `","tool":"opencode","maxReviews":8,"hours":24,"confirmed":true,"sessions":[{"title":"Overridden","prompt":"Do the work.","stageOverrides":[{"index":0,"tool":"codex","model":"gpt-5","effort":"medium","skills":[]},{"index":1,"skills":["` + extraID + `"]}]}]}`
+	code, raw = gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes/check", pwOutcome)
+	if code != 200 {
+		t.Fatalf("check pathway overrides: %d %s", code, raw)
+	}
+	checked.Pipelines = nil
+	if err := json.Unmarshal([]byte(raw), &checked); err != nil {
+		t.Fatal(err)
+	}
+	if len(checked.Pipelines[0].Stages[0].Skills) != 0 {
+		t.Fatalf("pathway stage 0 skills should be cleared, got %+v", checked.Pipelines[0].Stages[0].Skills)
+	}
+	if got := checked.Pipelines[0].Stages[1].Skills; len(got) != 1 || got[0].ID != extraID {
+		t.Fatalf("pathway stage 1 skills = %+v, want [%s]", got, extraID)
+	}
+	code, raw = gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes", pwOutcome)
+	if code != 201 {
+		t.Fatalf("create pathway overrides: %d %s", code, raw)
+	}
+	created = store.GafferOutcome{}
+	if err := json.Unmarshal([]byte(raw), &created); err != nil {
+		t.Fatal(err)
+	}
+	st0, st1 := created.Sessions[0].Stages[0], created.Sessions[0].Stages[1]
+	if st0.Tool != "codex" || st0.Model != "gpt-5" || st0.Effort != "medium" || len(st0.SkillGuidance) != 0 {
+		t.Fatalf("pathway stage 0 override not saved: %+v", st0)
+	}
+	if len(st1.SkillGuidance) != 1 || st1.SkillGuidance[0].ID != extraID {
+		t.Fatalf("pathway stage 1 skill override not saved: %+v", st1)
+	}
+}

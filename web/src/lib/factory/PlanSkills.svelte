@@ -2,35 +2,43 @@
   import { checkGafferOutcome, type GafferOutcomeInput, type GafferPlanSkills } from '../api'
   import { stageLabel } from '../gafferOutcome'
 
-  // The skills each stage of the plan will carry, read from the server a moment after the plan last changed, so a person
-  // sees what a pin, a pathway or the crew's verify skills do before they approve. It saves nothing. A refusal shows
-  // nothing: the approve button's own blocker says what is wrong.
-  let { body }: { body: Omit<GafferOutcomeInput, 'requestId'> } = $props()
+  // The skills each stage of the plan will carry, shown as a compact summary before approval. When the parent already
+  // reads the check (`checked` / `checking`), this uses that answer directly so only one request is sent.
+  let { body, checked, checking }: {
+    body?: Omit<GafferOutcomeInput, 'requestId'>
+    checked?: GafferPlanSkills | null
+    checking?: boolean
+  } = $props()
 
-  let read = $state<GafferPlanSkills | null>(null)
-  let reading = $state(false)
-  const key = $derived(JSON.stringify(body))
+  let ownRead = $state<GafferPlanSkills | null>(null)
+  let ownReading = $state(false)
+  const managed = $derived(checked !== undefined || checking !== undefined)
+  const key = $derived(body ? JSON.stringify(body) : '')
 
   $effect(() => {
+    if (managed || !body) return
     const sent = body, mine = key
     const life = new AbortController()
-    reading = true
+    ownReading = true
     const timer = setTimeout(async () => {
       try {
         const out = await checkGafferOutcome(sent, life.signal)
-        if (!life.signal.aborted && mine === key) read = out
+        if (!life.signal.aborted && mine === key) ownRead = out
       } catch {
-        if (!life.signal.aborted) read = null
+        if (!life.signal.aborted) ownRead = null
       } finally {
-        if (!life.signal.aborted) reading = false
+        if (!life.signal.aborted) ownReading = false
       }
     }, 650)
     return () => { clearTimeout(timer); life.abort() }
   })
 
+  const read = $derived(managed ? (checked ?? null) : ownRead)
+  const reading = $derived(managed ? !!checking : ownReading)
+
   const lines = $derived((read?.pipelines ?? []).flatMap(pipeline => pipeline.stages
     .filter(stage => stage.skills.length)
-    .map(stage => `${pipeline.title} · ${stageLabel(stage.stage)}: ${stage.skills.map(skill => skill.name || skill.id).join(', ')}`)))
+    .map(stage => `${pipeline.title} · ${stageLabel(stage.stage)}${stage.part ? ` (${stage.part})` : ''}: ${stage.skills.map(skill => skill.name || skill.id).join(', ')}`)))
 </script>
 
 {#if reading && !read}
@@ -43,7 +51,7 @@
     {:else}
       <p>No stage carries a skill.</p>
     {/if}
-    <p class="hint">These come from the pathway, your pins and your crew's verify skills. Change a stage's skills on its pipeline once the work has started.</p>
+    <p class="hint">These come from the pathway, your pins, your crew's verify skills and any skills chosen per stage above. You can also change a stage's skills on its pipeline once the work has started.</p>
   </section>
 {/if}
 

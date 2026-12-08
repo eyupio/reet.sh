@@ -19,8 +19,8 @@ export type Fact = {
   /** Worth saying, never a thing to look at: it does not count against the stage and is never the summary's first item. */ quiet?: boolean
 }
 /** Where the agent came from: the saved crew's tier, the outcome's own agent, the person's change in this dialog, the
- *  outcome's agent because the saved crew's is not on this machine, a pathway stage's own agent, or a crew not read. */
-export type AgentSource = 'saved' | 'outcome' | 'chosen' | 'order' | 'fallback' | 'pathway' | 'unknown'
+ *  outcome's agent because the saved crew's is not on this machine, a pathway stage's own agent, a per-stage override, or a crew not read. */
+export type AgentSource = 'saved' | 'outcome' | 'chosen' | 'order' | 'fallback' | 'pathway' | 'stage' | 'unknown'
 export type Choice = { tool: string; model: string; effort?: string; provider?: string }
 export type SpareReadiness = {
   agent: string; model: string; effort: string
@@ -107,6 +107,7 @@ export function agentSource(input: Pick<ReadinessInput, 'saved' | 'edited' | 'me
 function sourceFact(source: AgentSource, input: ReadinessInput): Fact {
   const agent = name(input.member.tool)
   if (source === 'pathway') return fact('ready', 'From the pathway', `This stage uses its own agent, ${agent}, from the pathway.`)
+  if (source === 'stage') return fact('ready', 'Custom for this stage', `Chosen specifically for this stage (${agent}).`)
   if (source === 'unknown') return fact('missing', 'Crew not known', 'Your saved Factory crew could not be read, so what this stage runs on is not known.')
   if (source === 'saved') return fact('ready', 'Saved crew', 'From your saved crew for this tier.')
   if (source === 'chosen') return fact('ready', 'Your choice', 'Chosen for this outcome.')

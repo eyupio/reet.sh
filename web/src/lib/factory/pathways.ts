@@ -1,4 +1,4 @@
-import { STAGES, defaultTier, stageLabel, type CrewTier } from '../gafferOutcome'
+import { STAGES, defaultTier, pathwayStageKey, stageLabel, type CrewTier } from '../gafferOutcome'
 import type { GafferCrew, Pathway, PathwayAgent, PathwaySkill, PathwayStage } from '../api'
 
 // A pathway is a person's saved line of stages. These are the rules the server holds it to (internal/gaffer/pathways.go),
@@ -139,28 +139,32 @@ export function stageWho(stage: PathwayStage): string {
   return `${(stage.tier ?? defaultTier(stage.kind)).toLowerCase()} · crew`
 }
 
-/** Why a stage runs on the agent it does: named by the stage, a tier's saved crew, the outcome's agent, or not known. */
-export type PathwayRunOrigin = 'pathway' | 'saved-crew' | 'outcome' | 'unknown-crew'
+/** Why a stage runs on the agent it does: named by the stage, a tier's saved crew, the outcome's agent, a per-stage override, or not known. */
+export type PathwayRunOrigin = 'pathway' | 'saved-crew' | 'outcome' | 'unknown-crew' | 'stage'
 export type PathwayRunMember = { tool: string; model: string; effort: string; provider?: string }
 export type PathwayRun = {
   stage: PathwayStage
-  /** null when the stage names its own agent. */
+  /** null when the stage names its own agent or has a per-stage override. */
   tier: CrewTier | null
   origin: PathwayRunOrigin
   member: PathwayRunMember
-  /** Backups of the saved crew member, in tried order. A stage own agent has none. */
+  /** Backups of the saved crew member, in tried order. A stage own agent or per-stage override has none. */
   spares: PathwayRunMember[]
 }
 const memberOf = (one: { tool?: string; model?: string; effort?: string; provider?: string }): PathwayRunMember =>
   ({ tool: one.tool ?? '', model: one.model ?? '', effort: one.effort ?? '', ...(one.provider ? { provider: one.provider } : {}) })
 
-/** What each stage runs on as the controller resolves it (outcomePieces): the stage's own agent, else its tier's saved
- *  crew member with that member's backups, else the outcome's agent. A crew that was not read is not guessed. */
+/** What each stage runs on as the controller resolves it (outcomePieces): a per-stage override first, else the stage's
+ *  own agent, else its tier's saved crew member with that member's backups, else the outcome's agent. A crew that was
+ *  not read is not guessed. */
 export function resolvePathwayRuns(
   pathway: Pathway, savedCrew: GafferCrew | null | undefined,
   outcome: { tool: string; model: string; effort?: string }, crewKnown = true,
+  overrides?: Record<string, { worker?: { tool: string; model: string; effort?: string; source?: string } }>,
 ): PathwayRun[] {
   return pathway.stages.map(stage => {
+    const custom = overrides?.[pathwayStageKey(pathway.id, stage)]?.worker
+    if (custom?.tool) return { stage, tier: null, origin: 'stage' as const, member: memberOf({ tool: custom.tool, model: custom.model, effort: custom.effort, provider: custom.source }), spares: [] }
     if (stage.agent) return { stage, tier: null, origin: 'pathway' as const, member: memberOf(stage.agent), spares: [] }
     const tier = stage.tier ?? defaultTier(stage.kind)
     if (!crewKnown) return { stage, tier, origin: 'unknown-crew' as const, member: memberOf({}), spares: [] }

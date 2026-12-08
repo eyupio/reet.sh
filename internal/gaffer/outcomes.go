@@ -68,6 +68,10 @@ type OutcomeSession struct {
 	// own setting for this pipeline.
 	Stages    []OutcomeStageInput `json:"stages,omitempty"`
 	AutoMerge *bool               `json:"autoMerge,omitempty"`
+	// StageOverrides lets the person override the agent, model, effort,
+	// Cline source or skills of individual stages of a chosen pathway for this
+	// run, by zero-based stage index, without changing the saved pathway.
+	StageOverrides []OutcomeStageOverride `json:"stageOverrides,omitempty"`
 	// Criteria are the acceptance criteria the person agreed for this
 	// pipeline. They are the person's own: a plan from Gaffer's provider has
 	// no field for them. A pipeline with criteria stops for the person's
@@ -79,6 +83,17 @@ type OutcomeSession struct {
 	// Pathway, set only by a pathway launch, is the pathway the stages came
 	// from: the pipeline keeps their order and may have custom stages.
 	Pathway *store.GafferPathwayRef `json:"-"`
+}
+
+// OutcomeStageOverride changes the worker (agent, model, effort, Cline source)
+// and/or skill list of one stage in a pathway for a single planned pipeline.
+type OutcomeStageOverride struct {
+	Index    int       `json:"index"`
+	Tool     string    `json:"tool,omitempty"`
+	Model    string    `json:"model,omitempty"`
+	Provider string    `json:"provider,omitempty"`
+	Effort   string    `json:"effort,omitempty"`
+	SkillIDs *[]string `json:"skills,omitempty"`
 }
 
 type OutcomePlan struct {

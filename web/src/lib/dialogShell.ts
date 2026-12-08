@@ -70,14 +70,16 @@ export const shell: Action<HTMLDialogElement, ShellOptions | undefined> = (node,
  function measure() {
   frame = 0
   const inner = window.innerHeight
-  const height = vv ? vv.height : inner, top = vv ? vv.offsetTop : 0
-  // The keyboard over the page: only the visual viewport shrank, at normal zoom.
-  const keyboard = !!vv && Math.abs(vv.scale - 1) < 0.01 && height < inner * KEYBOARD_RATIO
   // The keyboard resized the page itself: a touch screen shorter than the tallest seen at this width (turning the phone
   // changes both). A desktop window dragged shorter is not a keyboard.
   if (window.innerWidth !== width) { width = window.innerWidth; tallest = 0 }
   tallest = Math.max(tallest, inner)
   const resized = inner < tallest * KEYBOARD_RATIO && matchMedia('(pointer: coarse)').matches
+  // When the page itself was resized for the keyboard, the visible page is innerHeight: a visual viewport that reports
+  // less (it subtracts chrome the page already lost) would otherwise leave the dialog short of the keyboard.
+  const height = vv && !resized ? vv.height : inner, top = vv && !resized ? vv.offsetTop : 0
+  // The keyboard over the page: only the visual viewport shrank, at normal zoom.
+  const keyboard = !!vv && Math.abs(vv.scale - 1) < 0.01 && height < inner * KEYBOARD_RATIO
   if (keyboard) {
    node.style.setProperty('--shell-top', `${top}px`)
    node.style.setProperty('--shell-height', `${height}px`)

@@ -16,7 +16,9 @@
 //    shrinking only the visual viewport (Safari, and Chrome on Android by default). The dialog stays inside the part
 //    above the keyboard; the field is wholly in view, inside every box that clips it and not under a pinned footer or
 //    header; the main action is in view and not covered; the footer's buttons share one row when they fit. Nothing
-//    scrolls the field into view but the dialog itself.
+//    scrolls the field into view but the dialog itself. A `both` dialog also gets the page resized for the keyboard
+//    while the visual viewport reports even less (one Android browser subtracts a toolbar the page already lost): the
+//    dialog must end at the resized page's edge, not short of the keyboard.
 // REET_E2E_ONLY=<regexp> limits the dialogs, REET_E2E_VIEWPORTS=320x568,844x390 the screens. REET_DIALOG_SHOTS=<dir> saves a
 // screenshot of each state there, and REET_DIALOG_LOG=1 prints what was measured.
 import { chromium, expect } from '@playwright/test'
@@ -57,7 +59,7 @@ const switchTui = async page => { await page.getByRole('button',{name:'Session a
 // button.primary or submit button. sheet: how it sits on an upright phone.
 // upright: the dialog has no way in on a phone held sideways (there the session screen's header gives its rows to the terminal).
 const DIALOGS = [
- {name:'start agent', path:'/machines', open:p => card(p, 'Start an agent').click(), field:'textarea', sheet:'full'},
+ {name:'start agent', path:'/machines', open:p => card(p, 'Start an agent').click(), field:'textarea', sheet:'full', both:true},
  {name:'add machine', path:'/machines#add-machine', field:TEXT, sheet:'full'},
  {name:'skill imports', path:'/machines', open:press('Import a machine skill…'), sheet:'full'},
  {name:'machine commands', path:'/machines', open:cardMenu('Commands…'), primary:'Open compare & sync', sheet:'full'},
@@ -106,9 +108,9 @@ const DIALOGS = [
 ]
 
 // Runs in the page: the top dialog's geometry against the part of the screen that can be seen.
-function measure({field, primary, last}) {
+function measure({field, primary, last, layoutBand}) {
  const vv = visualViewport, vw = innerWidth
- const band = {top:vv.offsetTop, bottom:vv.offsetTop + vv.height}
+ const band = {top:vv.offsetTop, bottom:layoutBand ? innerHeight : vv.offsetTop + vv.height}
  const dialogs = [...document.querySelectorAll('dialog[open]')], d = dialogs[dialogs.length - 1]
  if (!d) return {missing:true}
  const box = el => { const r = el.getBoundingClientRect(); return {top:r.top, bottom:r.bottom, left:r.left, right:r.right, width:r.width, height:r.height} }
@@ -285,17 +287,25 @@ async function keyboard(p, spec, mode) {
  try { await field.focus({timeout:3000}) } catch { return [`${width}x${height} ${spec.name} (keyboard, ${mode}): no ${spec.field} to type into`] }
  await frames(page)
  if (mode === 'layout') await page.setViewportSize({width, height:Math.round(height * 0.55)})
- else await page.evaluate(() => {
+ else if (mode === 'both') {
+  await page.setViewportSize({width, height:Math.round(height * 0.55)})
+  await page.evaluate(() => {
+   const vv = visualViewport, h = Math.round(innerHeight * 0.8)
+   Object.defineProperty(vv, 'height', {configurable:true, get:() => h})
+   vv.dispatchEvent(new Event('resize'))
+  })
+ } else await page.evaluate(() => {
   const vv = visualViewport, h = Math.round(innerHeight * 0.55)
   Object.defineProperty(vv, 'height', {configurable:true, get:() => h})
   vv.dispatchEvent(new Event('resize'))
  })
  await frames(page)
- const m = await page.evaluate(measure, {field:spec.field, primary:spec.primary, last:spec.last})
+ // `both`: the page was resized for the keyboard, so the keyboard's edge is the layout height, not the short visual viewport.
+ const m = await page.evaluate(measure, {field:spec.field, primary:spec.primary, last:spec.last, layoutBand:mode === 'both'})
  await record(p, spec, `keyboard-${mode}`, m)
  const found = problems(m, {width, height, state:`keyboard, ${mode}`, spec})
- if (mode === 'layout') await page.setViewportSize({width, height})
- else await page.evaluate(() => { delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize')) })
+ if (mode !== 'visual') await page.setViewportSize({width, height})
+ if (mode !== 'layout') await page.evaluate(() => { delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize')) })
  await frames(page)
  return found
 }
@@ -326,7 +336,7 @@ async function check(viewport) {
    await record(p, spec, 'rest', rest)
    failures.push(...problems(rest, {width:p.width, height:p.height, state:'rest', spec}))
    failures.push(...await scrollLock(p, spec))
-   if (spec.field) for (const mode of ['layout', 'visual']) failures.push(...await keyboard(p, spec, mode))
+   if (spec.field) for (const mode of spec.both ? ['layout', 'visual', 'both'] : ['layout', 'visual']) failures.push(...await keyboard(p, spec, mode))
   }
  } finally { await p.context.close() }
  if (p.errors.length) failures.push(`${p.width}x${p.height} page errors: ${p.errors.join(' | ')}`)

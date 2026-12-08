@@ -287,3 +287,10 @@ test('a crew that was not read reads as not known, and blocks', () => {
   assert.equal(s.sourceFact.state, 'missing'); assert.equal(s.agent.state, 'missing'); assert.equal(s.level, 'blocked')
   assert.match(r.readinessItems(s)[0].text, /saved Factory crew could not be read/)
 })
+
+test('a per-stage override says it was chosen for this stage', () => {
+  const s = r.launchReadiness(input({ origin: 'stage', member: { tool: 'claude', model: 'claude-big', effort: 'high' } }))
+  assert.equal(s.source, 'stage'); assert.equal(s.sourceFact.label, 'Custom for this stage')
+  assert.match(s.sourceFact.text, /Chosen specifically for this stage \(Claude Code\)\./)
+  assert.equal(s.level, 'ready')
+})

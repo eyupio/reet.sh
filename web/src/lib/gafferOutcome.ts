@@ -7,9 +7,13 @@ export const MAX_PLAN_PROMPT_BYTES = 8000
 export const MAX_PLAN_TITLE = 80
 const OUTCOME_PREFIX = 'Outcome: '
 
-export type PlanSession = { key: string; title: string; prompt: string; stages?: string[]; /** The acceptance criteria the person agrees for this pipeline; empty rows are dropped when sent. */ criteria?: string[]; /** The tier of each stage that is not on its default, and Gaffer's reasons. */ tiers?: Record<string, 'heavy' | 'standard' | 'light'>; whys?: Record<string, string>; /** The parts a stage is split into, by stage kind, in the order they run. */ parts?: Record<string, StagePart[]>; /** The row came from a pasted work order, so a tier it set is the work order's, not Gaffer's. */ from?: 'order' }
+/** A per-stage override of the agent, model, effort and (for Cline) billing source, replacing the stage's tier crew. */
+export type PlanStageWorker = { tool: string; model: string; effort?: string; source?: string }
+/** A per-stage override for a chosen pathway, replacing that stage's agent/model/effort and/or skills for this pipeline only. */
+export type PathwayStageOverride = { worker?: PlanStageWorker; skills?: string[] }
+export type PlanSession = { key: string; title: string; prompt: string; stages?: string[]; /** The acceptance criteria the person agrees for this pipeline; empty rows are dropped when sent. */ criteria?: string[]; /** The tier of each stage that is not on its default, and Gaffer's reasons. */ tiers?: Record<string, 'heavy' | 'standard' | 'light'>; whys?: Record<string, string>; /** The parts a stage is split into, by stage kind, in the order they run. */ parts?: Record<string, StagePart[]>; /** Per-stage custom agent, model, effort and Cline source overrides, keyed by stage kind. */ workers?: Record<string, PlanStageWorker>; /** Per-stage explicit skill IDs, keyed by stage kind. Absent means automatic resolution; empty array means no skills. */ skills?: Record<string, string[]>; /** Per-stage overrides for a chosen pathway, keyed by pathway stage index. */ pathwayOverrides?: Record<number, PathwayStageOverride>; /** The row came from a pasted work order, so a tier it set is the work order's, not Gaffer's. */ from?: 'order' }
 /** One part of a split stage: a short name, what it does, and how demanding it is. `why` is Gaffer's reason for the tier. */
-export type StagePart = { title: string; brief: string; tier: 'heavy' | 'standard' | 'light'; why?: string }
+export type StagePart = { title: string; brief: string; tier: 'heavy' | 'standard' | 'light'; why?: string; /** Per-part custom agent, model, effort and Cline source override, replacing the tier crew. */ worker?: PlanStageWorker; /** Per-part explicit skill IDs. Absent means automatic resolution; empty array means no skills. */ skills?: string[] }
 /** How many parts a stage can be split into. */
 export const MAX_STAGE_PARTS = 4
 export type OutcomeRow = { goal: { text: string; state: string }; attention: boolean }
@@ -285,7 +289,7 @@ const isTier = (tier: unknown): tier is CrewTier => tier === 'heavy' || tier ===
 export const defaultTier = (kind: string): CrewTier => STAGES.find(stage => stage.kind === kind)?.tier ?? 'standard'
 /** The tiers a pipeline's stages are on where that is not their default, and Gaffer's reasons. A stage Gaffer rated
  *  has an entry in `whys`, empty when it gave no reason, so its tier can be told from one the person chose. */
-export type StageRatings = { tiers?: Record<string, CrewTier>; whys?: Record<string, string>; parts?: Record<string, StagePart[]>; /** The ratings came from a pasted work order, so their reasons are the work order's, not Gaffer's. */ from?: 'order' }
+export type StageRatings = { tiers?: Record<string, CrewTier>; whys?: Record<string, string>; parts?: Record<string, StagePart[]>; workers?: Record<string, PlanStageWorker>; skills?: Record<string, string[]>; /** The ratings came from a pasted work order, so their reasons are the work order's, not Gaffer's. */ from?: 'order' }
 /** Gaffer's assessment as a plan carries it. Only a tier that is one is kept. */
 export function planRatings(stages: { kind: string; tier?: string; tierWhy?: string; part?: string; brief?: string }[] | undefined): StageRatings {
   const tiers: Record<string, CrewTier> = {}, whys: Record<string, string> = {}, parts: Record<string, StagePart[]> = {}
@@ -341,7 +345,7 @@ export function stageTier(kind: string, ratings: StageRatings | undefined): { ti
 }
 /** The ratings after the person puts a stage on a tier. Their choice replaces Gaffer's, so its reason goes; choosing
  *  the default clears the entry. */
-export function withTier(ratings: StageRatings | undefined, kind: string, tier: string): Required<Omit<StageRatings, 'from'>> {
+export function withTier(ratings: StageRatings | undefined, kind: string, tier: string): Required<Pick<StageRatings, 'tiers' | 'whys' | 'parts'>> {
   const tiers = { ...(ratings?.tiers ?? {}) }, whys = { ...(ratings?.whys ?? {}) }
   delete whys[kind]
   if (isTier(tier) && tier !== defaultTier(kind)) tiers[kind] = tier; else delete tiers[kind]
@@ -367,28 +371,111 @@ export function orderStages(kinds: Iterable<string>): StageKind[] {
   return STAGES.filter(stage => chosen.has(stage.kind)).map(stage => stage.kind)
 }
 
+/** Sets or clears a per-stage custom worker override on a standard pipeline stage. */
+export function withStageWorker(ratings: Pick<StageRatings, 'workers'> | undefined, kind: string, next: PlanStageWorker | null): Record<string, PlanStageWorker> {
+  const workers = { ...(ratings?.workers ?? {}) }
+  if (next && next.tool) workers[kind] = { tool: next.tool, model: next.model ?? '', effort: next.effort ?? '', ...(next.source ? { source: next.source } : {}) }
+  else delete workers[kind]
+  return workers
+}
+/** Sets or clears explicit skill IDs on a standard pipeline stage. Null returns to automatic skill resolution. */
+export function withStageSkills(ratings: Pick<StageRatings, 'skills'> | undefined, kind: string, next: string[] | null): Record<string, string[]> {
+  const skills = { ...(ratings?.skills ?? {}) }
+  if (next !== null) skills[kind] = [...next]
+  else delete skills[kind]
+  return skills
+}
+/** Sets or clears a worker or skill override on a pathway stage for one pipeline. */
+export function withPathwayOverride(
+  overrides: Record<number, PathwayStageOverride> | undefined,
+  index: number,
+  patch: { worker?: PlanStageWorker | null; skills?: string[] | null },
+): Record<number, PathwayStageOverride> {
+  const out = { ...(overrides ?? {}) }
+  const current: PathwayStageOverride = { ...(out[index] ?? {}) }
+  if ('worker' in patch) {
+    if (patch.worker && patch.worker.tool) current.worker = { tool: patch.worker.tool, model: patch.worker.model ?? '', effort: patch.worker.effort ?? '', ...(patch.worker.source ? { source: patch.worker.source } : {}) }
+    else delete current.worker
+  }
+  if ('skills' in patch) {
+    if (patch.skills !== null && patch.skills !== undefined) current.skills = [...patch.skills]
+    else delete current.skills
+  }
+  if (current.worker || current.skills !== undefined) out[index] = current
+  else delete out[index]
+  return out
+}
+/** Formats a pipeline's pathway stage overrides for the create/check/add API payload, or undefined when none are set. */
+export function pathwayStageOverridesPayload(
+  overrides: Record<number, PathwayStageOverride> | undefined,
+  stageCount: number,
+  sourceSupported: boolean,
+  efforts: ((tool: string) => string[]) | null,
+): { index: number; tool?: string; model?: string; effort?: string; provider?: string; skills?: string[] }[] | undefined {
+  if (!overrides) return undefined
+  const out: { index: number; tool?: string; model?: string; effort?: string; provider?: string; skills?: string[] }[] = []
+  for (let index = 0; index < stageCount; index++) {
+    const ov = overrides[index]
+    if (!ov) continue
+    const row: { index: number; tool?: string; model?: string; effort?: string; provider?: string; skills?: string[] } = { index }
+    if (ov.worker?.tool) {
+      row.tool = ov.worker.tool
+      const m = ov.worker.model.trim()
+      if (m) row.model = m
+      const e = ov.worker.effort ?? ''
+      if (e && (!efforts || efforts(ov.worker.tool).includes(e))) row.effort = e
+      const p = sourceSupported && ov.worker.tool === 'cline' ? (ov.worker.source ?? '').trim() : ''
+      if (p) row.provider = p
+    }
+    if (ov.skills !== undefined) row.skills = [...ov.skills]
+    if (row.tool || row.skills !== undefined) out.push(row)
+  }
+  return out.length ? out : undefined
+}
+/** Finds the server-resolved skills for one stage (or split stage part) from a checkGafferOutcome answer. */
+export function matchedStageSkills(
+  planSkills: { pipelines: { title: string; stages: { stage: string; part?: string; skills: { id: string; name: string }[] }[] }[] } | null | undefined,
+  pipelineIndex: number,
+  stageKeyOrName: string,
+  part?: string,
+  stageIndex?: number,
+): { id: string; name: string }[] {
+  const stages = planSkills?.pipelines?.[pipelineIndex]?.stages
+  if (!stages?.length) return []
+  if (stageIndex !== undefined && stages[stageIndex] && stages[stageIndex].stage === stageKeyOrName && (part === undefined || (stages[stageIndex].part ?? '') === part)) {
+    return stages[stageIndex].skills
+  }
+  const found = stages.find(s => s.stage === stageKeyOrName && (part === undefined ? !s.part : (s.part ?? '') === part))
+  return found?.skills ?? []
+}
+
 /** A backup as it is sent with a stage. */
 export type SentSpare = { tool: string; model?: string; effort?: string; provider?: string }
 /** What is sent for one pipeline: each chosen stage with its tier and the agent and model of the crew member for that
- *  tier. Gaffer's reason goes with a tier that is Gaffer's. A Cline stage carries its chosen billing source when the
- *  machine takes one; empty is Cline's own choice and is left out. */
-export function stagePlan(kinds: Iterable<string>, crew: Crew, sourceSupported = true, ratings?: StageRatings): { kind: string; tool: string; model: string; effort?: string; provider?: string; tier: CrewTier; tierWhy?: string; tierWhyFrom?: 'work-order'; backup?: SentSpare; moreBackups?: SentSpare[]; part?: string; brief?: string }[] {
-  // A split stage is sent as one entry for each part, in order, each on its own tier's agent.
+ *  tier (or its own per-stage custom agent, with no tier backups). Gaffer's reason goes with a tier that is Gaffer's.
+ *  A Cline stage carries its chosen billing source when the machine takes one; empty is Cline's own choice and is left out. */
+export function stagePlan(kinds: Iterable<string>, crew: Crew, sourceSupported = true, ratings?: StageRatings): { kind: string; tool: string; model: string; effort?: string; provider?: string; tier: CrewTier; tierWhy?: string; tierWhyFrom?: 'work-order'; backup?: SentSpare; moreBackups?: SentSpare[]; part?: string; brief?: string; skills?: string[] }[] {
+  // A split stage is sent as one entry for each part, in order, each on its own tier's agent (or per-part override).
   const entries = orderStages(kinds).flatMap(kind => { const parts = stageParts(ratings, kind); return parts.length > 1 ? parts.map(part => ({ kind, part })) : [{ kind, part: undefined as StagePart | undefined }] })
   return entries.map(({ kind, part }) => {
-    const { tier, why } = part ? { tier: part.tier, why: part.why ?? '' } : stageTier(kind, ratings), member = crew[tier]
+    const { tier, why } = part ? { tier: part.tier, why: part.why ?? '' } : stageTier(kind, ratings)
+    const custom = part ? part.worker : ratings?.workers?.[kind]
+    const explicitSkills = part ? part.skills : ratings?.skills?.[kind]
+    const member = custom?.tool ? custom : crew[tier]
     const source = sourceSupported && member.tool === 'cline' ? (member.source ?? '').trim() : ''
-    // A backup that is the first choice again, or one given twice, is no backup. They are sent in the order they are tried.
+    // A custom per-stage agent has no tier backup; a tier stage carries its crew's backups in the order they are tried.
     const spares: SentSpare[] = []
-    for (const one of [member.backup, ...(member.more ?? [])]) {
-      if (!one?.tool || spares.length >= MAX_BACKUPS) continue
-      const cline = sourceSupported && one.tool === 'cline' ? (one.source ?? '').trim() : ''
-      const sent: SentSpare = { tool: one.tool, ...(one.model.trim() ? { model: one.model.trim() } : {}), ...(one.effort ? { effort: one.effort } : {}), ...(cline ? { provider: cline } : {}) }
-      const same = (a: SentSpare) => a.tool === sent.tool && (a.model ?? '') === (sent.model ?? '') && (a.effort ?? '') === (sent.effort ?? '') && (a.provider ?? '') === (sent.provider ?? '')
-      if (same({ tool: member.tool, ...(member.model.trim() ? { model: member.model.trim() } : {}), ...(member.effort ? { effort: member.effort } : {}), ...(source ? { provider: source } : {}) }) || spares.some(same)) continue
-      spares.push(sent)
+    if (!custom?.tool) {
+      for (const one of [crew[tier].backup, ...(crew[tier].more ?? [])]) {
+        if (!one?.tool || spares.length >= MAX_BACKUPS) continue
+        const cline = sourceSupported && one.tool === 'cline' ? (one.source ?? '').trim() : ''
+        const sent: SentSpare = { tool: one.tool, ...(one.model.trim() ? { model: one.model.trim() } : {}), ...(one.effort ? { effort: one.effort } : {}), ...(cline ? { provider: cline } : {}) }
+        const same = (a: SentSpare) => a.tool === sent.tool && (a.model ?? '') === (sent.model ?? '') && (a.effort ?? '') === (sent.effort ?? '') && (a.provider ?? '') === (sent.provider ?? '')
+        if (same({ tool: member.tool, ...(member.model.trim() ? { model: member.model.trim() } : {}), ...(member.effort ? { effort: member.effort } : {}), ...(source ? { provider: source } : {}) }) || spares.some(same)) continue
+        spares.push(sent)
+      }
     }
-    return { kind, tool: member.tool, model: member.model.trim(), ...(member.effort ? { effort: member.effort } : {}), ...(source ? { provider: source } : {}), tier, ...(why ? { tierWhy: why, ...(ratings?.from === 'order' ? { tierWhyFrom: 'work-order' as const } : {}) } : {}), ...(part ? { part: part.title.trim(), brief: part.brief.trim() } : {}), ...(spares.length ? { backup: spares[0] } : {}), ...(spares.length > 1 ? { moreBackups: spares.slice(1) } : {}) }
+    return { kind, tool: member.tool, model: member.model.trim(), ...(member.effort ? { effort: member.effort } : {}), ...(source ? { provider: source } : {}), tier, ...(why ? { tierWhy: why, ...(ratings?.from === 'order' ? { tierWhyFrom: 'work-order' as const } : {}) } : {}), ...(part ? { part: part.title.trim(), brief: part.brief.trim() } : {}), ...(spares.length ? { backup: spares[0] } : {}), ...(spares.length > 1 ? { moreBackups: spares.slice(1) } : {}), ...(explicitSkills !== undefined ? { skills: [...explicitSkills] } : {}) }
   })
 }
 

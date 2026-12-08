@@ -693,3 +693,64 @@ test('a revised plan keeps the criteria typed for its pipelines, by title and th
   copy.criteria.push('x')
   assert.deepEqual(typed[0].criteria, ['Downloads as CSV.'])
 })
+
+test('per-stage worker and skill overrides shape stagePlan without leaking tier backups or altering untouched stages', () => {
+  const crew = {
+    heavy: { tool: 'claude', model: 'opus', effort: 'high', backup: { tool: 'codex', model: 'gpt' } },
+    standard: { tool: 'codex', model: 'gpt', effort: 'medium', backup: { tool: 'opencode', model: '' } },
+    light: { tool: 'opencode', model: 'fast' },
+  }
+  const workers = o.withStageWorker(undefined, 'code', { tool: 'claude', model: 'sonnet', effort: 'high' })
+  const skills = o.withStageSkills({ skills: o.withStageSkills(undefined, 'code', ['lib:a']) }, 'review', [])
+  const plan = o.stagePlan(['code', 'review', 'pr'], crew, true, { workers, skills })
+  assert.deepEqual(plan[0], { kind: 'code', tool: 'claude', model: 'sonnet', effort: 'high', tier: 'standard', skills: ['lib:a'] })
+  assert.deepEqual(plan[1], { kind: 'review', tool: 'claude', model: 'opus', effort: 'high', tier: 'heavy', backup: { tool: 'codex', model: 'gpt' }, skills: [] })
+  assert.equal('skills' in plan[2], false)
+  // Clearing returns to tier and automatic skills.
+  const cleared = o.stagePlan(['code'], crew, true, { workers: o.withStageWorker({ workers }, 'code', null), skills: o.withStageSkills({ skills }, 'code', null) })
+  assert.equal(cleared[0].tool, 'codex')
+  assert.equal('skills' in cleared[0], false)
+  // Split stage parts can each hold their own worker and explicit skills.
+  const parts = {
+    code: [
+      { title: 'API', brief: 'Build API.', tier: 'standard', worker: { tool: 'claude', model: 'sonnet', effort: 'high' }, skills: ['lib:a'] },
+      { title: 'UI', brief: 'Build UI.', tier: 'standard' },
+    ],
+  }
+  const split = o.stagePlan(['code'], crew, true, { parts })
+  assert.equal(split[0].tool, 'claude')
+  assert.equal(split[0].backup, undefined)
+  assert.deepEqual(split[0].skills, ['lib:a'])
+  assert.equal(split[1].tool, 'codex')
+  assert.equal('skills' in split[1], false)
+})
+
+test('pathwayStageOverridesPayload emits only set overrides and strips unreported efforts', () => {
+  assert.equal(o.pathwayStageOverridesPayload(undefined, 3, true, null), undefined)
+  let ov = o.withPathwayOverride(undefined, 0, { worker: { tool: 'claude', model: 'opus', effort: 'max' }, skills: [] })
+  ov = o.withPathwayOverride(ov, 2, { skills: ['lib:a'] })
+  const sent = o.pathwayStageOverridesPayload(ov, 3, true, tool => tool === 'claude' ? ['', 'low', 'high'] : [''])
+  assert.deepEqual(sent, [
+    { index: 0, tool: 'claude', model: 'opus', skills: [] },
+    { index: 2, skills: ['lib:a'] },
+  ])
+  ov = o.withPathwayOverride(ov, 0, { worker: null, skills: null })
+  ov = o.withPathwayOverride(ov, 2, { skills: null })
+  assert.equal(o.pathwayStageOverridesPayload(ov, 3, true, null), undefined)
+})
+
+test('matchedStageSkills matches standard, custom and split stage parts from checkGafferOutcome', () => {
+  const checked = {
+    pipelines: [{
+      title: 'Export',
+      stages: [
+        { stage: 'code', part: 'API', skills: [{ id: 'a', name: 'A' }] },
+        { stage: 'code', part: 'UI', skills: [] },
+        { stage: 'review', skills: [{ id: 'b', name: 'B' }] },
+      ],
+    }],
+  }
+  assert.deepEqual(o.matchedStageSkills(checked, 0, 'code', 'API'), [{ id: 'a', name: 'A' }])
+  assert.deepEqual(o.matchedStageSkills(checked, 0, 'code', 'UI'), [])
+  assert.deepEqual(o.matchedStageSkills(checked, 0, 'review'), [{ id: 'b', name: 'B' }])
+})

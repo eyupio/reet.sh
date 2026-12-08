@@ -220,8 +220,13 @@ type OutcomeStageInput struct {
 	// together and run in order, each on its own tier's agent.
 	Part  string `json:"part,omitempty"`
 	Brief string `json:"brief,omitempty"`
-	// Skills are the skill guidance a template launch loaded for the stage at
-	// the revision the template names. No request body can set them.
+	// SkillIDs, when non-nil, is the exact list of skill IDs the person chose
+	// for this stage in the plan review. An empty non-nil list means no skills
+	// (overriding pins, tags and crew verify skills); nil leaves the stage to
+	// automatic skill resolution.
+	SkillIDs *[]string `json:"skills,omitempty"`
+	// Skills are the skill guidance loaded for the stage. No request body sets
+	// them directly; the API loads SkillIDs or pathway/template/automatic skills.
 	Skills []skillbuddy.Skill `json:"-"`
 	// Name and Prompt are a custom stage's name and work, or a built-in
 	// stage's extra instructions. Only a pathway sets them.
@@ -790,6 +795,9 @@ func outcomePieces(items []OutcomeSession, tool, model, provider string, crew st
 		item.Stages = WithVerifyStage(item.Stages, len(item.Criteria) > 0)
 		if len(item.Stages) > MaxPipelineStages {
 			return nil, invalid("sessions", "“"+title+"” has too many stages and parts. Keep it to "+strconv.Itoa(MaxPipelineStages)+".")
+		}
+		if item.Pathway == nil && len(item.StageOverrides) > 0 {
+			return nil, invalid("pathway", "Stage overrides belong to a pathway.")
 		}
 		if item.Pathway != nil {
 			// A pathway's line keeps its own order and may hold custom stages; its stages are never split.

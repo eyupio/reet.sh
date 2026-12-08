@@ -154,6 +154,10 @@ func (s *server) outcomePlan(w http.ResponseWriter, r *http.Request, replay bool
 		gafferDeliveryError(w, err)
 		return in, false
 	}
+	if err := s.loadChosenStageSkills(s.uid(r), in.Sessions); err != nil {
+		gafferDeliveryError(w, err)
+		return in, false
+	}
 	s.resolveStageSkills(s.uid(r), in.Objective, in.Sessions, s.outcomeWhere(s.uid(r), in.ProjectID, in.Tool))
 	return in, true
 }
@@ -193,6 +197,7 @@ func (s *server) gafferOutcomeCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	type stageRow struct {
 		Stage  string     `json:"stage"`
+		Part   string     `json:"part,omitempty"`
 		Skills []skillRow `json:"skills"`
 	}
 	type pipelineRow struct {
@@ -207,7 +212,7 @@ func (s *server) gafferOutcomeCheck(w http.ResponseWriter, r *http.Request) {
 			for _, sk := range st.SkillGuidance {
 				skills = append(skills, skillRow{ID: sk.ID, Name: sk.Name})
 			}
-			row.Stages = append(row.Stages, stageRow{Stage: st.Label(), Skills: skills})
+			row.Stages = append(row.Stages, stageRow{Stage: st.Label(), Part: st.Part, Skills: skills})
 		}
 		out = append(out, row)
 	}
@@ -715,6 +720,10 @@ func (s *server) gafferOutcomeAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.usePathway(s.uid(r), in.Pathway, in.Sessions); err != nil {
+		gafferDeliveryError(w, err)
+		return
+	}
+	if err := s.loadChosenStageSkills(s.uid(r), in.Sessions); err != nil {
 		gafferDeliveryError(w, err)
 		return
 	}

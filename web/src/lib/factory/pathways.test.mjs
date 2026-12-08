@@ -177,3 +177,18 @@ test('a crew that was not read is not guessed: tier stages are unknown', () => {
     [null, 'pathway', { tool: 'claude', model: '', effort: '' }, []],
   ])
 })
+
+test('a per-stage override replaces a pathway stage’s agent with no tier backups', () => {
+  const crew = { standard: { tool: 'codex', model: 'gpt', backup: { tool: 'opencode', model: '' } } }
+  const runs = p.resolvePathwayRuns(
+    { ...p.blankPathway(), stages: [{ kind: 'code' }, { kind: 'review', agent: { tool: 'claude', model: 'opus' } }] },
+    crew,
+    { tool: 'opencode', model: '' },
+    true,
+    { 0: { worker: { tool: 'claude', model: 'sonnet', effort: 'high' } } },
+  )
+  assert.deepEqual(runs.map(run => [run.tier, run.origin, run.member, run.spares]), [
+    [null, 'stage', { tool: 'claude', model: 'sonnet', effort: 'high' }, []],
+    [null, 'pathway', { tool: 'claude', model: 'opus', effort: '' }, []],
+  ])
+})

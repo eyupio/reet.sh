@@ -738,7 +738,10 @@ try {
       const skills=outcome.getByRole('region',{name:'Skills each stage will carry',exact:true})
       await expect(skills.getByRole('heading',{name:'Skills each stage will carry',exact:true})).toBeVisible()
       await expect(skills.getByRole('listitem')).toHaveText(['Export API · Review: Tenant boundary'])
-      await expect(skills).toContainText('Change a stage’s skills on its pipeline once the work has started.'.replace('’',"'"))
+      await expect(skills).toContainText("You can also change a stage's skills on its pipeline once the work has started.")
+      // Inline stage row shows the pinned skill right on Review before Approve.
+      const reviewRow=outcome.locator('[data-stage="review"]')
+      await expect(reviewRow).toContainText('Tenant boundary')
       expect(box.checks.length).toBeGreaterThan(0)
       expect(box.checks[box.checks.length-1]).toMatchObject({objective:'Ship CSV export for billing.',confirmed:true,projectId:'p1'})
       expect(box.checks[box.checks.length-1]).not.toHaveProperty('requestId')
@@ -751,6 +754,134 @@ try {
       await expect(skills.getByText('No stage carries a skill.',{exact:true})).toBeVisible()
       await expect(skills.getByRole('listitem')).toHaveCount(0)
       expect(box.writes).toEqual([]);expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // Per-stage customisation in the plan step: agent, model, effort and skills can be overridden per stage for both standard and pathway pipelines.
+  for(const [width,theme] of [[1280,'light'],[390,'dark']]){
+    const box={writes:[],checks:[],starts:[]}
+    const shelf=[
+      {id:'library:tenant',name:'Tenant boundary',description:'Check tenant isolation.',bytes:120},
+      {id:'library:go-tests',name:'Table-driven tests',description:'Use Go table-driven tests.',bytes:180},
+    ]
+    const pathways=[{id:'pw1',name:'Careful',description:'',enabled:true,stages:[{kind:'code',tier:'standard',skills:['library:tenant'],skillNames:{'library:tenant':'Tenant boundary'}},{kind:'review',tier:'heavy'}],createdAt:now,updatedAt:now}]
+    const check=request=>{
+      const input=request.postDataJSON();box.checks.push(input)
+      if(input.pathway){
+        const ov=Object.fromEntries((input.sessions[0]?.stageOverrides??[]).map(o=>[o.index,o]))
+        return {pipelines:[{title:input.sessions[0].title,stages:[
+          {stage:'code',skills:(ov[0]?.skills??['library:tenant']).map(id=>({id,name:shelf.find(s=>s.id===id)?.name??id}))},
+          {stage:'review',skills:(ov[1]?.skills??[]).map(id=>({id,name:shelf.find(s=>s.id===id)?.name??id}))},
+        ]}]}
+      }
+      return {pipelines:input.sessions.map(s=>({title:s.title,stages:(s.stages??[]).map(st=>{
+        const ids=st.skills!==undefined?st.skills:st.kind==='review'?['library:tenant']:[]
+        return {stage:st.kind,skills:ids.map(id=>({id,name:shelf.find(k=>k.id===id)?.name??id}))}
+      })}))}
+    }
+    const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:width<500,terminalMachines:machines,routes:{
+      ...routesFor({...box,who:[]}),
+      '/api/v2/gaffer/outcomes':request=>{
+        if(request.method()==='POST'){
+          const body=request.postDataJSON();box.starts.push(body)
+          return {status:201,json:{id:'o-custom',revision:1,objective:body.objective,state:'settled',note:'',agentId:'a1',projectId:'p1',projectName:'reet',dir:'/src/reet',tool:body.tool,model:body.model,providerId:'g1',maxReviews:12,hours:24,sessions:body.sessions.map((s,i)=>({key:String.fromCharCode(97+i),title:s.title,prompt:s.prompt,state:'following',note:'Started.',updatedAt:now})),createdAt:now,updatedAt:now}}
+        }
+        return {outcomes:[]}
+      },
+      '/api/v2/gaffer/outcomes/check':check,
+      '/api/v2/gaffer/pathways':{pathways},
+      '/api/v2/gaffer/pathways/skills':{skills:shelf},
+      '/api/v2/machines/a1/models':request=>{
+        const tool=new URL(request.url()).searchParams.get('tool')
+        const ids=tool==='codex'?['gpt-5','gpt-5-mini']:['claude-sonnet-4-6','claude-opus-4-6']
+        return {state:'listed',models:ids.map(id=>({id,provider:''})),more:false,source:'list',version:'1',fetchedAt:now,checkedAt:now,reason:'',sentence:''}
+      },
+    }})
+    try {
+      const page=w.page
+      await page.goto(base+'/factory')
+      await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
+      const outcome=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill('Ship CSV export for billing.')
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p1')
+      await outcome.getByRole('button',{name:'Write the plan myself',exact:true}).click()
+      await outcome.getByRole('textbox',{name:'Pipeline 1 title',exact:true}).fill('Export API')
+      await outcome.getByRole('textbox',{name:'Pipeline 1 prompt',exact:true}).fill('Build the CSV export. Raise a pull request. Do not merge.')
+      // Standard stage customisation: customise Code agent, model, effort and add a skill.
+      const codeRow=outcome.locator('[data-stage="code"]')
+      await codeRow.getByRole('button',{name:'Customise Code in pipeline 1',exact:true}).click()
+      const codeEditor=codeRow.getByRole('group',{name:'Customise Code in pipeline 1',exact:true})
+      await codeEditor.getByRole('radio',{name:'Custom agent',exact:true}).check()
+      await codeEditor.getByRole('combobox',{name:'Code agent in pipeline 1',exact:true}).selectOption('codex')
+      await codeEditor.getByRole('combobox',{name:'Code model in pipeline 1',exact:true}).selectOption('gpt-5')
+      await codeEditor.getByRole('combobox',{name:'Code effort in pipeline 1',exact:true}).selectOption('high')
+      await codeEditor.getByRole('combobox',{name:'Add a skill to Code in pipeline 1',exact:true}).selectOption('library:go-tests')
+      await expect(codeRow).toContainText('Custom for this stage')
+      await expect(codeRow).toContainText('Table-driven tests')
+      // Remove auto-pinned skill on Review.
+      const reviewRow=outcome.locator('[data-stage="review"]')
+      await expect(reviewRow).toContainText('Tenant boundary')
+      await reviewRow.getByRole('button',{name:'Customise Review in pipeline 1',exact:true}).click()
+      await reviewRow.getByRole('button',{name:'Remove skill Tenant boundary from Review in pipeline 1',exact:true}).click()
+      await expect(reviewRow).toContainText('No skills attached to this stage.')
+      expect(await outcome.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+      await outcome.screenshot({path:`${shots}/plan-stage-custom-${width}-${theme}.png`})
+      await outcome.getByRole('button',{name:'Approve and start 1 pipeline',exact:true}).click()
+      await expect.poll(()=>box.starts.length).toBe(1)
+      const sentStages=box.starts[0].sessions[0].stages
+      const sentCode=sentStages.find(s=>s.kind==='code')
+      const sentReview=sentStages.find(s=>s.kind==='review')
+      expect(sentCode).toMatchObject({kind:'code',tool:'codex',model:'gpt-5',effort:'high',skills:['library:go-tests']})
+      expect(sentReview.skills).toEqual([])
+      expect(sentStages.find(s=>s.kind==='pr').skills).toBeUndefined()
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // Pathway stage customisation sends stageOverrides without mutating the saved pathway.
+  {
+    const box={writes:[],checks:[],starts:[]}
+    const shelf=[
+      {id:'library:tenant',name:'Tenant boundary',description:'Check tenant isolation.',bytes:120},
+      {id:'library:go-tests',name:'Table-driven tests',description:'Use Go table-driven tests.',bytes:180},
+    ]
+    const pathways=[{id:'pw1',name:'Careful',description:'',enabled:true,stages:[{kind:'code',tier:'standard',skills:['library:tenant'],skillNames:{'library:tenant':'Tenant boundary'}},{kind:'review',tier:'heavy'}],createdAt:now,updatedAt:now}]
+    const w=await openWorkspace(browser,{width:1280,height:1100,theme:'light',terminalMachines:machines,routes:{
+      ...routesFor({...box,who:[]}),
+      '/api/v2/gaffer/outcomes':request=>{
+        if(request.method()==='POST'){
+          const body=request.postDataJSON();box.starts.push(body)
+          return {status:201,json:{id:'o-pw',revision:1,objective:body.objective,state:'settled',note:'',agentId:'a1',projectId:'p1',projectName:'reet',dir:'/src/reet',tool:body.tool,model:body.model,providerId:'g1',maxReviews:12,hours:24,sessions:body.sessions.map((s,i)=>({key:String.fromCharCode(97+i),title:s.title,prompt:s.prompt,state:'following',note:'Started.',updatedAt:now})),createdAt:now,updatedAt:now}}
+        }
+        return {outcomes:[]}
+      },
+      '/api/v2/gaffer/outcomes/check':{pipelines:[{title:'Export API',stages:[{stage:'code',skills:[{id:'library:tenant',name:'Tenant boundary'}]},{stage:'review',skills:[]}]}]},
+      '/api/v2/gaffer/pathways':{pathways},
+      '/api/v2/gaffer/pathways/skills':{skills:shelf},
+      '/api/v2/machines/a1/models':()=>({state:'listed',models:[{id:'gpt-5',provider:''}],more:false,source:'list',version:'1',fetchedAt:now,checkedAt:now,reason:'',sentence:''}),
+    }})
+    try {
+      const page=w.page
+      await page.goto(base+'/factory')
+      await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
+      const outcome=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill('Ship CSV export.')
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p1')
+      await outcome.getByRole('button',{name:'Write the plan myself',exact:true}).click()
+      await outcome.getByRole('textbox',{name:'Pipeline 1 title',exact:true}).fill('Export API')
+      await outcome.getByRole('textbox',{name:'Pipeline 1 prompt',exact:true}).fill('Build the CSV export. Do not merge.')
+      await outcome.getByRole('radiogroup',{name:'Pathway',exact:true}).getByRole('radio',{name:/^Careful/}).check()
+      await outcome.getByRole('button',{name:'Customise Code in pipeline 1',exact:true}).click()
+      const pwEditor=outcome.getByRole('group',{name:'Customise Code in pipeline 1',exact:true})
+      await pwEditor.getByRole('radio',{name:'Custom agent',exact:true}).check()
+      await pwEditor.getByRole('combobox',{name:'Code agent in pipeline 1',exact:true}).selectOption('codex')
+      await pwEditor.getByRole('combobox',{name:'Code model in pipeline 1',exact:true}).selectOption('gpt-5')
+      await pwEditor.getByRole('combobox',{name:'Code effort in pipeline 1',exact:true}).selectOption('low')
+      await pwEditor.getByRole('button',{name:'Remove skill Tenant boundary from Code in pipeline 1',exact:true}).click()
+      await pwEditor.getByRole('combobox',{name:'Add a skill to Code in pipeline 1',exact:true}).selectOption('library:go-tests')
+      await outcome.getByRole('button',{name:'Approve and start 1 pipeline',exact:true}).click()
+      await expect.poll(()=>box.starts.length).toBe(1)
+      expect(box.starts[0].pathway).toBe('pw1')
+      expect(box.starts[0].sessions[0].stageOverrides).toEqual([{index:0,tool:'codex',model:'gpt-5',effort:'low',skills:['library:go-tests']}])
+      expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
   // How Gaffer works is set once for the account: looking after sessions is pre-approved, and pipelines do not merge by themselves, until changed.

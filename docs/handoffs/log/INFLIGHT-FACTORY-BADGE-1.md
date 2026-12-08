@@ -6,8 +6,9 @@ so it collapsed to nothing and the fixed-width Factory badge spilled out of the 
 
 **Web (`web/src/lib/home/InFlight.svelte`)**
 
-- `.name` now wraps (`flex-wrap: wrap` and a 2 px row gap), so the Factory badge drops to the next line when the row is
-  too narrow rather than overflowing it. The name keeps its space and clips with an ellipsis as before.
+- The name, its Chat/Terminal mark and YOLO mark are one `.headline` item; the Factory badge is a sibling. `.name` wraps
+  (with a 2 px row gap), so when the row is too narrow the Factory badge drops to the next line while the mark stays
+  beside the clipped name. The name keeps its space and clips with an ellipsis as before.
 - `.badge.factory` is capped at `max-width: 100%` and ellipsizes, so an unusually long badge still cannot leave the
   row.
 
@@ -15,6 +16,8 @@ so it collapsed to nothing and the fixed-width Factory badge spilled out of the 
 
 - `web/tests/home-followups.e2e.mjs`: the Continue working row with a Factory session at 390 px keeps the badge's right
   edge clear of the state word and gives the title a non-zero width.
+- `web/tests/sessions.e2e.mjs` ("every list says whether a session is a chat or a terminal"): the Chat mark still sits
+  beside the clipped name at 1280 and 390 px.
 - Rendered the Continue working row at 390, 360 and 320 px: no badge/state overlap, no page sideways scroll.
 - `web/tests/home.e2e.mjs` (Continue working and the width/theme/target matrix) and `home-followups.e2e.mjs` pass;
   `npm test` (147 files) and `svelte-check` are clean.

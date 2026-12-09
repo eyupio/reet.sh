@@ -6,15 +6,16 @@ export type Suggestion = { text: string; label: string; kind: 'folder' | 'recent
 export type Folder = { name: string; hidden?: boolean }
 
 /** The path being typed as the last word of a command: the part up to its last slash, and the name begun after it.
- *  Null for an empty line, the command word itself, a dangling backslash, or an unquoted $ or glob in the last word.
- *  Quotes and backslashes are removed from dir and prefix, so quoted content is taken literally. */
+ *  Null for an empty line, the command word itself, a dangling backslash, or a $, glob or backtick the shell would
+ *  expand in the last word. Quotes and backslashes are removed from dir and prefix, so single-quoted content is literal. */
 export function pathToken(input: string): { head: string; dir: string; prefix: string } | null {
   let wordStart = -1, seenWord = false, quote = '', escaped = false, special = false
   for (let i = 0; i < input.length; i++) {
     const ch = input[i]
     if (escaped) { escaped = false; continue }
     if (quote === "'") { if (ch === "'") quote = ''; continue }
-    if (quote === '"') { if (ch === '"') quote = ''; else if (ch === '\\') escaped = true; continue }
+    // Double quotes still expand $ and run a backtick command; single quotes do not.
+    if (quote === '"') { if (ch === '"') quote = ''; else if (ch === '\\') escaped = true; else if (ch === '$' || ch === '`') special = true; continue }
     if (ch === '\\') { wordStart = wordStart < 0 ? i : wordStart; seenWord = true; escaped = true; continue }
     if (ch === "'" || ch === '"') { wordStart = wordStart < 0 ? i : wordStart; seenWord = true; quote = ch; continue }
     if (/\s/.test(ch)) { if (wordStart >= 0) wordStart = -1; special = false; continue }

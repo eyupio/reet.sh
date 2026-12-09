@@ -9,18 +9,23 @@ What changed.
 - `pathToken` in `web/src/lib/desks/commandBar.ts` now scans the whole line tracking single quotes, double quotes and
   backslashes, takes the last shell word (trailing whitespace is an empty final word), and returns its unquoted,
   unescaped `dir` and `prefix` with the `head` kept verbatim. It still returns null for an empty line, the command word
-  alone, a dangling backslash, or a `$`, `*`, `?` or backtick the shell would expand or glob in the last word: outside
-  quotes, and `$` or a backtick inside double quotes. Single-quoted content stays literal.
-- New `shellPath` quotes each path part with the existing single-quote rule and leaves a leading `~`, `.`, `..` and the
-  slashes bare. Suggestions use it instead of quoting only the last name, so the inserted text is one valid shell word
-  whatever quoting the person began with.
+  alone, a dangling backslash, or anything the shell would escape, expand or glob in the last word: `$`, `*`, `?` or a
+  backtick outside quotes; `$` or a backtick inside double quotes; and a double-quoted backslash before `$`, a backtick,
+  `"`, `\` or a newline. Single-quoted content stays literal, and a backslash before an ordinary character inside double
+  quotes is kept, as the shell keeps it.
+- New `shellPath` quotes each part of a typed path with the existing single-quote rule and leaves a leading `~` or
+  `~user`, `.`, `..` and the slashes bare, so the shell still expands them. A completed folder name is quoted with
+  `shellWord` instead, so a folder literally called `~` or `~user` is inserted as `'~'` and stays that folder. The
+  inserted text is one valid shell word whatever quoting the person began with.
 - `CommandBar.svelte`, `resolveDir`, the terminal and the PTY are untouched.
 
 Checked.
 
 - `web/src/lib/desks/commandBar.test.mjs`: new rows for quote/escape unwrapping, literal `$` inside single quotes, null
-  for a `$` or backtick the shell expands (unquoted or double-quoted), a glob or a dangling backslash, `shellPath`, and
-  completion for `cd 'my d`, `cd my\ d`, `echo "hi" && cd w` and `cd 'my docs'/w`.
+  for a `$` or backtick the shell expands (unquoted or double-quoted), a glob, a dangling backslash, and a double-quoted
+  backslash the shell or the parser must not drop; `shellPath`; completion for `cd 'my d`, `cd my\ d`, `echo "hi" && cd w`
+  and `cd 'my docs'/w`; and a folder named `~` or `~user` in the empty list, a typed folder list and under a typed `~/`
+  or `~user/`, where the typed tilde stays bare but the completed name is quoted.
 - `cd web && npm run check`: all 147 test files pass and `svelte-check` reports 0 errors and 0 warnings.
 
 Not checked.

@@ -33,6 +33,10 @@ Checked.
   command bar still completes folders and runs only on Enter, a plain line offers **Ask Gaffer to do this**, and the
   **Gaffer** button is enabled on a live pane.
 
+Review fix. Codex found that the Gaffer button was passed as the panel's return-focus opener, then disabled when the bar cleared
+the line, so closing the panel could not return focus to the bar. The command input, which stays enabled, is the opener
+now.
+
 Not done, not checked.
 
 - Not opened in a browser against a real desk and a live Gaffer provider. The chat's provider, approval and streaming

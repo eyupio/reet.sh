@@ -105,7 +105,8 @@
     const text = value.trim(), entry = $gafferChatEntry
     if (!text || off || !session || hasHiddenChars(text)) return
     if (!entry) { note = 'Gaffer is not ready yet. Try again in a moment.'; return }
-    entry(gafferButton ?? input!, undefined, text)
+    // Hand the field back as the opener: clearing the line disables the Gaffer button, so it cannot take focus back.
+    entry(input ?? gafferButton!, undefined, text)
     // The words are in the chat now, so the bar does not keep a line that Enter would run in the shell.
     value = ''; dismissed = true; note = ''
   }

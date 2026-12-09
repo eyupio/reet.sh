@@ -119,12 +119,12 @@
       inlineOpener = opener
       if (intent === 'followed') { followedOpen = true; return }
       open = true
-      // A Desk command bar hands over what was typed: it becomes the chat's draft for this session, ready to send.
+      // A Desk command bar opens this session's chat, and hands over what was typed when there is a line: it becomes the
+      // chat's draft, ready to send. Whether Commands is off is said once this chat's own permission has been read, so
+      // nothing stale from a chat looked at before is repeated here.
       const text = ask?.trim(), key = $gafferSessionContext?.id ?? ''
-      if (text && key) {
-        mode = 'session'; drafts[key] = text; handedOver = true
-        if (terminalOnly && terminalPermission?.mode === 'read') notice = 'Commands are off for this shell. Set Commands to Ask first to let Gaffer propose them.'
-      }
+      mode = 'session'
+      if (text && key) { drafts[key] = text; handedOver = true }
     }
     gafferChatEntry.set(entry)
     const arrival=new URL(location.href)

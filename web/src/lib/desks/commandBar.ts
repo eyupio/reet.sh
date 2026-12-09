@@ -73,7 +73,9 @@ export const shellPath = (path: string) => path.split('/')
 
 /** Up to `max` suggestions for what is in the bar. Empty: the next actions (cd into a folder here, then recent and saved
  *  commands). Typing: commands and folders that match, putting folders first for cd and explicit paths. A command
- *  with a hidden character (a line break, a control character) is never suggested: the bar runs what it shows. */
+ *  with a hidden character (a line break, a control character) is never suggested: the bar runs what it shows.
+ *  shortcut: folders only, and command names from what was run or saved, so a file name and a command never run before
+ *  complete nothing. Read the machine's files and its PATH when the bar is meant to replace the shell's own Tab. */
 export function suggest(input: string, from: { folders: Folder[]; parent?: boolean; recent: string[]; saved: string[] }, max = 12): Suggestion[] {
   const out: Suggestion[] = [], seen = new Set<string>()
   const add = (text: string, label: string, kind: Suggestion['kind']) => {
@@ -96,9 +98,8 @@ export function suggest(input: string, from: { folders: Folder[]; parent?: boole
     const matching = from.folders.filter(f => f.name.toLowerCase().startsWith(prefix) && (!f.hidden || prefix.startsWith('.')))
     // Keep real matches near the top without guessing the machine's case-sensitivity.
     matching.sort((a, b) => Number(b.name.startsWith(token.prefix)) - Number(a.name.startsWith(token.prefix)))
-    const limit = max
     for (const f of matching) {
-      if (out.length >= limit) break
+      if (out.length >= max) break
       add(`${token.head}${shellPath(token.dir)}${shellWord(f.name)}/`, `${f.name}/`, 'folder')
     }
   }

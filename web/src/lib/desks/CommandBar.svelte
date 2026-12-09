@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { TerminalActions } from '../terminal/TerminalPane.svelte'
   import { browseFolder, commandHistory, hasHiddenChars, savedCommands, type BrowseResult } from '../terminal/api'
-  import { gafferChatEntry } from '../gafferContext'
+  import { gafferChatEntry, gafferSessionContext } from '../gafferContext'
   import { askGaffer, pathToken, resolveDir, suggest } from './commandBar'
 
   // This field owns its text. The PTY can be running anything, so it is never read to guess a shell prompt.
@@ -43,14 +43,15 @@
   })
 
   // The folder whose folders are offered: the shell's own, or the one the path being typed names. A listing is kept for
-  // half a minute, so changing pane or typing costs the machine nothing more.
+  // half a minute, so changing pane or typing costs the machine nothing more. A ~ path typed before the home folder is
+  // known asks for the shell's own folder instead, which teaches the home folder so the next look completes ~ itself.
   const nonce = crypto.randomUUID(), KEEP = 30_000
   const kept = new Map<string, { at: number; result: BrowseResult }>()
   let listing = $state<{ key: string; result: BrowseResult } | null>(null)
   let homes = $state<Record<string, string>>({})
   const home = $derived(homes[agentId] ?? '')
   const token = $derived(pathToken(value))
-  const wanted = $derived(!focused || dismissed || composing || off || !agentId || !dir || (value.trim() && !token) ? '' : resolveDir(dir, home, token?.dir.startsWith('~') && !home ? '' : token?.dir ?? ''))
+  const wanted = $derived(!focused || dismissed || composing || off || !agentId || !dir || (value.trim() && !token) ? '' : resolveDir(dir, home, token?.dir.startsWith('~') && !home ? './' : token?.dir ?? ''))
   const key = $derived(`${agentId}\n${wanted}`)
   const folder = $derived(wanted && listing?.key === key ? listing.result : null)
   $effect(() => {
@@ -72,6 +73,9 @@
     return () => { clearTimeout(wait); life.abort() }
   })
 
+  // Gaffer takes a line only for the shell its chat has in scope: the words become that session's draft, so a mismatch
+  // would drop them. A row is an action among values here because it is the one thing the arrows and Tab can choose.
+  const askable = $derived(!!session && !!$gafferChatEntry && $gafferSessionContext?.id === session)
   const items = $derived.by(() => {
     if (off) return []
     const list = suggest(value, {
@@ -81,14 +85,22 @@
     })
     // Gaffer is the fallback when the shell has no completion to offer, which is what a plain-English line looks like.
     const ask = askGaffer(value)
-    return ask && list.length === 0 && $gafferChatEntry ? [ask] : list
+    return ask && list.length === 0 && askable ? [ask] : list
   })
   const open = $derived(focused && !dismissed && !composing && items.length > 0)
-  const canAsk = $derived(!!value.trim() && !off && !!session && !!$gafferChatEntry && !hasHiddenChars(value))
-  const selected = $derived(Math.max(0, items.findIndex(item => item.text === active)))
+  // Nothing looks chosen until the arrows choose a row, so Enter never takes a row nobody chose.
+  const selected = $derived(active === undefined ? -1 : Math.max(0, items.findIndex(item => item.text === active)))
+  // Nothing typed opens the chat for this shell; a typed line goes into its draft.
+  const canAsk = $derived(!off && askable && !hasHiddenChars(value))
+  const gafferTitle = $derived(off || (!session ? 'This pane has no saved session for Gaffer.' : !$gafferChatEntry ? 'Gaffer is not available here.' : !askable ? 'Gaffer is not ready for this shell yet.' : hasHiddenChars(value) ? 'This line has hidden characters, so it is not handed to Gaffer.' : value.trim() ? 'Hand this to Gaffer: turn it into commands, or do the job' : "Open Gaffer's chat for this shell"))
   $effect(() => { list?.children[selected]?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) })
 
   function edited() { active = undefined; dismissed = false; note = '' }
+  /** The row an arrow key moves to, from nothing chosen or from the chosen row. */
+  function step(dir: 1 | -1) {
+    const n = items.length
+    return items[selected < 0 ? (dir > 0 ? 0 : n - 1) : (selected + dir + n) % n].text
+  }
   function accept(index: number) {
     const item = items[index]
     if (!open || !item) return
@@ -100,13 +112,12 @@
     input?.focus()
     input?.setSelectionRange(value.length, value.length)
   }
-  /** Hand what is typed to Gaffer's chat for this shell; it becomes the chat's draft, ready to send. */
+  /** Open Gaffer's chat for this shell, handing it what is typed. It becomes the chat's draft, ready to send. */
   function askGafferHere() {
     const text = value.trim(), entry = $gafferChatEntry
-    if (!text || off || !session || hasHiddenChars(text)) return
-    if (!entry) { note = 'Gaffer is not ready yet. Try again in a moment.'; return }
+    if (!entry || off || !askable || hasHiddenChars(value)) return
     // Hand the field back as the opener: clearing the line disables the Gaffer button, so it cannot take focus back.
-    entry(input ?? gafferButton!, undefined, text)
+    entry(input ?? gafferButton!, undefined, text || undefined)
     // The words are in the chat now, so the bar does not keep a line that Enter would run in the shell.
     value = ''; dismissed = true; note = ''
   }
@@ -132,9 +143,11 @@
       if (event.key === 'ArrowDown' && dismissed) { event.preventDefault(); dismissed = false }
       return
     }
-    if (event.key === 'Tab') { event.preventDefault(); accept(selected) }
-    else if (event.key === 'ArrowDown') { event.preventDefault(); active = items[(selected + 1) % items.length].text }
-    else if (event.key === 'ArrowUp') { event.preventDefault(); active = items[(selected - 1 + items.length) % items.length].text }
+    // Tab inserts, as a shell does. Enter takes a row the arrows chose, and with no row chosen it runs the line.
+    if (event.key === 'Enter') { if (selected >= 0) { event.preventDefault(); accept(selected) } return }
+    if (event.key === 'Tab') { event.preventDefault(); accept(selected < 0 ? 0 : selected) }
+    else if (event.key === 'ArrowDown') { event.preventDefault(); active = step(1) }
+    else if (event.key === 'ArrowUp') { event.preventDefault(); active = step(-1) }
   }
 
   const kinds = { folder: 'Folder', recent: 'Recent', saved: 'Saved command', gaffer: 'Gaffer' }
@@ -144,12 +157,12 @@
   <label class="field" class:off={!!off}>
     <span class="mark" aria-hidden="true">›</span>
     <input bind:this={input} bind:value role="combobox" aria-label={`Command to run in ${name}`} aria-autocomplete="list" aria-expanded={open} aria-controls={open ? `${id}-list` : undefined}
-      aria-activedescendant={open ? `${id}-${selected}` : undefined} aria-describedby={note ? `${id}-note` : undefined}
+      aria-activedescendant={open && selected >= 0 ? `${id}-${selected}` : undefined} aria-describedby={note ? `${id}-note` : undefined}
       disabled={!!off} placeholder={off || `Run a command in ${name}`} maxlength="2000" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" onkeydown={keys}
       onfocus={() => { focused = true; dismissed = false }} onblur={() => { focused = false; composing = false }}
       oninput={edited} oncompositionstart={() => (composing = true)} oncompositionend={() => { composing = false; edited() }} />
   </label>
-  <button type="button" class="gaffer" bind:this={gafferButton} disabled={!canAsk} title={off || (!session ? 'This pane has no saved session for Gaffer.' : !$gafferChatEntry ? 'Gaffer is not available here.' : hasHiddenChars(value) ? 'This line has hidden characters, so it is not handed to Gaffer.' : 'Hand this to Gaffer: turn it into commands, or do the job')} onclick={askGafferHere}>Gaffer</button>
+  <button type="button" class="gaffer" bind:this={gafferButton} disabled={!canAsk} title={gafferTitle} onclick={askGafferHere}>Gaffer</button>
   <button type="submit" class="run" disabled={!!off || !value.trim()} title="Type it into this shell and press Enter">Run</button>
   {#if open}
     <div class="popup">

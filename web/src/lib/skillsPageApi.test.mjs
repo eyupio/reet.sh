@@ -65,3 +65,11 @@ test('setSkillStatus names the tab the person is on, when given', async () => {
 
 // The page asking again after a refused Delete, single and bulk, once a flag, is driven through the page in
 // tests/skills-prune.e2e.mjs (its delete sections check each post's flags).
+
+test('a request that never gets an answer reads as a plain sentence and is still a TypeError', async () => {
+  globalThis.fetch = async () => { throw new TypeError('Load failed') }
+  await assert.rejects(api.deleteSkills(['a']), e => e instanceof TypeError && e instanceof api.NetworkError && e.message === "Couldn't reach reet. Check your connection and try again.")
+  const aborted = new DOMException('aborted', 'AbortError')
+  globalThis.fetch = async () => { throw aborted }
+  await assert.rejects(api.deleteSkills(['a']), e => e === aborted)
+})

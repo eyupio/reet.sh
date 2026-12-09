@@ -40,10 +40,10 @@
   .instance strong { display: block; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
   .instance div > span { display: block; font-size: 14px; color: var(--muted); margin-top: 2px; }
   .instance > svg { flex: none; width: 16px; height: 16px; color: var(--muted); }
-  h1 { margin: 0; font: 600 clamp(28px, 3vw, 34px)/1.15 var(--serif); letter-spacing: -0.03em; }
-  .lede { margin: 12px 0 0; color: var(--muted); max-width: 40ch; font-size: 14px; line-height: 1.7; }
+  h1 { margin: 0; font: 600 clamp(28px, 3vw, 34px)/1.15 var(--serif); letter-spacing: -0.03em; overflow-wrap: anywhere; }
+  .lede { margin: 12px 0 0; color: var(--muted); max-width: 40ch; overflow-wrap: anywhere; font-size: 14px; line-height: 1.7; }
   @media (max-width: 760px) {
-    .auth { grid-template-columns: 1fr; max-width: 490px; gap: 0; }
+    .auth { grid-template-columns: minmax(0, 1fr); max-width: 490px; gap: 0; }
     .intro { display: none; }
     .eyebrow { font-size: 14px; margin-bottom: 16px; }
     .headline { font-size: 44px; }

@@ -90,5 +90,5 @@
   label { font-weight: 600; font-size: 0.9rem; }
   input:not(.vh) { width: 100%; }
   .submit { width: 100%; margin-top: 4px; }
-  .error { margin: 0; color: var(--bad); font-size: 0.9rem; }
+  .error { margin: 0; color: var(--bad); font-size: 0.9rem; overflow-wrap: anywhere; }
 </style>

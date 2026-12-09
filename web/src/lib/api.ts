@@ -151,6 +151,14 @@ export class UnauthorizedError extends Error {
   }
 }
 
+/** The request never got an answer: offline, the server down, or the connection dropped. */
+export class NetworkError extends TypeError {
+  constructor() {
+    super("Couldn't reach reet. Check your connection and try again.")
+    this.name = 'NetworkError'
+  }
+}
+
 /**
  * The server refused the request. The message is its own text (or the status line when it sent none), exactly as
  * before, so callers that read e.message are unchanged; status lets a caller tell one refusal from another.
@@ -234,6 +242,10 @@ export async function req(path: string, init: RequestInit = {}, quiet = false): 
   let res: Response
   try {
     res = await fetch(path, { ...init, headers })
+  } catch (e) {
+    // The browser's own wording differs by engine ("Failed to fetch", "Load failed", "NetworkError when attempting to fetch
+    // resource") and reads as a fault in reet. Still a TypeError, so callers that tell "never arrived" apart keep working.
+    throw e instanceof TypeError ? new NetworkError() : e
   } finally {
     end()
   }

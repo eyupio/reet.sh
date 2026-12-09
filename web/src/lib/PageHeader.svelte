@@ -41,14 +41,15 @@
 <style>
   .page-head { margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--line-soft); }
   .page-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px 24px; }
-  .copy { min-width: 0; }
+  /* In the stacked header (align-items: flex-start) an item is as wide as its longest word unless it is capped. */
+  .copy { min-width: 0; max-width: 100%; }
   .group { margin: 0; color: var(--muted); font: 400 0.875rem/1.4 var(--mono); letter-spacing: 0.01em; overflow-wrap: anywhere; }
   /* The parent link is a 44px target: padding gives the height and width, and the negative margin hands it back so the label does not move. */
   .group a { position: relative; display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; margin: -13px -8px; border-radius: 6px; color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 55%, transparent); text-underline-offset: 3px; }
   .group a:hover { color: var(--ink); text-decoration-color: currentColor; }
   .group a:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; color: var(--ink); }
   h1 { margin: 4px 0 6px; font: 600 1.9rem/1.15 var(--serif); letter-spacing: -0.02em; overflow-wrap: anywhere; }
-  .lede { margin: 0; color: var(--muted); max-width: 66ch; font-size: 0.875rem; line-height: 1.55; }
+  .lede { margin: 0; color: var(--muted); max-width: 66ch; overflow-wrap: anywhere; font-size: 0.875rem; line-height: 1.55; }
   .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; }
   /* The row sits above the header's hairline, so it brings no rule or spacing of its own. */

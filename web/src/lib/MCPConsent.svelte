@@ -37,7 +37,7 @@
 </section>
 
 <style>
-  .consent { max-width: 640px; margin: clamp(24px, 6vw, 64px) auto; padding: clamp(24px, 4vw, 40px); border: 1px solid var(--line); background: var(--card); border-radius: 16px; }
+  .consent { overflow-wrap: anywhere; max-width: 640px; margin: clamp(24px, 6vw, 64px) auto; padding: clamp(24px, 4vw, 40px); border: 1px solid var(--line); background: var(--card); border-radius: 16px; }
   .eyebrow { margin: 0; color: var(--accent-text); font: 500 14px/1.5 var(--mono); letter-spacing: 0.01em; }
   h1 { font: 600 clamp(1.8rem, 4vw, 2.4rem)/1.15 var(--serif); letter-spacing: -0.03em; margin: 12px 0 16px; overflow-wrap: anywhere; }
   p { line-height: 1.65; }

@@ -2,7 +2,7 @@
 const GENERIC_ERROR = 'Something went wrong. Try again.'
 const NETWORK_ERROR = "Couldn't reach reet. Check your connection and try again."
 // The only errors whose message is the server's own words: what req throws.
-const SERVER_VOICED = new Set(['Error', 'ApiError', 'UnauthorizedError'])
+const SERVER_VOICED = new Set(['Error', 'ApiError', 'UnauthorizedError', 'NetworkError'])
 // What fetch throws when no response arrives (Chromium, Firefox and Safari word it differently). Any other
 // TypeError is a fault in our own code and must not be blamed on the connection.
 const FETCH_FAILED = /^(Failed to fetch|NetworkError|Load failed|Network request failed)/i

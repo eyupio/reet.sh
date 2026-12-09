@@ -179,7 +179,8 @@
   const listId = listMatch ? Number(listMatch[1]) : 0
   const publicMatch = location.pathname.match(/^\/l\/([^/]+)\/?$/)
   const isPublicList = publicMatch !== null
-  const publicSlug = publicMatch ? decodeURIComponent(publicMatch[1]) : ''
+  // A malformed escape in a link (/l/%E0) is read as it stands, so the page says the list is not there instead of failing to start.
+  const publicSlug = publicMatch ? (() => { try { return decodeURIComponent(publicMatch[1]) } catch { return publicMatch[1] } })() : ''
   const joinToken = new URLSearchParams(location.search).get('token') ?? ''
   const signedIn = $derived(token !== '')
   const authenticated = $derived(authMode === 'none' || (authMode === 'token' && token !== '') || (authMode === 'accounts' && currentUser !== null))

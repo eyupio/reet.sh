@@ -127,7 +127,8 @@
   .mark.lead { background: var(--accent); color: var(--accent-ink); }
   @media (prefers-reduced-motion: no-preference) { .mark { transition: filter 0.2s; } }
   .mark:hover { filter: brightness(1.12); }
-  .mark h2 { margin: 0; min-width: 0; overflow: hidden; font: 600 1.05rem/1.2 var(--sans); white-space: nowrap; text-overflow: ellipsis; }
+  /* Positioned, so the hidden "(opens skills.sh)" label sits inside the clipped title and cannot widen the page after a long name. */
+  .mark h2 { position: relative; margin: 0; min-width: 0; overflow: hidden; font: 600 1.05rem/1.2 var(--sans); white-space: nowrap; text-overflow: ellipsis; }
   /* The whole ribbon's height is the tap target. */
   .mark h2 a { display: block; overflow: hidden; text-overflow: ellipsis; line-height: 48px; color: inherit; text-decoration: none; }
   .mark h2 a:hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -136,8 +137,8 @@
   .source { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
   .source code { overflow-wrap: anywhere; }
   .adoption { flex: none; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .desc { margin: 0; color: var(--ink-soft); max-width: 64ch; font-size: 0.95rem; }
-  .note { margin: 0; max-width: 64ch; padding: 10px 14px; border-radius: 10px; background: var(--card); color: var(--ink); font: 0.95rem/1.5 var(--serif); white-space: pre-wrap; }
+  .desc { margin: 0; color: var(--ink-soft); max-width: 64ch; overflow-wrap: anywhere; font-size: 0.95rem; }
+  .note { margin: 0; max-width: 64ch; overflow-wrap: anywhere; padding: 10px 14px; border-radius: 10px; background: var(--card); color: var(--ink); font: 0.95rem/1.5 var(--serif); white-space: pre-wrap; }
   .note span { display: block; margin-bottom: 2px; color: var(--muted); font: 0.875rem var(--sans); }
   .command { display: flex; align-items: flex-start; gap: 8px; max-width: 760px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-sunk); }
   .command code { flex: 1; min-width: 0; font-size: 0.875rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }

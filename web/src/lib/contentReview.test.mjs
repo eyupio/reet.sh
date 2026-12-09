@@ -17,6 +17,7 @@ test('readable failures keep the server message without exposing browser errors 
  assert.equal(describeError(new Error('This skill changed. Refresh and try again.')),'This skill changed. Refresh and try again.')
  assert.equal(describeError(new TypeError('Failed to fetch')),"Couldn't reach reet. Check your connection and try again.")
  for(const error of [new SyntaxError('Unexpected token <'),new TypeError('bad code'),'500 Internal Server Error','Error: bad\nat file.js:1:2','x'.repeat(301),null])assert.equal(describeError(error),'Something went wrong. Try again.')
+ assert.equal(describeError({name:'NetworkError',message:"Couldn't reach reet. Check your connection and try again."}),"Couldn't reach reet. Check your connection and try again.")
  assert.ok(isSignedOut({name:'UnauthorizedError'}));assert.ok(!isSignedOut(new Error('401')))
  assert.match(SIGNED_OUT,/Sign in again/)
 })

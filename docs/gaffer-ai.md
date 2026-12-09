@@ -89,6 +89,16 @@ available session workspaces. Unavailable sessions stay listed for removal,
 including companions whose worker session has been archived. Archiving worker history does not silently delete
 your Gaffer messages; the saved-chat cleanup remains available.
 
+### From a Desk's command bar
+
+A desk's command bar can hand what you typed to Gaffer instead of running it in the shell. Choose **Gaffer** beside
+**Run**, or **Ask Gaffer to do this** in the suggestion list, and the words become Gaffer's chat draft for that shell.
+Send them and Gaffer can turn a plain-English request such as "clear some space" into commands, or work through a small
+job. The chat's **Commands** control decides what it may propose: **Off** talks it through, **Ask first** proposes each
+command for your approval, and **Allow** runs them without asking. A pane with no live shell or no saved session cannot
+hand anything over. An open desk shows no floating **Ask Gaffer** button, so nothing covers a terminal; the command bar
+opens the panel instead. Gaffer's chat for a raw terminal has no worker history, follow goal or merge path.
+
 ## Ask the working model to act
 
 In a structured session, open **Chat options → Advanced session controls → Worker messages**. Allow Gaffer to

@@ -552,6 +552,10 @@ async function commandBarPart() {
   await field.press('ArrowDown')
   await expect(labels).toHaveText(['git status'])
   expect(sent('sess-deploy')).toBe('')
+  // A plain-English line the shell cannot complete is offered to Gaffer instead.
+  await field.fill('clear some space')
+  await expect(labels).toHaveText(['Ask Gaffer to do this'])
+  await expect(bar.getByRole('button', { name: 'Gaffer' })).toBeEnabled()
   await field.fill('')
   await field.pressSequentially('cd w')
   await expect(labels).toHaveText(['web/'])

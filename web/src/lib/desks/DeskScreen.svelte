@@ -10,6 +10,7 @@
   import { createTerminal, endTerminal, listFolderProjects, markSessionSeen, renameTerminal, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, TerminalError, terminalClosed, validTerminalTitle, type FolderProject, type HealthResponse, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { clearedOnView } from '../attention'
   import { signalAttentionChanged } from '../attentionSignal'
+  import { gafferSessionContext } from '../gafferContext'
   import { continuationFor } from '../sessions'
   import { getDesk, patchDesk, reopenPane, StaleDesk, type Desk, type DeskSummary } from './api'
   import { agentName, dirLabel, isRunning, PANE_CARDS, paneState, reopenable, type PaneActionKind, type PaneFailure } from './paneState'
@@ -958,6 +959,15 @@
   let barTyping = $state(false)
   let commandBar = $state<CommandBar>()
   const activeSession = $derived(activePane?.session ? sessionById.get(activePane.session) : undefined)
+  // Gaffer's chat follows the focused raw terminal, so the command bar can hand it what was typed. A desk pane that is
+  // open as an agent chat has no terminal for Gaffer here, and says so with no scope.
+  $effect(() => {
+    const s = activeSession, pane = activePane
+    if (!s || !pane || s.structured) { gafferSessionContext.set(null); return }
+    const context = { id: s.id, title: paneName(pane), structured: false, model: '', tool: '' }
+    gafferSessionContext.set(context)
+    return () => gafferSessionContext.update(value => value === context ? null : value)
+  })
   $effect(() => { document.documentElement.toggleAttribute('data-desk-typing', typing); return () => document.documentElement.removeAttribute('data-desk-typing') })
 
   // The Keys list.

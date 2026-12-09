@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { TerminalActions } from '../terminal/TerminalPane.svelte'
   import { browseFolder, commandHistory, hasHiddenChars, savedCommands, type BrowseResult } from '../terminal/api'
-  import { pathToken, resolveDir, suggest } from './commandBar'
+  import { gafferChatEntry } from '../gafferContext'
+  import { askGaffer, pathToken, resolveDir, suggest } from './commandBar'
 
   // This field owns its text. The PTY can be running anything, so it is never read to guess a shell prompt.
   let { name, actions, session = '', agentId = '', dir = '', shell = false, history = false }: {
@@ -22,7 +23,7 @@
   } = $props()
 
   const id = $props.id()
-  let input = $state<HTMLInputElement>(), list = $state<HTMLElement>()
+  let input = $state<HTMLInputElement>(), list = $state<HTMLElement>(), gafferButton = $state<HTMLButtonElement>()
   let value = $state(''), active = $state<string>(), note = $state('')
   let focused = $state(false), dismissed = $state(false), composing = $state(false)
   export function focus() { input?.focus() }
@@ -71,12 +72,19 @@
     return () => { clearTimeout(wait); life.abort() }
   })
 
-  const items = $derived(off ? [] : suggest(value, {
-    folders: token?.dir.startsWith('~') && !home ? [] : folder?.entries ?? [],
-    parent: !!folder && folder.parent !== folder.path,
-    recent: [...ran, ...read], saved,
-  }))
+  const items = $derived.by(() => {
+    if (off) return []
+    const list = suggest(value, {
+      folders: token?.dir.startsWith('~') && !home ? [] : folder?.entries ?? [],
+      parent: !!folder && folder.parent !== folder.path,
+      recent: [...ran, ...read], saved,
+    })
+    // Gaffer is the fallback when the shell has no completion to offer, which is what a plain-English line looks like.
+    const ask = askGaffer(value)
+    return ask && list.length === 0 && $gafferChatEntry ? [ask] : list
+  })
   const open = $derived(focused && !dismissed && !composing && items.length > 0)
+  const canAsk = $derived(!!value.trim() && !off && !!session && !!$gafferChatEntry && !hasHiddenChars(value))
   const selected = $derived(Math.max(0, items.findIndex(item => item.text === active)))
   $effect(() => { list?.children[selected]?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) })
 
@@ -84,12 +92,22 @@
   function accept(index: number) {
     const item = items[index]
     if (!open || !item) return
+    if (item.kind === 'gaffer') { askGafferHere(); return }
     value = item.text
     edited()
     // A folder can be continued immediately; a complete command waits for Run.
     dismissed = item.kind !== 'folder'
     input?.focus()
     input?.setSelectionRange(value.length, value.length)
+  }
+  /** Hand what is typed to Gaffer's chat for this shell; it becomes the chat's draft, ready to send. */
+  function askGafferHere() {
+    const text = value.trim(), entry = $gafferChatEntry
+    if (!text || off || !session || hasHiddenChars(text)) return
+    if (!entry) { note = 'Gaffer is not ready yet. Try again in a moment.'; return }
+    entry(gafferButton ?? input!, undefined, text)
+    // The words are in the chat now, so the bar does not keep a line that Enter would run in the shell.
+    value = ''; dismissed = true; note = ''
   }
   function run(event: SubmitEvent) {
     event.preventDefault()
@@ -118,7 +136,7 @@
     else if (event.key === 'ArrowUp') { event.preventDefault(); active = items[(selected - 1 + items.length) % items.length].text }
   }
 
-  const kinds = { folder: 'Folder', recent: 'Recent', saved: 'Saved command' }
+  const kinds = { folder: 'Folder', recent: 'Recent', saved: 'Saved command', gaffer: 'Gaffer' }
 </script>
 
 <form class="cbar" aria-label={`Command bar for ${name}`} onsubmit={run}>
@@ -130,6 +148,7 @@
       onfocus={() => { focused = true; dismissed = false }} onblur={() => { focused = false; composing = false }}
       oninput={edited} oncompositionstart={() => (composing = true)} oncompositionend={() => { composing = false; edited() }} />
   </label>
+  <button type="button" class="gaffer" bind:this={gafferButton} disabled={!canAsk} title={off || (!session ? 'This pane has no saved session for Gaffer.' : !$gafferChatEntry ? 'Gaffer is not available here.' : hasHiddenChars(value) ? 'This line has hidden characters, so it is not handed to Gaffer.' : 'Hand this to Gaffer: turn it into commands, or do the job')} onclick={askGafferHere}>Gaffer</button>
   <button type="submit" class="run" disabled={!!off || !value.trim()} title="Type it into this shell and press Enter">Run</button>
   {#if open}
     <div class="popup">
@@ -169,12 +188,13 @@
   .source { flex: none; }
   .keys { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 5px 8px 2px; margin-top: 3px; border-top: 1px solid var(--line-soft); }
   kbd { padding: 0 3px; border: 1px solid var(--line-strong); border-radius: 3px; }
-  .run { flex: none; min-height: 32px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer; }
-  .run:hover:not(:disabled) { border-color: var(--accent-text); background: var(--tint); }
-  .run:disabled { opacity: 0.45; cursor: default; }
+  .run, .gaffer { flex: none; min-height: 32px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer; }
+  .run:hover:not(:disabled), .gaffer:hover:not(:disabled) { border-color: var(--accent-text); background: var(--tint); }
+  .run:disabled, .gaffer:disabled { opacity: 0.45; cursor: default; }
+  .gaffer { color: var(--accent-text); }
   .note { flex: 1 0 100%; margin: 0; padding: 0 2px 2px; color: var(--bad); }
   .cbar:has(.note) { flex-wrap: wrap; }
-  @media (pointer: coarse) { .field, .opt, .run { min-height: 44px; } .field input { font-size: 16px; } .keys { display: none; } }
+  @media (pointer: coarse) { .field, .opt, .run, .gaffer { min-height: 44px; } .field input { font-size: 16px; } .keys { display: none; } }
   @media (prefers-reduced-motion: no-preference) {
     .popup { animation: arrive 110ms cubic-bezier(.16, 1, .3, 1) both; }
     @keyframes arrive { from { transform: translateY(3px); opacity: .8; } }

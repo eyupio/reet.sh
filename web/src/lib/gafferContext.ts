@@ -6,6 +6,8 @@ export type GafferSessionContext = { id: string; title: string; structured: bool
 export const gafferSessionContext = writable<GafferSessionContext | null>(null)
 
 // The companion owns its conversation; the worker exposes only a nearby entry point.
-export const gafferChatEntry = writable<((opener: HTMLElement, intent?: 'followed') => void) | null>(null)
+// `ask` puts words in the composer for the session in scope: the Desk command bar hands a typed instruction over this way.
+export type GafferChatEntry = (opener: HTMLElement, intent?: 'followed', ask?: string) => void
+export const gafferChatEntry = writable<GafferChatEntry | null>(null)
 // Refresh read-only summaries after an explicit goal change. This grants no access.
 export const GAFFER_GOALS_CHANGED = 'reet:gaffer-goals-changed'

@@ -44,11 +44,31 @@ test('the row is capped', () => {
 })
 
 test('the path being typed', () => {
+  assert.equal(c.pathToken(''), null)
   assert.equal(c.pathToken('cd'), null)
   assert.deepEqual(c.pathToken('cd '), { head: 'cd ', dir: '', prefix: '' })
   assert.deepEqual(c.pathToken('cd web/sr'), { head: 'cd ', dir: 'web/', prefix: 'sr' })
-  assert.equal(c.pathToken("cd 'my d"), null)
+  assert.deepEqual(c.pathToken("cd 'my d"), { head: 'cd ', dir: '', prefix: 'my d' })
   assert.equal(c.pathToken('echo $HO'), null)
+})
+
+test('quotes and escapes are unwrapped, and quoted content is literal', () => {
+  assert.deepEqual(c.pathToken("cd 'my docs'/w"), { head: 'cd ', dir: 'my docs/', prefix: 'w' })
+  assert.deepEqual(c.pathToken('cd my\\ docs/w'), { head: 'cd ', dir: 'my docs/', prefix: 'w' })
+  assert.deepEqual(c.pathToken('echo "hi" && cd w'), { head: 'echo "hi" && cd ', dir: '', prefix: 'w' })
+  assert.deepEqual(c.pathToken('echo "$HOME" && cd w'), { head: 'echo "$HOME" && cd ', dir: '', prefix: 'w' }, 'an earlier expanded argument does not disable the last word')
+  assert.deepEqual(c.pathToken('cd "my d'), { head: 'cd ', dir: '', prefix: 'my d' })
+  assert.deepEqual(c.pathToken("echo '$HOME'"), { head: 'echo ', dir: '', prefix: '$HOME' }, 'single quotes are literal')
+  assert.equal(c.pathToken('echo "$HOME"'), null, 'double quotes still expand $')
+  assert.equal(c.pathToken('cd "$HO'), null)
+  assert.equal(c.pathToken('cd "a`b'), null)
+  assert.deepEqual(c.pathToken('cd "a\\ b'), { head: 'cd ', dir: '', prefix: 'a\\ b' }, 'a backslash before an ordinary character is kept')
+  assert.equal(c.pathToken('cd "a\\"b'), null, 'an escaped double quote is not modelled')
+  assert.equal(c.pathToken('cd "a\\$b'), null)
+  assert.equal(c.pathToken('cd "a\\'), null, 'a dangling double-quoted backslash is not completed')
+  assert.equal(c.pathToken('cd foo\\'), null, 'a dangling backslash is not completed')
+  assert.equal(c.pathToken('cd $HO'), null)
+  assert.equal(c.pathToken('cd *.t'), null)
 })
 
 test('the folder a typed path names', () => {
@@ -66,6 +86,41 @@ test('a name as one shell word', () => {
   assert.equal(c.shellWord('web'), 'web')
   assert.equal(c.shellWord('my docs'), "'my docs'")
   assert.equal(c.shellWord("it's"), "'it'\\''s'")
+})
+
+test('a path as one shell word leaves ~ . .. and the slashes bare', () => {
+  assert.equal(c.shellPath('my docs/work'), "'my docs'/work")
+  assert.equal(c.shellPath('~/x y/'), "~/'x y'/")
+  assert.equal(c.shellPath('~user/x'), '~user/x', 'a typed ~user stays bare for the shell to expand')
+  assert.equal(c.shellPath('./a/../b'), './a/../b')
+  assert.equal(c.shellPath("it's"), "'it'\\''s'")
+})
+
+test('a folder the shell would tilde-expand is completed as a literal name', () => {
+  const named = { folders: [{ name: '~' }, { name: '~user' }, { name: 'web' }], parent: false, recent: [], saved: [] }
+  assert.deepEqual(texts(c.suggest('', named)), ["cd '~'/", "cd '~user'/", 'cd web/'])
+  assert.deepEqual(texts(c.suggest('cd ', named)), ["cd '~'/", "cd '~user'/", 'cd web/'])
+  assert.deepEqual(texts(c.suggest('ls src/', named)), ["ls src/'~'/", "ls src/'~user'/", 'ls src/web/'])
+})
+
+test('a typed ~ stays bare but a completed folder name under it is literal', () => {
+  const named = { folders: [{ name: '~' }, { name: 'web' }], parent: false, recent: [], saved: [] }
+  assert.deepEqual(texts(c.suggest('cd ~/', named)), ["cd ~/'~'/", 'cd ~/web/'])
+  assert.deepEqual(texts(c.suggest('cd ~user/', named)), ["cd ~user/'~'/", 'cd ~user/web/'])
+})
+
+test('a quoted leading tilde stays a literal folder when drilled into', () => {
+  const named = { folders: [{ name: '~' }, { name: 'web' }], parent: false, recent: [], saved: [] }
+  assert.deepEqual(c.pathToken("cd '~'/"), { head: 'cd ', dir: './~/', prefix: '' })
+  assert.equal(c.resolveDir('/home/me/code', '/home/me', './~/'), '/home/me/code/~', 'not the home folder')
+  assert.deepEqual(texts(c.suggest("cd '~'/", named)), ["cd ./'~'/'~'/", "cd ./'~'/web/"])
+})
+
+test('a quoted or escaped folder completes and drills in as one valid shell word', () => {
+  assert.deepEqual(texts(c.suggest("cd 'my d", from)), ["cd 'my docs'/"])
+  assert.deepEqual(texts(c.suggest('cd my\\ d', from)), ["cd 'my docs'/"])
+  assert.deepEqual(texts(c.suggest('echo "hi" && cd w', from)), ['echo "hi" && cd web/', 'echo "hi" && cd Worktrees/'])
+  assert.deepEqual(texts(c.suggest("cd 'my docs'/w", from)), ["cd 'my docs'/web/", "cd 'my docs'/Worktrees/"])
 })
 
 test('exact-case folders lead and generic arguments leave space for real commands', () => {

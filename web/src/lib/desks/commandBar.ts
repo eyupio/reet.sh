@@ -6,13 +6,45 @@ export type Suggestion = { text: string; label: string; kind: 'folder' | 'recent
 export type Folder = { name: string; hidden?: boolean }
 
 /** The path being typed as the last word of a command: the part up to its last slash, and the name begun after it.
- *  Null for the command word itself.
- *  shortcut: a line with a quote or backslash, or a word with $ or a glob, is not completed, upgrade when people ask for it. */
+ *  Null for an empty line, the command word itself, a dangling backslash, or a $, glob or backtick the shell would
+ *  expand in the last word, and for shell escaping inside double quotes. Quotes and backslashes are removed from dir
+ *  and prefix, so single-quoted content is literal; a backslash that the shell keeps inside double quotes is kept. */
 export function pathToken(input: string): { head: string; dir: string; prefix: string } | null {
-  const m = /^(\s*\S+\s+(?:.*\s)?)(\S*)$/.exec(input)
-  if (!m || /['"\\]/.test(input) || /[$*?`]/.test(m[2])) return null
-  const cut = m[2].lastIndexOf('/') + 1
-  return { head: m[1], dir: m[2].slice(0, cut), prefix: m[2].slice(cut) }
+  let wordStart = -1, seenWord = false, quote = '', escaped = false, special = false, bad = false
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]
+    if (escaped) { escaped = false; continue }
+    if (quote === "'") { if (ch === "'") quote = ''; continue }
+    // Inside double quotes $ and a backtick still expand, and a backslash is only special before $ ` " \ or a newline.
+    if (quote === '"') {
+      if (ch === '"') quote = ''
+      else if (ch === '\\') { if (i + 1 >= input.length || '$`"\\\n'.includes(input[i + 1])) bad = true }
+      else if (ch === '$' || ch === '`') bad = true
+      continue
+    }
+    if (ch === '\\') { wordStart = wordStart < 0 ? i : wordStart; seenWord = true; escaped = true; continue }
+    if (ch === "'" || ch === '"') { wordStart = wordStart < 0 ? i : wordStart; seenWord = true; quote = ch; continue }
+    if (/\s/.test(ch)) { if (wordStart >= 0) wordStart = -1; special = false; bad = false; continue }
+    wordStart = wordStart < 0 ? i : wordStart; seenWord = true
+    if ('$*?`'.includes(ch)) special = true
+  }
+  if (escaped || bad || !seenWord) return null
+  if (wordStart < 0) wordStart = input.length
+  const head = input.slice(0, wordStart)
+  if (!head.trim() || special) return null
+  let word = '', q = '', lit = false
+  for (const ch of input.slice(wordStart)) {
+    if (lit) { word += ch; lit = false }
+    else if (q === "'") { if (ch === "'") q = ''; else word += ch }
+    else if (q === '"') { if (ch === '"') q = ''; else word += ch }
+    else if (ch === '\\') lit = true
+    else if (ch === "'" || ch === '"') q = ch
+    else word += ch
+  }
+  // A leading ~ that was quoted or escaped is a literal folder name, not home: keep it from resolving or expanding as ~.
+  if (word.startsWith('~') && input[wordStart] !== '~') word = `./${word}`
+  const cut = word.lastIndexOf('/') + 1
+  return { head, dir: word.slice(0, cut), prefix: word.slice(cut) }
 }
 
 /** The folder a typed path part names, from the shell's folder: absolute, ~ for home, or relative with . and .. */
@@ -28,6 +60,12 @@ export function resolveDir(base: string, home: string, dir: string): string {
 
 /** A file name as one shell word. */
 export const shellWord = (name: string) => /^[\w@%+=:,.-]+$/.test(name) ? name : `'${name.replaceAll("'", "'\\''")}'`
+
+/** A typed path as one shell word: each part quoted as needed, with a leading ~ or ~user and . and .. left bare so the
+ *  shell still expands them. A folder name is quoted with shellWord instead, so a folder literally called ~ stays literal. */
+export const shellPath = (path: string) => path.split('/')
+  .map((part, i) => part === '' || part === '.' || part === '..' || (i === 0 && part.startsWith('~')) ? part : shellWord(part))
+  .join('/')
 
 /** Up to `max` suggestions for what is in the bar. Empty: the next actions (cd into a folder here, then recent and saved
  *  commands). Typing: commands and folders that match, putting folders first for cd and explicit paths. A command
@@ -57,7 +95,7 @@ export function suggest(input: string, from: { folders: Folder[]; parent?: boole
     const limit = max
     for (const f of matching) {
       if (out.length >= limit) break
-      add(`${token.head}${token.dir}${shellWord(f.name)}/`, `${f.name}/`, 'folder')
+      add(`${token.head}${shellPath(token.dir)}${shellWord(f.name)}/`, `${f.name}/`, 'folder')
     }
   }
   if (pathsFirst) commands()

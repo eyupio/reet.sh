@@ -2,8 +2,12 @@
 // ran or saved. Pure, so it is tested without a browser. Nothing here runs anything.
 import { hasHiddenChars } from '../terminal/api'
 
-export type Suggestion = { text: string; label: string; kind: 'folder' | 'recent' | 'saved' }
+export type Suggestion = { text: string; label: string; kind: 'folder' | 'recent' | 'saved' | 'gaffer' }
 export type Folder = { name: string; hidden?: boolean }
+
+/** The hand-off row: whatever is typed can be given to Gaffer instead of run by the shell. Null for an empty line or
+ *  one with a hidden character. */
+export const askGaffer = (input: string): Suggestion | null => input.trim() && !hasHiddenChars(input) ? { text: input.trim(), label: 'Ask Gaffer to do this', kind: 'gaffer' } : null
 
 /** The path being typed as the last word of a command: the part up to its last slash, and the name begun after it.
  *  Null for an empty line, the command word itself, a dangling backslash, or a $, glob or backtick the shell would

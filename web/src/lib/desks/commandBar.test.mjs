@@ -130,3 +130,11 @@ test('exact-case folders lead and generic arguments leave space for real command
   assert.equal(result[0].text, 'git status')
   assert.equal(result.filter(item => item.kind === 'folder').length, 11)
 })
+
+test('the typed line can be handed to Gaffer, and an empty bar offers nothing to hand over', () => {
+  assert.equal(c.askGaffer(''), null)
+  assert.equal(c.askGaffer('   '), null)
+  assert.equal(c.askGaffer('clear\u0007space'), null, 'a hidden character is never handed over')
+  assert.deepEqual(c.askGaffer('  clear some space in /var  '), { text: 'clear some space in /var', label: 'Ask Gaffer to do this', kind: 'gaffer' })
+  assert.equal(c.askGaffer('df -h').kind, 'gaffer', 'a command-looking line can be handed over too')
+})

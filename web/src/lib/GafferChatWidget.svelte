@@ -26,7 +26,7 @@
   import { formatWhen } from './time'
   import { toolName } from './agentLaunch'
 
-  let { userId, onerror, timeZone = '', dateFormat = 'locale' }: { userId: number; onerror?: (e: unknown) => void; timeZone?: string; dateFormat?: string } = $props()
+  let { userId, onerror, timeZone = '', dateFormat = 'locale', hideLauncher = false }: { userId: number; onerror?: (e: unknown) => void; timeZone?: string; dateFormat?: string; /** An open desk has no floating button over its terminal: the command bar opens Gaffer instead. */ hideLauncher?: boolean } = $props()
   const contextDescriptionId = $props.id()
   const composeHelpId = `${contextDescriptionId}-keys`
   let historyOpen = $state(false), optionsOpen = $state(false), workerOpen = $state(false), goalOpen=$state(false), relay = $state(false)
@@ -42,7 +42,6 @@
   // launcher can first be seen. Waiting for onMount left a frame where the panel overlapped the workspace.
   const savedGafferLayout=(()=>{try{return readGafferLayout(localStorage.getItem(`reet.gaffer.layout.${userId}`))}catch{return readGafferLayout(null)}})()
   let panelSize=$state<GafferPanelSize>(savedGafferLayout.size),panelSide=$state<GafferPanelSide>(savedGafferLayout.side)
-  try{document.documentElement.setAttribute('data-gaffer-anchor',savedGafferLayout.side)}catch{/* no document outside a browser */}
 
   let layoutRevision=$state(0)
   const modal=$derived(phone||full)
@@ -61,6 +60,8 @@
   // so only typed messages and the terminal tools beneath it are offered.
   const terminalOnly = $derived(!!scope && !$gafferSessionContext?.structured)
   let terminalPermission = $state<TerminalPermission | null>(null), terminalPermissionBusy = $state(false), terminalPermissionError = $state('')
+  // A Desk command bar handed words over; if commands are off, say how to let Gaffer propose them, without granting.
+  let handedOver = $state(false)
   let allowCommandForSession = $state<Record<string, boolean>>({})
   const allowForSession = (tool: string) => allowCommandForSession[tool] === true
   const current = $derived(loadedScope === scope ? view : null)
@@ -113,11 +114,17 @@
   const freshTitle = $derived(canStartFresh ? 'Start a fresh chat' : !current ? 'No saved chat to clear yet' : loading || sending || updating || pending ? 'Wait for this chat to settle' : 'Nothing to clear in this chat yet')
 
   onMount(() => {
-    document.documentElement.setAttribute('data-gaffer-anchor',panelSide)
-    const entry = (opener: HTMLElement, intent?: 'followed') => {
+    if (!hideLauncher) document.documentElement.setAttribute('data-gaffer-anchor',panelSide)
+    const entry = (opener: HTMLElement, intent?: 'followed', ask?: string) => {
       inlineOpener = opener
-      if (intent === 'followed') followedOpen = true
-      else open = true
+      if (intent === 'followed') { followedOpen = true; return }
+      open = true
+      // A Desk command bar hands over what was typed: it becomes the chat's draft for this session, ready to send.
+      const text = ask?.trim(), key = $gafferSessionContext?.id ?? ''
+      if (text && key) {
+        mode = 'session'; drafts[key] = text; handedOver = true
+        if (terminalOnly && terminalPermission?.mode === 'read') notice = 'Commands are off for this shell. Set Commands to Ask first to let Gaffer propose them.'
+      }
     }
     gafferChatEntry.set(entry)
     const arrival=new URL(location.href)
@@ -134,6 +141,14 @@
     const scheduleKeyboard=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(measureKeyboard)}
     measureKeyboard();window.addEventListener('resize',scheduleKeyboard);vv?.addEventListener('resize',scheduleKeyboard);document.addEventListener('focusin',scheduleKeyboard);document.addEventListener('focusout',scheduleKeyboard)
     return () => { cancelAnimationFrame(frame);window.removeEventListener('resize',scheduleKeyboard);vv?.removeEventListener('resize',scheduleKeyboard);document.removeEventListener('focusin',scheduleKeyboard);document.removeEventListener('focusout',scheduleKeyboard);document.documentElement.removeAttribute('data-gaffer-editing');document.documentElement.removeAttribute('data-gaffer-anchor');gafferChatEntry.update(current => current === entry ? null : current); mq.removeEventListener('change', resize); dispose(); drafts = {}; pendingMemory.clear() }
+  })
+  // The floating corner reserves room on ordinary pages. An open desk hides the button, so it must not keep the reserve
+  // when this widget stays mounted across the route change.
+  $effect.pre(() => {
+    try {
+      if (hideLauncher) document.documentElement.removeAttribute('data-gaffer-anchor')
+      else document.documentElement.setAttribute('data-gaffer-anchor', panelSide)
+    } catch { /* no document outside a browser */ }
   })
   $effect(() => {
     if (!phone) { phoneChat = false; return }
@@ -152,7 +167,7 @@
     if (mobile) dialog.showModal(); else dialog.show()
     if (canAutoFocus()) void tick().then(() => { if (dialog.open && !mobile) composer?.focus({preventScroll:true}) })
   })
-  function layout(size=panelSize,side=panelSide){panelSize=size;panelSide=side;layoutRevision++;document.documentElement.setAttribute('data-gaffer-anchor',side);try{localStorage.setItem(`reet.gaffer.layout.${userId}`,JSON.stringify({size,side}))}catch{/* optional preference */}}
+  function layout(size=panelSize,side=panelSide){panelSize=size;panelSide=side;layoutRevision++;if(!hideLauncher)document.documentElement.setAttribute('data-gaffer-anchor',side);try{localStorage.setItem(`reet.gaffer.layout.${userId}`,JSON.stringify({size,side}))}catch{/* optional preference */}}
   // The snap-back tool asks the drag action to return the panel (and any native
   // resize) to the saved corner without changing the saved preset itself.
   function snapPanel(){panel?.dispatchEvent(new Event('gaffer-place'))}
@@ -193,6 +208,7 @@
       terminalPermission = null; terminalPermissionError = ''; allowCommandForSession = {}
       if (terminalOnly) { try { terminalPermission = await getTerminalPermission(key, controller.signal) } catch (e) { if (!(e instanceof ApiError && e.status === 401)) terminalPermissionError = e instanceof Error ? e.message : 'The terminal permission could not be read.' } }
       if (mine !== epoch || controller.signal.aborted) return
+      if (handedOver) { if (terminalOnly && terminalPermission?.mode === 'read') notice = 'Commands are off for this shell. Set Commands to Ask first to let Gaffer propose them.'; handedOver = false }
       providerId = conversation?.conversation.providerId ?? configuration.providers.find(p => p.isDefault)?.id ?? ''
       model = conversation?.conversation.model ?? ''; choicesOpen = false
       if (pending) {
@@ -247,7 +263,7 @@
       if (mine === epoch && stream === source && open) paused()
     }
   }
-  async function close() { wantedDraft = null; open = false;full=false; confirming = false; freshConfirm = false; historyOpen = false; choicesOpen = false; optionsOpen = false; workerOpen = false; goalOpen = false; followedOpen = false; relay = false; dispose(); await tick(); focusEntry() }
+  async function close() { wantedDraft = null; open = false;full=false; confirming = false; freshConfirm = false; historyOpen = false; choicesOpen = false; optionsOpen = false; workerOpen = false; goalOpen = false; followedOpen = false; relay = false; handedOver = false; dispose(); await tick(); focusEntry() }
   function chooseProvider(value: string) { providerId = value; model = ''; manualModel = false; invalidateModels() }
   function invalidateModels() { modelEpoch++; modelRequest?.abort(); fetchingModels = false; models = []; modelsError = '' }
   async function fetchModels() {
@@ -409,8 +425,8 @@
   }
 </script>
 
-<div class="gaffer-anchor-space" data-gaffer-space aria-hidden="true"></div>
-{#if !open&&!keyboardEditing&&!phoneChat}
+{#if !hideLauncher}<div class="gaffer-anchor-space" data-gaffer-space aria-hidden="true"></div>{/if}
+{#if !hideLauncher&&!open&&!keyboardEditing&&!phoneChat}
   <button class="gaffer-launcher" data-side={panelSide} bind:this={launcher} use:keepLauncherClear={{avoid: true}} aria-label="Ask Gaffer" aria-haspopup="dialog" title="Ask Gaffer" onclick={() => open = true}>
     <GafferCompanionAvatar size={56}/>
   </button>

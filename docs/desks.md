@@ -113,6 +113,11 @@ command…, Open in Sessions (when the pane has a session) and Close, with the c
   and Tab or a tap to insert. Nothing runs until you press Enter or **Run**. Esc first dismisses suggestions; Esc again
   returns to the terminal. Alt+Shift+K focuses the bar. Suggestions are for the bar, not the terminal prompt itself,
   and the machine's folder browser does not offer files. Agent panes use Compose instead.
+  **Gaffer** beside **Run**, or **Ask Gaffer to do this** when the shell has no completion to offer, hands the typed
+  line to Gaffer's chat for this shell instead: a plain-English request such as "clear some space" becomes the chat's
+  draft, ready to send. Gaffer can turn it into commands or work through a small job, and with **Commands** set to
+  **Ask first** in the chat it asks before each command runs. Nothing is handed over for a pane with no live shell or
+  saved session.
 
 The layout of every tab, its zoomed pane and its focused pane are saved with the desk.
 
@@ -618,6 +623,7 @@ starts nothing, and the session it had reserved is removed from history at once.
 - **The tab bar for screen readers.** The tab list holds only the tabs: it claims them with `aria-owns`, and each tab's
   ⋮ button and the rename field sit beside it. This was checked in Chromium's accessibility tree only, not with a screen
   reader.
-- **The floating Gaffer button is not shown on an open desk**, so nothing covers a terminal. It is on every other page.
+- **The floating Gaffer button is not shown on an open desk**, so nothing covers a terminal. Gaffer is reached from the
+  command bar instead, and its panel opens when you hand it a line. The floating button is on every other page.
 - **Ending an agent from a desk** (End the shell on an agent's pane) does not repeat the warnings Sessions' own End
   dialog gives about a Factory outcome or a worktree.

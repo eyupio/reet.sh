@@ -127,6 +127,12 @@ async function run(width, touch, theme = 'light') {
       await list.getByRole('button', { name: /Design/ }).click()
       const again = page.locator('.inline-panel')
       await expect(again).toBeVisible()
+      // Opening the panel brings it into the pane, above the foot, rather than leaving it below the fold.
+      await expect.poll(async () => {
+        const pane = await page.locator('.pane').boundingBox()
+        const box = await again.boundingBox()
+        return box.y >= pane.y - 1 && box.y < pane.y + pane.height
+      }).toBe(true)
       await again.getByLabel('Effort').selectOption('high')
       const savedInHand = page.waitForResponse(r => r.url().endsWith('/sessions/a/stages/1') && r.request().method() === 'POST')
       await again.getByRole('button', { name: 'Save change' }).click()

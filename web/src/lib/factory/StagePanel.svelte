@@ -2,7 +2,7 @@
 // One stage of a running pipeline, opened from the stages line or the stage list: what it is on, what its session was
 // read back to be running, and the agent, model and effort it will start on. A stage still to come takes a change when
 // it starts; the stage in hand takes it when it next starts, so the restart action sits beside the note.
-import { onMount } from 'svelte'
+import { onMount, tick } from 'svelte'
 import { addGafferPipelineStage, changeGafferPipelineStage, listModelFavourites, removeGafferPipelineStage, type GafferOutcome } from '../api'
 import { allModels, chatControls, chatToolName, structuredAgent, terminalMachines, type TerminalMachine } from '../terminal/api'
 import { CHAT_AGENTS } from '../catalogue'
@@ -31,6 +31,7 @@ const uid = $props.id()
 const life = new AbortController()
 
 let dialog = $state<HTMLDialogElement>()
+let inlineEl = $state<HTMLElement>()
 // svelte-ignore state_referenced_locally
 let outcome = $state.raw(record)
 // svelte-ignore state_referenced_locally
@@ -115,6 +116,8 @@ onMount(() => {
     // Leave Escape to a dialog or popover opened above the panel; only close the panel when it is the top thing.
     onKey = event => { if (event.key === 'Escape' && !document.querySelector(':popover-open, dialog[open]')) { event.preventDefault(); close() } }
     window.addEventListener('keydown', onKey)
+    // The panel is drawn at the foot of a long detail: bring it into view above the sticky action bar when it opens.
+    void tick().then(() => inlineEl?.scrollIntoView({ block: 'start' }))
   } else dialog?.showModal()
   void listModelFavourites(life.signal).then(answer => { favourites = answer.favourites }).catch(() => { /* a helper only */ })
   void terminalMachines(life.signal).then(list => { machines = list }).catch(() => { if (!life.signal.aborted) machinesFailed = true })
@@ -236,7 +239,7 @@ function close() { onclose() }
 {/snippet}
 
 {#if inline}
-  <div class="inline-panel">{@render body()}</div>
+  <div class="inline-panel" bind:this={inlineEl}>{@render body()}</div>
 {:else}
   <dialog bind:this={dialog} class="stage-panel" use:shell={{ sheet: 'bottom' }} aria-labelledby={`${uid}-title`} oncancel={(event) => { event.preventDefault(); close() }}>{@render body()}</dialog>
 {/if}
@@ -244,7 +247,7 @@ function close() { onclose() }
 <style>
   .stage-panel { width: min(560px, calc(100vw - 32px)); max-height: min(86dvh, 760px); padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); box-shadow: var(--shadow); }
   .stage-panel::backdrop { background: var(--scrim); }
-  .inline-panel { border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+  .inline-panel { border: 1px solid var(--line); border-radius: 12px; background: var(--card); scroll-margin-block-start: 8px; }
   .inline-panel .panel { max-height: none; }
   .panel { display: grid; grid-template-rows: auto minmax(0, 1fr); max-height: inherit; }
   .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 16px 18px 10px; border-bottom: 1px solid var(--line); }

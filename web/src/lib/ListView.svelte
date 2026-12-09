@@ -2,7 +2,7 @@
   import Skeleton from './Skeleton.svelte'
   import { onMount } from 'svelte'
   import AudiencePicker from './AudiencePicker.svelte'
-  import { audienceLabel, type Audience } from './api'
+  import { ApiError, audienceLabel, type Audience } from './api'
   import PageHeader from './PageHeader.svelte'
   import {
     addListMember, addListSkill, addListToShelf, deleteList, getList, listSkills,
@@ -27,6 +27,8 @@
   let detail = $state<ListDetail | null>(null)
   let loading = $state(true)
   let error = $state('')
+  // Only a refusal that says the list is absent or private reads as "not here"; a failed read can be tried again.
+  let gone = $state(false)
   let status = $state('')
   let busy = $state(false)
   let shelf = $state<Skill[]>([])
@@ -105,10 +107,13 @@
   }
 
   async function load() {
+    loading = true
     try {
       apply(await getList(id))
       error = ''
+      gone = false
     } catch (e) {
+      gone = e instanceof ApiError && (e.status === 403 || e.status === 404)
       fail(e)
     } finally {
       loading = false
@@ -344,8 +349,14 @@
 {:else if !detail}
   <section class="start">
     <p class="eyebrow">Shared list</p>
-    <h1>That list is not here.</h1>
-    <p class="lede">{error || 'It may have been deleted, or it is private.'}</p>
+    {#if gone}
+      <h1>That list is not here.</h1>
+      <p class="lede">{error || 'It may have been deleted, or it is private.'}</p>
+    {:else}
+      <h1>The list could not be read.</h1>
+      <p class="lede">{error || 'Check your connection, then try again.'}</p>
+      <p><button type="button" class="btn" onclick={load}>Try again</button></p>
+    {/if}
     <p><a class="back" href="/skills">Back to your library</a></p>
   </section>
 {:else}

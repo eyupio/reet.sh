@@ -24,7 +24,7 @@ export function pathToken(input: string): { head: string; dir: string; prefix: s
     }
     if (ch === '\\') { wordStart = wordStart < 0 ? i : wordStart; seenWord = true; escaped = true; continue }
     if (ch === "'" || ch === '"') { wordStart = wordStart < 0 ? i : wordStart; seenWord = true; quote = ch; continue }
-    if (/\s/.test(ch)) { if (wordStart >= 0) wordStart = -1; special = false; continue }
+    if (/\s/.test(ch)) { if (wordStart >= 0) wordStart = -1; special = false; bad = false; continue }
     wordStart = wordStart < 0 ? i : wordStart; seenWord = true
     if ('$*?`'.includes(ch)) special = true
   }
@@ -41,6 +41,8 @@ export function pathToken(input: string): { head: string; dir: string; prefix: s
     else if (ch === "'" || ch === '"') q = ch
     else word += ch
   }
+  // A leading ~ that was quoted or escaped is a literal folder name, not home: keep it from resolving or expanding as ~.
+  if (word.startsWith('~') && input[wordStart] !== '~') word = `./${word}`
   const cut = word.lastIndexOf('/') + 1
   return { head, dir: word.slice(0, cut), prefix: word.slice(cut) }
 }

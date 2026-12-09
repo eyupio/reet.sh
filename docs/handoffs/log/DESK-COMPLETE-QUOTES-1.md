@@ -31,3 +31,8 @@ Checked.
 Not checked.
 
 - Not tried in a browser against a real shell; only the pure functions and their suggestions are tested.
+
+Review fixes. Codex found two P2 gaps and both are fixed. The double-quote `bad` flag now resets at each shell word, so
+`echo "$HOME" && cd w` completes the final word instead of the earlier expansion disabling it. A leading `~` that was
+quoted or escaped is decoded as `./~` so `resolveDir` and `shellPath` treat it as a literal folder rather than home,
+keeping a folder literally named `~` from being silently redirected. Both are covered in `commandBar.test.mjs`.

@@ -56,6 +56,7 @@ test('quotes and escapes are unwrapped, and quoted content is literal', () => {
   assert.deepEqual(c.pathToken("cd 'my docs'/w"), { head: 'cd ', dir: 'my docs/', prefix: 'w' })
   assert.deepEqual(c.pathToken('cd my\\ docs/w'), { head: 'cd ', dir: 'my docs/', prefix: 'w' })
   assert.deepEqual(c.pathToken('echo "hi" && cd w'), { head: 'echo "hi" && cd ', dir: '', prefix: 'w' })
+  assert.deepEqual(c.pathToken('echo "$HOME" && cd w'), { head: 'echo "$HOME" && cd ', dir: '', prefix: 'w' }, 'an earlier expanded argument does not disable the last word')
   assert.deepEqual(c.pathToken('cd "my d'), { head: 'cd ', dir: '', prefix: 'my d' })
   assert.deepEqual(c.pathToken("echo '$HOME'"), { head: 'echo ', dir: '', prefix: '$HOME' }, 'single quotes are literal')
   assert.equal(c.pathToken('echo "$HOME"'), null, 'double quotes still expand $')
@@ -106,6 +107,13 @@ test('a typed ~ stays bare but a completed folder name under it is literal', () 
   const named = { folders: [{ name: '~' }, { name: 'web' }], parent: false, recent: [], saved: [] }
   assert.deepEqual(texts(c.suggest('cd ~/', named)), ["cd ~/'~'/", 'cd ~/web/'])
   assert.deepEqual(texts(c.suggest('cd ~user/', named)), ["cd ~user/'~'/", 'cd ~user/web/'])
+})
+
+test('a quoted leading tilde stays a literal folder when drilled into', () => {
+  const named = { folders: [{ name: '~' }, { name: 'web' }], parent: false, recent: [], saved: [] }
+  assert.deepEqual(c.pathToken("cd '~'/"), { head: 'cd ', dir: './~/', prefix: '' })
+  assert.equal(c.resolveDir('/home/me/code', '/home/me', './~/'), '/home/me/code/~', 'not the home folder')
+  assert.deepEqual(texts(c.suggest("cd '~'/", named)), ["cd ./'~'/'~'/", "cd ./'~'/web/"])
 })
 
 test('a quoted or escaped folder completes and drills in as one valid shell word', () => {

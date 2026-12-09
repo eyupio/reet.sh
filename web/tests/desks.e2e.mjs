@@ -552,10 +552,25 @@ async function commandBarPart() {
   await field.press('ArrowDown')
   await expect(labels).toHaveText(['git status'])
   expect(sent('sess-deploy')).toBe('')
-  // A plain-English line the shell cannot complete is offered to Gaffer instead.
+  // Arrow Down chooses the row, and Enter takes it rather than running a line that is not finished.
+  await field.press('ArrowDown')
+  await field.press('Enter')
+  await expect(field).toHaveValue('git status')
+  await expect(field).toHaveAttribute('aria-expanded', 'false')
+  expect(sent('sess-deploy')).toBe('')
+  // A plain-English line the shell cannot complete is offered to Gaffer instead, and either the row or the button opens
+  // Gaffer's chat for this shell with the line as its draft. Nothing was run, the bar keeps no line that Enter would
+  // run, and closing the panel gives the keyboard back to the bar.
   await field.fill('clear some space')
   await expect(labels).toHaveText(['Ask Gaffer to do this'])
-  await expect(bar.getByRole('button', { name: 'Gaffer' })).toBeEnabled()
+  const gaffer = bar.getByRole('button', { name: 'Gaffer' })
+  await expect(gaffer).toBeEnabled()
+  await gaffer.click()
+  await expect(page.getByRole('textbox', { name: 'Message Gaffer' })).toHaveValue('clear some space')
+  await expect(field).toHaveValue('')
+  expect(sent('sess-deploy')).toBe('')
+  await page.getByRole('button', { name: 'Close Gaffer' }).click()
+  await expect(field).toBeFocused()
   await field.fill('')
   await field.pressSequentially('cd w')
   await expect(labels).toHaveText(['web/'])
@@ -591,6 +606,14 @@ async function commandBarPart() {
   await expect(field).toHaveAttribute('aria-expanded', 'false')
   await page.keyboard.press('Escape')
   await expect(pane('pane-deploy').locator('textarea')).toBeFocused()
+  // The bar is rebuilt when the focus moves pane, so a line is not kept from one shell to the next.
+  await tab('logs').click()
+  await expect(page.getByRole('form', { name: 'Command bar for platform logs' }).getByRole('combobox')).toHaveValue('')
+  await tab('deploy').click()
+  await expect(field).toHaveValue('')
+  // With nothing typed the button opens the chat rather than handing a line over.
+  await expect(bar.getByRole('button', { name: 'Gaffer' })).toBeEnabled()
+  await expect(bar.getByRole('button', { name: 'Gaffer' })).toHaveAttribute('title', "Open Gaffer's chat for this shell")
   // A touch phone gets a tap-sized list inside the pane, not hardware keyboard hints.
   {
     const desk = desks.get('desk-prod'), mobileDesk = structuredClone(desk)

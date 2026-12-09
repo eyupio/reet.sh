@@ -110,14 +110,15 @@ command…, Open in Sessions (when the pane has a session) and Close, with the c
   and the panes. It is not saved.
 - **The command bar** runs a command in the focused shell. Focus it to see folders, recent commands and saved commands.
   The list updates as you type: `cd w` might offer `web/`, then offer the folders inside it. Use the arrows to choose
-  and Tab or a tap to insert. Nothing runs until you press Enter or **Run**. Esc first dismisses suggestions; Esc again
-  returns to the terminal. Alt+Shift+K focuses the bar. Suggestions are for the bar, not the terminal prompt itself,
-  and the machine's folder browser does not offer files. Agent panes use Compose instead.
-  **Gaffer** beside **Run**, or **Ask Gaffer to do this** when the shell has no completion to offer, hands the typed
-  line to Gaffer's chat for this shell instead: a plain-English request such as "clear some space" becomes the chat's
-  draft, ready to send. Gaffer can turn it into commands or work through a small job, and with **Commands** set to
-  **Ask first** in the chat it asks before each command runs. Nothing is handed over for a pane with no live shell or
-  saved session.
+  and Tab or a tap to insert, or press Enter to take the row the arrows chose. With no row chosen, Enter or **Run**
+  runs the line, and nothing runs before that. Esc first dismisses suggestions; Esc again returns to the terminal.
+  Alt+Shift+K focuses the bar. Suggestions are for the bar, not the terminal prompt itself, and the machine's folder
+  browser does not offer files. Agent panes use Compose instead.
+  **Gaffer** beside **Run**, or **Ask Gaffer to do this** when the shell has no completion to offer, opens Gaffer's
+  chat for this shell: a plain-English request such as "clear some space" becomes the chat's draft, ready to send, and
+  with nothing typed the chat opens empty. Gaffer can turn it into commands or work through a small job, and with
+  **Commands** set to **Ask first** in the chat it asks before each command runs. Nothing is handed over for a pane
+  with no live shell or saved session.
 
 The layout of every tab, its zoomed pane and its focused pane are saved with the desk.
 

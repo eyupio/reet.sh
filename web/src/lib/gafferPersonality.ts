@@ -1,7 +1,7 @@
 import type { GafferPhase } from './gafferProgress'
 
 export type GafferPose = 'duty' | 'tea' | 'asleep' | 'attention' | 'concerned'
-export type GafferReaction = '' | 'ponder' | 'scan' | 'scribble' | 'watch' | 'nod' | 'tip-cap' | 'sip' | 'startle' | 'stretch' | 'shake' | 'listen' | 'biscuit' | 'shrug' | 'huff' | 'scratch-head' | 'scratch-chin' | 'scratch-ear' | 'look-around' | 'nose-twitch' | 'rest-head'
+export type GafferReaction = '' | 'ponder' | 'scan' | 'scribble' | 'watch' | 'nod' | 'tip-cap' | 'sip' | 'startle' | 'stretch' | 'shake' | 'listen' | 'biscuit' | 'shrug' | 'huff' | 'scratch-head' | 'scratch-chin' | 'scratch-ear' | 'look-around' | 'nose-twitch' | 'rest-head' | 'handover'
 export const GAFFER_AWAY_AFTER = 15_000
 export const GAFFER_CLICK_GAP = 650
 export const GAFFER_CLICK_WINDOW = 20_000

@@ -3,7 +3,7 @@
   import { onMount, tick } from 'svelte'
   import {
     addModelFavourite, ApiError, getProfile, listModelFavourites, removeModelFavourite,
-    reorderModelFavourites, saveProfile, setModelFavouriteDefault, UnauthorizedError,
+    reorderModelFavourites, saveProfile, setModelFavouriteDefault, setModelFavouriteDefaultEffort, UnauthorizedError,
     type ModelFavourites,
   } from './api'
   import { CATALOGUE } from './catalogue'
@@ -210,6 +210,24 @@
       favNotice = clearing
         ? `Cleared the default for ${toolName(favourite.tool)}.`
         : `New sessions that pick ${toolName(favourite.tool)} use ${favourite.model}.`
+    } catch (e) {
+      if (!life.signal.aborted) await favouriteProblem(e, previous)
+    } finally {
+      if (!life.signal.aborted) favBusy = ''
+    }
+  }
+
+  // The thinking level new sessions of an agent start on beside its default model. Every chat agent but Cline takes
+  // one (the server decides), including OpenCode, whose levels depend on the model and are only known once it runs.
+  const favouriteEfforts = (tool: string) => tool === 'cline' ? [] : ['', 'low', 'medium', 'high', ...(CATALOGUE.find(agent => agent.id === tool)?.moreEfforts ?? [])]
+  async function setDefaultEffort(favourite: ModelFavourite, effort: string) {
+    if (!canWrite || favBusy) return
+    const previous = snapshotFavourites()
+    favourites = favourites.map(item => item.tool === favourite.tool ? { ...item, effort } : item)
+    favBusy = 'effort'; favMessage = ''; favNotice = ''
+    try {
+      applyFavourites(await setModelFavouriteDefaultEffort(favourite.tool, effort))
+      favNotice = effort ? `New sessions of ${toolName(favourite.tool)} start on ${effort} effort. If the model does not offer it, they start on the nearest level it does.` : `New sessions of ${toolName(favourite.tool)} start on the agent’s default effort.`
     } catch (e) {
       if (!life.signal.aborted) await favouriteProblem(e, previous)
     } finally {
@@ -544,6 +562,16 @@
                     onchange={() => void setDefault(item.fav)} />
                   <span>Use as default when I pick this agent</span>
                 </label>
+                {#if item.fav.agentDefault && favouriteEfforts(group.tool).length}
+                  <label class="default">
+                    <span>Effort</span>
+                    <select value={item.fav.effort ?? ''} disabled={!canWrite || !!favBusy}
+                      aria-label={`Effort for new ${group.name} sessions`}
+                      onchange={event => void setDefaultEffort(item.fav, (event.currentTarget as HTMLSelectElement).value)}>
+                      {#each favouriteEfforts(group.tool) as level (level || 'default')}<option value={level}>{level ? `${level[0].toUpperCase()}${level.slice(1)}` : 'The agent’s default'}</option>{/each}
+                    </select>
+                  </label>
+                {/if}
               </div>
               <div class="favactions">
                 <button type="button" class="btn quiet" disabled={!canWrite || !!favBusy || item.inGroup === 0}

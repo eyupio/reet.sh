@@ -11,6 +11,8 @@ What changed.
   pipeline lacks, a stage twice, an empty section, other text, effort `default`, and any of it on a pathway.
 - Effort is a plain word, not checked against a list here; the start and `effortNotReported` already move an unoffered
   level to the nearest lower one.
+- `web/src/lib/gafferOutcome.ts`: `planRatings` carries a stage's or part's `tool`, `model` and `effort` into the plan's
+  `workers` and part `worker`, so a pasted order keeps them through the plan review (found by the PR review).
 - `internal/api/builtin_skills/factory-contract/work-order.md` documents it.
 
 Not done. `reet_check_work_order`'s plan does not yet list the agents; the Factory page shows them once started.

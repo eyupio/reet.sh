@@ -16,7 +16,9 @@ What changed.
   `setModelFavouriteDefaultEffort` (the route already accepted it; the page offered no control, and the catalogue says
   OpenCode takes no effort).
 
-Not done. The Home and bell cards and `WaitingItem.svelte` do not offer the switch. No server change: the outcome
+Not done. The browser launch paths (`resolveLaunchDefaults` in `models.ts`, so the Start dialog and the Home composer)
+still clear an effort for OpenCode, because the catalogue says it takes none, so the saved OpenCode effort is not yet
+applied there; a chat and a terminal need telling apart first. The Home and bell cards and `WaitingItem.svelte` do not offer the switch. No server change: the outcome
 YOLO route and the New Factory outcome Approvals choice already existed.
 
 Checked. `svelte-check` clean. No test covers the two component changes.

@@ -3,7 +3,8 @@
   // and what is finished, beside the detail of the one chosen (on a narrow screen, the detail is a screen of its own).
   // Reading the page starts nothing; the only things that act are the buttons, and each says what it does.
   import { onMount, tick } from 'svelte'
-  import { addGafferPipelines, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, archiveGafferPipeline, restoreGafferPipeline, deleteGafferPipeline, listGafferGoals, listGafferOutcomes, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession } from '../api'
+  import { addGafferPipelines, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, getYoloSetting, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, archiveGafferPipeline, restoreGafferPipeline, deleteGafferPipeline, listGafferGoals, listGafferOutcomes, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession, type YoloSetting } from '../api'
+  import { CATALOGUE } from '../catalogue'
   import { chatToolName, folderProjectList, listFolderProjects, listProjectGroups, machineHealth, terminalMachines, terminalSessions, TerminalError, type FolderProject, type ProjectGroup, type TerminalSession } from '../terminal/api'
   import { UnauthorizedError } from '../api'
   import { projectRunning, projectWorktrees } from '../home'
@@ -34,7 +35,7 @@
   import PipelineDetail, { type DetailActions, type DetailHelpers } from './PipelineDetail.svelte'
   import StagePanel from './StagePanel.svelte'
   import PipelineChoices, { mergesByItself, sessionHref, short, usable } from './PipelineChoices.svelte'
-  import { factoryItems, inSection, sectionSummary, type FactoryItem, type FactorySection } from './factoryList'
+  import { factoryItems, inSection, sectionSummary, yoloOwners as yoloOwnersOf, type FactoryItem, type FactorySection } from './factoryList'
   import { readSections, writeSections } from './sectionMemory'
 
   // onread hands each fresh read to the app shell, whose bell would otherwise read the same outcomes and goals again.
@@ -185,6 +186,7 @@
     query.addEventListener('change', resized); small.addEventListener('change', resized)
     const railTimer = setInterval(() => { if (!document.hidden) void loadRail() }, 15_000)
     void getProfile().then(p => { removeMode = p.profile.factoryRemoveMode === 'delete' ? 'delete' : 'archive' }).catch(() => { /* archiving is the safe default */ })
+    void getYoloSetting().then(found => { yoloSetting = found }).catch(() => { yoloSetting = { allowed: false } })
     // A page opened to give Gaffer an outcome (from Home or the chat) starts with that dialog up.
     if (new URLSearchParams(location.search).get('outcome') === '1') openOutcome(wanted)
     const named = new URLSearchParams(location.search).get('template')
@@ -290,6 +292,17 @@
   let expanded = $state<Record<string, boolean>>({})
   // Whether a started outcome's agents ask the person or act by themselves. Turning YOLO on is confirmed first.
   let yoloAsk = $state<Outcome | null>(null)
+  // The account's Allow YOLO setting, read once: a hint before the click; the server's refusal is still always shown.
+  let yoloSetting = $state<YoloSetting | null>(null)
+  const outcomeTools = (record: Outcome) => [...new Set([record.tool, ...record.sessions.flatMap(piece => (piece.stages ?? []).map(stage => stage.tool))].filter(Boolean))]
+  function yoloFor(record: Outcome) {
+    const account = yoloSetting?.allowed === true
+    const without = outcomeTools(record).filter(id => !CATALOGUE.find(agent => agent.id === id)?.yolo)
+    const why = !account
+      ? yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading whether your account allows YOLO…'
+      : without.length ? `${without.map(chatToolName).join(' and ')} ${without.length === 1 ? 'has' : 'have'} no YOLO option reet can use for that.` : ''
+    return { on: !!record.yolo, canTurnOn: account && !without.length, why, run: () => void setYolo(record, !record.yolo) }
+  }
   async function setYolo(record: Outcome, on: boolean, confirmed = false) {
     if (busy || !!record.yolo === on) return
     if (on && !confirmed) { yoloAsk = record; return }
@@ -461,6 +474,7 @@
   })
   const railDetail = $derived(new Map((projects ?? []).map(p => [p.id, `${projectCounts.get(p.id)?.waiting ?? 0} waiting · ${projectCounts.get(p.id)?.working ?? 0} working`] as const)))
   const items = $derived(factoryItems(listed, byConversation, new Set(held.keys())).map((item): FactoryItem => item.archived ? { ...item, section: 'finished' } : item).filter(item => showArchived || !item.archived))
+  const yoloOwners = $derived(yoloOwnersOf(items))
   const pairs = $derived(new Map<string, { record: Outcome; piece: GafferOutcomeSession }>(listed.flatMap(record => record.sessions.map(piece => [`${record.id}.${piece.key}`, { record, piece }] as const))))
   const byId = $derived(new Map(items.map(item => [item.id, item])))
   const waitingItems = $derived(inSection(items, 'waiting'))
@@ -616,6 +630,7 @@
 
 {#snippet entry(item: FactoryItem)}{@const pair = pairs.get(item.id)}{#if pair}{@const record = pair.record}{@const piece = pair.piece}
   <WaitingItem {item} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (item.section === 'finished' ? 'dots' : phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
+    yolo={record.state !== 'stopped' && yoloOwners.get(record.id) === item.id ? yoloFor(record) : undefined}
     permission={approvalFor(piece.sessionId)} sessionId={piece.sessionId ?? ''} sessionHref={piece.sessionId ? sessionHref(record, piece.sessionId) : ''} sessionLabel={sessionWord(piece)} putaway={putawayFor(record, piece)} usable={choice => usable(choice, piece)} onchoose={choice => choose(choice, record, piece)}
     ondetails={() => open(item.id)} onanswered={answered} onselectstage={index => (stagePanel = { record, piece, at: index })} id={pipelineAnchor(record.id, piece.key)}/>
 {/if}{/snippet}

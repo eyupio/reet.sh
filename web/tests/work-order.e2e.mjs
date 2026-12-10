@@ -814,8 +814,8 @@ try{
       const criteria=pipes.locator('details.sheet-criteria')
       await expect(criteria.locator('summary')).toHaveText('2 acceptance criteria')
       await expect(dialog.locator('p.launch')).toContainText('On workshop: 6 of 6 stages ready.')
-      await expect(dialog.locator('details.sheet-launch > summary')).toHaveText('Approvals: Ask me · Decisions: Ask me Change')
-      await expect(dialog.getByRole('radiogroup',{name:'Approvals',exact:true})).not.toBeVisible()
+      await expect(dialog.locator('details.sheet-launch > summary')).toHaveText('Decisions: Ask me · limits and trust Change')
+      await expect(dialog.getByRole('radiogroup',{name:'Approvals',exact:true})).toBeVisible()
       await expect(dialog.getByText('YOLO, folder trust and merging by itself are yours to choose. A work order cannot turn them on.',{exact:true})).toBeVisible()
       // Nothing of the full review is here: no rows to edit, no crew editor.
       await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toHaveCount(0)
@@ -890,7 +890,7 @@ try{
       await dialog.getByRole('radiogroup',{name:'Decisions',exact:true}).getByRole('radio',{name:'Gaffer decides',exact:true}).check()
       // Choosing does not fold the section away again.
       await expect(approvals).toBeVisible()
-      await expect(dialog.locator('details.sheet-launch > summary')).toHaveText('Approvals: YOLO · Decisions: Gaffer decides Change')
+      await expect(dialog.locator('details.sheet-launch > summary')).toHaveText('Decisions: Gaffer decides · limits and trust Change')
       // A limit out of range holds Approve and says where to fix it; a good one is sent.
       const approve=dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true})
       await dialog.locator('details.limit-editor:not(.sheet-launch) > summary').click()

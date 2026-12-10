@@ -486,7 +486,7 @@ try{
   }})
   try{
    await page.locator('.detail summary').filter({hasText:'Settings for this outcome'}).click()
-   await page.getByRole('button',{name:'Put this outcome on YOLO',exact:true}).click()
+   await page.locator('section.detail').getByRole('button',{name:'Put this outcome on YOLO',exact:true}).click()
    const yolo=page.getByRole('dialog',{name:'Put this outcome on YOLO?',exact:true})
    await expect(yolo).toBeVisible();expect(f.box.yolo).toEqual([])
    await yolo.getByRole('button',{name:'Switch to YOLO',exact:true}).click()

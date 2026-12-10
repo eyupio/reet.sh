@@ -538,9 +538,11 @@ switch at any time.
 - YOLO is offered only when your account allows it, the machine accepts it and every agent in the crew has a YOLO
   option, and only after a confirmation. It is never remembered, and no plan and no model can ask for it. The
   controller checks again at every start and records each one.
-- A started outcome can be switched on the **Approvals** line of **Settings for this outcome**: **Switch to YOLO…**
-  after a confirmation, or **Make them ask me**. The session each pipeline has in hand is switched and every later
-  stage starts that way.
+- A started outcome can be switched from its first waiting or working pipeline in the Factory list, or on the
+  **Approvals** line of **Settings for this outcome**: **Switch to YOLO…** after a confirmation, or **Make them ask
+  me**. The session each pipeline has in hand is switched and every later stage starts that way. Where the account
+  does not allow YOLO, or one of the outcome's agents has no YOLO option, the list says why rather than hiding the
+  control.
 - An outcome started over MCP never runs on YOLO.
 
 ## Delivery review

@@ -897,7 +897,7 @@ try{
       const reviews=dialog.getByRole('spinbutton',{name:'Review budget',exact:true})
       await reviews.fill('0')
       await expect(approve).toBeDisabled()
-      await expect(dialog.getByText('Choose a whole number of reviews from 1 to 48 and hours from 1 to 168, under Approvals above.',{exact:true})).toBeVisible()
+      await expect(dialog.getByText('Choose a whole number of reviews from 1 to 48 and hours from 1 to 168, under limits and trust above.',{exact:true})).toBeVisible()
       await expect(dialog.getByRole('button',{name:'Edit the plan',exact:true})).not.toHaveClass(/primary/)
       await reviews.fill('7')
       await expect(approve).toBeEnabled()

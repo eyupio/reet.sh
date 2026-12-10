@@ -1426,7 +1426,7 @@
           {@render launchChoices(false)}
         </details>{/if}
         <p class="hint">YOLO, folder trust and merging by itself are yours to choose. A work order cannot turn them on.</p>{/if}
-      <p class="status" class:warning={sheetHeld || (!adding && !limitsOk)} class:hint={!sheetHeld && (adding || limitsOk)} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (!adding && !limitsOk ? 'Choose a whole number of reviews from 1 to 48 and hours from 1 to 168, under Approvals above.' : '')} /></p>
+      <p class="status" class:warning={sheetHeld || (!adding && !limitsOk)} class:hint={!sheetHeld && (adding || limitsOk)} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (!adding && !limitsOk ? 'Choose a whole number of reviews from 1 to 48 and hours from 1 to 168, under limits and trust above.' : '')} /></p>
       {#if closed || startError}<p class="warning" role="alert" tabindex="-1" bind:this={errorLine}>{closed || startError}</p>{/if}
       <div class="actions">
         <button class="btn" class:primary={!sheetHeld} type="button" disabled={busy || planning || !!approveBlocker || !!closed || (!adding && !limitsOk)} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void (adding ? addToOutcome() : approve())}>{adding ? addLabel : startLabel}</button>

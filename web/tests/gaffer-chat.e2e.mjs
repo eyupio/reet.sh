@@ -377,7 +377,7 @@ try{
   const names=['reet_start_agent_session','reet_start_outcome','reet_list_machines','reet_list_factory_projects','reet_list_factory','reet_list_tags'],modes=Object.fromEntries(names.map(n=>[n,n==='reet_list_tags'?'allow':'off'])),puts=[]
   const w=await open();await w.page.route('**/api/v2/gaffer/tools',route=>{if(route.request().method()==='PUT'){const m=route.request().postDataJSON().modes;puts.push(m);for(const n of names)modes[n]=m[n]||'off'}return route.fulfill({json:{tools:names.map(n=>({name:n,title:n,description:'',readOnly:false,destructive:false,group:'g',mode:modes[n]}))}})})
   await show(w);const ready=panel(w.page).getByRole('region',{name:'Before I can start work for you'})
-  await expect(ready).toBeVisible();await expect(panel(w.page).getByRole('button',{name:'Start an agent session'})).toHaveCount(0)
+  await expect(ready).toBeVisible();await expect(panel(w.page).getByRole('button',{name:'Start an agent session'})).toHaveCount(0);await expect(panel(w.page).getByRole('link',{name:'New Factory outcome'})).toHaveAttribute('href','/factory?outcome=1')
   await ready.getByRole('button',{name:'Turn it on'}).click();await expect(ready.getByText('Done. I’ll show you each start before it runs.')).toBeVisible()
   expect(puts).toEqual([{reet_start_agent_session:'ask',reet_start_outcome:'ask',reet_list_machines:'allow',reet_list_factory_projects:'allow',reet_list_factory:'allow',reet_list_tags:'allow'}])
   await expect(panel(w.page).getByRole('button',{name:'Start an agent session'})).toBeVisible()

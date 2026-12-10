@@ -18,8 +18,7 @@ What changed.
   arrives in the open chat (not for one read back on load).
 - A ran `reet_start_agent_session` shows a card with "Look after it" (the floor's `GafferFloorReview`, automatic when
   standing permission is on) and "Open session"; a ran `reet_start_outcome` links to Factory. The welcome offers "Start an
-  agent session" and "Start a Factory outcome", which put a starter line in the composer, and says which of the two tools
-  is off.
+  agent session" (see the onboarding note below).
 
 Tests. `TestGafferStartsAnAgentSessionOnlyWhereTheMachineCanTakeIt`, `TestGafferStartsAReviewedAgentSession` (api);
 `gafferStartedSession` in `gafferChat.test.mjs`. `gaffer-chat.e2e.mjs` and `gaffer-artwork.e2e.mjs` pass; welcome and the
@@ -34,5 +33,6 @@ missing: a provider (links to Gaffer settings, and stands in for the composer's 
 tools. "Turn it on" saves the account's current tool choice plus the two starts as Ask me and three reads as Allow
 (`reet_list_machines`, `reet_list_factory_projects`, `reet_list_factory`, which Gaffer needs to name a machine or
 project); nothing already on is changed. "Just chat for now" hides the list per account
-(`reet.gaffer.onboarded.v1.<id>`). The start buttons show only once the tools are on, and an empty chat opens scrolled
+(`reet.gaffer.onboarded.v1.<id>`). The welcome keeps "New Factory outcome" (the Factory form) and "View Factory"; "Start an agent session", which puts a
+starter line in the composer, shows only once the tools are on, and an empty chat opens scrolled
 to the top. A failed tool read shows no list. Covered in `gaffer-chat.e2e.mjs`.

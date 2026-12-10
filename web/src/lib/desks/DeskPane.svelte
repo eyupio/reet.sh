@@ -19,7 +19,7 @@
   // either the terminal or a card that says what happened and offers its actions (PaneStateCard). A pane never shows a
   // blank terminal. Reopening is the desk's to do (it owns the desk's version); the pane only asks.
   // The terminal draws no chrome of its own: the desk draws one toolbar for the focused pane from its `actions`.
-  let { tab, pane, session, machine, ready, focused = true, failure, busy = false, error = '', canContinue = false, continueChat = false, visible = true, hold = false, admitted = true, layout = true, zoomed = false, tabs = [], startup = '', receiving = false, template = false, phone = false,
+  let { tab, pane, session, machine, ready, focused = true, failure, busy = false, error = '', canContinue = false, continueChat = false, visible = true, hold = false, admitted = true, layout = true, zoomed = false, tabs = [], startup = '', receiving = false, template = false, phone = false, arrived = false,
     onfocus, onrename, oncolour, onclose, onreopen, onactions, onsettled, onsplit, onzoom, onswap, onmovetab, onmovetonewtab, onstartcommand, onstartup, onreceivable, oninput, bar }: {
     tab: Tab
     pane: Pane
@@ -28,6 +28,8 @@
     machine: TerminalMachine | undefined
     /** The machines and sessions have been read at least once, so a missing one means gone, not unknown. */
     ready: boolean
+    /** A link just opened the desk at this pane: it is marked for a moment. */
+    arrived?: boolean
     focused?: boolean
     failure?: PaneFailure
     /** A reopen, start or continue of this pane is in flight. */
@@ -91,6 +93,17 @@
   const sessionId = $derived(session?.id)
   $effect(() => { void sessionId; connection = 'connecting' })
   const attach = $derived({ conflict: connection === 'taken_over', down: connection === 'reconnecting' })
+  // The attachment came back to the session it lost, so the shell and whatever ran in it are the same ones. A new session
+  // id is a new shell, which the desk says itself when it opened one.
+  // A retry passes through connecting and resynchronising on its way back, so remember which session went down.
+  let rejoined = $state(false), downFor: string | undefined
+  $effect(() => {
+    const now = connection, id = sessionId
+    if (now === 'reconnecting') { downFor = id; rejoined = false }
+    else if (now === 'live') { rejoined = !!id && downFor === id; downFor = undefined }
+    else if (now !== 'connecting' && now !== 'resynchronising') { downFor = undefined; rejoined = false }
+  })
+  $effect(() => { if (!rejoined) return; const timer = setTimeout(() => (rejoined = false), 6000); return () => clearTimeout(timer) })
   const deskShell = $derived((machine?.capabilities as { deskShell?: boolean } | undefined)?.deskShell)
   const shown = $derived<PaneState>(paneState(pane, session, machine ? { online: machine.ready, deskShell } : undefined, attach, failure))
   const mounted = $derived(!!pane.session && isRunning(session) && (shown === 'live' || shown === 'reconnecting' || shown === 'machineOffline' || shown === 'elsewhere'))
@@ -240,7 +253,7 @@
 
 <svelte:window onpointerup={event => { if (event.pointerType === 'mouse') pressing = false }} onpointercancel={() => (pressing = false)} />
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (a press anywhere in a pane focuses it, after any button in it has acted; a keyboard focus focuses it at once) -->
-<section class="desk-pane" class:focused class:phone data-pane={pane.id} data-state={shown} bind:this={section} aria-current={focused ? 'true' : undefined} style={`--pc:${colour ? projectColourHex(colour) : 'transparent'}`} aria-label={`${name} on ${host || 'a removed machine'}`} onpointerdown={() => (pressing = true)} onfocusin={() => { if (!pressing) onfocus?.() }} onclick={() => { pressing = false; onfocus?.() }}>
+<section class="desk-pane" class:focused class:phone class:arrived data-pane={pane.id} data-state={shown} bind:this={section} aria-current={focused ? 'true' : undefined} style={`--pc:${colour ? projectColourHex(colour) : 'transparent'}`} aria-label={`${name} on ${host || 'a removed machine'}`} onpointerdown={() => (pressing = true)} onfocusin={() => { if (!pressing) onfocus?.() }} onclick={() => { pressing = false; onfocus?.() }}>
   <header class="ph" class:tinted={!!colour} draggable={layout && !editing && swappable.length > 0 ? 'true' : undefined} data-drag-pane={pane.id}>
     <DeskHost name={host || (ready ? 'Unknown machine' : 'Finding machine…')} />
     {#if editing}
@@ -268,6 +281,7 @@
       {#if startup}<StartupBar command={startup} ready={connection === 'live'} onrun={runStartup} ondismiss={() => onstartup?.(false)} />{/if}
       {#if note}<p class="note">{note}</p>{/if}
       {#if logNote}<p class="note" role="status" title={logNote}>{logNote}</p>{/if}
+      {#if rejoined}<p class="note" role="status">Reconnected to the same shell.</p>{/if}
       {#if card}<PaneStateCard {card} {dir} overlay onaction={act} />{/if}
     {:else if card}
       <PaneStateCard {card} {dir} {busy} {error} onaction={act} />
@@ -359,6 +373,11 @@
   .startup .gap { flex: 1; }
   .desk-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg-sunk); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .desk-pane.focused { border-color: var(--accent-text); box-shadow: 0 0 0 1px var(--accent-text); }
+  /* A link opened the desk here: a soft ring that settles into the focused border. Without motion the border says it. */
+  @media (prefers-reduced-motion: no-preference) {
+    .desk-pane.arrived { animation: arrive 1400ms var(--ease-out) both; }
+    @keyframes arrive { from { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent-text) 45%, transparent); } to { box-shadow: 0 0 0 1px var(--accent-text); } }
+  }
   /* A phone shows one pane at a time, edge to edge: no frame, no focus ring. */
   .desk-pane.phone, .desk-pane.phone.focused { border: 0; border-radius: 0; box-shadow: none; }
   /* The header carries the pane's colour as a wash (the mock-up's tinted bar); with no colour it is the plain card. */

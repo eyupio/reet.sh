@@ -15,8 +15,10 @@
   // and where it came from (R10): a terminal session reports no steps, so there is no progress bar. A row opens the session;
   // its actions menu (a right-click, Shift+F10 or the menu key) offers the same actions as on the Sessions page.
   let { heading = 'In flight', factory = new Map(), groups, owners, machines, offline, now, loaded, failed = false, groupBy, onchoose, projectColours = new Map<string, string>(),
-    terminals = [], removeDefault = false, factorySessionEndDefault = FACTORY_SESSION_END_DEFAULT, onchanged, onnotice, onsignedout }: {
+    terminals = [], removeDefault = false, factorySessionEndDefault = FACTORY_SESSION_END_DEFAULT, onDesks = 0, onchanged, onnotice, onsignedout }: {
     heading?: string
+    /** Shells running on desks, which are not listed here: with any, nothing running is not said. */
+    onDesks?: number
     /** Sessions that are part of a Factory pipeline, by session id. */
     factory?: Map<string, FactoryMember>
     groups: Group[]
@@ -90,7 +92,7 @@
   {:else if !loaded}
     <p class="none">Reading your sessions…</p>
   {:else if groups.length === 0}
-    <p class="none">No sessions running. Sessions you start show here, and finished ones stay for a day.</p>
+    <p class="none">{onDesks ? 'Nothing running outside your Desks.' : 'No sessions running.'} Sessions you start show here, and finished ones stay for a day.</p>
   {:else}
     <div class="list">
       {#each shownGroups as g (g.key)}

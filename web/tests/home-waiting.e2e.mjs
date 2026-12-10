@@ -391,29 +391,41 @@ try{
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  }
- // Desk sessions never show on Home, whatever their state: not in the session lists, not in Waiting for you (the one asking
- // for an approval included), not in the head's counts, the title or the bell. A template desk hides nothing.
+ // A desk session waits on Home only while it holds something to answer, and then once: in Waiting for you and the bell,
+ // at its pane on its desk. An idle or finished desk session is left to the desk. A template desk hides nothing. The head
+ // counts the shells on desks, and Home offers the way back to the desk last opened in this browser.
  {
   const w=await open(1440,'light',f=>onDesk(f)),page=w.page
   try{
-   await expect(entries(page)).toHaveCount(5)
-   for(const title of ['Desk deploy check','Desk finished run','Desk idle shell'])await expect(section(page,'Waiting for you')).not.toContainText(title)
+   await expect(entries(page)).toHaveCount(6)
+   for(const title of ['Desk finished run','Desk idle shell'])await expect(section(page,'Waiting for you')).not.toContainText(title)
+   const deskAsk=entries(page).filter({hasText:'Desk deploy check'})
+   await expect(deskAsk).toHaveCount(1)
+   await expect(deskAsk.locator('.where')).toContainText('Desk Front')
+   await expect(deskAsk).toContainText('make deploy')
+   await expect(deskAsk.getByRole('link',{name:'Open Desk deploy check'})).toHaveAttribute('href','/desks/desk1#desk-ask')
    await expect(entries(page).filter({hasText:'Portal sign-in copy'})).toHaveCount(1)
-   // The head leaves the desk sessions out of the open sessions and the waiting count; the title and the bell agree.
-   await expect(page.locator('.workspace-heading')).toContainText('5 waiting for you · 1 pipeline working · 4 sessions open')
-   await expect.poll(()=>page.title()).toBe('(5) Home · reet.sh')
-   await page.getByRole('button',{name:'Needs you: 5',exact:true}).click()
+   // The head leaves desk sessions out of the open sessions but says how many shells run on desks; the title and the
+   // bell count the same six, the desk approval once.
+   await expect(page.locator('.workspace-heading .counts')).toHaveText('6 waiting for you · 1 pipeline working · 4 sessions open · 4 shells on Desks')
+   await expect(page.locator('.workspace-heading').getByRole('link',{name:'Open Desks'})).toHaveAttribute('href','/desks')
+   await expect.poll(()=>page.title()).toBe('(6) Home · reet.sh')
+   await page.getByRole('button',{name:'Needs you: 6',exact:true}).click()
    const pop=page.getByRole('banner').getByRole('region',{name:'Needs you'})
-   await expect(pop.locator('.item')).toHaveCount(5)
-   await expect(pop).not.toContainText('Desk deploy check')
-   await expect(pop.locator('a[href^="/desks/"]')).toHaveCount(0)
+   await expect(pop.locator('.item')).toHaveCount(6)
+   await expect(pop.getByText('Desk deploy check',{exact:true})).toHaveCount(1)
+   await expect(pop.locator('a[href^="/desks/"]')).toHaveCount(1)
    await page.keyboard.press('Escape')
    // The Projects panel's running count leaves the desk sessions out too, so it matches what Home lists.
    await expect(page.locator('aside.rail')).toContainText('portal')
    await expect(page.locator('aside.rail')).not.toContainText('5 running')
-   // Neither Continue working nor the board lists a desk session, even one whose Factory pipeline is working.
+   // Continue working names the desk and how many shells run there, not each shell; the lists and the board leave them out.
    const views=page.getByRole('group',{name:'Home view',exact:true})
    await views.getByRole('button',{name:'Continue working',exact:true}).click()
+   const strip=page.getByRole('region',{name:'On your Desks',exact:true})
+   await expect(strip.getByRole('link',{name:'Front',exact:true})).toHaveAttribute('href','/desks/desk1')
+   await expect(strip).toContainText('4 shells running')
+   await expect(strip).not.toContainText('Starter')
    const resume=page.getByRole('region',{name:'Continue working',exact:true})
    await expect(resume.locator('li',{hasText:'Rename tunlx hosts'})).toBeVisible()
    for(const title of ['Desk idle shell','Desk deploy check','Desk finished run','Export button'])await expect(resume).not.toContainText(title)
@@ -423,43 +435,64 @@ try{
    // The working Factory pipeline still shows as a Factory item, and the desk still holds its session.
    await expect(head(page,'Factory, working without you')).toContainText('Export button')
    await page.screenshot({path:`${shots}/home-desk-1440.png`,fullPage:true})
-   await page.goto(`${base}/desks/desk1`)
+   // The link opens the desk at the pane holding that shell, and the address loses the fragment.
+   await page.goto(`${base}/desks/desk1#desk-ask`)
+   await expect(page.locator('.desk-pane[data-pane="pb"]')).toHaveAttribute('aria-current','true')
+   await expect.poll(()=>page.evaluate(()=>location.hash)).toBe('')
    await expect(page.getByText('Export button',{exact:true}).first()).toBeVisible()
+   // A shell no longer on the desk opens the desk as it is and says so.
+   await page.goto(`${base}/`)
+   await page.goto(`${base}/desks/desk1#gone-session`)
+   await expect(page.getByRole('alert')).toContainText('That shell is no longer on this desk.')
+   // The desk is now the one last opened in this browser: Home offers to resume it, by name.
+   await page.goto(`${base}/`)
+   await expect(page.locator('.workspace-heading').getByRole('link',{name:'Resume desk Front'})).toHaveAttribute('href','/desks/desk1')
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  }
- // On a phone no card is drawn for the desk session either.
- {
-  const w=await open(390,'light',f=>onDesk(f)),page=w.page
+ // On a phone or tablet, in either theme, the desk approval is one card, and the way back to the desks sits above
+ // everything that waits.
+ for(const [width,theme] of [[390,'light'],[390,'dark'],[834,'dark']]){
+  const w=await open(width,theme,f=>onDesk(f)),page=w.page
   try{
-   await expect(entries(page)).toHaveCount(5)
-   await expect(entries(page).filter({hasText:'Desk deploy check'})).toHaveCount(0)
+   await expect(entries(page)).toHaveCount(6)
+   await expect(entries(page).filter({hasText:'Desk deploy check'})).toHaveCount(1)
+   const back=page.locator('.workspace-heading').getByRole('link',{name:'Open Desks'})
+   await expect(back).toBeVisible()
+   expect((await back.boundingBox()).y).toBeLessThan((await head(page,'Waiting for you').boundingBox()).y)
+   expect((await back.boundingBox()).height).toBeGreaterThanOrEqual(44)
    expect(await noSideways(page)).toBe(true)
-   await page.screenshot({path:`${shots}/home-desk-390.png`,fullPage:true})
+   await page.screenshot({path:`${shots}/home-desk-${width}-${theme}.png`,fullPage:true})
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  }
- // Only desk sessions, none needing the person: Home says nothing is in flight.
+ // Only desk sessions, none needing the person: nothing waits, but Home does not say nothing is running.
  {
   const w=await open(1440,'light',f=>onDesk(f,{only:true})),page=w.page
   try{
    await expect(section(page,'Waiting for you')).toContainText('Nothing is waiting for you.')
    await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Continue working',exact:true}).click()
-   await expect(page.getByRole('region',{name:'No sessions running.',exact:true})).toBeVisible()
-   await expect(page.locator('.workspace-heading .counts')).toHaveText('0 waiting for you')
+   await expect(page.getByRole('region',{name:'Nothing running outside your Desks.',exact:true})).toBeVisible()
+   await expect(page.getByRole('region',{name:'No sessions running.',exact:true})).toHaveCount(0)
+   await expect(page.getByRole('region',{name:'On your Desks',exact:true})).toContainText('2 shells running')
+   await expect(page.locator('.workspace-heading .counts')).toHaveText('0 waiting for you · 2 shells on Desks')
    await expect(page.getByRole('main')).not.toContainText('Desk idle shell')
+   await page.screenshot({path:`${shots}/home-desk-only-1440.png`,fullPage:true})
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  }
- // The desks cannot be read: Home works as before desks, every session shown and no new problem line.
+ // The desks cannot be read: Home works as before desks, every session shown and no new problem line, and it says the
+ // desks are unknown rather than empty.
  {
   const w=await open(1440,'light',f=>onDesk(f,{fail:true})),page=w.page
   try{
    await expect(entries(page)).toHaveCount(6)
    await expect(entries(page).filter({hasText:'Desk deploy check'}).locator('.where')).not.toContainText('Desk Front')
-   await expect(page.locator('.workspace-heading')).toContainText('6 waiting for you · 1 pipeline working · 8 sessions open')
+   await expect(page.locator('.workspace-heading .counts')).toHaveText('6 waiting for you · 1 pipeline working · 8 sessions open')
+   await expect(page.locator('.workspace-heading').getByRole('link',{name:'Open Desks'})).toBeVisible()
    await expect(page.locator('aside.rail')).toContainText('5 running')
    await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Continue working',exact:true}).click()
+   await expect(page.getByRole('region',{name:'On your Desks',exact:true})).toContainText('could not be read just now')
    await expect(page.getByRole('region',{name:'Continue working',exact:true})).toContainText('Desk idle shell')
    expect(w.f.desks.read).toBeGreaterThan(0)
    await expect(page.locator('.problem')).toHaveCount(0)
@@ -576,5 +609,5 @@ try{
   await shoot(390,'dark','390-dark',async()=>{},812)
   console.log('ok - Home captures saved')
  }
- console.log('Home waiting: five entries oldest first with the summary, a pipeline’s session once with Allow and Deny, the finished session left to Continue working and the board as not seen yet, the title and bell at 5, Move to next stage confirmed and posted once, Factory working without you closed then remembered, both views kept, nothing waiting in one line, rows lined up at 1440 light and dark, cards narrowed by Projects at 834, 390 and 320, Details a link, the bell listing what it counts with links to the Factory, paging back to ten on a new project, desk sessions in no state on the lists, in Waiting for you, the title or the bell, only desk sessions nothing in flight, a failed desk read changing nothing, skills new on a machine as one entry opening their review, ok')
+ console.log('Home waiting: five entries oldest first with the summary, a pipeline’s session once with Allow and Deny, the finished session left to Continue working and the board as not seen yet, the title and bell at 5, Move to next stage confirmed and posted once, Factory working without you closed then remembered, both views kept, nothing waiting in one line, rows lined up at 1440 light and dark, cards narrowed by Projects at 834, 390 and 320, Details a link, the bell listing what it counts with links to the Factory, paging back to ten on a new project, a desk approval once in Waiting for you, the title and the bell, opening its pane, a gone pane explained, Resume desk and Open Desks above what waits at 390 and 834 in both themes, only desk shells not called nothing running, a failed desk read said as such, skills new on a machine as one entry opening their review, ok')
 }finally{await browser.close()}

@@ -3,7 +3,7 @@
   // Machines page; otherwise it is an agent session. The other ways to start stay one quiet click away, and each
   // dialog asks for everything else.
   import type { NewSessionKind } from '../terminal/NewSessionChoice.svelte'
-  let { factory, machines, canAdd, machinesHref, addHref, onchoose, onplan, onguide, quiet = false }: {
+  let { factory, machines, canAdd, machinesHref, addHref, onchoose, onplan, onguide, quiet = false, onDesks = 0 }: {
     factory: boolean
     /** How many machines the account has, and how many of them are connected; undefined until the first read. */
     machines?: { total: number; connected: number }
@@ -17,6 +17,8 @@
     onguide?: () => void
     /** Something else on Home is the one filled step for now: this one is drawn plain. */
     quiet?: boolean
+    /** Shells running on desks, which Home does not list: with any, nothing running is not said. */
+    onDesks?: number
   } = $props()
   const id = $props.id()
   const none = $derived(machines !== undefined && machines.connected === 0)
@@ -28,7 +30,7 @@
 </script>
 
 <section class="workbench" aria-labelledby={`${id}-heading`}>
-  <h2 id={`${id}-heading`}>No sessions running.</h2>
+  <h2 id={`${id}-heading`}>{onDesks ? 'Nothing running outside your Desks.' : 'No sessions running.'}</h2>
   {#if none}
     <p class="guidance">{nothingEnrolled ? 'A session runs on one of your machines, and none is connected yet.' : 'None of your machines is connected right now.'}</p>
     {#if nothingEnrolled && canAdd}<a class="btn primary" href={addHref}>Add a machine</a>

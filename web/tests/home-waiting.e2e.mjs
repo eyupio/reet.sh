@@ -440,6 +440,10 @@ try{
    await expect(page.locator('.desk-pane[data-pane="pb"]')).toHaveAttribute('aria-current','true')
    await expect.poll(()=>page.evaluate(()=>location.hash)).toBe('')
    await expect(page.getByText('Export button',{exact:true}).first()).toBeVisible()
+   // Already on the desk, a link to another of its shells changes only the fragment: the desk still opens at it.
+   await page.evaluate(()=>{location.hash='#s-b'})
+   await expect(page.locator('.desk-pane[data-pane="pc"]')).toHaveAttribute('aria-current','true')
+   await expect.poll(()=>page.evaluate(()=>location.hash)).toBe('')
    // A shell no longer on the desk opens the desk as it is and says so.
    await page.goto(`${base}/`)
    await page.goto(`${base}/desks/desk1#gone-session`)

@@ -720,7 +720,11 @@
       step = 'plan'; remember(null); earlier = false
       // Set once the change of agent has settled, which resets the source.
       if (into?.provider) { await tick(); source = into.provider; explicitSource = true }
-      await tick(); (asideWhy ? asideLine : summaryLine)?.focus()
+      await tick()
+      // The sheet replaces a form the person may have scrolled, so it opens at its start rather than at that scroll.
+      const first = asideWhy ? asideLine : summaryLine
+      first?.closest('[data-shell-body]')?.scrollTo(0, 0)
+      first?.focus()
     } catch (e) { if (!life.signal.aborted) planError = e instanceof Error ? e.message : 'The work order could not be read.' }
     finally { reading = false }
   }

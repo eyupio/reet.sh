@@ -16,13 +16,16 @@ What changed.
 - `factory/WaitingItem.svelte`: an optional `yolo` prop (`on`, `canTurnOn`, `why`, `run`) draws
   **Approvals for this outcome: Ask me/YOLO** with **Switch to YOLO…** or **Make them ask me**. Home passes nothing.
 - `GafferOutcome.svelte`: the short confirm sheet shows the Approvals choice (YOLO off by default, same confirmation
-  and wording) in the open; the folded row keeps decisions, limits and trust.
+  and wording) in the open; the folded row keeps decisions, limits and trust. The sheet scrolls to its start when it
+  replaces the form, so the added choice does not leave it opening part-way down on a phone.
 
 No Go or API change. Work orders still carry no YOLO field; the choice is the interface's own.
 
 Tests. `factoryList.test.mjs` covers the single owner per outcome, the working fallback, and finished and archived
-items. `factory-decision.e2e.mjs` and `factory-pieces.e2e.mjs` now scope the Settings-row buttons to the detail, since
-the list carries the same labels.
+items. `factory-decision.e2e.mjs` drives the list's own switch on and off through its confirmation on desktop and a dark
+phone, and checks the account refusal is explained rather than hidden. `factory-decision.e2e.mjs` and `factory-pieces.e2e.mjs` scope the
+Settings-row buttons and the recommendation to the detail, since the list now carries the same labels and its own
+`.why` line.
 
 Not checked. No live machines or physical phone; the later verify stage checks light and dark at 390 px and desktop.
 The list preflight cannot know a live session that refuses the switch (it is still reported after the click); it only

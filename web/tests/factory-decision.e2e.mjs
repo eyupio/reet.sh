@@ -201,6 +201,44 @@ try{
   await expect(page.getByText('You decide · Ask me · merge waits for you',{exact:true})).toBeVisible()
   await page.screenshot({path:`${shots}/factory-yolo-switch-1280.png`})
  }finally{await yw.context.close()}
+ // The Factory list itself carries the switch, so an outcome is put on YOLO without opening its pipeline: the same
+ // confirmation leads, and it switches back off in one more click. Checked on desktop and a dark phone.
+ for(const [width,theme] of [[1280,'light'],[390,'dark']]){
+  const list=fixture()
+  list.routes['/api/v2/settings/yolo']={allowed:true}
+  const listW=await openWorkspace(browser,{width,height:width<500?844:900,theme,touch:width<1000,routes:list.routes})
+  await listW.page.addInitScript(()=>{window.EventSource=class{addEventListener(){}close(){}}})
+  try{
+   const page=listW.page
+   await page.goto(`${base}/factory`)
+   const item=page.locator('.item.compact, .item.card',{hasText:'Export API'})
+   await expect(item).toContainText('Approvals for this outcome: Ask me')
+   await item.getByRole('button',{name:'Put this outcome on YOLO',exact:true}).click()
+   const dialog=page.getByRole('dialog',{name:'Put this outcome on YOLO?',exact:true})
+   await expect(dialog).toContainText('act without asking you')
+   expect(list.box.yolo).toEqual([])
+   await dialog.getByRole('button',{name:'Switch to YOLO',exact:true}).click()
+   await expect.poll(()=>list.box.yolo).toEqual([{revision:5,on:true,confirmed:true}])
+   await expect(item).toContainText('Approvals for this outcome: YOLO')
+   await item.getByRole('button',{name:'Make this outcome’s agents ask me',exact:true}).click()
+   await expect.poll(()=>list.box.yolo.at(-1)).toEqual({revision:6,on:false})
+   await expect(item).toContainText('Approvals for this outcome: Ask me')
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+   await page.screenshot({path:`${shots}/factory-yolo-list-switch-${width}-${theme}.png`})
+  }finally{await listW.context.close()}
+ }
+ // Without the account's Allow YOLO setting the list's switch explains why it cannot be used instead of disappearing.
+ const refused=fixture()
+ const rw=await openWorkspace(browser,{width:1280,height:900,routes:refused.routes})
+ await rw.page.addInitScript(()=>{window.EventSource=class{addEventListener(){}close(){}}})
+ try{
+  const page=rw.page
+  await page.goto(`${base}/factory`)
+  const item=page.locator('.item.compact, .item.card',{hasText:'Export API'})
+  await expect(item).toContainText('Approvals for this outcome: Ask me')
+  await expect(item).toContainText('An owner or admin can allow YOLO for this account in Settings.')
+  await expect(item.getByRole('button',{name:'Put this outcome on YOLO',exact:true})).toHaveCount(0)
+ }finally{await rw.context.close()}
  // A long recommendation on a phone must not bury the decision's own choices under the fixed-height workspace: the
  // block keeps a bounded height and scrolls itself, so the last choice can be brought into view and pressed.
  const long=fixture()

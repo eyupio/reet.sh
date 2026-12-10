@@ -353,10 +353,10 @@ try{
   const {w,page}=await open(834)
   try{
    const card=page.locator(`#pipeline-${oid}-a`)
-   await expect(card.locator('.why')).toHaveText('Gaffer recommends: Move to next stage. The review stage will catch the rest.')
+   await expect(card.locator('p.why')).toHaveText('Gaffer recommends: Move to next stage. The review stage will catch the rest.')
    await expect(card.locator('.btn.primary')).toHaveAccessibleName('Move to next stage Recommended')
    const docs=page.locator(`#pipeline-${oid}-c`)
-   await expect(docs.locator('.why')).toHaveText('Ready to merge. Nothing merges until you approve it.')
+   await expect(docs.locator('p.why')).toHaveText('Ready to merge. Nothing merges until you approve it.')
    await expect(docs.locator('.btn.primary')).toHaveAccessibleName('Approve the merge')
    await docs.getByRole('button',{name:/^Details/}).click()
    await expect(page.getByRole('group',{name:'What do you want to do?',exact:true}).locator('.btn.primary')).toHaveAccessibleName(/^Approve the merge… Recommended$/)

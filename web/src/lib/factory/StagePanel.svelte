@@ -70,7 +70,12 @@ $effect(() => {
 })
 // The running session's levels, and the level it is on, are offered for the stage's own agent.
 const liveLevels = $derived(here && tool === (stage?.tool ?? '') ? effortUnion([liveEfforts ?? [], ...(stage?.appliedEffort ? [[stage.appliedEffort]] : [])]) : [])
-const offered = (tool: string): readonly string[] | null | undefined => offeredEfforts(machineEfforts(tool), liveLevels)
+// A stage still to come has no session to ask, and some agents (OpenCode) list their levels per model only once one runs. An empty report
+// for it is then unknown rather than none, so the start levels are offered; the controller starts the stage on the nearest level offered.
+const offered = (tool: string): readonly string[] | null | undefined => {
+  const levels = offeredEfforts(machineEfforts(tool), liveLevels)
+  return levels && !levels.length && !here ? null : levels
+}
 
 let busy = $state(false), notice = $state(''), bad = $state(false)
 

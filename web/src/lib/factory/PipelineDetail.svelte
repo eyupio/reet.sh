@@ -9,7 +9,7 @@
   export type DetailActions = {
     choose: (choice: NeedChoice, record: Outcome, piece: GafferOutcomeSession, goal: GafferGoalOverview | undefined) => void
     setDecisions: (record: Outcome, on: boolean) => void
-    setYolo: (record: Outcome, on: boolean) => void
+    setYolo: (record: Outcome, on: boolean, allow?: { sessionId: string; permissionId: string }) => void
     mergeMode: (record: Outcome, piece: GafferOutcomeSession, on: boolean) => void
     report: (record: Outcome) => void
     /** Reads the outcome's history afresh, a failed read included. Never takes the entry away. */
@@ -476,7 +476,7 @@
 
   {#if bar.length || asking}<div class="bar" role="group" data-floating-clearance="controls" aria-labelledby={`${uid}-ask`}>
     <p class="ask" id={`${uid}-ask`}>What do you want to do?</p>
-    {#if asking && permission && piece.sessionId}<Approval sessionId={piece.sessionId} approval={permission} {onanswered} />{/if}
+    {#if asking && permission && piece.sessionId}<Approval sessionId={piece.sessionId} approval={permission} {onanswered} onyolo={record.yolo || finished ? undefined : () => actions.setYolo(record, true, { sessionId: piece.sessionId!, permissionId: permission.permissionId })} />{/if}
     {#if bar.length}<div class="choices">{#each bar as entry (entry.key)}
       {#snippet choice()}{#if entry.href}<a class="btn" class:primary={entry.primary} href={entry.href}>{entry.label}{#if entry.recommended}<span class="sr-only">{' '}Recommended</span>{/if}</a>
       {:else}<button class="btn" class:primary={entry.primary} type="button" disabled={busy} onclick={entry.run}>{entry.label}{#if entry.recommended}<span class="sr-only">{' '}Recommended</span>{/if}</button>{/if}{/snippet}

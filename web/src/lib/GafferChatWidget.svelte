@@ -1,10 +1,14 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
-  import { ApiError, UnauthorizedError, answerGafferTool, cancelGafferAnswer, configureGafferConversation, controlGafferGoal, createGafferConversation, gafferTurnEventsURL, getGafferConversation, getGafferModels, getGafferSettings, getTerminalPermission, removeGafferConversation, saveTerminalPermission, sendGafferMessage,getWorkerSettings,getGafferGoal,
+  import { ApiError, UnauthorizedError, answerGafferTool, getGafferTools, listGafferGoals, cancelGafferAnswer, configureGafferConversation, controlGafferGoal, createGafferConversation, gafferTurnEventsURL, getGafferConversation, getGafferModels, getGafferSettings, getTerminalPermission, removeGafferConversation, saveTerminalPermission, sendGafferMessage,getWorkerSettings,getGafferGoal,
     type GafferConversationView, type GafferSettings, type GafferTurn, type TerminalPermission, type TerminalPermissionMode } from './api'
   import { gafferSessionContext, gafferChatEntry, GAFFER_GOALS_CHANGED } from './gafferContext'
-  import { gafferMessageBytes, gafferMessageId, gafferSendKey, gafferTurnLabel, newerGafferTurn, parseGafferTurn, readGafferReceipt, writeGafferReceipt, type PendingGafferSend } from './gafferChat'
+  import { gafferStartedSession, type GafferStartedSession, gafferMessageBytes, gafferMessageId, gafferSendKey, gafferTurnLabel, newerGafferTurn, parseGafferTurn, readGafferReceipt, writeGafferReceipt, type PendingGafferSend } from './gafferChat'
   import GafferCompanionAvatar from './GafferCompanionAvatar.svelte'
+  import GafferChatPortrait from './GafferChatPortrait.svelte'
+  import GafferFloorReview from './GafferFloorReview.svelte'
+  import { floorRoom, type FloorSession } from './gafferFloor'
+  import type { GafferPhase } from './gafferProgress'
   import {readGafferLayout,moveGafferPanel,type GafferPanelSize,type GafferPanelSide} from './gafferPanel'
   import {keepLauncherClear} from './floatingLauncher'
   import {visiblePoll} from './visiblePoll'
@@ -123,6 +127,41 @@
     terminalPermissionBusy = false
   }
   const running = $derived(current?.turns.find(t => t.state === 'running'))
+  // What Gaffer's portrait shows: the chat's latest turn, as a session card shows its agent's.
+  const lastTurn = $derived(current?.turns.at(-1))
+  const chatPhase = $derived<GafferPhase>(!lastTurn ? 'idle' : lastTurn.tools?.some(t => t.state === 'pending') ? 'approval' : lastTurn.state === 'running' ? (lastTurn.answer ? 'responding' : 'planning') : lastTurn.state === 'failed' ? 'error' : 'idle')
+  // Work Gaffer started for the person. The portrait hands a ticket over only for a start seen arriving, not for one read back.
+  const startedCount = $derived(current?.turns.reduce((n, t) => n + (t.tools ?? []).filter(tool => tool.state === 'ran' && (tool.name === 'reet_start_agent_session' || tool.name === 'reet_start_outcome')).length, 0) ?? -1)
+  let handover = $state(0), poke = $state(0), seenStarts = { conversation: '', count: -1 }
+  $effect(() => {
+    const id = current?.conversation.id ?? '', count = startedCount
+    untrack(() => {
+      if (id && id === seenStarts.conversation && count > seenStarts.count) handover++
+      seenStarts = { conversation: id, count }
+    })
+  })
+  // Whether Gaffer has been given the two tools that start work. Read when the general chat opens; a failed read says nothing.
+  let startTools = $state<{ session: boolean; outcome: boolean } | null>(null)
+  $effect(() => {
+    if (!open || scope) return
+    void getGafferTools().then(tools => {
+      const on = (name: string) => tools.some(tool => tool.name === name && tool.mode !== 'off')
+      startTools = { session: on('reet_start_agent_session'), outcome: on('reet_start_outcome') }
+    }).catch(() => { startTools = null })
+  })
+  function askToStart(words: string) { drafts[scope] = words; void tick().then(() => { composer?.focus(); composer?.setSelectionRange(words.length, words.length) }) }
+  // Looking after a session Gaffer started: the same reviewed setup as the floor's, pre-approved when the person said so.
+  let lookingAfter = $state<{ sessions: FloorSession[]; room: number } | null>(null), lookAfterBusy = $state('')
+  async function lookAfter(started: GafferStartedSession) {
+    if (lookAfterBusy) return
+    lookAfterBusy = started.id; notice = ''
+    try {
+      const { goals } = await listGafferGoals()
+      if (goals.some(row => row.goal.sessionId === started.id && ['active', 'needs_user'].includes(row.goal.state))) notice = 'Gaffer is already looking after that session.'
+      else lookingAfter = { sessions: [{ id: started.id, agentId: started.agentId, title: started.title, state: 'running', structured: true, tool: started.tool }], room: floorRoom(goals.map(row => row.goal)) }
+    } catch (e) { error = e instanceof Error ? e.message : 'Your followed sessions could not be read.' }
+    lookAfterBusy = ''
+  }
   const provider = $derived(settings?.providers.find(p => p.id === providerId))
   const dirty = $derived(!!current && (current.conversation.providerId !== providerId || current.conversation.model !== model))
   const bytes = $derived(gafferMessageBytes(drafts[scope] ?? ''))
@@ -460,7 +499,7 @@
 {#if open}
   <dialog class="gaffer-chat" data-size={panelSize} data-side={panelSide} data-full={full||undefined} bind:this={panel} use:keepLauncherClear={{dock: true}} use:phoneShell={modal} use:moveGafferPanel={{reset:`${panelSize}:${panelSide}:${full}:${phone}:${layoutRevision}`,modal}} aria-labelledby="gaffer-chat-title" aria-modal={modal ? 'true' : 'false'} oncancel={event => {event.preventDefault(); void close()}} onkeydown={event => { if (event.key === 'Escape') {event.preventDefault(); event.stopPropagation(); void close()} }}>
     <header class="chat-head" data-shell-head data-gaffer-drag>
-      <button class="identity" type="button" data-gaffer-move disabled={modal} aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown" aria-label="Move Gaffer panel with arrow keys or by dragging" title={modal ? 'Gaffer moves with the screen on this size' : 'Drag to move · arrow keys nudge · double-click to snap back'}><GafferCompanionAvatar size={32} thinking={!!running}/></button>
+      <button class="identity" type="button" data-gaffer-move disabled={modal} aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown" aria-label="Move Gaffer panel with arrow keys or by dragging" title={modal ? 'Gaffer moves with the screen on this size' : 'Drag to move · arrow keys nudge · double-click to snap back'}><span class="identity-portrait"><GafferChatPortrait variant="bust" phase={chatPhase} {handover} greet={false}/></span></button>
       <div class="heading"><h2 id="gaffer-chat-title">Gaffer</h2><p class="scope-title" title={`${scopeTitle} · ${brainTitle}`}>{#if scope}{scopeTitle}{:else}General chat · <a class="follow-scope" href="/factory" title="Open the Factory: every pipeline Gaffer runs and every session it looks after">Factory <span aria-hidden="true">›</span></a>{/if}</p></div>
       <div class="head-actions" role="group" aria-label="Gaffer panel tools">
         <button class="icon" type="button" bind:this={freshButton} aria-label="New conversation" title={freshTitle} aria-haspopup="dialog" disabled={!canStartFresh} onclick={startFresh}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14" /></svg></button>
@@ -482,7 +521,7 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (The scrolling history must be reachable with a keyboard.) -->
       <div class="transcript" bind:this={transcript} data-shell-body onscroll={() => {if (transcript) stickToBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 90}} tabindex="0" role="region" aria-label="Gaffer conversation messages">
         {#if loading}<p class="empty" role="status">Finding our place…</p>
-        {:else if loadedScope === scope && !error && !current?.turns.length}<div class="welcome"><GafferCompanionAvatar size={112} sitting/><div class="welcome-copy"><h3>Ey up. I’m Gaffer.</h3><p>Talk it through, question the plan, or ask for a second pair of eyes.</p><p class="note">{scope?'Choose “Look after this session” to review access and set a goal in one place.':'For work you want to hand over, create a Factory outcome. Gaffer drafts the plan for your approval and follows the work in Factory.'}</p>{#if !scope}<div class="floor-entry"><a class="btn" href="/factory?outcome=1">New Factory outcome</a><a class="btn" href="/factory">View Factory</a></div>{/if}</div></div>{/if}
+        {:else if loadedScope === scope && !error && !current?.turns.length}<div class="welcome"><button class="welcome-portrait" type="button" aria-label="Say ey up to Gaffer" title="Say ey up" onclick={() => poke++}><GafferChatPortrait {poke} /></button><div class="welcome-copy"><h3>Ey up. I’m Gaffer.</h3><p>Talk it through, question the plan, or ask for a second pair of eyes.</p>{#if scope}<p class="note">Choose “Look after this session” to review access and set a goal in one place.</p>{:else}<p class="note">Ask me to start an agent session on one of your machines or a Factory outcome, and I’ll look after it.</p><div class="floor-entry"><button class="btn" type="button" onclick={() => askToStart('Start an agent session on ')}>Start an agent session</button><button class="btn" type="button" onclick={() => askToStart('Start a Factory outcome to ')}>Start a Factory outcome</button><a class="btn quiet" href="/factory">View Factory</a></div>{#if startTools && (!startTools.session || !startTools.outcome)}<p class="note">To let me start {!startTools.session && !startTools.outcome ? 'either' : 'that'}, turn on {!startTools.session && !startTools.outcome ? '“Start an agent session” and “Start a Factory outcome”' : !startTools.session ? '“Start an agent session”' : '“Start a Factory outcome”'} in <a href="/account/gaffer">Gaffer’s tools</a>.</p>{/if}{/if}</div></div>{/if}
         {#if loadedScope === scope}{#each current?.turns ?? [] as turn (turn.id)}
           <article class="turn">
             <div class="user-message"><p class="speaker">{turn.goalId?'Goal review':'You'}</p><p class="message-text">{turn.prompt}</p></div>
@@ -491,7 +530,7 @@
               {#if turn.error}<p class="turn-error" role="status">{turn.error}</p>{/if}
               {#if turn.state==='failed'&&!turn.goalId&&turn.id===current?.turns.at(-1)?.id}<button class="btn" type="button" disabled={blocked} onclick={() => void send(undefined, turn.prompt)}>Try again</button>{/if}
               {#if turn.cut}<p class="turn-error">This reply reached its output limit and may be incomplete.</p>{/if}
-              {#each turn.tools ?? [] as tool (tool.id)}<div class="tool-call" class:pending={tool.state === 'pending'}>
+              {#each turn.tools ?? [] as tool (tool.id)}{@const started = gafferStartedSession(tool)}<div class="tool-call" class:pending={tool.state === 'pending'}>
                 <p class="tool-head"><strong>{tool.state === 'pending' ? 'Gaffer asks to use' : tool.state === 'denied' ? 'Not allowed' : tool.state === 'declined' ? 'You declined' : tool.state === 'failed' ? 'Tool failed' : tool.state === 'approved' ? 'Running' : 'Gaffer used'}</strong> <code>{tool.name}</code></p>
                 {#if tool.terminalAction?.kind === 'command'}<pre class="terminal-command">{tool.terminalAction.command}</pre>{/if}
                 {#if tool.args && tool.args !== '{}'}<pre class="tool-args" aria-label={`Arguments for ${tool.name}`}>{toolArgs(tool.args)}</pre>{/if}
@@ -499,6 +538,8 @@
                   {#if tool.terminalAction?.kind === 'command'}<label class="allow-session"><input type="checkbox" bind:checked={allowCommandForSession[tool.id]} /> Allow commands in this session from now on</label>{/if}
                   <div class="tool-actions"><button class="btn primary" type="button" disabled={!!answering} onclick={() => void answerTool(turn.id, tool.id, true)}>{answering === tool.id ? 'Running…' : 'Approve'}</button><button class="btn" type="button" disabled={!!answering} onclick={() => void answerTool(turn.id, tool.id, false)}>Decline</button></div>
                 {:else if tool.result}<details class="tool-result"><summary>{tool.state === 'failed' ? 'Why it failed' : 'Result'}</summary><pre>{tool.result}</pre></details>{/if}
+                {#if started}<div class="started"><p><span class="started-mark" aria-hidden="true">✓</span> <strong>{started.title}</strong> started{started.machine ? ` on ${started.machine}` : ''}.</p><div class="tool-actions"><button class="btn primary" type="button" disabled={!!lookAfterBusy} onclick={() => void lookAfter(started)}>{lookAfterBusy === started.id ? 'Checking…' : 'Look after it'}</button><a class="btn" href={started.href}>Open session</a></div></div>
+                {:else if tool.name === 'reet_start_outcome' && tool.state === 'ran'}<div class="started"><p><span class="started-mark" aria-hidden="true">✓</span> Outcome started. I follow it stage by stage in Factory.</p><div class="tool-actions"><a class="btn" href="/factory">View Factory</a></div></div>{/if}
               </div>{/each}
               {#if turn.workerGrantRevision&&turn.state!=='running'&&!updating&&!loading&&!streamError&&!current?.messages?.some(m=>m.turnId===turn.id)}<p class="note">No worker instruction was queued for this request.</p>{/if}
               {#each current?.messages?.filter(m=>m.turnId===turn.id)??[] as instruction (instruction.id)}<details class="worker-receipt"><summary>Worker instruction · {instruction.state==='sent'?'accepted':instruction.state}</summary><p class="message-text">{instruction.text}</p><p class="note">{instruction.note||'Acceptance is not completion. Read Worker messages for the current delivery state.'}</p><button class="quiet" type="button" onclick={()=>void workerChoices()}>Worker messages</button></details>{/each}
@@ -546,6 +587,7 @@
   <dl class="clash">{#if !clash.gone}<dt>Draft in Gaffer</dt><dd>{drafts[clash.key]}</dd>{/if}<dt>Your line</dt><dd>{clash.text}</dd></dl>
 </ConfirmDialog>{/if}
 {#if confirming && current}<ConfirmDialog title="Remove this Gaffer conversation?" body="This deletes its messages and stops its current answer. Your working agent keeps running. Provider credits already used cannot be recovered." confirmLabel="Remove conversation" danger oncancel={() => confirming = false} onconfirm={() => void removeConversation()} />{/if}
+{#if lookingAfter}<GafferFloorReview auto={$gafferStanding} sessions={lookingAfter.sessions} room={lookingAfter.room} {userId} onstarted={() => { notice = 'Gaffer is looking after it now.' }} onclose={() => { lookingAfter = null }} />{/if}
 {#if freshConfirm && current}<ConfirmDialog title="Start a new Gaffer conversation?" body="This clears the saved messages, shared context and any session goal for this chat, and stops its current answer. Your working agent keeps running. Provider credits already used cannot be recovered." confirmLabel="Start fresh chat" danger oncancel={() => {freshConfirm = false; void tick().then(() => freshButton?.focus({preventScroll:true}))}} onconfirm={() => void removeConversation(true)} />{/if}
 
 {#if contextOpen && current}<WorkspaceDialog title="What Gaffer can read" onclose={()=>{contextOpen=false;void tick().then(()=>contextButton?.focus({preventScroll:true}))}}><ContextSharing {timeZone} {dateFormat} path={`/api/v2/gaffer/conversations/${encodeURIComponent(current.conversation.id)}/context`} gaffer onchanged={contextSaved}/></WorkspaceDialog>{/if}
@@ -641,6 +683,13 @@
   .note { font-size:14px;color:var(--muted);line-height:1.5;margin:4px 0; }
   .transcript { overflow:auto;overscroll-behavior:contain;flex:1;min-height:80px;padding:22px 20px;scrollbar-gutter:stable; }
   .welcome { padding:16px 4px;display:flex;align-items:flex-start;flex-wrap:wrap;gap:16px 20px; }.welcome-copy{flex:1 1 220px;min-width:0}
+  /* Gaffer's animated portrait: 112 px on the welcome, the 32 px bust in the header's round handle. */
+  .welcome-portrait { width:112px;height:112px;flex:none;padding:0;border:0;border-radius:18px;background:none;cursor:pointer; }
+  .welcome-portrait:focus-visible { outline:2px solid var(--focus);outline-offset:3px; }
+  .identity { overflow:hidden; }.identity-portrait { display:block;width:32px;height:32px;pointer-events:none; }
+  .started { margin-top:8px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg-sunk);display:grid;gap:8px; }
+  .started p { margin:0;font-size:14px; }.started .btn { text-decoration:none;display:inline-flex;align-items:center; }
+  .started-mark { color:var(--good);font-weight:700; }
   .welcome h3 { margin:0 0 10px; }
   .welcome-copy>p { font-size:15px;line-height:1.6; }
   .welcome .note { margin-top:16px;font-size:14px; }

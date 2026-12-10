@@ -1,4 +1,4 @@
-import type { GafferTurn } from './api'
+import type { GafferTurn, GafferTurnTool } from './api'
 
 export type PendingGafferSend = { conversationId: string; id: string; revision: number; text?: string;relay?:boolean }
 const receiptKey = (user: number, scope: string) => `reet-gaffer-pending:${user}:${scope}`
@@ -54,4 +54,15 @@ export function parseGafferTurn(raw: string, conversation: string, id: string): 
       !['running','completed','cancelled','interrupted','failed'].includes(t.state) || !Number.isFinite(t.updatedAt))
     throw new Error('Gaffer’s reply update did not match this conversation. Reload the saved conversation.')
   return t as GafferTurn
+}
+
+/** An agent session Gaffer started for the person, read from its tool's answer; anything else is null. */
+export type GafferStartedSession = { id: string; agentId: string; title: string; machine: string; tool: string; href: string }
+export function gafferStartedSession(tool: Pick<GafferTurnTool, 'name' | 'state' | 'result'>): GafferStartedSession | null {
+  if (tool.name !== 'reet_start_agent_session' || tool.state !== 'ran' || !tool.result) return null
+  try {
+    const { session: s, href } = JSON.parse(tool.result)
+    if (typeof s?.id !== 'string' || typeof s.agent_id !== 'string' || typeof href !== 'string' || !href.startsWith('/sessions?')) return null
+    return { id: s.id, agentId: s.agent_id, title: String(s.title || 'Agent session'), machine: String(s.machine ?? ''), tool: String(s.agent ?? ''), href }
+  } catch { return null }
 }

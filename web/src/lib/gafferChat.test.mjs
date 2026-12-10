@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { gafferMessageBytes, gafferMessageId, gafferSendKey, gafferTurnLabel, newerGafferTurn, parseGafferTurn, readGafferReceipt, writeGafferReceipt } from './gafferChat.ts'
+import { gafferStartedSession, gafferMessageBytes, gafferMessageId, gafferSendKey, gafferTurnLabel, newerGafferTurn, parseGafferTurn, readGafferReceipt, writeGafferReceipt } from './gafferChat.ts'
 
 test('pending receipt storage separates accounts/scopes and never writes message text', () => {
  const values=new Map();globalThis.sessionStorage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)}
@@ -40,4 +40,12 @@ test('stream updates are bound to the expected conversation and receipt',()=>{
  assert.deepEqual(parseGafferTurn(JSON.stringify(turn),'c','t'),turn)
  assert.throws(()=>parseGafferTurn(JSON.stringify(turn),'other','t'))
  assert.throws(()=>parseGafferTurn(JSON.stringify({...turn,state:'unknown'}),'c','t'))
+})
+test('a session Gaffer started is read from its tool answer, and nothing else is', () => {
+ const result=JSON.stringify({session:{id:'s1',agent_id:'m1',title:'Tidy',machine:'laptop',agent:'opencode'},href:'/sessions?agent=m1&session=s1'})
+ assert.deepEqual(gafferStartedSession({name:'reet_start_agent_session',state:'ran',result}),{id:'s1',agentId:'m1',title:'Tidy',machine:'laptop',tool:'opencode',href:'/sessions?agent=m1&session=s1'})
+ assert.equal(gafferStartedSession({name:'reet_start_agent_session',state:'failed',result:'No machine'}),null)
+ assert.equal(gafferStartedSession({name:'reet_list_tags',state:'ran',result}),null)
+ assert.equal(gafferStartedSession({name:'reet_start_agent_session',state:'ran',result:'{bad'}),null)
+ assert.equal(gafferStartedSession({name:'reet_start_agent_session',state:'ran',result:JSON.stringify({session:{id:'s1',agent_id:'m1'},href:'https://elsewhere.example'})}),null)
 })

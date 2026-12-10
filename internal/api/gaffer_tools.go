@@ -28,6 +28,8 @@ func gafferToolGroup(name string, readOnly bool) string {
 		return "Factory: merge"
 	case name == "reet_start_outcome" || name == "reet_add_pipelines":
 		return "Factory: start agents"
+	case name == gafferStartSessionTool:
+		return "Sessions: start agents"
 	case mcpFactoryWrites[name]:
 		return "Factory: control"
 	case strings.Contains(name, "machine") || strings.Contains(name, "setup") || strings.Contains(name, "environment") || strings.Contains(name, "sync"):
@@ -81,7 +83,7 @@ func (s *server) gafferToolViews(uid int64) ([]gafferToolView, error) {
 		return nil, err
 	}
 	out := []gafferToolView{}
-	for _, tool := range mcpToolDefinitions {
+	for _, tool := range gafferToolDefinitions() {
 		if !gafferToolOffered(tool.Name) {
 			continue
 		}
@@ -118,7 +120,7 @@ func (h gafferToolHost) GafferTools(uid int64) []gaffer.HostTool {
 		return nil
 	}
 	schemas := map[string]json.RawMessage{}
-	for _, tool := range mcpToolDefinitions {
+	for _, tool := range gafferToolDefinitions() {
 		if raw, err := json.Marshal(tool.InputSchema); err == nil {
 			schemas[tool.Name] = raw
 		}
@@ -145,7 +147,7 @@ func (h gafferToolHost) CallGafferTool(ctx context.Context, uid int64, name stri
 	if mode := modes[name]; !gafferToolOffered(name) || mode != "ask" && mode != "allow" {
 		return "", errors.New("That tool is switched off for Gaffer.")
 	}
-	schema, ok := mcpInputSchemas[name]
+	schema, ok := gafferToolSchema(name)
 	api := h.s.mcpAPI
 	if !ok || api == nil {
 		return "", errors.New("That tool is not available on this controller.")
@@ -166,7 +168,12 @@ func (h gafferToolHost) CallGafferTool(ctx context.Context, uid int64, name stri
 	if origin == "" {
 		origin = "http://localhost"
 	}
-	data, err := h.s.executeMCP(ctx, api, access, origin, name, args)
+	var data map[string]any
+	if name == gafferStartSessionTool {
+		data, err = h.s.gafferStartAgentSession(ctx, uid, args)
+	} else {
+		data, err = h.s.executeMCP(ctx, api, access, origin, name, args)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -204,7 +211,7 @@ func (s *server) gafferToolsPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	known := map[string]bool{}
-	for _, tool := range mcpToolDefinitions {
+	for _, tool := range gafferToolDefinitions() {
 		known[tool.Name] = gafferToolOffered(tool.Name)
 	}
 	clean, summary := map[string]string{}, map[string]int{"ask": 0, "allow": 0}

@@ -1,0 +1,30 @@
+## GAFFER-STARTS-WORK-1: Gaffer starts agent sessions from its chat, and its chat portrait is animated (10 December 2026)
+
+Why. The person asked for the mascot in the chat widget to move, and for Gaffer to start a Factory outcome or an agent
+session when asked, then look after it. Factory starts already existed (`reet_start_outcome`); agent sessions did not.
+
+What changed.
+
+- `internal/api/gaffer_start_session.go`: a Gaffer-only tool, `reet_start_agent_session` (machine id or name, agent,
+  folder, prompt, model). It is not in `mcp_tools.json`, so no MCP client gets it. It lists under "Sessions: start
+  agents", starts off, and runs through `CallGafferTool` like the others (`gafferToolDefinitions`, `gafferToolSchema`).
+  It starts a structured chat only: never YOLO, never past folder trust (that refusal tells the person to use Start
+  agent), a worktree as any launch in a saved repository gets, a fresh request id each call, and the usual launch audit.
+  A machine that reports per-agent descriptors must list the agent as available; an older one is left to the broker.
+- Widget: `GafferChatPortrait.svelte` drives the existing `GafferAvatar` (same sprites, poses and repertoire as a session
+  card) from the chat's last turn: idle, planning, responding, approval, error. The welcome shows it at 112 px (cap tip
+  on open, click to nudge); the header handle shows the 32 px bust. The per-reply avatars stay as they were.
+- New gesture `handover`: a job ticket with a tick leaves his chest to the right with a nod, played when a start tool
+  arrives in the open chat (not for one read back on load).
+- A ran `reet_start_agent_session` shows a card with "Look after it" (the floor's `GafferFloorReview`, automatic when
+  standing permission is on) and "Open session"; a ran `reet_start_outcome` links to Factory. The welcome offers "Start an
+  agent session" and "Start a Factory outcome", which put a starter line in the composer, and says which of the two tools
+  is off.
+
+Tests. `TestGafferStartsAnAgentSessionOnlyWhereTheMachineCanTakeIt`, `TestGafferStartsAReviewedAgentSession` (api);
+`gafferStartedSession` in `gafferChat.test.mjs`. `gaffer-chat.e2e.mjs` and `gaffer-artwork.e2e.mjs` pass; welcome and the
+started card were looked at in light, dark and at 390 px.
+
+Not built. Gaffer does not set up the follow-up by itself after starting a session: goal setup stays a reviewed step the
+person takes ("Look after it"), as everywhere else. The handover gesture has no browser suite of its own and was not
+captured frame by frame.

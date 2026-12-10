@@ -1991,6 +1991,13 @@ try {
   await pane('pane-c').locator('.xterm').click()
   await page.getByRole('button', { name: 'Interrupt shell' }).click()
   await expect.poll(() => sockets.get('sess-c').input).toContain('\x03')
+  // A pane that comes back to the shell it lost says so; one that never dropped says nothing.
+  await expect(pane('pane-b').getByText('Reconnected to the same shell.')).toHaveCount(0)
+  failing.delete('sess-b')
+  await pane('pane-b').getByRole('button', { name: 'Retry now' }).click()
+  await expect(pane('pane-b')).toHaveAttribute('data-state', 'live')
+  await expect(pane('pane-b').getByRole('status').filter({ hasText: 'Reconnected to the same shell.' })).toBeVisible()
+  await expect(pane('pane-a').getByText('Reconnected to the same shell.')).toHaveCount(0)
   console.log("ok - a pane's failure leaves its neighbours live")
 
   // ── a pane whose machine is not reporting keeps its terminal and says so ──
@@ -2195,6 +2202,9 @@ try {
     await expect(pane('pane-lost')).toHaveAttribute('data-state', 'live')
     expect(reopens).toEqual([{ pane: 'pane-lost', expect: before }])
     await attached(['sess-re-1'])
+    // A reopen is a new shell, and the desk says so rather than calling it a reconnection.
+    await expect(page.getByRole('status').filter({ hasText: 'Opened a new shell in ~/PROD_reet.' })).toBeVisible()
+    await expect(page.getByText('Reconnected to the same shell.')).toHaveCount(0)
     // The desk the route answered with is the one autosave now holds: the next edit saves on its version.
     await pane('pane-lost').getByRole('button', { name: 'Actions for lost one' }).click()
     await page.getByRole('menuitem', { name: 'Rename' }).click()
@@ -2252,7 +2262,7 @@ try {
     await quiet()
     expect(reopens).toEqual([])
     await page.getByRole('button', { name: 'Reopen all (6)' }).click()
-    await expect(page.getByRole('status').filter({ hasText: 'Reopened' })).toContainText('Reopened 5. 1 could not be reopened: db (folder gone).', { timeout: 20_000 })
+    await expect(page.getByRole('status').filter({ hasText: 'new shells' })).toContainText('Opened 5 new shells. 1 could not be opened: db (folder gone).', { timeout: 20_000 })
     expect(reopenMost).toBe(1)
     expect(new Set(reopens.map(r => r.pane))).toEqual(new Set(names))
     expect(sessions.filter(s => s.id.startsWith('sess-re-')).length).toBe(5)
@@ -2698,7 +2708,7 @@ try {
     await page.goto(`${base}/desks/desk-four`)
     await expect(page.getByRole('heading', { name: 'four lost', level: 1 })).toBeVisible()
     await page.getByRole('button', { name: 'Reopen all (4)' }).click()
-    await expect(page.getByRole('status').filter({ hasText: 'Reopened' })).toContainText('Reopened 2. 2 could not be reopened: w3 (at the limit), w4 (at the limit).', { timeout: 20_000 })
+    await expect(page.getByRole('status').filter({ hasText: 'new shells' })).toContainText('Opened 2 new shells. 2 could not be opened: w3 (at the limit), w4 (at the limit).', { timeout: 20_000 })
     expect(reopens.map(r => r.pane)).toEqual(['w1', 'w2'])
     await expect(pane('w3')).toHaveAttribute('data-state', 'limit')
     await expect(pane('w4')).toHaveAttribute('data-state', 'limit')
@@ -3094,7 +3104,7 @@ try {
     reopenFail.set('pane-ended', { status: 409, json: { error: 'That pane already has a running shell.', code: 'pane_live' } })
     await openStates()
     await page.getByRole('button', { name: 'Reopen all (4)' }).click()
-    await expect(page.getByRole('status').filter({ hasText: 'Reopened' })).toContainText('Reopened 1. 2 could not be reopened: old build (folder gone), locked (folder unavailable).', { timeout: 20_000 })
+    await expect(page.getByRole('status').filter({ hasText: 'new shell' })).toContainText('Opened 1 new shell. 2 could not be opened: old build (folder gone), locked (folder unavailable).', { timeout: 20_000 })
     console.log('ok - a pane already live is not counted as reopened')
   }
 

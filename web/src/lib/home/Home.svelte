@@ -133,10 +133,13 @@
   let factoryRecords = $state<Outcome[]>([])
   // The skills New on a machine: one Waiting for you entry opens their review on the Skills page.
   let newSkills = $state<NewSkill[]>([])
-  // The desks, read with the rest: a session on a desk is left out of Continue working, the board, the head's count of
-  // open sessions, Waiting for you and the bell, whatever its state. A failed read keeps the desks last read and says
-  // nothing (Home works without them); until one has been read, no session counts as a desk session.
-  let desks = $state<DeskRef[] | undefined>()
+  // The desks, read with the rest: a session on a desk is left out of Continue working, the board and the head's count of
+  // open sessions; it waits for you only while it holds an approval or a question (whatWaits). A failed read keeps the
+  // desks last read, called last known; until one has been read, no session counts as a desk session.
+  let desks = $state<DeskRef[] | undefined>(), desksFailed = $state(false)
+  // The desk last opened in this browser, as the Desks page keeps it: the one signal of where the person was working.
+  // svelte-ignore state_referenced_locally
+  const lastDesk = (() => { try { return localStorage.getItem(`reet.desks.last.${userId}`) ?? '' } catch { return '' } })()
   // When everything was last read without a failure, for the line that says the page is showing older data.
   let readOnce = false, lastRead = 0
   const life = new AbortController()
@@ -183,10 +186,20 @@
   })
   const LIVE_STATES = new Set(['creating', 'running', 'end_requested'])
   const openSessions = $derived((listed ?? []).filter(s => LIVE_STATES.has(s.state) && inScope(s.projectId ?? '')).length)
+  // The desks with shells running on them, by the sessions read; and the desk to resume, while it is still one.
+  const sessionState = $derived(new Map((sessions ?? []).map(s => [s.id, s.state])))
+  const liveDesks = $derived((desks ?? []).filter(d => !d.template)
+    .map(d => ({ id: d.id, name: d.name, live: d.sessions.filter(id => LIVE_STATES.has(sessionState.get(id) ?? '')).length }))
+    .filter(d => d.live > 0))
+  const deskShells = $derived(liveDesks.reduce((n, d) => n + d.live, 0))
+  const resumeDesk = $derived(desks?.find(d => !d.template && d.id === lastDesk))
+  const anyDesk = $derived(!!desks?.some(d => !d.template))
   const countsLine = $derived([
     `${waiting.length} waiting for you`,
     working.length ? `${working.length} ${working.length === 1 ? 'pipeline' : 'pipelines'} working` : '',
     openSessions ? `${openSessions} ${openSessions === 1 ? 'session' : 'sessions'} open` : '',
+    // Shells on a desk are running even though Home's lists leave them out; a failed read says its count is last known.
+    deskShells ? `${deskShells} ${deskShells === 1 ? 'shell' : 'shells'} on Desks${desksFailed ? ' (last known)' : ''}` : '',
   ].filter(Boolean).join(' · '))
   const connected = $derived(cards.filter(reporting))
   // The first connected machine, as the terminal list reports it: the one the first-session guide is about.
@@ -333,7 +346,7 @@
         if (g.status === 'fulfilled' && g.value) { groups = g.value; groupsFailed = false } else { failed = true; groupsFailed = groups === undefined }
         if (t.status === 'fulfilled' && t.value) terminals = t.value; else failed = true
         // Never a problem line nor a sign-out: without the desks Home shows every session, as it did before desks.
-        if (d.status === 'fulfilled' && d.value) desks = d.value
+        if (d.status === 'fulfilled' && d.value) { desks = d.value; desksFailed = false } else if (writer) desksFailed = true
         if (n.status === 'fulfilled' && n.value) newSkills = n.value
       }
       now = at
@@ -653,6 +666,9 @@
       <h1>Home</h1>
       {#if writer}
         <p class="counts">{countsLine}</p>
+        <!-- Back to the desk last opened here, above everything that waits, so a phone reaches it without scrolling. -->
+        {#if resumeDesk}<a class="resume-desk" href={`/desks/${encodeURIComponent(resumeDesk.id)}`}>Resume desk {resumeDesk.name}</a>
+        {:else if anyDesk || desksFailed}<a class="resume-desk" href="/desks">Open Desks</a>{/if}
         <span class="break" aria-hidden="true"></span>
         {#if narrow && (projects ?? []).length}<span class="picker"><ProjectPicker projects={projects ?? []} counts={projectCounts} chosen={scope?.kind === 'project' ? scope.id : ''} group={scope?.kind === 'group' ? scopeName : ''} onchoose={id => (scope = id ? { kind: 'project', id } : null)}/></span>{/if}
         <span class="plan-slot"><FleetPlanMeters machines={terminals} caption="Plans" max={3}/></span>
@@ -698,9 +714,18 @@
         <button type="button" bind:this={planningButton} aria-pressed={homeView === 'board'} onclick={() => chooseHomeView('board')}>Planning board</button>
       </div>
       {#if homeView === 'continue'}<div>
+        {#if liveDesks.length || (desksFailed && desks === undefined)}
+          <section class="desk-strip" aria-labelledby="home-desks-heading">
+            <h2 id="home-desks-heading">On your Desks</h2>
+            {#if liveDesks.length}
+              <ul>{#each liveDesks.slice(0, 3) as d (d.id)}<li><a href={`/desks/${encodeURIComponent(d.id)}`}>{d.name}</a> <span>{d.live} {d.live === 1 ? 'shell' : 'shells'} running{desksFailed ? ', last known' : ''}</span></li>{/each}</ul>
+              {#if liveDesks.length > 3}<a class="all-desks" href="/desks">All {liveDesks.length} desks</a>{/if}
+            {:else}<p>Your Desks could not be read just now, so their shells are listed below as ordinary sessions.</p>{/if}
+          </section>
+        {/if}
         {#if scope}<p class="continue-scope">{scopeName} <button type="button" class="btn" onclick={() => (scope = null)}>Show all projects</button></p>{/if}
-        {#if showWorkbench}<StartWorkbench factory={accounts} machines={health === undefined ? undefined : { total: cards.length, connected: connected.length }} {canAdd} quiet={guideShowing} onguide={guideBack ? () => void firstRun?.restore() : undefined}
-          machinesHref="/machines" addHref={machinesAt(accounts ? 'add-machine' : 'connect-machine')} onchoose={startFromWorkbench} onplan={() => void planFromWorkbench()} />{:else}<InFlight heading="Continue working" {factory} groups={continueGroups} {owners} machines={health ?? []} offline={continueOffline} {now} loaded={sessions !== undefined} failed={sessionsFailed}
+        {#if showWorkbench}<StartWorkbench factory={accounts} onDesks={deskShells} machines={health === undefined ? undefined : { total: cards.length, connected: connected.length }} {canAdd} quiet={guideShowing} onguide={guideBack ? () => void firstRun?.restore() : undefined}
+          machinesHref="/machines" addHref={machinesAt(accounts ? 'add-machine' : 'connect-machine')} onchoose={startFromWorkbench} onplan={() => void planFromWorkbench()} />{:else}<InFlight heading="Continue working" onDesks={deskShells} {factory} groups={continueGroups} {owners} machines={health ?? []} offline={continueOffline} {now} loaded={sessions !== undefined} failed={sessionsFailed}
           groupBy={continueGroup} onchoose={value => (continueGroup = value)} {projectColours} terminals={terminals ?? []} {removeDefault} {factorySessionEndDefault}
           onchanged={() => load(true)} onnotice={value => (notice = value)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />{/if}
       </div>
@@ -768,6 +793,15 @@
   .counts { flex: 1 1 240px; min-width: 0; margin: 0; color: var(--muted); font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
   .break { display: none; }
   .picker { display: inline-flex; }
+  .resume-desk { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--accent-text); font-size: 14px; font-weight: 600; text-decoration: none; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .resume-desk:hover { border-color: var(--accent-text); background: var(--tint); }
+  @media (pointer: coarse) { .resume-desk, .desk-strip a { min-height: 44px; } }
+  .desk-strip { margin: 0 0 16px; }
+  .desk-strip h2 { margin: 0 0 6px; font: 600 1rem/1.3 var(--sans); }
+  .desk-strip ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; }
+  .desk-strip li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .desk-strip a { display: inline-flex; align-items: center; color: var(--ink); font-weight: 600; }
+  .desk-strip span, .desk-strip p { color: var(--muted); font-size: 14px; margin: 0; }
   .welcome-note { grid-column: 1 / -1; color: var(--muted); font-size: 14px; margin: 0; }
   .home-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .home-controls .btn { min-height: 44px; padding: 8px 14px; border-radius: 8px; font: 500 14px var(--sans); white-space: nowrap; }

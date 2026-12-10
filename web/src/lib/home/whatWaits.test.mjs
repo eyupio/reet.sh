@@ -52,13 +52,22 @@ test('the approval a pipeline’s session holds rides on its approval item', () 
 const desk = (id, sessions, over = {}) => ({ id, name: `Front ${id}`, template: false, version: 1, sessions, ...over })
 const runOn = (sessions, desks, outcomes = [], goals = []) => whatWaits(sessions, NOW, new Map(), [{ agentId: 'a1', host: 'studio' }], outcomes, goals, desks)
 
-test('a session on a desk never waits, in any state', () => {
+test('a desk session waits only while it holds something to answer, once, at its pane on its desk', () => {
   const pendingPermission = { permissionId: 'perm1', title: 'Run a command', command: 'ls', path: '', truncated: false, queued: 0 }
-  const sessions = [waitingOn('s1', { pendingPermission }), waitingOn('s2'), session('s3', { attention: 'finished', changedSinceSeen: true }), waitingOn('s4')]
-  const { entries, cards } = runOn(sessions, [desk('d1', ['s1', 's2', 's3'])])
-  assert.deepEqual(entries.map(e => e.id), ['session:s4'])
-  assert.deepEqual(cards.map(c => c.sessionId), ['s4'])
-  assert.match(entries[0].card.href, /^\/sessions\?/)
+  const terminalQuestion = { fingerprint: 'f1', question: 'Overwrite config.yml?', options: [{ number: 1, label: 'Yes', selected: true }, { number: 2, label: 'No' }] }
+  // s2 only rang its bell and s3 finished: a desk recovers those itself, so neither is a reason to look.
+  const sessions = [waitingOn('s1', { pendingPermission, updatedAt: NOW - 9 * MIN, bellAt: NOW - 9 * MIN }), waitingOn('s2'), session('s3', { attention: 'finished', changedSinceSeen: true }), waitingOn('s4'), waitingOn('s5', { terminalQuestion, bellAt: NOW - 2 * MIN })]
+  const { entries, cards } = runOn(sessions, [desk('d1', ['s1', 's2', 's3', 's5'])])
+  assert.deepEqual(entries.map(e => e.id), ['session:s1', 'session:s4', 'session:s5'])
+  assert.deepEqual(cards.map(c => c.sessionId).sort(), ['s1', 's4', 's5'])
+  const [s1, s4, s5] = entries.map(e => e.card)
+  assert.equal(s1.href, '/desks/d1#s1')
+  assert.equal(s5.href, '/desks/d1#s5')
+  assert.match(s4.href, /^\/sessions\?/)
+  assert.equal(s1.where, 'studio · Desk Front d1')
+  assert.equal(s1.approval?.permissionId, 'perm1')
+  // Looking does not clear what still waits for an answer.
+  assert.equal(s1.markSeen, false)
 })
 
 test('a Gaffer goal on a desk session is not an entry either', () => {

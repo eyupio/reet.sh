@@ -108,17 +108,23 @@
     })
   }
   $effect(() => { start(id) })
-  /** `/desks/<id>#<pane>` opens the desk at that pane. */
+  /** `/desks/<id>#<pane>` opens the desk at that pane; `#<session>` at the pane holding that session (Home and the bell
+   *  link a waiting shell so). A pane or shell no longer on the desk opens it as it is, and says so. */
   function openAt(loaded: Desk) {
     let want = ''
     try { want = decodeURIComponent(location.hash.slice(1)) } catch { /* a malformed fragment names no pane */ }
     if (!want) return
     history.replaceState(history.state, '', location.pathname + location.search)
-    const t = loaded.doc.tabs.find(x => x.panes[want])
-    if (!t) return
+    const t = loaded.doc.tabs.find(x => x.panes[want] || Object.values(x.panes).some(p => p.session === want))
+    if (!t) { notice = 'That shell is no longer on this desk. It may have ended or moved; Sessions lists it if it is still running.'; return }
+    const pid = t.panes[want] ? want : Object.values(t.panes).find(p => p.session === want)!.id
     showTab(t.id)
-    if (t.active !== want) change({ kind: 'active', tab: t.id, pane: want })
+    if (t.active !== pid) change({ kind: 'active', tab: t.id, pane: pid })
+    arrived = pid
   }
+  // The pane a link opened at is marked for a moment, so the eye finds it among the others.
+  let arrived = $state('')
+  $effect(() => { if (!arrived) return; const timer = setTimeout(() => (arrived = ''), 1600); return () => clearTimeout(timer) })
   export function reload() { void auto?.refresh().catch(() => { /* the next save, or the next read of the desk list, tries again */ }) }
   // The Desks page reads the desk list every 15 seconds while it is in view: when it lists this desk at a newer version
   // than the one held (another browser changed it), the desk is read again. Queued edits are kept and merged on top.
@@ -692,6 +698,8 @@
           const done = await reopenPane(mine.desk().id, pid, { expect: mine.desk().version, ...(home ? { home: true } : {}) })
           fresh = [...fresh.filter(s => s.id !== done.session.id), done.session]
           offered = { ...offered, [pid]: done.session.id }
+          // A new shell: whatever ran in the last one did not carry over, so it is never called a reconnect.
+          reopenNotice = `Opened a new shell in ${dirLabel(done.session.dir || p.dir)}.`
           onrefresh()
           await adopt(mine, pid, done.session.id)
           return ''
@@ -818,7 +826,9 @@
         else if (why !== 'live' && why !== 'busy') failed.push(`${item.name} (${why})`)
       }
     } finally { reopeningAll = false }
-    reopenNotice = failed.length ? `Reopened ${ok}. ${failed.length} could not be reopened: ${failed.join(', ')}.` : `Reopened ${ok}.`
+    // Each is a new shell, so none is said to have come back.
+    const opened = `Opened ${plural(ok, 'new shell')}.`
+    reopenNotice = failed.length ? `${opened} ${failed.length} could not be opened: ${failed.join(', ')}.` : opened
   }
   // Attaches for a tab start at most three at a time, the focused pane first; each pane's attach then keeps its own
   // backoff. A slot is given back once the attach has an answer, or after a while whatever happens.
@@ -1115,7 +1125,7 @@
             {@const p = t.panes[pid]}
             {#if p}
               {@const next = continuation(p)}
-              <DeskPane tab={t} pane={p} session={p.session ? sessionById.get(p.session) : undefined} machine={machineById.get(p.host)} {ready}
+              <DeskPane tab={t} pane={p} session={p.session ? sessionById.get(p.session) : undefined} machine={machineById.get(p.host)} {ready} arrived={arrived === pid}
                 failure={failures[pid]?.kind} error={failures[pid]?.message ?? ''} busy={!!reopening[pid]} canContinue={!!next} continueChat={next?.chat === true}
                 onreopen={kind => paneAct(pid, kind)}
                 startup={p.start && p.session && offered[pid] === p.session ? p.start : ''}

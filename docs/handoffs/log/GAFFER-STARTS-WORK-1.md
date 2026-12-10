@@ -28,3 +28,11 @@ started card were looked at in light, dark and at 390 px.
 Not built. Gaffer does not set up the follow-up by itself after starting a session: goal setup stays a reviewed step the
 person takes ("Look after it"), as everywhere else. The handover gesture has no browser suite of its own and was not
 captured frame by frame.
+
+Onboarding (same pull request). The general chat's welcome lists "Before I can start work for you" while a step is
+missing: a provider (links to Gaffer settings, and stands in for the composer's "Nowt configured" block) and the start
+tools. "Turn it on" saves the account's current tool choice plus the two starts as Ask me and three reads as Allow
+(`reet_list_machines`, `reet_list_factory_projects`, `reet_list_factory`, which Gaffer needs to name a machine or
+project); nothing already on is changed. "Just chat for now" hides the list per account
+(`reet.gaffer.onboarded.v1.<id>`). The start buttons show only once the tools are on, and an empty chat opens scrolled
+to the top. A failed tool read shows no list. Covered in `gaffer-chat.e2e.mjs`.

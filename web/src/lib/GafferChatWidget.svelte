@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
-  import { ApiError, UnauthorizedError, answerGafferTool, getGafferTools, listGafferGoals, cancelGafferAnswer, configureGafferConversation, controlGafferGoal, createGafferConversation, gafferTurnEventsURL, getGafferConversation, getGafferModels, getGafferSettings, getTerminalPermission, removeGafferConversation, saveTerminalPermission, sendGafferMessage,getWorkerSettings,getGafferGoal,
+  import { ApiError, UnauthorizedError, answerGafferTool, getGafferTools, saveGafferTools, listGafferGoals, cancelGafferAnswer, configureGafferConversation, controlGafferGoal, createGafferConversation, gafferTurnEventsURL, getGafferConversation, getGafferModels, getGafferSettings, getTerminalPermission, removeGafferConversation, saveTerminalPermission, sendGafferMessage,getWorkerSettings,getGafferGoal,
     type GafferConversationView, type GafferSettings, type GafferTurn, type TerminalPermission, type TerminalPermissionMode } from './api'
   import { gafferSessionContext, gafferChatEntry, GAFFER_GOALS_CHANGED } from './gafferContext'
   import { gafferStartedSession, type GafferStartedSession, gafferMessageBytes, gafferMessageId, gafferSendKey, gafferTurnLabel, newerGafferTurn, parseGafferTurn, readGafferReceipt, writeGafferReceipt, type PendingGafferSend } from './gafferChat'
@@ -31,6 +31,7 @@
   import { toolName } from './agentLaunch'
 
   let { userId, onerror, timeZone = '', dateFormat = 'locale', hideLauncher = false }: { userId: number; onerror?: (e: unknown) => void; timeZone?: string; dateFormat?: string; /** An open desk has no floating button over its terminal: the command bar opens Gaffer instead. */ hideLauncher?: boolean } = $props()
+  const START_TOOLS = ['reet_start_agent_session', 'reet_start_outcome'], START_READS = ['reet_list_machines', 'reet_list_factory_projects', 'reet_list_factory']
   const contextDescriptionId = $props.id()
   const composeHelpId = `${contextDescriptionId}-keys`
   let historyOpen = $state(false), optionsOpen = $state(false), workerOpen = $state(false), goalOpen=$state(false), relay = $state(false)
@@ -140,15 +141,29 @@
       seenStarts = { conversation: id, count }
     })
   })
-  // Whether Gaffer has been given the two tools that start work. Read when the general chat opens; a failed read says nothing.
-  let startTools = $state<{ session: boolean; outcome: boolean } | null>(null)
+  // First run, in the general chat: the welcome lists only the steps still missing before Gaffer can start work for the
+  // person, and does each one where it can. The tool modes are read when the chat opens; a failed read lists nothing.
+  let toolModes = $state<Record<string, string> | null>(null), toolsBusy = $state(false), toolsError = $state(''), toolsJustOn = $state(false)
+  const readTools = (tools: { name: string; mode: string }[]) => { toolModes = Object.fromEntries(tools.map(tool => [tool.name, tool.mode])) }
   $effect(() => {
     if (!open || scope) return
-    void getGafferTools().then(tools => {
-      const on = (name: string) => tools.some(tool => tool.name === name && tool.mode !== 'off')
-      startTools = { session: on('reet_start_agent_session'), outcome: on('reet_start_outcome') }
-    }).catch(() => { startTools = null })
+    void getGafferTools().then(readTools).catch(() => { toolModes = null })
   })
+  const toolsOn = $derived(!!toolModes && START_TOOLS.every(name => toolModes![name] && toolModes![name] !== 'off'))
+  const onboardKey = () => `reet.gaffer.onboarded.v1.${userId}`
+  let onboardDismissed = $state((() => { try { return localStorage.getItem(onboardKey()) === '1' } catch { return false } })())
+  function dismissOnboarding() { onboardDismissed = true; try { localStorage.setItem(onboardKey(), '1') } catch { /* optional preference */ } }
+  // The two starts ask the person every time; the three reads only let Gaffer find the machine, project and progress to name.
+  async function turnOnStartTools() {
+    if (!toolModes || toolsBusy) return
+    toolsBusy = true; toolsError = ''
+    const modes: Record<string, string> = Object.fromEntries(Object.entries(toolModes).filter(([, mode]) => mode !== 'off'))
+    for (const name of START_TOOLS) if (!modes[name]) modes[name] = 'ask'
+    for (const name of START_READS) if (!modes[name]) modes[name] = 'allow'
+    try { readTools(await saveGafferTools(modes)); toolsJustOn = true }
+    catch (e) { toolsError = e instanceof Error ? e.message : 'Gaffer’s tools were not changed.' }
+    toolsBusy = false
+  }
   function askToStart(words: string) { drafts[scope] = words; void tick().then(() => { composer?.focus(); composer?.setSelectionRange(words.length, words.length) }) }
   // Looking after a session Gaffer started: the same reviewed setup as the floor's, pre-approved when the person said so.
   let lookingAfter = $state<{ sessions: FloorSession[]; room: number } | null>(null), lookAfterBusy = $state('')
@@ -163,6 +178,8 @@
     lookAfterBusy = ''
   }
   const provider = $derived(settings?.providers.find(p => p.id === providerId))
+  const brainsReady = $derived(!!settings?.available && !!provider?.enabled)
+  const showReady = $derived(!scope && !onboardDismissed && !!settings && !!toolModes && (!brainsReady || !toolsOn || toolsJustOn))
   const dirty = $derived(!!current && (current.conversation.providerId !== providerId || current.conversation.model !== model))
   const bytes = $derived(gafferMessageBytes(drafts[scope] ?? ''))
   const blocked = $derived(loadedScope !== scope || loading || sending || updating || !!running || !!pending || !!streamError || !settings?.available || !provider?.enabled || dirty || !!current?.context?.needsReview || (manualModel && !model.trim()))
@@ -286,7 +303,7 @@
     } catch (e) { if (mine === epoch && !controller.signal.aborted) error = message(e) }
     finally { if (mine === epoch) { loading = false; if (canAutoFocus() && panel?.contains(document.activeElement)) void tick().then(() => { if (mine === epoch && open && panel?.contains(document.activeElement)) composer?.focus({preventScroll:true}) }) } }
   }
-  function scrollEnd() { if (stickToBottom) void tick().then(() => transcript?.scrollTo({top: transcript.scrollHeight})) }
+  function scrollEnd() { if (stickToBottom) void tick().then(() => transcript?.scrollTo({top: current?.turns.length ? transcript.scrollHeight : 0})) }
   // The controller pings a reply stream every 10 s. Once one is heard, this long with no event at all means the connection
   // died without saying so. A check that runs late means the page was asleep, so it waits one more ping before it judges.
   const pingEvery = 10_000, silenceLimit = 25_000, lateBy = 5_000
@@ -521,7 +538,10 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (The scrolling history must be reachable with a keyboard.) -->
       <div class="transcript" bind:this={transcript} data-shell-body onscroll={() => {if (transcript) stickToBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 90}} tabindex="0" role="region" aria-label="Gaffer conversation messages">
         {#if loading}<p class="empty" role="status">Finding our place…</p>
-        {:else if loadedScope === scope && !error && !current?.turns.length}<div class="welcome"><button class="welcome-portrait" type="button" aria-label="Say ey up to Gaffer" title="Say ey up" onclick={() => poke++}><GafferChatPortrait {poke} /></button><div class="welcome-copy"><h3>Ey up. I’m Gaffer.</h3><p>Talk it through, question the plan, or ask for a second pair of eyes.</p>{#if scope}<p class="note">Choose “Look after this session” to review access and set a goal in one place.</p>{:else}<p class="note">Ask me to start an agent session on one of your machines or a Factory outcome, and I’ll look after it.</p><div class="floor-entry"><button class="btn" type="button" onclick={() => askToStart('Start an agent session on ')}>Start an agent session</button><button class="btn" type="button" onclick={() => askToStart('Start a Factory outcome to ')}>Start a Factory outcome</button><a class="btn quiet" href="/factory">View Factory</a></div>{#if startTools && (!startTools.session || !startTools.outcome)}<p class="note">To let me start {!startTools.session && !startTools.outcome ? 'either' : 'that'}, turn on {!startTools.session && !startTools.outcome ? '“Start an agent session” and “Start a Factory outcome”' : !startTools.session ? '“Start an agent session”' : '“Start a Factory outcome”'} in <a href="/account/gaffer">Gaffer’s tools</a>.</p>{/if}{/if}</div></div>{/if}
+        {:else if loadedScope === scope && !error && !current?.turns.length}<div class="welcome"><button class="welcome-portrait" type="button" aria-label="Say ey up to Gaffer" title="Say ey up" onclick={() => poke++}><GafferChatPortrait {poke} /></button><div class="welcome-copy"><h3>Ey up. I’m Gaffer.</h3><p>Talk it through, question the plan, or ask for a second pair of eyes.</p>{#if scope}<p class="note">Choose “Look after this session” to review access and set a goal in one place.</p>{:else}<p class="note">Ask me to start an agent session on one of your machines or a Factory outcome, and I’ll look after it.</p>{#if showReady}<section class="ready" aria-labelledby={`${contextDescriptionId}-ready`}><h4 id={`${contextDescriptionId}-ready`}>Before I can start work for you</h4><ol>
+            <li class:done={brainsReady}><span class="ready-mark" aria-hidden="true">{brainsReady ? '✓' : '1'}</span><div><p><strong>Choose my brains</strong>{brainsReady ? ` · ${provider?.name}` : ''}</p>{#if !brainsReady}<p class="note">A model provider and its key. Nothing is sent until you write to me.</p><a class="btn" href="/account/gaffer">Set up Gaffer</a>{/if}</div></li>
+            <li class:done={toolsOn}><span class="ready-mark" aria-hidden="true">{toolsOn ? '✓' : '2'}</span><div><p><strong>Let me start work</strong>{toolsOn ? ' · I ask you first' : ''}</p>{#if toolsOn}{#if toolsJustOn}<p class="note" role="status">Done. I’ll show you each start before it runs. <a href="/account/gaffer">Change in Gaffer settings</a></p>{/if}{:else}<p class="note">Starting sessions and outcomes, each one asking you first, and reading your machines and Factory projects to fill them in.</p><div class="ready-actions"><button class="btn primary" type="button" disabled={toolsBusy} onclick={() => void turnOnStartTools()}>{toolsBusy ? 'Turning on…' : 'Turn it on'}</button><a class="quiet" href="/account/gaffer">Choose tools one by one</a></div>{#if toolsError}<p class="turn-error" role="alert">{toolsError}</p>{/if}{/if}</div></li>
+          </ol>{#if !toolsJustOn}<button class="quiet ready-skip" type="button" onclick={dismissOnboarding}>Just chat for now</button>{/if}</section>{/if}<div class="floor-entry">{#if !toolModes || toolsOn}<button class="btn" type="button" onclick={() => askToStart('Start an agent session on ')}>Start an agent session</button><button class="btn" type="button" onclick={() => askToStart('Start a Factory outcome to ')}>Start a Factory outcome</button>{/if}<a class="btn quiet" href="/factory">View Factory</a></div>{/if}</div></div>{/if}
         {#if loadedScope === scope}{#each current?.turns ?? [] as turn (turn.id)}
           <article class="turn">
             <div class="user-message"><p class="speaker">{turn.goalId?'Goal review':'You'}</p><p class="message-text">{turn.prompt}</p></div>
@@ -558,7 +578,7 @@
       {#if streamError}<div class="feedback" role="alert"><p>{streamError}</p><button class="btn" onclick={() => void load()}>Reconnect reply</button></div>{/if}
       {#if notice}<p class="notice" role="status">{notice}</p>{/if}
       {#if pending && !sending}<div class="feedback uncertain" role="alert"><strong>Message delivery is unconfirmed.</strong><p>Check the saved conversation before sending another message. Gaffer will not resend it automatically.</p><button class="btn" onclick={() => void load()}>Check delivery</button>{#if pending.text}<button class="quiet" onclick={() => void send(pending!)}>Send same message safely</button>{/if}</div>{/if}
-      {#if settings && !settings.providers.length}<div class="setup"><p>Nowt configured yet. Choose Gaffer’s brains first.</p><a class="btn" href="/account/gaffer">Set up Gaffer</a></div>
+      {#if settings && !settings.providers.length}{#if !showReady}<div class="setup"><p>Nowt configured yet. Choose Gaffer’s brains first.</p><a class="btn" href="/account/gaffer">Set up Gaffer</a></div>{/if}
       {:else if settings && (!settings.available || !provider?.enabled)}<p class="feedback" role="status">{!settings.available ? 'Provider-key storage is unavailable. Check Gaffer settings.' : 'Choose an enabled Gaffer provider to continue.'} <a href="/account/gaffer">Gaffer settings →</a></p>{/if}
       {#if terminalPermissionError}<p class="feedback" role="alert">{terminalPermissionError}</p>{/if}
       </div>
@@ -693,6 +713,20 @@
   .welcome h3 { margin:0 0 10px; }
   .welcome-copy>p { font-size:15px;line-height:1.6; }
   .welcome .note { margin-top:16px;font-size:14px; }
+  /* First run: only the steps still missing, done in place. A list, not cards: a mark, the step, its one action. */
+  .ready { margin-top:18px;padding-top:14px;border-top:1px solid var(--line); }
+  .ready-skip { margin:8px 0 0 26px; }
+  .ready h4 { margin:0;font-size:14px;font-weight:600;color:var(--ink); }
+  .ready ol { margin:10px 0 0;padding:0;list-style:none;display:grid;gap:14px; }
+  .ready li { display:grid;grid-template-columns:24px minmax(0,1fr);gap:10px;align-items:start; }
+  .ready li p { margin:0;font-size:14px;line-height:1.5; }.ready li .note { margin-top:4px;color:var(--muted); }
+  .ready li .btn { margin-top:8px;min-height:40px;text-decoration:none;display:inline-flex;align-items:center; }
+  .ready-mark { width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;border:1px solid var(--line);color:var(--muted);font-variant-numeric:tabular-nums; }
+  .ready li.done .ready-mark { border-color:var(--good);color:var(--good); }
+  .ready li.done strong { color:var(--muted);font-weight:600; }
+  .ready-actions { display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px; }.ready-actions .quiet { font-size:14px; }
+  @media (pointer:coarse) { .ready li .btn,.ready-skip,.ready-actions .quiet { min-height:44px; } }
+
   .welcome .floor-entry { margin-top:14px;display:flex;flex-wrap:wrap;gap:8px; }.welcome .floor-entry .btn { min-height:44px;text-decoration:none;display:inline-flex;align-items:center; }
   .turn+.turn { margin-top:28px; }
   .user-message { background:var(--tint);border:1px solid var(--line-soft);border-radius:12px 12px 4px 12px;padding:12px 14px;margin:0 0 18px 24px; }

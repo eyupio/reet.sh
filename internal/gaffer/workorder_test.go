@@ -417,3 +417,39 @@ func TestWorkOrderSteeringRefuses(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkOrderStageAgents(t *testing.T) {
+	head := "---\nreet: work-order/1\nobjective: Do it\n---\n\n## Pipeline: One\nstages: code, review\n\nBrief.\n\n"
+	order := mustParseWorkOrder(t, head+"### Stage: code\nagent: opencode\nmodel: ollama-cloud/deepseek-v4.1-flash\neffort: turbo\n\n### Stage: review\nagent: claude\neffort: max\n")
+	type row struct{ Kind, Tool, Model, Effort string }
+	var got []row
+	for _, s := range order.Sessions[0].Stages {
+		got = append(got, row{s.Kind, s.Tool, s.Model, s.Effort})
+	}
+	// Any plain effort word is carried; the agent's own list decides at start.
+	if want := []row{{"code", "opencode", "ollama-cloud/deepseek-v4.1-flash", "turbo"}, {"review", "claude", "", "max"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("stages: %+v", got)
+	}
+	// A part names its own agent, or takes its stage's.
+	order = mustParseWorkOrder(t, head+"### Part: code / A\nagent: codex\nmodel: gpt-5-codex\neffort: high\n\nOne.\n\n### Part: code / B\n\nTwo.\n\n### Stage: code\nagent: claude\n")
+	got = nil
+	for _, s := range order.Sessions[0].Stages {
+		got = append(got, row{s.Kind, s.Tool, s.Model, s.Effort})
+	}
+	if want := []row{{"code", "codex", "gpt-5-codex", "high"}, {"code", "claude", "", ""}, {"review", "", "", ""}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("parts: %+v", got)
+	}
+	for name, tc := range map[string]struct{ text, has string }{
+		"no agent":    {"### Stage: code\neffort: high\n", "Name the agent"},
+		"bad agent":   {"### Stage: code\nagent: notepad\n", "cannot be"},
+		"twice":       {"### Stage: code\nagent: claude\n\n### Stage: code\nagent: codex\n", "twice"},
+		"not a stage": {"### Stage: test\nagent: claude\n", "no “test” stage"},
+		"empty":       {"### Stage: code\n", "Give this stage an agent"},
+		"extra text":  {"### Stage: code\nagent: claude\n\nUse it well.\n", "only agent:"},
+		"default":     {"### Stage: code\nagent: claude\neffort: default\n", "one plain word"},
+	} {
+		if _, problems := ParseWorkOrder(head + tc.text); len(problems) == 0 || !strings.Contains(problems[0].Text, tc.has) {
+			t.Errorf("%s: %+v", name, problems)
+		}
+	}
+}

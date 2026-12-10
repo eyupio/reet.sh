@@ -69,7 +69,8 @@ Start each with `## Pipeline: <title>`. Pipeline titles are unique within the or
    any other way is refused, never read as the brief. Further down, the brief may start a line with these words.
 2. The brief: self-contained prose. Say what to change, where, and how it will be checked.
 3. Optional `### Part: <stage> / <title>` sections.
-4. Optional `### Criteria`, once.
+4. Optional `### Stage: <stage>` sections, to name who does a stage.
+5. Optional `### Criteria`, once.
 
 Only these headings are sections. A heading indented by up to three spaces is still a heading. Inside a brief use headings of level 4 (`####`) or deeper; a heading of level 1, 2
 or 3 that is not one of the sections above is refused. A line of only `---` is refused unless it sits inside a fenced
@@ -89,6 +90,26 @@ Split a stage into parts when its pieces are separate work. Only `plan`, `design
 Write `### Part: code / Streaming writer`: the stage, a slash, the part's title. The stage must be one the pipeline
 has. Then an optional `tier:` line, then the part's brief, which every part needs. Part titles are unique within a stage. A stage has no parts, or two to
 four. Parts of a stage run in the order written.
+
+### Agent, model and effort per stage
+
+To say which agent does a stage, and how hard it thinks, add a `### Stage: <stage>` section after the brief (and any
+parts), once per stage, holding only these lines:
+
+```
+### Stage: code
+agent: opencode
+model: ollama-cloud/deepseek-v4.1-flash
+effort: high
+```
+
+`agent:` is required and names an agent from the crew list. `model:` and `effort:` are optional plain words, written
+whole (a model may hold slashes). Effort is not checked against a fixed list: name any level the agent offers for that
+model. If the agent does not offer it when the stage starts, the stage starts on the nearest lower level it does offer,
+or on its default, and the person is shown that. Leave `effort:` out for the agent's default. The section covers every part of the stage;
+a part may carry its own `agent:`, `model:` and `effort:` lines under its heading to override it. A stage with no
+section is done by its tier's crew. Refused: a stage the pipeline does not have, a stage given twice, `model:` or
+`effort:` with no `agent:`, an empty section, text other than these lines, and any of it on a pathway.
 
 ### Tiers
 
@@ -143,7 +164,7 @@ The ones you are most likely to meet:
 - `The code fence around the work order could close here or at a later line. Wrap the work order in a longer fence than any fence inside it or after it, such as ````.`
 - `Send one work order per paste. Remove everything from this line on.`
 - `Start each pipeline with ## Pipeline: <title>.`
-- `“<heading>” is not a section of a work order. Use ## Pipeline: <title>, ### Part: <stage> / <title>, ### Criteria, ## Tell: <pipeline title> or ## Send back: <pipeline title> / <stage name>; inside a brief use headings of level 4 or deeper.`
+- `“<heading>” is not a section of a work order. Use ## Pipeline: <title>, ### Part: <stage> / <title>, ### Stage: <stage>, ### Criteria, ## Tell: <pipeline title> or ## Send back: <pipeline title> / <stage name>; inside a brief use headings of level 4 or deeper.`
 - `A brief cannot hold a --- line. Remove it.`
 - `This code block is never closed. Close it with a line of the same fence characters, so the headings after it are read as headings.`
 - `“<name>” is not a stage. The stages are plan, design, code, review, test, pr, babysit, merge.`

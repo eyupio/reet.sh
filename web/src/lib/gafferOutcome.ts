@@ -291,14 +291,19 @@ export const defaultTier = (kind: string): CrewTier => STAGES.find(stage => stag
  *  has an entry in `whys`, empty when it gave no reason, so its tier can be told from one the person chose. */
 export type StageRatings = { tiers?: Record<string, CrewTier>; whys?: Record<string, string>; parts?: Record<string, StagePart[]>; workers?: Record<string, PlanStageWorker>; skills?: Record<string, string[]>; /** The ratings came from a pasted work order, so their reasons are the work order's, not Gaffer's. */ from?: 'order' }
 /** Gaffer's assessment as a plan carries it. Only a tier that is one is kept. */
-export function planRatings(stages: { kind: string; tier?: string; tierWhy?: string; part?: string; brief?: string }[] | undefined): StageRatings {
-  const tiers: Record<string, CrewTier> = {}, whys: Record<string, string> = {}, parts: Record<string, StagePart[]> = {}
+export function planRatings(stages: { kind: string; tier?: string; tierWhy?: string; part?: string; brief?: string; tool?: string; model?: string; effort?: string }[] | undefined): StageRatings {
+  const tiers: Record<string, CrewTier> = {}, whys: Record<string, string> = {}, parts: Record<string, StagePart[]> = {}, workers: Record<string, PlanStageWorker> = {}
   for (const stage of stages ?? []) {
     // A split stage arrives as one entry for each part; the rest are one entry with, perhaps, a rating.
-    if (stage.part?.trim()) (parts[stage.kind] ??= []).push({ title: stage.part.trim(), brief: stage.brief?.trim() ?? '', tier: isTier(stage.tier) ? stage.tier : defaultTier(stage.kind), ...(stage.tierWhy?.trim() ? { why: stage.tierWhy.trim() } : {}) })
-    else if (isTier(stage.tier)) { tiers[stage.kind] = stage.tier; whys[stage.kind] = stage.tierWhy?.trim() ?? '' }
+    // The agent, model and effort a work order names for the stage (or part) replace its tier's crew.
+    const worker: PlanStageWorker | undefined = stage.tool ? { tool: stage.tool, model: stage.model ?? '', ...(stage.effort ? { effort: stage.effort } : {}) } : undefined
+    if (stage.part?.trim()) (parts[stage.kind] ??= []).push({ title: stage.part.trim(), brief: stage.brief?.trim() ?? '', tier: isTier(stage.tier) ? stage.tier : defaultTier(stage.kind), ...(stage.tierWhy?.trim() ? { why: stage.tierWhy.trim() } : {}), ...(worker ? { worker } : {}) })
+    else {
+      if (isTier(stage.tier)) { tiers[stage.kind] = stage.tier; whys[stage.kind] = stage.tierWhy?.trim() ?? '' }
+      if (worker) workers[stage.kind] = worker
+    }
   }
-  return { tiers, whys, parts }
+  return { tiers, whys, parts, ...(Object.keys(workers).length ? { workers } : {}) }
 }
 /** The parts of a stage, when it is split. */
 export const stageParts = (ratings: StageRatings | undefined, kind: string): StagePart[] => ratings?.parts?.[kind] ?? []

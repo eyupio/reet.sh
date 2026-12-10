@@ -62,6 +62,28 @@
   let terminalPermission = $state<TerminalPermission | null>(null), terminalPermissionBusy = $state(false), terminalPermissionError = $state('')
   // A Desk command bar handed words over; if commands are off, say how to let Gaffer propose them, without granting.
   let handedOver = $state(false)
+  // A line handed over while this shell's chat holds a different draft: neither changes until Append, Replace or Cancel.
+  // It stays bound to the shell it was meant for; if that leaves the screen, nothing is applied and the line can be copied.
+  let clash = $state<{ key: string; text: string; shell: string; machine: string; gone: boolean; done?: (taken: boolean) => void } | null>(null)
+  $effect(() => { if (clash && !clash.gone && $gafferSessionContext?.id !== clash.key) { clash.gone = true; clash.done?.(false) } })
+  const clashPlace = $derived(clash ? (clash.machine ? `${clash.shell} on ${clash.machine}` : clash.shell) : '')
+  function takeHandOff(handed: boolean, done?: (taken: boolean) => void) {
+    // Whether Commands is off is said once this chat's own permission has been read, so nothing stale is repeated here.
+    mode = 'session'; open = true; if (handed) handedOver = true
+    done?.(true)
+  }
+  function settleClash(choice: 'append' | 'replace' | null) {
+    const c = clash; clash = null
+    if (!c) return
+    if (choice && !c.gone && $gafferSessionContext?.id === c.key) {
+      const draft = drafts[c.key] ?? ''
+      drafts[c.key] = choice === 'append' ? `${draft.trimEnd()}\n${c.text}` : c.text
+      takeHandOff(true, c.done)
+      return
+    }
+    if (!c.gone) c.done?.(false)
+    void tick().then(() => focusEntry())
+  }
   let allowCommandForSession = $state<Record<string, boolean>>({})
   const allowForSession = (tool: string) => allowCommandForSession[tool] === true
   const current = $derived(loadedScope === scope ? view : null)
@@ -115,16 +137,20 @@
 
   onMount(() => {
     if (!hideLauncher) document.documentElement.setAttribute('data-gaffer-anchor',panelSide)
-    const entry = (opener: HTMLElement, intent?: 'followed', ask?: string) => {
+    const entry = (opener: HTMLElement, intent?: 'followed', ask?: string, done?: (taken: boolean) => void) => {
       inlineOpener = opener
       if (intent === 'followed') { followedOpen = true; return }
-      open = true
       // A Desk command bar opens this session's chat, and hands over what was typed when there is a line: it becomes the
-      // chat's draft, ready to send. Whether Commands is off is said once this chat's own permission has been read, so
-      // nothing stale from a chat looked at before is repeated here.
-      const text = ask?.trim(), key = $gafferSessionContext?.id ?? ''
-      mode = 'session'
-      if (text && key) { drafts[key] = text; handedOver = true }
+      // chat's draft, ready to send. A different draft already there is kept until the person chooses what to do.
+      const text = ask?.trim(), context = $gafferSessionContext, key = context?.id ?? ''
+      if (text && key && drafts[key]?.trim() && drafts[key].trim() !== text) {
+        clash = { key, text, shell: context!.title || 'this shell', machine: context!.machine ?? '', gone: false, done }
+        return
+      }
+      // With no shell in scope the line is not taken, so the bar keeps it.
+      if (text && !key) { mode = 'session'; open = true; done?.(false); return }
+      if (text && drafts[key]?.trim() !== text) drafts[key] = text
+      takeHandOff(!!text, done)
     }
     gafferChatEntry.set(entry)
     const arrival=new URL(location.href)
@@ -512,6 +538,13 @@
   </dialog>
 {/if}
 {#if historyOpen}<GafferChatHistory {timeZone} {dateFormat} activeSession={$gafferSessionContext} currentScope={scope} onselect={value=>{mode=value;historyOpen=false;open=true}} onerror={message} onclose={()=>{historyOpen=false;void tick().then(()=>focusEntry(open ? historyButton : undefined))}} onremoved={c => { if (current?.conversation.id === c.id || pending?.conversationId === c.id) { remember(scope, null); drafts[scope] = ''; void load() } }} />{/if}
+{#if clash}<ConfirmDialog title={clash.gone ? `${clashPlace} is no longer in view` : `Gaffer already has a draft for ${clashPlace}`}
+  body={clash.gone ? 'Nothing was handed over, and its draft is unchanged. Your line is below if you want it.' : 'Append adds your line after the draft. Replace swaps the draft for your line. Nothing is sent or run until you say so.'}
+  cancelLabel={clash.gone ? 'Close' : 'Cancel'} confirmLabel={clash.gone ? 'Copy line' : 'Append'} secondaryLabel={clash.gone ? undefined : 'Replace'}
+  oncancel={() => settleClash(null)} onsecondary={() => settleClash('replace')}
+  onconfirm={() => { if (!clash?.gone) { settleClash('append'); return } const text = clash.text; settleClash(null); void copyText(text) }}>
+  <dl class="clash">{#if !clash.gone}<dt>Draft in Gaffer</dt><dd>{drafts[clash.key]}</dd>{/if}<dt>Your line</dt><dd>{clash.text}</dd></dl>
+</ConfirmDialog>{/if}
 {#if confirming && current}<ConfirmDialog title="Remove this Gaffer conversation?" body="This deletes its messages and stops its current answer. Your working agent keeps running. Provider credits already used cannot be recovered." confirmLabel="Remove conversation" danger oncancel={() => confirming = false} onconfirm={() => void removeConversation()} />{/if}
 {#if freshConfirm && current}<ConfirmDialog title="Start a new Gaffer conversation?" body="This clears the saved messages, shared context and any session goal for this chat, and stops its current answer. Your working agent keeps running. Provider credits already used cannot be recovered." confirmLabel="Start fresh chat" danger oncancel={() => {freshConfirm = false; void tick().then(() => freshButton?.focus({preventScroll:true}))}} onconfirm={() => void removeConversation(true)} />{/if}
 
@@ -671,4 +704,9 @@
   @media (max-height:600px) { .chat-head { padding-block:4px; }.composer { padding-block:6px; }textarea { height:48px;min-height:44px;max-height:90px; } }
   :global(.gaffer-chat[data-shell-short]) .composer { margin-top:0;padding:6px 12px; }
   :global(.gaffer-chat[data-shell-short]) textarea { height:44px;min-height:44px;max-height:60px; }
+  /* The two texts of a draft clash, as they will be sent: line breaks kept, long lines wrapped, a long draft scrolled. */
+  .clash { margin:16px 0 0;display:grid;gap:4px; }
+  .clash dt { color:var(--muted);font-size:14px;font-weight:600; }
+  .clash dt:not(:first-child) { margin-top:8px; }
+  .clash dd { margin:0;max-height:120px;overflow:auto;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-sunk);color:var(--ink);font:14px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere; }
 </style>

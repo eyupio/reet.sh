@@ -964,7 +964,7 @@
   $effect(() => {
     const s = activeSession, pane = activePane
     if (!s || !pane || s.structured) { gafferSessionContext.set(null); return }
-    const context = { id: s.id, title: paneName(pane), structured: false, model: '', tool: '' }
+    const context = { id: s.id, title: paneName(pane), structured: false, model: '', tool: '', machine: machineById.get(pane.host)?.host ?? '' }
     gafferSessionContext.set(context)
     return () => gafferSessionContext.update(value => value === context ? null : value)
   })

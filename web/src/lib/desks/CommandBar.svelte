@@ -117,9 +117,8 @@
     const text = value.trim(), entry = $gafferChatEntry
     if (!entry || off || !askable || hasHiddenChars(value)) return
     // Hand the field back as the opener: clearing the line disables the Gaffer button, so it cannot take focus back.
-    entry(input ?? gafferButton!, undefined, text || undefined)
-    // The words are in the chat now, so the bar does not keep a line that Enter would run in the shell.
-    value = ''; dismissed = true; note = ''
+    // Only words the chat took leave the bar, so Enter cannot run them in the shell; a line kept on Cancel stays here.
+    entry(input ?? gafferButton!, undefined, text || undefined, taken => { if (taken && value.trim() === text) { value = ''; dismissed = true; note = '' } })
   }
   function run(event: SubmitEvent) {
     event.preventDefault()

@@ -35,7 +35,7 @@ var gafferOwnTools = func() []*mcp.Tool {
     "machine": {"type": "string", "minLength": 1, "maxLength": 200, "description": "The machine's id or name, from reet_list_machines."},
     "agent": {"type": "string", "minLength": 1, "maxLength": 40, "description": "One of the machine's chat_tools, such as claude, codex or opencode."},
     "folder": {"type": "string", "maxLength": 4096, "description": "The folder on that machine to work in. Omit for the agent's default."},
-    "prompt": {"type": "string", "minLength": 1, "maxLength": 16000, "description": "The first message, in the user's words."},
+    "prompt": {"type": "string", "minLength": 1, "maxLength": 8000, "description": "The first message, in the user's words: at most 8,000 bytes."},
     "model": {"type": "string", "maxLength": 200, "description": "A model the agent takes. Omit for its default."}
   }},
   "annotations": {"readOnlyHint": false, "destructiveHint": false}
@@ -93,6 +93,10 @@ func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args ma
 	}
 	if agentID == "" {
 		return nil, errors.New("No machine of yours is called " + want + ". Read reet_list_machines for its id. Nothing was started.")
+	}
+	// The launch protocol counts bytes; the schema can only count characters.
+	if len(str("prompt")) > terminalproto.MaxPromptBytes {
+		return nil, errors.New("The prompt is over 8,000 bytes. Shorten it, or start the session from Start agent. Nothing was started.")
 	}
 	tool := strings.ToLower(str("agent"))
 	caps, err := s.st.RemoteCapabilitiesFor(uid, agentID)

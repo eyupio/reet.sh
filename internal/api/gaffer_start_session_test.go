@@ -38,10 +38,11 @@ func TestGafferStartsAnAgentSessionOnlyWhereTheMachineCanTakeIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	for args, want := range map[string]string{
-		`{"machine":"nowhere","agent":"opencode","prompt":"Hi"}`:               "No machine of yours is called nowhere",
-		`{"machine":"WORKBENCH","agent":"claude","prompt":"Hi"}`:               "cannot start a claude chat. It can start: opencode",
-		`{"machine":"workbench","agent":"opencode"}`:                           "schema",
-		`{"machine":"workbench","agent":"opencode","prompt":"Hi","yolo":true}`: "schema",
+		`{"machine":"nowhere","agent":"opencode","prompt":"Hi"}`:                                  "No machine of yours is called nowhere",
+		`{"machine":"WORKBENCH","agent":"claude","prompt":"Hi"}`:                                  "cannot start a claude chat. It can start: opencode",
+		`{"machine":"workbench","agent":"opencode","prompt":"` + strings.Repeat("é", 4001) + `"}`: "over 8,000 bytes",
+		`{"machine":"workbench","agent":"opencode"}`:                                              "schema",
+		`{"machine":"workbench","agent":"opencode","prompt":"Hi","yolo":true}`:                    "schema",
 	} {
 		out, err := host.CallGafferTool(ctx, user.ID, gafferStartSessionTool, json.RawMessage(args))
 		if err == nil || !strings.Contains(err.Error(), want) {

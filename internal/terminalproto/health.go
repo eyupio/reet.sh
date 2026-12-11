@@ -38,15 +38,16 @@ func (r CapacityReading) valid() bool {
 }
 
 type HealthReport struct {
-	SchemaVersion     int             `json:"schemaVersion"`
-	Sequence          int64           `json:"sequence"`
-	AgentInstanceID   string          `json:"agentInstanceId"`
-	SampledAt         int64           `json:"sampledAt"` // host Unix milliseconds; not an RTT clock
-	Scope             string          `json:"scope"`     // host or container
-	CPUPercent        Reading         `json:"cpuPercent"`
-	Memory            CapacityReading `json:"memory"`
-	Disk              CapacityReading `json:"disk"`
-	HostUptimeSeconds Reading         `json:"hostUptimeSeconds"`
+	SchemaVersion     int                 `json:"schemaVersion"`
+	Sequence          int64               `json:"sequence"`
+	AgentInstanceID   string              `json:"agentInstanceId"`
+	SampledAt         int64               `json:"sampledAt"` // host Unix milliseconds; not an RTT clock
+	Scope             string              `json:"scope"`     // host or container
+	CPUPercent        Reading             `json:"cpuPercent"`
+	Memory            CapacityReading     `json:"memory"`
+	Disk              CapacityReading     `json:"disk"`
+	Filesystems       []FilesystemReading `json:"filesystems,omitempty"`
+	HostUptimeSeconds Reading             `json:"hostUptimeSeconds"`
 }
 
 func (HealthReport) kind() string  { return "health_report" }
@@ -58,8 +59,15 @@ func (h HealthReport) Validate() error {
 	validReadings := h.CPUPercent.valid(100) && h.Memory.valid() && h.Disk.valid() &&
 		h.HostUptimeSeconds.valid(100*366*24*60*60)
 	valid := validIdentity && validScope && validReadings
-	if !valid {
+	if !valid || len(h.Filesystems) > MaxFilesystems {
 		return ErrInvalid
+	}
+	seen := make(map[string]bool, len(h.Filesystems))
+	for _, fs := range h.Filesystems {
+		if !fs.valid() || seen[fs.ID] {
+			return ErrInvalid
+		}
+		seen[fs.ID] = true
 	}
 	return nil
 }

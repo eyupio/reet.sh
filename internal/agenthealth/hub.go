@@ -341,15 +341,15 @@ func (c *Conn) Status() Status {
 
 // Report accepts an authenticated, ordered health report. Duplicate and
 // out-of-order reports within an instance are ignored.
-func (c *Conn) Report(report terminalproto.HealthReport, received time.Time) {
+func (c *Conn) Report(report terminalproto.HealthReport, received time.Time) bool {
 	if report.Validate() != nil || report.AgentInstanceID != c.instance {
-		return
+		return false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	unavailable := c.closed || c.unreachable
 	if unavailable || report.Sequence <= c.lastSequence {
-		return
+		return false
 	}
 	c.lastSequence = report.Sequence
 	c.lastContact = received
@@ -359,6 +359,7 @@ func (c *Conn) Report(report terminalproto.HealthReport, received time.Time) {
 	c.rollMinuteLocked(received)
 	c.acc.AddReport(report)
 	c.persistLocked(received)
+	return true
 }
 
 // ProbeResult accepts each matching probe once and measures RTT with the

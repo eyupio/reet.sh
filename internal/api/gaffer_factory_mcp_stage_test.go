@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // stagePipeline saves an outcome on the crew machine whose one pipeline, "a",
@@ -193,7 +194,26 @@ func TestMCPSetPipelineStageChangesAPendingStageAndNothingElse(t *testing.T) {
 func TestMCPSetPipelineStageInHandTakesItForTheNextStartOnly(t *testing.T) {
 	t.Parallel()
 	m := newCrewMachine(t)
-	o := stagePipeline(t, m, "e", threeStages(), "following", 0, func(o *store.GafferOutcome) { o.Sessions[0].SessionID = strings.Repeat("f", 48) })
+	// Store a running session before the pipeline points at it. Otherwise the
+	// outcome supervisor can legitimately stop following the missing session.
+	caps, err := m.s.st.RemoteCapabilitiesFor(m.user.ID, m.agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _, err := m.s.st.ReserveTerminalCreateFor(m.user.ID, m.agent, strings.Repeat("f", 32), caps.Generation, terminalproto.Create{
+		Title: "Code stage", Tool: "opencode", Model: "mid", Dir: "/work/crew", Structured: true, Cols: 80, Rows: 24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.s.st.ObserveTerminalStateFor(m.user.ID, m.agent, session.ID, caps.Generation, terminalproto.Running, nil); err != nil {
+		t.Fatal(err)
+	}
+	stages := threeStages()
+	stages[0].SessionID = session.ID
+	o := stagePipeline(t, m, "e", stages, "following", 0, func(o *store.GafferOutcome) {
+		o.Sessions[0].SessionID = session.ID
+	})
 	out, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_set_pipeline_stage", stageArgs(o, "code", map[string]any{"agent": "codex", "effort": "high"}))
 	if err != nil || out["applied"] != true || !strings.Contains(out["note"].(string), "next starts") {
 		t.Fatalf("change: %v %v", out, err)

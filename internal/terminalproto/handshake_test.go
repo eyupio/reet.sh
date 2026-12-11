@@ -19,7 +19,7 @@ func TestHandshakeRoundTrip(t *testing.T) {
 	if err != nil || got.Validate() != nil || got.AgentInstanceID != testID || got.RequestID != testID || !got.Capabilities.TerminalEnabled {
 		t.Fatalf("round trip: %+v %v", got, err)
 	}
-	reply, err := EncodeHandshakeReply(HandshakeReply{Version, testID, 7})
+	reply, err := EncodeHandshakeReply(HandshakeReply{ProtocolVersion: Version, RequestID: testID, Generation: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestHandshakeRejectsMalformedInput(t *testing.T) {
 
 func TestHandshakeReplyRejectsInvalidGeneration(t *testing.T) {
 	for _, g := range []int64{0, -1, MaxCounter + 1} {
-		if _, err := EncodeHandshakeReply(HandshakeReply{Version, testID, g}); err == nil {
+		if _, err := EncodeHandshakeReply(HandshakeReply{ProtocolVersion: Version, RequestID: testID, Generation: g}); err == nil {
 			t.Fatalf("generation %d accepted", g)
 		}
 	}

@@ -21,6 +21,7 @@ type machineHealthState struct {
 	Capabilities *terminalproto.Capabilities `json:"capabilities,omitempty"`
 	ObservedAt   int64                       `json:"observedAt,omitempty"`
 	Generation   int64                       `json:"generation,omitempty"`
+	Storage      []filesystemStatus          `json:"storage,omitempty"`
 	Connection   *agenthealth.Status         `json:"connection,omitempty"`
 }
 
@@ -35,9 +36,10 @@ type machineHealthHistory struct {
 }
 
 type machineHealthResponse struct {
-	ServerNow int64                  `json:"serverNow"`
-	Machines  []machineHealthState   `json:"machines"`
-	History   []machineHealthHistory `json:"history,omitempty"`
+	ServerNow         int64                  `json:"serverNow"`
+	Machines          []machineHealthState   `json:"machines"`
+	ControllerStorage *controllerStorage     `json:"controllerStorage,omitempty"`
+	History           []machineHealthHistory `json:"history,omitempty"`
 }
 
 // machineHealth returns controller-derived current state and, for an explicit
@@ -57,6 +59,9 @@ func (s *server) machineHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	response := machineHealthResponse{ServerNow: now.UnixMilli(), Machines: []machineHealthState{}}
+	if role := s.role(r); role == "owner" || role == "admin" {
+		response.ControllerStorage = s.storage.controllerSnapshot()
+	}
 	wanted := r.URL.Query().Get("agent")
 	found := wanted == ""
 	for _, agent := range agents {
@@ -75,6 +80,9 @@ func (s *server) machineHealth(w http.ResponseWriter, r *http.Request) {
 		if s.healthHub != nil {
 			if status, ok := s.healthHub.Status(uid, agent.ID); ok {
 				machine.Connection = &status
+				if status.Report != nil {
+					machine.Storage = s.storage.snapshot(uid, agent.ID, status.Report.Scope, status.Report.Filesystems)
+				}
 				switch {
 				case status.Connected:
 					machine.State = "connected"

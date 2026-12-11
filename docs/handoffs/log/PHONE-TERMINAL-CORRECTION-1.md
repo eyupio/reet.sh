@@ -19,9 +19,9 @@ What changed.
 Why. A correction must leave one corrected word in the shell, not the old and the new, and it must behave the same in
 every terminal pane.
 
-Tests: `web/src/lib/terminal/inputReplacement.test.mjs` covers a composition replacing a word, an appended composition,
-`insertReplacementText`, a word `deleteContentBackward`, one Backspace, normal typing, an unchanged value, an emoji and
-`reset`.
+Tests: `web/src/lib/terminal/inputReplacement.test.mjs` covers a composition replacing a word, typing a word and then
+correcting it, an appended composition, `insertReplacementText`, a word `deleteContentBackward`, one Backspace, normal
+typing, an unchanged value and an emoji.
 
 Not checked. No real iOS or Android keyboard was run here. The composition path assumes the final `input` event follows
 `compositionend` before xterm's deferred send, which is how Chromium orders it; the tests use that order.

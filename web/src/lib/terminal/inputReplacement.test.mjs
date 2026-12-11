@@ -12,6 +12,12 @@ const bridge = value => {
   return { textarea, sent, ...terminalReplacement({ textarea, send: bytes => sent.push(bytes) }) }
 }
 
+const apply = (line, bytes) => {
+  const out = Array.from(line)
+  for (const ch of Array.from(bytes)) ch === '\x7f' ? out.pop() : out.push(ch)
+  return out.join('')
+}
+
 test('a composition that replaces a word backspaces the old word and sends the new one once', () => {
   const input = bridge('teh')
   input.compositionstart()
@@ -20,6 +26,7 @@ test('a composition that replaces a word backspaces the old word and sends the n
   assert.deepEqual(input.sent, [])
   input.input({ inputType: 'insertFromComposition', isComposing: false })
   assert.deepEqual(input.sent, ['\x7f\x7fhe'])
+  assert.equal(apply('teh', input.sent.join('')), 'the')
 })
 
 test('a composition that ends without a final input is still corrected', async () => {
@@ -82,11 +89,17 @@ test('an emoji is one code point, not two', () => {
   assert.deepEqual(input.sent, ['\x7f😎'])
 })
 
-test('reset forgets text typed before it', () => {
-  const input = bridge('old')
-  input.textarea.value = ''
-  input.reset()
-  input.textarea.value = 'new'
-  input.input({ inputType: 'insertReplacementText', isComposing: false })
-  assert.deepEqual(input.sent, ['new'])
+test('typing a word then correcting it replaces the word once', () => {
+  const input = bridge('')
+  input.compositionstart()
+  input.textarea.value = 'teh'
+  input.input({ inputType: 'insertFromComposition', isComposing: false })
+  assert.deepEqual(input.sent, [])
+  input.compositionstart()
+  input.textarea.value = 'the'
+  input.input({ inputType: 'insertCompositionText', isComposing: true })
+  assert.deepEqual(input.sent, [])
+  input.input({ inputType: 'insertFromComposition', isComposing: false })
+  assert.deepEqual(input.sent, ['\x7f\x7fhe'])
+  assert.equal(apply('teh', input.sent.join('')), 'the')
 })

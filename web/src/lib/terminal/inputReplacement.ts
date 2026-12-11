@@ -12,7 +12,6 @@ export interface TerminalReplacement {
   input(event: Pick<InputEvent, 'inputType' | 'isComposing'>): void
   compositionstart(): void
   compositionend(): void
-  reset(): void
 }
 
 /** Bridges the edits to xterm's hidden textarea that xterm does not forward, such as a phone replacing a word. */
@@ -67,10 +66,6 @@ export function terminalReplacement({ textarea, send }: { textarea: HTMLTextArea
         before = after
         if (bytes) send(bytes)
       }, 0)
-    },
-    reset() {
-      before = textarea.value
-      composing = false
     },
   }
 }

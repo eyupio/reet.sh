@@ -80,6 +80,19 @@ func TestManagerWithRefusesTheSameFolderTwice(t *testing.T) {
 	}
 }
 
+func TestManagerWithRefusesALinkNamedDifferentlyFromItsRepository(t *testing.T) {
+	m, opts, _, _, repo, _ := worktreeManager(t)
+	lib := newRepo(t, opts.Home, "code/lib")
+	link := filepath.Join(opts.Home, "lib-link")
+	if err := os.Symlink(lib, link); err != nil {
+		t.Fatal(err)
+	}
+	in := withCreate(repo, terminalproto.WithDir{Dir: link, Label: terminalproto.WithChange, Worktree: true})
+	if _, err := m.Create(context.Background(), testRequestID(1), testSessionID(1), in); err == nil || !strings.Contains(err.Error(), "linked folder") {
+		t.Fatal("a renamed link was accepted", err)
+	}
+}
+
 func TestLaunchArgvWithOnlyClaudeTakesTheFlag(t *testing.T) {
 	look := func(name string) (string, error) { return "/bin/" + name, nil }
 	dirs := []terminalproto.WithDir{{Dir: "/home/u/a", Label: terminalproto.WithReference}}

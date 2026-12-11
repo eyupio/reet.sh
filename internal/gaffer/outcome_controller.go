@@ -2,7 +2,10 @@ package gaffer
 
 import (
 	"errors"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/store"
 )
@@ -10,6 +13,10 @@ import (
 // ControllerQuiet is how long an outcome's controller may stay silent before
 // the person is told it has gone quiet.
 const ControllerQuiet = 30 * time.Minute
+
+// controllerQuietNote ends the note of a goal brought to the person because
+// its controller went quiet.
+const controllerQuietNote = " has not acted for 30 minutes. Take control, or wake your agent with the controller prompt."
 
 // controlledStage is the outcome and pipeline whose stage in hand the
 // conversation follows, when an MCP connection controls that outcome.
@@ -40,18 +47,22 @@ func (s *Service) awaitController(g store.GafferGoal, o store.GafferOutcome, key
 	next := now.Add(time.Minute).UnixMilli()
 	for _, piece := range o.Sessions {
 		if piece.Key == key && piece.ControllerWait != 0 && now.Sub(time.UnixMilli(max(piece.ControllerWait, o.ControllerSeenAt))) >= ControllerQuiet {
-			note := name + " has not acted for 30 minutes. Take control, or wake your agent with the controller prompt."
+			note := name + controllerQuietNote
 			if s.store.ObserveGafferGoal(g, "needs_user", note, next) == nil {
 				s.auditGoal(g, goalStateAction("needs_user"), note)
 			}
 			return
 		}
 	}
+	// Notes are written as sentences; after "is up:" one reads on.
+	if first, size := utf8.DecodeRuneInString(reason); size > 0 {
+		reason = string(unicode.ToLower(first)) + reason[size:]
+	}
 	note := name + " is up: " + reason
 	started := false
 	if _, err := s.outcomeStep(g.OwnerID, o.ID, func(o *store.GafferOutcome) bool {
 		for i := range o.Sessions {
-			if p := &o.Sessions[i]; p.Key == key {
+			if p := &o.Sessions[i]; p.Key == key && p.State == "following" {
 				started = p.ControllerWait == 0
 				if !started && p.ControllerNote == note {
 					return false
@@ -92,4 +103,47 @@ func (s *Service) dropController(uid int64, id string, why string) error {
 		s.wakeGoals()
 	}
 	return nil
+}
+
+// ControllerSeen records a Factory tool call on the outcome from the
+// connection that controls it; a call from any other connection is not one.
+func (s *Service) ControllerSeen(uid int64, id string, connID int64) {
+	_, _ = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
+		if connID == 0 || o.ControllerID != connID {
+			return false
+		}
+		o.ControllerSeenAt = time.Now().UnixMilli()
+		return true
+	})
+}
+
+// ControllerActed is the controlling connection acting on a pipeline: it no
+// longer waits on the controller, and a goal brought to the person because
+// the controller went quiet is followed again.
+func (s *Service) ControllerActed(uid int64, id, key string, connID int64) {
+	conversation := ""
+	if _, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
+		if connID == 0 || o.ControllerID != connID {
+			return false
+		}
+		o.ControllerSeenAt = time.Now().UnixMilli()
+		for i := range o.Sessions {
+			if p := &o.Sessions[i]; p.Key == key {
+				conversation = p.ConversationID
+				p.ControllerWait, p.ControllerNote = 0, ""
+			}
+		}
+		return true
+	}); err != nil || conversation == "" {
+		return
+	}
+	g, err := s.store.GafferGoalFor(uid, conversation)
+	if err != nil || g.State != "needs_user" || !strings.HasSuffix(g.Note, controllerQuietNote) {
+		return
+	}
+	note := "The agent controlling this outcome acted again. The stage waits on it, not you."
+	if s.store.ReleaseGafferGoalWatch(g, note) == nil {
+		s.auditGoal(g, "gaffer-goal-released", note)
+		s.wakeGoals()
+	}
 }

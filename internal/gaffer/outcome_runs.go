@@ -1586,6 +1586,8 @@ func (s *Service) handOverStage(uid int64, conversation, summary, by string, rev
 				reason = "The person told Gaffer in the session’s chat to move the pipeline on from the " + kind + " stage."
 			case "auto":
 				reason = "Gaffer, given this outcome’s decisions, moved the pipeline on from the " + kind + " stage."
+			case "controller":
+				reason = "The agent controlling this outcome moved the pipeline on from the " + kind + " stage."
 			}
 			s.audit(uid, "gaffer-stage-handed-over", map[string]any{"outcome": o.ID, "pipeline": key, "stage": kind, "by": by, "session": piece.SessionID, "reviews": used.UsedReviews, "reason": reason})
 			// The finished stage's goal is closed without calling it the

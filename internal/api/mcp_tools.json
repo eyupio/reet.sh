@@ -531,6 +531,11 @@
           "minLength": 1,
           "maxLength": 60
         },
+        "summary": {
+          "description": "For the connection controlling this outcome: the handover the next stage starts from, in a few sentences. Ignored for any other connection.",
+          "type": "string",
+          "maxLength": 600
+        },
         "confirm": {
           "type": "boolean",
           "description": "Must be true, and only when the user asked for exactly this change."

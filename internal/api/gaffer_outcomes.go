@@ -511,7 +511,7 @@ func (s *server) gafferOutcomeAdvance(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "Remote sessions are disabled on this controller, so Gaffer cannot start any.")
 		return
 	}
-	o, err := s.gafferProviders.MovePipelinePartOn(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Stage, in.Part)
+	o, err := s.gafferProviders.MovePipelinePartOn(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Stage, in.Part, "", 0)
 	if err != nil {
 		gafferOutcomeError(w, err)
 		return

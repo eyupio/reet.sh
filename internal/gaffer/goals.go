@@ -487,7 +487,10 @@ func (s *Service) reviewGoal(ctx context.Context, g store.GafferGoal) {
 	if controlled {
 		var live bool
 		if name, live = s.controllerLive(g.OwnerID, o); !live {
-			_ = s.dropController(g.OwnerID, o.ID, "The agent controlling this outcome can no longer control it: it was revoked, paused, expired, made read-only or lost Factory control. You decide its stages again.")
+			if s.dropController(g.OwnerID, o.ID, "The agent controlling this outcome can no longer control it: it was revoked, paused, expired, made read-only or lost Factory control. You decide its stages again.") != nil {
+				// Still recorded as controlled: the next look tries again.
+				return
+			}
 			controlled = false
 		}
 	}

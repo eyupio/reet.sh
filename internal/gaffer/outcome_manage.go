@@ -550,7 +550,11 @@ func outcomeReport(raw json.RawMessage, taken map[string]bool) (string, []store.
 // closed on a decision made about another. The parts of a split stage share
 // its name, so part, when given, is the part that was in hand: asked again
 // once that part is closed, the next part is not closed with it.
-func (s *Service) MovePipelinePartOn(uid int64, id, key, stage, part string) (store.GafferOutcome, error) {
+//
+// controllerID is the MCP connection asking, 0 for none: the connection that
+// controls the outcome moves it on as its controller, and summary is the
+// handover it gives the next stage.
+func (s *Service) MovePipelinePartOn(uid int64, id, key, stage, part, summary string, controllerID int64) (store.GafferOutcome, error) {
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, err
 	}
@@ -574,7 +578,11 @@ func (s *Service) MovePipelinePartOn(uid int64, id, key, stage, part string) (st
 		if part != "" && piece.Stages[piece.Stage].Part != part {
 			return outcomeView(o), invalid("advance", "That pipeline has already left the “"+part+"” part of the "+stage+" stage. Look at it again before moving it on.")
 		}
-		if err := s.movePipelineOn(uid, piece.ConversationID, "", "person"); err != nil {
+		by, note := "person", ""
+		if controllerID != 0 && o.ControllerID == controllerID {
+			by, note = "controller", summary
+		}
+		if err := s.movePipelineOn(uid, piece.ConversationID, note, by); err != nil {
 			return outcomeView(o), err
 		}
 		o, err = s.store.GafferOutcomeFor(uid, id)
@@ -591,6 +599,15 @@ func (s *Service) movePipelineOn(uid int64, conversation, note, by string) error
 		return invalid("advance", "That pipeline has no stage in hand to move on from.")
 	}
 	summary := "The person moved this pipeline on from this stage."
+	note = strings.TrimSpace(note)
+	if by == "controller" {
+		o, _, _ := s.controlledStage(uid, conversation)
+		name, _ := s.controllerLive(uid, o)
+		summary = name + ", controlling this outcome, moved it on."
+		if note != "" {
+			summary += " Its handover: " + clipBytes(note, 600)
+		}
+	}
 	if s.stageWorkRunning(uid, conversation) {
 		if by == "auto" {
 			// Only the person may stop work that is still running.
@@ -598,10 +615,10 @@ func (s *Service) movePipelineOn(uid int64, conversation, note, by string) error
 		}
 		summary += " Work its agent had left still running stops when its session ends."
 	}
-	if note = strings.TrimSpace(note); by == "auto" {
+	if by == "auto" {
 		// The person gave Gaffer the decisions; the note is Gaffer's reason.
 		summary = "Gaffer moved this pipeline on from this stage for the person, who gave it this outcome’s decisions. Its reason: " + clipBytes(note, 600)
-	} else if note != "" {
+	} else if note != "" && by != "controller" {
 		summary += " They said: " + clipBytes(note, 600)
 	}
 	if g, err := s.store.GafferGoalFor(uid, conversation); err == nil {

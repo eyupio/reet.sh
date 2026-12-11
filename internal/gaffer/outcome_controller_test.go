@@ -99,7 +99,7 @@ func TestControlledStageStopGoesToController(t *testing.T) {
 	}
 	row := review(t, s, st, g)
 	_, piece := pipelineA(t, st, p.UserID, o.ID)
-	if row.State != "active" || !strings.Contains(piece.ControllerNote, "stopped or failed") || log.count("gaffer-goal-needs-you") != 0 {
+	if row.State != "active" || !strings.HasPrefix(piece.ControllerNote, "Night agent is up: the working model stopped or failed") || log.count("gaffer-goal-needs-you") != 0 {
 		t.Fatalf("goal=%+v piece=%+v audit=%v", row, piece, log.lines())
 	}
 }
@@ -183,5 +183,48 @@ func TestControlledOutcomeTakesNoAutoDecision(t *testing.T) {
 	yes := store.GafferOutcomeStage{Mode: "yolo"}
 	if !stageAutomation(store.GafferOutcome{}, yes) || stageAutomation(store.GafferOutcome{ControllerID: 1}, yes) || stageAutomation(store.GafferOutcome{ControllerID: 1, Automation: true}, store.GafferOutcomeStage{}) {
 		t.Fatal("a controlled outcome took an automatic decision")
+	}
+}
+
+// The controller acting on a pipeline whose goal came to the person because
+// it went quiet has the goal follow the controller again. Another
+// connection's action does not.
+func TestControllerActingReleasesTheQuietGoal(t *testing.T) {
+	s, st, p, g, o, conn, _, _ := controlledFixture(t)
+	if _, err := st.UpdateGafferOutcomeFor(p.UserID, o.ID, o.Revision, func(o *store.GafferOutcome) bool {
+		o.Sessions[0].ControllerWait = time.Now().Add(-31 * time.Minute).UnixMilli()
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	workerProgress(t, st, g, 1)
+	if row := review(t, s, st, g); row.State != "needs_user" {
+		t.Fatalf("not flagged: %+v", row)
+	}
+	s.ControllerActed(p.UserID, o.ID, "a", conn.ID+1)
+	if row, _ := st.GafferGoalFor(p.UserID, g.ConversationID); row.State != "needs_user" {
+		t.Fatalf("another connection released it: %+v", row)
+	}
+	s.ControllerActed(p.UserID, o.ID, "a", conn.ID)
+	row, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
+	after, piece := pipelineA(t, st, p.UserID, o.ID)
+	if row.State != "active" || piece.ControllerWait != 0 || piece.ControllerNote != "" || after.ControllerSeenAt == 0 {
+		t.Fatalf("goal %+v piece %+v", row, piece)
+	}
+}
+
+// A pipeline that has left its stage in hand is not marked as waiting on the controller.
+func TestAwaitControllerWritesOnlyAFollowingPipeline(t *testing.T) {
+	s, st, p, g, o, _, _, _ := controlledFixture(t)
+	o, err := st.UpdateGafferOutcomeFor(p.UserID, o.ID, o.Revision, func(o *store.GafferOutcome) bool {
+		o.Sessions[0].State = "advancing"
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.awaitController(g, o, "a", "Night agent", "Something.")
+	if _, piece := pipelineA(t, st, p.UserID, o.ID); piece.ControllerWait != 0 || piece.ControllerNote != "" {
+		t.Fatalf("piece %+v", piece)
 	}
 }

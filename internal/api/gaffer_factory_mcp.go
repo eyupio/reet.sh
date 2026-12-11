@@ -30,6 +30,14 @@ var mcpFactoryWrites = map[string]bool{
 	"reet_answer_pipeline_agent": true, "reet_decide_delivery": true, "reet_set_pipeline_stage": true, "reet_choose_stage_skill": true,
 }
 
+// mcpControllerActs are the tools that act on one pipeline, so that, from the
+// connection controlling its outcome, the pipeline no longer waits on it.
+// reet_tell_pipeline_agent counts too, once its instruction was taken.
+var mcpControllerActs = map[string]bool{
+	"reet_move_pipeline_on": true, "reet_send_pipeline_back": true, "reet_answer_pipeline_agent": true,
+	"reet_decide_delivery": true, "reet_retry_pipeline": true, "reet_set_pipeline_stage": true,
+}
+
 // mcpCrewChanges are the tools that choose who or what does a stage after its
 // outcome has started, so they need the same permission as a work order's crew.
 // Each is mapped to what a refusal says the connection may not do.
@@ -168,6 +176,9 @@ func mcpOutcomeRow(o store.GafferOutcome, goals map[string]store.GafferGoal) map
 		}
 		if needs := mcpNeeds(o, piece, goal); needs != "" {
 			row["needs"], needsYou = needs, true
+		}
+		if piece.ControllerNote != "" {
+			row["needs_controller"] = piece.ControllerNote
 		}
 		if piece.Stage < len(piece.Stages) && piece.Stages[piece.Stage].State != "done" {
 			row["stage_in_hand"] = piece.Stages[piece.Stage].Label()
@@ -411,6 +422,9 @@ func (s *server) mcpOutcome(ctx context.Context, uid int64, o store.GafferOutcom
 		if needs != "" {
 			row["needs"], needsYou = needs, true
 		}
+		if piece.ControllerNote != "" {
+			row["needs_controller"] = piece.ControllerNote
+		}
 		pipelines = append(pipelines, row)
 	}
 	objective := o.Objective
@@ -444,6 +458,11 @@ func (s *server) mcpOutcome(ctx context.Context, uid int64, o store.GafferOutcom
 	}
 	if o.ControllerID != 0 {
 		out["decisions_by"] = "agent"
+		name := "Your agent"
+		if c, err := s.st.MCPConnectionFor(uid, o.ControllerID); err == nil {
+			name = c.Name
+		}
+		out["controller"] = map[string]any{"name": name, "last_acted_at": o.ControllerSeenAt}
 	}
 	if len(o.Decisions) > 0 {
 		taken := []map[string]any{}
@@ -674,6 +693,10 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		return s.mcpCrewOptions(uid, str("project_id"))
 	}
 	id, key := str("outcome_id"), str("pipeline")
+	if id != "" {
+		// Any call on its outcome from the controlling connection is the controller being there.
+		s.gafferProviders.ControllerSeen(uid, id, access.Connection.ID)
+	}
 	if name == "reet_get_work_report" {
 		o, err := s.gafferProviders.WorkReportOutcome(uid, id)
 		if err != nil {
@@ -822,6 +845,8 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		out := map[string]any{"message": m, "applied": m.State != "blocked" && m.State != "failed"}
 		if out["applied"] == false {
 			out["note"] = "No instruction was queued. To try again, use a new request_id: this one keeps this receipt."
+		} else {
+			s.gafferProviders.ControllerActed(uid, id, key, access.Connection.ID)
 		}
 		return out, nil
 	}
@@ -900,7 +925,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		if str("stage") == "" {
 			return nil, errors.New("Pass stage, the stage you read as in hand, so a pipeline that has moved on since is not moved again. Nothing was changed.")
 		}
-		o, err = s.gafferProviders.MovePipelinePartOn(uid, id, key, str("stage"), str("part"))
+		o, err = s.gafferProviders.MovePipelinePartOn(uid, id, key, str("stage"), str("part"), str("summary"), access.Connection.ID)
 	case "reet_retry_pipeline":
 		o, err = latest(func(revision int64) (store.GafferOutcome, error) {
 			return s.gafferProviders.RetryPipeline(uid, id, key, revision)
@@ -1071,6 +1096,9 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		}
 	}
 	s.event(uid, "mcp", "mcp-factory-control", "", detail)
+	if mcpControllerActs[name] {
+		s.gafferProviders.ControllerActed(uid, id, key, access.Connection.ID)
+	}
 	note := mcpOutcomeMore
 	if name == "reet_choose_stage_skill" {
 		if str("action") == "remove" {

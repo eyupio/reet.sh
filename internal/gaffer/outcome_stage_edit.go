@@ -65,6 +65,11 @@ func (s *Service) SetPipelineStage(uid int64, id, key string, index int, worker 
 	if err = stageWorkerRefusal(current, worker.Tool); err != nil {
 		return outcomeView(current), err
 	}
+	for _, row := range current.Sessions {
+		if row.Key == key && index >= 0 && index < len(row.Stages) && stageYolo(current, row.Stages[index]) && !terminalproto.ToolTakesYolo(worker.Tool) {
+			return outcomeView(current), invalid("yolo", "This stage runs on YOLO, and the chosen agent has no YOLO option reet can use.")
+		}
+	}
 	// An agent chosen with no model starts on its default, as a planned stage does.
 	d, err := s.launchDefaultsFor(uid, current.AgentID)
 	if err != nil {

@@ -738,7 +738,7 @@ func (seen *StageSeen) moved(o store.GafferOutcome, piece store.GafferOutcomeSes
 	if seen == nil {
 		return nil
 	}
-	if o.Yolo {
+	if pieceYolo(o, piece) {
 		return &SteeringRefused{SteerYoloRefusal}
 	}
 	now := StageInHand(piece)
@@ -889,11 +889,11 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 				if j == row.Stage && prev.SessionID == held.SessionID {
 					prev = held
 				}
-				row.Stages[j] = store.GafferOutcomeStage{Kind: row.Stages[j].Kind, Name: row.Stages[j].Name, Prompt: row.Stages[j].Prompt, Tool: row.Stages[j].Tool, Model: row.Stages[j].Model, Effort: askedEffort(row.Stages[j]), Provider: row.Stages[j].Provider, Tier: row.Stages[j].Tier, TierWhy: row.Stages[j].TierWhy, TierWhyFrom: row.Stages[j].TierWhyFrom, TierFrom: row.Stages[j].TierFrom, FromCrew: row.Stages[j].FromCrew, Part: row.Stages[j].Part, Brief: row.Stages[j].Brief, SkillGuidance: row.Stages[j].SkillGuidance, Backup: row.Stages[j].Backup, More: row.Stages[j].More, First: row.Stages[j].First, Balanced: row.Stages[j].Balanced, State: "pending", RequestID: fresh[j]}
+				row.Stages[j] = store.GafferOutcomeStage{Kind: row.Stages[j].Kind, Name: row.Stages[j].Name, Prompt: row.Stages[j].Prompt, Tool: row.Stages[j].Tool, Model: row.Stages[j].Model, Effort: askedEffort(row.Stages[j]), Provider: row.Stages[j].Provider, Tier: row.Stages[j].Tier, TierWhy: row.Stages[j].TierWhy, TierWhyFrom: row.Stages[j].TierWhyFrom, TierFrom: row.Stages[j].TierFrom, FromCrew: row.Stages[j].FromCrew, Part: row.Stages[j].Part, Brief: row.Stages[j].Brief, SkillGuidance: row.Stages[j].SkillGuidance, Backup: row.Stages[j].Backup, More: row.Stages[j].More, First: row.Stages[j].First, Balanced: row.Stages[j].Balanced, Mode: row.Stages[j].Mode, State: "pending", RequestID: fresh[j]}
 				carryUsage(&row.Stages[j], prev)
 			}
 			row.Stages[target].SentBack = why(from)
-			raiseTier(&row.Stages[target], crew, o.Trust, o.Yolo)
+			raiseTier(&row.Stages[target], crew, o.Trust, stageYolo(*o, row.Stages[target]))
 			// Work that is done again is delivered again: an earlier acceptance
 			// was of what is now being changed.
 			row.Stage, row.MergeApproved, row.DeliveryAccepted = target, false, false

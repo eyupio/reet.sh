@@ -514,6 +514,14 @@ export function sessionCount(plan: unknown[]): number {
   return plan.length
 }
 
+/** A run's mode: YOLO when its agents ask for no approvals and Gaffer takes its decisions, Ask me when neither, else partly. */
+export function runMode(o: { yolo?: boolean; automation?: boolean }): 'yolo' | 'ask' | 'partly' {
+  return o.yolo && o.automation ? 'yolo' : !o.yolo && !o.automation ? 'ask' : 'partly'
+}
+export const runModeLabel = (o: { yolo?: boolean; automation?: boolean }): string => ({ yolo: 'YOLO', ask: 'Ask me', partly: 'Partly YOLO' })[runMode(o)]
+/** Whether a stage runs on YOLO: its own mode, else the run's. */
+export const stageOnYolo = (o: { yolo?: boolean; automation?: boolean }, stage: { stageMode?: string } | undefined): boolean => stage?.stageMode ? stage.stageMode === 'yolo' : runMode(o) === 'yolo'
+
 export type TrackNode = { /** Unique in the pipeline: a split stage has one node for each part. */ key: string; kind: string; /** The part's name, for one part of a split stage. */ part: string; label: string; state: 'done' | 'running' | 'waiting' | 'pending' | 'failed'; tool: string; model: string; effort: string; source?: string; summary: string; /** Why the stage ran on its backup instead of its first choice; empty when it did not. */ balanced: string; /** Another model took over after a usage limit, rather than a backup for a low plan. */ usageFailover: boolean; /** The effort chosen for the stage when its agent did not offer it, so it started on `effort` (the nearest lower level offered) or, with that empty, on the agent's default; empty when nothing was dropped. */ effortNotOffered: string; moved: boolean; /** Gaffer closed the stage itself, on an outcome whose decisions it was given. */ auto: boolean; choice: StageChoice | null; /** The tier's name, empty for a stage with none, and the reason for it: Gaffer's assessment, or the work order's where `tierWhyFrom` says so. */ tier: string; tierWhy: string; tierWhyFrom: '' | 'work-order' }
 type ChosenStage = { tool: string; model?: string; effort?: string; effortNotOffered?: string; tier?: string; tierWhy?: string; tierWhyFrom?: string; balanced?: string; usageFailover?: boolean; appliedModel?: string; appliedEffort?: string; choiceCheck?: string; choiceNote?: string }
 type PipelinePiece = { state: string; stage?: number; stages?: (ChosenStage & { kind: string; part?: string; provider?: string; state: string; summary?: string; closedBy?: string })[] }

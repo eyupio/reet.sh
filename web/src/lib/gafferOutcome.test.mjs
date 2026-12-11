@@ -769,3 +769,13 @@ test('matchedStageSkills matches standard, custom and split stage parts from che
   assert.deepEqual(o.matchedStageSkills(checked, 0, 'code', 'UI'), [])
   assert.deepEqual(o.matchedStageSkills(checked, 0, 'review'), [{ id: 'b', name: 'B' }])
 })
+
+test('a run is on YOLO only with both switches, and a stage’s own mode wins', () => {
+  assert.equal(o.runMode({ yolo: true, automation: true }), 'yolo')
+  assert.equal(o.runMode({}), 'ask')
+  assert.equal(o.runModeLabel({ yolo: true }), 'Partly YOLO')
+  assert.equal(o.stageOnYolo({ yolo: true, automation: true }, {}), true)
+  assert.equal(o.stageOnYolo({ yolo: true, automation: true }, { stageMode: 'ask' }), false)
+  assert.equal(o.stageOnYolo({}, { stageMode: 'yolo' }), true)
+  assert.equal(o.stageOnYolo({ yolo: true }, undefined), false)
+})

@@ -266,6 +266,15 @@ test('a launch create sends only the launch fields that are set', async () => {
     assert.deepEqual(JSON.parse(requests[1].init.body), { agentId: 'a', requestId: 'r', title: 'Claude Code · site', cols: 100, rows: 30, tool: 'claude', model: 'opus', dir: '/home/me/site', prompt: 'fix it' })
   })
 })
+test('a create sends the extra projects only when there are some', async () => {
+  await withFetch(() => new Response('{"id":"s"}', { status: 200 }), async requests => {
+    const w = [{ projectId: 'p2', label: 'reference' }]
+    await createTerminal('a', 'r', 'T', 100, 30, undefined, { tool: 'claude', projectId: 'p1', with: w })
+    await createTerminal('a', 'r', 'T', 100, 30, undefined, { tool: 'claude', projectId: 'p1', with: [] })
+    assert.deepEqual(JSON.parse(requests[0].init.body).with, w)
+    assert.equal('with' in JSON.parse(requests[1].init.body), false)
+  })
+})
 test('a refused create carries the status, the server sentence and its code', async () => {
   const refuse = (status, body) => () => new Response(JSON.stringify(body), { status })
   await withFetch(refuse(422, { error: "That folder isn't available on that machine.", code: 'folder_unavailable', message: "That folder isn't available on that machine.", field: 'dir' }), async () => {

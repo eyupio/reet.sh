@@ -22,7 +22,7 @@ const HOME_A='/home/dev',SITE='/home/dev/work/site'
 let authMode='accounts',viewer=false,machinesFail=false,theme='light',machineReads=0
 let yoloAllowed=true,profileDefaults={},modelsFail=false,favourites=[],folderProjects=[],baseHold=null
 const tmachines=[
- {agentId:A,host:'dev-laptop',ready:true,serverEnabled:true,capabilities:{protocolVersion:1,os:'linux',osUser:'dev',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',launch:true,agentsV2:true,models:true,worktree:true,browse:true,tools:['claude','codex','gemini','cline']}},
+ {agentId:A,host:'dev-laptop',ready:true,serverEnabled:true,capabilities:{protocolVersion:1,os:'linux',osUser:'dev',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',launch:true,agentsV2:true,models:true,worktree:true,with:true,browse:true,tools:['claude','codex','gemini','cline']}},
  // An older connector: no launch capability. The tools list is there only to show that it is not enough on its own.
  {agentId:B,host:'old-box',ready:true,serverEnabled:true,capabilities:{protocolVersion:1,os:'linux',osUser:'old',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',tools:['claude']}},
  {agentId:C,host:'spare-box',ready:false,serverEnabled:true,capabilities:{protocolVersion:1,os:'linux',osUser:'spare',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',launch:true,tools:['claude']}},
@@ -1377,6 +1377,22 @@ try{
  releaseBase();baseHold=null
  await expect.poll(()=>posts.length).toBe(heldPosts+1)
  expect(JSON.parse(posts.at(-1))).toMatchObject({prompt:'update the readme',projectId:PROJECT_ID})
+ folderProjects=[]
+
+ // A second saved project on the same machine can join the session, labelled Reference; one on another machine is not offered.
+ folderProjects=[projectFixture(),{...projectFixture(),id:'fp2',name:'Docs',dir:'/home/dev/work/docs'},{...projectFixture(),id:'fp3',name:'Elsewhere',host:B,machine:'old-box'}]
+ d=await openAt(A);p=parts(d)
+ await p.project.selectOption(PROJECT_ID)
+ await expect(d.getByText('Also in this session (optional)')).toBeVisible()
+ await expect(d.getByRole('checkbox',{name:'Elsewhere'})).toHaveCount(0)
+ await d.getByRole('checkbox',{name:'Docs'}).check()
+ await d.getByLabel('Docs: how this session uses it').selectOption('reference')
+ await p.pick('Claude Code')
+ await p.prompt.fill('compare the two')
+ const withPosts=posts.length
+ await p.start.click()
+ await expect.poll(()=>posts.length).toBe(withPosts+1)
+ expect(JSON.parse(posts.at(-1))).toMatchObject({projectId:PROJECT_ID,with:[{projectId:'fp2',label:'reference'}]})
  folderProjects=[]
 
  // A repository From GitHub, with no project made first: chosen from the machine's list, cloned and saved as a project

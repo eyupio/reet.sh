@@ -532,6 +532,13 @@
   if (!p || !machine || p.host !== machine.agentId || dir !== p.dir || !p.isRepo) return false
   return !!machine.capabilities?.worktree
  })
+ // Other projects on this machine the agent may also work in or read (with-dirs-v1). Terminal agents only: a chat has one folder.
+ // A pick for a project that no longer fits (another machine, another main project) is simply not in withChosen, so nothing resets it.
+ const MAX_WITH = 4
+ let withPicks = $state<Record<string, 'change' | 'reference' | undefined>>({})
+ const withOffered = $derived(usingProject && !structured && machine?.capabilities?.with ? allProjects.filter(p => p.id !== pickedProject?.id && p.host === machine.agentId) : [])
+ const withChosen = $derived(withOffered.filter(p => withPicks[p.id]))
+ function toggleWith(id: string, on: boolean) { withPicks = { ...withPicks, [id]: on ? 'change' : undefined } }
  const latestChoice = $derived<LatestChoice>(latestOverride === null ? (startsFromLatest(pickedProject, accountDefaults ?? {}) ? 'github' : 'machine') : latestOverride ? 'github' : 'machine')
  const promptContext = $derived({ project: pickedProject?.name, branch: pickedProject?.baseBranch || '', folder: pickedProject?.dir || typedDir || '', sessionTitle: promptTitle(prompt) })
  function typedPrompt(event: Event) {
@@ -662,6 +669,7 @@
    const chosenProject = pickedProject
    const onProject = !!chosenProject && machine.agentId === chosenProject.host && dir === chosenProject.dir
    if (onProject) launch.projectId = chosenProject.id
+   if (onProject && withChosen.length) launch.with = withChosen.map(p => ({ projectId: p.id, label: withPicks[p.id]! }))
    // A chosen project that is a repository always starts in a worktree of its own, from its own base branch: the
    // controller isolates such a start whatever the project's worktree setting says, so the dialog asks for it too and
    // the latest-code choice travels with it. A project that is not a repository, or a chat, keeps its own folder.
@@ -841,6 +849,25 @@
        value={latestChoice} disabled={locked}
        onstate={(state, key) => { latestState = state; latestStateKey = key }}
        onchange={(choice) => { latestOverride = choice === 'github'; baseYes = ''; baseAsked = ''; baseOpen = false; edited() }} />
+    </div>
+   {/if}
+
+   {#if withOffered.length}
+    <div class="field with" role="group" aria-labelledby={`${id}-with-label`} aria-describedby={`${id}-with-why`}>
+     <span class="legend" id={`${id}-with-label`}>Also in this session <span class="optional">(optional)</span></span>
+     {#each withOffered as item (item.id)}
+      {@const on = !!withPicks[item.id]}
+      <div class="with-row" class:on>
+       <label><input type="checkbox" checked={on} disabled={!on && withChosen.length >= MAX_WITH} onchange={(event) => toggleWith(item.id, (event.currentTarget as HTMLInputElement).checked)} />{item.name}</label>
+       {#if on}
+        <select aria-label={`${item.name}: how this session uses it`} value={withPicks[item.id]} onchange={(event) => { withPicks = { ...withPicks, [item.id]: (event.currentTarget as HTMLSelectElement).value as 'change' | 'reference' } }}>
+         <option value="change">Change</option>
+         <option value="reference">Reference</option>
+        </select>
+       {/if}
+      </div>
+     {/each}
+     <p class="hint" id={`${id}-with-why`}>{withChosen.length >= MAX_WITH ? `Up to ${MAX_WITH} projects. ` : ''}Each repository gets its own worktree, like this one. Reference tells the agent to leave a project as it is. It is a request, not a lock.</p>
     </div>
    {/if}
 
@@ -1074,7 +1101,13 @@
  @media (max-width: 560px) { select, input:not([type=radio]), textarea, .picker { font-size: 16px; } }
  textarea { resize: vertical; min-height: 80px; }
  [aria-invalid='true'] { border-color: var(--bad); }
- .approvals .legend { font-size: 0.875rem; }
+ .approvals .legend, .with .legend { font-size: 0.875rem; }
+ .with-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+ .with-row.on { border-color: var(--accent); background: var(--tint); }
+ .with-row label { display: inline-flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; min-height: 36px; font-weight: 500; cursor: pointer; }
+ .with-row select { flex: none; width: auto; min-height: 36px; padding: 4px 8px; }
+ .with-row:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+ @media (pointer: coarse) { .with-row label, .with-row select { min-height: 44px; } }
  .approval-choices { display: flex; gap: 8px; flex-wrap: wrap; }
  .approval-choices label { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 0.875rem; cursor: pointer; }
  .approval-choices label.on { border-color: var(--accent); background: var(--tint); }

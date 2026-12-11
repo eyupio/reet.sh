@@ -537,7 +537,7 @@
  const MAX_WITH = 4
  let withPicks = $state<Record<string, 'change' | 'reference' | undefined>>({})
  const withOffered = $derived(usingProject && !structured && machine?.capabilities?.with ? allProjects.filter(p => p.id !== pickedProject?.id && p.host === machine.agentId) : [])
- const withChosen = $derived(withOffered.filter(p => withPicks[p.id]))
+ const withChosen = $derived(withOffered.filter(p => withPicks[p.id]).slice(0, MAX_WITH))
  function toggleWith(id: string, on: boolean) { withPicks = { ...withPicks, [id]: on ? 'change' : undefined } }
  const latestChoice = $derived<LatestChoice>(latestOverride === null ? (startsFromLatest(pickedProject, accountDefaults ?? {}) ? 'github' : 'machine') : latestOverride ? 'github' : 'machine')
  const promptContext = $derived({ project: pickedProject?.name, branch: pickedProject?.baseBranch || '', folder: pickedProject?.dir || typedDir || '', sessionTitle: promptTitle(prompt) })
@@ -856,7 +856,7 @@
     <div class="field with" role="group" aria-labelledby={`${id}-with-label`} aria-describedby={`${id}-with-why`}>
      <span class="legend" id={`${id}-with-label`}>Also in this session <span class="optional">(optional)</span></span>
      {#each withOffered as item (item.id)}
-      {@const on = !!withPicks[item.id]}
+      {@const on = withChosen.some(p => p.id === item.id)}
       <div class="with-row" class:on>
        <label><input type="checkbox" checked={on} disabled={!on && withChosen.length >= MAX_WITH} onchange={(event) => toggleWith(item.id, (event.currentTarget as HTMLInputElement).checked)} />{item.name}</label>
        {#if on}
@@ -867,7 +867,7 @@
        {/if}
       </div>
      {/each}
-     <p class="hint" id={`${id}-with-why`}>{withChosen.length >= MAX_WITH ? `Up to ${MAX_WITH} projects. ` : ''}Each repository gets its own worktree, like this one. Reference tells the agent to leave a project as it is. It is a request, not a lock.</p>
+     <p class="hint" id={`${id}-with-why`}>{withChosen.length >= MAX_WITH ? `Up to ${MAX_WITH} projects. ` : ''}{launchesInWorktree ? 'Each repository gets its own worktree, like this one. ' : 'This session does not use a worktree, so these projects are used where they are. '}Reference tells the agent to leave a project as it is. It is a request, not a lock.</p>
     </div>
    {/if}
 

@@ -531,7 +531,7 @@ try{
    f.retries=[]
    Object.assign(f.row,{workerUsageLimited:true,reason:'The working model reached its usage or credit limit.'})
    const stage=f.outcome.sessions[0].stages[0]
-   Object.assign(stage,{tool:'opencode',model:'paid/main',...(backup?{nextUsageBackup:'OpenCode (paid/backup)'}:{}),...(second?{usageFailover:true,first:{tool:'claude',model:'opus'}}:{})})
+   Object.assign(stage,{tool:'opencode',model:'paid/main',...(backup?{nextUsageBackup:'OpenCode (paid/backup)',nextUsageBackupState:'available'}:{}),...(second?{usageFailover:true,first:{tool:'claude',model:'opus'}}:{})})
    f.routes[`/api/v2/gaffer/outcomes/${oid}`]=()=>f.outcome
    f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/a/retry`]=request=>{f.retries.push(request.postDataJSON());return f.outcome}
   }

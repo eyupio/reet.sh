@@ -611,11 +611,15 @@ test('a worker usage limit offers the configured backup and ignores older review
 })
 
 test('a usage limit says which agent ran out and what happened before, and leaves what the buttons do to the buttons', () => {
-  const stage = { kind: 'code', tool: 'claude', model: 'opus', nextUsageBackup: 'OpenCode (paid/backup)' }
+  const stage = { kind: 'code', tool: 'claude', model: 'opus', nextUsageBackup: 'OpenCode (paid/backup)', nextUsageBackupState: 'available' }
   const piece = { key: 'a', title: 'Code', state: 'following', sessionId: 's', conversationId: 'c', stages: [stage] }
   const goals = new Map([['c', { goal: { state: 'needs_user', note: 'n' }, attention: true, workerUsageLimited: true }]])
   const why = () => o.waitingDecisions({ sessions: [piece] }, goals)[0].need.why
   assert.equal(why(), 'Claude Code (opus) reached its usage limit on the code stage. The backup is OpenCode (paid/backup). Either choice carries on in the same folder and branch.')
+  // A backup whose machine was not asked is only the saved one: it is not called the backup.
+  delete stage.nextUsageBackupState
+  assert.equal(why(), 'Claude Code (opus) reached its usage limit on the code stage. The saved backup is OpenCode (paid/backup). Either choice carries on in the same folder and branch.')
+  stage.nextUsageBackupState = 'available'
   // No backup configured: it says so and names the one action.
   delete stage.nextUsageBackup
   assert.equal(why(), 'Claude Code (opus) reached its usage limit on the code stage. No backup is saved for this stage; choose another model to carry on in the same folder and branch.')
@@ -625,7 +629,7 @@ test('a usage limit says which agent ran out and what happened before, and leave
   Object.assign(stage, { tool: 'opencode', model: 'paid/backup', usageFailover: true, first: { tool: 'claude', model: 'opus' } })
   assert.equal(why(), 'OpenCode (paid/backup) reached its usage limit on the code stage. Another model already took over on this stage after a usage limit; it started on Claude Code (opus). No backup is left for this stage; choose another model to carry on in the same folder and branch.')
   // An agent that is not known is the worker.
-  const bare = { key: 'b', title: 'B', state: 'following', sessionId: 's', conversationId: 'c', stages: [{ kind: 'review', nextUsageBackup: 'Codex' }] }
+  const bare = { key: 'b', title: 'B', state: 'following', sessionId: 's', conversationId: 'c', stages: [{ kind: 'review', nextUsageBackup: 'Codex', nextUsageBackupState: 'available' }] }
   assert.equal(o.waitingDecisions({ sessions: [bare] }, goals)[0].need.why, 'The worker reached its usage limit on the review stage. The backup is Codex. Either choice carries on in the same folder and branch.')
 })
 

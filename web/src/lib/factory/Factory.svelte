@@ -314,6 +314,8 @@
     busy = true; notice = ''; bad = false
     try {
       let next = latest(record), notSwitched: string[] = []
+      // YOLO is refused while an agent controls the run: taking the decisions takes control back first.
+      if (on && next.controllerId) next = await setGafferOutcomeAutomation(next, true)
       if (!!next.yolo !== on) ({ outcome: next, notSwitched } = await setGafferOutcomeYolo(next, on))
       if (!!next.automation !== on) await setGafferOutcomeAutomation(next, on)
       // The switch may already have let the command through, so a refusal here is not a failure.

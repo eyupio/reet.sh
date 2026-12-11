@@ -6,6 +6,7 @@ import { approvalOf, foldGafferGoals, needsYou, type NeedCard, type SessionOwner
 import { factoryItems, type FactoryItem } from '../factory/factoryList'
 import { homeWaiting, type GoalNeed, type WaitingEntry } from './homeWaiting'
 import { offDesks, type DeskRef } from './deskSessions'
+import { deliveryChip, deliveryStop } from '../factory/stops'
 
 export type WhatWaits = { entries: WaitingEntry[]; items: FactoryItem[]; cards: NeedCard[] }
 
@@ -43,10 +44,13 @@ export function whatWaits(
     // A goal on a desk session is left out: that session is in `sessions` but not in `off`.
     if (!row.attention || !id || piped.has(row.goal.conversationId) || (!offIds.has(id) && sessions.some(s => s.id === id))) return []
     const agentId = row.session?.agentId ?? sessions.find(s => s.id === id)?.agentId ?? ''
+    // An unconfirmed, blocked or removed instruction is said as what it is, from its saved receipt, unless the controller
+    // already gave a reason of its own.
+    const stop = !row.reason && row.delivery ? deliveryStop(row.delivery, now) : null
     return [{
       id: row.goal.conversationId, sessionId: id, title: row.session?.title || sessions.find(s => s.id === id)?.title || 'A session',
       where: [owners.get(id)?.name, host(agentId)].filter(Boolean).join(' · '), href: sessionHref(agentId, id),
-      reason: row.reason ?? '', since: row.goal.updatedAt,
+      reason: row.reason || stop?.cause || '', since: row.goal.updatedAt, ...(stop ? { evidence: stop.evidence, chip: deliveryChip(row.delivery!.state) } : {}),
     }]
   })
   const entries = homeWaiting(items, cards, needs).map((entry): WaitingEntry => {

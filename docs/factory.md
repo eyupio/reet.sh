@@ -287,6 +287,41 @@ Wire the handler and reuse the report's read permission.
 | `pathway` | Optional. The exact name of one of your pathways. |
 | `continues` | Optional. The id of a running outcome, from its work report. With it, `## Tell:` and `## Send back:` sections may correct running pipelines. |
 
+## Let your own agent run it
+
+Instead of Gaffer, an agent outside reet can decide when each stage is done. It is the outcome's **controller**. The work
+still runs on your machines with your crew; the controller does none of it. It starts the outcome, reads each stage as
+it stops, then moves the pipeline on with a handover, sends it back with a reason or tells the working agent. Gaffer's
+model is not called for that outcome.
+
+To set it up:
+
+1. Under Account → MCP access, turn on **May control Factory outcomes** for the agent's connection. It is off until you
+   turn it on, and making the connection read-only turns it off. Give the agent a connection of its own: a working agent
+   on your machines that shares it could steer its own stage.
+2. In **New Factory outcome**, choose **Let your agent run it**, copy the prompt, write your task after **Task:** and
+   give it to the agent. The prompt runs `npx skills use` for this controller's `factory-controller` skill and carries
+   the same Context and Crew blocks as the work-order prompt. If no connection has the switch on, the dialog says so and
+   links to Account → MCP access.
+3. The agent starts the outcome with `control: true`. It is refused, and nothing starts, without the switch, and
+   together with Gaffer deciding, reports by itself or YOLO.
+
+While it controls an outcome, the Factory list shows a pipeline waiting on it as **With your agent**, and the detail
+has a **Controlled by** line with when it last acted. The **What Gaffer decided** row becomes `What <name> did`.
+
+If a stage has waited on the agent for 30 minutes with no call from it on that outcome, the pipeline moves into
+**Waiting for you** with **Take control** and **Copy controller prompt**, which wakes your agent where you paste it. The
+agent keeps the seat until you take it, and its next action puts the pipeline back with it.
+
+**Take control** (on that line and in the outcome's **⋯** menu) ends the agent's control. Nothing running stops. Choose
+**I'll decide** or **Gaffer decides**, which is not offered if Gaffer's provider is off. Control also falls back to you
+when the connection is revoked, paused, expired or made read-only. YOLO cannot be turned on while an agent controls an
+outcome: "Take control first: your agent controls this outcome."
+
+What stays yours: YOLO, folder trust, merges (approving one still needs **May approve Factory merges**, and the agent
+is told not to unless you asked), a merge that happens by itself, and the review limits. Answering stage agents and
+deciding deliveries keep their own switch; without it the controller leaves those to you.
+
 ## The page
 
 What needs you from the Factory is also in [Home](session-board.md)'s **Waiting for you** list, mixed with your
@@ -494,6 +529,18 @@ agent the backup is. Either button continues the same stage in a new session in 
 pipeline keeps its history. If another model had already taken over on the stage after a usage limit, it says so and
 which agent the stage started on. It says whether no backup is saved for the stage or none is left. The detail adds
 how much of that agent's plan is left and when it resets, when the machine reports it.
+
+Under that sentence an **Evidence** line says where the stop was read from and how long ago: the worker's own status
+report, with its time, or "not verified" when the report carries none. It also says whether the backup is known to
+exist: "The backup is …" only when the stage's machine lists the backup's agent as set up there (this says nothing
+about what its plan has left), "The saved backup is …" with "Backup availability not verified" when the machine could
+not be asked, and, when the machine lacks the agent, that it will not be tried, with **Choose another model** as the
+only action. Nothing is ever started in place of a backup that cannot run.
+
+Both buttons check again when you press them. If the worker has been written to since and is working again, if the
+stage has moved on to another session, or if the backup cannot be started, the pipeline says so, nothing is started and
+the stopped session is left as it was. A second press on the same card never starts a second session. A worker that is
+waiting for an approval shows its approval first; the recovery is only suggested once it asks for nothing.
 
 The item on Home and in the Factory list has both as buttons, **Continue with the backup** filled and **Choose another
 model…** beside it, so you can act without opening the detail. With no backup left only **Choose another model**

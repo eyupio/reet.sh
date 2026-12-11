@@ -16,7 +16,8 @@ volumes where available, are used to group observations. The controller reports 
 Low space starts at 10% free, critical at 2%, in either bytes or supported inodes. Filesystems at least 4 GiB also warn
 at 2 GiB available and go critical at 512 MiB available. Exit thresholds are higher to avoid flapping. Reet stores
 the highest alert level in each episode so reconnects and controller restarts don't repeat it. Notices are in-app
-and follow the Machines notification preference. Missing or stale input is not a recovery. Growth uses observed changes
+and follow the Machines notification preference. Pausing or resuming a machine takes effect for disk notices on the next
+report without reconnecting. Missing or stale input is not a recovery. Growth uses observed changes
 over a 15-minute baseline, resets on gaps or a capacity change, and does not predict time to full.
 
 Next slice, separately: show which known Reet-owned locations contribute to pressure; preview cleanup candidates.

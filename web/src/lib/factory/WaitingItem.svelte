@@ -3,6 +3,7 @@
   import type { NeedCard } from '../home'
   import Approval from '../shell/Approval.svelte'
   import StagePipeline from './StagePipeline.svelte'
+  import { evidenceLine } from './stops'
   import type { FactoryItem } from './factoryList'
 
   // One pipeline in the Factory list: what it is, where it stands and, when it waits on the person, the one thing most
@@ -57,9 +58,13 @@
     const offered = item.need?.choices.find(choice => choice.id === 'open' && !choice.primary && usable(choice))?.label
     return offered ?? (filled?.id === 'open' || filled?.id === 'answer' ? '' : sessionLabel)
   })
-  const tone = $derived(item.kind === 'failed' || (item.section === 'waiting' && item.need?.problem) ? 'bad' : item.section === 'waiting' ? 'you' : item.kind === 'running' ? 'good' : 'plain')
+  const tone = $derived(item.kind === 'failed' || (item.section === 'waiting' && item.need?.problem) ? 'bad' : item.section === 'waiting' ? 'you' : item.kind === 'running' || item.kind === 'controller' ? 'good' : 'plain')
   // What the stage's agent is doing, so the person can judge before opening its session.
   const activity = $derived.by(() => { const text = item.agent ? agentActivity(item.agent, Date.now()).text : ''; return text ? `Agent: ${text[0].toLowerCase()}${text.slice(1)}` : '' })
+  // What the stop rests on and how old it is, or that it is not verified.
+  const evidence = $derived(item.need?.evidence ? evidenceLine(item.need.evidence, Date.now()) : '')
+  // A quiet agent's item: beside Take control, the prompt that wakes the agent, as a link-like button.
+  const wake = $derived(item.archived ? undefined : item.need?.choices.find(choice => choice.id === 'controller-prompt'))
   const detailsLabel = $derived(`Details and other actions for ${item.title}`)
 
   const ROW_MIN = 720
@@ -74,13 +79,14 @@
   <span class="objective">For: {item.objective}</span>
 {/snippet}
 {#snippet stages(size: 'labelled' | 'circles' | 'dots' = pipeline)}
-  <StagePipeline nodes={item.nodes} at={item.at} {size} waiting={item.section === 'waiting'} onselect={item.archived ? undefined : onselectstage} label={`Stages of ${item.title}`} />
+  <StagePipeline nodes={item.nodes} at={item.at} {size} waiting={item.section === 'waiting'} note={item.caption} onselect={item.archived ? undefined : onselectstage} label={`Stages of ${item.title}`} />
 {/snippet}
 
 {#snippet why()}
   {#if advised}<p class="why"><strong>Gaffer recommends: {advised.label.replace(/…$/, '')}.</strong> {advised.why}</p>
   {:else if item.need?.problem}<p class="why problem"><span class="mark" aria-hidden="true">!</span><span>{item.why}</span></p>
   {:else if item.why}<p class="why">{item.why}</p>{/if}
+  {#if evidence}<p class="activity">{evidence}</p>{/if}
   {#if activity}<p class="activity">{activity}</p>{/if}
 {/snippet}
 {#snippet yoloLine()}
@@ -103,6 +109,7 @@
     {#if advised}<span class="lead"><span class="rec" aria-hidden="true">Recommended</span>{@render fill()}</span>{:else}{@render fill()}{/if}
   {/if}
   <!-- A usage limit has two ways on: the filled one above, and the other with Details on a line of their own under it. -->
+  {#if wake}<button type="button" class="btn quiet" onclick={() => onchoose(wake)}>{wake.label}</button>{/if}
   {#if recover}<span class="pair"><button type="button" class="btn" disabled={busy} aria-busy={busy ? 'true' : undefined} onclick={() => onchoose(recover)}>{recover.label}</button>{@render more()}</span>{:else}{@render more()}{/if}
 {/snippet}
 {#snippet more()}

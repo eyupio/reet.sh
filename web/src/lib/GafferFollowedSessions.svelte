@@ -15,6 +15,7 @@
   import { toolName } from './agentLaunch'
   import GafferProse from './GafferProse.svelte'
   import { formatWhen } from './time'
+  import { deliveryLabel, deliveryStop } from './factory/stops'
 
   let { onclose, onchanged, onselect, onhistory, onerror, userId=0, timeZone='', dateFormat='locale', startWithOutcome=false, inline=false, hidden=[], hiddenSessions=[], projectIds=undefined }: {
     startWithOutcome?:boolean;
@@ -73,10 +74,26 @@
   const chosenOutcome=$derived(outcomes.find(group=>group.id===outcomeFilter))
   const visible=$derived(rows.filter(row=>!chosenOutcome||chosenOutcome.rows.includes(row)).filter(row=>filter==='all'||filter==='attention'&&row.attention||filter==='active'&&row.goal.state==='active'&&!row.attention||filter==='finished'&&['completed','stopped','limit'].includes(row.goal.state)))
   const label=(row:GafferGoalOverview)=>row.attention?'Needs you':row.goal.state==='active'?'Following':row.goal.state==='completed'?'You marked complete':row.goal.state==='limit'?'Limit reached':row.goal.state==='stopped'?'Stopped':'Paused'
-  const deliveryLabel=(state:string)=>state==='sent'?'Handed to worker':state==='queued'?'Queued for next turn':state==='sending'?'Handoff in progress':state==='uncertain'?'Delivery uncertain':state==='blocked'?'Delivery blocked':state==='removed'?'Instruction removed':'Receipt needs review'
 
-  async function load(fresh=false) {
-    if(reading&&!fresh)return
+  // Check delivery reads the saved receipt again. It sends nothing: the overview already reconciles the retained queue.
+  let checking=$state(false),checked=$state<{id:string;text:string}|null>(null)
+  async function checkDelivery(row:GafferGoalOverview) {
+    if(checking)return
+    checking=true;checked=null
+    const read=await load(true)
+    const now=view?.goals.find(item=>item.goal.conversationId===row.goal.conversationId)
+    // A read that failed or was overtaken leaves the old receipt on screen: say so rather than stamp it as fresh.
+    checked={id:row.goal.conversationId,text:!read?'Delivery could not be checked. Nothing was sent.':`Receipt read again at ${formatWhen(Date.now(),timeZone,dateFormat)}.${now?.delivery?` It says: ${deliveryLabel(now.delivery.state)}.`:''} Nothing was sent.`}
+    checking=false
+    await tick()
+    // The button goes once the receipt is no longer a stop: focus moves to the card, not to the page.
+    const card=document.querySelector<HTMLElement>(`[data-goal="${row.goal.conversationId}"]`)
+    if(!card?.querySelector('[data-check-delivery]'))card?.querySelector<HTMLElement>('h3')?.focus({preventScroll:true})
+  }
+
+  // Resolves true only when this read replaced the overview.
+  async function load(fresh=false):Promise<boolean> {
+    if(reading&&!fresh)return false
     reading=true;controller?.abort();controller=new AbortController()
     const current=controller,mine=++epoch
     try {
@@ -87,12 +104,13 @@
         inline?Promise.resolve(null):listGafferOutcomes(current.signal).catch(()=>null),
         terminalSessions(current.signal).then(list=>({list,error:''}),e=>({list:null,error:e instanceof Error?e.message:'Running sessions could not be read.'})),
       ])
-      if(mine!==epoch)return
+      if(mine!==epoch)return false
       view=next;error=''
       if(found.list)sessions=found.list
       if(owned)records=owned
       sessionsError=current.signal.aborted?'':found.error
-    } catch(e) { if(mine===epoch&&!current.signal.aborted)error=onerror(e) }
+      return true
+    } catch(e) { if(mine===epoch&&!current.signal.aborted)error=onerror(e); return false }
     finally { if(mine===epoch){reading=false;loading=false} }
   }
   onMount(()=>{
@@ -170,14 +188,15 @@
     {:else if !rows.length&&!candidates.length&&!error}<div class="empty" class:inline-empty={inline}><h3>Nowt on the job sheet yet.</h3><p>{inline ? 'Sessions you start yourself appear here, ready for Gaffer to look after.' : 'Create a Factory outcome above, or start an agent in Chat and it appears here, ready to be looked after. Opening this view starts nothing.'}</p>{#if inline}<a class="btn" href="/#launch">Start a session</a>{/if}{#if sessionsError}<p class="warning">{sessionsError}</p>{/if}</div>
     {:else if !visible.length&&!(showCandidates&&candidates.length)&&!error}<p>{filter==='idle'?'Every running chat is already on the job sheet.':'No sessions here that Gaffer looks after.'}</p>
     {:else if visible.length}<ul class="goals" aria-label="Sessions Gaffer looks after">
-      {#each visible as row (row.goal.conversationId)}{@const g=row.goal}{@const owned=outcomeOf(g.text)}{@const part=outcomePart(g.text)}{@const title=row.session?.title||`Session · ${g.sessionId.slice(-8)}`}<li class:attention={row.attention}>
-        <div class="card-head"><h3>{title}</h3><span class="state">{label(row)}</span></div>
+      {#each visible as row (row.goal.conversationId)}{@const g=row.goal}{@const stop=row.delivery&&!row.reason?deliveryStop(row.delivery,Date.now()):null}{@const owned=outcomeOf(g.text)}{@const part=outcomePart(g.text)}{@const title=row.session?.title||`Session · ${g.sessionId.slice(-8)}`}<li class:attention={row.attention} data-goal={g.conversationId}>
+        <div class="card-head"><h3 tabindex="-1">{title}</h3><span class="state">{label(row)}</span></div>
         {#if owned}<p class="belongs"><span class="eyebrow-inline">Outcome</span> {owned}{#if part&&part!==title}<span class="part"> · {part}</span>{/if}</p>
         {:else}<p class="goal-text clamp">{g.text}</p>{/if}
-        {#if row.reason}<p class="callout"><Sentence text={row.reason} />{#if g.note}{' '}{g.note}{/if}</p>{/if}
-        {#if g.summary}<div class="review"><p class="eyebrow">Gaffer reports</p><p class="report clamp">{g.summary.length>280?g.summary.slice(0,280)+'…':g.summary}</p></div>{:else}<p class="muted">{g.note||'No completed Gaffer review yet.'}</p>{/if}
+        {#if row.reason}<p class="callout"><Sentence text={row.reason} />{#if g.note}{' '}{g.note}{/if}</p>
+        {:else if stop&&row.delivery}<div class="callout problem" role="status"><p><span class="mark" aria-hidden="true">!</span> <strong>{deliveryLabel(row.delivery.state)}.</strong> {stop.cause}</p><p class="evidence">{stop.evidence}</p></div>{/if}
+        {#if g.summary}<div class="review"><p class="eyebrow">Gaffer reports</p><p class="report clamp">{g.summary.length>280?g.summary.slice(0,280)+'…':g.summary}</p></div>{:else if !stop}<p class="muted">{g.note||'No completed Gaffer review yet.'}</p>{/if}
         {#if g.activeTurnId}<p class="muted" role="status">Gaffer review in progress.</p>{/if}
-        {#if row.delivery}<p class="delivery">{deliveryLabel(row.delivery.state)}</p>{:else if g.pendingId}<p class="warning">Instruction delivery is unavailable in this view.</p>{/if}
+        {#if row.delivery}{#if !stop}<p class="delivery">{deliveryLabel(row.delivery.state)}</p>{/if}{:else if g.pendingId}<p class="warning">Instruction delivery is unavailable in this view.</p>{/if}
         <p class="evidence">{g.usedReviews} of {g.maxReviews} reviews used · until {formatWhen(g.expiresAt,timeZone,dateFormat)}</p>
         <details><summary>Review &amp; evidence</summary><div class="detail-body">
           <h4>Agreed goal</h4><p class="goal-text">{g.text}</p>
@@ -191,9 +210,10 @@
           {#if row.session}<p class="muted">Retained session state: {row.session.state}. Worker availability is checked when dispatching.</p>{/if}
         </div></details>
         <div class="actions">
-          {#if row.available&&row.session}<a class="btn" href={sessionHref(row.session)} onclick={event=>openSession(event,row)}>Open session</a><button class="btn quiet" onclick={event=>{returnFocus=event.currentTarget;managing=row}}>Review goal</button>
+          {#if row.available&&row.session}<a class="btn" href={sessionHref(row.session)} onclick={event=>openSession(event,row)}>Open session</a><button class="btn quiet" onclick={event=>{returnFocus=event.currentTarget;managing=row}}>Review goal</button>{#if stop}<button class="btn quiet" type="button" data-check-delivery aria-disabled={checking ? "true" : undefined} onclick={()=>void checkDelivery(row)}>Check delivery</button>{/if}
           {:else}<button class="btn quiet" disabled={bulkBusy} onclick={()=>removing=row}>Remove</button>{#if !inline}<button class="btn quiet" onclick={onhistory}>Conversation history</button>{/if}{/if}
         </div>
+        {#if checked?.id===g.conversationId}<p class="muted" role="status">{checked.text}</p>{/if}
       </li>{/each}
     </ul>{/if}
     </section>
@@ -254,7 +274,7 @@
   .outcome{border:0;border-radius:0}.outcome-detail{display:grid;gap:10px;padding:0 14px 12px}.plan-state{background:var(--card)}.plan-state li.bad span{color:var(--bad)}
   .belongs{color:var(--ink)}.eyebrow-inline{font-size:0.875rem;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:1px 6px;margin-right:4px}.part{color:var(--muted)}
   .clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
-  .callout{padding:8px 12px;border-radius:8px;background:var(--tint);border:1px solid var(--accent);color:var(--ink)}
+  .callout{padding:8px 12px;border-radius:8px;background:var(--tint);border:1px solid var(--accent);color:var(--ink)}.callout.problem{display:grid;gap:4px;border-color:color-mix(in srgb,var(--bad) 50%,var(--line));background:color-mix(in srgb,var(--bad) 8%,var(--card))}.callout.problem p{margin:0}.callout .mark{font-weight:700;color:var(--bad)}.card-head h3:focus{outline:none}
   .goals>li{gap:8px}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.foot{border-top:1px solid var(--line);padding-top:12px}
   @media(max-width:559px){.own{grid-template-columns:auto 1fr}.own .btn{grid-column:1 / -1;justify-self:stretch}.refresh{order:2}.bulk{order:3;flex-basis:100%;justify-content:flex-start}}
 </style>

@@ -1,3 +1,4 @@
+import type { NeedEvidence } from './factory/stops'
 // An outcome is an objective handed to Gaffer: Gaffer proposes the sessions, the person approves the plan, the browser
 // starts each session through the ordinary launch, and each session's saved goal names the outcome it serves. That first
 // line of the goal is what ties the sessions together on the factory floor.
@@ -522,7 +523,7 @@ export const runModeLabel = (o: { yolo?: boolean; automation?: boolean }): strin
 /** Whether a stage runs on YOLO: its own mode, else the run's. */
 export const stageOnYolo = (o: { yolo?: boolean; automation?: boolean }, stage: { stageMode?: string } | undefined): boolean => stage?.stageMode ? stage.stageMode === 'yolo' : runMode(o) === 'yolo'
 
-export type TrackNode = { /** Unique in the pipeline: a split stage has one node for each part. */ key: string; kind: string; /** The part's name, for one part of a split stage. */ part: string; label: string; state: 'done' | 'running' | 'waiting' | 'pending' | 'failed'; tool: string; model: string; effort: string; source?: string; summary: string; /** Why the stage ran on its backup instead of its first choice; empty when it did not. */ balanced: string; /** Another model took over after a usage limit, rather than a backup for a low plan. */ usageFailover: boolean; /** The effort chosen for the stage when its agent did not offer it, so it started on `effort` (the nearest lower level offered) or, with that empty, on the agent's default; empty when nothing was dropped. */ effortNotOffered: string; moved: boolean; /** Gaffer closed the stage itself, on an outcome whose decisions it was given. */ auto: boolean; choice: StageChoice | null; /** The tier's name, empty for a stage with none, and the reason for it: Gaffer's assessment, or the work order's where `tierWhyFrom` says so. */ tier: string; tierWhy: string; tierWhyFrom: '' | 'work-order' }
+export type TrackNode = { /** Unique in the pipeline: a split stage has one node for each part. */ key: string; kind: string; /** The part's name, for one part of a split stage. */ part: string; label: string; state: 'done' | 'running' | 'waiting' | 'pending' | 'failed'; tool: string; model: string; effort: string; source?: string; summary: string; /** Why the stage ran on its backup instead of its first choice; empty when it did not. */ balanced: string; /** Another model took over after a usage limit, rather than a backup for a low plan. */ usageFailover: boolean; /** The effort chosen for the stage when its agent did not offer it, so it started on `effort` (the nearest lower level offered) or, with that empty, on the agent's default; empty when nothing was dropped. */ effortNotOffered: string; moved: boolean; /** Gaffer closed the stage itself, on an outcome whose decisions it was given. */ auto: boolean; /** The agent that controls the outcome moved it on. */ controller: boolean; choice: StageChoice | null; /** The tier's name, empty for a stage with none, and the reason for it: Gaffer's assessment, or the work order's where `tierWhyFrom` says so. */ tier: string; tierWhy: string; tierWhyFrom: '' | 'work-order' }
 type ChosenStage = { tool: string; model?: string; effort?: string; effortNotOffered?: string; tier?: string; tierWhy?: string; tierWhyFrom?: string; balanced?: string; usageFailover?: boolean; appliedModel?: string; appliedEffort?: string; choiceCheck?: string; choiceNote?: string }
 type PipelinePiece = { state: string; stage?: number; stages?: (ChosenStage & { kind: string; part?: string; provider?: string; state: string; summary?: string; closedBy?: string })[] }
 
@@ -558,7 +559,7 @@ export function track(piece: PipelinePiece): TrackNode[] {
       else if (['following', 'starting', 'advancing'].includes(piece.state)) state = 'running'
     }
     // A stage the person moved on was closed on their word, not on Gaffer's review of it.
-    return { key: `${stage.kind}:${index}`, kind: stage.kind, part: stage.part ?? '', label: stage.part ? `${stageName(stage)}: ${stage.part}` : stageName(stage), state, tool: stage.tool, model: stage.model ?? '', effort: stage.effort ?? '', choice: stageChoice(stage), tier: stage.tier ? tierLabel(stage.tier) : '', tierWhy: stage.tierWhy ?? '', tierWhyFrom: stage.tierWhy && stage.tierWhyFrom === 'work-order' ? 'work-order' : '', source: stage.provider, summary: stage.summary ?? '', balanced: stage.balanced ?? '', usageFailover: !!stage.usageFailover, effortNotOffered: stage.effortNotOffered ?? '', moved: stage.state === 'done' && (stage.closedBy === 'person' || stage.closedBy === 'chat'), auto: stage.state === 'done' && stage.closedBy === 'auto' }
+    return { key: `${stage.kind}:${index}`, kind: stage.kind, part: stage.part ?? '', label: stage.part ? `${stageName(stage)}: ${stage.part}` : stageName(stage), state, tool: stage.tool, model: stage.model ?? '', effort: stage.effort ?? '', choice: stageChoice(stage), tier: stage.tier ? tierLabel(stage.tier) : '', tierWhy: stage.tierWhy ?? '', tierWhyFrom: stage.tierWhy && stage.tierWhyFrom === 'work-order' ? 'work-order' : '', source: stage.provider, summary: stage.summary ?? '', balanced: stage.balanced ?? '', usageFailover: !!stage.usageFailover, effortNotOffered: stage.effortNotOffered ?? '', moved: stage.state === 'done' && (stage.closedBy === 'person' || stage.closedBy === 'chat'), auto: stage.state === 'done' && stage.closedBy === 'auto', controller: stage.state === 'done' && stage.closedBy === 'controller' }
   })
 }
 
@@ -789,11 +790,12 @@ export const deliveryAnchor = (outcomeId: string, key: string): string => `deliv
 /** The Factory page opened on one pipeline with its delivery review in view and focused. */
 export const deliveryHref = (outcomeId: string, key: string): string => `/factory?pipeline=${encodeURIComponent(`${outcomeId}.${key}`)}&review=1`
 
-export type NeedChoice = { id: 'review' | 'answer' | 'retry' | 'again' | 'tell' | 'move' | 'budget' | 'open' | 'backup' | 'replace-worker' | 'restart' | 'stop' | 'merge'; label: string; primary?: boolean; /** The choice to take unless the person knows better: Gaffer's, when its review advised, else the usual one. */ recommended?: boolean }
+export type NeedChoice = { id: 'review' | 'answer' | 'retry' | 'again' | 'tell' | 'move' | 'budget' | 'open' | 'backup' | 'replace-worker' | 'restart' | 'stop' | 'merge' | 'control' | 'controller-prompt'; label: string; primary?: boolean; /** The choice to take unless the person knows better: Gaffer's, when its review advised, else the usual one. */ recommended?: boolean }
 /** Who recommends the first choice and why. `text` is the instruction Gaffer would give the agent. */
 export type NeedRecommend = { by: 'gaffer' | 'default'; label: string; why: string; text?: string }
 /** `problem` is a need that came from something going wrong (a review that did not finish), so a card marks it as one. */
-export type Need = { why: string; choices: NeedChoice[]; recommend?: NeedRecommend; problem?: boolean }
+/** `evidence` is what a stop rests on and how old it is, drawn as a line of its own under `why`. */
+export type Need = { why: string; choices: NeedChoice[]; recommend?: NeedRecommend; problem?: boolean; evidence?: NeedEvidence }
 /** Gaffer's advice on a stage its review brought back: one of the person's choices, and why. */
 export type GoalAdvice = { choice: string; why: string; text?: string }
 /** How many decisions Gaffer may take on one stage of an outcome whose decisions it was given. */
@@ -844,7 +846,7 @@ export function deliveryWhy(piece: { criteria?: readonly unknown[]; deliveries?:
   const count = piece.criteria?.length ?? 0, back = (piece.deliveries ?? []).filter(d => d.decision === 'send_back').length
   return ['Delivery review', changedAfterAccept(piece.note) ? 'changed after you accepted it' : '', `${count} ${count === 1 ? 'criterion' : 'criteria'}`, back ? `sent back ${back === 1 ? 'once' : back === 2 ? 'twice' : `${back} times`} before` : ''].filter(Boolean).join(' · ')
 }
-type WaitingPiece = { key: string; title: string; state: string; note?: string; criteria?: readonly unknown[]; deliveries?: readonly { decision: string }[]; conversationId?: string; sessionId?: string; sessionState?: string; stage?: number; stages?: { kind: string; name?: string; tool?: string; model?: string; first?: { tool: string; model?: string }; usageFailover?: boolean; backup?: { tool: string }; moreBackups?: { tool: string }[]; nextUsageBackup?: string }[] }
+type WaitingPiece = { key: string; title: string; state: string; note?: string; criteria?: readonly unknown[]; deliveries?: readonly { decision: string }[]; conversationId?: string; sessionId?: string; sessionState?: string; stage?: number; stages?: { kind: string; name?: string; tool?: string; model?: string; first?: { tool: string; model?: string }; usageFailover?: boolean; backup?: { tool: string }; moreBackups?: { tool: string }[]; nextUsageBackup?: string; nextUsageBackupState?: string }[] }
 const TOOL_WORDS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', cline: 'Cline', antigravity: 'Google Antigravity (AGY)', copilot: 'GitHub Copilot' }
 /** An agent and its model as the controller words a backup: "OpenCode (paid/backup)". */
 const agentWords = (agent: { tool?: string; model?: string } | undefined): string => agent?.tool ? `${TOOL_WORDS[agent.tool] ?? agent.tool}${agent.model ? ` (${agent.model})` : ''}` : ''
@@ -852,19 +854,27 @@ const agentWords = (agent: { tool?: string; model?: string } | undefined): strin
 export function usageLimitWhy(stage: NonNullable<WaitingPiece['stages']>[number]): string {
   const ran = agentWords(stage), first = agentWords(stage.first), where = `on the ${stageInSentence(stage)} stage`
   const none = `${stage.backup?.tool || stage.moreBackups?.length ? 'No backup is left for this stage' : 'No backup is saved for this stage'}; choose another model to carry on in the same folder and branch.`
+  const carry = 'Either choice carries on in the same folder and branch.'
+  // The saved backup is only called "the backup" when its machine lists its agent; one that was not checked is "saved",
+  // and one the machine lacks is not offered, because nothing else is tried in its place.
+  const spare = stage.nextUsageBackup
+  const backup = !spare ? none
+    : stage.nextUsageBackupState === 'unavailable' ? `${spare} is not set up on this stage’s machine, so it will not be tried; choose another model to carry on in the same folder and branch.`
+    : stage.nextUsageBackupState === 'available' ? `The backup is ${spare}. ${carry}`
+    : `The saved backup is ${spare}. ${carry}`
   // The buttons say what each choice does; this says what happened. usageFailover is also set when the person chose the
   // other model, and there can be a third stop: say only what is always true.
   return [
     ran ? `${ran} reached its usage limit ${where}.` : `The worker reached its usage limit ${where}.`,
     stage.usageFailover && `Another model already took over on this stage after a usage limit${first ? `; it started on ${first}` : ''}.`,
-    stage.nextUsageBackup ? `The backup is ${stage.nextUsageBackup}. Either choice carries on in the same folder and branch.` : none,
+    backup,
   ].filter(Boolean).join(' ')
 }
 /** One decision an outcome is waiting on the person for: which pipeline and stage, why, and the choices, recommended first. */
 export type WaitingDecision<P> = { piece: P; stage: string; need: Need; kind: 'ended' | 'goal' | 'merge' | 'delivery' | 'usage_limit' }
 /** Every decision an outcome is waiting on the person for, in pipeline order: a stage Gaffer brought back or that used
  *  its budget, a stage whose session ended, and a merge that waits for approval. */
-export function waitingDecisions<P extends WaitingPiece>(record: { sessions: P[] }, goals: Map<string, { attention: boolean; reason?: string; goal: NeedGoal; workerUsageLimited?: boolean }>): WaitingDecision<P>[] {
+export function waitingDecisions<P extends WaitingPiece>(record: { sessions: P[] }, goals: Map<string, { attention: boolean; reason?: string; goal: NeedGoal; workerUsageLimited?: boolean; workerUsageLimitedAt?: number }>): WaitingDecision<P>[] {
   const out: WaitingDecision<P>[] = []
   for (const piece of record.sessions) {
     const stages = piece.stages ?? [], at = Math.min(piece.stage ?? 0, Math.max(stages.length - 1, 0))
@@ -874,15 +884,18 @@ export function waitingDecisions<P extends WaitingPiece>(record: { sessions: P[]
     else if (piece.state === 'delivery_review') out.push({ piece, stage, kind: 'delivery', need: recommend(deliveryWhy(piece), [{ id: 'review', label: 'Review delivery' }, { id: 'open', label: 'Open the session' }]) })
     else if (piece.state === 'ready_to_merge') out.push({ piece, stage, kind: 'merge', need: recommend('Ready to merge. Nothing merges until you approve it.', [{ id: 'merge', label: 'Approve the merge…' }, { id: 'open', label: 'Open the session' }]) })
     else if (goal && pipelineStatus(piece, goal.attention).label === 'Needs you') {
-      if (goal.workerUsageLimited) {
-        const backup = stages[at]?.nextUsageBackup
+      // A worker that waits for an approval is answered first: its recovery is only suggested once it asks for nothing.
+      if (goal.workerUsageLimited && !goal.goal.waitingOnWorker) {
+        const spare = stages[at]?.nextUsageBackup, state = stages[at]?.nextUsageBackupState
+        const backup = !!spare && state !== 'unavailable'
         const replace: NeedChoice = { id: 'replace-worker', label: 'Choose another model…', primary: !backup, recommended: !backup }
         const why = stages[at] ? usageLimitWhy(stages[at]) : ''
-        const need = !stages[at]
+        const evidence: NeedEvidence = { source: 'the worker’s own status report', at: goal.workerUsageLimitedAt ?? 0, backup: !spare ? '' : state === 'available' || state === 'unavailable' ? state : 'unverified' }
+        const need: Need = !stages[at]
           ? { why: goal.reason || goal.goal.note, choices: [{ id: 'open', label: 'Open worker session', primary: true } satisfies NeedChoice] }
           : backup
-            ? recommend(why, [{ id: 'backup', label: 'Continue with the backup' }, replace])
-            : { why, choices: [replace] }
+            ? { ...recommend(why, [{ id: 'backup', label: 'Continue with the backup' }, replace]), evidence }
+            : { why, choices: [replace], evidence }
         out.push({ piece, stage, kind: 'usage_limit', need })
       } else out.push({ piece, stage, kind: 'goal', need: needsYou(goal.goal, goal.reason, last) })
     }
@@ -950,18 +963,35 @@ export function crewOptionsBlock(options: CrewOptions | null | undefined): strin
   const note = oneLine(options.note)
   return ['Crew you can suggest (in crew:, name an agent by the id in backticks and write a model whole, slashes included):', ...lines, 'Suggest a crew only from this list, and leave crew out of the work order otherwise.', ...(note ? [note] : [])].join('\n')
 }
-/** Copy prompt for an outside agent: the factory-contract skill's use line, as its public page gives it (hostedUsePrompt
- *  in internal/api/hosted.go, installPrompt in install.ts; a test keeps them equal), then what the dialog already holds,
- *  the crew the project's machine can run, and an empty Task line for the person to fill in after pasting. Nothing
- *  else about the account goes in it, and nothing about plans or sign-ins. The sentence is written out here because this file imports nothing. */
-export function outsideAgentPrompt(origin: string, ctx: { project?: string; pathways: string[]; savedTiers: CrewTier[]; crew?: CrewOptions | null }): string {
-  const use = `Run \`npx skills@1.7.4 use "${origin}/eyupio/factory-contract" --skill "factory-contract"\` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.`
+/** What a copy prompt tells an outside agent about this account. A list left out is left out of the prompt: the wake-up
+ *  prompt of a running outcome has no pathways or tiers to choose. */
+export type PromptContext = { project?: string; pathways?: string[]; savedTiers?: CrewTier[]; crew?: CrewOptions | null | false }
+/** A built-in skill's use line, as its public page gives it (hostedUsePrompt in internal/api/hosted.go, installPrompt in
+ *  install.ts; a test keeps them equal). The sentence is written out here because this file imports nothing. */
+const skillUseLine = (origin: string, skill: string) => `Run \`npx skills@1.7.4 use "${origin}/eyupio/${skill}" --skill "${skill}"\` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.`
+/** The prompt's Context and Crew blocks, then an empty Task line for the person to fill in after pasting. */
+function promptContext(ctx: PromptContext): string {
   const names = (items: string[]) => items.map(oneLine).filter(Boolean)
-  const tiers = names(ctx.savedTiers).join(', ') || 'none'
   // One pathway per line: a pathway's name may hold commas, so a joined list cannot be told apart.
-  const pathways = names(ctx.pathways), project = oneLine(ctx.project ?? '')
-  const pathwayLines = pathways.length ? `- Pathways switched on (name one in the work order only if my task asks for it):\n${pathways.map(name => `  - ${name}`).join('\n')}` : '- Pathways switched on: none'
-  return `${use}\n\nThen write a reet work order for the task at the end of this message, and give it back to me in one code block to paste into reet. If the task is empty, ask me for it once and do not make one up.\n\nContext:\n${project ? `- Project: ${project}\n` : ''}${pathwayLines}\n- Tiers with a saved crew: ${tiers}\n\n${crewOptionsBlock(project ? ctx.crew ?? null : undefined)}\n\nTask:\n`
+  const pathways = names(ctx.pathways ?? []), project = oneLine(ctx.project ?? '')
+  const lines = [
+    ...(project ? [`- Project: ${project}`] : []),
+    ...(ctx.pathways ? [pathways.length ? `- Pathways switched on (name one in the work order only if my task asks for it):\n${pathways.map(name => `  - ${name}`).join('\n')}` : '- Pathways switched on: none'] : []),
+    ...(ctx.savedTiers ? [`- Tiers with a saved crew: ${names(ctx.savedTiers).join(', ') || 'none'}`] : []),
+  ]
+  // `crew: false` leaves the Crew block out: a running outcome keeps the crew it has.
+  return `Context:\n${lines.join('\n')}\n\n${ctx.crew === false ? '' : `${crewOptionsBlock(project ? ctx.crew ?? null : undefined)}\n\n`}Task:\n`
+}
+/** Copy prompt for an outside agent: the factory-contract skill's use line, then what the dialog already holds, the crew
+ *  the project's machine can run, and an empty Task line. Nothing else about the account goes in it, and nothing about
+ *  plans or sign-ins. */
+export function outsideAgentPrompt(origin: string, ctx: PromptContext): string {
+  return `${skillUseLine(origin, 'factory-contract')}\n\nThen write a reet work order for the task at the end of this message, and give it back to me in one code block to paste into reet. If the task is empty, ask me for it once and do not make one up.\n\n${promptContext(ctx)}`
+}
+/** Copy prompt that has an outside agent run an outcome in Gaffer's place: the factory-controller skill's use line, then
+ *  the same Context, Crew and Task blocks as the work-order prompt. */
+export function controllerPrompt(origin: string, ctx: PromptContext): string {
+  return `${skillUseLine(origin, 'factory-controller')}\n\nRun this outcome as its controller, for the task at the end of this prompt. Ask me for the task if it is empty.\n\n${promptContext(ctx)}`
 }
 /** The prompt with the person's task appended after its final `Task:` line. An empty or whitespace-only task leaves the
  *  prompt exactly as it is, so clearing it returns the prompt to its base form. Internal newlines are kept; only the

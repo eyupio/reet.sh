@@ -4,7 +4,7 @@
   // controller start each session through the ordinary launch and put it in Gaffer's care. This dialog only watches:
   // the work carries on if it is closed. Nothing starts on the model's say-so: a proposed session is text until Approve.
   import { onMount, tick, untrack } from 'svelte'
-  import { ApiError, addGafferPipelines, checkGafferOutcome, checkWorkOrder, sendGafferPipelineBack, tellGafferPipelineAgent, type WorkOrderSteer, getGafferCrewOptions, createGafferOutcome, diffGafferTemplate, getGafferCrew, getGafferTemplate, launchGafferTemplate, type Template, type TemplateDiff, type TemplateLaunchInput, type GafferOutcomeInput, type GafferPlanSkills, saveGafferCrew, type GafferCrew, getGafferOutcome, getGafferSettings, getProfile, getYoloSetting, listGafferPathways, listGafferPathwaySkills, listModelFavourites, planGafferOutcome, type GafferOutcomePlan, type Pathway, type PathwaySkill, type GafferPlanPhase, stopGafferOutcome, type GafferOutcome, type GafferProvider, type YoloSetting } from './api'
+  import { ApiError, addGafferPipelines, checkGafferOutcome, checkWorkOrder, sendGafferPipelineBack, tellGafferPipelineAgent, type WorkOrderSteer, getGafferCrewOptions, getMCPAccess, createGafferOutcome, diffGafferTemplate, getGafferCrew, getGafferTemplate, launchGafferTemplate, type Template, type TemplateDiff, type TemplateLaunchInput, type GafferOutcomeInput, type GafferPlanSkills, saveGafferCrew, type GafferCrew, getGafferOutcome, getGafferSettings, getProfile, getYoloSetting, listGafferPathways, listGafferPathwaySkills, listModelFavourites, planGafferOutcome, type GafferOutcomePlan, type Pathway, type PathwaySkill, type GafferPlanPhase, stopGafferOutcome, type GafferOutcome, type GafferProvider, type YoloSetting } from './api'
   import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalMachines, type FolderProject, type TerminalMachine } from './terminal/api'
   import { imageFiles } from './terminal/upload'
   import ImageAttachment from './ImageAttachment.svelte'
@@ -24,7 +24,7 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
-  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, sheetStages, pipelineTiers, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, sheetStages, pipelineTiers, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyLater } from './clipboard'
   import StageParts from './factory/StageParts.svelte'
   import StagePlanEditor from './factory/StagePlanEditor.svelte'
@@ -126,10 +126,14 @@
   function recall(): string | null { try { return localStorage.getItem(BRING) } catch { return null } }
   function remember(id: string | null) { try { if (id === null) localStorage.removeItem(BRING); else localStorage.setItem(BRING, id) } catch { /* not remembered */ } }
   const waited = untrack(() => initialObjective || initialTemplate || addTo) ? null : recall()
-  let route = $state<'gaffer' | 'agent'>(waited === null ? 'gaffer' : 'agent'), earlier = $state(waited !== null)
+  // The third way, `controller`, hands the whole outcome to that agent: it starts it through MCP and runs it in Gaffer's place.
+  let route = $state<'gaffer' | 'agent' | 'controller'>(waited === null ? 'gaffer' : 'agent'), earlier = $state(waited !== null)
   // A work order pasted into the outcome box is read from there too, as it always was.
   const bring = $derived(route === 'agent' || pastedOrder)
-  function setRoute(next: 'gaffer' | 'agent') { route = next; if (next === 'gaffer') { remember(null); earlier = false } }
+  function setRoute(next: 'gaffer' | 'agent' | 'controller') { route = next; copiedText = ''; if (next !== 'agent') { remember(null); earlier = false } }
+  // Whether any MCP connection may control Factory outcomes, read once the route is chosen; null until read or when it cannot be.
+  let canControl = $state<boolean | null>(null), controlAsked = false
+  $effect(() => { if (route === 'controller' && !controlAsked) { controlAsked = true; getMCPAccess().then(access => { canControl = access.connections.some(c => c.controlFactory) }, () => {}) } })
   // `promptMade` is the prompt as a promise, so a copy starts inside the click even while the crew list is being read.
   let promptText = $state(''), copiedText = $state(''), copyFailed = $state(false), task = $state(''), promptBox = $state<HTMLTextAreaElement>()
   let promptMade: Promise<string> = Promise.resolve(''), crewAsked: { id: string; options: Promise<CrewOptions | null> } | null = null
@@ -139,6 +143,7 @@
   const shownPrompt = $derived(promptText ? withTask(promptText, task) : '')
   const copyLine = $derived(copyFailed ? 'This browser did not let reet copy it. It is selected above: copy it by hand.'
     : copiedText && shownPrompt && copiedText !== shownPrompt ? '! The prompt has changed since you copied it. Copy it again.'
+    : copiedText && route === 'controller' ? `✓ Copied${task.trim() ? ', with your task' : ''}. Paste it to your agent: it starts the outcome, and Factory shows it with your agent in control.`
     : copiedText ? `✓ Copied${task.trim() ? ', with your task' : ''}. Paste it to your agent, then paste the work order it writes below.`
     : earlier ? 'You copied this prompt earlier. Paste the work order below, or copy the prompt again.' : '')
   // Where a plan has got to, as the controller reports it, and how long it has been. A failed plan keeps its step, so the
@@ -807,20 +812,21 @@
   // The prompt as it would be copied now. The crew list is read once per project from what the controller keeps (no
   // machine round trip); a failed read is null, and the prompt then tells the agent to leave crew out.
   $effect(() => {
-    if (route !== 'agent' || step !== 'objective' || loading) return
+    if (route === 'gaffer' || step !== 'objective' || loading) return
+    const make = route === 'controller' ? controllerPrompt : outsideAgentPrompt
     const id = project?.id, ctx = { project: project?.name, pathways: pathways.filter(p => p.enabled).map(p => p.name), savedTiers: savedSettings.map(row => row.tier) }
     if (id && crewAsked?.id !== id) crewAsked = { id, options: getGafferCrewOptions(id, life.signal).catch(() => null) }
     const crew: Promise<CrewOptions | null | undefined> = id ? crewAsked!.options : Promise.resolve(undefined)
     let live = true
     promptText = ''
-    promptMade = crew.then(options => outsideAgentPrompt(location.origin, { ...ctx, crew: options }))
+    promptMade = crew.then(options => make(location.origin, { ...ctx, crew: options }))
     void promptMade.then(text => { if (live) promptText = text })
     return () => { live = false }
   })
   async function copyOutsidePrompt() {
     const id = project?.id ?? '', wanted = task, done = await copyLater(promptMade.then(base => withTask(base, wanted)))
     copyFailed = !done.ok
-    if (done.ok) { copiedText = done.text; remember(id) }
+    if (done.ok) { copiedText = done.text; if (route === 'agent') remember(id) }
     else { await tick(); promptBox?.focus(); promptBox?.select() }
   }
   // A reply is sent back to Gaffer with the proposal it answers, and the revised plan replaces the rows. The person's
@@ -1047,21 +1053,38 @@
       {:else}<div class="choice route" role="radiogroup" aria-label="How to start">
         <label class:on={route === 'gaffer'}><input type="radio" name={`${formId}-route`} checked={route === 'gaffer'} disabled={planning || reading} onchange={() => setRoute('gaffer')}/>Describe it to Gaffer</label>
         <label class:on={route === 'agent'}><input type="radio" name={`${formId}-route`} checked={route === 'agent'} disabled={planning || reading} onchange={() => setRoute('agent')}/>Bring a plan from your agent</label>
+        <label class:on={route === 'controller'}><input type="radio" name={`${formId}-route`} checked={route === 'controller'} disabled={planning || reading} onchange={() => setRoute('controller')}/>Let your agent run it</label>
       </div>
-      {#if route === 'agent'}<p>Plan the work with an agent you already use outside reet, such as one in your editor or terminal. It writes the plan as a work order, reet reads it, and nothing starts until you approve it.</p>
+      {#if route === 'controller'}<p>Hand the whole outcome to an agent you already use outside reet. It plans the work, starts the outcome through MCP and decides each stage in Gaffer’s place. You watch it in Factory and can take control at any time.</p>
+      {:else if route === 'agent'}<p>Plan the work with an agent you already use outside reet, such as one in your editor or terminal. It writes the plan as a work order, reet reads it, and nothing starts until you approve it.</p>
       {:else}<p>Describe the result you want. Gaffer can draft the plan for your approval. Once you start it, track the work in Factory.</p>
         <p><button class="link" type="button" onclick={() => { pickingId = ''; picking = true }}>Start from a template</button></p>{/if}{/if}
       {#if loading}<p role="status">Reading your projects…</p>
       {:else if loadError}<p class="warning" role="alert">{loadError}</p>
       {:else}
-        <form onsubmit={event => { event.preventDefault(); if (pastedOrder) void readOrder(); else if (!addTo && !bring) void ask() }}>
+        <form onsubmit={event => { event.preventDefault(); if (pastedOrder) void readOrder(); else if (!addTo && !bring && route !== 'controller') void ask() }}>
           {#if addTo}
             {@render box('Work order', '---\nreet: work-order/1\n…')}
             <p class="order-line" role="status"><strong>{objective.trim() && !pastedOrder ? 'This is not a work order. It starts with a --- line, then reet: work-order/1.' : workOrderKind(objective, addTo)}</strong></p>
             {#if orderBlocker}<p class="warning" role="status">{orderBlocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
             {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
             <div class="actions"><button class="btn primary" type="submit" disabled={reading || !pastedOrder || !!orderBlocker}>{reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
-          {:else}{#if route === 'agent'}
+          {:else}{#if route === 'controller'}
+            <ol class="bring">
+              <li><h3>Choose the project it is for</h3>{@render where('project')}{@render repo()}</li>
+              <li><h3>Copy this prompt to your agent</h3>
+                <p class="hint">It has your agent run the outcome as its controller, and names your project, your pathways and the agents its machine can run. Nothing else about your account is in it. Your task is added to the end of the prompt below.</p>
+                {#if canControl === false}<p class="hint">! None of your MCP connections may control Factory outcomes yet. Tick <strong>May control Factory outcomes</strong> for your agent’s connection in <a href="/account/mcp">Account → MCP access</a>.</p>{/if}
+                <label for={`${formId}-task`}>Your task</label>
+                <textarea id={`${formId}-task`} bind:value={task} rows="3" maxlength="65536" aria-describedby={`${formId}-task-hint`} placeholder="What should the agent build or change?"></textarea>
+                <p class="hint" id={`${formId}-task-hint`}>Added to the end of the prompt below, after ‘Task:’.</p>
+                <textarea class="prompt" readonly rows="8" aria-label="Prompt for your agent" value={shownPrompt} placeholder="Reading what this project’s machine can run…" bind:this={promptBox}></textarea>
+                {#if localOrigin}<p class="hint">This controller’s address works only on your network. An agent running somewhere else cannot fetch the skill from it.</p>{/if}
+                <div class="actions"><button class="btn primary" type="button" onclick={() => void copyOutsidePrompt()}>{copiedText ? 'Copy again' : 'Copy the prompt'}</button></div>
+                <p class="copied" role="status">{copyLine}</p>
+              </li>
+            </ol>
+          {:else if route === 'agent'}
             <ol class="bring">
               <li><h3>Choose the project it is for</h3>{@render where('project')}{@render repo()}</li>
               <li><h3>Copy this prompt to your agent</h3>
@@ -1086,6 +1109,7 @@
             <ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={planning} busy={imageUploading} error={imageError} />
             {@render where()}
           {/if}
+          {#if route !== 'controller'}
           {@render savedCrewBlock()}
           {@render crewDetails()}
           {#if route !== 'agent'}{@render repo()}{/if}
@@ -1112,6 +1136,7 @@
           {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
           {#if bring}<div class="actions"><button class="btn primary" type="submit" disabled={reading || cloning || !pastedOrder || !!orderBlocker}>{cloning ? 'Cloning…' : reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
           {:else}<div class="actions"><button class="btn primary" type="submit" disabled={planning || cloning || !!blocker}>{cloning ? 'Cloning…' : planning ? 'Gaffer is planning…' : 'Ask Gaffer for a plan'}</button><button class="btn quiet" type="button" disabled={planning || cloning || !!blocker} onclick={() => void writeOwn()}>Write the plan myself</button></div>{/if}
+          {:else if cloneLine}<p class="hint" role="status">{cloneLine}</p>{/if}
           {/if}
         </form>
       {/if}
@@ -1641,7 +1666,7 @@
   .plan-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.link{border:0;background:none;color:var(--accent-text);font:600 14px var(--sans);cursor:pointer;min-height:44px;padding:0 4px}
   .add{justify-self:start}.adding-head{margin:0;font:600 16px/1.4 var(--sans);overflow-wrap:anywhere}
   .copied{color:var(--ink)}.copied:empty{position:absolute;width:0;height:0;overflow:hidden}
-  .route{display:grid;grid-template-columns:1fr 1fr;justify-self:stretch}.route label{padding:8px 12px;line-height:1.3;gap:10px}.route input{flex:none}
+  .route{display:grid;grid-template-columns:repeat(3,1fr);justify-self:stretch}@media(max-width:560px){.route{grid-template-columns:1fr}.route label+label{border-left:0;border-top:1px solid var(--line)}}.route label{padding:8px 12px;line-height:1.3;gap:10px}.route input{flex:none}
   .bring{margin:0;padding-left:22px;display:grid;gap:20px;min-width:0}.bring>li{min-width:0}.bring>li>*+*{margin-top:8px}.bring>li::marker{font-weight:600}.bring h3{margin:0;font:600 14px/1.5 var(--sans)}
   .prompt{font:14px/1.5 var(--mono);resize:vertical}
   .field{display:grid;gap:6px;min-width:0;align-content:start}

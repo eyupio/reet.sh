@@ -165,7 +165,7 @@ try{
   await openBrowser();await session('CHARLIE');await option('Factory floor')
   const overview=page.getByRole('dialog',{name:'Factory floor',exact:true})
   await expect(overview.getByRole('heading',{name:'CHARLIE release',exact:true})).toBeVisible()
-  await expect(overview.getByText('Delivery uncertain',{exact:true}).first()).toBeVisible()
+  await expect(overview.getByText('Delivery unconfirmed',{exact:false}).first()).toBeVisible()
   await overview.screenshot({path:`${shots}/gaffer-offline-${mode}.png`})
   const final=await state()
   expect(final.forbidden).toBe(0)

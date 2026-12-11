@@ -124,6 +124,13 @@
       catch (e) { box.checked = !on; throw e }
     }, on ? 'This connection may now answer stage agents and decide deliveries.' : 'This connection may no longer answer stage agents or decide deliveries.')
   }
+  function allowControl(connection: MCPConnection, box: HTMLInputElement) {
+    const on = box.checked
+    void act(async () => {
+      try { await updateMCPConnection(connection.id, { controlFactory: on }) }
+      catch (e) { box.checked = !on; throw e }
+    }, on ? 'This connection may now control Factory outcomes.' : 'This connection may no longer control Factory outcomes.')
+  }
   function rotate(connection: MCPConnection) {
     confirmation = {
       title: `Replace the token for ${connection.name}?`,
@@ -203,6 +210,8 @@
                 <p class="hint merges-hint" id={`crew-hint-${connection.id}`}>When this connection starts Factory work, the crew its work order names is applied. It can also change the agent, model and effort of a stage that has not started, and choose or remove a stage’s skills. Agents, models and efforts must be ones the project’s machine can run. Your saved crew is never changed.</p>
                 <label class="check merges"><input type="checkbox" checked={connection.factoryDecisions} disabled={busy} aria-describedby={`decisions-hint-${connection.id}`} onchange={(e) => allowDecisions(connection, e.currentTarget)} />May answer stage agents and decide deliveries</label>
                 <p class="hint merges-hint" id={`decisions-hint-${connection.id}`}>Turn this on only for a client you trust: it could then allow what a stage agent asks to run on your machine, answer its questions and accept its work for you.</p>
+                <label class="check merges"><input type="checkbox" checked={connection.controlFactory} disabled={busy} aria-describedby={`control-hint-${connection.id}`} onchange={(e) => allowControl(connection, e.currentTarget)} />May control Factory outcomes</label>
+                <p class="hint merges-hint" id={`control-hint-${connection.id}`}>Lets this agent start Factory outcomes it then runs in Gaffer’s place: it decides when each stage is done, sends work back and tells the working agent. Work still runs on your machines with your crew. Merges and delivery decisions keep their own switches. Give it a connection of its own: an agent on your machines that shares this connection could steer its own stage.</p>
               {/if}
               {#if editing === connection.id}
                 <form class="edit-form" onsubmit={(e) => saveEdit(e, connection)}>

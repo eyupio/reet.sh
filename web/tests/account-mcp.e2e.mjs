@@ -15,9 +15,9 @@ const now = Date.now()
 const DAY = 86_400_000
 const makeState = () => {
   let connections = [
-    { id: 1, name: 'Claude Desktop', scope: 'write', enabled: true, kind: 'oauth', createdAt: now - 5 * DAY, expiresAt: now + 25 * DAY, lastUsedAt: now - 3_600_000, approveMerges: false, chooseCrew: false, factoryDecisions: false },
-    { id: 2, name: 'Laptop scanner', scope: 'read', enabled: true, kind: 'bearer', createdAt: now - 2 * DAY, expiresAt: now + 28 * DAY, lastUsedAt: now - DAY, approveMerges: false, chooseCrew: false, factoryDecisions: false },
-    { id: 3, name: 'Old phone', scope: 'read', enabled: false, kind: 'bearer', createdAt: now - 10 * DAY, expiresAt: now + 20 * DAY, lastUsedAt: now - 5 * DAY, approveMerges: false, chooseCrew: false, factoryDecisions: false },
+    { id: 1, name: 'Claude Desktop', scope: 'write', enabled: true, kind: 'oauth', createdAt: now - 5 * DAY, expiresAt: now + 25 * DAY, lastUsedAt: now - 3_600_000, approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false },
+    { id: 2, name: 'Laptop scanner', scope: 'read', enabled: true, kind: 'bearer', createdAt: now - 2 * DAY, expiresAt: now + 28 * DAY, lastUsedAt: now - DAY, approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false },
+    { id: 3, name: 'Old phone', scope: 'read', enabled: false, kind: 'bearer', createdAt: now - 10 * DAY, expiresAt: now + 20 * DAY, lastUsedAt: now - 5 * DAY, approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false },
   ]
   const state = { failing: false, sent: [] }
   const access = () => ({ enabled: true, browserEnabled: false, browserScope: 'read', canWrite: true, endpoint: 'https://reet.example.test/mcp', connections })

@@ -3,6 +3,7 @@
   import { ApiError, UnauthorizedError, answerGafferTool, getGafferTools, saveGafferTools, listGafferGoals, cancelGafferAnswer, configureGafferConversation, controlGafferGoal, createGafferConversation, gafferTurnEventsURL, getGafferConversation, getGafferModels, getGafferSettings, getTerminalPermission, removeGafferConversation, saveTerminalPermission, sendGafferMessage,getWorkerSettings,getGafferGoal,
     type GafferConversationView, type GafferSettings, type GafferTurn, type TerminalPermission, type TerminalPermissionMode } from './api'
   import { gafferSessionContext, gafferChatEntry, GAFFER_GOALS_CHANGED } from './gafferContext'
+  import { gafferScope } from './gafferScope'
   import { gafferStartedSession, type GafferStartedSession, gafferMessageBytes, gafferMessageId, gafferSendKey, gafferTurnLabel, newerGafferTurn, parseGafferTurn, readGafferReceipt, writeGafferReceipt, type PendingGafferSend } from './gafferChat'
   import GafferCompanionAvatar from './GafferCompanionAvatar.svelte'
   import GafferChatPortrait from './GafferChatPortrait.svelte'
@@ -39,7 +40,7 @@
   let modelButton = $state<HTMLButtonElement>(), historyButton = $state<HTMLButtonElement>(), contextButton = $state<HTMLButtonElement>(), optionsButton = $state<HTMLButtonElement>(), freshButton = $state<HTMLButtonElement>()
   let modelBefore: {providerId:string;model:string;manual:boolean} | undefined
   let contextOpen = $state(false)
-  let open = $state(false), phone = $state(false), full = $state(false), mode = $state('session'), keyboardEditing=$state(false)
+  let open = $state(false), phone = $state(false), full = $state(false), generalFor = $state<string | null>(null), keyboardEditing=$state(false)
   // A phone chat carries Gaffer in its status row: the floating circle would hover over the conversation. Remove it
   // from the page rather than merely hiding it, so keyboard and assistive order never reach an invisible duplicate.
   let phoneChat = $state(false)
@@ -59,7 +60,7 @@
   let drafts = $state<Record<string,string>>({}), pending = $state<PendingGafferSend | null>(null)
   const pendingMemory = new Map<string,PendingGafferSend>()
   let request: AbortController | undefined, modelRequest: AbortController | undefined, stream: EventSource | undefined, epoch = 0, modelEpoch = 0, stickToBottom = true
-  const scope = $derived(mode === 'session' && $gafferSessionContext ? $gafferSessionContext.id : '')
+  const scope = $derived(gafferScope($gafferSessionContext?.id ?? null, generalFor))
   const scopeTitle = $derived(scope ? $gafferSessionContext?.title || 'This session' : 'General Gaffer chat')
   // A raw terminal session has its own Gaffer chat now. It has no worker history or follow goal,
   // so only typed messages and the terminal tools beneath it are offered.
@@ -74,7 +75,7 @@
   const clashPlace = $derived(clash ? (clash.machine ? `${clash.shell} on ${clash.machine}` : clash.shell) : '')
   function takeHandOff(handed: boolean, done?: (taken: boolean) => void) {
     // Whether Commands is off is said once this chat's own permission has been read, so nothing stale is repeated here.
-    mode = 'session'; open = true; if (handed) handedOver = true
+    generalFor = null; open = true; if (handed) handedOver = true
     done?.(true)
   }
   function settleClash(choice: 'append' | 'replace' | null) {
@@ -204,7 +205,7 @@
         return
       }
       // With no shell in scope the line is not taken, so the bar keeps it.
-      if (text && !key) { mode = 'session'; open = true; done?.(false); return }
+      if (text && !key) { open = true; done?.(false); return }
       if (text && drafts[key]?.trim() !== text) drafts[key] = text
       takeHandOff(!!text, done)
     }
@@ -425,7 +426,7 @@
   if(!ask||ask.nonce<=goalSeen||!ctx||ask.sessionId!==ctx.id)return
   goalSeen=ask.nonce
   const taken=untrack(()=>!!ctx.structured&&settings?.available!==false&&!!ask.text.trim())
-  if(taken)untrack(()=>{mode='session';wantedDraft={id:ctx.id,text:ask.text};open=true})
+  if(taken)untrack(()=>{generalFor=null;wantedDraft={id:ctx.id,text:ask.text};open=true})
   ask.answer?.(taken)
  })
  $effect(()=>{
@@ -598,7 +599,7 @@
 
   </dialog>
 {/if}
-{#if historyOpen}<GafferChatHistory {timeZone} {dateFormat} activeSession={$gafferSessionContext} currentScope={scope} onselect={value=>{mode=value;historyOpen=false;open=true}} onerror={message} onclose={()=>{historyOpen=false;void tick().then(()=>focusEntry(open ? historyButton : undefined))}} onremoved={c => { if (current?.conversation.id === c.id || pending?.conversationId === c.id) { remember(scope, null); drafts[scope] = ''; void load() } }} />{/if}
+{#if historyOpen}<GafferChatHistory {timeZone} {dateFormat} activeSession={$gafferSessionContext} currentScope={scope} onselect={value=>{generalFor=value==='general'?($gafferSessionContext?.id??null):null;historyOpen=false;open=true}} onerror={message} onclose={()=>{historyOpen=false;void tick().then(()=>focusEntry(open ? historyButton : undefined))}} onremoved={c => { if (current?.conversation.id === c.id || pending?.conversationId === c.id) { remember(scope, null); drafts[scope] = ''; void load() } }} />{/if}
 {#if clash}<ConfirmDialog title={clash.gone ? `${clashPlace} is no longer in view` : `Gaffer already has a draft for ${clashPlace}`}
   body={clash.gone ? 'Nothing was handed over, and its draft is unchanged. Your line is below if you want it.' : 'Append adds your line after the draft. Replace swaps the draft for your line. Nothing is sent or run until you say so.'}
   cancelLabel={clash.gone ? 'Close' : 'Cancel'} confirmLabel={clash.gone ? 'Copy line' : 'Append'} secondaryLabel={clash.gone ? undefined : 'Replace'}
@@ -642,7 +643,7 @@
   </div>
 </WorkspaceDialog>{/if}
 
-{#if goalOpen&&current}<WorkspaceDialog title="Look after this session" onclose={()=>{goalOpen=false;goalDraft='';void tick().then(()=>optionsButton?.focus({preventScroll:true}))}}><GafferGoal id={current.conversation.id} sessionId={scope} quick={goalQuick} {userId} {timeZone} {dateFormat} draft={goalDraft} onchanged={goalChanged}/></WorkspaceDialog>{/if}{#if followedOpen}<GafferFollowedSessions {userId} {timeZone} {dateFormat} onerror={message} onchanged={async()=>{if(open&&scope&&current)await goalChanged();else window.dispatchEvent(new Event(GAFFER_GOALS_CHANGED))}} onselect={()=>{mode='session';followedOpen=false;open=true}} onhistory={()=>{followedOpen=false;historyOpen=true}} onclose={()=>{followedOpen=false;void tick().then(()=>focusEntry(open ? optionsButton : undefined))}}/>{/if}
+{#if goalOpen&&current}<WorkspaceDialog title="Look after this session" onclose={()=>{goalOpen=false;goalDraft='';void tick().then(()=>optionsButton?.focus({preventScroll:true}))}}><GafferGoal id={current.conversation.id} sessionId={scope} quick={goalQuick} {userId} {timeZone} {dateFormat} draft={goalDraft} onchanged={goalChanged}/></WorkspaceDialog>{/if}{#if followedOpen}<GafferFollowedSessions {userId} {timeZone} {dateFormat} onerror={message} onchanged={async()=>{if(open&&scope&&current)await goalChanged();else window.dispatchEvent(new Event(GAFFER_GOALS_CHANGED))}} onselect={()=>{generalFor=null;followedOpen=false;open=true}} onhistory={()=>{followedOpen=false;historyOpen=true}} onclose={()=>{followedOpen=false;void tick().then(()=>focusEntry(open ? optionsButton : undefined))}}/>{/if}
 {#if workerOpen&&current}<WorkspaceDialog title="Worker messages" onclose={()=>{workerOpen=false;void tick().then(()=>optionsButton?.focus({preventScroll:true}))}}><WorkerMessaging path={`/api/v2/gaffer/conversations/${encodeURIComponent(current.conversation.id)}/worker`} gaffer {timeZone} {dateFormat} onchanged={workerPermissionSaved} onrequest={()=>{relay=true;workerOpen=false;if(canAutoFocus())void tick().then(()=>composer?.focus({preventScroll:true}))}}/></WorkspaceDialog>{/if}
 
 <style>

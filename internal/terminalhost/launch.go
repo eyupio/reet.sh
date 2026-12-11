@@ -72,6 +72,29 @@ func resolveBinary(p launchPreset, lookPath func(string) (string, error)) (strin
 // A managed path, when given, is used instead of PATH, so a system copy is
 // never run in its place.
 func launchArgv(in terminalproto.Create, lookPath func(string) (string, error), managed string) ([]string, error) {
+	return launchArgvWith(in, lookPath, managed, nil)
+}
+
+// withNote tells an agent which extra folders it has, in the opening prompt.
+// Every tool gets it, so the labels reach the agent whether or not the tool
+// also takes the folders as arguments.
+func withNote(prompt string, dirs []terminalproto.WithDir, paths []string) string {
+	var b strings.Builder
+	b.WriteString(prompt)
+	if prompt != "" {
+		b.WriteString("\n\n")
+	}
+	b.WriteString("Besides the folder you start in, these folders are part of this task:")
+	for i, d := range dirs {
+		b.WriteString("\n- " + paths[i] + " (" + d.Label + ")")
+	}
+	return b.String()
+}
+
+// launchArgvWith is launchArgv for a start with extra folders: paths are
+// where each one now is (its worktree, when it has one), in the order of
+// in.With. Without any it is launchArgv exactly.
+func launchArgvWith(in terminalproto.Create, lookPath func(string) (string, error), managed string, paths []string) ([]string, error) {
 	p, ok := launchPresets[in.Tool]
 	if in.Tool != "" && !ok {
 		return nil, launchUnavailable("unknown tool")
@@ -81,6 +104,21 @@ func launchArgv(in terminalproto.Create, lookPath func(string) (string, error), 
 	}
 	if in.Tool == "" {
 		return nil, nil
+	}
+	var flags []string
+	if dirs, _ := terminalproto.ParseWith(in.With); len(dirs) > 0 {
+		if len(paths) != len(dirs) {
+			return nil, terminalproto.ErrInvalid
+		}
+		in.Prompt = withNote(in.Prompt, dirs, paths)
+		if len(in.Prompt) > terminalproto.MaxPromptBytes {
+			return nil, launchUnavailable("prompt too long with the extra folders")
+		}
+		if p.addDirFlag != "" {
+			for _, d := range paths {
+				flags = append(flags, p.addDirFlag, d)
+			}
+		}
 	}
 	path, ok := managed, managed != ""
 	if !ok {
@@ -97,6 +135,7 @@ func launchArgv(in terminalproto.Create, lookPath func(string) (string, error), 
 		args = p.yoloArgs
 	}
 	argv := append([]string{path}, args...)
+	argv = append(argv, flags...)
 	if in.Resume {
 		if len(p.resumeArgs) == 0 {
 			return nil, ErrLaunchOptionUnsupported
@@ -221,4 +260,32 @@ func tmuxArgument(s string) string {
 		return s[:len(s)-1] + `\;`
 	}
 	return s
+}
+
+// resolveWith resolves a start's extra folders under home, like the folder
+// it starts in (dir, already resolved): the repository each is, and the place
+// it will be at (its worktree's, when it has one). Two names for one folder
+// are refused, since an agent given a folder twice would work in it twice.
+func (m *Manager) resolveWith(in terminalproto.Create, dirs []terminalproto.WithDir, dir string) (repos, paths []string, err error) {
+	seen := map[string]bool{dir: true}
+	for _, d := range dirs {
+		repo, err := ResolveDir(m.home, d.Dir)
+		if err != nil {
+			return nil, nil, err
+		}
+		if seen[repo] {
+			return nil, nil, launchUnavailable("the same folder twice")
+		}
+		seen[repo] = true
+		at := repo
+		if d.Worktree {
+			root, realHome, err := worktreeRepoPath(m.home, d.Dir)
+			if err != nil {
+				return nil, nil, err
+			}
+			_, at, _ = worktreePlace(realHome, root, in.Project, in.Worktree)
+		}
+		repos, paths = append(repos, repo), append(paths, at)
+	}
+	return repos, paths, nil
 }

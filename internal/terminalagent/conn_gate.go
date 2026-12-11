@@ -88,6 +88,10 @@ func (r *agentReq) checkFeatures() (answered bool, err error) {
 	}
 	create, ok := msg.Body.(*terminalproto.Create)
 	if ok {
+		if create.With != "" && !features.Has(terminalproto.WithFeature) {
+			r.reply.Body = terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}
+			return true, r.send(callCtx, r.reply)
+		}
 		needsShellDir := create.Tool == "" && create.Dir != ""
 		if needsShellDir && !features.Has(terminalproto.ShellDirFeature) {
 			r.reply.Body = terminalproto.Result{Code: terminalproto.Unavailable}

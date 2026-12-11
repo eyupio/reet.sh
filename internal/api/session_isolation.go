@@ -52,8 +52,18 @@ func (s *server) isolateWorktree(uid int64, agent, requestID string, c *terminal
 	}
 	c.Worktree = worktreeRunToken(requestID)
 	c.Project = terminalproto.Slug(p.Name, "project")
+	if c.ProjectID == "" {
+		c.ProjectID = p.ID
+	}
+	c.Base = s.isolatedBase(uid, agent, p, c.Base, c.PullLatest)
+	return true
+}
+
+// isolatedBase is the base an isolated session in project p starts from:
+// base when the launch named one, else the project's.
+func (s *server) isolatedBase(uid int64, agent string, p store.FolderProject, base, pullLatest string) string {
 	fetchesBase := s.machineFetchesBase(uid, agent)
-	if c.Base == "" && fetchesBase {
+	if base == "" && fetchesBase {
 		// The project's saved base is what work on it starts from: an explicit
 		// choice for this repository, which may well refuse a launch when the
 		// branch is gone. A launch that named its own base keeps it, and a
@@ -64,10 +74,7 @@ func (s *server) isolateWorktree(uid int64, agent, requestID string, c *terminal
 		// branch something else would refuse a launch that used to run. The
 		// browser sends it where it applies, and a machine from before
 		// base-fresh-v1 is named no base at all.
-		c.Base = p.BaseBranch
-	}
-	if c.ProjectID == "" {
-		c.ProjectID = p.ID
+		base = p.BaseBranch
 	}
 	// "Start from GitHub's latest" is the person's default for this repository
 	// or account, overridable for one start. It is carried by naming GitHub's
@@ -76,11 +83,11 @@ func (s *server) isolateWorktree(uid int64, agent, requestID string, c *terminal
 	// machine simply uses the last fetched remote branch.
 	// A branch name is at most 255 bytes (terminalproto.ValidRefName); the
 	// origin/ prefix must fit inside that or the create would be refused.
-	roomForPrefix := len(c.Base)+len("origin/") <= 255
-	if fetchesBase && c.Base != "" && roomForPrefix && !strings.HasPrefix(c.Base, "origin/") && s.pullLatestFor(uid, p, c.PullLatest) {
-		c.Base = "origin/" + c.Base
+	roomForPrefix := len(base)+len("origin/") <= 255
+	if fetchesBase && base != "" && roomForPrefix && !strings.HasPrefix(base, "origin/") && s.pullLatestFor(uid, p, pullLatest) {
+		base = "origin/" + base
 	}
-	return true
+	return base
 }
 
 // pullLatestFor answers whether an isolated session in project p starts from

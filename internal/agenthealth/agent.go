@@ -129,6 +129,7 @@ type AgentConfig struct {
 	inspect            bool
 	terminalCommand    bool
 	shellDir           bool
+	with               bool
 	deskShell          bool
 	paneLog            bool
 	terminalQuestion   bool
@@ -1181,6 +1182,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.inspect = terminalproto.SupportsInspect(advertised)
 	cfg.terminalCommand = terminalproto.SupportsTerminalCommand(advertised)
 	cfg.shellDir = terminalproto.SupportsShellDir(advertised)
+	cfg.with = terminalproto.SupportsWith(advertised)
 	cfg.deskShell = terminalproto.SupportsDeskShell(advertised)
 	cfg.paneLog = terminalproto.SupportsPaneLog(advertised)
 	cfg.terminalQuestion = terminalproto.SupportsTerminalQuestion(advertised)
@@ -1392,6 +1394,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.shellDir {
 		features = append(features, terminalproto.ShellDirFeature)
+	}
+	if cfg.with {
+		features = append(features, terminalproto.WithFeature)
 	}
 	if cfg.paneLog {
 		features = append(features, terminalproto.PaneLogFeature)
@@ -1656,6 +1661,7 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		Inspect:         cfg.inspect && control && enabled,
 		TerminalCommand: cfg.terminalCommand && control && enabled,
 		ShellDir:        cfg.shellDir && control && enabled,
+		With:            cfg.with && control && enabled && launch,
 		// The live folder is read for every running session, as attention
 		// is, so it follows terminal control alone.
 		DeskShell: cfg.deskShell && control,

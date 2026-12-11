@@ -253,6 +253,9 @@ type Capabilities struct {
 	// ShellDir is sent only when shell-dir-v1 was negotiated; a plain shell
 	// may then start in a chosen folder.
 	ShellDir bool `json:"shellDir,omitempty"`
+	// With is sent only when with-dirs-v1 was negotiated; an agent may then
+	// start with extra folders.
+	With bool `json:"with,omitempty"`
 	// DeskShell is sent only when desk-shell-v1 was negotiated; the machine
 	// then reports each running session's live folder.
 	DeskShell bool `json:"deskShell,omitempty"`
@@ -358,6 +361,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.ACPAgentReattach {
 		features = append(features, ACPAgentReattachFeature)
+	}
+	if c.With {
+		features = append(features, WithFeature)
 	}
 	if c.ACPWorktree {
 		features = append(features, ACPWorktreeFeature)
@@ -524,6 +530,9 @@ func (c Capabilities) ValidateFor(features string) error {
 	if c.TerminalCommand && !(c.TerminalControl && SupportsTerminalCommand(features)) {
 		return ErrInvalid
 	}
+	if c.With && !(c.Launch && SupportsWith(features)) {
+		return ErrInvalid
+	}
 	if c.Locked && (c.Readiness == Ready || !SupportsMachineLock(features)) {
 		return ErrInvalid
 	}
@@ -546,7 +555,7 @@ func (c Capabilities) ValidateFor(features string) error {
 	}
 	acpExtras := c.ACPHistory || c.ACPImages || c.ACPLongPrompt || c.ACPApproval || c.ACPQuestions ||
 		c.ACPModel || c.ACPLiveControls || c.ACPAgentMode || c.ACPAgentOptions || c.ACPAgentReattach || c.SessionMCP
-	needsTerminalForACP := c.ACP || c.Inspect || c.ShellDir || c.DeskShell || c.Attention || c.TerminalQuestion || c.TerminalCommand
+	needsTerminalForACP := c.ACP || c.Inspect || c.ShellDir || c.With || c.DeskShell || c.Attention || c.TerminalQuestion || c.TerminalCommand
 	acpRule := acpExtras && !c.ACP
 	acpTerminalRule := needsTerminalForACP && !c.TerminalControl
 	if acpRule || acpTerminalRule {
@@ -712,6 +721,9 @@ type Create struct {
 	Model  string `json:"model,omitempty"`
 	Dir    string `json:"dir,omitempty"`
 	Prompt string `json:"prompt,omitempty"`
+	// With lists extra folders for the agent (see EncodeWith). It is sent only
+	// to a connector that negotiated with-dirs-v1.
+	With string `json:"with,omitempty"`
 	// Worktree is a run token; the connector makes the agent's own git worktree.
 	Worktree string `json:"worktree,omitempty"`
 	// Project is the Project's slug (see Slug), required with Worktree and
@@ -773,7 +785,7 @@ func (Create) kind() string  { return "create" }
 func (c Create) valid() bool { return c.Validate() == nil }
 func (c Create) Validate() error {
 	validIdentity := ValidTitle(c.Title) && ValidDimensions(c.Cols, c.Rows) &&
-		c.validLaunch() && c.validWorktree()
+		c.validLaunch() && c.validWorktree() && c.validWith()
 	validBase := c.Base == "" || (c.Worktree != "" && validRefName(c.Base))
 	if !validIdentity || !validBase {
 		return ErrInvalid

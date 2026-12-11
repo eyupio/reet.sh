@@ -282,8 +282,15 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 	// answer is settled again under the lock below, which is the one that
 	// decides.
 	var plan BasePlan
+	withDirs, _ := terminalproto.ParseWith(in.With)
+	withPlans := make([]BasePlan, len(withDirs))
 	if in.Worktree != "" && m.consented() {
 		plan = PlanBase(ctx, m.home, in.Dir, in.Project, in.Worktree, in.Base, baseFresh(ctx), m.git)
+		for i, d := range withDirs {
+			if d.Worktree {
+				withPlans[i] = PlanBase(ctx, m.home, d.Dir, in.Project, in.Worktree, d.Base, baseFresh(ctx), m.git)
+			}
+		}
 	}
 	// A worktree is made (or, on a retry with a new request id, adopted) last
 	// before the intent is saved, and the agent starts in it. Until tmux has
@@ -295,6 +302,7 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 	// position and attempt, and uses a new attempt only after a definite
 	// refusal, when no agent was started.
 	var worktree Worktree
+	var withTrees []Worktree
 	started := false
 	if in.Worktree != "" {
 		// worktreeMu, not m.mu, keeps this create and a remove of the same
@@ -307,6 +315,9 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 				undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 				defer cancel()
 				_ = worktree.Undo(undoCtx, m.git)
+				for _, w := range withTrees {
+					_ = w.Undo(undoCtx, m.git)
+				}
 			}
 		}()
 	}
@@ -354,6 +365,7 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 	// no receipt and no tmux session. A plain create keeps today's arguments.
 	reportStage(ctx, terminalproto.StageResolving)
 	dir, argv := m.home, []string(nil)
+	var withRepos, withPaths []string
 	if in.Tool != "" {
 		if dir, err = ResolveDir(m.home, in.Dir); err != nil {
 			return ManagedSession{}, err
@@ -366,7 +378,10 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 		if found {
 			managed = path
 		}
-		if argv, err = launchArgv(in, m.lookPath, managed); err != nil {
+		if withRepos, withPaths, err = m.resolveWith(in, withDirs, dir); err != nil {
+			return ManagedSession{}, err
+		}
+		if argv, err = launchArgvWith(in, m.lookPath, managed, withPaths); err != nil {
 			return ManagedSession{}, err
 		}
 		if len(argv) > 0 {
@@ -407,6 +422,19 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 		_ = lock.Close()
 		m.mu.Unlock()
 		worktree, err = PrepareWorktreeFrom(ctx, m.home, dir, in.Project, in.Worktree, in.Base, plan, m.git)
+		// The extra folders' worktrees are made the same way, one after the
+		// other; any failure undoes every one this call made (see the defer).
+		for i, d := range withDirs {
+			if err != nil || !d.Worktree {
+				continue
+			}
+			var w Worktree
+			w, err = PrepareWorktreeFrom(ctx, m.home, withRepos[i], in.Project, in.Worktree, d.Base, withPlans[i], m.git)
+			withTrees = append(withTrees, w)
+			if err == nil && w.Path != withPaths[i] {
+				err = launchUnavailable("extra worktree is not where it was planned")
+			}
+		}
 		m.mu.Lock()
 		if err != nil {
 			return ManagedSession{}, err

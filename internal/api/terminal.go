@@ -344,6 +344,12 @@ func (s *server) terminalCreate(w http.ResponseWriter, r *http.Request) {
 		// there; an older machine starts the plain shell without it. It only
 		// names a history file under the machine user's own ~/.reet folder.
 		DeskPane string `json:"deskPane"`
+		// With names other saved projects on the same machine for the agent
+		// to have as well, each marked "change" (the default) or "reference".
+		With []struct {
+			ProjectID string `json:"projectId"`
+			Label     string `json:"label"`
+		} `json:"with"`
 	}
 	if !terminalJSON(w, r, &in) {
 		return
@@ -376,6 +382,9 @@ func (s *server) terminalCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	// A launch in a saved git repository always gets a worktree of its own.
 	s.isolateWorktree(uid, in.AgentID, in.RequestID, &create)
+	if len(in.With) > 0 && !s.terminalCreateWith(w, uid, in.AgentID, in.RequestID, in.With, &create) {
+		return
+	}
 	s.terminalCreateDeskPane(uid, in.AgentID, in.DeskPane, &create)
 	session, started, err := s.terminals.CreateSession(r.Context(), uid, in.AgentID, in.RequestID, create)
 	if err != nil {
@@ -386,6 +395,48 @@ func (s *server) terminalCreate(w http.ResponseWriter, r *http.Request) {
 		s.auditTerminalLaunch(uid, in.AgentID, create, session)
 	}
 	writeJSON(w, 200, session)
+}
+
+// terminalCreateWith turns the projects a launch names into Create.With. A
+// resend of a create already recorded keeps the list it was recorded with, as
+// isolateWorktree keeps the worktree's: a project removed or re-based while a
+// reply was uncertain cannot change a retry. Each project is checked here
+// (it is this account's, on this machine) and gets a worktree of its own
+// only when the session has one and it is a repository.
+func (s *server) terminalCreateWith(w http.ResponseWriter, uid int64, agent, requestID string, with []struct {
+	ProjectID string `json:"projectId"`
+	Label     string `json:"label"`
+}, c *terminalproto.Create) bool {
+	if op, err := s.st.TerminalOperationFor(uid, agent, "create", requestID); err == nil && op.Create != nil {
+		c.With = op.Create.With
+		return true
+	}
+	dirs := make([]terminalproto.WithDir, 0, len(with))
+	for _, x := range with {
+		p, err := s.st.FolderProjectFor(uid, x.ProjectID)
+		if err != nil {
+			s.terminalCreateError(w, err, uid, agent, c.Tool)
+			return false
+		}
+		if p.Host != agent {
+			writeErrCode(w, http.StatusUnprocessableEntity, "project_machine_mismatch", "with", "That project is on another machine. Add only projects on the machine the session starts on.", "")
+			return false
+		}
+		d := terminalproto.WithDir{Dir: p.Dir, Label: x.Label}
+		if d.Label == "" {
+			d.Label = terminalproto.WithChange
+		}
+		if c.Worktree != "" && p.IsRepo {
+			d.Worktree, d.Base = true, s.isolatedBase(uid, agent, p, "", c.PullLatest)
+		}
+		dirs = append(dirs, d)
+	}
+	c.With = terminalproto.EncodeWith(dirs)
+	if c.Validate() != nil {
+		writeErrCode(w, http.StatusUnprocessableEntity, "with_invalid", "with", "Those projects can't be started together: at most 4 more, each a different folder, labelled change or reference.", "")
+		return false
+	}
+	return true
 }
 
 // terminalCreateDeskPane ties a plain shell to its desk pane when the machine
@@ -491,6 +542,8 @@ func (s *server) terminalCreateError(w http.ResponseWriter, err error, uid int64
 		writeErrCode(w, http.StatusUnprocessableEntity, "tool_not_installed", "tool", "That agent isn't installed on that machine.", "")
 	case errors.Is(err, terminalbroker.ErrLaunchFailed):
 		writeErrCode(w, http.StatusUnprocessableEntity, "folder_unavailable", "dir", "That folder isn't available on that machine.", "")
+	case errors.Is(err, terminalbroker.ErrWithUnsupported):
+		writeErrCode(w, http.StatusConflict, "with_unsupported", "", "Update reet on that machine to start agents with more than one project.", "")
 	case errors.Is(err, terminalbroker.ErrShellDirUnsupported):
 		writeErrCode(w, http.StatusConflict, "shell_dir_unsupported", "", "Update reet on that machine to open a terminal in that folder.", "")
 	case errors.Is(err, terminalbroker.ErrACPHistoryUnsupported):
@@ -531,7 +584,7 @@ func (s *server) terminalToolInstalled(uid int64, agent, tool string) bool {
 // prompt is deliberately absent: it is user text kept only with the session.
 func (s *server) auditTerminalLaunch(uid int64, agent string, in terminalproto.Create, session store.TerminalSession) {
 	host := s.machineHost(uid, agent)
-	detail := map[string]string{"machine": agent, "host": host, "tool": in.Tool, "model": in.Model, "dir": in.Dir, "effort": in.Effort, "provider": in.Provider, "base": in.Base, "yolo": strconv.FormatBool(in.Yolo), "resume": strconv.FormatBool(in.Resume), "structured": strconv.FormatBool(in.Structured)}
+	detail := map[string]string{"machine": agent, "host": host, "tool": in.Tool, "model": in.Model, "dir": in.Dir, "effort": in.Effort, "provider": in.Provider, "base": in.Base, "yolo": strconv.FormatBool(in.Yolo), "resume": strconv.FormatBool(in.Resume), "structured": strconv.FormatBool(in.Structured), "with": in.With}
 	if in.ProjectID != "" {
 		detail["projectId"] = in.ProjectID
 	}

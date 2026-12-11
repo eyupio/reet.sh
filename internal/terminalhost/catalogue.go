@@ -29,6 +29,10 @@ type Preset struct {
 	// ResumeArgs continues the tool's last conversation in the launch folder.
 	// A preset without them is never offered or sent a resume.
 	ResumeArgs []string
+	// AddDirFlag, repeated once per folder, gives the agent access to more
+	// folders (Claude Code 2.1 --help: --add-dir <directories...>). A preset
+	// without one is told the folders in its opening prompt instead.
+	AddDirFlag string
 	// SessionArgs precede a native session id to open the terminal on that
 	// session. A preset without them refuses a LaunchSession.
 	SessionArgs []string
@@ -65,7 +69,7 @@ type Preset struct {
 // resumed session keeps the allow-all state it had, which a machine with YOLO
 // switched off must not be handed.
 var Catalogue = []Preset{
-	{ID: "claude", Name: "Claude Code", Binary: "claude", ModelFlag: "--model", PromptPositional: true, YoloArgs: []string{"--dangerously-skip-permissions"}, ResumeArgs: []string{"--continue"}, SessionArgs: []string{"--resume"}, EffortArgs: map[string][]string{"low": {"--effort", "low"}, "medium": {"--effort", "medium"}, "high": {"--effort", "high"}, "xhigh": {"--effort", "xhigh"}, "max": {"--effort", "max"}}, ACP: "adapter"},
+	{ID: "claude", Name: "Claude Code", Binary: "claude", AddDirFlag: "--add-dir", ModelFlag: "--model", PromptPositional: true, YoloArgs: []string{"--dangerously-skip-permissions"}, ResumeArgs: []string{"--continue"}, SessionArgs: []string{"--resume"}, EffortArgs: map[string][]string{"low": {"--effort", "low"}, "medium": {"--effort", "medium"}, "high": {"--effort", "high"}, "xhigh": {"--effort", "xhigh"}, "max": {"--effort", "max"}}, ACP: "adapter"},
 	{ID: "codex", Name: "Codex", Binary: "codex", ModelFlag: "--model", PromptPositional: true, YoloArgs: []string{"--ask-for-approval", "never", "--sandbox", "danger-full-access"}, ResumeArgs: []string{"resume", "--last"}, SessionArgs: []string{"resume"}, EffortArgs: map[string][]string{"low": {"-c", "model_reasoning_effort=low"}, "medium": {"-c", "model_reasoning_effort=medium"}, "high": {"-c", "model_reasoning_effort=high"}, "xhigh": {"-c", "model_reasoning_effort=xhigh"}, "max": {"-c", "model_reasoning_effort=max"}}, OptionsFloor: "0.156.1", ACP: "adapter"},
 	{ID: "opencode", Name: "OpenCode", Binary: "opencode", ModelFlag: "--model", PromptFlag: "--prompt", YoloArgs: []string{"--auto"}, ResumeArgs: []string{"--continue"}, SessionArgs: []string{"--session"}, ACP: "native", ModelList: &ModelList{Argv: []string{"models"}, Env: []string{"OPENCODE_DISABLE_AUTOUPDATE=1", "NO_COLOR=1", "LANG=C.UTF-8", "CI=1"}}},
 	{ID: "pi", Name: "Pi", Binary: "pi", DisabledReason: "This CLI has no built-in approval policy for tool execution."},
@@ -78,6 +82,7 @@ var Catalogue = []Preset{
 // launchPreset is a private execution view of the confirmed catalogue rows.
 type launchPreset struct {
 	binary, modelFlag, promptFlag  string
+	addDirFlag                     string
 	providerFlag                   string
 	effortArgs                     map[string][]string
 	safeArgs, yoloArgs, resumeArgs []string
@@ -92,7 +97,7 @@ var launchPresets = func() map[string]launchPreset {
 		if p.DisabledReason != "" {
 			continue
 		}
-		out[p.ID] = launchPreset{binary: p.Binary, modelFlag: p.ModelFlag, providerFlag: p.ProviderFlag, promptFlag: p.PromptFlag, effortArgs: p.EffortArgs, safeArgs: p.SafeArgs, yoloArgs: p.YoloArgs, resumeArgs: p.ResumeArgs, sessionArgs: p.SessionArgs, optionsFloor: p.OptionsFloor, modelList: p.ModelList}
+		out[p.ID] = launchPreset{addDirFlag: p.AddDirFlag, binary: p.Binary, modelFlag: p.ModelFlag, providerFlag: p.ProviderFlag, promptFlag: p.PromptFlag, effortArgs: p.EffortArgs, safeArgs: p.SafeArgs, yoloArgs: p.YoloArgs, resumeArgs: p.ResumeArgs, sessionArgs: p.SessionArgs, optionsFloor: p.OptionsFloor, modelList: p.ModelList}
 	}
 	return out
 }()

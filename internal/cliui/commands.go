@@ -58,6 +58,7 @@ func Commands() []Command {
 			{Name: "agent allow-apply", Title: "Allow apply", Summary: "Whether reet may install and remove skills here; on or off changes it", Args: []string{"agent", "allow-apply", "status"}},
 			{Name: "agent restore", Title: "Restore a skill backup", Summary: "List skill backups kept on this machine; add a name to restore one", Args: []string{"agent", "restore", "--list"}},
 			{Name: "agent lock", Title: "Machine lock", Summary: "Whether this machine is locked; agent lock and agent unlock change it", Args: []string{"agent", "lock", "status"}},
+			{Name: "agent disk-housekeeping", Title: "Disk housekeeping", Summary: "See the local cleanup policy and latest report or removal", Args: []string{"agent", "disk-housekeeping", "status"}},
 			{Name: "agent follow-moves", Title: "Follow moves", Summary: "Whether this machine follows a moved controller; on or off changes it", Args: []string{"agent", "follow-moves", "status"}},
 			{Name: "agent terminal", Title: "Agent terminal access", Summary: "This machine's terminal access; setup, enable or disable changes it", Args: []string{"agent", "terminal", "status"}},
 			{Name: "agent service", Title: "Agent service", Summary: "The system service that keeps the agent running; install or uninstall changes it", Args: []string{"agent", "service", "status"}},

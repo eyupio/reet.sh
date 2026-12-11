@@ -128,3 +128,19 @@ func TestDiskCleanupRejectsSymlinkedStagingDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDiskCleanupPermitCannotChangeRetention(t *testing.T) {
+	home, dir, now := cleanupFixture(t)
+	path := partialFixture(t, dir, ".opencode-abcdef0123456789.part", now.Add(-14*24*time.Hour))
+	allowed := func() bool { return true }
+	plan := ReviewDiskCleanupWithRetention(t.Context(), home, "", now, 7*24*time.Hour, allowed, nil)
+	if plan.State != "preview" || len(plan.Candidates) != 1 {
+		t.Fatalf("%+v", plan)
+	}
+	if got := ReviewDiskCleanupWithRetention(t.Context(), home, plan.Token, now, 24*time.Hour, allowed, nil); got.State != "changed" {
+		t.Fatalf("changed retention with same candidate set: %+v", got)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+}

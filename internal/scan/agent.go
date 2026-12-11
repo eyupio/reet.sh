@@ -45,8 +45,9 @@ type agentConfig struct {
 	// its owner runs reet agent unlock. Only a command here changes it.
 	Locked bool `json:"locked,omitempty"`
 	// LockedAt is when the lock went on, in Unix seconds; 0 while unlocked.
-	LockedAt        int64 `json:"lockedAt,omitempty"`
-	TerminalEnabled bool  `json:"terminalEnabled,omitempty"`
+	LockedAt         int64                   `json:"lockedAt,omitempty"`
+	TerminalEnabled  bool                    `json:"terminalEnabled,omitempty"`
+	DiskHousekeeping *diskHousekeepingPolicy `json:"diskHousekeeping,omitempty"`
 	// BrowseOff refuses folder browsing locally (reet terminal browse off).
 	BrowseOff bool `json:"browseOff,omitempty"`
 	// ClipboardOff refuses OSC 52 clipboard forwarding locally
@@ -225,9 +226,12 @@ func RunAgent(args []string, out io.Writer, version string) error {
 
 func runAgentInput(args []string, in io.Reader, out io.Writer, version string) error {
 	if len(args) == 0 {
-		return errors.New("usage: reet agent enroll|set-server|follow-moves|start|stop|restart|status|run|restore|allow-apply|lock|unlock|terminal|service|skill [--config PATH]; run backgrounds by default; --foreground for debugging")
+		return errors.New("usage: reet agent enroll|set-server|follow-moves|start|stop|restart|status|run|restore|allow-apply|lock|unlock|disk-housekeeping|terminal|service|skill [--config PATH]; run backgrounds by default; --foreground for debugging")
 	}
 	action := args[0]
+	if action == "disk-housekeeping" {
+		return runAgentDiskHousekeeping(args[1:], out)
+	}
 	if action == "library-import" {
 		return ErrLibraryImportRemoved
 	}
@@ -514,6 +518,9 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 		fmt.Fprintf(out, "Inventory scans repeat every minute; monitoring continues between scans.\nFor a single upload and exit: reet agent run --once --config %q\n", *config)
 	}
 	if !*once {
+		if diskHousekeepingSupported() {
+			go watchDiskHousekeeping(ctx, *config, c)
+		}
 		instance, err := agenthealth.NewInstanceID()
 		if err != nil {
 			return err

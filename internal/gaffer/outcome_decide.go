@@ -10,6 +10,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/elicore"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // maxStageDecisions is how many decisions Gaffer may take on one stage of an
@@ -148,7 +149,7 @@ func (s *Service) autoDecisions(ctx context.Context) {
 				recorded = false
 				for i := range o.Sessions {
 					row := &o.Sessions[i]
-					if row.Key != key || row.State != "following" || row.Stage != at || row.Stage >= len(row.Stages) || !o.Automation {
+					if row.Key != key || row.State != "following" || row.Stage != at || row.Stage >= len(row.Stages) || !stageAutomation(*o, row.Stages[row.Stage]) {
 						continue
 					}
 					stage := &row.Stages[row.Stage]
@@ -398,7 +399,7 @@ func (s *Service) applyDecision(ctx context.Context, uid int64, id string, piece
 		return err
 	}
 	moved := errors.New("The pipeline moved while Gaffer was deciding, so nothing was changed.")
-	if !o.Automation || o.ArchivedAt > 0 || o.State == "stopped" {
+	if !pieceAutomation(o, piece) || o.ArchivedAt > 0 || o.State == "stopped" {
 		return errors.New("The decisions were taken back or the outcome was stopped while Gaffer was deciding, so nothing was changed.")
 	}
 	var now *store.GafferOutcomeSession
@@ -554,10 +555,112 @@ func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revi
 		if row.SessionID == "" || seen[row.SessionID] || !s.sessionRunning(uid, row.SessionID) {
 			continue
 		}
+		if row.Stage < len(row.Stages) && row.Stages[row.Stage].Mode != "" {
+			// The stage in hand keeps the mode the person gave it.
+			continue
+		}
 		seen[row.SessionID] = true
 		if setter == nil || setter.SetOutcomeSessionYolo(ctx, uid, row.SessionID, on) != nil {
 			left = append(left, row.Title)
 		}
 	}
 	return outcomeView(o), left, nil
+}
+
+// stageYolo is whether a stage runs without approvals: its own mode, else the outcome's.
+func stageYolo(o store.GafferOutcome, st store.GafferOutcomeStage) bool {
+	return st.Mode == "yolo" || st.Mode == "" && o.Yolo
+}
+
+// stageAutomation is whether Gaffer takes a stage's decisions: its own mode, else the outcome's.
+func stageAutomation(o store.GafferOutcome, st store.GafferOutcomeStage) bool {
+	return st.Mode == "yolo" || st.Mode == "" && o.Automation
+}
+
+// pieceYolo is stageYolo for the stage a pipeline has in hand, else the outcome's choice.
+func pieceYolo(o store.GafferOutcome, piece store.GafferOutcomeSession) bool {
+	if piece.Stage < len(piece.Stages) {
+		return stageYolo(o, piece.Stages[piece.Stage])
+	}
+	return o.Yolo
+}
+
+// pieceAutomation is stageAutomation for the stage a pipeline has in hand, else the outcome's choice.
+func pieceAutomation(o store.GafferOutcome, piece store.GafferOutcomeSession) bool {
+	if piece.Stage < len(piece.Stages) {
+		return stageAutomation(o, piece.Stages[piece.Stage])
+	}
+	return o.Automation
+}
+
+// SetStageMode gives one stage of a pipeline its own mode: "yolo" (its agent
+// asks for no approvals and Gaffer takes its decisions), "ask" (both come to
+// the person), or "" to follow the outcome. Like SetOutcomeYolo it is the
+// person's own choice, and the account's Allow YOLO setting is the caller's to
+// check. A stage running now has its session switched; the answer says
+// whether that failed, so the session still asks.
+func (s *Service) SetStageMode(ctx context.Context, uid int64, id string, revision int64, key string, at int, mode string) (store.GafferOutcome, bool, error) {
+	if mode != "" && mode != "yolo" && mode != "ask" {
+		return store.GafferOutcome{}, false, invalid("mode", "A stage's mode is yolo, ask or empty to follow the outcome.")
+	}
+	if _, err := s.chatPrincipal(uid); err != nil {
+		return store.GafferOutcome{}, false, err
+	}
+	archived, missing, refused := false, false, false
+	session, before, after := "", false, false
+	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
+		if archived = o.ArchivedAt > 0; archived {
+			return false
+		}
+		missing = true
+		for i := range o.Sessions {
+			row := &o.Sessions[i]
+			if row.Key != key || at < 0 || at >= len(row.Stages) {
+				continue
+			}
+			missing = false
+			st := &row.Stages[at]
+			if st.Mode == mode {
+				return false
+			}
+			if mode == "yolo" {
+				for _, name := range stageAgents(*st) {
+					if refused = !terminalproto.ToolTakesYolo(name); refused {
+						return false
+					}
+				}
+			}
+			before = stageYolo(*o, *st)
+			st.Mode = mode
+			after = stageYolo(*o, *st)
+			if st.State == "running" {
+				session = st.SessionID
+			}
+			return true
+		}
+		return false
+	})
+	if err != nil {
+		return outcomeView(o), false, err
+	}
+	switch {
+	case archived:
+		return outcomeView(o), false, errOutcomeArchived
+	case missing:
+		return outcomeView(o), false, store.ErrNotFound
+	case refused:
+		return outcomeView(o), false, invalid("yolo", "This stage's agent has no YOLO option reet can use.")
+	}
+	s.audit(uid, "gaffer-stage-mode", map[string]any{"outcome": id, "pipeline": key, "stage": at, "mode": mode})
+	notSwitched := false
+	if before != after && session != "" && s.sessionRunning(uid, session) {
+		s.mu.Lock()
+		setter, _ := s.starter.(SessionYolo)
+		s.mu.Unlock()
+		notSwitched = setter == nil || setter.SetOutcomeSessionYolo(ctx, uid, session, after) != nil
+	}
+	if mode == "yolo" {
+		s.wakeOutcomes()
+	}
+	return outcomeView(o), notSwitched, nil
 }

@@ -342,12 +342,12 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 			if worker.Tool == "antigravity" && !o.Trust {
 				return o, invalid("trust", "Google Antigravity requires folder trust for this outcome.")
 			}
-			if o.Yolo && !terminalproto.ToolTakesYolo(worker.Tool) {
-				return o, invalid("yolo", "Choose an agent that supports this outcome’s approval mode.")
+			if stageYolo(o, stage) && !terminalproto.ToolTakesYolo(worker.Tool) {
+				return o, invalid("yolo", "Choose an agent that supports this stage’s approval mode.")
 			}
 			replacement = &choice
 		}
-		if replacement == nil || automatic && (!o.Automation || stage.UsageFailover) {
+		if replacement == nil || automatic && (!stageAutomation(o, stage) || stage.UsageFailover) {
 			break
 		}
 		request, err := newChatID()
@@ -429,7 +429,7 @@ func (s *Service) rebalanceStopped(ctx context.Context) {
 					continue
 				}
 				if status.UsageLimited() {
-					if o.Automation && !stage.UsageFailover {
+					if stageAutomation(o, stage) && !stage.UsageFailover {
 						_, _ = s.recoverPipelineWorker(o.OwnerID, o.ID, piece.Key, piece.SessionID, o.Revision, nil, true)
 					}
 					continue

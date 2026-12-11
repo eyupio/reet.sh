@@ -12,7 +12,7 @@
   import ProjectRailHost from '../home/ProjectRailHost.svelte'
   import { GAFFER_GOALS_CHANGED } from '../gafferContext'
   import { onAttentionChanged, signalAttentionChanged } from '../attentionSignal'
-  import { deliveryAnchor, pipelineAnchor, stageInSentence, stageKey, stageName, outcomeFinished, pipelineFinished, strayStageGoal, type NeedChoice } from '../gafferOutcome'
+  import { deliveryAnchor, pipelineAnchor, stageInSentence, stageKey, stageName, outcomeFinished, pipelineFinished, strayStageGoal, runMode, type NeedChoice } from '../gafferOutcome'
   import { sourceLabel } from '../clineSource'
   import { planEntries, type MachineAccounts } from '../agentAccounts'
   import { machinePlans, PLAN_REFRESH } from '../planLimits'
@@ -290,7 +290,8 @@
     catch (e) { timeline = { ...timeline, [record.id]: { events: [], error: e instanceof Error ? e.message : 'The history could not be read.', loading: false } } }
   }
   let expanded = $state<Record<string, boolean>>({})
-  // Whether a started outcome's agents ask the person or act by themselves. Turning YOLO on is confirmed first.
+  // A started outcome's run mode: YOLO is its agents acting without asking and Gaffer taking its decisions, both
+  // switched together. Turning it on is confirmed first.
   let yoloAsk = $state<Outcome | null>(null)
   // The account's Allow YOLO setting, read once: a hint before the click; the server's refusal is still always shown.
   let yoloSetting = $state<YoloSetting | null>(null)
@@ -301,22 +302,25 @@
     const why = !account
       ? yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading whether your account allows YOLO…'
       : without.length ? `${without.map(chatToolName).join(' and ')} ${without.length === 1 ? 'has' : 'have'} no YOLO option reet can use for that.` : ''
-    return { on: !!record.yolo, canTurnOn: account && !without.length, why, run: () => void setYolo(record, !record.yolo) }
+    const on = runMode(record) === 'yolo'
+    return { on, partly: runMode(record) === 'partly', canTurnOn: account && !without.length, why, run: () => void setYolo(record, !on) }
   }
   // The approval prompt the switch was made from: once on YOLO, its waiting command is allowed so it is not asked twice.
   let yoloAllow = $state<{ sessionId: string; permissionId: string } | null>(null)
   async function setYolo(record: Outcome, on: boolean, confirmed = false, allow: { sessionId: string; permissionId: string } | null = null) {
-    if (busy || !!record.yolo === on) return
+    if (busy || runMode(record) === (on ? 'yolo' : 'ask')) return
     if (on && !confirmed) { yoloAsk = record; yoloAllow = allow; return }
     yoloAsk = null; yoloAllow = null
     busy = true; notice = ''; bad = false
     try {
-      const { notSwitched } = await setGafferOutcomeYolo(latest(record), on)
+      let next = latest(record), notSwitched: string[] = []
+      if (!!next.yolo !== on) ({ outcome: next, notSwitched } = await setGafferOutcomeYolo(next, on))
+      if (!!next.automation !== on) await setGafferOutcomeAutomation(next, on)
       // The switch may already have let the command through, so a refusal here is not a failure.
       if (allow) await chatAnswer(allow.sessionId, allow.permissionId, true).catch(() => {})
       signalAttentionChanged()
       const still = notSwitched.length ? ` The session in hand for ${notSwitched.map(title => `“${title}”`).join(', ')} could not be switched and keeps its own setting; change it in that session, or it changes with the next stage.` : ''
-      notice = (on ? 'This outcome is on YOLO: its agents act without asking you, in the sessions in hand and in every stage still to start. A pipeline set to merge by itself waits for you again until you confirm that for YOLO.' : 'This outcome’s agents ask you again before they act.') + still
+      notice = (on ? 'This run is on YOLO: its agents act without asking you and Gaffer takes the decisions when a stage stops, in the sessions in hand and in every stage still to start. A stage you set to Ask me keeps asking. A pipeline set to merge by itself waits for you again until you confirm that for YOLO.' : 'This run asks you again: its agents ask before they act, and you take the decisions when a stage stops. A stage you set to YOLO keeps its own mode.') + still
     }
     catch (e) { fail(e, 'That was not changed.') }
     busy = false
@@ -736,7 +740,7 @@
 {#if deletingPipeline}<ConfirmDialog title={`Delete “${short(deletingPipeline.piece.title)}”?`} body="This erases this pipeline from its outcome for good. Its session and pull request are not touched. To keep the record out of sight instead, archive it." confirmLabel="Delete pipeline" danger oncancel={() => deletingPipeline = null} onconfirm={() => deletingPipeline && void putPipelineAway(deletingPipeline.record, deletingPipeline.piece, 'delete')}/>{/if}
 {#if adding}<AddPipelines record={adding} proposals={chosenProposals(adding)} {busy} error={dialogError} oncancel={() => adding = null} onconfirm={(pipelines, pathway) => void add(pipelines, pathway)}/>{/if}
 {#if sending}{@const upTo = Math.min(sending.piece.stage ?? 0, (sending.piece.stages?.length ?? 1) - 1)}<PipelineNote title={`Send “${sending.piece.title}” back`} intro="The stage you choose, and every stage after it, is done again in a fresh agent session in the same folder and branch. The agent is told your reason. Nothing already committed is undone." label="Why it is going back" placeholder="The review found the export leaks other tenants’ rows." confirmLabel="Send back" stages={[...new Map((sending.piece.stages ?? []).slice(0, upTo + 1).map(item => [stageKey(item), stageName(item)]))].map(([kind, label]) => ({ kind, label }))} {busy} error={dialogError} oncancel={() => sending = null} onconfirm={(text, stage) => void sendBack(text, stage)}/>{/if}
-{#if yoloAsk}<ConfirmDialog title="Put this outcome on YOLO?" body="Its agents will act without asking you: in the session each pipeline has in hand now, and in every stage still to start. Commands run and files change with no approval from you. Each pipeline still stops at Ready to merge unless you have separately let it merge by itself on YOLO. You can switch back at any time." confirmLabel="Switch to YOLO" oncancel={() => { yoloAsk = null; yoloAllow = null }} onconfirm={() => { const record = yoloAsk!, allow = yoloAllow; void setYolo(record, true, true, allow) }}/>{/if}
+{#if yoloAsk}<ConfirmDialog title="Put this whole run on YOLO?" body="Its agents will act without asking you, and Gaffer will take the decisions when a stage stops: in the session each pipeline has in hand now, and in every stage still to start. Commands run and files change with no approval from you. A stage you have set to Ask me keeps asking. Each pipeline still stops at Ready to merge unless you have separately let it merge by itself on YOLO. You can switch back at any time." confirmLabel="Switch to YOLO" oncancel={() => { yoloAsk = null; yoloAllow = null }} onconfirm={() => { const record = yoloAsk!, allow = yoloAllow; void setYolo(record, true, true, allow) }}/>{/if}
 {#if yoloMerge}<ConfirmDialog title={`Let “${yoloMerge.piece.title}” merge by itself on YOLO?`} body="This pipeline’s agent runs on YOLO: it acts without asking you. If it may also merge by itself, nothing stops for you between the code and the merge. It still merges only once every check passes, no review thread is open and there are no conflicts. A merge cannot be undone from here." confirmLabel="Let it merge by itself" oncancel={() => yoloMerge = null} onconfirm={() => { const { record, piece } = yoloMerge!; void mergeMode(record, piece, true, true) }}/>{/if}
 
 <style>

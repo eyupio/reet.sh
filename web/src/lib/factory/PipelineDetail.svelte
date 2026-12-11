@@ -60,7 +60,7 @@
 <script lang="ts">
   // One pipeline, all of it: where it stands, what waits on the person, the facts of the stage they pick, the rest in
   // rows that open, and one bar of what can be done. Every action is the page's own; this only draws and asks.
-  import { changedAfterAccept, DEFAULT_STAGES, GOAL_ACCESS_NOTE, MAX_STAGE_DECISIONS, agentActivity, agentTokensText, ago, contextLeft, decisionText, outcomeAgentUsage, outcomeFinished, outcomeUsage, pipelineAgentUsage, pipelineFinished, pipelineStatus, pipelineUsage, sessionLost, stageChoice, stageKey, stageLabel, timeLeft, tokensText } from '../gafferOutcome'
+  import { changedAfterAccept, DEFAULT_STAGES, GOAL_ACCESS_NOTE, MAX_STAGE_DECISIONS, agentActivity, agentTokensText, ago, contextLeft, decisionText, outcomeAgentUsage, outcomeFinished, outcomeUsage, pipelineAgentUsage, pipelineFinished, pipelineStatus, pipelineUsage, runMode, runModeLabel, sessionLost, stageChoice, stageOnYolo, stageKey, stageLabel, timeLeft, tokensText } from '../gafferOutcome'
   import { chatToolName } from '../terminal/api'
   import { sourceLabel } from '../clineSource'
   import { eventLabel } from '../events'
@@ -128,6 +128,10 @@
   const taken = $derived(record.decisions ?? [])
   const inHand = $derived(piece.stages?.[piece.stage ?? 0])
   const last = $derived((piece.stage ?? 0) >= nodes.length - 1)
+  // The run's mode, and each stage's: its own where the person gave it one, else the run's.
+  const mode = $derived(runMode(record))
+  const stageYolo = $derived((piece.stages ?? []).map(stage => stageOnYolo(record, stage)))
+  const ownModes = $derived((piece.stages ?? []).filter(stage => stage.stageMode).length)
   const hasMerge = $derived(nodes.some(node => node.kind === 'merge'))
   const auto = $derived(helpers.mergesByItself(record, piece))
   const tone = $derived(item.section === 'waiting' ? 'you' : item.kind === 'running' ? 'good' : 'plain')
@@ -219,7 +223,7 @@
   const usageLine = $derived(`Gaffer ${tokensText(pipelineUsage(piece, goal?.goal))} · agents ${agentTokensText(pipelineAgentUsage(piece))}`)
   const decidedLine = $derived(taken.length ? `${taken.length} ${taken.length === 1 ? 'decision' : 'decisions'}` : 'Nothing yet')
   const historyLine = $derived(!timeline ? 'Open to read' : timeline.loading ? 'Reading…' : timeline.error ? 'Could not be read' : !timeline.events.length ? 'Nothing recorded yet' : `${timeline.events.length} ${timeline.events.length === 1 ? 'event' : 'events'} · last ${ago(timeline.events[0].at, clock)} ago`)
-  const settingsLine = $derived([record.automation ? 'Gaffer decides' : 'You decide', record.yolo ? 'YOLO' : 'Ask me', ...(hasMerge ? [auto ? 'merges by itself' : 'merge waits for you'] : [])].join(' · '))
+  const settingsLine = $derived([runModeLabel(record), record.automation ? 'Gaffer decides' : 'You decide', ...(hasMerge ? [auto ? 'merges by itself' : 'merge waits for you'] : [])].join(' · '))
   const totals = $derived(outcomeUsage(record.sessions.map(p => pipelineUsage(p, p.conversationId ? goals.get(p.conversationId)?.goal : undefined)), record.report))
   const agents = $derived(outcomeAgentUsage(record.sessions))
 
@@ -293,7 +297,10 @@
     </div>
   </header>
 
-  <StagePipeline {nodes} at={item.at} size="labelled" waiting={item.section === 'waiting'} {selected} onselect={index => { chosen = { id: item.id, index }; stagePanel = true }} label={`Choose a stage of ${piece.title}`}/>
+  <StagePipeline {nodes} at={item.at} size="labelled" waiting={item.section === 'waiting'} {selected} yolo={stageYolo} onselect={index => { chosen = { id: item.id, index }; stagePanel = true }} label={`Choose a stage of ${piece.title}`}/>
+  <p class="run-mode"><span>Run mode: <strong class:on={mode !== 'ask'}>{runModeLabel(record)}</strong>{#if ownModes}<span class="why"> · {ownModes} {ownModes === 1 ? 'stage has its' : 'stages have their'} own mode</span>{/if}</span>
+    {#if !locked && !finished}<button class="inline" type="button" disabled={busy} aria-label={mode === 'yolo' ? 'Make this whole run ask me' : 'Put this whole run on YOLO'} onclick={() => actions.setYolo(record, mode !== 'yolo')}>{mode === 'yolo' ? 'Make it ask me' : 'Switch run to YOLO…'}</button>
+    <span class="why">Choose a stage to give it its own mode.</span>{/if}</p>
 
   <!-- What waits for the person comes first: on a phone the skill suggestions would push it off the screen. -->
   {#snippet skills()}{#if node && selected >= 0}<SkillBuddy compact={item.section !== 'waiting'} context={{outcomeId: record.id, pipeline: piece.key, stage: selected}} disabled={locked} sessionHref={piece.stages?.[selected]?.sessionId ? helpers.sessionHref(record, piece.stages[selected].sessionId!) : ''}/>{/if}{/snippet}
@@ -461,7 +468,7 @@
           {#if record.automation}<p class="hint">When a stage stops, Gaffer chooses what happens next and records what it chose and why, at most {MAX_STAGE_DECISIONS} times for a stage. It also answers an agent’s multiple-choice question. Where you agreed criteria, it also accepts a delivery or sends it back on its verify stage’s evidence. Each decision is one request to Gaffer’s model. Merges, approvals and questions that need your own words still come to you.</p>{/if}
         </div>
         <dl class="facts">
-          <div><dt>Approvals</dt><dd><span class:yolo={record.yolo}>{record.yolo ? 'YOLO' : 'Ask me'}</span>{#if !locked && !finished}{' '}<button class="inline" type="button" disabled={busy} aria-label={record.yolo ? 'Make this outcome’s agents ask me' : 'Put this outcome on YOLO'} onclick={() => actions.setYolo(record, !record.yolo)}>{record.yolo ? 'Make them ask me' : 'Switch to YOLO…'}</button>{/if}</dd></div>
+          <div><dt>Run mode</dt><dd><span class:yolo={mode !== 'ask'}>{runModeLabel(record)}</span>{#if mode === 'partly'}<span class="why"> · agents {record.yolo ? 'act without asking' : 'ask you'}, {record.automation ? 'Gaffer decides' : 'you decide'}</span>{/if}</dd></div>
           {#if hasMerge}<div><dt>Merge</dt><dd>{auto ? 'By itself when green' : piece.mergeApproved ? 'You approved it' : record.yolo && piece.autoMerge ? 'Waits for you (YOLO)' : 'Waits for you'}{#if !locked && !['done', 'ready_to_merge', 'unfollowed', 'cancelled', 'failed'].includes(piece.state) && !piece.mergeApproved}{' '}<button class="inline" type="button" disabled={busy} aria-label={`${auto ? 'Make' : 'Let'} ${piece.title} ${auto ? 'wait for you before merging' : 'merge by itself'}`} onclick={() => actions.mergeMode(record, piece, !auto)}>{auto ? 'Make it wait for me' : 'Let it merge by itself'}</button>{/if}</dd></div>{/if}
           {#if piece.pathwayName}<div><dt>Pathway</dt><dd>{piece.pathwayName}</dd></div>{/if}
           <div><dt>Reports</dt><dd>{record.autoReport ? 'By itself and on request' : 'On request'}</dd></div>
@@ -476,7 +483,7 @@
 
   {#if bar.length || asking}<div class="bar" role="group" data-floating-clearance="controls" aria-labelledby={`${uid}-ask`}>
     <p class="ask" id={`${uid}-ask`}>What do you want to do?</p>
-    {#if asking && permission && piece.sessionId}<Approval sessionId={piece.sessionId} approval={permission} {onanswered} onyolo={record.yolo || finished ? undefined : () => actions.setYolo(record, true, { sessionId: piece.sessionId!, permissionId: permission.permissionId })} />{/if}
+    {#if asking && permission && piece.sessionId}<Approval sessionId={piece.sessionId} approval={permission} {onanswered} onyolo={record.yolo || finished || inHand?.stageMode ? undefined : () => actions.setYolo(record, true, { sessionId: piece.sessionId!, permissionId: permission.permissionId })} />{/if}
     {#if bar.length}<div class="choices">{#each bar as entry (entry.key)}
       {#snippet choice()}{#if entry.href}<a class="btn" class:primary={entry.primary} href={entry.href}>{entry.label}{#if entry.recommended}<span class="sr-only">{' '}Recommended</span>{/if}</a>
       {:else}<button class="btn" class:primary={entry.primary} type="button" disabled={busy} onclick={entry.run}>{entry.label}{#if entry.recommended}<span class="sr-only">{' '}Recommended</span>{/if}</button>{/if}{/snippet}
@@ -569,6 +576,7 @@
   .who{display:inline-flex;justify-self:start;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
   .who label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;font-weight:600;cursor:pointer;color:var(--muted)}
   .who label+label{border-left:1px solid var(--line)}.who label.on{color:var(--ink);background:var(--tint)}.who input{accent-color:var(--accent)}
+  .run-mode{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:0;font-size:0.875rem;color:var(--muted)}.run-mode strong{color:var(--ink)}.run-mode strong.on{color:var(--warn)}
   .inline{border:0;background:none;padding:0 2px;font:inherit;font-weight:600;color:var(--accent-text);cursor:pointer;min-height:24px;text-decoration:underline}
   .bar{position:sticky;bottom:var(--detail-bottom,0px);z-index:4;display:grid;gap:6px;margin:auto calc(-1 * var(--detail-inset,0px)) 0;padding:12px var(--detail-inset,0px) 16px;border-top:1px solid var(--line);background:var(--card)}
   .ask{font-size:0.875rem;color:var(--muted)}

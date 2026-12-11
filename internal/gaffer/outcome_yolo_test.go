@@ -212,3 +212,60 @@ func switchYolo(t *testing.T, r *outcomeRig, id string, on bool) (store.GafferOu
 	}
 	return o, left, err
 }
+
+// One stage can be put on YOLO while the rest of the outcome asks: its
+// running session is switched, Gaffer takes its decisions, and the next stage
+// starts asking again. A stage set to ask keeps asking when the outcome goes
+// on YOLO.
+func TestAStageCanHaveItsOwnMode(t *testing.T) {
+	r := outcomeFixture(t)
+	y := &yoloStarter{outcomeStarterFake: r.starter}
+	r.s.SetSessionStarter(y)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, pipelineInput(r, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+	o, notSwitched, err := setStageMode(t, r, created.ID, code.Key, 0, "yolo")
+	if err != nil || notSwitched || o.Sessions[0].Stages[0].Mode != "yolo" || o.Yolo {
+		t.Fatalf("stage on: %v notSwitched %v %+v", err, notSwitched, o.Sessions[0].Stages[0])
+	}
+	if on, ok := y.set(code.SessionID); !ok || !on {
+		t.Fatalf("the running stage's session was not switched: %v", y.sets)
+	}
+	if !pieceAutomation(o, o.Sessions[0]) || !pieceYolo(o, o.Sessions[0]) {
+		t.Fatal("a stage on YOLO did not give Gaffer its decisions and approvals")
+	}
+	if _, _, err = setStageMode(t, r, created.ID, code.Key, 1, "ask"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = switchYolo(t, r, created.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.s.MovePipelineOn(r.p.UserID, created.ID, code.Key, ""); err != nil {
+		t.Fatal(err)
+	}
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.Stage == 1 && p.State == "following" })
+	if last := y.asked()[len(y.asked())-1]; last.Yolo {
+		t.Fatalf("a stage set to ask started on YOLO with the outcome: %+v", last)
+	}
+	if _, _, err = setStageMode(t, r, created.ID, code.Key, 1, "maybe"); err == nil {
+		t.Fatal("an unknown mode was accepted")
+	}
+}
+
+func setStageMode(t *testing.T, r *outcomeRig, id, key string, at int, mode string) (store.GafferOutcome, bool, error) {
+	t.Helper()
+	var o store.GafferOutcome
+	var notSwitched bool
+	var err error
+	for attempt := 0; attempt < 50; attempt++ {
+		o, notSwitched, err = r.s.SetStageMode(context.Background(), r.p.UserID, id, mustOutcome(t, r, id).Revision, key, at, mode)
+		if err == nil || !strings.Contains(err.Error(), "changed") {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return o, notSwitched, err
+}

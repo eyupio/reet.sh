@@ -44,6 +44,7 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v2/gaffer/outcomes/{id}/sessions/{key}", access(s.gafferPipelineDelete))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/automation", access(s.gafferOutcomeAutomation))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/yolo", access(s.gafferOutcomeYolo))
+	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/stages/{at}/mode", access(s.gafferStageMode))
 	mux.HandleFunc("DELETE /api/v2/gaffer/outcomes/{id}", access(s.gafferOutcomeDelete))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/merge", access(s.gafferOutcomeMerge))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/retry", access(s.gafferOutcomeRetry))
@@ -336,6 +337,43 @@ func (s *server) gafferOutcomeYolo(w http.ResponseWriter, r *http.Request) {
 	s.eventRequest(r, "gaffer-outcome-yolo", "", map[string]any{"outcome": o.ID, "yolo": o.Yolo, "sessionsNotSwitched": len(left)})
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"outcome": o, "notSwitched": left})
+}
+
+// gafferStageMode gives one stage its own mode: "yolo", "ask", or "" to
+// follow the outcome. Putting a stage on YOLO is the person's confirmed
+// choice and needs the account's Allow YOLO setting, as the outcome's does.
+func (s *server) gafferStageMode(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Revision  int64   `json:"revision"`
+		Mode      *string `json:"mode"`
+		Confirmed bool    `json:"confirmed"`
+	}
+	if !decodeStrictJSON(w, r, 1024, &in, "That stage request is invalid.") {
+		return
+	}
+	at, err := strconv.Atoi(r.PathValue("at"))
+	if in.Revision < 1 || in.Mode == nil || err != nil {
+		writeErr(w, 400, "Reload this outcome before changing it.")
+		return
+	}
+	if *in.Mode == "yolo" {
+		if !in.Confirmed {
+			writeErr(w, 400, "Confirm that this stage's agent may act without asking you.")
+			return
+		}
+		if setting, err := s.yoloSetting(); err != nil || !setting.Allowed {
+			writeErrCode(w, http.StatusForbidden, "yolo_not_allowed", "", sentenceYoloNotAllowed, "")
+			return
+		}
+	}
+	o, notSwitched, err := s.gafferProviders.SetStageMode(r.Context(), s.uid(r), r.PathValue("id"), in.Revision, r.PathValue("key"), at, *in.Mode)
+	if err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
+	s.eventRequest(r, "gaffer-stage-mode", "", map[string]any{"outcome": o.ID, "stage": at, "mode": *in.Mode, "sessionNotSwitched": notSwitched})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"outcome": o, "notSwitched": notSwitched})
 }
 
 // gafferOutcomeArchive puts a finished outcome away, or brings it back.

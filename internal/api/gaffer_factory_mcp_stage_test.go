@@ -208,10 +208,10 @@ func TestMCPSetPipelineStageInHandTakesItForTheNextStartOnly(t *testing.T) {
 	}
 }
 
-// An effort the machine does not list for an agent cannot be refused here, so
-// the service drops it as it does on the Factory page: the stage keeps what was
-// asked for as effort_not_offered and starts on the agent's own effort.
-func TestMCPSetPipelineStageSaysWhenTheEffortWasNotOffered(t *testing.T) {
+// An effort the machine does not list for an agent is kept as asked: the stage
+// starts on it, and the launch drops it then if the agent still does not offer
+// it, as on the Factory page.
+func TestMCPSetPipelineStageKeepsAnEffortTheMachineDoesNotList(t *testing.T) {
 	t.Parallel()
 	m := newCrewMachine(t)
 	o := stagePipeline(t, m, "f", threeStages(), "following", 0, nil)
@@ -220,10 +220,10 @@ func TestMCPSetPipelineStageSaysWhenTheEffortWasNotOffered(t *testing.T) {
 		t.Fatalf("change: %v %v", out, err)
 	}
 	stage := out["stage"].(map[string]any)
-	if stage["agent"] != "opencode" || stage["effort"] != nil || stage["effort_not_offered"] != "high" || !strings.Contains(out["note"].(string), "default effort") {
+	if stage["agent"] != "opencode" || stage["effort"] != "high" || stage["effort_not_offered"] != nil {
 		t.Fatalf("stage %v, note %v", stage, out["note"])
 	}
-	if now, _ := m.s.st.GafferOutcomeFor(m.user.ID, o.ID); now.Sessions[0].Stages[2].EffortNotOffered != "high" {
+	if now, _ := m.s.st.GafferOutcomeFor(m.user.ID, o.ID); now.Sessions[0].Stages[2].Effort != "high" || now.Sessions[0].Stages[2].EffortNotOffered != "" {
 		t.Fatalf("the record: %+v", now.Sessions[0].Stages[2])
 	}
 }

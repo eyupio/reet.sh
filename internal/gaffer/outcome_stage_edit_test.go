@@ -105,9 +105,10 @@ func TestSetPipelineStageInHandLeavesTheRunningSessionAlone(t *testing.T) {
 	}
 }
 
-// An effort the machine says the agent does not offer is put aside and kept
-// on the stage, and the nearest lower offered level is used instead.
-func TestSetPipelineStageClampsAnEffortTheAgentDoesNotOffer(t *testing.T) {
+// An effort the machine's last report does not list is kept as chosen: the
+// stage starts on it, and the launch drops it then if the agent still does not
+// offer it.
+func TestSetPipelineStageKeepsAnEffortUntilTheStageStarts(t *testing.T) {
 	r, o := stageOutcome(t, []store.GafferOutcomeStage{
 		{Kind: "code", Tool: "opencode", State: "running", SessionID: "s"},
 		{Kind: "review", Tool: "opencode", Model: "old/reviewer", State: "pending"},
@@ -118,7 +119,7 @@ func TestSetPipelineStageClampsAnEffortTheAgentDoesNotOffer(t *testing.T) {
 		t.Fatal(err)
 	}
 	stage := stageAt(t, got, 1)
-	if stage.Effort != "medium" || stage.EffortNotOffered != "high" {
+	if stage.Effort != "high" || stage.EffortNotOffered != "" {
 		t.Fatalf("effort: %+v", stage)
 	}
 }

@@ -76,7 +76,6 @@ func (s *Service) SetPipelineStage(uid int64, id, key string, index int, worker 
 		return current, err
 	}
 	worker.Model, worker.Effort = d.fill(worker.Tool, worker.Model, worker.Effort, worker.Provider)
-	dropEffort, instead := s.effortNotReported(uid, current.AgentID, worker.Tool, worker.Effort)
 	found, refused, archived := false, error(nil), false
 	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
 		found, refused, archived = false, nil, false
@@ -94,14 +93,11 @@ func (s *Service) SetPipelineStage(uid int64, id, key string, index int, worker 
 				return false
 			}
 			stage := &row.Stages[index]
-			effort := worker.Effort
-			if dropEffort {
-				stage.EffortNotOffered = worker.Effort
-				effort = instead
-			} else {
-				stage.EffortNotOffered = ""
-			}
-			stage.Tool, stage.Model, stage.Effort, stage.Provider = worker.Tool, worker.Model, effort, worker.Provider
+			// The choice is kept as made. A stage still to come starts on it, and the
+			// launch drops an effort the agent does not offer then, when the machine's
+			// report is as fresh as it gets and the stage is about to run on it.
+			stage.EffortNotOffered = ""
+			stage.Tool, stage.Model, stage.Effort, stage.Provider = worker.Tool, worker.Model, worker.Effort, worker.Provider
 			// The person's choice is now the stage's first choice, so drop the
 			// balance record made for the old one; otherwise the next start
 			// would restore it instead of what was chosen here.
@@ -179,7 +175,6 @@ func (s *Service) AddPipelineStage(uid int64, id, key, kind string, worker Stage
 		return current, err
 	}
 	worker.Model, worker.Effort = d.fill(worker.Tool, worker.Model, worker.Effort, worker.Provider)
-	dropEffort, instead := s.effortNotReported(uid, current.AgentID, worker.Tool, worker.Effort)
 	first, err := newChatID()
 	if err != nil {
 		return current, err
@@ -218,10 +213,6 @@ func (s *Service) AddPipelineStage(uid int64, id, key, kind string, worker Stage
 				return 0, 0, false
 			}
 			next := store.GafferOutcomeStage{Kind: kind, Tool: worker.Tool, Model: worker.Model, Effort: worker.Effort, Provider: worker.Provider, Tier: DefaultStageTier(kind), State: "pending", RequestID: first}
-			if dropEffort {
-				next.EffortNotOffered = worker.Effort
-				next.Effort = instead
-			}
 			if insertAt == 0 {
 				// The pipeline's own request is the first stage's. A new first
 				// stage takes it, and the old first stage asks for its own.

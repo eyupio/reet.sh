@@ -157,6 +157,8 @@ type sweepItem struct {
 	Unpushed  int    `json:"unpushed"`
 	Reason    string `json:"reason,omitempty"`
 	Removed   bool   `json:"removed,omitempty"`
+	// Extra says the worktree was made for one of the session's extra folders.
+	Extra bool `json:"extra,omitempty"`
 }
 
 // worktreeParts reads the project slug and run token from a worktree folder
@@ -231,7 +233,7 @@ func (s *server) sweepWorktrees(ctx context.Context, uid int64, minAgeDays int, 
 			continue
 		}
 		item := sweepItem{SessionID: c.SessionID, AgentID: c.AgentID, Host: s.machineHost(uid, c.AgentID), Title: c.Title, Project: project, Repo: c.Repo,
-			Run: run, Path: c.Path, Branch: c.Branch, EndedAt: c.EndedAt}
+			Run: run, Path: c.Path, Branch: c.Branch, EndedAt: c.EndedAt, Extra: c.Extra}
 		if down[c.AgentID] {
 			item.Status, item.Reason = sweepUnreachable, "offline"
 			out = append(out, item)
@@ -312,7 +314,7 @@ func (s *server) removeSwept(ctx context.Context, uid int64, item sweepItem, aut
 		detail["automatic"] = "true"
 	}
 	s.event(uid, "maintenance", "worktree-remove", "", detail)
-	s.recordRunWorktreeRemoved(uid, item.AgentID, item.Run)
+	s.recordRunWorktreeRemoved(uid, item.AgentID, item.Repo, item.Run)
 	s.autoPruneAfterWorktree(uid, item.AgentID, item.Run)
 	return item
 }
@@ -376,7 +378,7 @@ func (s *server) maintenanceWorktreeClean(w http.ResponseWriter, r *http.Request
 		state, err := s.terminals.WorktreeStatus(ctx, uid, t.AgentID, t.Project, t.Repo, t.Run)
 		switch {
 		case errors.Is(err, terminalbroker.ErrWorktreeNotFound):
-			_ = s.st.MarkWorktreeGoneByRun(uid, t.AgentID, t.Run)
+			_ = s.st.MarkWorktreeGoneByRun(uid, t.AgentID, t.Repo, t.Run)
 			item.Status, item.Removed = sweepGone, true
 		case err != nil:
 			item.Status, item.Reason = sweepUnreachable, "unavailable"

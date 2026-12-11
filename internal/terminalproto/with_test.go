@@ -49,3 +49,18 @@ func TestWithCapability(t *testing.T) {
 		t.Fatal("with accepted without the negotiated feature")
 	}
 }
+
+func TestWithTreesAreTheSessionsRunInEachRepository(t *testing.T) {
+	c := Create{Worktree: "0123456789abcdef", Project: "site", With: EncodeWith([]WithDir{
+		{Dir: "/home/u/code/My Lib", Label: WithChange, Worktree: true},
+		{Dir: "/home/u/docs", Label: WithReference},
+	})}
+	got := c.WithTrees("/home/u/.reet/worktrees/site/site/0123456789abcdef")
+	want := Slug("My Lib", "repo")
+	if len(got) != 1 || got[0].Repo != want || got[0].Path != "/home/u/.reet/worktrees/site/"+want+"/0123456789abcdef" {
+		t.Fatal(got)
+	}
+	if len((Create{}).WithTrees("/x/.reet/worktrees/p/r/0123456789abcdef")) != 0 {
+		t.Fatal("a create without extras has none")
+	}
+}

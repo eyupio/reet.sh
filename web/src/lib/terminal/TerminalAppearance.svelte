@@ -1,6 +1,6 @@
 <script lang="ts">
  import { terminalPalettes,type CursorShape } from './themes'
- let {palette,fontSize,cursor,copyOnSelect,onpalette,onfont,oncursor,oncopyselect}:{palette:string;fontSize:number;cursor:CursorShape;copyOnSelect:boolean;onpalette:(id:string)=>void;onfont:(delta:number)=>void;oncursor:(shape:CursorShape)=>void;oncopyselect:(on:boolean)=>void}=$props()
+ let {palette,fontSize,cursor,copyOnSelect,suggest,onpalette,onfont,oncursor,oncopyselect,onsuggest}:{palette:string;fontSize:number;cursor:CursorShape;copyOnSelect:boolean;suggest:boolean;onpalette:(id:string)=>void;onfont:(delta:number)=>void;oncursor:(shape:CursorShape)=>void;oncopyselect:(on:boolean)=>void;onsuggest:(on:boolean)=>void}=$props()
 </script>
 <section aria-label="Terminal appearance" class="appearance">
  <div><p class="eyebrow">Make room for focus</p><h3>Colour theme</h3><p class="hint">A palette for your terminal, independent of the app’s appearance.</p></div>
@@ -14,6 +14,7 @@
  <div class="setting"><div><h3>Text size</h3><p class="hint">A comfortable size for this browser.</p></div><div class="font-control"><button aria-label="Decrease terminal font" disabled={fontSize<=10} onclick={()=>onfont(-1)}>A−</button><span aria-label="Terminal font size">{fontSize}</span><button aria-label="Increase terminal font" disabled={fontSize>=22} onclick={()=>onfont(1)}>A+</button></div></div>
  <label class="cursor-setting">Cursor<select aria-label="Terminal cursor style" value={cursor} onchange={e=>oncursor(e.currentTarget.value as CursorShape)}><option value="bar">Bar</option><option value="block">Block</option><option value="underline">Underline</option></select></label>
  <label class="copy-setting"><input type="checkbox" aria-label="Copy when I select text" checked={copyOnSelect} onchange={e=>oncopyselect(e.currentTarget.checked)}/><span><strong>Copy when I select text</strong><span class="hint">Off unless you choose it. Saved in this browser.</span></span></label>
+ <label class="copy-setting"><input type="checkbox" aria-label="Suggest commands as I type" checked={suggest} onchange={e=>onsuggest(e.currentTarget.checked)}/><span><strong>Suggest commands as I type</strong><span class="hint">Suggestions near the prompt from this shell, your saved commands and history. On unless you turn it off. Saved in this browser.</span></span></label>
  <p class="hint footnote">Themes set the default text and terminal palette. Programs choose which text is coloured; plain output stays plain. In <code>top</code>, press <kbd>z</kbd> to toggle its colour display. Saved in this browser; your shell keeps running.</p>
 </section>
 <style>

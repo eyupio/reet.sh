@@ -211,7 +211,7 @@ func (s *server) privateControl(w http.ResponseWriter, r *http.Request) {
 			if !storagePeer && len(body.Filesystems) != 0 {
 				return
 			}
-			if hubConn.Report(*body, now) && !agent.Paused {
+			if hubConn.Report(*body, now) && len(body.Filesystems) != 0 {
 				s.observeFilesystems(uid, agent.ID, agent.Host, body.Scope, body.Filesystems, now)
 			}
 		case *terminalproto.ProbeResult:

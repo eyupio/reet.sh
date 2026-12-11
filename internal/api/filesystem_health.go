@@ -171,6 +171,11 @@ func (m *storageMonitor) snapshot(uid int64, agent, scope string, reports []term
 }
 
 func (s *server) observeFilesystems(uid int64, agent, host, scope string, rows []terminalproto.FilesystemReading, now time.Time) {
+	// The private connection stays open when the owner pauses or resumes
+	// this machine. The handshake's copy of the pause state is not current.
+	if !s.st.MachineReportsDiskPressure(uid, agent) {
+		return
+	}
 	changes := s.storage.observe(uid, agent, scope, rows, now)
 	s.keepStorageEdges(uid, agent, scope, changes, now)
 	if len(changes) == 0 || s.notify == nil {

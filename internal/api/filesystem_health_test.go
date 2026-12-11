@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -90,5 +91,51 @@ func TestFilesystemPressureAfterRestartDoesNotRepeat(t *testing.T) {
 	fs.Bytes = size(100*gib, 30*gib)
 	if got := m.observe(1, "agent", "host", []terminalproto.FilesystemReading{fs}, now.Add(3*time.Minute)); len(got) != 1 || got[0].level != 0 {
 		t.Fatalf("recovery: %+v", got)
+	}
+}
+
+func TestFilesystemPressureFollowsCurrentMachinePause(t *testing.T) {
+	st, err := storetest.Open(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, err := st.DefaultOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _, err := st.EnrollSyncAgent(uid, "laptop", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{st: st}
+	now := time.Now()
+	fs := terminalproto.FilesystemReading{ID: "abcdef0123456789", Home: true, Bytes: size(100*gib, 9*gib)}
+	report := func() int {
+		now = now.Add(time.Minute)
+		s.observeFilesystems(uid, agent.ID, agent.Host, "host", []terminalproto.FilesystemReading{fs}, now)
+		return st.LastFilesystemPressure(uid, agent.ID, "host", fs.ID)
+	}
+	control := func(action string) {
+		t.Helper()
+		if err := st.ControlSyncAgent(uid, agent.ID, action); err != nil {
+			t.Fatal(err)
+		}
+	}
+	control("pause")
+	if got := report(); got != 0 {
+		t.Fatalf("paused machine recorded a warning: %d", got)
+	}
+	control("resume")
+	if got := report(); got != 1 {
+		t.Fatalf("resumed machine did not record a warning: %d", got)
+	}
+	control("pause")
+	fs.Bytes = size(100*gib, gib)
+	if got := report(); got != 1 {
+		t.Fatalf("paused machine escalated the warning: %d", got)
+	}
+	control("resume")
+	if got := report(); got != 2 {
+		t.Fatalf("resumed machine did not escalate the warning: %d", got)
 	}
 }

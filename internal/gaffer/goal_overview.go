@@ -14,13 +14,15 @@ const workerUsageLimitNote = "The working model reached its usage or credit limi
 // Overview contains retained evidence, never a newly generated report or live
 // worker/GitHub observation. Delivery acknowledges handoff, not task completion.
 type GoalOverview struct {
-	Goal               store.GafferGoal     `json:"goal"`
-	Session            *GoalSession         `json:"session,omitempty"`
-	Available          bool                 `json:"available"`
-	Attention          bool                 `json:"attention"`
-	Reason             string               `json:"reason,omitempty"`
-	WorkerUsageLimited bool                 `json:"workerUsageLimited,omitempty"`
-	Delivery           *store.WorkerMessage `json:"delivery,omitempty"`
+	Goal               store.GafferGoal `json:"goal"`
+	Session            *GoalSession     `json:"session,omitempty"`
+	Available          bool             `json:"available"`
+	Attention          bool             `json:"attention"`
+	Reason             string           `json:"reason,omitempty"`
+	WorkerUsageLimited bool             `json:"workerUsageLimited,omitempty"`
+	// WorkerUsageLimitedAt is when the worker's own status reported the limit, in milliseconds.
+	WorkerUsageLimitedAt int64                `json:"workerUsageLimitedAt,omitempty"`
+	Delivery             *store.WorkerMessage `json:"delivery,omitempty"`
 }
 
 type GoalSession struct {
@@ -93,7 +95,7 @@ func (s *Service) Goals(uid int64) (GoalOverviewView, error) {
 			}
 			if g.State == "needs_user" && !g.WaitingOnWorker && session.State == terminalproto.Running {
 				if status, err := s.store.GafferWorkerStatusFor(uid, g.SessionID); err == nil && status.UsageLimited() {
-					row.WorkerUsageLimited, row.Reason = true, workerUsageLimitNote
+					row.WorkerUsageLimited, row.WorkerUsageLimitedAt, row.Reason = true, status.At, workerUsageLimitNote
 				}
 			}
 		}

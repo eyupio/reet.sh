@@ -109,7 +109,7 @@ try{
  // The working model fails after the review. Its usage limit replaces stale advice on both surfaces.
  const quota=fixture(),qw=await openWorkspace(browser,{width:1280,height:900,routes:quota.routes})
  quota.session.chatStatus='error'
- quota.outcome.sessions[0].stages[0].nextUsageBackup='OpenCode (paid/backup)'
+ quota.outcome.sessions[0].stages[0].nextUsageBackup='OpenCode (paid/backup)';quota.outcome.sessions[0].stages[0].nextUsageBackupState='available'
  // The exhausted agent's plan, as the page already reads it for the detail's Plan left.
  const spent=()=>({state:'read',sentence:'',planLimits:true,checkedAt:now,accounts:[{tool:'opencode',state:'signed_in',method:'subscription',account:'me@example.test',plan:'go',limitsState:'read',limitsAt:now,limits:[{kind:'week',usedPercent:100,resetsAt:now+2*3600000}]}]})
  quota.routes['/api/v2/machines/a1/accounts']=spent
@@ -165,7 +165,7 @@ try{
  // On a phone the Factory list item itself carries both actions, with no sideways scroll.
  const small=fixture(),sw=await openWorkspace(browser,{width:390,height:844,touch:true,routes:small.routes})
  small.session.chatStatus='error'
- small.outcome.sessions[0].stages[0].nextUsageBackup='OpenCode (paid/backup)'
+ small.outcome.sessions[0].stages[0].nextUsageBackup='OpenCode (paid/backup)';small.outcome.sessions[0].stages[0].nextUsageBackupState='available'
  await sw.page.addInitScript(()=>{window.EventSource=class{addEventListener(){}close(){}}})
  try {
   const page=sw.page

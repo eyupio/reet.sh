@@ -829,7 +829,7 @@ the outcome it serves (or the start of its own goal), anything waiting on you in
 a highlighted line, the latest Gaffer report, and its review budget and deadline.
 Expand **Review & evidence** for the full agreed goal, the full saved report, when
 worker evidence was observed and the review finished, reported usage and the last
-goal instruction. Those times stay separate from when the floor was read. **Handed to worker** confirms
+goal instruction. Those times stay separate from when the floor was read. **Accepted by the worker, not completed** confirms
 handoff, not completion. Uncertain or blocked delivery needs your review; a model's
 PR/check report still needs verification in the working conversation.
 

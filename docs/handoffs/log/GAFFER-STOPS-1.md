@@ -18,7 +18,7 @@ session; the shared entry rule in `whatWaits.ts`; receipts for worker instructio
   offered; absent reads "saved backup" and "not verified". A goal with a worker approval is never a usage-limit card.
 - An uncertain, blocked or removed receipt gives the Home entry a cause, a chip and an evidence line (`whatWaits.ts`),
   and the floor card a problem callout with **Check delivery** (re-reads the goal overview; `aria-disabled`, not
-  `disabled`, so focus stays). "Handed to worker" is now "Accepted by the worker, not completed".
+  `disabled`, so focus stays). A read that fails or is overtaken says "Delivery could not be checked. Nothing was sent." and never "Receipt read again". "Handed to worker" is now "Accepted by the worker, not completed".
 
 **Checked**: `go test ./internal/gaffer ./internal/store`; `web` `npm run check`; `tests/gaffer-stops.e2e.mjs` (fixture
 APIs only) at 1280 light and 390 dark, red on the old build and green on the new; the existing Factory decision,

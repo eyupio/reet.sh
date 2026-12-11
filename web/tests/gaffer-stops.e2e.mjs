@@ -191,9 +191,9 @@ try{
  // (h) In the session: Check delivery reads the saved receipt again and sends nothing; accepted is never completed.
  {const f=deliveryFixture('uncertain'),w=await openWorkspace(browser,{width:390,height:844,touch:true,theme:'dark',routes:f.routes})
   const writes=[];w.page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/')&&r.method()!=='GET')writes.push(`${r.method()} ${new URL(r.url()).pathname}`)})
-  let reads=0,state='uncertain'
+  let reads=0,state='uncertain',failing=false
   const goals=f.routes['/api/v2/gaffer/goals']
-  f.routes['/api/v2/gaffer/goals']=request=>{reads++;const view=goals(request);view.goals[0].delivery={...f.delivery,state};view.goals[0].attention=state!=='sent';return view}
+  f.routes['/api/v2/gaffer/goals']=request=>{reads++;if(failing)return {status:500,json:{error:'down'}};const view=goals(request);view.goals[0].delivery={...f.delivery,state};view.goals[0].attention=state!=='sent';return view}
   try{
    await open(w,'/');await w.page.getByRole('button',{name:'Ask Gaffer',exact:true}).click()
    const chat=w.page.getByRole('dialog',{name:'Gaffer',exact:true})
@@ -209,6 +209,11 @@ try{
    await expect.poll(()=>reads).toBeGreaterThan(before)
    await expect(overview.getByRole('status').filter({hasText:'Receipt read again'})).toContainText('Nothing was sent.')
    await expect(check).toBeFocused()
+   // A read that fails is not reported as a fresh read of the receipt.
+   failing=true;await check.press('Enter')
+   await expect(overview.getByRole('status').filter({hasText:'could not be checked'})).toContainText('Nothing was sent.')
+   await expect(overview.getByText('Receipt read again')).toHaveCount(0)
+   failing=false
    // The worker took it: the receipt now says accepted, which is not completed.
    state='sent';await check.press('Enter')
    await expect(overview).toContainText('Accepted by the worker, not completed')

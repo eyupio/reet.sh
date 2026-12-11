@@ -80,9 +80,10 @@
   async function checkDelivery(row:GafferGoalOverview) {
     if(checking)return
     checking=true;checked=null
-    await load(true)
+    const read=await load(true)
     const now=view?.goals.find(item=>item.goal.conversationId===row.goal.conversationId)
-    checked={id:row.goal.conversationId,text:`Receipt read again at ${formatWhen(Date.now(),timeZone,dateFormat)}.${now?.delivery?` It says: ${deliveryLabel(now.delivery.state)}.`:''} Nothing was sent.`}
+    // A read that failed or was overtaken leaves the old receipt on screen: say so rather than stamp it as fresh.
+    checked={id:row.goal.conversationId,text:!read?'Delivery could not be checked. Nothing was sent.':`Receipt read again at ${formatWhen(Date.now(),timeZone,dateFormat)}.${now?.delivery?` It says: ${deliveryLabel(now.delivery.state)}.`:''} Nothing was sent.`}
     checking=false
     await tick()
     // The button goes once the receipt is no longer a stop: focus moves to the card, not to the page.
@@ -90,8 +91,9 @@
     if(!card?.querySelector('[data-check-delivery]'))card?.querySelector<HTMLElement>('h3')?.focus({preventScroll:true})
   }
 
-  async function load(fresh=false) {
-    if(reading&&!fresh)return
+  // Resolves true only when this read replaced the overview.
+  async function load(fresh=false):Promise<boolean> {
+    if(reading&&!fresh)return false
     reading=true;controller?.abort();controller=new AbortController()
     const current=controller,mine=++epoch
     try {
@@ -102,12 +104,13 @@
         inline?Promise.resolve(null):listGafferOutcomes(current.signal).catch(()=>null),
         terminalSessions(current.signal).then(list=>({list,error:''}),e=>({list:null,error:e instanceof Error?e.message:'Running sessions could not be read.'})),
       ])
-      if(mine!==epoch)return
+      if(mine!==epoch)return false
       view=next;error=''
       if(found.list)sessions=found.list
       if(owned)records=owned
       sessionsError=current.signal.aborted?'':found.error
-    } catch(e) { if(mine===epoch&&!current.signal.aborted)error=onerror(e) }
+      return true
+    } catch(e) { if(mine===epoch&&!current.signal.aborted)error=onerror(e); return false }
     finally { if(mine===epoch){reading=false;loading=false} }
   }
   onMount(()=>{

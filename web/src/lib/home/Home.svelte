@@ -135,9 +135,9 @@
   let factoryRecords = $state<Outcome[]>([])
   // The skills New on a machine: one Waiting for you entry opens their review on the Skills page.
   let newSkills = $state<NewSkill[]>([])
-  // The desks, read with the rest: a session on a desk is left out of Continue working, the board and the head's count of
-  // open sessions; it waits for you only while it holds an approval or a question (whatWaits). A failed read keeps the
-  // desks last read, called last known; until one has been read, no session counts as a desk session.
+  // The desks, read with the rest for their names and counts: a session on a desk is left out of Continue working, the
+  // board and the head's count of open sessions, and never waits for you there (whatWaits). The listing itself marks a
+  // desk session, so a failed read cannot let one back in; it keeps the desks last read, called last known.
   let desks = $state<DeskRef[] | undefined>(), desksFailed = $state(false)
   // The desk last opened in this browser, as the Desks page keeps it: the one signal of where the person was working.
   // svelte-ignore state_referenced_locally
@@ -750,7 +750,7 @@
             {#if liveDesks.length}
               <ul>{#each liveDesks.slice(0, 3) as d (d.id)}<li><a href={`/desks/${encodeURIComponent(d.id)}`}>{d.name}</a> <span>{d.live} {d.live === 1 ? 'shell' : 'shells'} running{desksFailed ? ', last known' : ''}</span></li>{/each}</ul>
               {#if liveDesks.length > 3}<a class="all-desks" href="/desks">All {liveDesks.length} desks</a>{/if}
-            {:else}<p>Your Desks could not be read just now, so their shells are listed below as ordinary sessions.</p>{/if}
+            {:else}<p>Your Desks could not be read just now.</p>{/if}
           </section>
         {/if}
         {#if scope}<p class="continue-scope">{scopeName} <button type="button" class="btn" onclick={() => (scope = null)}>Show all projects</button></p>{/if}

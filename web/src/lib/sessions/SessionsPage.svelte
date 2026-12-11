@@ -61,7 +61,7 @@
 
   let sessions = $state<TerminalSession[] | undefined>()
   // The desks, read with the sessions: a session on a desk leaves this page, as it leaves Home's lists, whatever its state.
-  // A failed read keeps the last list (no problem line): without desks every session shows.
+  // A failed read keeps the last list (no problem line); the listing's own onDesk mark still keeps desk sessions out.
   let desks = $state<DeskRef[] | undefined>()
   // Which sessions are part of a Factory pipeline, read with the sessions so a stage the Factory has finished with can
   // leave the list: its pipeline is the item that says what became of it. A failed read keeps the last map.
@@ -167,7 +167,7 @@
       if (g.status === 'fulfilled') { projectGroups = g.value; groupsFailed = false } else groupsFailed = projectGroups === undefined
       // A health read that fails keeps the last one: the offline sentences stay as last known.
       if (h.status === 'fulfilled') health = h.value.machines ?? []
-      // A desk read that fails keeps the last list and says nothing: without desks every session shows, as before desks.
+      // A desk read that fails keeps the last list and says nothing; the listing's mark still keeps desk sessions out.
       if (d.status === 'fulfilled') desks = d.value
       // A Factory read that fails keeps the last map and, like the desks, never adds a problem line: with nothing read
       // every session shows. An account without Gaffer is not a failure.

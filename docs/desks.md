@@ -446,7 +446,8 @@ Templates count towards the 50 desks.
   its planning board, its count of open sessions, **Waiting for you**, the bell or the tab title, and not in the Sessions
   page or its session panel; the desk is where you see it and recover it, even when it needs you (an approval, a
   question, a failure, work to review). A template's sessions do not count, and a Factory pipeline's session shows as
-  its pipeline. If the desks cannot be read, Home and Sessions show every session as they would without desks.
+  its pipeline. The session listing marks a desk session, so a desk list that cannot be read does not let one back on
+  to Home or Sessions; the desk is still where it is seen.
 
 A session can be in only one pane across all your desks.
 

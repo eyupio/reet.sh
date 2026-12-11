@@ -26,7 +26,8 @@
   // The branch-prune plan dialog for one repository project, and the menu button that opened it.
   let pruning = $state<FolderProject | null>(null), pruneOpener = $state<HTMLElement | undefined>()
   let menu = $state<{ project: FolderProject; x: number; y: number } | null>(null), menuEl = $state<HTMLElement>(), opener: HTMLElement | undefined
-  const running = $derived(projectRunning(sessions))
+  // A desk session is counted on its desk, not in a project here.
+  const running = $derived(projectRunning(sessions.filter(s => !s.onDesk)))
   // Built once here so the component's markup carries no literal that looks like a colour.
   const addMachine = '/machines' + '#' + 'add-machine'
   const hostOf = (project: FolderProject) => hostLabel(project.host, machines, project.machine || 'machine not enrolled')

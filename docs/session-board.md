@@ -38,8 +38,8 @@ session panel leave them out too, whatever state they are in. A Factory
 pipeline's stage in hand is listed, marked with
 its stage; the stages the Factory has finished with are left out, because the
 pipeline on the Factory page is the item that says what became of them. If the
-desks or the Factory cannot be read, Home and Sessions show every session as they
-would without them.
+desks or the Factory cannot be read, Home and Sessions show the sessions they
+could not rule out; a session the listing marks as on a desk stays out anyway.
 
 Two more sections sit under it and start closed: **Factory, working without you**
 (the pipelines that are running by themselves, each a link to its place on the

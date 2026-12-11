@@ -495,3 +495,23 @@ func TestDeskSessionsOldKeyRebuilt(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The session listing marks a session held by a desk, so Home, Sessions and the session panel can leave it out without
+// reading the desks again.
+func TestTerminalListingMarksDeskSession(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	on := createTerminal(t, s, uid, a, c)
+	off := createTerminal(t, s, uid, a, c)
+	mustDesk(t, s, uid, Desk{Name: "A", Doc: deskDoc(a.ID, on.ID)})
+	list, err := s.TerminalSessionsForListing(uid, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := map[string]bool{}
+	for _, session := range list {
+		marked[session.ID] = session.OnDesk
+	}
+	if !marked[on.ID] || marked[off.ID] {
+		t.Fatalf("marked: %v", marked)
+	}
+}

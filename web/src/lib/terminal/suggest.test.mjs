@@ -58,7 +58,7 @@ test('Ctrl+U and Ctrl+C clear the line, Tab stops tracking, escapes leave it alo
 })
 
 test('echo matches only the ordinary screen and only when the line is shown at the cursor', () => {
-  const term = (rows, type = 'normal') => ({ buffer: { active: { type, cursorY: rows.length - 1, getLine: row => rows[row] === undefined ? undefined : { translateToString: trim => trim ? rows[row].replace(/\s+$/, '') : rows[row] } } } })
+  const term = (rows, type = 'normal', cursorX = rows[rows.length - 1]?.replace(/\s+$/, '').length ?? 0, baseY = 0) => ({ buffer: { active: { type, baseY, cursorX, cursorY: rows.length - 1, getLine: row => rows[row] === undefined ? undefined : { translateToString: trim => trim ? rows[row].replace(/\s+$/, '') : rows[row] } } } })
   assert.equal(echoMatches(term(['dev@studio:~$ git sta']), 'git sta'), true)
   assert.equal(echoMatches(term(['dev@studio:~$ ']), 'git sta'), false)
   assert.equal(echoMatches(term(['Password: ']), 'secret'), false)
@@ -66,10 +66,19 @@ test('echo matches only the ordinary screen and only when the line is shown at t
   assert.equal(echoMatches(term(['dev@studio:~$ vim'], 'alternate'), 'vim'), false)
   assert.equal(echoMatches(null, 'git sta'), false)
   assert.equal(echoMatches(term(['dev@studio:~$ git sta']), ''), false)
+  // The cursor moved back into the echoed line: accepting would insert mid-line.
+  assert.equal(echoMatches(term(['dev@studio:~$ git sta'], 'normal', 17), 'git sta'), false)
 })
 
 test('a wrapped line still matches across rows', () => {
   const rows = ['dev@studio:~$ a-very-long-command-that-wraps-', 'and-finishes']
-  const term = { buffer: { active: { type: 'normal', cursorY: 1, getLine: row => ({ translateToString: () => rows[row] }) } } }
+  const term = { buffer: { active: { type: 'normal', baseY: 0, cursorX: rows[1].length, cursorY: 1, getLine: row => ({ translateToString: () => rows[row] }) } } }
   assert.equal(echoMatches(term, 'a-very-long-command-that-wraps-and-finishes'), true)
+})
+
+test('scrollback does not hide the echoed line at the cursor', () => {
+  const rows = ['old output', 'dev@studio:~$ git sta']
+  // Cursor row is the second line of a buffer scrolled by five rows.
+  const term = { buffer: { active: { type: 'normal', baseY: 5, cursorX: rows[1].length, cursorY: 1, getLine: row => ({ translateToString: () => rows[row - 5] }) } } }
+  assert.equal(echoMatches(term, 'git sta'), true)
 })

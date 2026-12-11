@@ -518,7 +518,7 @@
   function trackInput(value:string){
     const {line,submitted}=lineAfterInput(typedLine,value)
     typedLine=line
-    if(submitted)paneCommands=[submitted,...paneCommands.filter(command=>command!==submitted)].slice(0,50)
+    if(submitted&&echoMatches(terminal,submitted))paneCommands=[submitted,...paneCommands.filter(command=>command!==submitted)].slice(0,50)
     suggestionDismissed=false;activeSuggestion=-1
     if(submitted)suggestionVisible=false
     if(suggestionVisible)return

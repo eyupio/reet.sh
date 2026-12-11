@@ -269,3 +269,16 @@ func setStageMode(t *testing.T, r *outcomeRig, id, key string, at int, mode stri
 	}
 	return o, notSwitched, err
 }
+
+// Found in review: the pipeline is past verify when a delivery is decided, so
+// the verify stage's own mode decides who takes it, not the stage after it.
+func TestADeliveryFollowsTheVerifyStagesMode(t *testing.T) {
+	piece := store.GafferOutcomeSession{Stage: 2, Stages: []store.GafferOutcomeStage{{Kind: "code"}, {Kind: "verify", Mode: "ask"}, {Kind: "merge", Mode: "yolo"}}}
+	if deliveryAutomation(store.GafferOutcome{Automation: true}, piece) {
+		t.Fatal("a verify stage set to ask had its delivery decided by Gaffer")
+	}
+	piece.Stages[1].Mode, piece.Stages[2].Mode = "yolo", "ask"
+	if !deliveryAutomation(store.GafferOutcome{}, piece) {
+		t.Fatal("a verify stage on YOLO left its delivery to the person")
+	}
+}

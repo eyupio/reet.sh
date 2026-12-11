@@ -399,7 +399,7 @@ func (s *Service) applyDecision(ctx context.Context, uid int64, id string, piece
 		return err
 	}
 	moved := errors.New("The pipeline moved while Gaffer was deciding, so nothing was changed.")
-	if !pieceAutomation(o, piece) || o.ArchivedAt > 0 || o.State == "stopped" {
+	if o.ArchivedAt > 0 || o.State == "stopped" {
 		return errors.New("The decisions were taken back or the outcome was stopped while Gaffer was deciding, so nothing was changed.")
 	}
 	var now *store.GafferOutcomeSession
@@ -410,6 +410,9 @@ func (s *Service) applyDecision(ctx context.Context, uid int64, id string, piece
 	}
 	if now == nil || now.State != "following" || now.Stage != piece.Stage || now.ConversationID != piece.ConversationID {
 		return moved
+	}
+	if !pieceAutomation(o, *now) {
+		return errors.New("The decisions were taken back or the outcome was stopped while Gaffer was deciding, so nothing was changed.")
 	}
 	resume := func() error {
 		v, err := s.Goal(uid, piece.ConversationID)
@@ -591,6 +594,17 @@ func pieceAutomation(o store.GafferOutcome, piece store.GafferOutcomeSession) bo
 		return stageAutomation(o, piece.Stages[piece.Stage])
 	}
 	return o.Automation
+}
+
+// deliveryAutomation is whether Gaffer decides a delivery: by the mode of the
+// verify stage that gave the evidence, since the pipeline has moved past it.
+func deliveryAutomation(o store.GafferOutcome, piece store.GafferOutcomeSession) bool {
+	for i := min(piece.Stage, len(piece.Stages)-1); i >= 0; i-- {
+		if piece.Stages[i].Kind == "verify" {
+			return stageAutomation(o, piece.Stages[i])
+		}
+	}
+	return pieceAutomation(o, piece)
 }
 
 // SetStageMode gives one stage of a pipeline its own mode: "yolo" (its agent

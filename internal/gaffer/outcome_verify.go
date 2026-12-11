@@ -49,7 +49,7 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 			return false
 		})
 	}
-	if !pieceAutomation(o, item) {
+	if !deliveryAutomation(o, item) {
 		leave("Delivery review. The verify stage has finished, but this outcome is set to You decide, so the delivery waits for you. Nothing merges until you accept it.")
 		return
 	}

@@ -131,6 +131,28 @@ func TestQuietControllerFlagsThePerson(t *testing.T) {
 	}
 }
 
+// A goal brought to the person because its controller went quiet stays with
+// them on later looks: the progress the controller has not judged does not
+// release it.
+func TestQuietControllerGoalStaysStopped(t *testing.T) {
+	s, st, p, g, o, _, log, _ := controlledFixture(t)
+	if _, err := st.UpdateGafferOutcomeFor(p.UserID, o.ID, o.Revision, func(o *store.GafferOutcome) bool {
+		o.Sessions[0].ControllerWait = time.Now().Add(-31 * time.Minute).UnixMilli()
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	workerProgress(t, st, g, 1)
+	for pass := 0; pass < 3; pass++ {
+		if row := review(t, s, st, g); row.State != "needs_user" {
+			t.Fatalf("pass %d: %+v", pass, row)
+		}
+	}
+	if log.count("gaffer-goal-released") != 0 || log.count("gaffer-goal-needs-you") != 1 {
+		t.Fatalf("flapped: %v", log.lines())
+	}
+}
+
 // A controlling connection that can no longer control hands the outcome back
 // to the person, and its stage stops as an uncontrolled one would.
 func TestLostControllerFallsBackToYou(t *testing.T) {

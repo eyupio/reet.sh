@@ -220,3 +220,34 @@ func TestControllerReadsDoNotChurnTheRevision(t *testing.T) {
 		t.Fatalf("revision %d -> %d", first.Revision, second.Revision)
 	}
 }
+
+// Gaffer does not review a stage its controller decides, so the stage in hand
+// has no handover yet: its read gives the controller the agent's latest reply
+// to judge instead.
+func TestControllerHandoverReadGivesTheAgentsReply(t *testing.T) {
+	t.Parallel()
+	s, uid, write, o := controlledRecord(t)
+	session := strings.Repeat("7", 32)
+	o, err := s.st.UpdateGafferOutcomeFor(uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool { o.Sessions[0].SessionID = session; return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, event := range []string{`{"kind":"user","text":"Do it."}`, `{"kind":"agent","messageId":"m1","text":"Tests pass; "}`, `{"kind":"agent","messageId":"m1","text":"PR is open."}`} {
+		if err = s.st.AppendTerminalChatEventFor(uid, session, int64(i+1), time.Now().UnixMilli(), []byte(event)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := map[string]any{"outcome_id": o.ID, "pipeline": "a", "handover_stage": "code"}
+	got, err := s.executeMCPFactory(context.Background(), write, "reet_get_factory_outcome", read)
+	if reply, _ := got["agent_reply"].(map[string]any); err != nil || reply["text"] != "Tests pass; PR is open." {
+		t.Fatalf("read: %v %v", got, err)
+	}
+	// A stage that does not wait on the controller is Gaffer's to review: no reply is given.
+	o, _ = s.st.GafferOutcomeFor(uid, o.ID)
+	if _, err = s.st.UpdateGafferOutcomeFor(uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool { o.Sessions[0].ControllerNote = ""; return true }); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.executeMCPFactory(context.Background(), write, "reet_get_factory_outcome", read); err != nil || got["agent_reply"] != nil {
+		t.Fatalf("uncontrolled read: %v %v", got, err)
+	}
+}

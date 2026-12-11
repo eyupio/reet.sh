@@ -8,16 +8,20 @@ Call `reet_list_events` with `source=gaffer` and the `after` cursor from your la
 cursor it returns. Do not poll `reet_list_factory` or `reet_get_factory_outcome` to see what changed: read an outcome
 only when an event names it.
 
-The event you act on is `gaffer-goal-controller`. It arrives when a stage starts waiting on you. Other events are
+The event you act on is `gaffer-goal-controller`. It arrives when a stage starts waiting on you. If the connection may
+answer stage agents and decide deliveries, also act on `gaffer-goal-held` (a stage agent waits for an approval or an
+answer) and `gaffer-pipeline-waiting-delivery` (a delivery waits for a decision) for your outcome. Other events are
 news: note them, and carry on.
 
 ## Read the pipeline
 
 1. `reet_get_factory_outcome` with `outcome_id` and `pipeline`. The pipeline's `needs_controller` says why it waits.
-2. `reet_get_factory_outcome` with `pipeline` and `handover_stage`, the stage in hand: its whole handover, which a read
-   of the outcome clips.
+2. `reet_get_factory_outcome` with `pipeline` and `handover_stage`, the stage in hand. While the stage waits on you it
+   has no handover yet: `agent_reply` is the working agent's latest reply (its end, if `start_omitted`). Earlier
+   stages' handovers come whole, where a read of the outcome clips them.
 
-Judge the handover against the pipeline's brief and criteria, not against how much the agent wrote.
+Judge the agent's reply and the handovers against the pipeline's brief and criteria, not against how much the agent
+wrote.
 
 ## Do exactly one thing
 
@@ -45,8 +49,8 @@ Judge the handover against the pipeline's brief and criteria, not against how mu
   run on a different agent.
 - Pass `confirm: true` for the others on your own outcome only.
 
-If an agent waits for an answer, or a delivery waits for a decision, use `reet_answer_pipeline_agent` or
-`reet_decide_delivery` only if the connection may. Otherwise leave it, and say in your reply that it waits for the
+If an agent waits for an answer, or a delivery waits for a decision, use `reet_answer_pipeline_agent` (with what the
+pipeline's `waiting` shows) or `reet_decide_delivery` (with its `delivery_review`) only if the connection may. Otherwise leave it, and say in your reply that it waits for the
 person.
 
 ## Time and the person

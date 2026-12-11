@@ -518,6 +518,13 @@ func (s *Service) reviewGoal(ctx context.Context, g store.GafferGoal) {
 		}
 	}
 	if g.State == "needs_user" {
+		if controlled && strings.HasSuffix(g.Note, controllerQuietNote) {
+			// Only the controller acting, or the person taking control, ends this stop: progress it has not judged is not a release.
+			if ctx.Err() == nil {
+				_ = s.store.DeferGafferGoal(g, time.Now().Add(heldGoalRecheck).UnixMilli())
+			}
+			return
+		}
 		s.reviewStoppedGoal(ctx, g)
 		return
 	}

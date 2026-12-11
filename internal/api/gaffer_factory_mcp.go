@@ -734,6 +734,14 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 			}
 			// The parts of a split stage share its name, so each part's note is given.
 			notes, left, cut := []map[string]any{}, mcpResponseLimit-2000, false
+			out := map[string]any{"outcome_id": o.ID, "pipeline": key}
+			// Gaffer does not review a controlled stage, and an open stage has no handover yet: the controller judges the agent's own reply.
+			if piece := o.Sessions[0]; piece.ControllerNote != "" && piece.SessionID != "" && piece.Stage < len(piece.Stages) && piece.Stages[piece.Stage].Label() == named {
+				if r, err := s.gafferProviders.LatestReply(uid, piece.SessionID); err == nil && r != nil {
+					out["agent_reply"] = map[string]any{"text": r.Text, "at": r.At, "start_omitted": r.StartOmitted}
+					left -= len(r.Text)
+				}
+			}
 			for _, stage := range o.Sessions[0].Stages {
 				if stage.Label() != named || stage.Summary == "" {
 					continue
@@ -749,7 +757,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 				}
 				notes = append(notes, note)
 			}
-			out := map[string]any{"outcome_id": o.ID, "pipeline": key, "handovers": notes}
+			out["handovers"] = notes
 			if cut {
 				out["truncated"] = true
 			}

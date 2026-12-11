@@ -18,6 +18,11 @@ What changed.
   with no call from the controller the pipeline goes to Waiting for you with **Take control** and **Copy controller
   prompt**; the agent keeps the seat until the person takes it. A revoked, paused, expired or read-only connection
   drops control.
+- Gaffer does not review a controlled stage, so `handover_stage` on the stage in hand of a pipeline waiting on its
+  controller adds `agent_reply`, the working agent's latest reply. A goal brought to the person because its controller
+  went quiet stays with them until the controller acts or the person takes control; unjudged progress does not
+  release it. `loop.md` also wakes on `gaffer-goal-held` and `gaffer-pipeline-waiting-delivery` for a connection that
+  may answer and decide.
 - **Take control** in the Factory page (**I'll decide** or **Gaffer decides**). YOLO is refused while an agent controls
   the outcome ("Take control first: your agent controls this outcome.").
 - Builtin skill `factory-controller` (`SKILL.md`, `loop.md`), served at `/eyupio/factory-controller`.

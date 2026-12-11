@@ -275,7 +275,9 @@ Seven tools read the Factory for any connection on a writer account. Two are des
   characters): `pipeline`, a key from `reet_list_factory`, reads one of them.
   `handover_stage`, with `pipeline`, reads that one stage's whole handover instead of the outcome: `handovers` has
   the note of the stage, or of each part of a split stage, and `truncated: true` if a reply cannot hold all of it.
-  It needs management scope, as the clipped notes do.
+  It needs management scope, as the clipped notes do. For the stage in hand of a pipeline with `needs_controller`,
+  which has no handover yet, `agent_reply` is the working agent's latest reply (`text`, `at`, and `start_omitted` when
+  only its last 9 KiB is given), since Gaffer does not review a stage its controller decides.
   The outcome's `objective` is clipped to 200 characters unless `full_objective` is true.
   The outcome carries `progress`, `needs_you` and `read_at`, and each pipeline `needs`, as the list does.
   A management connection is also shown what a pipeline waits on you for.

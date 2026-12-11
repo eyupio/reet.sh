@@ -141,6 +141,10 @@ export function eventLabel(e: Event): string {
     case 'gaffer-pipeline-stopped': return `A pipeline stopped${d.stage ? ` at its ${d.stage} stage` : ''}${d.reason ? `: ${d.reason}` : ''}`
     case 'gaffer-pipeline-moved-on': return 'Moved a pipeline to its next stage'
     case 'gaffer-goal-needs-you': return `A goal needs you${d.stage ? ` (${d.stage} stage)` : ''}${d.reason ? `: ${d.reason}` : ''}`
+    // The note names the agent first: "Night agent is up: …".
+    case 'gaffer-goal-controller': { const [who, why] = String(d.reason ?? '').split(/ is up: (.*)/s); return `Waiting on ${why !== undefined && who ? who : 'your agent'}${d.stage ? ` (${d.stage} stage)` : ''}${why ? `: ${why}` : ''}` }
+    case 'gaffer-outcome-controller-lost': return `Your agent can no longer control an outcome${d.reason ? `: ${d.reason}` : ''}`
+    case 'gaffer-outcome-controller-taken': return 'You took an outcome back from your agent'
     case 'gaffer-goal-held': return `Gaffer is waiting${d.stage ? ` at the ${d.stage} stage` : ''} while the agent waits for your answer`
     case 'gaffer-goal-released': return `Gaffer is following again${d.stage ? ` (${d.stage} stage)` : ''} now the agent has its answer`
     case 'gaffer-goal-limit': return `A goal ran out of budget${d.stage ? ` (${d.stage} stage)` : ''}${d.reason ? `: ${d.reason}` : ''}`

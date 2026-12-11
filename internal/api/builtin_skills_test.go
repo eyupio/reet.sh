@@ -114,7 +114,7 @@ func TestIntegrationSkillListsBuiltins(t *testing.T) {
 	}
 	entry := contractTopic(t, "SKILL.md")
 	for _, e := range entries {
-		if e.Name() != "factory-contract" && !strings.Contains(entry, e.Name()) {
+		if e.Name() != "factory-contract" && e.Name() != "factory-controller" && !strings.Contains(entry, e.Name()) {
 			t.Errorf("SKILL.md does not name %s", e.Name())
 		}
 	}
@@ -205,6 +205,25 @@ func TestIntegrationSkillEveryCrewAndTierExampleParses(t *testing.T) {
 	for _, key := range []string{"crew", "tiers", "tier", "backups", "reasons"} {
 		if seen[key] == 0 {
 			t.Errorf("no %s example was found in the topics: %v", key, seen)
+		}
+	}
+}
+
+func TestFactoryControllerSkillIsServed(t *testing.T) {
+	srv := newAccountsSrv(t, "")
+	base := "/eyupio/factory-controller/.well-known/agent-skills/factory-controller/"
+	code, body := do(t, srv, "GET", base+"SKILL.md", "")
+	if code != 200 {
+		t.Fatalf("SKILL.md: %d", code)
+	}
+	for _, want := range []string{"name: factory-controller", "control: true", "reet_list_events", "gaffer-goal-controller"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("SKILL.md lacks %q", want)
+		}
+	}
+	for _, m := range topicLink.FindAllStringSubmatch(body, -1) {
+		if code, _ := do(t, srv, "GET", base+m[1], ""); code != 200 {
+			t.Errorf("%s links %s: %d", "SKILL.md", m[1], code)
 		}
 	}
 }

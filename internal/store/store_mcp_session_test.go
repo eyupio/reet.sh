@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +74,7 @@ func TestASessionConnectionLivesWithItsSession(t *testing.T) {
 		"merges":    func() error { return s.SetMCPConnectionApproveMerges(uid, conn.ID, true) },
 		"crew":      func() error { return s.SetMCPConnectionChooseCrew(uid, conn.ID, true) },
 		"decisions": func() error { return s.SetMCPConnectionFactoryDecisions(uid, conn.ID, true) },
+		"control":   func() error { return s.SetMCPConnectionControlFactory(uid, conn.ID, true) },
 		"rotate":    func() error { return s.RotateMCPConnection(uid, conn.ID, "other-hash") },
 	} {
 		if err := change(); err == nil {
@@ -98,5 +100,11 @@ func TestASessionConnectionLivesWithItsSession(t *testing.T) {
 	var revoked int64
 	if err := s.db.QueryRow(`SELECT revoked_at FROM mcp_connections WHERE id=?`, conn.ID).Scan(&revoked); err != nil || revoked == 0 {
 		t.Fatalf("not revoked at the session's end: %d %v", revoked, err)
+	}
+	if got, err := s.MCPConnectionFor(uid, conn.ID); err != nil || got.RevokedAt != revoked || got.Kind != "session" {
+		t.Fatalf("a revoked session connection reads as %+v %v", got, err)
+	}
+	if _, err := s.MCPConnectionFor(uid+1, conn.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another account's connection: %v", err)
 	}
 }

@@ -197,11 +197,11 @@ func TestMovingAPartOnTwiceDoesNotCloseTheNextPart(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
-	if _, err := r.s.MovePipelinePartOn(r.p.UserID, created.ID, "a", "code", "Ledger query"); err != nil {
+	if _, err := r.s.MovePipelinePartOn(r.p.UserID, created.ID, "a", "code", "Ledger query", "", 0); err != nil {
 		t.Fatal(err)
 	}
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 1 })
-	if _, err := r.s.MovePipelinePartOn(r.p.UserID, created.ID, "a", "code", "Ledger query"); err == nil || !strings.Contains(err.Error(), "already left") {
+	if _, err := r.s.MovePipelinePartOn(r.p.UserID, created.ID, "a", "code", "Ledger query", "", 0); err == nil || !strings.Contains(err.Error(), "already left") {
 		t.Fatalf("the same move asked again: %v", err)
 	}
 	if now := mustOutcome(t, r, created.ID).Sessions[0]; now.Stage != 1 || now.Stages[1].State == "done" {

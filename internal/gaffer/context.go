@@ -262,9 +262,9 @@ type ContextReply struct {
 	StartOmitted bool   `json:"startOmitted,omitempty"`
 }
 
-// latestReply reads the reply. It needs history and text sharing, like the
+// LatestReply reads the reply. It needs history and text sharing, like the
 // event text it repeats at greater length.
-func (s *Service) latestReply(uid int64, session string) (*ContextReply, error) {
+func (s *Service) LatestReply(uid int64, session string) (*ContextReply, error) {
 	// Twice what is kept is read, so a credential the read's own start cut in two is outside the kept end.
 	parts, first, last, at, more, err := s.store.ContextLatestReplyFor(uid, session, 2*MaxLatestReplyBytes)
 	if err != nil || len(parts) == 0 {
@@ -420,7 +420,7 @@ func (s *Service) contextSnapshot(uid int64, session string, flags store.Context
 		}
 		x.History = h
 		if flags.Text {
-			if x.LatestReply, err = s.latestReply(uid, session); err != nil {
+			if x.LatestReply, err = s.LatestReply(uid, session); err != nil {
 				return x, err
 			}
 		}

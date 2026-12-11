@@ -55,6 +55,8 @@ var lockDecisions = map[string]struct {
 	"accounts":            {false, &terminalproto.Accounts{}},
 	"upload":              {false, &terminalproto.Upload{}},
 	"models":              {false, &terminalproto.Models{}},
+	"disk_cleanup":        {false, &terminalproto.DiskCleanup{}},
+	"disk_cleanup_result": {false, &terminalproto.DiskCleanupResult{}},
 	"software_apply":      {false, &terminalproto.SoftwareApply{}},
 	"setup_fleet":         {false, &terminalproto.SetupFleet{}},
 	"acp_prompt":          {false, &terminalproto.ACPPrompt{}},

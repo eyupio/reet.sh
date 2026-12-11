@@ -90,6 +90,7 @@ type AgentConfig struct {
 	modelsAllowed      bool
 	software           bool
 	softwareApply      bool
+	diskCleanup        bool
 	setupRead          bool
 	setupApply         bool
 	setupRollback      bool
@@ -599,6 +600,11 @@ func gateMachineRequests(cfg AgentConfig, control func(context.Context, terminal
 			return send(ctx, m)
 		}
 		switch m.Body.(type) {
+		case *terminalproto.DiskCleanup:
+			if cfg.diskCleanup && !currentCapabilities(cfg).DiskCleanup {
+				m.Body = terminalproto.DiskCleanupResult{State: "denied"}
+				return send(ctx, m)
+			}
 		case *terminalproto.Browse:
 			if cfg.browse && !currentCapabilities(cfg).Browse {
 				m.Body = terminalproto.BrowseResult{Reason: terminalproto.BrowseOff}
@@ -790,6 +796,11 @@ const terminalQueueSize = 64
 // protocol error, as the dispatcher would treat it, and false is returned.
 func unavailable(m terminalproto.Message, features string) (terminalproto.Message, bool) {
 	switch m.Body.(type) {
+	case *terminalproto.DiskCleanup:
+		if !terminalproto.ParseFeatures(features).Has(terminalproto.DiskCleanupFeature) {
+			return m, false
+		}
+		m.Body = terminalproto.DiskCleanupResult{State: "busy"}
 	case *terminalproto.WorktreeStatus, *terminalproto.WorktreeRemove:
 		m.Body = terminalproto.WorktreeResult{Code: terminalproto.Unavailable}
 	case *terminalproto.Browse:
@@ -1162,6 +1173,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.modelsRefresh = terminalproto.SupportsModelsRefresh(advertised) && cfg.models
 	cfg.software = terminalproto.SupportsSoftware(advertised)
 	cfg.softwareApply = terminalproto.SupportsSoftwareApply(advertised)
+	cfg.diskCleanup = cfg.softwareApply && runtime.GOOS == "linux" && runtime.GOARCH == "amd64" && terminalproto.ParseFeatures(advertised).Has(terminalproto.DiskCleanupFeature)
 	cfg.mirrorFirst = cfg.softwareApply && terminalproto.SupportsSoftwareMirrorFirst(advertised)
 	features := terminalproto.ParseFeatures(advertised)
 	cfg.setupRead = features.Has(terminalproto.SetupReadFeature)
@@ -1232,6 +1244,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	var features []string
 	// The dispatcher serves a software apply only for a connection that lists this, and the machine had negotiated it without ever
 	// listing it, so every real apply was refused as invalid.
+	if cfg.diskCleanup {
+		features = append(features, terminalproto.DiskCleanupFeature)
+	}
 	if cfg.softwareApply {
 		features = append(features, terminalproto.SoftwareApplyFeature)
 	}
@@ -1726,6 +1741,7 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		AgentAccounts: cfg.agentAccounts && control && enabled,
 		Software:      software,
 		SoftwareApply: cfg.softwareApply && control && enabled,
+		DiskCleanup:   cfg.diskCleanup && control && enabled,
 		// A setup copy reads and writes files as a terminal could, so each
 		// step follows terminal access; writing also needs allow-apply,
 		// which the machine checks per request.

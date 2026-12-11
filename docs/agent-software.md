@@ -228,3 +228,12 @@ dialog; remove additionally needs the machine's name typed. Activity records a
   not its full hash, on every run.
 - The checks use fake artifacts and temporary homes; no physical machine, live
   npm download or real OpenCode install was changed.
+
+### Review disk space
+
+On a supported Linux x64 machine, open **Machines → Review disk space** to check Reet’s unfinished OpenCode
+downloads. Recent downloads stay available for retry. For expired downloads, the preview lists the exact files
+and their sizes before you decide. Reet checks the list again at confirmation and reports how many files it removed
+and the filesystem’s free space before and after when available. This is not a whole-disk scan or automatic cleanup.
+The panel also shows the connector account’s Go build and module caches when it can measure them. A bound on the
+scan can yield a lower bound. These caches are not on the removal list.

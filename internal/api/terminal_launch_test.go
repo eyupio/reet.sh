@@ -52,9 +52,10 @@ type launchAPI struct {
 	answerCode terminalproto.ResultCode
 	// paneLogs records every pane_log action; paneLog answers it (default: the
 	// plain ok result an unknown request gets).
-	paneLogs []string
-	paneLog  func(action string) terminalproto.Body
-	peer     *terminalbroker.Peer
+	paneLogs    []string
+	paneLog     func(action string) terminalproto.Body
+	peer        *terminalbroker.Peer
+	diskCleanup func(terminalproto.DiskCleanup) terminalproto.DiskCleanupResult
 }
 
 func (f *launchAPI) sent() []terminalproto.Create {
@@ -78,6 +79,14 @@ func launchAPIFixture(t *testing.T, caps terminalproto.Capabilities) *launchAPI 
 	p, err = srv.s.terminals.Connect(uid, agent.ID, record.Generation, true, func(ctx context.Context, m terminalproto.Message) error {
 		reply := m
 		switch op := m.Body.(type) {
+		case terminalproto.DiskCleanup:
+			f.mu.Lock()
+			respond := f.diskCleanup
+			f.mu.Unlock()
+			reply.Body = terminalproto.DiskCleanupResult{State: "unavailable"}
+			if respond != nil {
+				reply.Body = respond(op)
+			}
 		case terminalproto.Reconcile:
 			reply.Body = terminalproto.Reconcile{Complete: true, Sessions: []terminalproto.SessionSnapshot{}}
 		case terminalproto.Create:

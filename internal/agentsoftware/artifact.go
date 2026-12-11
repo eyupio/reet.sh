@@ -124,8 +124,8 @@ func StageTarballFrom(ctx context.Context, client *http.Client, dir string, arti
 	}
 }
 
-// partialMaxAge is how long a half-downloaded archive is kept for a later attempt to continue.
-const partialMaxAge = 24 * time.Hour
+// PartialMaxAge is how long a half-downloaded archive is kept for a later attempt to continue.
+const PartialMaxAge = 24 * time.Hour
 
 // partialPath is where a download of artifact waits between attempts. It is named for the archive's checksum, so a
 // different artifact never continues it, and every source of the same archive (the registry, a mirror) continues the same
@@ -160,7 +160,7 @@ func downloadArchive(ctx context.Context, client *http.Client, dir string, artif
 	if err != nil {
 		return fail(err)
 	}
-	if size := info.Size(); size > MaxArtifactBytes || (artifact.ArchiveSize > 0 && size > artifact.ArchiveSize) || time.Since(info.ModTime()) > partialMaxAge {
+	if size := info.Size(); size > MaxArtifactBytes || (artifact.ArchiveSize > 0 && size > artifact.ArchiveSize) || time.Since(info.ModTime()) > PartialMaxAge {
 		if err := restart(); err != nil {
 			return fail(err)
 		}
@@ -218,7 +218,7 @@ func downloadArchive(ctx context.Context, client *http.Client, dir string, artif
 func PrunePartials(dir string) {
 	found, _ := filepath.Glob(filepath.Join(dir, ".opencode-*.part"))
 	for _, path := range found {
-		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) > partialMaxAge {
+		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) > PartialMaxAge {
 			os.Remove(path)
 		}
 	}

@@ -2,13 +2,13 @@
   import { onMount, type Snippet } from 'svelte'
   import Icon from '../Icon.svelte'
   import { shell } from '../dialogShell'
-  let { title, subtitle = '', onclose, children, placement='center', wide=false }: { placement?:'center'|'drawer';wide?:boolean;title: string; subtitle?: string; onclose: () => void; children: Snippet } = $props()
+  let { title, subtitle = '', onclose, children, placement='center', wide=false, closeDisabled=false }: { placement?:'center'|'drawer';wide?:boolean;closeDisabled?:boolean;title: string; subtitle?: string; onclose: () => void; children: Snippet } = $props()
   let dialog = $state<HTMLDialogElement>()
   const id = $props.id()
   onMount(() => { dialog?.showModal(); return () => dialog?.close() })
 </script>
-<dialog class:drawer={placement==='drawer'} class:wide bind:this={dialog} use:shell aria-labelledby={id} oncancel={event => { event.preventDefault(); onclose() }}>
-  <header data-shell-head><div class="heading"><h2 id={id}>{title}</h2>{#if subtitle}<p class="subtitle" data-shell-aside title={subtitle}>{subtitle}</p>{/if}</div><button class="btn quiet close" onclick={onclose} aria-label={`Close ${title}`} data-shell-close>Close <Icon name="x" size={14} /></button></header>
+<dialog class:drawer={placement==='drawer'} class:wide bind:this={dialog} use:shell aria-labelledby={id} oncancel={event => { event.preventDefault(); if (!closeDisabled) onclose() }}>
+  <header data-shell-head><div class="heading"><h2 id={id}>{title}</h2>{#if subtitle}<p class="subtitle" data-shell-aside title={subtitle}>{subtitle}</p>{/if}</div><button class="btn quiet close" onclick={onclose} disabled={closeDisabled} aria-label={`Close ${title}`} data-shell-close>Close <Icon name="x" size={14} /></button></header>
   <div class="content" data-shell-body>{@render children()}</div>
 </dialog>
 <style>

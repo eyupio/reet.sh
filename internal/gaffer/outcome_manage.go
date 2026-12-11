@@ -603,6 +603,10 @@ func (s *Service) movePipelineOn(uid int64, conversation, note, by string) error
 	if by == "controller" {
 		o, _, _ := s.controlledStage(uid, conversation)
 		name, _ := s.controllerLive(uid, o)
+		if name == "" {
+			// Control was taken back as the move began.
+			name = "Your agent"
+		}
 		summary = name + ", controlling this outcome, moved it on."
 		if note != "" {
 			summary += " Its handover: " + clipBytes(note, 600)
@@ -989,7 +993,12 @@ func (s *Service) TellPipelineAgentAsSeen(ctx context.Context, uid int64, id, ke
 		if piece.SessionID == "" || piece.ConversationID == "" || piece.State != "following" && piece.State != "unfollowed" && piece.State != "delivery_review" && piece.State != "ready_to_merge" {
 			return store.WorkerMessage{}, invalid("tell", "That pipeline has no working session to tell right now.")
 		}
-		return s.WorkerMessage(ctx, uid, "gaffer", piece.ConversationID, piece.SessionID, request, "", text)
+		m, err := s.WorkerMessage(ctx, uid, "gaffer", piece.ConversationID, piece.SessionID, request, "", text)
+		if err == nil {
+			// Told what to do, the agent's next stop is a new one for the controller.
+			_, _ = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool { return len(endControllerWaits(o, key)) > 0 })
+		}
+		return m, err
 	}
 	return store.WorkerMessage{}, invalid("tell", "That pipeline is not part of this outcome.")
 }

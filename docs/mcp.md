@@ -257,11 +257,11 @@ Seven tools read the Factory for any connection on a writer account. Two are des
   agent's default effort, and its `effort` is then empty.
   `balance_below` is the share of a plan, in percent, under which a stage of
   the outcome starts on its backup.
-  `decisions_by` is `you` or `gaffer`: who chooses what happens when a stage
+  `decisions_by` is `you`, `gaffer` or `agent`: who chooses what happens when a stage
   stops. `gaffer_decisions` lists what Gaffer decided (`pipeline`, `stage`,
   `about`, `choice`, `failed`); its reason, `why`, goes only to a management
   connection. The switch itself is not an MCP tool.
-  `decisions_by` is `agent` for an outcome a connection controls, and then `controller` has its `name` and `last_acted_at`
+  For an outcome a connection controls (`agent`), `controller` has its `name` and `last_acted_at`
   (any Factory call from it that names the outcome, reads included), and a pipeline waiting on it has `needs_controller`,
   the note saying what it waits for. The controller is the connection's, set when it starts the outcome; only the person
   takes it back, in reet, and no MCP tool does. A controller that is quiet for 30 minutes leaves the pipeline in the
@@ -379,8 +379,9 @@ starts nothing.
 
 They are the calls the Factory page makes, under the same rules, and each is
 recorded in Activity with the connection's name. No tool answers an approval
-card, runs a command, turns on YOLO or merges anything itself. A client should pass `confirm: true` only when you asked for exactly
-that change, or to steer an outcome its own connection controls: a merge approval in particular is yours to give, not the client's.
+card, runs a command, turns on YOLO or merges anything itself. A client should pass `confirm: true` only
+when you asked for exactly that change, or to steer an outcome its own connection controls: a merge
+approval in particular is yours to give, not the client's.
 
 ## OAuth implementation and limits
 

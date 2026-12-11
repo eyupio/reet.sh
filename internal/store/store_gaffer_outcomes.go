@@ -987,6 +987,13 @@ func (s *Store) updateGafferOutcomeFor(uid int64, id string, revision int64, cha
 	o.Revision++
 	o.UpdatedAt = now()
 	o.ControllerName = "" // a view's field, so a change that copies a view in saves none of it
+	for i := range o.Sessions {
+		// A pipeline waits on its controller only while it follows the stage that stopped: whoever moved it on, sent it
+		// back or tried it again ended the wait, and its next stop is a new one.
+		if o.Sessions[i].State != "following" {
+			o.Sessions[i].ControllerWait, o.Sessions[i].ControllerNote = 0, ""
+		}
+	}
 	next, err := json.Marshal(o)
 	if err != nil {
 		return o, err

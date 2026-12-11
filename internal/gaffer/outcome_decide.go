@@ -492,12 +492,7 @@ func (s *Service) SetOutcomeAutomation(uid int64, id string, revision int64, on 
 		// Taking decisions back from an agent that controls the outcome ends its control.
 		if taken = o.ControllerID; taken != 0 {
 			o.ControllerID = 0
-			for i := range o.Sessions {
-				if o.Sessions[i].ControllerWait != 0 {
-					quiet = append(quiet, o.Sessions[i].ConversationID)
-				}
-				o.Sessions[i].ControllerWait, o.Sessions[i].ControllerNote = 0, ""
-			}
+			quiet = endControllerWaits(o, "")
 		}
 		if changed = o.Automation != on; changed {
 			o.Automation = on
@@ -544,9 +539,13 @@ func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revi
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, nil, err
 	}
-	archived, refused := false, false
+	archived, refused, controlled := false, false, false
 	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
 		if archived = o.ArchivedAt > 0; archived || o.Yolo == on {
+			return false
+		}
+		// YOLO hands the decisions to Gaffer, which the agent controlling the outcome holds.
+		if controlled = on && o.ControllerID != 0; controlled {
 			return false
 		}
 		if refused = on && !outcomeTakesYolo(o.Tool, o.Sessions); refused {
@@ -564,6 +563,9 @@ func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revi
 	}
 	if archived {
 		return s.outcomeView(o), nil, errOutcomeArchived
+	}
+	if controlled {
+		return s.outcomeView(o), nil, &SteeringRefused{"Take control first: your agent controls this outcome."}
 	}
 	if refused {
 		return s.outcomeView(o), nil, invalid("yolo", "One of this outcome's agents has no YOLO option reet can use.")

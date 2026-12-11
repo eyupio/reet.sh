@@ -48,6 +48,10 @@ func (s *Service) awaitController(g store.GafferGoal, o store.GafferOutcome, key
 	for _, piece := range o.Sessions {
 		if piece.Key == key && piece.ControllerWait != 0 && now.Sub(time.UnixMilli(max(piece.ControllerWait, o.ControllerSeenAt))) >= ControllerQuiet {
 			note := name + controllerQuietNote
+			// Read again: a person who took control meanwhile decides the stage, and is not told the agent went quiet.
+			if fresh, err := s.store.GafferOutcomeFor(g.OwnerID, o.ID); err != nil || fresh.ControllerID == 0 {
+				return
+			}
 			if s.store.ObserveGafferGoal(g, "needs_user", note, next) == nil {
 				s.auditGoal(g, goalStateAction("needs_user"), note)
 			}
@@ -59,8 +63,12 @@ func (s *Service) awaitController(g store.GafferGoal, o store.GafferOutcome, key
 		reason = string(unicode.ToLower(first)) + reason[size:]
 	}
 	note := name + " is up: " + reason
-	started := false
+	started, controlled := false, false
 	if _, err := s.outcomeStep(g.OwnerID, o.ID, func(o *store.GafferOutcome) bool {
+		started = false
+		if controlled = o.ControllerID != 0; !controlled {
+			return false
+		}
 		for i := range o.Sessions {
 			if p := &o.Sessions[i]; p.Key == key && p.State == "following" {
 				started = p.ControllerWait == 0
@@ -75,7 +83,8 @@ func (s *Service) awaitController(g store.GafferGoal, o store.GafferOutcome, key
 			}
 		}
 		return false
-	}); err != nil {
+	}); err != nil || !controlled {
+		// Taken back meanwhile: the person decides this stage, and the next look tells them.
 		return
 	}
 	if started {
@@ -91,9 +100,7 @@ func (s *Service) dropController(uid int64, id string, why string) error {
 	if _, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
 		dropped = o.ControllerID != 0
 		o.ControllerID = 0
-		for i := range o.Sessions {
-			o.Sessions[i].ControllerWait, o.Sessions[i].ControllerNote = 0, ""
-		}
+		endControllerWaits(o, "")
 		return dropped
 	}); err != nil {
 		return err
@@ -103,6 +110,21 @@ func (s *Service) dropController(uid int64, id string, why string) error {
 		s.wakeGoals()
 	}
 	return nil
+}
+
+// endControllerWaits ends the waits on the controller of the pipeline key
+// names, or of every pipeline for "", and returns the conversations that waited.
+func endControllerWaits(o *store.GafferOutcome, key string) []string {
+	var waited []string
+	for i := range o.Sessions {
+		if p := &o.Sessions[i]; key == "" || p.Key == key {
+			if p.ControllerWait != 0 {
+				waited = append(waited, p.ConversationID)
+			}
+			p.ControllerWait, p.ControllerNote = 0, ""
+		}
+	}
+	return waited
 }
 
 // ControllerSeen records a Factory tool call on the outcome from the

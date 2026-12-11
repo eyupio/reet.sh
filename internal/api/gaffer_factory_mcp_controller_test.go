@@ -136,6 +136,7 @@ func TestControllerMoveOnSummaryIsTheHandover(t *testing.T) {
 
 // Another connection moving a controlled outcome on is the person's move: its
 // summary is not a controller's handover, and the controller was not seen.
+// The pipeline has left the stage, so it no longer waits on the controller.
 func TestOtherConnectionMoveOnIsThePersons(t *testing.T) {
 	t.Parallel()
 	s, uid, write, o := controlledRecord(t)
@@ -148,7 +149,7 @@ func TestOtherConnectionMoveOnIsThePersons(t *testing.T) {
 	if done := now.Sessions[0].Stages[0]; done.ClosedBy != "person" || !strings.HasPrefix(done.Summary, "The person moved this pipeline on") || strings.Contains(done.Summary, "Tests pass") {
 		t.Fatalf("closed stage: %+v", done)
 	}
-	if now.ControllerSeenAt != 0 || now.Sessions[0].ControllerWait == 0 {
+	if now.ControllerSeenAt != 0 || now.Sessions[0].ControllerWait != 0 || now.Sessions[0].ControllerNote != "" {
 		t.Fatalf("another connection counted as the controller: %+v", now)
 	}
 }

@@ -2,6 +2,7 @@ package gaffer
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -269,5 +270,49 @@ func TestOutcomeViewNamesTheControllerWithoutSavingIt(t *testing.T) {
 	}
 	if saved, _ := pipelineA(t, st, p.UserID, o.ID); saved.ControllerName != "" {
 		t.Fatalf("saved ControllerName = %q, want none", saved.ControllerName)
+	}
+}
+
+// A wait the controller never ended is over once anyone moves the pipeline
+// on: the next stage's stop wakes the controller again and is not taken for
+// a quiet one.
+func TestMovingOnEndsAStandingWait(t *testing.T) {
+	s, st, p, g, o, _, log, _ := controlledFixture(t)
+	o, err := st.UpdateGafferOutcomeFor(p.UserID, o.ID, o.Revision, func(o *store.GafferOutcome) bool {
+		o.Sessions[0].ControllerWait, o.Sessions[0].ControllerNote = time.Now().Add(-31*time.Minute).UnixMilli(), "Night agent is up: something."
+		o.Sessions[0].State = "advancing"
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if piece := o.Sessions[0]; piece.ControllerWait != 0 || piece.ControllerNote != "" {
+		t.Fatalf("moved on and still waiting: %+v", piece)
+	}
+	if _, err = st.UpdateGafferOutcomeFor(p.UserID, o.ID, o.Revision, func(o *store.GafferOutcome) bool {
+		o.Sessions[0].State = "following"
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	workerProgress(t, st, g, 1)
+	row := review(t, s, st, g)
+	if _, piece := pipelineA(t, st, p.UserID, o.ID); row.State != "active" || piece.ControllerWait == 0 || log.count("gaffer-goal-controller") != 1 {
+		t.Fatalf("goal %+v piece %+v audit %v", row, piece, log.lines())
+	}
+}
+
+// YOLO hands a stage's decisions to Gaffer, so it waits until the person has
+// taken control back from their agent; taking YOLO off does not.
+func TestYoloOnAControlledOutcomeIsRefused(t *testing.T) {
+	s, st, p, _, o, _, _, _ := controlledFixture(t)
+	cur, _ := st.GafferOutcomeFor(p.UserID, o.ID)
+	_, _, err := s.SetOutcomeYolo(context.Background(), p.UserID, o.ID, cur.Revision, true)
+	var refused *SteeringRefused
+	if !errors.As(err, &refused) || refused.Message != "Take control first: your agent controls this outcome." {
+		t.Fatalf("err %v", err)
+	}
+	if after, _ := st.GafferOutcomeFor(p.UserID, o.ID); after.Yolo || after.ControllerID == 0 {
+		t.Fatalf("outcome %+v", after)
 	}
 }

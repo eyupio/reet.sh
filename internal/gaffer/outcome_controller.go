@@ -109,12 +109,19 @@ func (s *Service) dropController(uid int64, id string, why string) error {
 // connection that controls it; a call from any other connection is not one.
 func (s *Service) ControllerSeen(uid int64, id string, connID int64) {
 	_, _ = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
-		if connID == 0 || o.ControllerID != connID {
+		// Each write moves the revision the person's page acts on, so a fresh mark is kept.
+		if connID == 0 || o.ControllerID != connID || controllerSeenLately(*o) {
 			return false
 		}
 		o.ControllerSeenAt = time.Now().UnixMilli()
 		return true
 	})
+}
+
+// controllerSeenLately reports a mark too recent to be worth a write: far
+// inside ControllerQuiet.
+func controllerSeenLately(o store.GafferOutcome) bool {
+	return time.Since(time.UnixMilli(o.ControllerSeenAt)) < time.Minute
 }
 
 // ControllerActed is the controlling connection acting on a pipeline: it no
@@ -126,14 +133,18 @@ func (s *Service) ControllerActed(uid int64, id, key string, connID int64) {
 		if connID == 0 || o.ControllerID != connID {
 			return false
 		}
-		o.ControllerSeenAt = time.Now().UnixMilli()
+		changed := !controllerSeenLately(*o)
 		for i := range o.Sessions {
 			if p := &o.Sessions[i]; p.Key == key {
 				conversation = p.ConversationID
+				changed = changed || p.ControllerWait != 0 || p.ControllerNote != ""
 				p.ControllerWait, p.ControllerNote = 0, ""
 			}
 		}
-		return true
+		if changed {
+			o.ControllerSeenAt = time.Now().UnixMilli()
+		}
+		return changed
 	}); err != nil || conversation == "" {
 		return
 	}

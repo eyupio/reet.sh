@@ -1559,8 +1559,8 @@ func (s *Service) handOverStage(uid int64, conversation, summary, by string, rev
 					if agentReported {
 						row.Stages[row.Stage].AgentInputTokens, row.Stages[row.Stage].AgentOutputTokens, row.Stages[row.Stage].AgentCachedTokens, row.Stages[row.Stage].AgentUsageReported = agent.InputTokens, agent.OutputTokens, agent.CachedTokens, true
 					}
-					// A stopped outcome starts nothing on Gaffer's word, only on the person's.
-					if o.State != "stopped" || by != "gaffer" && by != "auto" {
+					// A stopped outcome starts nothing on Gaffer's or the controller's word, only on the person's.
+					if o.State != "stopped" || by != "gaffer" && by != "auto" && by != "controller" {
 						settleStoppedOutcome(o)
 						o.State = "starting"
 					}

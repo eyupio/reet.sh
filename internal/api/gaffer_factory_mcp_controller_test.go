@@ -176,3 +176,46 @@ func TestReadShowsTheController(t *testing.T) {
 		t.Fatalf("list: %s %v", raw, err)
 	}
 }
+
+// An outcome the person stopped stays stopped when its controller moves a
+// pipeline on: nothing more starts on the controller's word.
+func TestControllerMoveOnLeavesAStoppedOutcomeStopped(t *testing.T) {
+	t.Parallel()
+	s, uid, write, o := controlledRecord(t)
+	// The page's Stop: nothing more starts, and the pipeline already running keeps following.
+	o, err := s.st.UpdateGafferOutcomeFor(uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool { o.State = "starting"; return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.gafferProviders.StopOutcome(uid, o.ID, o.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := s.st.GafferOutcomeFor(uid, o.ID); now.State != "stopped" || now.Sessions[0].State != "following" {
+		t.Fatalf("after stop: %s %s", now.State, now.Sessions[0].State)
+	}
+	if _, err := s.executeMCPFactory(context.Background(), write, "reet_move_pipeline_on", moveOnArgs(o)); err != nil {
+		t.Fatal(err)
+	}
+	now, _ := s.st.GafferOutcomeFor(uid, o.ID)
+	if now.State != "stopped" || now.Sessions[0].Stages[1].State != "pending" {
+		t.Fatalf("the controller revived it: %s %+v", now.State, now.Sessions[0].Stages[1])
+	}
+}
+
+// The controller reading again soon after does not move the revision the
+// person's page acts on.
+func TestControllerReadsDoNotChurnTheRevision(t *testing.T) {
+	t.Parallel()
+	s, uid, write, o := controlledRecord(t)
+	read := map[string]any{"outcome_id": o.ID}
+	if _, err := s.executeMCPFactory(context.Background(), write, "reet_get_factory_outcome", read); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := s.st.GafferOutcomeFor(uid, o.ID)
+	if _, err := s.executeMCPFactory(context.Background(), write, "reet_get_factory_outcome", read); err != nil {
+		t.Fatal(err)
+	}
+	if second, _ := s.st.GafferOutcomeFor(uid, o.ID); second.Revision != first.Revision || second.UpdatedAt != first.UpdatedAt {
+		t.Fatalf("revision %d -> %d", first.Revision, second.Revision)
+	}
+}

@@ -3,6 +3,7 @@
   import type { NeedCard } from '../home'
   import Approval from '../shell/Approval.svelte'
   import StagePipeline from './StagePipeline.svelte'
+  import { evidenceLine } from './stops'
   import type { FactoryItem } from './factoryList'
 
   // One pipeline in the Factory list: what it is, where it stands and, when it waits on the person, the one thing most
@@ -60,6 +61,8 @@
   const tone = $derived(item.kind === 'failed' || (item.section === 'waiting' && item.need?.problem) ? 'bad' : item.section === 'waiting' ? 'you' : item.kind === 'running' ? 'good' : 'plain')
   // What the stage's agent is doing, so the person can judge before opening its session.
   const activity = $derived.by(() => { const text = item.agent ? agentActivity(item.agent, Date.now()).text : ''; return text ? `Agent: ${text[0].toLowerCase()}${text.slice(1)}` : '' })
+  // What the stop rests on and how old it is, or that it is not verified.
+  const evidence = $derived(item.need?.evidence ? evidenceLine(item.need.evidence, Date.now()) : '')
   const detailsLabel = $derived(`Details and other actions for ${item.title}`)
 
   const ROW_MIN = 720
@@ -81,6 +84,7 @@
   {#if advised}<p class="why"><strong>Gaffer recommends: {advised.label.replace(/…$/, '')}.</strong> {advised.why}</p>
   {:else if item.need?.problem}<p class="why problem"><span class="mark" aria-hidden="true">!</span><span>{item.why}</span></p>
   {:else if item.why}<p class="why">{item.why}</p>{/if}
+  {#if evidence}<p class="activity">{evidence}</p>{/if}
   {#if activity}<p class="activity">{activity}</p>{/if}
 {/snippet}
 {#snippet yoloLine()}

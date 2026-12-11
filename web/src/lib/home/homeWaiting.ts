@@ -4,7 +4,8 @@ import type { FactoryItem } from '../factory/factoryList'
 import type { NeedCard } from '../home'
 
 /** A Gaffer goal that needs review on a session, as the list shows it: the session's title and place, and Gaffer's reason. */
-export type GoalNeed = { id: string; sessionId: string; title: string; where: string; href: string; reason: string; since: number }
+/** `evidence` is what the reason rests on, when the controller's own reason did not say. */
+export type GoalNeed = { id: string; sessionId: string; title: string; where: string; href: string; reason: string; since: number; evidence?: string; chip?: string }
 
 export type WaitingEntry =
   | { source: 'factory'; id: string; since: number; item: FactoryItem; approval?: NeedCard['approval'] }

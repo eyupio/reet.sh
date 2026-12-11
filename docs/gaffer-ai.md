@@ -124,6 +124,13 @@ before deciding what to do with an uncertain receipt; Gaffer never retries it
 automatically. A failed Gaffer answer can still have a committed instruction, so
 read its receipt before asking again.
 
+When an instruction's delivery is not confirmed, was blocked or was removed, Home and the bell say which, in words:
+"Delivery unconfirmed" means the worker may or may not have it, "Not sent" means it was not delivered, and neither is
+sent again by itself. An **Evidence** line says what that rests on: the controller's saved receipt and when the
+instruction was queued. On the Factory floor the same card has **Check delivery**, which reads the saved receipt again
+and sends nothing; it reports the time it read and what the receipt now says. **Accepted by the worker, not completed**
+is what an accepted instruction reads as: acceptance is never shown as the work being done.
+
 For a queued instruction, **Stop worker and send** offers a separate confirmation.
 It uses the worker's existing stop-and-send action. Only you can request that
 interrupt in the browser; the model cannot. Worker approval cards still need your

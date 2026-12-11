@@ -289,6 +289,21 @@ func nextUsageBackup(stage store.GafferOutcomeStage) *store.GafferStageAgent {
 	return nil
 }
 
+// backupState says whether the stage's machine can start the agent a backup names, from the capabilities it last
+// reported: "available" for an agent it lists, "unavailable" for one it does not, and "" when the machine is not ready
+// or its record cannot be read, so nothing is claimed. It speaks of the agent being set up there, never of what its
+// plan has left.
+func (s *Service) backupState(uid int64, agentID string, choice store.GafferStageAgent) string {
+	machine, err := s.store.RemoteCapabilitiesFor(uid, agentID)
+	if err != nil || machine.Capabilities.Readiness != terminalproto.Ready {
+		return ""
+	}
+	if _, ok := machine.Capabilities.ChatAgent(choice.Tool); ok {
+		return "available"
+	}
+	return "unavailable"
+}
+
 func (s *Service) RecoverPipelineWorker(uid int64, id, key, session string, revision int64, worker *WorkerReplacement) (store.GafferOutcome, error) {
 	return s.recoverPipelineWorker(uid, id, key, session, revision, worker, false)
 }
@@ -316,11 +331,23 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 	if o.ArchivedAt != 0 {
 		return o, errOutcomeArchived
 	}
+	moved := false
 	for i, piece := range o.Sessions {
-		if piece.Key != key || piece.State != "following" || piece.SessionID != session || session == "" || piece.Stage >= len(piece.Stages) || piece.WorkDir == "" {
+		if piece.Key != key {
+			continue
+		}
+		if piece.State != "following" || piece.SessionID != session || session == "" || piece.Stage >= len(piece.Stages) || piece.WorkDir == "" {
+			moved = true
 			continue
 		}
 		stage := piece.Stages[piece.Stage]
+		// A card is drawn from an earlier read. A session still open is replaced only while its worker is stopped: one the
+		// person has since written to, from another tab, is left alone.
+		if !automatic && s.sessionRunning(uid, session) {
+			if status, err := s.store.GafferWorkerStatusFor(uid, session); err != nil || !status.Halted() {
+				return o, invalid("worker", "That worker is working again, so nothing was started and its session was left as it is. Look at the stage before choosing.")
+			}
+		}
 		replacement := nextUsageBackup(stage)
 		if worker != nil {
 			model := strings.TrimSpace(worker.Model)
@@ -346,6 +373,15 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 				return o, invalid("yolo", "Choose an agent that supports this stage’s approval mode.")
 			}
 			replacement = &choice
+		} else if replacement != nil && !automatic {
+			// Declined, not swapped for another: the person chose the backup the card named.
+			switch s.backupState(uid, o.AgentID, *replacement) {
+			case "available":
+			case "unavailable":
+				return o, invalid("backup", fmt.Sprintf("%s is not available on this stage’s machine, so nothing was started and no other model was tried. Choose another model.", agentWords(*replacement)))
+			default:
+				return o, invalid("backup", "Reet could not check which agents this stage’s machine has, so nothing was started and its stopped session was left as it is. Try again when the machine is connected.")
+			}
 		}
 		if replacement == nil || automatic && (!stageAutomation(o, stage) || stage.UsageFailover) {
 			break
@@ -386,8 +422,8 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 		s.wakeOutcomes()
 		return outcomeView(updated), nil
 	}
-	if worker != nil {
-		return o, invalid("worker", "This stage has moved on. Refresh before choosing another model.")
+	if moved || worker != nil {
+		return o, invalid("backup", "This stage has moved on since that card was drawn, so nothing was started. Look at the stage again before choosing.")
 	}
 	return o, invalid("backup", "There is no further configured backup for this stopped stage.")
 }

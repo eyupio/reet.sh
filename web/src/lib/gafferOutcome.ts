@@ -1,3 +1,4 @@
+import type { NeedEvidence } from './factory/stops'
 // An outcome is an objective handed to Gaffer: Gaffer proposes the sessions, the person approves the plan, the browser
 // starts each session through the ordinary launch, and each session's saved goal names the outcome it serves. That first
 // line of the goal is what ties the sessions together on the factory floor.
@@ -793,7 +794,8 @@ export type NeedChoice = { id: 'review' | 'answer' | 'retry' | 'again' | 'tell' 
 /** Who recommends the first choice and why. `text` is the instruction Gaffer would give the agent. */
 export type NeedRecommend = { by: 'gaffer' | 'default'; label: string; why: string; text?: string }
 /** `problem` is a need that came from something going wrong (a review that did not finish), so a card marks it as one. */
-export type Need = { why: string; choices: NeedChoice[]; recommend?: NeedRecommend; problem?: boolean }
+/** `evidence` is what a stop rests on and how old it is, drawn as a line of its own under `why`. */
+export type Need = { why: string; choices: NeedChoice[]; recommend?: NeedRecommend; problem?: boolean; evidence?: NeedEvidence }
 /** Gaffer's advice on a stage its review brought back: one of the person's choices, and why. */
 export type GoalAdvice = { choice: string; why: string; text?: string }
 /** How many decisions Gaffer may take on one stage of an outcome whose decisions it was given. */
@@ -844,7 +846,7 @@ export function deliveryWhy(piece: { criteria?: readonly unknown[]; deliveries?:
   const count = piece.criteria?.length ?? 0, back = (piece.deliveries ?? []).filter(d => d.decision === 'send_back').length
   return ['Delivery review', changedAfterAccept(piece.note) ? 'changed after you accepted it' : '', `${count} ${count === 1 ? 'criterion' : 'criteria'}`, back ? `sent back ${back === 1 ? 'once' : back === 2 ? 'twice' : `${back} times`} before` : ''].filter(Boolean).join(' · ')
 }
-type WaitingPiece = { key: string; title: string; state: string; note?: string; criteria?: readonly unknown[]; deliveries?: readonly { decision: string }[]; conversationId?: string; sessionId?: string; sessionState?: string; stage?: number; stages?: { kind: string; name?: string; tool?: string; model?: string; first?: { tool: string; model?: string }; usageFailover?: boolean; backup?: { tool: string }; moreBackups?: { tool: string }[]; nextUsageBackup?: string }[] }
+type WaitingPiece = { key: string; title: string; state: string; note?: string; criteria?: readonly unknown[]; deliveries?: readonly { decision: string }[]; conversationId?: string; sessionId?: string; sessionState?: string; stage?: number; stages?: { kind: string; name?: string; tool?: string; model?: string; first?: { tool: string; model?: string }; usageFailover?: boolean; backup?: { tool: string }; moreBackups?: { tool: string }[]; nextUsageBackup?: string; nextUsageBackupState?: string }[] }
 const TOOL_WORDS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', cline: 'Cline', antigravity: 'Google Antigravity (AGY)', copilot: 'GitHub Copilot' }
 /** An agent and its model as the controller words a backup: "OpenCode (paid/backup)". */
 const agentWords = (agent: { tool?: string; model?: string } | undefined): string => agent?.tool ? `${TOOL_WORDS[agent.tool] ?? agent.tool}${agent.model ? ` (${agent.model})` : ''}` : ''
@@ -852,19 +854,27 @@ const agentWords = (agent: { tool?: string; model?: string } | undefined): strin
 export function usageLimitWhy(stage: NonNullable<WaitingPiece['stages']>[number]): string {
   const ran = agentWords(stage), first = agentWords(stage.first), where = `on the ${stageInSentence(stage)} stage`
   const none = `${stage.backup?.tool || stage.moreBackups?.length ? 'No backup is left for this stage' : 'No backup is saved for this stage'}; choose another model to carry on in the same folder and branch.`
+  const carry = 'Either choice carries on in the same folder and branch.'
+  // The saved backup is only called "the backup" when its machine lists its agent; one that was not checked is "saved",
+  // and one the machine lacks is not offered, because nothing else is tried in its place.
+  const spare = stage.nextUsageBackup
+  const backup = !spare ? none
+    : stage.nextUsageBackupState === 'unavailable' ? `${spare} is not set up on this stage’s machine, so it will not be tried; choose another model to carry on in the same folder and branch.`
+    : stage.nextUsageBackupState === 'available' ? `The backup is ${spare}. ${carry}`
+    : `The saved backup is ${spare}. ${carry}`
   // The buttons say what each choice does; this says what happened. usageFailover is also set when the person chose the
   // other model, and there can be a third stop: say only what is always true.
   return [
     ran ? `${ran} reached its usage limit ${where}.` : `The worker reached its usage limit ${where}.`,
     stage.usageFailover && `Another model already took over on this stage after a usage limit${first ? `; it started on ${first}` : ''}.`,
-    stage.nextUsageBackup ? `The backup is ${stage.nextUsageBackup}. Either choice carries on in the same folder and branch.` : none,
+    backup,
   ].filter(Boolean).join(' ')
 }
 /** One decision an outcome is waiting on the person for: which pipeline and stage, why, and the choices, recommended first. */
 export type WaitingDecision<P> = { piece: P; stage: string; need: Need; kind: 'ended' | 'goal' | 'merge' | 'delivery' | 'usage_limit' }
 /** Every decision an outcome is waiting on the person for, in pipeline order: a stage Gaffer brought back or that used
  *  its budget, a stage whose session ended, and a merge that waits for approval. */
-export function waitingDecisions<P extends WaitingPiece>(record: { sessions: P[] }, goals: Map<string, { attention: boolean; reason?: string; goal: NeedGoal; workerUsageLimited?: boolean }>): WaitingDecision<P>[] {
+export function waitingDecisions<P extends WaitingPiece>(record: { sessions: P[] }, goals: Map<string, { attention: boolean; reason?: string; goal: NeedGoal; workerUsageLimited?: boolean; workerUsageLimitedAt?: number }>): WaitingDecision<P>[] {
   const out: WaitingDecision<P>[] = []
   for (const piece of record.sessions) {
     const stages = piece.stages ?? [], at = Math.min(piece.stage ?? 0, Math.max(stages.length - 1, 0))
@@ -874,15 +884,18 @@ export function waitingDecisions<P extends WaitingPiece>(record: { sessions: P[]
     else if (piece.state === 'delivery_review') out.push({ piece, stage, kind: 'delivery', need: recommend(deliveryWhy(piece), [{ id: 'review', label: 'Review delivery' }, { id: 'open', label: 'Open the session' }]) })
     else if (piece.state === 'ready_to_merge') out.push({ piece, stage, kind: 'merge', need: recommend('Ready to merge. Nothing merges until you approve it.', [{ id: 'merge', label: 'Approve the merge…' }, { id: 'open', label: 'Open the session' }]) })
     else if (goal && pipelineStatus(piece, goal.attention).label === 'Needs you') {
-      if (goal.workerUsageLimited) {
-        const backup = stages[at]?.nextUsageBackup
+      // A worker that waits for an approval is answered first: its recovery is only suggested once it asks for nothing.
+      if (goal.workerUsageLimited && !goal.goal.waitingOnWorker) {
+        const spare = stages[at]?.nextUsageBackup, state = stages[at]?.nextUsageBackupState
+        const backup = !!spare && state !== 'unavailable'
         const replace: NeedChoice = { id: 'replace-worker', label: 'Choose another model…', primary: !backup, recommended: !backup }
         const why = stages[at] ? usageLimitWhy(stages[at]) : ''
-        const need = !stages[at]
+        const evidence: NeedEvidence = { source: 'the worker’s own status report', at: goal.workerUsageLimitedAt ?? 0, backup: !spare ? '' : state === 'available' || state === 'unavailable' ? state : 'unverified' }
+        const need: Need = !stages[at]
           ? { why: goal.reason || goal.goal.note, choices: [{ id: 'open', label: 'Open worker session', primary: true } satisfies NeedChoice] }
           : backup
-            ? recommend(why, [{ id: 'backup', label: 'Continue with the backup' }, replace])
-            : { why, choices: [replace] }
+            ? { ...recommend(why, [{ id: 'backup', label: 'Continue with the backup' }, replace]), evidence }
+            : { why, choices: [replace], evidence }
         out.push({ piece, stage, kind: 'usage_limit', need })
       } else out.push({ piece, stage, kind: 'goal', need: needsYou(goal.goal, goal.reason, last) })
     }

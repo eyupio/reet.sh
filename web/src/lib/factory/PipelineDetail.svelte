@@ -1,6 +1,7 @@
 <script lang="ts" module>
   import type { Event as ActivityEvent, GafferGoalOverview, GafferOutcome as Outcome, GafferOutcomeSession } from '../api'
   import type { NeedChoice } from '../gafferOutcome'
+  import { evidenceLine } from './stops'
   import type { PlanEntry } from '../agentAccounts'
   import type { NeedCard } from '../home'
 
@@ -309,6 +310,7 @@
   {#if item.section === 'waiting'}<section class="waits" aria-label="What is waiting">
     <p class="waits-head">{usageLimited ? 'Worker usage limit reached' : 'Waiting for you'}</p>
     <p>{item.need?.why ?? item.why}</p>
+    {#if item.need?.evidence}<p class="hint">{evidenceLine(item.need.evidence, Date.now())}</p>{/if}
     {#if usageLimited}{@const plan = helpers.planFor(record, piece)}{#if plan.length}<p class="hint">{plan.map(entry => `${chatToolName(entry.tool)} plan: ${entry.plan.detail}`).join(' ')}</p>{/if}{/if}
     {#if reviewWaits && goal?.goal.summary}{@render review(goal.goal.summary, piece.conversationId ?? '')}{/if}
     {#if item.need?.recommend?.by === 'gaffer'}<p class="advice"><strong>Gaffer recommends: {item.need.recommend.label.replace(/…$/, '')}.</strong> {item.need.recommend.why}</p>{/if}

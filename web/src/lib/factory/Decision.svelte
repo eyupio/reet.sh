@@ -3,6 +3,7 @@
   // the recommended one first, shown in the pipeline's session. It sits above the conversation, so it can be minimised
   // to one line, and a long instruction starts short.
   import type { Need, NeedChoice } from '../gafferOutcome'
+  import { evidenceLine } from './stops'
 
   let { title, stage = '', href = '', need, choices = need.choices, note = '', review = '', busy = false, onchoose }: {
     /** The pipeline the decision is about. */
@@ -16,6 +17,7 @@
   // The instruction Gaffer would give is only worth showing when telling the agent is what it recommends.
   const advice = $derived(need.recommend?.by === 'gaffer' && choices[0]?.recommended ? need.recommend : undefined)
   let minimised = $state(false), whole = $state(false)
+  const evidence = $derived(need.evidence ? evidenceLine(need.evidence, Date.now()) : '')
   const long = $derived((advice?.text?.length ?? 0) > 240)
 </script>
 
@@ -23,7 +25,7 @@
   <p class="about">{#if href}<a href={href}>{title}</a>{:else}<strong>{title}</strong>{/if}{#if stage}<span class="stage">{stage} stage</span>{/if}{#if minimised}<span class="stage">Waiting for your decision</span>{/if}
     <button class="fold" type="button" aria-expanded={!minimised} onclick={() => minimised = !minimised}>{minimised ? 'Show decision' : 'Minimise'}</button></p>
   {#if !minimised}
-  <p class="why">{need.why}</p>
+  <div aria-live="polite"><p class="why">{need.why}</p>{#if evidence}<p class="note">{evidence}</p>{/if}</div>
   {#if advice}<p class="advice"><strong>Gaffer recommends: {advice.label.replace(/…$/, '')}.</strong> {advice.why}{#if advice.text}<span class="text" class:clamp={long && !whole}>It would say: “{advice.text}”</span>{#if long}<button class="fold" type="button" aria-expanded={whole} onclick={() => whole = !whole}>{whole ? 'Show less' : 'Read all of it'}</button>{/if}{/if}</p>{/if}
   {#if review}<details class="review"><summary>Gaffer’s latest review</summary><p>{review}</p></details>{/if}
   {#if note}<p class="note">{note}</p>{/if}

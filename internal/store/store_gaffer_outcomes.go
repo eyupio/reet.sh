@@ -138,6 +138,9 @@ type GafferOutcomeStage struct {
 	UsageFailover bool               `json:"usageFailover,omitempty"`
 	// NextUsageBackup is computed for the view from the configured choices.
 	NextUsageBackup string `json:"nextUsageBackup,omitempty"`
+	// NextUsageBackupState says whether the stage's machine lists the backup's agent: "available" or "unavailable", and
+	// empty when the machine could not be read. It speaks of the agent being set up, not of what its plan has left.
+	NextUsageBackupState string `json:"nextUsageBackupState,omitempty"`
 	// Mode is the person's own choice for this stage: "yolo" (no approvals,
 	// Gaffer decides when it stops) or "ask". Empty follows the outcome.
 	Mode string `json:"stageMode,omitempty"`

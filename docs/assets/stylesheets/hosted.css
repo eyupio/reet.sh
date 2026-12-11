@@ -1,6 +1,6 @@
 /* The hosted offer: the home page's fork between running reet.sh yourself and reet cloud, and the /cloud/ page.
    Colours come only from the site tokens, so light and dark switch by themselves. The fork reads fine with no
-   script; hosted.js turns its divider into a separator a reader can move. */
+   script; hosted.js lets a reader carry the instance from one side to the other. */
 
 /* ---------- shared type and parts ---------- */
 .hosted-h1 {
@@ -98,35 +98,7 @@
   gap: 14px;
   margin-bottom: 24px;
 }
-.hosted-fork {
-  --split: 46; /* percent of the width given to the left door; a script may change it, 38 to 62 */
-  display: grid;
-  grid-template-columns: minmax(0, calc(var(--split) * 1% - 36px)) 72px minmax(0, 1fr);
-  padding: 28px 40px 0;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  overflow: hidden;
-}
-.hosted-fork.hosted-dragging {
-  user-select: none;
-}
-.hosted-door {
-  display: grid;
-  grid-row: 1 / span 7;
-  grid-template-rows: subgrid;
-  min-width: 0;
-}
-.hosted-door > * {
-  min-width: 0;
-}
-.hosted-door-self {
-  grid-column: 1;
-}
-.hosted-door-cloud {
-  grid-column: 3;
-}
-.hosted-door h2 {
+.hosted-zone h2 {
   margin: 0 0 12px;
   font-family: var(--serif);
   font-weight: 600;
@@ -179,26 +151,188 @@
   outline-offset: 3px;
 }
 
-/* the You / Us ledger */
-.hosted-ledger {
+
+
+
+/* The stage: one instance, a dock on each side, and the machines that dial out to it from below whichever side holds
+   it. It reads fine with no script (the instance drawn in the self-hosted dock); with hosted.js it can be carried
+   across, the ledger hands its three chores over and the wires follow it, while the machines stay where they are. */
+.hosted-stage {
+  --dock-h: 64px;
+  --band: 80px;
+  position: relative;
   display: grid;
-  grid-row: 5 / span 3;
-  grid-template-rows: subgrid;
+  grid-template-columns: minmax(0, 1fr) minmax(250px, 300px) minmax(0, 1fr);
+  column-gap: 36px;
+}
+.hosted-stage.hosted-dragging,
+.hosted-stage.hosted-dragging * {
+  user-select: none;
+}
+.hosted-zone {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 26px 28px 24px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  transition: border-color 0.3s ease-out;
+}
+.hosted-zone > * {
+  min-width: 0;
+}
+.hosted-zone-cloud {
+  background: var(--soft);
+}
+.hosted-stage[data-side="self"] .hosted-zone-self,
+.hosted-stage[data-side="cloud"] .hosted-zone-cloud {
+  border-color: var(--ink);
+}
+.hosted-zone-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+  font: 600 14px/1 var(--sans);
+  color: var(--ink);
+}
+.hosted-zone .hosted-cmd {
+  position: relative;
+  margin-bottom: 22px;
+}
+.hosted-zone .hosted-door-extra {
+  margin-bottom: 22px;
+}
+.hosted-zone .hosted-price {
+  margin: 0;
+}
+/* One filled button, on the side the instance is on. */
+.hosted-stage.hosted-live .hosted-zone .hosted-door-act .button.hosted-quiet {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--ink);
+}
+.hosted-stage.hosted-live .hosted-zone .hosted-door-act .button.hosted-quiet:hover {
+  border-color: var(--ink);
+  background: transparent;
+}
+
+/* the docks and the instance */
+.hosted-dock {
+  display: grid;
+  place-items: center;
+  height: var(--dock-h);
+  margin-top: auto;
+  border: 1px dashed var(--muted);
+  border-radius: 10px;
+  font: 500 13px/1 var(--sans);
+  color: var(--muted);
+}
+.hosted-dock > span {
+  grid-area: 1 / 1;
+  visibility: hidden;
+}
+.hosted-stage.hosted-live .hosted-dock:not(.hosted-held) > span {
+  visibility: visible;
+}
+.hosted-stage:not(.hosted-live) .hosted-dock[data-dock="cloud"] {
+  display: none;
+}
+.hosted-stage.hosted-live .hosted-dock {
+  cursor: pointer;
+}
+.hosted-ctrl {
+  display: flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  padding: 0 16px;
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+.hosted-ctrl img {
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+.hosted-ctrl .brand-dark,
+[data-md-color-scheme="slate"] .hosted-ctrl .brand-light {
+  display: none;
+}
+[data-md-color-scheme="slate"] .hosted-ctrl .brand-dark {
+  display: block;
+}
+.hosted-ctrl b {
+  display: block;
+  font: 600 15px/1.25 var(--sans);
+}
+.hosted-ctrl-where {
+  font-size: 13px;
+  color: var(--muted);
+}
+.hosted-stage[data-side="cloud"] .hosted-ctrl-where {
+  color: var(--accent);
+}
+.hosted-ctrl:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.hosted-stage.hosted-live .hosted-ctrl {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  height: var(--dock-h);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  will-change: transform;
+}
+.hosted-stage.hosted-dragging .hosted-ctrl {
+  cursor: grabbing;
+  box-shadow: 0 16px 40px -8px rgb(8 12 20 / 0.18);
+}
+
+/* the ledger: three chores change hands with the instance, the machines never do */
+.hosted-handover {
+  position: relative;
+  z-index: 2;
+  align-self: center;
+}
+.hosted-handover-cap {
+  margin: 0 0 8px;
+  font: 600 13px/1.4 var(--sans);
+  color: var(--ink);
+}
+.hosted-ledger {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .hosted-ledger li {
   display: grid;
-  grid-template-columns: 44px 84px minmax(0, 1fr);
-  grid-template-areas: "who what how";
-  align-items: baseline;
-  column-gap: 16px;
-  padding: 14px 0;
+  grid-template-columns: 44px minmax(0, 1fr);
+  grid-template-areas: "who what" "who how";
+  align-items: start;
+  column-gap: 12px;
+  row-gap: 2px;
+  padding: 12px 0;
   border-top: 1px solid var(--line);
-  min-width: 0;
 }
-.hosted-ledger .hosted-pill {
+.hosted-ledger li.hosted-own {
+  border-top: 1.5px solid var(--ink);
+}
+.hosted-ledger .hosted-pill,
+.hosted-ledger .hosted-flip {
   grid-area: who;
 }
 .hosted-what {
@@ -209,103 +343,116 @@
 }
 .hosted-how {
   grid-area: how;
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 13.5px;
+  line-height: 1.45;
   color: var(--muted);
 }
-
-/* the divider: a fixed hairline with a puck; a script may make it a separator you can move */
-.hosted-divider {
-  position: relative;
-  display: flex;
-  grid-column: 2;
-  grid-row: 1 / span 7;
-  align-items: center;
-  justify-content: center;
-  touch-action: pan-y;
-  outline: 0;
-}
-.hosted-divider::before {
-  content: "";
-  position: absolute;
-  inset: -28px auto -28px 50%;
-  width: 1px;
-  background: var(--line);
-}
-.hosted-divider[tabindex] {
-  cursor: col-resize;
-}
-.hosted-fork:not(.hosted-live) .hosted-puck {
+.hosted-stage[data-side="self"] .hosted-s-cloud,
+.hosted-stage[data-side="cloud"] .hosted-s-self {
   display: none;
 }
-.hosted-puck {
-  position: relative;
+.hosted-flip {
   display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border: 1px solid var(--muted);
-  border-radius: 50%;
-  background: var(--surface);
-  color: var(--ink);
 }
-.hosted-puck .icon {
-  width: 18px;
-  height: 18px;
+.hosted-flip .hosted-pill {
+  grid-area: 1 / 1;
 }
-.hosted-divider[tabindex]:hover .hosted-puck,
-.hosted-dragging .hosted-puck {
-  border-color: var(--ink);
+.hosted-flip .hosted-pill-us {
+  clip-path: inset(0 0 0 100%);
+  transition: clip-path 0.55s cubic-bezier(0.16, 1, 0.3, 1);
+  transition-delay: calc(var(--i, 0) * 90ms + 120ms);
 }
-.hosted-divider:focus-visible .hosted-puck {
-  outline: 3px solid var(--accent);
-  outline-offset: 3px;
-}
-.hosted-or {
-  position: absolute;
-  top: 3px;
-  left: 50%;
-  padding: 6px 0;
-  transform: translateX(-50%);
-  background: var(--surface);
-  font: 500 13px/1 var(--sans);
-  color: var(--muted);
+.hosted-stage[data-side="cloud"] .hosted-flip .hosted-pill-us {
+  clip-path: inset(0 round 999px);
 }
 
-/* the one shared row */
-.hosted-shared {
+/* the wires, drawn by the script from each machine up to the instance */
+.hosted-wires {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.hosted-stage:not(.hosted-live) .hosted-wires {
+  display: none;
+}
+.hosted-wires path {
+  fill: none;
+  stroke: var(--muted);
+  stroke-opacity: 0.55;
+  stroke-width: 1.5;
+}
+.hosted-wires circle {
+  fill: var(--accent);
+}
+
+/* the machines */
+.hosted-fleet {
+  position: relative;
+  z-index: 2;
+  display: grid;
   grid-column: 1 / -1;
-  grid-row: 8;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 28px;
-  margin: 28px -40px 0;
-  padding: 18px 40px;
-  background: var(--soft);
-  border-top: 1px solid var(--line);
-}
-.hosted-shared h2 {
-  margin: 0;
-  font-family: var(--serif);
-  font-weight: 600;
-  font-size: 20px;
-  line-height: 1.2;
-  color: var(--ink);
-}
-.hosted-shared ul {
-  display: flex;
-  flex-wrap: wrap;
-  margin: 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 36px;
+  margin: var(--band) 0 0;
   padding: 0;
   list-style: none;
-  font-size: 14px;
+}
+.hosted-fleet li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.hosted-g {
+  flex: none;
+  width: 22px;
+  height: 22px;
   color: var(--ink);
 }
-.hosted-shared li + li::before {
-  content: "·";
-  margin: 0 10px;
+.hosted-fleet b {
+  font: 600 15px/1.25 var(--sans);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.hosted-state {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+  font-size: 12.5px;
   color: var(--muted);
+  white-space: nowrap;
+}
+.hosted-state i {
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--muted);
+  border-radius: 50%;
+}
+.hosted-state i.on {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+.hosted-fleet-cap {
+  grid-column: 1 / -1;
+  margin: 18px 0 0;
+  text-align: center;
+  font-size: 14px;
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hosted-zone,
+  .hosted-flip .hosted-pill-us {
+    transition: none;
+  }
 }
 
 /* ---------- home: the second screen ---------- */
@@ -737,10 +884,38 @@
 
 /* ---------- smaller screens ---------- */
 @media (max-width: 1100px) {
-  .hosted-ledger li {
-    grid-template-columns: 44px minmax(0, 1fr);
-    grid-template-areas: "who what" "who how";
-    row-gap: 2px;
+  /* Too narrow for the ledger between the docks: it moves under the machines, so no wire crosses it. */
+  .hosted-stage {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 24px;
+  }
+  .hosted-zone {
+    grid-row: 1;
+  }
+  .hosted-fleet {
+    grid-row: 2;
+    gap: 16px;
+  }
+  .hosted-fleet li {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .hosted-state {
+    flex-basis: 100%;
+    margin-left: 34px;
+  }
+  .hosted-fleet-cap {
+    grid-row: 3;
+  }
+  .hosted-handover {
+    grid-row: 4;
+    grid-column: 1 / -1;
+    margin-top: 36px;
+  }
+  .hosted-ledger {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 32px;
   }
   .hosted-pagehero {
     gap: 48px;
@@ -753,32 +928,38 @@
   .hosted-hero {
     padding-block: 28px 32px;
   }
-  .hosted-fork {
-    display: block;
-    padding: 24px 20px 0;
+  .hosted-stage {
+    --band: 20px;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 16px;
   }
-  .hosted-door {
-    display: block;
-    grid-column: auto;
+  .hosted-zone,
+  .hosted-fleet,
+  .hosted-fleet-cap,
+  .hosted-handover {
     grid-row: auto;
+    grid-column: 1;
   }
-  .hosted-door-cloud {
-    margin-top: 36px;
-    padding-top: 32px;
-    border-top: 1px solid var(--line);
+  /* Self, cloud, then the machines and the ledger, whatever the source order. */
+  .hosted-fleet {
+    order: 1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .hosted-door-extra {
-    margin-bottom: 22px;
+  .hosted-fleet-cap {
+    order: 2;
+  }
+  .hosted-handover {
+    order: 3;
+    margin-top: 20px;
   }
   .hosted-ledger {
-    display: block;
+    grid-template-columns: minmax(0, 1fr);
   }
-  .hosted-divider {
+  .hosted-zone {
+    padding: 22px 20px 20px;
+  }
+  .hosted-wires {
     display: none;
-  }
-  .hosted-shared {
-    margin: 32px -20px 0;
-    padding: 18px 20px;
   }
   .hosted-proof {
     grid-template-columns: minmax(0, 1fr);
@@ -811,24 +992,14 @@
   .hosted-pagehero-copy .hosted-h1 {
     font-size: clamp(32px, 8.8vw, 44px);
   }
-  .hosted-shared {
-    display: block;
-  }
-  .hosted-shared h2 {
-    margin-bottom: 6px;
-  }
-  .hosted-shared ul {
-    display: grid;
-    gap: 2px;
-  }
-  .hosted-shared li + li::before {
-    content: none;
-  }
   .hosted-lede {
     font-size: 17px;
   }
-  .hosted-door h2 {
+  .hosted-zone h2 {
     font-size: 30px;
+  }
+  .hosted-fleet {
+    grid-template-columns: minmax(0, 1fr);
   }
   .hosted-shot-bar {
     flex-wrap: wrap;
@@ -918,16 +1089,7 @@
     display: inline-flex;
     align-items: center;
   }
-  .hosted-puck {
-    width: 44px;
-    height: 44px;
-  }
   .hosted-cmd {
     min-height: 44px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .hosted-fork {
-    scroll-behavior: auto;
   }
 }

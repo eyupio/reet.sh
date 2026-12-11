@@ -9,25 +9,29 @@ layout: home
 <h1 class="hosted-h1" id="hosted-title"><span>reet.sh is free to run yourself.</span> <span>Or we can run it for you.</span></h1>
 <p class="hosted-lede">The control room for your AI coding agents, across every machine you have. Same reet.sh either way. The only choice is who looks after it.</p>
 </div>
-<div class="hosted-fork" data-fork>
-<article class="hosted-door hosted-door-self" aria-labelledby="hosted-self-h">
+<div class="hosted-stage" data-fork data-side="self">
+<article class="hosted-zone hosted-zone-self" aria-labelledby="hosted-self-h">
+<p class="hosted-zone-name"><span class="hosted-pill hosted-pill-you">You</span>Your own machine</p>
 <h2 id="hosted-self-h">Run it yourself</h2>
 <p class="hosted-door-desc">Free and open source: one Go binary and one SQLite file on a machine you look after, with no telemetry.</p>
 <div class="hosted-door-act">
 <a class="button" href="quick-start/">Make yourself at home <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a>
 </div>
-<div class="hosted-door-extra">
 <pre class="hosted-cmd" tabindex="0" aria-label="Install and start commands"><code><span class="hosted-ps">$ </span>curl -fsSL https://raw.githubusercontent.com/<wbr>eyupio/<wbr>reet.sh/<wbr>main/<wbr>scripts/<wbr>install.sh | sh
 <span class="hosted-ps">$ </span>reet serve</code></pre>
-</div>
-<ul class="hosted-ledger" aria-label="Who looks after it when you run it yourself">
-<li><span class="hosted-pill hosted-pill-you">You</span><span class="hosted-what">Upgrades</span><span class="hosted-how"><code>reet upgrade</code>, when you choose.</span></li>
-<li><span class="hosted-pill hosted-pill-you">You</span><span class="hosted-what">Backups</span><span class="hosted-how">Set up and checked by you.</span></li>
-<li><span class="hosted-pill hosted-pill-you">You</span><span class="hosted-what">Recovery</span><span class="hosted-how">Restored from your own backup.</span></li>
-</ul>
+<div class="hosted-dock" data-dock="self"><span>Drop the instance here</span><button type="button" class="hosted-ctrl"><img class="brand-light" src="assets/brand/icon-color-light.svg" alt="" width="36" height="36"><img class="brand-dark" src="assets/brand/icon-color-dark.svg" alt="" width="36" height="36"><span><b>Your reet.sh instance</b><span class="hosted-ctrl-where">Run by you</span></span></button></div>
 </article>
-<div class="hosted-divider" aria-hidden="true"><span class="hosted-or" aria-hidden="true">or</span><span class="hosted-puck" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 8-4 4 4 4m6-8 4 4-4 4"/></svg></span></div>
-<article class="hosted-door hosted-door-cloud" aria-labelledby="hosted-cloud-h">
+<div class="hosted-handover" aria-labelledby="hosted-handover-h">
+<p class="hosted-handover-cap" id="hosted-handover-h">Who looks after it</p>
+<ul class="hosted-ledger">
+<li style="--i:0"><span class="hosted-flip"><span class="hosted-pill hosted-pill-you">You</span><span class="hosted-pill hosted-pill-us" aria-hidden="true">Us</span></span><span class="hosted-what">Upgrades</span><span class="hosted-how"><span class="hosted-s-self"><code>reet upgrade</code>, when you choose.</span><span class="hosted-s-cloud">Applied for you, backed up first, put back if a check fails.</span></span></li>
+<li style="--i:1"><span class="hosted-flip"><span class="hosted-pill hosted-pill-you">You</span><span class="hosted-pill hosted-pill-us" aria-hidden="true">Us</span></span><span class="hosted-what">Backups</span><span class="hosted-how"><span class="hosted-s-self">Set up and checked by you.</span><span class="hosted-s-cloud">Encrypted, and checked after every one.</span></span></li>
+<li style="--i:2"><span class="hosted-flip"><span class="hosted-pill hosted-pill-you">You</span><span class="hosted-pill hosted-pill-us" aria-hidden="true">Us</span></span><span class="hosted-what">Recovery</span><span class="hosted-how"><span class="hosted-s-self">Restored from your own backup.</span><span class="hosted-s-cloud">Brought back from the newest verified backup.</span></span></li>
+<li class="hosted-own"><span class="hosted-pill hosted-pill-you">You</span><span class="hosted-what">Your machines</span><span class="hosted-how">Either way, with your agent accounts, skills and setups.</span></li>
+</ul>
+</div>
+<article class="hosted-zone hosted-zone-cloud" aria-labelledby="hosted-cloud-h">
+<p class="hosted-zone-name"><span class="hosted-pill hosted-pill-us">Us</span>reet cloud</p>
 <h2 id="hosted-cloud-h">Have reet cloud run it</h2>
 <p class="hosted-door-desc">The same reet.sh instance, hosted and kept current by us, while your machines still connect out to it.</p>
 <div class="hosted-door-act">
@@ -37,21 +41,17 @@ layout: home
 <div class="hosted-door-extra">
 <!-- hosted-price -->
 </div>
-<ul class="hosted-ledger" aria-label="Who looks after it on reet cloud">
-<li><span class="hosted-pill hosted-pill-us">Us</span><span class="hosted-what">Upgrades</span><span class="hosted-how">Applied for you, backed up first, put back if a check fails.</span></li>
-<li><span class="hosted-pill hosted-pill-us">Us</span><span class="hosted-what">Backups</span><span class="hosted-how">Encrypted, and checked after every one.</span></li>
-<li><span class="hosted-pill hosted-pill-us">Us</span><span class="hosted-what">Recovery</span><span class="hosted-how">Brought back from the newest verified backup.</span></li>
-</ul>
+<div class="hosted-dock" data-dock="cloud"><span>Drop the instance here</span></div>
 </article>
-<div class="hosted-shared">
-<h2>Yours either way</h2>
-<ul>
-<li>Your machines</li>
-<li>Your agent accounts</li>
-<li>Your skills and setups</li>
-<li>Machines dial out, so no inbound port</li>
+<svg class="hosted-wires" aria-hidden="true" focusable="false"></svg>
+<ul class="hosted-fleet" aria-label="Your machines (an example)">
+<li><svg class="hosted-g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><b>Workstation</b><span class="hosted-state"><i class="on"></i>agent working</span></li>
+<li><svg class="hosted-g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01"/></svg><b>Homelab server</b><span class="hosted-state"><i class="on"></i>agent working</span></li>
+<li><svg class="hosted-g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M3 19h18"/></svg><b>Laptop</b><span class="hosted-state"><i></i>idle</span></li>
+<li><svg class="hosted-g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9.5 4.2 4.2 0 0 1 17.5 18H7Z"/></svg><b>Cloud VM</b><span class="hosted-state"><i></i>idle</span></li>
 </ul>
-</div>
+<p class="hosted-fleet-cap">Yours either way. Machines dial out to the instance, so no inbound port. These four are an example.</p>
+<p class="sr-only" aria-live="polite" data-fork-status></p>
 </div>
 </section>
 <section class="hosted-proof wrap" aria-labelledby="hosted-proof-h">

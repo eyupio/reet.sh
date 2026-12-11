@@ -33,6 +33,9 @@ const (
 	// stage's boundary still fits in its prompt beside a handover.
 	maxDeliverySentBackBytes = 2400
 	deliveryReadWait         = 20 * time.Second
+	// deliveryBusyWait is how long a delivery read waits before asking a
+	// machine that is already reading another GitHub view again.
+	deliveryBusyWait = 200 * time.Millisecond
 )
 
 // Statuses of a criterion and states of the reviewed commit.
@@ -241,9 +244,24 @@ func (s *Service) readDeliveryHead(ctx context.Context, o store.GafferOutcome, i
 	}
 	ctx, cancel := context.WithTimeout(ctx, deliveryReadWait)
 	defer cancel()
-	got, err := inspector.OutcomeWorkState(ctx, o.OwnerID, o.AgentID, item.WorkDir, github)
-	if err != nil {
-		return deliveryHead{state: commitUnreachable, note: "The machine could not be asked for the commit this work is at. Try again when it is online."}
+	var got terminalproto.InspectResult
+	for {
+		var err error
+		got, err = inspector.OutcomeWorkState(ctx, o.OwnerID, o.AgentID, item.WorkDir, github)
+		if err != nil {
+			return deliveryHead{state: commitUnreachable, note: "The machine could not be asked for the commit this work is at. Try again when it is online."}
+		}
+		if got.Reason != "busy" {
+			break
+		}
+		// The machine reads one GitHub view at a time, and a session list's
+		// background pull read may hold it. Wait for that read rather than
+		// call the folder unreadable.
+		select {
+		case <-ctx.Done():
+			return deliveryHead{state: commitUnreachable, note: "The machine could not read this folder just now. Try again in a moment."}
+		case <-time.After(deliveryBusyWait):
+		}
 	}
 	head := deliveryHead{branch: got.Branch, remote: got.Remote, pull: got.Pull, githubUnread: github && got.Reason == "github_unavailable" && got.Remote != ""}
 	switch {

@@ -29,7 +29,7 @@
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import '@xterm/xterm/css/xterm.css'
   import { TerminalConnection, type ConnectionState } from './connection'
-  import { terminalArchivable, terminalClosed, terminalUpload, refusalSentence, getSessionSkills, skillUsed, type TerminalSession } from './api'
+  import { terminalArchivable, terminalClosed, terminalUpload, refusalSentence, getSessionSkills, skillUsed, savedCommands, commandHistory, type TerminalSession } from './api'
   import { terminalShortcut } from './keyboard'
   import { activeModifiers, afterKey, arrowKeys, barKeys, BAR_KEYS_BEFORE_MODIFIERS, keyGroups, modifiers, noModifiers, repeats, REPEAT_AFTER, REPEAT_EVERY, tapModifier, withModifiers, type Held, type Modifier, type VirtualKey } from './virtualKeys'
   import { terminalScrolling } from './scrolling'
@@ -38,6 +38,8 @@
   import CommandHistory from './CommandHistory.svelte'
   import OutputScrollback from './OutputScrollback.svelte'
   import CommandLibrary from './CommandLibrary.svelte'
+  import CommandSuggestions from './CommandSuggestions.svelte'
+  import { suggestCommands, lineAfterInput, echoMatches, REFERENCE_COMMANDS } from './suggest'
   import TerminalIcon from './TerminalIcon.svelte'
   import SkillPicker from './SkillPicker.svelte'
   import SkillBuddy from '../SkillBuddy.svelte'
@@ -50,6 +52,7 @@
   import UploadChip from './UploadChip.svelte'
   import {initialFontSize,hostSize,ResizeSender,pageViewport,browserViewport,overflowEdges,repaintOnReturn,FONT_MIN,FONT_MAX,LANDSCAPE_PHONE,PHONE_TOUCH,type Size} from './sizing'
   import {pasteNeedsReview,pasteTooLarge,sanitizePaste} from './paste'
+  import {terminalReplacement} from './inputReplacement'
   import {screenText,lastLines,allText,selectionText} from './copy'
   import {imageFiles,joinReferences,uploadInsertionAllowed,validateImage} from './upload'
   import {parseOsc52,formatCopySize} from './osc52'
@@ -139,7 +142,7 @@
   function chooseCursor(shape:CursorShape){cursor=shape;if(terminal)terminal.options.cursorStyle=shape;try{localStorage.setItem('reet-terminal-cursor',shape)}catch{/* optional preference */}}
   function chooseCopyOnSelect(on:boolean){copyOnSelect=on;if(!on){clearTimeout(selectionTimer);selectionTimer=undefined}try{localStorage.setItem('reet-terminal-copy-on-select',on?'1':'0')}catch{/* optional preference */}}
   async function insertSaved(item:TerminalCommand){
-    const intended=generation;scrollbackOpen=false;commandsOpen=false;await tick()
+    resetSuggestions();const intended=generation;scrollbackOpen=false;commandsOpen=false;await tick()
     if(!alive||intended!==generation||!live){feedback='Connection changed. Open Commands again after reconnecting; nothing was inserted.';return}
     paste(item.command,/[\t\r\n]/.test(item.command));restoreFocus()
   }
@@ -151,9 +154,9 @@
   $effect(()=>{const id=session.id,text=composeDraft;if(keptFor!==id){keptFor=id;const kept=restoreDraft(id);if(kept?.compose&&!text)composeDraft=kept.compose;return}keepDraft(id,{compose:text})})
   // Whether the program takes a paste as one block is read as the box opens; a plain shell without it runs each line.
   let composeBracketed=$state(false)
-  function openCompose(){composeBracketed=terminal?.modes.bracketedPasteMode===true;composeOpen=true}
+  function openCompose(){resetSuggestions();composeBracketed=terminal?.modes.bracketedPasteMode===true;composeOpen=true}
   async function sendComposed(text:string,enter:boolean){
-    const intended=generation;scrollbackOpen=false;composeOpen=false;await tick()
+    resetSuggestions();const intended=generation;scrollbackOpen=false;composeOpen=false;await tick()
     if(!alive||intended!==generation||!live){feedback='Connection changed. Your text is kept: open Compose again after reconnecting.';return}
     const clean=sanitizePaste(text)
     if(!clean)return
@@ -167,7 +170,7 @@
   }
   // A saved prompt is typed into the live shell as text, never followed by Enter. Multi-line text gets paste review.
   async function insertPrompt(text:string):Promise<boolean>{
-    const intended=generation;scrollbackOpen=false;promptsOpen=false;await tick()
+    resetSuggestions();const intended=generation;scrollbackOpen=false;promptsOpen=false;await tick()
     if(!alive||intended!==generation||!live){feedback='Connection changed. Open Prompts again after reconnecting; nothing was inserted.';return false}
     paste(text,/[\t\r\n]/.test(text));restoreFocus();return true
   }
@@ -185,14 +188,14 @@
   function openSkills(){if(skillsOff||skillsOpen)return;skillsOpen=true;void loadSkills()}
   async function closeSkills(){skillsLife?.abort();skillsLife=undefined;skillsOpen=false;skillsLoading=false;await tick();restoreFocus()}
   async function pickSkill(skill:SessionSkill){
-    const intended=generation;skillsLife?.abort();skillsLife=undefined;skillsOpen=false;skillsLoading=false;await tick()
+    resetSuggestions();const intended=generation;skillsLife?.abort();skillsLife=undefined;skillsOpen=false;skillsLoading=false;await tick()
     if(!alive||intended!==generation||!live){feedback='Connection changed. Open Skills again after reconnecting; nothing was inserted.';return}
     paste(skill.invocation,false)
     if(!feedback)void skillUsed(session.id,skill.id).catch(()=>{})
     restoreFocus()
   }
   async function insertHistory(text:string,run:boolean){
-    const intended=generation;scrollbackOpen=false;if(!run){historyOpen=false;await tick()}
+    resetSuggestions();const intended=generation;scrollbackOpen=false;if(!run){historyOpen=false;await tick()}
     if(!alive||intended!==generation||!live){feedback='Connection changed. Open History again after reconnecting; nothing was sent.';return}
     if(run)pendingPaste={text,generation,execute:true};else paste(text,/[\t\r\n]/.test(text));restoreFocus()
   }
@@ -363,7 +366,7 @@
   }
   /** `share`: a paste the person made (keyboard, Paste, the menu), told to `oninput`; an insert is not. */
   function paste(text:string,review=false,share=false) {
-    feedback=''
+    resetSuggestions();feedback=''
     const clean=sanitizePaste(text)
     if(!clean){feedback='Nothing to paste.';return}
     if(scrollbackOpen){feedback='Return to live output before pasting.';return}
@@ -424,9 +427,9 @@
   // then used up. On a touch screen the focus is left where it was: the keys never take it (onpointerdown), so a
   // terminal that had it keeps it and the phone's own keyboard stays as it was, open or closed. With a mouse the
   // terminal takes the focus, as it always did.
-  function press(value:string) { if(!live||scrollbackOpen)return; const text=withModifiers(value,activeModifiers(held)); held=afterKey(held); if(connection?.text(text))report(text,false); if(!touch)terminal?.focus() }
+  function press(value:string) { if(!live||scrollbackOpen)return; resetSuggestions(); const text=withModifiers(value,activeModifiers(held)); held=afterKey(held); if(connection?.text(text))report(text,false); if(!touch)terminal?.focus() }
   // The toolbar's Interrupt is Ctrl+C exactly, whatever modifiers are on.
-  function interrupt() { if(!live||scrollbackOpen)return; connection?.text('\x03'); terminal?.focus() }
+  function interrupt() { if(!live||scrollbackOpen)return; resetSuggestions(); connection?.text('\x03'); terminal?.focus() }
   function tapModifierKey(name:Modifier) { held=tapModifier(held,name); if(!touch)terminal?.focus() }
   function toggleKeys() { keysOpen=!keysOpen; try{localStorage.setItem('reet-terminal-keys-open',keysOpen?'1':'0')}catch{/* optional preference */} if(!touch)terminal?.focus() }
   function chooseKeyGroup(id:string) { keyGroup=id; try{localStorage.setItem('reet-terminal-keys-group',id)}catch{/* optional preference */} }
@@ -486,6 +489,92 @@
     return()=>{window.visualViewport?.removeEventListener('resize',viewport);window.visualViewport?.removeEventListener('scroll',viewport);window.removeEventListener('resize',viewport);window.removeEventListener('keydown',keyboard,true)}
   })
   const live = $derived(connectionState === 'live')
+  // Inline command suggestions while typing at an ordinary shell prompt. The list is read from what was typed here,
+  // the account's saved commands, the shell's saved history and the controller reference; nothing is sent by itself.
+  let suggestOn = $state(true), typedLine = $state(''), suggestionVisible = $state(false), suggestionDismissed = $state(false), outputTick = $state(0)
+  let activeSuggestion = $state(-1), suggestPosition = $state<{left:number;top?:number;bottom?:number;maxWidth:number}>({left:8,top:8,maxWidth:320})
+  let suggestTimer: ReturnType<typeof setTimeout> | undefined
+  let paneCommands = $state<string[]>([]), savedList = $state<string[]>([]), historyList = $state<string[]>([])
+  let sourcesFor = '', sourcesLoaded = false, sourcesLoading = false, sourcesAbort: AbortController | undefined
+  function syncSources(){
+    if(sourcesFor===session.id)return
+    sourcesFor=session.id;sourcesAbort?.abort();sourcesAbort=undefined;sourcesLoaded=false;sourcesLoading=false
+    paneCommands=[];savedList=[];historyList=[];typedLine='';resetSuggestions()
+  }
+  function resetSuggestions(){
+    clearTimeout(suggestTimer);suggestTimer=undefined
+    suggestionVisible=false;suggestionDismissed=true;activeSuggestion=-1;typedLine=''
+  }
+  async function ensureSources(){
+    syncSources()
+    if(sourcesLoaded||sourcesLoading)return
+    sourcesLoading=true
+    const life=sourcesAbort=new AbortController()
+    const saved=savedCommands(life.signal).then(list=>list.map(item=>item.command)).catch(()=>[])
+    const history=historySupported?commandHistory(session.id,life.signal).then(snapshot=>snapshot.entries.map(entry=>entry.command).slice(0,200)).catch(()=>[]):Promise.resolve([])
+    const [nextSaved,nextHistory]=await Promise.all([saved,history])
+    if(life.signal.aborted)return
+    savedList=nextSaved;historyList=nextHistory;sourcesLoaded=true;sourcesLoading=false
+  }
+  function trackInput(value:string){
+    const {line,submitted}=lineAfterInput(typedLine,value)
+    typedLine=line
+    if(submitted&&echoMatches(terminal,submitted))paneCommands=[submitted,...paneCommands.filter(command=>command!==submitted)].slice(0,50)
+    suggestionDismissed=false;activeSuggestion=-1
+    if(submitted)suggestionVisible=false
+    if(suggestionVisible)return
+    clearTimeout(suggestTimer)
+    suggestTimer=setTimeout(()=>{
+      suggestTimer=undefined
+      if(typedLine.trim().length>=2){suggestionVisible=true;void ensureSources()}
+    },200)
+  }
+  const sourceSuggestions = $derived.by(()=>{
+    void outputTick
+    if(!suggestionVisible||suggestionDismissed||!suggestOn||!!session.tool||!live||scrollbackOpen||searching||pendingPaste||contextMenu)return []
+    if(document.querySelector('dialog[open]')||typedLine.trim().length<2||terminal?.buffer.active.type!=='normal'||!echoMatches(terminal,typedLine))return []
+    return suggestCommands(typedLine,{pane:paneCommands,saved:savedList,history:historyList,reference:REFERENCE_COMMANDS})
+  })
+  const suggestionsOpen = $derived(sourceSuggestions.length>0)
+  function positionSuggestions(count:number){
+    const screen=element?.querySelector<HTMLElement>('.xterm-screen'), buffer=terminal?.buffer.active
+    if(!screen||!buffer||!terminal)return
+    const rect=screen.getBoundingClientRect(), cellWidth=rect.width/Math.max(1,terminal.cols), cellHeight=rect.height/Math.max(1,terminal.rows)
+    const maxWidth=Math.max(180,Math.min(520,innerWidth-16))
+    const left=Math.max(8,Math.min(rect.left+buffer.cursorX*cellWidth,innerWidth-maxWidth-8))
+    const below=rect.top+(buffer.cursorY+1)*cellHeight, height=Math.min(count,8)*36+10
+    const gap=innerHeight-(rect.top+buffer.cursorY*cellHeight)
+    suggestPosition=below+height>innerHeight-8&&gap>height+8?{left,bottom:gap,maxWidth}:{left,top:Math.max(8,Math.min(below,innerHeight-height-8)),maxWidth}
+  }
+  function dismissSuggestions(){
+    suggestionVisible=false;suggestionDismissed=true;activeSuggestion=-1
+    clearTimeout(suggestTimer);suggestTimer=undefined
+  }
+  function acceptSuggestion(index=activeSuggestion){
+    if(!suggestionsOpen||!live)return
+    const item=sourceSuggestions[index>=0?index:0]??sourceSuggestions[0]
+    if(!item)return
+    const completion=item.command.slice(typedLine.trimStart().length)
+    if(!completion||!connection?.text(completion))return
+    typedLine=item.command
+    suggestionVisible=false;suggestionDismissed=true;activeSuggestion=-1
+    clearTimeout(suggestTimer);suggestTimer=undefined
+  }
+  function suggestionKey(event:KeyboardEvent):boolean{
+    if(!suggestionsOpen)return false
+    const count=sourceSuggestions.length
+    if(event.key==='Escape'){event.preventDefault();dismissSuggestions();return true}
+    if(event.key==='Tab'&&!event.shiftKey){event.preventDefault();acceptSuggestion(activeSuggestion<0?0:activeSuggestion);return true}
+    if(event.key==='ArrowDown'){event.preventDefault();activeSuggestion=activeSuggestion<0?0:(activeSuggestion+1)%count;return true}
+    if(event.key==='ArrowUp'){event.preventDefault();activeSuggestion=activeSuggestion<0?count-1:(activeSuggestion-1+count)%count;return true}
+    if(event.key==='Enter'){if(activeSuggestion>=0){event.preventDefault();acceptSuggestion(activeSuggestion);return true}dismissSuggestions()}
+    return false
+  }
+  function chooseSuggest(on:boolean){suggestOn=on;if(!on)dismissSuggestions();try{localStorage.setItem('reet-terminal-suggest',on?'1':'0')}catch{/* optional preference */}}
+  $effect(()=>{void session.id;syncSources()})
+  $effect(()=>{if(suggestionsOpen)positionSuggestions(sourceSuggestions.length)})
+  $effect(()=>{if(activeSuggestion>=sourceSuggestions.length)activeSuggestion=-1})
+
   // Only agent sessions have skills; a plain shell shows no button. One reason serves the button's title and the open guard.
   const skillsOff = $derived(live?'':'Skills can be inserted once the terminal is connected.')
   // The toolbar's actions for a screen that draws one toolbar for several panes (chrome={false}); nothing changes here.
@@ -517,10 +606,24 @@
     // Phones (portrait or landscape) start at 11 px so agent layouts get about 54 columns at 390 px; a stored size always wins.
     const phone=matchMedia(PHONE_TOUCH).matches
     try{fontSize=initialFontSize(localStorage.getItem('reet-terminal-font'),phone)}catch{fontSize=initialFontSize(null,phone)/* optional preference */}
-    try{const saved=localStorage.getItem('reet-terminal-palette');if(saved==='system'||terminalPalettes.some(item=>item.id===saved))palette=saved!;const shape=localStorage.getItem('reet-terminal-cursor');if(shape==='bar'||shape==='block'||shape==='underline')cursor=shape;copyOnSelect=localStorage.getItem('reet-terminal-copy-on-select')==='1'}catch{/* optional preferences */}
+    try{const saved=localStorage.getItem('reet-terminal-palette');if(saved==='system'||terminalPalettes.some(item=>item.id===saved))palette=saved!;const shape=localStorage.getItem('reet-terminal-cursor');if(shape==='bar'||shape==='block'||shape==='underline')cursor=shape;copyOnSelect=localStorage.getItem('reet-terminal-copy-on-select')==='1';suggestOn=localStorage.getItem('reet-terminal-suggest')!=='0'}catch{/* optional preferences */}
     // Search decorations (highlight every match) are a proposed xterm API, so it is enabled here and nowhere else.
     const term = new Terminal({ cursorStyle:cursor,cursorBlink:!matchMedia('(prefers-reduced-motion: reduce)').matches,fontSize:14,fontFamily:'"DejaVu Sans Mono", "SFMono-Regular", Consolas, monospace',scrollback:5000,screenReaderMode:true,allowProposedApi:true,windowOptions:{},minimumContrastRatio:4.5 })
     terminal = term;term.options.fontSize=fontSize;term.loadAddon(fit);search=new SearchAddon();term.loadAddon(search);searchResultsSub=search.onDidChangeResults(({resultIndex,resultCount})=>{searchResults={resultIndex,resultCount}});term.open(element)
+    // A phone's autocorrect and suggestions replace text in xterm's hidden textarea without xterm forwarding the
+    // replacement. Send the same bytes as typing, so every pane and Type in all panes see one corrected word.
+    const helper=element.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')
+    const replacement=helper&&terminalReplacement({textarea:helper,send:bytes=>{
+      if(!alive||scrollbackOpen||!bytes)return
+      if(connection?.text(bytes)&&!REPORT.test(bytes))report(bytes,false)
+    }})
+    const onBeforeInput=(event:Event)=>replacement?.beforeinput(event as InputEvent)
+    const onReplacementInput=(event:Event)=>replacement?.input(event as InputEvent)
+    const onReplacementKeydown=(event:Event)=>replacement?.keydown(event as KeyboardEvent)
+    const onCompositionStart=()=>replacement?.compositionstart()
+    const onCompositionEnd=()=>replacement?.compositionend()
+    // Bubble phase: xterm queues its own composition send here, and the fallback must run after that send.
+    if(helper){helper.addEventListener('beforeinput',onBeforeInput,true);helper.addEventListener('input',onReplacementInput,true);helper.addEventListener('keydown',onReplacementKeydown,true);helper.addEventListener('compositionstart',onCompositionStart,true);helper.addEventListener('compositionend',onCompositionEnd)}
     const stopScrolling=terminalScrolling(element,{
       enabled:()=>alive&&live&&!scrollbackOpen,
       mouseTracking:()=>term.modes.mouseTrackingMode!=='none',
@@ -530,6 +633,7 @@
     element.addEventListener('paste',onPaste,true)
     term.attachCustomKeyEventHandler(event=>{
       if(event.type==='keydown')noteGesture()
+      if(event.type==='keydown'&&suggestionKey(event))return false
       const shortcut=terminalShortcut(event,term.hasSelection(),mac)
       if(event.type==='keydown'&&event.shiftKey&&event.key==='PageUp'){event.preventDefault();openScrollback();return false}
       if(shortcut==='context-menu'){event.preventDefault();openKeyboardContext();return false}
@@ -593,23 +697,25 @@
     const sizes = new ResizeObserver(resize); sizes.observe(element);fit.fit()
     fitTerminal=resize
     // Refresh after parsing and fitting so accessibility rows match full redraws.
-    connection = new TerminalConnection({nativeView,session:session.id,dimensions:()=>{if(!alive)return {cols:80,rows:24};const size=grid();clip();sender.known(size);restoringGrid=true;return size},renderer:{write:(bytes,reset,done)=>{if(!alive)return;if(reset)term.reset();term.write(bytes,()=>{if(!alive)return;term.refresh(0,term.rows-1);done()})}},onstate:(next,detail)=>{if(!alive)return;if(next!=='resynchronising'){restoringGrid=false;if(next==='live')resize()}generation++;held=noModifiers();if(next==='access_denied'){historyOpen=false;scrollbackOpen=false;selectOpen=false;selectModel='';pendingCopy=null};connectionState=next;if(next==='live'){if(attached)redraw();attached=true}message=detail;term.options.disableStdin=next!=='live';if(chrome&&visible&&next==='live'&&!scrollbackOpen&&!searching&&!pendingPaste&&!contextMenu&&!document.querySelector('dialog[open]')&&!focusHeldElsewhere())term.focus()}})
+    connection = new TerminalConnection({nativeView,session:session.id,dimensions:()=>{if(!alive)return {cols:80,rows:24};const size=grid();clip();sender.known(size);restoringGrid=true;return size},renderer:{write:(bytes,reset,done)=>{if(!alive)return;if(reset)term.reset();term.write(bytes,()=>{if(!alive)return;term.refresh(0,term.rows-1);outputTick++;done()})}},onstate:(next,detail)=>{if(!alive)return;if(next!=='resynchronising'){restoringGrid=false;if(next==='live')resize()}generation++;held=noModifiers();resetSuggestions();if(next==='access_denied'){historyOpen=false;scrollbackOpen=false;selectOpen=false;selectModel='';pendingCopy=null};connectionState=next;if(next==='live'){if(attached)redraw();attached=true}message=detail;term.options.disableStdin=next!=='live';if(chrome&&visible&&next==='live'&&!scrollbackOpen&&!searching&&!pendingPaste&&!contextMenu&&!document.querySelector('dialog[open]')&&!focusHeldElsewhere())term.focus()}})
     term.options.disableStdin=true
     const input=term.onData((text)=>{
       if(scrollbackOpen)return
       if(relaying){pasteFired=true;pasteSent=pasteSent&&!!connection?.text(text);return}
       const value=withModifiers(text,activeModifiers(held));held=afterKey(held);const sent=!!connection?.text(value)
-      if(pasting){pasteFired=true;pasteSent=pasteSent&&sent}else if(sent&&!REPORT.test(value))report(value,false)
+      const reportable=!REPORT.test(value)
+      if(pasting){pasteFired=true;pasteSent=pasteSent&&sent}else if(sent&&reportable)report(value,false)
+      if(!pasting&&reportable)trackInput(value)
     })
     const binary=term.onBinary((data)=>!scrollbackOpen&&connection?.send(Uint8Array.from(data,c=>c.charCodeAt(0)&255)))
     let dropped=false;const offline=()=>{dropped=true},online=()=>{if(dropped){dropped=false;connection?.reconnect()}else connection?.recover()},pageVisible=()=>{if(document.visibilityState!=='visible'){hiddenAt=performance.now();return}const now=performance.now(),hiddenFor=hiddenAt===null?0:now-hiddenAt;hiddenAt=null;resize();if(repaintOnReturn({hiddenFor,coarse:coarse.matches,sinceRepaint:now-repaintedAt}))redraw();connection?.recover()}
     window.addEventListener('online',online);window.addEventListener('offline',offline);document.addEventListener('visibilitychange',pageVisible)
     void connection.connect()
-    return ()=>{alive=false;stopScrolling();skillsLife?.abort();pendingCopy=null;staleUploads=null;for(const chip of uploads)chip.controller.abort();uploads=[];clearTimeout(selectionTimer);selectionTimer=undefined;element?.removeEventListener('paste',onPaste,true);searchResultsSub?.dispose();searchResultsSub=undefined;search?.dispose();search=undefined;fitTerminal=undefined;sizeSender=undefined;sender.dispose();connection?.dispose();connection=undefined;cancelAnimationFrame(frame);cancelAnimationFrame(clipFrame);sizes.disconnect();observer.disconnect();media.removeEventListener('change',theme);window.removeEventListener('online',online);window.removeEventListener('offline',offline);document.removeEventListener('visibilitychange',pageVisible);selection.dispose();input.dispose();binary.dispose();clipboard.dispose();links.dispose();applyTheme=undefined;term.dispose();terminal=undefined}
+    return ()=>{alive=false;clearTimeout(suggestTimer);suggestTimer=undefined;sourcesAbort?.abort();sourcesAbort=undefined;stopScrolling();skillsLife?.abort();pendingCopy=null;staleUploads=null;for(const chip of uploads)chip.controller.abort();uploads=[];clearTimeout(selectionTimer);selectionTimer=undefined;element?.removeEventListener('paste',onPaste,true);if(helper){helper.removeEventListener('beforeinput',onBeforeInput,true);helper.removeEventListener('input',onReplacementInput,true);helper.removeEventListener('keydown',onReplacementKeydown,true);helper.removeEventListener('compositionstart',onCompositionStart,true);helper.removeEventListener('compositionend',onCompositionEnd)}searchResultsSub?.dispose();searchResultsSub=undefined;search?.dispose();search=undefined;fitTerminal=undefined;sizeSender=undefined;sender.dispose();connection?.dispose();connection=undefined;cancelAnimationFrame(frame);cancelAnimationFrame(clipFrame);sizes.disconnect();observer.disconnect();media.removeEventListener('change',theme);window.removeEventListener('online',online);window.removeEventListener('offline',offline);document.removeEventListener('visibilitychange',pageVisible);selection.dispose();input.dispose();binary.dispose();clipboard.dispose();links.dispose();applyTheme=undefined;term.dispose();terminal=undefined}
   })
 </script>
 
-<svelte:window onclick={event=>{if(contextMenu&&event.target instanceof Node&&!menu?.contains(event.target))contextMenu=null}} onblur={()=>contextMenu=null} onkeydown={escapeFrom} />
+<svelte:window onclick={event=>{if(contextMenu&&event.target instanceof Node&&!menu?.contains(event.target))contextMenu=null;if(suggestionVisible&&event.target instanceof Element&&!event.target.closest('.suggestions'))dismissSuggestions()}} onblur={()=>contextMenu=null} onkeydown={escapeFrom} />
 <section class="pane" class:maximised class:keyboard class:bare={!chrome} bind:this={pane} onpointerdown={noteGesture} role={maximised?'dialog':'region'} aria-modal={maximised?true:undefined} tabindex="-1" aria-label={`${session.title} · Terminal on ${host}`} style={`--terminal-viewport:${viewportHeight}px;--terminal-top:${viewportTop}px;--terminal-font-size:${fontSize}px;--terminal-bg:${terminalBackground};--terminal-fg:${terminalForeground}`} data-connection-state={connectionState}>
   {#if chrome}<header><div class="identity"><span class="terminal-icon" aria-hidden="true">›_</span><strong>{session.title}</strong><span class="host" title={`${user ? user+'@' : ''}${host}`}>{user ? `${user}@` : ''}{host}</span></div><div class="controls"><span class="state" class:live><span aria-hidden="true">●</span> {stateLabel}</span>{#if live}<button type="button" onclick={()=>connection?.detach()}>Disconnect</button>{:else if connectionState==='taken_over'}<button type="button" class="continue" onclick={()=>void connection?.connect(true)}>Continue here</button>{:else if connectionState==='detached'}<button type="button" onclick={()=>void connection?.connect()}>Reconnect</button>{:else if connectionState==='reconnecting'}<button type="button" onclick={()=>connection?.recover()}>Retry now</button>{/if}{#if onrename||onend||onarchive&&terminalArchivable(session.state)}<details class="session-menu"><summary>Manage</summary><div>{#if onrename}<button disabled={actionDisabled} onclick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');onrename?.()}}>Rename</button>{/if}{#if onend}<button class="end" disabled={actionDisabled||!['creating','running','end_requested'].includes(session.state)} onclick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');onend?.()}}>{session.state==='end_requested'?'Retry end request':'End session'}</button>{/if}{#if onarchive&&terminalArchivable(session.state)}<button disabled={archiveDisabled} onclick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');onarchive?.()}}>Remove from history</button>{/if}</div></details>{/if}</div></header>{/if}
   {#if message&&(chrome||connectionState!=='taken_over')}<p class="connection-message" role="status">{message}</p>{/if}
@@ -679,13 +785,14 @@
   {#if pendingCopy}<div class="agent-copy" role="status"><span>The agent copied {formatCopySize(pendingCopy.bytes)}.</span><button type="button" onclick={()=>void copyPending()}>Copy it</button><button type="button" onclick={()=>pendingCopy=null}>Dismiss</button></div>{/if}
   <input class="upload-input" bind:this={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple tabindex="-1" aria-hidden="true" onchange={pickedImages} />
   <div class="screen-frame" bind:this={screenFrame} role="group" aria-label="Terminal screen drop area" ondragenter={dragFiles} ondragover={dragFiles} ondragleave={leaveFiles} ondrop={dropFiles}><div class="screen" class:reading={scrollbackOpen} inert={scrollbackOpen} bind:this={element} role="region" aria-label="Remote terminal screen" oncontextmenu={openContext}></div>{#if scrollbackOpen}<OutputScrollback session={session.id} onclose={()=>void closeScrollback()}/>{/if}{#if draggingFiles}<div class="drop-overlay" aria-hidden="true">Drop an image to upload.</div>{/if}{#if uploads.length}<div class="upload-chips">{#each uploads as chip (chip.id)}<UploadChip name={chip.name} size={chip.size} oncancel={()=>cancelUpload(chip.id)}/>{/each}</div>{/if}</div>
+  {#if suggestionsOpen}<CommandSuggestions suggestions={sourceSuggestions} active={activeSuggestion} position={suggestPosition} onaccept={acceptSuggestion}/>{/if}
   {#if !landscape}{@render keys()}{/if}
   {#if chrome}<footer data-floating-clearance>{#if footnote}<span class="approvals">{footnote}</span>{/if}<span class="link-state">{scrollbackOpen?'Reading earlier output · your live shell keeps running':live?'Connected privately · input goes directly to this shell':'Input paused · disconnected keystrokes are never replayed'}</span><button type="button" disabled={!live} onclick={()=>void closeScrollback()}>Focus terminal</button></footer>{/if}
 {#if contextMenu}<div class="clipboard-menu" role="menu" aria-label="Terminal actions" tabindex="-1" bind:this={menu} use:focusMenu style={`left:${contextMenu.x}px;top:${contextMenu.y}px`} onkeydown={contextKey}><button role="menuitem" disabled={!hasSelection} onclick={()=>{contextMenu=null;void copy()}}>Copy selection</button><button role="menuitem" disabled={scrollbackOpen} onclick={()=>{contextMenu=null;void copyBuffer('screen')}}>Copy screen</button><button role="menuitem" disabled={scrollbackOpen} onclick={()=>{contextMenu=null;void copyBuffer('50')}}>Copy last 50 lines</button><button role="menuitem" disabled={scrollbackOpen} onclick={()=>{contextMenu=null;void copyBuffer('200')}}>Copy last 200 lines</button><button role="menuitem" disabled={scrollbackOpen} onclick={()=>{contextMenu=null;void copyBuffer('all')}}>Copy all</button><button role="menuitem" disabled={scrollbackOpen} onclick={()=>{contextMenu=null;openSelect()}}>Select text…</button><button role="menuitem" disabled={!live} onclick={()=>{contextMenu=null;void readClipboard()}}>Paste</button><button role="menuitem" onclick={()=>{contextMenu=null;commandsOpen=true}}>Saved commands…</button><button role="menuitem" onclick={()=>{contextMenu=null;historyOpen=true}}>Command history…</button><button role="menuitem" onclick={()=>{contextMenu=null;openScrollback()}}>Earlier output…</button><button role="menuitem" onclick={()=>{contextMenu=null;appearanceOpen=true}}>Appearance…</button>{#if onsessions}<button role="menuitem" onclick={()=>{contextMenu=null;toggleSessions()}}>{sessionsVisible&&!maximised?'Hide sessions':'Show sessions'}</button>{/if}<button role="menuitem" onclick={closeContext}>Close menu</button></div>{/if}
 </section>
 
 {#if buddyOpen}<WorkspaceDialog title="Suggested skills" onclose={()=>buddyOpen=false}><label class="buddy-task"><span>What are you working on?</span><input type="text" maxlength="200" bind:value={buddyTask} placeholder="For example: review the login form" autocomplete="off"/></label><SkillBuddy context={{sessionId:session.id,task:buddyTask}} disabled={!live} oninsert={insertPrompt}/></WorkspaceDialog>{/if}
-{#if appearanceOpen}<WorkspaceDialog title="Terminal appearance" placement="drawer" onclose={()=>appearanceOpen=false}><TerminalAppearance {palette} {fontSize} {cursor} {copyOnSelect} onpalette={choosePalette} onfont={changeFont} oncursor={chooseCursor} oncopyselect={chooseCopyOnSelect}/></WorkspaceDialog>{/if}
+{#if appearanceOpen}<WorkspaceDialog title="Terminal appearance" placement="drawer" onclose={()=>appearanceOpen=false}><TerminalAppearance {palette} {fontSize} {cursor} {copyOnSelect} suggest={suggestOn} onpalette={choosePalette} onfont={changeFont} oncursor={chooseCursor} oncopyselect={chooseCopyOnSelect} onsuggest={chooseSuggest}/></WorkspaceDialog>{/if}
 {#if commandsOpen}<CommandLibrary onclose={()=>commandsOpen=false} oninsert={item=>void insertSaved(item)} canInsert={live} context={`${user?user+'@':''}${host} · ${session.title}`}/>{/if}
 {#if skillsOpen}<SkillPicker data={skillData} loading={skillsLoading} error={skillsError} tool={toolName(session.tool)} onrefresh={()=>void loadSkills()} onpick={skill=>void pickSkill(skill)} onclose={()=>void closeSkills()} onretry={()=>void loadSkills()}/>{/if}
 {#if historyOpen}<CommandHistory session={session.id} context={`${user?user+'@':''}${host} · ${session.title}`} supported={historySupported} canInsert={live} onclose={()=>historyOpen=false} oninsert={(text,run)=>void insertHistory(text,run)} onoutput={openScrollback}/>{/if}

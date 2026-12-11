@@ -2,7 +2,7 @@
   import Sentence from '../Sentence.svelte'
   import { formatWhen } from '../time'
   import FleetPlanMeters from '../FleetPlanMeters.svelte'
-  import { onMount, tick } from 'svelte'
+  import { onDestroy, onMount, tick } from 'svelte'
   import { signalAttentionChanged } from '../attentionSignal'
   import { agentOnline } from '../machines'
   import { ApiError, getProfile, loadMachineState, listGafferGoals, listGafferOutcomes, loadNewSkills, UnauthorizedError, type NewSkill, type SyncState, type GafferGoalOverviewView } from '../api'
@@ -24,6 +24,8 @@
   import ListSection from '../factory/ListSection.svelte'
   import WaitingItem from '../factory/WaitingItem.svelte'
   import StagePipeline from '../factory/StagePipeline.svelte'
+  import StageGlance from '../factory/StageGlance.svelte'
+  import Glance from './Glance.svelte'
   import ProjectPicker from '../factory/ProjectPicker.svelte'
   import PipelineChoices, { usable } from '../factory/PipelineChoices.svelte'
   import { inSection, stageCaption, type FactoryItem } from '../factory/factoryList'
@@ -230,6 +232,26 @@
   let choices = $state<PipelineChoices>(), busy = $state(false)
   const latest = (record: Outcome) => factoryRecords.find(item => item.id === record.id) ?? record
   const pipelineHref = (item: FactoryItem) => `/factory?pipeline=${encodeURIComponent(item.id)}`
+
+  // A working pipeline's row shows its glance beside it on hover or focus; the card is a child of the row so Tab
+  // reaches its controls, and a short delay bridges the gap between the two.
+  let workingGlance = $state<{ id: string; anchor: HTMLElement } | null>(null)
+  let glanceClosing: ReturnType<typeof setTimeout> | undefined
+  const keepGlance = () => { clearTimeout(glanceClosing) }
+  function showGlance(el: HTMLElement, id: string, hover = false) {
+    if (hover && !matchMedia('(hover: hover)').matches) return
+    keepGlance(); workingGlance = { id, anchor: el.closest('li') ?? el }
+  }
+  function hideGlance(el?: HTMLElement) {
+    keepGlance()
+    glanceClosing = setTimeout(() => { if (!el || !el.contains(document.activeElement)) workingGlance = null }, 150)
+  }
+  onDestroy(keepGlance)
+  // A stage's mode or effort changed: the answer is the pipeline as it now is, so every later change uses its revision.
+  function outcomeChanged(next: Outcome) {
+    factoryRecords = factoryRecords.map(record => record.id === next.id ? next : record)
+    void load(true)
+  }
 
   // The entry of Waiting for you that last held the focus. When an answer, Mark seen or a choice takes it away, the focus
   // goes to the entry now in its place, else the one before, else the section's head (keepFocusIn), never to the body.
@@ -698,12 +720,20 @@
       {#if working.length}
         <ListSection name="Factory, working without you" count={working.length} summary={workingSummary(working)} open={!!opened.working} ontoggle={() => toggleSection('working')}>
           <ul class="working-list" class:rows={!narrow}>
-            {#each working as item (item.id)}{@const caption = stageCaption(item.nodes, item.at, 'dots')}
-              <li><a class="working-row" href={pipelineHref(item)} aria-label={`${item.title}, ${item.chip.toLowerCase()}${caption ? `: ${caption}` : ''}. For: ${item.objective}. Open it on the Factory page`}>
-                <span class="chipcell"><span class="chip" class:good={item.kind === 'running'}>{item.chip}</span></span>
-                <span class="text"><strong class="title">{item.title}</strong>{' '}<span class="where" title={item.objective}>· {short(item.objective)}</span></span>
-                <span class="stagecell"><StagePipeline nodes={item.nodes} at={item.at} size="dots" label={`Stages of ${item.title}`}/></span>
-              </a></li>
+            {#each working as item (item.id)}{@const caption = stageCaption(item.nodes, item.at, 'dots')}{@const pair = pairs.get(item.id)}
+              <li onmouseleave={event => hideGlance(event.currentTarget)} onfocusout={event => { if (event.relatedTarget) hideGlance(event.currentTarget) }}>
+                <a class="working-row" href={pipelineHref(item)} aria-label={`${item.title}, ${item.chip.toLowerCase()}${caption ? `: ${caption}` : ''}. For: ${item.objective}. Open it on the Factory page`}
+                  onmouseenter={event => showGlance(event.currentTarget, item.id, true)} onfocus={event => showGlance(event.currentTarget, item.id)}>
+                  <span class="chipcell"><span class="chip" class:good={item.kind === 'running'}>{item.chip}</span></span>
+                  <span class="text"><strong class="title">{item.title}</strong>{' '}<span class="where" title={item.objective}>· {short(item.objective)}</span></span>
+                  <span class="stagecell"><StagePipeline nodes={item.nodes} at={item.at} size="dots" label={`Stages of ${item.title}`}/></span>
+                </a>
+                {#if pair && workingGlance?.id === item.id}
+                  <Glance anchor={workingGlance.anchor} onkeep={keepGlance} onclose={() => (workingGlance = null)}>
+                    <StageGlance item={item} record={pair.record} piece={pair.piece} machines={terminals} now={now} onchanged={outcomeChanged}/>
+                  </Glance>
+                {/if}
+              </li>
             {/each}
           </ul>
           <p class="factory-foot"><a href="/factory">Open the Factory</a></p>

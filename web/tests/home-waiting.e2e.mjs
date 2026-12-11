@@ -171,7 +171,7 @@ try{
   const w=await open(1440,theme,f=>{f.routes[`/api/v2/terminal/sessions/${sid}/chat/usage`]=()=>({reported:true,inputTokens:1300,outputTokens:250,cachedTokens:5000,contextUsed:180000,contextSize:200000,updatedAt:now})}),page=w.page
   try{
    await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Continue working',exact:true}).click()
-   const resume=page.getByRole('region',{name:'Continue working',exact:true}),card=page.locator('.session-card-pop .session-card')
+   const resume=page.getByRole('region',{name:'Continue working',exact:true}),card=page.locator('.glance .session-card')
    await resume.getByRole('link',{name:/Export API · code/}).hover()
    await expect(card).toContainText('Export API · code')
    await expect(card.locator('.usage')).toHaveText('Usage: Context 10% left')

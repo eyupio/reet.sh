@@ -284,6 +284,11 @@ func (m *Manager) resolveWith(in terminalproto.Create, dirs []terminalproto.With
 				return nil, nil, err
 			}
 			_, at, _ = worktreePlace(realHome, root, in.Project, in.Worktree)
+			// The controller names this worktree from the saved folder, so a link whose name differs from its target
+			// would leave a worktree it cannot find to clean up.
+			if terminalproto.Slug(filepath.Base(root), "repo") != terminalproto.Slug(filepath.Base(filepath.Clean(d.Dir)), "repo") {
+				return nil, nil, launchUnavailable("a linked folder with another name cannot be an extra project; save its real folder as the project")
+			}
 		}
 		repos, paths = append(repos, repo), append(paths, at)
 	}

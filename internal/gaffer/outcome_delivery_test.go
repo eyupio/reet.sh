@@ -469,6 +469,40 @@ func TestANewCommitMakesEvidenceHistoricalAndRefusesTheOlderDecision(t *testing.
 	}
 }
 
+// A machine reads one GitHub view at a time and answers busy while another
+// read runs, which a session list's background pull read can be. A delivery
+// read asks again rather than calling the folder unreadable, so the person
+// can still accept.
+func TestADeliveryReadAsksAgainWhileTheMachineIsBusy(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	toReview(t, r, created.ID)
+	asked := 0
+	r.starter.mu.Lock()
+	r.starter.work = func(string, bool) (terminalproto.InspectResult, error) {
+		r.starter.mu.Lock()
+		asked++
+		n := asked
+		r.starter.mu.Unlock()
+		if n < 3 {
+			return terminalproto.InspectResult{Reason: "busy"}, nil
+		}
+		return terminalproto.InspectResult{Repo: true, Head: fixedHead}, nil
+	}
+	r.starter.mu.Unlock()
+	got := r.review(t, created.ID)
+	if got.CommitState != commitVerified || got.Commit != fixedHead {
+		t.Fatalf("a busy machine's later answer: %+v", got)
+	}
+	if asked != 3 {
+		t.Fatalf("asked %d times, want 3", asked)
+	}
+}
+
 // A GitHub check is evidence only as GitHub reports it now for the reviewed
 // commit: passing is Passed, failing is Needs work, running or gone is
 // Unverified, and a pull request at another commit proves nothing. A status

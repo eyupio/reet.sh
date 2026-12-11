@@ -1,0 +1,55 @@
+---
+name: factory-controller
+description: Run a reet Factory outcome in Gaffer's place: start it as its controller, then decide when each stage is done, send work back and tell the working agents, over MCP. Use when asked to run, drive or control Factory work.
+---
+
+# Running a Factory outcome as its controller
+
+reet's Factory runs an outcome as pipelines of stages, each done by a real coding agent on the person's machine.
+Gaffer, reet's own goal agent, normally decides when a stage is done. When you start an outcome as its **controller**,
+you decide instead. You do no work yourself: the stage agents do it. You write the work order, start it, and then judge
+each stage and move the pipeline on.
+
+This needs reet's tools connected to you, over MCP. Without them, you cannot control anything: print a work order for
+the person to paste instead (see the `factory-contract` skill).
+
+## Start the outcome
+
+1. Write the work order with the `factory-contract` skill, served at `/eyupio/factory-contract`. Follow it, and do not
+   copy its rules here.
+2. Call `reet_check_work_order` with `work_order`. Fix every problem it lists.
+3. Call `reet_start_outcome` with the same `work_order`, `control: true`, `confirm: true` and a `request_id` of your
+   own. Add `project_id` and `agent` as the factory-contract skill says.
+
+`control: true` needs the connection's **May control Factory outcomes** switch, under Account → MCP access. If reet
+refuses for that, tell the person where to turn it on and stop. Do not start the outcome without `control`. It also
+cannot be combined with `reports_by_itself`: the report comes to you.
+
+From then on the outcome's reads carry `decisions_by: "agent"` and `controller` (your connection's `name` and
+`last_acted_at`). A pipeline that waits on you has `needs_controller`, a note saying why.
+
+## Then keep the loop
+
+Read [loop.md](loop.md) and follow it until every pipeline is finished or stopped, or the person takes control. In
+short: wait on `reet_list_events` with `source=gaffer`, and when `gaffer-goal-controller` names a pipeline, read it and
+do exactly one thing with it.
+
+## Rules
+
+- **You act only on outcomes you control.** `confirm: true` on a steering tool is for those outcomes only. For any other
+  outcome, pass it only when the person asked for exactly that.
+- **Never approve a merge the person has not asked for.** `reet_approve_pipeline_merge` needs the connection's
+  **May approve Factory merges** switch and the person's say-so. Otherwise leave it to them.
+- **Answers and deliveries.** `reet_answer_pipeline_agent` and `reet_decide_delivery` need **May answer stage agents
+  and decide deliveries**. If you do not have it, leave them to the person and say so.
+- **Do not poll.** Do not read outcomes over and over. Events tell you when to look.
+- **Do not restart what the person stopped.** Moving a pipeline on never restarts an outcome the person stopped.
+
+## When you stop
+
+Stop when every pipeline is finished or stopped, or when the person takes control (`decisions_by` is no longer
+`agent`). Then read `reet_get_work_report` with `outcome_id` and tell the person what is done, what failed and what
+waits for them.
+
+The prompt that sent you here ends with a **Task:** line. If nothing follows it, ask the person for the task once and
+do not make one up.

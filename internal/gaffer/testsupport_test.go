@@ -9,7 +9,7 @@ import (
 
 // MovePipelineOn is MovePipelinePartOn with no part in hand.
 func (s *Service) MovePipelineOn(uid int64, id, key, stage string) (store.GafferOutcome, error) {
-	return s.MovePipelinePartOn(uid, id, key, stage, "")
+	return s.MovePipelinePartOn(uid, id, key, stage, "", "", 0)
 }
 
 // PlanOutcome asks the chosen provider for a session plan. The provider

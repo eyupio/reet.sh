@@ -153,6 +153,18 @@ test('the prompt for an outside agent is the skill’s use line and what the dia
   assert.ok(o.outsideAgentPrompt(origin, { project: 'b', pathways: [], savedTiers: [], crew: { agents: [{ ...crew.agents[0], name: 'X\n- Y', models: ['m\nn'] }], savedTiers: [], note: '' } }).includes('- X - Y (`claude`): models m n and 3 more;'))
 })
 
+test('the controller prompt runs the factory-controller skill with the same context and an empty task', () => {
+  const origin = 'https://reet.example.test'
+  const use = installPrompt({ sourceType: 'hosted', url: `${origin}/eyupio/factory-controller`, name: 'factory-controller', slug: 'factory-controller' })
+  const ctx = { project: 'billing', pathways: ['Quick fix'], savedTiers: ['heavy'], crew: null }
+  const prompt = o.controllerPrompt(origin, ctx)
+  assert.ok(prompt.includes('/eyupio/factory-controller'))
+  assert.equal(prompt, `${use}\n\nRun this outcome as its controller, for the task at the end of this prompt. Ask me for the task if it is empty.\n\n${o.outsideAgentPrompt(origin, ctx).split('\n\nContext:\n')[1].replace(/^/, 'Context:\n')}`)
+  assert.ok(prompt.endsWith('Task:\n'))
+  // A running outcome's wake-up prompt names its project only: lists left out are left out of the context.
+  assert.ok(o.controllerPrompt(origin, { project: 'billing', crew: false }).endsWith('Context:\n- Project: billing\n\nTask:\n'))
+})
+
 test('a pasted work order says which kind it is', () => {
   assert.equal(o.workOrderKind(example), 'This is a work order for a new outcome.')
   const going = example.replace('objective: Add CSV export to the reports page\n', 'continues: ' + 'e'.repeat(32) + '\n')

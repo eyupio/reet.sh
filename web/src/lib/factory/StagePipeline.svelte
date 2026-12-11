@@ -4,7 +4,7 @@
 
   // A pipeline's stages as a row of circles joined by a line: done ones filled with a tick, the stage in hand ringed
   // (or filled in the accent colour when it waits on the person), the rest to come. Three sizes share one look.
-  let { nodes, at, size, waiting = false, selected, onselect, label, yolo = [] }: {
+  let { nodes, at, size, waiting = false, selected, onselect, label, yolo = [], note = '' }: {
     nodes: TrackNode[]
     /** Which stages run on YOLO, by index; a labelled line marks them. */
     yolo?: boolean[]
@@ -14,6 +14,8 @@
     selected?: number
     onselect?: (index: number) => void
     label: string
+    /** Said under the circles or dots in place of where the pipeline stands. */
+    note?: string
   } = $props()
 
   // The stage in hand: the one at `at`, unless it is done or has failed. Its look, its words and aria-current all ask this.
@@ -21,7 +23,7 @@
   const look = (node: TrackNode, index: number): TrackNode['state'] | 'here' | 'waiting' => inHand(node, index) ? (waiting ? 'waiting' : 'here') : node.state
   const symbol = (node: TrackNode, index: number): string => node.moved ? '»' : node.state === 'done' ? '✓' : node.state === 'failed' ? '×' : inHand(node, index) && waiting ? '!' : String(index + 1)
   const said = (node: TrackNode, index: number): string => node.moved ? 'moved on by you, not handed over by Gaffer' : node.state === 'done' ? 'done' : node.state === 'failed' ? 'stopped' : inHand(node, index) ? (waiting ? 'waiting for you' : 'in hand') : 'to come'
-  const caption = $derived(size === 'labelled' ? '' : stageCaption(nodes, at, size))
+  const caption = $derived(size === 'labelled' ? '' : note || stageCaption(nodes, at, size))
   // A labelled line too long for its box scrolls sideways inside it, never the page, and starts with the stage in hand in view.
   let box = $state<HTMLDivElement>()
   $effect(() => {

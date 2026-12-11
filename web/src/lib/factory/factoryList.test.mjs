@@ -179,3 +179,24 @@ test('each outcome has one YOLO switch, on its first waiting item or else its fi
   assert.equal(f.yoloOwners(f.factoryItems([{ ...record, sessions: [piece('a', 'done')] }], new Map())).size, 0)
   assert.equal(f.yoloOwners(f.factoryItems([{ ...record, sessions: [piece('a', 'following', { archivedAt: 1 })] }], new Map())).size, 0)
 })
+
+test('a pipeline waiting on the controlling agent is working, with your agent, until the agent goes quiet', () => {
+  const record = { id: 'o1', objective: 'x', projectId: 'p', controllerId: 7, controllerName: 'Night agent', sessions: [piece('a', 'following', { controllerWait: 900, controllerNote: 'Night agent is up: the stage has new progress.', stages: [{ kind: 'code', tool: 'claude', state: 'running' }, { kind: 'review', tool: 'claude', state: 'pending' }] })] }
+  const waiting = new Map([['c-a', goal({ state: 'active', note: 'Night agent is up: the stage has new progress.' })]])
+  const [item] = f.factoryItems([record], waiting)
+  assert.equal(f.withController(record.sessions[0], waiting.get('c-a')), true)
+  assert.equal(item.section, 'working')
+  assert.equal(item.chip, 'With your agent')
+  assert.equal(item.controller, 'Night agent')
+  assert.equal(item.caption, 'Code · waiting on Night agent')
+  assert.equal(item.why, 'Night agent is up: the stage has new progress.')
+  // Quiet for 30 minutes: an ordinary Waiting for you item, with Take control filled and the controller prompt beside it.
+  const quiet = new Map([['c-a', goal({ state: 'needs_user', note: 'Night agent has not acted for 30 minutes. Take control, or wake your agent with the controller prompt.' }, true)]])
+  const [late] = f.factoryItems([record], quiet)
+  assert.equal(f.withController(record.sessions[0], quiet.get('c-a')), false)
+  assert.equal(late.section, 'waiting')
+  assert.equal(late.controller, 'Night agent')
+  assert.deepEqual(late.need.choices.map(c => [c.id, !!c.primary]), [['control', true], ['controller-prompt', false]])
+  // A pipeline that is not waiting on the agent reads as before.
+  assert.equal(f.factoryItems([{ ...record, sessions: [piece('b', 'following')] }], new Map())[0].chip, 'Running')
+})

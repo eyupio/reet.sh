@@ -2,6 +2,7 @@ package terminalproto
 
 import (
 	"encoding/json"
+	"path"
 	"strings"
 )
 
@@ -102,4 +103,25 @@ func (c Create) validWith() bool {
 func baseName(dir string) string {
 	dir = strings.TrimRight(dir, "/")
 	return dir[strings.LastIndex(dir, "/")+1:]
+}
+
+// WithTree is where an extra folder's worktree is: the repository slug and
+// the folder, which status and remove take as they do for the session's own.
+type WithTree struct{ Repo, Path string }
+
+// WithTrees lists the worktrees a session's extra folders were given, from its
+// create and the folder of its own worktree: the same project and run, one
+// repository slug each (~/.reet/worktrees/<project>/<repo>/<run>). Nothing
+// is reported back by the machine; this is the one place that derives them.
+func (c Create) WithTrees(primary string) []WithTree {
+	dirs, _ := ParseWith(c.With)
+	var out []WithTree
+	for _, d := range dirs {
+		if !d.Worktree {
+			continue
+		}
+		repo := Slug(baseName(d.Dir), "repo")
+		out = append(out, WithTree{Repo: repo, Path: path.Join(path.Dir(path.Dir(primary)), repo, path.Base(primary))})
+	}
+	return out
 }

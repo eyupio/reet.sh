@@ -482,25 +482,44 @@ func (s *Service) SetOutcomeAutomation(uid int64, id string, revision int64, on 
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, err
 	}
-	archived := false
+	archived, taken, changed := false, int64(0), false
+	var quiet []string
 	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
-		if archived = o.ArchivedAt > 0; archived || o.Automation == on {
+		quiet = nil
+		if archived = o.ArchivedAt > 0; archived {
 			return false
 		}
-		o.Automation = on
-		return true
+		// Taking decisions back from an agent that controls the outcome ends its control.
+		if taken = o.ControllerID; taken != 0 {
+			o.ControllerID = 0
+			quiet = endControllerWaits(o, "")
+		}
+		if changed = o.Automation != on; changed {
+			o.Automation = on
+		}
+		return changed || taken != 0
 	})
 	if err != nil {
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
 	if archived {
-		return outcomeView(o), errOutcomeArchived
+		return s.outcomeView(o), errOutcomeArchived
+	}
+	if taken != 0 {
+		s.audit(uid, "gaffer-outcome-controller-taken", map[string]any{"outcome": id, "connection": taken})
+		for _, c := range quiet {
+			s.releaseQuietGoal(uid, c, "You took control of this outcome back.")
+		}
+		s.wakeGoals()
+	}
+	if !changed {
+		return s.outcomeView(o), nil
 	}
 	s.audit(uid, "gaffer-outcome-automation", map[string]any{"outcome": id, "on": on})
 	if on {
 		s.wakeOutcomes()
 	}
-	return outcomeView(o), nil
+	return s.outcomeView(o), nil
 }
 
 // SessionYolo switches a live session of a pipeline between asking the
@@ -520,9 +539,13 @@ func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revi
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, nil, err
 	}
-	archived, refused := false, false
+	archived, refused, controlled := false, false, false
 	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
 		if archived = o.ArchivedAt > 0; archived || o.Yolo == on {
+			return false
+		}
+		// YOLO hands the decisions to Gaffer, which the agent controlling the outcome holds.
+		if controlled = on && o.ControllerID != 0; controlled {
 			return false
 		}
 		if refused = on && !outcomeTakesYolo(o.Tool, o.Sessions); refused {
@@ -536,13 +559,16 @@ func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revi
 		return true
 	})
 	if err != nil {
-		return outcomeView(o), nil, err
+		return s.outcomeView(o), nil, err
 	}
 	if archived {
-		return outcomeView(o), nil, errOutcomeArchived
+		return s.outcomeView(o), nil, errOutcomeArchived
+	}
+	if controlled {
+		return s.outcomeView(o), nil, &SteeringRefused{"Take control first: your agent controls this outcome."}
 	}
 	if refused {
-		return outcomeView(o), nil, invalid("yolo", "One of this outcome's agents has no YOLO option reet can use.")
+		return s.outcomeView(o), nil, invalid("yolo", "One of this outcome's agents has no YOLO option reet can use.")
 	}
 	s.audit(uid, "gaffer-outcome-yolo", map[string]any{"outcome": id, "on": on})
 	s.mu.Lock()
@@ -567,7 +593,7 @@ func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revi
 			left = append(left, row.Title)
 		}
 	}
-	return outcomeView(o), left, nil
+	return s.outcomeView(o), left, nil
 }
 
 // stageYolo is whether a stage runs without approvals: its own mode, else the outcome's.
@@ -577,7 +603,8 @@ func stageYolo(o store.GafferOutcome, st store.GafferOutcomeStage) bool {
 
 // stageAutomation is whether Gaffer takes a stage's decisions: its own mode, else the outcome's.
 func stageAutomation(o store.GafferOutcome, st store.GafferOutcomeStage) bool {
-	return st.Mode == "yolo" || st.Mode == "" && o.Automation
+	// An outcome an agent controls is that agent's to decide, never Gaffer's.
+	return o.ControllerID == 0 && (st.Mode == "yolo" || st.Mode == "" && o.Automation)
 }
 
 // pieceYolo is stageYolo for the stage a pipeline has in hand, else the outcome's choice.
@@ -620,10 +647,13 @@ func (s *Service) SetStageMode(ctx context.Context, uid int64, id string, revisi
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, false, err
 	}
-	archived, missing, refused := false, false, false
+	archived, missing, refused, controlled := false, false, false, false
 	session, before, after := "", false, false
 	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
 		if archived = o.ArchivedAt > 0; archived {
+			return false
+		}
+		if controlled = mode == "yolo" && o.ControllerID != 0; controlled {
 			return false
 		}
 		missing = true
@@ -655,15 +685,17 @@ func (s *Service) SetStageMode(ctx context.Context, uid int64, id string, revisi
 		return false
 	})
 	if err != nil {
-		return outcomeView(o), false, err
+		return s.outcomeView(o), false, err
 	}
 	switch {
 	case archived:
-		return outcomeView(o), false, errOutcomeArchived
+		return s.outcomeView(o), false, errOutcomeArchived
+	case controlled:
+		return s.outcomeView(o), false, &SteeringRefused{"Take control first: your agent controls this outcome."}
 	case missing:
-		return outcomeView(o), false, store.ErrNotFound
+		return s.outcomeView(o), false, store.ErrNotFound
 	case refused:
-		return outcomeView(o), false, invalid("yolo", "This stage's agent has no YOLO option reet can use.")
+		return s.outcomeView(o), false, invalid("yolo", "This stage's agent has no YOLO option reet can use.")
 	}
 	s.audit(uid, "gaffer-stage-mode", map[string]any{"outcome": id, "pipeline": key, "stage": at, "mode": mode})
 	notSwitched := false
@@ -676,5 +708,5 @@ func (s *Service) SetStageMode(ctx context.Context, uid int64, id string, revisi
 	if mode == "yolo" {
 		s.wakeOutcomes()
 	}
-	return outcomeView(o), notSwitched, nil
+	return s.outcomeView(o), notSwitched, nil
 }

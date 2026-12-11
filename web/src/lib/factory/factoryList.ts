@@ -4,7 +4,7 @@ import { stageKey, track, waitingDecisions } from '../gafferOutcome'
 import type { Need, TrackNode } from '../gafferOutcome'
 
 export type FactorySection = 'waiting' | 'working' | 'finished'
-export type ItemKind = 'decision' | 'approval' | 'delivery' | 'merge' | 'stopped' | 'failed' | 'running' | 'checking' | 'queued' | 'done' | 'halted'
+export type ItemKind = 'decision' | 'approval' | 'delivery' | 'merge' | 'stopped' | 'failed' | 'running' | 'checking' | 'controller' | 'queued' | 'done' | 'halted'
 export type FactoryItem = {
   id: string
   /** The session the pipeline has in hand, '' when none. */
@@ -14,6 +14,10 @@ export type FactoryItem = {
   section: FactorySection; kind: ItemKind; chip: string
   why: string
   need?: Need
+  /** The agent that controls the outcome, named when this pipeline waits on it: working while it acts, waiting for the person once it has gone quiet. */
+  controller?: string
+  /** Said under the stages in place of where the pipeline stands. */
+  caption?: string
   /** What the stage's agent reports of itself, for a decision: the card says what it is doing before the person opens the session. */
   agent?: { agentState?: string; agentActiveAt?: number; agentHeldSince?: number }
   since: number
@@ -23,10 +27,10 @@ export type FactoryItem = {
 
 /** The parts of an outcome record the list reads. A `GafferOutcome` is one. */
 export type ListRecord = {
-  id: string; objective: string; projectId: string; archivedAt?: number
+  id: string; objective: string; projectId: string; archivedAt?: number; controllerId?: number; controllerName?: string
   sessions: {
     key: string; title: string; state: string; sessionState?: string; sessionId?: string; conversationId?: string
-    stage?: number; updatedAt: number; note?: string; archivedAt?: number
+    stage?: number; updatedAt: number; note?: string; archivedAt?: number; controllerWait?: number; controllerNote?: string
     /** What the outcome list carries of a pipeline's delivery review, enough to say its status without reading the machine. */
     criteria?: readonly unknown[]; deliveries?: readonly { decision: string }[]
     stages?: { kind: string; part?: string; tool: string; model?: string; effort?: string; effortNotOffered?: string; provider?: string; tier?: string; tierWhy?: string; balanced?: string; nextUsageBackup?: string; nextUsageBackupState?: string; appliedModel?: string; agentState?: string; appliedEffort?: string; agentActiveAt?: number; agentHeldSince?: number; choiceCheck?: string; choiceNote?: string; state: string; summary?: string; closedBy?: string }[]
@@ -38,8 +42,16 @@ export type ListGoal = {
   goal: { state: string; note: string; waitingOnWorker?: boolean; reviewFailed?: boolean; noStep?: boolean; advice?: { choice: string; why: string; text?: string }; updatedAt: number }
 }
 
-const CHIPS: Record<ItemKind, string> = { decision: 'Decision', approval: 'Approval', delivery: 'Delivery review', merge: 'Ready to merge', stopped: 'Agent stopped', failed: 'Failed', running: 'Running', checking: 'Checking', queued: 'Waiting its turn', done: 'Finished', halted: 'Stopped' }
-const SECTIONS: Record<ItemKind, FactorySection> = { decision: 'waiting', approval: 'waiting', delivery: 'waiting', merge: 'waiting', stopped: 'waiting', failed: 'waiting', running: 'working', checking: 'working', queued: 'working', done: 'finished', halted: 'finished' }
+const CHIPS: Record<ItemKind, string> = { decision: 'Decision', approval: 'Approval', delivery: 'Delivery review', merge: 'Ready to merge', stopped: 'Agent stopped', failed: 'Failed', running: 'Running', checking: 'Checking', controller: 'With your agent', queued: 'Waiting its turn', done: 'Finished', halted: 'Stopped' }
+const SECTIONS: Record<ItemKind, FactorySection> = { decision: 'waiting', approval: 'waiting', delivery: 'waiting', merge: 'waiting', stopped: 'waiting', failed: 'waiting', running: 'working', checking: 'working', controller: 'working', queued: 'working', done: 'finished', halted: 'finished' }
+
+/** Whether a pipeline waits on its outcome's controlling agent, which is still acting: once the agent has gone quiet the
+ *  goal is the person's (`needs_user`) and the pipeline waits for them instead. */
+export function withController(piece: { controllerWait?: number }, goal?: ListGoal): boolean {
+  return (piece.controllerWait ?? 0) > 0 && goal?.goal.state !== 'needs_user'
+}
+// A quiet agent's pipeline is the person's to take back, or to wake the agent for.
+const QUIET_CHOICES: Need['choices'] = [{ id: 'control', label: 'Take control…', primary: true }, { id: 'controller-prompt', label: 'Copy controller prompt' }]
 
 /** Every pipeline as one item, in record order. `permissions` is the set of session ids that hold a pending permission. */
 export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, ListGoal>, permissions: ReadonlySet<string> = new Set()): FactoryItem[] {
@@ -51,6 +63,7 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
       const decision = decisions.get(piece.key)
       let kind: ItemKind
       if (decision) kind = decision.kind === 'merge' ? 'merge' : decision.kind === 'delivery' ? 'delivery' : decision.kind === 'ended' ? 'stopped' : goal?.goal.waitingOnWorker && piece.sessionId && permissions.has(piece.sessionId) ? 'approval' : 'decision'
+      else if (record.controllerId && withController(piece, goal)) kind = 'controller'
       else if (piece.state === 'failed') kind = 'failed'
       else if (piece.state === 'done') kind = 'done'
       else if (piece.state === 'cancelled' || piece.state === 'unfollowed') kind = 'halted'
@@ -62,17 +75,22 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
       // actually happening instead of Running.
       const inHand = stages[Math.min(piece.stage ?? 0, stages.length - 1)]
       if (kind === 'running' && piece.state === 'following' && inHand?.agentState === 'finished') kind = 'checking'
+      const nodes = track(piece), at = stages.length ? Math.min(piece.stage ?? 0, stages.length - 1) : -1
+      const controller = record.controllerId && (piece.controllerWait ?? 0) > 0 && (kind === 'controller' || kind === 'decision') ? record.controllerName || 'Your agent' : ''
       const why = decision ? decision.need.why
         : kind === 'checking' ? `The ${inHand.part ? `“${inHand.part}” part of the ` : ''}${stageKey(inHand)} stage’s agent finished its turn. Gaffer is checking the work before it moves on.`
+        : kind === 'controller' ? piece.controllerNote || piece.note || ''
         : piece.note ?? ''
       items.push({
         id: `${record.id}.${piece.key}`, sessionId: piece.sessionId ?? '', outcomeId: record.id, key: piece.key, title: piece.title, objective: record.objective, projectId: record.projectId,
         index: index + 1, of: record.sessions.length, section: SECTIONS[kind], kind, chip: decision?.kind === 'usage_limit' ? 'Usage limit' : decision?.need.problem ? 'Review failed' : CHIPS[kind],
         why,
-        ...(decision ? { need: decision.need } : {}),
+        ...(decision ? { need: controller ? { why: decision.need.why, choices: QUIET_CHOICES } : decision.need } : {}),
+        ...(controller ? { controller } : {}),
+        ...(kind === 'controller' ? { caption: `${nodes[at]?.label ?? 'Its stage'} · waiting on ${controller}` } : {}),
         ...(kind === 'decision' && (inHand?.agentState || inHand?.agentActiveAt) ? { agent: { agentState: inHand.agentState, agentActiveAt: inHand.agentActiveAt, agentHeldSince: inHand.agentHeldSince } } : {}),
         since: goal?.goal.updatedAt || piece.updatedAt,
-        nodes: track(piece), at: stages.length ? Math.min(piece.stage ?? 0, stages.length - 1) : -1,
+        nodes, at,
         archived: !!record.archivedAt || !!piece.archivedAt,
       })
     })

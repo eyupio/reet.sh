@@ -127,6 +127,11 @@
   // Allow once and Deny, when the item is an approval and the session holds one on record.
   const asking = $derived(!locked && item.kind === 'approval' && !!permission && !!piece.sessionId)
   const taken = $derived(record.decisions ?? [])
+  // An agent outside reet runs this outcome in Gaffer's place: its name, and what it did here as the history records it.
+  const controller = $derived(record.controllerId ? record.controllerName || 'Your agent' : '')
+  const takeControl = () => actions.choose({ id: 'control', label: 'Take control…' }, record, piece, goal)
+  const detailOf = (event: ActivityEvent): { connection?: string } => { try { return JSON.parse(event.detail ?? '{}') ?? {} } catch { return {} } }
+  const agentDid = $derived(controller && timeline ? timeline.events.filter(event => event.source === 'mcp' && detailOf(event).connection === controller) : [])
   const inHand = $derived(piece.stages?.[piece.stage ?? 0])
   const last = $derived((piece.stage ?? 0) >= nodes.length - 1)
   // The run's mode, and each stage's: its own where the person gave it one, else the run's.
@@ -135,7 +140,7 @@
   const ownModes = $derived((piece.stages ?? []).filter(stage => stage.stageMode).length)
   const hasMerge = $derived(nodes.some(node => node.kind === 'merge'))
   const auto = $derived(helpers.mergesByItself(record, piece))
-  const tone = $derived(item.section === 'waiting' ? 'you' : item.kind === 'running' ? 'good' : 'plain')
+  const tone = $derived(item.section === 'waiting' ? 'you' : item.kind === 'running' || item.kind === 'controller' ? 'good' : 'plain')
 
   // GitHub is read from the session in hand, whose folder and branch the whole pipeline shares. The store keeps one
   // observation per session, so every surface asking about this pipeline shares it.
@@ -185,7 +190,8 @@
       // Stopping the outcome is in its menu. Opening the session is in the head, and in the bar too only when it is the
       // choice to take (Gaffer advised it, or it is the only one); with an approval on record, Allow and Deny answer instead.
       // Running a stuck stage again is offered in the card above, with what it does: the bar keeps to one line of four.
-      if (choice.id === 'stop' || (choice.id === 'open' && !choice.primary) || (choice.id === 'restart' && !choice.primary) || (choice.id === 'answer' && asking)) continue
+      // The controller prompt is a link where the card says why the pipeline waits.
+      if (choice.id === 'stop' || choice.id === 'controller-prompt' || (choice.id === 'open' && !choice.primary) || (choice.id === 'restart' && !choice.primary) || (choice.id === 'answer' && asking)) continue
       if (lost ? choice.id === 'move' && !(nodes.length && piece.conversationId) : !helpers.usable(choice, piece)) continue
       does.add(choice.id)
       const href = (choice.id === 'open' || choice.id === 'answer') && piece.sessionId ? helpers.sessionHref(record, piece.sessionId) : undefined
@@ -222,9 +228,9 @@
   const chosenCount = $derived(proposals.filter(p => ticked.includes(p.title)).length)
   const reportLine = $derived(proposals.length ? `${proposals.length} ${proposals.length === 1 ? 'pipeline' : 'pipelines'} proposed` : record.report ? `written ${helpers.when(record.report.at)}` : 'Not asked for yet')
   const usageLine = $derived(`Gaffer ${tokensText(pipelineUsage(piece, goal?.goal))} · agents ${agentTokensText(pipelineAgentUsage(piece))}`)
-  const decidedLine = $derived(taken.length ? `${taken.length} ${taken.length === 1 ? 'decision' : 'decisions'}` : 'Nothing yet')
+  const decidedLine = $derived(controller ? (!timeline ? 'Open to read' : timeline.loading ? 'Reading…' : timeline.error ? 'Could not be read' : agentDid.length ? `${agentDid.length} ${agentDid.length === 1 ? 'action' : 'actions'} · last ${ago(agentDid[0].at, clock)} ago` : 'Nothing yet') : taken.length ? `${taken.length} ${taken.length === 1 ? 'decision' : 'decisions'}` : 'Nothing yet')
   const historyLine = $derived(!timeline ? 'Open to read' : timeline.loading ? 'Reading…' : timeline.error ? 'Could not be read' : !timeline.events.length ? 'Nothing recorded yet' : `${timeline.events.length} ${timeline.events.length === 1 ? 'event' : 'events'} · last ${ago(timeline.events[0].at, clock)} ago`)
-  const settingsLine = $derived([runModeLabel(record), record.automation ? 'Gaffer decides' : 'You decide', ...(hasMerge ? [auto ? 'merges by itself' : 'merge waits for you'] : [])].join(' · '))
+  const settingsLine = $derived([runModeLabel(record), controller ? `${controller} decides` : record.automation ? 'Gaffer decides' : 'You decide', ...(hasMerge ? [auto ? 'merges by itself' : 'merge waits for you'] : [])].join(' · '))
   const totals = $derived(outcomeUsage(record.sessions.map(p => pipelineUsage(p, p.conversationId ? goals.get(p.conversationId)?.goal : undefined)), record.report))
   const agents = $derived(outcomeAgentUsage(record.sessions))
 
@@ -274,6 +280,7 @@
       <p class="eyebrow">{objectiveText}{item.of > 1 ? ` · pipeline ${item.index} of ${item.of}` : ''}{#if objectiveLong}{' '}<button class="inline" type="button" aria-expanded={objectiveWhole} onclick={() => expanded = { ...expanded, [`objective-${record.id}`]: !objectiveWhole }}>{objectiveWhole ? 'Show less' : 'Read all of it'}</button>{/if}</p>
       <div class="name"><h2 id={`${uid}-title`} tabindex="-1">{piece.title}</h2><span class="chip {tone}">{item.chip}</span></div>
       <p class="meta">{record.projectName || 'Project'} · started {helpers.when(record.createdAt)}{#if record.state === 'starting'} · <span class="live">the controller is starting sessions</span>{:else if record.state === 'stopped'} · stopped{/if}{#if record.archivedAt} · archived {helpers.when(record.archivedAt)}{:else if piece.archivedAt} · archived {helpers.when(piece.archivedAt)}{/if}</p>
+      {#if controller}<p class="controller">Controlled by <strong>{controller}</strong> · {record.controllerSeenAt ? `last acted ${ago(record.controllerSeenAt, clock)} ago` : 'has not acted yet'}{#if !locked}{' '}<button class="inline" type="button" disabled={busy} onclick={takeControl}>Take control</button>{/if}</p>{/if}
       {#if record.templateId && record.templateVersion}{#key record.templateId + record.templateVersion}<TemplateLine id={record.templateId} version={record.templateVersion} name={record.templateName} onopen={actions.openTemplate}/>{/key}{/if}
     </div>
     <div class="head-actions">
@@ -287,6 +294,7 @@
           {:else if pipelineArchived}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.putPipelineAway(record, piece, 'restore'))}>Restore pipeline</button></li>
           {:else}
             <li><button type="button" aria-busy={copying === record.id} onclick={() => { closeMenu(true); actions.copyReport(record, menuButton) }}>{copying === record.id ? 'Copying…' : 'Copy for your agent'}</button></li>
+            {#if controller}<li><button type="button" disabled={busy} onclick={() => fromMenu(takeControl)}>Take control…</button></li>{/if}
             {#if record.state === 'starting'}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.stop(record))}>Stop starting sessions</button></li>{/if}
             {#if !finished}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.releasing(record))}>Stop following</button></li>
             {:else}{#snippet archive()}<li><button type="button" disabled={busy} onclick={() => fromMenu(() => actions.putAway(record, 'archive'))}>Archive outcome</button></li>{/snippet}
@@ -316,6 +324,7 @@
     {#if item.need?.recommend?.by === 'gaffer'}<p class="advice"><strong>Gaffer recommends: {item.need.recommend.label.replace(/…$/, '')}.</strong> {item.need.recommend.why}</p>{/if}
     {#if !usageLimited && goal?.goal.advice?.choice === 'tell' && goal.goal.advice.text}<p class="said">It would say: “{goal.goal.advice.text}”</p>{/if}
     {#if gafferNote}<p class="hint">{gafferNote}</p>{/if}
+    {#if !locked && item.need?.choices.some(choice => choice.id === 'controller-prompt')}<p class="hint">To wake {controller} instead, <button class="inline" type="button" onclick={() => actions.choose({ id: 'controller-prompt', label: 'Copy controller prompt' }, record, piece, goal)}>Copy controller prompt</button> and paste it to your agent.</p>{/if}
     {#if stuckRestart}<p class="hint">If its agent is stuck, <button class="inline" type="button" disabled={busy} onclick={() => actions.choose(stuckRestart, record, piece, goal)}>{stuckRestart.label}</button> ends its session and runs the stage again in a new one. It asks first.</p>{/if}
     {#if item.kind === 'delivery'}<p class="hint">{changedAfterAccept(piece.note) ? 'The work changed after you accepted it, so your acceptance and any merge approval were withdrawn. Review what is there now.' : 'The pipeline’s work is ready to be checked against the criteria you agreed.'} The delivery review is below. Accepting the delivery is not approving the merge.</p>{/if}
     {#if lost}<p class="hint">A new session works in the same folder and branch. Moving on starts the next stage in a session of its own.</p>{/if}
@@ -342,7 +351,7 @@
     {:else if node && node.state === 'done'}
       <dl class="facts">
         <div><dt>Who did it</dt><dd>{node.tier ? `${node.tier} stage · ` : ''}{agentLine(node)}</dd></div>
-        <div><dt>How it ended</dt><dd>{node.moved ? 'Done: you moved it on' : node.auto ? 'Done: Gaffer decided to move on' : 'Done: Gaffer handed it over'}</dd></div>
+        <div><dt>How it ended</dt><dd>{node.moved ? 'Done: you moved it on' : node.controller ? `Done: ${record.controllerName || 'your agent'} moved it on` : node.auto ? 'Done: Gaffer decided to move on' : 'Done: Gaffer handed it over'}</dd></div>
       </dl>
       {#if node.tierWhy}<p class="handover">{node.tierWhyFrom === 'work-order' ? 'The work order’s reason' : 'Gaffer’s assessment'}: {node.tierWhy}</p>{/if}
       {#if node.balanced}<p class="handover"><strong>{node.usageFailover ? 'Another model took over after a usage limit.' : 'Balanced.'}</strong> {node.balanced}</p>{/if}
@@ -433,7 +442,19 @@
       </div>
     </details>
 
-    <details class="row">
+    {#if controller}<!-- Read afresh at every opening, as History is: it is the history's own entries. -->
+    <details class="row" ontoggle={event => { if (event.currentTarget.open) actions.loadHistory(record) }}>
+      <summary><span class="label">What {controller} did</span><span class="headline">{decidedLine}</span></summary>
+      <div class="body">
+        {#if timeline}
+          {#if timeline.loading}<p role="status">Reading the history…</p>
+          {:else if timeline.error}<p role="alert" class="warning">{timeline.error}</p>
+          {:else if agentDid.length}<ol class="history" aria-label={`What ${controller} did, newest first`}>{#each agentDid as event (event.id)}{@const title = record.sessions.length > 1 ? record.sessions.find(p => p.key === helpers.pipelineOf(event))?.title : ''}<li><time datetime={new Date(event.at).toISOString()}>{helpers.when(event.at)}</time><span>{eventLabel(event)}{#if title}<span class="why">{title}</span>{/if}</span></li>{/each}</ol>
+          {:else}<p class="hint">{controller} has not changed anything on this outcome yet.</p>{/if}
+        {/if}
+      </div>
+    </details>
+    {:else}    <details class="row">
       <summary><span class="label">What Gaffer decided</span><span class="headline">{decidedLine}</span></summary>
       <div class="body">
         {#if taken.length}<ol class="taken" aria-label="What Gaffer decided, newest first">{#each [...taken].reverse() as d (`${d.at}-${d.key}`)}{@const words = decisionText(d)}<li class:failed={d.failed}>
@@ -443,7 +464,7 @@
         </li>{/each}</ol>
         {:else}<p class="hint">Gaffer has taken no decision on this outcome.</p>{/if}
       </div>
-    </details>
+    </details>{/if}
 
     <!-- Read afresh at every opening, so a move or a send-back since the last one is there. -->
     <details class="row" ontoggle={event => { if (event.currentTarget.open) actions.loadHistory(record) }}>
@@ -463,7 +484,9 @@
       <summary><span class="label">Settings for this outcome</span><span class="headline">{settingsLine}</span></summary>
       <div class="body settings">
         <div class="setting"><p class="setting-name">Who decides when a stage stops</p>
-          {#if !finished && !locked}<div class="who" role="radiogroup" aria-label="Who decides when a stage stops">
+          {#if controller}<p>{controller} decides{#if !locked}{' '}<button class="inline" type="button" disabled={busy} onclick={takeControl}>Take control</button>{/if}</p>
+            <p class="hint">An agent outside reet runs this outcome in Gaffer’s place, through MCP. Taking control ends that: you choose whether you or Gaffer decide from then on.</p>
+          {:else if !finished && !locked}<div class="who" role="radiogroup" aria-label="Who decides when a stage stops">
             <label class:on={!record.automation}><input type="radio" name={`who-${record.id}`} checked={!record.automation} disabled={busy} onchange={() => actions.setDecisions(record, false)}/>You decide</label>
             <label class:on={!!record.automation}><input type="radio" name={`who-${record.id}`} checked={!!record.automation} disabled={busy} onchange={() => actions.setDecisions(record, true)}/>Gaffer decides</label>
           </div>{:else}<p>{record.automation ? 'Gaffer decides' : 'You decide'}</p>{/if}
@@ -509,6 +532,7 @@
   .title{display:grid;gap:2px;min-width:0;flex:1 1 280px}
   .name{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;min-width:0}
   .live{font-weight:600}
+  .controller{font-size:0.875rem;color:var(--muted)}.controller strong{color:var(--ink);font-weight:600}
   .chip{padding:2px 10px;border-radius:999px;border:1px solid var(--line-strong);font-size:0.875rem;font-weight:600;white-space:nowrap}
   .chip.you{border-color:var(--accent);color:var(--accent-text)}.chip.good{border-color:var(--good);color:var(--good)}
   .head-actions{display:flex;align-items:center;gap:8px}

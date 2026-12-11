@@ -415,12 +415,12 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 			return true
 		})
 		if err != nil {
-			return outcomeView(updated), err
+			return s.outcomeView(updated), err
 		}
 		s.endFinishedSession(context.Background(), updated, key, session, "The pipeline switched workers after the model reached its usage limit.")
 		s.audit(uid, "gaffer-stage-rebalanced", map[string]any{"outcome": id, "pipeline": key, "stage": stage.Label(), "from": stage.Tool, "to": replacement.Tool, "reason": why, "automatic": automatic})
 		s.wakeOutcomes()
-		return outcomeView(updated), nil
+		return s.outcomeView(updated), nil
 	}
 	if moved || worker != nil {
 		return o, invalid("backup", "This stage has moved on since that card was drawn, so nothing was started. Look at the stage again before choosing.")

@@ -57,10 +57,10 @@ try {
     await expect(list(page).getByRole('option').nth(0)).toHaveAttribute('aria-selected', 'true')
     expect(sent).toEqual(['g', 'i', 't'])
 
-    // Tab takes the highlighted command: it replaces the typed line and sends no Enter.
+    // Tab takes the highlighted command: it completes the line with no Enter.
     await page.keyboard.press('Tab')
     await expect(list(page)).toHaveCount(0)
-    await expect.poll(() => sent.slice(3).join('')).toBe('\x7f\x7f\x7fgit status')
+    await expect.poll(() => sent.slice(3).join('')).toBe(' status')
     expect(sent).not.toContain('\r')
 
     // Escape dismisses without sending anything.

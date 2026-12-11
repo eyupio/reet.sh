@@ -428,7 +428,7 @@
   // terminal takes the focus, as it always did.
   function press(value:string) { if(!live||scrollbackOpen)return; resetSuggestions(); const text=withModifiers(value,activeModifiers(held)); held=afterKey(held); if(connection?.text(text))report(text,false); if(!touch)terminal?.focus() }
   // The toolbar's Interrupt is Ctrl+C exactly, whatever modifiers are on.
-  function interrupt() { if(!live||scrollbackOpen)return; connection?.text('\x03'); terminal?.focus() }
+  function interrupt() { if(!live||scrollbackOpen)return; resetSuggestions(); connection?.text('\x03'); terminal?.focus() }
   function tapModifierKey(name:Modifier) { held=tapModifier(held,name); if(!touch)terminal?.focus() }
   function toggleKeys() { keysOpen=!keysOpen; try{localStorage.setItem('reet-terminal-keys-open',keysOpen?'1':'0')}catch{/* optional preference */} if(!touch)terminal?.focus() }
   function chooseKeyGroup(id:string) { keyGroup=id; try{localStorage.setItem('reet-terminal-keys-group',id)}catch{/* optional preference */} }
@@ -553,7 +553,8 @@
     if(!suggestionsOpen||!live)return
     const item=sourceSuggestions[index>=0?index:0]??sourceSuggestions[0]
     if(!item)return
-    if(!connection?.text('\x7f'.repeat(Array.from(typedLine).length)+item.command))return
+    const completion=item.command.slice(typedLine.trimStart().length)
+    if(!completion||!connection?.text(completion))return
     typedLine=item.command
     suggestionVisible=false;suggestionDismissed=true;activeSuggestion=-1
     clearTimeout(suggestTimer);suggestTimer=undefined
@@ -699,7 +700,7 @@
   })
 </script>
 
-<svelte:window onclick={event=>{if(contextMenu&&event.target instanceof Node&&!menu?.contains(event.target))contextMenu=null}} onblur={()=>contextMenu=null} onkeydown={escapeFrom} />
+<svelte:window onclick={event=>{if(contextMenu&&event.target instanceof Node&&!menu?.contains(event.target))contextMenu=null;if(suggestionVisible&&event.target instanceof Element&&!event.target.closest('.suggestions'))dismissSuggestions()}} onblur={()=>contextMenu=null} onkeydown={escapeFrom} />
 <section class="pane" class:maximised class:keyboard class:bare={!chrome} bind:this={pane} onpointerdown={noteGesture} role={maximised?'dialog':'region'} aria-modal={maximised?true:undefined} tabindex="-1" aria-label={`${session.title} · Terminal on ${host}`} style={`--terminal-viewport:${viewportHeight}px;--terminal-top:${viewportTop}px;--terminal-font-size:${fontSize}px;--terminal-bg:${terminalBackground};--terminal-fg:${terminalForeground}`} data-connection-state={connectionState}>
   {#if chrome}<header><div class="identity"><span class="terminal-icon" aria-hidden="true">›_</span><strong>{session.title}</strong><span class="host" title={`${user ? user+'@' : ''}${host}`}>{user ? `${user}@` : ''}{host}</span></div><div class="controls"><span class="state" class:live><span aria-hidden="true">●</span> {stateLabel}</span>{#if live}<button type="button" onclick={()=>connection?.detach()}>Disconnect</button>{:else if connectionState==='taken_over'}<button type="button" class="continue" onclick={()=>void connection?.connect(true)}>Continue here</button>{:else if connectionState==='detached'}<button type="button" onclick={()=>void connection?.connect()}>Reconnect</button>{:else if connectionState==='reconnecting'}<button type="button" onclick={()=>connection?.recover()}>Retry now</button>{/if}{#if onrename||onend||onarchive&&terminalArchivable(session.state)}<details class="session-menu"><summary>Manage</summary><div>{#if onrename}<button disabled={actionDisabled} onclick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');onrename?.()}}>Rename</button>{/if}{#if onend}<button class="end" disabled={actionDisabled||!['creating','running','end_requested'].includes(session.state)} onclick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');onend?.()}}>{session.state==='end_requested'?'Retry end request':'End session'}</button>{/if}{#if onarchive&&terminalArchivable(session.state)}<button disabled={archiveDisabled} onclick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');onarchive?.()}}>Remove from history</button>{/if}</div></details>{/if}</div></header>{/if}
   {#if message&&(chrome||connectionState!=='taken_over')}<p class="connection-message" role="status">{message}</p>{/if}

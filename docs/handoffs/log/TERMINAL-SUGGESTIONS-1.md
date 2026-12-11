@@ -18,8 +18,8 @@ supports it. Agent panes keep their own input and are unchanged.
   on the first eligible keystroke, one `AbortController`, and a failed read is swallowed.
 - `CommandSuggestions.svelte` is a fixed-position listbox near the cursor with 44 px rows on coarse pointers.
   Down and Up move through it only while it is open; Tab (or Enter on a highlighted row) accepts without sending
-  Enter; Escape or a click elsewhere dismisses. The inserted command replaces the typed line with backspaces, so
-  the shell sees one edited line and nothing runs.
+  Enter; Escape or a click elsewhere dismisses. Accepting appends only the missing part of the command at the
+  cursor, so the shell sees one edited line and nothing runs.
 - Appearance gains **Suggest commands as I type**, on by default, stored in this browser as
   `reet-terminal-suggest`.
 
@@ -27,7 +27,7 @@ supports it. Agent panes keep their own input and are unchanged.
 
 - `web/src/lib/terminal/suggest.test.mjs`: source order, dedupe, caps, typed-line exclusion, hidden characters,
   line editing and echo/alternate-screen cases.
-- `web/tests/terminal-suggestions.e2e.mjs`: saved and history rows at the cursor, arrow keys, Tab replacing the
+- `web/tests/terminal-suggestions.e2e.mjs`: saved and history rows at the cursor, arrow keys, Tab completing the
   line with no Enter, Escape sending nothing, arrows returning to the shell when closed, the Appearance switch,
   and 44 px rows on a 390 px phone.
 - `cd web && npm test` (148 files), `npx svelte-check` (0 errors), `npm run build`, and the new browser suite

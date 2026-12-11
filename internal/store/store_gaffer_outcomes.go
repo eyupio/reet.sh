@@ -114,7 +114,8 @@ type GafferOutcomeStage struct {
 	Summary        string `json:"summary,omitempty"`
 	// ClosedBy is who ended a done stage: "gaffer" (its review handed the
 	// stage over), "person" (they moved it on), "chat" (they told Gaffer to)
-	// or "auto" (Gaffer decided to, on an outcome whose decisions it was given).
+	// "auto" (Gaffer decided to, on an outcome whose decisions it was given)
+	// or "controller" (the MCP connection controlling the outcome moved it on).
 	ClosedBy string `json:"closedBy,omitempty"`
 	// Part and Brief mark one part of a stage that was split: the part's
 	// short name and what it is to do. Parts of a stage sit next to each
@@ -216,6 +217,10 @@ type GafferOutcomeSession struct {
 	SessionID      string `json:"sessionId,omitempty"`
 	ConversationID string `json:"conversationId,omitempty"`
 	UpdatedAt      int64  `json:"updatedAt"`
+	// ControllerWait is when, in epoch ms, the pipeline began waiting on the
+	// outcome's controller; zero is not waiting. ControllerNote is what it waits for.
+	ControllerWait int64  `json:"controllerWait,omitempty"`
+	ControllerNote string `json:"controllerNote,omitempty"`
 	// PathwayID and PathwayName are the pathway the pipeline's stages came
 	// from, whose own order it keeps. Empty for a standard pipeline.
 	PathwayID   string `json:"pathwayId,omitempty"`
@@ -375,8 +380,15 @@ type GafferOutcome struct {
 	// decisions for them: what to do when a stage stops. It never covers a
 	// merge or an agent's approval. Decisions is what Gaffer then decided and
 	// why, newest last, the most recent MaxGafferOutcomeDecisions kept.
-	Automation bool                    `json:"automation,omitempty"`
-	Decisions  []GafferOutcomeDecision `json:"decisions,omitempty"`
+	Automation bool `json:"automation,omitempty"`
+	// ControllerID is the MCP connection that runs this outcome in Gaffer's
+	// place; zero means none. ControllerSeenAt is when it last called, epoch ms.
+	ControllerID     int64 `json:"controllerId,omitempty"`
+	ControllerSeenAt int64 `json:"controllerSeenAt,omitempty"`
+	// ControllerName is the controlling connection's name, filled in for the
+	// person's view and never saved.
+	ControllerName string                  `json:"controllerName,omitempty"`
+	Decisions      []GafferOutcomeDecision `json:"decisions,omitempty"`
 	// ArchivedAt is when the person put this finished outcome away; zero means
 	// it is on the Factory floor. The record and its report are kept.
 	ArchivedAt int64 `json:"archivedAt,omitempty"`
@@ -974,6 +986,14 @@ func (s *Store) updateGafferOutcomeFor(uid int64, id string, revision int64, cha
 	}
 	o.Revision++
 	o.UpdatedAt = now()
+	o.ControllerName = "" // a view's field, so a change that copies a view in saves none of it
+	for i := range o.Sessions {
+		// A pipeline waits on its controller only while it follows the stage that stopped: whoever moved it on, sent it
+		// back or tried it again ended the wait, and its next stop is a new one.
+		if o.Sessions[i].State != "following" {
+			o.Sessions[i].ControllerWait, o.Sessions[i].ControllerNote = 0, ""
+		}
+	}
 	next, err := json.Marshal(o)
 	if err != nil {
 		return o, err

@@ -157,6 +157,9 @@ type OutcomeInput struct {
 	// stage stops. It is the person's choice only, and never covers a merge
 	// or an agent's approval.
 	Automation bool `json:"automation"`
+	// ControllerID is the MCP connection that runs the outcome in Gaffer's
+	// place. It excludes every setting that hands decisions to Gaffer.
+	ControllerID int64 `json:"-"`
 	// BalanceBelow is the share of a plan, as a whole percentage, under which
 	// a stage starts on its backup. Zero takes the saved crew's, else reet's
 	// default.
@@ -627,6 +630,9 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	if !terminalproto.ValidACPPrompt("outcome", in.Images) {
 		return o, false, invalid("images", "Attach up to "+strconv.Itoa(MaxOutcomeImages)+" uploaded images to an outcome.")
 	}
+	if in.ControllerID != 0 && (in.Automation || in.AutoReport || in.Yolo) {
+		return o, false, invalid("controller", "An outcome run by an agent cannot also give decisions, reports or YOLO to Gaffer.")
+	}
 	project, err := s.store.FolderProjectFor(uid, in.ProjectID)
 	if err != nil {
 		return o, false, invalid("projectId", "Choose a project on this account.")
@@ -654,7 +660,7 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 		}
 		// Asked for before under this request: that outcome is the answer.
 		if existing, err := s.store.GafferOutcomeFor(uid, in.RequestID); err == nil {
-			return outcomeView(existing), true, nil
+			return s.outcomeView(existing), true, nil
 		}
 		id = in.RequestID
 	}
@@ -710,7 +716,7 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	if in.PullLatest != "" && in.PullLatest != "yes" && in.PullLatest != "no" {
 		return o, false, invalid("pullLatest", "Choose GitHub's latest code, this machine's copy, or the project's default.")
 	}
-	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
+	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, ControllerID: in.ControllerID, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
 	if in.Template != nil {
 		o.TemplateID, o.TemplateVersion, o.TemplateName = in.Template.ID, in.Template.Version, in.Template.Name
 	}
@@ -965,9 +971,16 @@ func outcomeRunsOn(sessions []store.GafferOutcomeSession, tools ...string) bool 
 }
 
 // outcomeView reports what the person can rely on: a session the controller
-// will no longer attempt reads as not started.
-func outcomeView(o store.GafferOutcome) store.GafferOutcome {
+// will no longer attempt reads as not started, and the controlling agent by
+// its connection's name.
+func (s *Service) outcomeView(o store.GafferOutcome) store.GafferOutcome {
 	settleStoppedOutcome(&o)
+	if o.ControllerID != 0 {
+		o.ControllerName = "Your agent"
+		if c, err := s.store.MCPConnectionFor(o.OwnerID, o.ControllerID); err == nil {
+			o.ControllerName = c.Name
+		}
+	}
 	for i := range o.Sessions {
 		piece := &o.Sessions[i]
 		if piece.State == "following" && piece.WorkDir != "" && piece.Stage < len(piece.Stages) {
@@ -1027,7 +1040,7 @@ func (s *Service) OutcomesInShort(uid int64) ([]store.GafferOutcome, error) {
 		return nil, err
 	}
 	for i := range rows {
-		rows[i] = withoutEvidence(outcomeView(rows[i]))
+		rows[i] = withoutEvidence(s.outcomeView(rows[i]))
 	}
 	return rows, nil
 }
@@ -1037,7 +1050,7 @@ func (s *Service) Outcome(uid int64, id string) (store.GafferOutcome, error) {
 		return store.GafferOutcome{}, err
 	}
 	o, err := s.store.GafferOutcomeFor(uid, id)
-	return withoutEvidence(s.withAgentUsage(uid, outcomeView(o))), err
+	return withoutEvidence(s.withAgentUsage(uid, s.outcomeView(o))), err
 }
 
 // WorkReportOutcome is an outcome as its work report reads it: with the
@@ -1048,7 +1061,7 @@ func (s *Service) WorkReportOutcome(uid int64, id string) (store.GafferOutcome, 
 		return store.GafferOutcome{}, err
 	}
 	o, err := s.store.GafferOutcomeFor(uid, id)
-	return outcomeView(o), err
+	return s.outcomeView(o), err
 }
 
 // StopOutcome ends the starting of sessions not yet attempted. Sessions
@@ -1064,7 +1077,7 @@ func (s *Service) StopOutcome(uid int64, id string, revision int64) (store.Gaffe
 		o.State, o.Note = "stopped", "You stopped this outcome. Sessions already started keep running."
 		return true
 	})
-	return outcomeView(o), err
+	return s.outcomeView(o), err
 }
 
 // ArchiveOutcome puts a finished outcome away, or brings it back. The record
@@ -1094,7 +1107,7 @@ func (s *Service) ArchiveOutcome(uid int64, id string, revision int64, archive b
 	if err == nil && active {
 		err = store.ErrGafferOutcomeActive
 	}
-	return outcomeView(o), err
+	return s.outcomeView(o), err
 }
 
 // ArchivePipeline puts one finished pipeline away, or brings it back. The
@@ -1142,7 +1155,7 @@ func (s *Service) ArchivePipeline(uid int64, id, key string, revision int64, arc
 	if err == nil && !found {
 		err = invalid("pipeline", "That pipeline is not part of this outcome.")
 	}
-	return outcomeView(o), err
+	return s.outcomeView(o), err
 }
 
 // DeletePipeline removes one finished pipeline from its outcome. Its sessions
@@ -1472,18 +1485,24 @@ func (s *Service) verifyCriteria(uid int64, conversation string) []store.GafferC
 
 // followedStage is the pipeline whose stage in hand the conversation follows.
 func (s *Service) followedStage(uid int64, conversation string) (store.GafferOutcomeSession, bool) {
+	_, piece, ok := s.followedOutcome(uid, conversation)
+	return piece, ok
+}
+
+// followedOutcome is followedStage with the outcome the pipeline belongs to.
+func (s *Service) followedOutcome(uid int64, conversation string) (store.GafferOutcome, store.GafferOutcomeSession, bool) {
 	rows, err := s.store.GafferOutcomesFor(uid)
 	if err != nil {
-		return store.GafferOutcomeSession{}, false
+		return store.GafferOutcome{}, store.GafferOutcomeSession{}, false
 	}
 	for _, o := range rows {
 		for _, piece := range o.Sessions {
 			if piece.State == "following" && len(piece.Stages) > 0 && piece.ConversationID == conversation {
-				return piece, true
+				return o, piece, true
 			}
 		}
 	}
-	return store.GafferOutcomeSession{}, false
+	return store.GafferOutcome{}, store.GafferOutcomeSession{}, false
 }
 
 // stageHandedOver records that Gaffer's review found the stage in hand
@@ -1547,8 +1566,8 @@ func (s *Service) handOverStage(uid int64, conversation, summary, by string, rev
 					if agentReported {
 						row.Stages[row.Stage].AgentInputTokens, row.Stages[row.Stage].AgentOutputTokens, row.Stages[row.Stage].AgentCachedTokens, row.Stages[row.Stage].AgentUsageReported = agent.InputTokens, agent.OutputTokens, agent.CachedTokens, true
 					}
-					// A stopped outcome starts nothing on Gaffer's word, only on the person's.
-					if o.State != "stopped" || by != "gaffer" && by != "auto" {
+					// A stopped outcome starts nothing on Gaffer's or the controller's word, only on the person's.
+					if o.State != "stopped" || by != "gaffer" && by != "auto" && by != "controller" {
 						settleStoppedOutcome(o)
 						o.State = "starting"
 					}
@@ -1574,6 +1593,8 @@ func (s *Service) handOverStage(uid int64, conversation, summary, by string, rev
 				reason = "The person told Gaffer in the session’s chat to move the pipeline on from the " + kind + " stage."
 			case "auto":
 				reason = "Gaffer, given this outcome’s decisions, moved the pipeline on from the " + kind + " stage."
+			case "controller":
+				reason = "The agent controlling this outcome moved the pipeline on from the " + kind + " stage."
 			}
 			s.audit(uid, "gaffer-stage-handed-over", map[string]any{"outcome": o.ID, "pipeline": key, "stage": kind, "by": by, "session": piece.SessionID, "reviews": used.UsedReviews, "reason": reason})
 			// The finished stage's goal is closed without calling it the
@@ -1607,13 +1628,13 @@ func (s *Service) ApproveMerge(uid int64, id, key string, revision int64) (store
 		return false
 	})
 	if err != nil {
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
 	if !found {
-		return outcomeView(o), invalid("merge", "That pipeline is not waiting for a merge decision.")
+		return s.outcomeView(o), invalid("merge", "That pipeline is not waiting for a merge decision.")
 	}
 	s.wakeOutcomes()
-	return outcomeView(o), nil
+	return s.outcomeView(o), nil
 }
 
 // advancePipeline moves a pipeline to the stage after the one just handed

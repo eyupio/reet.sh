@@ -130,3 +130,19 @@ func TestGafferStageRoutesRefuseBadRequests(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestStageModeRefusedWhileControlled(t *testing.T) {
+	st, srv, owner, _, _ := pathwayStart(t)
+	if err := st.SetSetting(yoloSettingKey, "1"); err != nil {
+		t.Fatal(err)
+	}
+	o := stageAPIOutcome(t, st, []store.GafferOutcomeStage{{Kind: "code", Tool: "opencode", State: "running", SessionID: "s"}}, "following", 0)
+	o, err := st.UpdateGafferOutcomeFor(1, o.ID, o.Revision, func(o *store.GafferOutcome) bool { o.ControllerID = 7; return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, body := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes/"+o.ID+"/sessions/a/stages/0/mode", `{"revision":`+itoa(o.Revision)+`,"mode":"yolo","confirmed":true}`)
+	if code != 409 || !strings.Contains(body, "Take control first: your agent controls this outcome.") {
+		t.Fatalf("%d %s", code, body)
+	}
+}

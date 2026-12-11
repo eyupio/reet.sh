@@ -218,6 +218,33 @@ func TestFactoryMCPDecisionsNeedAConnectionAllowedTo(t *testing.T) {
 	}
 }
 
+func TestMCPControlFactorySwitch(t *testing.T) {
+	t.Parallel()
+	_, srv, owner, _ := factoryMCPServer(t)
+	_, id := mcpManual(t, owner, srv, "write")
+	path := fmt.Sprintf("/api/v2/mcp/connections/%d", id)
+	allowed := func() bool {
+		for _, entry := range mcpJSON(t, owner, srv, "GET", "/api/v2/mcp", nil, 200)["connections"].([]any) {
+			if c := entry.(map[string]any); int64(c["id"].(float64)) == id {
+				return c["controlFactory"].(bool)
+			}
+		}
+		t.Fatalf("connection %d is not listed", id)
+		return false
+	}
+	if allowed() {
+		t.Fatal("a new connection may control Factory outcomes")
+	}
+	mcpJSON(t, owner, srv, "PATCH", path, map[string]any{"controlFactory": true}, 200)
+	if !allowed() {
+		t.Fatal("the permission was not saved")
+	}
+	mcpJSON(t, owner, srv, "PATCH", path, map[string]any{"scope": "read"}, 200)
+	if allowed() {
+		t.Fatal("a read-only connection holds the permission")
+	}
+}
+
 // A delivery decided over MCP is of the review as it was read: the read gives
 // the criteria and the revisions, and a decision made on older ones is refused
 // by the same check the review page's decision gets.

@@ -63,11 +63,11 @@ func (s *Service) SetPipelineStage(uid int64, id, key string, index int, worker 
 		return current, err
 	}
 	if err = stageWorkerRefusal(current, worker.Tool); err != nil {
-		return outcomeView(current), err
+		return s.outcomeView(current), err
 	}
 	for _, row := range current.Sessions {
 		if row.Key == key && index >= 0 && index < len(row.Stages) && stageYolo(current, row.Stages[index]) && !terminalproto.ToolTakesYolo(worker.Tool) {
-			return outcomeView(current), invalid("yolo", "This stage runs on YOLO, and the chosen agent has no YOLO option reet can use.")
+			return s.outcomeView(current), invalid("yolo", "This stage runs on YOLO, and the chosen agent has no YOLO option reet can use.")
 		}
 	}
 	// An agent chosen with no model starts on its default, as a planned stage does.
@@ -109,18 +109,18 @@ func (s *Service) SetPipelineStage(uid int64, id, key string, index int, worker 
 		return false
 	})
 	if err != nil {
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
 	if archived {
-		return outcomeView(o), errOutcomeArchived
+		return s.outcomeView(o), errOutcomeArchived
 	}
 	if !found {
-		return outcomeView(o), invalid("stage", "That pipeline is not part of this outcome.")
+		return s.outcomeView(o), invalid("stage", "That pipeline is not part of this outcome.")
 	}
 	if refused != nil {
-		return outcomeView(o), refused
+		return s.outcomeView(o), refused
 	}
-	return outcomeView(o), nil
+	return s.outcomeView(o), nil
 }
 
 // editableStageRefusal is why a stage cannot be changed, or nil.
@@ -167,7 +167,7 @@ func (s *Service) AddPipelineStage(uid int64, id, key, kind string, worker Stage
 		return current, err
 	}
 	if err = stageWorkerRefusal(current, worker.Tool); err != nil {
-		return outcomeView(current), err
+		return s.outcomeView(current), err
 	}
 	// An agent chosen with no model starts on its default, as a planned stage does.
 	d, err := s.launchDefaultsFor(uid, current.AgentID)
@@ -234,18 +234,18 @@ func (s *Service) AddPipelineStage(uid int64, id, key, kind string, worker Stage
 		return 0, 0, false
 	})
 	if err != nil {
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
 	if archived {
-		return outcomeView(o), errOutcomeArchived
+		return s.outcomeView(o), errOutcomeArchived
 	}
 	if !found {
-		return outcomeView(o), invalid("stage", "That pipeline is not part of this outcome.")
+		return s.outcomeView(o), invalid("stage", "That pipeline is not part of this outcome.")
 	}
 	if refused != nil {
-		return outcomeView(o), refused
+		return s.outcomeView(o), refused
 	}
-	return outcomeView(o), nil
+	return s.outcomeView(o), nil
 }
 
 // addableStageRefusal is why a stage cannot be added to a pipeline, or nil.
@@ -304,18 +304,18 @@ func (s *Service) RemovePipelineStage(uid int64, id, key string, index int, revi
 		return 0, 0, false
 	})
 	if err != nil {
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
 	if archived {
-		return outcomeView(o), errOutcomeArchived
+		return s.outcomeView(o), errOutcomeArchived
 	}
 	if !found {
-		return outcomeView(o), invalid("stage", "That pipeline is not part of this outcome.")
+		return s.outcomeView(o), invalid("stage", "That pipeline is not part of this outcome.")
 	}
 	if refused != nil {
-		return outcomeView(o), refused
+		return s.outcomeView(o), refused
 	}
-	return outcomeView(o), nil
+	return s.outcomeView(o), nil
 }
 
 // removableStageRefusal is why a stage cannot be removed, or nil.

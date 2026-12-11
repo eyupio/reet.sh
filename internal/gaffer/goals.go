@@ -482,8 +482,25 @@ func (s *Service) reviewGoal(ctx context.Context, g store.GafferGoal) {
 	if g.ActiveTurnID != "" {
 		return
 	}
+	o, key, controlled := s.controlledStage(g.OwnerID, g.ConversationID)
+	name := ""
+	if controlled {
+		var live bool
+		if name, live = s.controllerLive(g.OwnerID, o); !live {
+			if s.dropController(g.OwnerID, o.ID, "The agent controlling this outcome can no longer control it: it was revoked, paused, expired, made read-only or lost Factory control. You decide its stages again.") != nil {
+				// Still recorded as controlled: the next look tries again.
+				return
+			}
+			controlled = false
+		}
+	}
 	observe := func(state, note string, delay time.Duration) {
 		if ctx.Err() != nil {
+			return
+		}
+		if controlled && state == "needs_user" {
+			// The controller, not the person, answers for a controlled outcome's stage.
+			s.awaitController(g, o, key, name, note)
 			return
 		}
 		if s.store.ObserveGafferGoal(g, state, note, time.Now().Add(delay).UnixMilli()) == nil {
@@ -501,6 +518,13 @@ func (s *Service) reviewGoal(ctx context.Context, g store.GafferGoal) {
 		}
 	}
 	if g.State == "needs_user" {
+		if controlled && strings.HasSuffix(g.Note, controllerQuietNote) {
+			// Only the controller acting, or the person taking control, ends this stop: progress it has not judged is not a release.
+			if ctx.Err() == nil {
+				_ = s.store.DeferGafferGoal(g, time.Now().Add(heldGoalRecheck).UnixMilli())
+			}
+			return
+		}
 		s.reviewStoppedGoal(ctx, g)
 		return
 	}
@@ -636,6 +660,10 @@ func (s *Service) reviewGoal(ctx context.Context, g store.GafferGoal) {
 		// A review now could hand the stage over and end the session, and the
 		// work with it. The machine stops holding at its limit, so this ends.
 		observe("active", workerBackgroundNote, 15*time.Second)
+		return
+	}
+	if controlled {
+		s.awaitController(g, o, key, name, "the working agent has stopped with new progress.")
 		return
 	}
 	c, err := s.conversation(g.OwnerID, g.ConversationID)

@@ -308,11 +308,13 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 		ChooseCrew    *bool   `json:"chooseCrew"`
 		// FactoryDecisions is answering stage agents and deciding delivery reviews.
 		FactoryDecisions *bool `json:"factoryDecisions"`
+		// ControlFactory is starting Factory outcomes and running them in Gaffer's place.
+		ControlFactory *bool `json:"controlFactory"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	oldScope, oldApprove, oldCrew, oldDecide := c.Scope, c.ApproveMerges, c.ChooseCrew, c.FactoryDecisions
+	oldScope, oldApprove, oldCrew, oldDecide, oldControl := c.Scope, c.ApproveMerges, c.ChooseCrew, c.FactoryDecisions, c.ControlFactory
 	if in.Name != nil {
 		c.Name = *in.Name
 	}
@@ -331,11 +333,14 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 	if in.FactoryDecisions != nil {
 		c.FactoryDecisions = *in.FactoryDecisions
 	}
+	if in.ControlFactory != nil {
+		c.ControlFactory = *in.ControlFactory
+	}
 	// Approving a merge, choosing the crew of an outcome it starts and taking
 	// the Factory's decisions are management controls, so a read-only
 	// connection keeps none of these permissions.
 	if c.Scope != "write" {
-		c.ApproveMerges, c.ChooseCrew, c.FactoryDecisions = false, false, false
+		c.ApproveMerges, c.ChooseCrew, c.FactoryDecisions, c.ControlFactory = false, false, false, false
 	}
 	readOnlyOAuth := c.Kind == "oauth" && oldScope == "read"
 	widening := in.Scope != nil && *in.Scope == "write"
@@ -384,7 +389,13 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.eventRequest(r, "mcp-update", "", map[string]any{"name": c.Name, "scope": c.Scope, "enabled": c.Enabled, "approveMerges": c.ApproveMerges, "chooseCrew": c.ChooseCrew, "factoryDecisions": c.FactoryDecisions})
+	if c.ControlFactory != oldControl {
+		if err := s.st.SetMCPConnectionControlFactory(s.uid(r), c.ID, c.ControlFactory); err != nil {
+			writeErr(w, 500, "could not save the connection")
+			return
+		}
+	}
+	s.eventRequest(r, "mcp-update", "", map[string]any{"name": c.Name, "scope": c.Scope, "enabled": c.Enabled, "approveMerges": c.ApproveMerges, "chooseCrew": c.ChooseCrew, "factoryDecisions": c.FactoryDecisions, "controlFactory": c.ControlFactory})
 	s.mcpStatus(w, r)
 }
 

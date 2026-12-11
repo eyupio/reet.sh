@@ -533,7 +533,7 @@ func (s *Service) LaunchTemplate(uid int64, id string, in TemplateLaunchInput, l
 		if existing.TemplateID != id || existing.TemplateVersion != in.Version {
 			return o, false, requestReused()
 		}
-		return outcomeView(existing), false, nil
+		return s.outcomeView(existing), false, nil
 	}
 	if _, err := s.store.GafferTemplateByRequestFor(uid, in.RequestID); err == nil {
 		return o, false, requestReused()

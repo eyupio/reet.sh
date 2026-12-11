@@ -21,6 +21,14 @@ func (s *Store) migrateFilesystemPressure() error {
 	return err
 }
 
+// MachineReportsDiskPressure checks the current enrolment, not a handshake
+// snapshot. Unavailable, revoked and paused machines cannot record transitions.
+func (s *Store) MachineReportsDiskPressure(owner int64, agent string) bool {
+	var paused bool
+	err := s.read.QueryRow(`SELECT paused FROM sync_agents WHERE user_id=? AND id=?`, owner, agent).Scan(&paused)
+	return err == nil && !paused
+}
+
 // ObserveFilesystemPressure retains the edge state across controller restarts.
 // Store only a level change, not every sample or any directory path.
 func (s *Store) ObserveFilesystemPressure(owner int64, agent, scope, filesystem string, level int, at time.Time) error {

@@ -34,7 +34,7 @@ const oid='e'.repeat(32)
 const planId='b'.repeat(32)
 // `settles` is how the controller's record moves on each read; false keeps it starting until it is stopped.
 function fixture({planFails=false,settles=true,crew=null,crewFails=false,crewEmpty=false}={}){
-  const box={writes:[],plans:[],replies:[],approved:[],stops:[],reads:0,goals:[],record:null,planFails,uploads:0,uploaded:0,uploadFails:false,uploadFailAt:0,crew,crewFails,crewEmpty,crewSaves:[]}
+  const box={writes:[],planChecks:0,plans:[],replies:[],approved:[],stops:[],reads:0,goals:[],record:null,planFails,uploads:0,uploaded:0,uploadFails:false,uploadFailAt:0,crew,crewFails,crewEmpty,crewSaves:[]}
   let planAnswer=proposed
   const general={conversation:{id:generalId,sessionId:'',providerId:pid,model:'',revision:1,createdAt:now,updatedAt:now},turns:[]}
   const item=(n,title,prompt,stages=[])=>({key:'abcde'[n],title,prompt,requestId:String(n).repeat(32),state:'waiting',note:'Waiting its turn.',updatedAt:now,stage:0,stages:stages.map(stage=>({...stage,state:'pending',requestId:'r'}))})
@@ -80,6 +80,11 @@ function fixture({planFails=false,settles=true,crew=null,crewFails=false,crewEmp
     },
     // box.planStep holds the plan at a step, as a slow provider would; box.planBreaks fails it there.
     [`/api/v2/gaffer/providers/${pid}/plan/${planId}`]:request=>{if(request.method()==='DELETE')return{status:204,json:{}};if(box.planBreaks)return{status:500,json:{error:'The provider could not plan this outcome: 503 from the provider.'}};return box.planStep?{state:'running',phase:box.planStep}:planAnswer},
+    '/api/v2/gaffer/outcomes/check':request=>{
+      expect(request.method()).toBe('POST')
+      box.planChecks++
+      return {pipelines:[]}
+    },
     '/api/v2/gaffer/outcomes':request=>{
       if(request.method()!=='POST')return {outcomes:box.record?[box.record]:[]}
       const input=request.postDataJSON();box.approved.push(input)
@@ -109,7 +114,12 @@ async function openOutcome(w,direct=false){
   await expect(w.page.getByRole('heading',{name:'Factory',exact:true,level:1})).toBeVisible()
   return {floor:w.page.locator('[data-floor]'),outcome:w.page.getByRole('dialog',{name:'New Factory outcome',exact:true})}
 }
-const watch=(w,box)=>w.page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/')&&r.method()!=='GET'&&new URL(r.url()).pathname!=='/api/v2/gaffer/crew'&&new URL(r.url()).pathname!=='/api/v2/skill-buddy/recommendations')box.writes.push(`${r.method()} ${new URL(r.url()).pathname}`)})
+const watch=(w,box)=>w.page.on('request',r=>{
+  const path=new URL(r.url()).pathname, method=r.method()
+  if(!path.startsWith('/api/')||method==='GET'||path==='/api/v2/gaffer/crew'||path==='/api/v2/skill-buddy/recommendations')return
+  if(method==='POST'&&path==='/api/v2/gaffer/outcomes/check')return // Dry run: does not save the plan or start anything.
+  box.writes.push(`${method} ${path}`)
+})
 
 try {
   for(const [width,theme] of [[1440,'light'],[390,'dark']]){
@@ -291,7 +301,9 @@ try {
       await expect(outcome.getByText('whether or not this page stays open',{exact:false})).toBeVisible()
       expect(await outcome.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
       await outcome.screenshot({path:`${shots}/gaffer-outcome-plan-${width}-${theme}.png`})
-      // Until Approve, the only request made is the plan itself: no outcome, session, grant or goal.
+      // The debounced skills preview is a dry run, not approval. Exercise it before checking that nothing was created.
+      await expect.poll(()=>f.box.planChecks).toBeGreaterThan(0)
+      // No outcome, session, permission grant or follow-up exists until Approve.
       expect(f.box.writes).toEqual([`POST /api/v2/gaffer/providers/${pid}/plan`])
       await expect(approve).toHaveText('Approve and start 3 pipelines');await approve.click()
       // The browser hands the approved plan to the controller once, and from then on only reads its progress.

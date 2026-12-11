@@ -725,9 +725,9 @@ where the keys show too. The keys themselves are described under
 
 ### Compose
 
-A terminal takes each key as it is pressed, so a phone's autocorrect, suggestions and dictation do nothing in it.
-**Compose**, in the terminal toolbar beside Earlier output (in view on a phone without scrolling), opens an ordinary
-message field where they all work.
+A terminal takes each key as it is pressed. A phone's autocorrect or a tapped suggestion replaces the word in the
+terminal. **Compose**, in the terminal toolbar beside Earlier output (in view on a phone without scrolling), opens an
+ordinary message field for dictation and longer text.
 
 - **Send** pastes the text into the terminal as one paste and presses Enter. **Insert** pastes it and leaves it on the
   prompt. On a keyboard, Ctrl+Enter (Cmd+Enter) sends; Enter is a new line.

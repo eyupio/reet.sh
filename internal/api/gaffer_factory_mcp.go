@@ -442,6 +442,9 @@ func (s *server) mcpOutcome(ctx context.Context, uid int64, o store.GafferOutcom
 	if o.Automation {
 		out["decisions_by"] = "gaffer"
 	}
+	if o.ControllerID != 0 {
+		out["decisions_by"] = "agent"
+	}
 	if len(o.Decisions) > 0 {
 		taken := []map[string]any{}
 		for _, d := range o.Decisions {
@@ -734,7 +737,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	confirmed := args["confirm"] == true
 	needsConfirm := name == "reet_tell_pipeline_agent" || name == "reet_start_outcome" || name == "reet_add_pipelines" || name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || name == "reet_stop_outcome" || name == "reet_archive_outcome" || mcpCrewChanges[name] != "" || mcpFactoryDecisions[name]
 	if needsConfirm && !confirmed {
-		return nil, errors.New("Pass confirm=true only when the user has asked for exactly this. Nothing was changed.")
+		return nil, errors.New("Pass confirm=true only when the user has asked for exactly this, or to steer an outcome this connection controls. Nothing was changed.")
 	}
 	// An outcome on YOLO has agents that act without approvals. Whatever sets
 	// one going, moves it on or lets it merge is decided on the Factory page
@@ -1349,7 +1352,14 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 		return in, "", false, false, err
 	}
 	s.resolveStageSkills(uid, objective, pipelines, s.outcomeWhere(uid, str("project_id"), str("agent")))
-	in = gaffer.OutcomeInput{Objective: objective, ProjectID: str("project_id"), Tool: str("agent"), Model: str("model"), Sessions: pipelines, BalanceBelow: balanceBelow, MaxReviews: 12, Hours: 24, Confirmed: true, AutoReport: args["reports_by_itself"] == true}
+	controller := int64(0)
+	if args["control"] == true {
+		if c := access.Connection; c.ID == 0 || c.Scope != "write" || !c.ControlFactory {
+			return in, "", false, false, errors.New("This connection may not control Factory outcomes. The account's owner can allow it under Account → MCP access: May control Factory outcomes. Nothing was started.")
+		}
+		controller = access.Connection.ID
+	}
+	in = gaffer.OutcomeInput{ControllerID: controller, Objective: objective, ProjectID: str("project_id"), Tool: str("agent"), Model: str("model"), Sessions: pipelines, BalanceBelow: balanceBelow, MaxReviews: 12, Hours: 24, Confirmed: true, AutoReport: args["reports_by_itself"] == true}
 	return in, pathway, crewIgnored, choseCrew, nil
 }
 

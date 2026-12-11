@@ -216,6 +216,10 @@ type GafferOutcomeSession struct {
 	SessionID      string `json:"sessionId,omitempty"`
 	ConversationID string `json:"conversationId,omitempty"`
 	UpdatedAt      int64  `json:"updatedAt"`
+	// ControllerWait is when, in epoch ms, the pipeline began waiting on the
+	// outcome's controller; zero is not waiting. ControllerNote is what it waits for.
+	ControllerWait int64  `json:"controllerWait,omitempty"`
+	ControllerNote string `json:"controllerNote,omitempty"`
 	// PathwayID and PathwayName are the pathway the pipeline's stages came
 	// from, whose own order it keeps. Empty for a standard pipeline.
 	PathwayID   string `json:"pathwayId,omitempty"`
@@ -375,8 +379,12 @@ type GafferOutcome struct {
 	// decisions for them: what to do when a stage stops. It never covers a
 	// merge or an agent's approval. Decisions is what Gaffer then decided and
 	// why, newest last, the most recent MaxGafferOutcomeDecisions kept.
-	Automation bool                    `json:"automation,omitempty"`
-	Decisions  []GafferOutcomeDecision `json:"decisions,omitempty"`
+	Automation bool `json:"automation,omitempty"`
+	// ControllerID is the MCP connection that runs this outcome in Gaffer's
+	// place; zero means none. ControllerSeenAt is when it last called, epoch ms.
+	ControllerID     int64                   `json:"controllerId,omitempty"`
+	ControllerSeenAt int64                   `json:"controllerSeenAt,omitempty"`
+	Decisions        []GafferOutcomeDecision `json:"decisions,omitempty"`
 	// ArchivedAt is when the person put this finished outcome away; zero means
 	// it is on the Factory floor. The record and its report are kept.
 	ArchivedAt int64 `json:"archivedAt,omitempty"`

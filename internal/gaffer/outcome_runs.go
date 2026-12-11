@@ -157,6 +157,9 @@ type OutcomeInput struct {
 	// stage stops. It is the person's choice only, and never covers a merge
 	// or an agent's approval.
 	Automation bool `json:"automation"`
+	// ControllerID is the MCP connection that runs the outcome in Gaffer's
+	// place. It excludes every setting that hands decisions to Gaffer.
+	ControllerID int64 `json:"-"`
 	// BalanceBelow is the share of a plan, as a whole percentage, under which
 	// a stage starts on its backup. Zero takes the saved crew's, else reet's
 	// default.
@@ -627,6 +630,9 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	if !terminalproto.ValidACPPrompt("outcome", in.Images) {
 		return o, false, invalid("images", "Attach up to "+strconv.Itoa(MaxOutcomeImages)+" uploaded images to an outcome.")
 	}
+	if in.ControllerID != 0 && (in.Automation || in.AutoReport || in.Yolo) {
+		return o, false, invalid("controller", "An outcome run by an agent cannot also give decisions, reports or YOLO to Gaffer.")
+	}
 	project, err := s.store.FolderProjectFor(uid, in.ProjectID)
 	if err != nil {
 		return o, false, invalid("projectId", "Choose a project on this account.")
@@ -710,7 +716,7 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	if in.PullLatest != "" && in.PullLatest != "yes" && in.PullLatest != "no" {
 		return o, false, invalid("pullLatest", "Choose GitHub's latest code, this machine's copy, or the project's default.")
 	}
-	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
+	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, ControllerID: in.ControllerID, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
 	if in.Template != nil {
 		o.TemplateID, o.TemplateVersion, o.TemplateName = in.Template.ID, in.Template.Version, in.Template.Name
 	}

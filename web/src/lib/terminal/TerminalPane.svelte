@@ -52,6 +52,7 @@
   import UploadChip from './UploadChip.svelte'
   import {initialFontSize,hostSize,ResizeSender,pageViewport,browserViewport,overflowEdges,repaintOnReturn,FONT_MIN,FONT_MAX,LANDSCAPE_PHONE,PHONE_TOUCH,type Size} from './sizing'
   import {pasteNeedsReview,pasteTooLarge,sanitizePaste} from './paste'
+  import {terminalReplacement} from './inputReplacement'
   import {screenText,lastLines,allText,selectionText} from './copy'
   import {imageFiles,joinReferences,uploadInsertionAllowed,validateImage} from './upload'
   import {parseOsc52,formatCopySize} from './osc52'
@@ -609,6 +610,20 @@
     // Search decorations (highlight every match) are a proposed xterm API, so it is enabled here and nowhere else.
     const term = new Terminal({ cursorStyle:cursor,cursorBlink:!matchMedia('(prefers-reduced-motion: reduce)').matches,fontSize:14,fontFamily:'"DejaVu Sans Mono", "SFMono-Regular", Consolas, monospace',scrollback:5000,screenReaderMode:true,allowProposedApi:true,windowOptions:{},minimumContrastRatio:4.5 })
     terminal = term;term.options.fontSize=fontSize;term.loadAddon(fit);search=new SearchAddon();term.loadAddon(search);searchResultsSub=search.onDidChangeResults(({resultIndex,resultCount})=>{searchResults={resultIndex,resultCount}});term.open(element)
+    // A phone's autocorrect and suggestions replace text in xterm's hidden textarea without xterm forwarding the
+    // replacement. Send the same bytes as typing, so every pane and Type in all panes see one corrected word.
+    const helper=element.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')
+    const replacement=helper&&terminalReplacement({textarea:helper,send:bytes=>{
+      if(!alive||scrollbackOpen||!bytes)return
+      if(connection?.text(bytes)&&!REPORT.test(bytes))report(bytes,false)
+    }})
+    const onBeforeInput=(event:Event)=>replacement?.beforeinput(event as InputEvent)
+    const onReplacementInput=(event:Event)=>replacement?.input(event as InputEvent)
+    const onReplacementKeydown=(event:Event)=>replacement?.keydown(event as KeyboardEvent)
+    const onCompositionStart=()=>replacement?.compositionstart()
+    const onCompositionEnd=()=>replacement?.compositionend()
+    // Bubble phase: xterm queues its own composition send here, and the fallback must run after that send.
+    if(helper){helper.addEventListener('beforeinput',onBeforeInput,true);helper.addEventListener('input',onReplacementInput,true);helper.addEventListener('keydown',onReplacementKeydown,true);helper.addEventListener('compositionstart',onCompositionStart,true);helper.addEventListener('compositionend',onCompositionEnd)}
     const stopScrolling=terminalScrolling(element,{
       enabled:()=>alive&&live&&!scrollbackOpen,
       mouseTracking:()=>term.modes.mouseTrackingMode!=='none',
@@ -696,7 +711,7 @@
     let dropped=false;const offline=()=>{dropped=true},online=()=>{if(dropped){dropped=false;connection?.reconnect()}else connection?.recover()},pageVisible=()=>{if(document.visibilityState!=='visible'){hiddenAt=performance.now();return}const now=performance.now(),hiddenFor=hiddenAt===null?0:now-hiddenAt;hiddenAt=null;resize();if(repaintOnReturn({hiddenFor,coarse:coarse.matches,sinceRepaint:now-repaintedAt}))redraw();connection?.recover()}
     window.addEventListener('online',online);window.addEventListener('offline',offline);document.addEventListener('visibilitychange',pageVisible)
     void connection.connect()
-    return ()=>{alive=false;clearTimeout(suggestTimer);suggestTimer=undefined;sourcesAbort?.abort();sourcesAbort=undefined;stopScrolling();skillsLife?.abort();pendingCopy=null;staleUploads=null;for(const chip of uploads)chip.controller.abort();uploads=[];clearTimeout(selectionTimer);selectionTimer=undefined;element?.removeEventListener('paste',onPaste,true);searchResultsSub?.dispose();searchResultsSub=undefined;search?.dispose();search=undefined;fitTerminal=undefined;sizeSender=undefined;sender.dispose();connection?.dispose();connection=undefined;cancelAnimationFrame(frame);cancelAnimationFrame(clipFrame);sizes.disconnect();observer.disconnect();media.removeEventListener('change',theme);window.removeEventListener('online',online);window.removeEventListener('offline',offline);document.removeEventListener('visibilitychange',pageVisible);selection.dispose();input.dispose();binary.dispose();clipboard.dispose();links.dispose();applyTheme=undefined;term.dispose();terminal=undefined}
+    return ()=>{alive=false;clearTimeout(suggestTimer);suggestTimer=undefined;sourcesAbort?.abort();sourcesAbort=undefined;stopScrolling();skillsLife?.abort();pendingCopy=null;staleUploads=null;for(const chip of uploads)chip.controller.abort();uploads=[];clearTimeout(selectionTimer);selectionTimer=undefined;element?.removeEventListener('paste',onPaste,true);if(helper){helper.removeEventListener('beforeinput',onBeforeInput,true);helper.removeEventListener('input',onReplacementInput,true);helper.removeEventListener('keydown',onReplacementKeydown,true);helper.removeEventListener('compositionstart',onCompositionStart,true);helper.removeEventListener('compositionend',onCompositionEnd)}searchResultsSub?.dispose();searchResultsSub=undefined;search?.dispose();search=undefined;fitTerminal=undefined;sizeSender=undefined;sender.dispose();connection?.dispose();connection=undefined;cancelAnimationFrame(frame);cancelAnimationFrame(clipFrame);sizes.disconnect();observer.disconnect();media.removeEventListener('change',theme);window.removeEventListener('online',online);window.removeEventListener('offline',offline);document.removeEventListener('visibilitychange',pageVisible);selection.dispose();input.dispose();binary.dispose();clipboard.dispose();links.dispose();applyTheme=undefined;term.dispose();terminal=undefined}
   })
 </script>
 

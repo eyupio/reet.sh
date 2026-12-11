@@ -163,3 +163,19 @@ test('a pipeline put away on its own reads as archived, the rest of its outcome 
   const items = f.factoryItems([record], new Map())
   assert.deepEqual(items.map(item => item.archived), [true, false])
 })
+
+test('each outcome has one YOLO switch, on its first waiting item or else its first working one', () => {
+  const record = { id: 'o1', objective: 'x', projectId: 'p', sessions: [
+    piece('a', 'following', { updatedAt: 100 }),
+    piece('b', 'ready_to_merge', { updatedAt: 300 }),
+    piece('c', 'ready_to_merge', { updatedAt: 200 }),
+  ] }
+  const items = f.factoryItems([record], new Map())
+  assert.deepEqual([...f.yoloOwners(items)], [['o1', 'o1.c']])
+  // With nothing waiting, the first working item carries it.
+  const working = f.factoryItems([{ ...record, sessions: [piece('a', 'following'), piece('b', 'following')] }], new Map())
+  assert.deepEqual([...f.yoloOwners(working)], [['o1', 'o1.a']])
+  // Finished and archived items never carry it.
+  assert.equal(f.yoloOwners(f.factoryItems([{ ...record, sessions: [piece('a', 'done')] }], new Map())).size, 0)
+  assert.equal(f.yoloOwners(f.factoryItems([{ ...record, sessions: [piece('a', 'following', { archivedAt: 1 })] }], new Map())).size, 0)
+})

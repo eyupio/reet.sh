@@ -33,6 +33,8 @@ export function gafferGestureMs(reaction: GafferReaction): number {
     case 'listen': case 'scribble': case 'watch': return 1_800
     case 'startle': return 1_300
     case 'stretch': return 2_000
+    // Gaffer hands a job over: a nod as the job ticket leaves his hand.
+    case 'handover': return 1_900
     default: return GAFFER_GESTURE_MS
   }
 }

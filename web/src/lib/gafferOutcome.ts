@@ -291,14 +291,19 @@ export const defaultTier = (kind: string): CrewTier => STAGES.find(stage => stag
  *  has an entry in `whys`, empty when it gave no reason, so its tier can be told from one the person chose. */
 export type StageRatings = { tiers?: Record<string, CrewTier>; whys?: Record<string, string>; parts?: Record<string, StagePart[]>; workers?: Record<string, PlanStageWorker>; skills?: Record<string, string[]>; /** The ratings came from a pasted work order, so their reasons are the work order's, not Gaffer's. */ from?: 'order' }
 /** Gaffer's assessment as a plan carries it. Only a tier that is one is kept. */
-export function planRatings(stages: { kind: string; tier?: string; tierWhy?: string; part?: string; brief?: string }[] | undefined): StageRatings {
-  const tiers: Record<string, CrewTier> = {}, whys: Record<string, string> = {}, parts: Record<string, StagePart[]> = {}
+export function planRatings(stages: { kind: string; tier?: string; tierWhy?: string; part?: string; brief?: string; tool?: string; model?: string; effort?: string }[] | undefined): StageRatings {
+  const tiers: Record<string, CrewTier> = {}, whys: Record<string, string> = {}, parts: Record<string, StagePart[]> = {}, workers: Record<string, PlanStageWorker> = {}
   for (const stage of stages ?? []) {
     // A split stage arrives as one entry for each part; the rest are one entry with, perhaps, a rating.
-    if (stage.part?.trim()) (parts[stage.kind] ??= []).push({ title: stage.part.trim(), brief: stage.brief?.trim() ?? '', tier: isTier(stage.tier) ? stage.tier : defaultTier(stage.kind), ...(stage.tierWhy?.trim() ? { why: stage.tierWhy.trim() } : {}) })
-    else if (isTier(stage.tier)) { tiers[stage.kind] = stage.tier; whys[stage.kind] = stage.tierWhy?.trim() ?? '' }
+    // The agent, model and effort a work order names for the stage (or part) replace its tier's crew.
+    const worker: PlanStageWorker | undefined = stage.tool ? { tool: stage.tool, model: stage.model ?? '', ...(stage.effort ? { effort: stage.effort } : {}) } : undefined
+    if (stage.part?.trim()) (parts[stage.kind] ??= []).push({ title: stage.part.trim(), brief: stage.brief?.trim() ?? '', tier: isTier(stage.tier) ? stage.tier : defaultTier(stage.kind), ...(stage.tierWhy?.trim() ? { why: stage.tierWhy.trim() } : {}), ...(worker ? { worker } : {}) })
+    else {
+      if (isTier(stage.tier)) { tiers[stage.kind] = stage.tier; whys[stage.kind] = stage.tierWhy?.trim() ?? '' }
+      if (worker) workers[stage.kind] = worker
+    }
   }
-  return { tiers, whys, parts }
+  return { tiers, whys, parts, ...(Object.keys(workers).length ? { workers } : {}) }
 }
 /** The parts of a stage, when it is split. */
 export const stageParts = (ratings: StageRatings | undefined, kind: string): StagePart[] => ratings?.parts?.[kind] ?? []
@@ -508,6 +513,14 @@ export function withReportedEfforts<T extends { tool: string; effort?: string; b
 export function sessionCount(plan: unknown[]): number {
   return plan.length
 }
+
+/** A run's mode: YOLO when its agents ask for no approvals and Gaffer takes its decisions, Ask me when neither, else partly. */
+export function runMode(o: { yolo?: boolean; automation?: boolean }): 'yolo' | 'ask' | 'partly' {
+  return o.yolo && o.automation ? 'yolo' : !o.yolo && !o.automation ? 'ask' : 'partly'
+}
+export const runModeLabel = (o: { yolo?: boolean; automation?: boolean }): string => ({ yolo: 'YOLO', ask: 'Ask me', partly: 'Partly YOLO' })[runMode(o)]
+/** Whether a stage runs on YOLO: its own mode, else the run's. */
+export const stageOnYolo = (o: { yolo?: boolean; automation?: boolean }, stage: { stageMode?: string } | undefined): boolean => stage?.stageMode ? stage.stageMode === 'yolo' : runMode(o) === 'yolo'
 
 export type TrackNode = { /** Unique in the pipeline: a split stage has one node for each part. */ key: string; kind: string; /** The part's name, for one part of a split stage. */ part: string; label: string; state: 'done' | 'running' | 'waiting' | 'pending' | 'failed'; tool: string; model: string; effort: string; source?: string; summary: string; /** Why the stage ran on its backup instead of its first choice; empty when it did not. */ balanced: string; /** Another model took over after a usage limit, rather than a backup for a low plan. */ usageFailover: boolean; /** The effort chosen for the stage when its agent did not offer it, so it started on `effort` (the nearest lower level offered) or, with that empty, on the agent's default; empty when nothing was dropped. */ effortNotOffered: string; moved: boolean; /** Gaffer closed the stage itself, on an outcome whose decisions it was given. */ auto: boolean; choice: StageChoice | null; /** The tier's name, empty for a stage with none, and the reason for it: Gaffer's assessment, or the work order's where `tierWhyFrom` says so. */ tier: string; tierWhy: string; tierWhyFrom: '' | 'work-order' }
 type ChosenStage = { tool: string; model?: string; effort?: string; effortNotOffered?: string; tier?: string; tierWhy?: string; tierWhyFrom?: string; balanced?: string; usageFailover?: boolean; appliedModel?: string; appliedEffort?: string; choiceCheck?: string; choiceNote?: string }

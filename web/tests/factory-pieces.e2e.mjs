@@ -113,7 +113,7 @@ try{
    await expect(bar.getByRole('button',{name:'Goal and limits',exact:true})).toHaveCount(0)
    await page.getByText('Usage and budget',{exact:true}).click()
    await expect(page.getByRole('button',{name:'Goal and limits',exact:true})).toBeVisible()
-   await expect(page.getByText('You decide · Ask me · merge waits for you',{exact:true})).toBeVisible()
+   await expect(page.getByText('Ask me · You decide · merge waits for you',{exact:true})).toBeVisible()
    await page.getByText('Settings for this outcome',{exact:true}).click()
    await page.getByRole('radio',{name:'Gaffer decides',exact:true}).check()
    await expect.poll(()=>f.box.posted).toEqual([{revision:5,on:true}])
@@ -353,10 +353,10 @@ try{
   const {w,page}=await open(834)
   try{
    const card=page.locator(`#pipeline-${oid}-a`)
-   await expect(card.locator('.why')).toHaveText('Gaffer recommends: Move to next stage. The review stage will catch the rest.')
+   await expect(card.locator('p.why')).toHaveText('Gaffer recommends: Move to next stage. The review stage will catch the rest.')
    await expect(card.locator('.btn.primary')).toHaveAccessibleName('Move to next stage Recommended')
    const docs=page.locator(`#pipeline-${oid}-c`)
-   await expect(docs.locator('.why')).toHaveText('Ready to merge. Nothing merges until you approve it.')
+   await expect(docs.locator('p.why')).toHaveText('Ready to merge. Nothing merges until you approve it.')
    await expect(docs.locator('.btn.primary')).toHaveAccessibleName('Approve the merge')
    await docs.getByRole('button',{name:/^Details/}).click()
    await expect(page.getByRole('group',{name:'What do you want to do?',exact:true}).locator('.btn.primary')).toHaveAccessibleName(/^Approve the merge… Recommended$/)
@@ -477,7 +477,7 @@ try{
    }finally{await w.context.close()}
   })
  }
- // F3d: the YOLO confirmation and the merge-on-YOLO confirmation open from the Settings row and post what they did before.
+ // F3d: the run's YOLO confirmation and the merge-on-YOLO confirmation open from the detail and post what they did before.
  await step('YOLO and merge confirmations from the Settings row',async()=>{
   const {f,w,page}=await open(1440,{tweak:f=>{
    f.box.yolo=[];f.box.modes=[]
@@ -486,8 +486,8 @@ try{
   }})
   try{
    await page.locator('.detail summary').filter({hasText:'Settings for this outcome'}).click()
-   await page.getByRole('button',{name:'Put this outcome on YOLO',exact:true}).click()
-   const yolo=page.getByRole('dialog',{name:'Put this outcome on YOLO?',exact:true})
+   await page.locator('section.detail').getByRole('button',{name:'Put this whole run on YOLO',exact:true}).click()
+   const yolo=page.getByRole('dialog',{name:'Put this whole run on YOLO?',exact:true})
    await expect(yolo).toBeVisible();expect(f.box.yolo).toEqual([])
    await yolo.getByRole('button',{name:'Switch to YOLO',exact:true}).click()
    await expect.poll(()=>f.box.yolo).toEqual([{revision:5,on:true,confirmed:true}])

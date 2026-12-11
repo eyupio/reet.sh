@@ -3,12 +3,12 @@
 // read back to be running, and the agent, model and effort it will start on. A stage still to come takes a change when
 // it starts; the stage in hand takes it when it next starts, so the restart action sits beside the note.
 import { onMount, tick } from 'svelte'
-import { addGafferPipelineStage, changeGafferPipelineStage, listModelFavourites, removeGafferPipelineStage, type GafferOutcome } from '../api'
+import { addGafferPipelineStage, changeGafferPipelineStage, listModelFavourites, removeGafferPipelineStage, setGafferStageMode, type GafferOutcome } from '../api'
 import { allModels, chatControls, chatToolName, structuredAgent, terminalMachines, type TerminalMachine } from '../terminal/api'
 import { CHAT_AGENTS } from '../catalogue'
 import { reportedEfforts } from '../terminal/launchOptions'
 import { agentOptionLabel, crewEffortChoices, crewModelNote, effortUnion, mergeMachineModels, offeredEfforts } from '../crewChoices'
-import { defaultTier, stageChoice, stageName, tierLabel } from '../gafferOutcome'
+import { defaultTier, runModeLabel, stageChoice, stageName, tierLabel } from '../gafferOutcome'
 import { shell } from '../dialogShell'
 import GafferModelSelect from '../GafferModelSelect.svelte'
 import ClineSourceSelect from '../ClineSourceSelect.svelte'
@@ -70,7 +70,12 @@ $effect(() => {
 })
 // The running session's levels, and the level it is on, are offered for the stage's own agent.
 const liveLevels = $derived(here && tool === (stage?.tool ?? '') ? effortUnion([liveEfforts ?? [], ...(stage?.appliedEffort ? [[stage.appliedEffort]] : [])]) : [])
-const offered = (tool: string): readonly string[] | null | undefined => offeredEfforts(machineEfforts(tool), liveLevels)
+// A stage still to come has no session to ask, and some agents (OpenCode) list their levels per model only once one runs. An empty report
+// for it is then unknown rather than none, so the start levels are offered; the controller starts the stage on the nearest level offered.
+const offered = (tool: string): readonly string[] | null | undefined => {
+  const levels = offeredEfforts(machineEfforts(tool), liveLevels)
+  return levels && !levels.length && !here ? null : levels
+}
 
 let busy = $state(false), notice = $state(''), bad = $state(false)
 
@@ -165,6 +170,24 @@ async function remove() {
   } finally { busy = false }
 }
 
+// The stage's own mode. YOLO is confirmed in place first, as the run's switch is.
+let yoloAsked = $state(false)
+$effect(() => { void selected; yoloAsked = false })
+const modeLocked = $derived(!!outcome.archivedAt || stage?.state === 'done')
+async function setMode(mode: '' | 'yolo' | 'ask') {
+  if (!stage || busy || (stage.stageMode ?? '') === mode) return
+  if (mode === 'yolo' && !yoloAsked) { yoloAsked = true; return }
+  busy = true; notice = ''; yoloAsked = false
+  try {
+    const answer = await setGafferStageMode(outcome, pipelineKey, selected, mode)
+    outcome = answer.outcome; onchanged?.(answer.outcome)
+    const word = mode === 'yolo' ? 'This stage is on YOLO: its agent acts without asking you, and Gaffer decides when it stops.' : mode === 'ask' ? 'This stage asks you: its agent asks before it acts, and you decide when it stops.' : 'This stage follows the run’s mode again.'
+    say(word + (answer.notSwitched ? ' Its running session could not be switched and keeps its old approvals until it next starts.' : ''))
+  } catch (e) {
+    say(e instanceof Error ? e.message : 'That mode could not be changed.', true)
+  } finally { busy = false }
+}
+
 function close() { onclose() }
 </script>
 
@@ -190,6 +213,25 @@ function close() { onclose() }
           {#if applied}<div><dt>Applied</dt><dd class:low={applied.tone === 'bad'}><strong>{applied.label}.</strong> {applied.text}</dd></div>{/if}
           {#if stage.effortNotOffered}<div><dt>Effort asked</dt><dd>{stage.effortNotOffered} was not offered, so the stage starts on {stage.effort || 'the agent’s default effort'}.</dd></div>{/if}
         </dl>
+
+        <section class="mode" aria-labelledby={`${uid}-mode`}>
+          <p class="label" id={`${uid}-mode`}>Mode for this stage</p>
+          {#if modeLocked}<p class="note">{stage.stageMode === 'yolo' ? 'YOLO' : stage.stageMode === 'ask' ? 'Ask me' : `Followed the run (${runModeLabel(outcome)})`}</p>
+          {:else}
+            <div class="modes" role="group" aria-labelledby={`${uid}-mode`}>
+              <button type="button" class="btn quiet" aria-pressed={!stage.stageMode} disabled={busy} onclick={() => void setMode('')}>Follow the run ({runModeLabel(outcome)})</button>
+              <button type="button" class="btn quiet" aria-pressed={stage.stageMode === 'yolo'} disabled={busy} onclick={() => void setMode('yolo')}>YOLO</button>
+              <button type="button" class="btn quiet" aria-pressed={stage.stageMode === 'ask'} disabled={busy} onclick={() => void setMode('ask')}>Ask me</button>
+            </div>
+            {#if yoloAsked}<div class="confirm" role="group" aria-label="Put this stage on YOLO?">
+              <p class="note">On YOLO this stage’s agent runs commands and changes files without asking you, and Gaffer decides what happens when the stage stops. Merges still wait for you.</p>
+              <div class="actions">
+                <button type="button" class="btn primary" disabled={busy} onclick={() => void setMode('yolo')}>Put this stage on YOLO</button>
+                <button type="button" class="btn quiet" onclick={() => (yoloAsked = false)}>Cancel</button>
+              </div>
+            </div>{/if}
+          {/if}
+        </section>
 
         {#if changeBlocked}
           <p class="note">{changeBlocked}</p>
@@ -270,6 +312,11 @@ function close() { onclose() }
   .btn { min-height: 44px; padding: 0 14px; }
   .inline { border: 0; padding: 0; background: none; color: var(--accent-text); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
   .danger { color: var(--bad); }
+  .mode { display: grid; gap: 8px; }
+  .modes { display: flex; flex-wrap: wrap; gap: 8px; }
+  .modes button { border: 1px solid var(--line-strong); background: var(--card); color: var(--ink); }
+  .modes [aria-pressed='true'], .modes [aria-pressed='true']:hover:not(:disabled) { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .confirm { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 8px; }
   .add { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
   .kinds { display: flex; flex-wrap: wrap; gap: 8px; }
   @media (min-width: 560px) {

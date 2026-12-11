@@ -154,10 +154,18 @@ type woSteer struct {
 	body  []woLine
 }
 
+// woStage is a ### Stage: <stage> section: the agent, model and effort for that stage.
+type woStage struct {
+	line int
+	kind string
+	body []woLine
+}
+
 type woPipe struct {
 	line     int
 	title    string
 	lead     []woLine
+	stages   []*woStage
 	parts    []*woPart
 	crit     []woLine
 	critLine int
@@ -310,6 +318,10 @@ func ParseWorkOrder(text string) (WorkOrder, []WorkOrderProblem) {
 				part.stage = stageIndex(part.kind)
 				last.parts = append(last.parts, part)
 				cur = &part.body
+			case heading == 3 && last != nil && !steering && strings.HasPrefix(title, "Stage:"):
+				stage := &woStage{line: i, kind: strings.TrimSpace(strings.TrimPrefix(title, "Stage:"))}
+				last.stages = append(last.stages, stage)
+				cur = &stage.body
 			case heading == 3 && last != nil && !steering && title == "Criteria":
 				if last.critLine != 0 {
 					bad(i, "A pipeline has one ### Criteria list. Merge them.")
@@ -317,7 +329,7 @@ func ParseWorkOrder(text string) (WorkOrder, []WorkOrderProblem) {
 				last.critLine = i + 1
 				cur = &last.crit
 			default:
-				bad(i, "“"+trimmed+"” is not a section of a work order. Use ## Pipeline: <title>, ### Part: <stage> / <title>, ### Criteria, "+tellForm+" or "+sendBackForm+"; inside a brief use headings of level 4 or deeper.")
+				bad(i, "“"+trimmed+"” is not a section of a work order. Use ## Pipeline: <title>, ### Part: <stage> / <title>, ### Stage: <stage>, ### Criteria, "+tellForm+" or "+sendBackForm+"; inside a brief use headings of level 4 or deeper.")
 				cur = nil
 			}
 			started = true
@@ -536,8 +548,39 @@ const (
 
 var (
 	pipelineSettings = map[string]string{"stage": stagesForm, "stages": stagesForm, "tier": tiersForm, "tiers": tiersForm}
-	partSettings     = map[string]string{"stage": tierForm, "stages": tierForm, "tier": tierForm, "tiers": tierForm}
+	partSettings     = map[string]string{"stage": tierForm, "stages": tierForm, "tier": tierForm, "tiers": tierForm, "agent": agentForm, "model": modelForm, "effort": effortForm}
+	// stageSettings are the lines of a ### Stage: section: who does the stage, and how hard it thinks.
+	stageSettings = map[string]string{"agent": agentForm, "model": modelForm, "effort": effortForm}
 )
+
+const (
+	agentForm  = "agent: <agent>"
+	modelForm  = "model: <model>"
+	effortForm = "effort: <level>"
+)
+
+// workOrderStageAgent reads the agent:, model: and effort: lines of a stage or part. The agent must be one reet can
+// run; the model and effort are plain words reet does not check against a list (agents such as OpenCode only know
+// their levels per model), so an effort the agent does not offer starts the stage on the nearest level it does.
+func workOrderStageAgent(set map[string]string, at map[string]int, line int, bad func(int, string)) (tool, model, effort string) {
+	for _, n := range at {
+		if n < line || line == 0 {
+			line = n
+		}
+	}
+	tool, model, effort = set["agent"], set["model"], set["effort"]
+	switch {
+	case tool == "" && (model != "" || effort != ""):
+		bad(line, "Name the agent: for this model or effort, as agent: <agent>.")
+	case tool != "" && !terminalproto.ReviewedChatTool(tool):
+		bad(line, "agent cannot be “"+tool+"”. Name an agent reet can run, from the crew list.")
+	case model != "" && !terminalproto.ValidModel(model):
+		bad(line, "Write the model as plain text, such as model: provider/name.")
+	case effort != "" && (effort == "default" || !terminalproto.ValidModel(effort)):
+		bad(line, "Write the effort as one plain word such as high, or leave the line out for the agent's default.")
+	}
+	return
+}
 
 // workOrderCrew reads <tier>=<agent>[/<model>[/<effort>]] entries, each
 // with up to MaxWorkOrderBackups backups after a >.
@@ -697,6 +740,9 @@ func workOrderSession(p *woPipe, onPathway bool, bad func(int, string)) OutcomeS
 				bad(n, "A pipeline on a pathway takes no "+key+". Remove the line, or remove pathway: from the header.")
 			}
 		}
+		if len(p.stages) > 0 {
+			bad(p.stages[0].line, "A pipeline on a pathway takes no ### Stage: sections. Remove them, or remove pathway: from the header.")
+		}
 		if len(p.parts) > 0 {
 			bad(p.parts[0].line, "A pipeline on a pathway is not split into parts. Remove the part, or remove pathway: from the header.")
 		}
@@ -748,6 +794,24 @@ func workOrderSession(p *woPipe, onPathway bool, bad func(int, string)) OutcomeS
 			}
 		}
 	}
+	type stageAgent struct{ tool, model, effort string }
+	agents := map[string]stageAgent{}
+	for _, section := range p.stages {
+		set, at, rest := woSettings(section.body, stageSettings, "stage", bad)
+		switch {
+		case !has(section.kind):
+			bad(section.line, "This pipeline has no “"+section.kind+"” stage. Write ### Stage: <stage> for one of its stages.")
+		case func() bool { _, again := agents[section.kind]; return again }():
+			bad(section.line, "### Stage: "+section.kind+" is given twice. Keep one.")
+		case len(set) == 0:
+			bad(section.line, "Give this stage an agent:, and optionally a model: and an effort:.")
+		case len(strings.TrimSpace(workOrderText(rest))) > 0:
+			bad(section.line, "A ### Stage: section holds only agent:, model: and effort: lines.")
+		default:
+			tool, model, effort := workOrderStageAgent(set, at, section.line, bad)
+			agents[section.kind] = stageAgent{tool, model, effort}
+		}
+	}
 	split, firstPart := map[string][]OutcomeStageInput{}, map[string]int{}
 	for _, part := range p.parts {
 		switch {
@@ -772,6 +836,7 @@ func workOrderSession(p *woPipe, onPathway bool, bad func(int, string)) OutcomeS
 				bad(ownAt["tier"], "A part's tier is light, standard or heavy, not “"+tier+"”.")
 			}
 		}
+		stage.Tool, stage.Model, stage.Effort = workOrderStageAgent(own, ownAt, part.line, bad)
 		stage.Brief = workOrderText(body)
 		if len(split[part.kind]) == 0 {
 			firstPart[part.kind] = part.line
@@ -786,6 +851,12 @@ func workOrderSession(p *woPipe, onPathway bool, bad func(int, string)) OutcomeS
 			session.Stages = append(session.Stages, parts...)
 		} else {
 			session.Stages = append(session.Stages, OutcomeStageInput{Kind: kind, Tier: tiers[kind], TierWhy: whys[kind]})
+		}
+	}
+	// A stage's section names its agent for the stage and every part of it that does not name its own.
+	for i := range session.Stages {
+		if a, ok := agents[session.Stages[i].Kind]; ok && session.Stages[i].Tool == "" {
+			session.Stages[i].Tool, session.Stages[i].Model, session.Stages[i].Effort = a.tool, a.model, a.effort
 		}
 	}
 	// A reason in the order is the order's, so the Factory never shows it as Gaffer's.

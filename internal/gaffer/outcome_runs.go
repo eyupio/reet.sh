@@ -1791,6 +1791,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		stage := item.Stages[item.Stage]
 		launch.SkillScope = "factory:" + o.ID + ":" + item.Key + ":" + strconv.Itoa(item.Stage)
 		launch.RequestID, launch.Tool, launch.Model, launch.Provider = stage.RequestID, stage.Tool, stage.Model, stage.Provider
+		launch.Yolo = stageYolo(o, stage)
 		for _, sk := range stage.SkillGuidance {
 			if sk.Mode == skillbuddy.ModeInstalled {
 				launch.InstalledSkills = append(launch.InstalledSkills, sk.Name)
@@ -2083,6 +2084,13 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		after, err := s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
 			kept, left = false, false
 			yoloNow = o.Yolo
+			if staged {
+				for _, row := range o.Sessions {
+					if row.Key == item.Key && item.Stage < len(row.Stages) {
+						yoloNow = stageYolo(*o, row.Stages[item.Stage])
+					}
+				}
+			}
 			for i := range o.Sessions {
 				row := &o.Sessions[i]
 				if row.Key != item.Key {

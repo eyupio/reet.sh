@@ -227,7 +227,7 @@ try {
       await expect(page.getByRole('status').filter({hasText:'Gaffer takes'})).toContainText('Merges, approvals and questions that need your own words still come to you.')
       await expect(needy).toContainText('Gaffer is deciding this. You can still choose first.')
       await expect(settings).toContainText('at most 3 times for a stage')
-      await expect(settings.locator('summary')).toContainText('Gaffer decides · Ask me · merge waits for you')
+      await expect(settings.locator('summary')).toContainText('Partly YOLO · Gaffer decides · merge waits for you')
       // Nothing in the detail runs sideways: on a wide screen within its pane, on a narrow one within the window.
       expect(await (wide?page.locator('.pane').evaluate(el=>el.scrollWidth<=el.clientWidth):page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))).toBe(true)
       await page.screenshot({path:`${shots}/gaffer-factory-decisions-${width}-${theme}.png`})
@@ -323,7 +323,7 @@ try {
       const outcome=await choose('Working','Export docs','Running')
       const totals=(await row(outcome,'Usage and budget')).getByLabel('This outcome so far',{exact:true})
       await expect(totals).toContainText('Pipelines3');await expect(totals).toContainText('Gaffer reviews6');await expect(totals).toContainText('Gaffer tokens4,504');await expect(totals).toContainText('Budget per stage12 reviews · 24 h');await expect(totals).toContainText('Agent tokens97k · 410k cached (Codex 85k, Claude Code 12k)')
-      await expect(await row(outcome,'Settings for this outcome')).toContainText('ApprovalsAsk me')
+      await expect(await row(outcome,'Settings for this outcome')).toContainText('Run modeAsk me')
       // A pipeline that never started waits for the person, says why, and can be tried again, once, on request: from its
       // item on a narrow screen, from its detail on a wide one.
       let stopped

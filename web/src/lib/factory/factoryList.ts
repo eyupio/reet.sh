@@ -86,6 +86,17 @@ export function inSection(items: FactoryItem[], section: FactorySection): Factor
   return section === 'waiting' ? own.map((item, i) => ({ item, i })).sort((a, b) => a.item.since - b.item.since || a.i - b.i).map(x => x.item) : own
 }
 
+/** The one item of each outcome that carries the list's YOLO switch: its first waiting item, else its first working one. */
+export function yoloOwners(items: FactoryItem[]): Map<string, string> {
+  const owners = new Map<string, string>()
+  for (const section of ['waiting', 'working'] as const) {
+    for (const item of inSection(items, section)) {
+      if (!item.archived && !owners.has(item.outcomeId)) owners.set(item.outcomeId, item.id)
+    }
+  }
+  return owners
+}
+
 /** The stage in hand and the next, in words. `dots` is the short form for a row of dots, `circles` the longer one. */
 export function stageCaption(nodes: TrackNode[], at: number, size: 'dots' | 'circles'): string {
   if (at < 0 || at >= nodes.length) return ''

@@ -14,7 +14,7 @@
   // With `sessionHref`, a card that waits on the person also links to the stage's session, so what the agent did can be read before choosing.
   // With `sessionLabel` too, every other card links there under that label: the session is where the work is.
   // `putaway` is the one way to clear a finished outcome from the list itself; `note` says why a card cannot be cleared yet.
-  let { item, layout, pipeline, selected = false, busy = false, permission, sessionId = '', sessionHref = '', sessionLabel = '', putaway, note = '', usable, onchoose, ondetails, detailsHref = '', onanswered, onselectstage, ...rest }: {
+  let { item, layout, pipeline, selected = false, busy = false, permission, sessionId = '', sessionHref = '', sessionLabel = '', putaway, note = '', yolo, usable, onchoose, ondetails, detailsHref = '', onanswered, onselectstage, ...rest }: {
     item: FactoryItem
     layout: 'card' | 'row' | 'compact'
     pipeline: 'labelled' | 'circles' | 'dots'
@@ -26,6 +26,8 @@
     sessionLabel?: string
     putaway?: { label: string; run: () => void }
     note?: string
+    /** The outcome's run mode switch, drawn only on the one item the Factory page gives it. */
+    yolo?: { on: boolean; partly: boolean; canTurnOn: boolean; why: string; run: () => void }
     usable: (choice: NeedChoice) => boolean
     onchoose: (choice: NeedChoice) => void
     ondetails: () => void
@@ -81,6 +83,13 @@
   {:else if item.why}<p class="why">{item.why}</p>{/if}
   {#if activity}<p class="activity">{activity}</p>{/if}
 {/snippet}
+{#snippet yoloLine()}
+  {#if yolo}<p class="yolo"><span>Run mode: <strong class:on={yolo.on || yolo.partly}>{yolo.on ? 'YOLO' : yolo.partly ? 'Partly YOLO' : 'Ask me'}</strong></span>
+    {#if yolo.on}<button type="button" class="btn quiet" disabled={busy} aria-label="Make this whole run ask me" onclick={yolo.run}>Make it ask me</button>
+    {:else if yolo.canTurnOn}<button type="button" class="btn quiet" disabled={busy} aria-label="Put this whole run on YOLO" onclick={yolo.run}>Switch run to YOLO…</button>
+    {:else}<span class="why">{yolo.why}</span>{/if}
+  </p>{/if}
+{/snippet}
 {#snippet approval()}
   <Approval {sessionId} approval={permission!} {onanswered} />
 {/snippet}
@@ -105,6 +114,7 @@
     {@render head(true)}
     {@render stages(size)}
     {@render why()}
+    {@render yoloLine()}
     {#if note}<p class="activity">{note}</p>{/if}
     <!-- An approval's command and its Allow and Deny sit above the row of buttons, so Details never squeezes them. -->
     {#if item.kind === 'approval' && permission && !item.archived}{@render approval()}{/if}
@@ -117,6 +127,7 @@
   <div class="item compact" class:selected {...rest}>
     <button type="button" class="opener" aria-pressed={selected} aria-label={`${item.chip}: ${item.title}`} onclick={ondetails}>{@render head(false)}</button>
     {@render stages()}
+    {@render yoloLine()}
   </div>
 {:else if layout === 'row'}
   <div class="holder" bind:clientWidth={holderWidth}>
@@ -126,6 +137,7 @@
         <div class="text">
           <div class="what"><h3 class="title">{item.title}</h3>{" "}<span class="where" title={item.objective}>· Factory · {short(item.objective)}</span></div>
           {@render why()}
+          {@render yoloLine()}
           {#if item.kind === 'approval' && permission && !item.archived}{@render approval()}{/if}
         </div>
         <div class="stagecell">{@render stages('dots')}</div>
@@ -171,6 +183,9 @@
   .objective,.why{min-width:0;margin:0;color:var(--muted);font-size:0.875rem;line-height:1.4;overflow-wrap:anywhere}
   .objective{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;line-clamp:1;overflow:hidden}
   .why{color:var(--ink)}
+  .yolo{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0;margin:0;color:var(--muted);font-size:0.875rem;line-height:1.4;overflow-wrap:anywhere}
+  .yolo strong{color:var(--ink)}.yolo strong.on{color:var(--warn)}
+  .yolo .btn{min-height:44px;padding-inline:10px;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
   /* A need that came from something going wrong: a full border and a tint, led by the product's own ! mark. */
   .why.problem{display:flex;gap:10px;align-items:baseline;padding:10px 12px;border:1px solid color-mix(in srgb,var(--bad) 50%,var(--line));border-radius:8px;background:color-mix(in srgb,var(--bad) 8%,var(--card))}
   .mark{flex:none;font-weight:700;color:var(--bad)}

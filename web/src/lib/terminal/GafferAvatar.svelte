@@ -163,6 +163,9 @@
       <g class="badge question"><path d="M45 41h17v15H52l-5 4v-4h-2z" /><path class="ink" d="M50 46v-1h7v5h-3v2m0 1v2" /></g>
     {:else if layer.pose === 'asleep'}
       <path class="zzz" d="M50 10h6l-6 6h6M56 3h6l-6 5h6" />
+    {:else if layer.reaction === 'handover'}
+      <!-- A job ticket with a tick, handed out to the right: the job is started and on its way. -->
+      <g class="badge ticket"><path d="M44 42h13l5 5v15H44z" /><path class="ink" d="m48 53 3 3 7-8" /></g>
     {:else if !layer.sprite && (layer.phase === 'searching' || layer.phase === 'fetching')}
       <g class="badge magnifier"><circle cx="52" cy="47" r="7" /><path d="m57 53 5 8" /></g>
     {:else if !layer.sprite && layer.phase === 'editing'}
@@ -212,6 +215,9 @@
   .scene[data-reaction='shake'] .head { animation: shake var(--gaffer-gesture-duration) ease-in-out; }
   .scene[data-reaction='startle'] .body { animation: startle var(--gaffer-gesture-duration) ease-out; }
   .scene[data-reaction='stretch'] .head { animation: stretch var(--gaffer-gesture-duration) ease-in-out; }
+  .scene[data-reaction='handover'] .head { animation: nod var(--gaffer-gesture-duration) ease-in-out; }
+  .ticket { transform-origin: 53px 52px; }
+  .scene[data-reaction='handover'] .ticket { animation: handover var(--gaffer-gesture-duration) cubic-bezier(.16, 1, .3, 1) both; }
   .paused * { animation: none !important; }
   @keyframes scene-in { from { opacity: var(--gaffer-fade-from); } to { opacity: 1; } }
   @keyframes scene-out { from { opacity: var(--gaffer-fade-from); } to { opacity: 0; } }
@@ -227,6 +233,8 @@
   @keyframes scribble { 20%, 60% { transform: rotate(-8deg); } 40%, 80% { transform: rotate(5deg); } }
   @keyframes clock-check { 60% { transform: rotate(30deg); } }
   @keyframes startle { 20% { transform: translateY(-3px); } 45% { transform: translateY(1px); } 70% { transform: translateY(-1px); } }
+  /* Out from his chest, held long enough to read, then off to the right where the work goes. */
+  @keyframes handover { 0% { opacity: 0; transform: translate(-10px, 6px) scale(.7); } 22% { opacity: 1; transform: none; } 78% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translate(6px, -3px); } }
   @keyframes stretch { 0% { transform: translateY(3px); } 35% { transform: translateY(-2.5px); } 65% { transform: translateY(-1px); } }
   @media (prefers-reduced-motion: reduce) { .gaffer-avatar * { animation: none !important; } }
 </style>

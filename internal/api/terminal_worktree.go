@@ -197,7 +197,7 @@ func (s *server) terminalWorktreeRemove(w http.ResponseWriter, r *http.Request) 
 		if errors.Is(statusErr, terminalbroker.ErrWorktreeNotFound) {
 			branch := worktreeBranch(in.Project, in.Run)
 			s.event(uid, eventSource(r), "worktree-remove", "", map[string]string{"machine": in.AgentID, "host": s.machineHost(uid, in.AgentID), "branch": branch, "confirmedBy": "status"})
-			s.recordRunWorktreeRemoved(uid, in.AgentID, in.Run)
+			s.recordRunWorktreeRemoved(uid, in.AgentID, in.Repo, in.Run)
 			s.autoPruneAfterWorktree(uid, in.AgentID, in.Run)
 			writeJSON(w, 200, map[string]any{"ok": true, "branch": branch, "confirmedBy": "status"})
 			return
@@ -212,7 +212,7 @@ func (s *server) terminalWorktreeRemove(w http.ResponseWriter, r *http.Request) 
 		detail["discardedChanges"] = strconv.Itoa(*in.Changed)
 	}
 	s.event(uid, eventSource(r), "worktree-remove", "", detail)
-	s.recordRunWorktreeRemoved(uid, in.AgentID, in.Run)
+	s.recordRunWorktreeRemoved(uid, in.AgentID, in.Repo, in.Run)
 	s.autoPruneAfterWorktree(uid, in.AgentID, in.Run)
 	writeJSON(w, 200, map[string]any{"ok": true, "path": removed.Path, "branch": removed.Branch})
 }
@@ -271,16 +271,16 @@ func (s *server) autoPruneAfterWorktree(uid int64, agent, run string) {
 // checked that the folder and branch are the requested run's.
 func (s *server) auditLateWorktreeRemoval(uid int64, target terminalbroker.WorktreeTarget, result terminalproto.WorktreeResult) {
 	s.event(uid, "ui", "worktree-remove", "", map[string]string{"machine": target.Agent, "host": s.machineHost(uid, target.Agent), "path": result.Path, "branch": result.Branch, "late": "true"})
-	s.recordRunWorktreeRemoved(uid, target.Agent, target.Run)
+	s.recordRunWorktreeRemoved(uid, target.Agent, target.Repo, target.Run)
 }
 
 // recordRunWorktreeRemoved moves the account's run member that made this
 // worktree to removed. A worktree that no run member made changes nothing.
-func (s *server) recordRunWorktreeRemoved(uid int64, agent, run string) {
+func (s *server) recordRunWorktreeRemoved(uid int64, agent, repo, run string) {
 	if err := s.st.SetRunMemberRemovedFor(uid, agent, run); err != nil {
 		log.Printf("projects: record removed worktree: %v", err)
 	}
-	if err := s.st.MarkWorktreeGoneByRun(uid, agent, run); err != nil {
+	if err := s.st.MarkWorktreeGoneByRun(uid, agent, repo, run); err != nil {
 		log.Printf("maintenance: record removed worktree: %v", err)
 	}
 }

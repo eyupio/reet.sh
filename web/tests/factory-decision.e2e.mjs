@@ -11,7 +11,7 @@ const sid='factory-session-alpha',cid='c'.repeat(32),pid='a'.repeat(32),oid='e'.
 function fixture(){
  const provider={id:pid,revision:1,name:'Workshop Gaffer',kind:'openai_compatible',baseUrl:'https://example.test/v1',model:'gaffer-model',enabled:true,isDefault:true,localOnly:false,allowStatus:false,allowSessions:true,allowCode:true,hasKey:true,createdAt:now,updatedAt:now}
  const session={id:sid,agentId:'a1',title:'Export API · code',tool:'opencode',model:'working-model',structured:true,state:'running',createdAt:now,updatedAt:now,exitCode:null,dir:'/work'}
- const pins={providerId:pid,providerRevision:1,model:'gaffer-model',contextRevision:1,workerRevision:1},box={controls:[],moved:[],told:[],yolo:[],backup:[]}
+ const pins={providerId:pid,providerRevision:1,model:'gaffer-model',contextRevision:1,workerRevision:1},box={controls:[],moved:[],told:[],yolo:[],automation:[],modes:[],backup:[]}
  const goal={...pins,id:'1'.repeat(32),conversationId:cid,sessionId:sid,revision:3,text:'Outcome: x',state:'needs_user',note:'Gaffer needs your decision. Read its latest review.',maxReviews:12,usedReviews:3,expiresAt:now+20*3600000,createdAt:now-3600000,updatedAt:now,nextAt:now,lastSeq:42,summary:'The endpoint and its tests are committed.',inputTokens:0,outputTokens:0,usageReported:true,
   advice:{choice:'move',why:'The endpoint and its tests are committed; the review stage will catch the rest.'}}
  const stage=(kind,state)=>({kind,tool:'opencode',model:'',state,requestId:'r',...(state==='running'?{sessionId:sid,conversationId:cid}:{})})
@@ -28,6 +28,8 @@ function fixture(){
   [`/api/v2/gaffer/conversations/${cid}/goal`]:()=>goalView(),
   [`/api/v2/gaffer/conversations/${cid}/goal/control`]:request=>{const input=request.postDataJSON();box.controls.push(input);goal.state='active';goal.revision++;delete goal.advice;return goalView()},
   [`/api/v2/gaffer/outcomes/${oid}/sessions/a/advance`]:request=>{box.moved.push(request.postDataJSON());const piece=outcome.sessions[0];piece.stages[0].state='done';piece.stage=1;piece.stages[1].state='running';piece.sessionId='next-session';outcome.revision++;return outcome},
+  [`/api/v2/gaffer/outcomes/${oid}/automation`]:request=>{const body=request.postDataJSON();box.automation.push(body);outcome.automation=body.on;outcome.revision++;return outcome},
+  [`/api/v2/gaffer/outcomes/${oid}/sessions/a/stages/1/mode`]:request=>{const body=request.postDataJSON();box.modes.push(body);outcome.sessions[0].stages[1].stageMode=body.mode||undefined;outcome.revision++;return {outcome,notSwitched:false}},
   [`/api/v2/gaffer/outcomes/${oid}/yolo`]:request=>{const body=request.postDataJSON();box.yolo.push(body);outcome.yolo=body.on;outcome.revision++;return {outcome,notSwitched:body.on?['Export API']:[]}},
   [`/api/v2/gaffer/outcomes/${oid}/sessions/a/retry`]:request=>{box.backup.push(request.postDataJSON());outcome.sessions[0].sessionId='backup-session';outcome.revision++;return outcome},
   [`/api/v2/gaffer/outcomes/${oid}/sessions/a/tell`]:request=>{box.told.push(request.postDataJSON().text);return {message:{id:'m1',state:'queued'}}},
@@ -178,29 +180,85 @@ try{
   await expect.poll(()=>small.box.backup).toEqual([{revision:5,stoppedSession:sid}])
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
  } finally {await sw.context.close()}
- // A started outcome can be put on YOLO from the pipeline's detail, in Settings for this outcome, after a confirmation,
- // and taken off again. The pipeline waits on the person, so it is the one open beside the list.
+ // A started run can be put on YOLO from the pipeline's detail, under its stages, after a confirmation: its agents'
+ // approvals and its decisions both. It is taken off again the same way, and one stage can be given its own mode.
  const y=fixture(),yw=await openWorkspace(browser,{width:1280,height:900,routes:y.routes})
  await yw.page.addInitScript(()=>{window.EventSource=class{addEventListener(){}close(){}}})
  try{
-  const page=yw.page
+  const page=yw.page,detail=page.locator('section.detail')
   await page.goto(`${base}/factory`)
   await expect(page.getByRole('heading',{name:'Export API',level:2,exact:true})).toBeVisible()
-  const settings=page.getByText('Settings for this outcome',{exact:true})
-  await expect(page.getByText('You decide · Ask me · merge waits for you',{exact:true})).toBeVisible()
-  await settings.click()
-  await page.getByRole('button',{name:'Put this outcome on YOLO',exact:true}).click()
-  const dialog=page.getByRole('dialog',{name:'Put this outcome on YOLO?'})
-  await expect(dialog).toContainText('act without asking you')
+  await expect(page.getByText('Ask me · You decide · merge waits for you',{exact:true})).toBeVisible()
+  await expect(detail.locator('.run-mode')).toContainText('Run mode: Ask me')
+  await detail.getByRole('button',{name:'Put this whole run on YOLO',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'Put this whole run on YOLO?'})
+  await expect(dialog).toContainText('Gaffer will take the decisions')
   expect(y.box.yolo).toEqual([])
   await dialog.getByRole('button',{name:'Switch to YOLO',exact:true}).click()
   await expect.poll(()=>y.box.yolo).toEqual([{revision:5,on:true,confirmed:true}])
+  await expect.poll(()=>y.box.automation).toEqual([{revision:6,on:true}])
   await expect(page.getByRole('status').filter({hasText:'on YOLO'})).toContainText('The session in hand for “Export API” could not be switched')
-  await page.getByRole('button',{name:'Make this outcome’s agents ask me',exact:true}).click()
-  await expect.poll(()=>y.box.yolo.at(-1)).toEqual({revision:6,on:false})
-  await expect(page.getByText('You decide · Ask me · merge waits for you',{exact:true})).toBeVisible()
+  await expect(detail.locator('.run-mode')).toContainText('Run mode: YOLO')
+  await expect(detail.locator('ol .mode')).toHaveCount(y.outcome.sessions[0].stages.length)
   await page.screenshot({path:`${shots}/factory-yolo-switch-1280.png`})
+  // One stage asks while the rest of the run is on YOLO.
+  await detail.locator('ol button').nth(1).click()
+  const stage=page.locator('.inline-panel')
+  await stage.getByRole('button',{name:'Ask me',exact:true}).click()
+  await expect.poll(()=>y.box.modes).toEqual([{revision:7,mode:'ask'}])
+  await expect(detail.locator('ol .mode')).toHaveCount(y.outcome.sessions[0].stages.length-1)
+  await expect(detail.locator('.run-mode')).toContainText('1 stage has its own mode')
+  await stage.getByRole('button',{name:'YOLO',exact:true}).click()
+  expect(y.box.modes.length).toBe(1)
+  await stage.getByRole('button',{name:'Put this stage on YOLO',exact:true}).click()
+  await expect.poll(()=>y.box.modes.at(-1)).toEqual({revision:8,mode:'yolo',confirmed:true})
+  await expect(stage.getByRole('button',{name:'YOLO',exact:true})).toHaveAttribute('aria-pressed','true')
+  await expect(stage.getByRole('button',{name:'YOLO',exact:true})).toBeEnabled()
+  await page.screenshot({path:`${shots}/factory-stage-mode-1280.png`})
+  await detail.getByRole('button',{name:'Make this whole run ask me',exact:true}).click()
+  await expect.poll(()=>y.box.yolo.at(-1)).toEqual({revision:9,on:false})
+  await expect.poll(()=>y.box.automation.at(-1)).toEqual({revision:10,on:false})
+  await expect(page.getByText('Ask me · You decide · merge waits for you',{exact:true})).toBeVisible()
  }finally{await yw.context.close()}
+ // The Factory list itself carries the switch, so an outcome is put on YOLO without opening its pipeline: the same
+ // confirmation leads, and it switches back off in one more click. Checked on desktop and a dark phone.
+ for(const [width,theme] of [[1280,'light'],[390,'dark']]){
+  const list=fixture()
+  list.routes['/api/v2/settings/yolo']={allowed:true}
+  const listW=await openWorkspace(browser,{width,height:width<500?844:900,theme,touch:width<1000,routes:list.routes})
+  await listW.page.addInitScript(()=>{window.EventSource=class{addEventListener(){}close(){}}})
+  try{
+   const page=listW.page
+   await page.goto(`${base}/factory`)
+   const item=page.locator('.item.compact, .item.card',{hasText:'Export API'})
+   await expect(item).toContainText('Run mode: Ask me')
+   await item.getByRole('button',{name:'Put this whole run on YOLO',exact:true}).click()
+   const dialog=page.getByRole('dialog',{name:'Put this whole run on YOLO?',exact:true})
+   await expect(dialog).toContainText('act without asking you')
+   expect(list.box.yolo).toEqual([])
+   await dialog.getByRole('button',{name:'Switch to YOLO',exact:true}).click()
+   await expect.poll(()=>list.box.yolo).toEqual([{revision:5,on:true,confirmed:true}])
+   await expect.poll(()=>list.box.automation).toEqual([{revision:6,on:true}])
+   await expect(item).toContainText('Run mode: YOLO')
+   await item.getByRole('button',{name:'Make this whole run ask me',exact:true}).click()
+   await expect.poll(()=>list.box.yolo.at(-1)).toEqual({revision:7,on:false})
+   await expect(item).toContainText('Run mode: Ask me')
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+   await page.screenshot({path:`${shots}/factory-yolo-list-switch-${width}-${theme}.png`})
+  }finally{await listW.context.close()}
+ }
+ // Without the account's Allow YOLO setting the list's switch explains why it cannot be used instead of disappearing.
+ const refused=fixture()
+ const rw=await openWorkspace(browser,{width:1280,height:900,routes:refused.routes})
+ await rw.page.addInitScript(()=>{window.EventSource=class{addEventListener(){}close(){}}})
+ try{
+  const page=rw.page
+  await page.goto(`${base}/factory`)
+  const item=page.locator('.item.compact, .item.card',{hasText:'Export API'})
+  await expect(item).toContainText('Run mode: Ask me')
+  await expect(item).toContainText('An owner or admin can allow YOLO for this account in Settings.')
+  await expect(item.getByRole('button',{name:'Put this whole run on YOLO',exact:true})).toHaveCount(0)
+ }finally{await rw.context.close()}
  // A long recommendation on a phone must not bury the decision's own choices under the fixed-height workspace: the
  // block keeps a bounded height and scrolls itself, so the last choice can be brought into view and pressed.
  const long=fixture()

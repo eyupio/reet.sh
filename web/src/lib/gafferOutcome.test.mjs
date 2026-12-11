@@ -113,6 +113,11 @@ test('stages keep pipeline order and take the agent and model of their tier', ()
   assert.deepEqual(o.stagePlan(['code', 'review', 'pr'], crew, true, ratings), [
     { kind: 'code', tool: 'claude', model: 'opus', tier: 'heavy', tierWhy: 'Touches the ledger.' }, { kind: 'review', tool: 'codex', model: '', tier: 'standard' }, { kind: 'pr', tool: 'claude', model: 'haiku', tier: 'light' },
   ])
+  // An agent, model and effort a work order names for a stage, or a part of one, replace the tier's crew.
+  const named = o.planRatings([{ kind: 'code', tier: 'heavy', tool: 'opencode', model: 'ollama-cloud/deepseek-v4.1-flash', effort: 'turbo' }, { kind: 'review', part: 'A', brief: 'x', tool: 'claude', model: '', effort: 'max' }, { kind: 'review', part: 'B', brief: 'y' }])
+  assert.deepEqual(named.workers, { code: { tool: 'opencode', model: 'ollama-cloud/deepseek-v4.1-flash', effort: 'turbo' } })
+  assert.deepEqual(named.parts.review.map(part => part.worker), [{ tool: 'claude', model: '', effort: 'max' }, undefined])
+  assert.deepEqual(o.stagePlan(['code'], crew, true, named).map(stage => [stage.tool, stage.model, stage.effort]), [['opencode', 'ollama-cloud/deepseek-v4.1-flash', 'turbo']])
   // What the dialog says about one stage: the tier in force, its default, whether they differ, and Gaffer's reason.
   assert.deepEqual(o.stageTier('code', ratings), { tier: 'heavy', standard: 'standard', changed: true, by: 'gaffer', why: 'Touches the ledger.' })
   assert.deepEqual(o.stageTier('review', ratings), { tier: 'standard', standard: 'heavy', changed: true, by: 'gaffer', why: '' })
@@ -763,4 +768,14 @@ test('matchedStageSkills matches standard, custom and split stage parts from che
   assert.deepEqual(o.matchedStageSkills(checked, 0, 'code', 'API'), [{ id: 'a', name: 'A' }])
   assert.deepEqual(o.matchedStageSkills(checked, 0, 'code', 'UI'), [])
   assert.deepEqual(o.matchedStageSkills(checked, 0, 'review'), [{ id: 'b', name: 'B' }])
+})
+
+test('a run is on YOLO only with both switches, and a stage’s own mode wins', () => {
+  assert.equal(o.runMode({ yolo: true, automation: true }), 'yolo')
+  assert.equal(o.runMode({}), 'ask')
+  assert.equal(o.runModeLabel({ yolo: true }), 'Partly YOLO')
+  assert.equal(o.stageOnYolo({ yolo: true, automation: true }, {}), true)
+  assert.equal(o.stageOnYolo({ yolo: true, automation: true }, { stageMode: 'ask' }), false)
+  assert.equal(o.stageOnYolo({}, { stageMode: 'yolo' }), true)
+  assert.equal(o.stageOnYolo({ yolo: true }, undefined), false)
 })

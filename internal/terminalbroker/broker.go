@@ -1054,6 +1054,9 @@ var (
 	// ErrResumeUnsupported means the machine did not negotiate resume-v1; the
 	// resume field was not sent and nothing was reserved.
 	ErrResumeUnsupported = errors.New("machine does not support continuing sessions")
+	// ErrWithUnsupported means the machine did not negotiate with-dirs-v1;
+	// extra folders are never dropped silently.
+	ErrWithUnsupported = errors.New("machine does not support extra folders")
 	// ErrShellDirUnsupported means the machine did not negotiate shell-dir-v1;
 	// a plain shell in a chosen folder was not reserved.
 	ErrShellDirUnsupported = errors.New("machine does not support a shell in that folder")
@@ -1247,6 +1250,9 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		}
 		if worktreeRequested(in) && !caps.Capabilities.Worktree {
 			return store.TerminalSession{}, false, ErrWorktreeUnsupported
+		}
+		if in.With != "" && !caps.Capabilities.With {
+			return store.TerminalSession{}, false, ErrWithUnsupported
 		}
 		if _, ok := caps.Capabilities.ChatAgent(in.Tool); in.Structured && !ok {
 			return store.TerminalSession{}, false, ErrACPUnsupported

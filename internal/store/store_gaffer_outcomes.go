@@ -138,6 +138,9 @@ type GafferOutcomeStage struct {
 	UsageFailover bool               `json:"usageFailover,omitempty"`
 	// NextUsageBackup is computed for the view from the configured choices.
 	NextUsageBackup string `json:"nextUsageBackup,omitempty"`
+	// Mode is the person's own choice for this stage: "yolo" (no approvals,
+	// Gaffer decides when it stops) or "ask". Empty follows the outcome.
+	Mode string `json:"stageMode,omitempty"`
 	// Decided counts the decisions Gaffer took on this stage for the person,
 	// BudgetRenewed is whether one of them gave the stage a new budget, and
 	// DecidedFor names the stop last put to Gaffer, so one stop is one request.
@@ -892,10 +895,10 @@ func (s *Store) RetiredGafferOutcomes() ([]GafferOutcome, error) {
 }
 
 // AutomatedGafferOutcomes lists the outcomes whose owner gave Gaffer the
-// decisions, that are neither stopped nor archived and have a pipeline it can
+// decisions, for the outcome or a stage of it, that are neither stopped nor archived and have a pipeline it can
 // still decide for.
 func (s *Store) AutomatedGafferOutcomes() ([]GafferOutcome, error) {
-	return s.gafferOutcomesWhere(`json_extract(data,'$.automation') AND json_extract(data,'$.state')!='stopped' AND ` + outcomeNotArchived + ` AND ` + outcomeHasFollowed)
+	return s.gafferOutcomesWhere(`(json_extract(data,'$.automation') OR data LIKE '%"stageMode":"yolo"%') AND json_extract(data,'$.state')!='stopped' AND ` + outcomeNotArchived + ` AND ` + outcomeHasFollowed)
 }
 
 // BackedGafferOutcomes lists the outcomes that are neither stopped nor

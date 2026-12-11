@@ -30,9 +30,20 @@ Judge the handover against the pipeline's brief and criteria, not against how mu
 - `summary` is up to 600 bytes and becomes the next stage's handover. Write what it needs to start: what was done,
   where it is, and what to watch. Do not write praise.
 - A send back or a tell names what is wrong and what right looks like, so the agent can act without asking.
-- `reet_retry_pipeline` and `reet_set_pipeline_stage` also count as acting, for a failed pipeline or a stage you choose
-  yourself. Use them only when a stage failed or is in the wrong place.
-- Pass `confirm: true` for these on your own outcome only.
+- Each call also needs `outcome_id` and `pipeline`, and these:
+  - `reet_move_pipeline_on`: `stage`, the stage you read as in hand, and at one part of a split stage `part`, the
+    `part_in_hand` you read.
+  - `reet_send_pipeline_back`: `stage` (the one in hand, or an earlier one to redo), and `seen_updated_at`, the
+    pipeline's `updated_at` from your read. If it has changed since, read it again.
+  - `reet_tell_pipeline_agent`: a `request_id` of 32 lowercase hex characters. Keep it when you retry.
+- A tell is refused while a pipeline waits at Ready to merge or in its delivery review. A pipeline in its delivery
+  review is sent back with `reet_decide_delivery` (decision `send_back`), not `reet_send_pipeline_back`.
+- `reet_retry_pipeline` also counts as acting. It is only for a pipeline that is stopped or failed, and needs no
+  `confirm`.
+- `reet_set_pipeline_stage` also counts as acting. It changes the agent, model and effort of a stage that has not
+  started, and needs the connection's **May choose the crew for Factory work** switch. Use it only when a stage should
+  run on a different agent.
+- Pass `confirm: true` for the others on your own outcome only.
 
 If an agent waits for an answer, or a delivery waits for a decision, use `reet_answer_pipeline_agent` or
 `reet_decide_delivery` only if the connection may. Otherwise leave it, and say in your reply that it waits for the

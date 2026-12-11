@@ -69,6 +69,7 @@ Enroll a machine and manage its local agent.
 - `reet agent allow-apply status` — Whether reet may install and remove skills here; on or off changes it.
 - `reet agent restore --list` — List skill backups kept on this machine; add a name to restore one.
 - `reet agent lock status` — Whether this machine is locked; agent lock and agent unlock change it.
+- `reet agent disk-housekeeping status` — See the local cleanup policy and latest report or removal.
 - `reet agent follow-moves status` — Whether this machine follows a moved controller; on or off changes it.
 - `reet agent terminal status` — This machine's terminal access; setup, enable or disable changes it.
 - `reet agent service status` — The system service that keeps the agent running; install or uninstall changes it.

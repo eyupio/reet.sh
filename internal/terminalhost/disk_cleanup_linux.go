@@ -79,7 +79,7 @@ func eligiblePartial(info os.FileInfo) bool {
 	return ok && info.Mode().IsRegular() && info.Mode().Perm()&0022 == 0 && st.Uid == uint32(os.Geteuid()) &&
 		st.Nlink == 1 && info.Size() > 0 && info.Size() <= agentsoftware.MaxArtifactBytes
 }
-func readPartials(ctx context.Context, root *os.Root, now time.Time) ([]reviewedPartial, int64, bool, error) {
+func readPartials(ctx context.Context, root *os.Root, now time.Time, retention time.Duration) ([]reviewedPartial, int64, bool, error) {
 	d, err := root.Open(".")
 	if err != nil {
 		return nil, 0, false, err
@@ -108,7 +108,7 @@ func readPartials(ctx context.Context, root *os.Root, now time.Time) ([]reviewed
 		if err != nil || !eligiblePartial(info) {
 			continue
 		}
-		if now.Sub(info.ModTime()) <= agentsoftware.PartialMaxAge {
+		if now.Sub(info.ModTime()) <= retention {
 			retained += info.Size()
 			continue
 		}
@@ -121,14 +121,14 @@ func readPartials(ctx context.Context, root *os.Root, now time.Time) ([]reviewed
 	}
 	return candidates, retained, more, nil
 }
-func cleanupPermit(root *os.Root, list []reviewedPartial, expires int64) string {
+func cleanupPermit(root *os.Root, list []reviewedPartial, expires int64, retention time.Duration) string {
 	mac := hmac.New(sha256.New, cleanupKey)
 	info, err := root.Stat(".")
 	if err != nil {
 		return ""
 	}
 	dir := info.Sys().(*syscall.Stat_t)
-	fmt.Fprintf(mac, "%d:%d:%d\n", expires, dir.Dev, dir.Ino)
+	fmt.Fprintf(mac, "%d:%d:%d:%d\n", expires, dir.Dev, dir.Ino, retention)
 	for _, f := range list {
 		st := f.info.Sys().(*syscall.Stat_t)
 		fmt.Fprintf(mac, "%s:%d:%d:%d:%d:%v\n", f.view.Name, st.Dev, st.Ino, f.view.Bytes, f.info.ModTime().UnixNano(), st.Ctim)
@@ -171,13 +171,19 @@ func availableOn(ctx context.Context, root *os.Root) *int64 {
 // staging gate. Only expired Reet download fragments are eligible. No running
 // installation, installed version, project, worktree or backup is a target.
 func ReviewDiskCleanup(ctx context.Context, home, token string, now time.Time, permitted func() bool) terminalproto.DiskCleanupResult {
+	return ReviewDiskCleanupWithRetention(ctx, home, token, now, agentsoftware.PartialMaxAge, permitted, nil)
+}
+
+// ReviewDiskCleanupWithRetention applies the same candidate checks to an
+// explicitly opted-in local policy. A larger minimum age may only narrow it.
+func ReviewDiskCleanupWithRetention(ctx context.Context, home, token string, now time.Time, retention time.Duration, permitted func() bool, removed func(terminalproto.CleanupCandidate)) terminalproto.DiskCleanupResult {
 	result := func(state string) terminalproto.DiskCleanupResult {
 		return terminalproto.DiskCleanupResult{State: state}
 	}
 	if runtime.GOARCH != "amd64" || len(cleanupKey) == 0 {
 		return result("unsupported")
 	}
-	if ctx.Err() != nil || !permitted() {
+	if retention < agentsoftware.PartialMaxAge || retention > 365*24*time.Hour || ctx.Err() != nil || !permitted() {
 		return result("denied")
 	}
 	root, err := openCleanupStaging(filepath.Clean(home))
@@ -196,7 +202,7 @@ func ReviewDiskCleanup(ctx context.Context, home, token string, now time.Time, p
 		return result("busy")
 	}
 	defer release()
-	candidates, retained, more, err := readPartials(ctx, root, now)
+	candidates, retained, more, err := readPartials(ctx, root, now, retention)
 	if err != nil {
 		return result("unavailable")
 	}
@@ -206,7 +212,7 @@ func ReviewDiskCleanup(ctx context.Context, home, token string, now time.Time, p
 			out.Candidates = append(out.Candidates, candidate.view)
 		}
 		if len(candidates) > 0 {
-			out.Token = cleanupPermit(root, candidates, now.Add(cleanupLifetime).Unix())
+			out.Token = cleanupPermit(root, candidates, now.Add(cleanupLifetime).Unix(), retention)
 			if out.Token == "" {
 				return result("unavailable")
 			}
@@ -221,7 +227,7 @@ func ReviewDiskCleanup(ctx context.Context, home, token string, now time.Time, p
 	if expires <= now.Unix() || expires > now.Add(cleanupLifetime).Unix() {
 		return result("expired")
 	}
-	if len(candidates) == 0 || !hmac.Equal([]byte(token), []byte(cleanupPermit(root, candidates, expires))) {
+	if len(candidates) == 0 || !hmac.Equal([]byte(token), []byte(cleanupPermit(root, candidates, expires, retention))) {
 		return result("changed")
 	}
 	if !permitted() {
@@ -242,6 +248,9 @@ func ReviewDiskCleanup(ctx context.Context, home, token string, now time.Time, p
 		}
 		out.Removed++
 		out.RemovedBytes += info.Size()
+		if removed != nil {
+			removed(candidate.view)
+		}
 	}
 	out.FreeAfter = availableOn(ctx, root)
 	return out

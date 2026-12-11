@@ -237,3 +237,19 @@ and their sizes before you decide. Reet checks the list again at confirmation an
 and the filesystem’s free space before and after when available. This is not a whole-disk scan or automatic cleanup.
 The panel also shows the connector account’s Go build and module caches when it can measure them. A bound on the
 scan can yield a lower bound. These caches are not on the removal list.
+
+### Opt in to scheduled cleanup on one machine
+
+On Linux x64, run these on the machine whose Reet downloads you want to manage:
+
+```sh
+reet agent disk-housekeeping report --keep-days 7
+reet agent disk-housekeeping status
+```
+
+A running agent picks up the change within about a minute. **Report** does not remove files.
+After reading a successful report, `reet agent disk-housekeeping apply --confirm` enables removal of
+expired Reet downloads on that machine only. The agent checks daily, pauses while the machine is locked,
+and records what it removes. `status --history` shows up to 32 recent receipts. Use
+`reet agent disk-housekeeping off` to stop, or return to `report` to change the retention period.
+This setting is off by default; Go caches remain measurement-only.

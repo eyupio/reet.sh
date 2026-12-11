@@ -877,15 +877,20 @@ func (h History) valid() bool {
 type Probe struct {
 	Sequence int64  `json:"sequence"`
 	Nonce    string `json:"nonce"`
+	// Non-nil replaces the older target set, including a now-empty set.
+	FilesystemTargets *[]FilesystemTarget `json:"filesystemTargets,omitempty"`
 }
 
-func (Probe) kind() string  { return "probe" }
-func (p Probe) valid() bool { return ValidCounter(p.Sequence) && ValidID(p.Nonce) }
+func (Probe) kind() string { return "probe" }
+func (p Probe) valid() bool {
+	return ValidCounter(p.Sequence) && ValidID(p.Nonce) &&
+		(p.FilesystemTargets == nil || validFilesystemTargets(*p.FilesystemTargets))
+}
 
 type ProbeResult Probe
 
 func (ProbeResult) kind() string  { return "probe_result" }
-func (p ProbeResult) valid() bool { return Probe(p).valid() }
+func (p ProbeResult) valid() bool { return p.FilesystemTargets == nil && Probe(p).valid() }
 
 type ResultCode string
 

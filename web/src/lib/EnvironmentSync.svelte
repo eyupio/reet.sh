@@ -245,9 +245,10 @@
 
     {#if loading && !loaded}
       <Skeleton label="Reading your machines…" shape="cards" count={2} height="150px" />
-    {:else if visibleMachines.length}
+    {:else if visibleMachines.length || (loaded && monitorAccess)}
       <MachineFleet machines={visibleMachines} snapshot={syncState} {skills} {site} {canWrite} {accounts} {timeZone} {dateFormat} {terminalAccess} {monitorAccess} onjoin={canAdd ? openJoin : undefined} highlight={justAdded} onupdate={updateState} onerror={actionFailed} {onsignedout} onnotice={notify} />
-    {:else if loaded}
+    {/if}
+    {#if loaded && !visibleMachines.length}
       <section class="sync-empty" aria-labelledby="machines-empty-title">
         <h3 id="machines-empty-title">No machines connected yet</h3>
         {#if canAdd}<p>Choose Add a machine. You name it, run one command on it, then make a code for it to enter. It takes about two minutes. Its skills and install locations then appear here.</p>

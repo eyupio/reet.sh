@@ -15,7 +15,7 @@ func testCapabilities() Capabilities {
 }
 func testHealth() HealthReport {
 	missing := Reading{Reason: CollectionFailed}
-	return HealthReport{Version, 1, testID, 1, "host", Reading{Reason: InitialSample}, CapacityReading{missing, missing}, CapacityReading{missing, missing}, missing}
+	return HealthReport{Version, 1, testID, 1, "host", Reading{Reason: InitialSample}, CapacityReading{missing, missing}, CapacityReading{missing, missing}, nil, missing}
 }
 func testMessage(body Body) Message {
 	m := Message{Version: Version, RequestID: testID, Generation: 1, Body: body}
@@ -33,7 +33,7 @@ func TestRoundTripEveryOperation(t *testing.T) {
 	for _, body := range []Body{
 		Hello{testID, testCapabilities()}, Reconcile{Complete: true, Sessions: []SessionSnapshot{{ID: testID, Title: "Shell", State: Running}}},
 		Create{Title: "Shell", Cols: 80, Rows: 24}, Attach{Cols: 80, Rows: 24, LeaseSeconds: 60}, Resize{100, 30}, RenewAttachment{60}, Detach{}, End{}, History{Lines: 2000},
-		Probe{1, testID}, ProbeResult{1, testID}, testHealth(), Result{Code: OK}, SessionChanged{State: Running},
+		Probe{Sequence: 1, Nonce: testID}, ProbeResult{Sequence: 1, Nonce: testID}, testHealth(), Result{Code: OK}, SessionChanged{State: Running},
 		Upload{StreamToken: testID, Size: MaxUploadBytes, SHA256: strings.Repeat("a", 64), MIME: "image/png"},
 	} {
 		t.Run(body.kind(), func(t *testing.T) {
@@ -144,7 +144,7 @@ func TestValidationBoundariesAndBinding(t *testing.T) {
 			t.Fatal("invalid binding accepted")
 		}
 	}
-	m := testMessage(Probe{1, testID})
+	m := testMessage(Probe{Sequence: 1, Nonce: testID})
 	m.SessionID = testID
 	if m.Validate() == nil {
 		t.Fatal("probe accepted session binding")

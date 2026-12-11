@@ -8,6 +8,7 @@
   import StartAgentDialog from './StartAgentDialog.svelte'
   import { getMachineHealth as machineHealth } from './api'
   import MachineHealthStrip from './terminal/MachineHealthStrip.svelte'
+  import FilesystemHealth from './terminal/FilesystemHealth.svelte'
   import { bytes, fresh as healthFresh, percent, value } from './terminal/health'
   import type { MachineHealth } from './terminal/api'
   import type { Machine, SyncAgent, SyncEnvironment, SyncJob, SyncSkills, SyncState } from './api'
@@ -338,6 +339,11 @@
 <svelte:window onclick={(event) => { if (!(event.target as Element | null)?.closest('.sync-menu')) closeMenus() }} onkeydown={menusKey} />
 
 <section class="fleet" aria-label="Machines">
+  {#if health.controllerStorage}
+    {@const storage = health.controllerStorage}
+    <FilesystemHealth title="Reet controller storage" rows={storage.filesystems} scope={storage.scope}
+      seenAt={storage.at} current={health.serverNow+healthElapsed-storage.at<=90000} now={health.serverNow+healthElapsed} />
+  {/if}
   {#if machines.length > 1}
     <div class="fleet-tools">
       <label class="fleet-search"><span class="vh">Search machines</span>
@@ -416,6 +422,10 @@
           <!-- A long fleet folds each machine's health to one line, so a screen holds more than two machines. -->
           {#if dense}<details class="health-fold"><summary><span class="dot {reading?.connection?.connected ? 'current' : 'empty'}" aria-hidden="true"></span><span>{healthLine(reading, health.serverNow+healthElapsed)}</span></summary><MachineHealthStrip compact health={reading} serverNow={health.serverNow+healthElapsed} /></details>
           {:else}<MachineHealthStrip compact health={reading} serverNow={health.serverNow+healthElapsed} />{/if}
+          {#if reading?.connection?.report}
+            <FilesystemHealth title="Filesystems" rows={reading.storage ?? []} scope={reading.connection.report.scope}
+              seenAt={reading.connection.reportAt} current={healthFresh(reading, health.serverNow+healthElapsed)} now={health.serverNow+healthElapsed} />
+          {/if}
         {/if}
 
         <p class="meta">

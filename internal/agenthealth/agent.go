@@ -156,6 +156,9 @@ type AgentConfig struct {
 	Version           string
 	InstanceID        string
 	Home              string
+	DataDir           string
+	filesystemHealth  bool
+	filesystemTargets *atomic.Pointer[[]terminalproto.FilesystemTarget]
 	TerminalEnabled   bool
 	TerminalReadiness terminalproto.Readiness
 	// Consent is polled for local terminal opt-in and readiness changes.
@@ -454,9 +457,11 @@ func runPrivateSession(ctx context.Context, cfg AgentConfig, sequence *int64) (b
 	sessionCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	dialCtx, dialCancel := context.WithTimeout(sessionCtx, 15*time.Second)
+	headers := authHeaders(cfg)
+	headers.Set(terminalproto.FeatureHeader, terminalproto.FilesystemFeature)
 	conn, response, err := websocket.Dial(dialCtx, privateconn.Origin+"/private/v1/control", &websocket.DialOptions{
 		HTTPClient: client.HTTPClient(),
-		HTTPHeader: authHeaders(cfg),
+		HTTPHeader: headers,
 	})
 	dialCancel()
 	if err != nil {
@@ -516,6 +521,11 @@ func runPrivateSession(ctx context.Context, cfg AgentConfig, sequence *int64) (b
 	if !valid {
 		return false, errors.New("this agent protocol is not supported; update the agent or controller")
 	}
+	cfg.filesystemHealth = terminalproto.ParseFeatures(advertised).Has(terminalproto.FilesystemFeature)
+	if cfg.filesystemHealth {
+		cfg.filesystemTargets = &atomic.Pointer[[]terminalproto.FilesystemTarget]{}
+		cfg.filesystemTargets.Store(&reply.FilesystemTargets)
+	}
 	generation := reply.Generation
 	if cfg.OnConnection != nil {
 		cfg.OnConnection(true)
@@ -549,7 +559,7 @@ func runControlWorkers(ctx context.Context, cfg AgentConfig, conn *websocket.Con
 		control = gateMachineRequests(cfg, control, send)
 	}
 	start(func() {
-		readControlWithTerminal(sessionCtx, conn, generation, send, errorsSeen, terminalFeatures(cfg), cfg.ReadTimeout, control)
+		readControlWithTerminal(sessionCtx, conn, generation, send, errorsSeen, terminalFeatures(cfg), cfg.ReadTimeout, control, cfg.filesystemTargets)
 	})
 	start(func() { reportHealth(sessionCtx, cfg, generation, sequence, send, errorsSeen) })
 	if cfg.Consent != nil {
@@ -848,7 +858,7 @@ func unavailable(m terminalproto.Message, features string) (terminalproto.Messag
 // queue. A slow terminal request (a worktree's git, for example) therefore
 // never delays a probe answer, and the terminal handler still sees one
 // message at a time, as its attachment bookkeeping requires.
-func readControlWithTerminal(ctx context.Context, conn *websocket.Conn, generation int64, send Sender, errorsSeen chan<- error, features string, liveness time.Duration, terminal func(context.Context, terminalproto.Message) error) {
+func readControlWithTerminal(ctx context.Context, conn *websocket.Conn, generation int64, send Sender, errorsSeen chan<- error, features string, liveness time.Duration, terminal func(context.Context, terminalproto.Message) error, storage ...*atomic.Pointer[[]terminalproto.FilesystemTarget]) {
 	if liveness <= 0 {
 		liveness = controlReadTimeout
 	}
@@ -927,7 +937,10 @@ func readControlWithTerminal(ctx context.Context, conn *websocket.Conn, generati
 			}
 			continue
 		}
-		result := terminalproto.ProbeResult(*probe)
+		if probe.FilesystemTargets != nil && len(storage) > 0 && storage[0] != nil {
+			storage[0].Store(probe.FilesystemTargets)
+		}
+		result := terminalproto.ProbeResult{Sequence: probe.Sequence, Nonce: probe.Nonce}
 		if err := send(ctx, terminalproto.Message{
 			Version: terminalproto.Version, RequestID: message.RequestID, Generation: generation, Body: result,
 		}); err != nil {
@@ -1003,6 +1016,19 @@ func reportHealth(ctx context.Context, cfg AgentConfig, generation int64, sequen
 		case <-timer.C:
 		}
 		collectCtx, cancel := context.WithTimeout(ctx, cfg.CollectTimeout)
+		if cfg.filesystemHealth {
+			enabled := cfg.TerminalEnabled
+			if cfg.Consent != nil {
+				enabled, _ = readConsent(cfg.Consent)
+			}
+			paths := filesystemPaths{data: cfg.DataDir}
+			if enabled && !readLocked(cfg) && cfg.filesystemTargets != nil {
+				if targets := cfg.filesystemTargets.Load(); targets != nil {
+					paths.targets = *targets
+				}
+			}
+			collectCtx = context.WithValue(collectCtx, filesystemPathsKey{}, paths)
+		}
 		sample := cfg.Collector.Collect(collectCtx, cfg.Home)
 		cancel()
 		*sequence += 1
@@ -1751,6 +1777,7 @@ func (s Sample) HealthReport(instance string, sequence int64) terminalproto.Heal
 		CPUPercent:        cpu,
 		Memory:            memory,
 		Disk:              disk,
+		Filesystems:       s.Filesystems,
 		HostUptimeSeconds: uptime,
 	}
 }

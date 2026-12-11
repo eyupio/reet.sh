@@ -17,7 +17,7 @@ import (
 // agreedControlFeatures is the feature list this connection negotiates: every
 // private control feature, with agents-v2 only for a machine that claims it.
 func agreedControlFeatures(c terminalproto.Capabilities) string {
-	features := []string{terminalproto.CommandHistoryFeature, terminalproto.LaunchFeature, terminalproto.ResumeFeature, terminalproto.WorktreeFeature, terminalproto.BrowseFeature, terminalproto.BranchesFeature, terminalproto.BranchPruneFeature, terminalproto.BranchSyncFeature, terminalproto.BaseFreshFeature, terminalproto.ClipboardFeature, terminalproto.UploadFeature, terminalproto.ModelsFeature, terminalproto.ModelsRefreshFeature, terminalproto.ACPFeature, terminalproto.ACPWorktreeFeature, terminalproto.ACPAgentsFeature, terminalproto.ACPHistoryFeature, terminalproto.ACPApprovalFeature, terminalproto.SessionModeFeature, terminalproto.SessionModeAgentsFeature, terminalproto.SessionModeEffortFeature, terminalproto.NativeViewFeature, terminalproto.ChatReattachFeature, terminalproto.ChatReattachDetailFeature, terminalproto.ACPQuestionFeature, terminalproto.ACPModelFeature, terminalproto.ACPModelCatalogueFeature, terminalproto.ACPLiveControlsFeature, terminalproto.ACPStartOptionsFeature, terminalproto.ACPProviderFeature, terminalproto.ACPProviderKeepFeature, terminalproto.ACPCommandsFeature, terminalproto.ACPPreviewsFeature, terminalproto.ACPUsageFeature, terminalproto.ACPUsageV2Feature, terminalproto.ACPBackgroundFeature, terminalproto.ACPAgentModeFeature, terminalproto.ACPAgentOptionsFeature, terminalproto.ACPAgentReattachFeature, terminalproto.ACPToolDetailsFeature, terminalproto.ACPImageFeature, terminalproto.ACPLongPromptFeature, terminalproto.ShellDirFeature, terminalproto.WithFeature, terminalproto.DeskShellFeature, terminalproto.AttentionFeature, terminalproto.SoftwareFeature, terminalproto.SoftwareApplyFeature, terminalproto.SoftwareMirrorFirstFeature, terminalproto.ProgressFeature, terminalproto.InspectFeature, terminalproto.AntigravityFeature, terminalproto.AntigravityACPFeature, terminalproto.CopilotFeature, terminalproto.EffortLevelsFeature, terminalproto.TerminalProviderFeature, terminalproto.ChatGateFeature, terminalproto.RepoCloneFeature, terminalproto.AgentAccountsFeature, terminalproto.AgentAccountIdentityFeature, terminalproto.OllamaAccountFeature, terminalproto.TerminalCommandFeature, terminalproto.RepoCloneRemoveFeature, terminalproto.RepoCloneFetchFeature, terminalproto.RepoListFeature, terminalproto.TerminalQuestionFeature, terminalproto.MachineLockFeature, terminalproto.SetupReadFeature, terminalproto.SetupApplyFeature, terminalproto.SetupRollbackFeature, terminalproto.ReconcilePartialFeature, terminalproto.PaneLogFeature, terminalproto.SessionMCPFeature}
+	features := []string{terminalproto.CommandHistoryFeature, terminalproto.LaunchFeature, terminalproto.ResumeFeature, terminalproto.WorktreeFeature, terminalproto.BrowseFeature, terminalproto.BranchesFeature, terminalproto.BranchPruneFeature, terminalproto.BranchSyncFeature, terminalproto.BaseFreshFeature, terminalproto.ClipboardFeature, terminalproto.UploadFeature, terminalproto.ModelsFeature, terminalproto.ModelsRefreshFeature, terminalproto.ACPFeature, terminalproto.ACPWorktreeFeature, terminalproto.ACPAgentsFeature, terminalproto.ACPHistoryFeature, terminalproto.ACPApprovalFeature, terminalproto.SessionModeFeature, terminalproto.SessionModeAgentsFeature, terminalproto.SessionModeEffortFeature, terminalproto.NativeViewFeature, terminalproto.ChatReattachFeature, terminalproto.ChatReattachDetailFeature, terminalproto.ACPQuestionFeature, terminalproto.ACPModelFeature, terminalproto.ACPModelCatalogueFeature, terminalproto.ACPLiveControlsFeature, terminalproto.ACPStartOptionsFeature, terminalproto.ACPProviderFeature, terminalproto.ACPProviderKeepFeature, terminalproto.ACPCommandsFeature, terminalproto.ACPPreviewsFeature, terminalproto.ACPUsageFeature, terminalproto.ACPUsageV2Feature, terminalproto.ACPBackgroundFeature, terminalproto.ACPAgentModeFeature, terminalproto.ACPAgentOptionsFeature, terminalproto.ACPAgentReattachFeature, terminalproto.ACPToolDetailsFeature, terminalproto.ACPImageFeature, terminalproto.ACPLongPromptFeature, terminalproto.ShellDirFeature, terminalproto.WithFeature, terminalproto.DeskShellFeature, terminalproto.AttentionFeature, terminalproto.SoftwareFeature, terminalproto.SoftwareApplyFeature, terminalproto.SoftwareMirrorFirstFeature, terminalproto.ProgressFeature, terminalproto.InspectFeature, terminalproto.AntigravityFeature, terminalproto.AntigravityACPFeature, terminalproto.CopilotFeature, terminalproto.EffortLevelsFeature, terminalproto.TerminalProviderFeature, terminalproto.ChatGateFeature, terminalproto.RepoCloneFeature, terminalproto.AgentAccountsFeature, terminalproto.AgentAccountIdentityFeature, terminalproto.OllamaAccountFeature, terminalproto.TerminalCommandFeature, terminalproto.RepoCloneRemoveFeature, terminalproto.RepoCloneFetchFeature, terminalproto.RepoListFeature, terminalproto.TerminalQuestionFeature, terminalproto.MachineLockFeature, terminalproto.SetupReadFeature, terminalproto.SetupApplyFeature, terminalproto.SetupRollbackFeature, terminalproto.ReconcilePartialFeature, terminalproto.PaneLogFeature, terminalproto.SessionMCPFeature, terminalproto.FilesystemFeature}
 	if c.AgentsV2 {
 		features = append(features, terminalproto.AgentsFeature)
 	}
@@ -103,10 +103,16 @@ func (s *server) privateControl(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close(websocket.StatusPolicyViolation, "connection rejected")
 		return
 	}
+	storagePeer := terminalproto.ParseFeatures(r.Header.Get(terminalproto.FeatureHeader)).Has(terminalproto.FilesystemFeature)
+	var storageTargets []terminalproto.FilesystemTarget
+	if storagePeer && caps.Capabilities.TerminalEnabled && !caps.Capabilities.Locked {
+		storageTargets = s.filesystemTargets(uid, agent.ID, agent.Host)
+	}
 	reply, err := terminalproto.EncodeHandshakeReply(terminalproto.HandshakeReply{
-		ProtocolVersion: terminalproto.Version,
-		RequestID:       handshake.RequestID,
-		Generation:      caps.Generation,
+		ProtocolVersion:   terminalproto.Version,
+		RequestID:         handshake.RequestID,
+		Generation:        caps.Generation,
+		FilesystemTargets: storageTargets,
 	})
 	if err != nil {
 		_ = conn.Close(websocket.StatusInternalError, "connection rejected")
@@ -124,7 +130,25 @@ func (s *server) privateControl(w http.ResponseWriter, r *http.Request) {
 	if err := write(r.Context(), reply); err != nil {
 		return
 	}
+	var storageMu sync.Mutex
+	targetsChecked := time.Now()
 	send := func(ctx context.Context, message terminalproto.Message) error {
+		if probe, ok := message.Body.(terminalproto.Probe); storagePeer && ok {
+			storageMu.Lock()
+			if time.Since(targetsChecked) >= 2*time.Minute {
+				targetsChecked = time.Now()
+				// Only share directories with the current, consented
+				// connector generation, as with the initial handshake.
+				targets := []terminalproto.FilesystemTarget{}
+				current, err := s.st.RemoteCapabilitiesFor(uid, agent.ID)
+				if err == nil && current.Generation == caps.Generation && current.Capabilities.TerminalEnabled && !current.Capabilities.Locked {
+					targets = append(targets, s.filesystemTargets(uid, agent.ID, agent.Host)...)
+				}
+				probe.FilesystemTargets = &targets
+				message.Body = probe
+			}
+			storageMu.Unlock()
+		}
 		payload, err := terminalproto.Encode(message)
 		if err != nil {
 			return err
@@ -183,7 +207,13 @@ func (s *server) privateControl(w http.ResponseWriter, r *http.Request) {
 			if body.AgentInstanceID != handshake.AgentInstanceID {
 				return
 			}
-			hubConn.Report(*body, time.Now())
+			now := time.Now()
+			if !storagePeer && len(body.Filesystems) != 0 {
+				return
+			}
+			if hubConn.Report(*body, now) && !agent.Paused {
+				s.observeFilesystems(uid, agent.ID, agent.Host, body.Scope, body.Filesystems, now)
+			}
 		case *terminalproto.ProbeResult:
 			hubConn.ProbeResult(*body, time.Now())
 		case *terminalproto.Hello:

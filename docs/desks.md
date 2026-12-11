@@ -629,3 +629,7 @@ starts nothing, and the session it had reserved is removed from history at once.
   command bar instead, and its panel opens when you hand it a line. The floating button is on every other page.
 - **Ending an agent from a desk** (End the shell on an agent's pane) does not repeat the warnings Sessions' own End
   dialog gives about a Factory outcome or a worktree.
+
+When a monitored filesystem on the focused machine is low, **Check disk space** opens its Machines page.
+The filesystem detail there distinguishes home, Reet data and known project locations, and shows free inodes when
+available. The Desk utilisation meter still measures home. Reet watches space; it does not clean files up.

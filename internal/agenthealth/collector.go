@@ -25,6 +25,7 @@ type Sample struct {
 	Scope             string
 	CPUPercent        terminalproto.Reading
 	Memory            terminalproto.CapacityReading
+	Filesystems       []terminalproto.FilesystemReading
 	Disk              terminalproto.CapacityReading
 	HostUptimeSeconds terminalproto.Reading
 }
@@ -116,6 +117,9 @@ func (c *DefaultCollector) Collect(ctx context.Context, home string) Sample {
 	c.mu.Unlock()
 	s.Memory = memoryReading(ctx)
 	s.Disk = diskReading(ctx, home)
+	if paths, ok := ctx.Value(filesystemPathsKey{}).(filesystemPaths); ok {
+		s.Filesystems = LocalFilesystems(ctx, home, paths.data, paths.targets)
+	}
 	s.HostUptimeSeconds = uptimeReading(ctx)
 	return s
 }

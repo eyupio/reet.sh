@@ -58,3 +58,4 @@ desks
 desks-phone
 tablet
 terminal-suggestions
+machine-filesystems

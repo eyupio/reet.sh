@@ -28,14 +28,15 @@ func (h Handshake) Validate() error {
 // HandshakeReply echoes the request ID and carries the controller-assigned
 // fencing generation. Later control messages must use that generation.
 type HandshakeReply struct {
-	ProtocolVersion int    `json:"protocolVersion"`
-	RequestID       string `json:"requestId"`
-	Generation      int64  `json:"generation"`
+	ProtocolVersion   int                `json:"protocolVersion"`
+	RequestID         string             `json:"requestId"`
+	Generation        int64              `json:"generation"`
+	FilesystemTargets []FilesystemTarget `json:"filesystemTargets,omitempty"`
 }
 
 func (h HandshakeReply) Validate() error {
 	valid := h.ProtocolVersion == Version && ValidID(h.RequestID) && ValidCounter(h.Generation)
-	if !valid {
+	if !valid || !validFilesystemTargets(h.FilesystemTargets) {
 		return ErrInvalid
 	}
 	return nil

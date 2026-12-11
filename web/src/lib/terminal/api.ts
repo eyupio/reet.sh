@@ -39,8 +39,10 @@ export type Reading = { value: number | null; reason?: string }
 export type Capacity = { totalBytes: Reading; availableBytes: Reading }
 export type HealthReport = { cpuPercent: Reading; memory: Capacity; disk: Capacity; hostUptimeSeconds: Reading; scope: 'host' | 'container' }
 export type ConnectionHealth = { connected: boolean; lastKnown?: boolean; reportFresh: boolean; contactAt?: number; reportAt?: number; rttMillis?: number; rttP50Millis?: number; rttP95Millis?: number; rttVariabilityMillis?: number; missedProbes: number; reconnects: number; path: string; report?: HealthReport }
-export type MachineHealth = { agentId: string; host: string; state: string; connection?: ConnectionHealth; capabilities?: Capabilities }
-export type HealthResponse = { serverNow: number; machines: MachineHealth[] }
+export type FilesystemStatus = { id: string; path?: string; home?: boolean; data?: boolean; projects?: boolean; worktrees?: boolean; bytes: Capacity; inodes?: Capacity; pressure: 'normal' | 'low' | 'critical' | 'unknown'; growthBytes?: number; growthSince?: number }
+export type ControllerStorage = { at: number; scope: 'host' | 'container'; filesystems: FilesystemStatus[] }
+export type MachineHealth = { storage?: FilesystemStatus[]; agentId: string; host: string; state: string; connection?: ConnectionHealth; capabilities?: Capabilities }
+export type HealthResponse = { serverNow: number; machines: MachineHealth[]; controllerStorage?: ControllerStorage }
 
 export type UnsavedWorktree = { changed: number; unpushed: number; paths: string[]; fingerprint: string }
 export class TerminalError extends Error {

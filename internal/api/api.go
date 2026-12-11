@@ -110,6 +110,7 @@ type server struct {
 	privateRelayURL   string
 	private           privateTransport
 	healthHub         *agenthealth.Hub
+	storage           storageMonitor
 	terminals         *terminalbroker.Broker
 	runs              *projectrun.Orchestrator
 	softwareRuns      *softwarerun.Orchestrator
@@ -302,6 +303,11 @@ func newServer(st *store.Store, f meta.Fetcher, token string, opts ...Option) *s
 	s.healthHub = agenthealth.NewHub(agenthealth.HubConfig{Store: st, Logf: func(format string, args ...any) {
 		log.Printf("machine health: "+format, args...)
 	}})
+	s.storage.load = st.LastFilesystemPressure
+	if s.privateCredentials() {
+		s.workers.Add(1)
+		go func() { defer s.workers.Done(); s.monitorControllerStorage() }()
+	}
 	s.terminals = terminalbroker.New(st)
 	s.terminals.SetWorkerMessagingPolicy(s.terminalEnabled)
 	s.gafferProviders.SetWorker(s.terminals, s.terminalEnabled)

@@ -523,6 +523,7 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 		go func() {
 			defer close(monitorDone)
 			if err := agenthealth.RunAgent(ctx, agenthealth.AgentConfig{
+				Home: c.Home, DataDir: filepath.Dir(*config),
 				TerminalSession:  terminalControl(ctx, *config, c),
 				LaunchTools:      func() []string { return launchTools(c.Home) },
 				StructuredAgents: func() []terminalproto.ACPAgent { return structuredAgents(c.Home) },

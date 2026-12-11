@@ -20,6 +20,7 @@
   const state = $derived(!any ? 'No readings' : !current ? 'Last known' : samples.some(s => level(s.used) === 'Critical') ? 'Critical usage'
     : samples.some(s => level(s.used) === 'High') ? 'High usage' : 'Normal usage')
   const sampleAge = $derived(age(connection?.reportAt, now))
+  const diskPressure = $derived(current && (health?.storage ?? []).some(row => row.pressure === 'low' || row.pressure === 'critical'))
 </script>
 
 <section class="band" data-state={state} aria-label={`Terminal target and resources for ${host}`}>
@@ -38,6 +39,7 @@
   </dl>
   <div class="sample" title={any ? `Sample ${sampleAge}` : unavailable ? 'No current resource readings' : 'No resource readings'}>
     <span class="state">{state}</span>{#if any}<span class="freshness" aria-hidden="true">{sampleAge}</span>{/if}
+    {#if diskPressure}<a class="pressure" href={`/machines?machine=${encodeURIComponent(host)}`}>Check disk space</a>{/if}
     {#if report?.scope === 'container'}<span class="scope" title="OS-visible readings, not container quotas">Container view</span>{/if}
   </div>
 </section>
@@ -54,6 +56,8 @@
   .sample .state { font-weight: 600; }
   .freshness { min-width: 6ch; text-align: right; font-variant-numeric: tabular-nums; }
   .scope { color: var(--muted); }
+  .pressure { color: var(--warn); text-underline-offset: 3px; }
+  @media (pointer: coarse) { .pressure { min-height: 44px; display: inline-flex; align-items: center; } }
   .meter { background: var(--line); height: 4px; margin-top: 3px; border-radius: 3px; overflow: hidden; }
   .meter > span { display: block; height: 100%; transform-origin: left center; border-radius: inherit; background: var(--muted); }
   [data-level='Normal'] .meter > span { background: var(--good); }

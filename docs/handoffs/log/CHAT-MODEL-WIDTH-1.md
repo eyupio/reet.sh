@@ -7,13 +7,14 @@ had zero width and the **Chat model** control looked empty even though the selec
 
 What changed.
 
-- `web/src/lib/terminal/ChatPane.svelte`: a new `@container chat-pane (max-width: 1120px)` rule hides the keyboard
+- `web/src/lib/terminal/ChatPane.svelte`: a new `@container chat-pane (max-width: 1040px)` rule hides the keyboard
   hint first, before it can crowd the model. The existing 900 px rule still drops the hint and the star's word and
-  lets the toolbar wrap. The model's value is left alone, so it stays readable down to the narrow-pane layouts.
+  lets the toolbar wrap. 1040 px is the smallest pane where the value still reads once the hint stays, which also
+  keeps the hint (and so the star's place) at 1360 px so a corner toast does not sit over the star. The model's value is left alone, so it stays readable down to the narrow-pane layouts.
 
 Tests. `web/tests/chat.e2e.mjs` now sets a 1300 × 900 touch viewport and checks `.model-picker .value` is visible, the
 width where the hint used to squeeze it to nothing. `chat.e2e.mjs` and `chat-controls.e2e.mjs` pass, as do the web unit
 tests.
 
-Not checked. No live machines. The exact 1120 px cutoff was checked by measuring the rendered toolbar between 620 and
-1600 px rather than on physical hardware.
+Not checked. No live machines. The exact 1040 px cutoff was checked by measuring the rendered pane and value between 620 and
+1600 px, at a mouse and a coarse pointer, rather than on physical hardware.

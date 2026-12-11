@@ -186,12 +186,12 @@ try {
  }
 
  // A session on a desk belongs to the desk: it leaves this page, as it leaves Home's lists, whatever its state (one that needs
- // the person too). A desk read that fails changes nothing, so every session shows as before desks.
+ // the person too). The listing marks it, so a desk read that fails cannot let it back in.
  if (run('desk sessions')) {
   const now = Date.now()
-  const waiting = session('d1','a1','Desk deploy check',MIN,{tool:'claude',projectId:'p1',attention:'waiting',attentionSource:'chat',changedSinceSeen:true,bellAt:now-5*MIN,pendingPermission:{permissionId:'perm-desk0000001',title:'Run a command',command:'make deploy',path:'',truncated:false,queued:0}})
-  const idle = session('d2','a1','Desk idle shell',2*MIN,{tool:'',projectId:'p1',attention:'working'})
-  const done = session('d3','a2','Desk finished run',3*MIN,{tool:'codex',projectId:'p2',state:'exited',exitCode:0,attention:'finished',attentionSource:'terminal',changedSinceSeen:true})
+  const waiting = session('d1','a1','Desk deploy check',MIN,{tool:'claude',projectId:'p1',onDesk:true,attention:'waiting',attentionSource:'chat',changedSinceSeen:true,bellAt:now-5*MIN,pendingPermission:{permissionId:'perm-desk0000001',title:'Run a command',command:'make deploy',path:'',truncated:false,queued:0}})
+  const idle = session('d2','a1','Desk idle shell',2*MIN,{tool:'',projectId:'p1',onDesk:true,attention:'working'})
+  const done = session('d3','a2','Desk finished run',3*MIN,{tool:'codex',projectId:'p2',onDesk:true,state:'exited',exitCode:0,attention:'finished',attentionSource:'terminal',changedSinceSeen:true})
   const plain = session('s1','a1','Keep me',4*MIN,{tool:'claude',projectId:'p1'})
   const desk = {id:'desk1',name:'Front',colour:'',template:false,position:0,version:2,tabs:1,panes:3,sessions:['d1','d2','d3'],hosts:['a1','a2']}
   let {context,page,errors} = await open({sessions:[waiting,idle,done,plain],desks:[desk]})
@@ -215,10 +215,10 @@ try {
   await expect.poll(() => titles(page)).toEqual(['Keep me'])
   expect(errors).toEqual([])
   await context.close()
-  // A desk read that fails is not a problem line: every session shows, as it did before desks.
+  // A desk read that fails is not a problem line: the marks still keep desk sessions out, and every other session shows.
   ;({context,page,errors} = await open({sessions:[waiting,idle,done,plain],desks:[desk],desksFail:true}))
   await page.goto(`${base}/sessions?view=list`)
-  await expect.poll(() => titles(page)).toEqual(['Desk deploy check','Desk idle shell','Keep me','Desk finished run'])
+  await expect.poll(() => titles(page)).toEqual(['Keep me'])
   await expect(page.getByText("Couldn't read your sessions just now.",{exact:true})).toHaveCount(0)
   expect(errors).toEqual([])
   await context.close()

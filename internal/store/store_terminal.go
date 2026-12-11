@@ -394,6 +394,9 @@ type TerminalSession struct {
 	Provider  string  `json:"provider"`
 	Yolo      bool    `json:"yolo"`
 	ProjectID *string `json:"projectId"`
+	// OnDesk marks a session held in a desk pane. The listing carries it so Home, Sessions and the session panel can
+	// leave it out without a second read of the desks, which may fail; the Desk page still reads every session.
+	OnDesk bool `json:"onDesk,omitempty"`
 	// PromptExcerpt is the first 300 characters of the opening prompt and
 	// PromptMore says there was more. The listing carries only this much, because
 	// it goes to every open tab and rides the event stream; the whole prompt (at
@@ -466,14 +469,14 @@ type PendingPermission struct {
 	Queued       int    `json:"queued,omitempty"`
 }
 
-const terminalSessionCols = `id,agent_id,title,state,created_at,updated_at,exit_code,worktree_path,worktree_repo,worktree_branch,base_relation,base_start,base_name,CASE WHEN worktree_path<>'' THEN worktree_path ELSE dir END,tool,model,effort,yolo,project_id,structured,acp_session_id,activity_at,bell_at,attention_observed,EXISTS(SELECT 1 FROM terminal_operations o WHERE o.session_id=terminal_sessions.id AND o.user_id=terminal_sessions.user_id AND o.agent_id=terminal_sessions.agent_id AND o.kind='end' AND o.parameters='{"removeHistory":true}'),completed_at,chat_status,held_since,agent_mode,substr(prompt,1,300),length(prompt)>300,live_dir,live_dir_at,provider`
+const terminalSessionCols = `id,agent_id,title,state,created_at,updated_at,exit_code,worktree_path,worktree_repo,worktree_branch,base_relation,base_start,base_name,CASE WHEN worktree_path<>'' THEN worktree_path ELSE dir END,tool,model,effort,yolo,project_id,structured,acp_session_id,activity_at,bell_at,attention_observed,EXISTS(SELECT 1 FROM terminal_operations o WHERE o.session_id=terminal_sessions.id AND o.user_id=terminal_sessions.user_id AND o.agent_id=terminal_sessions.agent_id AND o.kind='end' AND o.parameters='{"removeHistory":true}'),completed_at,chat_status,held_since,agent_mode,substr(prompt,1,300),length(prompt)>300,live_dir,live_dir_at,provider,EXISTS(SELECT 1 FROM desk_sessions ds WHERE ds.user_id=terminal_sessions.user_id AND ds.session_id=terminal_sessions.id)`
 
 func readTerminal(row interface{ Scan(...any) error }) (TerminalSession, error) {
 	var t TerminalSession
 	var exit sql.NullInt64
 	var project sql.NullString
 	var attentionObserved int
-	err := row.Scan(&t.ID, &t.AgentID, &t.Title, &t.State, &t.CreatedAt, &t.UpdatedAt, &exit, &t.WorktreePath, &t.WorktreeRepo, &t.WorktreeBranch, &t.BaseRelation, &t.BaseStart, &t.BaseName, &t.Dir, &t.Tool, &t.Model, &t.Effort, &t.Yolo, &project, &t.Structured, &t.ACPSessionID, &t.ActivityAt, &t.BellAt, &attentionObserved, &t.RemoveHistory, &t.CompletedAt, &t.ChatStatus, &t.HeldSince, &t.AgentMode, &t.PromptExcerpt, &t.PromptMore, &t.LiveDir, &t.LiveDirAt, &t.Provider)
+	err := row.Scan(&t.ID, &t.AgentID, &t.Title, &t.State, &t.CreatedAt, &t.UpdatedAt, &exit, &t.WorktreePath, &t.WorktreeRepo, &t.WorktreeBranch, &t.BaseRelation, &t.BaseStart, &t.BaseName, &t.Dir, &t.Tool, &t.Model, &t.Effort, &t.Yolo, &project, &t.Structured, &t.ACPSessionID, &t.ActivityAt, &t.BellAt, &attentionObserved, &t.RemoveHistory, &t.CompletedAt, &t.ChatStatus, &t.HeldSince, &t.AgentMode, &t.PromptExcerpt, &t.PromptMore, &t.LiveDir, &t.LiveDirAt, &t.Provider, &t.OnDesk)
 	t.AttentionObserved = attentionObserved != 0
 	if exit.Valid {
 		n := int(exit.Int64)

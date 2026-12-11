@@ -257,6 +257,8 @@
       const [sessions, projects, terminal, desks] = await Promise.allSettled([terminalSessions(), listFolderProjects(), terminalMachines(), authMode === 'accounts' ? listDesks() : Promise.resolve([])])
       if (terminal.status === 'fulfilled') for (const machine of terminal.value) hosts.set(machine.agentId, machine.host)
       if (sessions.status === 'fulfilled') for (const session of sessions.value) {
+        // A session on a desk is found on its desk, never in Jump.
+        if (session.onDesk) continue
         const host = hosts.get(session.agentId)
         items.push({ kind: 'session', label: session.title, detail: host ? `Session · ${host}` : 'Session', href: sessionHref(session) })
       }

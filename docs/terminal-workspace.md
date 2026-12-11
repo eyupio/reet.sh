@@ -85,10 +85,9 @@ page there and request no terminal data. Viewing the list does not attach to a s
 
 A **desk** keeps several terminals together: tabs, each split into up to nine panes, each pane a session on any of your
 machines, saved to your account and reopened as you left them, with each shell's folder and, on an updated machine, its
-own command history. **Desks** is its own tab (`/desks`). A desk's terminals are ordinary sessions: they are listed here,
-count towards the limits above and keep running when the desk is closed. A running session's menu here and on Home has
-**Add to a desk…**, and a session on a desk shows the desk's name as a chip on its row that opens the desk at that pane.
-Everything else is in [Desks](desks.md).
+own command history. **Desks** is its own tab (`/desks`). A desk's terminals count towards the limits above and keep
+running when the desk is closed, but they are not listed here or on Home: the desk is where they are seen. A running
+session's menu here and before it is put on a desk has **Add to a desk…**. Everything else is in [Desks](desks.md).
 
 ## The session screen
 

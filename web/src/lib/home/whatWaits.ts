@@ -12,9 +12,8 @@ export type WhatWaits = { entries: WaitingEntry[]; items: FactoryItem[]; cards: 
 const sessionHref = (agentId: string, id: string) => `/sessions?agent=${encodeURIComponent(agentId)}&session=${encodeURIComponent(id)}`
 
 /** `outcomes` may include archived ones (they are left out); `goals` undefined means not read. A session on a desk
- *  (`desks`) waits here only while it holds an approval or a question to answer, and then opens at its pane on that desk;
- *  a bell, a finish or a failure on a desk does not, nor does a Gaffer goal on one: a desk recovers those itself. A
- *  pipeline's session stays its item, on a desk or not.
+ *  (`desks`) never waits here, in any state, nor does a Gaffer goal on one: a desk recovers its sessions itself. A
+ *  pipeline's session shows as its pipeline's item, on a desk or not.
  *  `newSkills` are the skills New on a machine (the Skills page's newOnMachines): one entry for them all, opening their
  *  review on the Skills page. */
 export function whatWaits(
@@ -31,16 +30,10 @@ export function whatWaits(
   const byConversation = new Map((goals ?? []).map(row => [row.goal.conversationId, row]))
   const held = new Map(sessions.flatMap(s => s.pendingPermission?.permissionId ? [[s.id, s.pendingPermission] as const] : []))
   const items = factoryItems(floor, byConversation, new Set(held.keys()))
-  const pipelineSessions = new Set(items.map(item => item.sessionId).filter(Boolean))
-  const off = offDesks(sessions, desks, pipelineSessions)
+  const off = offDesks(sessions, desks)
   const offIds = new Set(off.map(s => s.id))
-  // A desk session's card is kept only while something is held open for an answer (a card a look cannot clear).
-  const deskOf = new Map((desks ?? []).flatMap(d => d.template ? [] : d.sessions.map(id => [id, d] as const)))
-  const onDesks = needsYou(sessions.filter(s => !offIds.has(s.id)), now, owners, machines)
-    .filter(card => card.kind === 'waiting' && !card.markSeen)
-    .map(card => { const d = deskOf.get(card.sessionId)!; return { ...card, href: `/desks/${encodeURIComponent(d.id)}#${encodeURIComponent(card.sessionId)}`, where: [card.where, `Desk ${d.name}`].filter(Boolean).join(' · ') } })
   // A goal on a session that already has a card is that card's second reason.
-  const cards = [...foldGafferGoals(needsYou(off, now, owners, machines), goals).cards, ...onDesks]
+  const cards = foldGafferGoals(needsYou(off, now, owners, machines), goals).cards
   // A pipeline's own goals (each stage's conversation, and the ones it retired) are its item, never a goal entry; an
   // archived pipeline's goals are not entries either.
   const piped = new Set(outcomes.flatMap(record => record.sessions.flatMap(piece => [piece.conversationId, ...(piece.stages ?? []).map(stage => stage.conversationId), ...(piece.retired ?? [])])).filter((id): id is string => !!id))

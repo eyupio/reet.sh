@@ -5,12 +5,39 @@ package terminalagent
 import (
 	"context"
 	"os/exec"
+	"sync/atomic"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/agentsoftware"
 	"github.com/eyupio/reet.sh/internal/privateconn"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
+
+var diskCleanupSlot = make(chan struct{}, 1)
+var diskCleanupRunning atomic.Int32
+
+func (r *agentReq) handleDiskCleanup(op *terminalproto.DiskCleanup) error {
+	busy := terminalproto.DiskCleanupResult{State: "busy"}
+	unknown := terminalproto.DiskCleanupResult{State: "unavailable"}
+	return r.asideHolding(r.callCtx, r.reply, diskCleanupSlot, &diskCleanupRunning, 4*time.Second, true, busy, unknown, func(parent context.Context) terminalproto.Body {
+		ctx, cancel := context.WithTimeout(parent, 3500*time.Millisecond)
+		defer cancel()
+		release, err := lockSoftwareWrite(ctx)
+		if err != nil {
+			return busy
+		}
+		permitted := func() bool { return allowed(r.opts.Consent) && (r.opts.Locked == nil || !r.opts.Locked()) }
+		result := func() terminalproto.DiskCleanupResult {
+			defer release()
+			return terminalhost.ReviewDiskCleanup(ctx, r.opts.Home, op.Token, time.Now(), permitted)
+		}()
+		if op.Token == "" && result.State == "preview" && ctx.Err() == nil && permitted() {
+			result.GoCaches = terminalhost.ObserveGoCaches(ctx, r.opts.Home)
+		}
+		return result
+	})
+}
 
 func (r *agentReq) handleSoftwareApply(op *terminalproto.SoftwareApply) error {
 	callCtx, opts, m, chats := r.callCtx, r.opts, r.m, r.chats

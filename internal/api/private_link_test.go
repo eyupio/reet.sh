@@ -21,6 +21,7 @@ func TestPrivateControlKeepsTheLinkForEveryMachineAnswer(t *testing.T) {
 		"branch_prune_plan_result": terminalproto.BranchPrunePlanResult{Reason: terminalproto.BranchesGitFailed},
 		"native_view_result":       terminalproto.NativeViewResult{Reason: "not available"},
 		"pane_log_state":           terminalproto.PaneLogState{On: true, Path: "/home/me/.reet/desks/logs/s.log"},
+		"disk_cleanup_result":      terminalproto.DiskCleanupResult{State: "busy"},
 		"software_apply_result":    terminalproto.SoftwareApplyResult{Tool: "claude", Action: terminalproto.SoftwareActionRemove, State: terminalproto.SoftwareApplyRefused, Reason: terminalproto.SoftwareApplyBusy},
 		"repo_clone_result":        terminalproto.RepoCloneResult{Reason: terminalproto.RepoCloneFailed},
 		"repo_clone_state":         terminalproto.RepoCloneState{Reason: terminalproto.RepoCloneFailed},

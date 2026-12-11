@@ -278,6 +278,7 @@ type Capabilities struct {
 	// SoftwareApply is sent only when software-apply-v1 was negotiated and
 	// terminal access is on; the machine may then run one reviewed artifact.
 	SoftwareApply bool `json:"softwareApply,omitempty"`
+	DiskCleanup   bool `json:"diskCleanup,omitempty"`
 	// SoftwareMirrorFirst is sent only when software-mirror-first-v1 was
 	// negotiated, beside SoftwareApply: an apply may then ask for the mirror first.
 	SoftwareMirrorFirst bool `json:"softwareMirrorFirst,omitempty"`
@@ -400,6 +401,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.AgentAccounts {
 		features = append(features, AgentAccountsFeature)
+	}
+	if c.DiskCleanup {
+		features = append(features, DiskCleanupFeature)
 	}
 	if c.SoftwareMirrorFirst {
 		features = append(features, SoftwareMirrorFirstFeature)
@@ -578,6 +582,9 @@ func (c Capabilities) ValidateFor(features string) error {
 	}
 	validSoftware := c.TerminalControl && ValidSoftware(c.Software)
 	if len(c.Software) > 0 && !validSoftware {
+		return ErrInvalid
+	}
+	if c.DiskCleanup && !(c.SoftwareApply && c.TerminalEnabled && ParseFeatures(features).Has(DiskCleanupFeature)) {
 		return ErrInvalid
 	}
 	if c.SoftwareApply && !c.TerminalControl {
@@ -1185,6 +1192,10 @@ func Decode(data []byte) (Message, error) {
 		b = &Models{}
 	case "models_result":
 		b = &ModelsResult{}
+	case "disk_cleanup":
+		b = &DiskCleanup{}
+	case "disk_cleanup_result":
+		b = &DiskCleanupResult{}
 	case "software_apply":
 		b = &SoftwareApply{}
 	case "software_apply_result":

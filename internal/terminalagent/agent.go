@@ -272,6 +272,8 @@ func (c *agentConn) dispatch(callCtx context.Context, msg terminalproto.Message)
 		return r.handleModels(op)
 	case *terminalproto.SoftwareApply:
 		return r.handleSoftwareApply(op)
+	case *terminalproto.DiskCleanup:
+		return r.handleDiskCleanup(op)
 	case *terminalproto.SetupFleet:
 		return r.handleSetupFleet(op)
 	case *terminalproto.Upload:
@@ -539,6 +541,10 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 		}
 	case *terminalproto.Accounts:
 		if !has(terminalproto.AgentAccountsFeature) {
+			return terminalproto.ErrInvalid
+		}
+	case *terminalproto.DiskCleanup:
+		if !has(terminalproto.DiskCleanupFeature) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.SoftwareApply:

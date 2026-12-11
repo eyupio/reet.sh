@@ -9,6 +9,7 @@
   import { getMachineHealth as machineHealth } from './api'
   import MachineHealthStrip from './terminal/MachineHealthStrip.svelte'
   import FilesystemHealth from './terminal/FilesystemHealth.svelte'
+  import DiskCleanupReview from './terminal/DiskCleanupReview.svelte'
   import { bytes, fresh as healthFresh, percent, value } from './terminal/health'
   import type { MachineHealth } from './terminal/api'
   import type { Machine, SyncAgent, SyncEnvironment, SyncJob, SyncSkills, SyncState } from './api'
@@ -67,6 +68,13 @@
 
   type Pending = { title: string; body: string; details?: string; confirmLabel: string; danger?: boolean; action: () => Promise<void> }
   let commandsFor = $state<Machine | null>(null)
+  let cleanup = $state<{agent: string; host: string; opener: HTMLElement} | null>(null)
+  async function closeCleanup() {
+    const opener = cleanup?.opener
+    cleanup = null
+    await tick()
+    opener?.focus()
+  }
   let fleetQuery = $state('')
   let fleetFilter = $state<'all' | 'attention' | 'working' | 'synced'>('all')
   let confirm = $state<Pending | null>(null)
@@ -426,6 +434,10 @@
             <FilesystemHealth title="Filesystems" rows={reading.storage ?? []} scope={reading.connection.report.scope}
               seenAt={reading.connection.reportAt} current={healthFresh(reading, health.serverNow+healthElapsed)} now={health.serverNow+healthElapsed} />
           {/if}
+          {#if terminalAccess && reading?.capabilities?.diskCleanup}
+            <button type="button" class="btn disk-review" disabled={locked || !reading.connection?.connected}
+              onclick={event => (cleanup = {agent: enrolled.id, host: machine.host, opener: event.currentTarget})}>Review disk space</button>
+          {/if}
         {/if}
 
         <p class="meta">
@@ -524,6 +536,7 @@
     {/each}
   </div>
 </section>
+{#if cleanup}<DiskCleanupReview agent={cleanup.agent} host={cleanup.host} {timeZone} {dateFormat} onclose={closeCleanup} />{/if}
 
 {#if startAgent && terminalAccess && terminals}<StartAgentDialog machines={terminals} snapshot={snapshot.machines ?? []} projects={folderProjects} initialAgent={startAgent.agent} opener={startAgent.opener} onstarted={agentStarted} onleavefailed={agentLeaveFailed} onaddmachine={addFromStart(startAgent)} {onsignedout} onclose={() => (startAgent = null)} />{/if}
 
@@ -573,6 +586,7 @@
 {/if}
 
 <style>
+  .disk-review { min-height: 44px; }
   .fleet { margin: 14px 0 0; }
   .fleet-tools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 14px; margin-bottom: 10px; }
   .fleet-search { flex: 1 1 240px; display: grid; }

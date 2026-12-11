@@ -121,6 +121,12 @@ func ApplySoftware(ctx context.Context, home string, req terminalproto.SoftwareA
 	}
 	// A half-finished download stays in dir for the next attempt (the staging code deletes it once it is finished or bad); every
 	// other temporary file goes.
+	releaseStage, err := lockStagingDirectory(func() (*os.File, error) { return os.Open(dir) })
+	if err != nil {
+		result.State, result.Reason = terminalproto.SoftwareApplyRefused, terminalproto.SoftwareApplyBusy
+		return result
+	}
+	defer releaseStage()
 	agentsoftware.PrunePartials(dir)
 	defer clearStaging(dir)
 	runCtx, cancel := context.WithTimeout(ctx, softwareApplyTimeout)

@@ -22,6 +22,8 @@ import (
 )
 
 func (s *server) registerTerminalRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v2/machines/{agentId}/disk-cleanup", s.terminal(s.sameOriginRead(s.machineDiskCleanup)))
+	mux.HandleFunc("POST /api/v2/machines/{agentId}/disk-cleanup", s.terminal(s.machineDiskCleanup))
 	mux.HandleFunc("GET /api/v2/terminal/commands", s.terminalAccess(s.terminalCommands, true))
 	mux.HandleFunc("POST /api/v2/terminal/commands", s.terminalAccess(s.terminalCommandSave, true))
 	mux.HandleFunc("PATCH /api/v2/terminal/commands/{id}", s.terminalAccess(s.terminalCommandSave, true))

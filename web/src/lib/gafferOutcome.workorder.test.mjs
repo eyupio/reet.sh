@@ -162,7 +162,7 @@ test('the controller prompt runs the factory-controller skill with the same cont
   assert.equal(prompt, `${use}\n\nRun this outcome as its controller, for the task at the end of this prompt. Ask me for the task if it is empty.\n\n${o.outsideAgentPrompt(origin, ctx).split('\n\nContext:\n')[1].replace(/^/, 'Context:\n')}`)
   assert.ok(prompt.endsWith('Task:\n'))
   // A running outcome's wake-up prompt names its project only: lists left out are left out of the context.
-  assert.ok(o.controllerPrompt(origin, { project: 'billing', crew: { agents: [], savedTiers: [], note: 'Leave the crew as it is.' } }).endsWith('Context:\n- Project: billing\n\nCrew you can suggest: none. Leave the crew as it is.\n\nTask:\n'))
+  assert.ok(o.controllerPrompt(origin, { project: 'billing', crew: false }).endsWith('Context:\n- Project: billing\n\nTask:\n'))
 })
 
 test('a pasted work order says which kind it is', () => {

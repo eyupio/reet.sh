@@ -207,7 +207,7 @@
   }
   // The prompt that wakes a quiet agent: the controller skill, the outcome's project and what to carry on with.
   async function copyControllerPrompt(record: Outcome) {
-    const base = controllerPrompt(location.origin, { project: record.projectName, crew: { agents: [], savedTiers: [], note: 'This outcome is already running, so leave its crew as it is.' } })
+    const base = controllerPrompt(location.origin, { project: record.projectName, crew: false })
     const copied = await copyText(withTask(base, `Carry on as the controller of the outcome “${short(record.objective)}” (id ${record.id}). It is already running: do not start another one.`))
     onnotice(copied ? `✓ Controller prompt copied. Paste it to ${record.controllerName || 'your agent'} to wake it.` : 'This browser did not let reet copy the controller prompt.', !copied)
   }

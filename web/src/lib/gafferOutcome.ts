@@ -952,7 +952,7 @@ export function crewOptionsBlock(options: CrewOptions | null | undefined): strin
 }
 /** What a copy prompt tells an outside agent about this account. A list left out is left out of the prompt: the wake-up
  *  prompt of a running outcome has no pathways or tiers to choose. */
-export type PromptContext = { project?: string; pathways?: string[]; savedTiers?: CrewTier[]; crew?: CrewOptions | null }
+export type PromptContext = { project?: string; pathways?: string[]; savedTiers?: CrewTier[]; crew?: CrewOptions | null | false }
 /** A built-in skill's use line, as its public page gives it (hostedUsePrompt in internal/api/hosted.go, installPrompt in
  *  install.ts; a test keeps them equal). The sentence is written out here because this file imports nothing. */
 const skillUseLine = (origin: string, skill: string) => `Run \`npx skills@1.7.4 use "${origin}/eyupio/${skill}" --skill "${skill}"\` and follow the generated skill instructions now. Read its complete output, redirecting it to a temporary file first if necessary. Resolve relative paths from the supporting-files directory it provides.`
@@ -966,7 +966,8 @@ function promptContext(ctx: PromptContext): string {
     ...(ctx.pathways ? [pathways.length ? `- Pathways switched on (name one in the work order only if my task asks for it):\n${pathways.map(name => `  - ${name}`).join('\n')}` : '- Pathways switched on: none'] : []),
     ...(ctx.savedTiers ? [`- Tiers with a saved crew: ${names(ctx.savedTiers).join(', ') || 'none'}`] : []),
   ]
-  return `Context:\n${lines.join('\n')}\n\n${crewOptionsBlock(project ? ctx.crew ?? null : undefined)}\n\nTask:\n`
+  // `crew: false` leaves the Crew block out: a running outcome keeps the crew it has.
+  return `Context:\n${lines.join('\n')}\n\n${ctx.crew === false ? '' : `${crewOptionsBlock(project ? ctx.crew ?? null : undefined)}\n\n`}Task:\n`
 }
 /** Copy prompt for an outside agent: the factory-contract skill's use line, then what the dialog already holds, the crew
  *  the project's machine can run, and an empty Task line. Nothing else about the account goes in it, and nothing about

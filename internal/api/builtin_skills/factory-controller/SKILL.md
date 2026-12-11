@@ -13,6 +13,11 @@ each stage and move the pipeline on.
 This needs reet's tools connected to you, over MCP. Without them, you cannot control anything: print a work order for
 the person to paste instead (see the `factory-contract` skill).
 
+## If you were given an outcome id
+
+If the Task names an outcome id, you already control that outcome: do not write or start a work order, and never start
+a second outcome. Read it with `reet_get_factory_outcome` and go straight to the loop below.
+
 ## Start the outcome
 
 1. Write the work order with the `factory-contract` skill, served at `/eyupio/factory-contract`. Follow it, and do not

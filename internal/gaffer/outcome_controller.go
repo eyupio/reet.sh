@@ -148,11 +148,16 @@ func (s *Service) ControllerActed(uid int64, id, key string, connID int64) {
 	}); err != nil || conversation == "" {
 		return
 	}
+	s.releaseQuietGoal(uid, conversation, "The agent controlling this outcome acted again. The stage waits on it, not you.")
+}
+
+// releaseQuietGoal follows again a goal that was brought to the person
+// because the controller went quiet.
+func (s *Service) releaseQuietGoal(uid int64, conversation, note string) {
 	g, err := s.store.GafferGoalFor(uid, conversation)
 	if err != nil || g.State != "needs_user" || !strings.HasSuffix(g.Note, controllerQuietNote) {
 		return
 	}
-	note := "The agent controlling this outcome acted again. The stage waits on it, not you."
 	if s.store.ReleaseGafferGoalWatch(g, note) == nil {
 		s.auditGoal(g, "gaffer-goal-released", note)
 		s.wakeGoals()

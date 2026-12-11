@@ -482,19 +482,43 @@ func (s *Service) SetOutcomeAutomation(uid int64, id string, revision int64, on 
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, err
 	}
-	archived := false
+	archived, taken, changed := false, int64(0), false
+	var quiet []string
 	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
-		if archived = o.ArchivedAt > 0; archived || o.Automation == on {
+		quiet = nil
+		if archived = o.ArchivedAt > 0; archived {
 			return false
 		}
-		o.Automation = on
-		return true
+		// Taking decisions back from an agent that controls the outcome ends its control.
+		if taken = o.ControllerID; taken != 0 {
+			o.ControllerID = 0
+			for i := range o.Sessions {
+				if o.Sessions[i].ControllerWait != 0 {
+					quiet = append(quiet, o.Sessions[i].ConversationID)
+				}
+				o.Sessions[i].ControllerWait, o.Sessions[i].ControllerNote = 0, ""
+			}
+		}
+		if changed = o.Automation != on; changed {
+			o.Automation = on
+		}
+		return changed || taken != 0
 	})
 	if err != nil {
 		return outcomeView(o), err
 	}
 	if archived {
 		return outcomeView(o), errOutcomeArchived
+	}
+	if taken != 0 {
+		s.audit(uid, "gaffer-outcome-controller-taken", map[string]any{"outcome": id, "connection": taken})
+		for _, c := range quiet {
+			s.releaseQuietGoal(uid, c, "You took control of this outcome back.")
+		}
+		s.wakeGoals()
+	}
+	if !changed {
+		return outcomeView(o), nil
 	}
 	s.audit(uid, "gaffer-outcome-automation", map[string]any{"outcome": id, "on": on})
 	if on {
@@ -621,10 +645,13 @@ func (s *Service) SetStageMode(ctx context.Context, uid int64, id string, revisi
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, false, err
 	}
-	archived, missing, refused := false, false, false
+	archived, missing, refused, controlled := false, false, false, false
 	session, before, after := "", false, false
 	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
 		if archived = o.ArchivedAt > 0; archived {
+			return false
+		}
+		if controlled = mode == "yolo" && o.ControllerID != 0; controlled {
 			return false
 		}
 		missing = true
@@ -661,6 +688,8 @@ func (s *Service) SetStageMode(ctx context.Context, uid int64, id string, revisi
 	switch {
 	case archived:
 		return outcomeView(o), false, errOutcomeArchived
+	case controlled:
+		return outcomeView(o), false, &SteeringRefused{"Take control first: your agent controls this outcome."}
 	case missing:
 		return outcomeView(o), false, store.ErrNotFound
 	case refused:

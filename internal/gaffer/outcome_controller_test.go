@@ -228,3 +228,30 @@ func TestAwaitControllerWritesOnlyAFollowingPipeline(t *testing.T) {
 		t.Fatalf("piece %+v", piece)
 	}
 }
+
+// Taking an outcome back ends the controller's hold, clears the wait, and
+// frees a goal that had gone quiet so it is due now.
+func TestTakeControlClearsTheWait(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		s, st, p, g, o, conn, log, _ := controlledFixture(t)
+		if _, err := st.UpdateGafferOutcomeFor(p.UserID, o.ID, o.Revision, func(o *store.GafferOutcome) bool {
+			o.Sessions[0].ControllerWait = time.Now().Add(-31 * time.Minute).UnixMilli()
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+		workerProgress(t, st, g, 1)
+		if row := review(t, s, st, g); row.State != "needs_user" {
+			t.Fatalf("not flagged: %+v", row)
+		}
+		cur, _ := st.GafferOutcomeFor(p.UserID, o.ID)
+		if _, err := s.SetOutcomeAutomation(p.UserID, o.ID, cur.Revision, on); err != nil {
+			t.Fatal(err)
+		}
+		after, piece := pipelineA(t, st, p.UserID, o.ID)
+		row, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
+		if after.ControllerID != 0 || piece.ControllerWait != 0 || piece.ControllerNote != "" || after.Automation != on || row.State != "active" || log.count("gaffer-outcome-controller-taken") != 1 {
+			t.Fatalf("on=%v conn=%d outcome %+v piece %+v goal %+v", on, conn.ID, after, piece, row)
+		}
+	}
+}

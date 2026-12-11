@@ -57,7 +57,7 @@ func (s *Service) RestartPipelineStage(uid int64, id, key, session string, revis
 		s.endFinishedSession(context.Background(), current, key, session, "The person ran its stage again in a new session.")
 		return o, nil
 	}
-	return outcomeView(current), invalid("retry", "This stage is not waiting for you, so its session was left as it is.")
+	return s.outcomeView(current), invalid("retry", "This stage is not waiting for you, so its session was left as it is.")
 }
 
 // retryPipeline is RetryPipeline. only, when set, is asked about the row
@@ -158,19 +158,19 @@ func (s *Service) retryPipeline(uid int64, id, key string, revision int64, only 
 		return false
 	})
 	if err != nil {
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
 	if archived {
-		return outcomeView(o), errOutcomeArchived
+		return s.outcomeView(o), errOutcomeArchived
 	}
 	if !found {
-		return outcomeView(o), invalid("retry", "That pipeline is not stopped, so there is nothing to try again.")
+		return s.outcomeView(o), invalid("retry", "That pipeline is not stopped, so there is nothing to try again.")
 	}
 	if dead != "" {
 		s.stopPipelineGoal(uid, orphan, "Its session ended. The pipeline carries on in a new session.")
 	}
 	s.wakeOutcomes()
-	return outcomeView(o), nil
+	return s.outcomeView(o), nil
 }
 
 // AddPipelinesInput is the person approving more pipelines for an outcome,
@@ -206,11 +206,11 @@ func (s *Service) AddPipelines(uid int64, id string, in AddPipelinesInput) (stor
 			break
 		}
 		if !errors.Is(err, store.ErrGafferOutcomeBusy) || attempt >= 8 {
-			return outcomeView(o), err
+			return s.outcomeView(o), err
 		}
 	}
 	s.wakeOutcomes()
-	return outcomeView(o), nil
+	return s.outcomeView(o), nil
 }
 
 // addPipelinesOnce adds the pipelines to the outcome as it is read now. It
@@ -347,30 +347,30 @@ func (s *Service) reviewOutcome(parent context.Context, p Principal, id string, 
 	}
 	old, err := s.store.GafferProviderFor(p.UserID, o.ProviderID)
 	if err != nil {
-		return outcomeView(o), invalid("provider", "This outcome's Gaffer provider is no longer available.")
+		return s.outcomeView(o), invalid("provider", "This outcome's Gaffer provider is no longer available.")
 	}
 	// The report is built from session-derived text, so it goes only to a
 	// provider that is still allowed that text.
 	if !old.Enabled || !old.AllowSessions || !old.AllowCode {
-		return outcomeView(o), invalid("provider", "This outcome's Gaffer provider is paused or no longer allowed session text. Review it in Gaffer settings.")
+		return s.outcomeView(o), invalid("provider", "This outcome's Gaffer provider is paused or no longer allowed session text. Review it in Gaffer settings.")
 	}
 	cfg, err := normalize(p, inputFrom(old), true)
 	if err != nil {
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
 	ctx, done, err := s.begin(parent, p, old.ID, 90*time.Second)
 	if err != nil {
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
 	defer done()
 	backend, client, err := s.open(p, cfg, old, "")
 	if err != nil {
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
 	defer client.CloseIdleConnections()
 	stream, err := backend.Chat(ctx, elicore.Request{Model: cfg.Model, System: outcomeReviewSystem, Messages: []elicore.Message{{Role: elicore.RoleUser, Content: s.outcomeEvidence(o)}}, Tools: []elicore.Tool{reportOutcomeTool}, MaxTokens: hostToolMaxTokens})
 	if err != nil {
-		return outcomeView(o), planFailure(parent, err)
+		return s.outcomeView(o), planFailure(parent, err)
 	}
 	defer stream.Close()
 	report := store.GafferOutcomeReport{Model: cfg.Model, Auto: auto}
@@ -382,7 +382,7 @@ func (s *Service) reviewOutcome(parent context.Context, p Principal, id string, 
 			break
 		}
 		if event.Err != nil {
-			return outcomeView(o), planFailure(parent, event.Err)
+			return s.outcomeView(o), planFailure(parent, event.Err)
 		}
 		if event.ToolCall != nil {
 			calls = append(calls, *event.ToolCall)
@@ -396,13 +396,13 @@ func (s *Service) reviewOutcome(parent context.Context, p Principal, id string, 
 		}
 	}
 	if parent.Err() != nil {
-		return outcomeView(o), parent.Err()
+		return s.outcomeView(o), parent.Err()
 	}
 	if err = s.current(p, old); err != nil {
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
 	if cut || len(calls) != 1 || calls[0].Name != reportOutcomeTool.Name {
-		return outcomeView(o), &ProbeError{"This model did not return a report. Choose a model that supports tools in Gaffer settings and try again."}
+		return s.outcomeView(o), &ProbeError{"This model did not return a report. Choose a model that supports tools in Gaffer settings and try again."}
 	}
 	taken := map[string]bool{}
 	for _, row := range o.Sessions {
@@ -410,7 +410,7 @@ func (s *Service) reviewOutcome(parent context.Context, p Principal, id string, 
 	}
 	report.Text, report.Proposals, err = outcomeReport(calls[0].Arguments, taken)
 	if err != nil {
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
 	report.At = time.Now().UnixMilli()
 	// The model took a while, and a pipeline may have moved meanwhile. The
@@ -418,17 +418,17 @@ func (s *Service) reviewOutcome(parent context.Context, p Principal, id string, 
 	for attempt := 0; ; attempt++ {
 		cur, err := s.store.GafferOutcomeFor(p.UserID, id)
 		if err != nil {
-			return outcomeView(o), err
+			return s.outcomeView(o), err
 		}
 		saved, err := s.store.UpdateGafferOutcomeFor(p.UserID, id, cur.Revision, func(o *store.GafferOutcome) bool {
 			o.Report = &report
 			return true
 		})
 		if err == nil {
-			return outcomeView(saved), nil
+			return s.outcomeView(saved), nil
 		}
 		if !errors.Is(err, store.ErrGafferOutcomeBusy) || attempt >= 8 {
-			return outcomeView(cur), err
+			return s.outcomeView(cur), err
 		}
 	}
 }
@@ -570,25 +570,25 @@ func (s *Service) MovePipelinePartOn(uid int64, id, key, stage, part, summary st
 			continue
 		}
 		if piece.State != "following" || len(piece.Stages) == 0 || piece.Stage >= len(piece.Stages) || piece.ConversationID == "" {
-			return outcomeView(o), invalid("advance", "That pipeline has no stage in hand to move on from.")
+			return s.outcomeView(o), invalid("advance", "That pipeline has no stage in hand to move on from.")
 		}
 		if stage != "" && piece.Stages[piece.Stage].Label() != stage {
-			return outcomeView(o), invalid("advance", "That pipeline has already left the "+stage+" stage and is now at "+piece.Stages[piece.Stage].Label()+". Look at it again before moving it on.")
+			return s.outcomeView(o), invalid("advance", "That pipeline has already left the "+stage+" stage and is now at "+piece.Stages[piece.Stage].Label()+". Look at it again before moving it on.")
 		}
 		if part != "" && piece.Stages[piece.Stage].Part != part {
-			return outcomeView(o), invalid("advance", "That pipeline has already left the “"+part+"” part of the "+stage+" stage. Look at it again before moving it on.")
+			return s.outcomeView(o), invalid("advance", "That pipeline has already left the “"+part+"” part of the "+stage+" stage. Look at it again before moving it on.")
 		}
 		by, note := "person", ""
 		if controllerID != 0 && o.ControllerID == controllerID {
 			by, note = "controller", summary
 		}
 		if err := s.movePipelineOn(uid, piece.ConversationID, note, by); err != nil {
-			return outcomeView(o), err
+			return s.outcomeView(o), err
 		}
 		o, err = s.store.GafferOutcomeFor(uid, id)
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
-	return outcomeView(o), invalid("advance", "That pipeline is not part of this outcome.")
+	return s.outcomeView(o), invalid("advance", "That pipeline is not part of this outcome.")
 }
 
 // movePipelineOn closes the goal of the stage in hand for the pipeline that
@@ -677,15 +677,15 @@ func (s *Service) SetPipelineAutoMerge(uid int64, id, key string, on, yoloOK boo
 		return false
 	})
 	if err != nil {
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
 	if !found {
-		return outcomeView(o), invalid("merge", "That pipeline has no merge left to decide.")
+		return s.outcomeView(o), invalid("merge", "That pipeline has no merge left to decide.")
 	}
 	if refused {
-		return outcomeView(o), invalid("merge", "This pipeline’s agent runs on YOLO. Confirm that it may also merge by itself, with nothing stopping for you between code and merge.")
+		return s.outcomeView(o), invalid("merge", "This pipeline’s agent runs on YOLO. Confirm that it may also merge by itself, with nothing stopping for you between code and merge.")
 	}
-	return outcomeView(o), nil
+	return s.outcomeView(o), nil
 }
 
 // MergesByItself reports whether a pipeline goes into its merge stage without
@@ -799,11 +799,11 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 		return o, err
 	}
 	if o.ArchivedAt > 0 {
-		return outcomeView(o), errOutcomeArchived
+		return s.outcomeView(o), errOutcomeArchived
 	}
 	// The pipeline is judged by the state the person is shown for it: one that
 	// reads as stopped on the page can be sent back from there.
-	o = outcomeView(o)
+	o = s.outcomeView(o)
 	var piece *store.GafferOutcomeSession
 	for i := range o.Sessions {
 		if o.Sessions[i].Key == key {
@@ -813,19 +813,19 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 	if piece != nil {
 		// Asked before anything is touched, and again in the write below.
 		if err := seen.moved(o, *piece, "sent back"); err != nil {
-			return outcomeView(o), err
+			return s.outcomeView(o), err
 		}
 	}
 	if piece != nil && check != nil {
 		// Decided or moved on meanwhile: nothing of the pipeline as it is now is touched.
 		if err := check(*piece); err != nil {
-			return outcomeView(o), err
+			return s.outcomeView(o), err
 		}
 	} else if piece != nil && piece.State == "delivery_review" {
-		return outcomeView(o), invalid("back", "This pipeline is waiting for your delivery review. Send it back from the review, so the decision and its reasons are recorded.")
+		return s.outcomeView(o), invalid("back", "This pipeline is waiting for your delivery review. Send it back from the review, so the decision and its reasons are recorded.")
 	}
 	if piece == nil || len(piece.Stages) == 0 || piece.State != "following" && piece.State != "delivery_review" && piece.State != "ready_to_merge" && piece.State != "done" && piece.State != "unfollowed" {
-		return outcomeView(o), invalid("back", "That pipeline has no stage to send back to.")
+		return s.outcomeView(o), invalid("back", "That pipeline has no stage to send back to.")
 	}
 	at := piece.Stage
 	if at >= len(piece.Stages) {
@@ -840,7 +840,7 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 		}
 	}
 	if target < 0 {
-		return outcomeView(o), invalid("back", "Choose the stage in hand or one before it.")
+		return s.outcomeView(o), invalid("back", "Choose the stage in hand or one before it.")
 	}
 	// A pipeline in delivery review has no stage at work: its last goal was
 	// closed when that stage was handed over, so there is none to stop, and a
@@ -849,14 +849,14 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 	// has sent the pipeline back: a send-back refused there changes nothing.
 	if piece.ConversationID != "" && check == nil {
 		if g, err := s.store.GafferGoalFor(uid, piece.ConversationID); err == nil && g.ActiveTurnID != "" {
-			return outcomeView(o), invalid("back", "Gaffer is reviewing this stage right now. Try again in a moment.")
+			return s.outcomeView(o), invalid("back", "Gaffer is reviewing this stage right now. Try again in a moment.")
 		}
 	}
 	from, left := piece.Stages[at].Label(), piece.SessionID
 	fresh := make([]string, len(piece.Stages))
 	for i := target; i < len(piece.Stages); i++ {
 		if fresh[i], err = newChatID(); err != nil {
-			return outcomeView(o), err
+			return s.outcomeView(o), err
 		}
 	}
 	// A stage sent back for its work may move up a tier; with the crew unread it stays where it is.
@@ -926,13 +926,13 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 		return false
 	})
 	if refused != nil {
-		return outcomeView(o), refused
+		return s.outcomeView(o), refused
 	}
 	if err != nil {
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
 	if !found {
-		return outcomeView(o), store.ErrGafferOutcomeBusy
+		return s.outcomeView(o), store.ErrGafferOutcomeBusy
 	}
 	if check == nil && leftConversation != "" {
 		s.stopLeftGoal(uid, leftConversation)
@@ -941,7 +941,7 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 	s.endFinishedSession(context.Background(), o, key, left, "The pipeline was sent back to the "+kind+" stage.")
 	s.endUnansweredLaunch(o, key, abandoned, "The pipeline was sent back to the "+kind+" stage while this session's launch was not answered.")
 	s.wakeOutcomes()
-	return outcomeView(o), nil
+	return s.outcomeView(o), nil
 }
 
 // stopLeftGoal stops Gaffer's goal for the stage a pipeline was sent back
@@ -978,7 +978,7 @@ func (s *Service) TellPipelineAgentAsSeen(ctx context.Context, uid int64, id, ke
 		return store.WorkerMessage{}, err
 	}
 	// Judged by the state the person is shown, as sending back is.
-	o = outcomeView(o)
+	o = s.outcomeView(o)
 	for _, piece := range o.Sessions {
 		if piece.Key != key {
 			continue

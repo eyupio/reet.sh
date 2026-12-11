@@ -537,7 +537,7 @@ func (s *Service) deliveryPipeline(uid int64, id, key string) (store.User, store
 	if err != nil {
 		return user, o, store.GafferOutcomeSession{}, err
 	}
-	o = outcomeView(o)
+	o = s.outcomeView(o)
 	for _, piece := range o.Sessions {
 		if piece.Key == key {
 			return user, o, piece, nil

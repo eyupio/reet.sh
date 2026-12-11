@@ -172,12 +172,12 @@ func (s *Service) StopFollowingOutcome(uid int64, id string, revision int64) (st
 		return true
 	})
 	if err != nil {
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
 	for _, conversation := range conversations {
 		s.stopPipelineGoal(uid, conversation, stoppedFollowingNote)
 	}
-	return outcomeView(o), nil
+	return s.outcomeView(o), nil
 }
 
 // What stopping a session may do to a Factory outcome whose pipeline still

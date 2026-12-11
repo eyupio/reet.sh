@@ -660,7 +660,7 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 		}
 		// Asked for before under this request: that outcome is the answer.
 		if existing, err := s.store.GafferOutcomeFor(uid, in.RequestID); err == nil {
-			return outcomeView(existing), true, nil
+			return s.outcomeView(existing), true, nil
 		}
 		id = in.RequestID
 	}
@@ -971,9 +971,16 @@ func outcomeRunsOn(sessions []store.GafferOutcomeSession, tools ...string) bool 
 }
 
 // outcomeView reports what the person can rely on: a session the controller
-// will no longer attempt reads as not started.
-func outcomeView(o store.GafferOutcome) store.GafferOutcome {
+// will no longer attempt reads as not started, and the controlling agent by
+// its connection's name.
+func (s *Service) outcomeView(o store.GafferOutcome) store.GafferOutcome {
 	settleStoppedOutcome(&o)
+	if o.ControllerID != 0 {
+		o.ControllerName = "Your agent"
+		if c, err := s.store.MCPConnectionFor(o.OwnerID, o.ControllerID); err == nil {
+			o.ControllerName = c.Name
+		}
+	}
 	for i := range o.Sessions {
 		piece := &o.Sessions[i]
 		if piece.State == "following" && piece.WorkDir != "" && piece.Stage < len(piece.Stages) {
@@ -1033,7 +1040,7 @@ func (s *Service) OutcomesInShort(uid int64) ([]store.GafferOutcome, error) {
 		return nil, err
 	}
 	for i := range rows {
-		rows[i] = withoutEvidence(outcomeView(rows[i]))
+		rows[i] = withoutEvidence(s.outcomeView(rows[i]))
 	}
 	return rows, nil
 }
@@ -1043,7 +1050,7 @@ func (s *Service) Outcome(uid int64, id string) (store.GafferOutcome, error) {
 		return store.GafferOutcome{}, err
 	}
 	o, err := s.store.GafferOutcomeFor(uid, id)
-	return withoutEvidence(s.withAgentUsage(uid, outcomeView(o))), err
+	return withoutEvidence(s.withAgentUsage(uid, s.outcomeView(o))), err
 }
 
 // WorkReportOutcome is an outcome as its work report reads it: with the
@@ -1054,7 +1061,7 @@ func (s *Service) WorkReportOutcome(uid int64, id string) (store.GafferOutcome, 
 		return store.GafferOutcome{}, err
 	}
 	o, err := s.store.GafferOutcomeFor(uid, id)
-	return outcomeView(o), err
+	return s.outcomeView(o), err
 }
 
 // StopOutcome ends the starting of sessions not yet attempted. Sessions
@@ -1070,7 +1077,7 @@ func (s *Service) StopOutcome(uid int64, id string, revision int64) (store.Gaffe
 		o.State, o.Note = "stopped", "You stopped this outcome. Sessions already started keep running."
 		return true
 	})
-	return outcomeView(o), err
+	return s.outcomeView(o), err
 }
 
 // ArchiveOutcome puts a finished outcome away, or brings it back. The record
@@ -1100,7 +1107,7 @@ func (s *Service) ArchiveOutcome(uid int64, id string, revision int64, archive b
 	if err == nil && active {
 		err = store.ErrGafferOutcomeActive
 	}
-	return outcomeView(o), err
+	return s.outcomeView(o), err
 }
 
 // ArchivePipeline puts one finished pipeline away, or brings it back. The
@@ -1148,7 +1155,7 @@ func (s *Service) ArchivePipeline(uid int64, id, key string, revision int64, arc
 	if err == nil && !found {
 		err = invalid("pipeline", "That pipeline is not part of this outcome.")
 	}
-	return outcomeView(o), err
+	return s.outcomeView(o), err
 }
 
 // DeletePipeline removes one finished pipeline from its outcome. Its sessions
@@ -1621,13 +1628,13 @@ func (s *Service) ApproveMerge(uid int64, id, key string, revision int64) (store
 		return false
 	})
 	if err != nil {
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
 	if !found {
-		return outcomeView(o), invalid("merge", "That pipeline is not waiting for a merge decision.")
+		return s.outcomeView(o), invalid("merge", "That pipeline is not waiting for a merge decision.")
 	}
 	s.wakeOutcomes()
-	return outcomeView(o), nil
+	return s.outcomeView(o), nil
 }
 
 // advancePipeline moves a pipeline to the stage after the one just handed

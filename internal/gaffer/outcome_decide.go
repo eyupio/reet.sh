@@ -505,10 +505,10 @@ func (s *Service) SetOutcomeAutomation(uid int64, id string, revision int64, on 
 		return changed || taken != 0
 	})
 	if err != nil {
-		return outcomeView(o), err
+		return s.outcomeView(o), err
 	}
 	if archived {
-		return outcomeView(o), errOutcomeArchived
+		return s.outcomeView(o), errOutcomeArchived
 	}
 	if taken != 0 {
 		s.audit(uid, "gaffer-outcome-controller-taken", map[string]any{"outcome": id, "connection": taken})
@@ -518,13 +518,13 @@ func (s *Service) SetOutcomeAutomation(uid int64, id string, revision int64, on 
 		s.wakeGoals()
 	}
 	if !changed {
-		return outcomeView(o), nil
+		return s.outcomeView(o), nil
 	}
 	s.audit(uid, "gaffer-outcome-automation", map[string]any{"outcome": id, "on": on})
 	if on {
 		s.wakeOutcomes()
 	}
-	return outcomeView(o), nil
+	return s.outcomeView(o), nil
 }
 
 // SessionYolo switches a live session of a pipeline between asking the
@@ -560,13 +560,13 @@ func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revi
 		return true
 	})
 	if err != nil {
-		return outcomeView(o), nil, err
+		return s.outcomeView(o), nil, err
 	}
 	if archived {
-		return outcomeView(o), nil, errOutcomeArchived
+		return s.outcomeView(o), nil, errOutcomeArchived
 	}
 	if refused {
-		return outcomeView(o), nil, invalid("yolo", "One of this outcome's agents has no YOLO option reet can use.")
+		return s.outcomeView(o), nil, invalid("yolo", "One of this outcome's agents has no YOLO option reet can use.")
 	}
 	s.audit(uid, "gaffer-outcome-yolo", map[string]any{"outcome": id, "on": on})
 	s.mu.Lock()
@@ -591,7 +591,7 @@ func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revi
 			left = append(left, row.Title)
 		}
 	}
-	return outcomeView(o), left, nil
+	return s.outcomeView(o), left, nil
 }
 
 // stageYolo is whether a stage runs without approvals: its own mode, else the outcome's.
@@ -683,17 +683,17 @@ func (s *Service) SetStageMode(ctx context.Context, uid int64, id string, revisi
 		return false
 	})
 	if err != nil {
-		return outcomeView(o), false, err
+		return s.outcomeView(o), false, err
 	}
 	switch {
 	case archived:
-		return outcomeView(o), false, errOutcomeArchived
+		return s.outcomeView(o), false, errOutcomeArchived
 	case controlled:
-		return outcomeView(o), false, &SteeringRefused{"Take control first: your agent controls this outcome."}
+		return s.outcomeView(o), false, &SteeringRefused{"Take control first: your agent controls this outcome."}
 	case missing:
-		return outcomeView(o), false, store.ErrNotFound
+		return s.outcomeView(o), false, store.ErrNotFound
 	case refused:
-		return outcomeView(o), false, invalid("yolo", "This stage's agent has no YOLO option reet can use.")
+		return s.outcomeView(o), false, invalid("yolo", "This stage's agent has no YOLO option reet can use.")
 	}
 	s.audit(uid, "gaffer-stage-mode", map[string]any{"outcome": id, "pipeline": key, "stage": at, "mode": mode})
 	notSwitched := false
@@ -706,5 +706,5 @@ func (s *Service) SetStageMode(ctx context.Context, uid int64, id string, revisi
 	if mode == "yolo" {
 		s.wakeOutcomes()
 	}
-	return outcomeView(o), notSwitched, nil
+	return s.outcomeView(o), notSwitched, nil
 }

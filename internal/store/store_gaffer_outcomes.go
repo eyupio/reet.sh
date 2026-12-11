@@ -383,9 +383,12 @@ type GafferOutcome struct {
 	Automation bool `json:"automation,omitempty"`
 	// ControllerID is the MCP connection that runs this outcome in Gaffer's
 	// place; zero means none. ControllerSeenAt is when it last called, epoch ms.
-	ControllerID     int64                   `json:"controllerId,omitempty"`
-	ControllerSeenAt int64                   `json:"controllerSeenAt,omitempty"`
-	Decisions        []GafferOutcomeDecision `json:"decisions,omitempty"`
+	ControllerID     int64 `json:"controllerId,omitempty"`
+	ControllerSeenAt int64 `json:"controllerSeenAt,omitempty"`
+	// ControllerName is the controlling connection's name, filled in for the
+	// person's view and never saved.
+	ControllerName string                  `json:"controllerName,omitempty"`
+	Decisions      []GafferOutcomeDecision `json:"decisions,omitempty"`
 	// ArchivedAt is when the person put this finished outcome away; zero means
 	// it is on the Factory floor. The record and its report are kept.
 	ArchivedAt int64 `json:"archivedAt,omitempty"`
@@ -983,6 +986,7 @@ func (s *Store) updateGafferOutcomeFor(uid int64, id string, revision int64, cha
 	}
 	o.Revision++
 	o.UpdatedAt = now()
+	o.ControllerName = "" // a view's field, so a change that copies a view in saves none of it
 	next, err := json.Marshal(o)
 	if err != nil {
 		return o, err

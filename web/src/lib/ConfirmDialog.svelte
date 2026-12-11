@@ -10,6 +10,7 @@
     confirmLabel = 'Confirm',
     cancelLabel = 'Cancel',
     secondaryLabel,
+    secondaryTone = 'bad',
     danger = false,
     onconfirm,
     onsecondary,
@@ -22,6 +23,8 @@
     confirmLabel?: string
     cancelLabel?: string
     secondaryLabel?: string
+    /** 'bad' marks the second way as the riskier one; 'plain' is a choice as safe as the first. */
+    secondaryTone?: 'bad' | 'plain'
     danger?: boolean
     onconfirm: () => void
     onsecondary?: () => void
@@ -64,7 +67,7 @@
     <div class="actions" data-shell-foot>
       <button type="button" class="btn quiet" bind:this={cancelBtn} onclick={cancel}>{cancelLabel}</button>
       {#if secondaryLabel && onsecondary}
-        <button type="button" class="btn quiet secondary" onclick={secondary}>{secondaryLabel}</button>
+        <button type="button" class="btn secondary" class:quiet={secondaryTone === 'bad'} class:plain={secondaryTone === 'plain'} onclick={secondary}>{secondaryLabel}</button>
       {/if}
       <button type="button" class="btn primary" class:danger onclick={confirm}>{confirmLabel}</button>
     </div>
@@ -93,6 +96,7 @@
   .actions .danger { background: var(--bad); border-color: var(--bad); color: var(--bg); }
   .actions .danger:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 90%, var(--ink)); border-color: var(--bad); }
   .secondary { color: var(--bad); }
+  .secondary.plain { color: var(--ink); }
   @media (max-width: 560px) {
     .box { padding: 20px; border-radius: 12px; }
     .actions { flex-direction: column; }

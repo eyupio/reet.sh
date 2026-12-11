@@ -255,3 +255,19 @@ func TestTakeControlClearsTheWait(t *testing.T) {
 		}
 	}
 }
+
+// The person's view names the controlling connection, and the name is never
+// saved with the outcome.
+func TestOutcomeViewNamesTheControllerWithoutSavingIt(t *testing.T) {
+	s, st, p, _, o, _, _, _ := controlledFixture(t)
+	got, err := s.Outcome(p.UserID, o.ID)
+	if err != nil || got.ControllerName != "Night agent" {
+		t.Fatalf("Outcome = %q, %v; want the connection's name", got.ControllerName, err)
+	}
+	if _, err = st.UpdateGafferOutcomeFor(p.UserID, o.ID, got.Revision, func(o *store.GafferOutcome) bool { *o = got; return true }); err != nil {
+		t.Fatal(err)
+	}
+	if saved, _ := pipelineA(t, st, p.UserID, o.ID); saved.ControllerName != "" {
+		t.Fatalf("saved ControllerName = %q, want none", saved.ControllerName)
+	}
+}

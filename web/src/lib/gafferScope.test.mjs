@@ -6,9 +6,12 @@ test('a session page carries its own identity into the chat', () => {
   assert.equal(gafferScope('s1', null), 's1')
 })
 
-test('general chat is only general for the session it was chosen on', () => {
-  assert.equal(gafferScope('s1', 's1'), '')
-  assert.equal(gafferScope('s2', 's1'), 's2')
+test('the reported path: a session action after general chat on another session carries that session', () => {
+  assert.equal(gafferScope('session-b', 'session-a'), 'session-b')
+})
+
+test('a deliberate general-chat choice stays general only on the session it was made on', () => {
+  assert.equal(gafferScope('session-a', 'session-a'), '')
 })
 
 test('no rendered session means general chat', () => {

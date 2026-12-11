@@ -395,6 +395,11 @@ try {
   await expect.poll(() => state.modelDefault).toEqual({ tool: 'opencode', model: '' })
   await expect(page.getByText('Cleared the default for opencode.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Make anthropic/claude-sonnet-4-5 the default for OpenCode', exact: true })).toBeVisible()
+  // A pane a little narrower than the toolbar's widest form must not squeeze the model's value to nothing: the keyboard
+  // hint gives way first, so the chosen model stays readable.
+  await page.setViewportSize({ width: 1300, height: 900 })
+  await expect(page.locator('.model-picker .value')).toBeVisible()
+  await page.setViewportSize({ width: 1360, height: 900 })
 
   // The skill picker: it fills the composer and never sends. Three groups, a filter, keyboard choice, the `/` trigger,
   // disabled rows, the 2,000 limit, an empty machine, a failed request with Retry, and a bottom sheet on a phone.

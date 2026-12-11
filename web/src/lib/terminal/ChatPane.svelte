@@ -1392,6 +1392,11 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  @container chat-pane (max-width: 760px) {
   .meta .lines, .meta .time { display: none; }
  }
+ /* The keyboard hint is wide enough to squeeze the model's value to nothing on its own, so it gives way before the
+    model does. The rest of the spare words go at 900px, where the toolbar also starts a second row. */
+ @container chat-pane (max-width: 1120px) {
+  .hint { display: none; }
+ }
  @container chat-pane (max-width: 900px) {
   /* A narrow pane drops the spare words first so the model and effort keep a usable target without a second row. */
   .hint, .star-word { display: none; }

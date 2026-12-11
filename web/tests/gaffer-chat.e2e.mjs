@@ -69,6 +69,7 @@ async function open(options={}){
    tool.state='ran';tool.result='The command was typed into the terminal.';return route.fulfill({json:turn})
   }
   if(parts[8]==='cancel'){f.box.cancel.push(parts[7]);return route.fulfill({json:{requested:true}})}
+  if(parts[6]==='goal'&&r.method()==='GET')return route.fulfill({json:{goal:null,pins:{providerId:view.conversation.providerId,providerRevision:1,model:view.conversation.model,contextRevision:1,workerRevision:1},allowed:true,setupAllowed:true,providerName:providers.find(p=>p.id===view.conversation.providerId)?.name,conversationRevision:view.conversation.revision}})
   if(r.method()==='PATCH'){const input=r.postDataJSON();f.box.patches.push(input);view.conversation={...view.conversation,providerId:input.providerId,model:input.model,revision:view.conversation.revision+1};return route.fulfill({json:view})}
   if(r.method()==='DELETE'){f.box.deletes.push(id);f.box.conversations.delete(view.conversation.sessionId);return route.fulfill({json:{removed:true}})}
   return route.fulfill({json:view})
@@ -182,6 +183,20 @@ try{
  await panel(scoped.page).getByLabel('Message Gaffer').fill('General draft')
  await chooseConversation(scoped,'session')
  await expect(panel(scoped.page).getByLabel('Message Gaffer')).toHaveValue('Draft for the first session')
+ // The reported bug: a general-chat choice on session A must not leave the chat general on session B.
+ await chooseConversation(scoped,'general')
+ await panel(scoped.page).getByRole('button',{name:'Close Gaffer',exact:true}).click()
+ await scoped.page.getByRole('button',{name:'Ask Gaffer',exact:true}).click()
+ await expect(panel(scoped.page).locator('.scope-title')).toContainText('General chat')
+ await scoped.page.getByRole('button',{name:/^Second session on/}).click()
+ await expect(panel(scoped.page).locator('.scope-title')).toHaveText('Second session')
+ await panel(scoped.page).getByRole('button',{name:'Chat options',exact:true}).click()
+ await scoped.page.getByRole('dialog',{name:'Chat options',exact:true}).getByRole('button',{name:'Look after this session',exact:true}).click()
+ await expect(scoped.page.getByRole('dialog',{name:'Look after this session',exact:true})).toBeVisible()
+ await scoped.page.keyboard.press('Escape')
+ await scoped.page.getByRole('button',{name:/^First session on/}).click()
+ await expect(panel(scoped.page).locator('.scope-title')).toContainText('General chat')
+ await chooseConversation(scoped,'session')
  await expect(panel(scoped.page)).not.toContainText('PRIVATE WORKER TRANSCRIPT')
  // A late response from session A must not replace session B, even while the panel stays open.
  scoped.box.lateScope=sessions[0].id

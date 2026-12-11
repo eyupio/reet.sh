@@ -38,6 +38,25 @@ test('a composition that ends without a final input is still corrected', async (
   assert.deepEqual(input.sent, ['\x7f\x7fhe'])
 })
 
+test('the composition-end fallback accounts for the longer word xterm sends first', async () => {
+  const input = bridge('teh')
+  input.compositionstart()
+  input.textarea.value = 'their'
+  input.compositionend()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const xtermTail = 'their'.slice('teh'.length)
+  assert.equal(apply('teh', xtermTail + input.sent.join('')), 'their')
+})
+
+test('a length-changing composition leaves only the corrected word', () => {
+  const input = bridge('teh')
+  input.compositionstart()
+  input.textarea.value = 'their'
+  input.input({ inputType: 'insertFromComposition', isComposing: false })
+  assert.deepEqual(input.sent, ['\x7f\x7fhe'])
+  assert.equal(apply('teh', input.sent.join('') + 'ir'), 'their')
+})
+
 test('a composition that only appends leaves the new text to xterm', () => {
   const input = bridge('abc')
   input.compositionstart()
@@ -60,6 +79,16 @@ test('a phone correction that deletes a word backspaces it', () => {
   input.textarea.value = 'hello '
   input.input({ inputType: 'deleteContentBackward', isComposing: false })
   assert.deepEqual(input.sent, ['\x7f\x7f\x7f\x7f\x7f'])
+})
+
+test('a word deletion on a phone counts the DEL xterm sends on keydown 229', () => {
+  const input = bridge('hello world')
+  input.keydown({ keyCode: 229 })
+  input.beforeinput({ isComposing: false })
+  input.textarea.value = 'hello '
+  input.input({ inputType: 'deleteContentBackward', isComposing: false })
+  assert.deepEqual(input.sent, ['\x7f\x7f\x7f\x7f'])
+  assert.equal(apply('hello world', '\x7f' + input.sent.join('')), 'hello ')
 })
 
 test('one Backspace is left to xterm, which already sent it', () => {

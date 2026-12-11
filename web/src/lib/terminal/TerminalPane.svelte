@@ -531,9 +531,11 @@
     }})
     const onBeforeInput=(event:Event)=>replacement?.beforeinput(event as InputEvent)
     const onReplacementInput=(event:Event)=>replacement?.input(event as InputEvent)
+    const onReplacementKeydown=(event:Event)=>replacement?.keydown(event as KeyboardEvent)
     const onCompositionStart=()=>replacement?.compositionstart()
     const onCompositionEnd=()=>replacement?.compositionend()
-    if(helper){helper.addEventListener('beforeinput',onBeforeInput,true);helper.addEventListener('input',onReplacementInput,true);helper.addEventListener('compositionstart',onCompositionStart,true);helper.addEventListener('compositionend',onCompositionEnd,true)}
+    // Bubble phase: xterm queues its own composition send here, and the fallback must run after that send.
+    if(helper){helper.addEventListener('beforeinput',onBeforeInput,true);helper.addEventListener('input',onReplacementInput,true);helper.addEventListener('keydown',onReplacementKeydown,true);helper.addEventListener('compositionstart',onCompositionStart,true);helper.addEventListener('compositionend',onCompositionEnd)}
     const stopScrolling=terminalScrolling(element,{
       enabled:()=>alive&&live&&!scrollbackOpen,
       mouseTracking:()=>term.modes.mouseTrackingMode!=='none',
@@ -618,7 +620,7 @@
     let dropped=false;const offline=()=>{dropped=true},online=()=>{if(dropped){dropped=false;connection?.reconnect()}else connection?.recover()},pageVisible=()=>{if(document.visibilityState!=='visible'){hiddenAt=performance.now();return}const now=performance.now(),hiddenFor=hiddenAt===null?0:now-hiddenAt;hiddenAt=null;resize();if(repaintOnReturn({hiddenFor,coarse:coarse.matches,sinceRepaint:now-repaintedAt}))redraw();connection?.recover()}
     window.addEventListener('online',online);window.addEventListener('offline',offline);document.addEventListener('visibilitychange',pageVisible)
     void connection.connect()
-    return ()=>{alive=false;stopScrolling();skillsLife?.abort();pendingCopy=null;staleUploads=null;for(const chip of uploads)chip.controller.abort();uploads=[];clearTimeout(selectionTimer);selectionTimer=undefined;element?.removeEventListener('paste',onPaste,true);if(helper){helper.removeEventListener('beforeinput',onBeforeInput,true);helper.removeEventListener('input',onReplacementInput,true);helper.removeEventListener('compositionstart',onCompositionStart,true);helper.removeEventListener('compositionend',onCompositionEnd,true)}searchResultsSub?.dispose();searchResultsSub=undefined;search?.dispose();search=undefined;fitTerminal=undefined;sizeSender=undefined;sender.dispose();connection?.dispose();connection=undefined;cancelAnimationFrame(frame);cancelAnimationFrame(clipFrame);sizes.disconnect();observer.disconnect();media.removeEventListener('change',theme);window.removeEventListener('online',online);window.removeEventListener('offline',offline);document.removeEventListener('visibilitychange',pageVisible);selection.dispose();input.dispose();binary.dispose();clipboard.dispose();links.dispose();applyTheme=undefined;term.dispose();terminal=undefined}
+    return ()=>{alive=false;stopScrolling();skillsLife?.abort();pendingCopy=null;staleUploads=null;for(const chip of uploads)chip.controller.abort();uploads=[];clearTimeout(selectionTimer);selectionTimer=undefined;element?.removeEventListener('paste',onPaste,true);if(helper){helper.removeEventListener('beforeinput',onBeforeInput,true);helper.removeEventListener('input',onReplacementInput,true);helper.removeEventListener('keydown',onReplacementKeydown,true);helper.removeEventListener('compositionstart',onCompositionStart,true);helper.removeEventListener('compositionend',onCompositionEnd)}searchResultsSub?.dispose();searchResultsSub=undefined;search?.dispose();search=undefined;fitTerminal=undefined;sizeSender=undefined;sender.dispose();connection?.dispose();connection=undefined;cancelAnimationFrame(frame);cancelAnimationFrame(clipFrame);sizes.disconnect();observer.disconnect();media.removeEventListener('change',theme);window.removeEventListener('online',online);window.removeEventListener('offline',offline);document.removeEventListener('visibilitychange',pageVisible);selection.dispose();input.dispose();binary.dispose();clipboard.dispose();links.dispose();applyTheme=undefined;term.dispose();terminal=undefined}
   })
 </script>
 

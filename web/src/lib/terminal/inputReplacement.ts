@@ -10,6 +10,7 @@ export function replacementFor(before: string, after: string): string {
 export interface TerminalReplacement {
   beforeinput(event: Pick<InputEvent, 'isComposing'>): void
   input(event: Pick<InputEvent, 'inputType' | 'isComposing'>): void
+  keydown(event: Pick<KeyboardEvent, 'keyCode'>): void
   compositionstart(): void
   compositionend(): void
 }
@@ -18,6 +19,7 @@ export interface TerminalReplacement {
 export function terminalReplacement({ textarea, send }: { textarea: HTMLTextAreaElement; send: (bytes: string) => void }): TerminalReplacement {
   let before = textarea.value
   let composing = false
+  let xtermDeletes = false
   return {
     beforeinput(event) {
       if (composing) return
@@ -26,6 +28,9 @@ export function terminalReplacement({ textarea, send }: { textarea: HTMLTextArea
     },
     input(event) {
       const after = textarea.value
+      // A 229 keydown makes xterm send one DEL of its own for the textarea shrink.
+      const xtermDel = xtermDeletes ? 1 : 0
+      xtermDeletes = false
       if (composing) {
         if (event.isComposing === true) return
         // xterm sends whatever follows the composition's start; send only the part that replaces the old text.
@@ -45,11 +50,17 @@ export function terminalReplacement({ textarea, send }: { textarea: HTMLTextArea
         const bytes = replacementFor(before, after)
         const removed = Array.from(before).length - Array.from(after).length
         before = after
-        // One code point is xterm's own Backspace; a longer deletion is a correction xterm sends only one DEL for.
-        if (removed > 1) send(bytes)
+        // One code point is xterm's own Backspace. A longer deletion needs each DEL, less the one xterm sends.
+        if (removed > 1) {
+          const correction = bytes.slice(xtermDel)
+          if (correction) send(correction)
+        }
         return
       }
       before = after
+    },
+    keydown(event) {
+      xtermDeletes = event.keyCode === 229
     },
     compositionstart() {
       composing = true

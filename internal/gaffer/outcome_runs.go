@@ -1478,18 +1478,24 @@ func (s *Service) verifyCriteria(uid int64, conversation string) []store.GafferC
 
 // followedStage is the pipeline whose stage in hand the conversation follows.
 func (s *Service) followedStage(uid int64, conversation string) (store.GafferOutcomeSession, bool) {
+	_, piece, ok := s.followedOutcome(uid, conversation)
+	return piece, ok
+}
+
+// followedOutcome is followedStage with the outcome the pipeline belongs to.
+func (s *Service) followedOutcome(uid int64, conversation string) (store.GafferOutcome, store.GafferOutcomeSession, bool) {
 	rows, err := s.store.GafferOutcomesFor(uid)
 	if err != nil {
-		return store.GafferOutcomeSession{}, false
+		return store.GafferOutcome{}, store.GafferOutcomeSession{}, false
 	}
 	for _, o := range rows {
 		for _, piece := range o.Sessions {
 			if piece.State == "following" && len(piece.Stages) > 0 && piece.ConversationID == conversation {
-				return piece, true
+				return o, piece, true
 			}
 		}
 	}
-	return store.GafferOutcomeSession{}, false
+	return store.GafferOutcome{}, store.GafferOutcomeSession{}, false
 }
 
 // stageHandedOver records that Gaffer's review found the stage in hand

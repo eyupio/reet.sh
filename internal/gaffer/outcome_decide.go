@@ -577,7 +577,8 @@ func stageYolo(o store.GafferOutcome, st store.GafferOutcomeStage) bool {
 
 // stageAutomation is whether Gaffer takes a stage's decisions: its own mode, else the outcome's.
 func stageAutomation(o store.GafferOutcome, st store.GafferOutcomeStage) bool {
-	return st.Mode == "yolo" || st.Mode == "" && o.Automation
+	// An outcome an agent controls is that agent's to decide, never Gaffer's.
+	return o.ControllerID == 0 && (st.Mode == "yolo" || st.Mode == "" && o.Automation)
 }
 
 // pieceYolo is stageYolo for the stage a pipeline has in hand, else the outcome's choice.

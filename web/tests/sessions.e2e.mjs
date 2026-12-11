@@ -1459,9 +1459,9 @@ try {
    // The card a Home row shows on hover says it too, in the line that names the agent.
    if (!phone) {
     await flight.locator('li[data-status]').filter({hasText:'Refactor the store layer'}).getByRole('link').hover()
-    await expect(page.locator('.session-card-pop .agent .iface')).toHaveText('Terminal')
+    await expect(page.locator('.glance .agent .iface')).toHaveText('Terminal')
     await flight.locator('li[data-status]').filter({hasText:'Chat about the store'}).getByRole('link').hover()
-    await expect(page.locator('.session-card-pop .agent .iface')).toHaveText('Chat')
+    await expect(page.locator('.glance .agent .iface')).toHaveText('Chat')
     await page.mouse.move(0, 0)
    }
    // The workspace's sessions panel, docked on a desktop and a drawer on a phone; its row's name says it too.

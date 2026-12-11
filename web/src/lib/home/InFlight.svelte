@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import InterfaceMark from '../sessions/InterfaceMark.svelte'
   import { toolName } from '../agentLaunch'
   import { modelLabel } from '../models'
@@ -10,6 +10,7 @@
   import SessionActions from '../sessions/SessionActions.svelte'
   import { FACTORY_SESSION_END_DEFAULT, factoryBadge, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
   import SessionHoverCard from '../terminal/SessionHoverCard.svelte'
+  import Glance from './Glance.svelte'
 
   // In flight: live sessions, and finished ones for a day, grouped by Project, Machine or State. Each row says the state word
   // and where it came from (R10): a terminal session reports no steps, so there is no progress bar. A row opens the session;
@@ -69,9 +70,20 @@
   const hostOf = (agentId: string) => hostLabel(agentId, machines)
   const lastKnown = (s: HomeSession) => offline.some(m => m.agentId === s.agentId)
   // The row's card on hover or keyboard focus, with the machine's last readings and the way in. The row stays the link.
-  let card = $state<{ item: HomeSession; x: number; y: number } | null>(null)
-  function showCard(el: HTMLElement, item: HomeSession) { if (!matchMedia('(hover: hover)').matches) return; const box = el.getBoundingClientRect(), width = 336, height = 290; card = { item, x: Math.min(Math.max(8, box.right + 10), Math.max(8, innerWidth - width - 8)), y: Math.min(Math.max(8, box.top - 8), Math.max(8, innerHeight - height - 8)) } }
-  function hideCard() { card = null }
+  // The card is a child of the row's item so Tab reaches its controls; a short delay bridges the gap between them.
+  let card = $state<{ item: HomeSession; anchor: HTMLElement } | null>(null)
+  let closing: ReturnType<typeof setTimeout> | undefined
+  const keep = () => { clearTimeout(closing) }
+  function showCard(el: HTMLElement, item: HomeSession, hover = false) {
+    if (hover && !matchMedia('(hover: hover)').matches) return
+    keep()
+    card = { item, anchor: el.closest('li') ?? el }
+  }
+  function hideCard(el?: HTMLElement) {
+    keep()
+    closing = setTimeout(() => { if (!el || !el.contains(document.activeElement)) card = null }, 150)
+  }
+  onDestroy(keep)
 </script>
 
 <section class="flight" aria-labelledby={`${id}-title`}>
@@ -104,9 +116,10 @@
               {@const status = sessionStatus(s)}
               {@const held = heldWork(s)}
               {@const owner = owners.get(s.id)}
-              <li data-status={status} data-stopped={stoppedWaiting(s) ? '' : undefined} class:expanded={expanded.includes(s.id)}>
+              <li data-status={status} data-stopped={stoppedWaiting(s) ? '' : undefined} class:expanded={expanded.includes(s.id)}
+                onmouseleave={event => hideCard(event.currentTarget)} onfocusout={event => { if (event.relatedTarget) hideCard(event.currentTarget) }}>
                 <div class="summary">
-                <a class="row" href={sessionHref(s)} onmouseenter={(event) => showCard(event.currentTarget, s)} onmouseleave={hideCard} onfocus={(event) => showCard(event.currentTarget, s)} onblur={hideCard}
+                <a class="row" href={sessionHref(s)} onmouseenter={(event) => showCard(event.currentTarget, s, true)} onfocus={(event) => showCard(event.currentTarget, s)}
                   oncontextmenu={(event) => { hideCard(); void actions?.openMenu(event, s) }}
                   onkeydown={(event) => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { hideCard(); void actions?.openMenu(event, s) } }}>
                   {#if status === 'finished' && !stoppedWaiting(s)}<span class="status-tick" aria-hidden="true"></span>{:else if held}<span class="status-ring" aria-hidden="true"></span>{:else if stoppedWaiting(s)}<span class="status-mark" aria-hidden="true"></span>{:else}<span class="dot" aria-hidden="true"></span>{/if}
@@ -131,6 +144,12 @@
                   <p>{word.source}{lastKnown(s) ? ' · last known' : ''} · Changed {shortAge(Math.max(0, now - s.updatedAt))} ago</p>
                   <a href={sessionHref(s)}>Open session →</a>
                 </div>
+                {#if card && card.item.id === s.id}
+                  <Glance anchor={card.anchor} onkeep={keep} onclose={() => (card = null)}>
+                    <SessionHoverCard session={s} host={hostOf(s.agentId)} project={owners.get(s.id)?.name} colour={s.projectId ? projectColours.get(s.projectId) ?? '' : ''} health={machines.find(m => m.agentId === s.agentId)} caps={terminals.find(m => m.agentId === s.agentId)?.capabilities} serverNow={now} href={sessionHref(s)}
+                      onactions={event => void actions?.openMenu(event, s)} onchanged={onchanged}/>
+                  </Glance>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -144,15 +163,10 @@
     </div>{/if}
   {/if}
 </section>
-{#if card}
-  {@const tip = card}
-  <div class="session-card-pop" style={`left:${tip.x}px;top:${tip.y}px`}><SessionHoverCard session={tip.item} host={hostOf(tip.item.agentId)} project={owners.get(tip.item.id)?.name} colour={tip.item.projectId ? projectColours.get(tip.item.projectId) : ''} health={machines.find(m => m.agentId === tip.item.agentId)} serverNow={now} href={sessionHref(tip.item)} /></div>
-{/if}
 <SessionActions bind:this={actions} {machines} offline={offlineIds} {terminals} {removeDefault} {factorySessionEndDefault} {onsignedout} {onchanged} {onnotice} />
 
 <style>
   .flight { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-  .session-card-pop { position: fixed; z-index: 60; pointer-events: none; }
   header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   h2 { margin: 0; flex-grow: 1; font: 600 16px/1.3 var(--sans); }
   .group-by { display: flex; align-items: center; gap: 10px; font-size: 14px; margin-left: auto; }

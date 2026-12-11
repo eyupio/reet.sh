@@ -26,7 +26,7 @@
   const hasQuestion = $derived(!!card.question || card.reasons.includes('question'))
   const hasApproval = $derived(!!card.approval || card.reasons.includes('approval'))
   const asking = $derived(!!card.question && !card.approval)
-  const chip = $derived(goal ? 'Gaffer' : card.kind === 'failed' ? 'Failed' : card.kind === 'review' ? 'To review' : card.kind === 'finished' ? 'Finished' : card.kind === 'stopped' ? 'Stopped waiting' : hasApproval ? 'Approval' : hasQuestion ? 'Question' : 'Waiting')
+  const chip = $derived(goal ? goal.chip ?? 'Gaffer' : card.kind === 'failed' ? 'Failed' : card.kind === 'review' ? 'To review' : card.kind === 'finished' ? 'Finished' : card.kind === 'stopped' ? 'Stopped waiting' : hasApproval ? 'Approval' : hasQuestion ? 'Question' : 'Waiting')
   // Only the kinds that ask something of the person use the accent tone.
   const tone = $derived(card.kind === 'failed' ? 'bad' : goal || hasApproval || hasQuestion ? 'you' : 'plain')
 
@@ -58,7 +58,7 @@
 </script>
 
 {#snippet sentence()}
-  {#if goal}<p class="said">Gaffer’s goal needs you.{#if goal.reason}{' '}<Sentence text={goal.reason} />{/if}</p>
+  {#if goal}<p class="said">{#if !goal.chip}Gaffer’s goal needs you.{/if}{#if goal.reason}{#if !goal.chip}{' '}{/if}<Sentence text={goal.reason} />{/if}</p>{#if goal.evidence}<p class="note">{goal.evidence}</p>{/if}
   {:else}
   {#if card.approval}<Approval sessionId={card.sessionId} approval={card.approval} {onanswered} />
   {/if}

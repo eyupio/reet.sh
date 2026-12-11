@@ -17,6 +17,7 @@ source = point(source, '../home', homeUrl)
 source = point(source, '../factory/factoryList', listUrl)
 source = point(source, './homeWaiting', waitingUrl)
 source = point(source, './deskSessions', dataUrl(compile('./deskSessions.ts')))
+source = point(source, '../factory/stops', dataUrl(point(compile('../factory/stops.ts'), '../time', dataUrl(compile('../time.ts')))))
 const { whatWaits } = await import(dataUrl(source))
 
 const NOW = 1_800_000_000_000
@@ -101,4 +102,46 @@ test('the new-skills entry names one skill, or how many machines', () => {
   assert.equal(whatWaits([], NOW, new Map(), [], [], [], undefined, spread).entries[0].text, '2 new skills on 2 machines')
   assert.deepEqual(whatWaits([], NOW, new Map(), [], [], [], undefined, []).entries, [])
   assert.deepEqual(whatWaits([], NOW, new Map(), [], [], []).entries, [])
+})
+
+// A structured session whose last instruction to the worker has a receipt: only an unconfirmed, blocked or removed one
+// needs the person, and then Home says which, what it rests on, and that nothing is sent again.
+const receipt = (state, over = {}) => ({ id: 'd1', sessionId: 's1', queueId: 'q1', text: 'Raise the PR and fix its checks.', state, revision: 1, grantRevision: 1, createdAt: NOW - 12 * MIN, ...over })
+const withReceipt = (state, over = {}) => goalRow('c1', { delivery: receipt(state), attention: state !== 'sent' && state !== 'queued', reason: '', session: { id: 's1', agentId: 'a1', title: 'Billing export', state: 'running' }, ...over }, { sessionId: 's1', state: 'active', pendingId: 'd1' })
+
+test('an unconfirmed worker instruction is one Gaffer entry that says why, from the saved receipt', () => {
+  const { entries } = run([session('s1')], [], [withReceipt('uncertain')])
+  assert.deepEqual(entries.map(e => e.id), ['gaffer:c1'])
+  assert.match(entries[0].goal.reason, /not confirmed/)
+  assert.match(entries[0].goal.reason, /not be sent again/)
+  assert.equal(entries[0].goal.chip, 'Unconfirmed')
+  assert.equal(entries[0].goal.evidence, 'Evidence: the controller’s saved receipt, queued 12 min ago. The worker has not confirmed it.')
+})
+
+test('a blocked or removed instruction says it was not sent', () => {
+  assert.match(run([session('s1')], [], [withReceipt('blocked')]).entries[0].goal.reason, /was not sent/)
+  assert.match(run([session('s1')], [], [withReceipt('removed')]).entries[0].goal.reason, /removed before the worker took it/)
+})
+
+test('a queued or accepted instruction is not a stop, and accepted is not shown as done', () => {
+  for (const state of ['queued', 'sent']) assert.deepEqual(run([session('s1')], [], [withReceipt(state)]).entries, [], state)
+})
+
+test('a reason the controller already gave is kept as it is', () => {
+  const { entries } = run([session('s1')], [], [withReceipt('uncertain', { reason: 'The last instruction’s receipt is unavailable. Check the working conversation before continuing.' })])
+  assert.equal(entries[0].goal.reason, 'The last instruction’s receipt is unavailable. Check the working conversation before continuing.')
+  assert.equal(entries[0].goal.evidence, undefined)
+})
+
+test('a Factory stage at its usage limit is one item, whatever else names its session', () => {
+  const stage = { kind: 'code', tool: 'opencode', state: 'running', nextUsageBackup: 'OpenCode (paid/backup)', nextUsageBackupState: 'available' }
+  const record = outcome('o1', [piece('k', { conversationId: 'c1', sessionId: 's1', stages: [stage] })])
+  const row = goalRow('c1', { workerUsageLimited: true, workerUsageLimitedAt: NOW - 7 * MIN, reason: 'The working model reached its usage or credit limit.', session: { id: 's1', agentId: 'a1', title: 'Pipe', state: 'running' } }, { sessionId: 's1', state: 'needs_user' })
+  const sessions = [waitingOn('s1')]
+  for (const desks of [undefined, [desk('d1', ['s1'])]]) {
+    const { entries } = runOn(sessions, desks, [record], [row])
+    assert.deepEqual(entries.map(e => e.id), ['o1.k'])
+    assert.equal(entries[0].item.chip, 'Usage limit')
+    assert.deepEqual(entries[0].item.need.choices.map(c => c.id), ['backup', 'replace-worker'])
+  }
 })

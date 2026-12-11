@@ -530,6 +530,18 @@ pipeline keeps its history. If another model had already taken over on the stage
 which agent the stage started on. It says whether no backup is saved for the stage or none is left. The detail adds
 how much of that agent's plan is left and when it resets, when the machine reports it.
 
+Under that sentence an **Evidence** line says where the stop was read from and how long ago: the worker's own status
+report, with its time, or "not verified" when the report carries none. It also says whether the backup is known to
+exist: "The backup is …" only when the stage's machine lists the backup's agent as set up there (this says nothing
+about what its plan has left), "The saved backup is …" with "Backup availability not verified" when the machine could
+not be asked, and, when the machine lacks the agent, that it will not be tried, with **Choose another model** as the
+only action. Nothing is ever started in place of a backup that cannot run.
+
+Both buttons check again when you press them. If the worker has been written to since and is working again, if the
+stage has moved on to another session, or if the backup cannot be started, the pipeline says so, nothing is started and
+the stopped session is left as it was. A second press on the same card never starts a second session. A worker that is
+waiting for an approval shows its approval first; the recovery is only suggested once it asks for nothing.
+
 The item on Home and in the Factory list has both as buttons, **Continue with the backup** filled and **Choose another
 model…** beside it, so you can act without opening the detail. With no backup left only **Choose another model**
 remains, as the filled button.

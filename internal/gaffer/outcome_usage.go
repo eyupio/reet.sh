@@ -80,6 +80,11 @@ func (s *Service) withAgentUsage(uid int64, o store.GafferOutcome) store.GafferO
 		if at >= len(piece.Stages) || piece.Stages[at].State == "done" {
 			continue
 		}
+		if piece.State == "following" && piece.Stages[at].NextUsageBackup != "" {
+			if backup := nextUsageBackup(piece.Stages[at]); backup != nil {
+				piece.Stages[at].NextUsageBackupState = s.backupState(uid, o.AgentID, *backup)
+			}
+		}
 		if piece.SessionID != "" && (piece.State == "following" || piece.State == "delivery_review" || piece.State == "ready_to_merge") {
 			// What the session last reported doing, so the page can tell a
 			// busy agent from one that has gone quiet.

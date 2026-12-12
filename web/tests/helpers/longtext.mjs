@@ -162,7 +162,7 @@ export async function installApi(page, { status = null, extra = {} } = {}) {
     if (path === '/api/v2/admin/tickets') return json({ tickets, counts: { open: 1, waiting: 0, closed: 1 } })
     if (/^\/api\/v2\/admin\/tickets\/\d+$/.test(path)) return json(ticketDetail)
     if (path === '/api/v2/tokens' && method === 'GET') return json({ tokens: [{ id: 1, name: 'laptop scanner', createdAt: now - DAY, lastUsedAt: now }, { id: 2, name: 'ci_pipeline_token_for_the_build_server', createdAt: now - DAY }] })
-    if (path === '/api/v2/mcp') return json({ enabled: true, browserEnabled: true, browserScope: 'read', canWrite: true, endpoint: 'https://reet.example.test/api/v2/mcp', connections: [{ id: 1, name: 'Claude Desktop', scope: 'write', enabled: true, kind: 'oauth', createdAt: now - DAY, expiresAt: now + 30 * DAY, lastUsedAt: now }] })
+    if (path === '/api/v2/mcp') return json({ factory: { approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false }, enabled: true, browserEnabled: true, browserScope: 'read', canWrite: true, endpoint: 'https://reet.example.test/api/v2/mcp', connections: [{ id: 1, name: 'Claude Desktop', scope: 'write', enabled: true, kind: 'oauth', createdAt: now - DAY, expiresAt: now + 30 * DAY, lastUsedAt: now }] })
     if (path === '/api/v2/mcp/connections') return json({ connections: [] })
     if (path === '/api/v2/mcp/browser/tools') return json({ tools: [] })
     if (path === '/api/v2/mcp/authorization') return json({ clientName: 'Claude Desktop', callbackHost: 'localhost:33418', scope: 'write', enabled: true, canWrite: true, account: 'sam@example.test' })

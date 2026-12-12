@@ -858,7 +858,7 @@ export async function rotateMCPConnection(id: number): Promise<{ connection: MCP
   return (await req(`/api/v2/mcp/connections/${id}/rotate`, { method: 'POST', body: '{}' })).json()
 }
 /** The page's test button: the server's own answer for this account, not a stored client secret. */
-export type MCPTestResult = { ok: boolean; message: string; toolCount: number }
+export type MCPTestResult = { ok: boolean; message: string }
 export async function testMCPConnection(): Promise<MCPTestResult> {
   return (await req('/api/v2/mcp/test', { method: 'POST', body: '{}' })).json()
 }

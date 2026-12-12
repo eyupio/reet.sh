@@ -33,7 +33,7 @@ const makeState = () => {
         }
         return access()
       },
-      '/api/v2/mcp/test': () => ({ ok: true, message: 'Connection works. 12 tools available.', toolCount: 12 }),
+      '/api/v2/mcp/test': () => ({ ok: true, message: 'Connection works. 12 tools available.' }),
       '/api/v2/mcp/connections/1': request => {
         const body = request.postDataJSON()
         state.sent.push(body)

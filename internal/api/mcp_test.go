@@ -658,10 +658,10 @@ func TestMCPTestConnectionAndLastClient(t *testing.T) {
 	ts, st, browser, uid := mcpAccounts(t)
 	token, _ := mcpManual(t, browser, ts, "read")
 	result := mcpJSON(t, browser, ts, "POST", "/api/v2/mcp/test", map[string]any{}, 200)
-	if result["ok"] != true || int(result["toolCount"].(float64)) < 1 {
+	if result["ok"] != true {
 		t.Fatalf("test result: %+v", result)
 	}
-	if message, _ := result["message"].(string); !strings.Contains(message, "tools available") {
+	if message, _ := result["message"].(string); !strings.Contains(message, "Connection works.") || !strings.Contains(message, "tools available") {
 		t.Fatalf("test message: %q", message)
 	}
 	list, err := st.MCPConnections(uid)

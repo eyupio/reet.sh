@@ -249,9 +249,8 @@ func (s *server) mcpSettings(w http.ResponseWriter, r *http.Request) {
 // MCPTestResult is the answer the page's test button shows: whether the server answered this account, in plain
 // words, and how many tools a read only connection would have.
 type MCPTestResult struct {
-	Ok        bool   `json:"ok"`
-	Message   string `json:"message"`
-	ToolCount int    `json:"toolCount"`
+	Ok      bool   `json:"ok"`
+	Message string `json:"message"`
 }
 
 // mcpTest checks the server for the signed-in account. It makes no credential and no row: the access it uses is a
@@ -265,14 +264,14 @@ func (s *server) mcpTest(w http.ResponseWriter, r *http.Request) {
 	access := mcpAccess{User: s.currentUser(r), Connection: store.MCPConnection{Name: "Connection test", Kind: "browser", Scope: "read"}}
 	toolCount := len(mcpToolsFor(access))
 	if !enabled {
-		writeJSON(w, 200, MCPTestResult{Message: "MCP access is paused. Turn it on above and try again.", ToolCount: toolCount})
+		writeJSON(w, 200, MCPTestResult{Message: "MCP access is paused. Turn it on above and try again."})
 		return
 	}
 	if _, err := s.mcpGet(r.Context(), s.mcpAPI, access, s.oauthBase(r), "/api/skills", url.Values{"limit": {"1"}, "library": {"1"}}); err != nil {
-		writeJSON(w, 200, MCPTestResult{Message: "The MCP server did not answer. Try again in a moment.", ToolCount: toolCount})
+		writeJSON(w, 200, MCPTestResult{Message: "The MCP server did not answer. Try again in a moment."})
 		return
 	}
-	writeJSON(w, 200, MCPTestResult{Ok: true, Message: fmt.Sprintf("Connection works. %d tools available.", toolCount), ToolCount: toolCount})
+	writeJSON(w, 200, MCPTestResult{Ok: true, Message: fmt.Sprintf("Connection works. %d tools available.", toolCount)})
 }
 
 func mcpExpiry(days int) (int64, error) {

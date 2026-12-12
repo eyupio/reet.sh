@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
 )
@@ -40,4 +41,94 @@ func (s *server) saveCoreSkills(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+func (s *server) requestCoreAdd(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if machineAuthenticated(r) {
+		writeErr(w, http.StatusForbidden, "Open the machine review to confirm an addition.")
+		return
+	}
+	var in struct {
+		AgentID string `json:"agentId"`
+		store.CoreAddRequest
+	}
+	if !importDecode(w, r, 4096, &in) {
+		return
+	}
+	out, err := s.st.RequestCoreAddFor(s.uid(r), in.AgentID, in.CoreAddRequest, time.Now())
+	switch {
+	case errors.Is(err, store.ErrRemoteNotFound):
+		writeErr(w, 404, "Machine not found.")
+	case errors.Is(err, store.ErrCoreAddChanged), errors.Is(err, store.ErrCoreAddBusy), errors.Is(err, store.ErrCoreSkillSelection):
+		writeErr(w, 409, err.Error())
+	case err != nil:
+		writeErr(w, 500, "Could not request this addition.")
+	default:
+		writeJSON(w, 202, out)
+	}
+}
+
+func (s *server) coreAddReceipt(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	out, err := s.st.CoreAddReceiptFor(s.uid(r), r.URL.Query().Get("agentId"), time.Now())
+	if err != nil {
+		writeErr(w, 500, "Could not load the addition receipt.")
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *server) claimCoreAdd(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	a, ok := s.agentIdentity(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		ID string `json:"id"`
+	}
+	if !decodeAgentJSON(w, r, 1024, &in, "Invalid addition request.") {
+		return
+	}
+	out, err := s.st.ClaimCoreAddFor(s.uid(r), a.ID, in.ID, time.Now())
+	if err != nil {
+		writeErr(w, 500, "Could not read the approved skill copy.")
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *server) finishCoreAdd(w http.ResponseWriter, r *http.Request) {
+	a, ok := s.agentIdentity(w, r)
+	if !ok {
+		return
+	}
+	var in struct{ ID, State string }
+	if !decodeAgentJSON(w, r, 1024, &in, "Invalid addition receipt.") {
+		return
+	}
+	if err := s.st.FinishCoreAddFor(s.uid(r), a.ID, in.ID, in.State); err != nil {
+		writeErr(w, 409, "Could not record this addition receipt.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) validateCoreAdd(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	a, ok := s.agentIdentity(w, r)
+	if !ok {
+		return
+	}
+	var in struct{ ID string }
+	if !decodeAgentJSON(w, r, 1024, &in, "Invalid addition request.") {
+		return
+	}
+	valid, err := s.st.ValidateCoreAddFor(s.uid(r), a.ID, in.ID, time.Now())
+	if err != nil {
+		writeErr(w, 500, "Could not verify this addition.")
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"valid": valid})
 }

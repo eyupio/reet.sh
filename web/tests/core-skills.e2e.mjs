@@ -18,6 +18,7 @@ try {
       item,name,head:current,revisions:[{id:current,savedAt:now},{id:older,savedAt:now-86400000}]
     }]}
     let conflict = false, staleReport = false
+    let addition = null
     const requests = [], readTargets = []
     const {page,context,errors} = await openWorkspace(browser,{
       width,theme,touch:width<500,sync,
@@ -29,6 +30,13 @@ try {
           if (conflict || body.expected !== saved.version) return {status:409,json:{error:'Changed'}}
           saved = {...saved,version:saved.version+1,members:body.members.map(m => ({...m,name}))}
           return {status:204,json:{}}
+        },
+        '/api/v2/sync/skills/core-add': r => {
+          if (r.method() === 'GET') return {status:200,json:addition}
+          const body = r.postDataJSON()
+          if (staleReport || body.revision !== older) return {status:409,json:{error:'The preview changed.'}}
+          addition = {id:'test-receipt',name,revision:older,state:'waiting'}
+          return {status:202,json:addition}
         },
         '/api/v2/sync/skills/compare': r => {
           readTargets.push(new URL(r.url()).searchParams.get('agentId'))
@@ -108,6 +116,26 @@ try {
       await expect(preview.getByText(/without a complete, recent scan/)).toBeVisible()
       await expect(actions).toHaveCount(0)
       expect(requests).toHaveLength(viewer?0:2)
+      await expect(preview.getByRole('button',{name:'Confirm addition'})).toHaveCount(0)
+      if (!viewer) {
+        staleReport = false
+        await card.getByRole('button',{name:'Refresh comparison'}).click()
+        const confirm = preview.getByRole('button',{name:'Confirm addition'})
+        await expect(confirm).toBeDisabled()
+        await preview.getByRole('combobox',{name:'Choose one skill to add'}).selectOption(name)
+        await expect(preview.getByText(/only if it is still free/)).toBeVisible()
+        expect(requests).toHaveLength(2)
+        if (width<500) expect((await confirm.boundingBox()).height).toBeGreaterThanOrEqual(44)
+        if (shots) await preview.screenshot({path:shots+'/core-add-'+width+'-'+theme+'.png'})
+        await confirm.click()
+        const receipt = preview.getByRole('status')
+        await expect(receipt).toContainText('Waiting for this machine')
+        await expect(receipt).toBeFocused()
+        expect(requests[2]).toEqual(['POST','/api/v2/sync/skills/core-add',{agentId:'laptop-id',name,revision:older,version:saved.version,reportedAt:now}])
+        addition.state = 'occupied'
+        await expect(receipt).toContainText('Skipped.', {timeout:8000})
+        expect(requests).toHaveLength(3)
+      }
       expect(errors).toEqual([])
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
     } finally { await context.close() }

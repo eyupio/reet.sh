@@ -37,92 +37,97 @@ type SharedSkillMatch struct {
 // enrolment. Project and other agent folders cannot prove the shared copy
 // exists. An absent, duplicate or superseded inventory cannot prove absence.
 func (s *Store) CompareSharedSkillFilesFor(uid int64, agent string, at time.Time) (SharedSkillComparison, error) {
-	out := SharedSkillComparison{State: "not_reported", Skills: []SharedSkillMatch{}}
-	out.Preview = FirstSkillSyncPreview{Folder: sharedSkillFolder, Entries: []FirstSkillSyncEntry{}}
+	var out SharedSkillComparison
 	err := s.withReadTx(func(tx *sql.Tx) error {
-		var raw, blocked string
-		var mode SkillPolicy
-		var locked bool
-		var observedRevision, inventoryRevision, lastSeen int64
-		var protocol int
-		var paused, observedComplete, inventoryComplete, hasReport bool
-		err := tx.QueryRow(`
-		SELECT a.host, a.last_seen, a.skills_protocol, (r.agent_id IS NOT NULL), COALESCE(r.blocked,''),
-			a.paused, a.skill_policy, COALESCE(json_extract(c.capabilities,'$.locked'),0), COALESCE(o.inventory_revision,0), COALESCE(sc.inventory_revision,0),
-			COALESCE(o.complete,0), COALESCE(sc.complete,0), COALESCE(o.received_at,0), COALESCE(o.skills,'[]')
-		FROM sync_agents a
-		LEFT JOIN remote_agent_capabilities c ON c.agent_id=a.id AND c.user_id=a.user_id
-		LEFT JOIN machine_skill_reports r ON r.user_id=a.user_id AND r.agent_id=a.id
-		LEFT JOIN content_observation_scopes o ON o.agent_id=a.id AND o.user_id=a.user_id AND o.agent='agents' AND o.project=''
-		LEFT JOIN environment_scans sc ON sc.env_id=(
-			SELECT CASE WHEN COUNT(*)=1 THEN MIN(e.id) END FROM environments e
-			WHERE e.user_id=a.user_id AND e.host=a.host COLLATE NOCASE AND e.agent='agents' AND e.project=''
-		)
-		WHERE a.user_id=? AND a.id=?`, uid, agent).Scan(&out.Preview.Machine, &lastSeen, &protocol, &hasReport, &blocked, &paused, &mode, &locked, &observedRevision, &inventoryRevision,
-			&observedComplete, &inventoryComplete, &out.ReportedAt, &raw)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrRemoteNotFound
+		return compareSharedSkillFiles(tx, uid, agent, at, &out)
+	})
+	return out, err
+}
+
+func compareSharedSkillFiles(tx *sql.Tx, uid int64, agent string, at time.Time, out *SharedSkillComparison) error {
+	*out = SharedSkillComparison{State: "not_reported", Skills: []SharedSkillMatch{}}
+	out.Preview = FirstSkillSyncPreview{Folder: sharedSkillFolder, Entries: []FirstSkillSyncEntry{}}
+	var raw, blocked string
+	var mode SkillPolicy
+	var locked bool
+	var observedRevision, inventoryRevision, lastSeen int64
+	var protocol int
+	var paused, observedComplete, inventoryComplete, hasReport bool
+	err := tx.QueryRow(`
+	SELECT a.host, a.last_seen, a.skills_protocol, (r.agent_id IS NOT NULL), COALESCE(r.blocked,''),
+		a.paused, a.skill_policy, COALESCE(json_extract(c.capabilities,'$.locked'),0), COALESCE(o.inventory_revision,0), COALESCE(sc.inventory_revision,0),
+		COALESCE(o.complete,0), COALESCE(sc.complete,0), COALESCE(o.received_at,0), COALESCE(o.skills,'[]')
+	FROM sync_agents a
+	LEFT JOIN remote_agent_capabilities c ON c.agent_id=a.id AND c.user_id=a.user_id
+	LEFT JOIN machine_skill_reports r ON r.user_id=a.user_id AND r.agent_id=a.id
+	LEFT JOIN content_observation_scopes o ON o.agent_id=a.id AND o.user_id=a.user_id AND o.agent='agents' AND o.project=''
+	LEFT JOIN environment_scans sc ON sc.env_id=(
+		SELECT CASE WHEN COUNT(*)=1 THEN MIN(e.id) END FROM environments e
+		WHERE e.user_id=a.user_id AND e.host=a.host COLLATE NOCASE AND e.agent='agents' AND e.project=''
+	)
+	WHERE a.user_id=? AND a.id=?`, uid, agent).Scan(&out.Preview.Machine, &lastSeen, &protocol, &hasReport, &blocked, &paused, &mode, &locked, &observedRevision, &inventoryRevision,
+		&observedComplete, &inventoryComplete, &out.ReportedAt, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrRemoteNotFound
+	}
+	if err != nil {
+		return err
+	}
+	out.Preview.Access = skillPreviewAccess(at, lastSeen, paused, protocol, hasReport, blocked)
+	core, err := readCoreSkills(tx, uid)
+	if err != nil {
+		return err
+	}
+	access := out.Preview.Access
+	if locked && access != "offline" && access != "paused" {
+		access = "locked"
+	} else if access == "unknown" && mode != SkillPolicyLegacy && !hasReport {
+		// A non-legacy connector can send inventories without a sync receipt.
+		access = "inventory-only"
+	}
+	out.Core = CoreSkillPreview{Access: access, Version: core.Version, Count: len(core.Members), Entries: []FirstSkillSyncEntry{}}
+	switch {
+	case paused:
+		out.State = "paused"
+	case out.ReportedAt == 0 || observedRevision == 0 || observedRevision != inventoryRevision:
+		out.ReportedAt = 0
+	case at.UnixMilli()-out.ReportedAt > contentobs.FreshMillis:
+		out.State = "stale"
+	case !observedComplete || !inventoryComplete:
+		out.State = "incomplete"
+	default:
+		var observed []contentobs.Skill
+		if err := json.Unmarshal([]byte(raw), &observed); err != nil {
+			return err
 		}
+		desired, err := desiredSkills(tx, uid, at)
 		if err != nil {
 			return err
 		}
-		out.Preview.Access = skillPreviewAccess(at, lastSeen, paused, protocol, hasReport, blocked)
-		core, err := readCoreSkills(tx, uid)
-		if err != nil {
-			return err
-		}
-		access := out.Preview.Access
-		if locked && access != "offline" && access != "paused" {
-			access = "locked"
-		} else if access == "unknown" && mode != SkillPolicyLegacy && !hasReport {
-			// A non-legacy connector can send inventories without a sync receipt.
-			access = "inventory-only"
-		}
-		out.Core = CoreSkillPreview{Access: access, Version: core.Version, Count: len(core.Members), Entries: []FirstSkillSyncEntry{}}
-		switch {
-		case paused:
-			out.State = "paused"
-		case out.ReportedAt == 0 || observedRevision == 0 || observedRevision != inventoryRevision:
-			out.ReportedAt = 0
-		case at.UnixMilli()-out.ReportedAt > contentobs.FreshMillis:
-			out.State = "stale"
-		case !observedComplete || !inventoryComplete:
-			out.State = "incomplete"
-		default:
-			var observed []contentobs.Skill
-			if err := json.Unmarshal([]byte(raw), &observed); err != nil {
-				return err
-			}
-			desired, err := desiredSkills(tx, uid, at)
+		out.State, out.Skills = "compared", compareSharedSkills(desired.Active, observed)
+		out.Preview.Entries = firstSkillSyncEntries(out.Skills, desired.Active, out.Preview.Access)
+		if len(core.Members) > 0 {
+			want, err := coreSkillDesired(tx, uid, core)
 			if err != nil {
 				return err
 			}
-			out.State, out.Skills = "compared", compareSharedSkills(desired.Active, observed)
-			out.Preview.Entries = firstSkillSyncEntries(out.Skills, desired.Active, out.Preview.Access)
-			if len(core.Members) > 0 {
-				want, err := coreSkillDesired(tx, uid, core)
-				if err != nil {
-					return err
-				}
-				out.Core.Entries = firstSkillSyncEntries(compareSharedSkills(want, observed), want, access)
-				// Even a conflicted or missing source keeps the exact chosen revision visible.
-				revisions := make(map[string]string, len(core.Members))
-				for _, member := range core.Members {
-					revisions[member.Name] = member.Revision
-				}
-				for i := range out.Core.Entries {
-					e := &out.Core.Entries[i]
-					if rev := revisions[e.Name]; rev != "" {
-						e.Revision = rev
-					} else {
-						e.Action = "leave"
-					}
+			out.Core.Entries = firstSkillSyncEntries(compareSharedSkills(want, observed), want, access)
+			// Even a conflicted or missing source keeps the exact chosen revision visible.
+			revisions := make(map[string]string, len(core.Members))
+			for _, member := range core.Members {
+				revisions[member.Name] = member.Revision
+			}
+			for i := range out.Core.Entries {
+				e := &out.Core.Entries[i]
+				if rev := revisions[e.Name]; rev != "" {
+					e.Revision = rev
+				} else {
+					e.Action = "leave"
 				}
 			}
 		}
-		return nil
-	})
-	return out, err
+	}
+	return nil
 }
 
 // The library's canonical identity finds candidates, not evidence of equality.

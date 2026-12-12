@@ -44,3 +44,9 @@ physical device test.
 CI follow-up: align browser assertions for Keep, history restore preview and
 the Sync summary with the Existing sync wording. Keep the checks for exact
 hosts, focus, posted actions and paused machines intact.
+
+A reviewed backup can append a revision to an archived private machine copy.
+The source enrolment and the chosen revision still need to match at save. A
+destination that is restored, published or no longer private is refused. A new
+copy cannot silently update an existing library item. Non-legacy captures do
+not introduce library removals.

@@ -29,7 +29,7 @@ type MachineSkillImport struct {
 
 // SaveMachineSkillImportFor is an import authorised by the machine's own secret alone, so it may add only to a bundle that
 // enrolment started. An import a person reviewed and approved in the browser (CommitRemoteImportFor) is authorised by that
-// approval and may add to any of their bundles.
+// approval and the remote import’s destination policy.
 func (s *Store) SaveMachineSkillImportFor(uid int64, enrollment string, in MachineSkillImport) (PrivateSkillResult, error) {
 	return s.saveMachineSkillImportFor(uid, enrollment, in, in.BundleID == "", machineStartedBundle(uid, enrollment, in.BundleID), nil)
 }
@@ -95,7 +95,11 @@ func (s *Store) saveMachineSkillImportFor(uid int64, enrollment string, in Machi
 		if err := refuseSecondSkillName(tx, uid, result); err != nil {
 			return err
 		}
-		if err := machineCopyLandedTx(tx, uid, enrollment, in.Agent, result); err != nil {
+		policy, err := machineSkillPolicy(tx, uid, enrollment)
+		if err != nil {
+			return err
+		}
+		if err := machineCopyLandedTx(tx, uid, enrollment, in.Agent, result, policy == SkillPolicyLegacy); err != nil {
 			return err
 		}
 		if !reviewed {

@@ -563,7 +563,7 @@ func skillCopyLandedTx(tx *sql.Tx, uid int64, item, originRef string, copied boo
 
 // machineCopyLandedTx is skillCopyLandedTx for a skill a machine sent through
 // the machine capture: its origin_ref is machine:{host}:{folder}.
-func machineCopyLandedTx(tx *sql.Tx, uid int64, enrollment, agent string, result PrivateSkillResult) error {
+func machineCopyLandedTx(tx *sql.Tx, uid int64, enrollment, agent string, result PrivateSkillResult, reconcile bool) error {
 	item, err := libraryAliasID(tx, uid, "bundle", result.Bundle.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -586,9 +586,9 @@ func machineCopyLandedTx(tx *sql.Tx, uid int64, enrollment, agent string, result
 		return err
 	}
 	if current != "" {
-		return skillCopyLandedTx(tx, uid, item, "", true)
+		return skillCopyLandedTx(tx, uid, item, "", reconcile)
 	}
-	return skillCopyLandedTx(tx, uid, item, "machine:"+host+":"+folder, true)
+	return skillCopyLandedTx(tx, uid, item, "machine:"+host+":"+folder, reconcile)
 }
 
 // SkillEditedSinceImportFor says whether a skill's content was changed after

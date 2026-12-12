@@ -10,6 +10,7 @@
   export type DetailActions = {
     choose: (choice: NeedChoice, record: Outcome, piece: GafferOutcomeSession, goal: GafferGoalOverview | undefined) => void
     setDecisions: (record: Outcome, on: boolean) => void
+    answerApproval: (record: Outcome, approve: boolean) => void
     setYolo: (record: Outcome, on: boolean, allow?: { sessionId: string; permissionId: string }) => void
     mergeMode: (record: Outcome, piece: GafferOutcomeSession, on: boolean) => void
     report: (record: Outcome) => void
@@ -281,6 +282,7 @@
       <div class="name"><h2 id={`${uid}-title`} tabindex="-1">{piece.title}</h2><span class="chip {tone}">{item.chip}</span></div>
       <p class="meta">{record.projectName || 'Project'} · started {helpers.when(record.createdAt)}{#if record.state === 'starting'} · <span class="live">the controller is starting sessions</span>{:else if record.state === 'stopped'} · stopped{/if}{#if record.archivedAt} · archived {helpers.when(record.archivedAt)}{:else if piece.archivedAt} · archived {helpers.when(piece.archivedAt)}{/if}</p>
       {#if controller}<p class="controller">Controlled by <strong>{controller}</strong> · {record.controllerSeenAt ? `last acted ${ago(record.controllerSeenAt, clock)} ago` : 'has not acted yet'}{#if !locked}{' '}<button class="inline" type="button" disabled={busy} onclick={takeControl}>Take control</button>{/if}</p>{/if}
+      {#if controller && record.approvalAsk && !locked}<div class="ask" role="group" aria-label={`${controller} asks you to approve YOLO`}><p><strong>{controller}</strong> asks to put this run on YOLO: {record.approvalAsk.reason}</p><p class="hint">Its agents then act without asking you. {controller} keeps deciding when a stage stops.</p><div class="row"><button class="btn primary" type="button" disabled={busy} onclick={() => actions.answerApproval(record, true)}>Approve YOLO</button><button class="btn" type="button" disabled={busy} onclick={() => actions.answerApproval(record, false)}>Decline</button></div></div>{/if}
       {#if record.templateId && record.templateVersion}{#key record.templateId + record.templateVersion}<TemplateLine id={record.templateId} version={record.templateVersion} name={record.templateName} onopen={actions.openTemplate}/>{/key}{/if}
     </div>
     <div class="head-actions">
@@ -532,6 +534,8 @@
   .title{display:grid;gap:2px;min-width:0;flex:1 1 280px}
   .name{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;min-width:0}
   .live{font-weight:600}
+  .ask{border:1px solid var(--warn);border-radius:8px;padding:12px;margin:8px 0;display:grid;gap:6px}.ask p{margin:0;overflow-wrap:anywhere}.ask .row{display:flex;gap:8px;flex-wrap:wrap}
+  @media(pointer:coarse){.ask button{min-height:44px}}
   .controller{font-size:0.875rem;color:var(--muted)}.controller strong{color:var(--ink);font-weight:600}
   .chip{padding:2px 10px;border-radius:999px;border:1px solid var(--line-strong);font-size:0.875rem;font-weight:600;white-space:nowrap}
   .chip.you{border-color:var(--accent);color:var(--accent-text)}.chip.good{border-color:var(--good);color:var(--good)}

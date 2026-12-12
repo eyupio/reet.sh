@@ -887,6 +887,71 @@
     }
   },
   {
+    "name": "reet_request_approval",
+    "title": "Ask the user to approve YOLO for an outcome you control",
+    "description": "Requires management scope, and that this connection controls the outcome (started with control: true). Asks the user, in reet, to switch the outcome to YOLO so its stage agents act without approvals. Nothing changes until they tap Approve on the outcome; if they do, you keep control and keep steering, now on YOLO. The answer comes as a gaffer-approval-answered event (reet_list_events with source=gaffer) with approved true or false, and the outcome read shows approval_request while it waits. The account must also allow YOLO. Give a reason the user can judge in one read. Asking again replaces the reason. Returns {data: object} as structured content and text.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "outcome_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$",
+          "description": "Exact outcome id from reet_list_factory."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "yolo"
+          ],
+          "description": "What to ask for. Only yolo."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400,
+          "description": "Why, in one or two sentences the user reads on the outcome."
+        },
+        "response_format": {
+          "default": "json",
+          "description": "JSON or a Markdown JSON code block.",
+          "type": "string",
+          "enum": [
+            "json",
+            "markdown"
+          ]
+        }
+      },
+      "required": [
+        "outcome_id",
+        "kind",
+        "reason"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "reet_report_outcome",
     "title": "Ask Gaffer for a report on an outcome",
     "description": "Requires management scope and a writer account. Ask Gaffer’s model for one report across the outcome’s pipelines, which may propose pipelines to add. This is one request to the user’s Gaffer provider and may use its credits. It starts nothing; proposals wait for the user’s approval on the Factory page. Returns {data: object} as structured content and text.",

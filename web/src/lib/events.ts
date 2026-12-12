@@ -13,6 +13,8 @@ type Detail = {
   failed?: boolean
   /** Whether an outcome's decisions were given to Gaffer (true) or taken back. */
   gaffer?: boolean
+  /** Whether the person approved (true) or declined their agent's request. */
+  approved?: boolean
   /** A project removal that also deleted the clone reet made, and the folder the machine said it deleted. */
   cloneDeleted?: boolean
   clonePath?: string
@@ -144,6 +146,8 @@ export function eventLabel(e: Event): string {
     // The note names the agent first: "Night agent is up: …".
     case 'gaffer-goal-controller': { const [who, why] = String(d.reason ?? '').split(/ is up: (.*)/s); return `Waiting on ${why !== undefined && who ? who : 'your agent'}${d.stage ? ` (${d.stage} stage)` : ''}${why ? `: ${why}` : ''}` }
     case 'gaffer-outcome-controller-lost': return `Your agent can no longer control an outcome${d.reason ? `: ${d.reason}` : ''}`
+    case 'gaffer-approval-requested': return `Your agent asked you to approve YOLO${d.reason ? `: ${d.reason}` : ''}`
+    case 'gaffer-approval-answered': return d.approved ? 'You approved YOLO for an outcome your agent controls' : 'You declined your agent’s YOLO request'
     case 'gaffer-outcome-controller-taken': return 'You took an outcome back from your agent'
     case 'gaffer-goal-held': return `Gaffer is waiting${d.stage ? ` at the ${d.stage} stage` : ''} while the agent waits for your answer`
     case 'gaffer-goal-released': return `Gaffer is following again${d.stage ? ` (${d.stage} stage)` : ''} now the agent has its answer`
@@ -311,7 +315,7 @@ export function eventLabel(e: Event): string {
     case 'mcp-revoke-all':
       return 'Revoked all MCP connections'
     case 'mcp-factory-control': {
-      const did: Record<string, string> = { reet_start_outcome: 'started an outcome', reet_add_pipelines: 'added pipelines', reet_move_pipeline_on: 'moved a pipeline on', reet_send_pipeline_back: 'sent a pipeline back', reet_retry_pipeline: 'tried a pipeline again', reet_approve_pipeline_merge: 'approved a pipeline’s merge', reet_set_pipeline_merge: 'made a pipeline wait for merge approval', reet_set_pipeline_stage: 'changed who does a pipeline’s stage', reet_choose_stage_skill: 'changed the skills of a pipeline’s stage', reet_stop_outcome: 'stopped an outcome', reet_archive_outcome: 'archived or restored an outcome', reet_report_outcome: 'asked Gaffer for a report', reet_tell_pipeline_agent: 'told a pipeline’s agent what to do next', reet_answer_pipeline_agent: 'answered a pipeline’s agent', reet_decide_delivery: 'decided a delivery' }
+      const did: Record<string, string> = { reet_start_outcome: 'started an outcome', reet_add_pipelines: 'added pipelines', reet_move_pipeline_on: 'moved a pipeline on', reet_send_pipeline_back: 'sent a pipeline back', reet_retry_pipeline: 'tried a pipeline again', reet_approve_pipeline_merge: 'approved a pipeline’s merge', reet_set_pipeline_merge: 'made a pipeline wait for merge approval', reet_set_pipeline_stage: 'changed who does a pipeline’s stage', reet_choose_stage_skill: 'changed the skills of a pipeline’s stage', reet_stop_outcome: 'stopped an outcome', reet_archive_outcome: 'archived or restored an outcome', reet_report_outcome: 'asked Gaffer for a report', reet_request_approval: 'asked you to approve YOLO', reet_tell_pipeline_agent: 'told a pipeline’s agent what to do next', reet_answer_pipeline_agent: 'answered a pipeline’s agent', reet_decide_delivery: 'decided a delivery' }
       return `${d.connection || 'An MCP client'} ${did[d.tool ?? ''] ?? 'changed the Factory'}${d.chose_crew ? ' and chose its crew' : ''}`
     }
     case 'mcp-call':

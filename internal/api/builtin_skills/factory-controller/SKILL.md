@@ -47,6 +47,11 @@ do exactly one thing with it.
   **May approve Factory merges** switch (Factory access) and the person's say-so. Otherwise leave it to them.
 - **Answers and deliveries.** `reet_answer_pipeline_agent` and `reet_decide_delivery` need **May answer stage agents
   and decide deliveries**. If you do not have it, leave them to the person and say so.
+- **Ask before you need YOLO.** If a stage agent waits on a command only the person can allow, call
+  `reet_request_approval` with `kind: "yolo"` and a one-line reason. They approve in reet with one tap. Keep steering
+  meanwhile. When `gaffer-approval-answered` arrives, `approved: true` means the outcome now runs on YOLO and you still
+  decide its stages (`decisions_by` stays `agent`); `false` means carry on without it. Never ask again for the same thing
+  unless the situation changed.
 - **Do not poll.** Do not read outcomes over and over. Events tell you when to look.
 - **Do not restart what the person stopped.** Moving a pipeline on never restarts an outcome the person stopped.
 

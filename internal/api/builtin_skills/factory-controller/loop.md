@@ -57,6 +57,7 @@ person.
 
 - After 30 quiet minutes with nothing from you, the stage goes to the person. Act on a `gaffer-goal-controller` event
   soon, and do not leave it while you wait for something else.
+- A `gaffer-approval-answered` event is the person's answer to `reet_request_approval`; it does not hand you or take away control.
 - The person can take control back at any time. When `decisions_by` is no longer `agent`, stop steering that outcome.
   Do not try to take it back.
 - A pipeline the person stopped stays stopped. Moving it on does not restart it, so do not try.

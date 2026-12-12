@@ -44,6 +44,7 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v2/gaffer/outcomes/{id}/sessions/{key}", access(s.gafferPipelineDelete))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/automation", access(s.gafferOutcomeAutomation))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/yolo", access(s.gafferOutcomeYolo))
+	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/approval", access(s.gafferOutcomeApproval))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/stages/{at}/mode", access(s.gafferStageMode))
 	mux.HandleFunc("DELETE /api/v2/gaffer/outcomes/{id}", access(s.gafferOutcomeDelete))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/merge", access(s.gafferOutcomeMerge))
@@ -335,6 +336,40 @@ func (s *server) gafferOutcomeYolo(w http.ResponseWriter, r *http.Request) {
 		left = []string{}
 	}
 	s.eventRequest(r, "gaffer-outcome-yolo", "", map[string]any{"outcome": o.ID, "yolo": o.Yolo, "sessionsNotSwitched": len(left)})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"outcome": o, "notSwitched": left})
+}
+
+// gafferOutcomeApproval answers the controlling agent's request for YOLO with
+// one tap. Yes needs the account's Allow YOLO setting and leaves the agent in
+// control of the outcome's decisions.
+func (s *server) gafferOutcomeApproval(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Revision int64 `json:"revision"`
+		Approve  *bool `json:"approve"`
+	}
+	if !decodeStrictJSON(w, r, 1024, &in, "That outcome request is invalid.") {
+		return
+	}
+	if in.Revision < 1 || in.Approve == nil {
+		writeErr(w, 400, "Reload this outcome before answering.")
+		return
+	}
+	if *in.Approve {
+		if setting, err := s.yoloSetting(); err != nil || !setting.Allowed {
+			writeErrCode(w, http.StatusForbidden, "yolo_not_allowed", "", sentenceYoloNotAllowed, "")
+			return
+		}
+	}
+	o, left, err := s.gafferProviders.AnswerOutcomeApproval(r.Context(), s.uid(r), r.PathValue("id"), in.Revision, *in.Approve)
+	if err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
+	if left == nil {
+		left = []string{}
+	}
+	s.eventRequest(r, "gaffer-approval-answered", "", map[string]any{"outcome": o.ID, "approved": *in.Approve, "sessionsNotSwitched": len(left)})
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"outcome": o, "notSwitched": left})
 }

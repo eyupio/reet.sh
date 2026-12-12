@@ -99,7 +99,7 @@ func (s *Service) dropController(uid int64, id string, why string) error {
 	dropped := false
 	if _, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
 		dropped = o.ControllerID != 0
-		o.ControllerID = 0
+		o.ControllerID, o.ApprovalAsk = 0, nil
 		endControllerWaits(o, "")
 		return dropped
 	}); err != nil {

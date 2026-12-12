@@ -66,6 +66,14 @@ func effortLogged(log *auditLog, how string) bool {
 // its default when it lists none below, and says so. A machine that offers it,
 // or does not say, is asked for it as chosen.
 func TestAStageStartsWithoutAnEffortItsMachineSaysIsNotOffered(t *testing.T) {
+	mixed := effortCaps(true)
+	mixed.ACPAgentOptions = true
+	mixed.Tools = []string{"codex", "opencode"}
+	mixed.AgentsV2 = true
+	*mixed.ACPAgents = append(*mixed.ACPAgents, terminalproto.ACPAgent{
+		Tool: "codex", Adapter: "codex-acp", State: "available", MinimumVersion: "2.6.0",
+		Options: levels("low", "medium"),
+	})
 	for name, c := range map[string]struct {
 		caps    terminalproto.Capabilities
 		dropped bool
@@ -73,12 +81,13 @@ func TestAStageStartsWithoutAnEffortItsMachineSaysIsNotOffered(t *testing.T) {
 	}{
 		// A machine whose reet takes no start options is too old: its own
 		// refusal, which says to update it, stands.
-		"no start options":     {effortCaps(false, terminalproto.ACPAgentOption{ID: "variant", Category: terminalproto.AgentOptionModelConfig, Values: []string{"fast"}}), false, ""},
-		"no effort option":     {effortCaps(true, terminalproto.ACPAgentOption{ID: "variant", Category: terminalproto.AgentOptionModelConfig, Values: []string{"fast"}}), true, ""},
-		"effort not listed":    {effortCaps(true, terminalproto.ACPAgentOption{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"low", "medium"}}), true, "medium"},
-		"only heavier listed":  {effortCaps(true, terminalproto.ACPAgentOption{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"default", "max"}}), true, ""},
-		"effort listed":        {effortCaps(true, terminalproto.ACPAgentOption{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"low", "high"}}), false, ""},
-		"options not reported": {effortCaps(true), false, ""},
+		"no start options":           {effortCaps(false, terminalproto.ACPAgentOption{ID: "variant", Category: terminalproto.AgentOptionModelConfig, Values: []string{"fast"}}), false, ""},
+		"no effort option":           {effortCaps(true, terminalproto.ACPAgentOption{ID: "variant", Category: terminalproto.AgentOptionModelConfig, Values: []string{"fast"}}), true, ""},
+		"effort not listed":          {effortCaps(true, terminalproto.ACPAgentOption{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"low", "medium"}}), true, "medium"},
+		"only heavier listed":        {effortCaps(true, terminalproto.ACPAgentOption{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"default", "max"}}), true, ""},
+		"effort listed":              {effortCaps(true, terminalproto.ACPAgentOption{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"low", "high"}}), false, ""},
+		"options not reported":       {effortCaps(true), false, ""},
+		"only Codex reports options": {mixed, false, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := outcomeFixture(t)

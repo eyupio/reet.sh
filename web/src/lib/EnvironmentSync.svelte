@@ -246,7 +246,7 @@
     {#if loading && !loaded}
       <Skeleton label="Reading your machines…" shape="cards" count={2} height="150px" />
     {:else if visibleMachines.length || (loaded && monitorAccess)}
-      <MachineFleet machines={visibleMachines} snapshot={syncState} {skills} {site} {canWrite} {accounts} {timeZone} {dateFormat} {terminalAccess} {monitorAccess} onjoin={canAdd ? openJoin : undefined} highlight={justAdded} onupdate={updateState} onerror={actionFailed} {onsignedout} onnotice={notify} />
+      <MachineFleet machines={visibleMachines} snapshot={syncState} {skills} {site} {canWrite} {accounts} {timeZone} {dateFormat} {terminalAccess} {monitorAccess} onjoin={canAdd ? openJoin : undefined} oncopy={canAdd ? environmentId => (importSource = { environmentId, name: '' }) : undefined} highlight={justAdded} onupdate={updateState} onerror={actionFailed} {onsignedout} onnotice={notify} />
     {/if}
     {#if loaded && !visibleMachines.length}
       <section class="sync-empty" aria-labelledby="machines-empty-title">

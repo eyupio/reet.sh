@@ -5,6 +5,7 @@ package terminalagent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -60,5 +61,22 @@ func TestModelReadbackUpdatesChatRestartRecord(t *testing.T) {
 				t.Fatalf("live recovery model=%q", cs.model)
 			}
 		})
+	}
+}
+
+// A model the agent refuses names the agent's own reason, and only a reason it gave.
+func TestAModelRefusalCarriesTheAgentsReason(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{acpagent.ErrModel, "The agent did not use the chosen model, so the chat was not started."},
+		{acpagent.ErrModelUnconfirmed, "The agent did not use the chosen model, so the chat was not started."},
+		{fmt.Errorf("%w: %w", acpagent.ErrModel, errors.New("Model not found: opencode/beam-free")), "The agent did not use the chosen model, so the chat was not started. The agent said: Model not found: opencode/beam-free"},
+		{fmt.Errorf("%w: %w", acpagent.ErrModelUnconfirmed, errors.New("quota exhausted")), "The agent did not use the chosen model, so the chat was not started. The agent said: quota exhausted"},
+	} {
+		if got := chatResult(tc.err).Detail; got != tc.want {
+			t.Errorf("%v: %q", tc.err, got)
+		}
 	}
 }

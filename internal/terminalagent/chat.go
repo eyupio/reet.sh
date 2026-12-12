@@ -1730,7 +1730,12 @@ func chatResult(err error) terminalproto.Result {
 	case errors.Is(err, acpagent.ErrProvider):
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "The agent did not use the chosen source, so the chat was not started."}
 	case errors.Is(err, acpagent.ErrModel):
-		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "The agent did not use the chosen model, so the chat was not started."}
+		detail := "The agent did not use the chosen model, so the chat was not started."
+		// The adapter's own words, when it gave any, say whether the model is gone, unpaid or unknown.
+		if why := strings.Trim(strings.TrimPrefix(strings.TrimPrefix(err.Error(), acpagent.ErrModel.Error()+": "), "the current model is not confirmed"), ": "); why != "" && why != acpagent.ErrModel.Error() {
+			detail += " The agent said: " + cutText(why, 200)
+		}
+		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: detail}
 	default:
 		r := result(err)
 		if r.Code == terminalproto.Unavailable {

@@ -483,7 +483,11 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 		case spec.ConfirmModelBySwitch:
 			if err := s.setModel(newCtx, opts.Model, true); err != nil {
 				s.Close()
-				return nil, ErrModel
+				// Keep the adapter's own reason, so a model it lists but refuses says why.
+				if errors.Is(err, ErrModel) {
+					return nil, err
+				}
+				return nil, fmt.Errorf("%w: %w", ErrModel, err)
 			}
 		default:
 			s.Close()

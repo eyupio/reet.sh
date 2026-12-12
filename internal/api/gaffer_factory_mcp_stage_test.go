@@ -265,7 +265,6 @@ func TestMCPSetPipelineStageRefusesWhatTheFactoryPageRefuses(t *testing.T) {
 		"a stage it does not have":   {"following", 0, "design", nil, "That pipeline has no “design” stage. Its stages are: code, test, pr."},
 		"a pipeline on YOLO":         {"following", 0, "test", func(o *store.GafferOutcome) { o.Yolo = true }, "runs on YOLO"},
 		"a pathway's stage":          {"following", 0, "test", func(o *store.GafferOutcome) { o.Sessions[0].PathwayID = "careful" }, "come from a pathway"},
-		"a stage split into parts":   {"following", 0, "test", func(o *store.GafferOutcome) { o.Sessions[0].Stages[1].Part = "Query" }, "split into parts"},
 		"an archived outcome":        {"done", 2, "pr", func(o *store.GafferOutcome) { o.ArchivedAt = 1 }, "archived"},
 		"a pipeline that is done":    {"done", 2, "pr", nil, "is done"},
 		"a stage with no name given": {"following", 0, "", nil, "Pass stage"},
@@ -277,5 +276,30 @@ func TestMCPSetPipelineStageRefusesWhatTheFactoryPageRefuses(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		unchanged(t, m, o, name)
+	}
+}
+
+// The parts of a split stage share its name, so one is changed by naming its part,
+// and only that part changes: this is how a controller replaces a part's model that
+// would not start.
+func TestMCPSetPipelineStageChangesOnePartOfASplitStage(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	stages := []store.GafferOutcomeStage{
+		{Kind: "code", Tool: "opencode", Model: "mid", Part: "First", RequestID: strings.Repeat("1", 32)},
+		{Kind: "code", Tool: "opencode", Model: "mid", Part: "Second", RequestID: strings.Repeat("2", 32)},
+	}
+	o := stagePipeline(t, m, "b", stages, "following", 0, nil)
+	_, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_set_pipeline_stage", stageArgs(o, "code", nil))
+	if err == nil || !strings.Contains(err.Error(), "Pass part, one of: First, Second") {
+		t.Fatalf("no part named: %v", err)
+	}
+	unchanged(t, m, o, "a split stage with no part")
+	if _, err = m.s.executeMCPFactory(context.Background(), m.write, "reet_set_pipeline_stage", stageArgs(o, "code", map[string]any{"part": "Second"})); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := m.s.st.GafferOutcomeFor(m.user.ID, o.ID)
+	if got.Sessions[0].Stages[0].Tool != "opencode" || got.Sessions[0].Stages[0].Model != "mid" || got.Sessions[0].Stages[1].Tool != "claude" {
+		t.Fatalf("stages: %+v", got.Sessions[0].Stages)
 	}
 }

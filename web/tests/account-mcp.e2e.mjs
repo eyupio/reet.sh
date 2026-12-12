@@ -67,8 +67,8 @@ try {
     await expect(count(page)).toHaveText('1 of 3 connections')
     await expect(scope(page, /^OAuth/)).toHaveText(/OAuth\s*0/)
     await expect(scope(page, /^Bearer token/)).toHaveText(/Bearer token\s*1/)
-    await expect(page.getByText('Laptop scanner', { exact: true })).toBeVisible()
-    await expect(page.getByText('Claude Desktop', { exact: true })).toHaveCount(0)
+    await expect(panel(page).getByText('Laptop scanner', { exact: true })).toBeVisible()
+    await expect(panel(page).getByText('Claude Desktop', { exact: true })).toHaveCount(0)
 
     await page.getByLabel('Search connections').fill('nowt')
     await expect(count(page)).toHaveText('0 of 3 connections')
@@ -78,8 +78,8 @@ try {
 
     await scope(page, /^OAuth/).click()
     await expect(count(page)).toHaveText('1 of 3 connections')
-    await expect(page.getByText('Claude Desktop', { exact: true })).toBeVisible()
-    await expect(page.getByText('Laptop scanner', { exact: true })).toHaveCount(0)
+    await expect(panel(page).getByText('Claude Desktop', { exact: true })).toBeVisible()
+    await expect(panel(page).getByText('Laptop scanner', { exact: true })).toHaveCount(0)
     expect(errors).toEqual([])
     await context.close()
   }

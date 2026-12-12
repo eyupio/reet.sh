@@ -1,1 +1,2 @@
-Compare the files last reported in a machine's shared home skill folder with the active sync set. A matching name no longer has to stand in for matching files.
+- **Compare shared skill files**: See what matches or differs from the active sync set without treating a matching name
+  as proof of matching files.

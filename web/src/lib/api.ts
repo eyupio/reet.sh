@@ -746,10 +746,11 @@ export async function retrySkill(id: string, withoutBlocked = false): Promise<nu
   return r.retried ?? 0
 }
 /** The Sync page: each machine and what it is doing, and what the machines did, newest first (GET /api/v2/sync/skills). */
-export type SyncMachineState = 'ok' | 'installing' | 'removing' | 'updating' | 'failed' | 'offline' | 'blocked' | 'paused' | 'needs-update' | 'needs-newer-controller'
+export type SkillPolicy = 'legacy' | 'scan-only' | 'backup-only' | 'follow-core'
+export type SyncMachineState = Exclude<SkillPolicy, 'legacy'> | 'ok' | 'installing' | 'removing' | 'updating' | 'failed' | 'offline' | 'blocked' | 'paused' | 'needs-update' | 'needs-newer-controller'
 /** Whether one agent reads the skills a machine holds; note says why when it is not plainly reached. */
 export type SkillReach = { tool: string; label: string; state: 'reached' | 'partly' | 'not'; note: string }
-export type SyncMachine = { agentId: string; host: string; paused: boolean; online: boolean; protocol: number; state: SyncMachineState; failed: { name: string; detail: string }[]; waiting: string[]; lastSeen: number; /** false when it is enrolled but has no card on Machines */ listed?: boolean; /** which agents read this machine's skills; empty when it holds none */ reach?: SkillReach[]; /** why a blocked machine leaves skills alone */ blocked?: 'allow-apply' | 'locked' | 'other-enrolment' | '' }
+export type SyncMachine = { agentId: string; host: string; paused: boolean; online: boolean; protocol: number; skillPolicy?: SkillPolicy; state: SyncMachineState; failed: { name: string; detail: string }[]; waiting: string[]; lastSeen: number; /** false when it is enrolled but has no card on Machines */ listed?: boolean; /** which agents read this machine's skills; empty when it holds none */ reach?: SkillReach[]; /** why a blocked machine leaves skills alone */ blocked?: 'allow-apply' | 'locked' | 'other-enrolment' | '' }
 export type SkillActivity = { at: number; host: string; name: string; action: string; detail: string }
 export type SyncSkills = { machines: SyncMachine[]; activity: SkillActivity[]; work: SkillWork; active: number }
 export async function loadSyncSkills(signal?: AbortSignal): Promise<SyncSkills> {
@@ -1663,7 +1664,7 @@ export async function deleteHostedSkill(slug: string): Promise<void> {
   await req(`/api/v2/hosting/skills/${encodeURIComponent(slug)}`, { method: 'DELETE' })
 }
 
-export type SyncAgent = { id: string; host: string; version: string; commit?: string; lastSeen: number; paused: boolean; /** Locked by its owner on the machine (reet agent lock). */ locked: boolean; /** When it was locked, in unix seconds. */ lockedAt?: number; autoUpdate: boolean; /** True when the machine last connected with a personal API token (enrolled the old way). */ legacyToken?: boolean; /** How the machine enrolled. Not shown. */ enrolledVia?: 'code' | 'session' | 'token' | 'open' }
+export type SyncAgent = { id: string; host: string; version: string; commit?: string; lastSeen: number; paused: boolean; skillPolicy?: SkillPolicy; /** Locked by its owner on the machine (reet agent lock). */ locked: boolean; /** When it was locked, in unix seconds. */ lockedAt?: number; autoUpdate: boolean; /** True when the machine last connected with a personal API token (enrolled the old way). */ legacyToken?: boolean; /** How the machine enrolled. Not shown. */ enrolledVia?: 'code' | 'session' | 'token' | 'open' }
 export type UpdateStage = { key: string; label: string; status: 'pending' | 'running' | 'done' | 'failed' | 'skipped'; detail?: string }
 export type SyncJob = { id: string; agentId: string; targetId: string; kind: string; status: string; revision: string; hash: string; plan?: unknown; message: string; stage?: string; stages?: UpdateStage[]; createdAt: number; updatedAt: number }
 

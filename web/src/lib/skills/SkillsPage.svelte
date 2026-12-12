@@ -341,7 +341,7 @@
     try {
       const out = await write(() => useMachineVersion(row.id, from.agentId))
       if (out.publicProblem) page.setRow(row.id, { publicProblem: out.publicProblem })
-      say(`Asked ${from.host} for its version of ${row.name}. It goes on every machine once it arrives.`)
+      say(`Asked ${from.host} for its version of ${row.name}. It goes to machines using Existing sync once it arrives.`)
       readUntilLanded(row.id, from.agentId)
     } catch (e) {
       refuse(e)
@@ -378,7 +378,7 @@
     } catch (e) {
       refuse(e)
     }
-    say(updated ? (page.machines ? `Updated ${row.name} from its original · going on every machine` : `Updated ${row.name} from its original.`) : `${row.name} already matches its original.`)
+    say(updated ? (page.machines ? `Updated ${row.name} from its original · going to machines using Existing sync` : `Updated ${row.name} from its original.`) : `${row.name} already matches its original.`)
     void read(page.tab, true)
   }
 
@@ -425,7 +425,7 @@
       addInput = ''
       say(!added.created && added.status === 'archived' ? `${added.name} is in your library as Archived. Restore it to put it back on your machines.`
         : !added.created ? `${added.name} is already in your library.`
-        : page.machines ? `Added ${added.name} · going on every machine` : `Added ${added.name} to your library.`)
+        : page.machines ? `Added ${added.name} · going to machines using Existing sync` : `Added ${added.name} to your library.`)
       await read(page.tab)
       void read(other(page.tab), true)
     } catch (err) {

@@ -143,7 +143,7 @@
     <header class="head" data-shell-head>
       <p class="eyebrow" data-shell-aside>FOUND ON A MACHINE</p>
       <h2 id={titleId}>New on {where}</h2>
-      <p class="lede" data-shell-aside>These turned up on {where} without coming from reet. Nothing spreads until you choose. Keep puts a skill on every machine. Archive takes it off {hostsOf(asked).length > 2 ? 'those machines' : where} and remembers it.</p>
+      <p class="lede" data-shell-aside>These turned up on {where} without coming from reet. Nothing spreads until you choose. Keep sends a skill to machines using Existing sync. Archive takes it off {hostsOf(asked).length > 2 ? 'those machines' : where} and remembers it.</p>
     </header>
     <div class="body" data-shell-body>
       <ul class="found" bind:this={list} aria-label="New skills">

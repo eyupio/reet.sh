@@ -91,6 +91,10 @@ export function missingSkills(prompt: string, missing: string[]): string[] {
 }
 
 const WHY_PENDING: Record<string, string> = {
+  'scan-only': ' This machine is set to Scan only.',
+  'backup-only': ' This machine is set to Backup only.',
+  'follow-core': ' A Core set is not configured yet.',
+
   installing: ' They are being installed.',
   updating: ' They are being installed.',
   offline: ' They arrive when the machine is back.',

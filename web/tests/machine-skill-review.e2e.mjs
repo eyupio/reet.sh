@@ -136,5 +136,77 @@ try {
       expect(writes).toEqual([])
     } finally { await context.close() }
   }
-  console.log('Machine skill review: desktop/phone, keyboard, partial scans, exact enrolment, zero writes.')
+  if (!process.env.REET_FIRST_SYNC_BASELINE && !process.env.REET_SKILL_REVIEW_BASELINE) {
+    for (const [width, theme, readOnly] of [[320,'dark',false],[390,'light',false],[1440,'dark',false],[390,'dark',true]]) {
+      const writes = []
+      let modes = { 'studio-id': 'legacy', 'studio-travel-id': 'scan-only', 'workshop-id': 'follow-core' }
+      const { page, context, errors } = await openWorkspace(browser, {
+        width, theme, touch:width<500,
+        ...(readOnly ? {status:{user:{id:2,role:'viewer',name:'Reader'}}} : {}),
+        routes:{
+          '/api/v2/sync':() => ({...sync, agents:sync.agents.map(a=>({...a,skillPolicy:modes[a.id]}))}),
+          '/api/v2/sync/skills':() => syncSkills,
+          '/api/v2/sync/skills/compare':() => ({state:'not_reported',skills:[]}),
+          '/api/v2/sync/skills/policy':r => {
+            const body = r.postDataJSON()
+            if (r.method() !== 'PATCH' || body.expected !== modes[body.agentId] || body.policy === 'follow-core')
+              return {status:409,json:{error:'Changed'}}
+            modes = {...modes,[body.agentId]:body.policy}
+            return {policy:body.policy}
+          }
+        },
+      })
+      try {
+        page.on('request', r => { if (['POST','PUT','PATCH','DELETE'].includes(r.method()) && new URL(r.url()).pathname !== '/api/v2/profile') writes.push([new URL(r.url()).pathname,r.postDataJSON()]) })
+        await page.goto(base+'/machines')
+        const card = n => page.getByRole('article',{name:n,exact:true})
+        const review = card('studio').getByText('Review skills on this machine',{exact:true})
+        await review.click()
+        const settings = card('studio').getByRole('region',{name:'Skill settings'})
+        const select = settings.getByRole('combobox',{name:'Skill mode'})
+        if (readOnly) {
+          await expect(settings.getByText('Existing sync.',{exact:true})).toBeVisible()
+          await expect(select).toHaveCount(0)
+          expect(writes).toEqual([])
+          continue
+        }
+        const save = settings.getByRole('button',{name:'Save skill mode'})
+        await expect(select).toHaveValue('legacy')
+        await expect(save).toBeDisabled()
+        await select.selectOption('backup-only')
+        await expect(settings.getByText(/Saving stops existing library sync/)).toBeVisible()
+        expect(writes).toEqual([])
+        if (width < 500) {
+          expect((await select.boundingBox()).height).toBeGreaterThanOrEqual(44)
+          expect((await save.boundingBox()).height).toBeGreaterThanOrEqual(44)
+          await save.tap()
+        } else {
+          await save.focus()
+          await page.keyboard.press('Enter')
+        }
+        await expect(settings.getByRole('status')).toHaveText('Saved. No files changed by this setting.')
+        await expect(select).toHaveValue('backup-only')
+        await expect(card('studio').getByText('Backup only',{exact:true}).and(card('studio').locator('.status-line strong'))).toBeVisible()
+        if (width >= 500) await expect(save).toBeFocused()
+        await expect(select.getByRole('option',{name:'Existing sync'})).toHaveCount(0)
+        expect(writes).toEqual([['/api/v2/sync/skills/policy',{agentId:'studio-id',expected:'legacy',policy:'backup-only'}]])
+        await card('studio-travel').getByText('Review skills on this machine',{exact:true}).click()
+        await expect(card('studio-travel').getByRole('combobox',{name:'Skill mode'})).toHaveValue('scan-only')
+        await expect(card('studio').getByText('Choose a skill to copy',{exact:true})).toBeVisible()
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+        if (shots) await settings.screenshot({path:shots+'/policy-after-'+width+'-'+theme+'.png'})
+        await select.selectOption('follow-core')
+        await expect(settings.getByText(/Core is not configured yet/)).toBeVisible()
+        await save.click()
+        await expect(settings.getByRole('alert')).toHaveText(/Reload this page before saving again/)
+        await expect(save).toBeDisabled()
+        expect(writes).toEqual([
+          ['/api/v2/sync/skills/policy',{agentId:'studio-id',expected:'legacy',policy:'backup-only'}],
+          ['/api/v2/sync/skills/policy',{agentId:'studio-id',expected:'backup-only',policy:'follow-core'}],
+        ])
+        expect(errors).toEqual([])
+      } finally { await context.close() }
+    }
+  }
+  console.log('Machine skill review: desktop/phone, keyboard, exact enrolment, read-only preview, policy save and stale refusal.')
 } finally { await browser.close() }

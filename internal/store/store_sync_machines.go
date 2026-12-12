@@ -23,15 +23,16 @@ type SyncFailure struct {
 // Waiting are by name; Waiting holds the skills it has still to install or
 // take off that have not failed.
 type SyncMachine struct {
-	AgentID  string        `json:"agentId"`
-	Host     string        `json:"host"`
-	Paused   bool          `json:"paused"`
-	Online   bool          `json:"online"`
-	Protocol int           `json:"protocol"`
-	State    string        `json:"state"`
-	Failed   []SyncFailure `json:"failed"`
-	Waiting  []string      `json:"waiting"`
-	LastSeen int64         `json:"lastSeen"`
+	AgentID     string        `json:"agentId"`
+	Host        string        `json:"host"`
+	Paused      bool          `json:"paused"`
+	Online      bool          `json:"online"`
+	Protocol    int           `json:"protocol"`
+	SkillPolicy SkillPolicy   `json:"skillPolicy"`
+	State       string        `json:"state"`
+	Failed      []SyncFailure `json:"failed"`
+	Waiting     []string      `json:"waiting"`
+	LastSeen    int64         `json:"lastSeen"`
 	// Listed is false for a machine that is enrolled but has no inventory
 	// here, so no card on Machines: Sync is then where it can be removed.
 	Listed bool `json:"listed"`
@@ -89,7 +90,7 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(`SELECT a.id,a.host,a.paused,a.skills_protocol,a.last_seen,COALESCE(r.blocked,''),COALESCE(r.notes,''),EXISTS(SELECT 1 FROM environments e WHERE e.user_id=a.user_id AND e.host=a.host COLLATE NOCASE) FROM sync_agents a LEFT JOIN machine_skill_reports r ON r.agent_id=a.id WHERE a.user_id=? ORDER BY a.host,a.id`, uid)
+	rows, err := tx.Query(`SELECT a.id,a.host,a.paused,a.skills_protocol,a.skill_policy,a.last_seen,COALESCE(r.blocked,''),COALESCE(r.notes,''),EXISTS(SELECT 1 FROM environments e WHERE e.user_id=a.user_id AND e.host=a.host COLLATE NOCASE) FROM sync_agents a LEFT JOIN machine_skill_reports r ON r.agent_id=a.id WHERE a.user_id=? ORDER BY a.host,a.id`, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +101,7 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 	for rows.Next() {
 		m := SyncMachine{Failed: []SyncFailure{}, Waiting: []string{}, Reach: []SkillReach{}}
 		var b, n string
-		if err = rows.Scan(&m.AgentID, &m.Host, &m.Paused, &m.Protocol, &m.LastSeen, &b, &n, &m.Listed); err != nil {
+		if err = rows.Scan(&m.AgentID, &m.Host, &m.Paused, &m.Protocol, &m.SkillPolicy, &m.LastSeen, &b, &n, &m.Listed); err != nil {
 			break
 		}
 		m.Online = now.UnixMilli()-m.LastSeen <= skillOfflineAfter.Milliseconds()
@@ -187,6 +188,9 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 		case m.Paused:
 			m.State = "paused"
 			continue
+		case m.SkillPolicy != SkillPolicyLegacy:
+			m.State = string(m.SkillPolicy)
+			continue
 		case m.Protocol > CurrentSkillsProtocol:
 			m.State = "needs-newer-controller"
 			continue
@@ -267,8 +271,9 @@ func (s *Store) RequestSkillRetryFor(uid int64, agentID string, names []string, 
 	err := s.withTx(func(tx *sql.Tx) error {
 		var paused bool
 		var protocol int
+		var policy SkillPolicy
 		var host string
-		if err := tx.QueryRow(`SELECT host,paused,skills_protocol FROM sync_agents WHERE id=? AND user_id=?`, agentID, uid).Scan(&host, &paused, &protocol); errors.Is(err, sql.ErrNoRows) {
+		if err := tx.QueryRow(`SELECT host,paused,skills_protocol,skill_policy FROM sync_agents WHERE id=? AND user_id=?`, agentID, uid).Scan(&host, &paused, &protocol, &policy); errors.Is(err, sql.ErrNoRows) {
 			return ErrNoSuchMachine
 		} else if err != nil {
 			return err
@@ -276,6 +281,8 @@ func (s *Store) RequestSkillRetryFor(uid int64, agentID string, names []string, 
 		switch {
 		case paused:
 			return SkillRetryRefused("Sync is paused on " + host + ". Turn it back on to try again.")
+		case policy != SkillPolicyLegacy:
+			return SkillRetryRefused("This machine does not receive automatic skill changes.")
 		case protocol < CurrentSkillsProtocol:
 			return SkillRetryRefused("Update reet on " + host + " to keep its skills in sync.")
 		case protocol > CurrentSkillsProtocol:

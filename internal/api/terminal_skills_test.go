@@ -482,7 +482,7 @@ func TestMachineSkillsNamesActiveSkillsTheAgentCannotLoadThere(t *testing.T) {
 	}
 	path := "/api/v2/machines/" + f.agent.ID + "/skills?tool=claude"
 	code, out, raw := f.do(t, f.cookie, "GET", path, nil)
-	if code != 200 || fmt.Sprint(out["missing"]) != "[alpha ghost]" || out["host"] != f.agent.Host || out["syncState"] != "needs-update" {
+	if code != 200 || fmt.Sprint(out["missing"]) != "[alpha ghost]" || out["host"] != f.agent.Host || out["syncState"] != "scan-only" {
 		t.Fatalf("%d %s", code, raw)
 	}
 	if code, _, _ = f.do(t, "", "GET", path, nil); code == 200 {

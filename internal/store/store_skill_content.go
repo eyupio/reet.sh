@@ -194,7 +194,7 @@ func (s *Store) SkillCopyPlanFor(uid int64) (needs []SkillCopyNeed, unsourced []
 // land) comes first.
 func (s *Store) captureCandidate(uid int64, item, name string) (agent, folder string, found bool, err error) {
 	rows, err := s.db.Query(`SELECT a.id,m.folder FROM machine_skills m JOIN sync_agents a ON a.id=m.agent_id AND a.user_id=m.user_id
- WHERE m.user_id=? AND lower(m.name)=lower(?) AND m.state IN ('installed','edited','unknown') AND a.paused=0 AND a.skills_protocol=2
+ WHERE m.user_id=? AND lower(m.name)=lower(?) AND m.state IN ('installed','edited','unknown') AND a.paused=0 AND a.skills_protocol=2 AND a.skill_policy='legacy'
  ORDER BY 'machine:'||a.host||':'||m.folder=COALESCE((SELECT origin_ref FROM library_items WHERE user_id=? AND id=?),'') DESC,m.state='installed' DESC,a.host,m.folder,a.id`, uid, name, uid, item)
 	if err != nil {
 		return "", "", false, err
@@ -563,7 +563,7 @@ func skillCopyLandedTx(tx *sql.Tx, uid int64, item, originRef string, copied boo
 
 // machineCopyLandedTx is skillCopyLandedTx for a skill a machine sent through
 // the machine capture: its origin_ref is machine:{host}:{folder}.
-func machineCopyLandedTx(tx *sql.Tx, uid int64, enrollment, agent string, result PrivateSkillResult) error {
+func machineCopyLandedTx(tx *sql.Tx, uid int64, enrollment, agent string, result PrivateSkillResult, reconcile bool) error {
 	item, err := libraryAliasID(tx, uid, "bundle", result.Bundle.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -586,9 +586,9 @@ func machineCopyLandedTx(tx *sql.Tx, uid int64, enrollment, agent string, result
 		return err
 	}
 	if current != "" {
-		return skillCopyLandedTx(tx, uid, item, "", true)
+		return skillCopyLandedTx(tx, uid, item, "", reconcile)
 	}
-	return skillCopyLandedTx(tx, uid, item, "machine:"+host+":"+folder, true)
+	return skillCopyLandedTx(tx, uid, item, "machine:"+host+":"+folder, reconcile)
 }
 
 // SkillEditedSinceImportFor says whether a skill's content was changed after

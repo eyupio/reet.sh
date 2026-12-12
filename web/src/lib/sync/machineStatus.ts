@@ -1,10 +1,16 @@
-import type { Machine, SyncSkills } from '../api'
+import type { Machine, SkillPolicy, SyncSkills } from '../api'
 import { sameHost } from '../contentReview'
 
 /** Inventory is not sync evidence. Only the reconcile report can say a machine is in sync. */
 /** `lockedSays` is the skills line for a machine its owner locked: pending and blocked installs are waiting for the unlock, never installing, and never allow-apply being off. */
-export function machineSkillStatus(machine: Pick<Machine, 'host'>, skills: SyncSkills | null, lockedSays = '', agentId?: string | null) {
+export function machineSkillStatus(machine: Pick<Machine, 'host'>, skills: SyncSkills | null, lockedSays = '', agentId?: string | null, policy?: SkillPolicy) {
   const report = skills?.machines.find(m => agentId === undefined ? sameHost(m.host, machine.host) : m.agentId === agentId)
+  // The saved mode can be newer than the fleet's last sync report.
+  switch (policy ?? report?.skillPolicy ?? report?.state) {
+    case 'scan-only': return { tone: 'setup', label: 'Scan only', detail: 'Reet reports what it sees without syncing skills.' }
+    case 'backup-only': return { tone: 'setup', label: 'Backup only', detail: 'Reviewed private copies only. No automatic changes.' }
+    case 'follow-core': return { tone: 'setup', label: 'Follow Core', detail: 'Waiting for a Core set. No automatic changes.' }
+  }
   if (!report) return { tone: 'attention', label: 'Skill sync not confirmed', detail: 'Open Sync to check the connection and skill reports.' }
   const detail = `${skills!.active} Active ${skills!.active === 1 ? 'skill follows' : 'skills follow'} your library.`
   if (lockedSays && ['installing', 'removing', 'updating', 'blocked'].includes(report.state)) return { tone: 'setup', label: lockedSays, detail }

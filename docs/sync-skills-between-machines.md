@@ -1,6 +1,6 @@
 ---
 title: Sync AI agent skills between machines · reet.sh
-description: Keep Active skills on every connected machine, archive them in place, and recover saved copies.
+description: Keep Active skills on machines using Existing sync, archive them in place, and recover saved copies.
 topic: SKILLS & SYNC
 category: skills
 art: skills
@@ -30,7 +30,7 @@ Your library in reet is the source of truth. Every connected machine follows it 
 2. Add a skill by link or write one. New skills start Active. Community **Save** and a list's **Add all** offer Active or Archived before saving.
 3. Open **Sync** to see each machine's progress. No separate sync plan needs saving or approving.
 
-An Active skill applies to every connected machine. Lists, tags and likes organise skills; they do not choose destinations.
+An Active skill applies to machines using **Existing sync**. New machines start in **Scan only**. Use **Machines → Review skills on this machine** to choose **Backup only** for reviewed private copies, or **Follow Core** to record a preference for a future Core set. These modes do not install, replace or remove skills, and the setting never enables local file permission. Lists, tags and likes organise skills; they do not choose destinations.
 
 ## Review skills found on a machine
 
@@ -39,9 +39,9 @@ A skill that reet did not install waits under **Skills → New on a machine**, a
 - **Keep** takes a private copy from that machine and makes it Active. Other machines receive it once the capture succeeds.
 - **Archive** keeps it in reet and takes it off machines.
 
-**Import a machine skill…** on **Machines** brings in one skill from one machine after you review its files. It lands **Archived**: nothing is installed anywhere until you choose **Restore** on its row on the Skills page. **Keep** is the quick way: the skill becomes Active at once and goes to every machine.
+**Import a machine skill…** on **Machines** brings in one skill from one machine after you review its files. It lands **Archived**: nothing is installed anywhere until you choose **Restore** on its row on the Skills page. **Keep** is the quick way: the skill becomes Active at once and goes to machines using Existing sync.
 
-An Archived skill that reappears is removed again. A Deleted skill that reappears on a machine is removed again until every connected machine has confirmed the deletion, or for 30 days if one stays offline. After that it is treated as new, so you decide again. An inventory scan alone never adds a skill to your library.
+On a machine using Existing sync, an Archived skill that reappears is removed again. A Deleted skill that reappears on a machine is removed again until every machine using Existing sync has confirmed the deletion, or for 30 days if one stays offline. After that it is treated as new, so you decide again. An inventory scan alone never adds a skill to your library.
 
 ## Prune without losing your place
 

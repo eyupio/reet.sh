@@ -69,6 +69,7 @@ func (s *server) registerSkillReconcile(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/sync/skills/report", s.requireWriter(s.reportSkills))
 	mux.HandleFunc("GET /api/v2/sync/skills", s.syncSkillsState)
 	mux.HandleFunc("GET /api/v2/sync/skills/compare", s.compareSharedSkillFiles)
+	mux.HandleFunc("PATCH /api/v2/sync/skills/policy", s.requireWriter(s.changeMachineSkillPolicy))
 	mux.HandleFunc("POST /api/v2/sync/skills/retry", s.requireWriter(s.retrySyncSkills))
 }
 
@@ -180,8 +181,16 @@ func (s *server) pollSkillsAgent(w http.ResponseWriter, r *http.Request, a store
 		return
 	}
 	uid := s.uid(r)
-	reply := map[string]any{"agent": a}
-	onProtocol := !a.Paused && a.SkillsProtocol == store.CurrentSkillsProtocol
+	wireAgent := a
+	if a.SkillPolicy != store.SkillPolicyLegacy {
+		// Current and older protocol-2 connectors reuse cached desired state
+		// when the reply omits desired. A mismatched reply protocol tells them
+		// to skip that pass, but still scan and receive software updates.
+		wireAgent.SkillsProtocol = 0
+		wireAgent.SkillsState = ""
+	}
+	reply := map[string]any{"agent": wireAgent}
+	onProtocol := !wireAgent.Paused && wireAgent.SkillsProtocol == store.CurrentSkillsProtocol
 	if onProtocol {
 		// Read before a job is claimed, so a failure here leaves no job
 		// claimed that the machine was never told about.
@@ -249,9 +258,11 @@ func (s *server) reportSkills(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	// A report can name a skill only this machine has a copy of; its
-	// capture starts now rather than when someone presses Retry.
-	s.kickSkillCopies(uid)
+	// A report from an already-issued legacy pass can carry a backup
+	// receipt even after the setting changes, but does not start capture.
+	if a.SkillPolicy == store.SkillPolicyLegacy {
+		s.kickSkillCopies(uid)
+	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

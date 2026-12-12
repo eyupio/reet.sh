@@ -266,7 +266,7 @@
   // What Put back does to the machines, as the skill is: an Archived skill stays off them, and with no machine
   // following the library there is none to promise.
   const putBackBody = $derived(row.status === 'archived' ? 'It stays off your machines; it goes on them when you restore it. The current version stays in history.'
-    : machines ? 'It goes on every machine; the current version stays in history.' : 'The current version stays in history.')
+    : machines ? 'It goes to machines using Existing sync; the current version stays in history.' : 'The current version stays in history.')
   const putBackAfter = $derived(row.status === 'archived' ? ' It stays off your machines until you restore it.' : machines ? ' Every machine gets it when it next checks in.' : '')
   // An open history is read again when the skill gets a new version some other way: Update from original, or Use this
   // version once the machine's copy has landed (the row then no longer says the machine's edit was put back).

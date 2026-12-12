@@ -168,7 +168,7 @@
                       {/each}
                     </div>
                     {#if hasAction(run[0]) && !unknownMachine}
-                      <!-- Keep takes this machine's copy into the library and puts it on every machine. -->
+                      <!-- Keep takes this machine's copy into the library and puts it on machines using Existing sync. -->
                       <button type="button" class="install" aria-label={`Keep ${run[0].name}`} onclick={() => { kept = ''; keeping = run[0] }}>Keep</button>
                     {/if}
                   </div>

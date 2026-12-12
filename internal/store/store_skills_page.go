@@ -207,7 +207,7 @@ func (s *Store) SkillsPageFor(uid int64, status string, now time.Time) (SkillsPa
 	if page.NewOnMachines, err = s.NewOnMachinesFor(uid); err != nil {
 		return page, err
 	}
-	if err = s.db.QueryRow(`SELECT count(*) FROM sync_agents WHERE user_id=? AND paused=0 AND skills_protocol=?`, uid, CurrentSkillsProtocol).Scan(&page.Machines); err != nil {
+	if err = s.db.QueryRow(`SELECT count(*) FROM sync_agents WHERE user_id=? AND paused=0 AND skills_protocol=? AND skill_policy='legacy'`, uid, CurrentSkillsProtocol).Scan(&page.Machines); err != nil {
 		return page, err
 	}
 	page.Notice, err = s.SkillUpgradeNoticeFor(uid)

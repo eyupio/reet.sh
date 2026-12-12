@@ -126,6 +126,9 @@ function skillsOf(agentId: string, sync: SyncState, now: number): FleetCard['ski
   const report = sync.skillReports?.machines.find(m => m.agentId === agentId)
   if (!report) return { text: 'Not checked', tone: 'muted' }
   if (report.state === 'ok') return { text: `skills in sync · connector seen ${agoLabel(report.lastSeen, now, true)}`, tone: 'good' }
+  if (report.state === 'scan-only') return { text: 'Scan only', tone: 'muted' }
+  if (report.state === 'backup-only') return { text: 'Backup only', tone: 'muted' }
+  if (report.state === 'follow-core') return { text: 'Core set not configured', tone: 'muted' }
   const labels = {installing:'Installing skills',removing:'Removing skills',updating:'Updating skills',paused:'Skill sync paused',offline:'Skill sync offline',blocked:"Can't write skills",failed:'Skill sync failed','needs-update':'Update connector for skills','needs-newer-controller':'Update controller for skills'}
   return { text: labels[report.state] ?? 'Not checked', tone: 'warn' }
 }

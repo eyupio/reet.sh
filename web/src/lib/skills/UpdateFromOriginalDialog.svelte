@@ -77,7 +77,7 @@
   <div class="box" data-shell-card>
     <header class="head" data-shell-head>
       <h2 id={titleId}>Update {name} from its original?</h2>
-      <p class="lede" data-shell-aside>reet fetches the original again and shows what changed. Nothing changes until you confirm; the new version then goes on every machine.</p>
+      <p class="lede" data-shell-aside>reet fetches the original again and shows what changed. Nothing changes until you confirm; the new version then goes to machines using Existing sync.</p>
     </header>
     <div class="body" data-shell-body>
       {#if loading}

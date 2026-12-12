@@ -69,7 +69,7 @@
 
 <section aria-label="Compare shared skill files">
   <div class="head">
-    <div><h4>Compared with the active sync set</h4><p>Shared home folder only. This check does not change or back up files.</p></div>
+    <div><h4>Compared with saved Active skills</h4><p>Shared home folder only. This check does not change or back up files.</p></div>
     <button type="button" onclick={() => refresh++}>Refresh comparison</button>
   </div>
   {#if failed}
@@ -104,7 +104,7 @@
           <p><code>{preview.folder}</code> only</p>
         </div>
         <p>{accessDetails[preview.access]}</p>
-        <p>This uses the current active saved skills as a starting point. It queues nothing and would not remove or replace any files.</p>
+        <p>This illustrates a first sync using saved Active skills, not a configured Core set. It queues nothing and would not remove or replace any files.</p>
         {#if comparison?.state !== 'compared'}
           <p>No file actions can be previewed until there is a complete, recent report for this folder.</p>
         {:else if previewEntries.length}

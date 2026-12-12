@@ -189,11 +189,15 @@ func (s *Store) CreateRemoteImportFor(uid int64, in RemoteImportCreate) (out Rem
 		// An import of a skill the library already lists without content fills
 		// that entry. Without this the copy became a second entry of the same
 		// name while the first went on waiting.
-		if in.SyncSkillID == "" && in.BundleID == "" && in.DestinationID == "" && in.UseVersionItem == "" {
+		policy, err := machineSkillPolicy(tx, uid, in.AgentID)
+		if err != nil {
+			return err
+		}
+		if policy == SkillPolicyLegacy && in.SyncSkillID == "" && in.BundleID == "" && in.DestinationID == "" && in.UseVersionItem == "" {
 			in.SyncSkillID = pendingLibrarySkill(tx, uid, in.EnvironmentID, in.Name)
 		}
 		var existing string
-		err := tx.QueryRow(`SELECT id FROM machine_import_requests WHERE user_id=? AND request_key=?`, uid, in.RequestKey).Scan(&existing)
+		err = tx.QueryRow(`SELECT id FROM machine_import_requests WHERE user_id=? AND request_key=?`, uid, in.RequestKey).Scan(&existing)
 		if err == nil {
 			out, err = readImport(tx, uid, existing)
 			if err != nil {
@@ -254,6 +258,9 @@ func (s *Store) CreateRemoteImportFor(uid int64, in RemoteImportCreate) (out Rem
 		err = tx.QueryRow(`SELECT e.host,e.agent,e.project FROM environments e JOIN sync_agents a ON a.user_id=e.user_id AND a.host=e.host COLLATE NOCASE WHERE e.id=? AND e.user_id=? AND a.id=?`, in.EnvironmentID, uid, in.AgentID).Scan(&out.Host, &out.Agent, &out.Project)
 		if err != nil || !contentobs.ValidScope(out.Agent, out.Project) {
 			return ErrRemoteImport
+		}
+		if err := checkRemoteImportPolicy(tx, uid, policy, out); err != nil {
+			return err
 		}
 		if in.BundleID != "" {
 			b, e := privateSkillBundle(tx, uid, in.BundleID)
@@ -336,7 +343,23 @@ func (s *Store) ClaimRemoteImportFor(uid int64, agent, instance string) (work *R
 		if err = tx.QueryRow(`SELECT count(*) FROM sync_jobs WHERE agent_id=? AND user_id=? AND status='running'`, agent, uid).Scan(&running); err != nil {
 			return err
 		}
+		policy, err := machineSkillPolicy(tx, uid, agent)
+		if err != nil {
+			return err
+		}
 		for _, r := range pending {
+			if err := checkRemoteImportPolicy(tx, uid, policy, r); err != nil {
+				if !errors.Is(err, ErrRemoteImport) {
+					return err
+				}
+				if activeImport(r.State) {
+					r.State = "cancelled"
+					if err := writeImport(tx, uid, r); err != nil {
+						return err
+					}
+				}
+				continue
+			}
 			// Also recover captures stranded by an older controller before this
 			// connection. Archived, cancelled, failed and manual imports retain
 			// their existing semantics.
@@ -385,6 +408,43 @@ func (s *Store) ClaimRemoteImportFor(uid int64, agent, instance string) (work *R
 	})
 	return
 }
+func checkRemoteImportPolicy(tx *sql.Tx, uid int64, policy SkillPolicy, r RemoteImport) error {
+	if policy == SkillPolicyLegacy {
+		return nil
+	}
+	if r.SyncSkillID != "" || r.FollowShelf || r.DestinationID != "" || r.Chosen || r.UseVersionItem != "" {
+		return ErrRemoteImport
+	}
+	ref := r.AgentID + ":" + r.Agent + ":" + r.Project + ":" + r.Name
+	if r.BundleID == "" {
+		// A new copy must not be bound to an existing library item by the
+		// original machine-capture alias; updating it requires an exact head.
+		if _, err := libraryAliasID(tx, uid, "machine_capture", ref); errors.Is(err, sql.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		return ErrRemoteImport
+	}
+	// A manual append may only update an archived machine copy, not a
+	// published or shared library skill. Recheck inside the commit transaction
+	// in case the destination changed while the owner reviewed the files.
+	var allowed bool
+	err := tx.QueryRow(`SELECT EXISTS(
+		SELECT 1 FROM library_items i JOIN library_aliases b ON b.user_id=i.user_id AND b.item_id=i.id AND b.kind='bundle'
+		WHERE i.user_id=? AND b.reference=? AND i.bundle_id=b.reference AND i.item_type=? AND i.deleted_at=0 AND i.status=? AND i.origin='machine'
+		AND NOT EXISTS(SELECT 1 FROM library_aliases a WHERE a.user_id=i.user_id AND a.item_id=i.id AND a.kind IN ('hosted','shelf'))
+		AND NOT EXISTS(SELECT 1 FROM library_aliases a WHERE a.user_id=i.user_id AND a.kind='machine_capture' AND a.reference=? AND a.item_id<>i.id)
+	)`, uid, r.BundleID, LibrarySkill, SkillArchived, ref).Scan(&allowed)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrRemoteImport
+	}
+	return nil
+}
+
 func checkRemoteImport(tx *sql.Tx, uid int64, r RemoteImport, agent, instance string) error {
 	sameTarget := r.AgentID == agent && r.Instance == instance
 	if !sameTarget || r.ExpiresAt < now() {
@@ -392,6 +452,17 @@ func checkRemoteImport(tx *sql.Tx, uid int64, r RemoteImport, agent, instance st
 	}
 	if err := contentAgent(tx, uid, agent); err != nil {
 		return err
+	}
+	// A retry of a completed review returns its existing receipt, not a
+	// new write. Its destination may have changed since completion.
+	if r.State != "completed" {
+		policy, err := machineSkillPolicy(tx, uid, agent)
+		if err != nil {
+			return err
+		}
+		if err := checkRemoteImportPolicy(tx, uid, policy, r); err != nil {
+			return err
+		}
 	}
 	var current string
 	var seen int64

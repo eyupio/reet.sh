@@ -7,7 +7,8 @@
   import CopyButton from './CopyButton.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import CollectionPanel from './CollectionPanel.svelte'
-  import { createMCPConnection, getMCPAccess, revokeMCPConnection, rotateMCPConnection, saveMCPAccess, signInEnded, updateMCPConnection, type MCPAccess, type MCPConnection } from './api'
+  import { mcpClients } from './mcpClients'
+  import { createMCPConnection, getMCPAccess, revokeMCPConnection, rotateMCPConnection, saveMCPAccess, signInEnded, testMCPConnection, updateMCPConnection, type MCPAccess, type MCPConnection } from './api'
 
   let { timeZone = '', dateFormat = 'locale' }: { timeZone?: string; dateFormat?: string } = $props()
 
@@ -30,6 +31,24 @@
   const endpoint = $derived(access?.endpoint ?? `${location.origin}/mcp`)
   let connectionSearch = $state('')
   let connectionKind = $state<'all' | 'oauth' | 'bearer'>('all')
+  let configClient = $state('claude-code')
+  let testing = $state<'idle' | 'running' | 'pass' | 'fail'>('idle')
+  let testMessage = $state('')
+  const chosenClient = $derived(mcpClients.find((client) => client.id === configClient) ?? mcpClients[0])
+  const clientConfig = $derived(chosenClient.config(endpoint))
+
+  async function runTest() {
+    testing = 'running'; testMessage = ''
+    try {
+      const result = await testMCPConnection()
+      testMessage = result.message
+      testing = result.ok ? 'pass' : 'fail'
+    } catch (e) {
+      if (signInEnded(e)) return
+      testing = 'fail'
+      testMessage = e instanceof Error ? e.message : 'The test could not run. Try again.'
+    }
+  }
 
   function announce() { window.dispatchEvent(new Event('reet-mcp-changed')) }
   async function load() {
@@ -142,9 +161,27 @@
       <div class="cardtop"><span class="step">01</span><span class="badge">Recommended · OAuth</span></div>
       <h3 id="connect-mcp-title">Connect with your reet.sh account</h3>
       <p>Add this URL as a remote MCP connector in Claude or another compatible client. Choose Connect, sign in, and review the permissions. No token to copy.</p>
-      <div class="endpoint"><code>{endpoint}</code><CopyButton text={endpoint} label="Copy MCP URL" /></div>
+      <div class="endpoint">
+        <code>{endpoint}</code>
+        <div class="endpoint-actions">
+          <CopyButton text={endpoint} label="Copy MCP URL" />
+          <button type="button" class="btn" disabled={testing === 'running'} aria-busy={testing === 'running'} onclick={runTest}>{testing === 'running' ? 'Testing…' : 'Test connection'}</button>
+        </div>
+      </div>
+      {#if testing === 'pass'}<p class="test-result good" role="status">✓ {testMessage}</p>
+      {:else if testing === 'fail'}<div class="test-result bad" role="status"><span>! {testMessage}</span><button type="button" class="btn quiet" onclick={runTest}>Retry</button></div>{/if}
       <p class="hint">In clients that offer a transport, choose Streamable HTTP. Your first approval enables access for your account. Connections expire after 30 days and can be removed at any time.</p>
       {#if endpoint.startsWith('http:')}<p class="hint">Hosted AI services need a reachable HTTPS URL. A desktop client can connect directly to a localhost instance.</p>{/if}
+      <div class="client-config">
+        <h4>Ready-to-paste config</h4>
+        <div class="client-picker" role="group" aria-label="Choose your MCP client">
+          {#each mcpClients as client (client.id)}
+            <button type="button" class="scope" aria-pressed={configClient === client.id} onclick={() => (configClient = client.id)}>{client.label}</button>
+          {/each}
+        </div>
+        <p class="hint">{chosenClient.where}</p>
+        <div class="config-block"><pre><code>{clientConfig}</code></pre><CopyButton text={clientConfig} label={`Copy ${chosenClient.label} config`} /></div>
+      </div>
     </section>
 
     <CollectionPanel label="Connected clients" count={connectionCountLabel}>
@@ -177,7 +214,7 @@
           {#each visibleConnections as connection (connection.id)}
             <li>
               <div class="connection-head"><div><strong>{connection.name}</strong><span class="kind">{connection.kind === 'oauth' ? 'OAuth' : 'Bearer token'}</span></div><span class="state" class:live={status(connection) === 'Active'}>{status(connection)}</span></div>
-              <p class="connection-meta">{connection.scope === 'write' && access.canWrite ? 'Read & manage' : 'Read only'} · Last used: {when(connection.lastUsedAt)}<br />Expires {when(connection.expiresAt)}</p>
+              <p class="connection-meta">{connection.scope === 'write' && access.canWrite ? 'Read & manage' : 'Read only'} · Last used: {when(connection.lastUsedAt)} · Client: {connection.lastClient || 'not seen yet'}<br />Expires {when(connection.expiresAt)}</p>
               <div class="actions"><button type="button" class="btn quiet" disabled={busy} onclick={() => edit(connection)}>Manage</button><button type="button" class="btn quiet" disabled={busy} onclick={() => void act(async () => { await updateMCPConnection(connection.id, { enabled: !connection.enabled }) }, connection.enabled ? 'Connection paused.' : 'Connection resumed.')}>{connection.enabled ? 'Pause' : 'Resume'}</button>{#if connection.kind === 'bearer'}<button type="button" class="btn quiet" disabled={busy} onclick={() => rotate(connection)}>Replace token</button>{/if}<button type="button" class="btn quiet danger" disabled={busy} onclick={() => revoke(connection)}>Revoke</button></div>
               {#if access.canWrite}<button class="btn quiet context-access" type="button" disabled={busy} onclick={()=>sessionClient={contextPath:`/api/v2/mcp/connections/${connection.id}/context`,workerPath:`/api/v2/mcp/connections/${connection.id}/worker`,name:connection.name}}>Session access</button>{/if}
               {#if editing === connection.id}
@@ -256,8 +293,18 @@
   .subtle { color:var(--muted); border-color:var(--line); }
   .kind { margin-left:8px; }
   .state.live { color:var(--good); }
-  .endpoint { display:flex; align-items:center; justify-content:space-between; gap:12px; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:12px 16px; margin-top:16px; }
+  .endpoint { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:12px 16px; margin-top:16px; }
   .endpoint code { overflow-wrap:anywhere; min-width:0; font-size:0.875rem; }
+  .endpoint-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .test-result { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:10px 0 0; font-size:0.875rem; padding:10px 12px; border:1px solid var(--line); border-radius:8px; }
+  .test-result.good { color:var(--good); }
+  .test-result.bad { color:var(--bad); }
+  .client-config { margin-top:20px; }
+  .client-config h4 { margin:0 0 10px; font:600 0.95rem/1.35 var(--sans); }
+  .client-picker { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+  .config-block { display:flex; align-items:flex-start; gap:12px; margin-top:10px; }
+  .config-block pre { flex:1 1 auto; min-width:0; max-width:100%; margin:0; padding:12px 16px; overflow-x:auto; background:var(--bg); border:1px solid var(--line); border-radius:8px; }
+  .config-block code { font-size:0.875rem; line-height:1.6; white-space:pre; }
   .empty-state { padding:24px 0 8px; }
   .empty-state p { color:var(--muted); margin-bottom:0; }
   .connection-toolbar { display:flex; align-items:flex-end; flex-wrap:wrap; gap:12px 16px; }
@@ -294,7 +341,7 @@
   .notice { border:1px solid var(--line); padding:12px; border-radius:8px; }
   .bad { border-color:var(--bad); }
   .good { border-color:var(--good); }
-  @media(max-width:640px) { .fields,.edit-form { grid-template-columns:1fr; } .endpoint { align-items:flex-start; } .heading > button { width:100%; } .browser-options > label { width:100%; } }
-  @media (pointer:coarse) { .scope, .connection-search input, .merges { min-height:44px; } }
+  @media(max-width:640px) { .fields,.edit-form { grid-template-columns:1fr; } .endpoint { align-items:flex-start; } .config-block { flex-direction:column; align-items:stretch; } .heading > button { width:100%; } .browser-options > label { width:100%; } }
+  @media (pointer:coarse) { .scope, .connection-search input, .merges, .endpoint-actions .btn { min-height:44px; } }
 </style>
 

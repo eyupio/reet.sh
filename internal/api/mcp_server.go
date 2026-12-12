@@ -33,6 +33,49 @@ var mcpToolDefinitions = func() []*mcp.Tool {
 	return tools
 }()
 
+const mcpServerInstructions = "reet.sh gives you this account’s skill library, its shared context and, with management scope, its Factory. " +
+	"Read before you change: list tools and read one record before acting on it. A refusal is a rule, not a failure to retry: " +
+	"say it in plain words and name the switch the person can turn on. A Factory refusal that names a Factory access switch means " +
+	"the person can turn that switch on under Account → MCP access, Factory access; a refusal that names a permission on one connection " +
+	"means the person manages that connection under Account → MCP access. Never retry a refused write under a new request ID."
+
+// mcpToolsFor is the tools one caller is offered: a Factory stage's own connection gets its two, a read only
+// connection gets only reads, and a viewer loses the Factory and other writer-only tools.
+func mcpToolsFor(access mcpAccess) []*mcp.Tool {
+	out := make([]*mcp.Tool, 0, len(mcpToolDefinitions))
+	for _, tool := range mcpToolDefinitions {
+		if access.Connection.Kind == store.MCPSessionKind && !mcpSessionTool(tool.Name) {
+			continue
+		}
+		if mcpWorkerTool(tool.Name) && !access.canWrite() {
+			continue
+		}
+		if mcpContextTool(tool.Name) && access.User.Role == "viewer" {
+			continue
+		}
+		if (mcpFactoryTool(tool.Name) || mcpBuddyTool(tool.Name) || mcpSetupTool(tool.Name)) && access.User.Role == "viewer" {
+			continue
+		}
+		if !access.canWrite() && !tool.Annotations.ReadOnlyHint {
+			continue
+		}
+		out = append(out, tool)
+	}
+	return out
+}
+
+// mcpClientLabel is a client's name and, when it gave one, its version, clipped to the column's 100 characters.
+func mcpClientLabel(info *mcp.Implementation) string {
+	label := strings.TrimSpace(info.Name)
+	if version := strings.TrimSpace(info.Version); version != "" {
+		label += " " + version
+	}
+	if runes := []rune(label); len(runes) > 100 {
+		return string(runes[:100])
+	}
+	return label
+}
+
 const mcpResponseLimit = 25000
 
 // A write has already committed by the time its response is formatted. Make
@@ -65,11 +108,19 @@ func (s *server) hostedMCP(api http.Handler) http.Handler {
 		if !ok {
 			return nil
 		}
-		srv := mcp.NewServer(&mcp.Implementation{Name: "reet-mcp-server", Version: s.version}, &mcp.ServerOptions{SchemaCache: cache})
+		srv := mcp.NewServer(&mcp.Implementation{Name: "reet-mcp-server", Version: s.version}, &mcp.ServerOptions{SchemaCache: cache, Instructions: mcpServerInstructions})
 		// The SDK applies object defaults before validating a null map. Guard
 		// that input here; an omitted optional arguments object means {}.
 		srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+				if (method == "initialize" || method == "server/discover") && access.Connection.ID != 0 {
+					if ci, ok := any(req).(interface{ ClientInfo() *mcp.Implementation }); ok {
+						if info := ci.ClientInfo(); info != nil {
+							// Best effort: a client that cannot be recorded still connects.
+							_ = s.st.SetMCPConnectionClient(access.User.ID, access.Connection.ID, mcpClientLabel(info))
+						}
+					}
+				}
 				if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {
 					raw := bytes.TrimSpace(call.Params.Arguments)
 					if bytes.Equal(raw, []byte("null")) {
@@ -86,23 +137,7 @@ func (s *server) hostedMCP(api http.Handler) http.Handler {
 				return next(ctx, method, req)
 			}
 		})
-		for _, tool := range mcpToolDefinitions {
-			// A Factory stage's own connection sees the two skill tools and nothing else.
-			if access.Connection.Kind == store.MCPSessionKind && !mcpSessionTool(tool.Name) {
-				continue
-			}
-			if mcpWorkerTool(tool.Name) && !access.canWrite() {
-				continue
-			}
-			if mcpContextTool(tool.Name) && access.User.Role == "viewer" {
-				continue
-			}
-			if (mcpFactoryTool(tool.Name) || mcpBuddyTool(tool.Name) || mcpSetupTool(tool.Name)) && access.User.Role == "viewer" {
-				continue
-			}
-			if !access.canWrite() && !tool.Annotations.ReadOnlyHint {
-				continue
-			}
+		for _, tool := range mcpToolsFor(access) {
 			mcp.AddTool(srv, tool, func(ctx context.Context, _ *mcp.CallToolRequest, args map[string]any) (*mcp.CallToolResult, map[string]any, error) {
 				data, err := s.executeMCP(ctx, api, access, s.oauthBase(r), tool.Name, args)
 				if err != nil {

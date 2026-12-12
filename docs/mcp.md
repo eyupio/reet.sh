@@ -12,6 +12,26 @@ without copying a secret. The connection appears in Account → MCP access.
 OAuth approval enables MCP for your account. You can instead cancel without
 granting access. Broader permissions require a new approval in your client.
 
+## Ready-to-paste config
+
+The connect card in **Account → MCP access** shows the MCP URL with a copy
+button, a **Test connection** button, and a config for each common client.
+Choose the client and copy the block. The card says where that config goes.
+
+| Client | Where the config goes |
+| --- | --- |
+| Claude Code | Run `claude mcp add --transport http reet <MCP URL>` in a terminal. Add `--scope user` to make it available in every project. |
+| Claude Desktop | Settings, Developer, Edit Config; add the `mcpServers` entry to `claude_desktop_config.json` and restart Claude. |
+| Cursor | `~/.cursor/mcp.json` for every project, or `.cursor/mcp.json` in one project. |
+| VS Code | `.vscode/mcp.json` in the project, then start the server from the MCP panel. |
+| Generic JSON | Any client that reads an `mcpServers` object. |
+
+The configs use the same URL and the client's OAuth sign-in unless the client
+asks for a header. **Test connection** checks this server for your signed-in
+account, not a secret stored by a client. It creates no connection and no token.
+A pass names how many read-only tools are available; a failure says why and
+offers **Retry**. A paused account is told to turn MCP access back on.
+
 Remote services need to reach the URL: use a public or otherwise reachable HTTPS
 origin for hosted clients. A local desktop client can use a localhost instance.
 For a reverse proxy, forward `/mcp`, `/oauth/`, `/.well-known/`, `/api/` and the
@@ -58,6 +78,11 @@ Every account, including viewers, has its own **MCP access** section:
 | Revoke | Permanently blocks that connection and its OAuth refresh family. |
 | Revoke all connections | Blocks all OAuth and bearer connections; browser access has its own switch. |
 
+When a Factory tool is refused because a switch is off, the refusal names the
+switch (for example **May choose the crew for Factory work**) and says it is
+under **Account → MCP access, Factory access**. A client can then explain the
+refusal in plain words and ask you to turn that switch on, rather than retrying.
+
 A session reet starts for a Factory stage has exactly two reet tools, both read-only: `reet_recommend_skills` and
 `reet_load_skill`, and nothing else. reet passes them only when the stage's machine runs a reet that takes them, the
 stage's agent says it can use an HTTP MCP server, and MCP access is on for your account; otherwise the worker has no
@@ -91,8 +116,9 @@ controller another way would be told to send the token to its own `localhost`, w
   machine could read it while the stage runs. Such a token would let them do what the connection does: for at most 24
   hours, read only, and only your account's skills. It stops working when the session ends.
 
-The page shows connection type, state, permission, expiry and last use. Secrets
-are shown once and stored only as hashes. Expired or revoked credentials cannot
+The page shows connection type, state, permission, expiry, last use and the
+client that last connected (the name and version the client gave, or "not seen
+yet" until its first request). Secrets are shown once and stored only as hashes. Expired or revoked credentials cannot
 access the server. Account disabling, viewer role changes and administrative
 token revocation also apply immediately on subsequent requests. An in-flight
 operation may already have completed; check the shelf before retrying a write.

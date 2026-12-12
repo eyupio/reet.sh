@@ -1114,6 +1114,9 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 			}
 		} else {
 			detail["agent"], detail["model"], detail["effort"] = str("agent"), str("model"), str("effort")
+			if str("part") != "" {
+				detail["part"] = str("part")
+			}
 		}
 	}
 	s.event(uid, "mcp", "mcp-factory-control", "", detail)
@@ -1170,10 +1173,9 @@ func (s *server) mcpSetPipelineStage(uid int64, id, key string, args map[string]
 	if err := mcpStageNamed(cur, key, str("stage")); err != nil {
 		return cur, nil, err
 	}
-	// The parts of a split stage share its name; the service refuses a split stage, so the first will do.
-	at := slices.IndexFunc(piece.Stages, func(st store.GafferOutcomeStage) bool { return st.Label() == str("stage") })
-	if at < 0 {
-		return cur, nil, errors.New("Pass stage, the name of the stage to change as the outcome lists it. Nothing was changed.")
+	at, err := mcpStageAt(cur, piece, str("stage"), str("part"))
+	if err != nil {
+		return cur, nil, err
 	}
 	options, _, _, err := s.crewOptions(uid, cur.ProjectID)
 	if err != nil {
@@ -1206,6 +1208,34 @@ func (s *server) mcpSetPipelineStage(uid int64, id, key string, args map[string]
 	return o, view, nil
 }
 
+// mcpStageAt is the index of the stage a caller names. The parts of a split
+// stage share a name, so which of them is meant is the part's to say.
+func mcpStageAt(cur store.GafferOutcome, piece store.GafferOutcomeSession, stage, part string) (int, error) {
+	var named []int
+	var parts []string
+	for i, st := range piece.Stages {
+		if st.Label() == stage {
+			named = append(named, i)
+			parts = append(parts, st.Part)
+		}
+	}
+	switch {
+	case len(named) == 0:
+		return -1, errors.New("Pass stage, the name of the stage to change as the outcome lists it. Nothing was changed.")
+	case len(named) == 1 && part == "":
+		return named[0], nil
+	}
+	for _, i := range named {
+		if piece.Stages[i].Part == part && part != "" {
+			return i, nil
+		}
+	}
+	if len(named) == 1 {
+		return -1, errors.New("The “" + stage + "” stage has no parts, so pass no part. Nothing was changed.")
+	}
+	return -1, errors.New("More than one stage of that pipeline is called “" + stage + "”. Pass part, one of: " + strings.Join(parts, ", ") + ". Nothing was changed.")
+}
+
 // mcpChooseStageSkill gives a stage that is not done one of its skills, or
 // takes one off, as "Use for this stage" and remove do on the Factory page: the
 // choice is the page's own, made by buddyApply. The stage in hand takes it for
@@ -1225,33 +1255,9 @@ func (s *server) mcpChooseStageSkill(uid int64, id, key string, args map[string]
 	if err := mcpStageNamed(cur, key, str("stage")); err != nil {
 		return cur, nil, err
 	}
-	// The parts of a split stage share a name, so which of them is meant is the part's to say.
-	var named []int
-	var parts []string
-	for i, st := range piece.Stages {
-		if st.Label() == str("stage") {
-			named = append(named, i)
-			parts = append(parts, st.Part)
-		}
-	}
-	at := -1
-	switch {
-	case len(named) == 0:
-		return cur, nil, errors.New("Pass stage, the name of the stage to change as the outcome lists it. Nothing was changed.")
-	case len(named) == 1 && str("part") == "":
-		at = named[0]
-	default:
-		for _, i := range named {
-			if piece.Stages[i].Part == str("part") && str("part") != "" {
-				at = i
-			}
-		}
-		if at < 0 && len(named) == 1 {
-			return cur, nil, errors.New("The “" + str("stage") + "” stage has no parts, so pass no part. Nothing was changed.")
-		}
-		if at < 0 {
-			return cur, nil, errors.New("More than one stage of that pipeline is called “" + str("stage") + "”. Pass part, one of: " + strings.Join(parts, ", ") + ". Nothing was changed.")
-		}
+	at, err := mcpStageAt(cur, piece, str("stage"), str("part"))
+	if err != nil {
+		return cur, nil, err
 	}
 	action := map[string]string{"use": "selected", "remove": "dismissed"}[str("action")]
 	if action == "" {

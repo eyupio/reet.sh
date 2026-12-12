@@ -124,8 +124,26 @@ func TestSetPipelineStageKeepsAnEffortUntilTheStageStarts(t *testing.T) {
 	}
 }
 
+// One part of a split stage is changed on its own: the others keep their worker.
+func TestSetPipelineStageChangesOnePartOfASplitStage(t *testing.T) {
+	r, o := stageOutcome(t, []store.GafferOutcomeStage{
+		{Kind: "code", Tool: "opencode", Model: "a/one", Part: "one", State: "running", SessionID: strings.Repeat("d", 48), RequestID: strings.Repeat("1", 32)},
+		{Kind: "code", Tool: "opencode", Model: "a/two", Part: "two", RequestID: strings.Repeat("2", 32)},
+		{Kind: "code", Tool: "opencode", Model: "a/three", Part: "three", RequestID: strings.Repeat("3", 32)},
+	}, "following", 0)
+	got, err := r.s.SetPipelineStage(r.p.UserID, o.ID, "a", 1, StageWorker{Tool: "codex", Model: "new/model"}, o.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if two := stageAt(t, got, 1); two.Tool != "codex" || two.Model != "new/model" || two.Part != "two" {
+		t.Fatalf("part two: %+v", two)
+	}
+	if one, three := stageAt(t, got, 0), stageAt(t, got, 2); one.Model != "a/one" || three.Model != "a/three" || three.Tool != "opencode" {
+		t.Fatalf("another part changed: %+v %+v", one, three)
+	}
+}
+
 func TestSetPipelineStageRefusesWhatItCannotChange(t *testing.T) {
-	splitPart := store.GafferOutcomeStage{Kind: "code", Tool: "opencode", Part: "one", State: "pending"}
 	custom := store.GafferOutcomeStage{Kind: "custom", Name: "Audit", Tool: "opencode", State: "pending"}
 	for name, tc := range map[string]struct {
 		stages []store.GafferOutcomeStage
@@ -153,10 +171,6 @@ func TestSetPipelineStageRefusesWhatItCannotChange(t *testing.T) {
 		"done pipeline": {
 			stages: []store.GafferOutcomeStage{{Kind: "code", Tool: "opencode", State: "done"}},
 			state:  "done", at: 1, index: 0, worker: StageWorker{Tool: "codex"}, want: "done",
-		},
-		"split part": {
-			stages: []store.GafferOutcomeStage{{Kind: "code", Tool: "opencode", State: "running", SessionID: "s"}, splitPart},
-			state:  "following", at: 0, index: 1, worker: StageWorker{Tool: "codex"}, want: "parts",
 		},
 		"custom stage": {
 			stages: []store.GafferOutcomeStage{{Kind: "code", Tool: "opencode", State: "running", SessionID: "s"}, custom},

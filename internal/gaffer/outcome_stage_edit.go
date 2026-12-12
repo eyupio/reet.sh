@@ -138,8 +138,6 @@ func editableStageRefusal(row store.GafferOutcomeSession, index int) error {
 		return invalid("stage", "This pipeline's stages come from a pathway, so they cannot be changed.")
 	case row.Stages[index].Kind == "custom":
 		return invalid("stage", "A custom stage cannot be changed.")
-	case row.Stages[index].Part != "":
-		return invalid("stage", "A stage split into parts cannot be changed one part at a time.")
 	case row.Stages[index].State == "done":
 		return invalid("stage", "A stage that is done cannot be changed.")
 	}

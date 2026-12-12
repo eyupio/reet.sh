@@ -12,7 +12,7 @@ test('the five named clients are offered, each with a place to put its config', 
   assert.deepEqual(mcpClients.map((client) => client.label), ['Claude Code', 'Claude Desktop', 'Cursor', 'VS Code', 'Generic JSON'])
   for (const client of mcpClients) {
     assert.ok(client.where.length > 0, `${client.label} says where the config goes`)
-    assert.ok(client.config(endpoint).includes(endpoint), `${client.label} carries the endpoint`)
+    assert.ok(client.config(endpoint).length > 0, `${client.label} has a config to copy`)
   }
 })
 

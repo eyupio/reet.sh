@@ -11,10 +11,11 @@ const token = 'a'.repeat(80)
 const candidate = {name:'.opencode-abcdef0123456789.part',bytes:1024*1024,modifiedAt:Date.now()-172800000}
 try {
   if(shots) await mkdir(shots,{recursive:true})
-  for (const [width,theme,applyState] of [[320,'light','applied'],[390,'dark','applied'],[1440,'light','expired']]) {
+  for (const [width,theme,applyState] of [[320,'light','applied'],[390,'dark','applied'],[800,'light','applied'],[1440,'light','expired']]) {
     let requests=[], reviews=0
-    const {page,context,errors}=await openWorkspace(browser,{width,theme,touch:width<500,sync,routes:{
-      '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:'connected',capabilities:{diskCleanup:true},connection:{connected:true}}]},
+    const {page,context,errors}=await openWorkspace(browser,{width,height:width===800?1280:812,theme,touch:width<=800,sync,routes:{
+      '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:'connected',capabilities:{diskCleanup:true},storage:[{id:'home',home:true,pressure:'low',growthSince:Date.now()-900000,growthBytes:2**30,bytes:{availableBytes:{value:8*2**30},totalBytes:{value:100*2**30}}}],
+        connection:{connected:true,reportFresh:width!==320,reportAt:Date.now(),report:{scope:'host',memory:{},disk:{}}}}]},
       '/api/v2/machines/machine-studio/disk-cleanup':r=>{
         if(r.method()==='POST') {
           requests.push(r.postDataJSON())
@@ -34,6 +35,12 @@ try {
       await expect(dlg.getByText('Go build cache',{exact:true})).toBeVisible()
       await expect(dlg.getByText('At least 2.0 GiB',{exact:true})).toBeVisible()
       await expect(dlg.getByText('Go module cache',{exact:true})).toBeVisible()
+      await dlg.getByText('Filesystems',{exact:true}).click()
+      await expect(dlg.getByText(/Space may run out in about 2 h/)).toHaveCount(width===320?0:1)
+      await dlg.getByText('Plan an Ubuntu cleanup').click()
+      await expect(dlg.getByText('About 1.0 GiB potentially reclaimable')).toBeVisible()
+      await expect(dlg.getByText('At least 2.0 GiB measured')).toBeVisible()
+      await dlg.getByText('Plan an Ubuntu cleanup').click()
       expect(requests).toEqual([])
       if(shots)await page.screenshot({path:`${shots}/disk-review-${width}.png`})
       await dlg.getByRole('button',{name:'Remove expired downloads…'}).click()

@@ -75,3 +75,89 @@ func TestCompareSharedSkillFilesFor(t *testing.T) {
 	}
 	check(at, "incomplete")
 }
+
+func TestFirstSkillSyncPreviewIsConditionalAndReadOnly(t *testing.T) {
+	s, uid, a, env := observationFixture(t)
+	candidate := savedWrittenSkill(t, s, uid, "can-add", false)
+	match := savedWrittenSkill(t, s, uid, "exact", false)
+	savedWrittenSkill(t, s, uid, "collision", false)
+	archived := savedWrittenSkill(t, s, uid, "archived-local", false)
+	at := time.Now()
+	if err := s.SetSkillStatusFor(uid, []string{archived.id}, SkillArchived, at.Add(-2*SkillGrace)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAgentSkillsProtocolFor(uid, a.ID, CurrentSkillsProtocol); err != nil {
+		t.Fatal(err)
+	}
+	grant, err := s.PrepareContentObservationFor(uid, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := observationReport(grant)
+	matchItem, err := s.LibraryItemFor(uid, match.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exact := r.Scopes[0].Skills[0]
+	exact.Name, exact.Digest = "exact", matchItem.Digest
+	collision := exact
+	collision.Name = "Collision"
+	local := exact
+	local.Name = "archived-local"
+	r.Scopes[0].Skills = []contentobs.Skill{exact, collision, local}
+	if err := s.RecordContentObservationFor(uid, a.ID, r); err != nil {
+		t.Fatal(err)
+	}
+	before := desiredAt(t, s, uid, at.Add(SkillGrace))
+	if len(before.Remove) == 0 {
+		t.Fatal("fixture needs a legacy removal to prove it is not previewed")
+	}
+	preview := func(at time.Time) SharedSkillComparison {
+		t.Helper()
+		got, err := s.CompareSharedSkillFilesFor(uid, a.ID, at)
+		if err != nil || got.Preview.Folder != "~/.agents/skills" || got.Preview.Machine != a.Host {
+			t.Fatalf("preview: %+v, %v", got, err)
+		}
+		return got
+	}
+	if got := preview(at); got.Preview.Access != "unknown" {
+		t.Fatalf("no machine write report: %+v", got)
+	}
+	for _, tc := range []struct{ blocked, access, action string }{
+		{"allow-apply", "scan-only", "candidate"}, {"", "legacy", "candidate"},
+		{"locked", "locked", "review"}, {"other-enrolment", "other-enrolment", "review"},
+	} {
+		if err := s.RecordSkillReportFor(uid, a.ID, SkillReport{Blocked: tc.blocked}, at); err != nil {
+			t.Fatal(err)
+		}
+		got := preview(at)
+		want := []FirstSkillSyncEntry{
+			{Name: "archived-local", Action: "leave", Path: "~/.agents/skills/archived-local"},
+			{Name: "can-add", Action: tc.action, Path: "~/.agents/skills/can-add", Revision: candidate.revision},
+			{Name: "collision", Action: "review"},
+			{Name: "exact", Action: "match", Path: "~/.agents/skills/exact", Revision: match.revision},
+		}
+		if got.Preview.Access != tc.access || !reflect.DeepEqual(got.Preview.Entries, want) {
+			t.Fatalf("%s: got %+v; want %+v", tc.access, got.Preview, want)
+		}
+	}
+	future := at.Add(6 * time.Minute)
+	if got := preview(future); got.Preview.Access != "offline" || len(got.Preview.Entries) != 0 {
+		t.Fatalf("old report produced a plan: %+v", got)
+	}
+	if err := s.SetAgentSkillsProtocolFor(uid, a.ID, CurrentSkillsProtocol-1); err != nil {
+		t.Fatal(err)
+	}
+	if got := preview(at); got.Preview.Access != SkillsNeedUpdate || got.Preview.Entries[1].Action != "review" {
+		t.Fatalf("old connector produced an addition: %+v", got)
+	}
+	if err := s.RecordInventoryFor(uid, env, false, MachineInfo{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := preview(at); len(got.Preview.Entries) != 0 {
+		t.Fatalf("superseded observation produced entries: %+v", got)
+	}
+	if after := desiredAt(t, s, uid, at.Add(SkillGrace)); !reflect.DeepEqual(before, after) {
+		t.Fatal("preview changed existing fleet policy")
+	}
+}

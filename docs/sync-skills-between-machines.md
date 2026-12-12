@@ -86,6 +86,16 @@ In use and To test become Active; Parked becomes Archived. Archive and Delete no
 
 Per-machine skill selections, exact sets, list-based plans, preview/approve jobs and the old sync engine are superseded. `reet sync` and `reet agent library-import` only print what replaced them and exit with code 2. Setups skip skill folders, including those in older snapshots; skills come from the library.
 
+## Preview a first sync
+
+Open **Machines → Review skills on this machine → Preview a first sync**. This shows the machine’s last reported
+access and the saved versions Reet could compare in `~/.agents/skills`. It uses active saved skills as a starting
+point. **Could add** means no skill with that name was reported there; the machine must still check the path.
+Conflicts need review, not replacement. Local-only skills are left alone in this preview.
+
+The preview never applies files, changes policy, or interrupts existing sync. It does not create a Core set.
+If the file report is missing, stale or incomplete, refresh after the machine reports again.
+
 ## Recover one saved skill without turning on sync
 
 After a reviewed machine import, go to **Skills → Archived**, open the skill, then **History → Download recovery copy**.

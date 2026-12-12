@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/contentobs"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -77,5 +78,39 @@ func TestContentObservationAPIEnrollmentAndStrictMetadata(t *testing.T) {
 	}
 	if w = post("", string(raw), secret); w.Code != 403 {
 		t.Fatal("revoked", w.Code, w.Body.String())
+	}
+}
+
+func TestFirstSkillSyncPreviewRouteIsScopedAndReadOnly(t *testing.T) {
+	srv, st, _, _, token := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	a, _, err := st.EnrollSyncAgent(uid, "preview-laptop", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = st.SetAgentSkillsProtocolFor(uid, a.ID, store.CurrentSkillsProtocol); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.RecordSkillReportFor(uid, a.ID, store.SkillReport{Blocked: "allow-apply"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	path := "/api/v2/sync/skills/compare?agentId=" + a.ID
+	w := privateSkillHTTP(t, srv, "GET", path, "", "", "", token)
+	var got store.SharedSkillComparison
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" ||
+		json.Unmarshal(w.Body.Bytes(), &got) != nil || got.State != "not_reported" ||
+		got.Preview.Machine != "preview-laptop" || got.Preview.Access != "scan-only" || len(got.Preview.Entries) != 0 {
+		t.Fatalf("unexpected preview: %d %s", w.Code, w.Body.String())
+	}
+	user, err := st.CreateUser("preview-other@example.test", "Other", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := privateSkillHTTP(t, srv, "GET", path, "", terminalLogin(t, st, user.ID), "", ""); w.Code != 404 {
+		t.Fatalf("cross-account preview disclosed a machine: %d", w.Code)
+	}
+	if w := privateSkillHTTP(t, srv, "POST", path, "{}", "", "", token); w.Code != 405 {
+		t.Fatalf("comparison was not GET-only: %d", w.Code)
 	}
 }

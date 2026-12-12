@@ -29,7 +29,7 @@ Then revoke the old personal token from **Account → API tokens** in a signed-i
 
 ## Allow local writes
 
-New enrolments start in **Scan only**, even if local `--allow-apply` was given. An enrolment you already have keeps **Existing sync** until you explicitly switch it. In **Machines → Review skills on this machine**, choose **Scan only**, **Backup only** (reviewed private copies, not scheduled backups), or **Follow Core** (records your choice and previews the set saved under Skills → Core skills, without changing files). Changing the mode applies to the next poll and does not interrupt a pass already underway, change local consent, or undo past changes. Once you leave Existing sync, it is not offered as a new mode. An older controller does not recognise these modes; turn off local skill writes before rolling back to it.
+New enrolments start in **Scan only**, even if local `--allow-apply` was given. An enrolment you already have keeps **Existing sync** until you explicitly switch it. In **Machines → Review skills on this machine**, choose **Scan only**, **Backup only** (reviewed private copies, not scheduled backups), or **Follow Core** (previews the set saved under Skills → Core skills; a separate confirmation may add one reviewed version without replacing files). Changing the mode applies to the next poll and does not interrupt a pass already underway, change local consent, or undo past changes. Once you leave Existing sync, it is not offered as a new mode. An older controller does not recognise these modes; turn off local skill writes before rolling back to it.
 
 A machine using Existing sync must also consent locally to file changes. `--allow-apply` records that consent at enrollment; to change it later, run on the machine:
 

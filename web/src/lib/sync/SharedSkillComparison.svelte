@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import { req, type SkillPolicy } from '../api'
   import { agoLabel } from '../time'
 
@@ -36,7 +37,7 @@
     return (await req(`/api/v2/sync/skills/compare?agentId=${encodeURIComponent(agentId)}`, { signal }, true)).json()
   }
 
-  let { agentId, mode }: { agentId: string; mode?: SkillPolicy } = $props()
+  let { agentId, mode, canWrite = false }: { agentId: string; mode?: SkillPolicy; canWrite?: boolean } = $props()
   let refresh = $state(0)
   let comparison = $state<SharedSkillComparison>()
   let failed = $state(false)
@@ -58,6 +59,68 @@
   const counts = $derived(core ? (['review', 'candidate', 'match', 'leave'] as const)
     .map(action => ({ label: previewLabels[action], count: core.entries.filter(e => e.action === action).length }))
     .filter(row => row.count > 0) : [])
+  type Receipt = { id: string; name: string; revision: string; state: string }
+  const receiptText: Record<string, string> = {
+    waiting: 'Waiting for this machine to check in.',
+    claimed: 'The machine is checking the folder.',
+    added: 'Added. No existing files were replaced.',
+    occupied: 'Skipped. A file or folder with this name already exists.',
+    blocked: 'Not added. The machine could not verify permission, ownership or a current preview.',
+    failed: 'The machine could not safely place this copy. Check the folder before trying again.',
+    changed: 'Not added. Core or the machine report changed. Refresh the comparison.',
+    expired: 'Not added. The request expired before the machine took it.',
+    unconfirmed: 'No receipt from the machine. Check the folder before trying again.',
+  }
+  let receipt = $state<Receipt | null>()
+  let receiptStatus = $state<HTMLDivElement>()
+  let receiptCheckFailed = $state(false)
+  let chosen = $state('')
+  let sending = $state(false)
+  let sendError = $state('')
+  const activeReceipt = $derived(receipt?.state === 'waiting' || receipt?.state === 'claimed')
+  const candidates = $derived(core?.entries.filter(e => e.action === 'candidate') ?? [])
+  const selected = $derived(candidates.find(e => e.name === chosen))
+  const canAdd = $derived(canWrite && mode === 'follow-core' && comparison?.state === 'compared' &&
+    !!comparison.reportedAt && candidates.length > 0)
+  async function submitAdd() {
+    if (!canAdd || !selected?.revision || !core || sending || activeReceipt) return
+    sending = true
+    sendError = ''
+    try {
+      receipt = await (await req('/api/v2/sync/skills/core-add', {
+        method: 'POST', body: JSON.stringify({ agentId, name: selected.name, revision: selected.revision,
+          version: core.version, reportedAt: comparison?.reportedAt }),
+      })).json()
+      chosen = ''
+      await tick()
+      receiptStatus?.focus()
+    } catch (error) {
+      sendError = error instanceof Error ? error.message : 'Could not request an addition. Refresh the comparison.'
+    } finally {
+      sending = false
+    }
+  }
+  $effect(() => {
+    if (!canWrite || (mode !== 'follow-core' && receipt === undefined)) return
+    const id = agentId
+    const keepChecking = activeReceipt
+    const abort = new AbortController()
+    async function readReceipt() {
+      try {
+        const result = await (await req(`/api/v2/sync/skills/core-add?agentId=${encodeURIComponent(id)}`, { signal: abort.signal }, true)).json()
+        if (!abort.signal.aborted) {
+          if (keepChecking && result?.state === 'added') refresh++
+          receipt = result
+          receiptCheckFailed = false
+        }
+      } catch {
+        if (!abort.signal.aborted) receiptCheckFailed = true
+      }
+    }
+    if (receipt === undefined) void readReceipt()
+    const timer = keepChecking || receipt === undefined ? setInterval(readReceipt, 4000) : undefined
+    return () => { abort.abort(); clearInterval(timer) }
+  })
   $effect(() => {
     const id = agentId
     refresh
@@ -96,7 +159,7 @@
     <section class="core-preview" aria-label="Core preview">
       <h4>Core preview</h4>
       <p><strong>{preview.machine}</strong> · <code>{preview.folder}</code> only</p>
-      <p>{mode === 'follow-core' ? 'This machine is set to Follow Core.' : 'This machine is not set to Follow Core.'} Preview only; no files will change.</p>
+      <p>{mode === 'follow-core' ? 'This machine is set to Follow Core.' : 'This machine is not set to Follow Core.'} Saving the mode does not change files.</p>
       {#if core.count === 0}
         <p>Core is empty. <a href="/skills?core=1">Choose Core skills</a>.</p>
       {:else}
@@ -112,6 +175,32 @@
           {/if}
           {@render entries(core.entries, 'Core skill actions')}
         {/if}
+      {/if}
+      {#if receipt}
+        <div class="core-add" role="status" tabindex="-1" bind:this={receiptStatus}>
+          <strong>{receipt.name}</strong>
+          <p>{receiptText[receipt.state] ?? 'No confirmed result yet.'}</p>
+          {#if receiptCheckFailed}<p>Could not refresh this receipt. Showing the last known status.</p>{/if}
+          <p>Revision <code>{receipt.revision}</code></p>
+        </div>
+      {/if}
+      {#if receiptCheckFailed && !receipt}<p>Could not check for an earlier addition.</p>{/if}
+      {#if canAdd && !activeReceipt}
+        <form class="core-add" onsubmit={event => { event.preventDefault(); void submitAdd() }}>
+          <label for="core-add-{agentId}">Choose one skill to add</label>
+          <select id="core-add-{agentId}" bind:value={chosen} disabled={sending}>
+            <option value="">Select a Core skill</option>
+            {#each candidates as skill (skill.name)}
+              <option value={skill.name}>{skill.name}</option>
+            {/each}
+          </select>
+          {#if selected}
+            <p>On <strong>{preview.machine}</strong>, add revision <code>{selected.revision}</code> to <code>{selected.path}</code> only if it is still free.</p>
+          {/if}
+          <p>Requires a current connector and local skill writes. No replacements, removals or automatic updates.</p>
+          <button class="btn primary" disabled={!selected || sending} type="submit">{sending ? 'Requesting…' : 'Confirm addition'}</button>
+          {#if sendError}<p role="alert">{sendError}</p>{/if}
+        </form>
       {/if}
     </section>
   {/if}
@@ -169,6 +258,10 @@
   section { grid-column: 1 / -1; min-width: 0; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
   .core-preview { display: grid; gap: 6px; max-width: 48rem; margin-bottom: 12px; overflow-wrap: anywhere; }
   .core-preview h4 { margin: 0; }
+  .core-add { display: grid; gap: 8px; border-top: 1px solid var(--line); padding: 12px 0 4px; }
+  .core-add label { font-weight: 600; color: var(--ink); }
+  .core-add select { font-size: 1rem; width: min(100%, 25rem); min-width: 0; min-height: 44px; font-family: inherit; }
+  .core-add .btn { justify-self: start; text-decoration: none; min-height: 44px; padding-inline: 12px; }
   .totals { display: flex; flex-wrap: wrap; gap: 4px 14px; border-bottom: 1px solid var(--line); padding-bottom: 5px; list-style: none; margin: 2px 0; padding-inline: 0; }
   .totals strong { font-variant-numeric: tabular-nums; }
   @media (pointer: coarse) { .core-preview a { display: inline-flex; min-height: 44px; align-items: center; } }

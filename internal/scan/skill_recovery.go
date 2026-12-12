@@ -17,9 +17,15 @@ import (
 	"github.com/eyupio/reet.sh/internal/skillbackup"
 )
 
+var errRecoveryOccupied = errors.New("destination already exists; nothing was replaced")
+
 // RecoverSkill previews or places one portable copy in a new folder on this
 // computer. It doesn't talk to the controller or modify sync state.
 func RecoverSkill(c skillbackup.Copy, destination, confirm string, out io.Writer) error {
+	return recoverSkill(c, destination, confirm, out, nil)
+}
+
+func recoverSkill(c skillbackup.Copy, destination, confirm string, out io.Writer, beforePlace func() error) error {
 	m, err := c.Check()
 	if err != nil {
 		return err
@@ -27,7 +33,7 @@ func RecoverSkill(c skillbackup.Copy, destination, confirm string, out io.Writer
 	// Use an exact absolute destination. A changed folder or working directory
 	// must not make the same confirmation valid at a different path.
 	if !filepath.IsAbs(destination) || filepath.Clean(destination) != destination ||
-		!safeSlug.MatchString(filepath.Base(destination)) {
+		beforePlace == nil && !safeSlug.MatchString(filepath.Base(destination)) {
 		return errors.New("choose a new folder with an absolute path and a plain folder name")
 	}
 	parent := filepath.Dir(destination)
@@ -47,7 +53,7 @@ func RecoverSkill(c skillbackup.Copy, destination, confirm string, out io.Writer
 	}
 	if _, err := os.Lstat(destination); !errors.Is(err, fs.ErrNotExist) {
 		if err == nil {
-			return errors.New("destination already exists; nothing was replaced")
+			return errRecoveryOccupied
 		}
 		return err
 	}
@@ -61,7 +67,7 @@ func RecoverSkill(c skillbackup.Copy, destination, confirm string, out io.Writer
 	preview, _ := json.Marshal(receipt)
 	sum := sha256.Sum256([]byte(destination + "\x00" + identity + "\x00" + host + "\x00" + string(preview)))
 	key := hex.EncodeToString(sum[:])
-	if confirm == "" {
+	if beforePlace == nil && confirm == "" {
 		if host == "" {
 			host = "this computer"
 		}
@@ -87,7 +93,7 @@ func RecoverSkill(c skillbackup.Copy, destination, confirm string, out io.Writer
 		fmt.Fprintf(out, "Nothing written. No files will run and sync settings will not change.\nTo recover, run again with --confirm %s\n", key)
 		return nil
 	}
-	if confirm != key {
+	if beforePlace == nil && confirm != key {
 		return errors.New("the copy or destination changed; preview it again without --confirm")
 	}
 	root, err := os.OpenRoot(parent)
@@ -150,6 +156,11 @@ func RecoverSkill(c skillbackup.Copy, destination, confirm string, out io.Writer
 			return errors.New("could not verify the staged files; nothing was recovered")
 		}
 	}
+	if beforePlace != nil {
+		if err := beforePlace(); err != nil {
+			return err
+		}
+	}
 	current, err := os.Stat(parent)
 	if err != nil || !os.SameFile(pinned, current) {
 		return errors.New("destination parent changed; preview it again")
@@ -163,7 +174,7 @@ func RecoverSkill(c skillbackup.Copy, destination, confirm string, out io.Writer
 		}
 	}
 	if errors.Is(err, fs.ErrExist) || errors.Is(err, syscall.ENOTEMPTY) {
-		return errors.New("destination already exists; nothing was replaced")
+		return errRecoveryOccupied
 	}
 	if err != nil {
 		return fmt.Errorf("could not place the copy without replacing files: %w", err)

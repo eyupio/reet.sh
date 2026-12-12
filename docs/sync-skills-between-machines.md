@@ -30,7 +30,7 @@ Machines using **Existing sync** follow your Active and Archived skills. New enr
 2. Add a skill by link or write one. New skills start Active. Community **Save** and a list's **Add all** offer Active or Archived before saving.
 3. Open **Sync** to see each machine's progress. No separate sync plan needs saving or approving.
 
-An Active skill applies to machines using **Existing sync**. New machines start in **Scan only**. Use **Machines → Review skills on this machine** to choose **Backup only** for reviewed private copies, or **Follow Core** to preview the saved Core set without applying it. These modes do not install, replace or remove skills, and the setting never enables local file permission. Lists, tags and likes organise skills; they do not choose destinations.
+An Active skill applies to machines using **Existing sync**. New machines start in **Scan only**. Use **Machines → Review skills on this machine** to choose **Backup only** for reviewed private copies, or **Follow Core** to preview the saved Core set. Saving the mode never installs, replaces or removes skills, and never enables local file permission. Lists, tags and likes organise skills; they do not choose destinations.
 
 ## Choose the Core set
 
@@ -40,7 +40,12 @@ a machine. Library items without saved files are not available to select.
 
 Open **Machines → Review skills on this machine → Core preview** to see whether each version
 matches the last complete shared-folder scan, could be added, or needs review. Skills outside Core
-stay as they are. Follow Core is a saved machine choice only; there is no apply action yet.
+stay as they are. Under a machine's **Core preview**, choose one candidate
+and confirm its exact revision and destination. The machine needs a current
+Linux or macOS connector, local skill writes enabled, and a recent complete
+scan. It checks again before placing files; an occupied destination is
+skipped, never replaced. The review shows the most recent addition receipt
+for that enrolment. No automatic updates or removals are scheduled.
 
 ## Review skills found on a machine
 

@@ -587,6 +587,10 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := st.migrateCoreAdds(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := st.migrateSkillReports(); err != nil {
 		db.Close()
 		return nil, err

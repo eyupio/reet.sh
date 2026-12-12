@@ -5,6 +5,8 @@ package scan
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,5 +114,33 @@ func TestRecoverSkillAcrossHomes(t *testing.T) {
 	}
 	if err := RecoverSkill(copy, to, code, &preview); err == nil {
 		t.Fatal("replaced a recovered skill")
+	}
+}
+
+func TestRecoverNeverReplacesALateDestination(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := filepath.Join(parent, "audit")
+	files := []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte("---\nname: audit\ndescription: Local test.\n---\n")}}
+	m, _, err := skillimport.Select(files, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := skillbackup.Copy{Version: 1, Name: "audit", Revision: "saved", SavedAt: 1, Digest: m.Digest, Files: files}
+	err = recoverSkill(c, to, "", io.Discard, func() error {
+		return os.WriteFile(to, []byte("local contents"), 0o600)
+	})
+	if !errors.Is(err, errRecoveryOccupied) {
+		t.Fatalf("expected occupied destination, got %v", err)
+	}
+	raw, err := os.ReadFile(to)
+	if err != nil || string(raw) != "local contents" {
+		t.Fatalf("changed the existing file: %q / %v", raw, err)
+	}
+	rows, err := os.ReadDir(parent)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("left staging files behind: %v / %v", rows, err)
 	}
 }

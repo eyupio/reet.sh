@@ -64,6 +64,18 @@ func mcpToolsFor(access mcpAccess) []*mcp.Tool {
 	return out
 }
 
+// mcpClientInfo is the client's own name and version from an initialize (in its params) or a server/discover
+// (in _meta). A classic initialize only carries it in params, which the session has not stored yet in middleware.
+func mcpClientInfo(req mcp.Request) *mcp.Implementation {
+	if p, ok := req.GetParams().(*mcp.InitializeParams); ok && p != nil {
+		return p.ClientInfo
+	}
+	if ci, ok := req.(interface{ ClientInfo() *mcp.Implementation }); ok {
+		return ci.ClientInfo()
+	}
+	return nil
+}
+
 // mcpClientLabel is a client's name and, when it gave one, its version, clipped to the column's 100 characters.
 func mcpClientLabel(info *mcp.Implementation) string {
 	label := strings.TrimSpace(info.Name)
@@ -114,11 +126,9 @@ func (s *server) hostedMCP(api http.Handler) http.Handler {
 		srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 				if (method == "initialize" || method == "server/discover") && access.Connection.ID != 0 {
-					if ci, ok := any(req).(interface{ ClientInfo() *mcp.Implementation }); ok {
-						if info := ci.ClientInfo(); info != nil {
-							// Best effort: a client that cannot be recorded still connects.
-							_ = s.st.SetMCPConnectionClient(access.User.ID, access.Connection.ID, mcpClientLabel(info))
-						}
+					if info := mcpClientInfo(req); info != nil {
+						// Best effort: a client that cannot be recorded still connects.
+						_ = s.st.SetMCPConnectionClient(access.User.ID, access.Connection.ID, mcpClientLabel(info))
 					}
 				}
 				if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {

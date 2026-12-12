@@ -668,6 +668,16 @@ func TestMCPTestConnectionAndLastClient(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].LastClient != "" {
 		t.Fatalf("a new connection has a client: %+v %v", list, err)
 	}
+	// A classic initialize carries the client only in its params, not _meta: it must be recorded too.
+	legacy := mcp.NewClient(&mcp.Implementation{Name: "Cursor", Version: "0.50"}, nil)
+	legacySession, err := legacy.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp", HTTPClient: &http.Client{Transport: mcpBearerTransport{token}}}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-06-18"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { legacySession.Close() })
+	if list, err = st.MCPConnections(uid); err != nil || list[0].LastClient != "Cursor 0.50" {
+		t.Fatalf("last client after classic initialize: %+v %v", list, err)
+	}
 	session := mcpSession(t, ts, token)
 	if _, err := session.ListTools(context.Background(), nil); err != nil {
 		t.Fatal(err)

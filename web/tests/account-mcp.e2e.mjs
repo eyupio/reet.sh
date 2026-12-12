@@ -85,7 +85,7 @@ try {
   }
 
   if (run('connect card')) {
-    for (const [width, theme] of [[1440, 'light'], [390, 'dark']]) {
+    for (const [width, theme] of [[1440, 'light'], [1440, 'dark'], [390, 'light'], [390, 'dark']]) {
       const { context, page, errors } = await open({ width, height: width < 500 ? 844 : 1000, theme, touch: width < 500 })
       await page.goto(`${base}/account/mcp`)
       const picker = page.getByRole('group', { name: 'Choose your MCP client' })

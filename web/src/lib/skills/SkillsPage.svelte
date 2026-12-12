@@ -4,6 +4,7 @@
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import Skeleton from '../Skeleton.svelte'
   import SkillRowView from './SkillRow.svelte'
+  import CoreSkills from './CoreSkills.svelte'
   import NewOnMachineDialog from './NewOnMachineDialog.svelte'
   import SkillsBulkBar from './SkillsBulkBar.svelte'
   import UndoToast, { type UndoMessage } from './UndoToast.svelte'
@@ -614,6 +615,8 @@
       <button type="button" class="btn primary" bind:this={reviewEl} onclick={() => (reviewOpen = true)}>Review</button>
     </section>
   {/if}
+
+  <CoreSkills {canWrite} />
 
   <div class="toolbar">
     <div class="tabs" role="tablist" aria-label="Skill state">

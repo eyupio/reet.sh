@@ -70,7 +70,7 @@ func firstSkillSyncEntries(skills []SharedSkillMatch, desired []DesiredSkill, ac
 				case "match":
 					e.Action = "match"
 				case "missing":
-					if access == "scan-only" || access == "legacy" {
+					if access == "scan-only" || access == "legacy" || access == "inventory-only" {
 						e.Action = "candidate"
 					}
 				}

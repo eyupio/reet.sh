@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { req } from '../api'
+  import { req, type SkillPolicy } from '../api'
   import { agoLabel } from '../time'
 
   type SharedSkillMatchState = 'match' | 'different' | 'missing' | 'local' | 'unknown'
@@ -14,26 +14,29 @@
     'needs-update': 'Update the connector before planning changes.',
     'needs-newer-controller': 'Update the controller before planning changes.',
     unknown: 'No sync access report for this enrolment yet.',
+    'inventory-only': 'Inventory only. Permission to write has not been verified.',
   }
   const previewLabels: Record<PreviewAction, string> = {
     candidate: 'Could add', leave: 'Leave alone', match: 'Already matches', review: 'Needs review',
   }
+  type Entry = { name: string; action: PreviewAction; path?: string; revision?: string }
   type SharedSkillComparison = {
     state: 'compared' | 'not_reported' | 'incomplete' | 'stale' | 'paused'
     reportedAt?: number
     skills: { name: string; state: SharedSkillMatchState }[]
+    core?: { version: number; count: number; access: keyof typeof accessDetails; entries: Entry[] }
     preview?: {
       machine: string
       folder: string
       access: keyof typeof accessDetails
-      entries: { name: string; action: PreviewAction; path?: string; revision?: string }[]
+      entries: Entry[]
     }
   }
   async function compareSharedSkillFiles(agentId: string, signal: AbortSignal): Promise<SharedSkillComparison> {
     return (await req(`/api/v2/sync/skills/compare?agentId=${encodeURIComponent(agentId)}`, { signal }, true)).json()
   }
 
-  let { agentId }: { agentId: string } = $props()
+  let { agentId, mode }: { agentId: string; mode?: SkillPolicy } = $props()
   let refresh = $state(0)
   let comparison = $state<SharedSkillComparison>()
   let failed = $state(false)
@@ -50,8 +53,11 @@
   const exceptions = $derived(comparison?.skills.filter(skill => skill.state !== 'match') ?? [])
   const matches = $derived(comparison?.skills.filter(skill => skill.state === 'match') ?? [])
   const preview = $derived(comparison?.preview)
-  const previewEntries = $derived(preview ? [...preview.entries].sort((a, b) =>
-    Number(a.action !== 'review') - Number(b.action !== 'review')) : [])
+  const core = $derived(comparison?.core)
+  const ordered = (entries: Entry[]) => [...entries].sort((a, b) => Number(a.action !== 'review') - Number(b.action !== 'review'))
+  const counts = $derived(core ? (['review', 'candidate', 'match', 'leave'] as const)
+    .map(action => ({ label: previewLabels[action], count: core.entries.filter(e => e.action === action).length }))
+    .filter(row => row.count > 0) : [])
   $effect(() => {
     const id = agentId
     refresh
@@ -67,7 +73,49 @@
   })
 </script>
 
+{#snippet entries(list: Entry[], label: string)}
+  <ul aria-label={label} class="plan-entries">
+    {#each ordered(list) as skill (skill.name)}
+      <li>
+        <div>
+          <strong>{skill.name}</strong>
+          {#if skill.path}<code>{skill.path}</code>{/if}
+          {#if skill.revision}<span>Revision <code>{skill.revision}</code></span>{/if}
+        </div>
+        <span class:attention={skill.action === 'review'}>{previewLabels[skill.action]}</span>
+      </li>
+    {/each}
+  </ul>
+  {#if list.some(skill => skill.action === 'candidate')}
+    <p>“Could add” is based on the last skill scan. The machine must still check that the target path is free.</p>
+  {/if}
+{/snippet}
+
 <section aria-label="Compare shared skill files">
+  {#if core && preview}
+    <section class="core-preview" aria-label="Core preview">
+      <h4>Core preview</h4>
+      <p><strong>{preview.machine}</strong> · <code>{preview.folder}</code> only</p>
+      <p>{mode === 'follow-core' ? 'This machine is set to Follow Core.' : 'This machine is not set to Follow Core.'} Preview only; no files will change.</p>
+      {#if core.count === 0}
+        <p>Core is empty. <a href="/skills?core=1">Choose Core skills</a>.</p>
+      {:else}
+        <p>{core.count} {core.count === 1 ? 'saved skill' : 'saved skills'} · <a href="/skills?core=1">View Core skills</a></p>
+        {#if comparison?.state !== 'compared'}
+          <p>No file actions can be previewed without a complete, recent scan.</p>
+        {:else}
+          <p>{accessDetails[core.access]}</p>
+          {#if counts.length}
+            <ul class="totals" aria-label="Core preview summary">
+              {#each counts as row (row.label)}<li><strong>{row.count}</strong> {row.label.toLowerCase()}</li>{/each}
+            </ul>
+          {/if}
+          {@render entries(core.entries, 'Core skill actions')}
+        {/if}
+      {/if}
+    </section>
+  {/if}
+
   <div class="head">
     <div><h4>Compared with saved Active skills</h4><p>Shared home folder only. This check does not change or back up files.</p></div>
     <button type="button" onclick={() => refresh++}>Refresh comparison</button>
@@ -95,7 +143,7 @@
     {/if}
     {#if !comparison.skills.length}<p>No skills in this comparison.</p>{/if}
   {/if}
-  {#if preview}
+  {#if preview && !core}
     <details class="first-sync">
       <summary>Preview a first sync</summary>
       <div class="plan">
@@ -107,22 +155,8 @@
         <p>This illustrates a first sync using saved Active skills, not a configured Core set. It queues nothing and would not remove or replace any files.</p>
         {#if comparison?.state !== 'compared'}
           <p>No file actions can be previewed until there is a complete, recent report for this folder.</p>
-        {:else if previewEntries.length}
-          <ul aria-label="Previewed skill actions" class="plan-entries">
-            {#each previewEntries as skill (skill.name)}
-              <li>
-                <div>
-                  <strong>{skill.name}</strong>
-                  {#if skill.path}<code>{skill.path}</code>{/if}
-                  {#if skill.revision}<span>Revision <code>{skill.revision}</code></span>{/if}
-                </div>
-                <span class:attention={skill.action === 'review'}>{previewLabels[skill.action]}</span>
-              </li>
-            {/each}
-          </ul>
-          {#if previewEntries.some(skill => skill.action === 'candidate')}
-            <p>“Could add” is based on the last skill scan. The machine must still check that the target path is free.</p>
-          {/if}
+        {:else if preview.entries.length}
+          {@render entries(preview.entries, 'Previewed skill actions')}
         {:else}
           <p>No saved or local skills to preview in this folder.</p>
         {/if}
@@ -133,6 +167,11 @@
 
 <style>
   section { grid-column: 1 / -1; min-width: 0; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+  .core-preview { display: grid; gap: 6px; max-width: 48rem; margin-bottom: 12px; overflow-wrap: anywhere; }
+  .core-preview h4 { margin: 0; }
+  .totals { display: flex; flex-wrap: wrap; gap: 4px 14px; border-bottom: 1px solid var(--line); padding-bottom: 5px; list-style: none; margin: 2px 0; padding-inline: 0; }
+  .totals strong { font-variant-numeric: tabular-nums; }
+  @media (pointer: coarse) { .core-preview a { display: inline-flex; min-height: 44px; align-items: center; } }
   .head { display: flex; justify-content: space-between; align-items: start; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 8px; }
   h4, p { margin: 0; }
   h4 { font-size: 0.9375rem; margin-bottom: 3px; }

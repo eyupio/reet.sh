@@ -61,3 +61,4 @@ terminal-suggestions
 machine-filesystems
 machine-disk-cleanup
 machine-skill-review
+core-skills

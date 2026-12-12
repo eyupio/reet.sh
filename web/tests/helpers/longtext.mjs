@@ -111,12 +111,23 @@ export async function installApi(page, { status = null, extra = {} } = {}) {
     if (path === '/api/community') return json({ lists, skills: listDetail.skills })
     if (path === '/api/v2/sync') return json(sync)
     if (path === '/api/v2/sync/candidates') return json({ skills })
-    // Open disclosures exercise the real preview, including a name that must wrap on a phone.
+    // Open both Core disclosures, including a name and path that must wrap.
+    if (path === '/api/v2/sync/skills/core' && method === 'GET') {
+      const item = 'a'.repeat(32), revision = 'b'.repeat(32)
+      return json({version:1,members:[{item,name:LONGSKILL,revision}],options:[
+        {item,name:LONGSKILL,head:revision,revisions:[{id:revision,savedAt:now}]},
+        {item:'c'.repeat(32),name:PROJECT80,head:revision,revisions:[{id:revision,savedAt:now}]},
+      ]})
+    }
     if (path === '/api/v2/sync/skills/compare' && method === 'GET') {
       const agent = url.searchParams.get('agentId')
-      if (agent === B) return json({ state: 'compared', reportedAt: now, skills: [{ name: LONGSKILL, state: 'different' }], preview: { machine: LONGHOST, folder: '~/.agents/skills', access: 'legacy', entries: [{ name: LONGSKILL, action: 'review', path: '~/.agents/skills/' + LONGSKILL, revision: 'a'.repeat(32) }] } })
-      if (agent === A) return json({ state: 'not_reported', skills: [] })
-      if (agent === C) return json({ state: 'paused', skills: [] })
+      const core = {version:1,count:1,access:'inventory-only',entries:[]}
+      const target = (machine, state) => ({state,skills:[],core,preview:{machine,folder:'~/.agents/skills',access:'unknown',entries:[]}})
+      if (agent === B) return json({...target(LONGHOST,'compared'),reportedAt:now,skills:[{name:LONGSKILL,state:'different'}],core:{
+        ...core,entries:[{name:LONGSKILL,action:'review',path:'~/.agents/skills/'+LONGSKILL,revision:'a'.repeat(32)}],
+      }})
+      if (agent === A) return json(target('dev-laptop','not_reported'))
+      if (agent === C) return json(target('pi','paused'))
     }
     // The Sync page, with the long host and a long skill name in a failure, a waiting list and the activity.
     if (path === '/api/v2/sync/skills') return json({

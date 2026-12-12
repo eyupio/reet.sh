@@ -16,9 +16,9 @@ layout: article
 
 # Sync skills between machines
 
-Your library in reet is the source of truth. Every connected machine follows it automatically.
+Machines using **Existing sync** follow your Active and Archived skills. New enrolments start in **Scan only**.
 
-| Choice | In reet | On connected machines |
+| Choice | In reet | On machines using Existing sync |
 | --- | --- | --- |
 | Active | Content, notes, tags and history are kept | Installs the current saved version |
 | Archived | Kept for later | Backs up and removes the skill |
@@ -30,7 +30,17 @@ Your library in reet is the source of truth. Every connected machine follows it 
 2. Add a skill by link or write one. New skills start Active. Community **Save** and a list's **Add all** offer Active or Archived before saving.
 3. Open **Sync** to see each machine's progress. No separate sync plan needs saving or approving.
 
-An Active skill applies to machines using **Existing sync**. New machines start in **Scan only**. Use **Machines → Review skills on this machine** to choose **Backup only** for reviewed private copies, or **Follow Core** to record a preference for a future Core set. These modes do not install, replace or remove skills, and the setting never enables local file permission. Lists, tags and likes organise skills; they do not choose destinations.
+An Active skill applies to machines using **Existing sync**. New machines start in **Scan only**. Use **Machines → Review skills on this machine** to choose **Backup only** for reviewed private copies, or **Follow Core** to preview the saved Core set without applying it. These modes do not install, replace or remove skills, and the setting never enables local file permission. Lists, tags and likes organise skills; they do not choose destinations.
+
+## Choose the Core set
+
+Open **Skills → Core skills** and choose the exact saved versions. Core starts empty. Saving the set
+does not change Active or Archived status, move an existing pin to a new version, or send files to
+a machine. Library items without saved files are not available to select.
+
+Open **Machines → Review skills on this machine → Core preview** to see whether each version
+matches the last complete shared-folder scan, could be added, or needs review. Skills outside Core
+stay as they are. Follow Core is a saved machine choice only; there is no apply action yet.
 
 ## Review skills found on a machine
 
@@ -68,7 +78,7 @@ Project folders, `~/.codex/skills` and custom agent configuration roots are outs
 
 ## Edits, originals and recovery
 
-Edit an opened skill in reet to save a new revision. All machines receive that revision. The original link remains a reference: **Update from original** shows the file changes and asks before replacing reet's copy. It can also fetch the first copy when reet has no content yet.
+Edit an opened skill in reet to save a new revision. Machines using Existing sync receive that revision; a Core pin does not move. The original link remains a reference: **Update from original** shows the file changes and asks before replacing reet's copy. It can also fetch the first copy when reet has no content yet.
 
 If someone edits a managed copy on a machine, reet backs up that edit and replaces it with its saved version. A copy changed less than a minute ago is left until it has been still for a minute, so a change still being made is not cut in half. A copy changed again within an hour of reet replacing it is left as it is and shows as failed on Sync until you press **Retry**, so reet and whatever keeps writing into the skill's folder do not take turns. **Use this version** in the opened skill adopts the machine's saved edit into reet, after which machines follow it. **History → Put back** restores an earlier saved library version after confirmation.
 

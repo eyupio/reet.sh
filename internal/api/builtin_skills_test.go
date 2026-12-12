@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
+	"gopkg.in/yaml.v3"
 )
 
 var contractTopics = []string{"continuing.md", "mcp.md", "pathways.md", "tiers-and-crew.md", "work-order.md", "work-report.md"}
@@ -224,6 +225,33 @@ func TestFactoryControllerSkillIsServed(t *testing.T) {
 	for _, m := range topicLink.FindAllStringSubmatch(body, -1) {
 		if code, _ := do(t, srv, "GET", base+m[1], ""); code != 200 {
 			t.Errorf("%s links %s: %d", "SKILL.md", m[1], code)
+		}
+	}
+}
+
+// The skills CLI reads a skill's front matter as YAML and drops the skill when that fails, so `use` then falls back to
+// downloading the page. An unquoted ": " in a description did exactly that to factory-controller.
+func TestBuiltinSkillFrontMatterIsValidYAML(t *testing.T) {
+	entries, err := builtinSkills.ReadDir("builtin_skills")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		raw, err := builtinSkills.ReadFile("builtin_skills/" + e.Name() + "/SKILL.md")
+		if err != nil {
+			t.Errorf("%s: %v", e.Name(), err)
+			continue
+		}
+		front, _, ok := strings.Cut(strings.TrimPrefix(string(raw), "---\n"), "\n---\n")
+		if !ok {
+			t.Errorf("%s: no front matter", e.Name())
+			continue
+		}
+		var meta struct{ Name, Description string }
+		if err := yaml.Unmarshal([]byte(front), &meta); err != nil {
+			t.Errorf("%s: front matter is not YAML (quote the description or avoid ': '): %v", e.Name(), err)
+		} else if meta.Name != e.Name() || meta.Description == "" {
+			t.Errorf("%s: name %q or description %q is wrong", e.Name(), meta.Name, meta.Description)
 		}
 	}
 }

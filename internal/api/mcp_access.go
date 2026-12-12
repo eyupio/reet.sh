@@ -175,8 +175,13 @@ func (s *server) mcpStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "could not read browser access")
 		return
 	}
+	factory, err := s.st.MCPFactoryAccess(s.uid(r))
+	if err != nil {
+		writeErr(w, 500, "could not read Factory access")
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"enabled": enabled, "browserEnabled": browser, "browserScope": scope, "connections": connections, "canWrite": s.role(r) != "viewer", "endpoint": s.oauthBase(r) + "/mcp"})
+	writeJSON(w, 200, map[string]any{"factory": factory, "enabled": enabled, "browserEnabled": browser, "browserScope": scope, "connections": connections, "canWrite": s.role(r) != "viewer", "endpoint": s.oauthBase(r) + "/mcp"})
 }
 
 func (s *server) mcpSettings(w http.ResponseWriter, r *http.Request) {
@@ -184,11 +189,13 @@ func (s *server) mcpSettings(w http.ResponseWriter, r *http.Request) {
 		Enabled        *bool   `json:"enabled"`
 		BrowserEnabled *bool   `json:"browserEnabled"`
 		BrowserScope   *string `json:"browserScope"`
+		// Factory is what every management connection of the account may do in the Factory.
+		Factory *store.FactoryAccess `json:"factory"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	noChanges := in.Enabled == nil && in.BrowserEnabled == nil && in.BrowserScope == nil
+	noChanges := in.Enabled == nil && in.BrowserEnabled == nil && in.BrowserScope == nil && in.Factory == nil
 	if noChanges {
 		writeErr(w, 400, "supply an MCP access setting")
 		return
@@ -223,7 +230,17 @@ func (s *server) mcpSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.eventRequest(r, "mcp-access", "", map[string]any{"enabled": in.Enabled, "browserEnabled": browser, "browserScope": scope})
+	if in.Factory != nil {
+		if s.role(r) == "viewer" {
+			writeErr(w, 403, "viewer accounts are read-only")
+			return
+		}
+		if err := s.st.SetMCPFactoryAccess(s.uid(r), *in.Factory); err != nil {
+			writeErr(w, 500, "could not save Factory access")
+			return
+		}
+	}
+	s.eventRequest(r, "mcp-access", "", map[string]any{"factory": in.Factory, "enabled": in.Enabled, "browserEnabled": browser, "browserScope": scope})
 	s.mcpStatus(w, r)
 }
 
@@ -304,17 +321,11 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 		Scope         *string `json:"scope"`
 		Enabled       *bool   `json:"enabled"`
 		ExpiresInDays *int    `json:"expiresInDays"`
-		ApproveMerges *bool   `json:"approveMerges"`
-		ChooseCrew    *bool   `json:"chooseCrew"`
-		// FactoryDecisions is answering stage agents and deciding delivery reviews.
-		FactoryDecisions *bool `json:"factoryDecisions"`
-		// ControlFactory is starting Factory outcomes and running them in Gaffer's place.
-		ControlFactory *bool `json:"controlFactory"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	oldScope, oldApprove, oldCrew, oldDecide, oldControl := c.Scope, c.ApproveMerges, c.ChooseCrew, c.FactoryDecisions, c.ControlFactory
+	oldScope := c.Scope
 	if in.Name != nil {
 		c.Name = *in.Name
 	}
@@ -323,24 +334,6 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Enabled != nil {
 		c.Enabled = *in.Enabled
-	}
-	if in.ApproveMerges != nil {
-		c.ApproveMerges = *in.ApproveMerges
-	}
-	if in.ChooseCrew != nil {
-		c.ChooseCrew = *in.ChooseCrew
-	}
-	if in.FactoryDecisions != nil {
-		c.FactoryDecisions = *in.FactoryDecisions
-	}
-	if in.ControlFactory != nil {
-		c.ControlFactory = *in.ControlFactory
-	}
-	// Approving a merge, choosing the crew of an outcome it starts and taking
-	// the Factory's decisions are management controls, so a read-only
-	// connection keeps none of these permissions.
-	if c.Scope != "write" {
-		c.ApproveMerges, c.ChooseCrew, c.FactoryDecisions, c.ControlFactory = false, false, false, false
 	}
 	readOnlyOAuth := c.Kind == "oauth" && oldScope == "read"
 	widening := in.Scope != nil && *in.Scope == "write"
@@ -371,31 +364,7 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "use a name of 1–100 characters and read or write permission")
 		return
 	}
-	if c.ApproveMerges != oldApprove {
-		if err := s.st.SetMCPConnectionApproveMerges(s.uid(r), c.ID, c.ApproveMerges); err != nil {
-			writeErr(w, 500, "could not save the connection")
-			return
-		}
-	}
-	if c.ChooseCrew != oldCrew {
-		if err := s.st.SetMCPConnectionChooseCrew(s.uid(r), c.ID, c.ChooseCrew); err != nil {
-			writeErr(w, 500, "could not save the connection")
-			return
-		}
-	}
-	if c.FactoryDecisions != oldDecide {
-		if err := s.st.SetMCPConnectionFactoryDecisions(s.uid(r), c.ID, c.FactoryDecisions); err != nil {
-			writeErr(w, 500, "could not save the connection")
-			return
-		}
-	}
-	if c.ControlFactory != oldControl {
-		if err := s.st.SetMCPConnectionControlFactory(s.uid(r), c.ID, c.ControlFactory); err != nil {
-			writeErr(w, 500, "could not save the connection")
-			return
-		}
-	}
-	s.eventRequest(r, "mcp-update", "", map[string]any{"name": c.Name, "scope": c.Scope, "enabled": c.Enabled, "approveMerges": c.ApproveMerges, "chooseCrew": c.ChooseCrew, "factoryDecisions": c.FactoryDecisions, "controlFactory": c.ControlFactory})
+	s.eventRequest(r, "mcp-update", "", map[string]any{"name": c.Name, "scope": c.Scope, "enabled": c.Enabled})
 	s.mcpStatus(w, r)
 }
 

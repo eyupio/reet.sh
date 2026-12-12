@@ -1,65 +1,9 @@
 package store
 
 import (
-	"errors"
 	"testing"
 	"time"
 )
-
-// A connection may approve Factory merges only once its owner allows it, and
-// only its owner can.
-func TestMCPConnectionMergeApprovalIsOffUntilItsOwnerAllowsIt(t *testing.T) {
-	s := newStore(t)
-	owner, err := s.CreateUser("owner-merge@example.test", "Owner", "member", "hash")
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := s.CreateUser("other-merge@example.test", "Other", "member", "hash")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = s.SetMCPEnabled(owner.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	c, err := s.CreateMCPConnection(owner.ID, "Desk", "write", "merge-hash", time.Now().Add(time.Hour).UnixMilli())
-	if err != nil || c.ApproveMerges {
-		t.Fatalf("created: %+v %v", c, err)
-	}
-	// The list the page shows and the credential check a call makes agree.
-	allowed := func() bool {
-		t.Helper()
-		list, err := s.MCPConnections(owner.ID)
-		if err != nil || len(list) != 1 {
-			t.Fatalf("list: %+v %v", list, err)
-		}
-		_, got, ok, err := s.MCPUser("merge-hash", time.Now().UnixMilli())
-		if err != nil || !ok || got.ApproveMerges != list[0].ApproveMerges {
-			t.Fatalf("credential: %+v %v %v, listed %v", got, ok, err, list[0].ApproveMerges)
-		}
-		return got.ApproveMerges
-	}
-	if allowed() {
-		t.Fatal("a new connection may approve merges")
-	}
-	if err = s.SetMCPConnectionApproveMerges(other.ID, c.ID, true); !errors.Is(err, ErrNotFound) || allowed() {
-		t.Fatalf("another account changed it: %v", err)
-	}
-	if err = s.SetMCPConnectionApproveMerges(owner.ID, c.ID, true); err != nil || !allowed() {
-		t.Fatalf("allow: %v", err)
-	}
-	if err = s.SetMCPConnectionApproveMerges(other.ID, c.ID, false); !errors.Is(err, ErrNotFound) || !allowed() {
-		t.Fatalf("another account changed it back: %v", err)
-	}
-	if err = s.SetMCPConnectionApproveMerges(owner.ID, c.ID, false); err != nil || allowed() {
-		t.Fatalf("disallow: %v", err)
-	}
-	if err = s.RevokeMCPConnection(owner.ID, c.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err = s.SetMCPConnectionApproveMerges(owner.ID, c.ID, true); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("a revoked connection was changed: %v", err)
-	}
-}
 
 // An installation from before the permission gets it switched off for the
 // connections it already has, and migrating again changes nothing.
@@ -86,57 +30,6 @@ func TestMCPMigrationAddsMergeApprovalSwitchedOff(t *testing.T) {
 	}
 }
 
-// A connection may choose the crew for Factory work only once its owner
-// allows it, only its owner can, and it is a switch of its own.
-func TestMCPConnectionCrewChoiceIsOffUntilItsOwnerAllowsIt(t *testing.T) {
-	s := newStore(t)
-	owner, err := s.CreateUser("owner-crew@example.test", "Owner", "member", "hash")
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := s.CreateUser("other-crew@example.test", "Other", "member", "hash")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = s.SetMCPEnabled(owner.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	c, err := s.CreateMCPConnection(owner.ID, "Desk", "write", "crew-hash", time.Now().Add(time.Hour).UnixMilli())
-	if err != nil || c.ChooseCrew {
-		t.Fatalf("created: %+v %v", c, err)
-	}
-	allowed := func() bool {
-		t.Helper()
-		list, err := s.MCPConnections(owner.ID)
-		if err != nil || len(list) != 1 {
-			t.Fatalf("list: %+v %v", list, err)
-		}
-		_, got, ok, err := s.MCPUser("crew-hash", time.Now().UnixMilli())
-		if err != nil || !ok || got.ChooseCrew != list[0].ChooseCrew || got.ApproveMerges {
-			t.Fatalf("credential: %+v %v %v, listed %v", got, ok, err, list[0].ChooseCrew)
-		}
-		return got.ChooseCrew
-	}
-	if allowed() {
-		t.Fatal("a new connection may choose the crew")
-	}
-	if err = s.SetMCPConnectionChooseCrew(other.ID, c.ID, true); !errors.Is(err, ErrNotFound) || allowed() {
-		t.Fatalf("another account changed it: %v", err)
-	}
-	if err = s.SetMCPConnectionChooseCrew(owner.ID, c.ID, true); err != nil || !allowed() {
-		t.Fatalf("allow: %v", err)
-	}
-	if err = s.SetMCPConnectionChooseCrew(owner.ID, c.ID, false); err != nil || allowed() {
-		t.Fatalf("disallow: %v", err)
-	}
-	if err = s.RevokeMCPConnection(owner.ID, c.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err = s.SetMCPConnectionChooseCrew(owner.ID, c.ID, true); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("a revoked connection was changed: %v", err)
-	}
-}
-
 func TestMCPMigrationAddsCrewChoiceSwitchedOff(t *testing.T) {
 	s := newStore(t)
 	u, err := s.CreateUser("old-crew@example.test", "Old", "member", "hash")
@@ -157,5 +50,111 @@ func TestMCPMigrationAddsCrewChoiceSwitchedOff(t *testing.T) {
 	list, err := s.MCPConnections(u.ID)
 	if err != nil || len(list) != 1 || list[0].ChooseCrew {
 		t.Fatalf("migrated: %+v %v", list, err)
+	}
+}
+
+// Factory access belongs to the account: every management connection gets it, a read only one never does, it is off
+// until the owner allows it, and one account cannot change another's.
+func TestMCPFactoryAccessIsTheAccountsAndOffUntilAllowed(t *testing.T) {
+	s := newStore(t)
+	owner, err := s.CreateUser("owner@example.test", "Owner", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateUser("other@example.test", "Other", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []User{owner, other} {
+		if err = s.SetMCPEnabled(u.ID, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exp := time.Now().Add(time.Hour).UnixMilli()
+	a, _ := s.CreateMCPConnection(owner.ID, "Desk", "write", "a-hash", exp)
+	b, _ := s.CreateMCPConnection(owner.ID, "Laptop", "write", "b-hash", exp)
+	r, _ := s.CreateMCPConnection(owner.ID, "Reader", "read", "r-hash", exp)
+	o, _ := s.CreateMCPConnection(other.ID, "Theirs", "write", "o-hash", exp)
+	_, _, _ = a, b, r
+	got := func(hash string) FactoryAccess {
+		t.Helper()
+		_, c, ok, err := s.MCPUser(hash, time.Now().UnixMilli())
+		if err != nil || !ok {
+			t.Fatalf("%s: %v %v", hash, ok, err)
+		}
+		return FactoryAccess{c.ApproveMerges, c.ChooseCrew, c.FactoryDecisions, c.ControlFactory}
+	}
+	if got("a-hash") != (FactoryAccess{}) {
+		t.Fatal("a new connection has Factory access")
+	}
+	all := FactoryAccess{true, true, true, true}
+	if err = s.SetMCPFactoryAccess(owner.ID, all); err != nil {
+		t.Fatal(err)
+	}
+	if got("a-hash") != all || got("b-hash") != all {
+		t.Fatal("every management connection should get the account's access")
+	}
+	if got("r-hash") != (FactoryAccess{}) || got("o-hash") != (FactoryAccess{}) {
+		t.Fatal("a read only connection or another account's got it")
+	}
+	if list, err := s.MCPConnections(owner.ID); err != nil || len(list) != 3 || !list[0].ControlFactory && !list[1].ControlFactory {
+		t.Fatalf("the list disagrees with the credential check: %+v %v", list, err)
+	}
+	if err = s.SetMCPFactoryAccess(owner.ID, FactoryAccess{}); err != nil || got("a-hash") != (FactoryAccess{}) {
+		t.Fatalf("switching off: %v", err)
+	}
+	_ = o
+}
+
+// Moving the switches from each connection to the account keeps one only when every live management connection had it.
+func TestMCPMigrationMovesFactorySwitchesToTheAccountFailClosed(t *testing.T) {
+	s := newStore(t)
+	u, err := s.CreateUser("old-switches@example.test", "Old", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetMCPEnabled(u.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	exp := time.Now().Add(time.Hour).UnixMilli()
+	for _, c := range []struct {
+		hash         string
+		merges, crew int
+	}{{"x", 1, 1}, {"y", 0, 1}} {
+		if _, err = s.db.Exec(`INSERT INTO mcp_connections(user_id,name,hash,scope,created_at,expires_at,approve_merges,choose_crew) VALUES(?,?,?,?,?,?,?,?)`, u.ID, c.hash, c.hash, "write", 1, exp, c.merges, c.crew); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, col := range []string{"approve_merges", "choose_crew", "factory_decisions", "control_factory"} {
+		if _, err = s.db.Exec(`ALTER TABLE mcp_access DROP COLUMN ` + col); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err = s.migrateMCP(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f, err := s.MCPFactoryAccess(u.ID); err != nil || f != (FactoryAccess{ChooseCrew: true}) {
+		t.Fatalf("migrated: %+v %v", f, err)
+	}
+}
+
+// An installation from before any Factory switch, on either table, still opens: the account's switches are filled
+// from connection columns that the same migration has to add first.
+func TestMCPMigrationFromBeforeAnyFactorySwitch(t *testing.T) {
+	s := newStore(t)
+	for _, c := range []struct{ table, col string }{
+		{"mcp_access", "approve_merges"}, {"mcp_access", "choose_crew"}, {"mcp_access", "factory_decisions"}, {"mcp_access", "control_factory"},
+		{"mcp_connections", "approve_merges"}, {"mcp_connections", "choose_crew"}, {"mcp_connections", "factory_decisions"}, {"mcp_connections", "control_factory"},
+	} {
+		if _, err := s.db.Exec(`ALTER TABLE ` + c.table + ` DROP COLUMN ` + c.col); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := s.migrateMCP(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

@@ -109,7 +109,9 @@ export type AuthStatus = {
 export type APIToken = { id: number; name: string; createdAt: number; lastUsedAt?: number }
 export type OperatorToken = { id: number; name: string; createdAt: number; expiresAt?: number; lastUsedAt?: number }
 export type MCPConnection = { id: number; name: string; scope: 'read' | 'write'; enabled: boolean; kind: 'bearer' | 'oauth'; createdAt: number; expiresAt: number; lastUsedAt: number; approveMerges: boolean; /** reet_start_outcome may apply the crew a work order names, and reet_set_pipeline_stage may change a stage's agent, within what the project's machine can run, and reet_choose_stage_skill may choose a stage's skills. */ chooseCrew: boolean; factoryDecisions: boolean; controlFactory: boolean }
-export type MCPAccess = { enabled: boolean; browserEnabled: boolean; browserScope: 'read' | 'write'; canWrite: boolean; endpoint: string; connections: MCPConnection[] }
+/** What every management connection of the account may do in the Factory. */
+export type FactoryAccess = { approveMerges: boolean; chooseCrew: boolean; factoryDecisions: boolean; controlFactory: boolean }
+export type MCPAccess = { factory: FactoryAccess; enabled: boolean; browserEnabled: boolean; browserScope: 'read' | 'write'; canWrite: boolean; endpoint: string; connections: MCPConnection[] }
 export type MCPTool = { name: string; title?: string; description: string; inputSchema: Record<string, unknown>; annotations: { readOnlyHint: boolean; destructiveHint?: boolean } }
 export type MCPConsent = { clientName: string; callbackHost: string; scope: 'read' | 'write'; enabled: boolean; canWrite: boolean; account: string }
 export type UserMeta = User & { createdAt: number; disabledAt?: number; lastActive?: number; tokens: number }
@@ -843,13 +845,13 @@ export async function listTokens(): Promise<{ tokens: APIToken[] }> {
 export async function getMCPAccess(): Promise<MCPAccess> {
   return (await req('/api/v2/mcp')).json()
 }
-export async function saveMCPAccess(settings: Partial<Pick<MCPAccess, 'enabled' | 'browserEnabled' | 'browserScope'>>): Promise<MCPAccess> {
+export async function saveMCPAccess(settings: Partial<Pick<MCPAccess, 'enabled' | 'browserEnabled' | 'browserScope' | 'factory'>>): Promise<MCPAccess> {
   return (await req('/api/v2/mcp', { method: 'PATCH', body: json(settings) })).json()
 }
 export async function createMCPConnection(name: string, scope: string, expiresInDays: number): Promise<{ connection: MCPConnection; token: string }> {
   return (await req('/api/v2/mcp/connections', { method: 'POST', body: json({ name, scope, expiresInDays }) })).json()
 }
-export async function updateMCPConnection(id: number, data: { name?: string; scope?: string; enabled?: boolean; expiresInDays?: number; approveMerges?: boolean; chooseCrew?: boolean; factoryDecisions?: boolean; controlFactory?: boolean }): Promise<MCPAccess> {
+export async function updateMCPConnection(id: number, data: { name?: string; scope?: string; enabled?: boolean; expiresInDays?: number }): Promise<MCPAccess> {
   return (await req(`/api/v2/mcp/connections/${id}`, { method: 'PATCH', body: json(data) })).json()
 }
 export async function rotateMCPConnection(id: number): Promise<{ connection: MCPConnection; token: string }> {

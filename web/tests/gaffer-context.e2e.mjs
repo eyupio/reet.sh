@@ -42,7 +42,7 @@ function fixture(){
   [`/api/v2/terminal/sessions/${sid}/chat/controls`]:{controls:{working:false,waiting:false,model:'worker-model',options:[]}},
   [`/api/v2/terminal/sessions/${sid}/chat/queue`]:request=>{if(request.method()!=='GET')box.workerWrites++;return {queue:[]}},
   '/api/v2/mcp/connections/7/worker':request=>({worker:{grant:{sessionId:new URL(request.url()).searchParams.get('sessionId')||'',enabled:false,revision:0},allowed:true,needsReview:false},messages:[],sessions:[],scopes:[]}),
-  '/api/v2/mcp':{enabled:true,browserEnabled:true,browserScope:'read',canWrite:true,endpoint:'https://example.test/mcp',connections:[{id:7,name:'Desktop client',kind:'bearer',scope:'read',enabled:true,createdAt:now,expiresAt:now+86400000,lastUsedAt:0}]},
+  '/api/v2/mcp':{factory:{approveMerges:false,chooseCrew:false,factoryDecisions:false,controlFactory:false}, enabled:true,browserEnabled:true,browserScope:'read',canWrite:true,endpoint:'https://example.test/mcp',connections:[{id:7,name:'Desktop client',kind:'bearer',scope:'read',enabled:true,createdAt:now,expiresAt:now+86400000,lastUsedAt:0}]},
  }
  for(const kind of ['mcp','browser']){const prefix=kind==='mcp'?'/api/v2/mcp/connections/7/context':'/api/v2/mcp/browser/context';routes[prefix]=request=>contextRoute(kind,new URL(request.url()).searchParams.get('sessionId')||'')(request);routes[prefix+'/preview']=request=>contextRoute(kind,new URL(request.url()).searchParams.get('sessionId')||'',true)(request)}
  return {box,p,view,routes}

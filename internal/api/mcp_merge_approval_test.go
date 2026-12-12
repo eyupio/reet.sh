@@ -107,6 +107,8 @@ func TestMCPMergeApprovalIsAllowedOnlyFromASignedInBrowser(t *testing.T) {
 	s, srv, owner, user := factoryMCPServer(t)
 	token, id := mcpManual(t, owner, srv, "write")
 	path := fmt.Sprintf("/api/v2/mcp/connections/%d", id)
+	const account = "/api/v2/mcp"
+	merges := func(on bool) map[string]any { return map[string]any{"factory": map[string]any{"approveMerges": on}} }
 	listed := func(id int64) bool {
 		t.Helper()
 		for _, entry := range mcpJSON(t, owner, srv, "GET", "/api/v2/mcp", nil, 200)["connections"].([]any) {
@@ -133,45 +135,46 @@ func TestMCPMergeApprovalIsAllowedOnlyFromASignedInBrowser(t *testing.T) {
 			if header == "Authorization" {
 				value = "Bearer " + token
 			}
-			if status, _ := doClient(t, c, srv, "PATCH", path, `{"approveMerges":true}`, "Content-Type", "application/json", header, value); status != 401 && status != 403 {
+			if status, _ := doClient(t, c, srv, "PATCH", account, `{"factory":{"approveMerges":true}}`, "Content-Type", "application/json", header, value); status != 401 && status != 403 {
 				t.Fatalf("the token %s, as %s, changed its own permission: %d", name, header, status)
 			}
 		}
 	}
-	if mcpAPIPath("PATCH", path) {
+	if mcpAPIPath("PATCH", path) || mcpAPIPath("PATCH", account) {
 		t.Fatal("a tool can reach connection settings")
 	}
-	if status, _ := doClient(t, http.DefaultClient, srv, "PATCH", path, `{"approveMerges":true}`, "Content-Type", "application/json"); status != 401 {
+	if status, _ := doClient(t, http.DefaultClient, srv, "PATCH", account, `{"factory":{"approveMerges":true}}`, "Content-Type", "application/json"); status != 401 {
 		t.Fatalf("a signed-out request: %d", status)
 	}
-	if status, _ := doClient(t, owner, srv, "PATCH", path, `{"approveMerges":true}`, "Content-Type", "application/json", "Origin", "https://evil.invalid"); status != 403 {
+	if status, _ := doClient(t, owner, srv, "PATCH", account, `{"factory":{"approveMerges":true}}`, "Content-Type", "application/json", "Origin", "https://evil.invalid"); status != 403 {
 		t.Fatalf("a cross-site request: %d", status)
 	}
 	if listed(id) || factoryMergeApproved(t, s, user.ID, o.ID) {
 		t.Fatal("a refused request gave the permission")
 	}
 	// The person allows it, and the next call is approved.
-	mcpJSON(t, owner, srv, "PATCH", path, map[string]any{"approveMerges": true}, 200)
+	mcpJSON(t, owner, srv, "PATCH", account, merges(true), 200)
 	if !listed(id) {
 		t.Fatal("the permission was not saved")
 	}
 	if out := mcpData(t, session, "reet_approve_pipeline_merge", args); out["applied"] != true || !factoryMergeApproved(t, s, user.ID, o.ID) {
 		t.Fatalf("approval with the permission: %v", out)
 	}
-	// Other changes leave it alone. A read-only connection cannot hold it:
-	// narrowing takes it away and widening again does not bring it back.
+	// Other changes leave it alone. A read-only connection cannot hold it,
+	// and it is the account's, so widening the connection again gets it back.
 	mcpJSON(t, owner, srv, "PATCH", path, map[string]any{"name": "Renamed"}, 200)
 	if !listed(id) {
 		t.Fatal("renaming took the permission away")
 	}
-	mcpJSON(t, owner, srv, "PATCH", path, map[string]any{"scope": "read", "approveMerges": true}, 200)
+	mcpJSON(t, owner, srv, "PATCH", path, map[string]any{"scope": "read"}, 200)
 	if listed(id) {
 		t.Fatal("a read-only connection holds the permission")
 	}
 	mcpJSON(t, owner, srv, "PATCH", path, map[string]any{"scope": "write"}, 200)
-	if listed(id) {
-		t.Fatal("widening brought the permission back")
+	if !listed(id) {
+		t.Fatal("the account's permission was lost by narrowing")
 	}
+	mcpJSON(t, owner, srv, "PATCH", account, merges(false), 200)
 	again, args := factoryReadyToMerge(t, s, user.ID, "d")
 	if text := mcpError(t, session, "reet_approve_pipeline_merge", args); !strings.Contains(text, "may not approve merges") || factoryMergeApproved(t, s, user.ID, again.ID) {
 		t.Fatalf("approval after the permission was taken away: %s", text)
@@ -190,7 +193,7 @@ func TestMCPMergeApprovalIsAllowedOnlyFromASignedInBrowser(t *testing.T) {
 	if text := mcpError(t, client, "reet_approve_pipeline_merge", args); !strings.Contains(text, "may not approve merges") || factoryMergeApproved(t, s, user.ID, again.ID) {
 		t.Fatalf("OAuth approval without the permission: %s", text)
 	}
-	mcpJSON(t, owner, srv, "PATCH", fmt.Sprintf("/api/v2/mcp/connections/%d", c.ID), map[string]any{"approveMerges": true}, 200)
+	mcpJSON(t, owner, srv, "PATCH", account, merges(true), 200)
 	if out := mcpData(t, client, "reet_approve_pipeline_merge", args); out["applied"] != true || !factoryMergeApproved(t, s, user.ID, again.ID) {
 		t.Fatalf("OAuth approval with the permission: %v", out)
 	}

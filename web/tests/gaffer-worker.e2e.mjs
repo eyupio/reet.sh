@@ -82,7 +82,7 @@ try{
    return {worker:{grant,allowed:!!session,needsReview:false},messages:[],sessions:sessionList,scopes:[]}
   }
   const w=await openWorkspace(browser,{width,height:900,touch:width<1000,routes:{
-   '/api/v2/mcp':{enabled:true,browserEnabled:true,browserScope:'write',canWrite:true,endpoint:'https://example.test/mcp',connections:[{id:1,name:'Desktop client',scope:'write',enabled:true,kind:'bearer',createdAt:now,expiresAt:now+86400000,lastUsedAt:0}]},
+   '/api/v2/mcp':{factory:{approveMerges:false,chooseCrew:false,factoryDecisions:false,controlFactory:false}, enabled:true,browserEnabled:true,browserScope:'write',canWrite:true,endpoint:'https://example.test/mcp',connections:[{id:1,name:'Desktop client',scope:'write',enabled:true,kind:'bearer',createdAt:now,expiresAt:now+86400000,lastUsedAt:0}]},
    '/api/v2/mcp/connections/1/worker':request=>settings('client',request),
    '/api/v2/mcp/connections/1/context':context,'/api/v2/mcp/browser/context':context,
    '/api/v2/mcp/browser/worker':request=>settings('browser',request),

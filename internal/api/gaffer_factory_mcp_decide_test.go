@@ -208,7 +208,7 @@ func TestFactoryMCPDecisionsNeedAConnectionAllowedTo(t *testing.T) {
 	if allowed() {
 		t.Fatal("a new connection may take Factory decisions")
 	}
-	mcpJSON(t, owner, srv, "PATCH", path, map[string]any{"factoryDecisions": true}, 200)
+	mcpJSON(t, owner, srv, "PATCH", "/api/v2/mcp", map[string]any{"factory": map[string]any{"factoryDecisions": true}}, 200)
 	if !allowed() {
 		t.Fatal("the permission was not saved")
 	}
@@ -235,7 +235,7 @@ func TestMCPControlFactorySwitch(t *testing.T) {
 	if allowed() {
 		t.Fatal("a new connection may control Factory outcomes")
 	}
-	mcpJSON(t, owner, srv, "PATCH", path, map[string]any{"controlFactory": true}, 200)
+	mcpJSON(t, owner, srv, "PATCH", "/api/v2/mcp", map[string]any{"factory": map[string]any{"controlFactory": true}}, 200)
 	if !allowed() {
 		t.Fatal("the permission was not saved")
 	}

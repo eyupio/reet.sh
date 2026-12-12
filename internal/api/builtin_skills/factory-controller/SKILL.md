@@ -1,6 +1,6 @@
 ---
 name: factory-controller
-description: Run a reet Factory outcome in Gaffer's place: start it as its controller, then decide when each stage is done, send work back and tell the working agents, over MCP. Use when asked to run, drive or control Factory work.
+description: Run a reet Factory outcome in Gaffer's place. Start it as its controller, then decide when each stage is done, send work back and tell the working agents, over MCP. Use when asked to run, drive or control Factory work.
 ---
 
 # Running a Factory outcome as its controller

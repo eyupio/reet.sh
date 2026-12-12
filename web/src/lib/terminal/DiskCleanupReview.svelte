@@ -2,10 +2,13 @@
   import { onMount, tick } from 'svelte'
   import WorkspaceDialog from './WorkspaceDialog.svelte'
   import { applyDiskCleanup, reviewDiskCleanup, type DiskCleanupResult } from './api'
-  import { bytes } from './health'
+  import FilesystemHealth from './FilesystemHealth.svelte'
+  import UbuntuCleanup from './UbuntuCleanup.svelte'
+  import type { MachineHealth } from './api'
+  import { bytes, fresh } from './health'
   import { formatWhen } from '../time'
 
-  let { agent, host, timeZone = '', dateFormat = 'locale', onclose }: { agent: string; host: string; timeZone?: string; dateFormat?: string; onclose: () => void } = $props()
+  let { health, now, agent, host, timeZone = '', dateFormat = 'locale', onclose }: { health?: MachineHealth; now: number; agent: string; host: string; timeZone?: string; dateFormat?: string; onclose: () => void } = $props()
   let plan = $state<DiskCleanupResult>()
   let result = $state<DiskCleanupResult>()
   let loading = $state(true), applying = $state(false), confirming = $state(false)
@@ -60,9 +63,13 @@
 </script>
 
 <WorkspaceDialog title="Review disk space" subtitle={host} closeDisabled={applying} {onclose}>
+  {#if health?.storage?.length && health.connection?.report}
+    <FilesystemHealth title="Filesystems" rows={health.storage} scope={health.connection.report.scope}
+      current={fresh(health, now)} seenAt={health.connection.reportAt} {now} />
+  {/if}
   <section aria-label="Reet software downloads">
     <h3>Reet software downloads</h3>
-    <p class="intro">Checks unfinished OpenCode downloads that Reet owns. This is not a whole-disk scan. Projects, installed agents and backups are not touched.</p>
+    <p class="intro">Only unfinished OpenCode downloads older than 24 hours can be removed here.</p>
     {#if loading}<p role="status">Checking {host}…</p>
     {:else if applying}<p role="status">Removing the reviewed downloads on {host}…</p>
     {:else if problem}<p class="problem" role="status">{problem}</p>
@@ -78,6 +85,16 @@
     {:else if plan}
       {#if plan.freeBefore != null}<p>{bytes(plan.freeBefore)} free on the download filesystem</p>{/if}
       {#if plan.retainedBytes}<p>{bytes(plan.retainedBytes)} of recent downloads kept for retry.</p>{/if}
+      {#if candidates.length}
+        <h4>Safe to remove · {bytes(estimate)} in {items(candidates.length)}</h4>
+        <ul>
+          {#each candidates as file (file.name)}
+            <li><code>{file.name}</code><span>{bytes(file.bytes)} · {formatWhen(file.modifiedAt, timeZone, dateFormat)}</span></li>
+          {/each}
+        </ul>
+        {#if plan.more}<p class="intro">This review covers only the downloads shown. Check again for more.</p>{/if}
+        <p class="intro">Reet checks the list again before removal.</p>
+      {:else}<p>No expired downloads to remove.</p>{/if}
       {#if plan.goCaches?.length}
         <h4>Go caches · measured only</h4>
         <p class="intro">For the connector account. Your shell can use different paths. Reet won’t remove these.</p>
@@ -90,16 +107,6 @@
           {/each}
         </ul>
       {/if}
-      {#if candidates.length}
-        <h4>Safe to remove · {bytes(estimate)} in {items(candidates.length)}</h4>
-        <ul>
-          {#each candidates as file (file.name)}
-            <li><code>{file.name}</code><span>{bytes(file.bytes)} · {formatWhen(file.modifiedAt, timeZone, dateFormat)}</span></li>
-          {/each}
-        </ul>
-        {#if plan.more}<p class="intro">This review covers only the downloads shown. Check again for more.</p>{/if}
-        <p class="intro">These downloads have been unfinished for more than 24 hours. Reet checks the list again before removing them.</p>
-      {:else}<p>No expired downloads to remove.</p>{/if}
     {/if}
   </section>
 
@@ -115,6 +122,7 @@
       {/if}
     </div>
   {/if}
+  {#if plan && !confirming}<UbuntuCleanup />{/if}
 </WorkspaceDialog>
 
 <style>
@@ -125,6 +133,7 @@
   .problem { color: var(--bad); }
   ul { margin: 0; padding: 0; list-style: none; }
   li { border-top: 1px solid var(--line-soft); padding: 8px 0; display: flex; gap: 6px 10px; flex-wrap: wrap; overflow-wrap: anywhere; }
+  li span { margin-left: auto; font-variant-numeric: tabular-nums; }
   li code { overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
   .cache-path { flex-basis: 100%; color: var(--muted); }
   .receipt { border-top: 1px solid var(--line-soft); padding-top: 10px; }

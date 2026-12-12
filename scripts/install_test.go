@@ -212,7 +212,7 @@ esac
 				}
 				want := "<configure><--url><https://reet.example><--version><" + tc.version + ">\n"
 				if !tc.failConnect {
-					want += "<agent><enroll><--server><https://reet.example><--env><" + machineName + "><--allow-apply><--if-needed><--skip-terminal-setup>\n"
+					want += "<agent><enroll><--server><https://reet.example><--env><" + machineName + "><--if-needed><--skip-terminal-setup>\n"
 					switch {
 					case tc.terminal && !tc.failTerminal:
 						want += "<agent><terminal><enable>\n<agent><service><install>\n"

@@ -77,7 +77,7 @@ test('toastText', () => {
   assert.equal(toastText('archived', ['a', 'b'], 1), 'Archived 2 skills · coming off 1 machine')
   assert.equal(toastText('deleted', ['x'], 3), 'Deleted x · coming off 3 machines')
   assert.equal(toastText('restored', ['x'], 3), 'Restored x · going back on 3 machines')
-  assert.equal(toastText('kept', ['paseo-help'], 3), 'Kept paseo-help · going on every machine')
+  assert.equal(toastText('kept', ['paseo-help'], 3), 'Kept paseo-help · going to machines using Existing sync')
 })
 
 test('focusAfterRemoval', () => {
@@ -201,8 +201,8 @@ test('matchesSearch finds what export finds', () => {
 })
 
 test('a published skill is in the library as Active, not To test', () => {
-  assert.equal(savedSkillNotice(false, true), "Skill published. It's in your library as Active and goes on every machine.")
-  assert.match(savedSkillNotice(true, true), /^Renamed and published\..* It's in your library as Active and goes on every machine\.$/)
+  assert.equal(savedSkillNotice(false, true), "Skill published. It's in your library as Active and goes to machines using Existing sync.")
+  assert.match(savedSkillNotice(true, true), /^Renamed and published\..* It's in your library as Active and goes to machines using Existing sync\.$/)
   assert.equal(savedSkillNotice(false, false), 'Draft saved. Only you can see it.')
   for (const renamed of [false, true]) for (const published of [false, true]) assert.doesNotMatch(savedSkillNotice(renamed, published), /To test/)
 })

@@ -196,12 +196,19 @@ func TestOpenMigratesAgentBuildAndAutoUpdateColumns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(`INSERT INTO sync_agents(id,user_id,host,secret_hash,version,last_seen) VALUES('existing',1,'desktop','secret','test',1)`); err != nil {
+		t.Fatal(err)
+	}
 	db.Close()
 	s, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	var policy SkillPolicy
+	if err := s.db.QueryRow(`SELECT skill_policy FROM sync_agents WHERE id='existing'`).Scan(&policy); err != nil || policy != SkillPolicyLegacy {
+		t.Fatalf("existing machine changed on migration: %s / %v", policy, err)
+	}
 	uid, _ := s.DefaultOwner()
 	a, _, err := s.EnrollSyncAgentBuild(uid, "laptop", "dev", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	if err != nil || a.Commit == "" || !a.AutoUpdate {

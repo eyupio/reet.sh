@@ -237,7 +237,7 @@
    {#if host && !decided}
     <p class="hint">Machines are still loading. The commands appear once they have been read.</p>
    {:else if host}
-    <p class="hint">Paste this in a terminal on the machine. It installs reet, connects it and enables skill sync. Reet checks changes and backs up replaced copies.</p>
+    <p class="hint">Paste this in a terminal on the machine. It installs reet, connects the machine and reports its inventory. New machines start in Scan only.</p>
     <div class="command"><pre class="commands">{commands}</pre><CopyButton text={commands} label="Copy commands" /></div>
     <label class="check"><input type="checkbox" bind:checked={terminal} />Also let reet start sessions on this machine</label>
     <p class="hint">reet can then open terminals there as the user who runs the command. Needs tmux 3.2 or newer. Turn it off on the machine with reet agent terminal disable.</p>
@@ -270,7 +270,7 @@
   {#if offer && offerTo}<p class="hint" data-saved-offer>{readyForMachineLine(offer.name)}</p><a class="btn" href={savedSetupReviewLink(offer.id, offerTo)}>Review and copy setup</a>{/if}
  </div>
  <footer data-shell-foot>
-  <small data-shell-aside>Active skills follow your library. Sync continues after you close this dialog.</small>
+  <small data-shell-aside>Choose how this machine handles skills after it connects.</small>
   <div class="actions">
    {#if reenrolled}<button type="button" class="btn primary" onclick={close}>Done</button>
    {:else if host && !canUse}<button type="button" class="btn" onclick={checkAgain}>I've run it, check again</button>{/if}

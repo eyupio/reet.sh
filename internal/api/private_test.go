@@ -32,7 +32,7 @@ func (f *fakePrivateTransport) Ensure(context.Context) (string, error) {
 
 func (*fakePrivateTransport) Close() error { return nil }
 
-func privateFixture(t *testing.T, mode AuthMode, token string) (*Server, *store.Store, store.SyncAgent, string, string) {
+func privateFixture(t *testing.T, mode AuthMode, token string, existingSync ...bool) (*Server, *store.Store, store.SyncAgent, string, string) {
 	t.Helper()
 	st, err := storetest.Open(t)
 	if err != nil {
@@ -43,7 +43,13 @@ func privateFixture(t *testing.T, mode AuthMode, token string) (*Server, *store.
 	if _, err := st.CreateAPIToken(uid, "owner", auth.HashToken("fixture-owner")); err != nil {
 		t.Fatal(err)
 	}
-	agent, secret, err := st.EnrollSyncAgentVia(uid, "laptop", "test", "", store.EnrolledByCode)
+	var agent store.SyncAgent
+	var secret string
+	if len(existingSync) > 0 && existingSync[0] {
+		agent, secret, err = st.EnrollSyncAgent(uid, "laptop", "test")
+	} else {
+		agent, secret, err = st.EnrollSyncAgentVia(uid, "laptop", "test", "", store.EnrolledByCode)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -50,12 +50,16 @@ export type JoinView = { stage: JoinStage; label: string; detail: string; canUse
 /** What was already reporting under the name: connector ids, and the newest complete supported scan (0 if none). */
 export type JoinBaseline = { agentIds: string[]; scannedAt: number } | null
 
-/** A first scan is only the start: new enrolments finish after library sync. */
+/** A complete scan is enough in modes without automatic skill changes. Existing sync waits for its own report. */
 export function joinSyncState(view: JoinView, skills: import('./api').SyncSkills | null = null): JoinView {
   if (view.stage !== 'ready') return view
   const reports = skills?.machines.filter(item => view.connectorIds?.includes(item.agentId)) ?? []
   const report = reports.find(item => item.state === 'ok') ?? reports[0]
   if (!report) return { stage: 'syncing', label: 'Waiting for skill sync report', detail: 'The connection and inventory arrived. Reet is waiting for this machine to confirm its library state.', canUse: false }
+  if (report.state === 'scan-only' || report.state === 'backup-only' || report.state === 'follow-core') {
+    const mode = report.state === 'scan-only' ? 'Scan only' : report.state === 'backup-only' ? 'Backup only' : 'Follow Core'
+    return { stage: 'ready', label: `Ready · ${mode}`, detail: 'The machine has reported its inventory. No automatic skill changes are scheduled.', canUse: true }
+  }
   if (report.state === 'ok') return { stage: 'ready', label: 'Ready · library in sync', detail: 'Active skills follow your library automatically.', canUse: true }
   if (['installing', 'removing', 'updating'].includes(report.state)) return { stage: 'syncing', label: 'Syncing your skill library', detail: 'This machine is applying the library. You can close this dialog; sync continues.', canUse: false }
   return { stage: 'sync_issue', label: 'Sync needs attention', detail: report.failed.map(f => `${f.name}: ${f.detail}`).join('; ') || 'Open Sync to see why this machine is waiting.', canUse: false }

@@ -1,21 +1,36 @@
 <script lang="ts">
-  import type { SyncEnvironment, SyncMachine } from '../api'
+  import type { SkillPolicy, SyncEnvironment, SyncMachine } from '../api'
   import { groupLabel } from '../machines'
   import { agoLabel, formatWhen } from '../time'
   import SharedSkillComparison from './SharedSkillComparison.svelte'
+  import MachineSkillPolicy from './MachineSkillPolicy.svelte'
   import Sentence from '../Sentence.svelte'
 
   const copyable = new Set(['agents', 'claude', 'cursor', 'codex', 'opencode'])
 
-  let { groups, report, agentId, timeZone, dateFormat, oncopy }:
-    { groups: SyncEnvironment[]; report?: SyncMachine; agentId?: string; timeZone: string; dateFormat: string; oncopy?: (group: SyncEnvironment) => void } = $props()
+  let { groups, report, agentId, host, policy, canWrite, accounts, onpolicy, timeZone, dateFormat, oncopy }:
+    { groups: SyncEnvironment[]; report?: SyncMachine; agentId?: string; host: string; policy?: SkillPolicy; canWrite: boolean; accounts: boolean; onpolicy: () => void; timeZone: string; dateFormat: string; oncopy?: (group: SyncEnvironment) => void } = $props()
   let open = $state(false)
+  let changed = $state<{ agentId: string; policy: SkillPolicy; previous: SkillPolicy }>()
+  let mode = $derived(changed && changed.agentId === agentId && changed.previous === policy ? changed.policy : policy)
+  let followsExisting = $derived(!mode || mode === 'legacy')
 </script>
 
 <details ontoggle={event => { open = event.currentTarget.open }}>
   <summary>Review skills on this machine</summary>
   <div class="review">
-    {#if open && agentId}<SharedSkillComparison {agentId} />{/if}
+    {#if open && agentId}
+      {#if mode}
+        {#key agentId}
+          <MachineSkillPolicy {agentId} {host} policy={mode} {canWrite} {accounts}
+            onsaved={next => {
+              if (policy) changed = { agentId, policy: next, previous: policy }
+              onpolicy()
+            }} />
+        {/key}
+      {/if}
+      <SharedSkillComparison {agentId} />
+    {/if}
     <section aria-label="Skill inventory">
       <h4>What Reet saw</h4>
       {#if groups.length}
@@ -25,7 +40,7 @@
               <strong>{groupLabel(group)}</strong>
               <span>{!group.scannedAt ? 'No scan recorded' : group.complete ? 'Reported inventory' : 'Incomplete scan'}</span>
               {#if group.scannedAt}<span>Last scan: <time title={formatWhen(group.scannedAt, timeZone, dateFormat)}>{agoLabel(group.scannedAt)}</time></span>{/if}
-              {#if oncopy && group.complete && copyable.has(group.agent) && group.content?.skills.some(skill => skill.complete)}
+              {#if oncopy && mode !== 'scan-only' && group.complete && copyable.has(group.agent) && group.content?.skills.some(skill => skill.complete)}
                 <button type="button" onclick={() => oncopy?.(group)}>Choose a skill to copy</button>
               {/if}
             </li>
@@ -40,7 +55,7 @@
       {#if report}
         {#if report.online === false || report.state === 'offline'}<p>Last known only. The machine is offline.</p>{/if}
         {#if report.lastSeen}<p>Connector last seen: <time title={formatWhen(report.lastSeen, timeZone, dateFormat)}>{agoLabel(report.lastSeen)}</time></p>{/if}
-        {#if report.failed.length}
+        {#if followsExisting && report.failed.length}
           <p class="label">Needs attention</p>
           <ul>
             {#each report.failed as item}
@@ -48,11 +63,12 @@
             {/each}
           </ul>
         {/if}
-        {#if report.waiting.length}
+        {#if followsExisting && report.waiting.length}
           <p class="label">Waiting for sync</p>
           <ul>{#each report.waiting as name}<li>{name}</li>{/each}</ul>
         {/if}
-        {#if !report.failed.length && !report.waiting.length}<p>No pending changes or failures were listed in this report.</p>{/if}
+        {#if !followsExisting}<p>No automatic skill changes are scheduled under this mode.</p>
+        {:else if !report.failed.length && !report.waiting.length}<p>No pending changes or failures were listed in this report.</p>{/if}
       {:else}
         <p>{agentId ? 'No sync report for this enrolment.' : 'This machine does not have a connected enrolment here.'}</p>
       {/if}

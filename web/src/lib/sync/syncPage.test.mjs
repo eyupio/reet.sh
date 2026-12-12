@@ -28,6 +28,8 @@ test('ago is short and plain', () => {
 
 test('the page says one sentence', () => {
   assert.equal(pageSentence(work(), 3), 'Everything is in sync.')
+  assert.equal(pageSentence(work(), 3, 3), 'No machines use Existing sync.')
+  assert.equal(pageSentence(work(), 3, 2), 'Existing sync is up to date.')
   assert.equal(pageSentence(work({ failed: 1 }), 3), '1 machine needs a look.')
   assert.equal(pageSentence(work({ installing: 2, updating: 2 }), 3), 'Installing on 2 machines…')
   assert.equal(pageSentence(work({ needsUpdate: 1, needsUpdateHost: 'old-mac' }), 3), 'Update reet on old-mac to keep its skills in sync.')
@@ -36,8 +38,8 @@ test('the page says one sentence', () => {
 })
 
 test('the lede counts the Active skills and names a paused machine', () => {
-  assert.equal(ledeText(118, work()), "Your 118 Active skills go on every machine. Archived ones come off. That's the only rule.")
-  assert.equal(ledeText(1, work({ paused: 1, pausedHost: 'build-box' })), "Your 1 Active skill goes on every machine. Archived ones come off. That's the only rule. Sync is paused on build-box, so reet leaves its skills as they are.")
+  assert.equal(ledeText(118, work()), "Your 118 Active skills go onto machines using Existing sync. Archived ones come off those machines.")
+  assert.equal(ledeText(1, work({ paused: 1, pausedHost: 'build-box' })), "Your 1 Active skill goes onto machines using Existing sync. Archived ones come off those machines. Sync is paused on build-box, so reet leaves its skills as they are.")
 })
 
 test('each machine has a line for its state', () => {

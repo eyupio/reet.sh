@@ -42,8 +42,9 @@
   ]
 
   const machines = $derived(data?.machines ?? [])
-  const title = $derived(data ? pageSentence(data.work, machines.length) : 'Sync')
-  const lede = $derived(data ? (machines.length ? ledeText(data.active, data.work) : 'Connect a machine and your Active skills go on it. Archived ones stay off.') : '')
+  const notAutoSyncing = $derived(machines.filter(machine => machine.skillPolicy && machine.skillPolicy !== 'legacy').length)
+  const title = $derived(data ? pageSentence(data.work, machines.length, notAutoSyncing) : 'Sync')
+  const lede = $derived(data ? (machines.length ? ledeText(data.active, data.work) : 'New machines start in Scan only. Choose a skill mode in Machines.') : '')
   const activity = $derived(groupActivity(data?.activity ?? []))
 
   function fail(e: unknown) {

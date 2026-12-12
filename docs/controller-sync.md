@@ -1,6 +1,6 @@
 # Reet.sh skills and enrolled machines
 
-Every connected machine follows the account's library: Active skills are installed, Archived skills are kept off machines, and Deleted skills are removed. The controller sends saved revisions and digests; the connector reconciles the supported home folders and reports each result. See [the everyday workflow](sync-skills-between-machines.md).
+Machines still using **Existing sync** follow the account's library: Active skills are installed, Archived skills are kept off machines, and Deleted skills are removed. The controller sends saved revisions and digests; the connector reconciles the supported home folders and reports each result. See [the everyday workflow](sync-skills-between-machines.md).
 
 ## Connect a machine
 
@@ -9,7 +9,7 @@ Use **Machines → Connect a machine**. Install the binary, make an enrolment co
 For an installation with `REET_URL` and `REET_TOKEN` already set privately:
 
 ```sh
-reet agent enroll --env work-laptop --allow-apply
+reet agent enroll --env work-laptop
 # Enrolment code (hidden): paste the code
 reet agent run
 ```
@@ -29,7 +29,9 @@ Then revoke the old personal token from **Account → API tokens** in a signed-i
 
 ## Allow local writes
 
-The machine must consent to file changes. `--allow-apply` records that consent at enrollment; to change it later, run on the machine:
+New enrolments start in **Scan only**, even if local `--allow-apply` was given. An enrolment you already have keeps **Existing sync** until you explicitly switch it. In **Machines → Review skills on this machine**, choose **Scan only**, **Backup only** (reviewed private copies, not scheduled backups), or **Follow Core** (records your choice, but does not apply anything until Core and first-sync approval are available). Changing the mode applies to the next poll and does not interrupt a pass already underway, change local consent, or undo past changes. Once you leave Existing sync, it is not offered as a new mode. An older controller does not recognise these modes; turn off local skill writes before rolling back to it.
+
+A machine using Existing sync must also consent locally to file changes. `--allow-apply` records that consent at enrollment; to change it later, run on the machine:
 
 ```sh
 reet agent allow-apply status
@@ -69,7 +71,7 @@ A local restore does not change the library. If sync remains enabled, the next r
 
 ## What replaced plans and previews
 
-There are no per-machine skill plans to create or approve. Add to the library, Archive, Restore and Delete express the desired state. Lists and tags organise it. Unknown skills require **Keep** or **Archive** before they join that state.
+Existing sync has no per-machine apply prompt. Add to the library, Archive, Restore and Delete express the desired state. Lists and tags organise it. Unknown skills require **Keep** or **Archive** before they join that state.
 
 The former per-machine pins, ownership adoption and preview APIs are retired. Historical design contracts are not instructions for the current controller. The old `reet sync` and `reet agent library-import` commands explain their replacement without changing files.
 

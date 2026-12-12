@@ -42,7 +42,7 @@ await page.route('**/api/**',async route=>{
   if(syncStatus)return route.fulfill({status:syncStatus,json:{error:'The machines could not be read right now.'}})
   data=emptied?{environments:[],machines:[],agents:[],targets:[],jobs:[]}:{environments:scopes,machines:machinesOf(),agents,targets:syncTargets,jobs:[]}
  }
- else if(path==='/api/v2/sync/skills')data={active:1,activity:[],work:{},machines:agents.map(a=>({agentId:a.id,host:a.host,state:a.paused?'paused':'ok',waiting:[],failed:[]}))}
+ else if(path==='/api/v2/sync/skills')data={active:1,activity:[],work:{},machines:agents.map(a=>({agentId:a.id,host:a.host,state:a.paused?'paused':a.skillPolicy ?? 'ok',waiting:[],failed:[]}))}
  else if(path==='/api/v2/models')data={machines:[{agentId:'agent-ws',host:'workstation',state:'listed',models:[{id:'anthropic/claude-sonnet-4-5',provider:'anthropic'},{id:'openai/gpt-5',provider:'openai'}],more:false,source:'opencode models',version:'',fetchedAt:Date.now()-3*3600000,checkedAt:Date.now()-3*3600000,reason:'',sentence:''}]}
  else if(path==='/api/v2/machines/health')data={serverNow:Date.now(),machines:[]}
  else if(path==='/api/v2/setup/fleet/batches/active')data=null
@@ -399,7 +399,7 @@ try{
 
  // The state walks Waiting -> Connected (paused, with its reason) -> Waiting for its first scan -> Ready, each in words.
  const polled=await scheduled()
- agents.push(connector('agent-studio','studio',true))
+ agents.push({...connector('agent-studio','studio',true),skillPolicy:'scan-only'})
  await expect(p.status).toContainText('Connected')
  // The machine has appeared: the code is taken off the page.
  await expect(dialog.locator('.fresh')).toHaveCount(0)
@@ -416,7 +416,8 @@ try{
  expect(await delays()).toContain(3000)
  scopes.push(scope('studio'))
  await expect(p.status).toContainText('Ready')
- await expect(p.status).toContainText('Active skills follow your library automatically.')
+ await expect(p.status).toContainText('Ready · Scan only')
+ await expect(p.status).toContainText('No automatic skill changes are scheduled.')
  await expect(p.status).toContainText('To start sessions on this machine later, run reet agent terminal setup on it.')
  await expect(p.use('studio')).toBeVisible()
  await words(dialog)
@@ -508,7 +509,7 @@ try{
   await expect(card('lathe')).toHaveClass(/just-added/)
   await expect(card('lathe')).toContainText('Just added')
   // The next step is named, and its button is the card's main action while it is highlighted.
-  await expect(card('lathe')).toContainText('Active skills follow automatically')
+  await expect(card('lathe')).toContainText('Review its skill settings below.')
   await expect(card('lathe').getByRole('link',{name:'View sync status',exact:true})).toHaveAttribute('href','/sync')
   await expect(card('lathe').getByRole('button',{name:'Skills on this machine',exact:true})).toHaveCount(0)
   await expect(card('workstation')).not.toHaveClass(/just-added/)

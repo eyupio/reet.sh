@@ -194,7 +194,7 @@ func (s *Store) SkillCopyPlanFor(uid int64) (needs []SkillCopyNeed, unsourced []
 // land) comes first.
 func (s *Store) captureCandidate(uid int64, item, name string) (agent, folder string, found bool, err error) {
 	rows, err := s.db.Query(`SELECT a.id,m.folder FROM machine_skills m JOIN sync_agents a ON a.id=m.agent_id AND a.user_id=m.user_id
- WHERE m.user_id=? AND lower(m.name)=lower(?) AND m.state IN ('installed','edited','unknown') AND a.paused=0 AND a.skills_protocol=2
+ WHERE m.user_id=? AND lower(m.name)=lower(?) AND m.state IN ('installed','edited','unknown') AND a.paused=0 AND a.skills_protocol=2 AND a.skill_policy='legacy'
  ORDER BY 'machine:'||a.host||':'||m.folder=COALESCE((SELECT origin_ref FROM library_items WHERE user_id=? AND id=?),'') DESC,m.state='installed' DESC,a.host,m.folder,a.id`, uid, name, uid, item)
 	if err != nil {
 		return "", "", false, err

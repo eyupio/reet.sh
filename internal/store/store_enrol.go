@@ -86,8 +86,8 @@ func (s *Store) EnrolWithCode(hash, host, version, commit, replaces string) (uid
 		}
 		existing, err := scanAgent(tx.QueryRow(`SELECT `+agentCols+` FROM sync_agents WHERE user_id=? AND host=? COLLATE NOCASE`, uid, canonical))
 		if errors.Is(err, sql.ErrNoRows) {
-			a = SyncAgent{ID: syncID(), Host: canonical, Version: cleanAgentBuild(version), Commit: cleanAgentBuild(commit), LastSeen: now(), AutoUpdate: true}
-			_, err = tx.Exec(`INSERT INTO sync_agents(id,user_id,host,secret_hash,version,source_commit,last_seen,paused,auto_update,enrolled_via) VALUES(?,?,?,?,?,?,?,0,1,?)`, a.ID, uid, a.Host, secretHash(secret), a.Version, a.Commit, a.LastSeen, EnrolledByCode)
+			a = SyncAgent{ID: syncID(), Host: canonical, Version: cleanAgentBuild(version), Commit: cleanAgentBuild(commit), LastSeen: now(), AutoUpdate: true, SkillPolicy: SkillPolicyScan}
+			_, err = tx.Exec(`INSERT INTO sync_agents(id,user_id,host,secret_hash,version,source_commit,last_seen,paused,auto_update,enrolled_via,skill_policy) VALUES(?,?,?,?,?,?,?,0,1,?,?)`, a.ID, uid, a.Host, secretHash(secret), a.Version, a.Commit, a.LastSeen, EnrolledByCode, a.SkillPolicy)
 		} else if err == nil {
 			if replaces != existing.ID {
 				if !strings.EqualFold(host, canonical) {

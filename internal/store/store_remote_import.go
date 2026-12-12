@@ -189,11 +189,18 @@ func (s *Store) CreateRemoteImportFor(uid int64, in RemoteImportCreate) (out Rem
 		// An import of a skill the library already lists without content fills
 		// that entry. Without this the copy became a second entry of the same
 		// name while the first went on waiting.
-		if in.SyncSkillID == "" && in.BundleID == "" && in.DestinationID == "" && in.UseVersionItem == "" {
+		policy, err := machineSkillPolicy(tx, uid, in.AgentID)
+		if err != nil {
+			return err
+		}
+		if policy != SkillPolicyLegacy && (in.SyncSkillID != "" || in.FollowShelf || in.DestinationID != "" || in.BundleID != "") {
+			return ErrRemoteImport
+		}
+		if policy == SkillPolicyLegacy && in.SyncSkillID == "" && in.BundleID == "" && in.DestinationID == "" && in.UseVersionItem == "" {
 			in.SyncSkillID = pendingLibrarySkill(tx, uid, in.EnvironmentID, in.Name)
 		}
 		var existing string
-		err := tx.QueryRow(`SELECT id FROM machine_import_requests WHERE user_id=? AND request_key=?`, uid, in.RequestKey).Scan(&existing)
+		err = tx.QueryRow(`SELECT id FROM machine_import_requests WHERE user_id=? AND request_key=?`, uid, in.RequestKey).Scan(&existing)
 		if err == nil {
 			out, err = readImport(tx, uid, existing)
 			if err != nil {
@@ -336,7 +343,20 @@ func (s *Store) ClaimRemoteImportFor(uid int64, agent, instance string) (work *R
 		if err = tx.QueryRow(`SELECT count(*) FROM sync_jobs WHERE agent_id=? AND user_id=? AND status='running'`, agent, uid).Scan(&running); err != nil {
 			return err
 		}
+		policy, err := machineSkillPolicy(tx, uid, agent)
+		if err != nil {
+			return err
+		}
 		for _, r := range pending {
+			if policy != SkillPolicyLegacy && r.requiresLegacyPolicy() {
+				if activeImport(r.State) {
+					r.State = "cancelled"
+					if err := writeImport(tx, uid, r); err != nil {
+						return err
+					}
+				}
+				continue
+			}
 			// Also recover captures stranded by an older controller before this
 			// connection. Archived, cancelled, failed and manual imports retain
 			// their existing semantics.
@@ -385,6 +405,10 @@ func (s *Store) ClaimRemoteImportFor(uid int64, agent, instance string) (work *R
 	})
 	return
 }
+func (r RemoteImport) requiresLegacyPolicy() bool {
+	return r.SyncSkillID != "" || r.FollowShelf || r.DestinationID != "" || r.BundleID != ""
+}
+
 func checkRemoteImport(tx *sql.Tx, uid int64, r RemoteImport, agent, instance string) error {
 	sameTarget := r.AgentID == agent && r.Instance == instance
 	if !sameTarget || r.ExpiresAt < now() {
@@ -392,6 +416,15 @@ func checkRemoteImport(tx *sql.Tx, uid int64, r RemoteImport, agent, instance st
 	}
 	if err := contentAgent(tx, uid, agent); err != nil {
 		return err
+	}
+	if r.requiresLegacyPolicy() {
+		policy, err := machineSkillPolicy(tx, uid, agent)
+		if err != nil {
+			return err
+		}
+		if policy != SkillPolicyLegacy {
+			return ErrRemoteImport
+		}
 	}
 	var current string
 	var seen int64

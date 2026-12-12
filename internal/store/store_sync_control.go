@@ -23,13 +23,14 @@ func secretHash(secret string) string {
 }
 
 type SyncAgent struct {
-	ID         string `json:"id"`
-	Host       string `json:"host"`
-	Version    string `json:"version"`
-	Commit     string `json:"commit"`
-	LastSeen   int64  `json:"lastSeen"`
-	Paused     bool   `json:"paused"`
-	AutoUpdate bool   `json:"autoUpdate"`
+	ID          string      `json:"id"`
+	Host        string      `json:"host"`
+	Version     string      `json:"version"`
+	Commit      string      `json:"commit"`
+	LastSeen    int64       `json:"lastSeen"`
+	Paused      bool        `json:"paused"`
+	AutoUpdate  bool        `json:"autoUpdate"`
+	SkillPolicy SkillPolicy `json:"skillPolicy"`
 
 	// SkillsProtocol is the skills protocol the agent last announced in
 	// X-Reet-Skills-Protocol. Below CurrentSkillsProtocol it gets no skill
@@ -85,6 +86,7 @@ func (s *Store) migrateSyncAgents() error {
 		{"keep_synced", "keep_synced INTEGER NOT NULL DEFAULT 0"},
 		{"skills_protocol", "skills_protocol INTEGER NOT NULL DEFAULT 0"},
 		{"enrolled_via", "enrolled_via TEXT NOT NULL DEFAULT 'token'"},
+		{"skill_policy", "skill_policy TEXT NOT NULL DEFAULT 'legacy'"},
 	} {
 		ok, err := hasColumn(s.db, "sync_agents", c.name)
 		if err != nil {
@@ -122,6 +124,8 @@ func (s *Store) migrateSyncJobs() error {
 	return nil
 }
 
+// EnrollSyncAgent makes an old-style enrolment for compatibility fixtures.
+// Live enrolment uses EnrollSyncAgentVia or EnrolWithCode.
 func (s *Store) EnrollSyncAgent(uid int64, host, version string) (SyncAgent, string, error) {
 	return s.EnrollSyncAgentBuild(uid, host, version, "")
 }
@@ -129,7 +133,7 @@ func (s *Store) EnrollSyncAgent(uid int64, host, version string) (SyncAgent, str
 // EnrollSyncAgentBuild also records the source commit so dev builds remain
 // distinguishable after the controller restarts.
 func (s *Store) EnrollSyncAgentBuild(uid int64, host, version, commit string) (SyncAgent, string, error) {
-	return s.EnrollSyncAgentVia(uid, host, version, commit, EnrolledByToken)
+	return s.enrollSyncAgentVia(uid, host, version, commit, EnrolledByToken, SkillPolicyLegacy)
 }
 
 // How a machine was enrolled (SyncAgent.EnrolledVia).
@@ -142,6 +146,10 @@ const (
 
 // EnrollSyncAgentVia enrols a new machine and records how, once.
 func (s *Store) EnrollSyncAgentVia(uid int64, host, version, commit, via string) (SyncAgent, string, error) {
+	return s.enrollSyncAgentVia(uid, host, version, commit, via, SkillPolicyScan)
+}
+
+func (s *Store) enrollSyncAgentVia(uid int64, host, version, commit, via string, policy SkillPolicy) (SyncAgent, string, error) {
 	host = strings.TrimSpace(host)
 	if !validMachineName(host) {
 		return SyncAgent{}, "", ErrMachineName
@@ -150,21 +158,21 @@ func (s *Store) EnrollSyncAgentVia(uid int64, host, version, commit, via string)
 	if err != nil {
 		return SyncAgent{}, "", err
 	}
-	a := SyncAgent{ID: syncID(), Host: canonical, Version: cleanAgentBuild(version), Commit: cleanAgentBuild(commit), LastSeen: now(), AutoUpdate: true, EnrolledVia: via, LegacyToken: via == EnrolledByToken}
+	a := SyncAgent{ID: syncID(), Host: canonical, Version: cleanAgentBuild(version), Commit: cleanAgentBuild(commit), LastSeen: now(), AutoUpdate: true, SkillPolicy: policy, EnrolledVia: via, LegacyToken: via == EnrolledByToken}
 	secret := syncID()
-	_, err = s.db.Exec(`INSERT INTO sync_agents(id,user_id,host,secret_hash,version,source_commit,last_seen,paused,auto_update,enrolled_via) VALUES(?,?,?,?,?,?,?,0,1,?)`, a.ID, uid, a.Host, secretHash(secret), a.Version, a.Commit, a.LastSeen, via)
+	_, err = s.db.Exec(`INSERT INTO sync_agents(id,user_id,host,secret_hash,version,source_commit,last_seen,paused,auto_update,enrolled_via,skill_policy) VALUES(?,?,?,?,?,?,?,0,1,?,?)`, a.ID, uid, a.Host, secretHash(secret), a.Version, a.Commit, a.LastSeen, via, policy)
 	if err != nil {
 		return a, "", errors.New("machine already enrolled; revoke its existing enrollment before enrolling again")
 	}
 	return a, secret, nil
 }
 
-const agentCols = `id,host,version,source_commit,last_seen,paused,auto_update,skills_protocol,enrolled_via`
+const agentCols = `id,host,version,source_commit,last_seen,paused,auto_update,skills_protocol,enrolled_via,skill_policy`
 
 func scanAgent(row interface{ Scan(...any) error }) (SyncAgent, error) {
 	var a SyncAgent
 	var protocol int
-	err := row.Scan(&a.ID, &a.Host, &a.Version, &a.Commit, &a.LastSeen, &a.Paused, &a.AutoUpdate, &protocol, &a.EnrolledVia)
+	err := row.Scan(&a.ID, &a.Host, &a.Version, &a.Commit, &a.LastSeen, &a.Paused, &a.AutoUpdate, &protocol, &a.EnrolledVia, &a.SkillPolicy)
 	a.SetSkillsProtocol(protocol)
 	a.LegacyToken = a.EnrolledVia == EnrolledByToken
 	return a, err

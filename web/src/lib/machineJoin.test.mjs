@@ -35,6 +35,8 @@ test('new machine setup waits for a reconcile report rather than an inventory or
   assert.equal(join.joinSyncState(ready).canUse,false)
   assert.equal(join.joinSyncState(ready,health('installing')).stage,'syncing')
   assert.equal(join.joinSyncState(ready,health('ok')).label,'Ready · library in sync')
+  assert.equal(join.joinSyncState(ready,health('scan-only')).label,'Ready · Scan only')
+  for (const status of ['scan-only','backup-only','follow-core']) assert.equal(join.joinSyncState(ready,health(status)).canUse,true)
   for (const status of ['failed','paused','offline','blocked','needs-update','needs-newer-controller']) assert.equal(join.joinSyncState(ready,health(status)).stage,'sync_issue')
   assert.equal(join.joinSyncState({...ready,stage:'first_scan'},health('ok')).stage,'first_scan')
 })

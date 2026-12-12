@@ -64,6 +64,23 @@ func (m e2eMachine) backups(t *testing.T, name string) int {
 	return n
 }
 
+// legacySkillMachine seeds a grandfathered enrolment. New connections made
+// through the real enrol command are deliberately scan-only instead.
+func legacySkillMachine(t *testing.T, st *store.Store, uid int64, server, name, home, config string) {
+	t.Helper()
+	a, secret, err := st.EnrollSyncAgent(uid, name, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostname, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writePrivate(config, agentConfig{Server: server, Token: "e2e-owner", ID: a.ID, Secret: secret, Host: name, Hostname: hostname, Home: home, AllowApply: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestSkillsEndToEnd drives a real controller and real agents, one cycle at a
 // time, each in a temporary home folder, and checks each step on disk.
 func TestSkillsEndToEnd(t *testing.T) {
@@ -91,9 +108,7 @@ func TestSkillsEndToEnd(t *testing.T) {
 		m := e2eMachine{name: name, home: t.TempDir()}
 		m.config = filepath.Join(m.home, ".config", "reet", "agent.json")
 		t.Setenv("HOME", m.home)
-		if err := RunAgent([]string{"enroll", "--server", srv.URL, "--token", "e2e-owner", "--env", name, "--config", m.config, "--allow-apply", "--skip-terminal-setup"}, io.Discard, "test"); err != nil {
-			t.Fatal(err)
-		}
+		legacySkillMachine(t, st, uid, srv.URL, name, m.home, m.config)
 		return m
 	}
 	cycle := func(machines ...e2eMachine) {
@@ -328,6 +343,39 @@ func TestSkillsEndToEnd(t *testing.T) {
 	if !studio.present(t, "cq") {
 		t.Fatal("step 6: the skill found on the machine went too")
 	}
+
+	// Real enrolment, even with local permission, is scan-only. A second
+	// machine that leaves Legacy must not replay its genuine cached plan.
+	newcomer := e2eMachine{name: "newcomer", home: t.TempDir()}
+	newcomer.config = filepath.Join(newcomer.home, ".config", "reet", "agent.json")
+	t.Setenv("HOME", newcomer.home)
+	if err := RunAgent([]string{"enroll", "--server", srv.URL, "--token", "e2e-owner", "--env", newcomer.name, "--config", newcomer.config, "--allow-apply", "--skip-terminal-setup"}, io.Discard, "test"); err != nil {
+		t.Fatal(err)
+	}
+	cycle(newcomer)
+	if newcomer.present(t, "cq") {
+		t.Fatal("new machine installed the active library")
+	}
+	t.Setenv("HOME", laptop.home)
+	local, err := loadAgentConfig(laptop.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cached := readDesiredSkills(laptop.config, local)
+	if cached == nil {
+		t.Fatal("fixture has no cached desired plan to test")
+	}
+	if err := st.SetMachineSkillPolicyFor(uid, local.ID, store.SkillPolicyLegacy, store.SkillPolicyBackup); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(laptop.skills(), "cq", "SKILL.md")
+	if err := os.WriteFile(target, []byte("user edit after leaving Existing sync"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cycle(laptop)
+	if data, err := os.ReadFile(target); err != nil || string(data) != "user edit after leaving Existing sync" {
+		t.Fatalf("cached plan changed local file: %q / %v", data, err)
+	}
 }
 
 func onRemovalList(t *testing.T, st *store.Store, uid int64, name string) bool {
@@ -389,9 +437,7 @@ func TestMachinesInstallSkillsWithoutAccounts(t *testing.T) {
 			home := t.TempDir()
 			config := filepath.Join(home, ".config", "reet", "agent.json")
 			t.Setenv("HOME", home)
-			if err := RunAgent([]string{"enroll", "--server", srv.URL, "--token", "e2e-owner", "--env", "studio", "--config", config, "--allow-apply", "--skip-terminal-setup"}, io.Discard, "test"); err != nil {
-				t.Fatal(err)
-			}
+			legacySkillMachine(t, st, uid, srv.URL, "studio", home, config)
 			code, body := agentTestRequest(t, srv.URL, "POST", "/api/skills", `{"input":"https://www.skills.sh/vercel-labs/skills/find-skills"}`)
 			if code != 200 {
 				t.Fatalf("add: %d %s", code, body)
@@ -452,9 +498,7 @@ func TestKeepAgainAfterDeleteTakesTheNewCopy(t *testing.T) {
 	m := e2eMachine{name: "studio", home: t.TempDir()}
 	m.config = filepath.Join(m.home, ".config", "reet", "agent.json")
 	t.Setenv("HOME", m.home)
-	if err = RunAgent([]string{"enroll", "--server", srv.URL, "--token", "e2e-owner", "--env", "studio", "--config", m.config, "--allow-apply", "--skip-terminal-setup"}, io.Discard, "test"); err != nil {
-		t.Fatal(err)
-	}
+	legacySkillMachine(t, st, uid, srv.URL, "studio", m.home, m.config)
 	cycle := func(n int) {
 		t.Helper()
 		for range n {

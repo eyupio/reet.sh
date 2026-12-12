@@ -167,7 +167,7 @@ if [ -n "$server_url" ]; then
   printf '\nConnecting %s to %s and enabling skill sync…\n' "$machine_name" "$server_url"
   connect_machine() {
     "$install_dir/reet" configure --url "$server_url" --version "$requested_version"
-    "$install_dir/reet" agent enroll --server "$server_url" --env "$machine_name" --allow-apply --if-needed --skip-terminal-setup
+    "$install_dir/reet" agent enroll --server "$server_url" --env "$machine_name" --if-needed --skip-terminal-setup
     sync_only=--sync-only
     if [ "$with_terminal" = true ]; then
       if "$install_dir/reet" agent terminal enable; then

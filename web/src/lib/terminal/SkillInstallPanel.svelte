@@ -3,7 +3,7 @@
   import { decideNewSkills } from '../api'
   import type { SessionSkill } from './skills'
 
-  // Keep one skill New on this machine: reet keeps this machine's copy and puts it on every machine. Names are untrusted
+  // Keep one skill New on this machine: reet keeps this machine's copy and puts it on machines using Existing sync. Names are untrusted
   // text from a machine and are only ever rendered as text. Archive, and a choice between differing copies, are on the
   // Skills page's review, which the panel links to.
   let { skill, host, agentId, onclose }: {
@@ -31,7 +31,7 @@
     try {
       await decideNewSkills([skill.name], 'keep', agentId || undefined)
       if (!alive) return
-      onclose(true, `Kept ${skill.name} · going on every machine`)
+      onclose(true, `Kept ${skill.name} · going on machines using Existing sync`)
     } catch (e) {
       if (!alive) return
       problem = e instanceof Error && e.message ? e.message : `${skill.name} couldn't be kept just now. Try again.`
@@ -49,7 +49,7 @@
 
 <section class="keep" bind:this={root} tabindex="-1" aria-label={`Keep ${skill.name}`}>
   <h3>Keep {skill.name}</h3>
-  <p>reet keeps {host}'s copy of {skill.name} in your library and puts it on every machine.</p>
+  <p>reet keeps {host}'s copy of {skill.name} in your library and puts it on machines using Existing sync.</p>
   <p class="status" role="status">{problem}</p>
   <div class="actions">
     <button type="button" class="primary" data-primary disabled={busy} onclick={keep}>{busy ? 'Keeping…' : 'Keep'}</button>

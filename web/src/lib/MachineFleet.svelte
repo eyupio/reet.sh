@@ -13,7 +13,7 @@
   import { bytes, fresh as healthFresh, percent, value } from './terminal/health'
   import type { MachineHealth } from './terminal/api'
   import type { Machine, SyncAgent, SyncEnvironment, SyncJob, SyncSkills, SyncState } from './api'
-  import { controlSyncAgent, controlSyncJob, forgetEnvironment, forgetMachine, updateSyncAgent } from './api'
+  import { getSyncState, controlSyncAgent, controlSyncJob, forgetEnvironment, forgetMachine, updateSyncAgent } from './api'
   import { agentBuild, agentOnline, agentGroups, agentUpdateState, agentUpdateTarget, groupLabel, machineMatchesSearch, REMOVE_MACHINE_BODY, REMOVE_TOKEN_NOTE, updateJobFor } from './machines'
   import { machineStatus, scanOnlyAgents, supportedAgents } from './machineSetup'
   import MachineCommands from './MachineCommands.svelte'
@@ -79,7 +79,7 @@
     opener?.focus()
   }
   let fleetQuery = $state('')
-  let fleetFilter = $state<'all' | 'attention' | 'working' | 'synced'>('all')
+  let fleetFilter = $state<'all' | 'attention' | 'working' | 'synced' | 'policy'>('all')
   let confirm = $state<Pending | null>(null)
   let busy = $state('')
 
@@ -97,8 +97,10 @@
   let review = $state<{ agentId: string; initial: 'dev' | 'latest' } | null>(null)
   const settingsMachine = $derived(machines.find((machine) => sameHost(machine.host, settingsHost)))
   const toneRank: Record<string, number> = { action: 0, review: 1, working: 2, attention: 3, setup: 4, synced: 5 }
-  function fleetGroup(machine: Machine): 'attention' | 'working' | 'synced' {
-    const tone = machineSkillStatus(machine, skills, '', agentFor(machine)?.id ?? null).tone
+  function fleetGroup(machine: Machine): 'attention' | 'working' | 'synced' | 'policy' {
+    const agent = agentFor(machine)
+    if (agent?.skillPolicy && agent.skillPolicy !== 'legacy') return 'policy'
+    const tone = machineSkillStatus(machine, skills, '', agent?.id ?? null).tone
     return tone === 'working' ? 'working' : tone === 'synced' ? 'synced' : 'attention'
   }
   // A just-added machine stays visible even while a search or status filter that does not name it is active.
@@ -106,12 +108,13 @@
     (!fleetQuery.trim() || machineMatchesSearch(machine, fleetQuery) || sameHost(machine.host, highlight)) &&
     (fleetFilter === 'all' || fleetGroup(machine) === fleetFilter)))
   const shownMachines = $derived([...filteredMachines].sort((a, b) =>
-    (toneRank[machineSkillStatus(a, skills, '', agentFor(a)?.id ?? null).tone] ?? 9) - (toneRank[machineSkillStatus(b, skills, '', agentFor(b)?.id ?? null).tone] ?? 9) ||
+    (toneRank[machineSkillStatus(a, skills, '', agentFor(a)?.id ?? null, agentFor(a)?.skillPolicy).tone] ?? 9) - (toneRank[machineSkillStatus(b, skills, '', agentFor(b)?.id ?? null, agentFor(b)?.skillPolicy).tone] ?? 9) ||
     a.host.localeCompare(b.host, undefined, { sensitivity: 'base' })))
   const fleetCounts = $derived({
     attention: machines.filter((machine) => fleetGroup(machine) === 'attention').length,
     working: machines.filter((machine) => fleetGroup(machine) === 'working').length,
     synced: machines.filter((machine) => fleetGroup(machine) === 'synced').length,
+    policy: machines.filter((machine) => fleetGroup(machine) === 'policy').length,
   })
   const fleetCount = $derived(fleetQuery.trim() || fleetFilter !== 'all' ? `${shownMachines.length} of ${machines.length} machines` : `${machines.length} ${machines.length === 1 ? 'machine' : 'machines'}`)
   // Machines enrolled with a personal API token. More than one is said once, above the list, and each row only marks itself.
@@ -367,6 +370,7 @@
             <option value="attention">Needs attention ({fleetCounts.attention})</option>
             <option value="working">Working ({fleetCounts.working})</option>
             <option value="synced">Up to date ({fleetCounts.synced})</option>
+            {#if fleetCounts.policy || fleetFilter === 'policy'}<option value="policy">Not auto-syncing ({fleetCounts.policy})</option>{/if}
           </select>
         </label>
       {/if}
@@ -395,7 +399,7 @@
       {@const state = machineStatus(machine)}
       {@const locked = isLocked(enrolled)}
       {@const skillReport = enrolled ? skills?.machines.find(report => report.agentId === enrolled.id) : undefined}
-      {@const sync = machineSkillStatus(machine, skills, locked ? 'Skills wait until it is unlocked there.' : '', enrolled?.id ?? null)}
+      {@const sync = machineSkillStatus(machine, skills, locked ? 'Skills wait until it is unlocked there.' : '', enrolled?.id ?? null, enrolled?.skillPolicy)}
       {@const running = locked && enrolled ? runningLine(runningOnMachine(liveSessions, enrolled.id)) : ''}
       <article class="machine" class:just-added={sameHost(highlight, machine.host)} aria-labelledby={`machine-${encodeURIComponent(machine.host)}`} oncontextmenu={cardContextMenu}>
         <header class="machine-head">
@@ -403,7 +407,7 @@
             {#if locked}<span class="mark head-mark" aria-hidden="true">!</span>{:else}<span class="dot {enrolled ? (agentTone(enrolled) === 'online' ? 'current' : agentTone(enrolled)) : 'empty'}" aria-hidden="true"></span>{/if}
             <div>
               <h3 id={`machine-${encodeURIComponent(machine.host)}`} title={machine.host}>{machine.host}</h3>
-              {#if sameHost(highlight, machine.host)}<p class="added-note">Just added. Active skills follow automatically</p>{/if}
+              {#if sameHost(highlight, machine.host)}<p class="added-note">Just added. Review its skill settings below.</p>{/if}
               {#if machine.aliases?.length}<p class="alias">Also known as {machine.aliases.join(', ')}</p>{/if}
             </div>
           </div>
@@ -411,7 +415,7 @@
             <p class="status-line"><span class="sync-pulse" class:live={sync.tone === 'working'} aria-hidden="true"></span><strong>{sync.label}</strong>
               {#if locked && enrolled}<span class="badge locked-badge" title={lockedAt(enrolled) ? formatWhen(lockedAt(enrolled)! * 1000, timeZone, dateFormat) : undefined}>{lockedStatus(lockedAt(enrolled), (at) => agoLabel(at))}</span>{:else if state !== 'current'}<span class="badge {state}">{stateLabel(machine)}</span>{/if}
             </p>
-            <p class="status-detail">{skillReport?.state === 'failed' && skillReport.failed.length ? 'Open the skill review below for names and reasons.' : sync.detail} <a class="sync-link" href="/sync">View sync status</a></p>
+            <p class="status-detail">{sync.label === 'Skill sync failed' && skillReport?.failed.length ? 'Open the skill review below for names and reasons.' : sync.detail} <a class="sync-link" href="/sync">View sync status</a></p>
           </div>
           <div class="head-actions" data-floating-clearance="avoid">
             {#if terminalAccess && enrolled}
@@ -449,7 +453,9 @@
           <span>Last report <strong title={lastReport(machine) ? formatWhen(lastReport(machine), timeZone, dateFormat) : undefined}>{lastSeen(machine)}</strong></span>
           {#if enrolled && !locked}{#if agentTone(enrolled) !== 'paused'}<span class="live {agentTone(enrolled)}">{agentState(enrolled)}</span>{/if}<span class="build" title={enrolled.commit ? `commit ${enrolled.commit}` : undefined}>reet {agentBuild(enrolled)}</span>{/if}
         </p>
-        <MachineSkillsReview {groups} agentId={enrolled?.id}
+        <MachineSkillsReview {groups} agentId={enrolled?.id} host={machine.host}
+          policy={enrolled?.skillPolicy} {canWrite} {accounts}
+          onpolicy={() => { void getSyncState().then(onupdate).catch(onerror) }}
           report={skillReport}
           {timeZone} {dateFormat}
           oncopy={oncopy && enrolled && !locked ? group => {

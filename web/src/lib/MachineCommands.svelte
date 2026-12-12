@@ -36,7 +36,7 @@
       commands: enrolled ? 'reet agent restart\nreet agent status' : enrollCommands(site, machine),
       note: enrolled
         ? 'Restart the agent in the background, then check its connection. Your terminal prompt stays free. Enrolment, credentials and running terminal sessions are preserved. Use reet agent stop to stop the connection.'
-        : 'Enrol once, then start the background agent. You can close your terminal; it keeps reporting and processes changes you approve here. The CLI asks for a personal token the first time.',
+        : 'Enrol once, then start the background agent. You can close your terminal; the agent keeps reporting. New machines start in Scan only. The CLI asks for a personal token the first time.',
     },
     {
       id: 'upgrade' as const,
@@ -85,7 +85,7 @@
           <CopyButton text={active.commands} label={`Copy ${active.label.toLowerCase()} commands`} />
         </div>
         {#if active.id === 'live' && !enrolled}
-          <p class="hint">Add <code>--allow-apply</code> only on a machine you trust, or turn it on later with <code>reet agent allow-apply on</code>. Removed skills are backed up beside the skill folder.</p>
+          <p class="hint">Choose a skill mode in the machine’s review after enrolling. Enrolment does not grant local permission to change files.</p>
         {/if}
       </div>
     </div>

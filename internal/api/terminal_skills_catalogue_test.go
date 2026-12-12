@@ -28,9 +28,9 @@ type installFx struct {
 
 // installFixture is the Phase 1 session fixture plus a complete recent scan of
 // the machine's user-level claude folder, two published hosted skills and a draft.
-func installFixture(t *testing.T) *installFx {
+func installFixture(t *testing.T, existingSync ...bool) *installFx {
 	t.Helper()
-	srv, st, agent, _, token := privateFixture(t, AuthAccounts, "")
+	srv, st, agent, _, token := privateFixture(t, AuthAccounts, "", existingSync...)
 	uid, _ := st.DefaultOwner()
 	cookie := terminalLogin(t, st, uid)
 	caps, err := st.BeginRemoteConnectionFor(uid, agent.ID, terminalbroker.ID(), terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "tester", TerminalEnabled: true, Readiness: terminalproto.Ready})
@@ -148,7 +148,7 @@ func sessionSkillByName(skills []SessionSkill, name string) *SessionSkill {
 // person's written skills that are not on the machine are not listed: every
 // Active one is on every machine already, and Archived ones are not offered.
 func TestTerminalSessionSkillsListsNewOnThisMachine(t *testing.T) {
-	f := installFixture(t)
+	f := installFixture(t, true)
 	if err := f.st.SetAgentSkillsProtocolFor(f.uid, f.agent.ID, store.CurrentSkillsProtocol); err != nil {
 		t.Fatal(err)
 	}

@@ -122,7 +122,7 @@
       {/if}
     </div>
   {/if}
-  {#if plan && !confirming}<UbuntuCleanup />{/if}
+  {#if plan && !confirming}<UbuntuCleanup caches={plan.goCaches} />{/if}
 </WorkspaceDialog>
 
 <style>

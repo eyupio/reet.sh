@@ -133,14 +133,19 @@ open: the project is cleared for you to choose, and reading the work order again
 names must be one of yours that is switched on; if it is not, that is a problem like any other, and the problem lists
 the pathways that are on.
 
-A clean work order opens on a **short sheet**, one screen even on a phone: a line saying what was read, the objective
-and where it runs, then for each pipeline its title, its stages in one line (`Plan › Code (2 parts) › Review › Test ›
-PR`), the tiers the work order suggested a crew for and who (with how many backups it named), a tier's reason where it
-gives one, and its acceptance criteria to open and read. Under them are Launch readiness in one line and the approvals
-and decisions the outcome starts with; **Change** on that line opens the same choices as when Gaffer plans: YOLO (after
-its confirmation), who decides when a stage stops, the review limits, reporting, merging by itself and folder trust. A
-work order cannot set any of them itself. **Approve and start** on the sheet sends exactly what the full review would
-send. **Edit the plan** opens the full plan review with everything as read; from there you approve in the full review.
+A clean work order opens on a **pipeline review** sheet. **External contract** means an agent wrote the plan.
+The decision setting says whether you or Gaffer decide when a stage stops. **MCP handoff** lets a connected agent
+start and direct the work itself.
+
+Check the objective, machine and readiness above the pipelines. Each numbered row shows the agent, model and
+reasoning effort for one session. A split stage has a row for each part. Choose **Edit** to inspect backups,
+change the worker or select skills. Choosing a custom worker replaces the inherited assignment and its tier backups
+for that row. Choose the original assignment again to restore inheritance. **Done** closes the editor. Changes apply
+to the draft as you make them. Expand the acceptance criteria to check what the pipeline must deliver.
+
+**Change** under decisions opens the review limits, reporting, merging and folder trust. You choose approvals,
+including whether to confirm YOLO. A work order cannot grant these permissions. **Edit the plan** opens the full
+editor with your changes. Both views send the same request when you choose **Approve and start**.
 
 The sheet steps aside by itself, and the full review opens with one line saying why, when the plan needs something the
 sheet does not offer: a stage cannot start, Google Antigravity needs folder trust, what the machine can run could not

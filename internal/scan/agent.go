@@ -200,7 +200,11 @@ func agentRequestWith(ctx context.Context, client *http.Client, c agentConfig, p
 	if result == nil {
 		return nil
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(result)
+	limit := int64(8 << 20)
+	if path == coreAddClaimPath {
+		limit = 16 << 20 // One bounded saved skill; JSON expands its file bytes.
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, limit)).Decode(result)
 }
 
 // setAgentHeaders names the machine and proves it with its secret. A
@@ -745,11 +749,12 @@ func agentCycle(ctx context.Context, c agentConfig, config string, out io.Writer
 		Agent   store.SyncAgent
 		Job     *store.SyncJob
 		Desired *store.DesiredState
+		CoreAdd string
 		// Retry names skills someone asked to have tried again now: their
 		// waits end this cycle. The controller sends each request once.
 		Retry []string
 	}
-	if err := agentRequestContext(ctx, c, "/api/v2/sync/poll", map[string]string{"skillsVersion": skillsVersion}, &reply, version); err != nil {
+	if err := agentRequestContext(ctx, c, "/api/v2/sync/poll", map[string]any{"skillsVersion": skillsVersion, "coreAdd": supportsCoreAdd()}, &reply, version); err != nil {
 		return err
 	}
 	c.Host = reply.Agent.Host
@@ -762,6 +767,9 @@ func agentCycle(ctx context.Context, c agentConfig, config string, out io.Writer
 	var skillErr error
 	if reply.Agent.SkillsProtocol == store.CurrentSkillsProtocol {
 		skillErr = reconcileAgentSkills(ctx, c, config, reply.Desired, cached, reply.Retry, version, time.Now(), out)
+	}
+	if supportsCoreAdd() {
+		skillErr = errors.Join(skillErr, processCoreAdd(ctx, c, config, version, reply.CoreAdd))
 	}
 	// The long-running agent scans every minute; its log gets a folder's
 	// findings only when they differ from what was last printed for it.

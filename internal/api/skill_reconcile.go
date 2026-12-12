@@ -69,6 +69,11 @@ func (s *server) registerSkillReconcile(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/sync/skills/report", s.requireWriter(s.reportSkills))
 	mux.HandleFunc("GET /api/v2/sync/skills", s.syncSkillsState)
 	mux.HandleFunc("GET /api/v2/sync/skills/compare", s.compareSharedSkillFiles)
+	mux.HandleFunc("GET /api/v2/sync/skills/core-add", s.coreAddReceipt)
+	mux.HandleFunc("POST /api/v2/sync/skills/core-add", s.requireWriter(s.requestCoreAdd))
+	mux.HandleFunc("POST /api/v2/sync/skills/core-add/claim", s.claimCoreAdd)
+	mux.HandleFunc("POST /api/v2/sync/skills/core-add/validate", s.validateCoreAdd)
+	mux.HandleFunc("POST /api/v2/sync/skills/core-add/result", s.finishCoreAdd)
 	mux.HandleFunc("GET /api/v2/sync/skills/core", s.readCoreSkills)
 	mux.HandleFunc("PUT /api/v2/sync/skills/core", s.requireWriter(s.saveCoreSkills))
 	mux.HandleFunc("PATCH /api/v2/sync/skills/policy", s.requireWriter(s.changeMachineSkillPolicy))
@@ -178,6 +183,7 @@ func (s *server) skillsAgentIdentity(w http.ResponseWriter, r *http.Request) (st
 func (s *server) pollSkillsAgent(w http.ResponseWriter, r *http.Request, a store.SyncAgent) {
 	var in struct {
 		SkillsVersion string `json:"skillsVersion"`
+		CoreAdd       bool   `json:"coreAdd"`
 	}
 	if !decodeAgentJSON(w, r, skillPollBodyLimit, &in, "Invalid or oversized poll.") {
 		return
@@ -192,6 +198,11 @@ func (s *server) pollSkillsAgent(w http.ResponseWriter, r *http.Request, a store
 		wireAgent.SkillsState = ""
 	}
 	reply := map[string]any{"agent": wireAgent}
+	if in.CoreAdd && !a.Paused && a.SkillPolicy == store.SkillPolicyCore && a.SkillsProtocol == store.CurrentSkillsProtocol {
+		if add, err := s.st.CoreAddReceiptFor(uid, a.ID, time.Now()); err == nil && add != nil && add.State == "waiting" {
+			reply["coreAdd"] = add.ID
+		}
+	}
 	onProtocol := !wireAgent.Paused && wireAgent.SkillsProtocol == store.CurrentSkillsProtocol
 	if onProtocol {
 		// Read before a job is claimed, so a failure here leaves no job

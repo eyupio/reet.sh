@@ -1,0 +1,1 @@
+- **Add one Core skill**: Confirm one saved revision from a machine's Core preview and see the outcome. Existing files are never replaced.

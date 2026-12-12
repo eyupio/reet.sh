@@ -4,7 +4,7 @@
   const options = [
     { id: 'scan-only', name: 'Scan only', detail: 'Report what is installed. No automatic backups or skill changes.' },
     { id: 'backup-only', name: 'Backup only', detail: 'Review and save a private copy from this machine. Nothing is installed or removed.' },
-    { id: 'follow-core', name: 'Follow Core', detail: 'Save this choice for a shared Core set. Core is not configured yet, so nothing is installed or removed.' },
+    { id: 'follow-core', name: 'Follow Core', detail: 'Use the versions chosen under Core skills. For now this is a preview only: nothing is installed or removed.' },
   ] as const
   const legacy = 'Use the existing library sync, subject to local permission.'
   let { agentId, host, policy, canWrite, accounts, onsaved }:

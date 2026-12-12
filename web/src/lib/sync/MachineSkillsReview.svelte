@@ -29,7 +29,7 @@
             }} />
         {/key}
       {/if}
-      <SharedSkillComparison {agentId} />
+      <SharedSkillComparison {agentId} {mode} />
     {/if}
     <section aria-label="Skill inventory">
       <h4>What Reet saw</h4>

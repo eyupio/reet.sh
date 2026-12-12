@@ -69,6 +69,8 @@ func (s *server) registerSkillReconcile(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/sync/skills/report", s.requireWriter(s.reportSkills))
 	mux.HandleFunc("GET /api/v2/sync/skills", s.syncSkillsState)
 	mux.HandleFunc("GET /api/v2/sync/skills/compare", s.compareSharedSkillFiles)
+	mux.HandleFunc("GET /api/v2/sync/skills/core", s.readCoreSkills)
+	mux.HandleFunc("PUT /api/v2/sync/skills/core", s.requireWriter(s.saveCoreSkills))
 	mux.HandleFunc("PATCH /api/v2/sync/skills/policy", s.requireWriter(s.changeMachineSkillPolicy))
 	mux.HandleFunc("POST /api/v2/sync/skills/retry", s.requireWriter(s.retrySyncSkills))
 }

@@ -196,7 +196,7 @@ try {
         expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
         if (shots) await settings.screenshot({path:shots+'/policy-after-'+width+'-'+theme+'.png'})
         await select.selectOption('follow-core')
-        await expect(settings.getByText(/Core is not configured yet/)).toBeVisible()
+        await expect(settings.getByText(/preview only/)).toBeVisible()
         await save.click()
         await expect(settings.getByRole('alert')).toHaveText(/Reload this page before saving again/)
         await expect(save).toBeDisabled()

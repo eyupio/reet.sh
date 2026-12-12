@@ -491,7 +491,7 @@ func (s *Service) SetOutcomeAutomation(uid int64, id string, revision int64, on 
 		}
 		// Taking decisions back from an agent that controls the outcome ends its control.
 		if taken = o.ControllerID; taken != 0 {
-			o.ControllerID = 0
+			o.ControllerID, o.ApprovalAsk = 0, nil
 			quiet = endControllerWaits(o, "")
 		}
 		if changed = o.Automation != on; changed {
@@ -544,14 +544,16 @@ func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revi
 		if archived = o.ArchivedAt > 0; archived || o.Yolo == on {
 			return false
 		}
-		// YOLO hands the decisions to Gaffer, which the agent controlling the outcome holds.
-		if controlled = on && o.ControllerID != 0; controlled {
+		// YOLO hands the decisions to Gaffer, which the agent controlling the outcome holds,
+		// unless the agent asked for YOLO and the person is answering that request.
+		if controlled = on && o.ControllerID != 0 && o.ApprovalAsk == nil; controlled {
 			return false
 		}
 		if refused = on && !outcomeTakesYolo(o.Tool, o.Sessions); refused {
 			return false
 		}
 		o.Yolo = on
+		o.ApprovalAsk = nil
 		for i := range o.Sessions {
 			// A yes given for an earlier spell on YOLO is not carried into this one.
 			o.Sessions[i].YoloMergeOK = false

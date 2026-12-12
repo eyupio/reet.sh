@@ -3,7 +3,7 @@
   // and what is finished, beside the detail of the one chosen (on a narrow screen, the detail is a screen of its own).
   // Reading the page starts nothing; the only things that act are the buttons, and each says what it does.
   import { onMount, tick } from 'svelte'
-  import { addGafferPipelines, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, getYoloSetting, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, archiveGafferPipeline, restoreGafferPipeline, deleteGafferPipeline, listGafferGoals, listGafferOutcomes, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession, type YoloSetting } from '../api'
+  import { addGafferPipelines, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, getYoloSetting, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, archiveGafferPipeline, restoreGafferPipeline, deleteGafferPipeline, listGafferGoals, listGafferOutcomes, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, answerGafferApproval, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession, type YoloSetting } from '../api'
   import { CATALOGUE } from '../catalogue'
   import { chatAnswer, chatToolName, folderProjectList, listFolderProjects, listProjectGroups, machineHealth, terminalMachines, terminalSessions, TerminalError, type FolderProject, type ProjectGroup, type TerminalSession } from '../terminal/api'
   import { UnauthorizedError } from '../api'
@@ -328,6 +328,19 @@
     busy = false
     await load()
   }
+  // The controlling agent asked for YOLO: yes keeps the agent in control, now on YOLO.
+  async function answerApproval(record: Outcome, approve: boolean) {
+    if (busy) return
+    busy = true; notice = ''; bad = false
+    try {
+      await answerGafferApproval(latest(record), approve)
+      signalAttentionChanged()
+      notice = approve ? `✓ This run is on YOLO. ${record.controllerName || 'Your agent'} still decides when a stage stops.` : `✓ Declined. ${record.controllerName || 'Your agent'} is told.`
+    }
+    catch (e) { fail(e, 'Your answer was not recorded.') }
+    busy = false
+    await load()
+  }
   // Who takes an outcome's decisions when a stage stops: the person, or Gaffer for them.
   async function setDecisions(record: Outcome, on: boolean) {
     if (busy || !!record.automation === on) return
@@ -627,7 +640,7 @@
   }
   const choose = (choice: NeedChoice, record: Outcome, piece: GafferOutcomeSession) => choice.id === 'review' ? reviewDelivery(record, piece) : choices?.choose(choice, record, piece)
   const actions: DetailActions = {
-    choose, setDecisions, setYolo: (record, on, allow) => void setYolo(record, on, false, allow ?? null), mergeMode, report, loadHistory, stop, putAway, putPipelineAway, deletingPipeline: pair => { deletingPipeline = pair }, pick,
+    choose, setDecisions, answerApproval, setYolo: (record, on, allow) => void setYolo(record, on, false, allow ?? null), mergeMode, report, loadHistory, stop, putAway, putPipelineAway, deletingPipeline: pair => { deletingPipeline = pair }, pick,
     retry: (record, piece) => choose({ id: 'restart', label: 'Try again' }, record, piece),
     releasing: record => choices?.release(record), copyReport: (record, opener) => void copyReport(record, opener), pasting: pasteOrder, deleting: record => { deleting = record }, adding: record => { adding = record }, savingTemplate: record => { savingTemplate = record }, openTemplate: id => { templateWanted = id; templatesOpen = true },
     moving: ({ record, piece }) => choose({ id: 'move', label: 'Move on' }, record, piece),

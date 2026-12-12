@@ -337,6 +337,13 @@ type GafferDeliveryDecision struct {
 	Failed           []string          `json:"failed,omitempty"`
 }
 
+// GafferApprovalAsk is a controlling agent's request for the person's approval.
+type GafferApprovalAsk struct {
+	Kind   string `json:"kind"`
+	Reason string `json:"reason"`
+	At     int64  `json:"at"`
+}
+
 type GafferOutcome struct {
 	OwnerID     int64  `json:"-"`
 	ID          string `json:"id"`
@@ -388,6 +395,9 @@ type GafferOutcome struct {
 	// place; zero means none. ControllerSeenAt is when it last called, epoch ms.
 	ControllerID     int64 `json:"controllerId,omitempty"`
 	ControllerSeenAt int64 `json:"controllerSeenAt,omitempty"`
+	// ApprovalAsk is what the controlling agent has asked the person to approve
+	// and they have not yet answered. YOLO is the only kind.
+	ApprovalAsk *GafferApprovalAsk `json:"approvalAsk,omitempty"`
 	// ControllerName is the controlling connection's name, filled in for the
 	// person's view and never saved.
 	ControllerName string                  `json:"controllerName,omitempty"`

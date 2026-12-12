@@ -306,6 +306,7 @@ Fifteen more are the person's own controls and need management scope:
 | `reet_approve_pipeline_merge` | Records approval for a pipeline that is Ready to merge; its agent merges once checks pass. Needs `confirm: true` and `seen_updated_at`, the pipeline's `updated_at` from the read the approval is made on: a pipeline that has changed since is not approved. The same approval asked again answers `applied: false`, and a `pipeline` the outcome does not have is refused with the keys it has. The connection also needs **May approve Factory merges** switched on under Account → MCP access; without it the call is refused. |
 | `reet_stop_outcome` | Stops an outcome. Needs `confirm: true`. An outcome that had already finished answers `applied: false`. |
 | `reet_archive_outcome` | Puts a finished outcome away, or brings it back with `archive: false`. Needs `confirm: true`. An outcome still moving is refused: stop it first, which finishes it as far as reet is concerned (sessions already running keep running). Archived outcomes are left out of `reet_list_factory` unless `include_archived` is true. It starts nothing, so it works with remote sessions off, and answers `applied: false` when nothing changed. |
+| `reet_request_approval` | Asks you, on the outcome in reet, to switch it to YOLO (`kind: "yolo"`, with a `reason`). Only the connection controlling the outcome may ask. Nothing changes until you tap **Approve YOLO**; the agent then keeps control, now on YOLO, and reads your answer as a `gaffer-approval-answered` event. The account must allow YOLO. |
 | `reet_report_outcome` | One request to the Gaffer provider for a report; may use its credits. |
 | `reet_tell_pipeline_agent` | Queues your instruction for the working agent of a pipeline's stage in hand. Takes a stable `request_id`. `applied` is false when nothing was queued (the agent is waiting on an approval, say); trying again takes a new `request_id`. A bearer-token or OAuth connection is refused while the pipeline waits at Ready to merge or for its delivery review, so the work shown for that decision is not changed under it. |
 | `reet_send_pipeline_back` | Has the stage in hand, or an earlier one, done again with your reason. Needs `confirm: true` and `seen_updated_at`, the pipeline's `updated_at` from the read it is made on: asked again once the stage has started over, it is refused. `stage` is the stage's name as the outcome lists it; a name the pipeline does not have is refused with the names it does. |
@@ -373,6 +374,10 @@ answering its agent, adding pipelines, sending a stage back, trying a pipeline
 again, changing a stage's agent or skills, moving it on, deciding its delivery
 and approving its merge are refused, and are done on the Factory page.
 
+An outcome an agent controls can run on YOLO only when the agent asks with
+`reet_request_approval` and you approve on the outcome. The agent then keeps
+steering it; its steering tools work on that outcome as on any it controls.
+
 An outcome started over MCP always runs with ordinary approvals, never YOLO,
 without folder trust, with your usual limits of 12 reviews over 24 hours, and
 every pipeline stops at Ready to merge. Those choices stay yours on the Factory
@@ -401,7 +406,7 @@ already consented OAuth grant. Clients with other OAuth grant types, private
 client secrets or client-ID metadata documents must use the supported public
 dynamic-registration flow or manual bearer authentication.
 
-The 64 tool definitions are shared with the optional stdio package. For accounts
+The 65 tool definitions are shared with the optional stdio package. For accounts
 with write access, read-only connections discover twenty-six tools and management
 connections all sixty-four, including the two separately granted context reads,
 three management-only worker messaging tools and the twenty-two Factory tools

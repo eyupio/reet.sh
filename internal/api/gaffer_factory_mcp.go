@@ -28,6 +28,7 @@ var mcpFactoryWrites = map[string]bool{
 	"reet_approve_pipeline_merge": true, "reet_stop_outcome": true, "reet_archive_outcome": true, "reet_report_outcome": true,
 	"reet_start_outcome": true, "reet_add_pipelines": true, "reet_tell_pipeline_agent": true, "reet_send_pipeline_back": true,
 	"reet_answer_pipeline_agent": true, "reet_decide_delivery": true, "reet_set_pipeline_stage": true, "reet_choose_stage_skill": true,
+	"reet_request_approval": true,
 }
 
 // mcpControllerActs are the tools that act on one pipeline, so that, from the
@@ -452,6 +453,9 @@ func (s *server) mcpOutcome(ctx context.Context, uid int64, o store.GafferOutcom
 	if o.BalanceBelow > 0 {
 		out["balance_below"] = o.BalanceBelow
 	}
+	if o.ApprovalAsk != nil {
+		out["approval_request"] = map[string]any{"kind": o.ApprovalAsk.Kind, "reason": o.ApprovalAsk.Reason, "at": o.ApprovalAsk.At}
+	}
 	out["decisions_by"] = "you"
 	if o.Automation {
 		out["decisions_by"] = "gaffer"
@@ -793,7 +797,8 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		if err != nil {
 			return nil, err
 		}
-		if cur.Yolo {
+		// An agent that controls the outcome asked for YOLO and the person said yes: it keeps steering.
+		if cur.Yolo && cur.ControllerID == 0 {
 			return nil, errors.New("This outcome runs on YOLO, so its agents act without approvals. Telling them, answering them, adding pipelines, sending work back, trying a pipeline again, changing a stage's agent or skills, moving it on, deciding its delivery and approving its merge are done on the Factory page. Nothing was changed.")
 		}
 		if name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" {
@@ -1078,6 +1083,11 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 			CriteriaRevision: whole("criteria_revision"), ReviewRevision: whole("review_revision"), Commit: str("commit"), Statuses: statuses, Notes: str("notes"), Stage: str("stage"), Confirmed: true})
 		if err == nil && !recorded {
 			applied, unchanged = false, "this request_id already recorded this decision"
+		}
+	case "reet_request_approval":
+		o, err = s.gafferProviders.RequestOutcomeApproval(uid, id, access.Connection.ID, str("kind"), str("reason"))
+		if err == nil {
+			return map[string]any{"outcome": mcpOutcomeRow(o, s.mcpGoals(uid)), "applied": true, "note": "The user is asked in reet. Poll reet_list_events with source=gaffer for gaffer-approval-answered, and keep steering meanwhile: nothing changes until they answer."}, nil
 		}
 	case "reet_report_outcome":
 		o, err = s.gafferProviders.ReviewOutcome(ctx, gaffer.Principal{UserID: uid, CanUseLocal: access.User.Role == "owner" || access.User.Role == "admin"}, id, 0)

@@ -797,8 +797,8 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		if err != nil {
 			return nil, err
 		}
-		// An agent that controls the outcome asked for YOLO and the person said yes: it keeps steering.
-		if cur.Yolo && cur.ControllerID == 0 {
+		// The agent that controls the outcome asked for YOLO and the person said yes: only it keeps steering.
+		if cur.Yolo && (cur.ControllerID == 0 || cur.ControllerID != access.Connection.ID) {
 			return nil, errors.New("This outcome runs on YOLO, so its agents act without approvals. Telling them, answering them, adding pipelines, sending work back, trying a pipeline again, changing a stage's agent or skills, moving it on, deciding its delivery and approving its merge are done on the Factory page. Nothing was changed.")
 		}
 		if name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" {
@@ -1085,6 +1085,9 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 			applied, unchanged = false, "this request_id already recorded this decision"
 		}
 	case "reet_request_approval":
+		if setting, serr := s.yoloSetting(); serr != nil || !setting.Allowed {
+			return nil, errors.New(sentenceYoloNotAllowed + " Nothing was asked.")
+		}
 		o, err = s.gafferProviders.RequestOutcomeApproval(uid, id, access.Connection.ID, str("kind"), str("reason"))
 		if err == nil {
 			return map[string]any{"outcome": mcpOutcomeRow(o, s.mcpGoals(uid)), "applied": true, "note": "The user is asked in reet. Poll reet_list_events with source=gaffer for gaffer-approval-answered, and keep steering meanwhile: nothing changes until they answer."}, nil

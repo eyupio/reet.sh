@@ -33,7 +33,7 @@ const makeState = () => {
         }
         return access()
       },
-      '/api/v2/mcp/test': () => ({ ok: true, message: 'Connection works. 12 tools available.' }),
+      '/api/v2/mcp/test': () => ({ ok: true, message: 'The MCP service is on and answering for your account. Your client still has to reach the URL above.' }),
       '/api/v2/mcp/connections/1': request => {
         const body = request.postDataJSON()
         state.sent.push(body)
@@ -99,7 +99,7 @@ try {
       const test = page.getByRole('button', { name: 'Test connection' })
       if (width < 500) expect((await test.boundingBox()).height).toBeGreaterThanOrEqual(44)
       await test.click()
-      await expect(page.getByText('✓ Connection works. 12 tools available.', { exact: true })).toBeVisible()
+      await expect(page.getByText('✓ The MCP service is on and answering for your account. Your client still has to reach the URL above.', { exact: true })).toBeVisible()
       await expect(page.getByText('Client: Claude Desktop 0.9', { exact: false })).toBeVisible()
       await expect(page.getByText('Client: not seen yet', { exact: false })).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)

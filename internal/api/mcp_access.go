@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -247,7 +246,7 @@ func (s *server) mcpSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 // MCPTestResult is the answer the page's test button shows: whether the server answered this account, in plain
-// words, and how many tools a read only connection would have.
+// words. It runs inside this process, so it cannot say a client can reach the public URL.
 type MCPTestResult struct {
 	Ok      bool   `json:"ok"`
 	Message string `json:"message"`
@@ -262,7 +261,6 @@ func (s *server) mcpTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	access := mcpAccess{User: s.currentUser(r), Connection: store.MCPConnection{Name: "Connection test", Kind: "browser", Scope: "read"}}
-	toolCount := len(mcpToolsFor(access))
 	if !enabled {
 		writeJSON(w, 200, MCPTestResult{Message: "MCP access is paused. Turn it on above and try again."})
 		return
@@ -271,7 +269,7 @@ func (s *server) mcpTest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, MCPTestResult{Message: "The MCP server did not answer. Try again in a moment."})
 		return
 	}
-	writeJSON(w, 200, MCPTestResult{Ok: true, Message: fmt.Sprintf("Connection works. %d tools available.", toolCount)})
+	writeJSON(w, 200, MCPTestResult{Ok: true, Message: "The MCP service is on and answering for your account. Your client still has to reach the URL above."})
 }
 
 func mcpExpiry(days int) (int64, error) {

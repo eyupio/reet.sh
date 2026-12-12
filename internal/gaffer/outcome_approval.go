@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/store"
 )
@@ -14,13 +15,15 @@ const MaxApprovalReason = 400
 // RequestOutcomeApproval is the controlling agent asking the person for YOLO:
 // the person answers on the Factory page, and the agent is told by an event.
 // Only the connection that controls the outcome may ask, and asking again
-// replaces the reason without starting a second request.
+// replaces the reason without starting a second request. The account's Allow
+// YOLO setting is the caller's to check.
 func (s *Service) RequestOutcomeApproval(uid int64, id string, connID int64, kind, reason string) (store.GafferOutcome, error) {
 	reason = strings.TrimSpace(reason)
-	if kind != "yolo" || reason == "" || len(reason) > MaxApprovalReason {
+	if kind != "yolo" || reason == "" || utf8.RuneCountInString(reason) > MaxApprovalReason {
 		return store.GafferOutcome{}, invalid("approval", "Ask for kind \"yolo\" with a reason of up to 400 characters.")
 	}
 	var refused string
+	same := false
 	o, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
 		switch {
 		case o.ArchivedAt > 0:
@@ -31,6 +34,9 @@ func (s *Service) RequestOutcomeApproval(uid int64, id string, connID int64, kin
 			refused = "This outcome already runs on YOLO."
 		case !outcomeTakesYolo(o.Tool, o.Sessions):
 			refused = "One of this outcome's agents has no YOLO option reet can use."
+		case o.ApprovalAsk != nil && o.ApprovalAsk.Reason == reason:
+			// Asking again with the same words changes nothing, so the person's open answer stays valid.
+			same = true
 		default:
 			o.ApprovalAsk = &store.GafferApprovalAsk{Kind: kind, Reason: reason, At: time.Now().UnixMilli()}
 			return true
@@ -42,6 +48,9 @@ func (s *Service) RequestOutcomeApproval(uid int64, id string, connID int64, kin
 	}
 	if refused != "" {
 		return o, &SteeringRefused{refused + " Nothing was asked."}
+	}
+	if same {
+		return o, nil
 	}
 	s.audit(uid, "gaffer-approval-requested", map[string]any{"outcome": id, "kind": kind, "reason": reason})
 	return o, nil

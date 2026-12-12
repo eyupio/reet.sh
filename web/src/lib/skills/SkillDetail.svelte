@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { ApiError, getSkillHistory, getSkillPreferences, listLists, putBackSkillVersion, saveSkillPreferences, UnauthorizedError, type ListRef, type SkillPin, type SkillRow, type SkillVersion } from '../api'
+  import { ApiError, downloadSkillRecovery, getSkillHistory, getSkillPreferences, listLists, putBackSkillVersion, saveSkillPreferences, UnauthorizedError, type ListRef, type SkillPin, type SkillRow, type SkillVersion } from '../api'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import CopyButton from '../CopyButton.svelte'
   import UpdateFromOriginalDialog from './UpdateFromOriginalDialog.svelte'
@@ -293,7 +293,36 @@
     historyOpen = !historyOpen
     historyProblem = ''
     putBackDone = ''
+    recoveryProblem = ''
+    recoveryDone = false
     if (historyOpen) { versions = null; void readHistory() }
+  }
+  const recoveryVersion = $derived(row.status === 'archived' ? versions?.find(v => v.current && v.files > 0) : undefined)
+  let downloadingRecovery = $state(false)
+  let recoveryProblem = $state('')
+  let recoveryDone = $state(false)
+
+  async function downloadRecovery() {
+    if (!recoveryVersion || downloadingRecovery) return
+    downloadingRecovery = true
+    recoveryProblem = ''
+    recoveryDone = false
+    try {
+      const item = row.id, revision = recoveryVersion.revision
+      const blob = await downloadSkillRecovery(item, revision)
+      if (!historyOpen || row.id !== item || recoveryVersion?.revision !== revision) return
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = 'reet-skill-recovery.json'
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 30_000)
+      recoveryDone = true
+    } catch (err) {
+      if (err instanceof UnauthorizedError) { onerror(err); return }
+      recoveryProblem = err instanceof ApiError ? err.message : 'Could not download the recovery copy. Try again.'
+    } finally {
+      downloadingRecovery = false
+    }
   }
   function backTo(revision: string) {
     void tick().then(() => putBackButtons[revision]?.focus())
@@ -493,6 +522,14 @@
               {/each}
             </ol>
           {/if}
+          {#if recoveryVersion}
+            <div class="recovery">
+              <p class="hint">Recover this saved version on one Linux or Mac computer, even if the original is offline. Download the copy, then run <code>reet recover-skill --help</code> there. It previews a new folder before writing and does not turn on sync.</p>
+              <div><button type="button" class="btn" aria-busy={downloadingRecovery} aria-disabled={downloadingRecovery} onclick={downloadRecovery}>{downloadingRecovery ? 'Preparing copy…' : 'Download recovery copy'}</button></div>
+              {#if recoveryDone}<p class="done" role="status">Download requested. Keep the file private.</p>{/if}
+              {#if recoveryProblem}<p class="problem" role="alert">{recoveryProblem}</p>{/if}
+            </div>
+          {/if}
           {#if putBackDone}<p class="done" role="status">{putBackDone}</p>{/if}
           {#if historyProblem}<p class="problem" role="alert">{historyProblem}</p>{/if}
         </div>
@@ -570,6 +607,7 @@
   .history-head { display: flex; align-items: center; gap: 4px 16px; flex-wrap: wrap; }
   .history-head h4 { margin: 0; }
   .versions-box { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+  .recovery { display: grid; gap: 8px; max-width: 640px; border-top: 1px solid var(--line-soft); padding-top: 12px; overflow-wrap: anywhere; }
   .versions { list-style: none; margin: 0; padding: 0; width: 100%; max-width: 640px; }
   .versions li { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; min-height: 44px; padding: 6px 0; border-top: 1px solid var(--line-soft); font-size: 0.9375rem; }
   .versions li:first-child { border-top: 0; }

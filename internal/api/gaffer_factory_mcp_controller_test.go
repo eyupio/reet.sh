@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 func startWithControl(t *testing.T, switchOn bool, extra map[string]any) (*server, int64, mcpAccess, map[string]any, error) {
@@ -227,15 +228,38 @@ func TestControllerReadsDoNotChurnTheRevision(t *testing.T) {
 func TestControllerHandoverReadGivesTheAgentsReply(t *testing.T) {
 	t.Parallel()
 	s, uid, write, o := controlledRecord(t)
-	session := strings.Repeat("7", 32)
-	o, err := s.st.UpdateGafferOutcomeFor(uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool { o.Sessions[0].SessionID = session; return true })
+	// Store the live session before attaching it to the pipeline. The
+	// supervisor stops following missing sessions and clears the controller
+	// wait, which could erase this fixture's wait while the test was running.
+	machine, _, err := s.st.EnrollSyncAgent(uid, "handover-machine", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
+	caps, err := s.st.BeginRemoteConnectionFor(uid, machine.ID, strings.Repeat("7", 32), launchCaps("opencode"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _, err := s.st.ReserveTerminalCreateFor(uid, machine.ID, strings.Repeat("9", 32), caps.Generation, terminalproto.Create{
+		Title: "Code stage", Tool: "opencode", Dir: "/work", Structured: true, Cols: 80, Rows: 24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.st.ObserveTerminalStateFor(uid, machine.ID, session.ID, caps.Generation, terminalproto.Running, nil); err != nil {
+		t.Fatal(err)
+	}
 	for i, event := range []string{`{"kind":"user","text":"Do it."}`, `{"kind":"agent","messageId":"m1","text":"Tests pass; "}`, `{"kind":"agent","messageId":"m1","text":"PR is open."}`} {
-		if err = s.st.AppendTerminalChatEventFor(uid, session, int64(i+1), time.Now().UnixMilli(), []byte(event)); err != nil {
+		if err = s.st.AppendTerminalChatEventFor(uid, session.ID, int64(i+1), time.Now().UnixMilli(), []byte(event)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	o, err = s.st.UpdateGafferOutcomeFor(uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool {
+		o.Sessions[0].SessionID = session.ID
+		o.Sessions[0].Stages[0].SessionID = session.ID
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	read := map[string]any{"outcome_id": o.ID, "pipeline": "a", "handover_stage": "code"}
 	got, err := s.executeMCPFactory(context.Background(), write, "reet_get_factory_outcome", read)

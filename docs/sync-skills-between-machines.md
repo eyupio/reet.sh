@@ -85,3 +85,23 @@ Antigravity reads `~/.agents/skills` from version 1.5.16. Copilot started with `
 In use and To test become Active; Parked becomes Archived. Archive and Delete now affect machine files. Update the controller and connectors together; connectors below skills protocol 2 receive no skill work.
 
 Per-machine skill selections, exact sets, list-based plans, preview/approve jobs and the old sync engine are superseded. `reet sync` and `reet agent library-import` only print what replaced them and exit with code 2. Setups skip skill folders, including those in older snapshots; skills come from the library.
+
+## Recover one saved skill without turning on sync
+
+After a reviewed machine import, go to **Skills → Archived**, open the skill, then **History → Download recovery copy**.
+This downloads the current saved revision and its files only. **Restore** on the Skills page is different: it activates the
+skill for sync. Keep recovery downloads private; they are not encrypted. Store the file somewhere other than the source
+machine. A separate copy is only as durable as the place you keep it.
+
+On the destination Linux or Mac computer, move the download there and choose a new folder under an existing local
+directory you can write to. Use its real absolute path, not a symlink. For example:
+
+```sh
+reet recover-skill --file ./reet-skill-recovery.json --to /home/me/recovery/my-skill
+```
+
+Check the computer, path, saved revision and file list. If correct, run the same command again with the printed
+`--confirm` code. Changing the destination or saved file requires a new preview. reet verifies the bytes and executable
+bits, and refuses if the destination exists or the filesystem cannot safely place the new folder without replacing it.
+It does not run the files, change the shared set, or reach either the original machine or the controller. Use a local
+recovery folder first if you want to inspect files before making them available to a coding agent.

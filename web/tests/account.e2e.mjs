@@ -109,8 +109,8 @@ try {
   if (run('defaults save')) {
     const {context, page, errors, unmocked} = await open()
     await page.getByLabel('Default agent', {exact:true}).selectOption('cline')
-    await expect(page.getByLabel('Thinking')).toBeVisible()
-    await page.getByLabel('Thinking').selectOption('high')
+    await expect(page.getByLabel('Default effort')).toBeVisible()
+    await page.getByLabel('Default effort').selectOption('high')
     await page.getByRole('button', {name:/^Model:/}).click()
     const list = page.getByRole('listbox', {name:'Model'})
     await list.getByRole('option', {name:'Other…'}).click()
@@ -284,7 +284,8 @@ try {
     await page.getByRole('listbox', {name:'Model'}).getByRole('option', {name:'opus', exact:true}).click()
     await page.getByLabel('Default agent', {exact:true}).selectOption('')
     await page.getByRole('button', {name:'Save defaults'}).click()
-    await expect(page.getByRole('alert')).toHaveText('Choose an agent before setting a model.')
+    await expect(page.getByRole('button', {name:'Model: Agent default'})).toBeDisabled()
+    await expect(page.getByText('Nothing changed.')).toBeVisible()
     expect(patches).toEqual([])
     expect(errors).toEqual([])
     await context.close()
@@ -319,25 +320,25 @@ try {
     await expect.poll(() => orderCalls.length).toBe(1)
     expect(orderCalls[0].items.filter(item => item.tool === 'opencode').map(item => item.model)).toEqual(['vendor/new-model', 'anthropic/claude-sonnet-4-5'])
 
-    const newDefault = page.getByRole('checkbox', {name:'Use vendor/new-model as the default when I pick OpenCode'})
-    await newDefault.check()
-    await expect(newDefault).toBeChecked()
+    const newDefault = page.getByRole('button', {name:/^vendor\/new-model /})
+    await newDefault.click()
+    await expect(newDefault).toHaveAttribute('aria-pressed', 'true')
     expect(defaultCalls[0]).toEqual({tool:'opencode', model:'vendor/new-model'})
 
-    const otherDefault = page.getByRole('checkbox', {name:'Use anthropic/claude-sonnet-4-5 as the default when I pick OpenCode'})
+    const otherDefault = page.getByRole('button', {name:/^anthropic\/claude-sonnet-4-5 /})
     let releaseDefault
     defaultGate = new Promise(resolve => { releaseDefault = resolve })
-    const checking = otherDefault.check()
+    const checking = otherDefault.click()
     // Before the server answers, the local rule must have cleared the other default for the same agent.
-    await expect(newDefault).not.toBeChecked()
+    await expect(newDefault).toHaveAttribute('aria-pressed', 'false')
     releaseDefault()
     defaultGate = null
     await checking
-    await expect(otherDefault).toBeChecked()
+    await expect(otherDefault).toHaveAttribute('aria-pressed', 'true')
     expect(defaultCalls[1]).toEqual({tool:'opencode', model:'anthropic/claude-sonnet-4-5'})
 
-    await otherDefault.uncheck()
-    await expect(otherDefault).not.toBeChecked()
+    await otherDefault.click()
+    await expect(otherDefault).toHaveAttribute('aria-pressed', 'false')
     expect(defaultCalls[2]).toEqual({tool:'opencode', model:''})
 
     staleOrder = true
@@ -361,9 +362,9 @@ try {
     await expect(page.getByRole('button', {name:'Save defaults'})).toBeDisabled()
     await expect(page.getByLabel('Default agent', {exact:true})).toBeDisabled()
     await expect(page.getByRole('button', {name:'Add a model for Claude Code'})).toBeDisabled()
-    await expect(page.getByRole('checkbox', {name:'Use sonnet as the default when I pick Claude Code'})).toBeDisabled()
+    await expect(page.getByRole('button', {name:/^sonnet /})).toBeDisabled()
     await expect(page.getByRole('button', {name:'Remove sonnet for Claude Code'})).toBeDisabled()
-    await expect(page.getByRole('button', {name:'Move sonnet down for Claude Code'})).toBeDisabled()
+    await expect(page.getByRole('button', {name:'Move sonnet down for Claude Code'})).toHaveCount(0)
     expect(patches).toEqual([])
     expect(addCalls).toEqual([])
     expect(deleteCalls).toEqual([])

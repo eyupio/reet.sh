@@ -28,9 +28,12 @@ const syncSkills = { active: 3, work: {}, activity: [], machines: [
   { agentId:'retired-workshop-id', host:'workshop', state:'failed', waiting:['wrong-enrolment'], failed:[] },
 ] }
 try {
-  for (const [width, theme] of [[320,'dark'],[390,'light'],[1440,'dark'],[1440,'light']]) {
+  for (const [width, theme] of [[320,'dark'],[390,'light'],[390,'dark'],[1440,'dark'],[1440,'light']]) {
     const compared = []
     let travelReads = 0
+    const longName = 'long-' + 'a'.repeat(100)
+    const preview = { machine: 'studio-travel', folder: '~/.agents/skills', access: 'scan-only' }
+    const revision = 'b'.repeat(32)
     const { page, context, errors } = await openWorkspace(browser, { width, touch:width<500, theme, sync, routes:{
       '/api/v2/sync/skills':syncSkills,
       '/api/v2/sync/skills/compare':request => {
@@ -39,8 +42,14 @@ try {
         if (id === 'studio-travel-id' && ++travelReads === 1) return {state:'compared',reportedAt:now,skills:[
           {name:'build-helper',state:'different'}, {name:'offline-checks',state:'missing'},
           {name:'local-tools',state:'local'}, {name:'same-name-collision',state:'unknown'}, {name:'release-checks',state:'match'},
-        ]}
-        return {state:id === 'studio-travel-id' ? 'stale' : 'not_reported',skills:[]}
+        ], preview:{...preview,entries:[
+          {name:'build-helper',action:'review',path:'~/.agents/skills/build-helper',revision},
+          {name:longName,action:'candidate',path:'~/.agents/skills/'+longName,revision},
+          {name:'local-tools',action:'leave',path:'~/.agents/skills/local-tools'},
+          {name:'same-name-collision',action:'review'},
+          {name:'release-checks',action:'match',path:'~/.agents/skills/release-checks',revision},
+        ]}}
+        return {preview:{...preview,machine:id.replace(/-id$/, ''),entries:[]},state:id === 'studio-travel-id' ? 'stale' : 'not_reported',skills:[]}
       },
     } })
     try {
@@ -64,10 +73,35 @@ try {
       await expect(versions.getByText('Could not verify version',{exact:true})).toBeVisible()
       await expect(versions.getByText('Not seen in shared folder',{exact:true})).toBeVisible()
       await expect(versions.getByText('Outside the current sync set',{exact:true})).toBeVisible()
-      await expect(versions.getByText('release-checks',{exact:true})).toBeHidden()
+      await expect(versions.getByRole('listitem').filter({hasText:/^release-checks$/})).toBeHidden()
       await versions.getByText('1 skill matches the saved version',{exact:true}).click()
-      await expect(versions.getByText('release-checks',{exact:true})).toBeVisible()
+      await expect(versions.getByRole('listitem').filter({hasText:/^release-checks$/})).toBeVisible()
       expect(compared).toEqual(['studio-travel-id'])
+      if (process.env.REET_FIRST_SYNC_BASELINE) {
+        if (shots) await card('studio-travel').screenshot({path:shots+'/first-sync-before-'+width+'-'+theme+'.png'})
+        continue
+      }
+      const first = versions.getByText('Preview a first sync',{exact:true})
+      const actions = versions.getByRole('list',{name:'Previewed skill actions'})
+      await expect(actions).toBeHidden()
+      if (width < 500) {
+        expect((await first.boundingBox()).height).toBeGreaterThanOrEqual(44)
+        await first.tap()
+      } else {
+        await first.focus()
+        await page.keyboard.press('Enter')
+      }
+      await expect(versions.getByRole('heading',{name:'studio-travel',exact:true})).toBeVisible()
+      await expect(versions.getByText(/Scan-only/)).toBeVisible()
+      await expect(actions.getByText('Could add',{exact:true})).toBeVisible()
+      await expect(actions.getByText('Needs review',{exact:true})).toHaveCount(2)
+      await expect(actions.getByText('Already matches',{exact:true})).toBeVisible()
+      await expect(actions.getByText('Leave alone',{exact:true})).toBeVisible()
+      await expect(actions.getByText('~/.agents/skills/'+longName,{exact:true})).toBeVisible()
+      await expect(actions.getByText(revision,{exact:true}).first()).toBeVisible()
+      await expect(versions.getByText(/would not remove or replace/)).toBeVisible()
+      expect(compared).toEqual(['studio-travel-id'])
+
       await expect(card('studio-travel').getByText('Incomplete scan',{exact:true})).toBeVisible()
       await expect(card('studio-travel').getByText('travel-pending',{exact:true})).toBeVisible()
       await expect(card('studio-travel').getByText('The local files could not be read.',{exact:true})).toBeVisible()
@@ -95,6 +129,10 @@ try {
       await versions.getByRole('button',{name:'Refresh comparison'}).click()
       await expect(versions.getByText(/file report is out of date/)).toBeVisible()
       await expect(versions.getByText('Not seen in shared folder',{exact:true})).toHaveCount(0)
+      await expect(actions).toHaveCount(0)
+      await versions.getByText('Preview a first sync',{exact:true}).click()
+      await expect(versions.getByText(/No file actions can be previewed/)).toBeVisible()
+
       expect(writes).toEqual([])
     } finally { await context.close() }
   }

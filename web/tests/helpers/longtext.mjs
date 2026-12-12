@@ -114,7 +114,7 @@ export async function installApi(page, { status = null, extra = {} } = {}) {
     // Open disclosures exercise the real preview, including a name that must wrap on a phone.
     if (path === '/api/v2/sync/skills/compare' && method === 'GET') {
       const agent = url.searchParams.get('agentId')
-      if (agent === B) return json({ state: 'compared', reportedAt: now, skills: [{ name: LONGSKILL, state: 'different' }] })
+      if (agent === B) return json({ state: 'compared', reportedAt: now, skills: [{ name: LONGSKILL, state: 'different' }], preview: { machine: LONGHOST, folder: '~/.agents/skills', access: 'legacy', entries: [{ name: LONGSKILL, action: 'review', path: '~/.agents/skills/' + LONGSKILL, revision: 'a'.repeat(32) }] } })
       if (agent === A) return json({ state: 'not_reported', skills: [] })
       if (agent === C) return json({ state: 'paused', skills: [] })
     }

@@ -3,10 +3,31 @@
   import { agoLabel } from '../time'
 
   type SharedSkillMatchState = 'match' | 'different' | 'missing' | 'local' | 'unknown'
+  type PreviewAction = 'candidate' | 'leave' | 'match' | 'review'
+  const accessDetails = {
+    'scan-only': 'Scan-only. The machine last reported that file writes are off.',
+    legacy: 'This machine last reported no sync block. This preview does not change its current sync.',
+    locked: 'The machine last reported that it is locked.',
+    'other-enrolment': 'Another enrolment controls writes to this home folder.',
+    paused: 'Skill sync is paused for this enrolment.',
+    offline: 'No recent check-in. Nothing can be confirmed for a first sync.',
+    'needs-update': 'Update the connector before planning changes.',
+    'needs-newer-controller': 'Update the controller before planning changes.',
+    unknown: 'No sync access report for this enrolment yet.',
+  }
+  const previewLabels: Record<PreviewAction, string> = {
+    candidate: 'Could add', leave: 'Leave alone', match: 'Already matches', review: 'Needs review',
+  }
   type SharedSkillComparison = {
     state: 'compared' | 'not_reported' | 'incomplete' | 'stale' | 'paused'
     reportedAt?: number
     skills: { name: string; state: SharedSkillMatchState }[]
+    preview?: {
+      machine: string
+      folder: string
+      access: keyof typeof accessDetails
+      entries: { name: string; action: PreviewAction; path?: string; revision?: string }[]
+    }
   }
   async function compareSharedSkillFiles(agentId: string, signal: AbortSignal): Promise<SharedSkillComparison> {
     return (await req(`/api/v2/sync/skills/compare?agentId=${encodeURIComponent(agentId)}`, { signal }, true)).json()
@@ -28,6 +49,9 @@
   }
   const exceptions = $derived(comparison?.skills.filter(skill => skill.state !== 'match') ?? [])
   const matches = $derived(comparison?.skills.filter(skill => skill.state === 'match') ?? [])
+  const preview = $derived(comparison?.preview)
+  const previewEntries = $derived(preview ? [...preview.entries].sort((a, b) =>
+    Number(a.action !== 'review') - Number(b.action !== 'review')) : [])
   $effect(() => {
     const id = agentId
     refresh
@@ -71,6 +95,40 @@
     {/if}
     {#if !comparison.skills.length}<p>No skills in this comparison.</p>{/if}
   {/if}
+  {#if preview}
+    <details class="first-sync">
+      <summary>Preview a first sync</summary>
+      <div class="plan">
+        <div class="target">
+          <h5>{preview.machine}</h5>
+          <p><code>{preview.folder}</code> only</p>
+        </div>
+        <p>{accessDetails[preview.access]}</p>
+        <p>This uses the current active saved skills as a starting point. It queues nothing and would not remove or replace any files.</p>
+        {#if comparison?.state !== 'compared'}
+          <p>No file actions can be previewed until there is a complete, recent report for this folder.</p>
+        {:else if previewEntries.length}
+          <ul aria-label="Previewed skill actions" class="plan-entries">
+            {#each previewEntries as skill (skill.name)}
+              <li>
+                <div>
+                  <strong>{skill.name}</strong>
+                  {#if skill.path}<code>{skill.path}</code>{/if}
+                  {#if skill.revision}<span>Revision <code>{skill.revision}</code></span>{/if}
+                </div>
+                <span class:attention={skill.action === 'review'}>{previewLabels[skill.action]}</span>
+              </li>
+            {/each}
+          </ul>
+          {#if previewEntries.some(skill => skill.action === 'candidate')}
+            <p>“Could add” is based on the last skill scan. The machine must still check that the target path is free.</p>
+          {/if}
+        {:else}
+          <p>No saved or local skills to preview in this folder.</p>
+        {/if}
+      </div>
+    </details>
+  {/if}
 </section>
 
 <style>
@@ -86,6 +144,13 @@
   summary, button { color: var(--accent-text); cursor: pointer; }
   summary { padding: 8px 0; }
   button { font: inherit; font-size: 0.875rem; text-decoration: underline; text-underline-offset: 2px; background: none; border: 0; padding: 0; }
-  @media (max-width: 650px) { .versions li { grid-template-columns: minmax(0, 1fr); } }
+  .first-sync { margin-top: 6px; border-top: 1px solid var(--line); }
+  .plan { display: grid; gap: 8px; max-width: 48rem; padding: 4px 0 10px; overflow-wrap: anywhere; }
+  .plan h5 { margin: 0 0 2px; font-size: 0.9375rem; }
+  .plan-entries { margin: 0; padding: 0; list-style: none; }
+  .plan-entries li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 16px; border-top: 1px solid var(--line); padding: 8px 0; }
+  .plan-entries li div { display: grid; gap: 2px; }
+  .plan-entries .attention { color: var(--ink); font-weight: 600; }
+  @media (max-width: 650px) { .versions li, .plan-entries li { grid-template-columns: minmax(0, 1fr); } }
   @media (pointer: coarse) { summary, button { min-height: 44px; } }
 </style>

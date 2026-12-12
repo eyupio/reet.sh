@@ -29,8 +29,9 @@ Choose the client and copy the block. The card says where that config goes.
 The configs use the same URL and the client's OAuth sign-in unless the client
 asks for a header. **Test connection** checks this server for your signed-in
 account, not a secret stored by a client. It creates no connection and no token.
-A pass names how many read-only tools are available; a failure says why and
-offers **Retry**. A paused account is told to turn MCP access back on.
+A pass says the service is on and answering for your account. It runs inside the
+server, so it cannot tell whether your client can reach the URL; a failure says
+why and offers **Retry**. A paused account is told to turn MCP access back on.
 
 Remote services need to reach the URL: use a public or otherwise reachable HTTPS
 origin for hosted clients. A local desktop client can use a localhost instance.
@@ -332,7 +333,7 @@ Fifteen more are the person's own controls and need management scope:
 | `reet_approve_pipeline_merge` | Records approval for a pipeline that is Ready to merge; its agent merges once checks pass. Needs `confirm: true` and `seen_updated_at`, the pipeline's `updated_at` from the read the approval is made on: a pipeline that has changed since is not approved. The same approval asked again answers `applied: false`, and a `pipeline` the outcome does not have is refused with the keys it has. The connection also needs **May approve Factory merges** switched on under Account → MCP access; without it the call is refused. |
 | `reet_stop_outcome` | Stops an outcome. Needs `confirm: true`. An outcome that had already finished answers `applied: false`. |
 | `reet_archive_outcome` | Puts a finished outcome away, or brings it back with `archive: false`. Needs `confirm: true`. An outcome still moving is refused: stop it first, which finishes it as far as reet is concerned (sessions already running keep running). Archived outcomes are left out of `reet_list_factory` unless `include_archived` is true. It starts nothing, so it works with remote sessions off, and answers `applied: false` when nothing changed. |
-| `reet_request_approval` | Asks you, on the outcome in reet, to switch it to YOLO (`kind: "yolo"`, with a `reason`). Only the connection controlling the outcome may ask. Nothing changes until you tap **Approve YOLO**; the agent then keeps control, now on YOLO, and reads your answer as a `gaffer-approval-answered` event. The account must allow YOLO. |
+| `reet_request_approval` | Asks you, on the outcome in reet, to switch it to YOLO (`kind: "yolo"`, with a `reason`). Only the connection controlling the outcome may ask, and only when the account allows YOLO. On a YOLO outcome only that connection may steer it; any other connection is still refused. Nothing changes until you tap **Approve YOLO**; the agent then keeps control, now on YOLO, and reads your answer as a `gaffer-approval-answered` event. The account must allow YOLO. |
 | `reet_report_outcome` | One request to the Gaffer provider for a report; may use its credits. |
 | `reet_tell_pipeline_agent` | Queues your instruction for the working agent of a pipeline's stage in hand. Takes a stable `request_id`. `applied` is false when nothing was queued (the agent is waiting on an approval, say); trying again takes a new `request_id`. A bearer-token or OAuth connection is refused while the pipeline waits at Ready to merge or for its delivery review, so the work shown for that decision is not changed under it. |
 | `reet_send_pipeline_back` | Has the stage in hand, or an earlier one, done again with your reason. Needs `confirm: true` and `seen_updated_at`, the pipeline's `updated_at` from the read it is made on: asked again once the stage has started over, it is refused. `stage` is the stage's name as the outcome lists it; a name the pipeline does not have is refused with the names it does. |

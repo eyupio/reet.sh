@@ -661,7 +661,7 @@ func TestMCPTestConnectionAndLastClient(t *testing.T) {
 	if result["ok"] != true {
 		t.Fatalf("test result: %+v", result)
 	}
-	if message, _ := result["message"].(string); !strings.Contains(message, "Connection works.") || !strings.Contains(message, "tools available") {
+	if message, _ := result["message"].(string); !strings.Contains(message, "answering for your account") {
 		t.Fatalf("test message: %q", message)
 	}
 	list, err := st.MCPConnections(uid)

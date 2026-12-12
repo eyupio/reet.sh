@@ -28,7 +28,7 @@
   .capacity { margin-top: 6px; color: var(--muted); font-size: .875rem; font-variant-numeric: tabular-nums; }
   .health { container-type: inline-size; }
   @container (max-width: 360px) {
-    .health.compact dl, .health dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .health dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   .scope-note,.connection-details p{font-size:0.875rem;line-height:1.5;color:var(--muted);margin:8px 0 0}.connection-details{margin-top:14px;border-top:1px solid var(--line);padding-top:10px;font-size:0.875rem}.connection-details summary{cursor:pointer}.connection-details dl{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.connection-details dl>div{border:0}.connection-details dd.diagnostic{font-size:0.875rem;line-height:1.5}
   .health.compact{padding:12px}.compact dl{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.compact dl>div{border:0;padding:0}.compact dd,.compact dd.compact{font-size:1rem}.compact .health-title>span:last-child{width:100%;margin-left:0}

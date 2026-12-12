@@ -57,8 +57,10 @@ func reportedEffort(caps terminalproto.Capabilities, tool, effort string) (said 
 		return effortUnsaid, ""
 	}
 	chat, ok := caps.ChatAgent(tool)
-	if !ok {
-		// Not available as a chat at all: the start says why.
+	// ACPAgentOptions is machine-wide. Another agent may have supplied
+	// all the options. OpenCode reports its thinking levels at session
+	// start, after the model is selected, so let that check decide.
+	if !ok || len(chat.Options) == 0 {
 		return effortUnsaid, ""
 	}
 	for _, option := range chat.Options {

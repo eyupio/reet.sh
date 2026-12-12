@@ -546,7 +546,7 @@
     {/each}
   </div>
 </section>
-{#if cleanup}<DiskCleanupReview agent={cleanup.agent} host={cleanup.host} {timeZone} {dateFormat} onclose={closeCleanup} />{/if}
+{#if cleanup}<DiskCleanupReview health={health.machines.find(item => item.agentId === cleanup?.agent)} now={health.serverNow + healthElapsed} agent={cleanup.agent} host={cleanup.host} {timeZone} {dateFormat} onclose={closeCleanup} />{/if}
 
 {#if startAgent && terminalAccess && terminals}<StartAgentDialog machines={terminals} snapshot={snapshot.machines ?? []} projects={folderProjects} initialAgent={startAgent.agent} opener={startAgent.opener} onstarted={agentStarted} onleavefailed={agentLeaveFailed} onaddmachine={addFromStart(startAgent)} {onsignedout} onclose={() => (startAgent = null)} />{/if}
 

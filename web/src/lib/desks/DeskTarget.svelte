@@ -12,7 +12,7 @@
   const current = $derived(!unavailable && fresh(health, now))
   const samples = $derived([
     { label: 'CPU', used: value(report?.cpuPercent), detail: 'CPU utilisation visible to the machine agent' },
-    { label: 'Memory', used: percent(report?.memory.totalBytes, report?.memory.availableBytes), detail: 'Memory used' },
+    { label: 'Memory', used: percent(report?.memory.totalBytes, report?.memory.availableBytes), detail: `Memory used · ${bytes(value(report?.memory.availableBytes))} available` },
     { label: 'Disk', used: percent(report?.disk.totalBytes, report?.disk.availableBytes), detail: `Disk used on the agent’s home filesystem · ${bytes(value(report?.disk.availableBytes))} free` },
   ])
   const level = (used: number | null) => used === null ? 'Unavailable' : !current ? 'Last known' : used >= 95 ? 'Critical' : used >= 80 ? 'High' : 'Normal'
@@ -20,7 +20,13 @@
   const state = $derived(!any ? 'No readings' : !current ? 'Last known' : samples.some(s => level(s.used) === 'Critical') ? 'Critical usage'
     : samples.some(s => level(s.used) === 'High') ? 'High usage' : 'Normal usage')
   const sampleAge = $derived(age(connection?.reportAt, now))
-  const diskPressure = $derived(current && (health?.storage ?? []).some(row => row.pressure === 'low' || row.pressure === 'critical'))
+  const pressure = $derived(current ? health?.storage?.find(row => row.pressure === 'critical')
+    ?? health?.storage?.find(row => row.pressure === 'low') : undefined)
+  const free = $derived(value(pressure?.bytes.availableBytes))
+  const inodeFree = $derived(value(pressure?.inodes?.availableBytes))
+  const inodeTotal = $derived(value(pressure?.inodes?.totalBytes))
+  const remaining = $derived(inodeFree !== null && inodeTotal && inodeFree / inodeTotal <= .12
+    ? `${inodeFree.toLocaleString()} inodes free` : free === null ? '' : `${bytes(free)} free`)
 </script>
 
 <section class="band" data-state={state} aria-label={`Terminal target and resources for ${host}`}>
@@ -39,7 +45,7 @@
   </dl>
   <div class="sample" title={any ? `Sample ${sampleAge}` : unavailable ? 'No current resource readings' : 'No resource readings'}>
     <span class="state">{state}</span>{#if any}<span class="freshness" aria-hidden="true">{sampleAge}</span>{/if}
-    {#if diskPressure}<a class="pressure" href={`/machines?machine=${encodeURIComponent(host)}`}>Check disk space</a>{/if}
+    {#if pressure}<a class="pressure" class:critical={pressure.pressure === 'critical'} href={`/machines?machine=${encodeURIComponent(host)}`}>Check disk space{#if remaining} · {remaining}{/if}</a>{/if}
     {#if report?.scope === 'container'}<span class="scope" title="OS-visible readings, not container quotas">Container view</span>{/if}
   </div>
 </section>
@@ -69,9 +75,10 @@
   @media (prefers-reduced-motion: no-preference) {
     .meter > span { transition: transform 320ms cubic-bezier(.16, 1, .3, 1), background-color 160ms ease-out; }
   }
-  @media (max-width: 700px) {
+  .pressure.critical { color: var(--bad); }
+  @media (max-width: 980px) {
     .band { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 10px; column-gap: 8px; }
-    .sample { grid-column: 2; grid-row: 1; flex-wrap: wrap; justify-content: flex-end; gap: 0 6px; max-width: 140px; }
+    .sample { grid-column: 2; grid-row: 1; flex-wrap: wrap; justify-content: flex-end; gap: 0 6px; max-width: 170px; white-space: normal; text-align: right; }
     .scope { flex-basis: 100%; text-align: right; }
     dl { grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }

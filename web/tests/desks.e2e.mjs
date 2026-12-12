@@ -846,6 +846,7 @@ async function terminalTargetsPart() {
   machines.push({ ...machines[0], agentId: other, host: 'db-prod' })
   const sample = (agentId, host, cpu, fresh) => ({
     agentId, host, state: 'online',
+    storage: [{ pressure: 'low', bytes: { availableBytes: { value: 2 ** 30 } } }],
     connection: { connected: true, reportFresh: fresh, reportAt: Date.now() - (fresh ? 0 : 120_000),
       report: { cpuPercent: { value: cpu }, memory: { totalBytes: { value: 100 }, availableBytes: { value: 25 } },
         disk: { totalBytes: { value: 100 }, availableBytes: { value: 40 } }, scope: 'host' } },
@@ -896,12 +897,16 @@ async function terminalTargetsPart() {
   await livePage.goto(`${base}/desks/desk-prod`)
   const liveBand = livePage.getByRole('region', { name: 'Terminal target and resources for db-prod' })
   await expect(liveBand).toHaveAttribute('data-state', 'Last known')
+  await expect(liveBand.getByRole('link', { name: /Check disk space/ })).toHaveCount(0)
   resourceMachines[1] = sample(other, 'db-prod', 86, true)
   await livePage.clock.fastForward(11_000)
   await expect(liveBand).toHaveAttribute('data-state', 'High usage')
   await expect(liveBand.locator('[data-level="High"] dd')).toContainText('86%')
+  await expect(liveBand.getByRole('link', { name: /Check disk space/ })).toContainText('1.0 GiB free')
   resourceMachines[1] = sample(other, 'db-prod', 96, true)
+  resourceMachines[1].storage[0].inodes = { totalBytes: { value: 100 }, availableBytes: { value: 2 } }
   await livePage.clock.fastForward(11_000)
+  await expect(liveBand).toContainText('2 inodes free')
   await expect(liveBand).toHaveAttribute('data-state', 'Critical usage')
   await expect(liveBand.locator('[data-level="Critical"] dd')).toContainText('96%')
   await livePage.emulateMedia({ reducedMotion: 'reduce' })

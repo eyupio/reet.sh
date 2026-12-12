@@ -617,10 +617,10 @@ func TestMCPCrewChoiceIsSetOnlyFromASignedInBrowser(t *testing.T) {
 	if crew, _ := listed(); crew {
 		t.Fatal("a new connection may choose the crew")
 	}
-	if status, _ := doClient(t, http.DefaultClient, srv, "PATCH", path, `{"chooseCrew":true}`, "Content-Type", "application/json", "Authorization", "Bearer "+token); status != 401 && status != 403 {
+	if status, _ := doClient(t, http.DefaultClient, srv, "PATCH", "/api/v2/mcp", `{"factory":{"chooseCrew":true}}`, "Content-Type", "application/json", "Authorization", "Bearer "+token); status != 401 && status != 403 {
 		t.Fatalf("the token changed its own permission: %d", status)
 	}
-	mcpJSON(t, owner, srv, "PATCH", path, map[string]any{"chooseCrew": true}, 200)
+	mcpJSON(t, owner, srv, "PATCH", "/api/v2/mcp", map[string]any{"factory": map[string]any{"chooseCrew": true}}, 200)
 	if crew, merges := listed(); !crew || merges {
 		t.Fatalf("saved: crew %v merges %v", crew, merges)
 	}

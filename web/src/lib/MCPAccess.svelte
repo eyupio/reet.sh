@@ -103,33 +103,10 @@
     }, 'Connection updated.')
   }
   // A change that was not saved is not left looking made.
-  function allowMerges(connection: MCPConnection, box: HTMLInputElement) {
+  type FactoryKey = keyof MCPAccess['factory']
+  function allowFactory(key: FactoryKey, box: HTMLInputElement, message: string) {
     const on = box.checked
-    void act(async () => {
-      try { await updateMCPConnection(connection.id, { approveMerges: on }) }
-      catch (e) { box.checked = !on; throw e }
-    }, on ? 'This connection may now approve Factory merges.' : 'This connection may no longer approve Factory merges.')
-  }
-  function allowCrew(connection: MCPConnection, box: HTMLInputElement) {
-    const on = box.checked
-    void act(async () => {
-      try { await updateMCPConnection(connection.id, { chooseCrew: on }) }
-      catch (e) { box.checked = !on; throw e }
-    }, on ? 'This connection may now choose the crew for Factory work.' : 'This connection may no longer choose the crew for Factory work.')
-  }
-  function allowDecisions(connection: MCPConnection, box: HTMLInputElement) {
-    const on = box.checked
-    void act(async () => {
-      try { await updateMCPConnection(connection.id, { factoryDecisions: on }) }
-      catch (e) { box.checked = !on; throw e }
-    }, on ? 'This connection may now answer stage agents and decide deliveries.' : 'This connection may no longer answer stage agents or decide deliveries.')
-  }
-  function allowControl(connection: MCPConnection, box: HTMLInputElement) {
-    const on = box.checked
-    void act(async () => {
-      try { await updateMCPConnection(connection.id, { controlFactory: on }) }
-      catch (e) { box.checked = !on; throw e }
-    }, on ? 'This connection may now control Factory outcomes.' : 'This connection may no longer control Factory outcomes.')
+    setting({ factory: { ...access!.factory, [key]: on } }, message, () => { box.checked = !on })
   }
   function rotate(connection: MCPConnection) {
     confirmation = {
@@ -203,16 +180,6 @@
               <p class="connection-meta">{connection.scope === 'write' && access.canWrite ? 'Read & manage' : 'Read only'} · Last used: {when(connection.lastUsedAt)}<br />Expires {when(connection.expiresAt)}</p>
               <div class="actions"><button type="button" class="btn quiet" disabled={busy} onclick={() => edit(connection)}>Manage</button><button type="button" class="btn quiet" disabled={busy} onclick={() => void act(async () => { await updateMCPConnection(connection.id, { enabled: !connection.enabled }) }, connection.enabled ? 'Connection paused.' : 'Connection resumed.')}>{connection.enabled ? 'Pause' : 'Resume'}</button>{#if connection.kind === 'bearer'}<button type="button" class="btn quiet" disabled={busy} onclick={() => rotate(connection)}>Replace token</button>{/if}<button type="button" class="btn quiet danger" disabled={busy} onclick={() => revoke(connection)}>Revoke</button></div>
               {#if access.canWrite}<button class="btn quiet context-access" type="button" disabled={busy} onclick={()=>sessionClient={contextPath:`/api/v2/mcp/connections/${connection.id}/context`,workerPath:`/api/v2/mcp/connections/${connection.id}/worker`,name:connection.name}}>Session access</button>{/if}
-              {#if access.canWrite && connection.scope === 'write'}
-                <label class="check merges"><input type="checkbox" checked={connection.approveMerges} disabled={busy} aria-describedby={`merges-hint-${connection.id}`} onchange={(e) => allowMerges(connection, e.currentTarget)} />May approve Factory merges</label>
-                <p class="hint merges-hint" id={`merges-hint-${connection.id}`}>Turn this on only for a client you trust: an agent using this connection could then approve its own work.</p>
-                <label class="check merges"><input type="checkbox" checked={connection.chooseCrew} disabled={busy} aria-describedby={`crew-hint-${connection.id}`} onchange={(e) => allowCrew(connection, e.currentTarget)} />May choose the crew for Factory work</label>
-                <p class="hint merges-hint" id={`crew-hint-${connection.id}`}>When this connection starts Factory work, the crew its work order names is applied. It can also change the agent, model and effort of a stage that has not started, and choose or remove a stage’s skills. Agents, models and efforts must be ones the project’s machine can run. Your saved crew is never changed.</p>
-                <label class="check merges"><input type="checkbox" checked={connection.factoryDecisions} disabled={busy} aria-describedby={`decisions-hint-${connection.id}`} onchange={(e) => allowDecisions(connection, e.currentTarget)} />May answer stage agents and decide deliveries</label>
-                <p class="hint merges-hint" id={`decisions-hint-${connection.id}`}>Turn this on only for a client you trust: it could then allow what a stage agent asks to run on your machine, answer its questions and accept its work for you.</p>
-                <label class="check merges"><input type="checkbox" checked={connection.controlFactory} disabled={busy} aria-describedby={`control-hint-${connection.id}`} onchange={(e) => allowControl(connection, e.currentTarget)} />May control Factory outcomes</label>
-                <p class="hint merges-hint" id={`control-hint-${connection.id}`}>Lets this agent start Factory outcomes it then runs in Gaffer’s place: it decides when each stage is done, sends work back and tells the working agent. Work still runs on your machines with your crew. Merges and delivery decisions keep their own switches. Give it a connection of its own: an agent on your machines that shares this connection could steer its own stage.</p>
-              {/if}
               {#if editing === connection.id}
                 <form class="edit-form" onsubmit={(e) => saveEdit(e, connection)}>
                   <label>Name<input bind:value={editName} required maxlength="100" autocomplete="off" /></label>
@@ -229,6 +196,21 @@
     </CollectionPanel>
     {#if access.connections.length > 0}
       <button type="button" class="btn quiet danger revoke-all" disabled={busy} onclick={() => revoke()}>Revoke all connections</button>
+    {/if}
+
+    {#if access.canWrite}
+      <section class="panel" aria-labelledby="factory-access-title">
+        <h3 id="factory-access-title">Factory access</h3>
+        <p class="hint">What every connection with Read & manage permission may do in the Factory, new ones included. Each is off until you allow it. Read only connections never get these.</p>
+        <label class="check merges"><input type="checkbox" checked={access.factory.controlFactory} disabled={busy} aria-describedby="control-hint" onchange={(e) => allowFactory('controlFactory', e.currentTarget, e.currentTarget.checked ? 'Connections may now control Factory outcomes.' : 'Connections may no longer control Factory outcomes.')} />May control Factory outcomes</label>
+        <p class="hint merges-hint" id="control-hint">Lets an agent start Factory outcomes it then runs in Gaffer’s place: it decides when each stage is done, sends work back and tells the working agent. Work still runs on your machines with your crew. Merges and delivery decisions keep their own switches.</p>
+        <label class="check merges"><input type="checkbox" checked={access.factory.chooseCrew} disabled={busy} aria-describedby="crew-hint" onchange={(e) => allowFactory('chooseCrew', e.currentTarget, e.currentTarget.checked ? 'Connections may now choose the crew for Factory work.' : 'Connections may no longer choose the crew for Factory work.')} />May choose the crew for Factory work</label>
+        <p class="hint merges-hint" id="crew-hint">The crew a work order names is applied when a connection starts Factory work. It can also change the agent, model and effort of a stage that has not started, and choose or remove a stage’s skills, within what the project’s machine can run. Your saved crew is never changed.</p>
+        <label class="check merges"><input type="checkbox" checked={access.factory.factoryDecisions} disabled={busy} aria-describedby="decisions-hint" onchange={(e) => allowFactory('factoryDecisions', e.currentTarget, e.currentTarget.checked ? 'Connections may now answer stage agents and decide deliveries.' : 'Connections may no longer answer stage agents or decide deliveries.')} />May answer stage agents and decide deliveries</label>
+        <p class="hint merges-hint" id="decisions-hint">Turn this on only for clients you trust: they could then allow what a stage agent asks to run on your machine, answer its questions and accept its work for you.</p>
+        <label class="check merges"><input type="checkbox" checked={access.factory.approveMerges} disabled={busy} aria-describedby="merges-hint" onchange={(e) => allowFactory('approveMerges', e.currentTarget, e.currentTarget.checked ? 'Connections may now approve Factory merges.' : 'Connections may no longer approve Factory merges.')} />May approve Factory merges</label>
+        <p class="hint merges-hint" id="merges-hint">Turn this on only for clients you trust: an agent could then approve its own work.</p>
+      </section>
     {/if}
 
     <section class="panel" aria-labelledby="browser-mcp-title">

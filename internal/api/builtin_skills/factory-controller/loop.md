@@ -45,7 +45,7 @@ wrote.
 - `reet_retry_pipeline` also counts as acting. It is only for a pipeline that is stopped or failed, and needs no
   `confirm`.
 - `reet_set_pipeline_stage` also counts as acting. It changes the agent, model and effort of a stage that has not
-  started, and needs the connection's **May choose the crew for Factory work** switch. Use it only when a stage should
+  started, and needs the account's **May choose the crew for Factory work** switch. Use it only when a stage should
   run on a different agent.
 - Pass `confirm: true` for the others on your own outcome only.
 

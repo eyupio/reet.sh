@@ -26,7 +26,7 @@ func controlledFixture(t *testing.T) (*Service, *store.Store, Principal, store.G
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = st.SetMCPConnectionControlFactory(p.UserID, conn.ID, true); err != nil {
+	if err = st.SetMCPFactoryAccess(p.UserID, store.FactoryAccess{ControlFactory: true}); err != nil {
 		t.Fatal(err)
 	}
 	o, err := st.CreateGafferOutcomeFor(p.UserID, store.GafferOutcome{ID: strings.Repeat("c", 32), Objective: "Ship it.", ControllerID: conn.ID, Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Part", Prompt: "Do it.", Stages: []store.GafferOutcomeStage{{Kind: "code"}}}}})
@@ -168,7 +168,7 @@ func TestLostControllerFallsBackToYou(t *testing.T) {
 		"read-only": func(st *store.Store, uid, id int64) error {
 			return st.UpdateMCPConnection(uid, id, "Night agent", "read", true, time.Now().Add(time.Hour).UnixMilli())
 		},
-		"no switch": func(st *store.Store, uid, id int64) error { return st.SetMCPConnectionControlFactory(uid, id, false) },
+		"no switch": func(st *store.Store, uid, id int64) error { return st.SetMCPFactoryAccess(uid, store.FactoryAccess{}) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, st, p, g, o, conn, log, _ := controlledFixture(t)

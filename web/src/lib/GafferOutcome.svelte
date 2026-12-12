@@ -133,7 +133,7 @@
   function setRoute(next: 'gaffer' | 'agent' | 'controller') { route = next; copiedText = ''; if (next !== 'agent') { remember(null); earlier = false } }
   // Whether any MCP connection may control Factory outcomes, read once the route is chosen; null until read or when it cannot be.
   let canControl = $state<boolean | null>(null), controlAsked = false
-  $effect(() => { if (route === 'controller' && !controlAsked) { controlAsked = true; getMCPAccess().then(access => { canControl = access.connections.some(c => c.controlFactory) }, () => {}) } })
+  $effect(() => { if (route === 'controller' && !controlAsked) { controlAsked = true; getMCPAccess().then(access => { canControl = access.factory.controlFactory && access.connections.some(c => c.scope === 'write') }, () => {}) } })
   // `promptMade` is the prompt as a promise, so a copy starts inside the click even while the crew list is being read.
   let promptText = $state(''), copiedText = $state(''), copyFailed = $state(false), task = $state(''), promptBox = $state<HTMLTextAreaElement>()
   let promptMade: Promise<string> = Promise.resolve(''), crewAsked: { id: string; options: Promise<CrewOptions | null> } | null = null

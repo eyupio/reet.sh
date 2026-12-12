@@ -20,11 +20,17 @@ const makeState = () => {
     { id: 3, name: 'Old phone', scope: 'read', enabled: false, kind: 'bearer', createdAt: now - 10 * DAY, expiresAt: now + 20 * DAY, lastUsedAt: now - 5 * DAY, approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false },
   ]
   const state = { failing: false, sent: [] }
-  const access = () => ({ enabled: true, browserEnabled: false, browserScope: 'read', canWrite: true, endpoint: 'https://reet.example.test/mcp', connections })
+  let factory = { approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false }
+  const access = () => ({ factory, enabled: true, browserEnabled: false, browserScope: 'read', canWrite: true, endpoint: 'https://reet.example.test/mcp', connections })
   return {
     routes: {
       '/api/v2/mcp': request => {
-        if (request.method() === 'PATCH') return access()
+        if (request.method() === 'PATCH') {
+          const body = request.postDataJSON()
+          state.sent.push(body)
+          if (state.failing) return { status: 500, json: { error: 'could not save the connection' } }
+          if (body.factory) factory = body.factory
+        }
         return access()
       },
       '/api/v2/mcp/connections/1': request => {
@@ -88,97 +94,41 @@ try {
     await context.close()
   }
 
-  if (run('merge approval')) {
-    const { context, page, errors, api } = await open({})
-    await page.goto(`${base}/account/mcp`)
-    const row = panel(page).getByRole('listitem').filter({ hasText: 'Claude Desktop' })
-    const box = row.getByRole('checkbox', { name: 'May approve Factory merges' })
-    // Off until the person allows it, and only a management connection has the switch.
-    await expect(box).not.toBeChecked()
-    await expect(box).toHaveAccessibleDescription('Turn this on only for a client you trust: an agent using this connection could then approve its own work.')
-    await expect(panel(page).getByRole('checkbox', { name: 'May approve Factory merges' })).toHaveCount(1)
-    // The keyboard reaches it and switches it.
-    await box.focus()
-    await page.keyboard.press('Space')
-    await expect(page.getByText('This connection may now approve Factory merges.', { exact: true })).toBeVisible()
-    await expect(box).toBeChecked()
-    expect(api.sent).toEqual([{ approveMerges: true }])
-    // A change that was not saved is not left looking made.
-    api.failing = true
-    await box.click()
-    await expect(page.getByRole('alert')).toContainText('could not save the connection')
-    await expect(box).toBeChecked()
-    api.failing = false
-    await box.click()
-    await expect(page.getByText('This connection may no longer approve Factory merges.', { exact: true })).toBeVisible()
-    await expect(box).not.toBeChecked()
-    expect(errors).toEqual([])
-    await context.close()
-  }
-
-  if (run('crew choice')) {
+  if (run('factory access')) {
     for (const [width, theme] of [[1440, 'light'], [390, 'dark']]) {
       const { context, page, errors, api } = await open({ width, height: width < 500 ? 844 : 1000, theme, touch: width < 500 })
       await page.goto(`${base}/account/mcp`)
-      const row = panel(page).getByRole('listitem').filter({ hasText: 'Claude Desktop' })
-      const box = row.getByRole('checkbox', { name: 'May choose the crew for Factory work' })
-      // Off until the person allows it, beside the merge switch, and only a management connection has it.
-      await expect(box).not.toBeChecked()
-      await expect(box).toHaveAccessibleDescription('When this connection starts Factory work, the crew its work order names is applied. It can also change the agent, model and effort of a stage that has not started, and choose or remove a stage’s skills. Agents, models and efforts must be ones the project’s machine can run. Your saved crew is never changed.')
-      await expect(panel(page).getByRole('checkbox', { name: 'May choose the crew for Factory work' })).toHaveCount(1)
-      const merge = await row.getByRole('checkbox', { name: 'May approve Factory merges' }).boundingBox(), crew = await box.boundingBox()
-      expect(crew.y).toBeGreaterThan(merge.y)
-      if (width < 500) expect((await page.locator('label', { hasText: 'May choose the crew for Factory work' }).boundingBox()).height).toBeGreaterThanOrEqual(44)
+      const section = page.getByRole('region', { name: 'Factory access' })
+      const names = ['May control Factory outcomes', 'May choose the crew for Factory work', 'May answer stage agents and decide deliveries', 'May approve Factory merges']
+      // The switches are the account's, once each, and not on any connection.
+      for (const name of names) {
+        await expect(section.getByRole('checkbox', { name })).not.toBeChecked()
+        await expect(page.getByRole('checkbox', { name })).toHaveCount(1)
+        await expect(panel(page).getByRole('checkbox', { name })).toHaveCount(0)
+        if (width < 500) expect((await page.locator('label', { hasText: name }).boundingBox()).height).toBeGreaterThanOrEqual(44)
+      }
+      await expect(section.getByRole('checkbox', { name: 'May approve Factory merges' })).toHaveAccessibleDescription('Turn this on only for clients you trust: an agent could then approve its own work.')
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-      await box.focus()
+      // The keyboard reaches one and saves it with the others as they were.
+      const merges = section.getByRole('checkbox', { name: 'May approve Factory merges' })
+      await merges.focus()
       await page.keyboard.press('Space')
-      await expect(page.getByText('This connection may now choose the crew for Factory work.', { exact: true })).toBeVisible()
-      await expect(box).toBeChecked()
-      expect(api.sent).toEqual([{ chooseCrew: true }])
-      // The merge switch is its own: turning this on leaves it off.
-      await expect(row.getByRole('checkbox', { name: 'May approve Factory merges' })).not.toBeChecked()
-      if (shots) { await box.scrollIntoViewIfNeeded(); await page.mouse.move(0, 0); await page.screenshot({ path: `${shots}/mcp-crew-switch-${width}-${theme}.png` }) }
+      await expect(page.getByText('Connections may now approve Factory merges.', { exact: true })).toBeVisible()
+      await expect(merges).toBeChecked()
+      expect(api.sent).toEqual([{ factory: { approveMerges: true, chooseCrew: false, factoryDecisions: false, controlFactory: false } }])
+      await expect(section.getByRole('checkbox', { name: 'May control Factory outcomes' })).not.toBeChecked()
       // A change that was not saved is not left looking made.
       api.failing = true
-      await box.click()
+      await merges.click()
       await expect(page.getByRole('alert')).toContainText('could not save the connection')
-      await expect(box).toBeChecked()
+      await expect(merges).toBeChecked()
       api.failing = false
-      await box.click()
-      await expect(page.getByText('This connection may no longer choose the crew for Factory work.', { exact: true })).toBeVisible()
-      await expect(box).not.toBeChecked()
-      expect(api.sent.at(-1)).toEqual({ chooseCrew: false })
+      await merges.click()
+      await expect(page.getByText('Connections may no longer approve Factory merges.', { exact: true })).toBeVisible()
+      await expect(merges).not.toBeChecked()
       expect(errors).toEqual([])
       await context.close()
     }
-  }
-
-  if (run('factory decisions')) {
-    const { context, page, errors, api } = await open({})
-    await page.goto(`${base}/account/mcp`)
-    const row = panel(page).getByRole('listitem').filter({ hasText: 'Claude Desktop' })
-    const box = row.getByRole('checkbox', { name: 'May answer stage agents and decide deliveries' })
-    // Off until the person allows it, beside the merge switch, and only on a management connection.
-    await expect(box).not.toBeChecked()
-    await expect(box).toHaveAccessibleDescription('Turn this on only for a client you trust: it could then allow what a stage agent asks to run on your machine, answer its questions and accept its work for you.')
-    await expect(panel(page).getByRole('checkbox', { name: 'May answer stage agents and decide deliveries' })).toHaveCount(1)
-    await box.focus()
-    await page.keyboard.press('Space')
-    await expect(page.getByText('This connection may now answer stage agents and decide deliveries.', { exact: true })).toBeVisible()
-    await expect(box).toBeChecked()
-    // It is its own permission: the merge switch stays as it was.
-    await expect(row.getByRole('checkbox', { name: 'May approve Factory merges' })).not.toBeChecked()
-    expect(api.sent).toEqual([{ factoryDecisions: true }])
-    api.failing = true
-    await box.click()
-    await expect(page.getByRole('alert')).toContainText('could not save the connection')
-    await expect(box).toBeChecked()
-    api.failing = false
-    await box.click()
-    await expect(page.getByText('This connection may no longer answer stage agents or decide deliveries.', { exact: true })).toBeVisible()
-    await expect(box).not.toBeChecked()
-    expect(errors).toEqual([])
-    await context.close()
   }
 
   // Pictures for a person to look at, when a folder is given for them.

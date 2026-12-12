@@ -238,8 +238,7 @@ refused and nothing starts; the crew is for that outcome only, your saved crew i
 that the connection chose the crew. With it off, the crew is not applied, the saved crew decides, and the answer says
 so. The same switch lets the connection change the agent, model and effort of a stage that has not started with
 `reet_set_pipeline_stage`, under the same limits, and choose or remove a skill on a stage that is not done with
-`reet_choose_stage_skill`; without it those tools are refused and nothing changes. Making a connection read-only turns
-the switch off.
+`reet_choose_stage_skill`; without it those tools are refused and nothing changes. A read only connection never has it.
 
 ### The format
 
@@ -296,12 +295,12 @@ model is not called for that outcome.
 
 To set it up:
 
-1. Under Account → MCP access, turn on **May control Factory outcomes** for the agent's connection. It is off until you
-   turn it on, and making the connection read-only turns it off. Give the agent a connection of its own: a working agent
-   on your machines that shares it could steer its own stage.
+1. Under Account → MCP access, turn on **May control Factory outcomes** under **Factory access**. It is off until you
+   turn it on, applies to every Read & manage connection of your account, and never to a read only one. Give the
+   agent a connection of its own: a working agent on your machines that shares it could steer its own stage.
 2. In **New Factory outcome**, choose **Let your agent run it**, copy the prompt, write your task after **Task:** and
    give it to the agent. The prompt runs `npx skills use` for this controller's `factory-controller` skill and carries
-   the same Context and Crew blocks as the work-order prompt. If no connection has the switch on, the dialog says so and
+   the same Context and Crew blocks as the work-order prompt. If the switch is off, the dialog says so and
    links to Account → MCP access.
 3. The agent starts the outcome with `control: true`. It is refused, and nothing starts, without the switch, and
    together with Gaffer deciding, reports by itself or YOLO.

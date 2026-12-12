@@ -71,7 +71,7 @@ func controlledRecord(t *testing.T) (*server, int64, mcpAccess, store.GafferOutc
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.st.SetMCPConnectionControlFactory(user.ID, conn.ID, true); err != nil {
+	if err = s.st.SetMCPFactoryAccess(user.ID, store.FactoryAccess{ControlFactory: true}); err != nil {
 		t.Fatal(err)
 	}
 	conn, _ = s.st.MCPConnectionFor(user.ID, conn.ID)

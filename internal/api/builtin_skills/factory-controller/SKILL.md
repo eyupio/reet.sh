@@ -26,7 +26,7 @@ a second outcome. Read it with `reet_get_factory_outcome` and go straight to the
 3. Call `reet_start_outcome` with the same `work_order`, `control: true`, `confirm: true` and a `request_id` of your
    own. Add `project_id` and `agent` as the factory-contract skill says.
 
-`control: true` needs the connection's **May control Factory outcomes** switch, under Account → MCP access. If reet
+`control: true` needs the account's **May control Factory outcomes** switch, under Account → MCP access → Factory access. If reet
 refuses for that, tell the person where to turn it on and stop. Do not start the outcome without `control`. It also
 cannot be combined with `reports_by_itself`: the report comes to you.
 
@@ -43,8 +43,8 @@ do exactly one thing with it.
 
 - **You act only on outcomes you control.** `confirm: true` on a steering tool is for those outcomes only. For any other
   outcome, pass it only when the person asked for exactly that.
-- **Never approve a merge the person has not asked for.** `reet_approve_pipeline_merge` needs the connection's
-  **May approve Factory merges** switch and the person's say-so. Otherwise leave it to them.
+- **Never approve a merge the person has not asked for.** `reet_approve_pipeline_merge` needs the account's
+  **May approve Factory merges** switch (Factory access) and the person's say-so. Otherwise leave it to them.
 - **Answers and deliveries.** `reet_answer_pipeline_agent` and `reet_decide_delivery` need **May answer stage agents
   and decide deliveries**. If you do not have it, leave them to the person and say so.
 - **Do not poll.** Do not read outcomes over and over. Events tell you when to look.

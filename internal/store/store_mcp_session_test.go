@@ -70,12 +70,8 @@ func TestASessionConnectionLivesWithItsSession(t *testing.T) {
 		t.Fatalf("listed %+v %v", listed, err)
 	}
 	for name, change := range map[string]func() error{
-		"update":    func() error { return s.UpdateMCPConnection(uid, conn.ID, "x", "write", true, soon) },
-		"merges":    func() error { return s.SetMCPConnectionApproveMerges(uid, conn.ID, true) },
-		"crew":      func() error { return s.SetMCPConnectionChooseCrew(uid, conn.ID, true) },
-		"decisions": func() error { return s.SetMCPConnectionFactoryDecisions(uid, conn.ID, true) },
-		"control":   func() error { return s.SetMCPConnectionControlFactory(uid, conn.ID, true) },
-		"rotate":    func() error { return s.RotateMCPConnection(uid, conn.ID, "other-hash") },
+		"update": func() error { return s.UpdateMCPConnection(uid, conn.ID, "x", "write", true, soon) },
+		"rotate": func() error { return s.RotateMCPConnection(uid, conn.ID, "other-hash") },
 	} {
 		if err := change(); err == nil {
 			t.Fatalf("%s changed a session connection", name)

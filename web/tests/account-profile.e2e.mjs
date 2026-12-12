@@ -37,6 +37,24 @@ const panel = page => page.getByRole('region', { name: 'Your preferences' })
 const count = page => panel(page).getByRole('status').first()
 
 try {
+  if (run('agent defaults')) {
+    const { context, page, patches } = await open({ width: 390 })
+    await page.goto(`${base}/account/agents`)
+    const agent = page.locator('#agents-tool')
+    await agent.selectOption('claude')
+    await page.locator('#agents-effort').selectOption('max')
+    await page.locator('#agents-model').click()
+    await page.locator('[role=option][data-value="opus"]').click({ timeout: 3000 })
+    await page.getByRole('button', { name: 'Save defaults' }).click()
+    await expect(page.getByText('Session defaults saved.')).toBeVisible()
+    await agent.selectOption('opencode')
+    await page.getByRole('button', { name: 'Save defaults' }).click()
+    await expect(page.getByText('Session defaults saved.')).toBeVisible()
+    expect(patches.at(-1)).toMatchObject({ defaultTool: 'opencode', defaultModel: '', defaultEffort: '' })
+    await page.reload()
+    await expect(agent).toHaveValue('opencode')
+    await context.close()
+  }
   if (run('panel and save')) {
     const { context, page, errors, patches } = await open({})
     await page.goto(`${base}/account/profile`)

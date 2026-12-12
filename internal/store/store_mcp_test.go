@@ -139,3 +139,22 @@ func TestMCPMigrationMovesFactorySwitchesToTheAccountFailClosed(t *testing.T) {
 		t.Fatalf("migrated: %+v %v", f, err)
 	}
 }
+
+// An installation from before any Factory switch, on either table, still opens: the account's switches are filled
+// from connection columns that the same migration has to add first.
+func TestMCPMigrationFromBeforeAnyFactorySwitch(t *testing.T) {
+	s := newStore(t)
+	for _, c := range []struct{ table, col string }{
+		{"mcp_access", "approve_merges"}, {"mcp_access", "choose_crew"}, {"mcp_access", "factory_decisions"}, {"mcp_access", "control_factory"},
+		{"mcp_connections", "approve_merges"}, {"mcp_connections", "choose_crew"}, {"mcp_connections", "factory_decisions"}, {"mcp_connections", "control_factory"},
+	} {
+		if _, err := s.db.Exec(`ALTER TABLE ` + c.table + ` DROP COLUMN ` + c.col); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := s.migrateMCP(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -54,7 +54,7 @@ func (s *Store) migrateMCP() error {
 		}
 	}
 	// Add columns for installations that first enabled the bearer-token bridge.
-	for _, c := range []struct{ table, ddl string }{{"mcp_access", "browser_enabled INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "browser_scope TEXT NOT NULL DEFAULT 'read'"}, {"mcp_access", "approve_merges INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "choose_crew INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "factory_decisions INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "control_factory INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "kind TEXT NOT NULL DEFAULT 'bearer'"}, {"mcp_connections", "approve_merges INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "choose_crew INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "factory_decisions INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "control_factory INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "session_id TEXT NOT NULL DEFAULT ''"}} {
+	for _, c := range []struct{ table, ddl string }{{"mcp_access", "browser_enabled INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "browser_scope TEXT NOT NULL DEFAULT 'read'"}, {"mcp_connections", "kind TEXT NOT NULL DEFAULT 'bearer'"}, {"mcp_connections", "approve_merges INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "choose_crew INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "factory_decisions INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "control_factory INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "session_id TEXT NOT NULL DEFAULT ''"}, {"mcp_access", "approve_merges INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "choose_crew INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "factory_decisions INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "control_factory INTEGER NOT NULL DEFAULT 0"}} {
 		ok, err := hasColumn(s.db, c.table, strings.Fields(c.ddl)[0])
 		if err != nil {
 			return err
@@ -63,6 +63,7 @@ func (s *Store) migrateMCP() error {
 			if _, err := s.db.Exec(`ALTER TABLE ` + c.table + ` ADD COLUMN ` + c.ddl); err != nil {
 				return err
 			}
+			// This must come after the connection columns it reads, hence last in the list.
 			// The Factory switches moved from each connection to the account. An account keeps one only when every
 			// live management connection had it, so nothing gains power in the move.
 			if c.table == "mcp_access" && c.ddl != "browser_enabled INTEGER NOT NULL DEFAULT 0" && !strings.HasPrefix(c.ddl, "browser_scope") {

@@ -183,7 +183,6 @@ func (s *server) skillsAgentIdentity(w http.ResponseWriter, r *http.Request) (st
 func (s *server) pollSkillsAgent(w http.ResponseWriter, r *http.Request, a store.SyncAgent) {
 	var in struct {
 		SkillsVersion string `json:"skillsVersion"`
-		CoreAdd       bool   `json:"coreAdd"`
 	}
 	if !decodeAgentJSON(w, r, skillPollBodyLimit, &in, "Invalid or oversized poll.") {
 		return
@@ -198,7 +197,7 @@ func (s *server) pollSkillsAgent(w http.ResponseWriter, r *http.Request, a store
 		wireAgent.SkillsState = ""
 	}
 	reply := map[string]any{"agent": wireAgent}
-	if in.CoreAdd && !a.Paused && a.SkillPolicy == store.SkillPolicyCore && a.SkillsProtocol == store.CurrentSkillsProtocol {
+	if r.Header.Get("X-Reet-Core-Add") == "1" && !a.Paused && a.SkillPolicy == store.SkillPolicyCore && a.SkillsProtocol == store.CurrentSkillsProtocol {
 		if add, err := s.st.CoreAddReceiptFor(uid, a.ID, time.Now()); err == nil && add != nil && add.State == "waiting" {
 			reply["coreAdd"] = add.ID
 		}

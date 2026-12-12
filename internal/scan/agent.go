@@ -187,6 +187,9 @@ func agentRequestWith(ctx context.Context, client *http.Client, c agentConfig, p
 	req.Header.Set("Content-Type", "application/json")
 	setAgentHeaders(req.Header, c, version)
 	req.Header.Set("X-Reet-Skills-Protocol", "2")
+	if path == "/api/v2/sync/poll" && supportsCoreAdd() {
+		req.Header.Set("X-Reet-Core-Add", "1")
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -754,7 +757,7 @@ func agentCycle(ctx context.Context, c agentConfig, config string, out io.Writer
 		// waits end this cycle. The controller sends each request once.
 		Retry []string
 	}
-	if err := agentRequestContext(ctx, c, "/api/v2/sync/poll", map[string]any{"skillsVersion": skillsVersion, "coreAdd": supportsCoreAdd()}, &reply, version); err != nil {
+	if err := agentRequestContext(ctx, c, "/api/v2/sync/poll", map[string]string{"skillsVersion": skillsVersion}, &reply, version); err != nil {
 		return err
 	}
 	c.Host = reply.Agent.Host

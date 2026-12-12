@@ -13,6 +13,7 @@ import (
 func (s *server) registerCanonicalLibrary(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/library", s.privateSkillAccess(s.canonicalLibrary))
 	mux.HandleFunc("GET /api/v2/library/{item}", s.privateSkillAccess(s.canonicalLibraryItem))
+	mux.HandleFunc("GET /api/v2/library-history/{item}/{revision}/recovery", s.privateSkillAccess(s.skillRecoveryCopy))
 	mux.HandleFunc("GET /api/v2/library-history/{item}", s.privateSkillAccess(s.libraryHistory))
 	mux.HandleFunc("POST /api/v2/library-history/{item}/restore", s.privateSkillAccess(s.libraryRestore))
 }
@@ -95,4 +96,24 @@ func (s *server) canonicalLibraryItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, item)
+}
+
+// skillRecoveryCopy downloads an account-owned immutable copy. It never
+// activates an archived skill or creates an installation job.
+func (s *server) skillRecoveryCopy(w http.ResponseWriter, r *http.Request) {
+	copy, err := s.st.SkillRecoveryFor(s.uid(r), r.PathValue("item"), r.PathValue("revision"))
+	if errors.Is(err, store.ErrPrivateSkillConflict) {
+		writeErr(w, 409, "The saved version changed. Open History again to download the current copy.")
+		return
+	}
+	if err != nil {
+		libraryError(w, err)
+		return
+	}
+	if _, err := copy.Check(); err != nil {
+		writeErr(w, 409, "This saved copy could not be verified for recovery. Nothing was downloaded.")
+		return
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="reet-skill-recovery.json"`)
+	writeJSON(w, 200, copy)
 }

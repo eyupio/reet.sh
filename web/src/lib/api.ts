@@ -1714,6 +1714,11 @@ export async function stopImport(id: string): Promise<ImportRequest> { return (a
 
 /** One saved version of a library skill. kind is how it was saved: user or fork (written in reet), edit, original
  *  (fetched from its link), capture or import (kept from a machine, named by machine), use-version, or restore (put back). */
+/** Download only the named archived revision; this never changes library or machine state. */
+export async function downloadSkillRecovery(item: string, revision: string): Promise<Blob> {
+  return (await req(`/api/v2/library-history/${encodeURIComponent(item)}/${encodeURIComponent(revision)}/recovery`)).blob()
+}
+
 export type SkillVersion = { revision: string; kind: string; reference?: string; machine?: string; derivedFrom?: string; digest: string; files: number; savedAt: number; current: boolean }
 /** A skill's saved versions, newest first, the current one marked. */
 export async function getSkillHistory(item: string): Promise<SkillVersion[]> {

@@ -92,6 +92,12 @@ function routes(w) {
    w.prefs = {version:w.prefs.version + 1, pins:b.pins}
    return w.prefs
   },
+  '/api/v2/library-history/item-seo-cluster/rev-3/recovery': req => {
+   expect(req.method()).toBe('GET')
+   w.gets.push(['recovery', Date.now()])
+   if (w.recoveryProblem) return {status:409, json:{error:'The saved version changed. Open History again.'}}
+   return {version:1, name:'seo-cluster', revision:'rev-3', files:[]}
+  },
   '/api/v2/library-history/item-seo-cluster': () => { w.gets.push(['history', Date.now()]); return {revisions:w.history} },
   '/api/v2/library-history/item-seo-cluster/restore': req => {
    const b = post('restore', req)
@@ -641,6 +647,33 @@ try {
    await context.close()
   }
   passed.push('layout')
+ }
+ if (run('recovery')) {
+  for (const width of [320, 390, 1440]) for (const theme of ['light', 'dark']) {
+   const {context, page, errors, w} = await open({width, theme, touch:width < 500, edit:w => {
+    w.rows = w.rows.map(r => r.name === 'seo-cluster' ? {...r, status:'archived'} : r)
+   }})
+   await page.getByRole('tab', {name:/Archived/}).click()
+   const detail = await openRow(page, 'seo-cluster')
+   await detail.getByRole('button', {name:'Show history'}).click()
+   const download = detail.getByRole('button', {name:'Download recovery copy'})
+   await expect(download).toBeVisible()
+   expect((await download.boundingBox()).height).toBeGreaterThanOrEqual(44)
+   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+   expect(w.gets.filter(g => g[0] === 'recovery')).toHaveLength(0)
+   await shot(page, `skill-recovery-${width}-${theme}`)
+   w.recoveryProblem = true
+   if (width < 500) await download.tap()
+   else { await download.focus(); await download.press('Enter') }
+   await expect(detail.getByRole('alert')).toContainText('The saved version changed.')
+   w.recoveryProblem = false
+   const [file] = await Promise.all([page.waitForEvent('download'), download.click()])
+   expect(file.suggestedFilename()).toBe('reet-skill-recovery.json')
+   expect(w.posts).toEqual([])
+   expect(errors).toEqual([])
+   await context.close()
+  }
+  passed.push('recovery')
  }
  // History is a library-history route, which only accounts answer: a token or open instance names that in a line, a
  // viewer in accounts mode sees neither the control nor the line, and an accounts writer still gets the control.

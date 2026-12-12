@@ -9,3 +9,7 @@ import "syscall"
 func renameExclSystem(src, dest string) error {
 	return syscall.ENOSYS
 }
+
+func renameRecoveryAt(fd int, src, dest string) error {
+	return syscall.ENOSYS
+}

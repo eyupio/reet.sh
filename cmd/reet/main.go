@@ -230,6 +230,11 @@ backup to preserve accounts, lists, teams and sync references.
 		if err := scan.RunVersion(args, os.Stdout, version); err != nil {
 			log.Fatal(err)
 		}
+	case "recover-skill":
+		if err := runSkillRecovery(args, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "backup":
 		// Like serve, backup reads REET_DATA_DIR and REET_BACKUP_* from .env.
 		if err := applyServerEnvFile(""); err != nil {
@@ -251,7 +256,7 @@ backup to preserve accounts, lists, teams and sync references.
 			os.Exit(1)
 		}
 	default:
-		fmt.Fprintln(os.Stderr, "usage: reet serve | reet agent | reet terminal | reet configure | reet install | reet upgrade | reet doctor | reet healthcheck | reet scan | reet setup | reet backup | reet branches | reet version | reet help")
+		fmt.Fprintln(os.Stderr, "usage: reet serve | reet agent | reet terminal | reet configure | reet install | reet upgrade | reet doctor | reet healthcheck | reet scan | reet setup | reet backup | reet recover-skill | reet branches | reet version | reet help")
 		os.Exit(2)
 	}
 }

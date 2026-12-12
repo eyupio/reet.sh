@@ -2,10 +2,12 @@ package api
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/auth"
+	"github.com/eyupio/reet.sh/internal/skillbackup"
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/store"
 )
@@ -113,5 +115,42 @@ func TestSkillPutBackRoute(t *testing.T) {
 	}
 	if !given {
 		t.Fatalf("machines are not given the version put back: %+v", d.Active)
+	}
+}
+
+func TestSkillRecoveryDownload(t *testing.T) {
+	e, item, revs := historyEnv(t)
+	path := "/api/v2/library-history/" + item + "/"
+	if code, _ := e.owner(t, "GET", path+revs[1]+"/recovery", ""); code != 404 {
+		t.Fatalf("active skill recovery returned %d", code)
+	}
+	if err := e.st.SetSkillStatusFor(e.uid, []string{item}, store.SkillArchived, time.Now().Add(-store.SkillGrace)); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := e.owner(t, "GET", path+revs[0]+"/recovery", ""); code != 409 {
+		t.Fatalf("stale revision returned %d", code)
+	}
+	code, raw := e.owner(t, "GET", path+revs[1]+"/recovery", "")
+	c, err := skillbackup.Read(strings.NewReader(raw))
+	if code != 200 || err != nil || c.Name != "notes" || c.Revision != revs[1] || len(c.Files) != 1 {
+		t.Fatalf("download %d: %+v %v", code, c, err)
+	}
+	if _, err := c.Check(); err != nil {
+		t.Fatal(err)
+	}
+	li, err := e.st.LibraryItemFor(e.uid, item)
+	if err != nil || li.Status != store.SkillArchived || li.RevisionID != revs[1] {
+		t.Fatalf("download changed library state: %+v %v", li, err)
+	}
+	other, err := e.st.CreateUser("recovery-other@example.test", "Other", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := "recovery-fixture-other"
+	if _, err = e.st.CreateAPIToken(other.ID, "other", auth.HashToken(token)); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := doClient(t, e.srv.Client(), e.srv, "GET", path+revs[1]+"/recovery", "", "X-Reet-Token", token); code != 404 {
+		t.Fatalf("another account read the recovery copy: %d", code)
 	}
 }

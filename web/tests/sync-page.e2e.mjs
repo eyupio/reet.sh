@@ -97,7 +97,7 @@ try {
  if (run('rows')) {
   const {context, page, errors, state} = await open()
   await expect(page.getByRole('heading', {level:1})).toHaveText('1 machine needs a look.')
-  await expect(page.getByText("Your 118 Active skills go on every machine. Archived ones come off. That's the only rule. Sync is paused on build-box, so reet leaves its skills as they are.")).toBeVisible()
+  await expect(page.getByText("Your 118 Active skills go onto machines using Existing sync. Archived ones come off those machines. Sync is paused on build-box, so reet leaves its skills as they are.")).toBeVisible()
   const machines = page.getByRole('list', {name:'Machines'})
   await expect(machines.locator(':scope > li')).toHaveCount(6)
   await expect(row(page, 'ThinkPad')).toContainText('2 skills failed: seo-cluster and seo-profound')

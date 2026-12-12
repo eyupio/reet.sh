@@ -40,3 +40,7 @@ scan without waiting for reconciliation. The browser fixture exercises 320,
 exact enrolment write, and a stale-save refusal. Before/after screenshots and
 the detector were inspected. These are fixture runs, not a live fleet or
 physical device test.
+
+CI follow-up: align browser assertions for Keep, history restore preview and
+the Sync summary with the Existing sync wording. Keep the checks for exact
+hosts, focus, posted actions and paused machines intact.

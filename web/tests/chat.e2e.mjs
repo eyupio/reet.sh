@@ -688,7 +688,7 @@ try {
   await page.keyboard.press('Tab')
   await expect(keepButton).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(panelOf.getByText("reet keeps dev-laptop's copy of cq in your library and puts it on every machine.")).toBeVisible()
+  await expect(panelOf.getByText("reet keeps dev-laptop's copy of cq in your library and puts it on machines using Existing sync.")).toBeVisible()
   await expect(panelOf.getByRole('button', { name: 'Keep', exact: true })).toBeFocused()
   expect(keeps).toEqual([])
   // Keep and the review link are 44 px targets and read at 4.5:1 in dark, in the list and in the panel.
@@ -717,7 +717,7 @@ try {
   state.skills = { skills: [nativePdf, { ...nativePdf, id: 'local/cq', name: 'cq', invocation: 'Use the cq skill.' }], machineSeen: Date.now(), host: 'dev-laptop', agentId: A }
   await panelOf.getByRole('button', { name: 'Keep', exact: true }).click()
   await expect(panelOf).toHaveCount(0)
-  await expect(picker.getByText('Kept cq · going on every machine')).toBeVisible()
+  await expect(picker.getByText('Kept cq · going on machines using Existing sync')).toBeVisible()
   await expect(keepButton).toHaveCount(0)
   expect(keeps).toHaveLength(2)
   await expect.poll(() => skillReads).toBe(readsBefore + 1)

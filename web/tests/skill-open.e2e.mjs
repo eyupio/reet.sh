@@ -467,7 +467,7 @@ try {
   // Cancel posts nothing and gives focus back.
   await putBack.click()
   let dialog = page.getByRole('dialog', {name:'Put back the version from 3 Nov?'})
-  await expect(dialog).toContainText('It goes on every machine; the current version stays in history.')
+  await expect(dialog).toContainText('It goes to machines using Existing sync; the current version stays in history.')
   await dialog.getByRole('button', {name:'Cancel'}).click()
   await expect(dialog).toHaveCount(0)
   await expect(putBack).toBeFocused()
@@ -505,7 +505,7 @@ try {
   for (const [status, machines, ask, done] of [
    ['archived', 3, 'It stays off your machines; it goes on them when you restore it. The current version stays in history.', 'Put back the version from 3 Nov. It stays off your machines until you restore it.'],
    ['active', 0, 'The current version stays in history.', 'Put back the version from 3 Nov.'],
-   ['active', 3, 'It goes on every machine; the current version stays in history.', 'Put back the version from 3 Nov. Every machine gets it when it next checks in.'],
+   ['active', 3, 'It goes to machines using Existing sync; the current version stays in history.', 'Put back the version from 3 Nov. Every machine gets it when it next checks in.'],
   ]) {
    const {context, page, errors, w} = await open({edit: w => { w.machines = machines; w.rows = w.rows.map(r => r.id === 'item-seo-cluster' ? {...r, status} : r) }})
    if (status === 'archived') await page.getByRole('tab', {name:/^Archived/}).click()

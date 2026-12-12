@@ -588,14 +588,14 @@ func (s *server) executeMCPFactory(ctx context.Context, access mcpAccess, name s
 	// allowed it to. Gaffer's own tools and the signed-in browser are the
 	// person's and are not connections.
 	if name == "reet_approve_pipeline_merge" && !access.inApp() && !access.Connection.ApproveMerges {
-		return nil, errors.New("This connection may not approve merges. Approve it in reet, or allow May approve Factory merges for your account under Account → MCP access. Nothing was approved.")
+		return nil, errors.New("This connection may not approve merges. Approve it in reet, or turn on May approve Factory merges under Account → MCP access, Factory access. Nothing was approved.")
 	}
 	// The same holds for an agent's approval or question and for a delivery
 	// review. Gaffer takes those only for an outcome whose decisions the
 	// person gave it, by its own path, never through these tools.
 	browser := access.Connection.ID == 0 && access.Connection.Kind == "browser"
 	if mcpFactoryDecisions[name] && !browser && !access.Connection.FactoryDecisions {
-		return nil, errors.New("This connection may not answer stage agents or decide delivery reviews. Do it in reet, or allow May answer stage agents and decide deliveries for your account under Account → MCP access. Nothing was changed.")
+		return nil, errors.New("This connection may not answer stage agents or decide delivery reviews. Do it in reet, or turn on May answer stage agents and decide deliveries under Account → MCP access, Factory access. Nothing was changed.")
 	}
 	// Changing a stage's agent, model, effort or skills is choosing the crew
 	// again, after the start, so it needs the same permission as a work order's crew.
@@ -1401,7 +1401,7 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 	controller := int64(0)
 	if args["control"] == true {
 		if c := access.Connection; c.ID == 0 || c.Scope != "write" || !c.ControlFactory {
-			return in, "", false, false, errors.New("This connection may not control Factory outcomes. The account's owner can allow it under Account → MCP access: May control Factory outcomes. Nothing was started.")
+			return in, "", false, false, errors.New("This connection may not control Factory outcomes. The account's owner can turn on May control Factory outcomes under Account → MCP access, Factory access. Nothing was started.")
 		}
 		controller = access.Connection.ID
 	}
@@ -1412,7 +1412,7 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 const workOrderCrewNote = "The crew suggestion applies only when a person pastes the work order. Over MCP the saved crew decides."
 
 // workOrderCrewAllowNote is said where the person's permission would change that.
-const workOrderCrewAllowNote = "The account's owner can allow management connections to choose the crew under Account → MCP access."
+const workOrderCrewAllowNote = "The account's owner can turn on May choose the crew for Factory work under Account → MCP access, Factory access."
 
 // crewSwitchable is whether this caller has the switch the owner could turn
 // on: a stored connection with management scope. Gaffer's own tools and

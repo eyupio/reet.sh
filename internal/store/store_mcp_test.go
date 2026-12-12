@@ -158,3 +158,34 @@ func TestMCPMigrationFromBeforeAnyFactorySwitch(t *testing.T) {
 		}
 	}
 }
+
+// An installation from before the client record still opens, and a connection starts with no client seen.
+func TestMCPMigrationAddsLastClient(t *testing.T) {
+	s := newStore(t)
+	u, err := s.CreateUser("old-client@example.test", "Old", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`ALTER TABLE mcp_connections DROP COLUMN last_client`); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.CreateMCPConnection(u.ID, "Old client", "read", "old-client-hash", time.Now().Add(time.Hour).UnixMilli())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = s.migrateMCP(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := s.MCPConnections(u.ID)
+	if err != nil || len(list) != 1 || list[0].LastClient != "" {
+		t.Fatalf("migrated: %+v %v", list, err)
+	}
+	if err = s.SetMCPConnectionClient(u.ID, c.ID, "Cursor 0.50"); err != nil {
+		t.Fatal(err)
+	}
+	if list, err = s.MCPConnections(u.ID); err != nil || list[0].LastClient != "Cursor 0.50" {
+		t.Fatalf("client not stored: %+v %v", list, err)
+	}
+}

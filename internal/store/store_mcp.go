@@ -16,6 +16,9 @@ type MCPConnection struct {
 	ExpiresAt  int64  `json:"expiresAt"`
 	LastUsedAt int64  `json:"lastUsedAt"`
 	Kind       string `json:"kind"`
+	// LastClient is the name a client gave about itself when it last connected, or "". Only MCPConnections and
+	// MCPConnectionFor fill it.
+	LastClient string `json:"lastClient"`
 	// ApproveMerges lets the connection approve a Factory pipeline's merge. It is off until its owner allows it.
 	ApproveMerges bool `json:"approveMerges"`
 	// ChooseCrew lets the connection's work orders choose the crew of a Factory outcome it starts. It is off until its owner allows it.
@@ -46,7 +49,7 @@ func (s *Store) migrateMCP() error {
 		 id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 		 name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, scope TEXT NOT NULL CHECK(scope IN ('read','write')), kind TEXT NOT NULL DEFAULT 'bearer',
 		 enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
-		 last_used_at INTEGER NOT NULL DEFAULT 0, revoked_at INTEGER NOT NULL DEFAULT 0, approve_merges INTEGER NOT NULL DEFAULT 0, choose_crew INTEGER NOT NULL DEFAULT 0, factory_decisions INTEGER NOT NULL DEFAULT 0, control_factory INTEGER NOT NULL DEFAULT 0)`,
+		 last_used_at INTEGER NOT NULL DEFAULT 0, revoked_at INTEGER NOT NULL DEFAULT 0, approve_merges INTEGER NOT NULL DEFAULT 0, choose_crew INTEGER NOT NULL DEFAULT 0, factory_decisions INTEGER NOT NULL DEFAULT 0, control_factory INTEGER NOT NULL DEFAULT 0, last_client TEXT NOT NULL DEFAULT '')`,
 		`CREATE INDEX IF NOT EXISTS idx_mcp_connections_user ON mcp_connections(user_id)`,
 	} {
 		if _, err := s.db.Exec(stmt); err != nil {
@@ -54,7 +57,7 @@ func (s *Store) migrateMCP() error {
 		}
 	}
 	// Add columns for installations that first enabled the bearer-token bridge.
-	for _, c := range []struct{ table, ddl string }{{"mcp_access", "browser_enabled INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "browser_scope TEXT NOT NULL DEFAULT 'read'"}, {"mcp_connections", "kind TEXT NOT NULL DEFAULT 'bearer'"}, {"mcp_connections", "approve_merges INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "choose_crew INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "factory_decisions INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "control_factory INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "session_id TEXT NOT NULL DEFAULT ''"}, {"mcp_access", "approve_merges INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "choose_crew INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "factory_decisions INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "control_factory INTEGER NOT NULL DEFAULT 0"}} {
+	for _, c := range []struct{ table, ddl string }{{"mcp_access", "browser_enabled INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "browser_scope TEXT NOT NULL DEFAULT 'read'"}, {"mcp_connections", "kind TEXT NOT NULL DEFAULT 'bearer'"}, {"mcp_connections", "approve_merges INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "choose_crew INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "factory_decisions INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "control_factory INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "session_id TEXT NOT NULL DEFAULT ''"}, {"mcp_connections", "last_client TEXT NOT NULL DEFAULT ''"}, {"mcp_access", "approve_merges INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "choose_crew INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "factory_decisions INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "control_factory INTEGER NOT NULL DEFAULT 0"}} {
 		ok, err := hasColumn(s.db, c.table, strings.Fields(c.ddl)[0])
 		if err != nil {
 			return err
@@ -145,7 +148,7 @@ func (s *Store) BindMCPConnectionSession(userID, id int64, sessionID string) err
 // MCPConnections lists the account's own connections. A session connection is reet's, made for one stage's chat,
 // and is not listed.
 func (s *Store) MCPConnections(userID int64) ([]MCPConnection, error) {
-	rows, err := s.db.Query(`SELECT c.id,c.name,c.scope,c.enabled,c.created_at,c.expires_at,c.last_used_at,c.kind,COALESCE(a.approve_merges,0),COALESCE(a.choose_crew,0),COALESCE(a.factory_decisions,0),COALESCE(a.control_factory,0) FROM mcp_connections c LEFT JOIN mcp_access a ON a.user_id=c.user_id WHERE c.user_id=? AND c.revoked_at=0 AND c.kind<>'session' ORDER BY c.created_at DESC,c.id DESC`, userID)
+	rows, err := s.db.Query(`SELECT c.id,c.name,c.scope,c.enabled,c.created_at,c.expires_at,c.last_used_at,c.kind,c.last_client,COALESCE(a.approve_merges,0),COALESCE(a.choose_crew,0),COALESCE(a.factory_decisions,0),COALESCE(a.control_factory,0) FROM mcp_connections c LEFT JOIN mcp_access a ON a.user_id=c.user_id WHERE c.user_id=? AND c.revoked_at=0 AND c.kind<>'session' ORDER BY c.created_at DESC,c.id DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +156,7 @@ func (s *Store) MCPConnections(userID int64) ([]MCPConnection, error) {
 	out := []MCPConnection{}
 	for rows.Next() {
 		var c MCPConnection
-		if err := rows.Scan(&c.ID, &c.Name, &c.Scope, &c.Enabled, &c.CreatedAt, &c.ExpiresAt, &c.LastUsedAt, &c.Kind, &c.ApproveMerges, &c.ChooseCrew, &c.FactoryDecisions, &c.ControlFactory); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.Scope, &c.Enabled, &c.CreatedAt, &c.ExpiresAt, &c.LastUsedAt, &c.Kind, &c.LastClient, &c.ApproveMerges, &c.ChooseCrew, &c.FactoryDecisions, &c.ControlFactory); err != nil {
 			return nil, err
 		}
 		out = append(out, c.withFactoryClamp())
@@ -170,6 +173,13 @@ func (s *Store) UpdateMCPConnection(userID, id int64, name, scope string, enable
 	}
 	res, err := s.db.Exec(`UPDATE mcp_connections SET name=?,scope=?,enabled=?,expires_at=? WHERE id=? AND user_id=? AND revoked_at=0 AND kind<>'session'`, strings.TrimSpace(name), scope, enabled, expiresAt, id, userID)
 	return mcpChanged(res, err)
+}
+
+// SetMCPConnectionClient records the client that last connected. It is best effort: a caller does not fail a
+// connection because this could not be written.
+func (s *Store) SetMCPConnectionClient(userID, id int64, client string) error {
+	_, err := s.db.Exec(`UPDATE mcp_connections SET last_client=? WHERE id=? AND user_id=? AND revoked_at=0`, client, id, userID)
+	return err
 }
 
 // FactoryAccess is what the account lets its management connections do in the Factory. Every one of them gets the
@@ -206,8 +216,8 @@ func (c MCPConnection) withFactoryClamp() MCPConnection {
 // MCPConnectionFor reads one of the account's connections by id, revoked and session ones included, so a caller can tell a revoked one by RevokedAt.
 func (s *Store) MCPConnectionFor(userID, id int64) (MCPConnection, error) {
 	var c MCPConnection
-	err := s.db.QueryRow(`SELECT c.id,c.name,c.scope,c.enabled,c.created_at,c.expires_at,c.last_used_at,c.kind,COALESCE(a.approve_merges,0),COALESCE(a.choose_crew,0),COALESCE(a.factory_decisions,0),COALESCE(a.control_factory,0),c.revoked_at FROM mcp_connections c LEFT JOIN mcp_access a ON a.user_id=c.user_id WHERE c.id=? AND c.user_id=?`, id, userID).
-		Scan(&c.ID, &c.Name, &c.Scope, &c.Enabled, &c.CreatedAt, &c.ExpiresAt, &c.LastUsedAt, &c.Kind, &c.ApproveMerges, &c.ChooseCrew, &c.FactoryDecisions, &c.ControlFactory, &c.RevokedAt)
+	err := s.db.QueryRow(`SELECT c.id,c.name,c.scope,c.enabled,c.created_at,c.expires_at,c.last_used_at,c.kind,c.last_client,COALESCE(a.approve_merges,0),COALESCE(a.choose_crew,0),COALESCE(a.factory_decisions,0),COALESCE(a.control_factory,0),c.revoked_at FROM mcp_connections c LEFT JOIN mcp_access a ON a.user_id=c.user_id WHERE c.id=? AND c.user_id=?`, id, userID).
+		Scan(&c.ID, &c.Name, &c.Scope, &c.Enabled, &c.CreatedAt, &c.ExpiresAt, &c.LastUsedAt, &c.Kind, &c.LastClient, &c.ApproveMerges, &c.ChooseCrew, &c.FactoryDecisions, &c.ControlFactory, &c.RevokedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -250,11 +260,11 @@ func (s *Store) MCPUserFor(hash string, at int64, resource string) (User, MCPCon
 	var c MCPConnection
 	err := s.db.QueryRow(`SELECT u.id,u.email,u.name,u.role,u.disabled_at,c.id,c.name,
 	 CASE WHEN c.kind='oauth' AND (SELECT scope FROM mcp_oauth_access WHERE hash=? AND connection_id=c.id)='read' THEN 'read' ELSE c.scope END,
-	 c.enabled,c.created_at,c.expires_at,c.last_used_at,c.kind,a.approve_merges,a.choose_crew,a.factory_decisions,a.control_factory
+	 c.enabled,c.created_at,c.expires_at,c.last_used_at,c.kind,c.last_client,a.approve_merges,a.choose_crew,a.factory_decisions,a.control_factory
 	 FROM mcp_connections c JOIN users u ON u.id=c.user_id JOIN mcp_access a ON a.user_id=u.id
 	 WHERE ((c.kind='bearer' AND c.hash=?) OR (c.kind='session' AND c.hash=? AND c.scope='read' AND EXISTS (SELECT 1 FROM terminal_sessions t WHERE t.id=c.session_id AND t.user_id=c.user_id AND t.state IN ('creating','running'))) OR EXISTS (SELECT 1 FROM mcp_oauth_access t WHERE t.connection_id=c.id AND t.hash=? AND t.expires_at>? AND (?='' OR t.resource=?)))
 	 AND c.revoked_at=0 AND c.enabled=1 AND c.expires_at>? AND a.enabled=1 AND u.disabled_at=0`, hash, hash, hash, hash, at, resource, resource, at).
-		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.DisabledAt, &c.ID, &c.Name, &c.Scope, &c.Enabled, &c.CreatedAt, &c.ExpiresAt, &c.LastUsedAt, &c.Kind, &c.ApproveMerges, &c.ChooseCrew, &c.FactoryDecisions, &c.ControlFactory)
+		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.DisabledAt, &c.ID, &c.Name, &c.Scope, &c.Enabled, &c.CreatedAt, &c.ExpiresAt, &c.LastUsedAt, &c.Kind, &c.LastClient, &c.ApproveMerges, &c.ChooseCrew, &c.FactoryDecisions, &c.ControlFactory)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, c, false, nil
 	}

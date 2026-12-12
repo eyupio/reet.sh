@@ -108,7 +108,7 @@ export type AuthStatus = {
 }
 export type APIToken = { id: number; name: string; createdAt: number; lastUsedAt?: number }
 export type OperatorToken = { id: number; name: string; createdAt: number; expiresAt?: number; lastUsedAt?: number }
-export type MCPConnection = { id: number; name: string; scope: 'read' | 'write'; enabled: boolean; kind: 'bearer' | 'oauth'; createdAt: number; expiresAt: number; lastUsedAt: number; approveMerges: boolean; /** reet_start_outcome may apply the crew a work order names, and reet_set_pipeline_stage may change a stage's agent, within what the project's machine can run, and reet_choose_stage_skill may choose a stage's skills. */ chooseCrew: boolean; factoryDecisions: boolean; controlFactory: boolean }
+export type MCPConnection = { id: number; name: string; scope: 'read' | 'write'; enabled: boolean; kind: 'bearer' | 'oauth'; createdAt: number; expiresAt: number; lastUsedAt: number; lastClient: string; approveMerges: boolean; /** reet_start_outcome may apply the crew a work order names, and reet_set_pipeline_stage may change a stage's agent, within what the project's machine can run, and reet_choose_stage_skill may choose a stage's skills. */ chooseCrew: boolean; factoryDecisions: boolean; controlFactory: boolean }
 /** What every management connection of the account may do in the Factory. */
 export type FactoryAccess = { approveMerges: boolean; chooseCrew: boolean; factoryDecisions: boolean; controlFactory: boolean }
 export type MCPAccess = { factory: FactoryAccess; enabled: boolean; browserEnabled: boolean; browserScope: 'read' | 'write'; canWrite: boolean; endpoint: string; connections: MCPConnection[] }
@@ -857,6 +857,11 @@ export async function updateMCPConnection(id: number, data: { name?: string; sco
 }
 export async function rotateMCPConnection(id: number): Promise<{ connection: MCPConnection; token: string }> {
   return (await req(`/api/v2/mcp/connections/${id}/rotate`, { method: 'POST', body: '{}' })).json()
+}
+/** The page's test button: the server's own answer for this account, not a stored client secret. */
+export type MCPTestResult = { ok: boolean; message: string }
+export async function testMCPConnection(): Promise<MCPTestResult> {
+  return (await req('/api/v2/mcp/test', { method: 'POST', body: '{}' })).json()
 }
 export async function revokeMCPConnection(id?: number): Promise<void> {
   await req(`/api/v2/mcp/connections${id === undefined ? '' : `/${id}`}`, { method: 'DELETE' })

@@ -653,3 +653,45 @@ func TestMCPAgentChoicesAreTheChatAgents(t *testing.T) {
 		t.Fatalf("tools found: %d", seen)
 	}
 }
+
+func TestMCPTestConnectionAndLastClient(t *testing.T) {
+	ts, st, browser, uid := mcpAccounts(t)
+	token, _ := mcpManual(t, browser, ts, "read")
+	result := mcpJSON(t, browser, ts, "POST", "/api/v2/mcp/test", map[string]any{}, 200)
+	if result["ok"] != true {
+		t.Fatalf("test result: %+v", result)
+	}
+	if message, _ := result["message"].(string); !strings.Contains(message, "Connection works.") || !strings.Contains(message, "tools available") {
+		t.Fatalf("test message: %q", message)
+	}
+	list, err := st.MCPConnections(uid)
+	if err != nil || len(list) != 1 || list[0].LastClient != "" {
+		t.Fatalf("a new connection has a client: %+v %v", list, err)
+	}
+	// A classic initialize carries the client only in its params, not _meta: it must be recorded too.
+	legacy := mcp.NewClient(&mcp.Implementation{Name: "Cursor", Version: "0.50"}, nil)
+	legacySession, err := legacy.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp", HTTPClient: &http.Client{Transport: mcpBearerTransport{token}}}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-06-18"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { legacySession.Close() })
+	if list, err = st.MCPConnections(uid); err != nil || list[0].LastClient != "Cursor 0.50" {
+		t.Fatalf("last client after classic initialize: %+v %v", list, err)
+	}
+	session := mcpSession(t, ts, token)
+	if _, err := session.ListTools(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	list, err = st.MCPConnections(uid)
+	if err != nil || len(list) != 1 || list[0].LastClient != "reet-test 1" {
+		t.Fatalf("last client after initialize: %+v %v", list, err)
+	}
+	mcpJSON(t, browser, ts, "PATCH", "/api/v2/mcp", map[string]any{"enabled": false}, 200)
+	if result = mcpJSON(t, browser, ts, "POST", "/api/v2/mcp/test", map[string]any{}, 200); result["ok"] != false || !strings.Contains(result["message"].(string), "paused") {
+		t.Fatalf("paused test result: %+v", result)
+	}
+	status, _ := doClient(t, browser, ts, "POST", "/api/v2/mcp/test", `{}`, "Content-Type", "application/json", "Origin", "https://evil.invalid")
+	if status != 403 {
+		t.Fatalf("cross-origin test: %d", status)
+	}
+}

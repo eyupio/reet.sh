@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -152,6 +153,7 @@ func (s *server) registerMCPRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v2/mcp/connections/{id}", s.mcpManagement(s.mcpRevoke))
 	mux.HandleFunc("POST /api/v2/mcp/connections/{id}/rotate", s.mcpManagement(s.mcpRotate))
 	mux.HandleFunc("DELETE /api/v2/mcp/connections", s.mcpManagement(s.mcpRevokeAll))
+	mux.HandleFunc("POST /api/v2/mcp/test", s.mcpManagement(s.mcpTest))
 	s.mcpAPI = mux
 	mux.Handle("/mcp", s.hostedMCP(mux))
 	mux.HandleFunc("GET /api/v2/mcp/browser/tools", s.mcpManagement(s.mcpBrowserTools))
@@ -242,6 +244,34 @@ func (s *server) mcpSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.eventRequest(r, "mcp-access", "", map[string]any{"factory": in.Factory, "enabled": in.Enabled, "browserEnabled": browser, "browserScope": scope})
 	s.mcpStatus(w, r)
+}
+
+// MCPTestResult is the answer the page's test button shows: whether the server answered this account, in plain
+// words, and how many tools a read only connection would have.
+type MCPTestResult struct {
+	Ok      bool   `json:"ok"`
+	Message string `json:"message"`
+}
+
+// mcpTest checks the server for the signed-in account. It makes no credential and no row: the access it uses is a
+// synthetic read only browser connection for this person.
+func (s *server) mcpTest(w http.ResponseWriter, r *http.Request) {
+	enabled, err := s.st.MCPEnabled(s.uid(r))
+	if err != nil {
+		writeErr(w, 500, "could not read MCP settings")
+		return
+	}
+	access := mcpAccess{User: s.currentUser(r), Connection: store.MCPConnection{Name: "Connection test", Kind: "browser", Scope: "read"}}
+	toolCount := len(mcpToolsFor(access))
+	if !enabled {
+		writeJSON(w, 200, MCPTestResult{Message: "MCP access is paused. Turn it on above and try again."})
+		return
+	}
+	if _, err := s.mcpGet(r.Context(), s.mcpAPI, access, s.oauthBase(r), "/api/skills", url.Values{"limit": {"1"}, "library": {"1"}}); err != nil {
+		writeJSON(w, 200, MCPTestResult{Message: "The MCP server did not answer. Try again in a moment."})
+		return
+	}
+	writeJSON(w, 200, MCPTestResult{Ok: true, Message: fmt.Sprintf("Connection works. %d tools available.", toolCount)})
 }
 
 func mcpExpiry(days int) (int64, error) {

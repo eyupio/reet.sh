@@ -15,9 +15,9 @@ const now = Date.now()
 const DAY = 86_400_000
 const makeState = () => {
   let connections = [
-    { id: 1, name: 'Claude Desktop', scope: 'write', enabled: true, kind: 'oauth', createdAt: now - 5 * DAY, expiresAt: now + 25 * DAY, lastUsedAt: now - 3_600_000, approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false },
-    { id: 2, name: 'Laptop scanner', scope: 'read', enabled: true, kind: 'bearer', createdAt: now - 2 * DAY, expiresAt: now + 28 * DAY, lastUsedAt: now - DAY, approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false },
-    { id: 3, name: 'Old phone', scope: 'read', enabled: false, kind: 'bearer', createdAt: now - 10 * DAY, expiresAt: now + 20 * DAY, lastUsedAt: now - 5 * DAY, approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false },
+    { id: 1, name: 'Claude Desktop', scope: 'write', enabled: true, kind: 'oauth', createdAt: now - 5 * DAY, expiresAt: now + 25 * DAY, lastUsedAt: now - 3_600_000, lastClient: 'Claude Desktop 0.9', approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false },
+    { id: 2, name: 'Laptop scanner', scope: 'read', enabled: true, kind: 'bearer', createdAt: now - 2 * DAY, expiresAt: now + 28 * DAY, lastUsedAt: now - DAY, lastClient: '', approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false },
+    { id: 3, name: 'Old phone', scope: 'read', enabled: false, kind: 'bearer', createdAt: now - 10 * DAY, expiresAt: now + 20 * DAY, lastUsedAt: now - 5 * DAY, lastClient: 'Cursor 0.50', approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false },
   ]
   const state = { failing: false, sent: [] }
   let factory = { approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false }
@@ -33,6 +33,7 @@ const makeState = () => {
         }
         return access()
       },
+      '/api/v2/mcp/test': () => ({ ok: true, message: 'Connection works. 12 tools available.' }),
       '/api/v2/mcp/connections/1': request => {
         const body = request.postDataJSON()
         state.sent.push(body)
@@ -66,8 +67,8 @@ try {
     await expect(count(page)).toHaveText('1 of 3 connections')
     await expect(scope(page, /^OAuth/)).toHaveText(/OAuth\s*0/)
     await expect(scope(page, /^Bearer token/)).toHaveText(/Bearer token\s*1/)
-    await expect(page.getByText('Laptop scanner', { exact: true })).toBeVisible()
-    await expect(page.getByText('Claude Desktop', { exact: true })).toHaveCount(0)
+    await expect(panel(page).getByText('Laptop scanner', { exact: true })).toBeVisible()
+    await expect(panel(page).getByText('Claude Desktop', { exact: true })).toHaveCount(0)
 
     await page.getByLabel('Search connections').fill('nowt')
     await expect(count(page)).toHaveText('0 of 3 connections')
@@ -77,10 +78,34 @@ try {
 
     await scope(page, /^OAuth/).click()
     await expect(count(page)).toHaveText('1 of 3 connections')
-    await expect(page.getByText('Claude Desktop', { exact: true })).toBeVisible()
-    await expect(page.getByText('Laptop scanner', { exact: true })).toHaveCount(0)
+    await expect(panel(page).getByText('Claude Desktop', { exact: true })).toBeVisible()
+    await expect(panel(page).getByText('Laptop scanner', { exact: true })).toHaveCount(0)
     expect(errors).toEqual([])
     await context.close()
+  }
+
+  if (run('connect card')) {
+    for (const [width, theme] of [[1440, 'light'], [1440, 'dark'], [390, 'light'], [390, 'dark']]) {
+      const { context, page, errors } = await open({ width, height: width < 500 ? 844 : 1000, theme, touch: width < 500 })
+      await page.goto(`${base}/account/mcp`)
+      const picker = page.getByRole('group', { name: 'Choose your MCP client' })
+      for (const name of ['Claude Code', 'Claude Desktop', 'Cursor', 'VS Code', 'Generic JSON']) {
+        await expect(picker.getByRole('button', { name })).toBeVisible()
+        if (width < 500) expect((await picker.getByRole('button', { name }).boundingBox()).height).toBeGreaterThanOrEqual(44)
+      }
+      await picker.getByRole('button', { name: 'Cursor' }).click()
+      await expect(page.locator('.config-block pre')).toContainText('https://reet.example.test/mcp')
+      await expect(page.locator('.client-config')).toContainText('~/.cursor/mcp.json')
+      const test = page.getByRole('button', { name: 'Test connection' })
+      if (width < 500) expect((await test.boundingBox()).height).toBeGreaterThanOrEqual(44)
+      await test.click()
+      await expect(page.getByText('✓ Connection works. 12 tools available.', { exact: true })).toBeVisible()
+      await expect(page.getByText('Client: Claude Desktop 0.9', { exact: false })).toBeVisible()
+      await expect(page.getByText('Client: not seen yet', { exact: false })).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      expect(errors).toEqual([])
+      await context.close()
+    }
   }
 
   if (run('pause')) {

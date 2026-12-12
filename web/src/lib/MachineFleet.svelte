@@ -449,7 +449,7 @@
           <span>Last report <strong title={lastReport(machine) ? formatWhen(lastReport(machine), timeZone, dateFormat) : undefined}>{lastSeen(machine)}</strong></span>
           {#if enrolled && !locked}{#if agentTone(enrolled) !== 'paused'}<span class="live {agentTone(enrolled)}">{agentState(enrolled)}</span>{/if}<span class="build" title={enrolled.commit ? `commit ${enrolled.commit}` : undefined}>reet {agentBuild(enrolled)}</span>{/if}
         </p>
-        <MachineSkillsReview {groups} connected={!!enrolled}
+        <MachineSkillsReview {groups} agentId={enrolled?.id}
           report={skillReport}
           {timeZone} {dateFormat}
           oncopy={oncopy && enrolled && !locked ? group => {

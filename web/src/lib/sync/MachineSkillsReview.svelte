@@ -2,17 +2,20 @@
   import type { SyncEnvironment, SyncMachine } from '../api'
   import { groupLabel } from '../machines'
   import { agoLabel, formatWhen } from '../time'
+  import SharedSkillComparison from './SharedSkillComparison.svelte'
   import Sentence from '../Sentence.svelte'
 
   const copyable = new Set(['agents', 'claude', 'cursor', 'codex', 'opencode'])
 
-  let { groups, report, connected, timeZone, dateFormat, oncopy }:
-    { groups: SyncEnvironment[]; report?: SyncMachine; connected: boolean; timeZone: string; dateFormat: string; oncopy?: (group: SyncEnvironment) => void } = $props()
+  let { groups, report, agentId, timeZone, dateFormat, oncopy }:
+    { groups: SyncEnvironment[]; report?: SyncMachine; agentId?: string; timeZone: string; dateFormat: string; oncopy?: (group: SyncEnvironment) => void } = $props()
+  let open = $state(false)
 </script>
 
-<details>
+<details ontoggle={event => { open = event.currentTarget.open }}>
   <summary>Review skills on this machine</summary>
   <div class="review">
+    {#if open && agentId}<SharedSkillComparison {agentId} />{/if}
     <section aria-label="Skill inventory">
       <h4>What Reet saw</h4>
       {#if groups.length}
@@ -51,7 +54,7 @@
         {/if}
         {#if !report.failed.length && !report.waiting.length}<p>No pending changes or failures were listed in this report.</p>{/if}
       {:else}
-        <p>{connected ? 'No sync report for this enrolment.' : 'This machine does not have a connected enrolment here.'}</p>
+        <p>{agentId ? 'No sync report for this enrolment.' : 'This machine does not have a connected enrolment here.'}</p>
       {/if}
       <a href="/sync">View fleet sync activity</a>
     </section>

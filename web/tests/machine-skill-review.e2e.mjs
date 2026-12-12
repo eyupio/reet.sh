@@ -14,11 +14,13 @@ const makeGroup = (name, i) => ({
   lastSeen: now, version: 'test', os: 'linux', arch: 'amd64', sourcePath: '/home/developer/.agents/skills',
 })
 const groups = host.map(makeGroup)
+const travelPartial = { ...makeGroup('studio-travel',1), id:'studio-travel-claude', agent:'claude' }
+groups[1].complete = true
 groups[0].content = {state:'observed', skills:[{name:'studio-checks', complete:true, files:1, bytes:200, digest:'a'.repeat(64)}]}
 const makeAgent = name => ({ id: name+'-id', host: name, lastSeen: now, autoUpdate: false, paused: false, version: 'test' })
 const sync = {
-  machines: host.map((name,i)=>({ host: name, groups: [groups[i]], skillCount: groups[i].skillCount })),
-  environments: groups, agents: host.map(makeAgent), targets: [], jobs: [], runs: [], updateJobs: [],
+  machines: host.map((name,i)=>({ host: name, groups: i === 1 ? [groups[i], travelPartial] : [groups[i]], skillCount: groups[i].skillCount })),
+  environments: [...groups, travelPartial], agents: host.map(makeAgent), targets: [], jobs: [], runs: [], updateJobs: [],
 }
 const syncSkills = { active: 3, work: {}, activity: [], machines: [
   { agentId:'studio-id', host:'studio', state:'updating', online:true, lastSeen:now, waiting:['studio-only-pending'], failed:[] },
@@ -27,7 +29,20 @@ const syncSkills = { active: 3, work: {}, activity: [], machines: [
 ] }
 try {
   for (const [width, theme] of [[320,'dark'],[390,'light'],[1440,'dark'],[1440,'light']]) {
-    const { page, context, errors } = await openWorkspace(browser, { width, touch:width<500, theme, sync, routes:{'/api/v2/sync/skills':syncSkills} })
+    const compared = []
+    let travelReads = 0
+    const { page, context, errors } = await openWorkspace(browser, { width, touch:width<500, theme, sync, routes:{
+      '/api/v2/sync/skills':syncSkills,
+      '/api/v2/sync/skills/compare':request => {
+        const id = new URL(request.url()).searchParams.get('agentId')
+        compared.push(id)
+        if (id === 'studio-travel-id' && ++travelReads === 1) return {state:'compared',reportedAt:now,skills:[
+          {name:'build-helper',state:'different'}, {name:'offline-checks',state:'missing'},
+          {name:'local-tools',state:'local'}, {name:'same-name-collision',state:'unknown'}, {name:'release-checks',state:'match'},
+        ]}
+        return {state:id === 'studio-travel-id' ? 'stale' : 'not_reported',skills:[]}
+      },
+    } })
     try {
       const writes = []
       page.on('request', r => { if (['POST','PUT','PATCH','DELETE'].includes(r.method()) && /\/api\/v2\/(sync|skills|machines)(?:\/|$)/.test(new URL(r.url()).pathname)) writes.push(r.url()) })
@@ -38,11 +53,21 @@ try {
         if (shots) await card('studio-travel').screenshot({path:shots+'/before-'+width+'-'+theme+'.png'})
         continue
       }
+      expect(compared).toEqual([])
       const review = card('studio-travel').getByText('Review skills on this machine',{exact:true})
       await expect(review).toBeVisible()
       if (width<500) expect((await review.boundingBox()).height).toBeGreaterThanOrEqual(44)
       await review.focus()
       await page.keyboard.press('Enter')
+      const versions = card('studio-travel').getByRole('region',{name:'Compare shared skill files'})
+      await expect(versions.getByText('Files differ',{exact:true})).toBeVisible()
+      await expect(versions.getByText('Could not verify version',{exact:true})).toBeVisible()
+      await expect(versions.getByText('Not seen in shared folder',{exact:true})).toBeVisible()
+      await expect(versions.getByText('Outside the current sync set',{exact:true})).toBeVisible()
+      await expect(versions.getByText('release-checks',{exact:true})).toBeHidden()
+      await versions.getByText('1 skill matches the saved version',{exact:true}).click()
+      await expect(versions.getByText('release-checks',{exact:true})).toBeVisible()
+      expect(compared).toEqual(['studio-travel-id'])
       await expect(card('studio-travel').getByText('Incomplete scan',{exact:true})).toBeVisible()
       await expect(card('studio-travel').getByText('travel-pending',{exact:true})).toBeVisible()
       await expect(card('studio-travel').getByText('The local files could not be read.',{exact:true})).toBeVisible()
@@ -67,6 +92,10 @@ try {
       expect(writes).toEqual([])
       expect(errors).toEqual([])
       if (shots) await card('studio-travel').screenshot({path:shots+'/after-'+width+'-'+theme+'.png'})
+      await versions.getByRole('button',{name:'Refresh comparison'}).click()
+      await expect(versions.getByText(/file report is out of date/)).toBeVisible()
+      await expect(versions.getByText('Not seen in shared folder',{exact:true})).toHaveCount(0)
+      expect(writes).toEqual([])
     } finally { await context.close() }
   }
   console.log('Machine skill review: desktop/phone, keyboard, partial scans, exact enrolment, zero writes.')

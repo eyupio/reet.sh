@@ -793,11 +793,10 @@ try{
   }
   console.log('ok - the prompt to copy by hand when the browser will not')
 
-  // THE SHORT SHEET. A clean work order opens on one screen: what was read, the pipeline's stages, the tiers a crew was
-  // suggested for, the criteria to open, Launch readiness in one line, and what the outcome starts with.
+  // The imported plan shows the effective assignment for each stage and part.
   const sheetShots=process.env.REET_SHEET_SHOTS||shots
   await mkdir(sheetShots,{recursive:true})
-  for(const [width,theme] of [[390,'light'],[390,'dark'],[1440,'light'],[1440,'dark']]){
+  for(const [width,theme] of [[390,'light'],[390,'dark'],[768,'light'],[1440,'light'],[1440,'dark']]){
     const {w,page,dialog}=await open(width,theme)
     try{
       await paste(dialog,example)
@@ -809,8 +808,14 @@ try{
       await expect(dialog.getByText('in reports-api on workshop',{exact:true})).toBeVisible()
       const pipes=dialog.getByRole('list',{name:'Pipelines',exact:true})
       await expect(pipes.locator('.sheet-title')).toHaveText('Export endpoint')
-      await expect(pipes.locator('.sheet-stages')).toHaveText('Plan › Code (2 parts) › Review › Test › PR')
-      await expect(pipes.locator('.sheet-tier')).toHaveText(['Heavy Claude Code · opus · high effort · suggested','Standard Codex · Agent’s default model · suggested'])
+      await expect(dialog.locator('.control-mode')).toContainText('External contract')
+      const rows=pipes.locator('.assignment .row')
+      await expect(rows).toHaveCount(6)
+      await expect(rows.nth(1)).toContainText('Streaming writer')
+      await expect(rows.nth(1)).toContainText('Claude Code')
+      await expect(rows.nth(1)).toContainText('opus')
+      await expect(rows.nth(1)).toContainText('high')
+      await expect(rows.nth(3)).toContainText('Codex')
       const criteria=pipes.locator('details.sheet-criteria')
       await expect(criteria.locator('summary')).toHaveText('2 acceptance criteria')
       await expect(dialog.locator('p.launch')).toContainText('On workshop: 6 of 6 stages ready.')
@@ -836,7 +841,30 @@ try{
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
   }
-  console.log('ok - a clean work order opens on the short sheet, on one screen at 390 px')
+  console.log('ok - the imported plan shows stage assignments and keeps approval in reach')
+
+  // The inline editor changes a single part, without starting work or replacing its sibling.
+  {
+    const {f,w,page,dialog}=await open(390,'light')
+    try{
+      await paste(dialog,example)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      const part=dialog.locator('.assignment').nth(1)
+      await part.locator('.row').click()
+      await part.getByRole('radio',{name:'Custom agent'}).check()
+      await part.getByRole('combobox',{name:'Code part 1 agent in pipeline 1'}).selectOption('codex')
+      await expect(part.locator('.row')).toContainText('Codex')
+      await expect(dialog.locator('.assignment').nth(2)).toContainText('Claude Code')
+      await dialogFits(page)
+      expect(f.box.approved).toHaveLength(0)
+      await dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true}).click()
+      await expect.poll(()=>f.box.approved.length).toBe(1)
+      const stages=stagesOf(f.box.approved[0])
+      expect(stages[1].tool).toBe('codex')
+      expect(stages[2].tool).toBe('claude')
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
 
   // The sheet and the full review send the same request for the same order: one code path builds it.
   {

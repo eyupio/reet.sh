@@ -25,6 +25,7 @@
   import Icon from './Icon.svelte'
   import { agoLabel } from './time'
   import { machineSkillStatus } from './sync/machineStatus'
+  import MachineSkillsReview from './sync/MachineSkillsReview.svelte'
   import { formatWhen } from './time'
 
   let {
@@ -39,6 +40,7 @@
     terminalAccess=false,
     monitorAccess=false,
     onjoin,
+    oncopy,
     highlight = '',
     onupdate,
     onerror,
@@ -58,6 +60,7 @@
     /** Opens the Add a machine dialog; absent when the person cannot use it. Given the button, which gets focus back. */
     onjoin?: (opener: HTMLElement | null, name?: string) => void
     /** The machine just brought in by that dialog: its card is marked for a few seconds. */
+    oncopy?: (environmentId: string) => void
     highlight?: string
     onupdate: (state: SyncState) => void
     onerror: (error: unknown) => void
@@ -95,7 +98,7 @@
   const settingsMachine = $derived(machines.find((machine) => sameHost(machine.host, settingsHost)))
   const toneRank: Record<string, number> = { action: 0, review: 1, working: 2, attention: 3, setup: 4, synced: 5 }
   function fleetGroup(machine: Machine): 'attention' | 'working' | 'synced' {
-    const tone = machineSkillStatus(machine, skills).tone
+    const tone = machineSkillStatus(machine, skills, '', agentFor(machine)?.id ?? null).tone
     return tone === 'working' ? 'working' : tone === 'synced' ? 'synced' : 'attention'
   }
   // A just-added machine stays visible even while a search or status filter that does not name it is active.
@@ -103,7 +106,7 @@
     (!fleetQuery.trim() || machineMatchesSearch(machine, fleetQuery) || sameHost(machine.host, highlight)) &&
     (fleetFilter === 'all' || fleetGroup(machine) === fleetFilter)))
   const shownMachines = $derived([...filteredMachines].sort((a, b) =>
-    (toneRank[machineSkillStatus(a, skills).tone] ?? 9) - (toneRank[machineSkillStatus(b, skills).tone] ?? 9) ||
+    (toneRank[machineSkillStatus(a, skills, '', agentFor(a)?.id ?? null).tone] ?? 9) - (toneRank[machineSkillStatus(b, skills, '', agentFor(b)?.id ?? null).tone] ?? 9) ||
     a.host.localeCompare(b.host, undefined, { sensitivity: 'base' })))
   const fleetCounts = $derived({
     attention: machines.filter((machine) => fleetGroup(machine) === 'attention').length,
@@ -391,7 +394,8 @@
       {@const scanOnly = scanOnlyAgents(machine)}
       {@const state = machineStatus(machine)}
       {@const locked = isLocked(enrolled)}
-      {@const sync = machineSkillStatus(machine, skills, locked ? 'Skills wait until it is unlocked there.' : '')}
+      {@const skillReport = enrolled ? skills?.machines.find(report => report.agentId === enrolled.id) : undefined}
+      {@const sync = machineSkillStatus(machine, skills, locked ? 'Skills wait until it is unlocked there.' : '', enrolled?.id ?? null)}
       {@const running = locked && enrolled ? runningLine(runningOnMachine(liveSessions, enrolled.id)) : ''}
       <article class="machine" class:just-added={sameHost(highlight, machine.host)} aria-labelledby={`machine-${encodeURIComponent(machine.host)}`} oncontextmenu={cardContextMenu}>
         <header class="machine-head">
@@ -407,7 +411,7 @@
             <p class="status-line"><span class="sync-pulse" class:live={sync.tone === 'working'} aria-hidden="true"></span><strong>{sync.label}</strong>
               {#if locked && enrolled}<span class="badge locked-badge" title={lockedAt(enrolled) ? formatWhen(lockedAt(enrolled)! * 1000, timeZone, dateFormat) : undefined}>{lockedStatus(lockedAt(enrolled), (at) => agoLabel(at))}</span>{:else if state !== 'current'}<span class="badge {state}">{stateLabel(machine)}</span>{/if}
             </p>
-            <p class="status-detail">{sync.detail} <a class="sync-link" href="/sync">View sync status</a></p>
+            <p class="status-detail">{skillReport?.state === 'failed' && skillReport.failed.length ? 'Open the skill review below for names and reasons.' : sync.detail} <a class="sync-link" href="/sync">View sync status</a></p>
           </div>
           <div class="head-actions" data-floating-clearance="avoid">
             {#if terminalAccess && enrolled}
@@ -445,6 +449,12 @@
           <span>Last report <strong title={lastReport(machine) ? formatWhen(lastReport(machine), timeZone, dateFormat) : undefined}>{lastSeen(machine)}</strong></span>
           {#if enrolled && !locked}{#if agentTone(enrolled) !== 'paused'}<span class="live {agentTone(enrolled)}">{agentState(enrolled)}</span>{/if}<span class="build" title={enrolled.commit ? `commit ${enrolled.commit}` : undefined}>reet {agentBuild(enrolled)}</span>{/if}
         </p>
+        <MachineSkillsReview {groups} agentId={enrolled?.id}
+          report={skillReport}
+          {timeZone} {dateFormat}
+          oncopy={oncopy && enrolled && !locked ? group => {
+            if (sameHost(group.host, enrolled.host)) oncopy?.(group.id)
+          } : undefined} />
 
         {#snippet updater()}
           {#if enrolled}

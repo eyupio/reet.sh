@@ -68,6 +68,7 @@ func scanMakesItems(item importItem, machine string) bool {
 func (s *server) registerSkillReconcile(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/sync/skills/report", s.requireWriter(s.reportSkills))
 	mux.HandleFunc("GET /api/v2/sync/skills", s.syncSkillsState)
+	mux.HandleFunc("GET /api/v2/sync/skills/compare", s.compareSharedSkillFiles)
 	mux.HandleFunc("POST /api/v2/sync/skills/retry", s.requireWriter(s.retrySyncSkills))
 }
 

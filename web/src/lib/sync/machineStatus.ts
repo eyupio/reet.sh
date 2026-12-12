@@ -3,8 +3,8 @@ import { sameHost } from '../contentReview'
 
 /** Inventory is not sync evidence. Only the reconcile report can say a machine is in sync. */
 /** `lockedSays` is the skills line for a machine its owner locked: pending and blocked installs are waiting for the unlock, never installing, and never allow-apply being off. */
-export function machineSkillStatus(machine: Pick<Machine, 'host'>, skills: SyncSkills | null, lockedSays = '') {
-  const report = skills?.machines.find(m => sameHost(m.host, machine.host))
+export function machineSkillStatus(machine: Pick<Machine, 'host'>, skills: SyncSkills | null, lockedSays = '', agentId?: string | null) {
+  const report = skills?.machines.find(m => agentId === undefined ? sameHost(m.host, machine.host) : m.agentId === agentId)
   if (!report) return { tone: 'attention', label: 'Skill sync not confirmed', detail: 'Open Sync to check the connection and skill reports.' }
   const detail = `${skills!.active} Active ${skills!.active === 1 ? 'skill follows' : 'skills follow'} your library.`
   if (lockedSays && ['installing', 'removing', 'updating', 'blocked'].includes(report.state)) return { tone: 'setup', label: lockedSays, detail }

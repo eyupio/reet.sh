@@ -111,6 +111,13 @@ export async function installApi(page, { status = null, extra = {} } = {}) {
     if (path === '/api/community') return json({ lists, skills: listDetail.skills })
     if (path === '/api/v2/sync') return json(sync)
     if (path === '/api/v2/sync/candidates') return json({ skills })
+    // Open disclosures exercise the real preview, including a name that must wrap on a phone.
+    if (path === '/api/v2/sync/skills/compare' && method === 'GET') {
+      const agent = url.searchParams.get('agentId')
+      if (agent === B) return json({ state: 'compared', reportedAt: now, skills: [{ name: LONGSKILL, state: 'different' }] })
+      if (agent === A) return json({ state: 'not_reported', skills: [] })
+      if (agent === C) return json({ state: 'paused', skills: [] })
+    }
     // The Sync page, with the long host and a long skill name in a failure, a waiting list and the activity.
     if (path === '/api/v2/sync/skills') return json({
       machines: [

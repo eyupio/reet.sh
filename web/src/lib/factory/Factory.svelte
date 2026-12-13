@@ -43,6 +43,8 @@
   let records = $state<Outcome[]>([]), goals = $state<GafferGoalOverview[]>([]), loading = $state(true), error = $state(''), readAt = $state(0)
   // What a new installation still needs before a pipeline can run. Each is read once and again after an outcome dialog closes.
   let setup = $state<{ provider: boolean; machine: boolean; project: boolean } | null>(null)
+  let wizard = $state<GafferOutcome>()
+  let openedHere = false
   let outcomeOpen = $state(false), outcomeButton = $state<HTMLButtonElement>(), outcomeObjective = $state('')
   // Private templates: the list (opened on one when an address or an outcome names it), the template an outcome is being
   // started from, and the finished outcome whose plan is being saved.
@@ -145,7 +147,12 @@
     try { localStorage.setItem('reet.rail.width', String(railWidth)) } catch { /* The rail keeps its width for this page. */ }
   }
   // Open the composer in the project the page is narrowed to, or the one whose + was pressed.
-  function openOutcome(project = scope?.kind === 'project' ? scope.id : '', objective = '') { outcomeProject = project; outcomeObjective = objective; outcomeAddTo = undefined; outcomeOpener = null; outcomeOpen = true }
+  function openOutcome(project = scope?.kind === 'project' ? scope.id : '', objective = '') {
+    outcomeProject = project; outcomeObjective = objective; outcomeAddTo = undefined; outcomeOpener = null
+    openedHere = new URLSearchParams(location.search).get('outcome') !== '1'
+    if (openedHere) history.pushState(history.state, '', addressed({ outcome: '1', project: project || null }))
+    outcomeOpen = true
+  }
   // Paste a work order, from an outcome: the same dialog, on that outcome, and the focus goes back to the button after.
   let outcomeAddTo = $state<Outcome | undefined>(), outcomeOpener: HTMLElement | null = null
   function pasteOrder(record: Outcome, opener?: HTMLElement) { outcomeProject = record.projectId; outcomeObjective = ''; outcomeAddTo = latest(record); outcomeOpener = opener ?? null; outcomeOpen = true }
@@ -199,7 +206,14 @@
     const offAttention = onAttentionChanged(() => { if (busy) { missed = true; return } heard = true; queueMicrotask(() => { heard = false }); void load(); void loadRail(true) })
     return () => { offAttention(); epoch++; controller?.abort(); life.abort(); clearInterval(timer); clearInterval(railTimer); query.removeEventListener('change', resized); small.removeEventListener('change', resized); window.removeEventListener(GAFFER_GOALS_CHANGED, changed) }
   })
+  function leaveWizard() {
+    if (openedHere && !outcomeAddTo && new URLSearchParams(location.search).get('outcome') === '1') {
+      openedHere = false
+      history.back()
+    } else void closeOutcome()
+  }
   async function closeOutcome() {
+    openedHere = false
     const opener = outcomeOpener
     outcomeOpen = false; outcomeTemplate = undefined; outcomeAddTo = undefined; outcomeOpener = null; floorKey++
     address({ outcome: null, project: null })
@@ -595,6 +609,16 @@
   // The browser's Back and Forward move between the list and the detail opened from it.
   onMount(() => {
     const moved = () => {
+      const wantsOutcome = new URLSearchParams(location.search).get('outcome') === '1'
+      if (outcomeOpen && !outcomeAddTo && !wantsOutcome) {
+        if (openedHere && wizard?.keepDraft()) {
+          history.pushState(history.state, '', addressed({ outcome: '1', project: outcomeProject || null }))
+          return
+        }
+        void closeOutcome()
+        return
+      }
+      if (!outcomeOpen && wantsOutcome) { openOutcome(new URLSearchParams(location.search).get('project') ?? ''); openedHere = true; return }
       const item = selected
       chosenId = new URLSearchParams(location.search).get('pipeline') ?? ''
       reviewFor = new URLSearchParams(location.search).get('review') === '1' ? chosenId : ''
@@ -677,6 +701,7 @@
 
 {#snippet foot()}{#if readAt}<p class="foot">Read {when(readAt)}{live ? ', while the controller starts sessions' : ''}. The page refreshes every few seconds. Reading the factory makes no model request and starts nothing.</p>{/if}{/snippet}
 
+<div style:display={outcomeOpen && !outcomeAddTo ? 'none' : 'contents'}>
 <div class="factory-page" class:rail-collapsed={railCollapsed} style:--rail-width={`${railWidth}px`}>
 <!-- On a desktop the project list is the page's left column, as on Home. A tablet or phone has no rail here: the outcome
      dialog asks for the project instead. -->
@@ -744,11 +769,12 @@
 </div>
 
 </div>
+</div>
 
 {#if stagePanel}{@const panel = stagePanel}{@const live = records.find(item => item.id === panel.record.id) ?? panel.record}{@const livePiece = live.sessions.find(row => row.key === panel.piece.key) ?? panel.piece}<StagePanel record={live} pipelineKey={panel.piece.key} at={panel.at} onchanged={next => actions.changed(next)} onclose={() => (stagePanel = null)} onrestart={() => { stagePanel = null; choose({ id: 'restart', label: 'Try again' }, live, livePiece) }} />{/if}
 {#if templatesOpen}<Templates openId={templateWanted} {timeZone} {dateFormat} onuse={(id, version) => { templatesOpen = false; address({ template: null }); outcomeTemplate = { id, version }; openOutcome() }} onclose={() => { templatesOpen = false; address({ template: null }); void tick().then(() => templatesButton?.focus({ preventScroll: true })) }}/>{/if}
 {#if savingTemplate}<TemplateSave record={savingTemplate} onclose={() => (savingTemplate = null)} onsaved={saved => { savingTemplate = null; notice = `Saved as template “${saved.content.name}”, version ${saved.version}.`; savedTemplate = { id: saved.id, notice }; bad = false }}/>{/if}
-{#if outcomeOpen}<GafferOutcome template={outcomeTemplate} addTo={outcomeAddTo} {timeZone} {dateFormat} projectId={outcomeProject} initialObjective={outcomeObjective} room={floorRoom(goals.map(row => row.goal))} {userId} onstarted={load} onclose={() => void closeOutcome()}/>{/if}
+{#if outcomeOpen}<GafferOutcome bind:this={wizard} page={!outcomeAddTo} template={outcomeTemplate} addTo={outcomeAddTo} {timeZone} {dateFormat} projectId={outcomeProject} initialObjective={outcomeObjective} room={floorRoom(goals.map(row => row.goal))} {userId} onstarted={load} onclose={leaveWizard}/>{/if}
 <PipelineChoices bind:this={choices} bind:busy {userId} {timeZone} {dateFormat} goals={byConversation} {latest} onchanged={load} onnotice={(text, failed = false) => { notice = text; bad = failed }} {onsignedout}/>
 {#if reportShown}<CopyByHand title="Work report" text={reportShown} opener={reportOpener} onclose={() => (reportShown = '')}/>{/if}
 {#if deleting}<ConfirmDialog title={`Delete “${short(deleting.objective)}”?`} body="This erases the outcome, its report and its totals from reet for good. The sessions and pull requests it started are not touched. To keep the record out of sight instead, archive it." confirmLabel="Delete outcome" danger oncancel={() => deleting = null} onconfirm={() => deleting && void putAway(deleting, 'delete')}/>{/if}

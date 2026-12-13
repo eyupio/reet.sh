@@ -18,7 +18,11 @@ starts nothing and makes no model request.
 An **outcome** is what you asked for, in up to 4,000 bytes of plain text, in one project. A **pipeline** is one piece
 of that work, with its own title, brief and stages. Pipelines of an outcome run side by side and cannot see each other.
 
-To start one, choose **New Factory outcome**:
+Choose **New Factory outcome** to open the Factory wizard. You can use **Back to pipeline** from Confirm to
+change the plan. If you return to the first step, **Resume pipeline edits** restores your work while the source
+and project are unchanged. The draft lives in the open page. Refreshing starts a fresh review and never starts work.
+Adding to an existing outcome keeps its own decision and approval settings.
+
 
 1. Write the outcome and choose the **Project**, or **A repository from GitHub…** to have a connected machine clone
    one as a [temporary project](projects.md#temporary-projects). Choose the **Agent**, and a **Model** and **Effort**
@@ -32,7 +36,8 @@ To start one, choose **New Factory outcome**:
    before it merges or finishes; one without them runs as before.
    Each stage also says what it will run on, and **Launch readiness** above **Approve and start** sums that up. See
    [Before you approve](#before-you-approve).
-4. Set the limits, **Approvals**, **Decisions** and the merge, described below, then choose **Approve and start**.
+4. Set the limits, **Approvals**, **Decisions** and the merge, described below, then choose **Review**.
+   Check the project, machine, stage assignments and permissions on Confirm. **Approve and start** launches the plan.
 
 Nothing starts until you approve. After that the controller does the starting and the moving on, so you can close the
 browser.
@@ -145,7 +150,7 @@ to the draft as you make them. Expand the acceptance criteria to check what the 
 
 **Change** under decisions opens the review limits, reporting, merging and folder trust. You choose approvals,
 including whether to confirm YOLO. A work order cannot grant these permissions. **Edit the plan** opens the full
-editor with your changes. Both views send the same request when you choose **Approve and start**.
+editor with your changes. Both views lead to **Confirm**. You can go back to the same stage list before approving.
 
 The sheet steps aside by itself, and the full review opens with one line saying why, when the plan needs something the
 sheet does not offer: a stage cannot start, Google Antigravity needs folder trust, what the machine can run could not
@@ -309,6 +314,19 @@ To set it up:
    links to Account → MCP access.
 3. The agent starts the outcome with `control: true`. It is refused, and nothing starts, without the switch, and
    together with Gaffer deciding, reports by itself or YOLO.
+
+### Review before handing over to an MCP agent
+
+For a reviewed launch, choose **Bring a plan from your agent** and ask for a work order. Paste it, review the
+assignments and choose **Review**. At **Confirm**, choose the agent under **Who controls the outcome?** This
+option appears when a management connection can control Factory outcomes. The work order cannot choose its
+controller. The direct **Let your agent run it** route above still allows a start without this browser review.
+
+For the reviewed handoff, choose **Ask me** for approvals and decisions. Turn off automatic merging and automatic
+reports. Extra folder trust and image attachments are unavailable on this route. The machine must be able to run
+the chosen crew with those settings. Wait for the contract check, then choose **Approve and hand over**.
+If the plan or the connection changes, review it again. Choose **Copy controller prompt** and paste the prompt into
+the selected agent. It includes the outcome ID and tells the agent to carry on with that outcome.
 
 While it controls an outcome, the Factory list shows a pipeline waiting on it as **With your agent**, and the detail
 has a **Controlled by** line with when it last acted. The **What Gaffer decided** row becomes `What <name> did`.

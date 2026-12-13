@@ -356,7 +356,7 @@ try{
         await expect(outcome.locator('.access')).not.toContainText('Gaffer cannot merge')
         await expect(outcome.locator('.access')).not.toContainText('merges by itself')
         await expect(outcome.locator('p.merging')).toHaveText('“Billing button” merges by itself once checks pass.')
-        expect((await outcome.getByRole('button',{name:'Start 2 pipelines from this template',exact:true}).getAttribute('aria-describedby')).split(' ')).toContain(await outcome.locator('p.merging').getAttribute('id'))
+        expect((await outcome.getByRole('button',{name:'Review 2 pipelines',exact:true}).getAttribute('aria-describedby')).split(' ')).toContain(await outcome.locator('p.merging').getAttribute('id'))
         // Each pipeline is one line; the card is open for the one that changed since the version last used.
         const pipelines=outcome.locator('details.pipeline')
         await expect(pipelines.nth(0).locator(':scope>summary')).toHaveText('Export API · Code, Review, Test · 2 criteria · stops at Ready to merge')
@@ -385,9 +385,10 @@ try{
         await expect(outcome.getByRole('combobox',{name:'Effort',exact:true})).toBeVisible()
         await outcome.getByRole('radio',{name:'Gaffer decides',exact:true}).check()
         await outcome.getByRole('checkbox',{name:/Have Gaffer report across this outcome/}).check()
-        const start=outcome.getByRole('button',{name:'Start 2 pipelines from this template',exact:true})
+        const start=outcome.getByRole('button',{name:'Review 2 pipelines',exact:true})
         await expect(start).toBeEnabled()
         await start.click()
+        await outcome.getByRole('button',{name:'Start template',exact:true}).click()
         await expect.poll(()=>f.box.launches.length).toBe(1)
         const sent=f.box.launches[0]
         expect(sent.requestId).toMatch(/^[0-9a-f]{32}$/)
@@ -428,7 +429,8 @@ try{
           expect(f.box.reads.slice(reads)).toEqual(['v1'])
           await expect(outcome.getByRole('combobox',{name:'Template version',exact:true})).toBeFocused()
         }else await outcome.getByRole('combobox',{name:'Template version',exact:true}).selectOption('1')
-        await outcome.getByRole('button',{name:'Start 2 pipelines from this template',exact:true}).click()
+        await outcome.getByRole('button',{name:'Review 2 pipelines',exact:true}).click()
+        await outcome.getByRole('button',{name:'Start template',exact:true}).click()
         await expect.poll(()=>f.box.launches.length).toBe(1)
         expect(f.box.launches[0].version).toBe(1)
         expect(f.box.launches[0]).not.toHaveProperty('skippedSkills')
@@ -469,7 +471,7 @@ try{
         await dialog.getByRole('button',{name:'Use CSV export',exact:true}).click()
         const outcome=outcomeDialog(page)
         await expect(outcome.getByRole('list',{name:'Stages of Export API'})).toContainText('“Go tests” has a newer approved revision. This template keeps the older one, so the stage starts without it.')
-        const start=outcome.getByRole('button',{name:'Start 2 pipelines from this template',exact:true})
+        const start=outcome.getByRole('button',{name:'Review 2 pipelines',exact:true})
         await expect(start).toBeDisabled()
         await expect(outcome.getByText('Tick “Start without these skills” to go on, or choose another version.')).toBeVisible()
         // The tick box sits directly under the plan whose gaps it concerns, and is described by them; the line by Start still names it.
@@ -487,6 +489,7 @@ try{
         f.box.launchFail='skills'
         const reads=f.box.reads.length
         await start.click()
+        await outcome.getByRole('button',{name:'Start template',exact:true}).click()
         // The other choices are kept, the list is the new one, and the person has to agree again.
         await expect(outcome.getByRole('alert')).toContainText('The approved skills changed while you were looking. The plan above now shows the current list.')
         await expect(outcome.getByRole('list',{name:'Stages of Billing button'})).toContainText('“Lint” is not available now (archived, removed or switched off), so the stage starts without it.')
@@ -501,6 +504,7 @@ try{
         await shot(page,'skills-changed',width,theme)
         await outcome.getByRole('checkbox',{name:/Start without these skills/}).check()
         await start.click()
+        await outcome.getByRole('button',{name:'Start template',exact:true}).click()
         await expect.poll(()=>f.box.launches.length).toBe(2)
         expect(f.box.launches[0]).toMatchObject({skippedSkills:['0:0:library:go-tests']})
         expect(f.box.launches[1]).toMatchObject({skippedSkills:['0:0:library:go-tests','1:0:builtin:lint'],automation:true})
@@ -555,9 +559,11 @@ try{
         await dialog.getByRole('button',{name:'Use CSV export',exact:true}).click()
         const outcome=outcomeDialog(page)
         f.box.fail502=1
-        await outcome.getByRole('button',{name:'Start 2 pipelines from this template',exact:true}).click()
+        await outcome.getByRole('button',{name:'Review 2 pipelines',exact:true}).click()
+        await outcome.getByRole('button',{name:'Start template',exact:true}).click()
         await expect(outcome.getByRole('alert')).toContainText('Trying again is safe: it starts once.')
-        await outcome.getByRole('button',{name:'Start 2 pipelines from this template',exact:true}).click()
+        await outcome.getByRole('button',{name:'Review 2 pipelines',exact:true}).click()
+        await outcome.getByRole('button',{name:'Start template',exact:true}).click()
         await expect.poll(()=>f.box.launches.length).toBe(2)
         expect(f.box.launches[1].requestId).toBe(f.box.launches[0].requestId)
       }finally{await w.context.close()}
@@ -609,7 +615,7 @@ try{
         const dialog=await openTemplates(page)
         await dialog.getByRole('button',{name:'Use CSV export',exact:true}).click()
         const outcome=outcomeDialog(page),causes=outcome.locator('section.readiness li')
-        const start=outcome.getByRole('button',{name:'Start 2 pipelines from this template',exact:true})
+        const start=outcome.getByRole('button',{name:'Review 2 pipelines',exact:true})
         await expect(outcome.getByText('Launch readiness on workshop.')).toBeVisible()
         await expect(start).toBeEnabled()
         // Codex leaves the machine; the plan step reads the machines again when it is entered.
@@ -632,6 +638,7 @@ try{
         await expect(start).toBeEnabled()
         await shot(page,'crew-fixed',width,theme)
         await start.click()
+        await outcome.getByRole('button',{name:'Start template',exact:true}).click()
         await expect.poll(()=>f.box.launches.length).toBe(1)
         expect(f.box.launches[0].crew).toEqual({light:{tool:'claude'},standard:{tool:'claude'},heavy:{tool:'claude'}})
         await noOverflow(page);await dialogFits(page)
@@ -667,7 +674,7 @@ try{
       await page.keyboard.press('Enter')
       await expect(outcomeDialog(page)).toBeVisible()
       await expect(outcomeDialog(page).getByRole('list',{name:'Stages of Export API'})).toBeVisible()
-      await tabTo(page,'Start 2 pipelines from this template',160)
+      await tabTo(page,'Review 2 pipelines',160)
     }finally{await w.context.close()}
   }
   // 11b. A template named on the address opens on it, and the address is cleared once the template is used.

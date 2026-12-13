@@ -170,7 +170,8 @@ try{
         await expect(outcome.getByRole('textbox',{name:/^Criterion \d for pipeline 1$/})).toHaveCount(3)
         await noOverflow(page,outcome)
         await outcome.screenshot({path:`${shots}/plan-criteria-${width}-${theme}.png`})
-        await outcome.getByRole('button',{name:'Approve and start 2 pipelines',exact:true}).click()
+        await outcome.getByRole('button',{name:'Review 2 pipelines',exact:true}).click()
+        await outcome.getByRole('button',{name:/^Approve and start/}).click()
         await expect.poll(()=>f.box.approved.length).toBe(1)
         const sent=f.box.approved[0].sessions
         expect(sent[0].criteria).toEqual(['The export downloads as CSV.','Totals match the ledger.'])

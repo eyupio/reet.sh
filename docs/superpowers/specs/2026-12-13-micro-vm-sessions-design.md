@@ -1,6 +1,7 @@
 # Agent sessions and Factory pipelines in a micro VM
 
-Date: 2026-12-13. Status: draft for approval.
+Date: 2026-12-13. Status: approved by the person on 13 December 2026; the sign-in section was corrected after that
+and is theirs to confirm.
 
 Lines marked **(decided)** are the person's choices. Lines marked **(my call)** are the author's proposals and can be
 changed without reopening the design.
@@ -92,7 +93,7 @@ running on a machine the person also uses for other things.
    isolation matters most when strangers share a host; here every VM on a machine has one owner.
 3. **Cloud Hypervisor.** In between. Whether it can network without root was not confirmed.
 
-Nothing here has been run. The session this was written in had no `/dev/kvm`. Part 0 below settles it.
+None of this has been run with KVM: the session this was written in had no `/dev/kvm`. Part 0 below settles it.
 
 ## The design
 
@@ -113,6 +114,13 @@ no `sudo`, show that:
   (`internal/agentaccounts/renew.go`), so whichever of the host, the template and its VMs renews second is signed out.
   The spike tries the two ways left, described under "Sign-ins" in part 1, and says which works for which agent;
 - how long it takes from "start" to "the VM's agent is connected". Record it. Under 15 seconds is acceptable.
+
+Seen already on 13 December 2026, without KVM (software emulation in a container, QEMU 8.2.2, as an ordinary user):
+a stock Ubuntu image boots with passt and a qcow2 overlay; with passt's gateway mapping off the guest cannot reach the
+host's loopback, and with it on it can; a line written on the host arrives in the guest over a virtio-serial port,
+which needs no root and shares no folder; and `microvm` boots the image only when its kernel and initrd are loaded
+directly, so a template for `microvm` keeps those two files beside its disk. The plan and its script are in
+`docs/superpowers/plans/2026-12-13-micro-vm-spike.md`.
 
 The spike's findings come back to the person before part 1 is planned. If QEMU fails the first two points the
 hypervisor choice is reopened with them.
@@ -258,7 +266,7 @@ To be written into SECURITY.md's trust model with the feature:
 
 - The stock image and how the first boot is driven (a seed disk, or a login over a forwarded port).
 - Which files make up each agent's sign-in; `internal/agentaccounts` already knows where they are read and renewed.
-- The way from the host into a running VM for a renewed access token.
+- The way from the host into a running VM for a renewed access token. A virtio-serial port worked without KVM.
 - Command names, file locations under `~/.reet`, wire field names and the feature name.
 - How a VM's clone avoids a linked worktree, or removes it before the clone is checked. The clone report treats a clone
   with a linked worktree as never removable (`RepoCloneState.Removable` in `internal/terminalproto/repo_clone.go`),

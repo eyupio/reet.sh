@@ -172,8 +172,9 @@ while True:
 
 ```sh
 cd ~/reet-vm-spike
-python3 -m http.server 8099 --bind 127.0.0.1 >/dev/null 2>&1 & echo $! > http1.pid
-python3 -m http.server 8098 --bind 0.0.0.0 >/dev/null 2>&1 & echo $! > http2.pid
+E=$(mktemp -d)  # the listeners serve an empty folder: the second is open to the network while it runs
+python3 -m http.server 8099 --bind 127.0.0.1 --directory "$E" >/dev/null 2>&1 & echo $! > http1.pid
+python3 -m http.server 8098 --bind 0.0.0.0 --directory "$E" >/dev/null 2>&1 & echo $! > http2.pid
 python3 feed.py "$PWD/a.chan" & echo $! > feed.pid
 ./run.sh a q35 kvm --no-map-gw; kill "$(cat feed.pid)"
 grep -aE '^(SPIKE|HOST|CHANNEL|INTERNET)' a.log
@@ -189,6 +190,7 @@ again from `$XDG_RUNTIME_DIR/reet-vm-spike`, and record which folders passt may 
 Run: `python3 feed.py "$PWD/b.chan" & echo $! > feed.pid; ./run.sh b q35 kvm; kill "$(cat feed.pid)"; grep -aE '^HOST' b.log`
 Expected: `HOST-LOOPBACK=reachable` and `HOST-ANY=reachable`. Without `--no-map-gw` the guest reaches the host, so the
 "unreachable" of step 5 means something.
+Then stop both listeners, which no later step needs: `kill "$(cat http1.pid)" "$(cat http2.pid)"`.
 Then: `./run.sh x q35 kvm --no-map-gw` on a machine or user without KVM must end with QEMU's own error, never a slow
 boot. If step 1 printed `kvm-ok` this cannot be tried; say so.
 
@@ -340,7 +342,7 @@ Expected: clone and push both work. Record it.
 
 - [ ] **Step 4: Remove every copy**
 
-Host: `kill "$(cat feed.pid)" "$(cat r.pid)" "$(cat http1.pid)" "$(cat http2.pid)"; rm -rf ~/reet-vm-spike`.
+Host: `kill "$(cat feed.pid)" "$(cat r.pid)"; rm -rf ~/reet-vm-spike`.
 Controller: remove `vm-spike` under **Machines**.
 Expected: `ls ~/reet-vm-spike` says no such folder; the machine is gone from the list.
 

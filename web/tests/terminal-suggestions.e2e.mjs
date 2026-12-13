@@ -26,7 +26,7 @@ async function open({ width, height, touch }) {
   await page.routeWebSocket('**/api/v2/terminal/socket', ws => { ws.onMessage(message => {
     if (typeof message !== 'string') { sent.push(Buffer.from(message).toString()); ws.send(Buffer.from(message)); return }
     const data = JSON.parse(message)
-    if (data.ticket) { ws.send('{"type":"ready"}'); ws.send(Buffer.from('Last login: Thu Dec 10\r\n'.repeat(8) + 'sam@studio:~$ ')) }
+    if (data.ticket) { ws.send('{"type":"ready"}'); ws.send(Buffer.from('Last login: Thu Dec 10\r\n'.repeat(40) + 'sam@studio:~$ ')) }
   }) })
   await page.goto(`${base}/sessions?agent=a1&session=sh1`)
   await expect(page.locator('.pane')).toHaveAttribute('data-connection-state', 'live')
@@ -58,14 +58,14 @@ try {
 
     await typeLine(page, 'git')
     await expect(list(page)).toBeVisible()
-    // Saved and shell history, in source order after this pane (which has nothing yet).
-    await expect(list(page).getByRole('option')).toHaveCount(2)
+    // Saved and shell history, in source order after this pane (which has nothing yet), then the built-in commands up to eight.
+    await expect(list(page).getByRole('option')).toHaveCount(8)
     await expect(list(page).getByRole('option').nth(0)).toContainText('git status')
     await expect(list(page).getByRole('option').nth(1)).toContainText('git log --oneline')
     await expect(list(page).getByRole('option').nth(0)).toContainText('Saved')
     await expect(list(page).getByRole('option').nth(1)).toContainText('History')
     // What was typed is bold in every row, and the rest of the first command follows the cursor.
-    await expect(list(page).locator('b')).toHaveText(['git', 'git'])
+    await expect(list(page).locator('b')).toHaveText(Array(8).fill('git'))
     await expect(ghost(page)).toHaveText(' status')
     await expectPlaced(page, 1360)
 

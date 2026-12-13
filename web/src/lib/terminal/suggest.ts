@@ -1,7 +1,31 @@
 // The terminal's inline suggestions: what the person has typed here, commands they saved or ran before, and the
 // controller reference. Pure, so it is tested without a browser. Nothing here sends anything.
 
-export const REFERENCE_COMMANDS = ['reet terminal status', 'reet terminal start', 'reet terminal stop', 'reet terminal restart']
+// Common commands, offered with an empty history. The most used of each tool come first: only eight show.
+// shortcut: whole lines that start with what is typed, no options or paths, so `cd d` offers nothing; upgrade to the
+// shell's own completion if that is wanted.
+export const REFERENCE_COMMANDS = [
+  'reet terminal status', 'reet terminal start', 'reet terminal stop', 'reet terminal restart',
+  'git status', 'git add .', 'git add -p', 'git commit --amend', 'git push', 'git push -u origin ', 'git pull', 'git pull --rebase',
+  'git fetch --all --prune', 'git checkout ', 'git checkout -b ', 'git switch ', 'git switch -c ', 'git branch', 'git branch -d ', 'git merge ',
+  'git rebase ', 'git log --oneline', 'git log --oneline --graph --all', 'git diff', 'git diff --staged', 'git stash', 'git stash pop', 'git reset --hard',
+  'git clone ', 'git remote -v', 'git tag',
+  'docker ps', 'docker ps -a', 'docker images', 'docker logs -f ', 'docker exec -it ', 'docker run -it --rm ', 'docker run -d ', 'docker stop ', 'docker start ',
+  'docker restart ', 'docker rm ', 'docker rmi ', 'docker build -t ', 'docker pull ', 'docker stats', 'docker system prune', 'docker volume ls', 'docker network ls',
+  'docker compose up -d', 'docker compose down', 'docker compose logs -f', 'docker compose ps', 'docker compose pull', 'docker compose restart', 'docker compose build',
+  'docker compose exec ', 'docker inspect ',
+  'systemctl status ', 'systemctl restart ', 'systemctl start ', 'systemctl stop ', 'systemctl enable ', 'systemctl disable ', 'systemctl daemon-reload',
+  'systemctl list-units --failed', 'journalctl -u ', 'journalctl -f', 'journalctl -xe', 'journalctl -b',
+  'apt update', 'apt upgrade', 'apt install ', 'apt remove ', 'apt autoremove', 'apt search ', 'apt-get update', 'apt-get install ',
+  'npm install', 'npm run ', 'npm run build', 'npm run dev', 'npm test', 'npm ci', 'npx ', 'yarn install', 'pnpm install',
+  'go build ./...', 'go test ./...', 'go run .', 'go mod tidy', 'go vet ./...',
+  'python3 -m venv .venv', 'python3 -m pip install ', 'pip install ', 'pip install -r requirements.txt', 'python3 ', 'cargo build', 'cargo run', 'cargo test', 'make ', 'make install',
+  'ls -la', 'ls -lah', 'ls -lt', 'cd ..', 'cd ~', 'cd -', 'pwd', 'mkdir -p ', 'rm -rf ', 'cp -r ', 'mv ', 'cat ', 'less ', 'tail -f ', 'tail -n 100 ', 'head -n 20 ', 'touch ',
+  'grep -rn ', 'grep -ri ', 'find . -name ', 'chmod +x ', 'chmod 644 ', 'chown -R ', 'ln -s ', 'tar -xzf ', 'tar -czf ', 'unzip ', 'zip -r ', 'du -sh *', 'du -sh .', 'df -h', 'free -h',
+  'ps aux', 'ps aux | grep ', 'top', 'htop', 'kill ', 'kill -9 ', 'pkill ', 'lsof -i :', 'ss -tulpn', 'netstat -tulpn', 'ip a', 'ping -c 4 ', 'ping ', 'curl -I ', 'curl -fsSL ', 'curl ', 'wget ',
+  'ssh ', 'ssh-keygen -t ed25519', 'scp ', 'rsync -avz ', 'tmux ', 'tmux new -s ', 'tmux attach -t ', 'tmux ls', 'screen -ls', 'sudo ', 'sudo -i', 'sudo systemctl ',
+  'uname -a', 'uptime', 'whoami', 'history', 'clear', 'exit', 'env', 'export ', 'which ', 'man ', 'nano ', 'vim ', 'vi ', 'crontab -e', 'crontab -l', 'tree', 'jq ', 'kubectl get pods', 'kubectl get ', 'kubectl logs -f ', 'kubectl describe ',
+]
 
 export type CommandSuggestion = { command: string; source: 'pane' | 'saved' | 'history' | 'reference' }
 export type SuggestionSources = { pane: string[]; saved: string[]; history: string[]; reference?: string[] }

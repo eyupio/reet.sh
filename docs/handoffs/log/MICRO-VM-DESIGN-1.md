@@ -9,7 +9,8 @@ code.
 
 What the person decided, in order: the VM keeps the agent away from the machine (network open, sign-ins inside); it is
 chosen at each start, on by default where the machine can; each VM is a throwaway machine enrolled under its host; a VM
-starts from a template prepared once on the machine; the hypervisor is QEMU with KVM and passt.
+starts from a template prepared once on the machine; the hypervisor is QEMU with KVM and passt. A machine set to VM only
+refuses agents on the host and still runs plain shells and desks there.
 
 Not checked. Nothing in the design has been run: the session had no `/dev/kvm`. Part 0 of the design is a spike on a
 real Linux machine, and the hypervisor choice stands only if it passes. Whether a copied agent sign-in survives being

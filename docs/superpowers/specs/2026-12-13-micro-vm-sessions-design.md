@@ -35,6 +35,8 @@ running on a machine the person also uses for other things.
 - Desks and plain shells. They stay on the machine.
 - A project naming its own image, or sharing the host's tools into the VM.
 - Automatic expiry of kept VMs.
+- Starting VMs again by themselves after a host restart. No boot-time supervisor.
+- A VM host whose controller is reachable only on the host's own loopback address.
 
 ## Anti-goals (a failure even if it works)
 
@@ -117,7 +119,9 @@ hypervisor choice is reopened with them.
 ### Part 1: VMs on a machine
 
 **What a machine can do.** A machine reports that it can host VMs when it runs Linux, its agent's user can open
-`/dev/kvm`, QEMU and passt are installed, and it has a template. The report says which of those is missing, the
+`/dev/kvm`, QEMU and passt are installed, it has a template, and its controller's address is one a VM can reach. A
+guest must not reach the host's loopback, so a machine whose controller is at `localhost` cannot host VMs and says so;
+no hole is made for it. **(my call)** The report says which of those is missing, the
 template's age, which agents the template holds and whether it holds a GitHub sign-in (states only, never a
 credential, as sign-ins are reported today). It is a negotiated capability, so an older controller or agent ignores it.
 
@@ -133,9 +137,12 @@ owner's act and the controller must not be able to cause it. **(my call)**
 - The owner names the sign-ins explicitly; none is copied by default. Without an agent's sign-in the start dialog gives
   its existing "no sign-in found" advice for the VM.
 - Machines shows the template's age and **Refresh template** explains the command to run; it does not run it.
-- Local settings, read fresh each time like the others in the agent's config: VMs off or on, VM only (below), and
-  limits: how many VMs run at once, and CPUs, memory and disk for each. Defaults: 2 VMs, 2 CPUs, 4 GiB, 20 GiB (thin).
+- Local settings, read fresh each time like the others in the agent's config: VMs off or on, VM only, and limits: how
+  many VMs run at once, and CPUs, memory and disk for each. Defaults: 2 VMs, 2 CPUs, 4 GiB, 20 GiB (thin).
   **(my call)**
+- **VM only** makes the machine refuse to start an agent on the host. Plain shells and desks still work there. It keeps
+  agents contained; it is not a wall against the controller, which is trusted with the machine and is stopped by the
+  lock. **(decided)**
 
 **Making one.** The controller asks the host for a VM over a new operation with its own feature name. The host checks
 its lock and its limits, makes an overlay on the template, and starts QEMU detached, so a restart of the machine agent
@@ -150,7 +157,9 @@ A VM's credential is narrower than a machine's. It opens only what a session nee
 library, be the source of a setup copy, or change anything another machine receives. The builder lists every route a
 machine credential opens and marks each allowed or refused for a VM; a route not listed is refused. **(my call)**
 
-The VM's agent starts with terminal access on and follows its host's YOLO setting. It is not offered `reet` updates or
+The VM's agent starts with terminal access on and follows its host's YOLO setting. It also takes its host's skill mode
+and its host's local consent to file changes, where a new enrolment would start in Scan only, so a VM gets the skills
+its host gets and a host on Scan only gives its VMs none. **(my call)** It is not offered `reet` updates or
 agent software changes: a VM is renewed by refreshing the template.
 
 **Ending one.** The controller asks the host to destroy a VM when its session or pipeline is finished and its clone
@@ -158,13 +167,23 @@ holds nothing that is not on GitHub, using the report a machine already gives fo
 is shut down and its disk kept, shown under its host as kept with the reason and its size, with **Start it again** and
 **Destroy…** (a confirmation that says what will be lost). A kept VM is destroyed only by the person. **(my call)**
 
-Destroying a VM removes its machine record and secret. Removing a host removes its VMs' records. A VM record whose host
-says no such VM exists is removed.
+Destroying a VM deletes its disk and its secret and keeps its record, marked as gone, so its sessions' history and chat
+transcripts stay readable. Removing a machine today deletes its sessions and their transcripts (`revokeSyncAgentTx` in
+`internal/store/store_sync_control.go`); a destroyed VM must not go that way, because a finished pipeline keeps its
+stages' history. A gone VM's record is removed once nothing the person can still open refers to it. Removing a host
+removes its VMs' records, as removing any machine does. **(my call)**
+
+**Carrying on after a VM is gone.** **Try again**, **Send back**, restoring an archived pipeline and **Continue** on an
+ended chat start a new VM and clone the branch the work was pushed to, not the base branch. A kept VM is started again
+instead. The agent's own stored history was on the destroyed disk, so the agent starts fresh on that branch with the
+handover it would be given anyway, and the session says so; the controller's transcript is still there to read.
+**(my call)**
 
 **The host's lock.** A locked host refuses to make or start a VM. `reet agent lock --end-sessions` shuts its VMs down
 and keeps their disks. A VM's own agent has its own lock, which affects only that VM.
 
-**A host restart** stops its VMs and keeps their disks, so a VM behaves like any machine that restarted.
+**A host restart** stops its VMs and keeps their disks. Nothing starts them again by itself: each is listed under its
+host as stopped with **Start it again**, and its session reads as any session lost to a restart does. **(my call)**
 
 **Where VMs appear.** VMs are not machines the person manages. Machines folds them under their host:
 
@@ -196,8 +215,10 @@ Runs      (•) In a VM    ( ) On the machine
 - It is offered only for a project with a GitHub remote. Otherwise the line says a VM needs a repository on GitHub.
   With no GitHub sign-in in the template it says only a public repository can be cloned and nothing can be pushed.
 - On start the controller makes the VM, waits for it to enrol, has it clone the repository as a temporary project at
-  the project's base branch from GitHub, and starts the session there by the path it uses for any machine. The session
-  shows each step ("Starting a VM…", "Cloning…") and a failure names the step and never falls back to the host.
+  the project's base branch from GitHub, waits a bounded time for the VM's first skill pass where its host gets
+  skills, and starts the session there by the path it uses for any machine. The session shows each step ("Starting a
+  VM…", "Cloning…", "Fetching skills…") and says so if it started without its skills. A failure names the step and
+  never falls back to the host.
 - The session, wherever it is listed, says its host's name and **in a VM**.
 - YOLO keeps every gate it has. Nothing about a VM turns YOLO on or relaxes a confirmation.
 
@@ -230,7 +251,9 @@ To be written into SECURITY.md's trust model with the feature:
 - The stock image and how the first boot is driven (a seed disk, or a login over a forwarded port).
 - Which files make up each agent's sign-in; `internal/agentaccounts` already knows where they are read.
 - Command names, file locations under `~/.reet`, wire field names and the feature name.
-- Whether a VM's clone uses a worktree, by whichever needs the fewest changes to the Factory's existing path.
+- How a VM's clone avoids a linked worktree, or removes it before the clone is checked. The clone report treats a clone
+  with a linked worktree as never removable (`RepoCloneState.Removable` in `internal/terminalproto/repo_clone.go`),
+  which would keep every VM.
 - How the controller stores a VM's host and the states of a start.
 - Tests. Machine-side tests cannot assume KVM in CI; the VM runner needs a seam so the rest is tested without one, and
   the real thing is recorded under device checks as not run in CI.

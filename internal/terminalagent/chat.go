@@ -1733,7 +1733,7 @@ func chatResult(err error) terminalproto.Result {
 		detail := "The agent did not use the chosen model, so the chat was not started."
 		// The adapter's own words, when it gave any, say whether the model is gone, unpaid or unknown.
 		if why := strings.Trim(strings.TrimPrefix(strings.TrimPrefix(err.Error(), acpagent.ErrModel.Error()+": "), "the current model is not confirmed"), ": "); why != "" && why != acpagent.ErrModel.Error() {
-			detail += " The agent said: " + cutText(why, 200)
+			detail += " (" + cutText(why, 200) + ")"
 		}
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: detail}
 	default:

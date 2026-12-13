@@ -70,10 +70,11 @@ func TestAModelRefusalCarriesTheAgentsReason(t *testing.T) {
 		err  error
 		want string
 	}{
+		{fmt.Errorf("%w: it started on opencode/big-pickle instead", acpagent.ErrModel), "The agent did not use the chosen model, so the chat was not started. (it started on opencode/big-pickle instead)"},
 		{acpagent.ErrModel, "The agent did not use the chosen model, so the chat was not started."},
 		{acpagent.ErrModelUnconfirmed, "The agent did not use the chosen model, so the chat was not started."},
-		{fmt.Errorf("%w: %w", acpagent.ErrModel, errors.New("Model not found: opencode/beam-free")), "The agent did not use the chosen model, so the chat was not started. The agent said: Model not found: opencode/beam-free"},
-		{fmt.Errorf("%w: %w", acpagent.ErrModelUnconfirmed, errors.New("quota exhausted")), "The agent did not use the chosen model, so the chat was not started. The agent said: quota exhausted"},
+		{fmt.Errorf("%w: %w", acpagent.ErrModel, errors.New("Model not found: opencode/beam-free")), "The agent did not use the chosen model, so the chat was not started. (Model not found: opencode/beam-free)"},
+		{fmt.Errorf("%w: %w", acpagent.ErrModelUnconfirmed, errors.New("quota exhausted")), "The agent did not use the chosen model, so the chat was not started. (quota exhausted)"},
 	} {
 		if got := chatResult(tc.err).Detail; got != tc.want {
 			t.Errorf("%v: %q", tc.err, got)

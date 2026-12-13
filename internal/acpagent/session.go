@@ -491,12 +491,13 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 			}
 		default:
 			s.Close()
-			return nil, ErrModel
+			return nil, modelNotUsed(confirmed, ok)
 		}
 	}
 	if opts.Model != "" && !keptSourceLost && s.Model() != opts.Model {
+		now := s.Model()
 		s.Close()
-		return nil, ErrModel
+		return nil, modelNotUsed(now, now != "")
 	}
 	if opts.Effort != "" {
 		effortID := ""
@@ -2153,6 +2154,15 @@ func (s *Session) Close() {
 	s.mu.Unlock()
 }
 
+// modelNotUsed is ErrModel with what the agent said it is on instead, so a model
+// that is listed but not taken says which one it started on.
+func modelNotUsed(on string, said bool) error {
+	if !said || !terminalproto.ValidModel(on) {
+		return fmt.Errorf("%w: it did not say which model it started on", ErrModel)
+	}
+	return fmt.Errorf("%w: it started on %s instead", ErrModel, on)
+}
+
 // SetModel changes the model without replacing the ACP session or its history.
 func (s *Session) SetModel(ctx context.Context, model string) error {
 	return s.setModel(ctx, model, false)
@@ -2201,7 +2211,7 @@ func (s *Session) setModel(ctx context.Context, model string, startup bool) erro
 		s.emit(Event{Kind: "status", State: "idle", Detail: applied})
 	}
 	if applied != model {
-		return ErrModel
+		return modelNotUsed(applied, true)
 	}
 	return nil
 }

@@ -85,7 +85,16 @@ jobs:
     # (web, build), and every release event keeps the full gate before publish can run.
     if: github.event_name != 'pull_request'
     needs: [source, web]
-    runs-on: zoomies-linux-x64
+    name: verify (${{ matrix.shard }})
+    # The same shards, on the same runners, as `go` in image.yml. As one job on one fleet runner the suite took 83 to 122
+    # minutes when it passed; on 13 December internal/api ran into its 120 minute limit there, with tests that take
+    # seconds taking over 100, and nothing was published.
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [store, api-1, api-2, gaffer-1, gaffer-2, rest]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -105,14 +114,28 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            mcp/package-lock.json
+      # Several Go tests transpile the web client's TypeScript, so they need its packages.
+      - run: npm ci
+        working-directory: web
+      - run: npm ci
+        working-directory: mcp
       - uses: actions/download-artifact@v4
         with:
           name: release-web
           path: web/dist
-      # internal/api is the slowest package under -race: 41 to 54 minutes in the five runs before 2 December, and it and
-      # internal/gaffer both ran past 60 on the run of 1 December that failed on the limit. The limit applies to each
-      # package. Keep a margin well over the slowest observed run.
-      - run: go vet ./... && go test -race -timeout=120m ./...
+      - name: Compile the MCP test fixture once, outside the tests' 180 s build limit
+        run: go build -o /dev/null ./mcp/test/fixture
+      - run: go vet ./...
+        if: matrix.shard == 'rest'
+      # shortcut: a tag from before the shard script (v1.0.0) cannot be built again by dispatch, add a fallback if one must be.
+      - run: scripts/ci-go-shard.sh ${{ matrix.shard }}
 
   build:
     # Only web is needed to package: the Go sources come from the checkout, not from verify. Waiting for verify made

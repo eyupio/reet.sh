@@ -354,9 +354,10 @@ func (cfg *AgentConfig) normalise() error {
 		return errors.New("private monitoring requires HTTPS")
 	}
 	cfg.ServerURL = strings.TrimRight(cfg.ServerURL, "/")
-	valid := cfg.Token != "" && cfg.AgentID != "" && cfg.Secret != ""
+	// A machine enrolled by code has no personal token: its id and secret are its whole credential.
+	valid := cfg.AgentID != "" && cfg.Secret != ""
 	if !valid {
-		return errors.New("private monitoring requires the controller token and enrollment credentials")
+		return errors.New("private monitoring requires enrollment credentials")
 	}
 	if !terminalproto.ValidID(cfg.AgentID) {
 		return errors.New("private monitoring needs a valid enrollment ID")

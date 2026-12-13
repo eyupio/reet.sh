@@ -240,7 +240,7 @@ func (s *Service) addPipelinesOnce(uid int64, id string, in AddPipelinesInput) (
 	if err != nil {
 		return current, err
 	}
-	pieces, err := outcomePieces(in.Sessions, current.Tool, current.Model, current.Provider, crew, false, taken, len(current.Sessions))
+	pieces, err := outcomePieces(in.Sessions, current.Tool, current.Model, current.Effort, current.Provider, crew, false, taken, len(current.Sessions))
 	if err != nil {
 		return current, err
 	}

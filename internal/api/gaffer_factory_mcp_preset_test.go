@@ -19,14 +19,18 @@ func TestMCPStartAppliesTheFavouriteDefaultAndTheCheckSaysSo(t *testing.T) {
 	}
 	ctx := context.Background()
 	// The saved crew gives code and review to OpenCode, which has no marked default; the test stage is the outcome's own agent's.
-	for name, c := range map[string]struct{ model, wantModel string }{
-		"no model named": {"", "model-03"},
-		"a model named":  {"model-05", "model-05"},
+	for name, c := range map[string]struct{ model, wantModel, effort, wantEffort string }{
+		"no model named":  {"", "model-03", "", "high"},
+		"a model named":   {"model-05", "model-05", "", "high"},
+		"an effort named": {"", "model-03", "low", "low"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			args := map[string]any{"work_order": crewOrder(""), "project_id": m.project, "agent": "claude"}
 			if c.model != "" {
 				args["model"] = c.model
+			}
+			if c.effort != "" {
+				args["effort"] = c.effort
 			}
 			check, err := m.s.executeMCPFactory(ctx, m.off, "reet_check_work_order", args)
 			if err != nil || check["would_start"] != true {
@@ -47,7 +51,7 @@ func TestMCPStartAppliesTheFavouriteDefaultAndTheCheckSaysSo(t *testing.T) {
 			if started[0]["agent"] != "opencode" || started[0]["model"] != "big" || started[0]["effort"] != nil {
 				t.Fatalf("a crew stage of an agent with no marked default: %v", started[0])
 			}
-			if test := started[2]; test["agent"] != "claude" || test["model"] != c.wantModel || test["effort"] != "high" {
+			if test := started[2]; test["agent"] != "claude" || test["model"] != c.wantModel || test["effort"] != c.wantEffort {
 				t.Fatalf("the outcome's own agent's stage: %v", test)
 			}
 		})

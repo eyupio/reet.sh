@@ -357,6 +357,7 @@ type GafferOutcome struct {
 	Dir         string `json:"dir"`
 	Tool        string `json:"tool"`
 	Model       string `json:"model,omitempty"`
+	Effort      string `json:"effort,omitempty"`
 	Provider    string `json:"provider,omitempty"`
 	Trust       bool   `json:"trust,omitempty"`
 	Yolo        bool   `json:"yolo,omitempty"`

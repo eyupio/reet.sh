@@ -1092,6 +1092,11 @@
           "type": "string",
           "maxLength": 200
         },
+        "effort": {
+          "description": "The effort you would pass to reet_start_outcome, with agent.",
+          "type": "string",
+          "maxLength": 40
+        },
         "control": {
           "default": false,
           "description": "Check the start as one with this connection as its controller, in Gaffer's place. Needs May control Factory outcomes under Account → MCP access, Factory access.",
@@ -1312,6 +1317,11 @@
           "description": "The model for the stages the outcome’s own agent does (see agent), as that agent names it; a saved crew’s model decides the others. Omit for the model the user starred as that agent’s default, or the agent’s own when they starred none; a stage that names no model, the saved crew’s included, gets its agent’s starred default the same way, with the effort saved beside it when the project’s machine lists that effort. For Cline, when the user has saved a billing source, this does not apply: a Cline model belongs to its source and this tool names none, so Cline keeps its own. A name the agent does not offer stops the pipeline at launch.",
           "type": "string",
           "maxLength": 200
+        },
+        "effort": {
+          "description": "The thinking level for the stages the outcome’s own agent does (see agent), such as low, medium or high; a saved crew’s effort decides the others. Omit for the effort the user saved beside that agent’s starred default model, or the agent’s own. A level the agent does not offer starts the stage on the nearest lower level it offers, or on its default effort.",
+          "type": "string",
+          "maxLength": 40
         },
         "pipelines": {
           "description": "One to five pipelines. Required unless work_order is given.",

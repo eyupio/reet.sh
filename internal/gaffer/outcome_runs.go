@@ -129,8 +129,10 @@ type OutcomeInput struct {
 	ProjectID string `json:"projectId"`
 	Tool      string `json:"tool"`
 	Model     string `json:"model"`
-	Provider  string `json:"provider"`
-	Trust     bool   `json:"trust"`
+	// Effort is the outcome's own agent's thinking level, empty for its default.
+	Effort   string `json:"effort"`
+	Provider string `json:"provider"`
+	Trust    bool   `json:"trust"`
 	// Yolo starts every session of the outcome without approvals. It is the
 	// person's choice only: no plan and no model can ask for it.
 	Yolo bool `json:"yolo"`
@@ -617,6 +619,10 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	if model != "" && !terminalproto.ValidModel(model) {
 		return o, false, invalid("model", "Choose a model name this agent accepts, or leave it to the agent's default.")
 	}
+	effort := strings.TrimSpace(in.Effort)
+	if effort != "" && (effort == "default" || !terminalproto.ValidModel(effort)) {
+		return o, false, invalid("effort", "Choose an effort the agent offers, or leave it to the agent's default.")
+	}
 	providerSource := strings.TrimSpace(in.Provider)
 	if providerSource != "" && (!terminalproto.ToolTakesProvider(in.Tool) || !terminalproto.ValidProvider(providerSource)) {
 		return o, false, invalid("provider", "Choose a Cline billing source, or leave it to Cline’s own.")
@@ -671,7 +677,7 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	if in.Crew != nil {
 		crew.Light, crew.Standard, crew.Heavy = in.Crew.Light, in.Crew.Standard, in.Crew.Heavy
 	}
-	sessions, err := outcomePieces(in.Sessions, in.Tool, model, providerSource, crew, in.AutoMerge, map[string]bool{}, 0)
+	sessions, err := outcomePieces(in.Sessions, in.Tool, model, effort, providerSource, crew, in.AutoMerge, map[string]bool{}, 0)
 	if err != nil {
 		return o, false, err
 	}
@@ -716,7 +722,7 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	if in.PullLatest != "" && in.PullLatest != "yes" && in.PullLatest != "no" {
 		return o, false, invalid("pullLatest", "Choose GitHub's latest code, this machine's copy, or the project's default.")
 	}
-	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, ControllerID: in.ControllerID, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
+	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Effort: effort, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, ControllerID: in.ControllerID, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
 	if in.Template != nil {
 		o.TemplateID, o.TemplateVersion, o.TemplateName = in.Template.ID, in.Template.Version, in.Template.Name
 	}
@@ -778,7 +784,7 @@ func nextOutcomeKeys(used []string, n int) []string {
 	return out
 }
 
-func outcomePieces(items []OutcomeSession, tool, model, provider string, crew store.GafferCrew, autoMerge bool, taken map[string]bool, from int) ([]store.GafferOutcomeSession, error) {
+func outcomePieces(items []OutcomeSession, tool, model, effort, provider string, crew store.GafferCrew, autoMerge bool, taken map[string]bool, from int) ([]store.GafferOutcomeSession, error) {
 	out := make([]store.GafferOutcomeSession, 0, len(items))
 	for i, item := range items {
 		title, prompt := strings.TrimSpace(item.Title), strings.TrimSpace(item.Prompt)
@@ -865,6 +871,9 @@ func outcomePieces(items []OutcomeSession, tool, model, provider string, crew st
 					second, others, fromCrew = member.Backup, member.More, true
 				} else {
 					stageTool, stageModel = tool, model
+					if stageEffort == "" {
+						stageEffort = effort
+					}
 					if stageProvider == "" {
 						stageProvider = provider
 					}

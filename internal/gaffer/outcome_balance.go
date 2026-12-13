@@ -312,6 +312,8 @@ func (s *Service) RecoverPipelineWorker(uid int64, id, key, session string, revi
 type WorkerReplacement struct {
 	Tool  string `json:"tool"`
 	Model string `json:"model"`
+	// Effort is empty for the agent's default; one the agent does not offer is dropped at launch as for any stage.
+	Effort string `json:"effort,omitempty"`
 }
 
 func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revision int64, worker *WorkerReplacement, automatic bool) (store.GafferOutcome, error) {
@@ -350,11 +352,14 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 		}
 		replacement := nextUsageBackup(stage)
 		if worker != nil {
-			model := strings.TrimSpace(worker.Model)
+			model, effort := strings.TrimSpace(worker.Model), strings.TrimSpace(worker.Effort)
 			if !terminalproto.ReviewedChatTool(worker.Tool) || model == "" || !terminalproto.ValidModel(model) {
 				return o, invalid("worker", "Choose an agent and an explicit replacement model.")
 			}
-			choice := store.GafferStageAgent{Tool: worker.Tool, Model: model}
+			if effort != "" && !terminalproto.ValidModel(effort) {
+				return o, invalid("worker", "Choose an effort the agent offers, or leave it to the agent's default.")
+			}
+			choice := store.GafferStageAgent{Tool: worker.Tool, Model: model, Effort: effort}
 			if worker.Tool == stage.Tool {
 				choice.Provider = stage.Provider
 			} else {

@@ -4,7 +4,7 @@
     type GafferConversationView, type GafferSettings, type GafferTurn, type TerminalPermission, type TerminalPermissionMode } from './api'
   import { gafferSessionContext, gafferChatEntry, GAFFER_GOALS_CHANGED } from './gafferContext'
   import { gafferScope } from './gafferScope'
-  import { gafferStartedSession, type GafferStartedSession, gafferMessageBytes, gafferMessageId, gafferSendKey, gafferTurnLabel, newerGafferTurn, parseGafferTurn, readGafferReceipt, writeGafferReceipt, type PendingGafferSend } from './gafferChat'
+  import { gafferStartedSession, type GafferStartedSession, gafferMessageBytes, gafferMessageId, gafferSendKey, gafferEfforts, gafferTurnLabel, newerGafferTurn, parseGafferTurn, readGafferReceipt, writeGafferReceipt, type PendingGafferSend } from './gafferChat'
   import GafferCompanionAvatar from './GafferCompanionAvatar.svelte'
   import GafferChatPortrait from './GafferChatPortrait.svelte'
   import GafferFloorReview from './GafferFloorReview.svelte'
@@ -347,10 +347,7 @@
     }
   }
   async function close() { wantedDraft = null; open = false;full=false; confirming = false; freshConfirm = false; historyOpen = false; choicesOpen = false; optionsOpen = false; workerOpen = false; goalOpen = false; followedOpen = false; relay = false; handedOver = false; dispose(); await tick(); focusEntry() }
-  // Anthropic's effort has no None and goes up to Max; the OpenAI-compatible setting stops at High (as in GafferSettings).
-  const efforts = $derived<[string, string][]>([['', `Provider default${provider?.reasoningEffort ? ` · ${provider.reasoningEffort}` : ''}`], ...(provider?.kind === 'anthropic'
-    ? [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']] as [string, string][]
-    : [['none', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']] as [string, string][])])
+  const efforts = $derived(gafferEfforts(provider?.kind ?? '', `Provider default${provider?.reasoningEffort ? ` · ${provider.reasoningEffort}` : ''}`))
   function chooseProvider(value: string) { providerId = value; model = ''; effort = ''; manualModel = false; invalidateModels() }
   function invalidateModels() { modelEpoch++; modelRequest?.abort(); fetchingModels = false; models = []; modelsError = '' }
   async function fetchModels() {

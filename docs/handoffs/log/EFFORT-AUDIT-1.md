@@ -23,7 +23,9 @@ What changed.
 - Gaffer chats: `gaffer_conversations.effort` (added by the existing column list in `store.go`), `ConversationInput.Effort`
   and `chatProvider` set the request's reasoning effort over the provider's. `normalize` checks it against the
   provider kind's levels, so Max is refused on an OpenAI-compatible provider. `GafferChatWidget.svelte` adds a Reasoning
-  effort select to the Gaffer model dialog; changing provider clears it.
+  effort select to the Gaffer model dialog; changing provider clears it. `GafferFloorReview.svelte` offers the same
+  choice for the chats it creates (a session with a chat keeps its own). The levels come from `gafferEfforts` in
+  `gafferChat.ts`, which the provider settings page now uses too.
 
 Tests. `TestGafferStartsAReviewedAgentSession`, `TestFactoryWorkerUsageLimit` (replacement carries its effort),
 `TestAStageOnTheOutcomesOwnAgentTakesItsEffort`, `TestMCPStartAppliesTheFavouriteDefaultAndTheCheckSaysSo` (an effort

@@ -8,8 +8,10 @@ a real machine with KVM as an ordinary user. The plan is
 The short answer: a stock Ubuntu image boots under QEMU with KVM and passt as an
 ordinary user, two VMs run at once from one read-only base, and a kept-disk boot
 is under 15 seconds. The `microvm` machine type did not boot, so the plan's
-allowed `q35` fallback was used. reet in the guest, the sign-in ways and GitHub
-were not tried, because they need the owner's enrolment code and sign-ins.
+allowed `q35` fallback was used. reet in the guest was tried later the same day
+(question 4): it installs, enrols and gives a terminal, after two fixes to the
+guest's first boot and one to reet itself. An agent session, the sign-in ways
+and GitHub were not tried, because they need the owner's sign-ins.
 
 ## The machine
 
@@ -145,10 +147,38 @@ Verdict: **passed**.
 
 ## Question 4: does reet's agent run in the guest, enrol and open a session?
 
-Needs an enrolment code from the owner's signed-in browser and a controller the
-guest can reach. Not tried in this stage.
+Run by the owner on the same machine, as root, with the plan's `vm.py` in its
+reet form: `q35` with KVM, QEMU told to become `nobody`, passt on a socket pair
+with the gateway mapping off. The guest's first boot installs reet with the
+project's installer and enrols with a single-use code typed at a hidden prompt
+on the host and handed over in the seed, which the host deletes once the guest
+reports. The controller was the owner's dev controller at its public address.
 
-Verdict: **not tried**.
+What happened, in order:
+
+| Run | Guest | Result |
+| --- | --- | --- |
+| 1 | (none) | The installer ended with exit 2. Its default is the latest release, v1.0.0, which has no `reet configure`. Fixed by asking for the `dev` build. |
+| 2 | `vm-spike` | Installed and enrolled in 32 s from start. Synced, but had no control connection and terminal access was off: cloud-init's user has no service manager, so the installer fell back to a background agent that only syncs. Fixed by enabling lingering for the user and setting `XDG_RUNTIME_DIR` before the install. |
+| 3 | `vm-spike-x` | Installed and enrolled in 33 s. Both user services were installed and verified active. Still no control connection, and the controller's log held no private bootstrap request from it. Cause: reet refused to open the private connection for a machine with no personal token, which is every machine enrolled by code. Fixed in reet (#1158). |
+| 4, 5 | `vm-spike-y`, `vm-spike-z` | The same as run 3, because the `dev` binaries had not been published since the day before (fixed in #1160, #1162 and #1163). |
+| 5, later | `vm-spike-z` | Left running. Within nine minutes of the fixed build being published the guest had updated itself to it, with nobody in the guest, and was online with terminal access on and reporting health. A shell opened on it from Sessions; `whoami` printed `ubuntu` and `systemd-detect-virt` printed `kvm`. |
+
+Also seen:
+
+- The guest reached the controller only because that controller has a public
+  address. passt gives the guest the host's own address, and question 3 showed
+  the guest reaches no service on the host's addresses, so a controller served
+  from the VM's own host is out of reach.
+- The Machines page did not list the guest. It lists machines that have
+  reported an agent, and the guest had none installed; it sat under
+  "Server-only reports". The machine picker in Sessions listed it.
+- The enrolment code is single use and lasts 15 minutes, so each run needed a
+  new one.
+
+Verdict: **passed** for install, enrolment, the control connection and a
+terminal, with the fixes above. **Not tried**: a session with an agent CLI. The
+guest has none installed, and one needs a sign-in (question 5).
 
 ## Question 5: how does an agent's sign-in reach a VM?
 
@@ -169,8 +199,15 @@ is about.
 | 2 | 11.34 | 8.32 |
 | 3 | 12.16 | 8.72 |
 
-Verdict: **passed** for boot; every kept-disk boot was under 15 seconds. The
-time to an *agent connected* was not measured, because it needs task 4.
+Verdict: **passed** for boot; every kept-disk boot was under 15 seconds.
+
+With reet (question 4), a first boot that also installed tmux, git and curl,
+enabled lingering and installed reet from the network took 32 and 33 seconds
+from start to the installer's last line, with both services verified active
+(the guest was up at 24 to 25 seconds; the install took about 6). That is not
+the design's figure: a template already holds reet. The time to an *agent
+connected* was not measured, because the first guest to connect did so by
+updating itself long after it booted.
 
 ## The `microvm` machine type
 
@@ -241,11 +278,14 @@ passt settled at uid 65534 too.
 
 ## What is still unknown
 
-- Whether reet's agent enrols and runs a session in the guest.
+- Whether a session with an agent CLI runs in the guest. reet's agent enrols,
+  connects and gives a shell (question 4).
 - Which of the two sign-in ways works for which agent, and for GitHub.
+- Whether a kept disk with reet on it comes back online after a restart.
 - arm64 hosts, where `microvm` does not exist; not tried.
 - Why `microvm` hangs on disk I/O with the generic kernel loaded directly, and
   whether a matching kernel and modules would fix it.
-- The time from start to an agent connected (task 4), as opposed to boot.
+- The time from start to an agent connected, from a disk that already holds
+  reet, as opposed to boot.
 - The no-KVM error path (Review Focus 1): this user could open `/dev/kvm`, so it
   could not be tried.

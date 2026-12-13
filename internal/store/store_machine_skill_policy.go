@@ -50,9 +50,10 @@ func (s *Store) SetMachineSkillPolicyFor(uid int64, agent string, expected, next
 		if _, err = tx.Exec(`UPDATE sync_agents SET skill_policy=? WHERE user_id=? AND id=?`, next, uid, agent); err != nil {
 			return err
 		}
-		// Switching away invalidates waiting approvals, even if Follow Core is selected again.
+		// Leaving Follow Core invalidates grants even if the mode is selected again.
 		if current == SkillPolicyCore {
-			_, err = tx.Exec(`UPDATE skill_core_adds SET state='changed' WHERE user_id=? AND agent_id=? AND state='waiting'`, uid, agent)
+			_, err = tx.Exec(`UPDATE skill_core_add_items SET state=CASE state WHEN 'waiting' THEN 'changed' ELSE state END,
+				claim_until=0 WHERE user_id=? AND agent_id=? AND state IN ('waiting','claimed')`, uid, agent)
 		}
 		return err
 	})

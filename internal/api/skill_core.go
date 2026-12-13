@@ -51,16 +51,25 @@ func (s *server) requestCoreAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		AgentID string `json:"agentId"`
-		store.CoreAddRequest
+		store.CoreAddBatchRequest
+		store.CoreAddChoice
 	}
-	if !importDecode(w, r, 4096, &in) {
+	if !importDecode(w, r, 16<<10, &in) {
 		return
 	}
-	out, err := s.st.RequestCoreAddFor(s.uid(r), in.AgentID, in.CoreAddRequest, time.Now())
+	if in.Choices == nil && in.Name != "" {
+		in.Choices = []store.CoreAddChoice{in.CoreAddChoice}
+	} else if in.Name != "" || in.Revision != "" {
+		writeErr(w, 400, "Choose either one skill or a list of skills.")
+		return
+	}
+	out, err := s.st.RequestCoreAddBatchFor(s.uid(r), in.AgentID, in.CoreAddBatchRequest, time.Now())
 	switch {
 	case errors.Is(err, store.ErrRemoteNotFound):
 		writeErr(w, 404, "Machine not found.")
-	case errors.Is(err, store.ErrCoreAddChanged), errors.Is(err, store.ErrCoreAddBusy), errors.Is(err, store.ErrCoreSkillSelection):
+	case errors.Is(err, store.ErrCoreSkillSelection):
+		writeErr(w, 422, "Choose up to eight distinct Core skills from a current preview.")
+	case errors.Is(err, store.ErrCoreAddChanged), errors.Is(err, store.ErrCoreAddBusy):
 		writeErr(w, 409, err.Error())
 	case err != nil:
 		writeErr(w, 500, "Could not request this addition.")

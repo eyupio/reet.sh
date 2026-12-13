@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { req, type SkillPolicy } from '../api'
+  import { ApiError, req, type SkillPolicy } from '../api'
   import { agoLabel } from '../time'
 
   type SharedSkillMatchState = 'match' | 'different' | 'missing' | 'local' | 'unknown'
@@ -59,10 +59,12 @@
   const counts = $derived(core ? (['review', 'candidate', 'match', 'leave'] as const)
     .map(action => ({ label: previewLabels[action], count: core.entries.filter(e => e.action === action).length }))
     .filter(row => row.count > 0) : [])
-  type Receipt = { id: string; name: string; revision: string; state: string }
+  type ReceiptItem = { id: string; name: string; revision: string; state: string }
+  type Receipt = ReceiptItem & { items?: ReceiptItem[] }
+  const batchLimit = 8
   const receiptText: Record<string, string> = {
-    waiting: 'Waiting for this machine to check in.',
-    claimed: 'The machine is checking the folder.',
+    waiting: 'Waiting for this machine.',
+    claimed: 'Checking the destination folder.',
     added: 'Added. No existing files were replaced.',
     occupied: 'Skipped. A file or folder with this name already exists.',
     blocked: 'Not added. The machine could not verify permission, ownership or a current preview.',
@@ -74,42 +76,68 @@
   let receipt = $state<Receipt | null>()
   let receiptStatus = $state<HTMLDivElement>()
   let receiptCheckFailed = $state(false)
-  let chosen = $state('')
+  let chosen = $state<{ name: string; revision: string }[]>([])
+  let needsRefresh = $state(false)
   let sending = $state(false)
   let sendError = $state('')
   const activeReceipt = $derived(receipt?.state === 'waiting' || receipt?.state === 'claimed')
   const candidates = $derived(core?.entries.filter(e => e.action === 'candidate') ?? [])
-  const selected = $derived(candidates.find(e => e.name === chosen))
+  const leftOut = $derived(core?.entries.filter(e => e.action !== 'candidate') ?? [])
+  const receiptItems = $derived(receipt?.items ?? (receipt ? [receipt] : []))
+  const added = $derived(receiptItems.filter(item => item.state === 'added').length)
+  const waiting = $derived(receiptItems.filter(item => item.state === 'waiting' || item.state === 'claimed').length)
+  const unknown = $derived(receiptItems.filter(item => item.state === 'unconfirmed').length)
+  const skipped = $derived(receiptItems.length - added - waiting - unknown)
   const canAdd = $derived(canWrite && mode === 'follow-core' && comparison?.state === 'compared' &&
     !!comparison.reportedAt && candidates.length > 0)
+  function isChosen(skill: Entry) {
+    return chosen.some(e => e.name === skill.name && e.revision === skill.revision)
+  }
+  function choose(skill: Entry, checked: boolean) {
+    if (checked && skill.revision && chosen.length < batchLimit && !isChosen(skill)) {
+      chosen = [...chosen, { name: skill.name, revision: skill.revision }]
+    } else if (!checked) {
+      chosen = chosen.filter(e => e.name !== skill.name)
+    }
+  }
+  function refreshReview() {
+    chosen = []
+    needsRefresh = false
+    sendError = ''
+    refresh++
+  }
   async function submitAdd() {
-    if (!canAdd || !selected?.revision || !core || sending || activeReceipt) return
+    if (!canAdd || !chosen.length || !core || sending || activeReceipt || needsRefresh) return
+    const choices = candidates.filter(isChosen).map(e => ({ name: e.name, revision: e.revision }))
+    if (choices.length !== chosen.length) return
     sending = true
     sendError = ''
     try {
       receipt = await (await req('/api/v2/sync/skills/core-add', {
-        method: 'POST', body: JSON.stringify({ agentId, name: selected.name, revision: selected.revision,
+        method: 'POST', body: JSON.stringify({ agentId, choices,
           version: core.version, reportedAt: comparison?.reportedAt }),
       })).json()
-      chosen = ''
+      chosen = []
       await tick()
       receiptStatus?.focus()
     } catch (error) {
-      sendError = error instanceof Error ? error.message : 'Could not request an addition. Refresh the comparison.'
+      if (error instanceof ApiError && error.status === 409) needsRefresh = true
+      sendError = error instanceof Error ? error.message : 'Could not request these additions. Refresh the comparison.'
     } finally {
       sending = false
     }
   }
   $effect(() => {
-    if (!canWrite || (mode !== 'follow-core' && receipt === undefined)) return
-    const id = agentId
     const keepChecking = activeReceipt
+    if (!canWrite || (mode !== 'follow-core' && !keepChecking)) return
+    const id = agentId
+    refresh
     const abort = new AbortController()
     async function readReceipt() {
       try {
         const result = await (await req(`/api/v2/sync/skills/core-add?agentId=${encodeURIComponent(id)}`, { signal: abort.signal }, true)).json()
         if (!abort.signal.aborted) {
-          if (keepChecking && result?.state === 'added') refresh++
+          if (keepChecking && (result?.state === 'added' || result?.state === 'finished')) refreshReview()
           receipt = result
           receiptCheckFailed = false
         }
@@ -117,8 +145,8 @@
         if (!abort.signal.aborted) receiptCheckFailed = true
       }
     }
-    if (receipt === undefined) void readReceipt()
-    const timer = keepChecking || receipt === undefined ? setInterval(readReceipt, 4000) : undefined
+    void readReceipt()
+    const timer = keepChecking ? setInterval(readReceipt, 4000) : undefined
     return () => { abort.abort(); clearInterval(timer) }
   })
   $effect(() => {
@@ -136,15 +164,28 @@
   })
 </script>
 
-{#snippet entries(list: Entry[], label: string)}
+{#snippet skillInfo(skill: Entry)}
+  <span class="skill-info">
+    <strong>{skill.name}</strong>
+    {#if skill.path}<code>{skill.path}</code>{/if}
+    {#if skill.revision}<span>Revision <code>{skill.revision}</code></span>{/if}
+  </span>
+{/snippet}
+
+{#snippet entries(list: Entry[], label: string, selectable = false)}
   <ul aria-label={label} class="plan-entries">
     {#each ordered(list) as skill (skill.name)}
       <li>
-        <div>
-          <strong>{skill.name}</strong>
-          {#if skill.path}<code>{skill.path}</code>{/if}
-          {#if skill.revision}<span>Revision <code>{skill.revision}</code></span>{/if}
-        </div>
+        {#if selectable && skill.action === 'candidate' && skill.revision}
+          <label class="batch-choice">
+            <input type="checkbox" checked={isChosen(skill)}
+              disabled={sending || needsRefresh || (!isChosen(skill) && chosen.length >= batchLimit)}
+              onchange={event => choose(skill, event.currentTarget.checked)} />
+            {@render skillInfo(skill)}
+          </label>
+        {:else}
+          {@render skillInfo(skill)}
+        {/if}
         <span class:attention={skill.action === 'review'}>{previewLabels[skill.action]}</span>
       </li>
     {/each}
@@ -160,6 +201,24 @@
       <h4>Core preview</h4>
       <p><strong>{preview.machine}</strong> · <code>{preview.folder}</code> only</p>
       <p>{mode === 'follow-core' ? 'This machine is set to Follow Core.' : 'This machine is not set to Follow Core.'} Saving the mode does not change files.</p>
+      {#if receipt}
+        <div class="core-add" tabindex="-1" bind:this={receiptStatus}>
+          <h5>Latest additions on {preview.machine}</h5>
+          <p role="status" class="receipt-summary">
+            {added} added · {skipped} not added{waiting ? ` · ${waiting} pending` : ''}{unknown ? ` · ${unknown} unconfirmed` : ''}
+          </p>
+          {#if receiptCheckFailed}<p>Could not refresh these results. Showing the last known status.</p>{/if}
+          <ul class="plan-entries" aria-label="Addition results">
+            {#each receiptItems as item (item.id)}
+              <li>
+                <span class="skill-info"><strong>{item.name}</strong><span>Revision <code>{item.revision}</code></span></span>
+                <span class="receipt-detail">{receiptText[item.state] ?? 'No confirmed result yet.'}</span>
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+      {#if receiptCheckFailed && !receipt}<p>Could not check for earlier additions.</p>{/if}
       {#if core.count === 0}
         <p>Core is empty. <a href="/skills?core=1">Choose Core skills</a>.</p>
       {:else}
@@ -173,41 +232,40 @@
               {#each counts as row (row.label)}<li><strong>{row.count}</strong> {row.label.toLowerCase()}</li>{/each}
             </ul>
           {/if}
-          {@render entries(core.entries, 'Core skill actions')}
-        {/if}
-      {/if}
-      {#if receipt}
-        <div class="core-add" role="status" tabindex="-1" bind:this={receiptStatus}>
-          <strong>{receipt.name}</strong>
-          <p>{receiptText[receipt.state] ?? 'No confirmed result yet.'}</p>
-          {#if receiptCheckFailed}<p>Could not refresh this receipt. Showing the last known status.</p>{/if}
-          <p>Revision <code>{receipt.revision}</code></p>
-        </div>
-      {/if}
-      {#if receiptCheckFailed && !receipt}<p>Could not check for an earlier addition.</p>{/if}
-      {#if canAdd && !activeReceipt}
-        <form class="core-add" onsubmit={event => { event.preventDefault(); void submitAdd() }}>
-          <label for="core-add-{agentId}">Choose one skill to add</label>
-          <select id="core-add-{agentId}" bind:value={chosen} disabled={sending}>
-            <option value="">Select a Core skill</option>
-            {#each candidates as skill (skill.name)}
-              <option value={skill.name}>{skill.name}</option>
-            {/each}
-          </select>
-          {#if selected}
-            <p>On <strong>{preview.machine}</strong>, add revision <code>{selected.revision}</code> to <code>{selected.path}</code> only if it is still free.</p>
+          {#if canAdd && !activeReceipt}
+            <form class="core-add" onsubmit={event => { event.preventDefault(); void submitAdd() }}>
+              <fieldset>
+                <legend>Choose skills to add</legend>
+                <p>Only missing skills can be selected. Local edits stay as they are.</p>
+                {@render entries(candidates, 'Core skills to add', true)}
+              </fieldset>
+              <div class="batch-actions">
+                <p role="status"><strong>{chosen.length} selected</strong> · up to {batchLimit} per batch</p>
+                <p>On <strong>{preview.machine}</strong> only. Requires local skill writes. No replacements, removals or automatic updates.</p>
+                <button class="btn primary" disabled={!chosen.length || sending || needsRefresh} type="submit">
+                  {sending ? 'Confirming…' : chosen.length ? `Confirm ${chosen.length} ${chosen.length === 1 ? 'addition' : 'additions'}` : 'Confirm additions'}
+                </button>
+                {#if sendError}<p role="alert">{sendError}</p>{/if}
+                {#if needsRefresh}<button type="button" onclick={refreshReview}>Refresh and review again</button>{/if}
+              </div>
+            </form>
+            {#if leftOut.length}
+              <details>
+                <summary>{leftOut.length} {leftOut.length === 1 ? 'skill' : 'skills'} outside this batch</summary>
+                {@render entries(leftOut, 'Core skills outside this batch')}
+              </details>
+            {/if}
+          {:else}
+            {@render entries(core.entries, 'Core skill actions')}
           {/if}
-          <p>Requires a current connector and local skill writes. No replacements, removals or automatic updates.</p>
-          <button class="btn primary" disabled={!selected || sending} type="submit">{sending ? 'Requesting…' : 'Confirm addition'}</button>
-          {#if sendError}<p role="alert">{sendError}</p>{/if}
-        </form>
+        {/if}
       {/if}
     </section>
   {/if}
 
   <div class="head">
     <div><h4>Compared with saved Active skills</h4><p>Shared home folder only. This check does not change or back up files.</p></div>
-    <button type="button" onclick={() => refresh++}>Refresh comparison</button>
+    <button type="button" onclick={refreshReview}>Refresh comparison</button>
   </div>
   {#if failed}
     <p role="alert">Could not load this comparison. Try refreshing it.</p>
@@ -259,8 +317,16 @@
   .core-preview { display: grid; gap: 6px; max-width: 48rem; margin-bottom: 12px; overflow-wrap: anywhere; }
   .core-preview h4 { margin: 0; }
   .core-add { display: grid; gap: 8px; border-top: 1px solid var(--line); padding: 12px 0 4px; }
-  .core-add label { font-weight: 600; color: var(--ink); }
-  .core-add select { font-size: 1rem; width: min(100%, 25rem); min-width: 0; min-height: 44px; font-family: inherit; }
+  .core-add h5 { font-size: 0.9375rem; margin: 0; }
+  fieldset { display: grid; gap: 8px; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+  legend { color: var(--ink); font-weight: 600; padding: 0; }
+  .batch-choice { display: flex; gap: 10px; align-items: start; min-height: 44px; cursor: pointer; }
+  .batch-choice input { margin: 3px 0 0; flex: 0 0 auto; accent-color: var(--accent); }
+  .batch-actions { display: grid; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .batch-actions button { justify-self: start; }
+  .receipt-summary { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .receipt-detail { max-width: 24ch; }
+  @media (max-width: 650px) { .receipt-detail { max-width: none; } }
   .core-add .btn { justify-self: start; text-decoration: none; min-height: 44px; padding-inline: 12px; }
   .totals { display: flex; flex-wrap: wrap; gap: 4px 14px; border-bottom: 1px solid var(--line); padding-bottom: 5px; list-style: none; margin: 2px 0; padding-inline: 0; }
   .totals strong { font-variant-numeric: tabular-nums; }
@@ -281,7 +347,7 @@
   .plan h5 { margin: 0 0 2px; font-size: 0.9375rem; }
   .plan-entries { margin: 0; padding: 0; list-style: none; }
   .plan-entries li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 16px; border-top: 1px solid var(--line); padding: 8px 0; }
-  .plan-entries li div { display: grid; gap: 2px; }
+  .skill-info { display: grid; min-width: 0; gap: 2px; }
   .plan-entries .attention { color: var(--ink); font-weight: 600; }
   @media (max-width: 650px) { .versions li, .plan-entries li { grid-template-columns: minmax(0, 1fr); } }
   @media (pointer: coarse) { summary, button { min-height: 44px; } }

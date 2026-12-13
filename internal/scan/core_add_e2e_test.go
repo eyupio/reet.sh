@@ -70,7 +70,7 @@ func TestCoreAddOneEnrolmentEndToEnd(t *testing.T) {
 	}
 	base := ""
 	skills := map[string]string{}
-	for _, name := range []string{"helper", "occupied", "stale", "blocked"} {
+	for _, name := range []string{"helper", "occupied", "stale", "blocked", "batch-first", "batch-occupied", "batch-last", "batch-local"} {
 		files := []skillbundle.ContentFile{
 			{Path: "SKILL.md", Data: []byte("---\nname: " + name + "\ndescription: Fixture skill.\n---\nA test.\n")},
 			{Path: "check.sh", Data: []byte("#!/bin/sh\nexit 7\n"), Executable: true},
@@ -162,6 +162,81 @@ func TestCoreAddOneEnrolmentEndToEnd(t *testing.T) {
 	if raw, _ := os.ReadFile(local); string(raw) != "keep this" {
 		t.Fatal("an existing file changed")
 	}
+	// One confirmation selects an exact subset. If a selected destination
+	// becomes occupied, the later entries can still succeed.
+	localFolder := filepath.Join(b.skills(), "batch-local")
+	if err := os.Mkdir(localFolder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	localEdit := "---\nname: batch-local\ndescription: Keep the local edit.\n---\nDo not replace.\n"
+	if err := os.WriteFile(filepath.Join(localFolder, "SKILL.md"), []byte(localEdit), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cycle(b, cb)
+	v, err := st.CompareSharedSkillFilesFor(uid, cb.ID, time.Now())
+	if err != nil || v.State != "compared" {
+		t.Fatal(v, err)
+	}
+	revs := map[string]string{}
+	for _, m := range core.Options {
+		revs[m.Name] = m.Head
+	}
+	batch := func(want int, names ...string) store.CoreAddBatchReceipt {
+		t.Helper()
+		var choices []store.CoreAddChoice
+		for _, name := range names {
+			choices = append(choices, store.CoreAddChoice{Name: name, Revision: revs[name]})
+		}
+		raw, _ := json.Marshal(map[string]any{"agentId": cb.ID, "version": v.Core.Version, "reportedAt": v.ReportedAt, "choices": choices})
+		code, body := agentTestRequest(t, srv.URL, "POST", "/api/v2/sync/skills/core-add", string(raw))
+		if code != want {
+			t.Fatalf("batch %v: %d / %s", names, code, body)
+		}
+		var result store.CoreAddBatchReceipt
+		if want == 202 && json.Unmarshal([]byte(body), &result) != nil {
+			t.Fatal(body)
+		}
+		return result
+	}
+	batch(422, "batch-first", "batch-first")
+	batch(409, "batch-first", "batch-local")
+	approval := batch(202, "batch-first", "batch-occupied", "batch-last")
+	if again := batch(202, "batch-first", "batch-occupied", "batch-last"); again.ID != approval.ID {
+		t.Fatal("duplicate approval queued another batch")
+	}
+	batch(409, "blocked")
+	if err := os.WriteFile(filepath.Join(b.skills(), "batch-occupied"), []byte("retain me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cycle(a, ca)
+	if a.present(t, "batch-first") || b.present(t, "batch-first") {
+		t.Fatal("wrong machine processed batch")
+	}
+	cycle(b, cb)
+	if b.present(t, "batch-last") {
+		t.Fatal("first poll should deliver only one granted copy")
+	}
+	cycle(b, cb)
+	cycle(b, cb)
+	result, err := st.CoreAddReceiptFor(uid, cb.ID, time.Now())
+	if err != nil || result == nil || result.State != "finished" || len(result.Items) != 3 {
+		t.Fatalf("batch did not finish: %+v / %v", result, err)
+	}
+	for i, want := range []string{"added", "occupied", "added"} {
+		if result.Items[i].State != want {
+			t.Fatalf("item %d: %+v", i, result.Items[i])
+		}
+	}
+	for _, name := range []string{"batch-first", "batch-last"} {
+		got, err := skillbundle.Scan(filepath.Join(b.skills(), name), skillbundle.Limits{})
+		if err != nil || got.Digest != skills[name] {
+			t.Fatalf("%s: exact pinned files not added", name)
+		}
+	}
+	if data, _ := os.ReadFile(filepath.Join(localFolder, "SKILL.md")); string(data) != localEdit {
+		t.Fatal("local edit changed")
+	}
+
 	request(cb.ID, "blocked", false, 202)
 	cb.AllowApply = false
 	if err := writePrivate(b.config, cb); err != nil {

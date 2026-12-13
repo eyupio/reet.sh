@@ -7,7 +7,7 @@ const shots = process.env.REET_UI_SCREENSHOTS
 if (shots) await mkdir(shots, {recursive:true})
 const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args:['--no-sandbox']})
 const now = Date.now(), item = 'a'.repeat(32), current = 'b'.repeat(32), older = 'c'.repeat(32)
-const name = 'review-checks', path = '/api/v2/sync/skills/core'
+const name = 'review-checks', second = 'build-checks-' + 'r'.repeat(60), path = '/api/v2/sync/skills/core'
 const agent = {id:'laptop-id',host:'laptop',skillPolicy:'follow-core',lastSeen:now,version:'test'}
 const group = {id:'laptop-shared',host:'laptop',agent:'agents',name:'Shared agents',skills:[],complete:true,skillCount:0,scannedAt:now,lastSeen:now}
 const sync = {machines:[{host:'laptop',groups:[group],skillCount:0}],environments:[group],agents:[agent],targets:[],jobs:[],runs:[],updateJobs:[]}
@@ -17,7 +17,7 @@ try {
     let saved = {version:viewer?1:0,members:viewer?[member]:[],options:[{
       item,name,head:current,revisions:[{id:current,savedAt:now},{id:older,savedAt:now-86400000}]
     }]}
-    let conflict = false, staleReport = false
+    let conflict = false, staleReport = false, staleSubmit = false
     let addition = null
     const requests = [], readTargets = []
     const {page,context,errors} = await openWorkspace(browser,{
@@ -34,8 +34,8 @@ try {
         '/api/v2/sync/skills/core-add': r => {
           if (r.method() === 'GET') return {status:200,json:addition}
           const body = r.postDataJSON()
-          if (staleReport || body.revision !== older) return {status:409,json:{error:'The preview changed.'}}
-          addition = {id:'test-receipt',name,revision:older,state:'waiting'}
+          if (staleSubmit || staleReport) return {status:409,json:{error:'The preview changed.'}}
+          addition = {id:'test-batch',state:'waiting',items:body.choices.map((choice,i) => ({id:'receipt-'+i,...choice,state:'waiting'}))}
           return {status:202,json:addition}
         },
         '/api/v2/sync/skills/compare': r => {
@@ -44,7 +44,9 @@ try {
             preview:{machine:'laptop',folder:'~/.agents/skills',access:'unknown',entries:[]},
             core:{version:saved.version,count:saved.members.length,access:'inventory-only',entries:staleReport?[]:[
               {name,action:'candidate',path:'~/.agents/skills/'+name,revision:older},
-              {name:'local-tools',action:'leave',path:'~/.agents/skills/local-tools'},
+              {name:second,action:'candidate',path:'~/.agents/skills/'+second,revision:current},
+              {name:'local-tools',action:'review',path:'~/.agents/skills/local-tools',revision:older},
+              {name:'scratch-only',action:'leave',path:'~/.agents/skills/scratch-only'},
             ]},
           }
         }
@@ -104,11 +106,20 @@ try {
       await card.getByText('Review skills on this machine',{exact:true}).click()
       const preview = card.getByRole('region',{name:'Core preview',exact:true})
       await expect(preview.getByText(/This machine is set to Follow Core/)).toBeVisible()
-      const actions = preview.getByRole('list',{name:'Core skill actions'})
+      const actions = preview.getByRole('list',{name:viewer?'Core skill actions':'Core skills to add'})
       await expect(actions).toContainText('Could add')
-      await expect(actions).toContainText('Leave alone')
       await expect(actions).toContainText(older)
       await expect(actions).toContainText('~/.agents/skills/'+name)
+      if (viewer) {
+        await expect(actions).toContainText('Leave alone')
+        await expect(preview.getByRole('checkbox')).toHaveCount(0)
+      } else {
+        await preview.getByText('2 skills outside this batch').click()
+        const out = preview.getByRole('list',{name:'Core skills outside this batch'})
+        await expect(out).toContainText('Needs review')
+        await expect(out).toContainText('Leave alone')
+        await expect(out.getByRole('checkbox')).toHaveCount(0)
+      }
       expect(readTargets).toEqual(['laptop-id'])
       if (shots) await preview.screenshot({path:shots+'/core-preview-'+width+'-'+theme+'.png'})
       staleReport = true
@@ -116,29 +127,55 @@ try {
       await expect(preview.getByText(/without a complete, recent scan/)).toBeVisible()
       await expect(actions).toHaveCount(0)
       expect(requests).toHaveLength(viewer?0:2)
-      await expect(preview.getByRole('button',{name:'Confirm addition'})).toHaveCount(0)
+      await expect(preview.getByRole('button',{name:'Confirm additions'})).toHaveCount(0)
       if (!viewer) {
         staleReport = false
         await card.getByRole('button',{name:'Refresh comparison'}).click()
-        const confirm = preview.getByRole('button',{name:'Confirm addition'})
-        await expect(confirm).toBeDisabled()
-        await preview.getByRole('combobox',{name:'Choose one skill to add'}).selectOption(name)
-        await expect(preview.getByText(/only if it is still free/)).toBeVisible()
+        await expect(preview.getByRole('button',{name:'Confirm additions'})).toBeDisabled()
+        const first = preview.getByRole('checkbox',{name:/review-checks/})
+        const next = preview.getByRole('checkbox',{name:/build-checks/})
+        if (width < 500) {
+          const row = preview.locator('label').filter({has:page.getByRole('checkbox',{name:/review-checks/})})
+          expect((await row.boundingBox()).height).toBeGreaterThanOrEqual(44)
+          await row.tap()
+        } else {
+          await first.focus()
+          await page.keyboard.press('Space')
+        }
+        await next.check()
+        await expect(first).toBeChecked()
         expect(requests).toHaveLength(2)
-        if (width<500) expect((await confirm.boundingBox()).height).toBeGreaterThanOrEqual(44)
-        if (shots) await preview.screenshot({path:shots+'/core-add-'+width+'-'+theme+'.png'})
+        const confirm = preview.getByRole('button',{name:'Confirm 2 additions'})
+        if (shots) await preview.screenshot({path:shots+'/core-batch-'+width+'-'+theme+'.png'})
+        staleSubmit = true
         await confirm.click()
-        const receipt = preview.getByRole('status')
-        await expect(receipt).toContainText('Waiting for this machine')
-        await expect(receipt).toBeFocused()
-        expect(requests[2]).toEqual(['POST','/api/v2/sync/skills/core-add',{agentId:'laptop-id',name,revision:older,version:saved.version,reportedAt:now}])
-        addition.state = 'occupied'
-        await expect(receipt).toContainText('Skipped.', {timeout:8000})
-        expect(requests).toHaveLength(3)
+        await expect(preview.getByRole('alert')).toContainText('The preview changed.')
+        await expect(confirm).toBeDisabled()
+        staleSubmit = false
+        await preview.getByRole('button',{name:'Refresh and review again'}).click()
+        await expect(first).not.toBeChecked()
+        await first.check()
+        await next.check()
+        await confirm.click()
+        const summary = preview.getByText('0 added · 0 not added · 2 pending',{exact:true})
+        await expect(summary).toBeVisible()
+        expect(await summary.evaluate(el => el.parentElement === document.activeElement)).toBe(true)
+        expect(requests[3]).toEqual(['POST','/api/v2/sync/skills/core-add',{agentId:'laptop-id',choices:[
+          {name,revision:older},{name:second,revision:current},
+        ],version:saved.version,reportedAt:now}])
+        addition = {...addition,state:'finished',items:[
+          {...addition.items[0],state:'added'},{...addition.items[1],state:'occupied'},
+        ]}
+        const results = preview.getByRole('list',{name:'Addition results'})
+        await expect(results.getByText(/Skipped\./)).toBeVisible({timeout:8000})
+        await expect(results.getByText(/Added\. No existing files/)).toBeVisible()
+        await expect(preview.getByText('1 added · 1 not added',{exact:true})).toBeVisible()
+        if (shots) await results.screenshot({path:shots+'/core-receipt-'+width+'-'+theme+'.png'})
+        expect(requests).toHaveLength(4)
       }
       expect(errors).toEqual([])
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
     } finally { await context.close() }
   }
-  console.log('Core skills: empty, exact draft, keyboard and touch, stale refusal, viewer, exact-machine and read-only preview.')
+  console.log('Core skills: empty, exact draft, keyboard and touch, stale refusal, viewer, exact-machine, explicit batch and per-skill receipts.')
 } finally { await browser.close() }

@@ -40,12 +40,14 @@ a machine. Library items without saved files are not available to select.
 
 Open **Machines → Review skills on this machine → Core preview** to see whether each version
 matches the last complete shared-folder scan, could be added, or needs review. Skills outside Core
-stay as they are. Under a machine's **Core preview**, choose one candidate
-and confirm its exact revision and destination. The machine needs a current
-Linux or macOS connector, local skill writes enabled, and a recent complete
-scan. It checks again before placing files; an occupied destination is
-skipped, never replaced. The review shows the most recent addition receipt
-for that enrolment. No automatic updates or removals are scheduled.
+stay as they are. Under a machine's **Core preview**, select up to eight missing skills and
+confirm once. Every choice shows its exact revision and destination. The
+machine needs a current Linux or macOS connector, local skill writes
+enabled, and a recent complete scan. Reet checks each destination again
+before adding files; an occupied path is skipped without blocking the rest.
+The review shows the latest batch and an outcome for every requested skill.
+Skills that match, need review, or are outside Core stay out of the batch.
+No automatic updates or removals are scheduled.
 
 ## Review skills found on a machine
 
@@ -54,7 +56,7 @@ A skill that reet did not install waits under **Skills → New on a machine**, a
 - **Keep** takes a private copy from that machine and makes it Active. Other machines receive it once the capture succeeds.
 - **Archive** keeps it in reet and takes it off machines.
 
-**Import a machine skill…** on **Machines** brings in one skill from one machine after you review its files. It lands **Archived**: nothing is installed anywhere until you choose **Restore** on its row on the Skills page. **Keep** is the quick way: the skill becomes Active at once and goes to machines using Existing sync.
+**Import a machine skill…** on **Machines** saves a private copy after you review its files. It lands **Archived** and does not install anything. You can pin that saved revision in **Core** and confirm an addition on one machine without activating it. **Restore** or **Keep** makes it Active for machines using Existing sync; that is a different action.
 
 On a machine using Existing sync, an Archived skill that reappears is removed again. A Deleted skill that reappears on a machine is removed again until every machine using Existing sync has confirmed the deletion, or for 30 days if one stays offline. After that it is treated as new, so you decide again. An inventory scan alone never adds a skill to your library.
 

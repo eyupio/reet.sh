@@ -130,9 +130,19 @@ try {
     const { page, context, errors } = await open({ width: 390, height: 844, touch: true })
     await typeLine(page, 'git')
     await expect(list(page)).toBeVisible()
-    // Every row is a 44 px touch target and the list stays inside the screen.
+    // On a touch screen the suggestions are a row of 44 px chips laid over the screen's edge away from the cursor: they
+    // never cover the line being typed, with or without the on-screen keyboard shrinking the page, and no text trails the cursor.
+    const apart = async () => {
+      const cursor = await page.locator('.xterm-cursor').first().boundingBox(), box = await list(page).boundingBox()
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width).toBeLessThanOrEqual(390)
+      expect(box.y + box.height <= cursor.y || cursor.y + cursor.height <= box.y).toBe(true)
+    }
     for (const option of await list(page).getByRole('option').all()) expect((await option.boundingBox()).height).toBeGreaterThanOrEqual(44)
-    await expectPlaced(page, 390)
+    await expect(ghost(page)).toHaveCount(0)
+    await apart()
+    await page.setViewportSize({ width: 390, height: 500 })
+    await expect(async () => { await apart() }).toPass()
     await page.keyboard.press('Tab')
     await expect(list(page)).toHaveCount(0)
     expect(errors).toEqual([])

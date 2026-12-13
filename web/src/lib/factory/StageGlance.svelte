@@ -86,7 +86,7 @@
     <p class="status"><span class="chip" class:good={item.kind === 'running' || item.kind === 'controller'}>{item.chip}</span>{#if current}<span class="sep" aria-hidden="true">·</span><span>{current}</span><span class="sep" aria-hidden="true">·</span><span>stage {item.at + 1} of {item.nodes.length}</span><span class="sep" aria-hidden="true">·</span>{/if}<span>{done} done</span></p>
     <h3>{item.title}</h3>
     <p class="objective">{item.objective}</p>
-    {#if item.orchestrator}<p class="orch"><AgentControl name={item.orchestrator} /></p>{/if}
+    {#if item.orchestrator}<p class="orch"><AgentControl name={item.orchestrator} client={item.orchestratorClient} /></p>{/if}
     <p class="where">{record.projectName || 'Project'} · pipeline {item.index} of {item.of}</p>
   </header>
 

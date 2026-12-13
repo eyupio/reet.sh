@@ -680,15 +680,15 @@ export function timeLeft(expiresAt: number, now: number): string {
 
 // Which sessions belong to a Factory pipeline, so Home and the session lists can say so. Every stage's session is
 // included: a finished stage's session is still part of the pipeline it worked on.
-export type FactoryMember = { outcomeId: string; objective: string; pipeline: string; stage: string; step: number; steps: number; current: boolean; /** The pipeline is still being worked on in this session: ending it stops the pipeline. */ working: boolean; key: string; /** The agent that controls the outcome, when an outside one does. */ controller?: string }
+export type FactoryMember = { outcomeId: string; objective: string; pipeline: string; stage: string; step: number; steps: number; current: boolean; /** The pipeline is still being worked on in this session: ending it stops the pipeline. */ working: boolean; key: string; /** The agent that controls the outcome, when an outside one does. */ controller?: string; controllerClient?: string }
 type MemberStage = { kind: string; name?: string; sessionId?: string }
 type MemberPiece = { key?: string; state?: string; title: string; sessionId?: string; stage?: number; stages?: MemberStage[] }
-export function factoryMembers(records: { id: string; objective: string; controllerId?: number; controllerName?: string; sessions: MemberPiece[] }[]): Map<string, FactoryMember> {
+export function factoryMembers(records: { id: string; objective: string; controllerId?: number; controllerName?: string; controllerClient?: string; sessions: MemberPiece[] }[]): Map<string, FactoryMember> {
   const out = new Map<string, FactoryMember>()
   for (const record of records) for (const piece of record.sessions) {
     const stages = piece.stages ?? []
     const moving = ['following', 'starting', 'advancing', 'delivery_review', 'ready_to_merge'].includes(piece.state ?? 'following')
-    const base = { outcomeId: record.id, objective: record.objective, pipeline: piece.title, steps: stages.length, key: piece.key ?? '', ...(record.controllerId ? { controller: record.controllerName || 'Your agent' } : {}) }
+    const base = { outcomeId: record.id, objective: record.objective, pipeline: piece.title, steps: stages.length, key: piece.key ?? '', ...(record.controllerId ? { controller: record.controllerName || 'Your agent', ...(record.controllerClient ? { controllerClient: record.controllerClient } : {}) } : {}) }
     // Later stages that keep one session overwrite earlier ones, so a session shows the latest stage it is doing.
     stages.forEach((stage, index) => { if (stage.sessionId && index <= (piece.stage ?? 0)) out.set(stage.sessionId, { ...base, stage: stageName(stage), step: index + 1, current: index === (piece.stage ?? 0), working: moving && stage.sessionId === piece.sessionId }) })
     if (piece.sessionId && !out.has(piece.sessionId)) out.set(piece.sessionId, { ...base, stage: '', step: 0, current: true, working: moving })
@@ -726,6 +726,12 @@ export function factoryEndWarning(member: FactoryMember | undefined, removing = 
   return removing
     ? `This session is doing ${what}. Removing it leaves that pipeline with nothing working on it. The session stays in history while the pipeline still works in its worktree.`
     : `This session is doing ${what}. Ending it leaves that pipeline with nothing working on it, so choose below what happens to the outcome.`
+}
+/** The outside agent at work in a session: the one controlling its Factory outcome, else the one that last sent it an
+ *  instruction. `client` is the app it connected as. Undefined when no outside agent is. */
+export function sessionAgent(member: FactoryMember | undefined, session: { drivenBy?: string; drivenByClient?: string }): { name: string; client?: string } | undefined {
+  if (member?.controller) return { name: member.controller, client: member.controllerClient }
+  return session.drivenBy ? { name: session.drivenBy, client: session.drivenByClient } : undefined
 }
 /** "Factory · Plan 1 of 8", or "Factory" for a session with no stages. */
 export function factoryBadge(member: FactoryMember): string {

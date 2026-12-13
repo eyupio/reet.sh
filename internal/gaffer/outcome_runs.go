@@ -987,7 +987,7 @@ func (s *Service) outcomeView(o store.GafferOutcome) store.GafferOutcome {
 	if o.ControllerID != 0 {
 		o.ControllerName = "Your agent"
 		if c, err := s.store.MCPConnectionFor(o.OwnerID, o.ControllerID); err == nil {
-			o.ControllerName = c.Name
+			o.ControllerName, o.ControllerClient = c.Name, c.LastClient
 		}
 	}
 	for i := range o.Sessions {

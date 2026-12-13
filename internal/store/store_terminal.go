@@ -397,6 +397,11 @@ type TerminalSession struct {
 	// OnDesk marks a session held in a desk pane. The listing carries it so Home, Sessions and the session panel can
 	// leave it out without a second read of the desks, which may fail; the Desk page still reads every session.
 	OnDesk bool `json:"onDesk,omitempty"`
+	// DrivenBy is the name of the MCP connection that last sent this session an instruction, and DrivenByClient the
+	// app it last connected as. Only the listing fills them, so Home and the session lists can say an outside agent is
+	// at work in a session that is not part of a Factory pipeline.
+	DrivenBy       string `json:"drivenBy,omitempty"`
+	DrivenByClient string `json:"drivenByClient,omitempty"`
 	// PromptExcerpt is the first 300 characters of the opening prompt and
 	// PromptMore says there was more. The listing carries only this much, because
 	// it goes to every open tab and rides the event stream; the whole prompt (at
@@ -585,7 +590,20 @@ const listingHideFactorySessions = ` AND (terminal_sessions.id=? OR NOT (
 // A non-empty include keeps that one session, for a direct link to an archived
 // or deleted outcome's session.
 func (s *Store) TerminalSessionsForListing(uid int64, include string) ([]TerminalSession, error) {
-	return s.terminalSessionsFor(uid, listingHideFactorySessions, include)
+	out, err := s.terminalSessionsFor(uid, listingHideFactorySessions, include)
+	if err != nil || len(out) == 0 {
+		return out, err
+	}
+	drivers, err := s.mcpDriversFor(uid)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if d, ok := drivers[out[i].ID]; ok {
+			out[i].DrivenBy, out[i].DrivenByClient = d.name, d.client
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) terminalSessionsFor(uid int64, filter string, extra ...any) ([]TerminalSession, error) {

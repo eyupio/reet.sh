@@ -111,7 +111,7 @@ async function openOutcome(w,direct=false){
     await w.page.goto(base+'/factory')
     await w.page.getByRole('button',{name:'New Factory outcome',exact:true}).click()
   }
-  await expect(w.page.getByRole('heading',{name:'Factory',exact:true,level:1})).toBeVisible()
+  await expect(w.page.getByRole('heading',{name:'New Factory outcome',exact:true,level:1})).toBeVisible()
   return {floor:w.page.locator('[data-floor]'),outcome:w.page.getByRole('dialog',{name:'New Factory outcome',exact:true})}
 }
 const watch=(w,box)=>w.page.on('request',r=>{
@@ -219,7 +219,7 @@ try {
       // The plan is the typed objective and the project's name, nothing else.
       const plan=outcome.getByRole('list',{name:'Planned sessions',exact:true})
       await expect(plan.getByRole('listitem')).toHaveCount(2)
-      await expect(steps.locator('[aria-current="step"]')).toHaveText('2Plan')
+      await expect(steps.locator('[aria-current="step"]')).toHaveText('2Pipeline')
       expect(f.box.plans).toEqual([{revision:4,objective,project:'billing',sessions:3}])
       await expect(outcome.getByText('Two independent halves: the endpoint, then the button.',{exact:true})).toBeVisible()
       await expect(outcome.getByRole('textbox',{name:'Pipeline 1 title',exact:true})).toHaveValue('Export API')
@@ -262,7 +262,7 @@ try {
       await mine.getByRole('button',{name:'Add a part to Review in pipeline 2',exact:true}).click()
       await expect(mine.getByRole('group',{name:/^Part \d of Review in pipeline 2$/})).toHaveCount(3)
       await expect(outcome.getByRole('status').filter({hasText:'Give every part'})).toHaveText('Give every part of the review stage of “Export button” a name and a brief saying what it does.')
-      await expect(outcome.getByRole('button',{name:/^Approve and start/})).toBeDisabled()
+      await expect(outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/})).toBeDisabled()
       await mine.getByRole('button',{name:'Do Review in pipeline 2 as one stage',exact:true}).click()
       await expect(mine).toHaveCount(0);await expect(outcome.getByRole('status').filter({hasText:'Give every part'})).toHaveCount(0)
       // The pull request, babysitting and merge are never split.
@@ -279,7 +279,7 @@ try {
       await expect(picks2.getByRole('button',{pressed:true})).toHaveText(['Plan','Code','Review','Test','PR','Babysit'])
       await expect(outcome.getByText('6 stages, each in an agent session of its own.',{exact:true}).first()).toBeVisible()
       await outcome.getByRole('button',{name:'Add a pipeline',exact:true}).click()
-      const approve=outcome.getByRole('button',{name:/^Approve and start/})
+      const approve=outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/})
       await expect(approve).toBeDisabled();await expect(outcome.getByText('Give session 3 a title.',{exact:true})).toBeVisible()
       await outcome.getByRole('textbox',{name:'Pipeline 3 title',exact:true}).fill('Export API')
       await outcome.getByRole('textbox',{name:'Pipeline 3 prompt',exact:true}).fill('Document the export in the README. Raise a pull request. Do not merge.')
@@ -305,7 +305,8 @@ try {
       await expect.poll(()=>f.box.planChecks).toBeGreaterThan(0)
       // No outcome, session, permission grant or follow-up exists until Approve.
       expect(f.box.writes).toEqual([`POST /api/v2/gaffer/providers/${pid}/plan`])
-      await expect(approve).toHaveText('Approve and start 3 pipelines');await approve.click()
+      await expect(approve).toHaveText('Review 3 pipelines');await approve.click()
+      await outcome.getByRole('button',{name:/^Approve and start/}).click()
       // The browser hands the approved plan to the controller once, and from then on only reads its progress.
       // The plan's skills line is a status too while it reads, so name the progress line.
       const progress=outcome.getByRole('status').filter({hasText:/Starting session|not started/})
@@ -410,7 +411,8 @@ try {
       await expect(approvals.getByRole('radio',{name:'YOLO',exact:true})).toBeChecked()
       await expect(outcome.getByText('On YOLO the agents do not wait for you',{exact:false})).toBeVisible()
       await outcome.screenshot({path:`${shots}/gaffer-outcome-yolo-1280-light.png`})
-      await outcome.getByRole('button',{name:'Approve and start 2 pipelines',exact:true}).click()
+      await outcome.getByRole('button',{name:'Review 2 pipelines',exact:true}).click()
+      await outcome.getByRole('button',{name:/^Approve and start/}).click()
       expect(f.box.approved[0]).toMatchObject({tool:'opencode',trust:true,yolo:true,autoReport:true,model:'',autoMerge:true})
       expect(f.box.approved[0].sessions[0].stages.every(stage=>stage.tool==='opencode'&&!stage.effort)).toBe(true)
       await expect(outcome.getByRole('status').filter({hasText:'Starting session'})).toHaveText('Starting session 1 of 2. The controller carries on if you close this.')
@@ -472,13 +474,15 @@ try {
       await expect(outcome.getByRole('alert')).toHaveText('This model did not return a plan. Choose a model that supports tools, or write the plan yourself.')
       await outcome.getByRole('button',{name:'Write the plan myself',exact:true}).click()
       await expect(outcome.getByRole('list',{name:'Planned sessions',exact:true}).getByRole('listitem')).toHaveCount(1)
-      await expect(outcome.getByRole('button',{name:/^Approve and start/})).toBeDisabled()
+      await expect(outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/})).toBeDisabled()
       await outcome.getByRole('textbox',{name:'Pipeline 1 title',exact:true}).fill('Whole export')
       await outcome.getByRole('textbox',{name:'Pipeline 1 prompt',exact:true}).fill('Build the CSV export end to end. Raise a pull request. Do not merge.')
-      await expect(outcome.getByRole('button',{name:'Approve and start 1 pipeline',exact:true})).toBeEnabled()
+      await expect(outcome.getByRole('button',{name:'Review 1 pipeline',exact:true})).toBeEnabled()
       // Back keeps the objective; closing starts nothing.
       await outcome.getByRole('button',{name:'Back',exact:true}).click()
       await expect(outcome.getByRole('textbox',{name:'Outcome',exact:true})).toHaveValue(objective)
+      await expect(outcome.getByRole('button',{name:'Resume pipeline edits'})).toBeVisible()
+      w.page.once('dialog',d=>d.accept())
       await w.page.keyboard.press('Escape');await expect(outcome).toHaveCount(0)
       await expect(w.page.getByRole('button',{name:'New Factory outcome',exact:true})).toBeFocused()
       expect(f.box.writes).toEqual([`POST /api/v2/gaffer/providers/${pid}/plan`]);expect(f.box.approved).toEqual([]);expect(w.errors).toEqual([])
@@ -566,6 +570,7 @@ try {
       await expect(outcome.getByText('outcome.png',{exact:true})).toBeVisible()
       expect(f.box.uploads).toBe(0)
       f.box.uploadFails=true
+      await outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/}).click()
       await outcome.getByRole('button',{name:/^Approve and start/}).click()
       await expect(outcome.getByRole('alert')).toHaveText('The image could not be uploaded.')
       expect(f.box.approved).toEqual([])
@@ -573,10 +578,11 @@ try {
       // While the image uploads the plan is being saved, so the crew cannot be changed under what was approved.
       let release;const held=new Promise(done=>release=done),send=f.routes['/api/v2/machines/a1/uploads']
       f.routes['/api/v2/machines/a1/uploads']=async request=>{await held;return send(request)}
+      await outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/}).click()
       await outcome.getByRole('button',{name:/^Approve and start/}).click()
       await expect(outcome.getByRole('button',{name:'Saving the plan…',exact:true})).toBeDisabled()
-      await outcome.locator('details.crew summary').click()
-      for(const name of ['Heavy agent','Heavy model','Heavy effort','Heavy backup agent'])await expect(outcome.getByRole('combobox',{name,exact:true})).toBeDisabled()
+      await expect(outcome.getByRole('button',{name:'Back to pipeline'})).toBeDisabled()
+      await expect(outcome.locator('details.crew')).toBeHidden()
       release()
       await expect(outcome.getByRole('button',{name:'Close and let it run',exact:true})).toBeVisible({timeout:20000})
       expect(f.box.uploads).toBe(2)
@@ -621,7 +627,7 @@ try {
       await confirm.getByRole('button',{name:'Decline proposal',exact:true}).click()
       await expect(outcome.getByText('Proposal declined. Nothing was started.',{exact:false})).toBeVisible()
       await expect(outcome.getByRole('list',{name:'Planned sessions',exact:true})).toHaveCount(0)
-      await expect(outcome.getByRole('button',{name:/^Approve and start/})).toHaveCount(0)
+      await expect(outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/})).toHaveCount(0)
       await expect(outcome.getByRole('textbox',{name:'Reply to Gaffer',exact:true})).toBeVisible()
       expect(f.box.writes).toEqual([`POST /api/v2/gaffer/providers/${pid}/plan`,`POST /api/v2/gaffer/providers/${pid}/plan`])
       expect(f.box.approved).toEqual([])
@@ -729,6 +735,7 @@ try {
       await expect(outcome.getByText('All 8 attached images travel with every pipeline this outcome starts.',{exact:true})).toBeVisible()
       // The second upload fails; the other seven are attached and carried.
       f.box.uploadFailAt=2
+      await outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/}).click()
       await outcome.getByRole('button',{name:/^Approve and start/}).click()
       await expect(outcome.getByRole('button',{name:'Close and let it run',exact:true})).toBeVisible({timeout:20000})
       expect(f.box.approved[0].images).toHaveLength(7)
@@ -756,12 +763,15 @@ try {
       await outcome.getByRole('button',{name:'Write the plan myself',exact:true}).click()
       await outcome.getByRole('textbox',{name:'Pipeline 1 title',exact:true}).fill('Whole export')
       await outcome.getByRole('textbox',{name:'Pipeline 1 prompt',exact:true}).fill('Build the CSV export end to end. Raise a pull request. Do not merge.')
-      const approve=outcome.getByRole('button',{name:'Approve and start 1 pipeline',exact:true})
+      const approve=outcome.getByRole('button',{name:'Review 1 pipeline',exact:true})
       await approve.click()
+      await outcome.getByRole('button',{name:/^Approve and start/}).click()
       await expect(outcome.getByRole('alert')).toHaveText('Reet could not be reached. It may not have arrived. Trying again is safe: it starts once.')
       await approve.click()
+      await outcome.getByRole('button',{name:/^Approve and start/}).click()
       await expect(outcome.getByRole('alert')).toHaveText('That plan was refused.')
       await approve.click()
+      await outcome.getByRole('button',{name:/^Approve and start/}).click()
       await expect(outcome.getByRole('button',{name:'Close and let it run',exact:true})).toBeVisible({timeout:20000})
       expect(sent).toHaveLength(3)
       for(const id of sent)expect(id).toMatch(/^[0-9a-f]{32}$/)
@@ -791,7 +801,7 @@ try {
       await outcome.getByRole('button',{name:'Write the plan myself',exact:true}).click()
       await outcome.getByRole('textbox',{name:'Pipeline 1 title',exact:true}).fill('Whole export')
       await outcome.getByRole('textbox',{name:'Pipeline 1 prompt',exact:true}).fill('Build the export and raise a pull request. Do not merge.')
-      return {f,w,outcome,row:kind=>outcome.locator(`.stage-tier[data-stage="${kind}"]`),summary:outcome.locator('p.launch'),causes:outcome.locator('section.readiness li'),approve:outcome.getByRole('button',{name:/^Approve and start/})}
+      return {f,w,outcome,row:kind=>outcome.locator(`.stage-tier[data-stage="${kind}"]`),summary:outcome.locator('p.launch'),causes:outcome.locator('section.readiness li'),approve:outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/})}
     }
     // The backups fold away: open one for reading unless it already is.
     const unfold=async details=>{if(!(await details.evaluate(el=>el.open)))await details.locator('summary').click();return details.locator('li')}
@@ -940,6 +950,7 @@ try {
           for(const [at,text] of shown.entries())await expect(lines.nth(at)).toContainText(text)
           await expect(row('review')).not.toContainText('xhigh')
           await approve.click()
+          await w.page.getByRole('button',{name:/^Approve and start/}).click()
           await expect.poll(()=>f.box.approved.length).toBe(1)
           const review=f.box.approved[0].sessions[0].stages.find(stage=>stage.kind==='review')
           expect({backup:review.backup,moreBackups:review.moreBackups}).toEqual({backup:undefined,moreBackups:undefined,...sent})
@@ -958,6 +969,7 @@ try {
           await expect(review).toContainText('Look at')
           await expect(approve).toBeEnabled()
           await approve.click()
+          await w.page.getByRole('button',{name:/^Approve and start/}).click()
           await expect.poll(()=>f.box.approved.length).toBe(1)
           expect(f.box.approved[0].sessions[0].stages.find(stage=>stage.kind==='review').effort).toBeUndefined()
         }finally{await w.context.close()}

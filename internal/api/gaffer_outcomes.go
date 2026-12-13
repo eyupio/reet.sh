@@ -118,6 +118,7 @@ func (s *server) gafferOutcomeHistory(w http.ResponseWriter, r *http.Request) {
 
 // outcomeRequest is the body of the create route and of the plan check.
 type outcomeRequest struct {
+	Manager *managerReview `json:"managerReview,omitempty"`
 	gaffer.OutcomeInput
 	Pathway string `json:"pathway"`
 }
@@ -161,6 +162,10 @@ func (s *server) outcomePlan(w http.ResponseWriter, r *http.Request, replay bool
 		return in, false
 	}
 	s.resolveStageSkills(s.uid(r), in.Objective, in.Sessions, s.outcomeWhere(s.uid(r), in.ProjectID, in.Tool))
+	if err := s.checkManagerReview(s.uid(r), &in, replay); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return in, false
+	}
 	return in, true
 }
 
@@ -219,7 +224,11 @@ func (s *server) gafferOutcomeCheck(w http.ResponseWriter, r *http.Request) {
 		out = append(out, row)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"pipelines": out})
+	result := map[string]any{"pipelines": out}
+	if in.Manager != nil {
+		result["reviewRevision"] = in.Manager.Revision
+	}
+	writeJSON(w, 200, result)
 }
 
 // outcomeRevision reads the {"revision"} body that stop, stop following, archive

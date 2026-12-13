@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,6 +71,7 @@ func TestCoreAddOneEnrolmentEndToEnd(t *testing.T) {
 	}
 	base := ""
 	skills := map[string]string{}
+	bundles := map[string]string{}
 	for _, name := range []string{"helper", "occupied", "stale", "blocked", "batch-first", "batch-occupied", "batch-last", "batch-local"} {
 		files := []skillbundle.ContentFile{
 			{Path: "SKILL.md", Data: []byte("---\nname: " + name + "\ndescription: Fixture skill.\n---\nA test.\n")},
@@ -82,6 +84,7 @@ func TestCoreAddOneEnrolmentEndToEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		skills[name] = saved.Revision.ManifestDigest
+		bundles[name] = saved.Bundle.ID
 	}
 	core, err := st.CoreSkillsFor(uid)
 	if err != nil || len(core.Options) != len(skills) {
@@ -237,6 +240,98 @@ func TestCoreAddOneEnrolmentEndToEnd(t *testing.T) {
 		t.Fatal("local edit changed")
 	}
 
+	// Pin a second revision in the same bundle. Reet may update only the
+	// machine with a confirmed prior install, and only the exact old files.
+	var helper store.CoreSkillOption
+	for _, opt := range core.Options {
+		if opt.Name == "helper" {
+			helper = opt
+		}
+	}
+	nextBody := "---\nname: helper\ndescription: Fixture skill.\n---\nUpdated.\n"
+	next, err := st.SaveLibraryContentFor(uid, bundles[helper.Name], store.PrivateSkillWrite{
+		RequestID: "core_update_helper_2", ExpectedBase: &helper.Head, Name: helper.Name,
+		Files: []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte(nextBody)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range pins {
+		if pins[i].Item == helper.Item {
+			pins[i].Revision = next.Revision.ID
+		}
+	}
+	if err := st.SetCoreSkillsFor(uid, 1, pins); err != nil {
+		t.Fatal(err)
+	}
+	update := func(wantStatus int) store.CoreAddBatchReceipt {
+		t.Helper()
+		view, err := st.CompareSharedSkillFilesFor(uid, cb.ID, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantAction := "update"
+		if wantStatus == 409 {
+			wantAction = "review"
+		}
+		for _, e := range view.Core.Entries {
+			if e.Name == "helper" && (e.Action != wantAction || wantStatus == 202 && e.FromRevision != helper.Head) {
+				t.Fatalf("unexpected update preview: %+v", e)
+			}
+		}
+		raw, _ := json.Marshal(map[string]any{"agentId": cb.ID, "version": view.Core.Version, "reportedAt": view.ReportedAt,
+			"choices": []store.CoreAddChoice{{Name: "helper", Revision: next.Revision.ID, FromRevision: helper.Head}}})
+		code, body := agentTestRequest(t, srv.URL, "POST", "/api/v2/sync/skills/core-add", string(raw))
+		if code != wantStatus {
+			t.Fatalf("update request: %d / %s; want %d", code, body, wantStatus)
+		}
+		var out store.CoreAddBatchReceipt
+		if wantStatus == 202 && json.Unmarshal([]byte(body), &out) != nil {
+			t.Fatal(body)
+		}
+		return out
+	}
+	update(202)
+	if id, err := st.NextCoreAddFor(uid, cb.ID, time.Now(), false); err != nil || id != "" {
+		t.Fatal("old connector was offered a replacement", id, err)
+	}
+	target := filepath.Join(b.skills(), "helper")
+	originalBytes, err := os.ReadFile(filepath.Join(target, "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(originalBytes), "A test.", "Local edit after approval.", 1)
+	if err := os.WriteFile(filepath.Join(target, "SKILL.md"), []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cycle(b, cb)
+	receipt(cb.ID, "local-changed")
+	if data, _ := os.ReadFile(filepath.Join(target, "SKILL.md")); string(data) != edited {
+		t.Fatal("late edit was overwritten")
+	}
+	cycle(b, cb)
+	update(409)
+	if err := os.WriteFile(filepath.Join(target, "SKILL.md"), originalBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cycle(b, cb)
+	confirmed := update(202)
+	cycle(a, ca)
+	receipt(cb.ID, "waiting")
+	cycle(b, cb)
+	receipt(cb.ID, "updated")
+	backup := filepath.Join(b.skills(), ".reet-core-backups", confirmed.ID, "previous")
+	for folder, digest := range map[string]string{target: next.Revision.ManifestDigest, backup: skills["helper"]} {
+		got, err := skillbundle.Scan(folder, skillbundle.Limits{})
+		if err != nil || got.Digest != digest {
+			t.Fatalf("wrong installed or saved files %s: %+v / %v", folder, got, err)
+		}
+	}
+	if a.present(t, "helper") {
+		t.Fatal("update touched a different enrolment")
+	}
+	cycle(b, cb)
+
 	request(cb.ID, "blocked", false, 202)
 	cb.AllowApply = false
 	if err := writePrivate(b.config, cb); err != nil {
@@ -248,7 +343,7 @@ func TestCoreAddOneEnrolmentEndToEnd(t *testing.T) {
 		t.Fatal("wrote without local consent")
 	}
 	request(cb.ID, "stale", false, 202)
-	if err = st.SetCoreSkillsFor(uid, 1, nil); err != nil {
+	if err = st.SetCoreSkillsFor(uid, 2, nil); err != nil {
 		t.Fatal(err)
 	}
 	cycle(b, cb)

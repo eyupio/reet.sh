@@ -125,6 +125,52 @@ func compareSharedSkillFiles(tx *sql.Tx, uid int64, agent string, at time.Time, 
 					e.Action = "leave"
 				}
 			}
+			if mode == SkillPolicyCore && (access == "legacy" || access == "inventory-only") {
+				if err := coreUpdateEntries(tx, uid, agent, want, observed, out.Core.Entries); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func coreUpdateEntries(tx *sql.Tx, uid int64, agent string, want []DesiredSkill, observed []contentobs.Skill, entries []FirstSkillSyncEntry) error {
+	rows, err := tx.Query(`SELECT i.name,i.revision,r.bundle_id,r.manifest_digest
+        FROM skill_core_installs i JOIN private_skill_revisions r ON r.user_id=i.user_id AND r.id=i.revision
+        WHERE i.user_id=? AND i.agent_id=?`, uid, agent)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	installed := map[string]DesiredSkill{}
+	for rows.Next() {
+		var d DesiredSkill
+		if err := rows.Scan(&d.Name, &d.Revision, &d.Bundle, &d.Digest); err != nil {
+			return err
+		}
+		installed[d.Name] = d
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	states := map[string]string{}
+	previous := make([]DesiredSkill, 0, len(installed))
+	for _, d := range installed {
+		previous = append(previous, d)
+	}
+	for _, m := range compareSharedSkills(previous, observed) {
+		states[m.Name] = m.State
+	}
+	byName := map[string]DesiredSkill{}
+	for _, d := range want {
+		byName[d.Name] = d
+	}
+	for i := range entries {
+		e := &entries[i]
+		d, old := byName[e.Name], installed[e.Name]
+		if e.Action == "review" && e.Path != "" && d.Bundle != "" && d.Bundle == old.Bundle && states[e.Name] == "match" {
+			e.Action, e.FromRevision, e.fromDigest = "update", old.Revision, old.Digest
 		}
 	}
 	return nil

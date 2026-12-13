@@ -37,7 +37,7 @@ func TestCoreAddMigrationKeepsReceiptsWithoutReplayingWork(t *testing.T) {
 		if err != nil || got == nil || len(got.Items) != 1 || got.State != want {
 			t.Fatalf("receipt %d: %+v / %v", i, got, err)
 		}
-		id, err := s.NextCoreAddFor(uid, agents[i], now)
+		id, err := s.NextCoreAddFor(uid, agents[i], now, false)
 		if err != nil || id != "" {
 			t.Fatalf("an earlier grant was replayed: %q / %v", id, err)
 		}

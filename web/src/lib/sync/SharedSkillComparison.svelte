@@ -4,7 +4,7 @@
   import { agoLabel } from '../time'
 
   type SharedSkillMatchState = 'match' | 'different' | 'missing' | 'local' | 'unknown'
-  type PreviewAction = 'candidate' | 'leave' | 'match' | 'review'
+  type PreviewAction = 'candidate' | 'leave' | 'match' | 'review' | 'update'
   const accessDetails = {
     'scan-only': 'Scan-only. The machine last reported that file writes are off.',
     legacy: 'This machine last reported no sync block. This preview does not change its current sync.',
@@ -18,9 +18,10 @@
     'inventory-only': 'Inventory only. Permission to write has not been verified.',
   }
   const previewLabels: Record<PreviewAction, string> = {
-    candidate: 'Could add', leave: 'Leave alone', match: 'Already matches', review: 'Needs review',
+    candidate: 'Could add', leave: 'Leave alone', match: 'Already matches', review: 'Needs review', update: 'Update available',
   }
-  type Entry = { name: string; action: PreviewAction; path?: string; revision?: string }
+  type Choice = { name: string; revision: string; fromRevision?: string }
+  type Entry = { name: string; action: PreviewAction; path?: string; revision?: string; fromRevision?: string }
   type SharedSkillComparison = {
     state: 'compared' | 'not_reported' | 'incomplete' | 'stale' | 'paused'
     reportedAt?: number
@@ -56,10 +57,10 @@
   const preview = $derived(comparison?.preview)
   const core = $derived(comparison?.core)
   const ordered = (entries: Entry[]) => [...entries].sort((a, b) => Number(a.action !== 'review') - Number(b.action !== 'review'))
-  const counts = $derived(core ? (['review', 'candidate', 'match', 'leave'] as const)
+  const counts = $derived(core ? (['review', 'update', 'candidate', 'match', 'leave'] as const)
     .map(action => ({ label: previewLabels[action], count: core.entries.filter(e => e.action === action).length }))
     .filter(row => row.count > 0) : [])
-  type ReceiptItem = { id: string; name: string; revision: string; state: string }
+  type ReceiptItem = Choice & { id: string; state: string }
   type Receipt = ReceiptItem & { items?: ReceiptItem[] }
   const batchLimit = 8
   const receiptText: Record<string, string> = {
@@ -73,17 +74,38 @@
     expired: 'Not added. The request expired before the machine took it.',
     unconfirmed: 'No receipt from the machine. Check the folder before trying again.',
   }
+  const updateText: Record<string, string> = {
+    waiting: 'Waiting for this machine. Its connector must support reviewed updates.',
+    claimed: 'Checking the installed files before updating.',
+    updated: 'Updated. The previous folder is still on this machine.',
+    'local-changed': 'Not updated. The local copy changed and was left alone.',
+    occupied: 'Not updated. Another file or folder took its place.',
+    'check-backup': 'Update not confirmed. Check the skill folder and local backup before retrying.',
+    blocked: 'Not updated. The preview or machine permissions changed.',
+    changed: 'Not updated. Refresh the comparison and review again.',
+    failed: 'The update could not be safely completed.',
+    expired: 'Not updated. The machine did not pick up the request in time.',
+    unconfirmed: 'No receipt from the machine. Check the skill folder and local backup before retrying.',
+  }
   let receipt = $state<Receipt | null>()
   let receiptStatus = $state<HTMLDivElement>()
   let receiptCheckFailed = $state(false)
-  let chosen = $state<{ name: string; revision: string }[]>([])
+  let chosen = $state<Choice[]>([])
+  let reviewing = $state<Entry>()
+  let updateHeading = $state<HTMLHeadingElement>()
+  let reviewTrigger: HTMLButtonElement | undefined
+  let keptLocal = $state('')
   let needsRefresh = $state(false)
   let sending = $state(false)
   let sendError = $state('')
   const activeReceipt = $derived(receipt?.state === 'waiting' || receipt?.state === 'claimed')
   const candidates = $derived(core?.entries.filter(e => e.action === 'candidate') ?? [])
-  const leftOut = $derived(core?.entries.filter(e => e.action !== 'candidate') ?? [])
+  const updates = $derived(core?.entries.filter(e => e.action === 'update') ?? [])
+  const canUpdate = $derived(canWrite && mode === 'follow-core' && comparison?.state === 'compared' && !!comparison.reportedAt)
+  const leftOut = $derived(core?.entries.filter(e => e.action !== 'candidate' && (e.action !== 'update' || !canUpdate)) ?? [])
   const receiptItems = $derived(receipt?.items ?? (receipt ? [receipt] : []))
+  const updateReceipt = $derived(receiptItems.find(item => !!item.fromRevision))
+  const showBackup = $derived(updateReceipt && ['updated', 'check-backup', 'unconfirmed'].includes(updateReceipt.state))
   const added = $derived(receiptItems.filter(item => item.state === 'added').length)
   const waiting = $derived(receiptItems.filter(item => item.state === 'waiting' || item.state === 'claimed').length)
   const unknown = $derived(receiptItems.filter(item => item.state === 'unconfirmed').length)
@@ -102,14 +124,45 @@
   }
   function refreshReview() {
     chosen = []
+    reviewing = undefined
+    keptLocal = ''
     needsRefresh = false
     sendError = ''
     refresh++
   }
-  async function submitAdd() {
-    if (!canAdd || !chosen.length || !core || sending || activeReceipt || needsRefresh) return
-    const choices = candidates.filter(isChosen).map(e => ({ name: e.name, revision: e.revision }))
-    if (choices.length !== chosen.length) return
+  async function reviewUpdate(skill: Entry, trigger: HTMLButtonElement) {
+    if (sending || activeReceipt || needsRefresh) return
+    if (reviewing?.name === skill.name) {
+      reviewing = undefined
+      return
+    }
+    reviewTrigger = trigger
+    reviewing = skill
+    keptLocal = ''
+    sendError = ''
+    await tick()
+    updateHeading?.focus()
+  }
+  async function keepLocal() {
+    keptLocal = reviewing?.name ?? ''
+    reviewing = undefined
+    await tick()
+    reviewTrigger?.focus()
+  }
+  function submitAdd() {
+    if (!canAdd || !chosen.length || reviewing) return
+    const choices = candidates.filter(isChosen).filter(e => !!e.revision).map(e => ({ name: e.name, revision: e.revision! }))
+    if (choices.length === chosen.length) void submitChange(choices)
+  }
+  function submitUpdate() {
+    if (!canUpdate || !reviewing?.fromRevision || !reviewing.revision) return
+    const {name, revision, fromRevision} = reviewing
+    if (updates.some(e => e.name === name && e.revision === revision && e.fromRevision === fromRevision)) {
+      void submitChange([{name, revision, fromRevision}])
+    }
+  }
+  async function submitChange(choices: Choice[]) {
+    if (!core || sending || activeReceipt || needsRefresh) return
     sending = true
     sendError = ''
     try {
@@ -118,11 +171,12 @@
           version: core.version, reportedAt: comparison?.reportedAt }),
       })).json()
       chosen = []
+      reviewing = undefined
       await tick()
       receiptStatus?.focus()
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) needsRefresh = true
-      sendError = error instanceof Error ? error.message : 'Could not request these additions. Refresh the comparison.'
+      sendError = error instanceof Error ? error.message : 'Could not request this change. Refresh the comparison.'
     } finally {
       sending = false
     }
@@ -137,7 +191,7 @@
       try {
         const result = await (await req(`/api/v2/sync/skills/core-add?agentId=${encodeURIComponent(id)}`, { signal: abort.signal }, true)).json()
         if (!abort.signal.aborted) {
-          if (keepChecking && (result?.state === 'added' || result?.state === 'finished')) refreshReview()
+          if (keepChecking && (['added', 'finished', 'updated', 'local-changed', 'check-backup', 'changed'].includes(result?.state))) refreshReview()
           receipt = result
           receiptCheckFailed = false
         }
@@ -164,11 +218,11 @@
   })
 </script>
 
-{#snippet skillInfo(skill: Entry)}
+{#snippet skillInfo(skill: Entry, showRevision = true)}
   <span class="skill-info">
     <strong>{skill.name}</strong>
     {#if skill.path}<code>{skill.path}</code>{/if}
-    {#if skill.revision}<span>Revision <code>{skill.revision}</code></span>{/if}
+    {#if showRevision && skill.revision}<span>Revision <code>{skill.revision}</code></span>{/if}
   </span>
 {/snippet}
 
@@ -203,6 +257,15 @@
       <p>{mode === 'follow-core' ? 'This machine is set to Follow Core.' : 'This machine is not set to Follow Core.'} Saving the mode does not change files.</p>
       {#if receipt}
         <div class="core-add" tabindex="-1" bind:this={receiptStatus}>
+          {#if updateReceipt}
+            <h5>Latest update on {preview.machine}</h5>
+            <p><strong>{updateReceipt.name}</strong> · <code>{updateReceipt.revision}</code></p>
+            <p role="status" class="receipt-summary">{updateText[updateReceipt.state] ?? 'No confirmed result yet.'}</p>
+            {#if showBackup}
+              <p>{updateReceipt.state === 'updated' ? 'Previous folder' : 'Check for the previous folder'}: <code>{preview.folder}/.reet-core-backups/{updateReceipt.id}/previous</code></p>
+            {/if}
+            {#if receiptCheckFailed}<p>Could not refresh this result. Showing the last known status.</p>{/if}
+          {:else}
           <h5>Latest additions on {preview.machine}</h5>
           <p role="status" class="receipt-summary">
             {added} added · {skipped} not added{waiting ? ` · ${waiting} pending` : ''}{unknown ? ` · ${unknown} unconfirmed` : ''}
@@ -216,9 +279,10 @@
               </li>
             {/each}
           </ul>
+          {/if}
         </div>
       {/if}
-      {#if receiptCheckFailed && !receipt}<p>Could not check for earlier additions.</p>{/if}
+      {#if receiptCheckFailed && !receipt}<p>Could not check for earlier Core changes.</p>{/if}
       {#if core.count === 0}
         <p>Core is empty. <a href="/skills?core=1">Choose Core skills</a>.</p>
       {:else}
@@ -232,6 +296,39 @@
               {#each counts as row (row.label)}<li><strong>{row.count}</strong> {row.label.toLowerCase()}</li>{/each}
             </ul>
           {/if}
+          {#if canUpdate && updates.length && !activeReceipt}
+            <div class="core-add">
+              <h5>Updates you can review</h5>
+              <p>Only copies that still match what Reet installed can be updated.</p>
+              <ul class="plan-entries" aria-label="Core updates">
+                {#each updates as skill (skill.name)}
+                  <li>
+                    {@render skillInfo(skill, false)}
+                    <button type="button" class="review-link" disabled={sending || needsRefresh} aria-expanded={reviewing?.name === skill.name}
+                      aria-label={`${reviewing?.name === skill.name ? 'Close review' : 'Review update'} for ${skill.name}`}
+                      onclick={event => void reviewUpdate(skill, event.currentTarget)}>{reviewing?.name === skill.name ? 'Close review' : 'Review update'}</button>
+                    {#if reviewing?.name === skill.name}
+                      <form class="update-review" onsubmit={event => { event.preventDefault(); submitUpdate() }}>
+                        <h5 tabindex="-1" bind:this={updateHeading}>Update {skill.name} on {preview.machine}</h5>
+                        <dl>
+                          <div><dt>Last installed by Reet</dt><dd><code>{skill.fromRevision}</code></dd></div>
+                          <div><dt>Pinned in Core</dt><dd><code>{skill.revision}</code></dd></div>
+                        </dl>
+                        <p>Reet rechecks for local edits and keeps the previous folder before installing. Only files in the pinned revision will be active.</p>
+                        <div class="update-buttons">
+                          <button class="btn primary" type="submit" disabled={sending || needsRefresh}>{sending ? 'Confirming…' : 'Confirm update'}</button>
+                          <button class="btn" type="button" disabled={sending} onclick={() => void keepLocal()}>Keep local</button>
+                        </div>
+                        {#if sendError}<p role="alert">{sendError}</p>{/if}
+                        {#if needsRefresh}<button type="button" onclick={refreshReview}>Refresh and review again</button>{/if}
+                      </form>
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+              {#if keptLocal}<p role="status">{keptLocal} left unchanged.</p>{/if}
+            </div>
+          {/if}
           {#if canAdd && !activeReceipt}
             <form class="core-add" onsubmit={event => { event.preventDefault(); void submitAdd() }}>
               <fieldset>
@@ -242,11 +339,11 @@
               <div class="batch-actions">
                 <p role="status"><strong>{chosen.length} selected</strong> · up to {batchLimit} per batch</p>
                 <p>On <strong>{preview.machine}</strong> only. Requires local skill writes. No replacements, removals or automatic updates.</p>
-                <button class="btn primary" disabled={!chosen.length || sending || needsRefresh} type="submit">
+                <button class="btn primary" disabled={!chosen.length || sending || needsRefresh || !!reviewing} type="submit">
                   {sending ? 'Confirming…' : chosen.length ? `Confirm ${chosen.length} ${chosen.length === 1 ? 'addition' : 'additions'}` : 'Confirm additions'}
                 </button>
-                {#if sendError}<p role="alert">{sendError}</p>{/if}
-                {#if needsRefresh}<button type="button" onclick={refreshReview}>Refresh and review again</button>{/if}
+                {#if sendError && !reviewing}<p role="alert">{sendError}</p>{/if}
+                {#if needsRefresh && !reviewing}<button type="button" onclick={refreshReview}>Refresh and review again</button>{/if}
               </div>
             </form>
             {#if leftOut.length}
@@ -256,7 +353,7 @@
               </details>
             {/if}
           {:else}
-            {@render entries(core.entries, 'Core skill actions')}
+            {@render entries(canUpdate && !activeReceipt ? core.entries.filter(e => e.action !== 'update') : core.entries, 'Core skill actions')}
           {/if}
         {/if}
       {/if}
@@ -328,6 +425,12 @@
   .receipt-detail { max-width: 24ch; }
   @media (max-width: 650px) { .receipt-detail { max-width: none; } }
   .core-add .btn { justify-self: start; text-decoration: none; min-height: 44px; padding-inline: 12px; }
+  .review-link { justify-self: start; min-height: 44px; }
+  .update-review { grid-column: 1 / -1; display: grid; gap: 10px; padding: 12px 0 4px; }
+  .update-review dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: 8px 16px; margin: 0; }
+  .update-review dt { color: var(--ink); font-weight: 600; }
+  .update-review dd { margin: 2px 0 0; }
+  .update-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
   .totals { display: flex; flex-wrap: wrap; gap: 4px 14px; border-bottom: 1px solid var(--line); padding-bottom: 5px; list-style: none; margin: 2px 0; padding-inline: 0; }
   .totals strong { font-variant-numeric: tabular-nums; }
   @media (pointer: coarse) { .core-preview a { display: inline-flex; min-height: 44px; align-items: center; } }

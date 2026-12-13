@@ -18,10 +18,12 @@ type FirstSkillSyncPreview struct {
 }
 
 type FirstSkillSyncEntry struct {
-	Name     string `json:"name"`
-	Action   string `json:"action"`
-	Path     string `json:"path,omitempty"`
-	Revision string `json:"revision,omitempty"`
+	Name         string `json:"name"`
+	Action       string `json:"action"`
+	Path         string `json:"path,omitempty"`
+	Revision     string `json:"revision,omitempty"`
+	FromRevision string `json:"fromRevision,omitempty"`
+	fromDigest   string
 }
 
 func skillPreviewAccess(at time.Time, lastSeen int64, paused bool, protocol int, hasReport bool, blocked string) string {

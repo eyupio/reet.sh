@@ -59,7 +59,7 @@ func (s *server) requestCoreAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Choices == nil && in.Name != "" {
 		in.Choices = []store.CoreAddChoice{in.CoreAddChoice}
-	} else if in.Name != "" || in.Revision != "" {
+	} else if in.Name != "" || in.Revision != "" || in.FromRevision != "" {
 		writeErr(w, 400, "Choose either one skill or a list of skills.")
 		return
 	}
@@ -100,7 +100,7 @@ func (s *server) claimCoreAdd(w http.ResponseWriter, r *http.Request) {
 	if !decodeAgentJSON(w, r, 1024, &in, "Invalid addition request.") {
 		return
 	}
-	out, err := s.st.ClaimCoreAddFor(s.uid(r), a.ID, in.ID, time.Now())
+	out, err := s.st.ClaimCoreAddFor(s.uid(r), a.ID, in.ID, time.Now(), r.Header.Get("X-Reet-Core-Update") == "1")
 	if err != nil {
 		writeErr(w, 500, "Could not read the approved skill copy.")
 		return

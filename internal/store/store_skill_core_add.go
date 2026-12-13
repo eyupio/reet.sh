@@ -10,8 +10,8 @@ import (
 	"github.com/eyupio/reet.sh/internal/skillbackup"
 )
 
-var ErrCoreAddChanged = errors.New("The preview changed or this machine cannot add Core skills. Refresh its review.")
-var ErrCoreAddBusy = errors.New("This machine already has Core additions in progress.")
+var ErrCoreAddChanged = errors.New("The preview changed or this machine cannot make this Core change. Refresh its review.")
+var ErrCoreAddBusy = errors.New("This machine already has a Core change in progress.")
 
 const (
 	MaxCoreAddBatch    = 8
@@ -21,8 +21,9 @@ const (
 )
 
 type CoreAddChoice struct {
-	Name     string `json:"name"`
-	Revision string `json:"revision"`
+	Name         string `json:"name"`
+	Revision     string `json:"revision"`
+	FromRevision string `json:"fromRevision,omitempty"`
 }
 
 type CoreAddBatchRequest struct {
@@ -32,17 +33,19 @@ type CoreAddBatchRequest struct {
 }
 
 type CoreAddReceipt struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Revision  string `json:"revision"`
-	State     string `json:"state"`
-	ExpiresAt int64  `json:"expiresAt"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Revision     string `json:"revision"`
+	FromRevision string `json:"fromRevision,omitempty"`
+	State        string `json:"state"`
+	ExpiresAt    int64  `json:"expiresAt"`
 }
 
 type CoreAddGrant struct {
-	ID        string           `json:"id"`
-	ExpiresAt int64            `json:"expiresAt"`
-	Copy      skillbackup.Copy `json:"copy"`
+	ID         string           `json:"id"`
+	ExpiresAt  int64            `json:"expiresAt"`
+	Copy       skillbackup.Copy `json:"copy"`
+	FromDigest string           `json:"fromDigest,omitempty"`
 }
 
 type CoreAddBatchReceipt struct {
@@ -76,18 +79,40 @@ func (s *Store) migrateCoreAdds() error {
 		)`); err != nil {
 			return err
 		}
-		var exists bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='skill_core_adds')`).Scan(&exists); err != nil || !exists {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS skill_core_add_from (
+            agent_id TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL,
+            PRIMARY KEY(agent_id,id),
+            FOREIGN KEY(agent_id,id) REFERENCES skill_core_add_items(agent_id,id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS skill_core_installs (
+            agent_id TEXT NOT NULL REFERENCES sync_agents(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            name TEXT NOT NULL, revision TEXT NOT NULL, PRIMARY KEY(agent_id,name)
+        )`); err != nil {
 			return err
 		}
-		// An upgrade retains the receipt, not any unstarted authorisation.
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO skill_core_add_items(agent_id,user_id,id,position,version,reported_at,name,revision,state,expires_at)
+		var exists bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='skill_core_adds')`).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			// An upgrade retains the receipt, not any unstarted authorisation.
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO skill_core_add_items(agent_id,user_id,id,position,version,reported_at,name,revision,state,expires_at)
 			SELECT agent_id,user_id,id,0,version,reported_at,name,revision,
 			CASE state WHEN 'waiting' THEN 'changed' WHEN 'claimed' THEN 'unconfirmed' ELSE state END,expires_at
 			FROM skill_core_adds`); err != nil {
-			return err
+				return err
+			}
+			_, err := tx.Exec(`DROP TABLE skill_core_adds`)
+			if err != nil {
+				return err
+			}
 		}
-		_, err := tx.Exec(`DROP TABLE skill_core_adds`)
+		// Import the latest confirmed receipts, never a name-only match or a pending grant.
+		_, err := tx.Exec(`INSERT OR IGNORE INTO skill_core_installs(agent_id,user_id,name,revision)
+            SELECT a.agent_id,a.user_id,a.name,a.revision FROM skill_core_add_items a
+            JOIN private_skill_revisions r ON r.user_id=a.user_id AND r.id=a.revision
+            WHERE a.state IN ('added','updated')`)
 		return err
 	})
 }
@@ -95,8 +120,9 @@ func (s *Store) migrateCoreAdds() error {
 func readCoreAdds(q interface {
 	Query(string, ...any) (*sql.Rows, error)
 }, uid int64, agent string) ([]coreAddRow, error) {
-	rows, err := q.Query(`SELECT id,name,revision,state,expires_at,version,reported_at,claim_until
-		FROM skill_core_add_items WHERE user_id=? AND agent_id=? ORDER BY position`, uid, agent)
+	rows, err := q.Query(`SELECT a.id,a.name,a.revision,a.state,a.expires_at,a.version,a.reported_at,a.claim_until,COALESCE(f.revision,'')
+        FROM skill_core_add_items a LEFT JOIN skill_core_add_from f ON f.agent_id=a.agent_id AND f.id=a.id
+        WHERE a.user_id=? AND a.agent_id=? ORDER BY a.position`, uid, agent)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +131,7 @@ func readCoreAdds(q interface {
 	for rows.Next() {
 		var r coreAddRow
 		v := &r.receipt
-		if err := rows.Scan(&v.ID, &v.Name, &v.Revision, &v.State, &v.ExpiresAt, &r.version, &r.reportedAt, &r.claimUntil); err != nil {
+		if err := rows.Scan(&v.ID, &v.Name, &v.Revision, &v.State, &v.ExpiresAt, &r.version, &r.reportedAt, &r.claimUntil, &v.FromRevision); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -175,33 +201,39 @@ func compareForCoreAdd(tx *sql.Tx, uid int64, agent string, version, reportedAt 
 	return c.Core, nil
 }
 
-func eligibleCoreAdd(c CoreSkillPreview, name, revision string) bool {
+func eligibleCoreAdd(c CoreSkillPreview, choice CoreAddChoice) (FirstSkillSyncEntry, bool) {
 	for _, e := range c.Entries {
-		if e.Name == name && e.Revision == revision && e.Action == "candidate" {
-			return true
+		if e.Name != choice.Name || e.Revision != choice.Revision {
+			continue
+		}
+		if choice.FromRevision == "" && e.Action == "candidate" ||
+			choice.FromRevision != "" && e.Action == "update" && e.FromRevision == choice.FromRevision {
+			return e, true
 		}
 	}
-	return false
+	return FirstSkillSyncEntry{}, false
 }
 
-func currentCoreAdd(tx *sql.Tx, uid int64, agent string, in coreAddRow, at time.Time) (DesiredSkill, error) {
+func currentCoreAdd(tx *sql.Tx, uid int64, agent string, in coreAddRow, at time.Time) (DesiredSkill, string, error) {
 	c, err := compareForCoreAdd(tx, uid, agent, in.version, 0, at)
 	if err != nil {
-		return DesiredSkill{}, err
+		return DesiredSkill{}, "", err
 	}
-	if !eligibleCoreAdd(c, in.receipt.Name, in.receipt.Revision) {
-		return DesiredSkill{}, ErrCoreAddChanged
+	e, ok := eligibleCoreAdd(c, CoreAddChoice{Name: in.receipt.Name, Revision: in.receipt.Revision, FromRevision: in.receipt.FromRevision})
+	if !ok {
+		return DesiredSkill{}, "", ErrCoreAddChanged
 	}
 	core, err := readCoreSkills(tx, uid)
 	if err != nil {
-		return DesiredSkill{}, err
+		return DesiredSkill{}, "", err
 	}
 	for _, m := range core.Members {
 		if m.Name == in.receipt.Name && m.Revision == in.receipt.Revision {
-			return coreSkillSource(tx, uid, m)
+			d, err := coreSkillSource(tx, uid, m)
+			return d, e.fromDigest, err
 		}
 	}
-	return DesiredSkill{}, ErrCoreAddChanged
+	return DesiredSkill{}, "", ErrCoreAddChanged
 }
 
 func (s *Store) RequestCoreAddBatchFor(uid int64, agent string, in CoreAddBatchRequest, at time.Time) (out *CoreAddBatchReceipt, err error) {
@@ -211,7 +243,8 @@ func (s *Store) RequestCoreAddBatchFor(uid int64, agent string, in CoreAddBatchR
 	seen := map[string]bool{}
 	for _, choice := range in.Choices {
 		key := skillNameFold(choice.Name)
-		if seen[key] || !validCoreSkillName(choice.Name) || !PrivateSkillIDValid(choice.Revision) {
+		if seen[key] || !validCoreSkillName(choice.Name) || !PrivateSkillIDValid(choice.Revision) ||
+			choice.FromRevision != "" && (len(in.Choices) != 1 || !PrivateSkillIDValid(choice.FromRevision)) {
 			return nil, ErrCoreSkillSelection
 		}
 		seen[key] = true
@@ -226,7 +259,7 @@ func (s *Store) RequestCoreAddBatchFor(uid int64, agent string, in CoreAddBatchR
 		}
 		if old := coreAddSummary(prior, at); old != nil && (old.State == "waiting" || old.State == "claimed") {
 			if slices.EqualFunc(prior, in.Choices, func(row coreAddRow, c CoreAddChoice) bool {
-				return row.receipt.Name == c.Name && row.receipt.Revision == c.Revision &&
+				return row.receipt.Name == c.Name && row.receipt.Revision == c.Revision && row.receipt.FromRevision == c.FromRevision &&
 					row.version == in.Version && row.reportedAt == in.ReportedAt
 			}) {
 				out = old
@@ -239,7 +272,7 @@ func (s *Store) RequestCoreAddBatchFor(uid int64, agent string, in CoreAddBatchR
 			return err
 		}
 		for _, choice := range in.Choices {
-			if !eligibleCoreAdd(c, choice.Name, choice.Revision) {
+			if _, ok := eligibleCoreAdd(c, choice); !ok {
 				return ErrCoreAddChanged
 			}
 		}
@@ -252,11 +285,16 @@ func (s *Store) RequestCoreAddBatchFor(uid int64, agent string, in CoreAddBatchR
 		}
 		var batch []coreAddRow
 		for pos, c := range in.Choices {
-			row := coreAddRow{receipt: CoreAddReceipt{ID: rand.Text(), Name: c.Name, Revision: c.Revision, State: "waiting", ExpiresAt: at.Add(window).UnixMilli()}}
+			row := coreAddRow{receipt: CoreAddReceipt{ID: rand.Text(), Name: c.Name, Revision: c.Revision, FromRevision: c.FromRevision, State: "waiting", ExpiresAt: at.Add(window).UnixMilli()}}
 			v := row.receipt
 			if _, err := tx.Exec(`INSERT INTO skill_core_add_items(agent_id,user_id,id,position,version,reported_at,name,revision,state,expires_at)
 				VALUES(?,?,?,?,?,?,?,?,?,?)`, agent, uid, v.ID, pos, in.Version, in.ReportedAt, v.Name, v.Revision, v.State, v.ExpiresAt); err != nil {
 				return err
+			}
+			if c.FromRevision != "" {
+				if _, err := tx.Exec(`INSERT INTO skill_core_add_from(agent_id,id,revision) VALUES(?,?,?)`, agent, v.ID, c.FromRevision); err != nil {
+					return err
+				}
 			}
 			batch = append(batch, row)
 		}
@@ -271,25 +309,29 @@ func (s *Store) CoreAddReceiptFor(uid int64, agent string, at time.Time) (*CoreA
 	return coreAddSummary(rows, at), err
 }
 
-func (s *Store) NextCoreAddFor(uid int64, agent string, at time.Time) (string, error) {
+func (s *Store) NextCoreAddFor(uid int64, agent string, at time.Time, allowUpdate bool) (string, error) {
 	rows, err := readCoreAdds(s.db, uid, agent)
 	r, _ := nextCoreAdd(rows, at)
+	if r.receipt.FromRevision != "" && !allowUpdate {
+		return "", err
+	}
 	return r.receipt.ID, err
 }
 
-func (s *Store) ClaimCoreAddFor(uid int64, agent string, id string, at time.Time) (*CoreAddGrant, error) {
+func (s *Store) ClaimCoreAddFor(uid int64, agent string, id string, at time.Time, allowUpdate bool) (*CoreAddGrant, error) {
 	var rc CoreAddReceipt
 	var d DesiredSkill
+	var fromDigest string
 	err := s.withTx(func(tx *sql.Tx) error {
 		rows, err := readCoreAdds(tx, uid, agent)
 		if err != nil {
 			return err
 		}
 		r, ok := nextCoreAdd(rows, at)
-		if !ok || r.receipt.ID != id {
+		if !ok || r.receipt.ID != id || r.receipt.FromRevision != "" && !allowUpdate {
 			return nil
 		}
-		d, err = currentCoreAdd(tx, uid, agent, r, at)
+		d, fromDigest, err = currentCoreAdd(tx, uid, agent, r, at)
 		state := "claimed"
 		until := min(r.receipt.ExpiresAt, at.Add(coreAddClaimWindow).UnixMilli())
 		if errors.Is(err, ErrCoreAddChanged) || errors.Is(err, ErrCoreSkillSelection) {
@@ -311,20 +353,42 @@ func (s *Store) ClaimCoreAddFor(uid int64, agent string, id string, at time.Time
 		_ = s.FinishCoreAddFor(uid, agent, id, "failed")
 		return nil, err
 	}
-	return &CoreAddGrant{ID: rc.ID, ExpiresAt: rc.ExpiresAt, Copy: skillbackup.Copy{
+	return &CoreAddGrant{ID: rc.ID, ExpiresAt: rc.ExpiresAt, FromDigest: fromDigest, Copy: skillbackup.Copy{
 		Version: 1, Name: d.Name, Revision: d.Revision, SavedAt: revision.CreatedAt, Digest: d.Digest, Files: revision.Files,
 	}}, nil
 }
 
 func (s *Store) FinishCoreAddFor(uid int64, agent, id, state string) error {
 	switch state {
-	case "added", "occupied", "blocked", "failed":
+	case "added", "updated", "local-changed", "check-backup", "occupied", "blocked", "failed":
 	default:
 		return ErrCoreAddChanged
 	}
-	_, err := s.db.Exec(`UPDATE skill_core_add_items SET state=? WHERE user_id=? AND agent_id=? AND id=? AND state='claimed'`,
-		state, uid, agent, id)
-	return err
+	return s.withTx(func(tx *sql.Tx) error {
+		rows, err := readCoreAdds(tx, uid, agent)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			v := row.receipt
+			if v.ID != id || v.State != "claimed" {
+				continue
+			}
+			if state == "added" && v.FromRevision != "" || state == "updated" && v.FromRevision == "" {
+				return ErrCoreAddChanged
+			}
+			if _, err := tx.Exec(`UPDATE skill_core_add_items SET state=? WHERE user_id=? AND agent_id=? AND id=?`, state, uid, agent, id); err != nil {
+				return err
+			}
+			if state == "added" || state == "updated" {
+				_, err = tx.Exec(`INSERT INTO skill_core_installs(agent_id,user_id,name,revision) VALUES(?,?,?,?)
+                    ON CONFLICT(agent_id,name) DO UPDATE SET revision=excluded.revision`, agent, uid, v.Name, v.Revision)
+				return err
+			}
+			return nil
+		}
+		return nil
+	})
 }
 
 func (s *Store) ValidateCoreAddFor(uid int64, agent, id string, at time.Time) (valid bool, err error) {
@@ -337,7 +401,7 @@ func (s *Store) ValidateCoreAddFor(uid int64, agent, id string, at time.Time) (v
 			if r.receipt.ID != id || r.visible(at).State != "claimed" {
 				continue
 			}
-			_, err := currentCoreAdd(tx, uid, agent, r, at)
+			_, _, err := currentCoreAdd(tx, uid, agent, r, at)
 			if errors.Is(err, ErrCoreAddChanged) || errors.Is(err, ErrCoreSkillSelection) {
 				return nil
 			}

@@ -18,7 +18,7 @@ try {
       item,name,head:current,revisions:[{id:current,savedAt:now},{id:older,savedAt:now-86400000}]
     }]}
     let conflict = false, staleReport = false, staleSubmit = false
-    let addition = null
+    let addition = null, reviewedUpdate = false
     const requests = [], readTargets = []
     const {page,context,errors} = await openWorkspace(browser,{
       width,theme,touch:width<500,sync,
@@ -42,7 +42,10 @@ try {
           readTargets.push(new URL(r.url()).searchParams.get('agentId'))
           return {state:staleReport?'stale':'compared',reportedAt:now,skills:[],
             preview:{machine:'laptop',folder:'~/.agents/skills',access:'unknown',entries:[]},
-            core:{version:saved.version,count:saved.members.length,access:'inventory-only',entries:staleReport?[]:[
+            core:{version:saved.version,count:saved.members.length,access:'inventory-only',entries:staleReport?[]:reviewedUpdate ? [
+              {name,action:'update',path:'~/.agents/skills/'+name,revision:current,fromRevision:older},
+              {name:'local-tools',action:'review',path:'~/.agents/skills/local-tools',revision:older},
+            ] : [
               {name,action:'candidate',path:'~/.agents/skills/'+name,revision:older},
               {name:second,action:'candidate',path:'~/.agents/skills/'+second,revision:current},
               {name:'local-tools',action:'review',path:'~/.agents/skills/local-tools',revision:older},
@@ -172,6 +175,47 @@ try {
         await expect(preview.getByText('1 added · 1 not added',{exact:true})).toBeVisible()
         if (shots) await results.screenshot({path:shots+'/core-receipt-'+width+'-'+theme+'.png'})
         expect(requests).toHaveLength(4)
+        reviewedUpdate = true
+        addition = null
+        await card.getByRole('button',{name:'Refresh comparison'}).click()
+        const review = preview.getByRole('button',{name:'Review update for '+name})
+        await expect(review).toBeVisible()
+        if (width < 500) {
+          expect((await review.boundingBox()).height).toBeGreaterThanOrEqual(44)
+          await review.tap()
+        } else {
+          await review.focus()
+          await page.keyboard.press('Enter')
+        }
+        const heading = preview.getByRole('heading',{name:'Update '+name+' on laptop'})
+        await expect(heading).toBeFocused()
+        await expect(preview.getByText('Last installed by Reet')).toBeVisible()
+        await expect(preview.getByText('Pinned in Core')).toBeVisible()
+        const update = preview.getByRole('button',{name:'Confirm update'})
+        await expect(update).toBeEnabled()
+        if (shots) await preview.screenshot({path:shots+'/core-update-'+width+'-'+theme+'.png'})
+        await preview.getByRole('button',{name:'Keep local'}).click()
+        await expect(review).toBeFocused()
+        await expect(preview.getByText(name+' left unchanged.')).toBeVisible()
+        expect(requests).toHaveLength(4)
+        await review.click()
+        staleSubmit = true
+        await update.click()
+        await expect(preview.getByRole('alert')).toContainText('The preview changed.')
+        await expect(update).toBeDisabled()
+        staleSubmit = false
+        await preview.getByRole('button',{name:'Refresh and review again'}).click()
+        await review.click()
+        await update.click()
+        const updateStatus = preview.getByRole('heading',{name:'Latest update on laptop'})
+        await expect(updateStatus).toBeVisible()
+        expect(await updateStatus.evaluate(el => el.parentElement === document.activeElement)).toBe(true)
+        expect(requests[5]).toEqual(['POST','/api/v2/sync/skills/core-add',{agentId:'laptop-id',choices:[
+          {name,revision:current,fromRevision:older},
+        ],version:saved.version,reportedAt:now}])
+        addition = {...addition,state:'updated',items:[{...addition.items[0],state:'updated'}]}
+        await expect(preview.getByText('Updated. The previous folder is still on this machine.')).toBeVisible({timeout:8000})
+        await expect(preview.getByText('~/.agents/skills/.reet-core-backups/receipt-0/previous')).toBeVisible()
       }
       expect(errors).toEqual([])
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)

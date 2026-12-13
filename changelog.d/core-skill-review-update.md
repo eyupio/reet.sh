@@ -1,0 +1,1 @@
+- **Review a Core skill update**: Compare the last installed and pinned revisions on one machine. Reet skips edited copies and keeps the previous folder on that machine.

@@ -11,5 +11,9 @@ func renameExclSystem(src, dest string) error {
 }
 
 func renameRecoveryAt(fd int, src, dest string) error {
+	return renameRecoveryBetween(fd, src, fd, dest)
+}
+
+func renameRecoveryBetween(from int, src string, to int, dest string) error {
 	return syscall.ENOSYS
 }

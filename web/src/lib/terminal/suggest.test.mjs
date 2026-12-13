@@ -6,7 +6,7 @@ import ts from 'typescript'
 const source = ts.transpileModule(readFileSync(new URL('./suggest.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const { suggestCommands, lineAfterInput, echoMatches, REFERENCE_COMMANDS } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
-const sources = (over = {}) => ({ pane: [], saved: [], history: [], reference: REFERENCE_COMMANDS, ...over })
+const sources = (over = {}) => ({ pane: [], saved: [], history: [], reference: [], ...over })
 
 test('matches begin with what is typed, in the fixed source order, with no repeats', () => {
   const found = suggestCommands('git', sources({ pane: ['git status', 'git push'], saved: ['git commit -m "x"', 'git status'], history: ['git log --oneline'] }))
@@ -29,6 +29,12 @@ test('source order is pane, saved, history, then the controller reference', () =
   assert.deepEqual(found.map(item => item.source), ['pane', 'saved', 'history', 'reference', 'reference'])
   assert.equal(found[3].command, 'reet terminal stop')
   assert.deepEqual(found.slice(3).map(item => item.command), ['reet terminal stop', 'reet terminal restart'])
+})
+
+test('common commands are offered with no history at all', () => {
+  assert.equal(suggestCommands('docker ', sources({ reference: REFERENCE_COMMANDS })).every(item => item.source === 'reference' && item.command.startsWith('docker ')), true)
+  assert.deepEqual(suggestCommands('git sta', sources({ reference: REFERENCE_COMMANDS })).map(item => item.command), ['git status', 'git stash', 'git stash pop'])
+  assert.equal(suggestCommands('systemctl res', sources({ reference: REFERENCE_COMMANDS }))[0].command, 'systemctl restart')
 })
 
 test('the list is capped', () => {

@@ -9,7 +9,7 @@ What changed.
 - `internal/terminalhost/models_verify.go`: after `opencode models`, each model of the `opencode` provider (the one whose
   availability changes on the server) is tried. A session is opened with that model in the config and the model the
   session reports is read back; one that reports another model is dropped from the list. A try that gets no answer
-  leaves the model listed. Four tries run at once, the whole check is capped at 6 seconds, and an answer is kept for
+  leaves the model listed. Four tries run at once, the check is capped at 6 seconds and ends 11 seconds after the listing began (the controller waits 12), and an answer is kept for
   10 minutes, so a refresh does not open a session per model.
 - `internal/terminalhost/models.go`: calls it for `opencode`.
 - Tests: `TestListModelsDropsAnOpenCodeModelItWillNotStartOn`, `TestListModelsKeepsAModelItCouldNotTry`.

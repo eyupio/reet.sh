@@ -46,3 +46,29 @@ exit 1
 		t.Fatalf("an untried model was dropped: %+v", r.Models)
 	}
 }
+
+func TestListModelsChecksWithCachedAndFreshModelsTogether(t *testing.T) {
+	// A second listing finds some verdicts kept and some not; run under -race this fails on an unguarded write.
+	path := fakeModelBinary(t, fakeOpenCode)
+	home := shortTempDir(t)
+	ListModels(t.Context(), "opencode", modelLookPath(path), home)
+	modelVerdictsMu.Lock()
+	delete(modelVerdicts, path+"\x00opencode/fine-free")
+	modelVerdictsMu.Unlock()
+	r := ListModels(t.Context(), "opencode", modelLookPath(path), home)
+	for _, m := range r.Models {
+		if m.ID == "opencode/gone-free" {
+			t.Fatalf("still listed: %+v", r.Models)
+		}
+	}
+}
+
+func TestListModelsCheckStaysWithinTheListingDeadline(t *testing.T) {
+	old := modelListOverall
+	modelListOverall = 0
+	defer func() { modelListOverall = old }()
+	r := listModelsForTest(t, fakeOpenCode)
+	if len(r.Models) != 4 {
+		t.Fatalf("no time left to check, so nothing may be dropped: %+v", r.Models)
+	}
+}

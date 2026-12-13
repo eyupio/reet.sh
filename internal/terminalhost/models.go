@@ -29,6 +29,7 @@ var (
 // unsupported without a process. The answer always fits the protocol's model
 // reply size and is a valid ModelsResult.
 func ListModels(ctx context.Context, tool string, lookPath func(string) (string, error), home string) terminalproto.ModelsResult {
+	started := time.Now()
 	result := terminalproto.ModelsResult{Tool: tool}
 	p, ok := launchPresets[tool]
 	valid := ok && p.modelList != nil && len(p.modelList.Argv) > 0
@@ -105,7 +106,7 @@ func ListModels(ctx context.Context, tool string, lookPath func(string) (string,
 	}
 	result = parseModels(tool, stdout.Bytes())
 	if tool == "opencode" && result.Reason == "" {
-		result = verifyOpenCodeModels(ctx, binary, modelListEnvironment(home, p.modelList.Env), result)
+		result = verifyOpenCodeModels(ctx, started, binary, modelListEnvironment(home, p.modelList.Env), result)
 	}
 	return result
 }

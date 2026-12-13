@@ -77,11 +77,13 @@ type EchoBuffer = {
 type EchoTerminal = { buffer: { active: EchoBuffer } }
 
 /** Whether the shell has echoed the typed line to the screen, with the cursor still at its end. A password prompt,
- *  a program that hides input, or a cursor moved back into the line does not match and gets no suggestions. */
+ *  a program that hides input, or a cursor moved back into the line does not match and gets no suggestions.
+ *  shortcut: a text editor in insert mode that echoes the same line at the cursor also matches; upgrade if it shows. */
 export function echoMatches(term: EchoTerminal | null | undefined, line: string): boolean {
   if (!term || !line.trim()) return false
   const buffer = term.buffer.active
-  if (buffer.type !== 'normal') return false
+  // Not limited to the ordinary screen: tmux, which holds every real session, puts the whole client on the alternate one.
+  // A full-screen program inside it still has to echo the typed line at the cursor to match.
   // getLine takes an absolute buffer row, so add the scrollback above the viewport to the on-screen cursor row.
   const cursorRow = buffer.baseY + buffer.cursorY
   // The row is read up to the cursor, not trimmed: a space typed after `cd` is part of the line, and only blank cells

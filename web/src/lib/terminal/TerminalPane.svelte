@@ -533,7 +533,7 @@
   const sourceSuggestions = $derived.by(()=>{
     void outputTick
     if(!suggestionVisible||suggestionDismissed||!suggestOn||!!session.tool||!live||scrollbackOpen||searching||pendingPaste||contextMenu)return []
-    if(document.querySelector('dialog[open]')||typedLine.trim().length<2||terminal?.buffer.active.type!=='normal'||!echoMatches(terminal,typedLine))return []
+    if(document.querySelector('dialog[open]')||typedLine.trim().length<2||!echoMatches(terminal,typedLine))return []
     return suggestCommands(typedLine,{pane:paneCommands,saved:savedList,history:historyList,reference:REFERENCE_COMMANDS})
   })
   const suggestionsOpen = $derived(sourceSuggestions.length>0)

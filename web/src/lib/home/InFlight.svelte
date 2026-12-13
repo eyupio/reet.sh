@@ -9,7 +9,7 @@
   import { GROUP_CHOICES, shortAge, stateWord, type GroupBy, type Group, type HomeSession, type SessionOwner } from '../home'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
   import SessionActions from '../sessions/SessionActions.svelte'
-  import { FACTORY_SESSION_END_DEFAULT, factoryBadge, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
+  import { FACTORY_SESSION_END_DEFAULT, factoryBadge, sessionAgent, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
   import SessionHoverCard from '../terminal/SessionHoverCard.svelte'
   import Glance from './Glance.svelte'
 
@@ -125,7 +125,7 @@
                   onkeydown={(event) => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { hideCard(); void actions?.openMenu(event, s) } }}>
                   {#if status === 'finished' && !stoppedWaiting(s)}<span class="status-tick" aria-hidden="true"></span>{:else if held}<span class="status-ring" aria-hidden="true"></span>{:else if stoppedWaiting(s)}<span class="status-mark" aria-hidden="true"></span>{:else}<span class="dot" aria-hidden="true"></span>{/if}
                   <span class="main">
-                    <span class="name"><span class="headline"><span class="title">{s.title}</span>{' '}<InterfaceMark session={s} />{#if s.yolo}{' '}<span class="badge yolo">YOLO</span>{/if}</span>{#if factory.get(s.id)}{' '}<span class="badge factory" title={`Part of a Factory pipeline: ${factory.get(s.id)!.pipeline}`}>{factoryBadge(factory.get(s.id)!)}</span>{#if factory.get(s.id)?.controller}{' '}<AgentControl compact name={factory.get(s.id)!.controller!} />{/if}{/if}</span>
+                    <span class="name"><span class="headline"><span class="title">{s.title}</span>{' '}<InterfaceMark session={s} />{#if s.yolo}{' '}<span class="badge yolo">YOLO</span>{/if}</span>{#if factory.get(s.id)}{' '}<span class="badge factory" title={`Part of a Factory pipeline: ${factory.get(s.id)!.pipeline}`}>{factoryBadge(factory.get(s.id)!)}</span>{/if}{#if sessionAgent(factory.get(s.id), s)}{@const agent = sessionAgent(factory.get(s.id), s)!}{' '}<AgentControl compact name={agent.name} client={agent.client} />{/if}</span>
                     <span class="where">{owner?.name || hostOf(s.agentId)}<span class="mobile-age"> · {shortAge(Math.max(0, now - s.updatedAt))} ago</span></span>
                   </span>
                   <span class="state">

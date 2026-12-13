@@ -230,6 +230,37 @@ func scanWorkerMessage(row interface{ Scan(...any) error }) (WorkerMessage, erro
 	}
 	return r, err
 }
+
+type mcpDriver struct{ name, client string }
+
+// mcpDriversFor names, per session, the MCP connection that last sent it an instruction that was neither refused nor
+// removed. Access alone does not count: a session is driven once an agent has actually sent it something. A revoked
+// connection drives nothing, and its receipts are pruned in any case.
+func (s *Store) mcpDriversFor(uid int64) (map[string]mcpDriver, error) {
+	rows, err := s.readStmts.query(`SELECT r.session_id,c.name,c.last_client FROM worker_message_receipts r
+ JOIN mcp_connections c ON c.user_id=r.user_id AND CAST(c.id AS TEXT)=r.subject AND c.revoked_at=0
+ JOIN terminal_chat_queue q ON q.user_id=r.user_id AND q.session_id=r.session_id AND q.id=r.queue_id
+ WHERE r.user_id=? AND r.kind='mcp' AND r.state<>'blocked' AND q.state NOT IN('removed','failed')
+ ORDER BY r.created_at,r.rowid`, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]mcpDriver{}
+	for rows.Next() {
+		var id string
+		var d mcpDriver
+		if err := rows.Scan(&id, &d.name, &d.client); err != nil {
+			return nil, err
+		}
+		if d.name == "" {
+			d.name = "Your agent"
+		}
+		out[id] = d // the newest receipt comes last and wins
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) WorkerMessageFor(uid int64, kind, subject, session, id string) (WorkerMessage, error) {
 	return scanWorkerMessage(s.db.QueryRow(`SELECT `+workerMessageSelect+` FROM worker_message_receipts r LEFT JOIN terminal_chat_queue q ON q.user_id=r.user_id AND q.session_id=r.session_id AND q.id=r.queue_id WHERE r.user_id=? AND r.kind=? AND r.subject=? AND r.session_id=? AND r.id=?`, uid, kind, subject, session, id))
 }

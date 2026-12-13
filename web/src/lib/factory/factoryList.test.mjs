@@ -208,6 +208,8 @@ test('an outside agent that controls the outcome is named on every pipeline, wha
   assert.equal(mine.kind, 'running')
   assert.equal(mine.controller, undefined)
   assert.equal(mine.orchestrator, 'Night agent')
+  assert.equal(mine.orchestratorClient, undefined)
+  assert.equal(f.factoryItems([{ id: 'o3', objective: 'x', projectId: 'p', controllerId: 7, controllerName: 'Night agent', controllerClient: 'claude-code 2.1', sessions: [running] }], new Map())[0].orchestratorClient, 'claude-code 2.1')
   const [own] = f.factoryItems([{ id: 'o2', objective: 'x', projectId: 'p', sessions: [running] }], new Map())
   assert.equal('orchestrator' in own, false)
 })

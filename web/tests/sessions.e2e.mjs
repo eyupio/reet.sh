@@ -229,8 +229,8 @@ try {
   const live = session('factory-live00000001','a1','Ship the API · code',3*MIN,{tool:'opencode',projectId:'p1'})
   const plan = session('factory-plane00000001','a1','Ship the API · plan',40*MIN,{tool:'opencode',projectId:'p1',state:'ended'})
   const docs = session('factory-done000000001','a1','Ship the docs',50*MIN,{tool:'opencode',projectId:'p1',state:'ended'})
-  const plain = session('factory-plain00000001','a1','Unrelated tidy-up',8*MIN,{tool:'claude',projectId:'p1'})
-  const outcomes = [{id:'f'.repeat(32),revision:1,objective:'Ship the API.',state:'settled',note:'',agentId:'a1',projectId:'p1',projectName:'reet',dir:'/home/dev/reet',tool:'opencode',providerId:'',maxReviews:12,hours:24,createdAt:1,updatedAt:1,sessions:[
+  const plain = session('factory-plain00000001','a1','Unrelated tidy-up',8*MIN,{tool:'claude',projectId:'p1',drivenBy:'Day agent',drivenByClient:'codex 0.9'})
+  const outcomes = [{id:'f'.repeat(32),revision:1,controllerId:7,controllerName:'Night agent',controllerClient:'claude-code 2.1',objective:'Ship the API.',state:'settled',note:'',agentId:'a1',projectId:'p1',projectName:'reet',dir:'/home/dev/reet',tool:'opencode',providerId:'',maxReviews:12,hours:24,createdAt:1,updatedAt:1,sessions:[
    {key:'a',title:'API',prompt:'p',state:'following',sessionId:live.id,stage:1,stages:[{kind:'plan',tool:'opencode',state:'done',sessionId:plan.id},{kind:'code',tool:'opencode',state:'running',sessionId:live.id},{kind:'review',tool:'opencode',state:'pending'}]},
    {key:'b',title:'Docs',prompt:'p',state:'done',sessionId:docs.id,stage:0,stages:[{kind:'code',tool:'opencode',state:'done',sessionId:docs.id}]},
   ]}]
@@ -243,12 +243,23 @@ try {
    await expect(rows(page)).toHaveCount(8)
    await stays(page.locator('main'))
    await leaves(page.locator('main'))
+   // An outside agent at work is named on the row: the Factory stage by its outcome's controller, the plain session by
+   // the agent that last sent it an instruction. The tooltip says which app each connected as.
+   const agentOn = (where, title) => where.locator('.row, .session-card, .session-row', {hasText: title}).locator('.agent-control')
+   await expect(agentOn(page.locator('main'), 'Ship the API · code')).toContainText('Night agent')
+   await expect(agentOn(page.locator('main'), 'Ship the API · code')).toHaveAttribute('title', /claude-code 2\.1/)
+   await expect(agentOn(page.locator('main'), 'Unrelated tidy-up')).toContainText('Day agent')
+   await expect(agentOn(page.locator('main'), 'Unrelated tidy-up')).toHaveAttribute('title', /codex 0\.9/)
    // The workspace's session list agrees, with the stage marked on the one in hand.
    await page.goto(`${base}/sessions?agent=a1&session=${live.id}`)
    await expect(page.locator('.pane')).toHaveAttribute('data-connection-state','live')
    const listed = page.getByRole('navigation',{name:'Terminal sessions'})
    await expect(listed.getByRole('button',{name:/^Ship the API · code on/})).toBeVisible()
    await expect(listed.getByRole('button',{name:/^Unrelated tidy-up on/})).toBeVisible()
+   await expect(listed.getByRole('button',{name:/^Ship the API · code on.*, run by Night agent/})).toBeVisible()
+   await expect(listed.getByRole('button',{name:/^Unrelated tidy-up on.*, run by Day agent/})).toBeVisible()
+   // The open session's own header names its agent too.
+   await expect(page.locator('.agent-control', {hasText: 'Night agent'}).first()).toBeVisible()
    await expect(listed.getByRole('button',{name:/^Ship the API · plan on/})).toHaveCount(0)
    await expect(listed.getByRole('button',{name:/^Ship the docs on/})).toHaveCount(0)
    // Home's Continue working and Planning board leave the same sessions out.
@@ -259,7 +270,22 @@ try {
    await leaves(page.getByRole('region',{name:'Continue working',exact:true}))
    await views.getByRole('button',{name:'Planning board',exact:true}).click()
    for (const title of ['Ship the API · code','Unrelated tidy-up']) await expect(page.locator('.session-card',{hasText:title})).toBeVisible()
+   await expect(page.locator('.session-card',{hasText:'Unrelated tidy-up'}).locator('.agent-control')).toContainText('Day agent')
    for (const title of ['Ship the API · plan','Ship the docs']) await expect(page.locator('.session-card',{hasText:title})).toHaveCount(0)
+   // With REET_UI_SCREENSHOTS set, look at where the agents are named: the list, the workspace and the board.
+   const shots = process.env.REET_UI_SCREENSHOTS
+   if (shots) {
+    await mkdir(shots,{recursive:true})
+    for (const scheme of ['light','dark']) for (const [width,height] of [[390,844],[1440,900]]) {
+     await page.emulateMedia({colorScheme:scheme}); await page.setViewportSize({width,height})
+     await page.goto(`${base}/sessions?view=list`); await expect(rows(page).first()).toBeVisible()
+     await page.screenshot({path:`${shots}/agents-list-${width}-${scheme}.png`})
+     await page.goto(`${base}/sessions?agent=a1&session=${live.id}`); await expect(page.locator('.pane')).toHaveAttribute('data-connection-state','live')
+     await page.screenshot({path:`${shots}/agents-workspace-${width}-${scheme}.png`})
+     await page.goto(`${base}/`); await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Planning board',exact:true}).click()
+     await page.screenshot({path:`${shots}/agents-board-${width}-${scheme}.png`,fullPage:true})
+    }
+   }
    expect(errors).toEqual([])
   } finally { await context.close() }
  }

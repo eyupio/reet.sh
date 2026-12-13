@@ -726,7 +726,7 @@
                 <a class="working-row" href={pipelineHref(item)} aria-label={`${item.title}, ${item.chip.toLowerCase()}${item.orchestrator ? `, run by ${item.orchestrator}` : ''}${caption ? `: ${caption}` : ''}. For: ${item.objective}. Open it on the Factory page`}
                   onmouseenter={event => showGlance(event.currentTarget, item.id, true)} onfocus={event => showGlance(event.currentTarget, item.id)}>
                   <span class="chipcell"><span class="chip" class:good={item.kind === 'running'}>{item.chip}</span></span>
-                  <span class="text"><strong class="title">{item.title}</strong>{' '}<span class="where" title={item.objective}>· {short(item.objective)}</span>{#if item.orchestrator}<span class="orch"><AgentControl name={item.orchestrator} /></span>{/if}</span>
+                  <span class="text"><strong class="title">{item.title}</strong>{' '}<span class="where" title={item.objective}>· {short(item.objective)}</span>{#if item.orchestrator}<span class="orch"><AgentControl name={item.orchestrator} client={item.orchestratorClient} /></span>{/if}</span>
                   <span class="stagecell"><StagePipeline nodes={item.nodes} at={item.at} size="dots" label={`Stages of ${item.title}`}/></span>
                 </a>
                 {#if pair && workingGlance?.id === item.id}

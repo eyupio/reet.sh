@@ -145,6 +145,8 @@ try{
    await expect(line).toHaveAttribute('href',`/factory?pipeline=${oid}.b`)
    // An agent outside reet controls this outcome: the working line says so and names it, though the pipeline is not waiting on it.
    await expect(line).toContainText('Run by Night agent')
+   // The line's own accessible label names the agent too, so a screen reader hears it.
+   await expect(line).toHaveAttribute('aria-label',/run by Night agent/)
    await expect(section(page,'Factory, working without you').getByRole('link',{name:'Open the Factory',exact:true})).toHaveAttribute('href','/factory')
    await page.reload()
    await expect(head(page,'Factory, working without you')).toHaveAttribute('aria-expanded','true')

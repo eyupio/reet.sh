@@ -14,6 +14,9 @@ What changed.
 - Drawn in `WaitingItem` (list, card, row), Home's working rows, `StageGlance`, `InFlight`, `SessionBoard`,
   `SessionSidebar` and `SessionScreen`'s header. The name is the connection's own name, or "Your agent" when it has none.
 
+Home's working line and the session sidebar row set their own `aria-label`, which hides the badge text from a screen
+reader, so both labels now say "run by <name>" too.
+
 No Go or API change. Plain sessions an MCP client can only message are not marked: that needs a new field on the
 session list, and was left out on purpose.
 

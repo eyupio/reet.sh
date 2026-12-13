@@ -63,8 +63,11 @@ func TestFactoryMCPAnOutcomeStillMovingIsPutAwayOnlyOnceItIsStopped(t *testing.T
 	t.Parallel()
 	s, user, write := factoryMCPFixture(t)
 	ctx := context.Background()
+	// The session is a real one: the outcome supervisor stops following a pipeline whose session does not exist,
+	// every ten seconds, and the outcome would then be finished before the first archive is tried.
+	session, conversation := operatorGoal(t, s, user.ID, "Which database should this use?")
 	o := factoryRecord(t, s, user.ID, "f", "following", func(p *store.GafferOutcomeSession) {
-		p.SessionID, p.ConversationID = strings.Repeat("9", 32), strings.Repeat("7", 32)
+		p.SessionID, p.ConversationID = session, conversation
 	})
 	args := map[string]any{"outcome_id": o.ID, "confirm": true}
 	_, err := s.executeMCPFactory(ctx, write, "reet_archive_outcome", args)

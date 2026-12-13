@@ -6,6 +6,7 @@
   import { stageInSentence } from '../gafferOutcome'
   import type { MachineModels, ModelFavourite } from '../models'
   import { chatToolName, machineModels, structuredAgent, terminalMachines, type TerminalMachine } from '../terminal/api'
+  import { reportedEfforts } from '../terminal/launchOptions'
   import WorkspaceDialog from '../terminal/WorkspaceDialog.svelte'
 
   let { record, piece, oncancel, onstarted }: {
@@ -18,13 +19,16 @@
   const stage = $derived(piece.stages?.[piece.stage ?? 0])
   const stoppedTool = $derived(stage?.tool ?? record.tool)
   const stoppedModel = $derived(stage?.appliedModel || stage?.model || '')
-  let tool = $state(untrack(() => stoppedTool)), model = $state('')
+  let tool = $state(untrack(() => stoppedTool)), model = $state(''), effort = $state('')
   let machine = $state<TerminalMachine | undefined>(), favourites = $state<ModelFavourite[]>([])
   let offered = $state<Record<string, MachineModels | null>>({})
   let busy = $state(false), error = $state('')
   const life = new AbortController()
   const tools = $derived(CATALOGUE.filter(agent =>
     agent.id === stoppedTool || structuredAgent(machine?.capabilities, agent.id) && (!record.yolo || agent.yolo) && (record.trust || agent.id !== 'antigravity')))
+  // A chat's levels as this machine reports them; one it does not report is never offered.
+  const efforts = $derived(reportedEfforts(tool, machine?.capabilities))
+  $effect(() => { if (!efforts.includes(effort)) effort = '' })
   const ready = $derived(!!model.trim() && !(tool === stoppedTool && model.trim() === stoppedModel))
 
   onMount(() => {
@@ -46,7 +50,7 @@
     error = ''
     try {
       const current = await getGafferOutcome(record.id, life.signal)
-      await recoverGafferPipeline(current, piece.key, piece.sessionId, { tool, model: model.trim() }, life.signal)
+      await recoverGafferPipeline(current, piece.key, piece.sessionId, { tool, model: model.trim(), ...(effort ? { effort } : {}) }, life.signal)
       await onstarted()
     } catch (err) {
       error = err instanceof Error ? err.message : 'Gaffer could not start the replacement worker.'
@@ -60,12 +64,15 @@
   <form onsubmit={recover}>
     <p>Gaffer will resume the {stageInSentence(stage ?? { kind: '' })} stage in the same folder and branch.</p>
     {#if tools.length > 1}
-      <label>Agent<select bind:value={tool} disabled={busy} onchange={() => { model = ''; error = '' }}>
+      <label>Agent<select bind:value={tool} disabled={busy} onchange={() => { model = ''; effort = ''; error = '' }}>
         {#each tools as agent (agent.id)}<option value={agent.id}>{chatToolName(agent.id)}</option>{/each}
       </select></label>
     {/if}
     <label>Model<GafferModelSelect label="Replacement model" {tool} bind:value={model} machine={offered[tool] ?? null}
       {favourites} host={machine?.host ?? ''} disabled={busy} onchange={() => error = ''}/></label>
+    <label>Effort<select bind:value={effort} disabled={busy || efforts.length < 2}>
+      {#each efforts as level (level)}<option value={level}>{level ? level[0].toUpperCase() + level.slice(1) : efforts.length < 2 ? 'Not offered by this agent' : 'Agent’s default effort'}</option>{/each}
+    </select></label>
     {#if tool === stoppedTool && model && !ready}<p role="status">Choose a different model.</p>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="actions">

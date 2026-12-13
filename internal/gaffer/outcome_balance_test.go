@@ -389,7 +389,7 @@ func TestFactoryWorkerUsageLimit(t *testing.T) {
 					if _, err := r.s.RecoverPipelineWorker(r.p.UserID, o.ID, first.Key, first.SessionID, o.Revision, &same); err == nil {
 						t.Fatal("the exhausted model was accepted as its own replacement")
 					}
-					worker = &WorkerReplacement{Tool: "codex", Model: "paid/backup"}
+					worker = &WorkerReplacement{Tool: "codex", Model: "paid/backup", Effort: "high"}
 				}
 				if _, err = r.s.RecoverPipelineWorker(r.p.UserID, o.ID, first.Key, first.SessionID, o.Revision, worker); err != nil {
 					t.Fatal(err)
@@ -399,11 +399,11 @@ func TestFactoryWorkerUsageLimit(t *testing.T) {
 				return p.State == "following" && p.SessionID != first.SessionID
 			})
 			launch := r.starter.asked()[1]
-			wantTool := "opencode"
+			wantTool, wantEffort := "opencode", ""
 			if replace {
-				wantTool = "codex"
+				wantTool, wantEffort = "codex", "high"
 			}
-			if again.Stage != first.Stage || launch.Tool != wantTool || launch.Model != "paid/backup" || launch.Dir != first.WorkDir || launch.ProjectID != "" || !strings.Contains(launch.Prompt, "previous worker reached its usage limit") {
+			if again.Stage != first.Stage || launch.Tool != wantTool || launch.Effort != wantEffort || launch.Model != "paid/backup" || launch.Dir != first.WorkDir || launch.ProjectID != "" || !strings.Contains(launch.Prompt, "previous worker reached its usage limit") {
 				t.Fatalf("backup did not continue the same stage: %+v", launch)
 			}
 			if old, err := r.st.GafferGoalFor(r.p.UserID, first.ConversationID); err != nil || old.State != "stopped" {

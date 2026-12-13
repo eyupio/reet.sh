@@ -388,7 +388,7 @@ func ParseWorkOrder(text string) (WorkOrder, []WorkOrderProblem) {
 	}
 	if len(check) == 0 {
 		order.Sessions = []OutcomeSession{} // steering alone adds no pipeline
-	} else if _, err := outcomePieces(check, "opencode", "", "", store.GafferCrew{}, false, map[string]bool{}, 0); err != nil {
+	} else if _, err := outcomePieces(check, "opencode", "", "", "", store.GafferCrew{}, false, map[string]bool{}, 0); err != nil {
 		whole(workOrderWhy(err))
 	}
 	if len(problems) > 0 {

@@ -385,3 +385,32 @@ func TestATurnThatRunsOutOfTimeSaysSo(t *testing.T) {
 		t.Fatalf("turn: %+v", turn)
 	}
 }
+
+// A chat's own effort replaces the provider's on its requests; a level the provider's kind does not take is refused.
+func TestGafferChatEffortOverridesTheProviders(t *testing.T) {
+	s, _, p := settingsFixture(t)
+	requests := make(chan map[string]any, 1)
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		requests <- in
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Ok.\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer func() { s.Close(); fake.Close() }()
+	v := conversationFixture(t, s, p, fake.URL)
+	if _, err := s.ConfigureConversation(p.UserID, v.Conversation.ID, v.Conversation.Revision, ConversationInput{ProviderID: v.Conversation.ProviderID, Effort: "max"}); err == nil {
+		t.Fatal("an Anthropic-only level was accepted for an OpenAI-compatible provider")
+	}
+	v, err := s.ConfigureConversation(p.UserID, v.Conversation.ID, v.Conversation.Revision, ConversationInput{ProviderID: v.Conversation.ProviderID, Effort: "high"})
+	if err != nil || v.Conversation.Effort != "high" {
+		t.Fatalf("configure: %+v %v", v.Conversation, err)
+	}
+	id := strings.Repeat("e", 32)
+	if _, err := s.StartTurn(p.UserID, v.Conversation.ID, TurnInput{ID: id, Revision: v.Conversation.Revision, Text: "Hi"}); err != nil {
+		t.Fatal(err)
+	}
+	waitTurn(t, s, p.UserID, v.Conversation.ID, id)
+	if got := <-requests; got["reasoning_effort"] != "high" {
+		t.Fatalf("request effort: %v", got["reasoning_effort"])
+	}
+}

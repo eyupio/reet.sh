@@ -56,11 +56,13 @@ func TestGafferStartsAnAgentSessionOnlyWhereTheMachineCanTakeIt(t *testing.T) {
 
 // Asked to, Gaffer starts the session as a reviewed chat with ordinary approvals, and answers where to find it.
 func TestGafferStartsAReviewedAgentSession(t *testing.T) {
-	f := launchAPIFixture(t, chatCaps())
+	caps := chatCaps()
+	caps.AgentsV2, caps.ACPLiveControls, caps.ACPStartOptions = true, true, true // a chat carries its effort
+	f := launchAPIFixture(t, caps)
 	if err := f.st.SetGafferToolModesFor(f.uid, map[string]string{gafferStartSessionTool: "allow"}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := gafferToolHost{f.srv.s}.CallGafferTool(context.Background(), f.uid, gafferStartSessionTool, json.RawMessage(`{"machine":"`+f.agent.ID+`","agent":"opencode","prompt":"Tidy the README"}`))
+	out, err := gafferToolHost{f.srv.s}.CallGafferTool(context.Background(), f.uid, gafferStartSessionTool, json.RawMessage(`{"machine":"`+f.agent.ID+`","agent":"opencode","prompt":"Tidy the README","effort":"high"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +75,7 @@ func TestGafferStartsAReviewedAgentSession(t *testing.T) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.creates) != 1 || !f.creates[0].Structured || f.creates[0].Yolo || f.creates[0].Trust || f.creates[0].Prompt != "Tidy the README" {
+	if len(f.creates) != 1 || !f.creates[0].Structured || f.creates[0].Yolo || f.creates[0].Trust || f.creates[0].Prompt != "Tidy the README" || f.creates[0].Effort != "high" {
 		t.Fatalf("create sent: %+v", f.creates)
 	}
 }

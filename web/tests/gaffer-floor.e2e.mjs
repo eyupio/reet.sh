@@ -85,7 +85,7 @@ async function openFloor(w){
 const watch=(w,box)=>w.page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/')&&r.method()!=='GET')box.writes.push(`${r.method()} ${new URL(r.url()).pathname}`)})
 
 try {
-  for(const theme of ['light','dark'])for(const width of [1440,390]){
+  for(const theme of ['light','dark'])for(const width of [1440,1024,768,390]){
     const f=fixture(),w=await openWorkspace(browser,{width,height:1000,theme,touch:width<1000,routes:f.routes})
     watch(w,f.box)
     try {
@@ -125,8 +125,13 @@ try {
       await review.getByRole('spinbutton',{name:'Review budget',exact:true}).fill('6')
       await review.getByRole('spinbutton',{name:'Follow for (hours)',exact:true}).fill('48')
       await expect(review.getByText('Up to 12 Gaffer reviews in all',{exact:false})).toBeVisible()
+      // The effort for the chats a review creates offers the provider kind's levels, default first.
+      const effort=review.getByRole('combobox',{name:'Reasoning effort',exact:true})
+      await expect(effort.locator('option')).toHaveText(['Provider default','None','Low','Medium','High'])
+      if(width<1000)expect((await effort.boundingBox()).height).toBeGreaterThanOrEqual(44)
+      await effort.selectOption('high')
       expect(await review.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
-      if(theme==='light'||width===1440)await review.screenshot({path:`${shots}/gaffer-floor-review-${width}-${theme}.png`})
+      await review.screenshot({path:`${shots}/gaffer-floor-review-${width}-${theme}.png`})
       await review.getByRole('button',{name:'Cancel',exact:true}).click();await expect(review).toHaveCount(0)
       expect(f.box.writes).toEqual([])
       // Cancelling keeps the ticks. An empty goal cannot start.
@@ -137,6 +142,7 @@ try {
       await review.getByText('Change limits',{exact:true}).click()
       await review.getByRole('spinbutton',{name:'Review budget',exact:true}).fill('6')
       await review.getByRole('spinbutton',{name:'Follow for (hours)',exact:true}).fill('48')
+      await review.getByRole('combobox',{name:'Reasoning effort',exact:true}).selectOption('high')
       await review.getByRole('button',{name:'Look after 2 sessions',exact:true}).click()
       // One started through its own conversation and reviewed setup; the other failed alone and says why.
       await expect(review.getByRole('status')).toHaveText('1 started, 1 not started. The ones not started were left unchanged.')
@@ -144,7 +150,7 @@ try {
       await expect(results).toHaveCount(2)
       await expect(results.nth(0)).toContainText('Billing export');await expect(results.nth(0)).toContainText('Following')
       await expect(results.nth(1)).toContainText('Flaky importer');await expect(results.nth(1)).toContainText('Not started · The worker’s message channel is unavailable.')
-      expect(f.box.created).toEqual([{sessionId:'floor-ready',providerId:pid,model:''}])
+      expect(f.box.created).toEqual([{sessionId:'floor-ready',providerId:pid,model:'',effort:'high'}])
       expect(f.box.setups.map(s=>s.sid)).toEqual(['floor-ready','floor-blocked'])
       for(const sent of f.box.setups){
         expect(sent).toMatchObject({...pins,revision:0,conversationRevision:1,confirmed:true,action:'start',maxReviews:6,hours:48})
@@ -161,6 +167,7 @@ try {
       await reviewFirst.click()
       await expect(review.getByRole('textbox',{name:'Goal for this session',exact:true})).toHaveValue(/^Watch the pull request’s checks\./)
       await expect(review.getByText('6 reviews · 48 hours per session',{exact:false})).toBeVisible()
+      await expect(review.getByRole('combobox',{name:'Reasoning effort',exact:true})).toHaveValue('high')
       await w.page.keyboard.press('Escape');await expect(review).toHaveCount(0)
       // A failed session read keeps the followed work and says what is missing.
       f.box.sessionsFail=true;await floor.getByRole('button',{name:'Refresh',exact:true}).click()

@@ -1414,7 +1414,7 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 		}
 		controller = access.Connection.ID
 	}
-	in = gaffer.OutcomeInput{ControllerID: controller, Objective: objective, ProjectID: str("project_id"), Tool: str("agent"), Model: str("model"), Sessions: pipelines, BalanceBelow: balanceBelow, MaxReviews: 12, Hours: 24, Confirmed: true, AutoReport: args["reports_by_itself"] == true}
+	in = gaffer.OutcomeInput{ControllerID: controller, Objective: objective, ProjectID: str("project_id"), Tool: str("agent"), Model: str("model"), Effort: str("effort"), Sessions: pipelines, BalanceBelow: balanceBelow, MaxReviews: 12, Hours: 24, Confirmed: true, AutoReport: args["reports_by_itself"] == true}
 	return in, pathway, crewIgnored, choseCrew, nil
 }
 

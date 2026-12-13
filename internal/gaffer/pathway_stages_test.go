@@ -27,7 +27,7 @@ func TestLabelFallsBackToKind(t *testing.T) {
 
 func TestPathwayPipelineKeepsItsOrder(t *testing.T) {
 	in := []OutcomeSession{{Title: "Logs", Prompt: "Tidy the logs.", Stages: pathwayStageInputs(), Pathway: &store.GafferPathwayRef{ID: "pw1", Name: "Careful"}}}
-	pieces, err := outcomePieces(in, "opencode", "", "", store.GafferCrew{}, false, map[string]bool{}, 0)
+	pieces, err := outcomePieces(in, "opencode", "", "", "", store.GafferCrew{}, false, map[string]bool{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestPathwayPipelineRefusesPartsAndBadOrder(t *testing.T) {
 		"unknown": {{Kind: "deploy"}},
 	} {
 		in := []OutcomeSession{{Title: "Logs", Prompt: "Tidy the logs.", Stages: stages, Pathway: ref}}
-		if _, err := outcomePieces(in, "opencode", "", "", store.GafferCrew{}, false, map[string]bool{}, 0); err == nil {
+		if _, err := outcomePieces(in, "opencode", "", "", "", store.GafferCrew{}, false, map[string]bool{}, 0); err == nil {
 			t.Fatalf("%s: a pathway pipeline was accepted", name)
 		}
 	}
@@ -65,12 +65,12 @@ func TestPathwayPipelineRefusesPartsAndBadOrder(t *testing.T) {
 
 func TestStandardPipelineStillRefusesReorderAndCustom(t *testing.T) {
 	in := []OutcomeSession{{Title: "Logs", Prompt: "Tidy the logs.", Stages: pathwayStageInputs()}}
-	_, err := outcomePieces(in, "opencode", "", "", store.GafferCrew{}, false, map[string]bool{}, 0)
+	_, err := outcomePieces(in, "opencode", "", "", "", store.GafferCrew{}, false, map[string]bool{}, 0)
 	if err == nil || !strings.Contains(err.Error(), "Keep the stages") {
 		t.Fatalf("reordered standard pipeline: %v", err)
 	}
 	in = []OutcomeSession{{Title: "Logs", Prompt: "Tidy the logs.", Stages: []OutcomeStageInput{{Kind: "custom", Name: "Audit", Prompt: "Audit."}}}}
-	if _, err := outcomePieces(in, "opencode", "", "", store.GafferCrew{}, false, map[string]bool{}, 0); err == nil {
+	if _, err := outcomePieces(in, "opencode", "", "", "", store.GafferCrew{}, false, map[string]bool{}, 0); err == nil {
 		t.Fatal("a custom stage with no pathway was accepted")
 	}
 }
@@ -121,7 +121,7 @@ func TestLongCustomStageGoalFitsTheGoalLimit(t *testing.T) {
 
 func TestPathwayRefusesUnnamedCustomStage(t *testing.T) {
 	in := []OutcomeSession{{Title: "Logs", Prompt: "Tidy the logs.", Stages: []OutcomeStageInput{{Kind: "custom", Prompt: "Audit."}}, Pathway: &store.GafferPathwayRef{ID: "pw1", Name: "Careful"}}}
-	if _, err := outcomePieces(in, "opencode", "", "", store.GafferCrew{}, false, map[string]bool{}, 0); err == nil {
+	if _, err := outcomePieces(in, "opencode", "", "", "", store.GafferCrew{}, false, map[string]bool{}, 0); err == nil {
 		t.Fatal("an unnamed custom stage was accepted")
 	}
 }

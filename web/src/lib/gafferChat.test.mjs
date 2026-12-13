@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { gafferStartedSession, gafferMessageBytes, gafferMessageId, gafferSendKey, gafferTurnLabel, newerGafferTurn, parseGafferTurn, readGafferReceipt, writeGafferReceipt } from './gafferChat.ts'
+import { gafferEfforts, gafferStartedSession, gafferMessageBytes, gafferMessageId, gafferSendKey, gafferTurnLabel, newerGafferTurn, parseGafferTurn, readGafferReceipt, writeGafferReceipt } from './gafferChat.ts'
 
 test('pending receipt storage separates accounts/scopes and never writes message text', () => {
  const values=new Map();globalThis.sessionStorage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)}
@@ -48,4 +48,10 @@ test('a session Gaffer started is read from its tool answer, and nothing else is
  assert.equal(gafferStartedSession({name:'reet_list_tags',state:'ran',result}),null)
  assert.equal(gafferStartedSession({name:'reet_start_agent_session',state:'ran',result:'{bad'}),null)
  assert.equal(gafferStartedSession({name:'reet_start_agent_session',state:'ran',result:JSON.stringify({session:{id:'s1',agent_id:'m1'},href:'https://elsewhere.example'})}),null)
+})
+
+test('a provider kind offers the efforts the server accepts for it', () => {
+ assert.deepEqual(gafferEfforts('anthropic').map(([v]) => v), ['', 'low', 'medium', 'high', 'xhigh', 'max'])
+ assert.deepEqual(gafferEfforts('openai_compatible').map(([v]) => v), ['', 'none', 'low', 'medium', 'high'])
+ assert.equal(gafferEfforts('openai', 'Provider default · high')[0][1], 'Provider default · high')
 })

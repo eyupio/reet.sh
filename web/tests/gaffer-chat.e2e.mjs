@@ -70,7 +70,7 @@ async function open(options={}){
   }
   if(parts[8]==='cancel'){f.box.cancel.push(parts[7]);return route.fulfill({json:{requested:true}})}
   if(parts[6]==='goal'&&r.method()==='GET')return route.fulfill({json:{goal:null,pins:{providerId:view.conversation.providerId,providerRevision:1,model:view.conversation.model,contextRevision:1,workerRevision:1},allowed:true,setupAllowed:true,providerName:providers.find(p=>p.id===view.conversation.providerId)?.name,conversationRevision:view.conversation.revision}})
-  if(r.method()==='PATCH'){const input=r.postDataJSON();f.box.patches.push(input);view.conversation={...view.conversation,providerId:input.providerId,model:input.model,revision:view.conversation.revision+1};return route.fulfill({json:view})}
+  if(r.method()==='PATCH'){const input=r.postDataJSON();f.box.patches.push(input);view.conversation={...view.conversation,providerId:input.providerId,model:input.model,effort:input.effort,revision:view.conversation.revision+1};return route.fulfill({json:view})}
   if(r.method()==='DELETE'){f.box.deletes.push(id);f.box.conversations.delete(view.conversation.sessionId);return route.fulfill({json:{removed:true}})}
   return route.fulfill({json:view})
  })
@@ -134,9 +134,10 @@ try{
  await modelDialog(w.page).getByLabel('Exact Gaffer model',{exact:true}).fill('   ')
  await expect(modelDialog(w.page).getByRole('button',{name:'Apply choice',exact:true})).toBeDisabled()
  await modelDialog(w.page).getByLabel('Gaffer model',{exact:true}).selectOption('model-beta')
+ await modelDialog(w.page).getByLabel('Reasoning effort',{exact:true}).selectOption('medium')
  await modelDialog(w.page).getByRole('button',{name:'Apply choice',exact:true}).click()
  await expect(panel(w.page).getByText('Choice of brains saved.',{exact:true})).toBeVisible()
- expect(w.box.patches[0].model).toBe('model-beta');expect(w.box.models[0].id).toBe(otherPid)
+ expect(w.box.patches[0].model).toBe('model-beta');expect(w.box.patches[0].effort).toBe('medium');expect(w.box.models[0].id).toBe(otherPid)
  await panel(w.page).getByLabel('Message Gaffer').fill('Another question')
  await panel(w.page).getByRole('button',{name:'Send message',exact:true}).click()
  await panel(w.page).getByRole('button',{name:'Cancel answer',exact:true}).click()
@@ -346,7 +347,7 @@ try{
  expect(await rich.page.evaluate(()=>window.__gafferXss)).toBeUndefined()
  expect(rich.errors).toEqual([]);await rich.context.close()
 
- for(const width of [1440,800,560,390,320])for(const theme of ['light','dark']){
+ for(const width of [1440,1024,800,768,560,390,320])for(const theme of ['light','dark']){
   const w=await open({seed:true,width,theme,height:width===800?1280:width<650?844:1000})
   let target='/'
   if(width===800){
@@ -370,6 +371,12 @@ try{
   await panel(w.page).getByRole('button',{name:'Model',exact:true}).click()
   await expect(modelDialog(w.page)).toBeVisible()
   expect((await narrative.boundingBox()).height).toBe(previousHeight)
+  // The chat's own effort sits with its model, a full-height control on a phone.
+  const effort=modelDialog(w.page).getByLabel('Reasoning effort',{exact:true})
+  await expect(effort).toHaveValue('')
+  if(width<560)expect((await effort.boundingBox()).height).toBeGreaterThanOrEqual(44)
+  expect(await modelDialog(w.page).evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+  await modelDialog(w.page).screenshot({path:`${captures}/gaffer-chat-model-${width}-${theme}.png`})
   await w.page.keyboard.press('Escape');await expect(modelDialog(w.page)).toHaveCount(0)
   await expect(panel(w.page).getByRole('button',{name:'Model',exact:true})).toBeFocused()
   await w.page.screenshot({path:`${captures}/gaffer-chat-${width}-${theme}.png`})

@@ -116,12 +116,27 @@ func TestStageAgentIsTheAgentTheStartGivesTheStage(t *testing.T) {
 	stages := []OutcomeStageInput{{Kind: "review"}, {Kind: "code"}, {Kind: "code", Tier: "heavy"}, {Kind: "review", Tool: "opencode"}, {Kind: "pr"}}
 	want := []string{"codex", "claude", "codex", "opencode", "opencode"}
 	for i, st := range stages {
-		pieces, err := outcomePieces([]OutcomeSession{{Title: "Logs", Prompt: "Tidy the logs.", Stages: []OutcomeStageInput{st}}}, "claude", "", "", crew, false, map[string]bool{}, 0)
+		pieces, err := outcomePieces([]OutcomeSession{{Title: "Logs", Prompt: "Tidy the logs.", Stages: []OutcomeStageInput{st}}}, "claude", "", "", "", crew, false, map[string]bool{}, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := StageAgent(st, crew, "claude"); got != want[i] || got != pieces[0].Stages[0].Tool {
 			t.Fatalf("stage %d: StageAgent %q, start %q, want %q", i, got, pieces[0].Stages[0].Tool, want[i])
 		}
+	}
+}
+
+// A stage on a tier with no saved crew takes the outcome's own effort with its agent and model; a crew tier and a
+// stage that names its own effort keep theirs.
+func TestAStageOnTheOutcomesOwnAgentTakesItsEffort(t *testing.T) {
+	crew := store.GafferCrew{Heavy: store.GafferCrewTier{Tool: "codex", Model: "big", Effort: "low"}}
+	in := []OutcomeSession{{Title: "Logs", Prompt: "Tidy the logs.", Stages: []OutcomeStageInput{{Kind: "code"}, {Kind: "review"}, {Kind: "test", Effort: "medium"}}}}
+	pieces, err := outcomePieces(in, "claude", "sonnet", "high", "", crew, false, map[string]bool{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := pieces[0].Stages
+	if got[0].Tool != "claude" || got[0].Effort != "high" || got[1].Tool != "codex" || got[1].Effort != "low" || got[2].Effort != "medium" {
+		t.Fatalf("stages: %+v", got)
 	}
 }

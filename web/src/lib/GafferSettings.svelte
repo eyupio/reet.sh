@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { actOnGafferProvider, getGafferModels, getGafferSettings, getProfile, saveGafferProvider, saveProfile, UnauthorizedError, type GafferInput, type GafferProvider, type GafferSettings } from './api'
   import { gafferAutoMerge, gafferStanding } from './gafferMotion'
+  import { gafferEfforts } from './gafferChat'
   import CollectionPanel from './CollectionPanel.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import GafferAvatar from './terminal/GafferAvatar.svelte'
@@ -61,10 +62,7 @@
     finally { if (!life.signal.aborted && mine === loadEpoch) loading = false }
   }
   function invalidateModels() { epoch++; modelRequest?.abort(); modelsLoading = false; models = []; modelsError = ''; modelFilter = '' }
-  // Anthropic's effort has no None and goes up to Extra high and Max; the OpenAI-compatible setting stops at High.
-  const efforts = (): [string, string][] => kind === 'anthropic'
-    ? [['', 'Provider default'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']]
-    : [['', 'Provider default'], ['none', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]
+  const efforts = () => gafferEfforts(kind)
   function choosePreset(id: string) {
     const p = data?.presets.find(p => p.id === id); if (!p) return
     invalidateModels(); preset = id; kind = p.kind; baseUrl = p.baseUrl; name = p.name; localOnly = p.localOnly

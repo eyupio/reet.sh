@@ -1,0 +1,1 @@
+- **Review Core additions together**: Confirm up to eight missing skills for one machine and see each result. Local edits and existing files are left alone.

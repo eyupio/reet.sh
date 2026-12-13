@@ -16,6 +16,8 @@ export type FactoryItem = {
   need?: Need
   /** The agent that controls the outcome, named when this pipeline waits on it: working while it acts, waiting for the person once it has gone quiet. */
   controller?: string
+  /** The agent that controls the outcome, whatever the pipeline is doing: the badge that says an outside agent runs it. */
+  orchestrator?: string
   /** Said under the stages in place of where the pipeline stands. */
   caption?: string
   /** What the stage's agent reports of itself, for a decision: the card says what it is doing before the person opens the session. */
@@ -87,6 +89,7 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
         why,
         ...(decision ? { need: controller ? { why: decision.need.why, choices: QUIET_CHOICES } : decision.need } : {}),
         ...(controller ? { controller } : {}),
+        ...(record.controllerId ? { orchestrator: record.controllerName || 'Your agent' } : {}),
         ...(kind === 'controller' ? { caption: `${nodes[at]?.label ?? 'Its stage'} · waiting on ${controller}` } : {}),
         ...(kind === 'decision' && (inHand?.agentState || inHand?.agentActiveAt) ? { agent: { agentState: inHand.agentState, agentActiveAt: inHand.agentActiveAt, agentHeldSince: inHand.agentHeldSince } } : {}),
         since: goal?.goal.updatedAt || piece.updatedAt,

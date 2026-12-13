@@ -148,6 +148,16 @@ change the worker or select skills. Choosing a custom worker replaces the inheri
 for that row. Choose the original assignment again to restore inheritance. **Done** closes the editor. Changes apply
 to the draft as you make them. Expand the acceptance criteria to check what the pipeline must deliver.
 
+Choose **Edit multiple stages** to change several assignments together. The first stage starts selected.
+Tick individual stages or parts, or select a tier across all pipelines. Choose an agent, model and effort.
+Review the selected rows and any backups they lose before choosing **Apply**. Cancel to leave the plan alone.
+The machine supplies the available choices. If it reports incompatible assignments, you can select those rows
+together. A suggested alternative still needs your approval.
+
+**Undo** reverses the last assignment change while the pipelines are otherwise unchanged. **Reset pipelines**
+restores the original pipelines, including briefs, criteria and split parts. It leaves the current pathway choice,
+crew and launch permissions alone. Neither action updates your saved crew.
+
 **Change** under decisions opens the review limits, reporting, merging and folder trust. You choose approvals,
 including whether to confirm YOLO. A work order cannot grant these permissions. **Edit the plan** opens the full
 editor with your changes. Both views lead to **Confirm**. You can go back to the same stage list before approving.

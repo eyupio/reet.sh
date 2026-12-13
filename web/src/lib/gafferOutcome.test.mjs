@@ -783,3 +783,10 @@ test('a run is on YOLO only with both switches, and a stage’s own mode wins', 
   assert.equal(o.stageOnYolo({}, { stageMode: 'yolo' }), true)
   assert.equal(o.stageOnYolo({ yolo: true }, undefined), false)
 })
+
+test('a session of a pipeline an outside agent controls carries that agent\'s name, and others carry none', () => {
+  const piece = { key: 'a', state: 'following', title: 'A', sessionId: 's', stage: 0, stages: [{ kind: 'code', sessionId: 's' }] }
+  assert.equal(o.factoryMembers([{ id: 'o', objective: 'x', controllerId: 7, controllerName: 'Night agent', sessions: [piece] }]).get('s').controller, 'Night agent')
+  assert.equal(o.factoryMembers([{ id: 'o', objective: 'x', controllerId: 7, sessions: [piece] }]).get('s').controller, 'Your agent')
+  assert.equal('controller' in o.factoryMembers([{ id: 'o', objective: 'x', sessions: [piece] }]).get('s'), false)
+})

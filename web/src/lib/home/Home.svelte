@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentControl from '../AgentControl.svelte'
   import Sentence from '../Sentence.svelte'
   import { formatWhen } from '../time'
   import FleetPlanMeters from '../FleetPlanMeters.svelte'
@@ -722,10 +723,10 @@
           <ul class="working-list" class:rows={!narrow}>
             {#each working as item (item.id)}{@const caption = stageCaption(item.nodes, item.at, 'dots')}{@const pair = pairs.get(item.id)}
               <li onmouseleave={event => hideGlance(event.currentTarget)} onfocusout={event => { if (event.relatedTarget) hideGlance(event.currentTarget) }}>
-                <a class="working-row" href={pipelineHref(item)} aria-label={`${item.title}, ${item.chip.toLowerCase()}${caption ? `: ${caption}` : ''}. For: ${item.objective}. Open it on the Factory page`}
+                <a class="working-row" href={pipelineHref(item)} aria-label={`${item.title}, ${item.chip.toLowerCase()}${item.orchestrator ? `, run by ${item.orchestrator}` : ''}${caption ? `: ${caption}` : ''}. For: ${item.objective}. Open it on the Factory page`}
                   onmouseenter={event => showGlance(event.currentTarget, item.id, true)} onfocus={event => showGlance(event.currentTarget, item.id)}>
                   <span class="chipcell"><span class="chip" class:good={item.kind === 'running'}>{item.chip}</span></span>
-                  <span class="text"><strong class="title">{item.title}</strong>{' '}<span class="where" title={item.objective}>· {short(item.objective)}</span></span>
+                  <span class="text"><strong class="title">{item.title}</strong>{' '}<span class="where" title={item.objective}>· {short(item.objective)}</span>{#if item.orchestrator}<span class="orch"><AgentControl name={item.orchestrator} /></span>{/if}</span>
                   <span class="stagecell"><StagePipeline nodes={item.nodes} at={item.at} size="dots" label={`Stages of ${item.title}`}/></span>
                 </a>
                 {#if pair && workingGlance?.id === item.id}
@@ -902,6 +903,7 @@
   .working-row .chipcell { align-self: start; }
   .working-row .text { min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
   .working-row .where { color: var(--muted); font-size: 0.875rem; }
+  .working-row .orch { display: flex; margin-top: 6px; }
   .working-row .stagecell { min-width: 0; }
   .chip { display: inline-block; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line-strong); font-size: 0.875rem; font-weight: 600; white-space: nowrap; }
   .chip.good { border-color: var(--good); color: var(--good); }

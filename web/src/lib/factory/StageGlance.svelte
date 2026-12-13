@@ -8,6 +8,7 @@
   import { reportedEfforts } from '../terminal/launchOptions'
   import { sessionHref, structuredAgent, type TerminalMachine } from '../terminal/api'
   import type { FactoryItem } from './factoryList'
+  import AgentControl from '../AgentControl.svelte'
   import StagePipeline from './StagePipeline.svelte'
 
   // What a working pipeline's row shows under the pointer: where it stands, what the stage in hand is running on,
@@ -85,6 +86,7 @@
     <p class="status"><span class="chip" class:good={item.kind === 'running' || item.kind === 'controller'}>{item.chip}</span>{#if current}<span class="sep" aria-hidden="true">·</span><span>{current}</span><span class="sep" aria-hidden="true">·</span><span>stage {item.at + 1} of {item.nodes.length}</span><span class="sep" aria-hidden="true">·</span>{/if}<span>{done} done</span></p>
     <h3>{item.title}</h3>
     <p class="objective">{item.objective}</p>
+    {#if item.orchestrator}<p class="orch"><AgentControl name={item.orchestrator} /></p>{/if}
     <p class="where">{record.projectName || 'Project'} · pipeline {item.index} of {item.of}</p>
   </header>
 
@@ -137,6 +139,7 @@
   h3 { margin: 0; font: 600 1rem/1.3 var(--sans); overflow-wrap: anywhere; }
   .objective { margin: 0; color: var(--ink-soft); overflow-wrap: anywhere; }
   .where { margin: 0; color: var(--muted); font-size: 0.875rem; }
+  .orch { display: flex; margin: 0; }
   .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; margin: 0; padding-top: 10px; border-top: 1px solid var(--line-soft); }
   .facts > div { display: grid; gap: 2px; min-width: 0; }
   dt { color: var(--muted); font-size: 0.875rem; }

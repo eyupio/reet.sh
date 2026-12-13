@@ -18,6 +18,8 @@ export type FactoryItem = {
   controller?: string
   /** The agent that controls the outcome, whatever the pipeline is doing: the badge that says an outside agent runs it. */
   orchestrator?: string
+  /** The app that agent connected as, for its tooltip. */
+  orchestratorClient?: string
   /** Said under the stages in place of where the pipeline stands. */
   caption?: string
   /** What the stage's agent reports of itself, for a decision: the card says what it is doing before the person opens the session. */
@@ -29,7 +31,7 @@ export type FactoryItem = {
 
 /** The parts of an outcome record the list reads. A `GafferOutcome` is one. */
 export type ListRecord = {
-  id: string; objective: string; projectId: string; archivedAt?: number; controllerId?: number; controllerName?: string
+  id: string; objective: string; projectId: string; archivedAt?: number; controllerId?: number; controllerName?: string; controllerClient?: string
   sessions: {
     key: string; title: string; state: string; sessionState?: string; sessionId?: string; conversationId?: string
     stage?: number; updatedAt: number; note?: string; archivedAt?: number; controllerWait?: number; controllerNote?: string
@@ -89,7 +91,7 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
         why,
         ...(decision ? { need: controller ? { why: decision.need.why, choices: QUIET_CHOICES } : decision.need } : {}),
         ...(controller ? { controller } : {}),
-        ...(record.controllerId ? { orchestrator: record.controllerName || 'Your agent' } : {}),
+        ...(record.controllerId ? { orchestrator: record.controllerName || 'Your agent', ...(record.controllerClient ? { orchestratorClient: record.controllerClient } : {}) } : {}),
         ...(kind === 'controller' ? { caption: `${nodes[at]?.label ?? 'Its stage'} · waiting on ${controller}` } : {}),
         ...(kind === 'decision' && (inHand?.agentState || inHand?.agentActiveAt) ? { agent: { agentState: inHand.agentState, agentActiveAt: inHand.agentActiveAt, agentHeldSince: inHand.agentHeldSince } } : {}),
         since: goal?.goal.updatedAt || piece.updatedAt,

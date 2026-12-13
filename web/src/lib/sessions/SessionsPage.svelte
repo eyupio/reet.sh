@@ -1,6 +1,7 @@
 <script lang="ts">
   import { projectRepo, projectSource } from '../githubRepo'
   import { onMount, tick } from 'svelte'
+  import AgentControl from '../AgentControl.svelte'
   import InterfaceMark from './InterfaceMark.svelte'
   import { onAttentionChanged } from '../attentionSignal'
   import { getProfile, listGafferOutcomes, UnauthorizedError } from '../api'
@@ -17,7 +18,7 @@
   import { folderProjectList, listProjectGroups, machineHealth, sessionHref, terminalMachines, terminalSessions, TerminalError,
     type FolderProject, type MachineHealth, type ProjectGroup, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import SessionActions from './SessionActions.svelte'
-  import { FACTORY_SESSION_END_DEFAULT, factoryMembers, factorySessionEndModeOf, offFinishedFactory, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
+  import { FACTORY_SESSION_END_DEFAULT, factoryMembers, factorySessionEndModeOf, offFinishedFactory, sessionAgent, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
 
   // The Sessions page (/sessions): every session across machines from the account-wide listing, grouped as Home groups them
   // (the Group by choice is Home's), with search, filters and each session's actions menu; the projects come below with
@@ -368,6 +369,7 @@
                     {#if sessionStatus(s) === 'finished' && !stoppedWaiting(s)}<span class="status-tick" aria-hidden="true"></span>{:else if held}<span class="status-ring" aria-hidden="true"></span>{:else if stoppedWaiting(s)}<span class="status-mark" aria-hidden="true"></span>{:else}<span class="dot" aria-hidden="true"></span>{/if}
                     <span class="main">
                       <span class="line"><span class="title" title={s.title}>{s.title}</span><InterfaceMark session={s} />{#if s.yolo}<span class="badge yolo">YOLO</span>{/if}{#if s.worktreePath}<span class="badge wt">worktree</span>{/if}{#if colour}<span class="badge colour-name"><span class="swatch" aria-hidden="true"></span>{colourName(colour)}</span>{/if}</span>
+                      {#if sessionAgent(factory.get(s.id), s)}{@const agent = sessionAgent(factory.get(s.id), s)!}<span class="agent"><AgentControl compact name={agent.name} client={agent.client} /></span>{/if}
                       <span class="meta" title={rowMeta(s)}>{rowMeta(s)}</span>
                     </span>
                     <span class="word" title={held ? HELD_SENTENCE : stoppedWaiting(s) ? STOPPED_LINE : word.source}>{#if held}{statusLabel('working', true)}<span class="vh">. {HELD_SENTENCE}</span>{:else}{word.word}{#if stoppedWaiting(s)}<span class="vh">. {STOPPED_LINE}</span>{/if}{/if}{#if offline.has(s.agentId)}{' '}<span class="lk">· last known</span>{/if}</span>
@@ -542,6 +544,7 @@
   .status-mark { margin-inline: -2.5px; } /* 14px round a 9px dot's slot, so titles stay in line */
   .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
   .line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .agent { display: flex; min-width: 0; margin-top: 2px; }
   .title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 15px; }
   .badge { flex: none; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 6px; font-size: 14px; line-height: 17px; color: var(--muted); }
   .badge.yolo { border-color: var(--warn); color: var(--warn); font-weight: 600; }

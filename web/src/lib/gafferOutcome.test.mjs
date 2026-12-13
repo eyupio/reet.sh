@@ -790,3 +790,14 @@ test('a session of a pipeline an outside agent controls carries that agent\'s na
   assert.equal(o.factoryMembers([{ id: 'o', objective: 'x', controllerId: 7, sessions: [piece] }]).get('s').controller, 'Your agent')
   assert.equal('controller' in o.factoryMembers([{ id: 'o', objective: 'x', sessions: [piece] }]).get('s'), false)
 })
+
+test('a session names the outside agent at work in it: its outcome\'s controller, else the one that last sent it an instruction', () => {
+  const piece = { key: 'a', state: 'following', title: 'A', sessionId: 's', stage: 0, stages: [{ kind: 'code', sessionId: 's' }] }
+  const member = o.factoryMembers([{ id: 'o', objective: 'x', controllerId: 7, controllerName: 'Night agent', controllerClient: 'claude-code 2.1', sessions: [piece] }]).get('s')
+  assert.equal(member.controllerClient, 'claude-code 2.1')
+  assert.deepEqual(o.sessionAgent(member, { drivenBy: 'Day agent' }), { name: 'Night agent', client: 'claude-code 2.1' })
+  assert.deepEqual(o.sessionAgent(undefined, { drivenBy: 'Day agent', drivenByClient: 'codex 0.9' }), { name: 'Day agent', client: 'codex 0.9' })
+  assert.equal(o.sessionAgent(undefined, {}), undefined)
+  const own = o.factoryMembers([{ id: 'o', objective: 'x', sessions: [piece] }]).get('s')
+  assert.equal(o.sessionAgent(own, {}), undefined)
+})

@@ -428,6 +428,15 @@ try{
       await expect(dialog.locator('.stage-tier[data-stage=review] .ready-line')).toContainText('Cannot start')
       await expect(dialog.getByRole('button',{name:'Review 1 pipeline',exact:true})).toBeDisabled()
       await expect(dialog.locator('p.status')).toContainText('Codex')
+      await dialog.getByRole('button',{name:'Edit multiple stages'}).click()
+      const panel=dialog.getByRole('group',{name:'Change assignments'})
+      await panel.getByRole('button',{name:/Select incompatible stages/}).click()
+      await expect(panel.getByRole('option',{name:'Codex'})).toHaveCount(0)
+      await panel.getByLabel('Agent',{exact:true}).selectOption('opencode')
+      await panel.getByRole('button',{name:/Apply to /}).click()
+      await expect(dialog.getByRole('button',{name:'Review 1 pipeline',exact:true})).toBeEnabled()
+      await dialog.getByRole('button',{name:'Undo',exact:true}).click()
+      await expect(dialog.getByRole('button',{name:'Review 1 pipeline',exact:true})).toBeDisabled()
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
     console.log('ok - an agent the machine lacks holds Approve')
@@ -892,6 +901,75 @@ try{
     }finally{await w.context.close()}
   }
 
+  // Identical kinds and part offsets in two pipelines must have distinct selection keys.
+  {
+    const {f,w,page,dialog}=await open(390,'light')
+    try{
+      const model='provider/'+ 'long-model-id-'.repeat(8)
+      await page.emulateMedia({reducedMotion:'reduce'})
+      await page.route('**/api/v2/gaffer/work-orders/check',route=>route.fulfill({json:{
+        order:{...order,sessions:[...order.sessions,{...order.sessions[0],title:'Export UI'}]},
+        projectId:'p-reports',pathwayId:'',problems:[],notes:[]
+      }}))
+      await page.route('**/api/v2/machines/a1/models?**',route=>route.fulfill({json:{
+        tool:new URL(route.request().url()).searchParams.get('tool'),state:'listed',
+        models:[{id:'opus',provider:''},{id:model,provider:''}],more:false,fetchedAt:now
+      }}))
+      await paste(dialog,example)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await dialog.getByRole('button',{name:'Edit multiple stages'}).press('Enter')
+      const panel=dialog.getByRole('group',{name:'Change assignments'})
+      await panel.getByRole('button',{name:'Clear',exact:true}).click()
+      await panel.getByRole('checkbox',{name:/Export UI.*Streaming writer/}).press('Space')
+      await panel.getByLabel('Agent',{exact:true}).selectOption('claude')
+      await panel.getByLabel('Model',{exact:true}).selectOption(model)
+      await dialogFits(page)
+      await panel.getByRole('button',{name:'Apply to 1 stage',exact:true}).click()
+      await expect(dialog.locator('.assignment').nth(1)).toContainText('opus')
+      await expect(dialog.locator('.assignment').nth(7)).toContainText(model)
+      await dialogFits(page)
+      expect(f.box.approved).toHaveLength(0)
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+
+  // Preview a tier, including the backups a custom worker displaces. Reset and undo stay local.
+  for(const [width,theme] of [[390,'dark'],[768,'light'],[1440,'dark']]){
+    const {f,w,page,dialog}=await open(width,theme)
+    try{
+      await paste(dialog,crewed)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await dialog.getByRole('button',{name:'Edit multiple stages'}).click()
+      const panel=dialog.getByRole('group',{name:'Change assignments'})
+      await expect(panel.locator('input:checked')).toHaveCount(1)
+      await panel.getByRole('button',{name:'Select Heavy'}).click()
+      await expect(panel.locator('.loss')).toHaveCount(4)
+      await expect(panel.locator('.loss').first()).toContainText('Codex, then OpenCode')
+      await panel.getByLabel('Agent',{exact:true}).selectOption('claude')
+      await panel.getByLabel('Model',{exact:true}).selectOption('claude-model')
+      await panel.getByLabel('Effort',{exact:true}).selectOption('medium')
+      await dialogFits(page)
+      const first=dialog.locator('.assignment').first()
+      await expect(first).toContainText('opus')
+      await panel.getByRole('button',{name:'Apply to 4 stages'}).click()
+      await expect(first).toContainText('claude-model')
+      await dialog.getByText('Reset pipelines',{exact:true}).click()
+      await dialog.getByRole('button',{name:'Restore original pipelines'}).click()
+      await expect(first).toContainText('opus')
+      await dialog.getByRole('button',{name:'Undo',exact:true}).click()
+      await expect(first).toContainText('claude-model')
+      expect(f.box.approved).toHaveLength(0)
+      await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+      await expect(dialog.getByRole('button',{name:'Edit multiple stages'})).toHaveCount(0)
+      await dialog.getByRole('button',{name:/^Approve and start/}).click()
+      await expect.poll(()=>f.box.approved.length).toBe(1)
+      const stages=stagesOf(f.box.approved[0])
+      expect(stages.filter(s=>s.tier==='heavy').map(s=>[s.model,s.effort,!!s.backup])).toEqual(Array(4).fill(['claude-model','medium',false]))
+      expect(stages[3].tool).toBe('codex')
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+
   // The inline editor changes a single part, without starting work or replacing its sibling.
   {
     const {f,w,page,dialog}=await open(390,'light')
@@ -1019,6 +1097,14 @@ try{
       await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
       await expect(dialog.locator('.order-summary')).toHaveText('✓ Read: 1 pipeline on “Careful review”, 2 criteria. Nothing starts until you approve.')
       await expect(dialog.getByRole('list',{name:'Stages of Careful review',exact:true})).toHaveText(/Code.*Review/)
+      await dialog.getByRole('button',{name:'Edit multiple stages'}).click()
+      const panel=dialog.getByRole('group',{name:'Change assignments'})
+      await panel.getByRole('checkbox').last().check()
+      await panel.getByLabel('Agent',{exact:true}).selectOption('claude')
+      await expect(dialog.getByRole('button',{name:'Review 1 pipeline',exact:true})).toBeDisabled()
+      await panel.getByRole('button',{name:'Apply to 2 stages'}).click()
+      await expect(dialog.locator('.assignment')).toHaveText([/Claude Code/,/Claude Code/])
+      await dialog.getByRole('button',{name:'Undo',exact:true}).click()
       await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
       await dialog.getByRole('button',{name:/^Approve and start/}).click()
       await expect.poll(()=>f.box.approved.length).toBe(1)

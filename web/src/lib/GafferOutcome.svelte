@@ -27,6 +27,7 @@
   import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyLater } from './clipboard'
   import StageParts from './factory/StageParts.svelte'
+  import AssignmentBatch from './factory/AssignmentBatch.svelte'
   import StagePlanEditor from './factory/StagePlanEditor.svelte'
   import LaunchReadiness from './factory/LaunchReadiness.svelte'
   import PlanSkills from './factory/PlanSkills.svelte'
@@ -173,6 +174,7 @@
   const planMark = (at: number) => { const now = PLAN_STEPS.indexOf(planPhase as GafferPlanPhase); return at < now ? '✓' : at > now ? '·' : planning ? '…' : '✕' }
   const planStepText = (step: GafferPlanPhase) => step === 'sending' ? `${planPhase === 'sending' ? 'Sending' : 'Sent'} to ${provider?.name ?? 'the provider'}` : step === 'writing' ? `${provider?.model || 'The model'} is writing the plan` : 'Checking the plan'
   const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+  let batchAgent = $state('')
   let planning = $state(false), planError = $state(''), summary = $state(''), sessions = $state<PlanSession[]>([])
   // The reply a person sends to a proposal, and the exchange it belongs to. A declined proposal starts nothing.
   let reply = $state(''), planThread = $state<PlanTurn[]>([]), declined = $state(false), declining = $state(false)
@@ -407,7 +409,7 @@
   $effect(() => {
     const agentId = machine?.agentId
     if (!agentId) return
-    for (const id of new Set([tool, ...crewTools, ...spareTools, ...runTools])) {
+    for (const id of new Set([tool, batchAgent, ...crewTools, ...spareTools, ...runTools])) {
       const slot = `${agentId}:${id}`
       if (!id || slot in offered) continue
       offered[slot] = null
@@ -539,7 +541,7 @@
     return [{ stage, crew: tierLabel(tier), readiness: tierReady[tier] }]
   }))))
   const unknownCrew = $derived(crewRead === 'failed' && (pathwayRunsByPipeline.length ? pathwayRunsByPipeline.some(runs => runs.some(run => run.origin === 'unknown-crew')) : pathwayRuns.some(run => run.origin === 'unknown-crew')) ? 'Your saved Factory crew could not be read, so reet cannot tell which agent this pathway’s stages run on. Nothing can start until the crew can be read.' : '')
-  const approveBlocker = $derived(crewRead === 'reading' ? 'Reading your saved Factory crew…' : ((template || (order && !adding)) && blocker) || (steering.length && !sessions.length ? (ticked.length ? '' : 'Tick at least one action to apply it, or go back.') : pathway ? planBlocker(sessions.map(item => ({ ...item, stages: undefined })), room) : planBlocker(sessions, room) || partsBlocker(sessions)) || unknownCrew || launch.blocker || (template && gaps.length && !skipOk ? 'Tick “Start without these skills” to go on, or choose another version.' : '') || (!adding && runTools.includes('antigravity') && !trust ? `Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or ${pathway ? 'change the stage in the pathway' : 'choose another agent'}.` : ''))
+  const approveBlocker = $derived(batchAgent ? 'Apply or cancel the proposed assignments before review.' : crewRead === 'reading' ? 'Reading your saved Factory crew…' : ((template || (order && !adding)) && blocker) || (steering.length && !sessions.length ? (ticked.length ? '' : 'Tick at least one action to apply it, or go back.') : pathway ? planBlocker(sessions.map(item => ({ ...item, stages: undefined })), room) : planBlocker(sessions, room) || partsBlocker(sessions)) || unknownCrew || launch.blocker || (template && gaps.length && !skipOk ? 'Tick “Start without these skills” to go on, or choose another version.' : '') || (!adding && runTools.includes('antigravity') && !trust ? `Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or ${pathway ? 'change the stage in the pathway' : 'choose another agent'}.` : ''))
   // A machine that is only locked is waiting, not failing: the hold is said quietly.
   const waitOnly = $derived(!!approveBlocker && approveBlocker === launch.blocker && launch.waiting === launch.blocked)
   // Why the short sheet gives way to the full review: something there needs the person's choice, or what the sheet would
@@ -637,6 +639,7 @@
       const plan = await planGafferOutcome(provider, { objective: objective.trim(), project: project.name, sessions: wanted }, signal, phase => { planPhase = phase })
       summary = plan.summary
       sessions = plan.sessions.map(item => ({ key: key(), title: item.title, prompt: item.prompt, stages: item.stages?.length ? orderStages([...new Set(item.stages.map(stage => stage.kind))]) : [...DEFAULT_STAGES], ...planRatings(item.stages) }))
+      rememberDraft()
       followPlan(plan)
       step = 'plan'; planPhase = ''
     } catch (e) { if (!signal.aborted) planError = e instanceof Error ? e.message : 'Gaffer could not plan this outcome.' }
@@ -647,7 +650,7 @@
     if (cloning || blocker) return
     if (!(await ensureProject())) return
     dropOrder()
-    summary = ''; sessions = [{ key: key(), title: '', prompt: '', stages: [...DEFAULT_STAGES] }]; planError = ''; reply = ''; planThread = []; declined = false; followPlan(); step = 'plan'
+    summary = ''; sessions = [{ key: key(), title: '', prompt: '', stages: [...DEFAULT_STAGES] }]; rememberDraft(); planError = ''; reply = ''; planThread = []; declined = false; followPlan(); step = 'plan'
   }
   // A pasted work order is read by the controller, which starts nothing and asks no model. Its problems are listed with
   // their lines; a clean one opens the plan review filled in: pipelines, stages, tiers, parts, criteria, crew, project and
@@ -729,6 +732,7 @@
       suggestion = undefined; pathwayId = answer.pathwayId; pathwayTouched = !!answer.pathwayId
       summary = ''; reply = ''; planThread = []; declined = false
       sessions = workOrderSessions(read)
+      rememberDraft()
       steering = (answer.steering ?? []).map(one => ({ ...one, on: true }))
       applied = null; asideWhy = ''; view = 'sheet'
       applyOrderCrew()
@@ -857,6 +861,7 @@
       sessions = plan.sessions.map((item, at) => ({ key: key(), title: item.title, prompt: item.prompt, stages: item.stages?.length ? orderStages([...new Set(item.stages.map(stage => stage.kind))]) : [...DEFAULT_STAGES], ...planRatings(item.stages), ...carryCriteria(typed, item.title, at) }))
       planThread = [...planThread, { from: 'gaffer', text: plan.summary }]
       // A reply's plan rarely repeats the pathway (the model is not told which it suggested): naming none changes nothing.
+      rememberDraft()
       if (plan.pathway) followPlan(plan)
       declined = false; planPhase = ''
     } catch (e) {
@@ -864,6 +869,61 @@
       reply = text
       if (!signal.aborted) planError = e instanceof Error ? e.message : 'Gaffer could not answer your reply.'
     } finally { planning = false; planDone() }
+  }
+  let batchToolbar = $state<HTMLDivElement>()
+  let originalDraft = $state(''), previousDraft = $state(''), editedDraft = $state('')
+  let changeNote = $state('')
+  const pipelineSnapshot = $derived(JSON.stringify(sessions))
+  function rememberDraft() {
+    originalDraft = JSON.stringify(sessions)
+    previousDraft = editedDraft = changeNote = batchAgent = ''
+  }
+  function changeDraft(edit: () => void, note = 'Assignment updated.') {
+    previousDraft = JSON.stringify(sessions)
+    edit()
+    editedDraft = JSON.stringify(sessions)
+    changeNote = note
+  }
+  function restoreDraft(snapshot: string) {
+    sessions = JSON.parse(snapshot)
+    openEditors = {}
+    batchAgent = ''
+  }
+
+  // Keep the preview and the launch list in the same order, including individual split parts.
+  const batchRows = $derived(sessions.flatMap((item, index) => {
+    const prefix = sessions.length > 1 ? (index + 1) + ' · ' + item.title + ' / ' : ''
+    if (pathway) {
+      const id = pathway.id
+      return pathwayRunsByPipeline[index].map((run, at) => {
+        const key = pathwayStageKey(id, run.stage)
+        return {
+          id: item.key + ':pw:' + key, name: prefix + stageTitle(run.stage),
+          tier: run.tier ? tierLabel(run.tier) : '', ready: pathwayReadinessByPipeline[index][at],
+          apply: (worker: PlanStageWorker) => { item.pathwayOverrides = withPathwayOverride(item.pathwayOverrides, key, { worker }) },
+        }
+      })
+    }
+    return sentStages[index].map(({ kind, tier }, at) => {
+      const parts = stageParts(item, kind)
+      const partAt = parts.length > 1 ? at - sentStages[index].findIndex(one => one.kind === kind) : -1
+      const part = parts[partAt]
+      const current = part ? part.worker : item.workers?.[kind]
+      return {
+        id: item.key + ':' + kind + ':' + partAt, name: prefix + stageLabel(kind) + (part ? ' · ' + part.title : ''),
+        tier: tierLabel(tier), ready: current?.tool ? workerReady(current) : tierReady[tier],
+        apply: (worker: PlanStageWorker) => {
+          if (part) item.parts = withPart(item, kind, partAt, { worker })
+          else item.workers = withStageWorker(item, kind, worker)
+        },
+      }
+    })
+  }))
+  function applyBatch(ids: string[], worker: PlanStageWorker) {
+    const targets = batchRows.filter(row => ids.includes(row.id))
+    changeDraft(() => { for (const row of targets) row.apply({ ...worker }) },
+      targets.length === 1 ? 'Assignment updated.' : targets.length + ' assignments updated.')
+    void tick().then(() => batchToolbar?.querySelector('button')?.focus())
   }
   const addSession = () => { sessions = [...sessions, { key: key(), title: '', prompt: '', stages: [...DEFAULT_STAGES] }] }
   const setTier = (item: PlanSession, kind: string, tier: string) => { const next = withTier(item, kind, tier); item.tiers = next.tiers; item.whys = next.whys }
@@ -1084,6 +1144,7 @@
     returnScroll = returnButton.closest('[data-shell-body]')?.scrollTop ?? 0
     managerId = 0; revision = ''; managerIssue = ''
     confirming = true
+    readMachines()
     await tick()
     reviewHeading?.closest('[data-shell-body]')?.scrollTo(0, 0)
     reviewHeading?.focus({ preventScroll: true })
@@ -1363,6 +1424,7 @@
       {#if order && !adding}{@render where()}{/if}
       {#if !pathway && !adding}{@render crewDetails()}{/if}
       {@render readinessPanel()}
+      {@render batchControls()}
       {#if order?.notes.length}<ul class="order-notes" aria-label="Notes on the work order">{#each order.notes as note, at (at)}<li><span aria-hidden="true">!</span> {note}</li>{/each}</ul>{/if}
       {@render steeringRows()}
       {#if sessions.length || !steering.length}<ol class="plan" aria-label="Planned sessions">
@@ -1432,7 +1494,7 @@
               {#if customWorker?.tool}
                 <span class="custom-pill">Custom</span>
               {:else}
-                <select aria-label={`${stageLabel(kind)} tier in pipeline ${index + 1}`} value={rated.tier} onchange={event => setTier(item, kind, event.currentTarget.value)}>{#each CREW_TIERS as choice (choice.tier)}<option value={choice.tier}>{choice.label}</option>{/each}</select>
+                <select aria-label={`${stageLabel(kind)} tier in pipeline ${index + 1}`} value={rated.tier} onchange={event => { const tier = event.currentTarget.value; changeDraft(() => setTier(item, kind, tier)) }}>{#each CREW_TIERS as choice (choice.tier)}<option value={choice.tier}>{choice.label}</option>{/each}</select>
               {/if}
               <div class="stage-actions">
                 <button class="link stage-action" type="button" disabled={busy} aria-expanded={open} aria-label={`Customise ${stageLabel(kind)} in pipeline ${index + 1}`} onclick={() => toggleEditor(editorKey)}>{open ? 'Done' : 'Customise'}</button>
@@ -1555,7 +1617,7 @@
       {sourceOffered}
       onsavedsource={next => savedSource = next}
       {busy}
-      onworker={next => item.pathwayOverrides = withPathwayOverride(item.pathwayOverrides, pwKey, { worker: next })}
+      onworker={next => changeDraft(() => { item.pathwayOverrides = withPathwayOverride(item.pathwayOverrides, pwKey, { worker: next }) })}
       onskills={next => item.pathwayOverrides = withPathwayOverride(item.pathwayOverrides, pwKey, { skills: next })}
     />
   {/if}
@@ -1588,7 +1650,7 @@
       {sourceOffered}
       onsavedsource={next => savedSource = next}
       {busy}
-      onworker={next => item.parts = withPart(item, kind, partAt, { worker: next ?? undefined })}
+      onworker={next => changeDraft(() => { item.parts = withPart(item, kind, partAt, { worker: next ?? undefined }) })}
       onskills={next => item.parts = withPart(item, kind, partAt, { skills: next ?? undefined })}
     />
   {/if}
@@ -1622,11 +1684,35 @@
       {sourceOffered}
       onsavedsource={next => savedSource = next}
       {busy}
-      onworker={next => item.workers = withStageWorker(item, kind, next)}
+      onworker={next => changeDraft(() => { item.workers = withStageWorker(item, kind, next) })}
       onskills={next => item.skills = withStageSkills(item, kind, next)}
     />
   {/if}
 {/snippet}
+{#snippet batchControls()}
+  {#if !adding && !template && originalDraft && crewRead !== 'reading'}
+    <div class="batch-controls" bind:this={batchToolbar}>
+      {#if batchRows.length}
+        {#key pipelineSnapshot + pathwayId + machine?.agentId}
+          <AssignmentBatch rows={batchRows} {tools} {efforts} {offeredFor} check={workerReady}
+            onapply={applyBatch} busy={busy || planning} bind:candidate={batchAgent}/>
+        {/key}
+      {/if}
+      {#if editedDraft === pipelineSnapshot && previousDraft !== pipelineSnapshot}
+        <span role="status">{changeNote}</span>
+        <button type="button" class="btn" disabled={busy || planning} onclick={() => { restoreDraft(previousDraft); previousDraft = editedDraft = '' }}>Undo</button>
+      {/if}
+      {#if originalDraft !== pipelineSnapshot}
+        <details>
+          <summary>Reset pipelines</summary>
+          <p>Restore the original pipelines, briefs, criteria, stages and assignments. Current crew and launch settings stay as they are.</p>
+          <button type="button" class="btn" disabled={busy || planning} onclick={() => changeDraft(() => restoreDraft(originalDraft), 'Pipelines restored.')}>Restore original pipelines</button>
+        </details>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
 {#snippet assignments(item: PlanSession, index: number, readonly = false)}
   <div class="assignments">
     <div class="columns" aria-hidden="true"><span>Stage</span><span>Agent</span><span>Model</span><span>Effort</span></div>
@@ -1653,6 +1739,19 @@
         {#if ready.issue}<p class="issue" class:warning={ready.level === 'blocked'}>{ready.locked ? 'Waiting' : ready.level === 'blocked' ? 'Cannot start' : 'Check'} · {ready.issue}</p>{/if}
         {#if open && !readonly}
           <div class="details">
+            {#if run?.stage.prompt || part?.brief}<p><strong>Instructions</strong> {run?.stage.prompt || part?.brief}</p>{/if}
+            {#if !run && !worker && !adding}
+              <label>Tier<select value={part?.tier ?? stageTier(kind, item).tier} disabled={busy}
+                onchange={event => {
+                  const tier = CREW_TIERS.find(one => one.tier === event.currentTarget.value)?.tier
+                  if (tier) changeDraft(() => {
+                    if (part) item.parts = withPart(item, kind, partAt, { tier })
+                    else setTier(item, kind, tier)
+                  })
+                }}>
+                {#each CREW_TIERS as choice}<option value={choice.tier}>{choice.label}</option>{/each}
+              </select></label>
+            {/if}
             {#if ready.backups.length}<p>Backups · {ready.backups.map(b => b.agent + (b.model ? ' / ' + b.model : '')).join(', then ')}</p>{/if}
             {#if run}{@render pathEditor(item, index, at)}
             {:else if part}{@render partEditor(item, index, kind, partAt)}
@@ -1674,6 +1773,7 @@
       {#if order?.named}<p class="hint">The work order named “{order.named}”.</p>{/if}
       {#if order?.notes.length}<ul class="order-notes" aria-label="Notes on the work order">{#each order.notes as note, at (at)}<li><span aria-hidden="true">!</span> {note}</li>{/each}</ul>{/if}
       {#if sessions.length && launch.ready + launch.look + launch.blocked + launch.reading}<p class="launch" class:look={launch.look > 0 || launch.waiting > 0} class:ok={!launch.look && !launch.waiting && !launch.reading}><span aria-hidden="true">{launch.waiting ? '!' : launch.look ? '!' : launch.reading ? '…' : '✓'}</span> On {machine?.host || 'the machine'}: {launch.text}</p>{/if}
+      {@render batchControls()}
       {#if sessions.length}<ul class="sheet-pipes" aria-label="Pipelines">{#each sessions as item, index (item.key)}{@const criteria = cleanCriteria(item.criteria)}<li>
         <p class="sheet-title">{item.title}</p>
         {#if pathway}<p class="hint">{pathway.name}</p>
@@ -1698,7 +1798,7 @@
       <div class="actions review-actions">
         {#if sessions.length && (adding ? adding.yolo : yolo)}<strong class="review-policy">YOLO · Agents can run commands and edit files without asking.</strong>{/if}
         <button class="btn" class:primary={!sheetHeld} type="button" disabled={busy || planning || !!approveBlocker || !!closed || (!adding && !limitsOk)} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={event => adding ? void addToOutcome() : void review(event)}>{adding ? addLabel : reviewLabel}</button>
-        <button class="btn" class:primary={sheetHeld} class:quiet={!sheetHeld} type="button" disabled={busy} onclick={() => void editPlan()}>Edit the plan</button>
+        <button class="btn" class:primary={sheetHeld && !batchAgent} class:quiet={!sheetHeld || !!batchAgent} type="button" disabled={busy || !!batchAgent} onclick={() => void editPlan()}>Edit the plan</button>
         <button class="btn quiet" type="button" disabled={busy} onclick={returnToSource}>Back</button>
       </div>
 {/snippet}
@@ -1889,6 +1989,8 @@
 {/snippet}
 
 <style>
+  .batch-controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px;min-width:0}
+  .batch-controls summary{cursor:pointer;color:var(--accent-text);padding:12px 0}
   .draft:not([hidden]){display:contents}
   .draft[hidden]{display:none}
   @media(prefers-reduced-motion:no-preference){

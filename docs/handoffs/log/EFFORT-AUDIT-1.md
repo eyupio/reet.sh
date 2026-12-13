@@ -34,4 +34,7 @@ Tests. `TestGafferStartsAReviewedAgentSession`, `TestFactoryWorkerUsageLimit` (r
 `TestAStageOnTheOutcomesOwnAgentTakesItsEffort`, `TestMCPStartAppliesTheFavouriteDefaultAndTheCheckSaysSo` (an effort
 named wins over the favourite's). `TestGafferChatEffortOverridesTheProviders`. `svelte-check` and `npm test` pass.
 
-Not checked. No browser suite run for the recover dialog or palette; no live machine.
+Browser suites. `gaffer-floor`, `gaffer-chat`, `factory-decision` and `pathways` check each new select (its levels, what is
+sent or kept, 44 px on a phone, no sideways scroll) and take light and dark screenshots at 390 px and desktop.
+
+Not checked. No live machine.

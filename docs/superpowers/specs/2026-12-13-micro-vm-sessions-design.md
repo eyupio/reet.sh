@@ -143,8 +143,11 @@ Seen on 13 December 2026 with KVM (Ubuntu 24.04, QEMU 8.2.2, the distribution's 
   cause was not pinned down. Handing passt and QEMU the two ends of an already connected socket worked.
 - The ordinary user could not open `/dev/kvm` until root added it to the `kvm` group.
 
-Not yet shown: reet in the guest, either way for a sign-in, the time until a VM's agent is connected, a machine agent
-that is root, and an arm64 host.
+- Started by root with QEMU told to change user, QEMU ran as `nobody` with no capabilities before the guest ran, and
+  so did passt, by itself. The guest booted with KVM, reached the internet and wrote to its disk.
+
+Not yet shown: reet in the guest, either way for a sign-in, the time until a VM's agent is connected, and an arm64
+host.
 
 The spike's findings come back to the person before part 1 is planned. QEMU passed the first two points, so the
 hypervisor choice was not reopened.
@@ -195,9 +198,8 @@ form that worked under Ubuntu's confinement of passt. **(my call)**
 
 **A machine agent that is root.** Neither QEMU nor passt may be root once the guest runs: a flaw in the hypervisor
 would otherwise be root on the host, which is worse than the session on the host it replaces. passt gives up root by
-itself; QEMU can change user after it has opened what it needs. This has not been tried. Part 1's first task shows it
-on a root agent, and until it is shown a root agent reports that it cannot host VMs, with that as the reason.
-**(my call)**
+itself; QEMU can change user after it has opened what it needs. The spike showed both on a root agent with KVM, so a
+root agent may host VMs, and always starts QEMU that way. **(my call)**
 
 **Enrolling it.** The host asks the controller, with its own machine credential, for a single-use enrolment for a child
 of itself, and hands it to the VM at boot by a means other users of the host cannot read (not a process argument). The
@@ -302,7 +304,9 @@ To be written into SECURITY.md's trust model with the feature:
 - The stock image and how the first boot is driven (a seed disk, or a login over a forwarded port). The spike's run
   with KVM reported that the seed had to carry a network config before the guest asked for an address; the same image
   got one without it in the run without KVM, so which is true is to find out.
-- Which user QEMU becomes on a root agent, and that it can still reach the VM's disk.
+- Which user QEMU becomes on a root agent. The spike used `nobody`, which every VM's QEMU would then share with each
+  other and with anything else on the host that runs as `nobody`; a user of its own for each VM is better. Starting a
+  kept disk again that way was not tried.
 - Why passt refused a listening socket under Ubuntu's confinement. Not needed if the socket pair is used.
 - Which files make up each agent's sign-in; `internal/agentaccounts` already knows where they are read and renewed.
 - The way from the host into a running VM for a renewed access token. A virtio-serial port worked without KVM.

@@ -210,8 +210,8 @@ to the host.
 
 ## A machine agent that is root
 
-The spike above ran as an ordinary user. A machine agent runs as `root`, so the
-same script was run once as root, with QEMU told to give up root (`-runas
+The spike above ran as an ordinary user. This machine's agent was enrolled as
+`root`, so the plan's `vm.py` was run once as root, with QEMU told to give up root (`-runas
 nobody`), on the same host and image. Command, from the work folder `$W`:
 
 ```sh

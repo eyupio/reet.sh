@@ -91,8 +91,11 @@ take = """write_files:
     content: |
       #!/bin/sh
       # take NAME DEST: write the file the host is sending as NAME to DEST, for its owner only.
+      # With no feeder connected the channel reads as empty at once: that is a failure, not an empty file.
       umask 077
-      sudo cat /dev/virtio-ports/reet.0 | grep -m1 "^$1 " | cut -d' ' -f2 | base64 -d > "$2"
+      l=$(sudo cat /dev/virtio-ports/reet.0 | grep -m1 "^$1 ") || {
+        echo "take: $1 did not come; is feed.py sending it?" >&2; exit 1; }
+      echo "${l#* }" | base64 -d > "$2"
 """
 if server:
     code = os.environ.get("REET_ENROL_CODE") or getpass.getpass("Enrolment code (not shown): ").strip()
@@ -472,7 +475,8 @@ commands below go in a second terminal in the run folder. Guest commands go in a
 opened from **Sessions**. Install the agent in the guest first, as its own documentation says.
 
 The channel takes one feeder at a time: stop the last one (`kill "$(cat feed.pid)"`) before sending the next file.
-`take` waits until its file arrives; Ctrl-C ends it.
+`take` fails at once, writing nothing, when no feeder is connected. It waits while the feeder is sending some other
+file; Ctrl-C ends it.
 
 - [ ] **Step 2: The access token only (the design's first way)**
 

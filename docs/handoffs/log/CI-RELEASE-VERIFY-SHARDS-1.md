@@ -14,12 +14,16 @@ CI-MAIN-GO-RUNNER-1 found for `image.yml` on 5 December; `verify` was left on th
 122 and 113 minutes (10 to 12 December).
 
 What changed. `verify` in `release.yml` is the matrix `go` in `image.yml` already is: the six shards of
-`scripts/ci-go-shard.sh` on `ubuntu-latest`, 50 minutes each at most, with the same steps (web and MCP packages, the
-MCP fixture built first). It still checks out the commit `source` chose and still downloads the built web UI; `go vet`
-runs once, in the `rest` shard. `publish` needs every shard, as before it needed the one job.
+`scripts/ci-go-shard.sh` on `ubuntu-latest`, 50 minutes each at most, with the MCP fixture built first. It still
+checks out the commit `source` chose and still downloads the built web UI; `go vet` runs once, in the `rest` shard.
+`publish` needs every shard, as before it needed the one job. Unlike `image.yml` it does not install the web and MCP
+packages, and never did: code scanning flagged `npm ci` on a checked-out ref in this job as cache poisoning (two high
+alerts on the first push), and the one test that needs them (`internal/terminalhost/catalogue_web_test.go`) skips
+without them and runs in `image.yml` on the same commit.
 
 Checked. The file parses and `actionlint` reports nothing new (only the fleet's own runner label, as before). The
-steps are those of `image.yml`'s `go` job, which passes on every pull request, plus the web download and `go vet`.
+steps are those of `image.yml`'s `go` job, which passes on every pull request, less the package installs, plus the
+web download and `go vet`.
 
 Not checked. The job itself: it does not run on pull requests, so the first run is the merge of this change. A tag
 from before the shard script (`v1.0.0`) can no longer be built again by dispatch; the workflow says so in a comment.

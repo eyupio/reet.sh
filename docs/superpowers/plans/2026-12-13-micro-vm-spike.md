@@ -46,16 +46,131 @@ never booted, so two guests up at once from one base is still to show (task 3).
 
 ## What ran with KVM
 
-Tasks 1 to 3 ran on 13 December 2026 on a real machine; the findings are in `docs/research/micro-vm-spike.md`. Tasks
-4 and 5 have still not been run. Before they are, on a host like that one (Ubuntu 24.04 with passt confined), the
-script below needs the two changes that run made, which are not in it:
+Tasks 1 to 3 ran on 13 December 2026 on a real machine; the findings are in `docs/research/micro-vm-spike.md`.
+Three things in `run.sh` below did not hold there, so what is left to run uses `vm.py` instead:
 
-- passt would not accept QEMU's connection on `--socket`. Make a socket pair, start `passt -F FD` on one end (keeping
-  `--one-off` and the flags passed in) and give QEMU `-netdev socket,id=n0,fd=FD` on the other.
-- The run added a network config to the seed (`cloud-localds --network-config`, DHCP on `en*`) and `netplan apply`
-  before the checks. Whether that was needed, or was the passt fault seen from the guest, is not settled.
+- passt would not accept QEMU's connection on `--socket` (Ubuntu 24.04, passt confined). `vm.py` gives passt and QEMU
+  the two ends of a socket pair.
+- That run added a network config to the seed and `netplan apply` before the checks. Whether it was needed, or was
+  the passt fault seen from the guest, is not settled; `vm.py` keeps both.
+- `microvm` (task 2) hung on disk I/O with KVM. `vm.py` uses `q35`.
 
-`microvm` (task 2) hung on disk I/O with KVM, so use `q35`.
+`vm.py NAME ACCEL [RUNAS]` is run from an empty folder of mode 700 with `BASE` set to the stock image. With `RUNAS`
+QEMU changes to that user before the guest runs, which is the check for a machine agent that is root:
+`BASE=/path/to/image python3 vm.py r kvm nobody` passes when `WHO qemu` shows uid 65534 and no capabilities, `WHO
+passt` shows a uid that is not 0, and the guest prints `VIRT=kvm`, `INTERNET=reachable`, `DISK=writable` and
+`SPIKE-DONE`. Without KVM, as root in a container, it printed exactly that with `VIRT=qemu`.
+
+```python
+#!/usr/bin/env python3
+# vm.py NAME ACCEL(kvm|tcg) [RUNAS]: boot one q35 guest on an overlay of $BASE, with passt on a socket pair and the
+# gateway mapping off, and print who QEMU and passt run as once the guest is up. Run it from an empty folder.
+# With REET_SERVER=https://controller set, it asks for an enrolment code, installs reet in the guest as its `ubuntu`
+# user, and leaves the guest up until Enter is pressed.
+import getpass, os, re, socket, subprocess, sys, time
+
+os.umask(0o077)  # the first-boot file holds the enrolment code
+
+name, accel = sys.argv[1], sys.argv[2]
+runas = sys.argv[3] if len(sys.argv) > 3 else ""
+server = os.environ.get("REET_SERVER", "")
+base, wait, d = os.environ["BASE"], int(os.environ.get("WAIT", "600" if server else "180")), os.getcwd()
+p = lambda ext: os.path.join(d, name + "." + ext)
+
+if server:
+    code = os.environ.get("REET_ENROL_CODE") or getpass.getpass("Enrolment code (not shown): ").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,200}", code) or not re.fullmatch(r"https://[A-Za-z0-9.:-]+", server):
+        sys.exit("vm.py: the code or the server address has a character this script does not pass on")
+    done = "SPIKE-REET"
+    open(p("user"), "w").write(f"""#cloud-config
+package_update: true
+packages: [tmux, git, curl]
+runcmd:
+  - systemctl stop serial-getty@ttyS0
+  - netplan apply || true
+  - echo "SPIKE-BOOTED uptime=$(cut -d' ' -f1 /proc/uptime) VIRT=$(systemd-detect-virt)" > /dev/ttyS0
+  - - sudo
+    - -u
+    - ubuntu
+    - -H
+    - sh
+    - -c
+    - |
+      export REET_ENROL_CODE='{code}'
+      curl -fsSL https://raw.githubusercontent.com/eyupio/reet.sh/main/scripts/install.sh -o /tmp/install.sh && sh /tmp/install.sh --server '{server}' --name vm-spike --terminal
+      echo "SPIKE-REET exit=$? uptime=$(cut -d' ' -f1 /proc/uptime)" | sudo tee /dev/ttyS0
+""")
+    del code
+else:
+    done = "SPIKE-BOOTED"
+    open(p("user"), "w").write("""#cloud-config
+runcmd:
+  - systemctl stop serial-getty@ttyS0
+  - netplan apply || true
+  - |
+    exec >/dev/ttyS0 2>&1
+    echo "SPIKE-BOOTED uptime=$(cut -d' ' -f1 /proc/uptime)"
+    echo "VIRT=$(systemd-detect-virt)"
+    if timeout 8 bash -c '</dev/tcp/1.1.1.1/443'; then echo INTERNET=reachable; else echo INTERNET=unreachable; fi
+    if touch /var/tmp/w && sync; then echo DISK=writable; else echo DISK=failed; fi
+    sleep 20
+    echo SPIKE-DONE
+    sync; sleep 3
+  - poweroff
+""")
+open(p("meta"), "w").write(f"instance-id: {name}\nlocal-hostname: {name}\ndsmode: local\n")
+open(p("net"), "w").write('version: 2\nethernets:\n  nics:\n    match: {name: "en*"}\n    dhcp4: true\n')
+subprocess.run(["cloud-localds", "--network-config=" + p("net"), p("seed"), p("user"), p("meta")], check=True)
+subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", base, "-F", "qcow2", p("qcow2"), "20G"], check=True)
+open(p("log"), "w").close()
+
+a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+passt = subprocess.Popen(["passt", "-f", "-F", str(a.fileno()), "--no-map-gw"], pass_fds=[a.fileno()],
+                         stdout=open(p("passt"), "w"), stderr=subprocess.STDOUT)
+qemu = subprocess.Popen(
+    ["qemu-system-x86_64", "-M", "q35", "-accel", accel, "-cpu", "host" if accel == "kvm" else "max", "-smp", "2",
+     "-m", "2048", "-display", "none", "-no-reboot", "-serial", "file:" + p("log"),
+     "-drive", f"file={p('qcow2')},if=none,id=d0,format=qcow2", "-device", "virtio-blk-pci,drive=d0",
+     "-drive", f"file={p('seed')},if=none,id=d1,format=raw,readonly=on", "-device", "virtio-blk-pci,drive=d1",
+     "-netdev", f"socket,id=n0,fd={b.fileno()}", "-device", "virtio-net-pci,netdev=n0"]
+    + (["-runas", runas] if runas else []), pass_fds=[b.fileno()])
+a.close(); b.close()
+
+def who(label, pid):
+    try:
+        keep = [l.strip() for l in open(f"/proc/{pid}/status") if l.split(":")[0] in ("Uid", "Gid", "Groups", "CapEff")]
+        print(f"WHO {label}: " + " | ".join(" ".join(l.split()) for l in keep), flush=True)
+    except OSError as e:
+        print(f"WHO {label}: gone ({e})", flush=True)
+
+try:
+    start = time.time()
+    end = start + wait
+    while time.time() < end and qemu.poll() is None and done.encode() not in open(p("log"), "rb").read():
+        time.sleep(1)
+    who("qemu", qemu.pid); who("passt", passt.pid)
+    if server:
+        for f in ("user", "seed"):  # they hold the code; QEMU keeps its own open copy of the seed
+            os.unlink(p(f))
+        print(f"{time.time() - start:.0f} s from start", flush=True)
+        for l in open(p("log"), "rb").read().decode(errors="replace").splitlines():
+            if l.startswith("SPIKE"):
+                print(l, flush=True)
+        input("The guest stays up. Press Enter to shut it down. ")
+        raise SystemExit
+    try:
+        qemu.wait(max(1, end - time.time()))
+    except subprocess.TimeoutExpired:
+        print("TIMEOUT: guest did not power off", flush=True)
+finally:
+    for proc in (qemu, passt):  # only the two processes this script started
+        if proc.poll() is None:
+            proc.terminate()
+    print("qemu exit:", qemu.wait(), flush=True)
+    for l in open(p("log"), "rb").read().decode(errors="replace").splitlines():
+        if l.startswith(("SPIKE", "VIRT", "INTERNET", "DISK")):
+            print(l)
+```
 
 ## Review Focus
 
@@ -274,33 +389,25 @@ the time went to.
 Needs the person: an enrolment code is made only from a signed-in browser, and the controller must have an `https`
 address the guest can reach (not `localhost`).
 
-- [ ] **Step 1: Write the first-boot file**
+- [ ] **Step 1: Boot a guest that installs reet**
 
-`~/reet-vm-spike/reet.yaml`, with the controller's address and a fresh code from **Machines → Add a machine** (single
-use, 15 minutes; delete the file after the boot):
+Make a fresh code at **Machines → Add a machine** (single use, 15 minutes), then, in a terminal on the machine that
+stays open, from an empty folder of mode 700:
 
-```yaml
-#cloud-config
-package_update: true
-packages: [tmux, git, curl]
-runcmd:
-  - - sudo
-    - -u
-    - ubuntu
-    - -H
-    - sh
-    - -c
-    - |
-      export REET_ENROL_CODE='THE-CODE'
-      curl -fsSL https://raw.githubusercontent.com/eyupio/reet.sh/main/scripts/install.sh | sh -s -- --server 'https://THE-CONTROLLER' --name vm-spike --terminal
-      echo "SPIKE-REET exit=$?" | sudo tee /dev/ttyS0
+```sh
+BASE=/path/to/image REET_SERVER=https://THE-CONTROLLER python3 vm.py v kvm nobody   # leave "nobody" off unless root
 ```
 
-- [ ] **Step 2: Boot it and leave it up**
+It asks for the code without showing it, puts it in the guest's first-boot file, and removes that file and the seed
+once the guest has run the install. The install step downloads `scripts/install.sh` to a file before running it: piped
+into `sh`, a failed download reads as success.
 
-Run: `chmod 600 reet.yaml; USERDATA=reet.yaml ./run.sh r "$M" kvm --no-map-gw & echo $! > r.pid`
-Expected: `grep -a SPIKE-REET r.log` prints `SPIKE-REET exit=0`, and **Machines** on the controller lists `vm-spike`
-as connected. Then `rm reet.yaml r-seed.iso user-data`.
+Expected: `SPIKE-REET exit=0`, and **Machines** on the controller lists `vm-spike` as connected. Tried without KVM
+only as far as the download failing (`exit=60`, behind a proxy that re-signs HTTPS); the code was not in the log.
+
+- [ ] **Step 2: Leave it up**
+
+The guest stays up until Enter is pressed in that terminal. Record the seconds `vm.py` prints.
 
 - [ ] **Step 3: Use it from the browser**
 
@@ -310,6 +417,10 @@ whether the agent started, and the seconds from the boot command to the machine 
 Expected: a working shell in the browser that shows only the guest's files.
 
 ### Task 5: How a sign-in reaches the guest
+
+Written for `run.sh`: the guest of task 4 is now started by `vm.py`, which has no channel (`r.chan`) yet. Add the
+`-chardev` and `virtserialport` arguments from `run.sh` to it before this task, and name the guest `r` or change the
+names below.
 
 Needs the person's say-so: it uses their real sign-ins on the host. Try it only for agents they use; the findings list
 every agent reet launches and say "not tried" for the rest. Nothing here goes through the browser terminal.

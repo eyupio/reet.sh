@@ -29,7 +29,7 @@ running on a machine the person also uses for other things.
 ## Non-goals
 
 - Limiting the VM's outbound network, or keeping credentials out of the VM. The person chose the boundary "the
-  machine"; the network stays open and the agent holds the sign-ins copied in. Both are possible later levels.
+  machine"; the network stays open and the agent holds the sign-ins its VM was given. Both are possible later levels.
 - macOS and Windows hosts. Linux with KVM only.
 - Repositories with no GitHub remote, and starting from the host's unpushed local state.
 - Desks and plain shells. They stay on the machine.
@@ -76,7 +76,7 @@ running on a machine the person also uses for other things.
 **What a VM starts from**
 
 1. **A template prepared once on the machine (chosen).** A stock Linux image plus reet, brought up once with the agents
-   installed and the chosen sign-ins copied in. Every VM is a fresh copy. Nothing of the host is visible. It goes stale
+   installed. Every VM is a fresh copy. Nothing of the host is visible. It goes stale
    and needs refreshing, and project toolchains are installed inside the VM.
 2. **The machine's own tools, read-only.** Same versions, nothing to prepare, but the agent can read host files outside
    the home folder, which is weaker than the chosen boundary, and it is the least proven.
@@ -108,9 +108,10 @@ no `sudo`, show that:
 - the guest reaches the internet and cannot reach the host's loopback services (passt's mapping of the gateway address
   to the host must be off);
 - reet's machine agent runs in the guest, enrols with a controller, and a session with tmux and an agent CLI works;
-- a sign-in copied from the host works in the guest, for each agent reet launches and for GitHub, and using it there
-  does not sign the host out. If a copied sign-in is invalidated on either side when the other refreshes it, that agent
-  is signed in inside the template during preparation instead;
+- how an agent's sign-in reaches a VM, for each agent reet launches and for GitHub. A plain copy is already ruled out
+  where the sign-in is renewed: a renewal token is spent once and the provider's answer replaces it
+  (`internal/agentaccounts/renew.go`), so whichever of the host, the template and its VMs renews second is signed out.
+  The spike tries the two ways left, described under "Sign-ins" in part 1, and says which works for which agent;
 - how long it takes from "start" to "the VM's agent is connected". Record it. Under 15 seconds is acceptable.
 
 The spike's findings come back to the person before part 1 is planned. If QEMU fails the first two points the
@@ -122,20 +123,27 @@ hypervisor choice is reopened with them.
 `/dev/kvm`, QEMU and passt are installed, it has a template, and its controller's address is one a VM can reach. A
 guest must not reach the host's loopback, so a machine whose controller is at `localhost` cannot host VMs and says so;
 no hole is made for it. **(my call)** The report says which of those is missing, the
-template's age, which agents the template holds and whether it holds a GitHub sign-in (states only, never a
+template's age, which agents the template holds and which sign-ins its VMs may have (states only, never a
 credential, as sign-ins are reported today). It is a negotiated capability, so an older controller or agent ignores it.
 
-**The template.** Preparing it is a command the owner runs on the machine, because copying a sign-in into a VM is the
+**The template.** Preparing it is a command the owner runs on the machine, because letting a sign-in into a VM is the
 owner's act and the controller must not be able to cause it. **(my call)**
 
 - `reet agent vm prepare` downloads a pinned stock image (checked against a SHA-256 built into reet, as the OpenCode
-  artifact is), boots it once, and installs reet's own binary at the host's version, tmux, git and the GitHub CLI, the
-  agent CLIs the owner names, and the sign-ins the owner names. It then shuts the VM down and keeps the disk as the
-  machine's template, read-only.
+  artifact is), boots it once, and installs reet's own binary at the host's version, tmux, git, the GitHub CLI and the
+  agent CLIs the owner names. It then shuts the VM down and keeps the disk as the machine's template, read-only.
 - Running it again replaces the template. VMs already running keep the base they started from; a base is removed when
   no VM uses it.
-- The owner names the sign-ins explicitly; none is copied by default. Without an agent's sign-in the start dialog gives
-  its existing "no sign-in found" advice for the VM.
+- **Sign-ins.** The owner names which agents' sign-ins, and whether GitHub's, a VM may have; none by default. Without
+  an agent's sign-in the start dialog gives its existing "no sign-in found" advice for the VM. A sign-in that is
+  renewed cannot simply be copied (see part 0), so there are two ways, and the spike says which each agent takes:
+  1. **The host hands out the access token only.** The host stays the one place a sign-in is renewed, as reet already
+     renews it there, and gives each running VM the current access token without the renewal token, again before it
+     runs out. A VM then holds a secret good for hours, not for good. It needs a way from the host into a running VM
+     that needs no root and shares no folder. **(my call, if the agents accept a sign-in with no renewal token)**
+  2. **A credential made for VMs.** The owner makes a long-lived token or an API key for the agent and names it at
+     preparation; it lives in the template. Simple, and it is a lasting secret in every VM.
+  A sign-in that is not renewed, such as the GitHub CLI's token, takes the second way as it stands.
 - Machines shows the template's age and **Refresh template** explains the command to run; it does not run it.
 - Local settings, read fresh each time like the others in the agent's config: VMs off or on, VM only, and limits: how
   many VMs run at once, and CPUs, memory and disk for each. Defaults: 2 VMs, 2 CPUs, 4 GiB, 20 GiB (thin).
@@ -238,8 +246,8 @@ Runs      (•) In a VM    ( ) On the machine
 
 To be written into SECURITY.md's trust model with the feature:
 
-- The agent holds the sign-ins copied into the template and has an open network, so it can misuse or leak them, and it
-  can push to anything that GitHub sign-in reaches.
+- The agent holds the sign-ins its VM was given and has an open network, so it can misuse or leak them, and it can push
+  to anything that GitHub sign-in reaches.
 - An open network includes the owner's local network.
 - A VM can read its account's private skills, as any machine can, and holds the controller's private address, as any
   machine does.
@@ -249,7 +257,8 @@ To be written into SECURITY.md's trust model with the feature:
 ## Left to the builder
 
 - The stock image and how the first boot is driven (a seed disk, or a login over a forwarded port).
-- Which files make up each agent's sign-in; `internal/agentaccounts` already knows where they are read.
+- Which files make up each agent's sign-in; `internal/agentaccounts` already knows where they are read and renewed.
+- The way from the host into a running VM for a renewed access token.
 - Command names, file locations under `~/.reet`, wire field names and the feature name.
 - How a VM's clone avoids a linked worktree, or removes it before the clone is checked. The clone report treats a clone
   with a linked worktree as never removable (`RepoCloneState.Removable` in `internal/terminalproto/repo_clone.go`),

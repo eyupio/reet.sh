@@ -13,7 +13,8 @@ starts from a template prepared once on the machine; the hypervisor is QEMU with
 refuses agents on the host and still runs plain shells and desks there.
 
 Not checked. Nothing in the design has been run: the session had no `/dev/kvm`. Part 0 of the design is a spike on a
-real Linux machine, and the hypervisor choice stands only if it passes. Whether a copied agent sign-in survives being
-used in two places is one of the spike's questions.
+real Linux machine, and the hypervisor choice stands only if it passes. A renewed sign-in cannot simply be copied
+into a VM (`internal/agentaccounts/renew.go`: a renewal token is spent once), so how one reaches a VM is one of the
+spike's questions.
 
 Next. The person approves the document, then a plan for part 0.

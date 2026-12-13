@@ -55,14 +55,16 @@ type EchoTerminal = { buffer: { active: EchoBuffer } }
 /** Whether the shell has echoed the typed line to the screen, with the cursor still at its end. A password prompt,
  *  a program that hides input, or a cursor moved back into the line does not match and gets no suggestions. */
 export function echoMatches(term: EchoTerminal | null | undefined, line: string): boolean {
-  const wanted = line.trimEnd()
-  if (!term || !wanted) return false
+  if (!term || !line.trim()) return false
   const buffer = term.buffer.active
   if (buffer.type !== 'normal') return false
   // getLine takes an absolute buffer row, so add the scrollback above the viewport to the on-screen cursor row.
   const cursorRow = buffer.baseY + buffer.cursorY
-  if ((buffer.getLine(cursorRow)?.translateToString(true) ?? '').length !== buffer.cursorX) return false
-  let text = ''
-  for (let row = cursorRow; row >= 0 && text.length <= wanted.length + 2; row--) text = (buffer.getLine(row)?.translateToString(true) ?? '') + text
-  return text.endsWith(wanted)
+  // The row is read up to the cursor, not trimmed: a space typed after `cd` is part of the line, and only blank cells
+  // may follow the cursor.
+  const row = buffer.getLine(cursorRow)?.translateToString(false) ?? ''
+  if (row.slice(buffer.cursorX).trim()) return false
+  let text = row.slice(0, buffer.cursorX)
+  for (let above = cursorRow - 1; above >= 0 && text.length <= line.length + 2; above--) text = (buffer.getLine(above)?.translateToString(true) ?? '') + text
+  return text.endsWith(line)
 }

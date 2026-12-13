@@ -216,7 +216,7 @@ func TestClaudeStartOnAnUnknownModelFailsQuietly(t *testing.T) {
 		session.Close()
 		t.Fatal("a chat started on a model the adapter reset to its default")
 	}
-	if !errors.Is(err, ErrModel) {
+	if !errors.Is(err, ErrModel) || !strings.Contains(err.Error(), "it started on default instead") {
 		t.Fatalf("start: %v", err)
 	}
 	got.mu.Lock()

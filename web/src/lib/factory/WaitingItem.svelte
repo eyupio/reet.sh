@@ -1,6 +1,7 @@
 <script lang="ts">
   import { agentActivity, short, type NeedChoice } from '../gafferOutcome'
   import type { NeedCard } from '../home'
+  import AgentControl from '../AgentControl.svelte'
   import Approval from '../shell/Approval.svelte'
   import StagePipeline from './StagePipeline.svelte'
   import { evidenceLine } from './stops'
@@ -77,6 +78,7 @@
   {#if heading}<div class="line"><span class="chip {tone}">{item.chip}</span><h3 class="title">{item.title}</h3></div>
   {:else}<span class="line"><span class="chip {tone}">{item.chip}</span><strong class="title">{item.title}</strong></span>{/if}
   <span class="objective">For: {item.objective}</span>
+  {#if item.orchestrator}<span class="orch"><AgentControl name={item.orchestrator} /></span>{/if}
 {/snippet}
 {#snippet stages(size: 'labelled' | 'circles' | 'dots' = pipeline)}
   <StagePipeline nodes={item.nodes} at={item.at} {size} waiting={item.section === 'waiting'} note={item.caption} onselect={item.archived ? undefined : onselectstage} label={`Stages of ${item.title}`} />
@@ -143,6 +145,7 @@
         <span class="chipcell"><span class="chip {tone}">{item.chip}</span></span>
         <div class="text">
           <div class="what"><h3 class="title">{item.title}</h3>{" "}<span class="where" title={item.objective}>· Factory · {short(item.objective)}</span></div>
+          {#if item.orchestrator}<span class="orch"><AgentControl name={item.orchestrator} /></span>{/if}
           {@render why()}
           {@render yoloLine()}
           {#if item.kind === 'approval' && permission && !item.archived}{@render approval()}{/if}
@@ -177,6 +180,7 @@
   .what{min-width:0;overflow-wrap:anywhere;line-height:1.4}
   .what .title{display:inline}
   .where{color:var(--muted);font-size:0.875rem}
+  .orch{display:flex;min-width:0}
   @container (max-width:899px){
     .row{grid-template-columns:var(--col-chip,124px) minmax(0,1fr) var(--col-actions,248px);grid-template-areas:'chip text actions' 'chip stages actions';row-gap:8px}
     .stagecell{max-width:var(--col-stages,180px)}

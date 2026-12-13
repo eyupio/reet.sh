@@ -680,15 +680,15 @@ export function timeLeft(expiresAt: number, now: number): string {
 
 // Which sessions belong to a Factory pipeline, so Home and the session lists can say so. Every stage's session is
 // included: a finished stage's session is still part of the pipeline it worked on.
-export type FactoryMember = { outcomeId: string; objective: string; pipeline: string; stage: string; step: number; steps: number; current: boolean; /** The pipeline is still being worked on in this session: ending it stops the pipeline. */ working: boolean; key: string }
+export type FactoryMember = { outcomeId: string; objective: string; pipeline: string; stage: string; step: number; steps: number; current: boolean; /** The pipeline is still being worked on in this session: ending it stops the pipeline. */ working: boolean; key: string; /** The agent that controls the outcome, when an outside one does. */ controller?: string }
 type MemberStage = { kind: string; name?: string; sessionId?: string }
 type MemberPiece = { key?: string; state?: string; title: string; sessionId?: string; stage?: number; stages?: MemberStage[] }
-export function factoryMembers(records: { id: string; objective: string; sessions: MemberPiece[] }[]): Map<string, FactoryMember> {
+export function factoryMembers(records: { id: string; objective: string; controllerId?: number; controllerName?: string; sessions: MemberPiece[] }[]): Map<string, FactoryMember> {
   const out = new Map<string, FactoryMember>()
   for (const record of records) for (const piece of record.sessions) {
     const stages = piece.stages ?? []
     const moving = ['following', 'starting', 'advancing', 'delivery_review', 'ready_to_merge'].includes(piece.state ?? 'following')
-    const base = { outcomeId: record.id, objective: record.objective, pipeline: piece.title, steps: stages.length, key: piece.key ?? '' }
+    const base = { outcomeId: record.id, objective: record.objective, pipeline: piece.title, steps: stages.length, key: piece.key ?? '', ...(record.controllerId ? { controller: record.controllerName || 'Your agent' } : {}) }
     // Later stages that keep one session overwrite earlier ones, so a session shows the latest stage it is doing.
     stages.forEach((stage, index) => { if (stage.sessionId && index <= (piece.stage ?? 0)) out.set(stage.sessionId, { ...base, stage: stageName(stage), step: index + 1, current: index === (piece.stage ?? 0), working: moving && stage.sessionId === piece.sessionId }) })
     if (piece.sessionId && !out.has(piece.sessionId)) out.set(piece.sessionId, { ...base, stage: '', step: 0, current: true, working: moving })

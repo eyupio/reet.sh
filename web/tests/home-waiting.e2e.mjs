@@ -30,7 +30,7 @@ function fixture(){
  const permitGoal={...goal,id:'2'.repeat(32),conversationId:pcid,sessionId:psid,note:'The agent is waiting for your approval.',updatedAt:now-30*MIN,waitingOnWorker:true,advice:undefined}
  const permitRow={goal:permitGoal,session:{id:psid,agentId:'a1',title:sessions[1].title,state:'running'},available:true,attention:true,reason:'The agent is waiting for your approval.'}
  const stage=(kind,state,s=sid,c=cid)=>({kind,tool:'opencode',model:'',state,requestId:'r',...(state==='running'?{sessionId:s,conversationId:c}:{})})
- const outcome={id:oid,revision:5,objective:'Ship CSV export for billing.',state:'settled',note:'',agentId:'a1',projectId:'p1',projectName:'billing',dir:'/work/billing',tool:'opencode',providerId:pid,maxReviews:12,hours:24,createdAt:now-7200000,updatedAt:now,sessions:[
+ const outcome={id:oid,revision:5,controllerId:7,controllerName:'Night agent',objective:'Ship CSV export for billing.',state:'settled',note:'',agentId:'a1',projectId:'p1',projectName:'billing',dir:'/work/billing',tool:'opencode',providerId:pid,maxReviews:12,hours:24,createdAt:now-7200000,updatedAt:now,sessions:[
   {key:'a',title:'Export API',prompt:'p',state:'following',sessionState:'running',note:'The code stage is under way.',sessionId:sid,conversationId:cid,updatedAt:now,stage:0,stages:[stage('code','running'),stage('review','pending'),stage('merge','pending')]},
   {key:'b',title:'Export button',prompt:'p',state:'following',sessionState:'running',note:'The review stage is under way.',sessionId:'s-b',conversationId:'b'.repeat(32),updatedAt:now,stage:1,stages:[stage('code','done'),stage('review','running','s-b','b'.repeat(32)),stage('merge','pending')]},
   {key:'c',title:'Export docs',prompt:'p',state:'ready_to_merge',sessionState:'running',note:'Ready to merge. Nothing merges until you approve it.',sessionId:'s-c',conversationId:'d'.repeat(32),updatedAt:now-50*MIN,stage:2,stages:[stage('code','done'),stage('review','done'),stage('merge','pending')]},
@@ -143,6 +143,8 @@ try{
    await expect(working).toHaveAttribute('aria-expanded','true')
    const line=section(page,'Factory, working without you').getByRole('link',{name:/Export button/})
    await expect(line).toHaveAttribute('href',`/factory?pipeline=${oid}.b`)
+   // An agent outside reet controls this outcome: the working line says so and names it, though the pipeline is not waiting on it.
+   await expect(line).toContainText('Run by Night agent')
    await expect(section(page,'Factory, working without you').getByRole('link',{name:'Open the Factory',exact:true})).toHaveAttribute('href','/factory')
    await page.reload()
    await expect(head(page,'Factory, working without you')).toHaveAttribute('aria-expanded','true')

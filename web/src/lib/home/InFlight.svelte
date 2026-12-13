@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
+  import AgentControl from '../AgentControl.svelte'
   import InterfaceMark from '../sessions/InterfaceMark.svelte'
   import { toolName } from '../agentLaunch'
   import { modelLabel } from '../models'
@@ -124,7 +125,7 @@
                   onkeydown={(event) => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { hideCard(); void actions?.openMenu(event, s) } }}>
                   {#if status === 'finished' && !stoppedWaiting(s)}<span class="status-tick" aria-hidden="true"></span>{:else if held}<span class="status-ring" aria-hidden="true"></span>{:else if stoppedWaiting(s)}<span class="status-mark" aria-hidden="true"></span>{:else}<span class="dot" aria-hidden="true"></span>{/if}
                   <span class="main">
-                    <span class="name"><span class="headline"><span class="title">{s.title}</span>{' '}<InterfaceMark session={s} />{#if s.yolo}{' '}<span class="badge yolo">YOLO</span>{/if}</span>{#if factory.get(s.id)}{' '}<span class="badge factory" title={`Part of a Factory pipeline: ${factory.get(s.id)!.pipeline}`}>{factoryBadge(factory.get(s.id)!)}</span>{/if}</span>
+                    <span class="name"><span class="headline"><span class="title">{s.title}</span>{' '}<InterfaceMark session={s} />{#if s.yolo}{' '}<span class="badge yolo">YOLO</span>{/if}</span>{#if factory.get(s.id)}{' '}<span class="badge factory" title={`Part of a Factory pipeline: ${factory.get(s.id)!.pipeline}`}>{factoryBadge(factory.get(s.id)!)}</span>{#if factory.get(s.id)?.controller}{' '}<AgentControl compact name={factory.get(s.id)!.controller!} />{/if}{/if}</span>
                     <span class="where">{owner?.name || hostOf(s.agentId)}<span class="mobile-age"> · {shortAge(Math.max(0, now - s.updatedAt))} ago</span></span>
                   </span>
                   <span class="state">

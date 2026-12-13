@@ -188,6 +188,7 @@ test('a pipeline waiting on the controlling agent is working, with your agent, u
   assert.equal(item.section, 'working')
   assert.equal(item.chip, 'With your agent')
   assert.equal(item.controller, 'Night agent')
+  assert.equal(item.orchestrator, 'Night agent')
   assert.equal(item.caption, 'Code · waiting on Night agent')
   assert.equal(item.why, 'Night agent is up: the stage has new progress.')
   // Quiet for 30 minutes: an ordinary Waiting for you item, with Take control filled and the controller prompt beside it.
@@ -199,4 +200,14 @@ test('a pipeline waiting on the controlling agent is working, with your agent, u
   assert.deepEqual(late.need.choices.map(c => [c.id, !!c.primary]), [['control', true], ['controller-prompt', false]])
   // A pipeline that is not waiting on the agent reads as before.
   assert.equal(f.factoryItems([{ ...record, sessions: [piece('b', 'following')] }], new Map())[0].chip, 'Running')
+})
+
+test('an outside agent that controls the outcome is named on every pipeline, whatever the pipeline is doing', () => {
+  const running = piece('a', 'following', { stages: [{ kind: 'code', tool: 'claude', state: 'running' }] })
+  const [mine] = f.factoryItems([{ id: 'o1', objective: 'x', projectId: 'p', controllerId: 7, controllerName: 'Night agent', sessions: [running] }], new Map())
+  assert.equal(mine.kind, 'running')
+  assert.equal(mine.controller, undefined)
+  assert.equal(mine.orchestrator, 'Night agent')
+  const [own] = f.factoryItems([{ id: 'o2', objective: 'x', projectId: 'p', sessions: [running] }], new Map())
+  assert.equal('orchestrator' in own, false)
 })

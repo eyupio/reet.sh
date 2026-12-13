@@ -38,8 +38,8 @@
   import CommandHistory from './CommandHistory.svelte'
   import OutputScrollback from './OutputScrollback.svelte'
   import CommandLibrary from './CommandLibrary.svelte'
-  import CommandSuggestions from './CommandSuggestions.svelte'
-  import { suggestCommands, lineAfterInput, echoMatches, REFERENCE_COMMANDS } from './suggest'
+  import CommandSuggestions, { type SuggestionGhost } from './CommandSuggestions.svelte'
+  import { suggestCommands, lineAfterInput, echoMatches, REFERENCE_COMMANDS, type CommandSuggestion } from './suggest'
   import TerminalIcon from './TerminalIcon.svelte'
   import SkillPicker from './SkillPicker.svelte'
   import SkillBuddy from '../SkillBuddy.svelte'
@@ -427,7 +427,7 @@
   // then used up. On a touch screen the focus is left where it was: the keys never take it (onpointerdown), so a
   // terminal that had it keeps it and the phone's own keyboard stays as it was, open or closed. With a mouse the
   // terminal takes the focus, as it always did.
-  function press(value:string) { if(!live||scrollbackOpen)return; resetSuggestions(); const text=withModifiers(value,activeModifiers(held)); held=afterKey(held); if(connection?.text(text))report(text,false); if(!touch)terminal?.focus() }
+  function press(value:string) { if(!live||scrollbackOpen)return; if(suggestionsOpen&&(value==='\t'||value==='\x1b[C')&&!activeModifiers(held).length){acceptSuggestion();return} resetSuggestions(); const text=withModifiers(value,activeModifiers(held)); held=afterKey(held); if(connection?.text(text))report(text,false); if(!touch)terminal?.focus() }
   // The toolbar's Interrupt is Ctrl+C exactly, whatever modifiers are on.
   function interrupt() { if(!live||scrollbackOpen)return; resetSuggestions(); connection?.text('\x03'); terminal?.focus() }
   function tapModifierKey(name:Modifier) { held=tapModifier(held,name); if(!touch)terminal?.focus() }
@@ -493,6 +493,7 @@
   // the account's saved commands, the shell's saved history and the controller reference; nothing is sent by itself.
   let suggestOn = $state(true), typedLine = $state(''), suggestionVisible = $state(false), suggestionDismissed = $state(false), outputTick = $state(0)
   let activeSuggestion = $state(-1), suggestPosition = $state<{left:number;top?:number;bottom?:number;maxWidth:number}>({left:8,top:8,maxWidth:320})
+  let suggestGhost = $state<SuggestionGhost|null>(null), suggestFont = $state('')
   let suggestTimer: ReturnType<typeof setTimeout> | undefined
   let paneCommands = $state<string[]>([]), savedList = $state<string[]>([]), historyList = $state<string[]>([])
   let sourcesFor = '', sourcesLoaded = false, sourcesLoading = false, sourcesAbort: AbortController | undefined
@@ -536,15 +537,22 @@
     return suggestCommands(typedLine,{pane:paneCommands,saved:savedList,history:historyList,reference:REFERENCE_COMMANDS})
   })
   const suggestionsOpen = $derived(sourceSuggestions.length>0)
-  function positionSuggestions(count:number){
+  // The list sits above the prompt line (an on-screen keyboard covers what is below it) while it fits inside the
+  // terminal screen, so it does not cover the tools; otherwise below. Its text starts in the column where the typed command starts, so the bold part of each row stands
+  // over what was typed. The rest of the first, or highlighted, command is drawn after the cursor.
+  function positionSuggestions(items:CommandSuggestion[],active:number){
     const screen=element?.querySelector<HTMLElement>('.xterm-screen'), buffer=terminal?.buffer.active
     if(!screen||!buffer||!terminal)return
     const rect=screen.getBoundingClientRect(), cellWidth=rect.width/Math.max(1,terminal.cols), cellHeight=rect.height/Math.max(1,terminal.rows)
-    const maxWidth=Math.max(180,Math.min(520,innerWidth-16))
-    const left=Math.max(8,Math.min(rect.left+buffer.cursorX*cellWidth,innerWidth-maxWidth-8))
-    const below=rect.top+(buffer.cursorY+1)*cellHeight, height=Math.min(count,8)*36+10
-    const gap=innerHeight-(rect.top+buffer.cursorY*cellHeight)
-    suggestPosition=below+height>innerHeight-8&&gap>height+8?{left,bottom:gap,maxWidth}:{left,top:Math.max(8,Math.min(below,innerHeight-height-8)),maxWidth}
+    const typed=Array.from(typedLine.trimStart()), lineTop=rect.top+buffer.cursorY*cellHeight
+    // 13 px is the list's border and a row's padding: what stands between its edge and its text.
+    const left=Math.max(8,Math.min(rect.left+Math.max(0,buffer.cursorX-typed.length)*cellWidth-13,innerWidth-188))
+    const maxWidth=Math.min(520,innerWidth-left-8), height=Math.min(items.length,8)*(touch?45:35)+1
+    const above=lineTop-height-4, below=lineTop+cellHeight+4
+    suggestPosition=above>=rect.top||(below+height>rect.bottom&&above>=8)?{left,bottom:innerHeight-lineTop+4,maxWidth}:{left,top:Math.max(8,Math.min(below,innerHeight-height-8)),maxWidth}
+    suggestFont=`${terminal.options.fontSize}px ${terminal.options.fontFamily}`
+    const rest=Array.from(items[active>=0?active:0]?.command??'').slice(typed.length,typed.length+terminal.cols-buffer.cursorX).join('')
+    suggestGhost=rest?{text:rest,left:rect.left+buffer.cursorX*cellWidth,top:lineTop,cell:cellWidth,height:cellHeight,color:terminal.options.theme?.brightBlack||terminalForeground}:null
   }
   function dismissSuggestions(){
     suggestionVisible=false;suggestionDismissed=true;activeSuggestion=-1
@@ -564,7 +572,7 @@
     if(!suggestionsOpen)return false
     const count=sourceSuggestions.length
     if(event.key==='Escape'){event.preventDefault();dismissSuggestions();return true}
-    if(event.key==='Tab'&&!event.shiftKey){event.preventDefault();acceptSuggestion(activeSuggestion<0?0:activeSuggestion);return true}
+    if((event.key==='Tab'||event.key==='ArrowRight')&&!event.shiftKey&&!event.ctrlKey&&!event.altKey&&!event.metaKey){event.preventDefault();acceptSuggestion(activeSuggestion<0?0:activeSuggestion);return true}
     if(event.key==='ArrowDown'){event.preventDefault();activeSuggestion=activeSuggestion<0?0:(activeSuggestion+1)%count;return true}
     if(event.key==='ArrowUp'){event.preventDefault();activeSuggestion=activeSuggestion<0?count-1:(activeSuggestion-1+count)%count;return true}
     if(event.key==='Enter'){if(activeSuggestion>=0){event.preventDefault();acceptSuggestion(activeSuggestion);return true}dismissSuggestions()}
@@ -572,7 +580,7 @@
   }
   function chooseSuggest(on:boolean){suggestOn=on;if(!on)dismissSuggestions();try{localStorage.setItem('reet-terminal-suggest',on?'1':'0')}catch{/* optional preference */}}
   $effect(()=>{void session.id;syncSources()})
-  $effect(()=>{if(suggestionsOpen)positionSuggestions(sourceSuggestions.length)})
+  $effect(()=>{if(suggestionsOpen)positionSuggestions(sourceSuggestions,activeSuggestion)})
   $effect(()=>{if(activeSuggestion>=sourceSuggestions.length)activeSuggestion=-1})
 
   // Only agent sessions have skills; a plain shell shows no button. One reason serves the button's title and the open guard.
@@ -785,7 +793,7 @@
   {#if pendingCopy}<div class="agent-copy" role="status"><span>The agent copied {formatCopySize(pendingCopy.bytes)}.</span><button type="button" onclick={()=>void copyPending()}>Copy it</button><button type="button" onclick={()=>pendingCopy=null}>Dismiss</button></div>{/if}
   <input class="upload-input" bind:this={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple tabindex="-1" aria-hidden="true" onchange={pickedImages} />
   <div class="screen-frame" bind:this={screenFrame} role="group" aria-label="Terminal screen drop area" ondragenter={dragFiles} ondragover={dragFiles} ondragleave={leaveFiles} ondrop={dropFiles}><div class="screen" class:reading={scrollbackOpen} inert={scrollbackOpen} bind:this={element} role="region" aria-label="Remote terminal screen" oncontextmenu={openContext}></div>{#if scrollbackOpen}<OutputScrollback session={session.id} onclose={()=>void closeScrollback()}/>{/if}{#if draggingFiles}<div class="drop-overlay" aria-hidden="true">Drop an image to upload.</div>{/if}{#if uploads.length}<div class="upload-chips">{#each uploads as chip (chip.id)}<UploadChip name={chip.name} size={chip.size} oncancel={()=>cancelUpload(chip.id)}/>{/each}</div>{/if}</div>
-  {#if suggestionsOpen}<CommandSuggestions suggestions={sourceSuggestions} active={activeSuggestion} position={suggestPosition} onaccept={acceptSuggestion}/>{/if}
+  {#if suggestionsOpen}<CommandSuggestions suggestions={sourceSuggestions} typed={typedLine.trimStart()} active={activeSuggestion} position={suggestPosition} font={suggestFont} ghost={suggestGhost} onaccept={acceptSuggestion}/>{/if}
   {#if !landscape}{@render keys()}{/if}
   {#if chrome}<footer data-floating-clearance>{#if footnote}<span class="approvals">{footnote}</span>{/if}<span class="link-state">{scrollbackOpen?'Reading earlier output · your live shell keeps running':live?'Connected privately · input goes directly to this shell':'Input paused · disconnected keystrokes are never replayed'}</span><button type="button" disabled={!live} onclick={()=>void closeScrollback()}>Focus terminal</button></footer>{/if}
 {#if contextMenu}<div class="clipboard-menu" role="menu" aria-label="Terminal actions" tabindex="-1" bind:this={menu} use:focusMenu style={`left:${contextMenu.x}px;top:${contextMenu.y}px`} onkeydown={contextKey}><button role="menuitem" disabled={!hasSelection} onclick={()=>{contextMenu=null;void copy()}}>Copy selection</button><button role="menuitem" disabled={scrollbackOpen} onclick={()=>{contextMenu=null;void copyBuffer('screen')}}>Copy screen</button><button role="menuitem" disabled={scrollbackOpen} onclick={()=>{contextMenu=null;void copyBuffer('50')}}>Copy last 50 lines</button><button role="menuitem" disabled={scrollbackOpen} onclick={()=>{contextMenu=null;void copyBuffer('200')}}>Copy last 200 lines</button><button role="menuitem" disabled={scrollbackOpen} onclick={()=>{contextMenu=null;void copyBuffer('all')}}>Copy all</button><button role="menuitem" disabled={scrollbackOpen} onclick={()=>{contextMenu=null;openSelect()}}>Select text…</button><button role="menuitem" disabled={!live} onclick={()=>{contextMenu=null;void readClipboard()}}>Paste</button><button role="menuitem" onclick={()=>{contextMenu=null;commandsOpen=true}}>Saved commands…</button><button role="menuitem" onclick={()=>{contextMenu=null;historyOpen=true}}>Command history…</button><button role="menuitem" onclick={()=>{contextMenu=null;openScrollback()}}>Earlier output…</button><button role="menuitem" onclick={()=>{contextMenu=null;appearanceOpen=true}}>Appearance…</button>{#if onsessions}<button role="menuitem" onclick={()=>{contextMenu=null;toggleSessions()}}>{sessionsVisible&&!maximised?'Hide sessions':'Show sessions'}</button>{/if}<button role="menuitem" onclick={closeContext}>Close menu</button></div>{/if}

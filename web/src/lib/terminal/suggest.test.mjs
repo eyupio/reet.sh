@@ -68,6 +68,10 @@ test('echo matches only the ordinary screen and only when the line is shown at t
   assert.equal(echoMatches(term(['dev@studio:~$ git sta']), ''), false)
   // The cursor moved back into the echoed line: accepting would insert mid-line.
   assert.equal(echoMatches(term(['dev@studio:~$ git sta'], 'normal', 17), 'git sta'), false)
+  // A space typed after the command is part of the line: the cursor stands one cell past it, on a row the
+  // terminal pads with blanks.
+  assert.equal(echoMatches(term(['dev@studio:~$ cd '.padEnd(80)], 'normal', 17), 'cd '), true)
+  assert.equal(echoMatches(term(['dev@studio:~$ cd'.padEnd(80)], 'normal', 16), 'cd '), false)
 })
 
 test('a wrapped line still matches across rows', () => {

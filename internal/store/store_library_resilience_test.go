@@ -197,6 +197,8 @@ func TestPrivateStorageKeepsEveryRevisionSomethingUses(t *testing.T) {
 	// 1: a written skill's bound source. 2: a captured skill's bound source.
 	exec(`INSERT INTO hosted_sync_sources(user_id,slug,bundle_id,revision_id,digest) VALUES(?,?,?,?,?)`, uid, "written", bundle, revisions[1].Revision.ID, revisions[1].Revision.ManifestDigest)
 	exec(`INSERT INTO sync_private_sources(user_id,skill_id,bundle_id,revision_id,digest) VALUES(?,?,?,?,?)`, uid, "a/b/one", bundle, revisions[2].Revision.ID, revisions[2].Revision.ManifestDigest)
+	// 3: the last confirmed Core install; the pin and library now name newer versions.
+	exec(`INSERT INTO skill_core_installs(agent_id,user_id,name,revision) VALUES(?,?,?,?)`, agent.ID, uid, "one", revisions[3].Revision.ID)
 	// 4: a job that has not run yet. 7: a job that already finished.
 	exec(`INSERT INTO sync_jobs(id,user_id,agent_id,target_id,kind,status,plan,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`, "job_pending", uid, agent.ID, env, "apply", "queued", `{"actions":[{"add":true,"skill":{"source":"`+source(4)+`"}}]}`, stamp, stamp)
 	exec(`INSERT INTO sync_jobs(id,user_id,agent_id,target_id,kind,status,plan,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`, "job_done", uid, agent.ID, env, "apply", "succeeded", `{"actions":[{"add":true,"skill":{"source":"`+source(7)+`"}}]}`, stamp, stamp)
@@ -219,7 +221,7 @@ func TestPrivateStorageKeepsEveryRevisionSomethingUses(t *testing.T) {
 
 	// Gently: nothing in use is freed.
 	got := survivors(2)
-	for _, used := range []int{1, 2, 4, 9} {
+	for _, used := range []int{1, 2, 3, 4, 9} {
 		if !got[used] {
 			t.Fatalf("revision %d is in use and was freed: %v", used, got)
 		}
@@ -229,10 +231,15 @@ func TestPrivateStorageKeepsEveryRevisionSomethingUses(t *testing.T) {
 	// is history, not a use.
 	got = survivors(0)
 	for i := range revisions {
-		used := i == 1 || i == 2 || i == 4 || i == 9
+		used := i == 1 || i == 2 || i == 3 || i == 4 || i == 9
 		if got[i] != used {
 			t.Fatalf("revision %d: kept %v, in use %v: %v", i, got[i], used, got)
 		}
+	}
+	// A later confirmed install supersedes, rather than retaining an install history.
+	exec(`UPDATE skill_core_installs SET revision=? WHERE agent_id=? AND name=?`, revisions[9].Revision.ID, agent.ID, "one")
+	if survivors(0)[3] {
+		t.Fatal("a superseded install receipt still protects the old revision")
 	}
 	// Every blob left belongs to a revision that is left.
 	var stranded int

@@ -1,5 +1,6 @@
-// Inline command suggestions in a shell pane: what was typed here, saved commands and shell history; Tab accepts,
-// Escape dismisses, arrows belong to the list only while it is open, and the Appearance setting turns it off.
+// Inline command suggestions in a shell pane: what was typed here, saved commands and shell history. The rest of the
+// first command is drawn after the cursor and the list sits above the prompt line; Tab or Right accepts, Escape
+// dismisses, Up and Down belong to the list only while it is open, and the Appearance setting turns it off.
 import { chromium, expect } from '@playwright/test'
 import { active, openWorkspace } from './helpers/workspace.mjs'
 
@@ -25,7 +26,7 @@ async function open({ width, height, touch }) {
   await page.routeWebSocket('**/api/v2/terminal/socket', ws => { ws.onMessage(message => {
     if (typeof message !== 'string') { sent.push(Buffer.from(message).toString()); ws.send(Buffer.from(message)); return }
     const data = JSON.parse(message)
-    if (data.ticket) { ws.send('{"type":"ready"}'); ws.send(Buffer.from('sam@studio:~$ ')) }
+    if (data.ticket) { ws.send('{"type":"ready"}'); ws.send(Buffer.from('Last login: Thu Dec 10\r\n'.repeat(8) + 'sam@studio:~$ ')) }
   }) })
   await page.goto(`${base}/sessions?agent=a1&session=sh1`)
   await expect(page.locator('.pane')).toHaveAttribute('data-connection-state', 'live')
@@ -33,6 +34,18 @@ async function open({ width, height, touch }) {
 }
 
 const list = page => page.getByRole('listbox', { name: 'Command suggestions' })
+const ghost = page => page.locator('.ghost')
+// The list is over the prompt line, its bold text starts where the typed command starts, and the ghost begins in the cursor's cell.
+async function expectPlaced(page, width) {
+  const cursor = await page.locator('.xterm-cursor').first().boundingBox(), box = await list(page).boundingBox()
+  expect(box.y + box.height).toBeLessThanOrEqual(cursor.y)
+  expect(box.x).toBeGreaterThanOrEqual(0)
+  expect(box.x + box.width).toBeLessThanOrEqual(width)
+  const typed = await list(page).locator('b').first().boundingBox(), rest = await ghost(page).boundingBox()
+  expect(Math.abs(typed.x + typed.width - cursor.x)).toBeLessThan(2)
+  expect(Math.abs(rest.x - cursor.x)).toBeLessThan(2)
+  expect(Math.abs(rest.y - cursor.y)).toBeLessThan(2)
+}
 
 async function typeLine(page, text) {
   await page.locator('.xterm-helper-textarea').focus()
@@ -51,10 +64,18 @@ try {
     await expect(list(page).getByRole('option').nth(1)).toContainText('git log --oneline')
     await expect(list(page).getByRole('option').nth(0)).toContainText('Saved')
     await expect(list(page).getByRole('option').nth(1)).toContainText('History')
+    // What was typed is bold in every row, and the rest of the first command follows the cursor.
+    await expect(list(page).locator('b')).toHaveText(['git', 'git'])
+    await expect(ghost(page)).toHaveText(' status')
+    await expectPlaced(page, 1360)
 
     // An arrow moves through the open list without reaching the shell.
     await page.keyboard.press('ArrowDown')
     await expect(list(page).getByRole('option').nth(0)).toHaveAttribute('aria-selected', 'true')
+    await page.keyboard.press('ArrowDown')
+    await expect(ghost(page)).toHaveText(' log --oneline')
+    await page.keyboard.press('ArrowUp')
+    await expect(ghost(page)).toHaveText(' status')
     expect(sent).toEqual(['g', 'i', 't'])
 
     // Tab takes the highlighted command: it completes the line with no Enter.
@@ -71,12 +92,22 @@ try {
     const beforeEscape = sent.length
     await page.keyboard.press('Escape')
     await expect(list(page)).toHaveCount(0)
+    await expect(ghost(page)).toHaveCount(0)
     expect(sent.length).toBe(beforeEscape)
     expect(sent).not.toContain('\r')
 
     // Once the list is closed, the arrows go to the terminal again (Bash history).
     await page.keyboard.press('ArrowDown')
     await expect.poll(() => sent.join('')).toContain('\x1b[B')
+
+    // Right takes the command after the cursor, as Tab does, and is not sent to the shell.
+    await page.keyboard.press('Control+u')
+    await typeLine(page, 'git')
+    await expect(ghost(page)).toHaveText(' status')
+    const beforeRight = sent.length
+    await page.keyboard.press('ArrowRight')
+    await expect(list(page)).toHaveCount(0)
+    await expect.poll(() => sent.slice(beforeRight).join('')).toBe(' status')
 
     // Appearance can turn suggestions off, and the choice is remembered.
     await page.getByRole('button', { name: 'Appearance', exact: true }).click()
@@ -100,9 +131,7 @@ try {
     await expect(list(page)).toBeVisible()
     // Every row is a 44 px touch target and the list stays inside the screen.
     for (const option of await list(page).getByRole('option').all()) expect((await option.boundingBox()).height).toBeGreaterThanOrEqual(44)
-    const box = await list(page).boundingBox()
-    expect(box.x).toBeGreaterThanOrEqual(0)
-    expect(box.x + box.width).toBeLessThanOrEqual(390)
+    await expectPlaced(page, 390)
     await page.keyboard.press('Tab')
     await expect(list(page)).toHaveCount(0)
     expect(errors).toEqual([])

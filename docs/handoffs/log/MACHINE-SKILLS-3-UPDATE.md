@@ -33,3 +33,7 @@ The update acceptance test confirmed the exact new files and old backup, and
 refused a local edit made after approval. The filesystem tests also exercise
 a lock and an occupied path during placement. This is not a physical
 two-host or Android-handset run; no live machines were enrolled or changed.
+
+The controller keeps the last confirmed Core revision for each machine skill
+through storage reclamation, even after Core is repinned. A later confirmed
+install releases the previous receipt’s hold on that revision.

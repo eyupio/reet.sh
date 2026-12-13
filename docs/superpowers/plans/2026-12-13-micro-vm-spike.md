@@ -30,7 +30,8 @@ port, reet's own install script.
 The script below ran on 13 December 2026 in a cloud container with no `/dev/kvm` (QEMU 8.2.2 and passt
 0.0~git20240220 from Ubuntu 24.04's packages, software emulation, as an ordinary user). So the commands are known to
 work; what is not known is anything KVM, timing, reet or a sign-in. Tasks 4 and 5 have not been run anywhere; of
-them only `feed.py` passing a file was tried, over a local socket.
+them only `feed.py` passing a file was tried, over a local socket. The script's two `ip -6` lines were added after
+these runs, on a review's finding, and have not been run.
 
 | Run | Machine | passt | Result |
 | --- | --- | --- | --- |
@@ -114,6 +115,8 @@ runcmd:
       exec >/dev/ttyS0 2>&1
       echo SPIKE-BOOTED uptime=$(cut -d' ' -f1 /proc/uptime)
       ip -4 -o addr show scope global
+      ip -6 -o addr show scope global
+      echo "V6-DEFAULT=$(ip -6 route show default)"
       GW=$(ip route | awk '/^default/{print $3}')
       echo GW=$GW
       if timeout 5 bash -c "</dev/tcp/$GW/8099"; then echo HOST-LOOPBACK=reachable; else echo HOST-LOOPBACK=unreachable; fi
@@ -190,15 +193,16 @@ again from `$XDG_RUNTIME_DIR/reet-vm-spike`, and record which folders passt may 
 Run: `python3 feed.py "$PWD/b.chan" & echo $! > feed.pid; ./run.sh b q35 kvm; kill "$(cat feed.pid)"; grep -aE '^HOST' b.log`
 Expected: `HOST-LOOPBACK=reachable` and `HOST-ANY=reachable`. Without `--no-map-gw` the guest reaches the host, so the
 "unreachable" of step 5 means something.
-Then stop both listeners, which no later step needs: `kill "$(cat http1.pid)" "$(cat http2.pid)"`.
 Then: `./run.sh x q35 kvm --no-map-gw` on a machine or user without KVM must end with QEMU's own error, never a slow
 boot. If step 1 printed `kvm-ok` this cannot be tried; say so.
 
 - [ ] **Step 7: Look for another way to the host**
 
-Read `a.log` for the guest's addresses and routes. If the guest has an IPv6 default route, boot once more with a
-custom first-boot file (see `USERDATA` in the script) that tries the host's two ports on that gateway address, and
-record the result. With no IPv6 route, record that there was none.
+Run: `grep -a 'V6-DEFAULT=' a.log`
+If it names a gateway, the guest has an IPv6 default route: with the listeners still up, boot once more with a custom
+first-boot file (see `USERDATA` in the script) that tries the host's two ports on that gateway address, and record the
+result. If it prints `V6-DEFAULT=` and nothing after it, record that there was no IPv6 route.
+Then stop both listeners, which no later step needs: `kill "$(cat http1.pid)" "$(cat http2.pid)"`.
 
 ### Task 2: The `microvm` machine type
 
@@ -225,7 +229,8 @@ fails for a missing kernel module, repeat it on `q35` and record both.
 
 ```sh
 python3 feed.py "$PWD/d.chan" & echo $! > feedd.pid; python3 feed.py "$PWD/e.chan" & echo $! > feede.pid
-./run.sh d "$M" kvm --no-map-gw & ./run.sh e "$M" kvm --no-map-gw & wait
+./run.sh d "$M" kvm --no-map-gw & VD=$!; ./run.sh e "$M" kvm --no-map-gw & VE=$!
+wait "$VD" "$VE"  # the two VMs only: a bare wait would also wait for the feeders, which never end
 kill "$(cat feedd.pid)" "$(cat feede.pid)"
 grep -ac SPIKE-DONE d.log e.log; sha256sum -c base.sha
 ```

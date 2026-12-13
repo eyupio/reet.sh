@@ -85,7 +85,7 @@ async function openFloor(w){
 const watch=(w,box)=>w.page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/')&&r.method()!=='GET')box.writes.push(`${r.method()} ${new URL(r.url()).pathname}`)})
 
 try {
-  for(const theme of ['light','dark'])for(const width of [1440,390]){
+  for(const theme of ['light','dark'])for(const width of [1440,1024,768,390]){
     const f=fixture(),w=await openWorkspace(browser,{width,height:1000,theme,touch:width<1000,routes:f.routes})
     watch(w,f.box)
     try {

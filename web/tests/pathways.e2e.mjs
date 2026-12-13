@@ -1218,6 +1218,7 @@ try{
  }
  await editorBuild(390,'light')
  await editorBuild(390,'dark')
+ for(const [width,theme] of [[1024,'light'],[1024,'dark'],[768,'light'],[768,'dark']])await editorBuild(width,theme)
  for(const [width,theme] of [[1280,'light'],[390,'dark']]){
   await editorLeave(width,theme)
   await editorChanged(width,theme)

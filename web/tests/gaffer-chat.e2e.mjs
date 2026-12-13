@@ -347,7 +347,7 @@ try{
  expect(await rich.page.evaluate(()=>window.__gafferXss)).toBeUndefined()
  expect(rich.errors).toEqual([]);await rich.context.close()
 
- for(const width of [1440,800,560,390,320])for(const theme of ['light','dark']){
+ for(const width of [1440,1024,800,768,560,390,320])for(const theme of ['light','dark']){
   const w=await open({seed:true,width,theme,height:width===800?1280:width<650?844:1000})
   let target='/'
   if(width===800){
@@ -376,7 +376,7 @@ try{
   await expect(effort).toHaveValue('')
   if(width<560)expect((await effort.boundingBox()).height).toBeGreaterThanOrEqual(44)
   expect(await modelDialog(w.page).evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
-  if(width===1440||width===390)await modelDialog(w.page).screenshot({path:`${captures}/gaffer-chat-model-${width}-${theme}.png`})
+  await modelDialog(w.page).screenshot({path:`${captures}/gaffer-chat-model-${width}-${theme}.png`})
   await w.page.keyboard.press('Escape');await expect(modelDialog(w.page)).toHaveCount(0)
   await expect(panel(w.page).getByRole('button',{name:'Model',exact:true})).toBeFocused()
   await w.page.screenshot({path:`${captures}/gaffer-chat-${width}-${theme}.png`})

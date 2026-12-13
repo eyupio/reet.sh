@@ -136,7 +136,7 @@ try{
   await expect(decision).toHaveCount(0)
  } finally {await qw.context.close()}
  // Without a saved backup, the Factory card can start a different model directly, with an effort the machine reports.
- for(const [width,theme] of [[1280,'light'],[1280,'dark'],[390,'light'],[390,'dark']]){
+ for(const [width,theme] of [[1280,'light'],[1280,'dark'],[1024,'light'],[1024,'dark'],[768,'light'],[768,'dark'],[390,'light'],[390,'dark']]){
  const alternate=fixture(),aw=await openWorkspace(browser,{width,height:width<500?844:900,theme,touch:width<1000,routes:alternate.routes})
  alternate.session.chatStatus='error'
  alternate.routes['/api/v2/terminal/machines']={machines:[{agentId:'a1',host:'Workshop',ready:true,serverEnabled:true,capabilities:{protocolVersion:1,os:'linux',osUser:'test',terminalEnabled:true,terminalControl:true,readiness:'ready',acp:true,acpLiveControls:true,acpStartOptions:true,inspect:true,

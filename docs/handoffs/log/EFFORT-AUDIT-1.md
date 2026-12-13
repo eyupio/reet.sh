@@ -35,6 +35,6 @@ Tests. `TestGafferStartsAReviewedAgentSession`, `TestFactoryWorkerUsageLimit` (r
 named wins over the favourite's). `TestGafferChatEffortOverridesTheProviders`. `svelte-check` and `npm test` pass.
 
 Browser suites. `gaffer-floor`, `gaffer-chat`, `factory-decision` and `pathways` check each new select (its levels, what is
-sent or kept, 44 px on a phone, no sideways scroll) and take light and dark screenshots at 390 px and desktop.
+sent or kept, 44 px on a phone, no sideways scroll) and take light and dark screenshots at 390 px, 768 px, 1024 px and desktop.
 
 Not checked. No live machine.

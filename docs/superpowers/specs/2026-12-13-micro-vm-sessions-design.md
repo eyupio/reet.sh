@@ -1,7 +1,9 @@
 # Agent sessions and Factory pipelines in a micro VM
 
 Date: 2026-12-13. Status: approved by the person on 13 December 2026; the sign-in section was corrected after that
-and is theirs to confirm.
+and is theirs to confirm. Corrected again the same day from the spike's run with KVM
+(`docs/research/micro-vm-spike.md`): the machine type, how QEMU and passt are joined, and a machine agent that runs
+as root. Those corrections are the author's and are marked **(my call)**.
 
 Lines marked **(decided)** are the person's choices. Lines marked **(my call)** are the author's proposals and can be
 changed without reopening the design.
@@ -45,13 +47,15 @@ running on a machine the person also uses for other things.
 - A VM that can change what other machines receive: importing a skill into the library, serving as the source of a
   setup copy, or anything else the controller would pass on to another machine.
 - reet gaining a root-owned component on the machine. The machine agent is an ordinary user's process and stays one.
+  Where the owner enrolled the agent as root, a guest must still never run under a root-owned QEMU.
 - Destroying a VM that holds work which exists nowhere else, without the person saying so.
 - A start that silently falls back to the host when a VM was asked for.
 
 ## Constraints
 
 - The machine agent runs as an ordinary user, one process per enrolled user. Whatever runs the VM must need no more
-  than access to `/dev/kvm`.
+  than access to `/dev/kvm`. An agent enrolled as root is root (SECURITY.md); the only machine the spike ran on has
+  one.
 - No credential reaches the controller (agent-accounts.md). A sign-in goes from the host straight into its VM.
 - The controller never connects in to a machine. A VM, like any machine, connects out.
 - A feature added to the terminal protocol is stripped for older peers by its negotiated name (AGENTS.md).
@@ -85,15 +89,18 @@ running on a machine the person also uses for other things.
 
 **Which hypervisor**
 
-1. **QEMU with KVM, the `microvm` machine type, networking through passt (chosen).** passt needs no privileges, a qcow2
-   overlay on a read-only base copies the template cheaply, and both are packaged in every distribution. It has the
-   largest codebase of the candidates and the slowest start.
+1. **QEMU with KVM, networking through passt (chosen).** passt needs no privileges, a qcow2 overlay on a read-only
+   base copies the template cheaply, and both are packaged in every distribution. It has the largest codebase of the
+   candidates and the slowest start. It was chosen with the `microvm` machine type; the spike could not boot the stock
+   image on that with KVM, and QEMU's ordinary machine type (`q35`) started in under 9 seconds, so part 1 uses the
+   ordinary one and `microvm` is left for later, if the start ever needs to be faster. **(my call)**
 2. **Firecracker.** The smallest attack surface and the fastest start. Its network devices are host TAP devices, which
    need root to make at every boot, so reet would need a root-owned service. Raw disk images only. Its stronger
    isolation matters most when strangers share a host; here every VM on a machine has one owner.
 3. **Cloud Hypervisor.** In between. Whether it can network without root was not confirmed.
 
-None of this has been run with KVM: the session this was written in had no `/dev/kvm`. Part 0 below settles it.
+This was written with nothing run on KVM. Part 0 has since run its first three points on a real machine and QEMU
+passed them, so the choice stands; what it found is under part 0.
 
 ## The design
 
@@ -122,15 +129,33 @@ which needs no root and shares no folder; and `microvm` boots the image only whe
 directly, so a template for `microvm` keeps those two files beside its disk. The plan and its script are in
 `docs/superpowers/plans/2026-12-13-micro-vm-spike.md`.
 
-The spike's findings come back to the person before part 1 is planned. If QEMU fails the first two points the
-hypervisor choice is reopened with them.
+Seen on 13 December 2026 with KVM (Ubuntu 24.04, QEMU 8.2.2, the distribution's passt, as an ordinary user in the
+`kvm` group; `docs/research/micro-vm-spike.md`):
+
+- The stock image boots on `q35` with passt. With the gateway mapping off the guest reaches the internet and neither
+  the host's loopback nor a service on all the host's addresses; with it on it reaches both. No IPv6 route to the host
+  was found. The virtio-serial line arrived.
+- Two VMs ran at once from one base, and the base was unchanged.
+- A kept disk reached its login prompt in 8.3 to 8.7 seconds, three times; a first boot took 11 to 12 seconds.
+- `microvm` did not boot: with its kernel and initrd loaded directly, as worked without KVM, the guest hung on disk
+  I/O. The cause was not found.
+- passt would not accept QEMU's connection on a socket it listened on, with Ubuntu's confinement of passt loaded; the
+  cause was not pinned down. Handing passt and QEMU the two ends of an already connected socket worked.
+- The ordinary user could not open `/dev/kvm` until root added it to the `kvm` group.
+
+Not yet shown: reet in the guest, either way for a sign-in, the time until a VM's agent is connected, a machine agent
+that is root, and an arm64 host.
+
+The spike's findings come back to the person before part 1 is planned. QEMU passed the first two points, so the
+hypervisor choice was not reopened.
 
 ### Part 1: VMs on a machine
 
 **What a machine can do.** A machine reports that it can host VMs when it runs Linux, its agent's user can open
 `/dev/kvm`, QEMU and passt are installed, it has a template, and its controller's address is one a VM can reach. A
 guest must not reach the host's loopback, so a machine whose controller is at `localhost` cannot host VMs and says so;
-no hole is made for it. **(my call)** The report says which of those is missing, the
+no hole is made for it. **(my call)** A user who cannot open `/dev/kvm` is told the one thing root must do once
+(add the user to the group that owns it); reet does not do it. The report says which of those is missing, the
 template's age, which agents the template holds and which sign-ins its VMs may have (states only, never a
 credential, as sign-ins are reported today). It is a negotiated capability, so an older controller or agent ignores it.
 
@@ -163,6 +188,16 @@ owner's act and the controller must not be able to cause it. **(my call)**
 **Making one.** The controller asks the host for a VM over a new operation with its own feature name. The host checks
 its lock and its limits, makes an overlay on the template, and starts QEMU detached, so a restart of the machine agent
 does not end it. Nothing of the host's filesystem is shared into a running VM.
+
+The host joins QEMU and passt itself, with a connected socket pair it gives one end of to each, and passt's mapping of
+the gateway to the host off. There is then no socket file for another user of the host to connect to, and it is the
+form that worked under Ubuntu's confinement of passt. **(my call)**
+
+**A machine agent that is root.** Neither QEMU nor passt may be root once the guest runs: a flaw in the hypervisor
+would otherwise be root on the host, which is worse than the session on the host it replaces. passt gives up root by
+itself; QEMU can change user after it has opened what it needs. This has not been tried. Part 1's first task shows it
+on a root agent, and until it is shown a root agent reports that it cannot host VMs, with that as the reason.
+**(my call)**
 
 **Enrolling it.** The host asks the controller, with its own machine credential, for a single-use enrolment for a child
 of itself, and hands it to the VM at boot by a means other users of the host cannot read (not a process argument). The
@@ -264,7 +299,11 @@ To be written into SECURITY.md's trust model with the feature:
 
 ## Left to the builder
 
-- The stock image and how the first boot is driven (a seed disk, or a login over a forwarded port).
+- The stock image and how the first boot is driven (a seed disk, or a login over a forwarded port). The spike's run
+  with KVM reported that the seed had to carry a network config before the guest asked for an address; the same image
+  got one without it in the run without KVM, so which is true is to find out.
+- Which user QEMU becomes on a root agent, and that it can still reach the VM's disk.
+- Why passt refused a listening socket under Ubuntu's confinement. Not needed if the socket pair is used.
 - Which files make up each agent's sign-in; `internal/agentaccounts` already knows where they are read and renewed.
 - The way from the host into a running VM for a renewed access token. A virtio-serial port worked without KVM.
 - Command names, file locations under `~/.reet`, wire field names and the feature name.

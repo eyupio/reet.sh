@@ -24,6 +24,9 @@ were not tried, because they need the owner's enrolment code and sign-ins.
 | cloud-image-utils | 0.33-1 |
 | Session user | `root`; the spike ran as `ubuntu` (uid 1000) |
 
+Addresses below are documentation addresses put in place of the machine's own. passt gives the guest the host's
+own address, which is why it had a public one.
+
 Each overlay was a 20 GiB qcow2 on the read-only base; `/` in the guest showed
 445 MiB used of 19 GiB. The base image's SHA-256 was the same after every run.
 
@@ -54,7 +57,7 @@ ordinary-user run to work; all are deviations from the plan as written.
    `cloud-localds --network-config`; `dsmode: local` in the meta-data so
    cloud-init applies it in the init-local stage; and `netplan apply` in
    `runcmd` before the checks. With those, the guest got
-   `2: enp0s4 inet 51.83.8.37/24 ... default via 51.83.8.254`.
+   `2: enp0s4 inet 203.0.113.37/24 ... default via 203.0.113.254`.
 3. **passt's `--socket` path does not work on this host.** With the plan's
    transport (`passt --socket` and QEMU `-netdev stream`), QEMU connected but
    passt never accepted: `strace` showed
@@ -91,7 +94,7 @@ Console:
 
 ```text
 SPIKE-BOOTED uptime=9.81
-GW=51.83.8.254
+GW=203.0.113.254
 HOST-LOOPBACK=unreachable
 HOST-ANY=unreachable
 CHANNEL=hello-from-host
@@ -106,7 +109,7 @@ The same boot without `--no-map-gw`:
 
 ```text
 SPIKE-BOOTED uptime=9.17
-GW=51.83.8.254
+GW=203.0.113.254
 HOST-LOOPBACK=reachable
 HOST-ANY=reachable
 CHANNEL=hello-from-host
@@ -194,7 +197,7 @@ Verdict: **failed**; `q35` used instead.
 
 The guest had only a link-local IPv6 address and `fe80::/64`; there was no IPv6
 default route. No second path to the host was found. The guest's IPv4 default
-route is the gateway `51.83.8.254`, which `--no-map-gw` keeps from mapping back
+route is the gateway `203.0.113.254`, which `--no-map-gw` keeps from mapping back
 to the host.
 
 ## Agents and sign-ins

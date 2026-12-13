@@ -44,6 +44,19 @@ these runs, on a review's finding, and have not been run.
 The base image's checksum was the same before and after. Runs b and c were started together, but c's first attempt
 never booted, so two guests up at once from one base is still to show (task 3).
 
+## What ran with KVM
+
+Tasks 1 to 3 ran on 13 December 2026 on a real machine; the findings are in `docs/research/micro-vm-spike.md`. Tasks
+4 and 5 have still not been run. Before they are, on a host like that one (Ubuntu 24.04 with passt confined), the
+script below needs the two changes that run made, which are not in it:
+
+- passt would not accept QEMU's connection on `--socket`. Make a socket pair, start `passt -F FD` on one end (keeping
+  `--one-off` and the flags passed in) and give QEMU `-netdev socket,id=n0,fd=FD` on the other.
+- The run added a network config to the seed (`cloud-localds --network-config`, DHCP on `en*`) and `netplan apply`
+  before the checks. Whether that was needed, or was the passt fault seen from the guest, is not settled.
+
+`microvm` (task 2) hung on disk I/O with KVM, so use `q35`.
+
 ## Review Focus
 
 Conditions the design implies and no step below would otherwise meet. Each has a step in the task named.

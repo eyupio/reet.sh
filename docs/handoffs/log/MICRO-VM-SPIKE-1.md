@@ -13,7 +13,7 @@ What was found. The spike ran as the existing ordinary `ubuntu` account (uid
 24.04.5, host kernel 7.0.0-42, QEMU 8.2.2 and passt 0.0~git20240220.
 
 - A stock Ubuntu minimal image boots on `q35` with KVM and passt, as an ordinary
-  user. The guest got `51.83.8.37/24`, reached the internet, and with passt's
+  user. The guest got the host's own address, reached the internet, and with passt's
   `--no-map-gw` could not reach the host's loopback; without the flag it could.
   The virtio-serial channel carried `hello-from-host`.
 - Two VMs ran at once from one read-only base, each with its own qcow2 overlay,

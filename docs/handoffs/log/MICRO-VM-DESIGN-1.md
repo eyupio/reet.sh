@@ -25,3 +25,10 @@ directly. The base image was unchanged afterwards.
 
 Next. The person approved the document. `docs/superpowers/plans/2026-12-13-micro-vm-spike.md` is the plan for part 0;
 it needs a real Linux machine with KVM, and the person for an enrolment code and their sign-ins.
+
+After the spike. Tasks 1 to 3 ran with KVM (`MICRO-VM-SPIKE-1`), and the design was corrected once from them: part 1
+uses QEMU's ordinary machine type, because `microvm` hung with KVM and the ordinary one starts in under 9 seconds; the
+host joins QEMU and passt with a connected socket pair, because passt refused a listening socket under Ubuntu's
+confinement; and a machine agent that is root must not leave QEMU as root, which is untried, so a root agent reports
+that it cannot host VMs until part 1 shows it. The machine's public address was taken out of the spike's write-up; it
+is still in the branch's earlier commit.

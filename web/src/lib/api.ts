@@ -529,7 +529,7 @@ export async function saveGafferPathway(pathway: Pathway, signal?: AbortSignal):
 export async function deleteGafferPathway(id: string, signal?: AbortSignal): Promise<void> { await req(pathwayPath(id), { method: 'DELETE', signal }) }
 /** The approved skills a stage can take, with the size of the guidance each adds. */
 export async function listGafferPathwaySkills(signal?: AbortSignal): Promise<PathwaySkill[]> { return (await (await req('/api/v2/gaffer/pathways/skills', { signal, cache: 'no-store' })).json()).skills }
-export type GafferConversation = { id: string; sessionId: string; providerId: string; model: string; revision: number; createdAt: number; updatedAt: number }
+export type GafferConversation = { id: string; sessionId: string; providerId: string; model: string; /** Overrides the provider's reasoning effort; empty keeps it. */ effort?: string; revision: number; createdAt: number; updatedAt: number }
 /** One call of a reet tool by Gaffer in a chat turn. `pending` waits for the person's approval. */
 export type TerminalPermissionMode = 'read' | 'propose' | 'update'
 /** The in-memory grant for one terminal session. A restart makes every session read again. */
@@ -611,11 +611,11 @@ export async function listGafferConversations(signal?: AbortSignal): Promise<{co
 export async function getGafferConversation(sessionId: string, signal?: AbortSignal): Promise<GafferConversationView> {
   return (await req(`/api/v2/gaffer/conversations?${new URLSearchParams({sessionId})}`, {signal: gafferSignal(signal), cache: 'no-store'})).json()
 }
-export async function createGafferConversation(sessionId: string, providerId: string, model: string, signal?: AbortSignal): Promise<GafferConversationView> {
-  return (await req('/api/v2/gaffer/conversations', {method:'POST',body:json({sessionId,providerId,model}),signal:gafferSignal(signal)})).json()
+export async function createGafferConversation(sessionId: string, providerId: string, model: string, signal?: AbortSignal, effort = ''): Promise<GafferConversationView> {
+  return (await req('/api/v2/gaffer/conversations', {method:'POST',body:json({sessionId,providerId,model,effort}),signal:gafferSignal(signal)})).json()
 }
-export async function configureGafferConversation(c: GafferConversation, providerId: string, model: string, signal?: AbortSignal): Promise<GafferConversationView> {
-  return (await req(gafferConversationPath(c.id), {method:'PATCH',body:json({revision:c.revision,sessionId:c.sessionId,providerId,model}),signal:gafferSignal(signal)})).json()
+export async function configureGafferConversation(c: GafferConversation, providerId: string, model: string, signal?: AbortSignal, effort = ''): Promise<GafferConversationView> {
+  return (await req(gafferConversationPath(c.id), {method:'PATCH',body:json({revision:c.revision,sessionId:c.sessionId,providerId,model,effort}),signal:gafferSignal(signal)})).json()
 }
 export async function sendGafferMessage(c: GafferConversation, id: string, text: string, signal?: AbortSignal,relay=false): Promise<GafferTurn> {
   return (await req(`${gafferConversationPath(c.id)}/turns`, {method:'POST',body:json({id,revision:c.revision,text,...(relay?{relay:true}:{})}),signal:gafferSignal(signal)})).json()

@@ -38,7 +38,7 @@
   let historyOpen = $state(false), optionsOpen = $state(false), workerOpen = $state(false), goalOpen=$state(false), relay = $state(false)
   let followedOpen = $state(false)
   let modelButton = $state<HTMLButtonElement>(), historyButton = $state<HTMLButtonElement>(), contextButton = $state<HTMLButtonElement>(), optionsButton = $state<HTMLButtonElement>(), freshButton = $state<HTMLButtonElement>()
-  let modelBefore: {providerId:string;model:string;manual:boolean} | undefined
+  let modelBefore: {providerId:string;model:string;effort:string;manual:boolean} | undefined
   let contextOpen = $state(false)
   let open = $state(false), phone = $state(false), full = $state(false), generalFor = $state<string | null>(null), keyboardEditing=$state(false)
   // A phone chat carries Gaffer in its status row: the floating circle would hover over the conversation. Remove it
@@ -56,7 +56,7 @@
   let settings = $state<GafferSettings | null>(null), view = $state<GafferConversationView | null>(null), loadedScope = $state<string | null>(null)
   let loading = $state(false), sending = $state(false), updating = $state(false), cancelling = $state(false), confirming = $state(false), freshConfirm = $state(false)
   let said = $state(''), error = $state(''), notice = $state(''), streamError = $state(''), choicesOpen = $state(false)
-  let providerId = $state(''), model = $state(''), models = $state<string[]>([]), fetchingModels = $state(false), modelsError = $state(''), manualModel = $state(false)
+  let providerId = $state(''), model = $state(''), effort = $state(''), models = $state<string[]>([]), fetchingModels = $state(false), modelsError = $state(''), manualModel = $state(false)
   let drafts = $state<Record<string,string>>({}), pending = $state<PendingGafferSend | null>(null)
   const pendingMemory = new Map<string,PendingGafferSend>()
   let request: AbortController | undefined, modelRequest: AbortController | undefined, stream: EventSource | undefined, epoch = 0, modelEpoch = 0, stickToBottom = true
@@ -181,7 +181,7 @@
   const provider = $derived(settings?.providers.find(p => p.id === providerId))
   const brainsReady = $derived(!!settings?.available && !!provider?.enabled)
   const showReady = $derived(!scope && !onboardDismissed && !!settings && !!toolModes && (!brainsReady || !toolsOn || toolsJustOn))
-  const dirty = $derived(!!current && (current.conversation.providerId !== providerId || current.conversation.model !== model))
+  const dirty = $derived(!!current && (current.conversation.providerId !== providerId || current.conversation.model !== model || (current.conversation.effort ?? '') !== effort))
   const bytes = $derived(gafferMessageBytes(drafts[scope] ?? ''))
   const blocked = $derived(loadedScope !== scope || loading || sending || updating || !!running || !!pending || !!streamError || !settings?.available || !provider?.enabled || dirty || !!current?.context?.needsReview || (manualModel && !model.trim()))
   const contextLabel = $derived(current?.context?.needsReview ? 'Review context sharing' : current?.context?.grant && (current.context.grant.status || current.context.grant.history || current.context.grant.text) ? 'Selected context shared' : 'Context off · typed messages only')
@@ -293,7 +293,7 @@
       if (mine !== epoch || controller.signal.aborted) return
       if (handedOver) { if (terminalOnly && terminalPermission?.mode === 'read') notice = 'Commands are off for this shell. Set Commands to Ask first to let Gaffer propose them.'; handedOver = false }
       providerId = conversation?.conversation.providerId ?? configuration.providers.find(p => p.isDefault)?.id ?? ''
-      model = conversation?.conversation.model ?? ''; choicesOpen = false
+      model = conversation?.conversation.model ?? ''; effort = conversation?.conversation.effort ?? ''; choicesOpen = false
       if (pending) {
         const seen = conversation?.turns.find(t => t.id === pending?.id && t.conversationId === pending?.conversationId)
         if (seen) { if (!pending.text || drafts[key] === pending.text) drafts[key] = ''; remember(key, null) }
@@ -347,7 +347,11 @@
     }
   }
   async function close() { wantedDraft = null; open = false;full=false; confirming = false; freshConfirm = false; historyOpen = false; choicesOpen = false; optionsOpen = false; workerOpen = false; goalOpen = false; followedOpen = false; relay = false; handedOver = false; dispose(); await tick(); focusEntry() }
-  function chooseProvider(value: string) { providerId = value; model = ''; manualModel = false; invalidateModels() }
+  // Anthropic's effort has no None and goes up to Max; the OpenAI-compatible setting stops at High (as in GafferSettings).
+  const efforts = $derived<[string, string][]>([['', `Provider default${provider?.reasoningEffort ? ` · ${provider.reasoningEffort}` : ''}`], ...(provider?.kind === 'anthropic'
+    ? [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']] as [string, string][]
+    : [['none', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']] as [string, string][])])
+  function chooseProvider(value: string) { providerId = value; model = ''; effort = ''; manualModel = false; invalidateModels() }
   function invalidateModels() { modelEpoch++; modelRequest?.abort(); fetchingModels = false; models = []; modelsError = '' }
   async function fetchModels() {
     if (!provider) return
@@ -360,10 +364,10 @@
     finally { if (mine === modelEpoch) fetchingModels = false }
   }
   function openChoices() {
-    modelBefore = {providerId, model, manual:manualModel}; choicesOpen = true
+    modelBefore = {providerId, model, effort, manual:manualModel}; choicesOpen = true
   }
   function closeChoices() {
-    if (modelBefore) { providerId=modelBefore.providerId; model=modelBefore.model; manualModel=modelBefore.manual }
+    if (modelBefore) { providerId=modelBefore.providerId; model=modelBefore.model; effort=modelBefore.effort; manualModel=modelBefore.manual }
     choicesOpen=false; invalidateModels(); void tick().then(()=>modelButton?.focus({preventScroll:true}))
   }
   async function applyChoice(event: SubmitEvent) {
@@ -372,9 +376,9 @@
     const mine = epoch; updating = true; error = ''; notice = ''
     try {
       if (current) {
-        const answer = await configureGafferConversation(current.conversation, providerId, model, request?.signal)
+        const answer = await configureGafferConversation(current.conversation, providerId, model, request?.signal, effort)
         if (mine !== epoch) return
-        view=answer; providerId=answer.conversation.providerId; model=answer.conversation.model
+        view=answer; providerId=answer.conversation.providerId; model=answer.conversation.model; effort=answer.conversation.effort ?? ''
       }
       if (mine === epoch) { choicesOpen=false;relay=false; invalidateModels(); notice='Choice of brains saved.'; void tick().then(()=>modelButton?.focus({preventScroll:true})) }
     } catch (e) { if (mine === epoch) error = message(e) }
@@ -386,7 +390,7 @@
     if(!current&&!provider?.enabled){openChoices();return}
     const mine=epoch;updating=true;error=''
     try{
-      if(!current){const v=await createGafferConversation(scope,providerId,model,request?.signal);if(mine!==epoch)return;view=v}
+      if(!current){const v=await createGafferConversation(scope,providerId,model,request?.signal,effort);if(mine!==epoch)return;view=v}
       if(mine===epoch)contextOpen=true
     }catch(e){if(mine===epoch)error=message(e)}finally{if(mine===epoch)updating=false}
   }
@@ -394,7 +398,7 @@
     optionsOpen=false
     if(loading||sending||updating||dirty||!scope)return
     const mine=epoch;updating=true;error=''
-    try{if(!current){const c=await createGafferConversation(scope,providerId,model,request?.signal);if(mine!==epoch)return;view=c}if(mine===epoch)workerOpen=true}catch(e){if(mine===epoch)error=message(e)}finally{if(mine===epoch)updating=false}
+    try{if(!current){const c=await createGafferConversation(scope,providerId,model,request?.signal,effort);if(mine!==epoch)return;view=c}if(mine===epoch)workerOpen=true}catch(e){if(mine===epoch)error=message(e)}finally{if(mine===epoch)updating=false}
   }
   async function workerPermissionSaved(){
     relay=false;const mine=epoch,key=scope;updating=true
@@ -417,7 +421,7 @@
  if(loading||sending||updating||dirty||!scope)return
  goalDraft=draft
  const mine=epoch;updating=true;error=''
- try{if(!current){const c=await createGafferConversation(scope,providerId,model,request?.signal);if(mine!==epoch)return;view=c}if(mine===epoch)goalOpen=true}catch(e){if(mine===epoch){error=message(e);if(draft){goalDraft='';void copyText(draft).then(ok=>{if(ok&&mine===epoch)notice='The goal could not be opened here, so it was copied instead.'})}}}finally{if(mine===epoch)updating=false}
+ try{if(!current){const c=await createGafferConversation(scope,providerId,model,request?.signal,effort);if(mine!==epoch)return;view=c}if(mine===epoch)goalOpen=true}catch(e){if(mine===epoch){error=message(e);if(draft){goalDraft='';void copyText(draft).then(ok=>{if(ok&&mine===epoch)notice='The goal could not be opened here, so it was copied instead.'})}}}finally{if(mine===epoch)updating=false}
  }
  // The overview asks for the follow-up editor for the chat session Gaffer is showing. Answering at once says it is ours; the editor opens
  // as soon as the chat has loaded, which is why this only records the wish.
@@ -471,7 +475,7 @@
     let admitted = false, accepted = false
     try {
       let answer = current
-      if (!answer) answer = await createGafferConversation(key, providerId, model, request?.signal)
+      if (!answer) answer = await createGafferConversation(key, providerId, model, request?.signal, effort)
       if (mine !== epoch) return
       view = answer
       const receipt: PendingGafferSend = existing ?? {conversationId:answer.conversation.id,id:gafferMessageId(),revision:answer.conversation.revision,text,...(relay?{relay:true}:{})}
@@ -624,6 +628,7 @@
             </select>
             {#if manualModel}<label>Exact Gaffer model<input value={model} oninput={event => model = event.currentTarget.value} required maxlength="256" autocomplete="off" /></label>{/if}
             {#if modelsError}<p class="bad" role="status">{modelsError}</p>{/if}
+            <label>Reasoning effort<select aria-label="Reasoning effort" bind:value={effort}>{#each efforts as [value, label] (value)}<option {value}>{label}</option>{/each}</select></label>
             <p class="note">Your next message shares this Gaffer conversation’s history with the chosen provider. Working-agent settings stay separate.</p>
             <div class="model-actions"><button class="btn" type="button" onclick={closeChoices}>Cancel</button><button class="btn primary" disabled={!!running || sending || updating || !!pending || (current && !dirty) || !provider?.enabled || (manualModel && !model.trim())}>{updating ? 'Saving…' : current ? 'Apply choice' : 'Use model'}</button></div>
           </fieldset>

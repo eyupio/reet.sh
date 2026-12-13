@@ -35,6 +35,8 @@ type ConversationInput struct {
 	SessionID  string `json:"sessionId"`
 	ProviderID string `json:"providerId"`
 	Model      string `json:"model"`
+	// Effort is this chat's reasoning effort, empty for the provider's.
+	Effort string `json:"effort"`
 }
 type TurnInput struct {
 	Relay    bool   `json:"relay,omitempty"`
@@ -147,7 +149,7 @@ func (s *Service) conversation(uid int64, id string) (store.GafferConversation, 
 	}
 	return c, s.conversationScope(uid, c.SessionID)
 }
-func (s *Service) chatProvider(p Principal, id, model string) (store.GafferProvider, Input, error) {
+func (s *Service) chatProvider(p Principal, id, model, effort string) (store.GafferProvider, Input, error) {
 	row, err := s.store.GafferProviderFor(p.UserID, id)
 	if err != nil {
 		return row, Input{}, err
@@ -158,6 +160,9 @@ func (s *Service) chatProvider(p Principal, id, model string) (store.GafferProvi
 	in := inputFrom(row)
 	if model != "" {
 		in.Model = model
+	}
+	if effort != "" {
+		in.ReasoningEffort = effort // normalize checks it against the provider kind's levels
 	}
 	in, err = normalize(p, in, true)
 	return row, in, err
@@ -212,7 +217,7 @@ func (s *Service) Conversation(uid int64, id string) (ConversationView, error) {
 	return ConversationView{Conversation: c, Turns: turns, Context: &sharing, Messages: messages, Goal: goal}, err
 }
 func (s *Service) CreateConversation(uid int64, in ConversationInput) (ConversationView, error) {
-	in.Model = strings.TrimSpace(in.Model)
+	in.Model, in.Effort = strings.TrimSpace(in.Model), strings.TrimSpace(in.Effort)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.chatRecoveryErr != nil {
@@ -249,7 +254,7 @@ func (s *Service) CreateConversation(uid int64, in ConversationInput) (Conversat
 	if in.ProviderID == "" {
 		return ConversationView{}, invalid("providerId", "Choose a default provider in Account → Gaffer AI first.")
 	}
-	_, _, err = s.chatProvider(p, in.ProviderID, in.Model)
+	_, _, err = s.chatProvider(p, in.ProviderID, in.Model, in.Effort)
 	if err != nil {
 		return ConversationView{}, err
 	}
@@ -257,14 +262,14 @@ func (s *Service) CreateConversation(uid int64, in ConversationInput) (Conversat
 	if err != nil {
 		return ConversationView{}, err
 	}
-	c, err := s.store.CreateGafferConversationFor(uid, store.GafferConversation{ID: id, SessionID: in.SessionID, ProviderID: in.ProviderID, Model: in.Model})
+	c, err := s.store.CreateGafferConversationFor(uid, store.GafferConversation{ID: id, SessionID: in.SessionID, ProviderID: in.ProviderID, Model: in.Model, Effort: in.Effort})
 	if err != nil {
 		return ConversationView{}, err
 	}
 	return s.Conversation(uid, c.ID)
 }
 func (s *Service) ConfigureConversation(uid int64, id string, revision int64, in ConversationInput) (ConversationView, error) {
-	in.Model = strings.TrimSpace(in.Model)
+	in.Model, in.Effort = strings.TrimSpace(in.Model), strings.TrimSpace(in.Effort)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -281,10 +286,10 @@ func (s *Service) ConfigureConversation(uid int64, id string, revision int64, in
 	if err != nil {
 		return ConversationView{}, err
 	}
-	if _, _, err = s.chatProvider(p, in.ProviderID, in.Model); err != nil {
+	if _, _, err = s.chatProvider(p, in.ProviderID, in.Model, in.Effort); err != nil {
 		return ConversationView{}, err
 	}
-	if err = s.store.ConfigureGafferConversationFor(uid, id, revision, in.ProviderID, in.Model); err != nil {
+	if err = s.store.ConfigureGafferConversationFor(uid, id, revision, in.ProviderID, in.Model, in.Effort); err != nil {
 		return ConversationView{}, err
 	}
 	return s.Conversation(uid, id)
@@ -390,7 +395,7 @@ func (s *Service) startTurn(uid int64, id string, in TurnInput, goal *store.Gaff
 	if err != nil {
 		return store.GafferTurn{}, err
 	}
-	row, input, err := s.chatProvider(p, c.ProviderID, c.Model)
+	row, input, err := s.chatProvider(p, c.ProviderID, c.Model, c.Effort)
 	if err != nil {
 		return store.GafferTurn{}, err
 	}
@@ -591,7 +596,7 @@ func (s *Service) turnAccess(uid int64, c store.GafferConversation, row store.Ga
 	if err = s.conversationScope(uid, c.SessionID); err != nil {
 		return err
 	}
-	current, _, err := s.chatProvider(p, row.ID, c.Model)
+	current, _, err := s.chatProvider(p, row.ID, c.Model, c.Effort)
 	if err != nil {
 		return err
 	}

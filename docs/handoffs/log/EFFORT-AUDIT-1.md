@@ -6,8 +6,8 @@ Audit. Already carrying an effort, unchanged: Start agent, the launch bar, the s
 prompts, project and account defaults, model favourites (default effort), a running chat's live controls, the outcome
 planner's crew tiers and backups, per-stage and per-part overrides, the pathway stage inspector, work orders
 (`effort:` lines and `<agent>/<model>/<effort>` crew), `reet_set_pipeline_stage`, the Gaffer stage-edit endpoints and
-Gaffer providers (reasoning effort). Gaffer's own chats, goals and floor reviews pin a provider model; their effort is
-the provider's setting, not per chat, and was left so. Usage and history readers only report a model.
+Gaffer providers (reasoning effort). Gaffer chats now take their own effort too (below); goals and floor reviews use their
+chat's. Usage and history readers only report a model.
 
 What changed.
 
@@ -20,9 +20,13 @@ What changed.
   `outcomePieces` gives it to a stage that falls back to that agent and names no effort of its own, and
   `AddPipelines` reuses the stored one. `reet_start_outcome` and `reet_check_work_order` take `effort`; the browser
   sends the planner's effort on both start paths.
+- Gaffer chats: `gaffer_conversations.effort` (added by the existing column list in `store.go`), `ConversationInput.Effort`
+  and `chatProvider` set the request's reasoning effort over the provider's. `normalize` checks it against the
+  provider kind's levels, so Max is refused on an OpenAI-compatible provider. `GafferChatWidget.svelte` adds a Reasoning
+  effort select to the Gaffer model dialog; changing provider clears it.
 
 Tests. `TestGafferStartsAReviewedAgentSession`, `TestFactoryWorkerUsageLimit` (replacement carries its effort),
 `TestAStageOnTheOutcomesOwnAgentTakesItsEffort`, `TestMCPStartAppliesTheFavouriteDefaultAndTheCheckSaysSo` (an effort
-named wins over the favourite's). `svelte-check` and `npm test` pass.
+named wins over the favourite's). `TestGafferChatEffortOverridesTheProviders`. `svelte-check` and `npm test` pass.
 
 Not checked. No browser suite run for the recover dialog or palette; no live machine.

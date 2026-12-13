@@ -103,7 +103,11 @@ func ListModels(ctx context.Context, tool string, lookPath func(string) (string,
 		result.Reason = terminalproto.ModelsExited
 		return result
 	}
-	return parseModels(tool, stdout.Bytes())
+	result = parseModels(tool, stdout.Bytes())
+	if tool == "opencode" && result.Reason == "" {
+		result = verifyOpenCodeModels(ctx, binary, modelListEnvironment(home, p.modelList.Env), result)
+	}
+	return result
 }
 
 // modelOutput exposes only Write. cappedBuffer embeds bytes.Buffer, whose

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
+	"github.com/eyupio/reet.sh/internal/skillbuddy"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -22,6 +23,10 @@ func TestBrowserManagerReview(t *testing.T) {
 	}
 	in := outcomeRequest{Manager: &managerReview{Connection: c.ID, Nonce: strings.Repeat("a", 32)}}
 	in.ProjectID = project
+	in.Sessions = []gaffer.OutcomeSession{{Stages: []gaffer.OutcomeStageInput{{
+		Kind: "code", Name: "Build", Prompt: "Implement export",
+		Skills: []skillbuddy.Skill{{ID: "csv", Instructions: "Check headers"}},
+	}}}}
 	if s.checkManagerReview(u.ID, &in, false) == nil {
 		t.Fatal("control off")
 	}
@@ -34,6 +39,17 @@ func TestBrowserManagerReview(t *testing.T) {
 	in.RequestID = in.Manager.Revision[:32]
 	if err = s.checkManagerReview(u.ID, &in, true); err != nil || in.ControllerID != c.ID {
 		t.Fatal(err)
+	}
+	stage := &in.Sessions[0].Stages[0]
+	for field, value := range map[string]*string{
+		"name": &stage.Name, "prompt": &stage.Prompt, "skill instructions": &stage.Skills[0].Instructions,
+	} {
+		original := *value
+		*value = "changed"
+		if s.checkManagerReview(u.ID, &in, true) == nil {
+			t.Fatalf("accepted stale approval after changing %s", field)
+		}
+		*value = original
 	}
 	in.Objective = "changed"
 	if s.checkManagerReview(u.ID, &in, true) == nil {

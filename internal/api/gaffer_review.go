@@ -49,7 +49,14 @@ func (s *server) checkManagerReview(uid int64, in *outcomeRequest, starting bool
 	}
 	body := in.OutcomeInput
 	body.RequestID = ""
-	data, err := json.Marshal([]any{uid, project.Host, project.Dir, project.Version, c.ID, c.Name, r.Nonce, in.Pathway, body})
+	// Stage instructions are resolved on the server and omitted from request JSON.
+	var resolved []any
+	for _, session := range body.Sessions {
+		for _, stage := range session.Stages {
+			resolved = append(resolved, stage.Name, stage.Prompt, stage.Skills)
+		}
+	}
+	data, err := json.Marshal([]any{uid, project.Host, project.Dir, project.Version, c.ID, c.Name, r.Nonce, in.Pathway, body, resolved})
 	if err != nil {
 		return err
 	}

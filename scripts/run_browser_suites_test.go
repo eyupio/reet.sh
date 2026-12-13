@@ -20,6 +20,11 @@ func TestAHungBrowserSuiteIsStoppedByNameAndTheRestStillRun(t *testing.T) {
 			t.Skipf("%s unavailable", dependency)
 		}
 	}
+	// The suites below get one second each. A first start of node on a fresh runner can take longer than that, and then
+	// the hung suite is stopped before it has written anything.
+	if out, err := exec.Command("node", "-e", "0").CombinedOutput(); err != nil {
+		t.Fatalf("node does not run: %v\n%s", err, out)
+	}
 	root := t.TempDir()
 	tests := filepath.Join(root, "web", "tests")
 	if err := os.MkdirAll(tests, 0755); err != nil {

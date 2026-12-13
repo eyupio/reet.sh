@@ -176,7 +176,7 @@ func TestRunAgentRejectsUnsafeConfiguration(t *testing.T) {
 		{ServerURL: "http://example.com", Token: "token", AgentID: "agent0123456789abcdef", Secret: "secret"},
 		{ServerURL: "https://user:pass@example.com", Token: "token", AgentID: "agent0123456789abcdef", Secret: "secret"},
 		{ServerURL: "https://example.com/path", Token: "token", AgentID: "agent0123456789abcdef", Secret: "secret"},
-		{ServerURL: "https://example.com", AgentID: "agent0123456789abcdef", Secret: "secret"},
+		{ServerURL: "https://example.com", Token: "token", AgentID: "agent0123456789abcdef"},
 		{ServerURL: "https://example.com", Token: "token", AgentID: "short", Secret: "secret"},
 	} {
 		if err := RunAgent(context.Background(), cfg); err == nil {
@@ -185,6 +185,16 @@ func TestRunAgentRejectsUnsafeConfiguration(t *testing.T) {
 	}
 	if !strings.Contains(RunAgent(context.Background(), AgentConfig{}).Error(), "controller origin") {
 		t.Fatal("missing configuration error was not descriptive")
+	}
+}
+
+func TestAMachineEnrolledByCodeMonitorsWithNoPersonalToken(t *testing.T) {
+	cfg := AgentConfig{ServerURL: "https://example.com", AgentID: "agent0123456789abcdef", Secret: "secret"}
+	if err := cfg.normalise(); err != nil {
+		t.Fatalf("its id and secret are its whole credential: %v", err)
+	}
+	if got := authHeaders(cfg).Get("X-Reet-Token"); got != "" {
+		t.Fatalf("it sent a token it does not have: %q", got)
 	}
 }
 

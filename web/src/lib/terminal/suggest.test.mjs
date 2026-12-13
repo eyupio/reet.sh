@@ -63,13 +63,15 @@ test('Ctrl+U and Ctrl+C clear the line, Tab stops tracking, escapes leave it alo
   assert.deepEqual(lineAfterInput('git status', '\x1b[A'), { line: 'git status', submitted: null })
 })
 
-test('echo matches only the ordinary screen and only when the line is shown at the cursor', () => {
+test('echo matches on either screen and only when the line is shown at the cursor', () => {
   const term = (rows, type = 'normal', cursorX = rows[rows.length - 1]?.replace(/\s+$/, '').length ?? 0, baseY = 0) => ({ buffer: { active: { type, baseY, cursorX, cursorY: rows.length - 1, getLine: row => rows[row] === undefined ? undefined : { translateToString: trim => trim ? rows[row].replace(/\s+$/, '') : rows[row] } } } })
   assert.equal(echoMatches(term(['dev@studio:~$ git sta']), 'git sta'), true)
   assert.equal(echoMatches(term(['dev@studio:~$ ']), 'git sta'), false)
   assert.equal(echoMatches(term(['Password: ']), 'secret'), false)
   assert.equal(echoMatches(term(['vim']), 'git sta'), false)
-  assert.equal(echoMatches(term(['dev@studio:~$ vim'], 'alternate'), 'vim'), false)
+  // tmux keeps its client on the alternate screen, so a shell there still matches; a program that does not echo the line does not.
+  assert.equal(echoMatches(term(['dev@studio:~$ vim'], 'alternate'), 'vim'), true)
+  assert.equal(echoMatches(term(['~', '~'], 'alternate', 0), 'vim'), false)
   assert.equal(echoMatches(null, 'git sta'), false)
   assert.equal(echoMatches(term(['dev@studio:~$ git sta']), ''), false)
   // The cursor moved back into the echoed line: accepting would insert mid-line.

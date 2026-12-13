@@ -26,7 +26,8 @@ async function open({ width, height, touch }) {
   await page.routeWebSocket('**/api/v2/terminal/socket', ws => { ws.onMessage(message => {
     if (typeof message !== 'string') { sent.push(Buffer.from(message).toString()); ws.send(Buffer.from(message)); return }
     const data = JSON.parse(message)
-    if (data.ticket) { ws.send('{"type":"ready"}'); ws.send(Buffer.from('Last login: Thu Dec 10\r\n'.repeat(40) + 'sam@studio:~$ ')) }
+    if (data.ticket) { ws.send('{"type":"ready"}'); // A real session is a tmux client, which switches the browser terminal to its alternate screen first.
+    ws.send(Buffer.from('\x1b[?1049h\x1b[H\x1b[2J' + 'Last login: Thu Dec 10\r\n'.repeat(40) + 'sam@studio:~$ ')) }
   }) })
   await page.goto(`${base}/sessions?agent=a1&session=sh1`)
   await expect(page.locator('.pane')).toHaveAttribute('data-connection-state', 'live')

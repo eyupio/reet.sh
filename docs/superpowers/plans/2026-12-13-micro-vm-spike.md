@@ -65,8 +65,8 @@ passt` shows a uid that is not 0, and the guest prints `VIRT=kvm`, `INTERNET=rea
 #!/usr/bin/env python3
 # vm.py NAME ACCEL(kvm|tcg) [RUNAS]: boot one q35 guest on an overlay of $BASE, with passt on a socket pair and the
 # gateway mapping off, and print who QEMU and passt run as once the guest is up. Run it from an empty folder.
-# With REET_SERVER=https://controller set, it asks for an enrolment code, installs reet in the guest as its `ubuntu`
-# user, and leaves the guest up until Enter is pressed.
+# With REET_SERVER=https://controller set, it asks for an enrolment code, installs reet's dev build in the guest as its
+# `ubuntu` user under the machine name vm-spike-NAME, and leaves the guest up until Enter is pressed.
 import getpass, os, re, socket, subprocess, sys, time
 
 os.umask(0o077)  # the first-boot file holds the enrolment code
@@ -79,8 +79,9 @@ p = lambda ext: os.path.join(d, name + "." + ext)
 
 if server:
     code = os.environ.get("REET_ENROL_CODE") or getpass.getpass("Enrolment code (not shown): ").strip()
-    if not re.fullmatch(r"[A-Za-z0-9_-]{8,200}", code) or not re.fullmatch(r"https://[A-Za-z0-9.:-]+", server):
-        sys.exit("vm.py: the code or the server address has a character this script does not pass on")
+    ok = re.fullmatch(r"https://[A-Za-z0-9.:-]+", server) and re.fullmatch(r"[a-z0-9]{1,20}", name)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,200}", code) or not ok:
+        sys.exit("vm.py: the code, the server address or NAME has a character this script does not pass on")
     done = "SPIKE-REET"
     open(p("user"), "w").write(f"""#cloud-config
 package_update: true
@@ -89,15 +90,20 @@ runcmd:
   - systemctl stop serial-getty@ttyS0
   - netplan apply || true
   - echo "SPIKE-BOOTED uptime=$(cut -d' ' -f1 /proc/uptime) VIRT=$(systemd-detect-virt)" > /dev/ttyS0
+  # reet installs user services, and nobody has logged in: give ubuntu a service manager first.
+  - loginctl enable-linger ubuntu
+  - timeout 30 sh -c 'until [ -S /run/user/1000/bus ]; do sleep 1; done'
   - - sudo
     - -u
     - ubuntu
     - -H
+    - env
+    - XDG_RUNTIME_DIR=/run/user/1000
     - sh
     - -c
     - |
       export REET_ENROL_CODE='{code}'
-      curl -fsSL https://raw.githubusercontent.com/eyupio/reet.sh/main/scripts/install.sh -o /tmp/install.sh && sh /tmp/install.sh --server '{server}' --name vm-spike --terminal
+      curl -fsSL https://raw.githubusercontent.com/eyupio/reet.sh/main/scripts/install.sh -o /tmp/install.sh && sh /tmp/install.sh --version dev --server '{server}' --name vm-spike-{name} --terminal
       echo "SPIKE-REET exit=$? uptime=$(cut -d' ' -f1 /proc/uptime)" | sudo tee /dev/ttyS0
 """)
     del code
@@ -399,11 +405,20 @@ BASE=/path/to/image REET_SERVER=https://THE-CONTROLLER python3 vm.py v kvm nobod
 ```
 
 It asks for the code without showing it, puts it in the guest's first-boot file, and removes that file and the seed
-once the guest has run the install. The install step downloads `scripts/install.sh` to a file before running it: piped
-into `sh`, a failed download reads as success.
+once the guest has run the install. Paste the code once, press Enter once and then leave the keyboard alone: a second
+Enter answers the prompt that shuts the guest down. The install step downloads `scripts/install.sh` to a file before
+running it: piped into `sh`, a failed download reads as success.
 
-Expected: `SPIKE-REET exit=0`, and **Machines** on the controller lists `vm-spike` as connected. Tried without KVM
-only as far as the download failing (`exit=60`, behind a proxy that re-signs HTTPS); the code was not in the log.
+Expected: `SPIKE-REET exit=0`, and **Machines** on the controller lists `vm-spike-v` as connected, with terminal
+access on.
+
+Two runs on a real machine changed this step, and both changes are in `vm.py`:
+
+- The install took the latest release, which is older than `scripts/install.sh` on `main` and lacks a command that
+  script calls, so it ended with `exit=2`. `vm.py` now asks for the `dev` build, which is what the controller ran.
+- With that, the guest enrolled and synced, but its sessions never came up: nobody had logged in as `ubuntu`, so there
+  was no user service manager, reet could not install its services, and the agent it started in the background does
+  skill sync only. `vm.py` now turns lingering on for `ubuntu` and waits for its service manager before the install.
 
 - [ ] **Step 2: Leave it up**
 

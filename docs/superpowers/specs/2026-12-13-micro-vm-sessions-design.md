@@ -1,0 +1,241 @@
+# Agent sessions and Factory pipelines in a micro VM
+
+Date: 2026-12-13. Status: draft for approval.
+
+Lines marked **(decided)** are the person's choices. Lines marked **(my call)** are the author's proposals and can be
+changed without reopening the design.
+
+## Intent
+
+Today nothing contains an agent session. Every session, chat and Factory stage runs as the user the machine agent runs
+as, with that user's files, sign-ins and `sudo` (SECURITY.md, trust model). A worktree gives each pipeline its own
+checkout, but the agent can walk out of it. That matters most on YOLO, where a Factory outcome runs every stage with
+approvals off and nobody watching, and where the machine lock does not contain a session already running.
+
+The person wants agent sessions, and the Factory stages built on them, to run inside a small throwaway virtual machine
+so that an agent cannot read or damage what it was never given. The aim is that unattended YOLO work is safe to leave
+running on a machine the person also uses for other things.
+
+## Goals
+
+- A session or a Factory pipeline can run in a VM on a machine that can host one. The agent in it sees its own checkout
+  and its own sign-in and nothing else of the host. **(decided)**
+- It is chosen at each start, on by default where the machine can do it, and shown on the session the way YOLO is. The
+  machine's owner can insist on it locally. **(decided)**
+- Everything the person already does with a session works for one in a VM: the terminal, chat, approvals, the Changes,
+  Files and GitHub views, Gaffer's reviews, Factory stages, skills.
+- A machine that cannot host a VM keeps working as today and says why it cannot.
+
+## Non-goals
+
+- Limiting the VM's outbound network, or keeping credentials out of the VM. The person chose the boundary "the
+  machine"; the network stays open and the agent holds the sign-ins copied in. Both are possible later levels.
+- macOS and Windows hosts. Linux with KVM only.
+- Repositories with no GitHub remote, and starting from the host's unpushed local state.
+- Desks and plain shells. They stay on the machine.
+- A project naming its own image, or sharing the host's tools into the VM.
+- Automatic expiry of kept VMs.
+
+## Anti-goals (a failure even if it works)
+
+- A session marked as in a VM that can reach the host: its files, its loopback services, its `reet` agent or its lock.
+- A VM that can change what other machines receive: importing a skill into the library, serving as the source of a
+  setup copy, or anything else the controller would pass on to another machine.
+- reet gaining a root-owned component on the machine. The machine agent is an ordinary user's process and stays one.
+- Destroying a VM that holds work which exists nowhere else, without the person saying so.
+- A start that silently falls back to the host when a VM was asked for.
+
+## Constraints
+
+- The machine agent runs as an ordinary user, one process per enrolled user. Whatever runs the VM must need no more
+  than access to `/dev/kvm`.
+- No credential reaches the controller (agent-accounts.md). A sign-in goes from the host straight into its VM.
+- The controller never connects in to a machine. A VM, like any machine, connects out.
+- A feature added to the terminal protocol is stripped for older peers by its negotiated name (AGENTS.md).
+- Aim for no new `REET_*` setting on the controller. If one is needed it must reach the backup checklist, `serverEnv`
+  and `docker-compose.yml` (AGENTS.md).
+- House style: British spelling, plain words, design tokens, 44 px touch targets, light and dark, 390 px and desktop.
+
+## Approaches
+
+**How a VM fits into reet**
+
+1. **A throwaway machine (chosen).** Each VM runs reet's own machine agent and enrols as a short-lived machine that
+   belongs to its host. The controller already runs sessions, chats, worktrees, the workspace views and Factory stages
+   on a machine, and already clones a GitHub repository onto one as a temporary project, so all of that works in a VM
+   unchanged, and skills sync into it. New work is on the edges: making and destroying VMs, enrolling them, and
+   everything in the controller that assumes a machine is long-lived.
+2. **The host stays in front.** Only the host is a machine and it forwards each session into the VM. The controller
+   barely changes, but every machine-side handler that reads the session's folder (fourteen `conn_*.go` files today)
+   has to learn to reach into a VM, and so does every one added later.
+3. **Share the checkout into the VM.** Dropped. A worktree shares its repository's `.git`, so an agent could plant a
+   hook or a configured program that later runs on the host.
+
+**What a VM starts from**
+
+1. **A template prepared once on the machine (chosen).** A stock Linux image plus reet, brought up once with the agents
+   installed and the chosen sign-ins copied in. Every VM is a fresh copy. Nothing of the host is visible. It goes stale
+   and needs refreshing, and project toolchains are installed inside the VM.
+2. **The machine's own tools, read-only.** Same versions, nothing to prepare, but the agent can read host files outside
+   the home folder, which is weaker than the chosen boundary, and it is the least proven.
+3. **An image the project names.** Reproducible, but every project must define one first.
+
+**Which hypervisor**
+
+1. **QEMU with KVM, the `microvm` machine type, networking through passt (chosen).** passt needs no privileges, a qcow2
+   overlay on a read-only base copies the template cheaply, and both are packaged in every distribution. It has the
+   largest codebase of the candidates and the slowest start.
+2. **Firecracker.** The smallest attack surface and the fastest start. Its network devices are host TAP devices, which
+   need root to make at every boot, so reet would need a root-owned service. Raw disk images only. Its stronger
+   isolation matters most when strangers share a host; here every VM on a machine has one owner.
+3. **Cloud Hypervisor.** In between. Whether it can network without root was not confirmed.
+
+Nothing here has been run. The session this was written in had no `/dev/kvm`. Part 0 below settles it.
+
+## The design
+
+### Part 0: a spike on a real machine
+
+Throwaway, no tests, before anything else is planned in detail. On a Linux machine with KVM, as an ordinary user with
+no `sudo`, show that:
+
+- a stock distribution image boots under QEMU with KVM and passt, using the `microvm` machine type on x86-64. If the
+  stock kernel will not boot on `microvm`, QEMU's ordinary machine type with KVM is an acceptable fallback, as it is on
+  arm64, where `microvm` does not exist;
+- a qcow2 overlay on a read-only base gives each VM its own disk, and two VMs run from one base at once;
+- the guest reaches the internet and cannot reach the host's loopback services (passt's mapping of the gateway address
+  to the host must be off);
+- reet's machine agent runs in the guest, enrols with a controller, and a session with tmux and an agent CLI works;
+- a sign-in copied from the host works in the guest, for each agent reet launches and for GitHub, and using it there
+  does not sign the host out. If a copied sign-in is invalidated on either side when the other refreshes it, that agent
+  is signed in inside the template during preparation instead;
+- how long it takes from "start" to "the VM's agent is connected". Record it. Under 15 seconds is acceptable.
+
+The spike's findings come back to the person before part 1 is planned. If QEMU fails the first two points the
+hypervisor choice is reopened with them.
+
+### Part 1: VMs on a machine
+
+**What a machine can do.** A machine reports that it can host VMs when it runs Linux, its agent's user can open
+`/dev/kvm`, QEMU and passt are installed, and it has a template. The report says which of those is missing, the
+template's age, which agents the template holds and whether it holds a GitHub sign-in (states only, never a
+credential, as sign-ins are reported today). It is a negotiated capability, so an older controller or agent ignores it.
+
+**The template.** Preparing it is a command the owner runs on the machine, because copying a sign-in into a VM is the
+owner's act and the controller must not be able to cause it. **(my call)**
+
+- `reet agent vm prepare` downloads a pinned stock image (checked against a SHA-256 built into reet, as the OpenCode
+  artifact is), boots it once, and installs reet's own binary at the host's version, tmux, git and the GitHub CLI, the
+  agent CLIs the owner names, and the sign-ins the owner names. It then shuts the VM down and keeps the disk as the
+  machine's template, read-only.
+- Running it again replaces the template. VMs already running keep the base they started from; a base is removed when
+  no VM uses it.
+- The owner names the sign-ins explicitly; none is copied by default. Without an agent's sign-in the start dialog gives
+  its existing "no sign-in found" advice for the VM.
+- Machines shows the template's age and **Refresh template** explains the command to run; it does not run it.
+- Local settings, read fresh each time like the others in the agent's config: VMs off or on, VM only (below), and
+  limits: how many VMs run at once, and CPUs, memory and disk for each. Defaults: 2 VMs, 2 CPUs, 4 GiB, 20 GiB (thin).
+  **(my call)**
+
+**Making one.** The controller asks the host for a VM over a new operation with its own feature name. The host checks
+its lock and its limits, makes an overlay on the template, and starts QEMU detached, so a restart of the machine agent
+does not end it. Nothing of the host's filesystem is shared into a running VM.
+
+**Enrolling it.** The host asks the controller, with its own machine credential, for a single-use enrolment for a child
+of itself, and hands it to the VM at boot by a means other users of the host cannot read (not a process argument). The
+VM's agent enrols and keeps its own id and secret on its own disk. The controller records the VM's host on its machine
+record.
+
+A VM's credential is narrower than a machine's. It opens only what a session needs. It cannot import skills into the
+library, be the source of a setup copy, or change anything another machine receives. The builder lists every route a
+machine credential opens and marks each allowed or refused for a VM; a route not listed is refused. **(my call)**
+
+The VM's agent starts with terminal access on and follows its host's YOLO setting. It is not offered `reet` updates or
+agent software changes: a VM is renewed by refreshing the template.
+
+**Ending one.** The controller asks the host to destroy a VM when its session or pipeline is finished and its clone
+holds nothing that is not on GitHub, using the report a machine already gives for a clone reet made. Otherwise the VM
+is shut down and its disk kept, shown under its host as kept with the reason and its size, with **Start it again** and
+**Destroy…** (a confirmation that says what will be lost). A kept VM is destroyed only by the person. **(my call)**
+
+Destroying a VM removes its machine record and secret. Removing a host removes its VMs' records. A VM record whose host
+says no such VM exists is removed.
+
+**The host's lock.** A locked host refuses to make or start a VM. `reet agent lock --end-sessions` shuts its VMs down
+and keeps their disks. A VM's own agent has its own lock, which affects only that VM.
+
+**A host restart** stops its VMs and keeps their disks, so a VM behaves like any machine that restarted.
+
+**Where VMs appear.** VMs are not machines the person manages. Machines folds them under their host:
+
+```
+homelab-1    connected · can run VMs · template 3 days old
+  └ 2 VMs    vm-a41f · Factory · Export endpoint · stage 3 of 6
+             vm-9c02 · session · acme/site
+             vm-77d0 · kept · unpushed work · 1.2 GB
+```
+
+Everywhere else that lists or counts machines leaves VMs out unless it is about one session: health and offline
+notices, disk pressure, inventory scans, software batches, setup copies, skill policy (a VM takes its host's), the MCP
+machine list, and plan meters (already one chip per account). The builder audits each place a machine is listed and
+decides; the default is to leave VMs out.
+
+### Part 2: the choice at start
+
+**Start an agent** and Home's launch bar gain one choice when the chosen machine can host VMs:
+
+```
+Runs      (•) In a VM    ( ) On the machine
+          A fresh VM from this machine's template.
+          Nowt else on homelab-1 is visible to it.
+```
+
+- **In a VM** is the default where it is offered. Where the machine cannot, the line says what is missing instead of
+  the choice. Where the machine is set to VM only, **On the machine** is not offered and the line says the machine
+  insists. VM only is enforced on the machine: it refuses a session on the host whatever the controller asks.
+- It is offered only for a project with a GitHub remote. Otherwise the line says a VM needs a repository on GitHub.
+  With no GitHub sign-in in the template it says only a public repository can be cloned and nothing can be pushed.
+- On start the controller makes the VM, waits for it to enrol, has it clone the repository as a temporary project at
+  the project's base branch from GitHub, and starts the session there by the path it uses for any machine. The session
+  shows each step ("Starting a VM…", "Cloning…") and a failure names the step and never falls back to the host.
+- The session, wherever it is listed, says its host's name and **in a VM**.
+- YOLO keeps every gate it has. Nothing about a VM turns YOLO on or relaxes a confirmation.
+
+### Part 3: the Factory
+
+- **New Factory outcome** gains the same choice for the whole outcome, with the same default and refusals. An outcome
+  started over MCP follows the default. **(my call)**
+- Each pipeline gets its own VM, made when its first stage starts and kept across its stages, so what one stage
+  installs the next still has. The outcome still belongs to the person's project on the host; each pipeline records
+  the VM and the temporary project it runs in.
+- **Launch readiness** counts VMs: a plan with more pipelines than the host has free VM places is not approved, and says
+  how many it has. **(my call)**
+- A pipeline's VM ends by the rule in part 1 when the pipeline is finished, stopped for good or archived.
+- The pipeline's facts say **in a VM** beside its machine.
+
+## What this does not protect
+
+To be written into SECURITY.md's trust model with the feature:
+
+- The agent holds the sign-ins copied into the template and has an open network, so it can misuse or leak them, and it
+  can push to anything that GitHub sign-in reaches.
+- An open network includes the owner's local network.
+- A VM can read its account's private skills, as any machine can, and holds the controller's private address, as any
+  machine does.
+- Whatever is in the template is in every VM.
+- A flaw in the hypervisor or the host's kernel is outside what reet can promise.
+
+## Left to the builder
+
+- The stock image and how the first boot is driven (a seed disk, or a login over a forwarded port).
+- Which files make up each agent's sign-in; `internal/agentaccounts` already knows where they are read.
+- Command names, file locations under `~/.reet`, wire field names and the feature name.
+- Whether a VM's clone uses a worktree, by whichever needs the fewest changes to the Factory's existing path.
+- How the controller stores a VM's host and the states of a start.
+- Tests. Machine-side tests cannot assume KVM in CI; the VM runner needs a seam so the rest is tested without one, and
+  the real thing is recorded under device checks as not run in CI.
+
+## Order
+
+Part 0, then part 1, then part 2, then part 3, each its own plan and pull request. Parts 2 and 3 are small once part 1
+exists.

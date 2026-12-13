@@ -239,6 +239,18 @@ loaded and in enforce mode. QEMU started with KVM and gave up root before the
 guest ran: its `-runas nobody` left it at uid 65534 with `CapEff` empty, and
 passt settled at uid 65534 too.
 
+One caveat on the passt line: only QEMU was told to give up root (`-runas
+nobody`). passt was started with no user argument, so its uid 65534 comes from
+passt's own default privilege drop, not from anything this spike enforced. The
+re-runnable check (`scripts/micro-vm-rootcheck.sh`) only *observes* that uid; it
+asserts it is non-zero but does not force the drop. If a future passt stops
+dropping root by default, the `WHO passt` assertion would start failing and this
+result would need re-checking — and passt would then need its own `-u` (or
+`--runas`) rather than relying on the default.
+
+The check that repeats all of this is `scripts/micro-vm-rootcheck.sh`; it
+extracts the plan's `vm.py`, boots the same image, and asserts the same lines.
+
 ## What is still unknown
 
 - Whether reet's agent enrols and runs a session in the guest.

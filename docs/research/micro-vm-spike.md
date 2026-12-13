@@ -208,6 +208,37 @@ to the host.
 | Codex | not tried | not tried | not tried |
 | Other agents reet launches | not tried | not tried | not tried |
 
+## A machine agent that is root
+
+The spike above ran as an ordinary user. A machine agent runs as `root`, so the
+same script was run once as root, with QEMU told to give up root (`-runas
+nobody`), on the same host and image. Command, from the work folder `$W`:
+
+```sh
+BASE="$W/ubuntu-24.04-minimal-cloudimg-amd64.img" python3 vm.py r kvm nobody
+```
+
+Lines it printed:
+
+```text
+WHO qemu: Uid: 65534 65534 65534 65534 | Gid: 65534 65534 65534 65534 | Groups: 65534 | CapEff: 0000000000000000
+WHO passt: Uid: 65534 65534 65534 65534 | Gid: 65534 65534 65534 65534 | Groups: | CapEff: 0000000000000000
+qemu exit: 0
+SPIKE-BOOTED uptime=12.10
+VIRT=kvm
+INTERNET=reachable
+DISK=writable
+SPIKE-DONE
+```
+
+Verdict: **passed**.
+
+Step 1 showed `id -u` printing `0`, so the run was root; and
+`aa-status | grep -i passt` printing `   passt`, a `passt` AppArmor profile
+loaded and in enforce mode. QEMU started with KVM and gave up root before the
+guest ran: its `-runas nobody` left it at uid 65534 with `CapEff` empty, and
+passt settled at uid 65534 too.
+
 ## What is still unknown
 
 - Whether reet's agent enrols and runs a session in the guest.

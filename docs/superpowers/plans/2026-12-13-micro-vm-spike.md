@@ -61,12 +61,20 @@ QEMU changes to that user before the guest runs, which is the check for a machin
 passt` shows a uid that is not 0, and the guest prints `VIRT=kvm`, `INTERNET=reachable`, `DISK=writable` and
 `SPIKE-DONE`. Without KVM, as root in a container, it printed exactly that with `VIRT=qemu`.
 
+For task 5 the guest also has one channel from the host, a socket named `NAME.chan` beside the other files. `feed.py
+NAME.chan FILE` (task 1) sends a file into it and `take FILE DEST` in the guest writes it, readable by its owner only.
+With `feed.py u.chan hello.txt` running, the check run also prints `CHANNEL=` with the file's content and `mode=600`;
+with no feeder it prints `CHANNEL=nothing`. Without KVM, as root in a container with QEMU as `nobody`, it printed the
+content.
+
 ```python
 #!/usr/bin/env python3
 # vm.py NAME ACCEL(kvm|tcg) [RUNAS]: boot one q35 guest on an overlay of $BASE, with passt on a socket pair and the
 # gateway mapping off, and print who QEMU and passt run as once the guest is up. Run it from an empty folder.
 # With REET_SERVER=https://controller set, it asks for an enrolment code, installs reet's dev build in the guest as its
 # `ubuntu` user under the machine name vm-spike-NAME, and leaves the guest up until Enter is pressed.
+# The guest has one channel from the host, NAME.chan: `feed.py NAME.chan FILE` sends a file, `take FILE DEST` in the
+# guest writes it. Nothing else of the host is shared.
 import getpass, os, re, socket, subprocess, sys, time
 
 os.umask(0o077)  # the first-boot file holds the enrolment code
@@ -77,6 +85,15 @@ server = os.environ.get("REET_SERVER", "")
 base, wait, d = os.environ["BASE"], int(os.environ.get("WAIT", "600" if server else "180")), os.getcwd()
 p = lambda ext: os.path.join(d, name + "." + ext)
 
+take = """write_files:
+  - path: /usr/local/bin/take
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      # take NAME DEST: write the file the host is sending as NAME to DEST, for its owner only.
+      umask 077
+      sudo cat /dev/virtio-ports/reet.0 | grep -m1 "^$1 " | cut -d' ' -f2 | base64 -d > "$2"
+"""
 if server:
     code = os.environ.get("REET_ENROL_CODE") or getpass.getpass("Enrolment code (not shown): ").strip()
     ok = re.fullmatch(r"https://[A-Za-z0-9.:-]+", server) and re.fullmatch(r"[a-z0-9]{1,20}", name)
@@ -86,7 +103,7 @@ if server:
     open(p("user"), "w").write(f"""#cloud-config
 package_update: true
 packages: [tmux, git, curl]
-runcmd:
+{take}runcmd:
   - systemctl stop serial-getty@ttyS0
   - netplan apply || true
   - echo "SPIKE-BOOTED uptime=$(cut -d' ' -f1 /proc/uptime) VIRT=$(systemd-detect-virt)" > /dev/ttyS0
@@ -109,8 +126,7 @@ runcmd:
     del code
 else:
     done = "SPIKE-BOOTED"
-    open(p("user"), "w").write("""#cloud-config
-runcmd:
+    open(p("user"), "w").write("#cloud-config\n" + take + """runcmd:
   - systemctl stop serial-getty@ttyS0
   - netplan apply || true
   - |
@@ -119,6 +135,9 @@ runcmd:
     echo "VIRT=$(systemd-detect-virt)"
     if timeout 8 bash -c '</dev/tcp/1.1.1.1/443'; then echo INTERNET=reachable; else echo INTERNET=unreachable; fi
     if touch /var/tmp/w && sync; then echo DISK=writable; else echo DISK=failed; fi
+    # CHANNEL=nothing unless `feed.py NAME.chan hello.txt` is running on the host.
+    if timeout 15 take hello.txt /tmp/h; then echo "CHANNEL=$(cat /tmp/h) mode=$(stat -c %a /tmp/h)"
+    else echo CHANNEL=nothing; fi
     sleep 20
     echo SPIKE-DONE
     sync; sleep 3
@@ -138,7 +157,9 @@ qemu = subprocess.Popen(
      "-m", "2048", "-display", "none", "-no-reboot", "-serial", "file:" + p("log"),
      "-drive", f"file={p('qcow2')},if=none,id=d0,format=qcow2", "-device", "virtio-blk-pci,drive=d0",
      "-drive", f"file={p('seed')},if=none,id=d1,format=raw,readonly=on", "-device", "virtio-blk-pci,drive=d1",
-     "-netdev", f"socket,id=n0,fd={b.fileno()}", "-device", "virtio-net-pci,netdev=n0"]
+     "-netdev", f"socket,id=n0,fd={b.fileno()}", "-device", "virtio-net-pci,netdev=n0",
+     "-device", "virtio-serial-pci", "-chardev", f"socket,id=c0,path={p('chan')},server=on,wait=off",
+     "-device", "virtserialport,chardev=c0,name=reet.0"]
     + (["-runas", runas] if runas else []), pass_fds=[b.fileno()])
 a.close(); b.close()
 
@@ -174,7 +195,7 @@ finally:
             proc.terminate()
     print("qemu exit:", qemu.wait(), flush=True)
     for l in open(p("log"), "rb").read().decode(errors="replace").splitlines():
-        if l.startswith(("SPIKE", "VIRT", "INTERNET", "DISK")):
+        if l.startswith(("SPIKE", "VIRT", "INTERNET", "DISK", "CHANNEL")):
             print(l)
 ```
 
@@ -433,62 +454,95 @@ Expected: a working shell in the browser that shows only the guest's files.
 
 ### Task 5: How a sign-in reaches the guest
 
-Written for `run.sh`: the guest of task 4 is now started by `vm.py`, which has no channel (`r.chan`) yet. Add the
-`-chardev` and `virtserialport` arguments from `run.sh` to it before this task, and name the guest `r` or change the
-names below.
-
 Needs the person's say-so: it uses their real sign-ins on the host. Try it only for agents they use; the findings list
-every agent reet launches and say "not tried" for the rest. Nothing here goes through the browser terminal.
+every agent reet launches and say "not tried" for the rest. No credential is typed into the browser terminal or shown
+there: a file goes from host to guest over the guest's own channel, and the browser terminal types commands only.
 
-- [ ] **Step 1: The access token only (the design's first way)**
+- [ ] **Step 1: A guest with a channel**
+
+Shut the guest of task 4 down (Enter in its terminal). In the run folder (mode 700, holding the image and `vm.py` and
+`feed.py` as they are in this plan), with a fresh enrolment code:
+
+```sh
+BASE=/path/to/image REET_SERVER=https://THE-CONTROLLER python3 vm.py s kvm nobody   # leave "nobody" off unless root
+```
+
+Expected: `SPIKE-REET exit=0`, and `vm-spike-s` online with terminal access on. Leave that terminal alone. Host
+commands below go in a second terminal in the run folder. Guest commands go in a terminal session on `vm-spike-s`
+opened from **Sessions**. Install the agent in the guest first, as its own documentation says.
+
+The channel takes one feeder at a time: stop the last one (`kill "$(cat feed.pid)"`) before sending the next file.
+`take` waits until its file arrives; Ctrl-C ends it.
+
+- [ ] **Step 2: The access token only (the design's first way)**
 
 On the host, for Claude Code (the fields are those `internal/agentaccounts/claude.go` reads):
 
 ```sh
-cd ~/reet-vm-spike && umask 077
+umask 077
 jq 'del(.claudeAiOauth.refreshToken)' ~/.claude/.credentials.json > claude.vm.json
 jq -r .claudeAiOauth.refreshToken ~/.claude/.credentials.json | sha256sum > claude.before
-python3 feed.py "$PWD/r.chan" claude.vm.json & echo $! > feed.pid
+jq '.claudeAiOauth.expiresAt / 1000 | floor | todate' ~/.claude/.credentials.json   # a time, not a secret
+python3 feed.py "$PWD/s.chan" claude.vm.json & echo $! > feed.pid
 ```
 
-In the guest (the browser terminal types commands only, never a token):
+In the guest:
 
 ```sh
-mkdir -p ~/.claude && umask 077
-sudo cat /dev/virtio-ports/reet.0 | grep -m1 '^claude.vm.json ' | cut -d' ' -f2 | base64 -d > ~/.claude/.credentials.json
+mkdir -p ~/.claude && take claude.vm.json ~/.claude/.credentials.json
 claude -p 'Reply with the word ok'
 ```
-
-(`grep` picks the file's own line, so a line left in the channel from an earlier step is passed over. Install the
-agent in the guest first, as its own documentation says.)
 
 On the host afterwards: `kill "$(cat feed.pid)"`, then `claude -p 'Reply with the word ok'`, then
 `jq -r .claudeAiOauth.refreshToken ~/.claude/.credentials.json | sha256sum | diff - claude.before`.
 
 Expected and to record: whether the guest answered; what the agent did about the missing renewal token (worked,
-refused, or tried to renew and failed, with its message); that the host still answers and `diff` prints nothing (the
-host's renewal token was not spent). For Codex the same with `jq 'del(.tokens.refresh_token)' ~/.codex/auth.json` and
-`~/.codex/auth.json` in the guest.
+refused, or tried to renew and failed, with its message); the time the access token runs out, which is how long the
+guest's copy stays good after the guest is gone; that the host still answers and `diff` prints nothing (the host's
+renewal token was not spent). For Codex the same with `jq 'del(.tokens.refresh_token)' ~/.codex/auth.json >
+codex.vm.json` and `mkdir -p ~/.codex && take codex.vm.json ~/.codex/auth.json` in the guest.
 
-- [ ] **Step 2: A credential made for VMs (the design's second way)**
+- [ ] **Step 3: A credential made for VMs (the design's second way)**
 
-For each agent that offers one, make a long-lived token or an API key on the host (Claude Code: `claude setup-token`,
-used in the guest through `CLAUDE_CODE_OAUTH_TOKEN`), send it with `feed.py` as in step 1, use it in the guest, and
-record whether the agent answered. Revoke it afterwards.
+For each agent that offers one, make a long-lived token or an API key on the host. Claude Code: `claude setup-token`,
+which shows the token once in the host's own terminal. Put it in a file without showing it again:
 
-- [ ] **Step 3: GitHub**
+```sh
+umask 077; read -rs T && printf %s "$T" > claude.token; unset T      # paste, then Enter; nothing is shown
+python3 feed.py "$PWD/s.chan" claude.token & echo $! > feed.pid
+```
 
-Host: `gh auth token > gh.vm`, then `python3 feed.py "$PWD/r.chan" gh.vm & echo $! > feed.pid`.
-Guest: `sudo apt-get install -y gh`, then
-`sudo cat /dev/virtio-ports/reet.0 | grep -m1 '^gh.vm ' | cut -d' ' -f2 | base64 -d | gh auth login --with-token`,
-then clone a private repository of the person's choosing, push a branch named `spike/vm-check`, and delete that branch.
-Expected: clone and push both work. Record it.
+In the guest, with step 2's file out of the way:
 
-- [ ] **Step 4: Remove every copy**
+```sh
+rm -f ~/.claude/.credentials.json && take claude.token ~/claude.token
+CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/claude.token)" claude -p 'Reply with the word ok'
+```
 
-Host: `kill "$(cat feed.pid)" "$(cat r.pid)"; rm -rf ~/reet-vm-spike`.
-Controller: remove `vm-spike` under **Machines**.
-Expected: `ls ~/reet-vm-spike` says no such folder; the machine is gone from the list.
+Record whether the agent answered. Revoke the token afterwards.
+
+- [ ] **Step 4: GitHub**
+
+Host: `umask 077; gh auth token > gh.vm`, then `python3 feed.py "$PWD/s.chan" gh.vm & echo $! > feed.pid`.
+Guest, with a private repository of the person's choosing:
+
+```sh
+sudo apt-get install -y gh
+take gh.vm ~/gh.vm && gh auth login --with-token < ~/gh.vm && rm ~/gh.vm && gh auth setup-git
+gh repo clone OWNER/REPO r && cd r && git switch -c spike/vm-check
+git -c user.name=spike -c user.email=spike@example.invalid commit --allow-empty -m 'Check a push from a VM'
+git push origin spike/vm-check && git push origin --delete spike/vm-check
+```
+
+Expected: clone and push both work, and the branch is gone again. Record it.
+
+- [ ] **Step 5: Remove every copy**
+
+Host: `kill "$(cat feed.pid)"`, press Enter in `vm.py`'s terminal (the guest shuts down), then remove the run folder,
+or at least `claude.vm.json codex.vm.json claude.token claude.before gh.vm` and `s.qcow2`, the guest's disk, which
+holds the guest's copies.
+Controller: remove `vm-spike-s` under **Machines**. Revoke whatever step 3 made.
+Expected: none of those files is left; the machine is gone from the list.
 
 ### Task 6: Write up and bring it back
 

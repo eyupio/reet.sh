@@ -36,7 +36,8 @@ var gafferOwnTools = func() []*mcp.Tool {
     "agent": {"type": "string", "minLength": 1, "maxLength": 40, "description": "One of the machine's chat_tools, such as claude, codex or opencode."},
     "folder": {"type": "string", "maxLength": 4096, "description": "The folder on that machine to work in. Omit for the agent's default."},
     "prompt": {"type": "string", "minLength": 1, "maxLength": 8000, "description": "The first message, in the user's words: at most 8,000 bytes."},
-    "model": {"type": "string", "maxLength": 200, "description": "A model the agent takes. Omit for its default."}
+    "model": {"type": "string", "maxLength": 200, "description": "A model the agent takes. Omit for its default."},
+    "effort": {"type": "string", "maxLength": 40, "description": "A thinking level the agent offers, such as low, medium or high. Omit for its default."}
   }},
   "annotations": {"readOnlyHint": false, "destructiveHint": false}
 }]`), &tools); err != nil {
@@ -124,7 +125,7 @@ func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args ma
 		return nil, errors.New("Nothing was started. Try again.")
 	}
 	requestID := hex.EncodeToString(b[:])
-	create := terminalproto.Create{Cols: 100, Rows: 30, Tool: tool, Model: str("model"), Dir: str("folder"), Prompt: str("prompt"), Structured: true}
+	create := terminalproto.Create{Cols: 100, Rows: 30, Tool: tool, Model: str("model"), Effort: str("effort"), Dir: str("folder"), Prompt: str("prompt"), Structured: true}
 	create.Title, create.TitleOrigin = terminalproto.ResolveTitle("", "", create.Tool, create.Prompt, create.Dir)
 	s.isolateWorktree(uid, agentID, requestID, &create)
 	session, started, err := s.terminals.CreateSession(ctx, uid, agentID, requestID, create)

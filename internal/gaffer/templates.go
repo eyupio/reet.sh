@@ -45,6 +45,7 @@ type TemplateLaunchInput struct {
 	ProjectID    string `json:"projectId"`
 	Tool         string `json:"tool"`
 	Model        string `json:"model"`
+	Effort       string `json:"effort"`
 	Provider     string `json:"provider"`
 	Trust        bool   `json:"trust"`
 	Yolo         bool   `json:"yolo"`
@@ -253,7 +254,7 @@ func normalTemplate(c *store.GafferTemplateContent, known []store.GafferTemplate
 	}
 	// What a launch will be given must be a plan an approval accepts. Any
 	// reviewed agent stands in for the one chosen at launch.
-	_, err := outcomePieces(templateSessions(*c), "opencode", "", "", store.GafferCrew{}, false, map[string]bool{}, 0)
+	_, err := outcomePieces(templateSessions(*c), "opencode", "", "", "", store.GafferCrew{}, false, map[string]bool{}, 0)
 	return err
 }
 
@@ -571,7 +572,7 @@ func (s *Service) LaunchTemplate(uid int64, id string, in TemplateLaunchInput, l
 			}
 		}
 	}
-	o, err = s.CreateOutcome(uid, OutcomeInput{Objective: t.Content.Objective, ProjectID: in.ProjectID, Tool: in.Tool, Model: in.Model, Provider: in.Provider, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest,
+	o, err = s.CreateOutcome(uid, OutcomeInput{Objective: t.Content.Objective, ProjectID: in.ProjectID, Tool: in.Tool, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest,
 		Sessions: sessions, MaxReviews: t.Content.MaxReviews, Hours: t.Content.Hours, Confirmed: in.Confirmed, AutoReport: in.AutoReport, Automation: in.Automation, BalanceBelow: in.BalanceBelow,
 		RequestID: in.RequestID, Template: &store.GafferTemplateRef{ID: t.ID, Version: t.Version, Name: t.Content.Name}, Crew: in.Crew})
 	return o, err == nil, err

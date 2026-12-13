@@ -976,7 +976,7 @@
   /** The plan as the create route and the plan step's skills check both read it. */
   function planBody(imagePaths: string[] = []): Omit<GafferOutcomeInput, 'requestId'> {
     return {
-      objective: objective.trim(), ...(pathway ? { pathway: pathway.id } : {}), projectId: project?.id ?? '', tool, model: model.trim(), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), autoMerge: autoMerge && hasMerge, maxReviews, hours, confirmed: true, ...(imagePaths.length ? { images: imagePaths } : {}),
+      objective: objective.trim(), ...(pathway ? { pathway: pathway.id } : {}), projectId: project?.id ?? '', tool, model: model.trim(), ...(effort ? { effort } : {}), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), autoMerge: autoMerge && hasMerge, maxReviews, hours, confirmed: true, ...(imagePaths.length ? { images: imagePaths } : {}),
       sessions: sessions.map((item, at) => {
         const overrides = pathway ? pathwayStageOverridesPayload(item.pathwayOverrides, pathway, machine?.capabilities?.acpProvider === true, machine?.capabilities ? efforts : null) : undefined
         return { title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? (overrides ? { stageOverrides: overrides } : {}) : { stages: sentStages[at] }) }
@@ -1086,7 +1086,7 @@
     const skipped = skippedKeys(gaps)
     // The crew is sent tier by tier exactly as the readiness above reads it, so what is shown is what starts.
     const crewChosen = { light: tierCrew(sentFor('light')), standard: tierCrew(sentFor('standard')), heavy: tierCrew(sentFor('heavy')) }
-    const body: Omit<TemplateLaunchInput, 'requestId'> = { version: one.version, projectId: project.id, tool, model: model.trim(), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), crew: crewChosen, confirmed: true, ...(skipped.length ? { skippedSkills: skipped } : {}), ...(latestOverride === null ? {} : { pullLatest: latestOverride ? 'yes' as const : 'no' as const }) }
+    const body: Omit<TemplateLaunchInput, 'requestId'> = { version: one.version, projectId: project.id, tool, model: model.trim(), ...(effort ? { effort } : {}), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), crew: crewChosen, confirmed: true, ...(skipped.length ? { skippedSkills: skipped } : {}), ...(latestOverride === null ? {} : { pullLatest: latestOverride ? 'yes' as const : 'no' as const }) }
     try {
       record = await launchGafferTemplate(one.id, { ...body, requestId: launchIds.idFor(JSON.stringify(body)) }, life.signal)
       launchIds.clear(); step = 'results'; watch(record.id); await onstarted()

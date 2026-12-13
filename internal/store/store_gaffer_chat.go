@@ -29,9 +29,11 @@ type GafferConversation struct {
 	SessionID  string `json:"sessionId"`
 	ProviderID string `json:"providerId"`
 	Model      string `json:"model"`
-	Revision   int64  `json:"revision"`
-	CreatedAt  int64  `json:"createdAt"`
-	UpdatedAt  int64  `json:"updatedAt"`
+	// Effort overrides the provider's reasoning effort for this chat; empty keeps the provider's.
+	Effort    string `json:"effort"`
+	Revision  int64  `json:"revision"`
+	CreatedAt int64  `json:"createdAt"`
+	UpdatedAt int64  `json:"updatedAt"`
 }
 
 type GafferTurn struct {
@@ -138,12 +140,12 @@ func (s *Store) migrateGafferChats() error {
 	return err
 }
 
-const gafferConversationColumns = `id,user_id,session_id,provider_id,model,revision,created_at,updated_at`
+const gafferConversationColumns = `id,user_id,session_id,provider_id,model,effort,revision,created_at,updated_at`
 const gafferTurnColumns = `id,conversation_id,request_revision,prompt,answer,state,provider_id,provider_name,model,error,input_tokens,output_tokens,usage_reported,cut,started_at,updated_at,finished_at,context_json,worker_grant_revision,goal_id,goal_revision,goal_needs_user,tools_json`
 
 func scanGafferConversation(row interface{ Scan(...any) error }) (GafferConversation, error) {
 	var c GafferConversation
-	err := row.Scan(&c.ID, &c.OwnerID, &c.SessionID, &c.ProviderID, &c.Model, &c.Revision, &c.CreatedAt, &c.UpdatedAt)
+	err := row.Scan(&c.ID, &c.OwnerID, &c.SessionID, &c.ProviderID, &c.Model, &c.Effort, &c.Revision, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}
@@ -193,7 +195,7 @@ func (s *Store) GafferConversationScopeFor(uid int64, session string) (GafferCon
 // CreateGafferConversationFor is idempotent for an account/scope. An existing
 // conversation is never reconfigured by a retried create request.
 func (s *Store) CreateGafferConversationFor(uid int64, c GafferConversation) (GafferConversation, error) {
-	if uid <= 0 || !validGafferID(c.ID) || !validGafferID(c.ProviderID) || len(c.SessionID) > 128 || len(c.Model) > 256 {
+	if uid <= 0 || !validGafferID(c.ID) || !validGafferID(c.ProviderID) || len(c.SessionID) > 128 || len(c.Model) > 256 || len(c.Effort) > 40 {
 		return c, ErrGafferConflict
 	}
 	var result GafferConversation
@@ -224,16 +226,16 @@ func (s *Store) CreateGafferConversationFor(uid int64, c GafferConversation) (Ga
 				return errors.Join(err, ErrGafferChatFull)
 			}
 		}
-		_, err = tx.Exec(`INSERT INTO gaffer_conversations(id,user_id,session_id,provider_id,model,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`, c.ID, uid, c.SessionID, c.ProviderID, c.Model, at, at)
+		_, err = tx.Exec(`INSERT INTO gaffer_conversations(id,user_id,session_id,provider_id,model,effort,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)`, c.ID, uid, c.SessionID, c.ProviderID, c.Model, c.Effort, at, at)
 		if err == nil {
-			result = GafferConversation{ID: c.ID, OwnerID: uid, SessionID: c.SessionID, ProviderID: c.ProviderID, Model: c.Model, Revision: 1, CreatedAt: at, UpdatedAt: at}
+			result = GafferConversation{ID: c.ID, OwnerID: uid, SessionID: c.SessionID, ProviderID: c.ProviderID, Model: c.Model, Effort: c.Effort, Revision: 1, CreatedAt: at, UpdatedAt: at}
 		}
 		return err
 	})
 	return result, err
 }
-func (s *Store) ConfigureGafferConversationFor(uid int64, id string, revision int64, provider, model string) error {
-	if !validGafferID(provider) || len(model) > 256 {
+func (s *Store) ConfigureGafferConversationFor(uid int64, id string, revision int64, provider, model, effort string) error {
+	if !validGafferID(provider) || len(model) > 256 || len(effort) > 40 {
 		return ErrGafferConflict
 	}
 	return s.withTx(func(tx *sql.Tx) error {
@@ -251,7 +253,7 @@ func (s *Store) ConfigureGafferConversationFor(uid int64, id string, revision in
 		if n > 0 {
 			return ErrGafferChatBusy
 		}
-		_, err = tx.Exec(`UPDATE gaffer_conversations SET provider_id=?,model=?,revision=revision+1,updated_at=? WHERE id=?`, provider, model, now(), id)
+		_, err = tx.Exec(`UPDATE gaffer_conversations SET provider_id=?,model=?,effort=?,revision=revision+1,updated_at=? WHERE id=?`, provider, model, effort, now(), id)
 		return err
 	})
 }

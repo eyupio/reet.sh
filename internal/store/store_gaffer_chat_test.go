@@ -103,7 +103,7 @@ func TestGafferConversationScopeAndConcurrentAdmission(t *testing.T) {
 		t.Fatalf("concurrent admissions %d", count)
 	}
 	current, _ := s.GafferConversationFor(uid, c.ID)
-	if err := s.ConfigureGafferConversationFor(uid, c.ID, current.Revision, c.ProviderID, "other-model"); !errors.Is(err, ErrGafferChatBusy) {
+	if err := s.ConfigureGafferConversationFor(uid, c.ID, current.Revision, c.ProviderID, "other-model", ""); !errors.Is(err, ErrGafferChatBusy) {
 		t.Fatalf("reconfigured active turn: %v", err)
 	}
 	if err := s.DeleteGafferConversationFor(uid, c.ID, 1); !errors.Is(err, ErrGafferConflict) {

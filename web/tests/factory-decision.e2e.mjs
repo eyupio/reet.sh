@@ -135,22 +135,33 @@ try{
   await expect.poll(()=>quota.box.backup).toEqual([{revision:5,stoppedSession:sid}])
   await expect(decision).toHaveCount(0)
  } finally {await qw.context.close()}
- // Without a saved backup, the Factory card can start a different model directly.
- const alternate=fixture(),aw=await openWorkspace(browser,{width:1280,height:900,routes:alternate.routes})
+ // Without a saved backup, the Factory card can start a different model directly, with an effort the machine reports.
+ for(const [width,theme] of [[1280,'light'],[1280,'dark'],[1024,'light'],[1024,'dark'],[768,'light'],[768,'dark'],[390,'light'],[390,'dark']]){
+ const alternate=fixture(),aw=await openWorkspace(browser,{width,height:width<500?844:900,theme,touch:width<1000,routes:alternate.routes})
  alternate.session.chatStatus='error'
+ alternate.routes['/api/v2/terminal/machines']={machines:[{agentId:'a1',host:'Workshop',ready:true,serverEnabled:true,capabilities:{protocolVersion:1,os:'linux',osUser:'test',terminalEnabled:true,terminalControl:true,readiness:'ready',acp:true,acpLiveControls:true,acpStartOptions:true,inspect:true,
+  acpAgents:[{tool:'opencode',adapter:'opencode',state:'available',minimumVersion:'1',options:[{id:'variant',category:'thought_level',values:['default','low','high']}]}]}}]}
+ if(width<1000)await aw.page.addInitScript(()=>{window.EventSource=class{addEventListener(){}close(){}}})
  try {
   const page=aw.page
   await page.goto(`${base}/factory`)
-  await page.getByRole('button',{name:/Choose another model/}).click()
+  await page.getByRole('button',{name:/Choose another model/}).first().click()
   const dialog=page.getByRole('dialog',{name:'Continue with another model',exact:true})
   await expect(dialog).toContainText('Gaffer will resume the code stage in the same folder and branch.')
   await expect(dialog.getByRole('button',{name:'Continue stage',exact:true})).toBeDisabled()
   await dialog.getByRole('combobox',{name:'Replacement model',exact:true}).selectOption({label:'Other…'})
   await dialog.getByRole('textbox',{name:'Replacement model name',exact:true}).fill('paid/new-model')
+  const effort=dialog.getByRole('combobox',{name:'Effort',exact:true})
+  await expect(effort.locator('option')).toHaveText(['Agent’s default effort','Low','High'])
+  await effort.selectOption('high')
+  if(width<1000)expect((await effort.boundingBox()).height).toBeGreaterThanOrEqual(44)
+  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+  await dialog.screenshot({path:`${shots}/factory-recover-effort-${width}-${theme}.png`})
   await dialog.getByRole('button',{name:'Continue stage',exact:true}).click()
-  await expect.poll(()=>alternate.box.backup).toEqual([{revision:5,stoppedSession:sid,worker:{tool:'opencode',model:'paid/new-model'}}])
+  await expect.poll(()=>alternate.box.backup).toEqual([{revision:5,stoppedSession:sid,worker:{tool:'opencode',model:'paid/new-model',effort:'high'}}])
   expect(new URL(page.url()).pathname).toBe('/factory')
  } finally {await aw.context.close()}
+ }
  // A backup already took over once and has run out too: the Factory says it is the second stop and where the stage started.
  const again=fixture(),gw=await openWorkspace(browser,{width:1280,height:900,routes:again.routes})
  again.session.chatStatus='error'

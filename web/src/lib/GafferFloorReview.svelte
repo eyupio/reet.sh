@@ -8,6 +8,7 @@
   import { wholeBetween } from './gafferOutcome'
   import { floorBlocker, floorSummary, readFloorDefaults, writeFloorDefaults, MAX_GOAL_BYTES, type FloorOutcome, type FloorSession } from './gafferFloor'
   import { toolName } from './agentLaunch'
+  import { gafferEfforts } from './gafferChat'
 
   let { sessions, room, userId = 0, auto = false, onclose, onstarted }: {
     /** The person has pre-approved looking after sessions: start with their usual goal and limits, with no form to fill. */
@@ -17,7 +18,7 @@
   const formId = $props.id()
   const starting = BUILT_IN_GOAL_PROMPTS[0].text
   let provider = $state<GafferProvider | null>(null), loading = $state(true), error = $state('')
-  let text = $state(starting), maxReviews = $state(12), hours = $state(24)
+  let text = $state(starting), maxReviews = $state(12), hours = $state(24), effort = $state('')
   let userPrompts = $state<GoalPrompt[]>([])
   let busy = $state(false), progress = $state(''), outcomes = $state<FloorOutcome[] | null>(null)
   const life = new AbortController()
@@ -28,10 +29,12 @@
 
   onMount(() => {
     const saved = readFloorDefaults(userId, starting)
-    text = saved.text; maxReviews = saved.maxReviews; hours = saved.hours
+    text = saved.text; maxReviews = saved.maxReviews; hours = saved.hours; effort = saved.effort
     userPrompts = readGoalPrompts(userId)
     void getGafferSettings(life.signal).then(settings => {
       provider = settings.available ? settings.providers.find(item => item.isDefault && item.enabled) ?? null : null
+      // A level the current provider's kind does not take (the default provider changed) goes back to its default.
+      if (!provider || !gafferEfforts(provider.kind).some(([value]) => value === effort)) effort = ''
     }).catch(e => { if (!life.signal.aborted) error = e instanceof Error ? e.message : 'Gaffer settings could not be read.' })
       .finally(() => { loading = false; if (auto && provider && !floorBlocker({ chosen: sessions.length, room, text, provider: true }) && limitsOk) void start() })
     return () => life.abort()
@@ -46,7 +49,7 @@
 
   async function startOne(session: FloorSession, providerId: string): Promise<void> {
     let found = await getGafferConversation(session.id, life.signal).catch(e => { if (e instanceof ApiError && e.status === 404) return null; throw e })
-    if (!found) found = await createGafferConversation(session.id, providerId, '', life.signal)
+    if (!found) found = await createGafferConversation(session.id, providerId, '', life.signal, effort)
     const id = found.conversation.id
     const view = await getGafferGoal(id, life.signal)
     if (view.goal) throw new Error('This session already has a goal. Review it on its card.')
@@ -58,7 +61,7 @@
   async function start() {
     if (busy || blocker || !limitsOk || !provider) return
     busy = true; error = ''
-    writeFloorDefaults(userId, { text, maxReviews, hours })
+    writeFloorDefaults(userId, { text, maxReviews, hours, effort })
     const done: FloorOutcome[] = []
     // One at a time: the controller admits each goal against the account's limit, and a failure names its session.
     for (const [index, session] of sessions.entries()) {
@@ -90,7 +93,8 @@
         {#each sessions as item (item.id)}<li><strong>{item.title}</strong><span>{toolName(item.tool ?? '') || 'Agent'} · {item.dir || 'Directory not reported'}</span></li>{/each}
       </ul>
       {#if loading}<p role="status">Reading Gaffer settings…</p>
-      {:else if provider}<p class="hint">Gaffer: {provider.name} · {provider.model || 'Model not chosen'}. A session that already has a Gaffer chat keeps the provider and model chosen there.</p>
+      {:else if provider}<p class="hint">Gaffer: {provider.name} · {provider.model || 'Model not chosen'}. A session that already has a Gaffer chat keeps the provider, model and effort chosen there.</p>
+        <label class="effort">Reasoning effort for new chats<select aria-label="Reasoning effort" bind:value={effort} disabled={busy}>{#each gafferEfforts(provider.kind, `Provider default${provider.reasoningEffort ? ` · ${provider.reasoningEffort}` : ''}`) as [value, label] (value)}<option {value}>{label}</option>{/each}</select></label>
       {:else if !error}<p class="warning">No default Gaffer provider is enabled. <a href="/account/gaffer">Open Gaffer settings</a></p>{/if}
       <div class="access" aria-label="Session access review"><p>Starting lets Gaffer read each listed session’s recent conversation, including any code or logs it contains, and queue instructions for its working model. If the provider does not yet allow session data, this enables it for that provider. Sessions not listed here are not shared.</p></div>
       <form onsubmit={event => { event.preventDefault(); void start() }}>
@@ -120,6 +124,7 @@
   .review{display:grid;gap:14px;min-width:0;font-size:14px;line-height:1.5}p{margin:0;overflow-wrap:anywhere}.hint{color:var(--muted);font-variant-numeric:tabular-nums}.warning{color:var(--bad)}.summary{font-weight:600}
   ul{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:12px}li{display:grid;gap:2px;padding:10px 14px;min-width:0;overflow-wrap:anywhere}li+li{border-top:1px solid var(--line)}li span{font-size:0.875rem;color:var(--muted)}li.failed span{color:var(--bad)}
   .access{border-left:2px solid var(--line-strong);padding-left:12px}
+  .effort{display:grid;gap:6px}
   form{display:grid;gap:12px;min-width:0}.goal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}label{font-weight:600}
   textarea,input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;max-width:100%;min-height:44px;box-sizing:border-box}textarea{width:100%;resize:vertical}
   .limit-editor summary{min-height:44px;display:list-item;align-content:center;cursor:pointer;font-variant-numeric:tabular-nums}.limit-editor summary span{color:var(--accent-text);margin-left:8px}

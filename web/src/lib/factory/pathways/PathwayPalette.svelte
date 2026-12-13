@@ -37,7 +37,7 @@
   const full = $derived(stages.length >= MAX_PATHWAY_STAGES)
   const builtIns = $derived(STAGES.filter(s => matches(s.label)))
   const showOwn = $derived(matches('Your own stage'))
-  const agentOf = (f: ModelFavourite): ModelChoice => ({ agent: { tool: f.tool, ...(f.model ? { model: f.model } : {}) } })
+  const agentOf = (f: ModelFavourite): ModelChoice => ({ agent: { tool: f.tool, ...(f.model ? { model: f.model } : {}), ...(f.effort ? { effort: f.effort } : {}) } })
   const who = (tool?: string, model?: string) => tool ? [chatToolName(tool), model].filter(Boolean).join(' · ') : 'The outcome’s own agent'
   const tiers = $derived(CREW_TIERS.filter(t => matches(t.label, 'crew')))
   const favs = $derived(favourites.filter(f => matches(f.model || 'default', chatToolName(f.tool))))
@@ -110,7 +110,7 @@
         <button type="button" class="item two" data-palette-item={`model:${f.tool}/${f.model}`} aria-disabled={!stage} aria-describedby={!stage ? `${uid}-aim` : undefined}
           onclick={unless(!stage, () => onmodel(agentOf(f)))} use:draggable={grab(() => ({ type: 'model', choice: agentOf(f) }))}>
           <span class="grip" aria-hidden="true">⠿</span><span class="name mono">{f.model || 'Agent’s default model'}</span>{#if on}<span class="aside tick">✓</span>{/if}
-          <span class="sub">{chatToolName(f.tool)}</span>
+          <span class="sub">{[chatToolName(f.tool), f.effort].filter(Boolean).join(" · ")}</span>
         </button>
       {/each}
       <button type="button" class="item" data-palette-item="model:other" aria-disabled={!stage} aria-describedby={!stage ? `${uid}-aim` : undefined} onclick={unless(!stage, () => onmodel('other'))} use:draggable={grab(() => ({ type: 'model', choice: 'other' }))}><span class="grip" aria-hidden="true">⠿</span><span class="name">Other…</span></button>

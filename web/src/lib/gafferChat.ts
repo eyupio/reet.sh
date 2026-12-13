@@ -66,3 +66,11 @@ export function gafferStartedSession(tool: Pick<GafferTurnTool, 'name' | 'state'
     return { id: s.id, agentId: s.agent_id, title: String(s.title || 'Agent session'), machine: String(s.machine ?? ''), tool: String(s.agent ?? ''), href }
   } catch { return null }
 }
+
+/** The reasoning efforts a Gaffer provider kind takes, as [value, label]; '' is the default. The server checks the same
+ *  lists (internal/gaffer/settings.go): Anthropic has no None and goes up to Max, OpenAI-compatible stops at High. */
+export function gafferEfforts(kind: string, defaultLabel = 'Provider default'): [string, string][] {
+  return [['', defaultLabel], ...(kind === 'anthropic'
+    ? [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']]
+    : [['none', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]) as [string, string][]]
+}

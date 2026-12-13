@@ -54,18 +54,18 @@ test('the summary never claims a session that was not started', () => {
 
 test('saved defaults round-trip per account and are clamped to the goal limits', () => {
   const area = fakeStorage()
-  assert.deepEqual(f.readFloorDefaults(7, 'Fallback goal', area), { text: 'Fallback goal', maxReviews: 12, hours: 24 })
-  f.writeFloorDefaults(7, { text: '  Ship it. Do not merge.  ', maxReviews: 6, hours: 48 }, area)
-  assert.deepEqual(f.readFloorDefaults(7, 'Fallback goal', area), { text: 'Ship it. Do not merge.', maxReviews: 6, hours: 48 })
-  assert.deepEqual(f.readFloorDefaults(8, 'Fallback goal', area), { text: 'Fallback goal', maxReviews: 12, hours: 24 })
-  assert.deepEqual(f.parseFloorDefaults(JSON.stringify({ text: 'x', maxReviews: 900, hours: 0 }), 'F'), { text: 'x', maxReviews: 48, hours: 1 })
-  assert.deepEqual(f.parseFloorDefaults(JSON.stringify({ text: 'é'.repeat(1001), maxReviews: 'many', hours: null }), 'F'), { text: 'F', maxReviews: 12, hours: 24 })
-  assert.deepEqual(f.parseFloorDefaults('{not json', 'F'), { text: 'F', maxReviews: 12, hours: 24 })
-  assert.deepEqual(f.parseFloorDefaults('null', 'F'), { text: 'F', maxReviews: 12, hours: 24 })
+  assert.deepEqual(f.readFloorDefaults(7, 'Fallback goal', area), { text: 'Fallback goal', maxReviews: 12, hours: 24, effort: '' })
+  f.writeFloorDefaults(7, { text: '  Ship it. Do not merge.  ', maxReviews: 6, hours: 48, effort: 'high' }, area)
+  assert.deepEqual(f.readFloorDefaults(7, 'Fallback goal', area), { text: 'Ship it. Do not merge.', maxReviews: 6, hours: 48, effort: 'high' })
+  assert.deepEqual(f.readFloorDefaults(8, 'Fallback goal', area), { text: 'Fallback goal', maxReviews: 12, hours: 24, effort: '' })
+  assert.deepEqual(f.parseFloorDefaults(JSON.stringify({ text: 'x', maxReviews: 900, hours: 0, effort: 'max"><' }), 'F'), { text: 'x', maxReviews: 48, hours: 1, effort: '' })
+  assert.deepEqual(f.parseFloorDefaults(JSON.stringify({ text: 'é'.repeat(1001), maxReviews: 'many', hours: null }), 'F'), { text: 'F', maxReviews: 12, hours: 24, effort: '' })
+  assert.deepEqual(f.parseFloorDefaults('{not json', 'F'), { text: 'F', maxReviews: 12, hours: 24, effort: '' })
+  assert.deepEqual(f.parseFloorDefaults('null', 'F'), { text: 'F', maxReviews: 12, hours: 24, effort: '' })
 })
 
 test('blocked storage leaves the review usable', () => {
   const blocked = { getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('blocked') } }
-  assert.deepEqual(f.readFloorDefaults(1, 'F', blocked), { text: 'F', maxReviews: 12, hours: 24 })
-  assert.doesNotThrow(() => f.writeFloorDefaults(1, { text: 'x', maxReviews: 1, hours: 1 }, blocked))
+  assert.deepEqual(f.readFloorDefaults(1, 'F', blocked), { text: 'F', maxReviews: 12, hours: 24, effort: '' })
+  assert.doesNotThrow(() => f.writeFloorDefaults(1, { text: 'x', maxReviews: 1, hours: 1, effort: '' }, blocked))
 })

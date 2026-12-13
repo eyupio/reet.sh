@@ -50,7 +50,7 @@ func finishedOutcome(t *testing.T, r *outcomeRig) store.GafferOutcome {
 		}},
 		{Title: "Export button", Prompt: "Add the export button.", Stages: []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "pr", Tool: "opencode"}}},
 	}
-	pieces, err := outcomePieces(in, "opencode", "", "", store.GafferCrew{}, false, map[string]bool{}, 0)
+	pieces, err := outcomePieces(in, "opencode", "", "", "", store.GafferCrew{}, false, map[string]bool{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

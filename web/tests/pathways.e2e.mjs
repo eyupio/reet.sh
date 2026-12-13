@@ -31,7 +31,7 @@ function fixture({list=three(),failList=0,shelf=SHELF}={}){
  const routes={
   [`${LIST}/skills`]:{skills:shelf},
   '/api/v2/terminal/prompts':{prompts:PROMPTS},
-  '/api/v2/profile/model-favourites':{version:1,favourites:[{tool:'claude',model:'claude-opus-5-5',agentDefault:false}]},
+  '/api/v2/profile/model-favourites':{version:1,favourites:[{tool:'claude',model:'claude-opus-5-5',agentDefault:true,effort:'high'}]},
   '/api/v2/gaffer/crew':r=>r.method()==='GET'?CREW:{status:405,json:{error:'no'}},
   [LIST]:r=>{
    if(r.method()==='POST'){
@@ -396,9 +396,12 @@ async function editorBuild(width,theme){
   if(width<700)await controls.getByRole('button',{name:'A named model'}).click()
   else await controls.getByRole('radio',{name:'A named model'}).check()
   await paletteTab(page,width,'Models')
+  // The favourite carries the effort saved beside it, and says so.
+  await expect(item(page,'model:claude/claude-opus-5-5')).toContainText('Claude Code · high')
+  await palette(page).screenshot({path:`${shots}/palette-favourite-effort-${width}-${theme}.png`})
   await item(page,'model:claude/claude-opus-5-5').click()
   controls=await stageControls(page,width,'Security audit','Model')
-  await controls.getByRole('combobox',{name:'Effort'}).selectOption('high')
+  await expect(controls.getByRole('combobox',{name:'Effort'})).toHaveValue('high')
   await expect(card(page,'Security audit')).toContainText('claude-opus-5-5 · high')
   await expect(controls.getByText('A named model has no stand-in when its plan runs low. A crew tier does.')).toBeVisible()
   // Two skills, and the third is refused with its reason.
@@ -1214,6 +1217,8 @@ try{
   await editorBuild(width,theme)
  }
  await editorBuild(390,'light')
+ await editorBuild(390,'dark')
+ for(const [width,theme] of [[1024,'light'],[1024,'dark'],[768,'light'],[768,'dark']])await editorBuild(width,theme)
  for(const [width,theme] of [[1280,'light'],[390,'dark']]){
   await editorLeave(width,theme)
   await editorChanged(width,theme)

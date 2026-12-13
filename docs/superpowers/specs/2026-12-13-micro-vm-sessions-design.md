@@ -3,7 +3,8 @@
 Date: 2026-12-13. Status: approved by the person on 13 December 2026; the sign-in section was corrected after that
 and is theirs to confirm. Corrected again the same day from the spike's run with KVM
 (`docs/research/micro-vm-spike.md`): the machine type, how QEMU and passt are joined, and a machine agent that runs
-as root. Those corrections are the author's and are marked **(my call)**.
+as root. Corrected a third time from the spike's run of reet in a guest: which controller addresses a VM can reach,
+and what a template's first boot must set up. Those corrections are the author's and are marked **(my call)**.
 
 Lines marked **(decided)** are the person's choices. Lines marked **(my call)** are the author's proposals and can be
 changed without reopening the design.
@@ -146,8 +147,24 @@ Seen on 13 December 2026 with KVM (Ubuntu 24.04, QEMU 8.2.2, the distribution's 
 - Started by root with QEMU told to change user, QEMU ran as `nobody` with no capabilities before the guest ran, and
   so did passt, by itself. The guest booted with KVM, reached the internet and wrote to its disk.
 
-Not yet shown: reet in the guest, either way for a sign-in, the time until a VM's agent is connected, and an arm64
-host.
+Seen on 13 December 2026 with reet in the guest (the same machine, a root agent's QEMU as `nobody`;
+`docs/research/micro-vm-spike.md`, question 4):
+
+- A guest installed reet at its first boot, enrolled with a single-use code handed over in its seed, ran both of
+  reet's user services, came online with terminal access on, and gave a shell from Sessions (`ubuntu`, `kvm`).
+- It needed a service manager for its user first: without lingering enabled the installer fell back to an agent that
+  only syncs.
+- It needed a fix to reet: a machine enrolled by code never opened its private connection (#1158). A VM is enrolled
+  that way, so part 1 depends on a build with that fix.
+- The installer's default, the latest release, could not install at all; the guest needs the host's own build, as
+  "The template" already says.
+- The guest updated itself when a newer build was published. New enrolments have automatic updates on.
+- It reached the controller at a public address. A guest has its host's own address under passt and reaches no
+  service on it, so a controller served from the VM's own host is out of reach.
+- First boot to reet installed and verified took 32 to 33 seconds, about 6 of them the install.
+
+Not yet shown: a session with an agent CLI in the guest, either way for a sign-in, the time until a VM's agent is
+connected from a disk that already holds reet, a kept disk with reet started again, and an arm64 host.
 
 The spike's findings come back to the person before part 1 is planned. QEMU passed the first two points, so the
 hypervisor choice was not reopened.
@@ -157,7 +174,13 @@ hypervisor choice was not reopened.
 **What a machine can do.** A machine reports that it can host VMs when it runs Linux, its agent's user can open
 `/dev/kvm`, QEMU and passt are installed, it has a template, and its controller's address is one a VM can reach. A
 guest must not reach the host's loopback, so a machine whose controller is at `localhost` cannot host VMs and says so;
-no hole is made for it. **(my call)** A user who cannot open `/dev/kvm` is told the one thing root must do once
+no hole is made for it. **(my call)** The same holds for a controller at any of the host's own addresses: under passt
+the guest has those addresses itself, and the spike's guest reached no service on them. A machine that runs its own
+controller can host VMs only when that controller also has an address that is not the machine's, such as a public
+name in front of it. This rules out the simplest self-hosted install, one machine with the controller and the agent,
+and is the person's to weigh before part 1. **(my call)**
+
+A user who cannot open `/dev/kvm` is told the one thing root must do once
 (add the user to the group that owns it); reet does not do it. The report says which of those is missing, the
 template's age, which agents the template holds and which sign-ins its VMs may have (states only, never a
 credential, as sign-ins are reported today). It is a negotiated capability, so an older controller or agent ignores it.
@@ -301,6 +324,10 @@ To be written into SECURITY.md's trust model with the feature:
 
 ## Left to the builder
 
+- How the template's user gets a service manager that outlasts a login before reet is installed. The spike enabled
+  lingering at first boot and set `XDG_RUNTIME_DIR` for the install.
+- Turning automatic updates off for a VM's enrolment, which a new enrolment has on; the design renews a VM by
+  refreshing the template.
 - The stock image and how the first boot is driven (a seed disk, or a login over a forwarded port). The spike's run
   with KVM reported that the seed had to carry a network config before the guest asked for an address; the same image
   got one without it in the run without KVM, so which is true is to find out.

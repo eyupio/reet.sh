@@ -29,10 +29,12 @@
 
   onMount(() => {
     const saved = readFloorDefaults(userId, starting)
-    text = saved.text; maxReviews = saved.maxReviews; hours = saved.hours
+    text = saved.text; maxReviews = saved.maxReviews; hours = saved.hours; effort = saved.effort
     userPrompts = readGoalPrompts(userId)
     void getGafferSettings(life.signal).then(settings => {
       provider = settings.available ? settings.providers.find(item => item.isDefault && item.enabled) ?? null : null
+      // A level the current provider's kind does not take (the default provider changed) goes back to its default.
+      if (!provider || !gafferEfforts(provider.kind).some(([value]) => value === effort)) effort = ''
     }).catch(e => { if (!life.signal.aborted) error = e instanceof Error ? e.message : 'Gaffer settings could not be read.' })
       .finally(() => { loading = false; if (auto && provider && !floorBlocker({ chosen: sessions.length, room, text, provider: true }) && limitsOk) void start() })
     return () => life.abort()
@@ -59,7 +61,7 @@
   async function start() {
     if (busy || blocker || !limitsOk || !provider) return
     busy = true; error = ''
-    writeFloorDefaults(userId, { text, maxReviews, hours })
+    writeFloorDefaults(userId, { text, maxReviews, hours, effort })
     const done: FloorOutcome[] = []
     // One at a time: the controller admits each goal against the account's limit, and a failure names its session.
     for (const [index, session] of sessions.entries()) {

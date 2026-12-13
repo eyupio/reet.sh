@@ -7,7 +7,7 @@ export const DEFAULT_HOURS = 24
 
 export type FloorSession = { id: string; agentId: string; title: string; state: string; structured?: boolean; tool?: string; dir?: string }
 export type FloorGoal = { sessionId: string; state: string }
-export type FloorDefaults = { text: string; maxReviews: number; hours: number }
+export type FloorDefaults = { text: string; maxReviews: number; hours: number; /** The reasoning effort for the chats a review creates; empty for the provider's. */ effort: string }
 export type FloorOutcome = { id: string; title: string; ok: boolean; note: string }
 
 const encoder = new TextEncoder()
@@ -58,7 +58,7 @@ export function floorDefaultsKey(userId: number): string {
 }
 
 export function parseFloorDefaults(raw: string | null, fallbackText: string): FloorDefaults {
-  const fallback = { text: fallbackText, maxReviews: DEFAULT_REVIEWS, hours: DEFAULT_HOURS }
+  const fallback = { text: fallbackText, maxReviews: DEFAULT_REVIEWS, hours: DEFAULT_HOURS, effort: '' }
   if (!raw) return fallback
   let stored: unknown
   try {
@@ -67,9 +67,9 @@ export function parseFloorDefaults(raw: string | null, fallbackText: string): Fl
     return fallback
   }
   if (!stored || typeof stored !== 'object') return fallback
-  const { text, maxReviews, hours } = stored as Partial<FloorDefaults>
+  const { text, maxReviews, hours, effort } = stored as Partial<FloorDefaults>
   const kept = typeof text === 'string' && text.trim() && encoder.encode(text.trim()).length <= MAX_GOAL_BYTES ? text.trim() : fallbackText
-  return { text: kept, maxReviews: whole(maxReviews, 1, 48, DEFAULT_REVIEWS), hours: whole(hours, 1, 168, DEFAULT_HOURS) }
+  return { text: kept, maxReviews: whole(maxReviews, 1, 48, DEFAULT_REVIEWS), hours: whole(hours, 1, 168, DEFAULT_HOURS), effort: typeof effort === 'string' && /^[a-z]{1,20}$/.test(effort) ? effort : '' }
 }
 
 function storage(fallback?: Storage): Storage | null {
@@ -93,7 +93,7 @@ export function writeFloorDefaults(userId: number, defaults: FloorDefaults, area
   const store = storage(area)
   if (!store) return
   try {
-    store.setItem(floorDefaultsKey(userId), JSON.stringify({ version: 1, text: defaults.text.trim(), maxReviews: defaults.maxReviews, hours: defaults.hours }))
+    store.setItem(floorDefaultsKey(userId), JSON.stringify({ version: 1, text: defaults.text.trim(), maxReviews: defaults.maxReviews, hours: defaults.hours, effort: defaults.effort }))
   } catch {
     /* full or blocked: the review still works for this visit */
   }

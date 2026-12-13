@@ -215,7 +215,38 @@ try {
         ],version:saved.version,reportedAt:now}])
         addition = {...addition,state:'updated',items:[{...addition.items[0],state:'updated'}]}
         await expect(preview.getByText('Updated. The previous folder is still on this machine.')).toBeVisible({timeout:8000})
-        await expect(preview.getByText('~/.agents/skills/.reet-core-backups/receipt-0/previous')).toBeVisible()
+        const backupPath = '~/.agents/skills/.reet-core-backups/receipt-0/previous'
+        const recovery = preview.getByText('Find the previous version', { exact:true })
+        await expect(recovery).toBeVisible()
+        await expect(preview.getByText(backupPath, { exact:true })).toBeHidden()
+        if (width < 500) {
+          expect((await recovery.boundingBox()).height).toBeGreaterThanOrEqual(44)
+          await recovery.tap()
+        } else {
+          await recovery.focus()
+          await page.keyboard.press('Enter')
+        }
+        await expect(preview.getByText(backupPath, { exact:true })).toBeVisible()
+        await expect(preview.getByText('Previous revision:', { exact:false })).toContainText(older)
+        await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+          writeText: async value => { window.testBackupPath = value }
+        }}))
+        const copy = preview.getByRole('button', { name:'Copy backup path' })
+        await copy.click()
+        await expect(preview.getByText('Backup path copied.', { exact:true })).toBeVisible()
+        expect(await page.evaluate(() => window.testBackupPath)).toBe(backupPath)
+        if (shots) await preview.screenshot({path:shots+'/core-recovery-'+width+'-'+theme+'.png'})
+        await page.evaluate(() => {
+          Object.defineProperty(navigator, 'clipboard', {value:{writeText: async () => { throw new Error('Denied') }}})
+          document.execCommand = () => false
+        })
+        await copy.click()
+        await expect(preview.getByText('Could not copy. Select and copy the path above.')).toBeVisible()
+        expect(requests).toHaveLength(6)
+        addition = {...addition,state:'unconfirmed',items:[{...addition.items[0],state:'unconfirmed'}]}
+        await card.getByRole('button',{name:'Refresh comparison'}).click()
+        await expect(preview.getByText('No receipt from the machine.', {exact:false})).toBeVisible()
+        await expect(preview.getByText('look for the previous folder at:', {exact:false})).toBeVisible()
       }
       expect(errors).toEqual([])
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)

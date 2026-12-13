@@ -1,0 +1,1 @@
+- **Find the previous Core skill version**: An update receipt shows the earlier revision and lets you copy the backup path, with recovery guidance that leaves machine files alone.

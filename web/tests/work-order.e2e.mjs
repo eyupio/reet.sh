@@ -78,7 +78,7 @@ function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew
     '/api/v2/gaffer/outcomes':r=>{
       if(r.method()!=='POST')return {outcomes:withOutcome?[outcome]:[]}
       const input=r.postDataJSON();box.approved.push(input)
-      return {status:201,json:{id:oid,revision:1,objective:input.objective,state:'settled',note:'',agentId:'a1',projectId:input.projectId,projectName:'reports-api',dir:'/work/reports-api',tool:input.tool,providerId:pid,maxReviews:12,hours:24,sessions:input.sessions.map((s,n)=>({key:'abcde'[n],title:s.title,prompt:s.prompt,state:'following',note:'Started and followed.',updatedAt:now,stage:0,stages:[]})),createdAt:now,updatedAt:now}}
+      return {status:201,json:{id:oid,...(input.managerReview?{controllerId:9,controllerName:'Night shift'}:{}),revision:1,objective:input.objective,state:'settled',note:'',agentId:'a1',projectId:input.projectId,projectName:'reports-api',dir:'/work/reports-api',tool:input.tool,providerId:pid,maxReviews:12,hours:24,sessions:input.sessions.map((s,n)=>({key:'abcde'[n],title:s.title,prompt:s.prompt,state:'following',note:'Started and followed.',updatedAt:now,stage:0,stages:[]})),createdAt:now,updatedAt:now}}
     },
     // `revision` moves as a running outcome's does; `finished` is the outcome finishing while the person reads.
     [`/api/v2/gaffer/outcomes/${'f'.repeat(32)}`]:{...running,id:'f'.repeat(32),objective:'Tidy the billing page'},
@@ -173,7 +173,7 @@ try{
       await expect(dialog.locator('.crew-row[aria-label="Light crew"]')).not.toContainText('Suggested by the work order')
       await expect(dialog.locator('.stage-tier[data-stage=plan] .ready-line')).toContainText('Claude Code · opus · high effort · Suggested by the work order')
       await expect(dialog.locator('.stage-tier[data-stage=pr] .ready-line')).toContainText('Saved crew')
-      const approve=dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true})
+      const approve=dialog.getByRole('button',{name:'Review 1 pipeline',exact:true})
       await expect(approve).toBeEnabled()
       await page.evaluate(()=>document.documentElement.scrollWidth).then(sw=>expect(sw).toBeLessThanOrEqual(width))
       await dialogFits(page)
@@ -196,6 +196,7 @@ try{
       }
       if(width===1440&&theme==='light'){
         await approve.click()
+        await dialog.getByRole('button',{name:/^Approve and start/}).click()
         await expect.poll(()=>f.box.approved.length).toBe(1)
         const body=f.box.approved[0]
         expect(body.objective).toBe(order.objective);expect(body.projectId).toBe('p-reports')
@@ -231,7 +232,8 @@ try{
       await expect(dialog.locator('.crew-row[aria-label="Standard crew"]')).not.toContainText('Suggested by the work order')
       await expect(dialog.locator('.crew-row[aria-label="Light crew"]')).toContainText('Suggested by the work order')
       await expect(dialog.locator('.stage-tier[data-stage=plan] .ready-line')).toContainText('OpenCode · Agent’s default model · Saved crew')
-      await dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true}).click()
+      await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+      await dialog.getByRole('button',{name:/^Approve and start/}).click()
       await expect.poll(()=>f.box.approved.length).toBe(1)
       const stages=stagesOf(f.box.approved[0])
       expect(stages.map(s=>[s.kind,s.tool])).toEqual([['plan','opencode'],['code','opencode'],['code','opencode'],['review','opencode'],['test','opencode'],['pr','claude']])
@@ -266,7 +268,8 @@ try{
       await dialogFits(page)
       if(width<500)await targets(page)
       if(width===1440){
-        await dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true}).click()
+        await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+        await dialog.getByRole('button',{name:/^Approve and start/}).click()
         await expect.poll(()=>f.box.approved.length).toBe(1)
         const stages=stagesOf(f.box.approved[0])
         expect(stages.map(s=>[s.kind,s.part??'',s.tier,s.tool,s.backup?.tool??'',(s.moreBackups??[]).map(m=>m.tool).join(),s.tierWhy??'',s.tierWhyFrom??''])).toEqual([
@@ -373,7 +376,8 @@ try{
       await expect(dialog.getByRole('list',{name:'Notes on the work order',exact:true})).toHaveCount(0)
       await expect(dialog.getByRole('combobox',{name:'Project',exact:true})).toHaveValue('p-billing')
       if(width===1440){
-        await dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true}).click()
+        await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+        await dialog.getByRole('button',{name:/^Approve and start/}).click()
         await expect.poll(()=>f.box.approved.length).toBe(1)
         expect(f.box.approved[0].projectId).toBe('p-billing')
       }
@@ -422,7 +426,7 @@ try{
       await expect(aside).toBeFocused()
       await expect(dialog.getByRole('button',{name:'Edit the plan',exact:true})).toHaveCount(0)
       await expect(dialog.locator('.stage-tier[data-stage=review] .ready-line')).toContainText('Cannot start')
-      await expect(dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true})).toBeDisabled()
+      await expect(dialog.getByRole('button',{name:'Review 1 pipeline',exact:true})).toBeDisabled()
       await expect(dialog.locator('p.status')).toContainText('Codex')
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
@@ -494,7 +498,7 @@ try{
       await expect(dialog.getByRole('checkbox')).toHaveCount(0)
       await expect(dialog.getByText('Change limits')).toHaveCount(0)
       await expect(dialog.getByRole('region',{name:'Reply to Gaffer',exact:true})).toHaveCount(0)
-      await expect(dialog.getByRole('button',{name:/^Approve and start/})).toHaveCount(0)
+      await expect(dialog.getByRole('button',{name:/^Review [0-9]+ pipeline/})).toHaveCount(0)
       await expect(dialog.getByRole('button',{name:'Attach an image to the outcome'})).toHaveCount(0)
       const approve=dialog.getByRole('button',{name:'Approve and add',exact:true})
       await expect(approve).toBeEnabled()
@@ -826,7 +830,7 @@ try{
       await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toHaveCount(0)
       await expect(dialog.locator('details.crew')).toHaveCount(0)
       // One screen on a phone: the primary button is in view without scrolling.
-      const approve=dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true})
+      const approve=dialog.getByRole('button',{name:'Review 1 pipeline',exact:true})
       await expect(approve).toBeEnabled();await expect(approve).toHaveClass(/primary/)
       expect(await page.locator('dialog[open] [data-shell-body]').last().evaluate(el=>el.scrollTop)).toBe(0)
       const box=await approve.boundingBox(),height=width<500?844:1000
@@ -843,6 +847,51 @@ try{
   }
   console.log('ok - the imported plan shows stage assignments and keeps approval in reach')
 
+  // A contract can be approved for a named MCP connection only after a dry run.
+  {
+    const {f,w,page,dialog}=await open(768,'light')
+    try{
+      await page.route('**/api/v2/mcp',route=>route.fulfill({json:{enabled:true,canWrite:true,factory:{controlFactory:true},connections:[
+        {id:8,name:'Reader',scope:'read',enabled:true,controlFactory:false},
+        {id:9,name:'Night shift',scope:'write',enabled:true,controlFactory:true}
+      ]}}))
+      const checked=[]
+      await page.route('**/api/v2/gaffer/outcomes/check',route=>{
+        const body=route.request().postDataJSON()
+        if(body.managerReview)checked.push(body.managerReview)
+        return route.fulfill({json:{pipelines:[],reviewRevision:'a'.repeat(64)}})
+      })
+      await paste(dialog,example)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      const review=dialog.getByRole('button',{name:'Review 1 pipeline',exact:true})
+      await review.click()
+      await expect(dialog.getByRole('heading',{name:'Confirm launch'})).toBeFocused()
+      expect(f.box.approved).toHaveLength(0)
+      await page.goBack()
+      await expect(review).toBeFocused()
+      await page.goBack()
+      await dialog.getByRole('button',{name:'Resume pipeline edits'}).click()
+      await review.click()
+      await dialog.getByRole('button',{name:'Back to pipeline'}).click()
+      await expect(review).toBeFocused()
+      await review.click()
+      const manager=dialog.getByRole('combobox',{name:'Who controls the outcome?'})
+      await expect(manager.locator('option')).toHaveCount(2)
+      await manager.selectOption({label:'Night shift · MCP #9'})
+      const handover=dialog.getByRole('button',{name:'Approve and hand over to Night shift'})
+      await expect(handover).toBeEnabled()
+      expect(f.box.approved).toHaveLength(0)
+      await page.screenshot({path:`${sheetShots}/confirm-mcp.png`})
+      await handover.click()
+      await expect.poll(()=>f.box.approved.length).toBe(1)
+      await expect(dialog.getByRole('textbox',{name:'Controller prompt'})).toHaveValue(new RegExp(oid+'.*Do not start another one'))
+      expect(checked[0].connection).toBe(9)
+      expect(f.box.approved[0].managerReview).toEqual({...checked[0],revision:'a'.repeat(64)})
+      expect(f.box.approved[0].requestId).toBe('a'.repeat(32))
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+
   // The inline editor changes a single part, without starting work or replacing its sibling.
   {
     const {f,w,page,dialog}=await open(390,'light')
@@ -857,7 +906,8 @@ try{
       await expect(dialog.locator('.assignment').nth(2)).toContainText('Claude Code')
       await dialogFits(page)
       expect(f.box.approved).toHaveLength(0)
-      await dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true}).click()
+      await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+      await dialog.getByRole('button',{name:/^Approve and start/}).click()
       await expect.poll(()=>f.box.approved.length).toBe(1)
       const stages=stagesOf(f.box.approved[0])
       expect(stages[1].tool).toBe('codex')
@@ -875,7 +925,8 @@ try{
         await paste(dialog,example)
         if(edit)await readFull(dialog);else await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
         await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toHaveCount(edit?1:0)
-        await dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true}).click()
+        await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+        await dialog.getByRole('button',{name:/^Approve and start/}).click()
         await expect.poll(()=>f.box.approved.length).toBe(1)
         const {requestId:_,...body}=f.box.approved[0];bodies.push(body)
         expect(w.errors).toEqual([])
@@ -920,7 +971,7 @@ try{
       await expect(approvals).toBeVisible()
       await expect(dialog.locator('details.sheet-launch > summary')).toHaveText('Decisions: Gaffer decides · limits and trust Change')
       // A limit out of range holds Approve and says where to fix it; a good one is sent.
-      const approve=dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true})
+      const approve=dialog.getByRole('button',{name:'Review 1 pipeline',exact:true})
       await dialog.locator('details.limit-editor:not(.sheet-launch) > summary').click()
       const reviews=dialog.getByRole('spinbutton',{name:'Review budget',exact:true})
       await reviews.fill('0')
@@ -930,6 +981,7 @@ try{
       await reviews.fill('7')
       await expect(approve).toBeEnabled()
       await approve.click()
+      await dialog.getByRole('button',{name:/^Approve and start/}).click()
       await expect.poll(()=>f.box.approved.length).toBe(1)
       expect(f.box.approved[0]).toMatchObject({yolo:true,automation:true,trust:false,autoMerge:false,maxReviews:7})
       expect(w.errors).toEqual([])
@@ -967,7 +1019,8 @@ try{
       await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
       await expect(dialog.locator('.order-summary')).toHaveText('✓ Read: 1 pipeline on “Careful review”, 2 criteria. Nothing starts until you approve.')
       await expect(dialog.getByRole('list',{name:'Stages of Careful review',exact:true})).toHaveText(/Code.*Review/)
-      await dialog.getByRole('button',{name:'Approve and start 1 pipeline',exact:true}).click()
+      await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+      await dialog.getByRole('button',{name:/^Approve and start/}).click()
       await expect.poll(()=>f.box.approved.length).toBe(1)
       expect(f.box.approved[0].pathway).toBe('pw1')
       expect(w.errors).toEqual([])

@@ -46,7 +46,7 @@
   import { cloneForStart } from './cloneForStart'
   import { cloneFolder, repoProject, parseGitHubRepo } from './githubRepo'
 
-  let { room, userId = 0, projectId: wantedProject = '', initialObjective = '', template: initialTemplate, addTo, timeZone = '', dateFormat = 'locale', onclose, onstarted }: { room: number; userId?: number; timeZone?: string; dateFormat?: string;
+  let { page = false, room, userId = 0, projectId: wantedProject = '', initialObjective = '', template: initialTemplate, addTo, timeZone = '', dateFormat = 'locale', onclose, onstarted }: { page?: boolean; room: number; userId?: number; timeZone?: string; dateFormat?: string;
     /** The outcome the dialog was opened on to paste a work order for: one without continues: adds to it, and one that
      *  continues another outcome is refused. */
     addTo?: GafferOutcome;
@@ -133,7 +133,17 @@
   function setRoute(next: 'gaffer' | 'agent' | 'controller') { route = next; copiedText = ''; if (next !== 'agent') { remember(null); earlier = false } }
   // Whether any MCP connection may control Factory outcomes, read once the route is chosen; null until read or when it cannot be.
   let canControl = $state<boolean | null>(null), controlAsked = false
-  $effect(() => { if (route === 'controller' && !controlAsked) { controlAsked = true; getMCPAccess().then(access => { canControl = access.factory.controlFactory && access.connections.some(c => c.scope === 'write') }, () => {}) } })
+  let managers = $state<{ id: number; name: string }[]>([])
+  $effect(() => {
+    if (controlAsked || !(route === 'controller' || (order && !adding))) return
+    controlAsked = true
+    getMCPAccess().then(access => {
+      managers = access.enabled && access.canWrite && access.factory.controlFactory
+        ? access.connections.filter(c => c.enabled && c.controlFactory && c.scope === 'write' && (!c.expiresAt || c.expiresAt > Date.now()))
+        : []
+      canControl = managers.length > 0
+    }, () => { canControl = false })
+  })
   // `promptMade` is the prompt as a promise, so a copy starts inside the click even while the crew list is being read.
   let promptText = $state(''), copiedText = $state(''), copyFailed = $state(false), task = $state(''), promptBox = $state<HTMLTextAreaElement>()
   let promptMade: Promise<string> = Promise.resolve(''), crewAsked: { id: string; options: Promise<CrewOptions | null> } | null = null
@@ -729,7 +739,8 @@
       // The sheet replaces a form the person may have scrolled, so it opens at its start rather than at that scroll.
       const first = asideWhy ? asideLine : summaryLine
       first?.closest('[data-shell-body]')?.scrollTo(0, 0)
-      first?.focus()
+      if (page) window.scrollTo(0, 0)
+      first?.focus({ preventScroll: true })
     } catch (e) { if (!life.signal.aborted) planError = e instanceof Error ? e.message : 'The work order could not be read.' }
     finally { reading = false }
   }
@@ -993,7 +1004,9 @@
     writeFloorDefaults(userId, { ...readFloorDefaults(userId, BUILT_IN_GOAL_PROMPTS[0].text), maxReviews, hours })
     const body = planBody(upload.paths)
     try {
-      record = await createGafferOutcome({ ...body, requestId: createIds.idFor(JSON.stringify(body)) }, life.signal)
+      const requestId = managerId ? revision.slice(0, 32) : createIds.idFor(JSON.stringify(body))
+      if (managerId) body.managerReview = { connection: managerId, nonce: managerNonce, revision }
+      record = await createGafferOutcome({ ...body, requestId }, life.signal)
       createIds.clear(); step = 'results'
       const failed = upload.failed.length ? `${upload.failed.join(', ')} could not be uploaded; ${upload.paths.length === 1 ? 'the other image was' : `the other ${upload.paths.length} images were`} attached.` : ''
       clearImages()
@@ -1041,32 +1054,179 @@
   // Opened on an outcome to paste a work order: the box takes the focus as soon as it is there.
   let boxFocused = false
   $effect(() => { if (addTo && objectiveBox && !boxFocused) { boxFocused = true; objectiveBox.focus() } })
+  // Only the browser owner selects a controller.
+  let managerId = $state(0), managerIssue = $state(''), revision = $state('')
+  const manager = $derived(managers.find(c => c.id === managerId))
+  const managerNonce = newRequestId()
+  const managerConflict = $derived(yolo || automation || autoReport || (autoMerge && hasMerge) || (trust && needsTrust) || images.length > 0)
+  const managerBlocked = $derived(!!managerId && (!manager || !revision || managerConflict))
+  $effect(() => {
+    if (!confirming || !managerId || managerConflict) return
+    const abort = new AbortController()
+    const input = { ...planBody(), managerReview: { connection: managerId, nonce: managerNonce } }
+    revision = ''; managerIssue = ''
+    checkGafferOutcome(input, abort.signal).then(answer => {
+      if (abort.signal.aborted) return
+      if (answer.reviewRevision && /^[a-f0-9]{64}$/.test(answer.reviewRevision)) revision = answer.reviewRevision
+      else managerIssue = 'This server cannot verify the handoff. Go back or choose local control.'
+    }, error => { if (!abort.signal.aborted) managerIssue = error instanceof Error ? error.message : 'The handoff could not be checked.' })
+    return () => abort.abort()
+  })
+  let confirming = $state(false)
+  let reviewHeading = $state<HTMLElement>()
+  let returnButton: HTMLButtonElement | null = null
+  let returnScroll = 0
+  const phase = $derived(step === 'results' ? 'results' : confirming ? 'confirm' : step)
+  const reviewLabel = $derived(`Review ${sessions.length} ${sessions.length === 1 ? 'pipeline' : 'pipelines'}`)
+  $effect(() => { if (step !== 'objective') paused = undefined })
+  async function review(event: MouseEvent) {
+    returnButton = event.currentTarget as HTMLButtonElement
+    returnScroll = returnButton.closest('[data-shell-body]')?.scrollTop ?? 0
+    managerId = 0; revision = ''; managerIssue = ''
+    confirming = true
+    await tick()
+    reviewHeading?.closest('[data-shell-body]')?.scrollTo(0, 0)
+    reviewHeading?.focus({ preventScroll: true })
+    if (page) window.scrollTo(0, 0)
+  }
+  async function editAgain() {
+    if (busy) return
+    confirming = false
+    managerId = 0
+    await tick()
+    returnButton?.closest('[data-shell-body]')?.scrollTo(0, returnScroll)
+    returnButton?.focus({ preventScroll: true })
+  }
+  async function launchReviewed() {
+    if (!confirming || busy || approveBlocker || managerBlocked) return
+    if (template) await startFromTemplate()
+    else await approve()
+    if (managerId && !record) return
+    await editAgain()
+  }
+  let paused = $state<{ text: string; objective: string; project: string; route: string; scroll: number }>()
+  function returnToSource() {
+    if (adding || addTo || template || declined || !sessions.length) { void back(); return }
+    paused = { text: order?.text ?? objective, objective, project: projectId, route, scroll: draft?.closest('[data-shell-body]')?.scrollTop ?? 0 }
+    void back()
+  }
+  let draft = $state<HTMLDivElement>()
+  const canResume = $derived(paused && paused.text === objective && paused.project === projectId && paused.route === route)
+  async function resumeDraft() {
+    if (!paused || !canResume || reading || planning) return
+    const saved = paused
+    objective = saved.objective
+    paused = undefined
+    step = 'plan'
+    await tick()
+    draft?.closest('[data-shell-body]')?.scrollTo(0, saved.scroll)
+    draft?.querySelector<HTMLElement>('button:not(:disabled),input:not(:disabled)')?.focus({ preventScroll: true })
+  }
+  function allowExit() {
+    return !page || step === 'results' || busy || (!paused && step !== 'plan') ||
+      window.confirm('Discard this pipeline draft? Your saved crew and the original work order will stay unchanged.')
+  }
+  function closeWizard() { if (allowExit()) onclose() }
+  function warnOnLeave(event: BeforeUnloadEvent) {
+    if (page && !busy && (step === 'plan' || paused)) {
+      event.preventDefault()
+      event.returnValue = true
+    }
+  }
+  let handoffCopied = $state(false)
+  let handoffBox = $state<HTMLTextAreaElement>()
+  async function copyHandoff() {
+    if (!handoffBox) return
+    const result = await copyLater(Promise.resolve(handoffBox.value))
+    handoffCopied = result.ok
+    if (!result.ok) { handoffBox?.focus(); handoffBox?.select() }
+  }
+  export function keepDraft() {
+    if (busy || planning || reading) return true
+    if (confirming) { void editAgain(); return true }
+    if (step === 'plan' && !template && !adding && !addTo) { returnToSource(); return true }
+    return !allowExit()
+  }
+  function escape(event: KeyboardEvent) {
+    if (!page || event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog:modal')) return
+    event.preventDefault()
+    if (confirming) void editAgain()
+    else closeWizard()
+  }
 </script>
 
-<WorkspaceDialog wide={step === 'plan'} title={adding || addTo ? 'Add to an outcome' : 'New Factory outcome'} {onclose}>
+<svelte:window onkeydown={escape} onbeforeunload={warnOnLeave}/>
+<WorkspaceDialog {page} wide={step === 'plan'} title={adding || addTo ? 'Add to an outcome' : 'New Factory outcome'} onclose={closeWizard}>
   <div class="outcome">
     <ol class="steps" aria-label="Steps">
-      {#each [['objective', template ? 'Template' : addTo || (step === 'objective' ? bring : !!order) ? 'Work order' : 'Outcome'],['plan','Plan'],['results',applied && !record ? 'Done' : 'Start']] as [id,name],index (id)}<li aria-current={step===id?'step':undefined} class:done={['objective','plan','results'].indexOf(step)>index}><span class="n">{index+1}</span>{name}</li>{/each}
+      {#each [['objective', template ? 'Template' : addTo || (step === 'objective' ? bring : !!order) ? 'Work order' : 'Outcome'],['plan','Pipeline'],[adding || addTo || step === 'results' ? 'results' : 'confirm',step === 'results' ? applied && !record ? 'Done' : 'Started' : adding || addTo ? 'Apply' : 'Confirm']] as [id,name],index (id)}<li aria-current={phase===id?'step':undefined} class:done={['objective','plan','confirm','results'].indexOf(phase)>index}><span class="n">{index+1}</span>{name}</li>{/each}
     </ol>
     {#if step === 'plan' || (step === 'objective' && !addTo)}
-      <p class="control-mode" class:external={step === 'objective' ? bring : !!order} class:delegated={step === 'objective' && route === 'controller'}>
+      <p class="control-mode" class:external={step === 'objective' ? bring : !!order} class:delegated={(step === 'objective' && route === 'controller') || (confirming && !!manager)}>
         {#if step === 'objective' && route === 'controller'}
           <strong>MCP handoff</strong> Your connected agent can start and direct the outcome. You can take control in Factory.
         {:else if adding}<strong>Existing outcome</strong> Current decisions and approvals apply.
         {:else}
-          <strong>{step === 'plan' ? order ? 'External contract' : template ? 'Template' : 'Gaffer plan' : bring ? 'External contract' : template ? 'Template' : 'Gaffer plan'}</strong>
-          {step === 'plan' ? automation ? 'Gaffer decides when a stage stops.' : 'You decide when a stage stops.' : bring ? 'You review the plan before it starts.' : 'You approve the plan before it starts.'}
+          <strong>{confirming && manager ? 'MCP handoff · External contract' : step === 'plan' ? order ? 'External contract' : template ? 'Template' : 'Gaffer plan' : bring ? 'External contract' : template ? 'Template' : 'Gaffer plan'}</strong>
+          {confirming && manager ? manager.name + ' will control this run via MCP.' : step === 'plan' ? automation ? 'Gaffer decides when a stage stops.' : 'You decide when a stage stops.' : bring ? 'You review the plan before it starts.' : 'You approve the plan before it starts.'}
         {/if}
       </p>
     {/if}
+    {#if confirming && step === 'plan'}
+      <h3 tabindex="-1" bind:this={reviewHeading} class="review-heading">Confirm launch</h3>
+      <p class="objective">{tpl?.content.objective || objective.trim()}</p>
+      <p>{project?.name} · {machine?.host || project?.machine}</p>
+      {#if order && managers.length && !template}
+        <label>Who controls the outcome?
+          <select disabled={busy} bind:value={managerId} onchange={() => { startError = ''; revision = ''; managerIssue = '' }}>
+            <option value={0}>{automation ? 'Gaffer' : 'You'}</option>
+            {#each managers as connection (connection.id)}<option value={connection.id}>{connection.name} · MCP #{connection.id}</option>{/each}
+          </select>
+        </label>
+        {#if manager}
+          <p>{manager.name} can direct stages and send work back. You can take control in Factory.</p>
+          {#if managerConflict}<p class="warning">Go back to use Ask me for approvals and decisions, turn off automatic reports and merges, and remove extra trust and attachments before handing over.</p>
+          {:else if managerIssue || startError}<p role="alert" class="warning">{managerIssue || startError}</p>
+          {:else}<p role="status">{revision ? 'Contract checked. Nothing has started.' : 'Checking the contract and connection…'}</p>{/if}
+        {/if}
+      {/if}
+      <dl class="permissions">
+        <div><dt>Approvals</dt><dd>{yolo && !yoloWhy ? 'YOLO · Agents can run commands and edit files without asking.' : 'Ask me'}</dd></div>
+        <div><dt>Folder trust</dt><dd>{trust && needsTrust ? 'Trusted for this run' : 'No extra trust'}</dd></div>
+        <div><dt>Merging</dt><dd>{merging || (!template && autoMerge && hasMerge ? 'Automatic when green' : 'No automatic merge')}</dd></div>
+        <div><dt>Reporting</dt><dd>{autoReport ? 'Automatic' : 'Manual'}</dd></div>
+        {#if !template}<div><dt>Limits</dt><dd>{maxReviews} reviews · {hours} hours</dd></div>{/if}
+      </dl>
+      {#if template && tpl}
+        <TemplatePlan content={tpl.content} {gaps} diff={tplDiff} lines idPrefix={`${formId}-confirm-`}/>
+      {:else}
+        {#each sessions as item, index (item.key)}
+          <section class="check-pipeline">
+            <h4>{item.title}</h4>
+            {@render assignments(item, index, true)}
+            <details><summary>Brief and acceptance criteria</summary><p>{item.prompt}</p>
+              <ul>{#each cleanCriteria(item.criteria) as criterion, at (at)}<li>{criterion}</li>{/each}</ul>
+            </details>
+          </section>
+        {/each}
+      {/if}
+      {@render readinessPanel()}
+      {#if approveBlocker}<p role="alert" class="warning">{approveBlocker}</p>{/if}
+      <div class="actions review-actions">
+        <button type="button" class="btn primary" disabled={busy || !!approveBlocker || managerBlocked || (!template && !limitsOk)} onclick={launchReviewed}>{template ? busy ? 'Starting…' : 'Start template' : manager && !busy ? 'Approve and hand over to ' + manager.name : startLabel}</button>
+        <button type="button" class="btn quiet" disabled={busy} onclick={editAgain}>Back to pipeline</button>
+      </div>
+    {/if}
+    <div class="draft" bind:this={draft} hidden={confirming && step === 'plan'}>
     {#if step === 'objective'}
+      {#if canResume}<div class="actions"><button type="button" class="btn" disabled={planning || reading} onclick={resumeDraft}>Resume pipeline edits</button></div>{/if}
       {#if addTo}<p>Paste the work order your agent wrote for “{addTo.objective}”. reet reads it itself and shows what it would do. Nothing changes until you approve.</p>
       {:else}<div class="choice route" role="radiogroup" aria-label="How to start">
         <label class:on={route === 'gaffer'}><input type="radio" name={`${formId}-route`} checked={route === 'gaffer'} disabled={planning || reading} onchange={() => setRoute('gaffer')}/>Describe it to Gaffer</label>
         <label class:on={route === 'agent'}><input type="radio" name={`${formId}-route`} checked={route === 'agent'} disabled={planning || reading} onchange={() => setRoute('agent')}/>Bring a plan from your agent</label>
         <label class:on={route === 'controller'}><input type="radio" name={`${formId}-route`} checked={route === 'controller'} disabled={planning || reading} onchange={() => setRoute('controller')}/>Let your agent run it</label>
       </div>
-      {#if route === 'controller'}<p>Hand the whole outcome to an agent you already use outside reet. It plans the work, starts the outcome through MCP and decides each stage in Gaffer’s place. You watch it in Factory and can take control at any time.</p>
+      {#if route === 'controller'}<p>Your agent can start directly without another confirmation here. To review first, bring a work order and choose your MCP connection at Confirm. YOLO stays off and you retain control of folder trust and merging. It plans the work, starts the outcome through MCP and decides each stage in Gaffer’s place. You watch it in Factory and can take control at any time.</p>
       {:else if route === 'agent'}<p>Plan the work with an agent you already use outside reet, such as one in your editor or terminal. It writes the plan as a work order, reet reads it, and nothing starts until you approve it.</p>
       {:else}<p>Describe the result you want. Gaffer can draft the plan for your approval. Once you start it, track the work in Factory.</p>
         <p><button class="link" type="button" onclick={() => { pickingId = ''; picking = true }}>Start from a template</button></p>{/if}{/if}
@@ -1091,7 +1251,7 @@
                 <p class="hint" id={`${formId}-task-hint`}>Added to the end of the prompt below, after ‘Task:’.</p>
                 <textarea class="prompt" readonly rows="8" aria-label="Prompt for your agent" value={shownPrompt} placeholder="Reading what this project’s machine can run…" bind:this={promptBox}></textarea>
                 {#if localOrigin}<p class="hint">This controller’s address works only on your network. An agent running somewhere else cannot fetch the skill from it.</p>{/if}
-                <div class="actions"><button class="btn primary" type="button" onclick={() => void copyOutsidePrompt()}>{copiedText ? 'Copy again' : 'Copy the prompt'}</button></div>
+                <div class="actions"><button class="btn primary" type="button" onclick={() => void copyOutsidePrompt()}>{copiedText ? 'Copy again' : 'Copy the prompt'}</button>{#if copiedText}<button class="btn quiet" type="button" onclick={onclose}>Monitor in Factory</button>{/if}</div>
                 <p class="copied" role="status">{copyLine}</p>
               </li>
             </ol>
@@ -1174,7 +1334,7 @@
         {#if merging}<p class="merging" id={`${formId}-merging`}>{merging}</p>{/if}
         <p class="status" class:warning={!!approveBlocker && !waitOnly} class:hint={!approveBlocker || waitOnly} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (blockerSeen ? 'Nothing is holding the plan now.' : '')} /></p>
         {#if startError}<p class="warning" role="alert">{startError}</p>{/if}
-        <div class="actions"><button class="btn primary" type="button" disabled={busy || tplReading || !!approveBlocker} aria-describedby={[merging ? `${formId}-merging` : '', approveBlocker ? `${formId}-blocker` : ''].filter(Boolean).join(' ') || undefined} onclick={() => void startFromTemplate()}>{busy ? 'Starting…' : `Start ${sessions.length} ${sessions.length === 1 ? 'pipeline' : 'pipelines'} from this template`}</button><button class="btn quiet" type="button" disabled={busy} onclick={leaveTemplate}>Back</button></div>
+        <div class="actions"><button class="btn primary" type="button" disabled={busy || tplReading || !!approveBlocker} aria-describedby={[merging ? `${formId}-merging` : '', approveBlocker ? `${formId}-blocker` : ''].filter(Boolean).join(' ') || undefined} onclick={review}>{reviewLabel}</button><button class="btn quiet" type="button" disabled={busy} onclick={leaveTemplate}>Back</button></div>
       {/if}
     {:else if step === 'plan' && view === 'sheet' && order}
       {@render sheet()}
@@ -1316,9 +1476,9 @@
         {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
       </section>{/if}
       <div class="actions">
-        {#if adding}<button class="btn primary" type="button" disabled={busy || !!approveBlocker || !!closed} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void addToOutcome()}>{addLabel}</button><button class="btn quiet" type="button" disabled={busy} onclick={back}>Back</button>
+        {#if adding}<button class="btn primary" type="button" disabled={busy || !!approveBlocker || !!closed} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void addToOutcome()}>{addLabel}</button><button class="btn quiet" type="button" disabled={busy} onclick={returnToSource}>Back</button>
         {:else if declined}<button class="btn" type="button" onclick={back}>Back to the outcome</button>
-        {:else}<button class="btn primary" type="button" disabled={busy || planning || !!approveBlocker || !limitsOk} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void approve()}>{startLabel}</button>{#if !order}<button class="btn quiet" type="button" disabled={busy || planning} onclick={() => declining = true}>Decline proposal</button>{/if}<button class="btn quiet" type="button" disabled={busy || planning} onclick={back}>Back</button>{/if}
+        {:else}<button class="btn primary" type="button" disabled={busy || planning || !!approveBlocker || !limitsOk} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={review}>{reviewLabel}</button>{#if !order}<button class="btn quiet" type="button" disabled={busy || planning} onclick={() => declining = true}>Decline proposal</button>{/if}<button class="btn quiet" type="button" disabled={busy || planning} onclick={returnToSource}>Back</button>{/if}
       </div>
     {:else if applied || record}
       {#if applied}{@const missed = applied.filter(row => !row.ok).length}
@@ -1331,6 +1491,13 @@
       {/if}
       {#if record}
       <p class="objective"><span class="eyebrow">Outcome</span>{record.objective}</p>
+      {#if record.controllerId && record.state !== 'stopped'}
+        {@const base = controllerPrompt(location.origin, { project: record.projectName, crew: false })}
+        <p><strong>MCP control · {record.controllerName || 'Your agent'}</strong></p>
+        <p>Give this prompt to the selected agent so it can follow the existing outcome. You can take control in Factory.</p>
+        <textarea readonly rows="3" aria-label="Controller prompt" bind:this={handoffBox} value={withTask(base, `Carry on as the controller of outcome ${record.id}. It is already running. Do not start another one.`)}></textarea>
+        <div class="actions"><button class="btn" type="button" onclick={copyHandoff}>{handoffCopied ? '✓ Controller prompt copied' : 'Copy controller prompt'}</button></div>
+      {/if}
       <p role="status" class="result-line">{done ? outcomeSummary(record.sessions) : startingProgress(record.sessions)}</p>
       {#if (record.images ?? []).length}<ul class="outcome-images" aria-label="Images attached to the outcome">
         {#each record.images ?? [] as path (path)}<li title={path}>{path.split('/').filter(Boolean).at(-1) || path}</li>{/each}
@@ -1349,6 +1516,7 @@
       {:else}<div class="actions"><button class="btn" type="button" onclick={onclose}>Close and let it run</button><button class="btn quiet" type="button" disabled={busy} onclick={() => void stop()}>Stop starting sessions</button></div>{/if}
       {/if}
     {/if}
+    </div>
   </div>
 </WorkspaceDialog>
 {#if picking}<Templates openId={pickingId} {timeZone} {dateFormat} onuse={(id, version) => { picking = false; pickingId = ''; void readTemplate(id, version) }} onclose={() => { picking = false; pickingId = '' }}/>{/if}
@@ -1459,7 +1627,7 @@
     />
   {/if}
 {/snippet}
-{#snippet assignments(item: PlanSession, index: number)}
+{#snippet assignments(item: PlanSession, index: number, readonly = false)}
   <div class="assignments">
     <div class="columns" aria-hidden="true"><span>Stage</span><span>Agent</span><span>Model</span><span>Effort</span></div>
     <ol aria-label={`Stages of ${pathway?.name || item.title}`}>
@@ -1475,15 +1643,15 @@
       {@const key = 'review:' + item.key + ':' + at}
       {@const open = !!openEditors[key]}
       <li class="assignment" class:expanded={open}>
-        <button type="button" class="row" aria-expanded={open} disabled={busy} onclick={() => toggleEditor(key)}>
+        <button type="button" class="row" aria-expanded={readonly ? undefined : open} disabled={busy || readonly} onclick={() => toggleEditor(key)}>
           <span class="stage"><span class="number">{at+1}</span><span><strong>{label}</strong><small>{entry.tier ? tierLabel(entry.tier) + ' · ' : ''}{ready.sourceFact.label}</small></span></span>
           <span><span class="sr-only">Agent </span>{run?.origin === 'unknown-crew' ? 'Unknown' : member.tool ? chatToolName(member.tool) : 'Choose agent'}</span>
           <span><span class="sr-only">Model </span>{member.model || 'Default'}</span>
           <span><span class="sr-only">Effort </span>{member.effort || (efforts(member.tool).length > 1 ? 'Default' : 'Not offered')}</span>
-          <span class="edit">{open ? 'Done' : 'Edit'}</span>
+          {#if !readonly}<span class="edit">{open ? 'Done' : 'Edit'}</span>{/if}
         </button>
         {#if ready.issue}<p class="issue" class:warning={ready.level === 'blocked'}>{ready.locked ? 'Waiting' : ready.level === 'blocked' ? 'Cannot start' : 'Check'} · {ready.issue}</p>{/if}
-        {#if open}
+        {#if open && !readonly}
           <div class="details">
             {#if ready.backups.length}<p>Backups · {ready.backups.map(b => b.agent + (b.model ? ' / ' + b.model : '')).join(', then ')}</p>{/if}
             {#if run}{@render pathEditor(item, index, at)}
@@ -1529,9 +1697,9 @@
       {#if closed || startError}<p class="warning" role="alert" tabindex="-1" bind:this={errorLine}>{closed || startError}</p>{/if}
       <div class="actions review-actions">
         {#if sessions.length && (adding ? adding.yolo : yolo)}<strong class="review-policy">YOLO · Agents can run commands and edit files without asking.</strong>{/if}
-        <button class="btn" class:primary={!sheetHeld} type="button" disabled={busy || planning || !!approveBlocker || !!closed || (!adding && !limitsOk)} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void (adding ? addToOutcome() : approve())}>{adding ? addLabel : startLabel}</button>
+        <button class="btn" class:primary={!sheetHeld} type="button" disabled={busy || planning || !!approveBlocker || !!closed || (!adding && !limitsOk)} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={event => adding ? void addToOutcome() : void review(event)}>{adding ? addLabel : reviewLabel}</button>
         <button class="btn" class:primary={sheetHeld} class:quiet={!sheetHeld} type="button" disabled={busy} onclick={() => void editPlan()}>Edit the plan</button>
-        <button class="btn quiet" type="button" disabled={busy} onclick={back}>Back</button>
+        <button class="btn quiet" type="button" disabled={busy} onclick={returnToSource}>Back</button>
       </div>
 {/snippet}
 <!-- A continuation's Tell and Send back sections: each applies only if it is ticked, and only to the stage shown. -->
@@ -1721,6 +1889,18 @@
 {/snippet}
 
 <style>
+  .draft:not([hidden]){display:contents}
+  .draft[hidden]{display:none}
+  @media(prefers-reduced-motion:no-preference){
+    .review-heading,.permissions,.check-pipeline{animation:reveal-review .22s var(--ease-out)}
+  }
+  @keyframes reveal-review{from{opacity:.55;transform:translateY(5px)}}
+  .review-heading{font:500 1.65rem/1.2 var(--serif);margin:0}
+  .permissions{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));padding:14px;background:var(--accent-wash);border-radius:12px;gap:12px}
+  .permissions dt{color:var(--ink-soft)}.permissions dd{margin:4px 0 0;font-weight:600}
+  .check-pipeline h4{margin:0;font-size:1rem}
+  .check-pipeline summary{cursor:pointer;align-content:center;min-height:44px}
+  .check-pipeline .row:disabled{opacity:1;cursor:default;background:none}
   .outcome{display:grid;gap:14px;min-width:0;font-size:14px;line-height:1.5}p{margin:0;overflow-wrap:anywhere}.hint{color:var(--muted)}.warning{color:var(--bad)}
   form{display:grid;gap:12px;min-width:0}label{font-weight:600;display:grid;gap:6px;min-width:0}
   textarea,input,select{font:inherit;font-weight:400;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;width:100%;max-width:100%;min-height:44px;box-sizing:border-box}textarea{resize:vertical}
@@ -1797,7 +1977,7 @@
   .control-mode{display:flex;gap:4px 12px;flex-wrap:wrap;align-items:baseline;color:var(--ink-soft)}
   .control-mode strong,.edit{color:var(--accent-text)}
   .control-mode.delegated strong{color:var(--repo)}
-  .control-mode.external strong{color:var(--info)}
+  .control-mode.external:not(.delegated) strong{color:var(--info)}
   .assignments{container-type:inline-size;min-width:0;margin-top:8px}
   .columns,.row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.3fr) minmax(0,1.6fr) minmax(0,1fr) 44px;align-items:center;gap:10px;padding:9px 6px}
   .columns{color:var(--muted);font-weight:600}

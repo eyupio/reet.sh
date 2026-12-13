@@ -100,7 +100,8 @@ async function toPlan(page,before){
  return outcome
 }
 async function startOutcome(page,f,outcome){
- await outcome.getByRole('button',{name:'Approve and start 2 pipelines',exact:true}).click()
+ await outcome.getByRole('button',{name:'Review 2 pipelines',exact:true}).click()
+ await outcome.getByRole('button',{name:/^Approve and start/}).click()
  await expect.poll(()=>f.box.starts.length).toBe(1)
  return noRequestId(f.box.starts[0])
 }
@@ -186,7 +187,8 @@ try{
     if(width===1280&&theme==='light'){
      // A refusal about the pathway is said where a start error is.
      f.box.refuse='The Careful release pathway is switched off. Switch it on to use it.'
-     await outcome.getByRole('button',{name:'Approve and start 2 pipelines',exact:true}).click()
+     await outcome.getByRole('button',{name:'Review 2 pipelines',exact:true}).click()
+     await outcome.getByRole('button',{name:/^Approve and start/}).click()
      await expect(outcome.getByRole('alert')).toHaveText('The Careful release pathway is switched off. Switch it on to use it.')
      const sent=noRequestId(f.box.starts[0])
      expect(sent.pathway).toBe('p2')
@@ -290,7 +292,7 @@ try{
  }
  // 8. With a pathway, Approve waits for what its own stages need, and only for that.
  {
-  const approve=outcome=>outcome.getByRole('button',{name:'Approve and start 2 pipelines',exact:true})
+  const approve=outcome=>outcome.getByRole('button',{name:'Review 2 pipelines',exact:true})
   const status=outcome=>outcome.locator('p.status')
   const readiness=outcome=>outcome.getByRole('region',{name:'Launch readiness',exact:true})
   const choose=(outcome,name)=>outcome.getByRole('radiogroup',{name:'Pathway',exact:true}).getByRole('radio',{name:new RegExp(`^${name}`)}).check()
@@ -343,6 +345,7 @@ try{
     await expect(approve(outcome)).toBeEnabled()
     await expect(outcome.getByRole('checkbox',{name:/^I trust this folder/})).toHaveCount(0)
     await approve(outcome).click()
+    await outcome.getByRole('button',{name:/^Approve and start/}).click()
     await expect.poll(()=>f.box.starts.length).toBe(1)
     expect(f.box.starts[0].pathway).toBe('p1')
     expect(w.errors).toEqual([])
@@ -516,7 +519,7 @@ try{
  //     machine does not have it (the outcome's agent is used only for a tier that is not saved), and on that tier's
  //     backups too: they count for folder trust.
  {
-  const approve=outcome=>outcome.getByRole('button',{name:'Approve and start 2 pipelines',exact:true})
+  const approve=outcome=>outcome.getByRole('button',{name:'Review 2 pipelines',exact:true})
   const choose=(scope,name)=>scope.getByRole('radiogroup',{name:'Pathway',exact:true}).getByRole('radio',{name:new RegExp(`^${name}`)}).check()
   const MISSING='Your Standard crew is Codex, which is not on workshop. This pathway’s Code, PR and Merge stages run on it. Install or sign in to Codex there, change your saved crew in Gaffer settings, or change the stage in the pathway.'
   // (a) A saved Standard crew on an agent the machine does not have holds the start, naming the stages and the tier.
@@ -548,6 +551,7 @@ try{
     await expect(approve(outcome)).toBeDisabled()
     await trust.check()
     await approve(outcome).click()
+    await outcome.getByRole('button',{name:/^Approve and start/}).click()
     await expect.poll(()=>f.box.starts.length).toBe(1)
     expect(f.box.starts[0].pathway).toBe('p1')
     expect(f.box.starts[0].trust).toBe(true)
@@ -567,6 +571,7 @@ try{
     await expect(approve(outcome)).toBeDisabled()
     await trust.check()
     await approve(outcome).click()
+    await outcome.getByRole('button',{name:/^Approve and start/}).click()
     await expect.poll(()=>f.box.starts.length).toBe(1)
     expect(f.box.starts[0].pathway).toBe('p8')
     expect(f.box.starts[0].trust).toBe(true)
@@ -587,6 +592,7 @@ try{
     await shot(page,'p3-final-trust-standard',1280,'light')
     await trust.check()
     await approve(outcome).click()
+    await outcome.getByRole('button',{name:/^Approve and start/}).click()
     await expect.poll(()=>f.box.starts.length).toBe(1)
     expect(f.box.starts[0].pathway).toBeUndefined()
     expect(f.box.starts[0].trust).toBe(true)
@@ -607,6 +613,7 @@ try{
      await reviewOff(outcome)
      await expect(trustBox(outcome)).toHaveCount(0)
      await approve(outcome).click()
+     await outcome.getByRole('button',{name:/^Approve and start/}).click()
      await expect.poll(()=>f.box.starts.length).toBe(1)
      expect(f.box.starts[0].trust).toBe(false)
      expect(w.errors).toEqual([])
@@ -622,6 +629,7 @@ try{
      await reviewOff(outcome)
      await expect(trustBox(outcome)).toHaveCount(0)
      await approve(outcome).click()
+     await outcome.getByRole('button',{name:/^Approve and start/}).click()
      await expect.poll(()=>f.box.starts.length).toBe(1)
      expect(f.box.starts[0].trust).toBe(false)
      expect(w.errors).toEqual([])
@@ -681,7 +689,7 @@ try{
   const planWith=pathway=>({summary:'Two pipelines: the export, then its button.',sessions:SESSIONS,model:'gaffer-model',usageReported:true,inputTokens:1,outputTokens:1,...(pathway?{pathway}:{})})
   const radio=(outcome,name)=>outcome.getByRole('radiogroup',{name:'Pathway',exact:true}).getByRole('radio',{name:new RegExp(`^${name}\\b`)})
   const hint=outcome=>outcome.getByRole('radiogroup',{name:'Pathway',exact:true}).getByText(/^Gaffer suggests this/)
-  const approve=outcome=>outcome.getByRole('button',{name:'Approve and start 2 pipelines',exact:true})
+  const approve=outcome=>outcome.getByRole('button',{name:'Review 2 pipelines',exact:true})
   async function toAsk(page,f,plan){
    f.box.plan=plan
    await page.goto(base+'/factory')
@@ -718,6 +726,7 @@ try{
      await page.mouse.move(0,0);await page.waitForTimeout(300)
      await page.screenshot({path:`${process.env.REET_SUGGEST_SHOTS||shots}/p3-suggest-${why?'why':'plain'}-${width}-${theme}.png`})
      await approve(outcome).click()
+     await outcome.getByRole('button',{name:/^Approve and start/}).click()
      await expect.poll(()=>f.box.starts.length).toBe(1)
      const sent=noRequestId(f.box.starts[0])
      expect(sent.pathway).toBe('p2')
@@ -874,7 +883,7 @@ try{
  }
  // 16. A stage line that wraps in the choice never ends a row with a "›": each sits before its chip, on the chip's row.
  {
-  const LONG=pathway('p9','Long release',[st('plan'),st('code'),st('custom',{name:'Security audit of every endpoint',prompt:'Audit.'}),st('review'),st('test'),st('custom',{name:'Write the release notes',prompt:'Notes.'}),st('pr'),st('babysit'),st('merge')])
+  const LONG=pathway('p9','Long release',[st('plan'),st('code'),st('custom',{name:'Security audit of every endpoint',prompt:'Audit.'}),st('review'),st('test'),st('custom',{name:'Write the release notes and check upgrade instructions for existing installations',prompt:'Notes.'}),st('pr'),st('babysit'),st('merge')])
   for(const width of [1280,390]){
    const {f,w,page}=await open(width,'light',{pathways:[LONG,...PATHWAYS]})
    try{

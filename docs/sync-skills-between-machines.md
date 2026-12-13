@@ -39,7 +39,7 @@ does not change Active or Archived status, move an existing pin to a new version
 a machine. Library items without saved files are not available to select.
 
 Open **Machines → Review skills on this machine → Core preview** to see whether each version
-matches the last complete shared-folder scan, could be added, or needs review. Skills outside Core
+matches the last complete shared-folder scan, could be added or updated, or needs review. Skills outside Core
 stay as they are. Under a machine's **Core preview**, select up to eight missing skills and
 confirm once. Every choice shows its exact revision and destination. The
 machine needs a current Linux or macOS connector, local skill writes
@@ -47,6 +47,12 @@ enabled, and a recent complete scan. Reet checks each destination again
 before adding files; an occupied path is skipped without blocking the rest.
 The review shows the latest batch and an outcome for every requested skill.
 Skills that match, need review, or are outside Core stay out of the batch.
+If a pinned version changed and the installed files still match Reet's last
+confirmed install, choose **Review update**. Compare both revisions and confirm
+for that one machine, or choose **Keep local** to leave it alone. A compatible
+connector checks the local files again and keeps the old folder on the
+destination before installing the new revision. If no receipt arrives, check
+both the live folder and the backup location shown in the machine review.
 No automatic updates or removals are scheduled.
 
 ## Review skills found on a machine

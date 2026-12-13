@@ -19,9 +19,8 @@ var revisionToken = regexp.MustCompile(`[a-f0-9]{32}`)
 //
 //   - a bundle's head, which is what the skill currently is;
 //   - a revision bound as a written or captured sync source, or pinned in Core;
-//   - a revision pinned to a machine, or recorded in an install receipt. Both are
-//     foreign keys that cascade, so deleting the revision would silently delete
-//     the pin or receipt too;
+//   - the last confirmed Core install on a machine, needed to verify its files
+//     against the next pin even after the previous revision leaves Core;
 //   - a revision named by a saved sync plan, or by the plan of a job that has not
 //     finished. The agent downloads exactly that revision by ID.
 //
@@ -73,6 +72,7 @@ func livePrivateRevisions(tx *sql.Tx, uid int64, heads bool) (map[string]bool, e
 		`SELECT revision_id FROM hosted_sync_sources WHERE user_id=?`,
 		`SELECT revision_id FROM sync_private_sources WHERE user_id=?`,
 		`SELECT json_extract(m.value,'$.revision') FROM skill_core_sets c,json_each(c.members) m WHERE c.user_id=?`,
+		`SELECT revision FROM skill_core_installs WHERE user_id=?`,
 	} {
 		if err := ids(query); err != nil {
 			return nil, err

@@ -98,12 +98,16 @@ func placeCoreAdd(c agentConfig, config string, grant *store.CoreAddGrant, appro
 		return "blocked"
 	}
 	defer home.Close()
-	agents, err := mkdirCoreParent(home, ".agents")
+	openParent := mkdirCoreParent
+	if grant.FromDigest != "" {
+		openParent = openCoreParent
+	}
+	agents, err := openParent(home, ".agents")
 	if err != nil {
 		return "blocked"
 	}
 	defer agents.Close()
-	shared, err := mkdirCoreParent(agents, "skills")
+	shared, err := openParent(agents, "skills")
 	if err != nil {
 		return "blocked"
 	}
@@ -123,6 +127,9 @@ func placeCoreAdd(c agentConfig, config string, grant *store.CoreAddGrant, appro
 	}
 	if !owned() {
 		return "blocked"
+	}
+	if grant.FromDigest != "" {
+		return placeCoreUpdate(root, shared, grant, func() bool { return approved() && owned() }, owned)
 	}
 	vacant := func() error {
 		rows, err := fs.ReadDir(shared.FS(), ".")
@@ -163,13 +170,17 @@ func placeCoreAdd(c agentConfig, config string, grant *store.CoreAddGrant, appro
 
 // Bind a real directory to an already checked parent before creating children.
 func mkdirCoreParent(root *os.Root, name string) (*os.Root, error) {
-	info, err := root.Lstat(name)
+	_, err := root.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
 		if err := root.Mkdir(name, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 			return nil, err
 		}
-		info, err = root.Lstat(name)
 	}
+	return openCoreParent(root, name)
+}
+
+func openCoreParent(root *os.Root, name string) (*os.Root, error) {
+	info, err := root.Lstat(name)
 	if err != nil || !info.IsDir() {
 		return nil, errCoreAddBlocked
 	}

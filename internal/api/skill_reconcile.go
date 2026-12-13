@@ -198,7 +198,7 @@ func (s *server) pollSkillsAgent(w http.ResponseWriter, r *http.Request, a store
 	}
 	reply := map[string]any{"agent": wireAgent}
 	if r.Header.Get("X-Reet-Core-Add") == "1" && !a.Paused && a.SkillPolicy == store.SkillPolicyCore && a.SkillsProtocol == store.CurrentSkillsProtocol {
-		if id, err := s.st.NextCoreAddFor(uid, a.ID, time.Now()); err == nil && id != "" {
+		if id, err := s.st.NextCoreAddFor(uid, a.ID, time.Now(), r.Header.Get("X-Reet-Core-Update") == "1"); err == nil && id != "" {
 			reply["coreAdd"] = id
 		}
 	}

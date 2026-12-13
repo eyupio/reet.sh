@@ -9,5 +9,9 @@ func renameExclSystem(src, dest string) error {
 }
 
 func renameRecoveryAt(fd int, src, dest string) error {
-	return unix.Renameat2(fd, src, fd, dest, unix.RENAME_NOREPLACE)
+	return renameRecoveryBetween(fd, src, fd, dest)
+}
+
+func renameRecoveryBetween(from int, src string, to int, dest string) error {
+	return unix.Renameat2(from, src, to, dest, unix.RENAME_NOREPLACE)
 }

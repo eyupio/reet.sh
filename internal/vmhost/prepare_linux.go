@@ -50,6 +50,10 @@ func (h *Host) Prepare(ctx context.Context, o PrepareOptions) error {
 	if o.Timeout == 0 {
 		o.Timeout = 30 * time.Minute
 	}
+	// Known now, so said now: not after the download and the build.
+	if err := h.handPlaced(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
 		return err
 	}
@@ -163,7 +167,7 @@ func (h *Host) Prepare(ctx context.Context, o PrepareOptions) error {
 	}
 	defer unlock()
 	if err := h.setTemplate(disk); err != nil {
-		return err
+		return notMade(strings.TrimSuffix(err.Error(), "."))
 	}
 	return os.RemoveAll(dir)
 }

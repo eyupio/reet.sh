@@ -26,7 +26,8 @@ What changed.
   or stopped, keeps its base when the template is replaced; a base goes when no VM uses it. A template that was put
   there by hand is replaced only when no VM was made from it, and the command names the VMs to destroy first.
 - A VM grows its root to its own disk when it starts (`reet-grow.service` in the template), so a larger disk limit
-  set after the template was made is used.
+  set after the template was made is used. A limit lowered below the template's own disk refuses a new VM, with the
+  limit to set, where `qemu-img` would have made the smaller disk without a word.
 - `reet agent vm status` says when the template was made. `reet agent lock --end-sessions` also ends a build VM.
 
 Decided on the way, and open to being changed.
@@ -39,12 +40,25 @@ Decided on the way, and open to being changed.
 - The build VM is not listed by `status` and not counted against the limit on VMs.
 - "made" in `status` is the template file's own time, so for a template put there by hand it is that file's.
 
+Found by a review of the whole branch, and fixed with a test each.
+
+- A template put there by hand as a link, not a file, was replaced under the VMs made from it, whose disks name the
+  template's own path. The refusal now covers both.
+- That refusal came only after the download and the whole build, and left the build's files behind. It is now made
+  before anything starts, and a template that cannot be put in place at the end is a failed prepare like any other.
+- No test failed when a failed or cut-short prepare left its build VM running. The tests now read the stand-ins' own
+  PIDs, and fail with the clean-up taken out.
+- A disk limit lowered after the template was made gave new VMs a disk smaller than the template's filesystem.
+- Clearing earlier templates removed any `template-*.qcow2`, so a file of the owner's named that way would have gone.
+  Only names reet gives are removed now.
+
 Checked. Unit tests with stand-in programs, with the race detector: the disc read back by a reader written for the
-test and by `isoinfo`; a download with the wrong content, a wrong size and a server error, each leaving nothing; the
-arguments `qemu-img` and QEMU get; a guest that fails a step, one that powers off without saying it is done, a
-cancelled prepare and one past its time, each leaving the old template and only the console; a second prepare while
-one runs; what an earlier run left; a new template with a running and a stopped VM; a hand-placed template in use;
-each refusal of the command, with nothing fetched. `go vet ./...`; `gofmt`; the packages build for macOS.
+test and by `isoinfo`; a download with the wrong content and a server error, each leaving nothing; the arguments
+`qemu-img` and QEMU get; a guest that fails a step, one that powers off without saying it is done, a cancelled
+prepare and one past its time, each leaving the old template, nothing running and nothing but the console; a second
+prepare while one runs; what an earlier run left; a new template with a running and a stopped VM; a hand-placed
+template in use, file or link; each refusal of the command, with nothing fetched. `go vet ./...`; `gofmt`; the
+packages build for macOS.
 
 A real guest, once, without KVM (`TestDeviceATemplateIsPreparedAndAVMBootsFromIt`, software emulation, as root in a
 container, no packages): the template was made in 2 minutes 20 seconds; the guest said `installed reet dev
@@ -55,7 +69,8 @@ container, no packages): the template was made in 2 minutes 20 seconds; the gues
 Not checked. Nothing here was run with KVM. No guest here installed a package or Claude Code: this container has no
 network a guest may use, so `apt-get`, the GitHub CLI and Claude Code's installer in the build VM are unproven by this
 change (the spike did each by hand on a real machine). The download of the stock image from its real address was not
-run from the command; the file used here is the same build, with the same checksum.
+run from the command; the file used here is the same build, with the same checksum. Whether a guest resolves names
+on a host whose only resolver is a loopback stub was not tried (the spike's host resolved).
 
 For the owner, on a machine with KVM (not run in CI): `reet agent vm prepare --agent claude`, then
 `reet agent vm status` (it should say `Can host VMs: yes` and `Template: made` with the time), `reet agent vm on`,
@@ -69,6 +84,19 @@ is the vendor's own script, at the vendor's address, run in the guest and never 
 `prepare` has checked does not stop that prepare (a lock with `--end-sessions` does). The build VM gets the machine's
 CPU and memory limits and is not counted against the limit on VMs. The 30-minute limit is fixed. What MICRO-VM-1
 left still stands.
+
+From the review, left, each before the plan named. Before a sign-in reaches a VM: `--image` is not checked for a
+backing file, so an image made for it could carry a file of the host's into the template; every VM from one template
+has the SSH host keys made in the build VM (nothing reaches a VM's SSH yet). Before the controller shows a machine's
+VMs: a build VM whose command was killed outright runs on unseen until the next prepare or a lock that ends
+sessions, and `status` has no line for a prepare under way. Smaller: a lock that ends sessions in the seconds
+between the guest's `done` and its power-off still makes a template; a finished build is thrown away when the
+machine's VMs stay busy for 15 seconds; a failed prepare removes QEMU's own log with the rest; two prepares started
+together share one download file; nothing removes an earlier `image-*.img` once the pinned image changes; the
+fetch line does not say how large the download is; `apt-get` does not wait for a lock; a failed Claude Code install
+reads as "setup script 1"; a home directory with a comma in its path breaks QEMU's arguments; the seed test's
+"one name twice" case passes for another reason; a passt left by a VM whose QEMU died is not ended when its kept
+disk starts again (the real passt ends with its peer).
 
 Next. The later plans, in order: sign-ins handed to a VM over its channel; the capability report and the
 controller's "make a VM" operation; enrolling a VM as a child of its host; ending, keeping and showing VMs.

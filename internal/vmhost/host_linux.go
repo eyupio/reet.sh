@@ -3,13 +3,16 @@ package vmhost
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -125,13 +128,16 @@ func (h *Host) inUse() map[string][]string {
 	return used
 }
 
+var datedRE = regexp.MustCompile(`^template-\d+\.qcow2$`)
+
 // sweepBases removes each earlier template that no VM stands on any more.
 // The caller holds the lock.
 func (h *Host) sweepBases() {
 	dated, _ := filepath.Glob(filepath.Join(h.Dir, "template-*.qcow2"))
 	used, current := h.inUse(), h.base()
 	for _, file := range dated {
-		if file != current && len(used[file]) == 0 {
+		// Only names reet gives: a template-backup.qcow2 is the owner's own.
+		if datedRE.MatchString(filepath.Base(file)) && file != current && len(used[file]) == 0 {
 			os.Remove(file)
 		}
 	}
@@ -140,15 +146,10 @@ func (h *Host) sweepBases() {
 // setTemplate makes disk the machine's template. VMs made before keep the
 // base they stand on. The caller holds the lock.
 func (h *Host) setTemplate(disk string) error {
-	link := h.Template()
-	if info, err := os.Lstat(link); err == nil && info.Mode()&os.ModeSymlink == 0 {
-		// A plain file put there by hand: its VMs' disks name this very path.
-		if names := h.inUse()[link]; len(names) > 0 {
-			sort.Strings(names)
-			return fmt.Errorf("These VMs were made from a template put there by hand and would lose it: %s. Destroy them first.",
-				strings.Join(names, ", "))
-		}
+	if err := h.handPlaced(); err != nil {
+		return err
 	}
+	link := h.Template()
 	dated := fmt.Sprintf("template-%d.qcow2", time.Now().UnixNano())
 	if err := os.Chmod(disk, 0o400); err != nil {
 		return err
@@ -159,14 +160,44 @@ func (h *Host) setTemplate(disk string) error {
 	// Made under another name and moved over, so there is never a moment
 	// with no template.
 	os.Remove(link + ".new")
-	if err := os.Symlink(dated, link+".new"); err != nil {
-		return err
+	err := os.Symlink(dated, link+".new")
+	if err == nil {
+		err = os.Rename(link+".new", link)
 	}
-	if err := os.Rename(link+".new", link); err != nil {
+	if err != nil {
+		os.Remove(filepath.Join(h.Dir, dated)) // no template names it, and nothing else would
 		return err
 	}
 	h.sweepBases()
 	return nil
+}
+
+// handPlaced refuses a new template while a VM's disk names the template's
+// own path, as every VM made before templates were links does, whether a
+// file or a link was put there: that path is about to hold another disk.
+func (h *Host) handPlaced() error {
+	names := h.inUse()[h.Template()]
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+	return fmt.Errorf("These VMs were made from a template put there by hand and would lose it: %s. Destroy them first.",
+		strings.Join(names, ", "))
+}
+
+// virtualGiB is the size a qcow2 file says its disk is, rounded up, or zero
+// for a file that is no qcow2.
+func virtualGiB(path string) int {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	header := make([]byte, 32)
+	if _, err := io.ReadFull(f, header); err != nil || string(header[:4]) != "QFI\xfb" {
+		return 0
+	}
+	return int((binary.BigEndian.Uint64(header[24:]) + 1<<30 - 1) >> 30)
 }
 
 // lock keeps two starts from both taking the last place, or the same name.
@@ -227,6 +258,12 @@ func (h *Host) Start(name string) (VM, error) {
 	base, made := h.base(), false
 	switch info, err := os.Lstat(dir); {
 	case errors.Is(err, os.ErrNotExist):
+		// qemu-img would make the smaller disk without a word, and the guest
+		// would find its filesystem cut short.
+		if needs := virtualGiB(base); needs > limits.DiskGiB {
+			return VM{}, fmt.Errorf("The template's disk is %d GiB and a VM's disk on this machine may be %d GiB at most. "+
+				"Raise the limit with reet agent vm limits --disk-gib %d, or make the template again.", needs, limits.DiskGiB, needs)
+		}
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			return VM{}, err
 		}

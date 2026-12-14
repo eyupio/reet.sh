@@ -36,24 +36,11 @@ func TestPrepareMakesTheTemplate(t *testing.T) {
 	o.Setup = [][]byte{[]byte("#!/bin/bash\necho one\n"), []byte("echo two\n")}
 	build := filepath.Join(h.Dir, ".prepare")
 	seed := filepath.Join(build, "seed.iso")
-	// The disc is gone once the template is made, so read it while QEMU "runs".
-	var names []string
-	var files map[string][]byte
-	read := make(chan struct{})
-	go func() {
-		defer close(read)
-		for range 100 {
-			if _, err := os.Stat(filepath.Join(build, "vm.json")); err == nil {
-				_, names, files = readSeed(t, seed)
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-	}()
 	if err := h.Prepare(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	<-read
+	// The disc is gone with the build directory; the QEMU stand-in kept a copy.
+	_, names, files := readSeed(t, filepath.Join(bin, "seed.iso"))
 	disk := filepath.Join(build, "disk.qcow2")
 	if got, want := strings.TrimSpace(args(t, bin, "qemu-img")), "convert -O qcow2 "+o.Image+" "+disk+"\nresize -q "+disk+" 20G"; got != want {
 		t.Errorf("qemu-img ran with\n%s\nwant\n%s", got, want)
@@ -88,7 +75,7 @@ func TestPrepareMakesTheTemplate(t *testing.T) {
 }
 
 func TestPrepareFailsWhenTheGuestDoesNotSayDone(t *testing.T) {
-	h, _ := standIns(t)
+	h, bin := standIns(t)
 	for console, why := range map[string]string{
 		"REET-PREPARE: installed reet dev\nREET-PREPARE: failed: installing tmux git": "the guest failed at installing tmux git",
 		"the kernel panicked": "the guest shut down before it was done",
@@ -109,11 +96,12 @@ func TestPrepareFailsWhenTheGuestDoesNotSayDone(t *testing.T) {
 		if left := entries(t, filepath.Join(h.Dir, ".prepare")); len(left) != 1 {
 			t.Fatalf("left in the build directory: %v", left)
 		}
+		standInsGone(t, bin, why)
 	}
 }
 
 func TestPrepareStopsWhenItIsCutShort(t *testing.T) {
-	h, _ := standIns(t)
+	h, bin := standIns(t)
 	for name, cut := range map[string]func(*PrepareOptions) (context.Context, string){
 		"cancelled": func(*PrepareOptions) (context.Context, string) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -135,10 +123,10 @@ func TestPrepareStopsWhenItIsCutShort(t *testing.T) {
 		if took := time.Since(began); took > 3*time.Second {
 			t.Errorf("%s: it took %s to stop", name, took)
 		}
-		var r record
-		b, _ := os.ReadFile(filepath.Join(h.Dir, ".prepare", "vm.json"))
-		if json.Unmarshal(b, &r); r.QEMUPid != 0 && (!gone(r.QEMUPid, r.QEMUStart) || !gone(r.PasstPid, r.PasstStart)) {
-			t.Fatalf("%s: the build VM was left running", name)
+		standInsGone(t, bin, name)
+		// The stand-in writes no console; a real QEMU's would be all that is left.
+		if left := entries(t, filepath.Join(h.Dir, ".prepare")); len(left) != 0 {
+			t.Fatalf("%s: left in the build directory: %v", name, left)
 		}
 		if b, _ := os.ReadFile(h.Template()); string(b) != "template" {
 			t.Fatalf("%s: the earlier template now reads %q", name, b)
@@ -266,4 +254,49 @@ func TestPrepareUserDataSaysWhatTheGuestDoes(t *testing.T) {
 			t.Fatalf("a line of the script would end its block: %q", line)
 		}
 	}
+}
+
+// The refusal is known before anything is fetched or booted, so it comes then.
+func TestPrepareOverAHandPlacedTemplateInUseIsRefusedBeforeItStarts(t *testing.T) {
+	h, bin := standIns(t)
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	before := args(t, bin, "qemu-img")
+	t.Setenv("STANDIN_CONSOLE", goodConsole)
+	err := h.Prepare(context.Background(), preparing(t, &bytes.Buffer{}))
+	want := "These VMs were made from a template put there by hand and would lose it: a. Destroy them first."
+	if err == nil || err.Error() != want {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if after := args(t, bin, "qemu-img"); after != before {
+		t.Fatalf("a disk was made for a prepare that could not end well:\n%s", after)
+	}
+	if _, err := os.Lstat(filepath.Join(h.Dir, ".prepare")); !os.IsNotExist(err) {
+		t.Fatalf("the refused prepare left a build directory: %v", err)
+	}
+}
+
+// A template that cannot be put in place at the very end is a failed prepare
+// like any other: the owner is told, and only the console stays.
+func TestPrepareThatCannotPlaceItsTemplateLeavesOnlyTheConsole(t *testing.T) {
+	h, bin := standIns(t)
+	// Something in the way of the link's new name that cannot be moved aside.
+	if err := os.MkdirAll(filepath.Join(h.Template()+".new", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("STANDIN_CONSOLE", goodConsole)
+	err := h.Prepare(context.Background(), preparing(t, &bytes.Buffer{}))
+	kept := filepath.Join(h.Dir, ".prepare", "console.log")
+	if err == nil || !strings.HasPrefix(err.Error(), "The template was not made: ") ||
+		!strings.HasSuffix(err.Error(), ". The guest's console is at "+kept+".") || strings.Contains(err.Error(), "..") {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if left := entries(t, filepath.Join(h.Dir, ".prepare")); len(left) != 1 {
+		t.Fatalf("left in the build directory: %v", left)
+	}
+	if b, _ := os.ReadFile(h.Template()); string(b) != "template" {
+		t.Fatalf("the earlier template now reads %q", b)
+	}
+	standInsGone(t, bin, "a template that could not be placed")
 }

@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -309,5 +310,26 @@ func TestAVMIsNotGivenAnUpdateJob(t *testing.T) {
 	}
 	if _, err := st.QueueAgentUpdate(uid, host.ID, "latest"); err != nil {
 		t.Fatalf("its host's update: %v", err)
+	}
+}
+
+// What cuts live connections after a removal works from this list, not from a
+// list read before it: a VM enrolled in between is in this one.
+func TestRemovingAHostNamesEveryRecordItRemoved(t *testing.T) {
+	st, uid, host, future := vmHostMachine(t)
+	vm, _ := enrolVM(t, st, uid, host, "vm-1", future)
+	if removed, err := st.RevokeSyncAgent(uid+1, host.ID); err != nil || len(removed) != 0 {
+		t.Fatalf("another account's removal: %v %v", removed, err)
+	}
+	removed, err := st.RevokeSyncAgent(uid, host.ID)
+	if err != nil || len(removed) != 2 || !slices.Contains(removed, host.ID) || !slices.Contains(removed, vm.ID) {
+		t.Fatalf("revoking the host removed %v (%v), want it and its VM", removed, err)
+	}
+
+	st, uid, host, future = vmHostMachine(t)
+	vm, _ = enrolVM(t, st, uid, host, "vm-1", future)
+	removed, err = st.ForgetMachineFor(uid, "studio")
+	if err != nil || len(removed) != 2 || !slices.Contains(removed, host.ID) || !slices.Contains(removed, vm.ID) {
+		t.Fatalf("forgetting the host removed %v (%v), want it and its VM", removed, err)
 	}
 }

@@ -208,7 +208,7 @@ func TestForgetMachineEndsItsEnrolment(t *testing.T) {
 	s, uid, a, c := terminalFixture(t)
 	sess := createTerminal(t, s, uid, a, c)
 	d := mustDesk(t, s, uid, Desk{Name: "A", Doc: deskDoc(a.ID, sess.ID)})
-	if err := s.ForgetMachineFor(uid, "laptop"); err != nil {
+	if _, err := s.ForgetMachineFor(uid, "laptop"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.DeskFor(uid, d.ID)

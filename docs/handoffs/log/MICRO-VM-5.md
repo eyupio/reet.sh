@@ -81,7 +81,10 @@ Known and left.
   them as it treats every machine there.
 - A VM's capabilities are stored as it sends them, a report of hosting VMs included; the child code route is what
   stops nesting.
-- A VM's name is checked against enrolled machines, not against other names of a machine (aliases).
+- The automatic review of the pull request found that a VM enrolled between a removal's reading of the host's VMs
+  and the removal itself kept its live connection. `RevokeSyncAgent` and `ForgetMachineFor` now return the ids they
+  deleted and both handlers cut those (`TestRemovingAHostNamesEveryRecordItRemoved`). Forgetting a machine still
+  reads its VMs first, only to ask their sessions to end; a VM enrolled in that moment has none worth asking.
 - Destroying a VM and keeping its record as gone is the "ending one" slice; today removing a VM's record deletes
   its sessions as removing any machine does.
 

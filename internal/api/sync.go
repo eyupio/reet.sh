@@ -136,12 +136,14 @@ func (s *server) forgetMachine(w http.ResponseWriter, r *http.Request) {
 	s.endMachineSessions(r.Context(), uid, ids)
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
-	if err := s.st.ForgetMachineFor(uid, host); err != nil {
+	removed, err := s.st.ForgetMachineFor(uid, host)
+	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if s.terminals != nil {
-		for _, id := range ids {
+		// What the removal itself deleted, so a VM enrolled since the list above was read is cut too.
+		for _, id := range removed {
 			s.terminals.Revoke(uid, id)
 		}
 	}

@@ -184,19 +184,22 @@ func (s *Store) MergeMachinesFor(userID int64, from, to string) error {
 	})
 }
 
-func (s *Store) ForgetMachineFor(userID int64, host string) error {
-	host, err := s.ResolveMachineHostFor(userID, host)
+// ForgetMachineFor removes a machine everywhere and names the enrolments that
+// went with it, its VMs' included, so their live connections can be cut.
+func (s *Store) ForgetMachineFor(userID int64, host string) (removed []string, err error) {
+	host, err = s.ResolveMachineHostFor(userID, host)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !validMachineName(host) {
-		return ErrMachineName
+		return nil, ErrMachineName
 	}
 	// Retain aliases so a future scan cannot resurrect duplicate names.
 	// Removing a machine removes it everywhere: what it listed and its
 	// enrolment, so it leaves Sync and Usage too and cannot come back
 	// without being enrolled again.
-	return s.withTx(func(tx *sql.Tx) error {
+	err = s.withTx(func(tx *sql.Tx) error {
+		removed = nil
 		if _, err := tx.Exec(`DELETE FROM environments WHERE user_id=? AND host=? COLLATE NOCASE`, userID, host); err != nil {
 			return fmt.Errorf("forget machine: %w", err)
 		}
@@ -212,11 +215,17 @@ func (s *Store) ForgetMachineFor(userID int64, host string) error {
 		ids, err := machineAgentIDs(tx, userID, host)
 		for _, id := range ids {
 			if err == nil {
-				err = revokeSyncAgentTx(tx, userID, id)
+				var gone []string
+				gone, err = revokeSyncAgentTx(tx, userID, id)
+				removed = append(removed, gone...)
 			}
 		}
 		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return removed, nil
 }
 
 // MachineAgentIDsFor names the enrolments ForgetMachineFor would end, aliases resolved.

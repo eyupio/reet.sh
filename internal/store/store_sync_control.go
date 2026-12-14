@@ -311,41 +311,64 @@ func (s *Store) ControlSyncAgent(uid int64, id, action string) error {
 		_, err := s.db.Exec(`UPDATE sync_agents SET auto_update=? WHERE id=? AND user_id=?`, action == "auto-update-on", id, uid)
 		return err
 	case "revoke":
-		return s.withTx(func(tx *sql.Tx) error { return revokeSyncAgentTx(tx, uid, id) })
+		_, err := s.RevokeSyncAgent(uid, id)
+		return err
 	}
 	return errors.New("unknown machine action")
+}
+
+// RevokeSyncAgent ends a machine's enrolment and names every record that went
+// with it, its VMs included, so their live connections can be cut. A list read
+// before the removal would miss a VM enrolled in between.
+func (s *Store) RevokeSyncAgent(uid int64, id string) (removed []string, err error) {
+	err = s.withTx(func(tx *sql.Tx) error {
+		removed, err = revokeSyncAgentTx(tx, uid, id)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return removed, nil
 }
 
 // revokeSyncAgentTx ends one machine's enrolment. Revoking deletes the
 // machine's jobs; an install waiting among them is cancelled first so its
 // skill leaves the saved set. Its terminal sessions go with it (by cascade),
 // so no desk pane may name one, and what it reported for desk panes goes too.
-func revokeSyncAgentTx(tx *sql.Tx, uid int64, id string) error {
+//
+// It returns the ids of the records it deleted: the machine's and its VMs'.
+func revokeSyncAgentTx(tx *sql.Tx, uid int64, id string) ([]string, error) {
 	// A host's VMs go with it, and so do the codes it asked for and no VM spent.
-	vms, err := vmIDsTx(tx, uid, id)
+	removed, err := vmIDsTx(tx, uid, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, vm := range vms {
-		if err := revokeSyncAgentTx(tx, uid, vm); err != nil {
-			return err
+	for _, vm := range removed {
+		if _, err := revokeSyncAgentTx(tx, uid, vm); err != nil {
+			return nil, err
 		}
 	}
 	if _, err := tx.Exec(`DELETE FROM enrol_codes WHERE user_id=? AND parent_agent_id=? AND used_at=0`, uid, id); err != nil {
-		return err
+		return nil, err
 	}
 	if err := endSyncJobsTx(tx, "cancelled", "Machine enrollment revoked.", `j.agent_id=? AND j.user_id=? AND j.status IN ('queued','running','awaiting-approval')`, id, uid); err != nil {
-		return err
+		return nil, err
 	}
 	if err := clearDeskSessionsForAgentTx(tx, uid, id); err != nil {
-		return err
+		return nil, err
 	}
 	// The transcripts of the machine's sessions go with it; usage rows stay as they are.
 	if _, err := tx.Exec(`DELETE FROM terminal_chat_events WHERE user_id=? AND session_id IN (SELECT id FROM terminal_sessions WHERE user_id=? AND agent_id=?)`, uid, uid, id); err != nil {
-		return err
+		return nil, err
 	}
-	_, err = tx.Exec(`DELETE FROM sync_agents WHERE id=? AND user_id=?`, id, uid)
-	return err
+	res, err := tx.Exec(`DELETE FROM sync_agents WHERE id=? AND user_id=?`, id, uid)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		removed = append(removed, id)
+	}
+	return removed, nil
 }
 
 func vmIDsTx(tx *sql.Tx, uid int64, parent string) ([]string, error) {

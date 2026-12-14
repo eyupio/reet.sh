@@ -133,12 +133,16 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// A host's VMs are removed with it; their connections are cut below, as its own are.
-	var vms []store.SyncAgent
+	// A host's VMs are removed with it; their connections are cut below, as its own are. The removal names
+	// them itself, so a VM enrolled a moment before it is cut too.
+	var removed []string
+	var err error
 	if in.Action == "revoke" {
-		vms, _ = s.st.VMsOf(s.uid(r), in.ID)
+		removed, err = s.st.RevokeSyncAgent(s.uid(r), in.ID)
+	} else {
+		err = s.st.ControlSyncAgent(s.uid(r), in.ID, in.Action)
 	}
-	if err := s.st.ControlSyncAgent(s.uid(r), in.ID, in.Action); err != nil {
+	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
@@ -147,8 +151,8 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Action == "revoke" {
 		s.terminals.Revoke(s.uid(r), in.ID)
-		for _, vm := range vms {
-			s.terminals.Revoke(s.uid(r), vm.ID)
+		for _, id := range removed {
+			s.terminals.Revoke(s.uid(r), id)
 		}
 	}
 	s.syncState(w, r)

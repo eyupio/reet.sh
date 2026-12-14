@@ -1,16 +1,20 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/agentupdate"
 	"github.com/eyupio/reet.sh/internal/auth"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/syncproof"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 func (s *server) registerSyncControl(mux *http.ServeMux) {
@@ -123,6 +127,10 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	if in.Action == "destroy" {
+		s.destroyVM(w, r, in.ID)
+		return
+	}
 	// The host is read before the change, as a revoke deletes the row. An id that is not one of this
 	// account's machines changes nothing, so it leaves no record.
 	host, mine := "", false
@@ -155,6 +163,78 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 			s.terminals.Revoke(s.uid(r), id)
 		}
 	}
+	s.syncState(w, r)
+}
+
+// destroyVM has a VM's host delete it, disk and all, and then forgets it. The
+// record goes only when the host says the VM is gone: a record with no VM is
+// harmless and can be asked about again, and a VM with no record could be
+// removed by nobody from here.
+func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string) {
+	uid := s.uid(r)
+	var vm, host store.SyncAgent
+	agents, _ := s.st.SyncAgentsWithVMsFor(uid)
+	for _, a := range agents {
+		if a.ID == id {
+			vm = a
+		}
+	}
+	for _, a := range agents {
+		if vm.ParentID != "" && a.ID == vm.ParentID {
+			host = a
+		}
+	}
+	if host.ID == "" {
+		writeErr(w, 400, "Only a VM can be destroyed from here.")
+		return
+	}
+	// A VM is named NAME.HOST, and its host knows it as NAME.
+	name, _, _ := strings.Cut(vm.Host, ".")
+	byHand := " Run reet agent vm destroy " + name + " --confirm on it."
+	cannot := host.Host + " cannot destroy a VM from here: its reet is from before this, or terminal access is off on it." + byHand
+	unknown := host.Host + " did not answer in time, so " + name + " may or may not be gone. Try again."
+	offline := host.Host + " is not connected, so " + name + " cannot be destroyed from here. Connect it, or run reet agent vm destroy " + name + " --confirm on it."
+	if s.terminals == nil {
+		writeErr(w, 409, offline)
+		return
+	}
+	// Not the request's: a browser that leaves does not stop the machine, and the record must follow the VM.
+	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMEndCallTimeout)
+	defer cancel()
+	result, err := s.terminals.EndVM(ctx, uid, host.ID, terminalproto.VMEnd{Name: name})
+	sentence := ""
+	switch {
+	case errors.Is(err, terminalbroker.ErrLocked):
+		sentence = host.Host + " is locked. Unlock it on the machine first."
+	case errors.Is(err, terminalbroker.ErrVMEndUnsupported):
+		sentence = cannot
+	case errors.Is(err, terminalbroker.ErrMachineTimeout), errors.Is(err, terminalbroker.ErrMachineAnswer):
+		sentence = unknown
+	case err != nil:
+		sentence = offline
+	case result.Reason == terminalproto.VMMakeDenied:
+		sentence = cannot
+	case result.Reason == terminalproto.VMMakeBusy:
+		sentence = host.Host + " is busy with another VM. Try again in a moment."
+	case result.Reason == terminalproto.VMMakeFailed:
+		sentence = host.Host + " could not destroy " + name + ". " + result.Detail
+	case result.Reason != "":
+		sentence = unknown
+	}
+	if sentence != "" {
+		writeErr(w, 409, sentence)
+		return
+	}
+	removed, err := s.st.RevokeSyncAgent(uid, id)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	s.terminals.Revoke(uid, id)
+	for _, other := range removed {
+		s.terminals.Revoke(uid, other)
+	}
+	s.eventRequest(r, "vm-destroy", "", map[string]string{"agent": id, "vm": name, "host": host.Host})
 	s.syncState(w, r)
 }
 

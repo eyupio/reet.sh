@@ -89,18 +89,25 @@ func (f *browseAPI) addMachine(t *testing.T, host string, caps terminalproto.Cap
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := f.st.BeginRemoteConnectionFor(f.uid, agent.ID, terminalbroker.ID(), caps)
+	f.connect(t, agent.ID, caps)
+	return agent.ID
+}
+
+// connect connects an enrolled machine, which answers as the fixture says.
+func (f *browseAPI) connect(t *testing.T, agent string, caps terminalproto.Capabilities) {
+	t.Helper()
+	record, err := f.st.BeginRemoteConnectionFor(f.uid, agent, terminalbroker.ID(), caps)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var p *terminalbroker.Peer
-	p, err = f.srv.s.terminals.Connect(f.uid, agent.ID, record.Generation, true, func(ctx context.Context, m terminalproto.Message) error {
+	p, err = f.srv.s.terminals.Connect(f.uid, agent, record.Generation, true, func(ctx context.Context, m terminalproto.Message) error {
 		reply := m
 		switch op := m.Body.(type) {
 		case terminalproto.Reconcile:
 			reply.Body = terminalproto.Reconcile{Complete: true, Sessions: []terminalproto.SessionSnapshot{}}
 		case terminalproto.Browse, terminalproto.Branches, terminalproto.BranchPrunePlan, terminalproto.BranchPrune, terminalproto.BaseCheck, terminalproto.Inspect, terminalproto.RepoClone,
-			terminalproto.RepoCloneStatus, terminalproto.RepoCloneRemove, terminalproto.RepoList:
+			terminalproto.RepoCloneStatus, terminalproto.RepoCloneRemove, terminalproto.RepoList, terminalproto.VMEnd:
 			f.mu.Lock()
 			f.asked = append(f.asked, op)
 			answer := f.answer
@@ -133,8 +140,7 @@ func (f *browseAPI) addMachine(t *testing.T, host string, caps terminalproto.Cap
 	if err = p.Synchronize(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	f.peers[agent.ID] = p
-	return agent.ID
+	f.peers[agent] = p
 }
 
 func (f *browseAPI) answering(fn func(terminalproto.Body) terminalproto.Body) {

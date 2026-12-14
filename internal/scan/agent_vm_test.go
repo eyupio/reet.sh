@@ -14,9 +14,11 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
@@ -679,4 +681,151 @@ func TestAgentVMTakeSignInsWritesThemForTheGuestsUser(t *testing.T) {
 	if out, err := take(filepath.Join(t.TempDir(), "no-port"), "--wait", "200ms"); err == nil || out != "" {
 		t.Fatalf("no port at all: %q %v", out, err)
 	}
+}
+
+// reported waits for the report's first check, which runs apart from the read.
+func reported(t *testing.T, report func() *terminalproto.VMHost) *terminalproto.VMHost {
+	t.Helper()
+	for range 400 {
+		if r := report(); r != nil {
+			return r
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("no report")
+	return nil
+}
+
+func TestTheVMReportSaysWhatStatusSays(t *testing.T) {
+	config, h := vmMachine(t, "passt is not installed.", "There is no template yet.")
+	report := vmHostReport(config)
+	if r := report(); r != nil {
+		t.Fatalf("a machine with VMs off reports %+v", r)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if r := report(); r != nil {
+		t.Fatalf("a machine with VMs off reports %+v", r)
+	}
+	vmOK(t, config, "on")
+	vmOK(t, config, "limits", "--cpus", "4", "--vms", "3")
+	for _, name := range []string{"B_TOKEN", "A_KEY"} {
+		typed(t, "hidden-value")
+		vmOK(t, config, "signin", "set", name)
+	}
+	r := reported(t, report)
+	if !reflect.DeepEqual(r.Missing, []string{"passt is not installed.", "There is no template yet."}) || !reflect.DeepEqual(r.SignIns, []string{"A_KEY", "B_TOKEN"}) {
+		t.Fatalf("the report: %+v", r)
+	}
+	if r.MaxVMs != 3 || r.CPUs != 4 || r.MemoryMiB != 4096 || r.DiskGiB != 20 || r.TemplateAt != 0 || !r.Valid() {
+		t.Fatalf("the report: %+v", r)
+	}
+	if b, _ := json.Marshal(r); strings.Contains(string(b), "hidden-value") {
+		t.Fatalf("the report holds a value: %s", b)
+	}
+	// Settings are read at each call; the template's time is its file's.
+	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.Template(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	made := time.Unix(1795000000, 0)
+	if err := os.Chtimes(h.Template(), made, made); err != nil {
+		t.Fatal(err)
+	}
+	vmOK(t, config, "signin", "remove", "B_TOKEN")
+	if r := reported(t, report); r.TemplateAt != 1795000000 || !reflect.DeepEqual(r.SignIns, []string{"A_KEY"}) {
+		t.Fatalf("after a template and a removal: %+v", r)
+	}
+	vmOK(t, config, "off")
+	if r := report(); r != nil {
+		t.Fatalf("VMs turned off: %+v", r)
+	}
+}
+
+// The check resolves the controller's name, which can take seconds; the
+// machine's other switches are read in the same loop and must not wait.
+func TestTheVMReportDoesNotWaitForItsCheck(t *testing.T) {
+	config, _ := vmMachine(t)
+	vmOK(t, config, "on")
+	release := make(chan struct{})
+	var checks atomic.Int64
+	vmCheck = func(*vmhost.Host, agentConfig, bool) []string {
+		checks.Add(1)
+		<-release
+		return []string{"qemu-img is not installed."}
+	}
+	report := vmHostReport(config)
+	began := time.Now()
+	for range 3 {
+		if r := report(); r != nil {
+			t.Fatalf("a report before its check answered: %+v", r)
+		}
+	}
+	if took := time.Since(began); took > 500*time.Millisecond {
+		t.Fatalf("the report waited %s for its check", took)
+	}
+	close(release)
+	if r := reported(t, report); len(r.Missing) != 1 || r.Missing[0] != "qemu-img is not installed." {
+		t.Fatalf("after the check: %+v", r)
+	}
+	if checks.Load() != 1 {
+		t.Fatalf("%d checks ran for one answer", checks.Load())
+	}
+}
+
+// An answer from before VMs were turned off says nothing about the machine
+// they are turned on again on.
+func TestTheVMReportForgetsItsAnswerWhileVMsAreOff(t *testing.T) {
+	config, _ := vmMachine(t, "passt is not installed.")
+	vmOK(t, config, "on")
+	report := vmHostReport(config)
+	if r := reported(t, report); len(r.Missing) != 1 {
+		t.Fatalf("the first report: %+v", r)
+	}
+	vmOK(t, config, "off")
+	if r := report(); r != nil {
+		t.Fatalf("VMs turned off: %+v", r)
+	}
+	vmOK(t, config, "on")
+	release := make(chan struct{})
+	vmCheck = func(*vmhost.Host, agentConfig, bool) []string { <-release; return nil }
+	for range 3 {
+		if r := report(); r != nil {
+			t.Fatalf("an answer from before VMs were off: %+v", r)
+		}
+	}
+	close(release)
+	if r := reported(t, report); len(r.Missing) != 0 {
+		t.Fatalf("after the new check: %+v", r)
+	}
+}
+
+// A template made while an answer is kept is checked at once: the report
+// never holds a template's time beside "there is no template".
+func TestTheVMReportChecksAgainWhenTheTemplateChanges(t *testing.T) {
+	config, h := vmMachine(t, "There is no template yet.")
+	vmOK(t, config, "on")
+	report := vmHostReport(config)
+	if r := reported(t, report); len(r.Missing) != 1 || r.TemplateAt != 0 {
+		t.Fatalf("the first report: %+v", r)
+	}
+	vmCheck = func(*vmhost.Host, agentConfig, bool) []string { return nil }
+	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.Template(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 400 {
+		r := report()
+		if r != nil && r.TemplateAt != 0 && len(r.Missing) != 0 {
+			t.Fatalf("a template's time beside a missing template: %+v", r)
+		}
+		if r != nil && r.TemplateAt != 0 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("no report of the new template")
 }

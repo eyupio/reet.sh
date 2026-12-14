@@ -14,10 +14,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/clientconfig"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
@@ -78,6 +80,73 @@ var vmCheck = func(h *vmhost.Host, c agentConfig, needTemplate bool) []string {
 		e.Stat = func(string) (os.FileInfo, error) { return nil, nil }
 	}
 	return vmhost.Check(e)
+}
+
+// vmCheckEvery is how long the report below keeps one check's answer.
+var vmCheckEvery = time.Minute
+
+// vmHostReport is what this machine tells its controller about hosting VMs:
+// what reet agent vm status says, with the names of its sign-ins and never a
+// value. Nothing while VMs are off. Settings are read at each call. The check
+// resolves the controller's name, which can take seconds, and the caller also
+// reads the machine's lock: so the check runs apart, one at a time, and until
+// it has answered there is no report. An answer is kept for vmCheckEvery, and
+// forgotten when VMs are turned off or the template changes.
+func vmHostReport(config string) func() *terminalproto.VMHost {
+	var (
+		mu       sync.Mutex
+		missing  []string
+		checked  time.Time
+		template int64 // the template's time when the kept answer was asked for
+		checking bool
+	)
+	forget := func() {
+		mu.Lock()
+		checked = time.Time{}
+		mu.Unlock()
+	}
+	return func() *terminalproto.VMHost {
+		c, err := loadAgentConfig(config)
+		if err != nil || c.VMs == nil || !c.VMs.On {
+			forget()
+			return nil
+		}
+		h, err := vmHostFor(c)
+		if err != nil {
+			forget()
+			return nil
+		}
+		var made int64
+		if info, err := os.Stat(h.Template()); err == nil {
+			made = info.ModTime().Unix()
+		}
+		mu.Lock()
+		if made != template {
+			checked = time.Time{}
+		}
+		if !checking && time.Since(checked) > vmCheckEvery {
+			checking = true
+			check := vmCheck
+			go func() {
+				found := check(h, c, true)
+				mu.Lock()
+				missing, checked, template, checking = found, time.Now(), made, false
+				mu.Unlock()
+			}()
+		}
+		known, found := !checked.IsZero(), missing
+		mu.Unlock()
+		if !known {
+			return nil
+		}
+		limits := c.VMs.limits()
+		names, _ := c.VMs.signIns()
+		return &terminalproto.VMHost{
+			Missing: found[:min(len(found), terminalproto.MaxVMHostMissing)], TemplateAt: made,
+			MaxVMs: limits.MaxVMs, CPUs: limits.CPUs, MemoryMiB: limits.MemoryMiB, DiskGiB: limits.DiskGiB,
+			SignIns: names,
+		}
+	}
 }
 
 // vmPrepare and vmFetchImage make the template; tests replace them.

@@ -3,6 +3,7 @@
   import Sentence from './Sentence.svelte'
   import CopyButton from './CopyButton.svelte'
   import { lockedStatus, runningLine, runningOnMachine } from './machineLock'
+  import { vmHostDetail, vmHostLine, vmHostMissing } from './vmHost'
   import { LOCKED_SENTENCE, cardReadiness, folderProjectList, terminalMachines, terminalSessions, type FolderProject, type HealthResponse, type TerminalMachine, type TerminalSession } from './terminal/api'
   import { openTerminalHref } from './terminal/openTerminal'
   import StartAgentDialog from './StartAgentDialog.svelte'
@@ -446,6 +447,18 @@
             <button type="button" class="btn disk-review" disabled={locked || !reading.connection?.connected}
               onclick={event => (cleanup = {agent: enrolled.id, host: machine.host, opener: event.currentTarget})}>Review disk space</button>
           {/if}
+          {#if reading?.connection?.connected && reading.capabilities?.vmHost}
+            {@const vm = reading.capabilities.vmHost}
+            {@const missing = vmHostMissing(vm)}
+            <!-- What the machine itself says about hosting VMs, while it is connected to say it; its reasons are its own words, shown as text. -->
+            <div class="vm-host">
+              <p class="vm-line"><span class="dot {missing.length ? 'paused' : 'current'}" aria-hidden="true"></span><span title={vm.templateAt ? `Template made ${formatWhen(vm.templateAt * 1000, timeZone, dateFormat)}` : undefined}>{vmHostLine(vm, at => agoLabel(at))}</span></p>
+              {#if missing.length}
+                <ul>{#each missing as reason}<li>{reason}</li>{/each}</ul>
+                <p>Run <code>reet agent vm status</code> on the machine for the same list.</p>
+              {:else}<p>{vmHostDetail(vm)}</p>{/if}
+            </div>
+          {/if}
         {/if}
 
         <p class="meta">
@@ -603,6 +616,11 @@
 
 <style>
   .disk-review { min-height: 44px; }
+  .vm-host { margin: 0 16px; color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
+  .vm-host p, .vm-host ul { margin: 0; padding-left: 17px; }
+  .vm-host .vm-line { display: flex; gap: 8px; padding-left: 0; color: var(--ink); }
+  .vm-host ul { list-style: disc inside; }
+  .vm-host li + li, .vm-host ul + p, .vm-host .vm-line + p, .vm-host .vm-line + ul { margin-top: 4px; }
   .fleet { margin: 14px 0 0; }
   .fleet-tools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 14px; margin-bottom: 10px; }
   .fleet-search { flex: 1 1 240px; display: grid; }
@@ -708,7 +726,7 @@
   }
   @media (max-width: 560px) {
     .machine { padding: 12px; }
-    .meta, .start-reason, .agent-list { margin-left: 0; padding-left: 0; }
+    .meta, .start-reason, .agent-list, .vm-host { margin-left: 0; padding-left: 0; }
   }
   /* Touch: every control on a card is a finger-sized (44 px) target. */
   @media (pointer: coarse) {

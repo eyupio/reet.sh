@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/user"
+	"reflect"
 	"runtime"
 	"slices"
 	"sort"
@@ -140,6 +141,9 @@ type AgentConfig struct {
 	// read, for capabilities. chatsHeld is set once a chat event was held
 	// back because the machine was locked.
 	machineLock bool
+	// vmHost is vm-host-v1 negotiated; vmHostNow is the report as last read.
+	vmHost    bool
+	vmHostNow *terminalproto.VMHost
 	// reconcilePartial is reconcile-partial-v1 negotiated.
 	reconcilePartial bool
 	locked           bool
@@ -209,6 +213,10 @@ type AgentConfig struct {
 	Locked func() bool
 	// LockedAt re-reads when the lock went on, in Unix seconds. Nil sends none.
 	LockedAt func() int64
+	// VMHost re-reads what the machine says about hosting VMs
+	// (reet agent vm status). It is polled with Consent, so it must not wait
+	// on anything slow. Nil, or a nil report, sends none.
+	VMHost func() *terminalproto.VMHost
 
 	Collector        Collector
 	HTTPClient       *http.Client
@@ -446,6 +454,7 @@ func runPrivateSession(ctx context.Context, cfg AgentConfig, sequence *int64) (b
 	cfg.modelsAllowed = readModelsAllowed(cfg)
 	cfg.yoloAllowed = readYoloAllowed(cfg)
 	cfg.locked, cfg.lockedAt = readLocked(cfg), readLockedAt(cfg)
+	cfg.vmHostNow = readVMHost(cfg)
 	cfg.chatsHeld = &atomic.Bool{}
 	address, err := bootstrap(ctx, cfg)
 	if err != nil {
@@ -698,6 +707,25 @@ func lockAllows(body terminalproto.Body) bool {
 // readLocked reads the local lock; without a reader the machine is unlocked.
 // The reader itself fails closed.
 func readLocked(cfg AgentConfig) bool { return cfg.Locked != nil && cfg.Locked() }
+
+// readVMHost reads what the machine says about hosting VMs; without a
+// reader, nothing.
+func readVMHost(cfg AgentConfig) *terminalproto.VMHost {
+	if cfg.VMHost == nil {
+		return nil
+	}
+	return cfg.VMHost()
+}
+
+// vmHost is the report as it is sent: only to a controller that asked for
+// it, and only one the protocol takes, so a bad report costs the report and
+// not the connection.
+func vmHost(cfg AgentConfig) *terminalproto.VMHost {
+	if !cfg.vmHost || cfg.vmHostNow == nil || !cfg.vmHostNow.Valid() {
+		return nil
+	}
+	return cfg.vmHostNow
+}
 
 // readLockedAt reads when the lock went on; without a reader, never.
 func readLockedAt(cfg AgentConfig) int64 {
@@ -978,22 +1006,26 @@ func consentControl(ctx context.Context, cfg AgentConfig, generation int64, enab
 		nextModels := readModelsAllowed(cfg)
 		nextYolo := readYoloAllowed(cfg)
 		nextLocked, nextLockedAt := readLocked(cfg), readLockedAt(cfg)
+		// The report as it would be sent: one that is left out is not news.
+		sent := cfg
+		sent.vmHostNow = readVMHost(cfg)
+		nextVMHost := vmHost(sent)
 		consentSame := nextEnabled == enabled && nextReadiness == readiness
 		browseSame := nextBrowse == cfg.browseAllowed && nextClipboard == cfg.clipboardAllowed
 		uploadsSame := nextUploads == cfg.uploadsAllowed && nextModels == cfg.modelsAllowed
 		yoloSame := nextYolo == cfg.yoloAllowed && nextLocked == cfg.locked && nextLockedAt == cfg.lockedAt
-		allSame := consentSame && browseSame && uploadsSame && yoloSame
+		allSame := consentSame && browseSame && uploadsSame && yoloSame && reflect.DeepEqual(nextVMHost, vmHost(cfg))
 		if allSame {
 			continue
 		}
 		previousBrowse, previousClipboard, previousUploads, previousModels, previousYolo, previousLocked := cfg.browseAllowed, cfg.clipboardAllowed, cfg.uploadsAllowed, cfg.modelsAllowed, cfg.yoloAllowed, cfg.locked
-		previousLockedAt := cfg.lockedAt
-		cfg.lockedAt = nextLockedAt
+		previousLockedAt, previousVMHost := cfg.lockedAt, cfg.vmHostNow
+		cfg.lockedAt, cfg.vmHostNow = nextLockedAt, nextVMHost
 		cfg.browseAllowed, cfg.clipboardAllowed, cfg.uploadsAllowed, cfg.modelsAllowed, cfg.yoloAllowed, cfg.locked = nextBrowse, nextClipboard, nextUploads, nextModels, nextYolo, nextLocked
 		caps := capabilitiesFor(cfg, nextEnabled, nextReadiness)
 		if caps.ValidateFor(terminalFeatures(cfg)) != nil {
 			cfg.browseAllowed, cfg.clipboardAllowed, cfg.uploadsAllowed, cfg.modelsAllowed, cfg.yoloAllowed, cfg.locked = previousBrowse, previousClipboard, previousUploads, previousModels, previousYolo, previousLocked
-			cfg.lockedAt = previousLockedAt
+			cfg.lockedAt, cfg.vmHostNow = previousLockedAt, previousVMHost
 			continue
 		}
 		requestID, err := randomID()
@@ -1228,6 +1260,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.attention = terminalproto.SupportsAttention(advertised)
 	cfg.progress = terminalproto.SupportsProgress(advertised)
 	cfg.machineLock = terminalproto.SupportsMachineLock(advertised)
+	cfg.vmHost = terminalproto.SupportsVMHost(advertised)
 	cfg.reconcilePartial = terminalproto.ParseFeatures(advertised).Has(terminalproto.ReconcilePartialFeature)
 }
 
@@ -1457,6 +1490,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.machineLock {
 		features = append(features, terminalproto.MachineLockFeature)
+	}
+	if cfg.vmHost {
+		features = append(features, terminalproto.VMHostFeature)
 	}
 	if cfg.mirrorFirst {
 		features = append(features, terminalproto.SoftwareMirrorFirstFeature)
@@ -1753,6 +1789,7 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		SoftwareMirrorFirst: cfg.mirrorFirst && control && enabled,
 		Locked:              cfg.machineLock && cfg.locked,
 		LockedAt:            lockedAt(cfg),
+		VMHost:              vmHost(cfg),
 		TerminalControl:     cfg.TerminalSession != nil,
 		CommandHistory:      cfg.commandHistory && cfg.TerminalSession != nil && (osName == "linux" || osName == "darwin"),
 		ProtocolVersion:     terminalproto.Version,

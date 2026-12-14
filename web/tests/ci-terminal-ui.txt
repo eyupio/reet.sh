@@ -19,6 +19,7 @@ supporting-nav
 spaces
 machines-search
 machines-fleet
+machine-vm-host
 written-skill-record
 setups
 inbox

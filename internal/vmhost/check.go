@@ -128,7 +128,7 @@ func Check(e Env) []string {
 		}
 	}
 	if _, err := e.Stat(e.Template); err != nil {
-		missing = append(missing, fmt.Sprintf("There is no template yet at %s.", e.Template))
+		missing = append(missing, fmt.Sprintf("There is no template yet at %s. reet agent vm prepare makes one.", e.Template))
 	}
 	switch own, err := controllerOnThisMachine(e); {
 	case e.Server == "":

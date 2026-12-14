@@ -88,7 +88,7 @@ func TestCheckSaysWhatIsMissing(t *testing.T) {
 			[]string{"qemu-system-x86_64 is not installed.", "qemu-img is not installed.", "passt is not installed."}},
 		"no passt": {func(e *Env) { e.LookPath = missing("passt") }, []string{"passt is not installed."}},
 		"no template": {func(e *Env) { e.Stat = func(string) (os.FileInfo, error) { return nil, os.ErrNotExist } },
-			[]string{"There is no template yet at /home/u/.reet/vms/template.qcow2."}},
+			[]string{"There is no template yet at /home/u/.reet/vms/template.qcow2. reet agent vm prepare makes one."}},
 		"not enrolled": {func(e *Env) { e.Server = "" }, []string{"This machine is not enrolled with a controller."}},
 		"everything": {func(e *Env) {
 			e.OpenKVM = func() error { return os.ErrPermission }
@@ -98,7 +98,7 @@ func TestCheckSaysWhatIsMissing(t *testing.T) {
 		}, []string{
 			"This user cannot open /dev/kvm. Root must add the user to the group that owns it once (usually: usermod -aG kvm USER), then log in again.",
 			"qemu-img is not installed.",
-			"There is no template yet at /home/u/.reet/vms/template.qcow2.",
+			"There is no template yet at /home/u/.reet/vms/template.qcow2. reet agent vm prepare makes one.",
 			"The controller at http://localhost:8080 is on this machine, and a VM cannot reach its own host. Give the controller an address that is not this machine's.",
 		}},
 	} {

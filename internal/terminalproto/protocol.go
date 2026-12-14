@@ -295,7 +295,10 @@ type Capabilities struct {
 	Locked bool `json:"locked,omitempty"`
 	// LockedAt is when the lock went on, in Unix seconds, sent with Locked
 	// only. Who locked it never leaves the machine.
-	LockedAt        int64     `json:"lockedAt,omitempty"`
+	LockedAt int64 `json:"lockedAt,omitempty"`
+	// VMHost is sent only when vm-host-v1 was negotiated, by a machine whose
+	// owner turned VMs on: whether it can host them, and what is missing.
+	VMHost          *VMHost   `json:"vmHost,omitempty"`
 	ProtocolVersion int       `json:"protocolVersion"`
 	OS              string    `json:"os"`
 	OSUser          string    `json:"osUser"`
@@ -404,6 +407,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.DiskCleanup {
 		features = append(features, DiskCleanupFeature)
+	}
+	if c.VMHost != nil {
+		features = append(features, VMHostFeature)
 	}
 	if c.SoftwareMirrorFirst {
 		features = append(features, SoftwareMirrorFirstFeature)
@@ -541,6 +547,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if c.LockedAt != 0 && (!c.Locked || c.LockedAt < 0 || c.LockedAt > MaxCounter) {
+		return ErrInvalid
+	}
+	if c.VMHost != nil && !(SupportsVMHost(features) && c.VMHost.Valid()) {
 		return ErrInvalid
 	}
 	if c.AgentAccounts && !(c.TerminalControl && c.TerminalEnabled && SupportsAgentAccounts(features)) {

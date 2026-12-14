@@ -364,10 +364,10 @@ func skillActivityFor(host string, cur, old reportedRow, had, onRemovalList bool
 // with them (by cascade, and here for clarity).
 func forgetDeletedSkillsTx(tx *sql.Tx, uid, at int64) error {
 	var counted int
-	if err := tx.QueryRow(`SELECT count(*) FROM sync_agents WHERE user_id=? AND paused=0 AND skills_protocol=2 AND skill_policy='legacy'`, uid).Scan(&counted); err != nil {
+	if err := tx.QueryRow(`SELECT count(*) FROM sync_agents WHERE user_id=? AND paused=0 AND skills_protocol=2 AND skill_policy='legacy' AND parent_id=''`, uid).Scan(&counted); err != nil {
 		return err
 	}
-	rows, err := tx.Query(`SELECT r.name,r.created_at,(SELECT count(*) FROM skill_removal_confirms c JOIN sync_agents a ON a.id=c.agent_id WHERE c.user_id=r.user_id AND c.name=r.name AND a.paused=0 AND a.skills_protocol=2 AND a.skill_policy='legacy') FROM skill_removals r WHERE r.user_id=? AND r.reason='deleted'`, uid)
+	rows, err := tx.Query(`SELECT r.name,r.created_at,(SELECT count(*) FROM skill_removal_confirms c JOIN sync_agents a ON a.id=c.agent_id WHERE c.user_id=r.user_id AND c.name=r.name AND a.paused=0 AND a.skills_protocol=2 AND a.skill_policy='legacy' AND a.parent_id='') FROM skill_removals r WHERE r.user_id=? AND r.reason='deleted'`, uid)
 	if err != nil {
 		return err
 	}
@@ -481,7 +481,7 @@ func skillHealth(q privateSkillQuery, uid int64, now time.Time) (map[string]Skil
 		remove[strings.ToLower(r.Name)] = true
 	}
 	var machines []healthMachine
-	rows, err := q.Query(`SELECT a.id,a.host,a.last_seen,COALESCE(r.blocked,'') FROM sync_agents a LEFT JOIN machine_skill_reports r ON r.agent_id=a.id WHERE a.user_id=? AND a.paused=0 AND a.skills_protocol=2 AND a.skill_policy='legacy' ORDER BY a.host,a.id`, uid)
+	rows, err := q.Query(`SELECT a.id,a.host,a.last_seen,COALESCE(r.blocked,'') FROM sync_agents a LEFT JOIN machine_skill_reports r ON r.agent_id=a.id WHERE a.user_id=? AND a.paused=0 AND a.skills_protocol=2 AND a.skill_policy='legacy' AND a.parent_id='' ORDER BY a.host,a.id`, uid)
 	if err != nil {
 		return nil, work, err
 	}
@@ -503,7 +503,7 @@ func skillHealth(q privateSkillQuery, uid int64, now time.Time) (map[string]Skil
 	}
 	reported := map[string]map[string][]reportedRow{}
 	hostsOf := map[string][]string{} // name -> hosts of the counted machines that have it
-	rows, err = q.Query(`SELECT a.id,a.host,m.name,`+reportedState+`,m.digest,m.detail FROM machine_skills m JOIN sync_agents a ON a.id=m.agent_id WHERE m.user_id=? AND a.paused=0 AND a.skills_protocol=2 AND a.skill_policy='legacy' ORDER BY a.host`, retryCutoff(now), uid)
+	rows, err = q.Query(`SELECT a.id,a.host,m.name,`+reportedState+`,m.digest,m.detail FROM machine_skills m JOIN sync_agents a ON a.id=m.agent_id WHERE m.user_id=? AND a.paused=0 AND a.skills_protocol=2 AND a.skill_policy='legacy' AND a.parent_id='' ORDER BY a.host`, retryCutoff(now), uid)
 	if err != nil {
 		return nil, work, err
 	}
@@ -536,7 +536,7 @@ func skillHealth(q privateSkillQuery, uid int64, now time.Time) (map[string]Skil
 	if work.NeedsNewerController, work.NeedsNewerControllerHost, err = machinesOffProtocol(q, uid, true); err != nil {
 		return nil, work, err
 	}
-	if work.Paused, work.PausedHost, err = countedHosts(q, `SELECT host FROM sync_agents WHERE user_id=? AND paused=1 ORDER BY host,id`, uid); err != nil {
+	if work.Paused, work.PausedHost, err = countedHosts(q, `SELECT host FROM sync_agents WHERE user_id=? AND paused=1 AND parent_id='' ORDER BY host,id`, uid); err != nil {
 		return nil, work, err
 	}
 	removalNames := map[string]bool{}
@@ -666,9 +666,9 @@ func skillHealth(q privateSkillQuery, uid int64, now time.Time) (map[string]Skil
 // where reet needs updating, or with newer above it, where this controller
 // does; and names the one when there is just one.
 func machinesOffProtocol(q privateSkillQuery, uid int64, newer bool) (int, string, error) {
-	query := `SELECT host FROM sync_agents WHERE user_id=? AND paused=0 AND skill_policy='legacy' AND skills_protocol<? ORDER BY host,id`
+	query := `SELECT host FROM sync_agents WHERE user_id=? AND paused=0 AND skill_policy='legacy' AND parent_id='' AND skills_protocol<? ORDER BY host,id`
 	if newer {
-		query = `SELECT host FROM sync_agents WHERE user_id=? AND paused=0 AND skill_policy='legacy' AND skills_protocol>? ORDER BY host,id`
+		query = `SELECT host FROM sync_agents WHERE user_id=? AND paused=0 AND skill_policy='legacy' AND parent_id='' AND skills_protocol>? ORDER BY host,id`
 	}
 	return countedHosts(q, query, uid, CurrentSkillsProtocol)
 }
@@ -773,7 +773,7 @@ const newSkillCopyOrder = `m.at,a.host,m.folder,m.agent_id`
 // followingAgent keeps machines that follow the library now (a is
 // sync_agents): unpaused, on this controller's skills protocol (one
 // argument). A paused or off-protocol machine's last report is stale.
-const followingAgent = `a.paused=0 AND a.skills_protocol=? AND a.skill_policy='legacy'`
+const followingAgent = `a.paused=0 AND a.skills_protocol=? AND a.skill_policy='legacy' AND a.parent_id=''`
 
 // NewOnMachinesFor lists the unknown skills machines reported whose names are
 // neither in the library nor on the removal list, oldest sighting first

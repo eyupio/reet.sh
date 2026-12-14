@@ -17,10 +17,18 @@ const reports = {
 }
 // A machine that is not connected cannot say what is true now, so its last report is not shown.
 reports.away = reports.can
+// VMs are listed apart from the machines. A host's are named on its card, connected or not; another host's are not,
+// and no VM has a card of its own.
+const vms = [
+  {id:'vm-b',host:'vm-9c02.studio',parentId:'machine-studio',lastSeen:Date.now(),paused:false},
+  {id:'vm-x',host:'vm-77d0.homelab',parentId:'machine-homelab',lastSeen:Date.now(),paused:false},
+  {id:'vm-a',host:'vm-a41f.studio',parentId:'machine-studio',lastSeen:Date.now(),paused:false},
+]
+const withVMs = which => which==='can' || which==='away'
 try {
   if(shots) await mkdir(shots,{recursive:true})
   for (const [width,theme,which] of [[390,'light','cannot'],[390,'dark','can'],[1440,'light','can'],[1440,'dark','cannot'],[1440,'light','off'],[390,'light','away']]) {
-    const {page,context,errors}=await openWorkspace(browser,{width,height:900,theme,touch:width<=800,sync,routes:{
+    const {page,context,errors}=await openWorkspace(browser,{width,height:900,theme,touch:width<=800,sync:withVMs(which)?{...sync,vms}:sync,routes:{
       '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:which==='away'?'disconnected':'connected',capabilities:{vmHost:reports[which]},
         connection:{connected:which!=='away',reportFresh:true,reportAt:Date.now(),report:{scope:'host',memory:{},disk:{}}}}]},
     }})
@@ -41,6 +49,14 @@ try {
         await expect(page.getByText(/Up to 2 VMs/)).toHaveCount(0)
       } else {
         await expect(page.getByText(/run VMs/)).toHaveCount(0)
+      }
+      if(withVMs(which)) {
+        await expect(page.getByText('2 VMs',{exact:true})).toBeVisible()
+        await expect(page.locator('.vm-list li')).toHaveText(['vm-9c02','vm-a41f'])
+        await expect(page.getByText(/vm-77d0/)).toHaveCount(0)
+        await expect(page.getByRole('heading',{name:/^vm-/})).toHaveCount(0)
+      } else {
+        await expect(page.locator('.vm-list')).toHaveCount(0)
       }
       // Nothing on the card is wider than the page, however long a reason is.
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true)

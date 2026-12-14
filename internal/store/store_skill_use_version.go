@@ -93,7 +93,7 @@ func (s *Store) RequestSkillUseVersionFor(uid int64, item, agentID string, now t
 	}
 	var protocol int
 	var paused bool
-	err = s.db.QueryRow(`SELECT host,skills_protocol,paused FROM sync_agents WHERE id=? AND user_id=?`, agentID, uid).Scan(&out.Host, &protocol, &paused)
+	err = s.db.QueryRow(`SELECT host,skills_protocol,paused FROM sync_agents WHERE id=? AND user_id=? AND parent_id=''`, agentID, uid).Scan(&out.Host, &protocol, &paused)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, ErrSkillMachineMissing
 	}

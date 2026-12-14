@@ -603,7 +603,7 @@ func (s *server) auditTerminalLaunch(uid int64, agent string, in terminalproto.C
 	s.event(uid, "ui", "terminal-launch", "", detail)
 }
 func (s *server) machineHost(uid int64, agent string) string {
-	if agents, err := s.st.SyncAgentsFor(uid); err == nil {
+	if agents, err := s.st.SyncAgentsWithVMsFor(uid); err == nil {
 		for _, a := range agents {
 			if a.ID == agent {
 				return a.Host

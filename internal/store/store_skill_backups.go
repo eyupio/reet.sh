@@ -106,7 +106,7 @@ func recordSkillBackupsTx(tx *sql.Tx, uid int64, agentID string, entries []Skill
 // first. An empty name lists every one.
 func (s *Store) SkillBackupsFor(uid int64, name string, now time.Time) ([]SkillBackup, error) {
 	rows, err := s.db.Query(`SELECT b.agent_id,COALESCE(a.host,''),b.folder,b.name,b.backup,b.detail,b.at FROM skill_edit_backups b LEFT JOIN sync_agents a ON a.id=b.agent_id
- WHERE b.user_id=? AND (?='' OR b.name=? COLLATE NOCASE) AND b.at>?
+ WHERE b.user_id=? AND (?='' OR b.name=? COLLATE NOCASE) AND b.at>? AND COALESCE(a.parent_id,'')=''
  ORDER BY b.at DESC,a.host,b.folder,b.name`, uid, name, name, now.UnixMilli()-skillBackupKept.Milliseconds())
 	if err != nil {
 		return nil, err

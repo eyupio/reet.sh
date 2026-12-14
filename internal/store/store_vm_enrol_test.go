@@ -87,7 +87,7 @@ func TestAChildCodeEnrolsOneVMUnderItsHost(t *testing.T) {
 	if _, got, err := st.AuthenticateRemoteAgent(host.ID, "wrong", ""); err == nil || got.ParentID != "" {
 		t.Fatalf("a wrong secret: %+v %v", got, err)
 	}
-	listed, _ := st.SyncAgentsFor(uid)
+	listed, _ := st.SyncAgentsWithVMsFor(uid)
 	for _, a := range listed {
 		if (a.ID == vm.ID) != (a.ParentID != "") {
 			t.Fatalf("listed: %+v", a)
@@ -189,7 +189,7 @@ func TestRemovingAHostRemovesItsVMsAndItsCodes(t *testing.T) {
 	if _, _, err := st.AuthenticateRemoteAgent(vm.ID, secret, ""); !errors.Is(err, store.ErrUnknownMachine) {
 		t.Fatalf("the VM's credential after its host was removed: %v", err)
 	}
-	if listed, _ := st.SyncAgentsFor(uid); len(listed) != 0 {
+	if listed, _ := st.SyncAgentsWithVMsFor(uid); len(listed) != 0 {
 		t.Fatalf("still listed: %+v", listed)
 	}
 	if _, _, _, _, err := st.EnrolWithCode("unspent", "guest", "test", "", ""); !errors.Is(err, store.ErrEnrolCodeInvalid) {
@@ -224,7 +224,7 @@ func TestAVMIsNotOfferedUpdates(t *testing.T) {
 	if _, _, err := st.AuthenticateRemoteAgent(host.ID, "x", ""); !errors.Is(err, store.ErrUnknownMachine) {
 		t.Fatal(err)
 	}
-	if listed, _ := st.SyncAgentsFor(uid); len(listed) != 1 || listed[0].ID != host.ID {
+	if listed, _ := st.SyncAgentsWithVMsFor(uid); len(listed) != 1 || listed[0].ID != host.ID {
 		t.Fatalf("removing a VM touched its host: %+v", listed)
 	}
 }

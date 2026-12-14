@@ -268,7 +268,7 @@ func (s *Store) ContextSessionChoicesFor(uid int64) ([]ContextSessionChoice, err
 
 func (s *Store) ContextFleetFor(uid int64) (ContextFleet, error) {
 	out := ContextFleet{Sessions: map[string]int{}}
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sync_agents WHERE user_id=?`, uid).Scan(&out.Machines); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sync_agents WHERE user_id=? AND parent_id=''`, uid).Scan(&out.Machines); err != nil {
 		return out, err
 	}
 	rows, err := s.db.Query(`SELECT state,COUNT(*),MAX(updated_at) FROM terminal_sessions t WHERE user_id=?

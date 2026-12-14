@@ -109,7 +109,7 @@ func (s *Store) fillNewMachines(q interface {
 		if !v.ForNewMachines {
 			continue
 		}
-		rows, err := q.Query(`SELECT a.id,a.host FROM sync_agents a WHERE a.user_id=? AND NOT EXISTS
+		rows, err := q.Query(`SELECT a.id,a.host FROM sync_agents a WHERE a.user_id=? AND a.parent_id='' AND NOT EXISTS
 			(SELECT 1 FROM setup_saved_machines m WHERE m.user_id=a.user_id AND m.saved_id=? AND m.agent_id=a.id)
 			ORDER BY a.host COLLATE NOCASE, a.id`, uid, v.ID)
 		if err != nil {

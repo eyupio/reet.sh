@@ -3,7 +3,7 @@
   import Sentence from './Sentence.svelte'
   import CopyButton from './CopyButton.svelte'
   import { lockedStatus, runningLine, runningOnMachine } from './machineLock'
-  import { vmHostDetail, vmHostLine, vmHostMissing } from './vmHost'
+  import { vmCount, vmHostDetail, vmHostLine, vmHostMissing, vmsOf } from './vmHost'
   import { LOCKED_SENTENCE, cardReadiness, folderProjectList, terminalMachines, terminalSessions, type FolderProject, type HealthResponse, type TerminalMachine, type TerminalSession } from './terminal/api'
   import { openTerminalHref } from './terminal/openTerminal'
   import StartAgentDialog from './StartAgentDialog.svelte'
@@ -458,6 +458,13 @@
                 <p>Run <code>reet agent vm status</code> on the machine for the same list.</p>
               {:else}<p>{vmHostDetail(vm)}</p>{/if}
             </div>
+          {/if}
+        {/if}
+        {#if enrolled}
+          {@const vms = vmsOf(snapshot.vms, enrolled.id)}
+          {#if vms.length}
+            <!-- A VM is not a machine of its own: it is named under its host, connected or not, and nowhere else. -->
+            <div class="vm-host vm-list"><p class="vm-line">{vmCount(vms.length)}</p><ul aria-label={`VMs on ${enrolled.host}`}>{#each vms as vm (vm.id)}<li>{vm.name}</li>{/each}</ul></div>
           {/if}
         {/if}
 

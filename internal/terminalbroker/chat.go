@@ -1008,7 +1008,7 @@ func (l *chatLog) heldSinceLocked() int64 {
 
 // machineName is how the person knows the machine a session runs on.
 func (b *Broker) machineName(uid int64, agentID string) string {
-	if agents, err := b.st.SyncAgentsFor(uid); err == nil {
+	if agents, err := b.st.SyncAgentsWithVMsFor(uid); err == nil {
 		for _, a := range agents {
 			if a.ID == agentID && a.Host != "" {
 				return a.Host

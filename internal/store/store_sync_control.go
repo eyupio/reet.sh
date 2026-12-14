@@ -217,8 +217,22 @@ func (s *Store) SetAgentSkillsProtocolFor(uid int64, agentID string, protocol in
 	return err
 }
 
+// SyncAgentsFor lists the account's machines. VMs are left out: they are not
+// machines a person manages, and a listing built on this is right without
+// thinking of them.
 func (s *Store) SyncAgentsFor(uid int64) ([]SyncAgent, error) {
-	rows, err := s.db.Query(`SELECT `+agentCols+` FROM sync_agents WHERE user_id=? ORDER BY host`, uid)
+	return s.syncAgents(uid, ` AND parent_id=''`)
+}
+
+// SyncAgentsWithVMsFor lists every enrolment, VMs included. It is for finding
+// one record by its id, which may be a VM's, and for showing VMs under their
+// hosts.
+func (s *Store) SyncAgentsWithVMsFor(uid int64) ([]SyncAgent, error) {
+	return s.syncAgents(uid, "")
+}
+
+func (s *Store) syncAgents(uid int64, and string) ([]SyncAgent, error) {
+	rows, err := s.db.Query(`SELECT `+agentCols+` FROM sync_agents WHERE user_id=?`+and+` ORDER BY host`, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +315,7 @@ func (s *Store) AuthenticateRemoteAgent(id, secret, version string) (int64, Sync
 func (s *Store) ControlSyncAgent(uid int64, id, action string) error {
 	switch action {
 	case "pause", "resume":
-		_, err := s.db.Exec(`UPDATE sync_agents SET paused=? WHERE id=? AND user_id=?`, action == "pause", id, uid)
+		_, err := s.db.Exec(`UPDATE sync_agents SET paused=? WHERE user_id=? AND (id=? OR parent_id=?)`, action == "pause", uid, id, id)
 		return err
 	case "auto-update-on", "auto-update-off":
 		var vm bool

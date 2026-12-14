@@ -26,3 +26,13 @@ export function vmHostDetail(report: VMHost | undefined): string {
   const names = report.signIns ?? []
   return names.length ? `${limits} Each VM is handed ${list(names)} when it starts.` : limits
 }
+
+/** A host's VMs, by name. A VM's record is named `<name>.<its host's name>`; the name has no dot. */
+export function vmsOf(vms: readonly { id: string; host: string; parentId?: string }[] | undefined, hostId: string): { id: string; name: string }[] {
+  if (!hostId) return []
+  return (vms ?? []).filter(vm => vm.parentId === hostId).map(vm => ({ id: vm.id, name: vm.host.split('.')[0] })).sort((a, b) => a.name.localeCompare(b.name))
+}
+
+export function vmCount(n: number): string {
+  return n === 1 ? '1 VM' : `${n} VMs`
+}

@@ -32,7 +32,7 @@ func (s *server) changeMachineSkillPolicy(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusNotFound, "That machine is no longer enrolled here.")
 	case errors.Is(err, store.ErrSkillPolicy):
 		writeErr(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, store.ErrSkillPolicyChanged):
+	case errors.Is(err, store.ErrSkillPolicyChanged), errors.Is(err, store.ErrVMSetting):
 		writeErr(w, http.StatusConflict, err.Error())
 	case err != nil:
 		writeErr(w, http.StatusInternalServerError, "Could not save the machine's skill setting.")

@@ -103,7 +103,7 @@ func (s *server) stageSkillReachOn(uid int64, host, tool, name string) string {
 // agentMachine is the alias-resolved name of the account's machine agentID,
 // as sessionMachine finds a session's.
 func (s *server) agentMachine(uid int64, agentID string) (string, error) {
-	agents, err := s.st.SyncAgentsFor(uid)
+	agents, err := s.st.SyncAgentsWithVMsFor(uid)
 	if err != nil {
 		return "", err
 	}

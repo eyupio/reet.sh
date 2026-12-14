@@ -17,7 +17,14 @@ const (
 var (
 	ErrSkillPolicy        = errors.New("Choose Scan only, Backup only or Follow Core.")
 	ErrSkillPolicyChanged = errors.New("The machine setting has changed. Reopen the review before saving.")
+	ErrVMSetting          = errors.New("A VM takes its skill mode from its host.")
 )
+
+// isVM reports whether the record is a VM's: one with a host. An unknown id is not.
+func isVM(q privateSkillQuery, uid int64, agent string) bool {
+	var vm bool
+	return q.QueryRow(`SELECT parent_id<>'' FROM sync_agents WHERE user_id=? AND id=?`, uid, agent).Scan(&vm) == nil && vm
+}
 
 func machineSkillPolicy(q privateSkillQuery, uid int64, agent string) (SkillPolicy, error) {
 	var policy SkillPolicy
@@ -37,6 +44,9 @@ func (s *Store) SetMachineSkillPolicyFor(uid int64, agent string, expected, next
 		return ErrSkillPolicy
 	}
 	return s.withTx(func(tx *sql.Tx) error {
+		if isVM(tx, uid, agent) {
+			return ErrVMSetting
+		}
 		current, err := machineSkillPolicy(tx, uid, agent)
 		if err != nil {
 			return err
@@ -47,7 +57,8 @@ func (s *Store) SetMachineSkillPolicyFor(uid int64, agent string, expected, next
 		if current == next {
 			return nil
 		}
-		if _, err = tx.Exec(`UPDATE sync_agents SET skill_policy=? WHERE user_id=? AND id=?`, next, uid, agent); err != nil {
+		// A host's VMs take its mode: a host on Scan only gives its VMs none.
+		if _, err = tx.Exec(`UPDATE sync_agents SET skill_policy=? WHERE user_id=? AND (id=? OR parent_id=?)`, next, uid, agent, agent); err != nil {
 			return err
 		}
 		// Leaving Follow Core invalidates grants even if the mode is selected again.

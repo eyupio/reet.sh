@@ -214,7 +214,8 @@ func vmNameFreeTx(tx *sql.Tx, uid int64, host string) error {
 
 // enrolVMTx enrols a VM under its host with the name its code holds, whatever
 // the guest asked for. It never replaces a machine. A VM takes its host's
-// skill mode and is not updated: it is renewed by refreshing the template.
+// skill mode and its pause, and is not updated: it is renewed by refreshing the
+// template.
 func enrolVMTx(tx *sql.Tx, uid int64, parentID, name, version, commit, secret string) (SyncAgent, error) {
 	parent, err := scanAgent(tx.QueryRow(`SELECT `+agentCols+` FROM sync_agents WHERE user_id=? AND id=?`, uid, parentID))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -227,8 +228,8 @@ func enrolVMTx(tx *sql.Tx, uid int64, parentID, name, version, commit, secret st
 	if err := vmNameFreeTx(tx, uid, host); err != nil {
 		return SyncAgent{}, err
 	}
-	a := SyncAgent{ID: syncID(), Host: host, Version: cleanAgentBuild(version), Commit: cleanAgentBuild(commit), LastSeen: now(), SkillPolicy: parent.SkillPolicy, EnrolledVia: EnrolledByCode, ParentID: parentID}
-	_, err = tx.Exec(`INSERT INTO sync_agents(id,user_id,host,secret_hash,version,source_commit,last_seen,paused,auto_update,enrolled_via,skill_policy,parent_id) VALUES(?,?,?,?,?,?,?,0,0,?,?,?)`, a.ID, uid, a.Host, secretHash(secret), a.Version, a.Commit, a.LastSeen, EnrolledByCode, a.SkillPolicy, parentID)
+	a := SyncAgent{ID: syncID(), Host: host, Version: cleanAgentBuild(version), Commit: cleanAgentBuild(commit), LastSeen: now(), SkillPolicy: parent.SkillPolicy, EnrolledVia: EnrolledByCode, ParentID: parentID, Paused: parent.Paused}
+	_, err = tx.Exec(`INSERT INTO sync_agents(id,user_id,host,secret_hash,version,source_commit,last_seen,paused,auto_update,enrolled_via,skill_policy,parent_id) VALUES(?,?,?,?,?,?,?,?,0,?,?,?)`, a.ID, uid, a.Host, secretHash(secret), a.Version, a.Commit, a.LastSeen, a.Paused, EnrolledByCode, a.SkillPolicy, parentID)
 	return a, err
 }
 

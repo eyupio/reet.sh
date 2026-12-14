@@ -756,10 +756,14 @@ func TestAgentVMTakeSignInsWritesThemForTheGuestsUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	to := filepath.Join(t.TempDir(), "reet", "signins.json")
+	enrolled := filepath.Join(t.TempDir(), "agent.json") // this guest is enrolled, and asks for its sign-ins alone
+	if err := os.WriteFile(enrolled, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	take := func(port string, more ...string) (string, error) {
 		var out bytes.Buffer
-		// No enrolment file: a guest has none when this runs.
-		err := RunAgent(append([]string{"vm", "take-signins", "--port", port, "--to", to, "--for", me.Username}, more...), &out, "test")
+		// No enrolment file of root's: the unit that runs this has none.
+		err := RunAgent(append([]string{"vm", "take-signins", "--port", port, "--to", to, "--for", me.Username, "--enrolment", enrolled}, more...), &out, "test")
 		return out.String(), err
 	}
 	out, err := take(guestPort(t, nil), "--wait", "200ms")
@@ -799,6 +803,160 @@ func TestAgentVMTakeSignInsWritesThemForTheGuestsUser(t *testing.T) {
 	}
 	if out, err := take(filepath.Join(t.TempDir(), "no-port"), "--wait", "200ms"); err == nil || out != "" {
 		t.Fatalf("no port at all: %q %v", out, err)
+	}
+}
+
+// enrollingHost is the host's end of a guest's port: it hands over give and,
+// when asked, what enrol gives. It gives how the conversation went.
+func enrollingHost(t *testing.T, give map[string]string, enrol func() (vmhost.Enrolment, error)) (string, func() vmhost.Served) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "port")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	done := make(chan vmhost.Served, 1)
+	go func() {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		served, _ := vmhost.Serve(ctx, conn, give, enrol)
+		done <- served
+	}()
+	old := vmOpenPort
+	vmOpenPort = func(path string) (io.ReadWriteCloser, error) { return net.Dial("unix", path) }
+	t.Cleanup(func() { vmOpenPort = old })
+	return path, func() vmhost.Served { return <-done }
+}
+
+// guestRuns replaces what a guest runs as its user, and says what it was
+// asked to run and with which environment. The command that starts with
+// fail fails.
+func guestRuns(t *testing.T, fail string) *[]string {
+	t.Helper()
+	old := vmGuestRun
+	t.Cleanup(func() { vmGuestRun = old })
+	var ran []string
+	vmGuestRun = func(_ context.Context, u *user.User, env []string, args ...string) ([]byte, error) {
+		command := strings.Join(args, " ")
+		ran = append(ran, u.Username+": "+command+" ["+strings.Join(env, " ")+"]")
+		if fail != "" && strings.HasPrefix(command, fail) {
+			return []byte("it said why\n"), errors.New("exit status 1")
+		}
+		return nil, nil
+	}
+	return &ran
+}
+
+func TestAGuestEnrolsAtItsFirstBoot(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	port, served := enrollingHost(t, map[string]string{"A_KEY": "hidden"}, func() (vmhost.Enrolment, error) {
+		return vmhost.Enrolment{Server: "https://reet.example", Code: aChildCode, AllowApply: true, YoloOff: true}, nil
+	})
+	ran := guestRuns(t, "")
+	var out bytes.Buffer
+	if err := RunAgent([]string{"vm", "take-signins", "--port", port, "--to", filepath.Join(dir, "signins.json"), "--for", me.Username, "--enrolment", filepath.Join(dir, "agent.json")}, &out, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "REET-VM: enrolled\nREET-VM: sign-ins A_KEY\n" {
+		t.Fatalf("the guest said %q", out.String())
+	}
+	env := "HOME=" + me.HomeDir + " USER=" + me.Username + " LOGNAME=" + me.Username + " PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/" + me.Uid + " DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/" + me.Uid + "/bus"
+	want := []string{
+		me.Username + ": agent enroll --server https://reet.example --skip-terminal-setup --allow-apply [" + env + " REET_ENROL_CODE=" + aChildCode + "]",
+		me.Username + ": agent terminal enable [" + env + "]",
+		me.Username + ": agent terminal yolo off [" + env + "]",
+		me.Username + ": agent service install [" + env + "]",
+	}
+	if !reflect.DeepEqual(*ran, want) {
+		t.Fatalf("the guest ran:\n%s", strings.ReplaceAll(strings.Join(*ran, "\n"), aChildCode, "(the code)"))
+	}
+	if s := served(); !s.Asked || !s.Enrolled {
+		t.Fatalf("the host heard %+v", s)
+	}
+	// A host that allows neither: no consent to file changes, and YOLO left as it is.
+	port, _ = enrollingHost(t, nil, func() (vmhost.Enrolment, error) {
+		return vmhost.Enrolment{Server: "https://reet.example", Code: aChildCode}, nil
+	})
+	*ran = nil
+	if err := RunAgent([]string{"vm", "take-signins", "--port", port, "--to", filepath.Join(dir, "signins.json"), "--for", me.Username, "--enrolment", filepath.Join(dir, "agent.json")}, &bytes.Buffer{}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*ran) != 3 || strings.Contains((*ran)[0], "--allow-apply") || strings.Contains(strings.Join(*ran, "\n"), "yolo") {
+		t.Fatalf("with neither setting the guest ran %d commands", len(*ran))
+	}
+}
+
+func TestAGuestThatIsEnrolledAsksForNoEnrolment(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "agent.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var asked atomic.Int32
+	port, served := enrollingHost(t, map[string]string{"A_KEY": "hidden"}, func() (vmhost.Enrolment, error) {
+		asked.Add(1)
+		return vmhost.Enrolment{Server: "https://reet.example", Code: aChildCode}, nil
+	})
+	ran := guestRuns(t, "")
+	var out bytes.Buffer
+	if err := RunAgent([]string{"vm", "take-signins", "--port", port, "--to", filepath.Join(dir, "signins.json"), "--for", me.Username, "--enrolment", filepath.Join(dir, "agent.json")}, &out, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if s := served(); out.String() != "REET-VM: sign-ins A_KEY\n" || len(*ran) != 0 || asked.Load() != 0 || s.Asked {
+		t.Fatalf("an enrolled guest said %q, ran %d commands, and its host was asked %d times", out.String(), len(*ran), asked.Load())
+	}
+}
+
+func TestAGuestSaysWhenItCouldNotEnrol(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	take := func(port string, more ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := RunAgent(append([]string{"vm", "take-signins", "--port", port, "--to", filepath.Join(dir, "signins.json"), "--for", me.Username, "--enrolment", filepath.Join(dir, "agent.json")}, more...), &out, "test"); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), aChildCode) {
+			t.Fatal("the guest printed its code")
+		}
+		return out.String()
+	}
+	// A step fails: the later ones do not run, the host is told, and sign-ins are taken all the same.
+	port, served := enrollingHost(t, map[string]string{"A_KEY": "hidden"}, func() (vmhost.Enrolment, error) {
+		return vmhost.Enrolment{Server: "https://reet.example", Code: aChildCode}, nil
+	})
+	ran := guestRuns(t, "agent terminal enable")
+	if out := take(port); out != "REET-VM: not enrolled: turning terminal access on failed\nit said why\nREET-VM: sign-ins A_KEY\n" {
+		t.Fatalf("a failed step: %q", out)
+	}
+	if s := served(); len(*ran) != 2 || !s.Asked || s.Enrolled {
+		t.Fatalf("after a failed step the guest ran %d commands and its host heard %+v", len(*ran), s)
+	}
+	// A host with none to hand over.
+	port, _ = enrollingHost(t, map[string]string{"A_KEY": "hidden"}, nil)
+	*ran = nil
+	if out := take(port); out != "REET-VM: no enrolment came\nREET-VM: sign-ins A_KEY\n" || len(*ran) != 0 {
+		t.Fatalf("a host with no enrolment: %q, %d commands", out, len(*ran))
+	}
+	// A host that says nothing at all: the guest stops asking and goes on.
+	if out := take(guestPort(t, nil), "--wait", "200ms"); out != "REET-VM: no enrolment came\nREET-VM: no sign-ins came\n" || len(*ran) != 0 {
+		t.Fatalf("a silent host: %q, %d commands", out, len(*ran))
 	}
 }
 

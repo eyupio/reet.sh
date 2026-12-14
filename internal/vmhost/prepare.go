@@ -104,16 +104,21 @@ systemctl enable reet-grow.service
 # A unit has no HOME, and reet does not start without one (seen in a guest).
 # Its output goes by the journal: the serial login hangs up whatever had the
 # console open before it started, and what such a unit then writes is lost.
-step="making each VM take its sign-ins when it starts"
+# At its first start a VM also enrols under its host, as ubuntu, which needs
+# the network and ubuntu's service manager; its code comes the same way.
+step="making each VM enrol and take its sign-ins when it starts"
 cat > /etc/systemd/system/reet-signins.service <<'UNIT'
 [Unit]
-Description=Take the sign-ins this VM's host hands it
+Description=Enrol this VM and take what its host hands it
+Wants=network-online.target
+After=network-online.target user@1000.service
 [Service]
 Type=oneshot
 Environment=HOME=/root
+ExecStartPre=/bin/sh -c 'timeout 30 sh -c "until [ -S /run/user/1000/bus ]; do sleep 1; done" || true'
 ExecStart=/usr/local/bin/reet agent vm take-signins
 StandardOutput=journal+console
-TimeoutStartSec=120
+TimeoutStartSec=300
 [Install]
 WantedBy=multi-user.target
 UNIT

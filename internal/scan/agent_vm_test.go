@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -44,14 +46,18 @@ func vmMachine(t *testing.T, missing ...string) (string, *vmhost.Host) {
 		QEMU:    script("qemu", wait),
 		Accel:   "kvm",
 	}
-	oldHost, oldCheck := vmHostFor, vmCheck
+	oldHost, oldCheck, oldServe := vmHostFor, vmCheck, vmServe
+	// These guests are shell scripts: one that asks for nothing and says it is done stands for them.
+	vmServe = func(context.Context, *vmhost.Host, string, map[string]string, func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+		return vmhost.Served{}, nil
+	}
 	vmHostFor = func(c agentConfig) (*vmhost.Host, error) {
 		h.Limits = c.VMs.limits()
 		return h, nil
 	}
 	vmCheck = func(*vmhost.Host, agentConfig, bool) []string { return missing }
 	t.Cleanup(func() {
-		vmHostFor, vmCheck = oldHost, oldCheck
+		vmHostFor, vmCheck, vmServe = oldHost, oldCheck, oldServe
 		h.StopAll(0) // only what these tests started, by its recorded PIDs
 	})
 	return config, h
@@ -180,7 +186,7 @@ func TestAgentVMStartIsRefusedWhenOffOrLocked(t *testing.T) {
 		t.Fatal("a path was taken for a name")
 	}
 	none("a bad name")
-	if out := vmOK(t, config, "start", "a"); out != "Started a.\n" {
+	if out := vmOK(t, config, "start", "a"); out != "Started a.\na did not ask to enrol, so reet will not list it. Its template was made before this reet could enrol VMs; reet agent vm prepare makes a new one.\n" {
 		t.Fatalf("start: %q", out)
 	}
 	if out := vmOK(t, config, "status"); !strings.Contains(out, "\na  running since ") {
@@ -548,12 +554,12 @@ func TestAgentVMSignInsAreSetAndRemoved(t *testing.T) {
 // handing replaces the hand-over, and says what it was asked to hand to which VM.
 func handing(t *testing.T, give func(ctx context.Context) error) *[]string {
 	t.Helper()
-	old, oldWait := vmGiveSignIns, vmSignInWait
-	t.Cleanup(func() { vmGiveSignIns, vmSignInWait = old, oldWait })
+	old, oldWait := vmServe, vmSignInWait
+	t.Cleanup(func() { vmServe, vmSignInWait = old, oldWait })
 	var asked []string
-	vmGiveSignIns = func(ctx context.Context, _ *vmhost.Host, name string, values map[string]string) error {
+	vmServe = func(ctx context.Context, _ *vmhost.Host, name string, values map[string]string, _ func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
 		asked = append(asked, fmt.Sprintf("%s %s=%s %s=%s", name, "A_KEY", values["A_KEY"], "B_TOKEN", values["B_TOKEN"]))
-		return give(ctx)
+		return vmhost.Served{}, give(ctx)
 	}
 	return &asked
 }
@@ -563,14 +569,15 @@ func TestAgentVMStartHandsOverWhatIsNamed(t *testing.T) {
 	config, _ := vmMachine(t)
 	vmOK(t, config, "on")
 	asked := handing(t, func(context.Context) error { return nil })
-	if out := vmOK(t, config, "start", "a"); out != "Started a.\n" || len(*asked) != 0 {
+	if out := vmOK(t, config, "start", "a"); out != "Started a.\na did not ask to enrol, so reet will not list it. Its template was made before this reet could enrol VMs; reet agent vm prepare makes a new one.\n" || len(*asked) != 1 || (*asked)[0] != "a A_KEY= B_TOKEN=" {
 		t.Fatalf("with nothing named: %q, asked %v", out, *asked)
 	}
+	*asked = nil
 	typed(t, "one")
 	vmOK(t, config, "signin", "set", "B_TOKEN")
 	typed(t, "two")
 	vmOK(t, config, "signin", "set", "A_KEY")
-	if out := vmOK(t, config, "start", "b"); out != "Started b.\nHanded over: A_KEY, B_TOKEN.\n" {
+	if out := vmOK(t, config, "start", "b"); out != "Started b.\nb did not ask to enrol, so reet will not list it. Its template was made before this reet could enrol VMs; reet agent vm prepare makes a new one.\nHanded over: A_KEY, B_TOKEN.\n" {
 		t.Fatalf("start: %q", out)
 	}
 	if len(*asked) != 1 || (*asked)[0] != "b A_KEY=two B_TOKEN=one" {
@@ -601,6 +608,132 @@ func TestAgentVMStartSaysWhenSignInsWereNotTaken(t *testing.T) {
 	want = "Started a.\na was not handed its sign-ins: the channel closed. It is running without them.\n"
 	if out := vmOK(t, config, "start", "a"); out != want {
 		t.Fatalf("start: %q", out)
+	}
+}
+
+// vmController stands for the machine's controller: it answers a VM's
+// enrolment with status and body, and says what it was asked.
+func vmController(t *testing.T, config string, status int, body string) *[]string {
+	t.Helper()
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		asked = append(asked, fmt.Sprintf("%s %s %s %s %s", r.Method, r.URL.Path, strings.TrimSpace(string(b)), r.Header.Get("X-Reet-Agent"), r.Header.Get("X-Reet-Agent-Key")))
+		w.WriteHeader(status)
+		io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.Server, c.Token, c.YoloOff = srv.URL, "", true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	return &asked
+}
+
+// asking stands for a guest that asks to enrol; said is what it then says of
+// itself: "ok", "unfinished" or "failed". It gives what it was handed.
+func asking(t *testing.T, said string) *vmhost.Enrolment {
+	t.Helper()
+	old := vmServe
+	t.Cleanup(func() { vmServe = old })
+	var got vmhost.Enrolment
+	vmServe = func(_ context.Context, _ *vmhost.Host, _ string, _ map[string]string, enrol func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+		e, err := enrol()
+		got = e
+		return vmhost.Served{Asked: true, Enrolled: err == nil && said != "failed", Unfinished: err == nil && said == "unfinished", Refused: err}, nil
+	}
+	return &got
+}
+
+const aChildCode = "reet_enrol_not-a-real-code"
+
+func TestAgentVMStartEnrolsTheVMWhenItAsks(t *testing.T) {
+	onLinux(t)
+	config, _ := vmMachine(t)
+	vmOK(t, config, "on")
+	asked := vmController(t, config, 200, `{"code":"`+aChildCode+`","expiresAt":1,"host":"a.studio"}`)
+	got := asking(t, "ok")
+	out := vmOK(t, config, "start", "a")
+	if out != "Started a.\na is enrolled as a.studio.\n" {
+		t.Fatalf("start: %q", out)
+	}
+	if len(*asked) != 1 || (*asked)[0] != `POST /api/v2/sync/vm-enrolments {"name":"a"} `+testMachineID+" "+testMachineSecret {
+		t.Fatalf("the controller was asked %v", *asked)
+	}
+	c := loaded(t, config)
+	if *got != (vmhost.Enrolment{Server: c.Server, Code: aChildCode, AllowApply: true, YoloOff: true}) {
+		t.Fatalf("the guest was handed server %q, allowApply %v, yoloOff %v", got.Server, got.AllowApply, got.YoloOff)
+	}
+}
+
+func TestAgentVMStartSaysWhyAVMWasNotEnrolled(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	running := func(after string) {
+		t.Helper()
+		if vms, _ := h.List(); len(vms) != 1 || !vms[0].Running {
+			t.Fatalf("%s: the VM is %+v", after, vms)
+		}
+		if err := h.Stop("a", 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asking(t, "ok")
+	vmController(t, config, 403, `{"error":"Only a machine enrolled with a code can have VMs."}`)
+	if out := vmOK(t, config, "start", "a"); out != "Started a.\na was not enrolled: Only a machine enrolled with a code can have VMs.\n" {
+		t.Fatalf("a refusal: %q", out)
+	}
+	running("after a refusal")
+	vmController(t, config, 500, `oops`)
+	if out := vmOK(t, config, "start", "a"); out != "Started a.\na was not enrolled: the controller answered 500.\n" {
+		t.Fatalf("an answer that is no refusal: %q", out)
+	}
+	running("after a 500")
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.Server = "http://127.0.0.1:1"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if out := vmOK(t, config, "start", "a"); out != "Started a.\na was not enrolled: the controller could not be reached.\n" {
+		t.Fatalf("no controller: %q", out)
+	}
+	running("with no controller")
+	// Handed one, the guest says it could not use it.
+	vmController(t, config, 200, `{"code":"`+aChildCode+`","expiresAt":1,"host":"a.studio"}`)
+	asking(t, "failed")
+	console := filepath.Join(h.Dir, "a", "console.log")
+	want := "Started a.\na was handed an enrolment and did not enrol. Its console says why: " + console + "\n"
+	if out := vmOK(t, config, "start", "a"); out != want {
+		t.Fatalf("a guest that could not enrol: %q", out)
+	}
+	running("after a guest that could not enrol")
+	// Enrolled, and a later step failed: it is said to be enrolled, which it is.
+	asking(t, "unfinished")
+	want = "Started a.\na is enrolled as a.studio, and did not finish setting itself up: its agent may not be running. Its console says why: " + console + "\n"
+	if out := vmOK(t, config, "start", "a"); out != want {
+		t.Fatalf("a guest that enrolled and did not finish: %q", out)
+	}
+	running("after a guest that did not finish")
+}
+
+func TestAgentVMStartSpendsNoCodeForAGuestThatDoesNotAsk(t *testing.T) {
+	onLinux(t)
+	config, _ := vmMachine(t)
+	vmOK(t, config, "on")
+	asked := vmController(t, config, 200, `{"code":"`+aChildCode+`","expiresAt":1,"host":"a.studio"}`)
+	// A new VM that asks for nothing came from a template that cannot enrol, and the owner is told.
+	if out := vmOK(t, config, "start", "a"); out != "Started a.\na did not ask to enrol, so reet will not list it. Its template was made before this reet could enrol VMs; reet agent vm prepare makes a new one.\n" || len(*asked) != 0 {
+		t.Fatalf("start: %q, the controller was asked %v", out, *asked)
+	}
+	// A VM started again is enrolled already, and nothing is said of it.
+	vmOK(t, config, "stop", "a")
+	if out := vmOK(t, config, "start", "a"); out != "Started a.\n" || len(*asked) != 0 {
+		t.Fatalf("started again: %q, the controller was asked %v", out, *asked)
+	}
+	// A guest that says nothing at all, with no sign-ins to wait for either.
+	handing(t, func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
+	vmSignInWait = 50 * time.Millisecond
+	want := "Started b.\nb did not answer in 50ms. It is running, not enrolled; was its template made before this reet?\n"
+	if out := vmOK(t, config, "start", "b"); out != want || len(*asked) != 0 {
+		t.Fatalf("a silent guest: %q, the controller was asked %v", out, *asked)
 	}
 }
 
@@ -637,10 +770,14 @@ func TestAgentVMTakeSignInsWritesThemForTheGuestsUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	to := filepath.Join(t.TempDir(), "reet", "signins.json")
+	enrolled := filepath.Join(t.TempDir(), "agent.json") // this guest is enrolled, and asks for its sign-ins alone
+	if err := os.WriteFile(enrolled, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	take := func(port string, more ...string) (string, error) {
 		var out bytes.Buffer
-		// No enrolment file: a guest has none when this runs.
-		err := RunAgent(append([]string{"vm", "take-signins", "--port", port, "--to", to, "--for", me.Username}, more...), &out, "test")
+		// No enrolment file of root's: the unit that runs this has none.
+		err := RunAgent(append([]string{"vm", "take-signins", "--port", port, "--to", to, "--for", me.Username, "--enrolment", enrolled}, more...), &out, "test")
 		return out.String(), err
 	}
 	out, err := take(guestPort(t, nil), "--wait", "200ms")
@@ -680,6 +817,186 @@ func TestAgentVMTakeSignInsWritesThemForTheGuestsUser(t *testing.T) {
 	}
 	if out, err := take(filepath.Join(t.TempDir(), "no-port"), "--wait", "200ms"); err == nil || out != "" {
 		t.Fatalf("no port at all: %q %v", out, err)
+	}
+}
+
+// enrollingHost is the host's end of a guest's port: it hands over give and,
+// when asked, what enrol gives. It gives how the conversation went.
+func enrollingHost(t *testing.T, give map[string]string, enrol func() (vmhost.Enrolment, error)) (string, func() vmhost.Served) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "port")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	done := make(chan vmhost.Served, 1)
+	go func() {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		served, _ := vmhost.Serve(ctx, conn, give, enrol)
+		done <- served
+	}()
+	old := vmOpenPort
+	vmOpenPort = func(path string) (io.ReadWriteCloser, error) { return net.Dial("unix", path) }
+	t.Cleanup(func() { vmOpenPort = old })
+	return path, func() vmhost.Served { return <-done }
+}
+
+// guestRuns replaces what a guest runs as its user, and says what it was
+// asked to run and with which environment. The command that starts with
+// fail fails.
+func guestRuns(t *testing.T, fail string) *[]string {
+	t.Helper()
+	old := vmGuestRun
+	t.Cleanup(func() { vmGuestRun = old })
+	var ran []string
+	vmGuestRun = func(_ context.Context, u *user.User, env []string, args ...string) ([]byte, error) {
+		command := strings.Join(args, " ")
+		ran = append(ran, u.Username+": "+command+" ["+strings.Join(env, " ")+"]")
+		if fail != "" && strings.HasPrefix(command, fail) {
+			// Long, with the code across where a long answer is cut: no part of it may be printed.
+			return []byte(strings.Repeat("x", 3000) + aChildCode + strings.Repeat("y", 1980) + "\nit said why\n"), errors.New("exit status 1")
+		}
+		return nil, nil
+	}
+	return &ran
+}
+
+func TestAGuestEnrolsAtItsFirstBoot(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	port, served := enrollingHost(t, map[string]string{"A_KEY": "hidden"}, func() (vmhost.Enrolment, error) {
+		return vmhost.Enrolment{Server: "https://reet.example", Code: aChildCode, AllowApply: true, YoloOff: true}, nil
+	})
+	ran := guestRuns(t, "")
+	// The services a VM installs keep the shell and the locale they were installed with.
+	passwd := filepath.Join(dir, "passwd")
+	if err := os.WriteFile(passwd, []byte("other:x:1:1::/home/other:/bin/sh\n"+me.Username+":x:"+me.Uid+":"+me.Gid+"::"+me.HomeDir+":/usr/bin/zsh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldPasswd := vmPasswd
+	vmPasswd = passwd
+	t.Cleanup(func() { vmPasswd = oldPasswd })
+	var out bytes.Buffer
+	if err := RunAgent([]string{"vm", "take-signins", "--port", port, "--to", filepath.Join(dir, "signins.json"), "--for", me.Username, "--enrolment", filepath.Join(dir, "agent.json")}, &out, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "REET-VM: enrolled\nREET-VM: sign-ins A_KEY\n" {
+		t.Fatalf("the guest said %q", out.String())
+	}
+	env := "HOME=" + me.HomeDir + " USER=" + me.Username + " LOGNAME=" + me.Username + " SHELL=/usr/bin/zsh LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/" + me.Uid + " DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/" + me.Uid + "/bus"
+	want := []string{
+		me.Username + ": agent enroll --server https://reet.example --skip-terminal-setup --allow-apply [" + env + " REET_ENROL_CODE=" + aChildCode + "]",
+		me.Username + ": agent terminal enable [" + env + "]",
+		me.Username + ": agent terminal yolo off [" + env + "]",
+		me.Username + ": agent service install [" + env + "]",
+	}
+	if !reflect.DeepEqual(*ran, want) {
+		t.Fatalf("the guest ran:\n%s", strings.ReplaceAll(strings.Join(*ran, "\n"), aChildCode, "(the code)"))
+	}
+	if s := served(); !s.Asked || !s.Enrolled {
+		t.Fatalf("the host heard %+v", s)
+	}
+	// A host that allows neither: no consent to file changes, and YOLO left as it is.
+	port, _ = enrollingHost(t, nil, func() (vmhost.Enrolment, error) {
+		return vmhost.Enrolment{Server: "https://reet.example", Code: aChildCode}, nil
+	})
+	*ran = nil
+	if err := RunAgent([]string{"vm", "take-signins", "--port", port, "--to", filepath.Join(dir, "signins.json"), "--for", me.Username, "--enrolment", filepath.Join(dir, "agent.json")}, &bytes.Buffer{}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*ran) != 3 || strings.Contains((*ran)[0], "--allow-apply") || strings.Contains(strings.Join(*ran, "\n"), "yolo") {
+		t.Fatalf("with neither setting the guest ran %d commands", len(*ran))
+	}
+}
+
+func TestAGuestThatIsEnrolledAsksForNoEnrolment(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "agent.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var asked atomic.Int32
+	port, served := enrollingHost(t, map[string]string{"A_KEY": "hidden"}, func() (vmhost.Enrolment, error) {
+		asked.Add(1)
+		return vmhost.Enrolment{Server: "https://reet.example", Code: aChildCode}, nil
+	})
+	ran := guestRuns(t, "")
+	var out bytes.Buffer
+	if err := RunAgent([]string{"vm", "take-signins", "--port", port, "--to", filepath.Join(dir, "signins.json"), "--for", me.Username, "--enrolment", filepath.Join(dir, "agent.json")}, &out, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if s := served(); out.String() != "REET-VM: sign-ins A_KEY\n" || len(*ran) != 0 || asked.Load() != 0 || s.Asked {
+		t.Fatalf("an enrolled guest said %q, ran %d commands, and its host was asked %d times", out.String(), len(*ran), asked.Load())
+	}
+}
+
+func TestAGuestSaysWhenItCouldNotEnrol(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	take := func(port string, more ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := RunAgent(append([]string{"vm", "take-signins", "--port", port, "--to", filepath.Join(dir, "signins.json"), "--for", me.Username, "--enrolment", filepath.Join(dir, "agent.json")}, more...), &out, "test"); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), aChildCode) {
+			t.Fatal("the guest printed its code")
+		}
+		return out.String()
+	}
+	// A step fails: the later ones do not run, the host is told, and sign-ins are taken all the same.
+	hand := func() (vmhost.Enrolment, error) {
+		return vmhost.Enrolment{Server: "https://reet.example", Code: aChildCode}, nil
+	}
+	said := func(out, first string) {
+		t.Helper()
+		if !strings.HasPrefix(out, first+"\n") || !strings.HasSuffix(out, "y\nit said why\nREET-VM: sign-ins A_KEY\n") || len(out) > 2200 {
+			t.Fatalf("a failed step: %d bytes, starting %.80q", len(out), out)
+		}
+		for cut := 4; cut < len(aChildCode); cut++ {
+			if strings.Contains(out, aChildCode[cut:]+"y") {
+				t.Fatal("the guest printed the end of its code")
+			}
+		}
+	}
+	port, served := enrollingHost(t, map[string]string{"A_KEY": "hidden"}, hand)
+	ran := guestRuns(t, "agent enroll")
+	said(take(port), "REET-VM: not enrolled: enrolling failed")
+	if s := served(); len(*ran) != 1 || !s.Asked || s.Enrolled || s.Unfinished {
+		t.Fatalf("after enrolling failed the guest ran %d commands and its host heard %+v", len(*ran), s)
+	}
+	// A later step fails: the VM is enrolled, and says so.
+	port, served = enrollingHost(t, map[string]string{"A_KEY": "hidden"}, hand)
+	ran = guestRuns(t, "agent terminal enable")
+	said(take(port), "REET-VM: enrolled, and not set up: turning terminal access on failed")
+	if s := served(); len(*ran) != 2 || !s.Enrolled || !s.Unfinished {
+		t.Fatalf("after a later step failed the guest ran %d commands and its host heard %+v", len(*ran), s)
+	}
+	// A host with none to hand over.
+	port, _ = enrollingHost(t, map[string]string{"A_KEY": "hidden"}, nil)
+	*ran = nil
+	if out := take(port); out != "REET-VM: no enrolment came\nREET-VM: sign-ins A_KEY\n" || len(*ran) != 0 {
+		t.Fatalf("a host with no enrolment: %q, %d commands", out, len(*ran))
+	}
+	// A host that says nothing at all: the guest stops asking and goes on.
+	if out := take(guestPort(t, nil), "--wait", "200ms"); out != "REET-VM: no enrolment came\nREET-VM: no sign-ins came\n" || len(*ran) != 0 {
+		t.Fatalf("a silent host: %q, %d commands", out, len(*ran))
 	}
 }
 

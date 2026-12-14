@@ -239,10 +239,14 @@ func TestPrepareUserDataSaysWhatTheGuestDoes(t *testing.T) {
 		"apt-get -q update", "apt-get -q -y install tmux git", "loginctl enable-linger ubuntu",
 		`sudo -u ubuntu -H env XDG_RUNTIME_DIR=/run/user/1000 sh -c '"$0"' /run/reet-setup-0`, "/run/reet-setup-1",
 		"systemctl enable reet-grow.service",
-		`step="making each VM take its sign-ins when it starts"`,
+		`step="making each VM enrol and take its sign-ins when it starts"`,
+		"      Wants=network-online.target",
+		"      After=network-online.target user@1000.service",
 		"      Environment=HOME=/root",
+		`      ExecStartPre=/bin/sh -c 'timeout 30 sh -c "until [ -S /run/user/1000/bus ]; do sleep 1; done" || true'`,
 		"      ExecStart=/usr/local/bin/reet agent vm take-signins\n",
 		"      StandardOutput=journal+console",
+		"      TimeoutStartSec=300",
 		"systemctl enable reet-signins.service", ": > /etc/machine-id", `say done`, "- poweroff"} {
 		next := strings.Index(full, step)
 		if next < at || next < 0 {

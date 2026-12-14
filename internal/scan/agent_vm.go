@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"os/user"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -155,11 +157,11 @@ var (
 	vmFetchImage = vmhost.FetchImage
 )
 
-// vmGiveSignIns hands a started VM its sign-ins, and vmSecretIn is where a
+// vmServe answers a started VM over its channel, and vmSecretIn is where a
 // value is typed or piped; tests replace both.
 var (
-	vmGiveSignIns = func(ctx context.Context, h *vmhost.Host, name string, values map[string]string) error {
-		return h.GiveSignIns(ctx, name, values)
+	vmServe = func(ctx context.Context, h *vmhost.Host, name string, values map[string]string, enrol func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+		return h.Serve(ctx, name, values, enrol)
 	}
 	vmSecretIn io.Reader = os.Stdin
 	// vmSignInWait is how long a start waits for the guest to take them.
@@ -187,17 +189,119 @@ func vmSecret(name string, out io.Writer) (string, error) {
 // vmOpenPort opens a guest's end of its channel; tests replace it.
 var vmOpenPort = func(path string) (io.ReadWriteCloser, error) { return os.OpenFile(path, os.O_RDWR, 0) }
 
-// runVMTakeSignIns is the guest's half of a hand-over, run as root by a unit
-// the template has, not by a person and not on an enrolled machine. It asks
-// the host over the VM's channel and writes what comes under /run, which is
-// memory: for the VM's user alone, and gone when the VM stops.
+// vmGuestRun runs this reet as a guest's user with exactly env, and gives
+// what it printed; tests replace it. Nothing of the host's passes through a
+// shell or an argument that another process could read.
+var vmGuestRun = func(ctx context.Context, u *user.User, env []string, args ...string) ([]byte, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	uid, err := strconv.ParseUint(u.Uid, 10, 32)
+	if err != nil {
+		return nil, err
+	}
+	gid, err := strconv.ParseUint(u.Gid, 10, 32)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, self, args...)
+	cmd.Env, cmd.Dir = env, u.HomeDir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+	return cmd.CombinedOutput()
+}
+
+// vmGuestEnrol is a guest's first boot: it asks its host for an enrolment,
+// and with one enrols as the guest's user by the commands a person would run,
+// so the VM has an agent of its own with terminal access on, following its
+// host's consent to file changes and its YOLO setting. It tells the host how
+// that went. It reports whether the channel can still be used.
+func vmGuestEnrol(channel io.ReadWriter, u *user.User, wait time.Duration, out io.Writer) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	e, err := vmhost.TakeEnrolment(ctx, channel)
+	cancel()
+	if err != nil || e == nil {
+		// Why is not said: an answer that is no enrolment could hold a code.
+		fmt.Fprintln(out, "REET-VM: no enrolment came")
+		return err == nil
+	}
+	// Its services keep the environment they are installed with: the user's own shell and a UTF-8 locale are in it.
+	env := []string{"HOME=" + u.HomeDir, "USER=" + u.Username, "LOGNAME=" + u.Username, "SHELL=" + loginShell(u.Username), "LANG=C.UTF-8", "PATH=/usr/local/bin:/usr/bin:/bin",
+		"XDG_RUNTIME_DIR=/run/user/" + u.Uid, "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/" + u.Uid + "/bus"}
+	type step struct {
+		what string
+		env  []string
+		args []string
+	}
+	enrol := []string{"agent", "enroll", "--server", e.Server, "--skip-terminal-setup"}
+	if e.AllowApply {
+		enrol = append(enrol, "--allow-apply")
+	}
+	// The code is in the environment of the one command that spends it, never an argument.
+	steps := []step{{"enrolling", append(env[:len(env):len(env)], "REET_ENROL_CODE="+e.Code), enrol},
+		{"turning terminal access on", env, []string{"agent", "terminal", "enable"}}}
+	if e.YoloOff {
+		steps = append(steps, step{"turning YOLO off", env, []string{"agent", "terminal", "yolo", "off"}})
+	}
+	steps = append(steps, step{"installing its services", env, []string{"agent", "service", "install"}})
+	enrolled, failed := false, false
+	for _, s := range steps {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		said, err := vmGuestRun(ctx, u, s.env, s.args...)
+		cancel()
+		if err != nil {
+			// The code is taken out before the answer is cut, or the cut could leave its end.
+			text := strings.TrimRight(strings.ReplaceAll(string(said), e.Code, "(the code)"), "\n")
+			if len(text) > 2000 {
+				text = text[len(text)-2000:]
+			}
+			state := "not enrolled"
+			if enrolled {
+				state = "enrolled, and not set up"
+			}
+			fmt.Fprintf(out, "REET-VM: %s: %s failed\n%s\n", state, s.what, text)
+			failed = true
+			break
+		}
+		enrolled = true // the first step is the one that enrols
+	}
+	if !failed {
+		fmt.Fprintln(out, "REET-VM: enrolled")
+	}
+	// A host that has stopped listening is not waited for: the VM is as enrolled as it is either way.
+	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return vmhost.SayEnrolled(ctx, channel, enrolled, !failed) == nil
+}
+
+// vmPasswd lists a guest's users; tests replace it.
+var vmPasswd = "/etc/passwd"
+
+// loginShell is the shell a user logs in with, or sh.
+func loginShell(name string) string {
+	b, _ := os.ReadFile(vmPasswd)
+	for _, entry := range strings.Split(string(b), "\n") {
+		if f := strings.Split(entry, ":"); len(f) == 7 && f[0] == name && filepath.IsAbs(f[6]) {
+			return f[6]
+		}
+	}
+	return "/bin/sh"
+}
+
+// runVMTakeSignIns is the guest's half of a start, run as root by a unit the
+// template has, not by a person and not on an enrolled machine. A guest with
+// no enrolment of its own asks its host for one first and enrols. Then it
+// asks the host for its sign-ins over the VM's channel and writes what comes
+// under /run, which is memory: for the VM's user alone, and gone when the VM
+// stops.
 func runVMTakeSignIns(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("agent vm take-signins", flag.ContinueOnError)
 	f.SetOutput(out)
 	port := f.String("port", "/dev/virtio-ports/reet.0", "the guest's end of its channel")
 	to := f.String("to", "/run/reet/signins.json", "the file the values are written to")
-	owner := f.String("for", "ubuntu", "the user the file is for")
-	wait := f.Duration("wait", time.Minute, "how long to ask")
+	owner := f.String("for", "ubuntu", "the user the file is for, and the VM's agent runs as")
+	enrolment := f.String("enrolment", "", "that user's enrolment file (default: where reet agent enroll writes it)")
+	wait := f.Duration("wait", time.Minute, "how long to ask for each")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -205,7 +309,7 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 		return err
 	}
 	if f.NArg() != 0 {
-		return errors.New("usage: reet agent vm take-signins [--port PATH] [--to PATH] [--for USER] [--wait DURATION]")
+		return errors.New("usage: reet agent vm take-signins [--port PATH] [--to PATH] [--for USER] [--enrolment PATH] [--wait DURATION]")
 	}
 	u, err := user.Lookup(*owner)
 	if err != nil {
@@ -213,20 +317,44 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 	}
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
-	ctx, cancel := context.WithTimeout(context.Background(), *wait)
-	defer cancel()
-	var channel io.ReadWriteCloser
-	for { // the port's device appears a moment into the boot
-		if channel, err = vmOpenPort(*port); err == nil {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("this guest has no channel from its host at %s", *port)
-		case <-time.After(500 * time.Millisecond):
+	open := func() (io.ReadWriteCloser, error) {
+		opening, cancel := context.WithTimeout(context.Background(), *wait)
+		defer cancel()
+		for { // the port's device appears a moment into the boot
+			channel, err := vmOpenPort(*port)
+			if err == nil {
+				return channel, nil
+			}
+			select {
+			case <-opening.Done():
+				return nil, fmt.Errorf("this guest has no channel from its host at %s", *port)
+			case <-time.After(500 * time.Millisecond):
+			}
 		}
 	}
-	defer channel.Close()
+	channel, err := open()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if channel != nil { // a port that could not be opened again
+			channel.Close()
+		}
+	}()
+	if *enrolment == "" {
+		*enrolment = filepath.Join(u.HomeDir, ".config", "reet", "agent.json")
+	}
+	if _, err := os.Lstat(*enrolment); os.IsNotExist(err) {
+		if !vmGuestEnrol(channel, u, *wait, out) {
+			// Giving up on an answer closes the channel: the sign-ins are asked for on a new one.
+			channel.Close()
+			if channel, err = open(); err != nil {
+				return err
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), *wait)
+	defer cancel()
 	values, err := vmhost.TakeSignIns(ctx, channel)
 	if errors.Is(err, context.DeadlineExceeded) {
 		// A host with none to hand over says nothing at all.
@@ -322,14 +450,14 @@ func vmLimitsLine(l vmhost.Limits) string {
 
 // runAgentVM is reet agent vm: whether this machine hosts VMs, within which
 // limits, and its VMs. No controller message reaches any of it yet.
-func runAgentVM(args []string, out io.Writer) error {
+func runAgentVM(args []string, out io.Writer, version string) error {
 	usage := errors.New("usage: " + agentVMUsage)
 	if len(args) == 0 {
 		return usage
 	}
 	if args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		fmt.Fprintln(out, agentVMUsage)
-		fmt.Fprintln(out, "Virtual machines on this machine, each a copy of its template that reet starts and stops. Off until reet agent vm on.\nstop keeps the VM's disk, so start boots it again as it was; destroy deletes the disk.\nprepare makes the template every VM starts as: a stock image with reet, tmux, git and gh, Claude Code with --agent claude, and whatever a --setup script installs.\nsignin set NAME asks for a value (an API key, a token; it is not shown, and may be piped in) that each VM is handed as NAME when it starts, in memory only; signin remove NAME stops that.")
+		fmt.Fprintln(out, "Virtual machines on this machine, each a copy of its template that reet starts and stops. Off until reet agent vm on.\nstart also enrols a new VM under this machine, with terminal access on, so it is listed under this machine in reet; a VM started again is enrolled already.\nstop keeps the VM's disk, so start boots it again as it was; destroy deletes the disk.\nprepare makes the template every VM starts as: a stock image with reet, tmux, git and gh, Claude Code with --agent claude, and whatever a --setup script installs.\nsignin set NAME asks for a value (an API key, a token; it is not shown, and may be piped in) that each VM is handed as NAME when it starts, in memory only; signin remove NAME stops that.")
 		return nil
 	}
 	if args[0] == "take-signins" {
@@ -573,31 +701,74 @@ func runAgentVM(args []string, out io.Writer) error {
 		// Asked when the start has its turn, not now: a lock taken while it
 		// waited behind another start or a destroy still refuses it.
 		h.Refuse = refuseLocked
+		made := true // a VM started again is enrolled already, or was told why not
+		if vms, err := h.List(); err == nil {
+			for _, vm := range vms {
+				made = made && vm.Name != name
+			}
+		}
 		if _, err := h.Start(name); err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "Started %s.\n", name)
 		names, values := c.VMs.signIns()
-		if len(names) == 0 {
-			break
-		}
-		// The VM runs either way: a guest that does not take them, and an
-		// owner who stops waiting, leave it as a VM with none.
+		// The VM runs either way: a guest that does not answer, and an owner
+		// who stops waiting, leave it as it is.
 		stopped, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
 		limited, cancel := context.WithTimeout(stopped, vmSignInWait)
-		err := vmGiveSignIns(limited, h, name, values)
+		// The controller is asked for a code only when the guest asks to enrol:
+		// a VM started again is enrolled already, and spends none.
+		var enrolledAs atomic.Pointer[string] // the asking can outlive the wait by a moment
+		served, err := vmServe(limited, h, name, values, func() (vmhost.Enrolment, error) {
+			var answer struct{ Code, Host string }
+			if err := agentRequestContext(limited, c, "/api/v2/sync/vm-enrolments", map[string]string{"name": name}, &answer, version); err != nil {
+				var refused controllerError
+				switch {
+				case errors.As(err, &refused) && refused.Message != "":
+					return vmhost.Enrolment{}, errors.New(refused.Message)
+				case errors.As(err, &refused):
+					return vmhost.Enrolment{}, fmt.Errorf("the controller answered %d.", refused.Status)
+				}
+				return vmhost.Enrolment{}, errors.New("the controller could not be reached.")
+			}
+			enrolledAs.Store(&answer.Host)
+			return vmhost.Enrolment{Server: c.Server, Code: answer.Code, AllowApply: c.AllowApply, YoloOff: c.YoloOff}, nil
+		})
 		interrupted := stopped.Err() != nil // read before stop, which ends it too
 		cancel()
 		stop()
+		switch as := enrolledAs.Load(); {
+		case served.Refused != nil:
+			fmt.Fprintf(out, "%s was not enrolled: %v\n", name, served.Refused)
+		case served.Enrolled && served.Unfinished && as != nil:
+			fmt.Fprintf(out, "%s is enrolled as %s, and did not finish setting itself up: its agent may not be running. Its console says why: %s\n", name, *as, filepath.Join(h.Dir, name, "console.log"))
+		case served.Enrolled && as != nil:
+			fmt.Fprintf(out, "%s is enrolled as %s.\n", name, *as)
+		case as != nil:
+			fmt.Fprintf(out, "%s was handed an enrolment and did not enrol. Its console says why: %s\n", name, filepath.Join(h.Dir, name, "console.log"))
+		case made && err == nil && !served.Asked:
+			// It answered and asked for nothing: the sign-in unit of a template that cannot enrol.
+			fmt.Fprintf(out, "%s did not ask to enrol, so reet will not list it. Its template was made before this reet could enrol VMs; reet agent vm prepare makes a new one.\n", name)
+		}
+		without := ""
+		if len(names) > 0 {
+			without = " without its sign-ins"
+		}
 		switch {
-		case err == nil:
+		case err == nil && len(names) > 0:
 			fmt.Fprintf(out, "Handed over: %s.\n", strings.Join(names, ", "))
+		case err == nil:
 		case interrupted:
-			fmt.Fprintf(out, "Stopped waiting. %s is running without its sign-ins.\n", name)
-		case errors.Is(err, context.DeadlineExceeded):
+			fmt.Fprintf(out, "Stopped waiting. %s is running%s.\n", name, without)
+		case errors.Is(err, context.DeadlineExceeded) && len(names) > 0:
 			fmt.Fprintf(out, "%s did not take its sign-ins in %s. It is running without them; was its template made before this reet?\n", name, vmSignInWait)
-		default:
+		case errors.Is(err, context.DeadlineExceeded) && !served.Asked:
+			fmt.Fprintf(out, "%s did not answer in %s. It is running, not enrolled; was its template made before this reet?\n", name, vmSignInWait)
+		case errors.Is(err, context.DeadlineExceeded):
+		case len(names) > 0:
 			fmt.Fprintf(out, "%s was not handed its sign-ins: %v. It is running without them.\n", name, err)
+		default:
+			fmt.Fprintf(out, "%s stopped answering: %v. It is running.\n", name, err)
 		}
 	case "stop":
 		if err := h.Stop(name, vmStopGrace); err != nil {

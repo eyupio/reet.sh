@@ -11,6 +11,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -100,39 +101,106 @@ func until[T any](ctx context.Context, channel any, work func() (T, error)) (T, 
 	}
 }
 
-// GiveSignIns is the host's end. It answers the guest's question with the
-// values, as often as it is asked, and returns once the guest says it has
-// them. Nothing else a guest sends is acted on, and nothing is sent to a
-// guest that has not asked.
+// An Enrolment is what a host hands a VM that asks to enrol under it: where,
+// the single-use code, and the two settings of the host's a VM follows.
+type Enrolment struct {
+	Server     string `json:"server"`
+	Code       string `json:"code"`
+	AllowApply bool   `json:"allowApply,omitempty"`
+	YoloOff    bool   `json:"yoloOff,omitempty"`
+}
+
+// Served is how a VM's conversation with its host went.
+type Served struct {
+	// Asked is whether the guest asked to enrol. One that is enrolled, or made
+	// from a template older than enrolment, does not.
+	Asked bool
+	// Enrolled is whether a guest that was handed an enrolment said it used it.
+	Enrolled bool
+	// Unfinished is whether that guest then failed to set itself up: it is
+	// enrolled, and its agent may not be running.
+	Unfinished bool
+	// Refused is why the host had no enrolment to hand a guest that asked.
+	Refused error
+}
+
+// A VM enrols over the same channel, before its sign-ins: the guest asks,
+// the host answers with an enrolment or with no, and the guest says how
+// enrolling went.
+const (
+	enrolAsk    = "reet-enrol?"
+	enrolAnswer = "reet-enrol "
+	enrolNo     = "reet-enrol no"
+	enrolOK     = "reet-enrol ok"
+	enrolFailed = "reet-enrol failed"
+	// Enrolled, and a later step of setting itself up failed.
+	enrolUnfinished = "reet-enrol unfinished"
+)
+
+// GiveSignIns is Serve for a VM that is handed no enrolment.
 func GiveSignIns(ctx context.Context, channel io.ReadWriter, values map[string]string) error {
-	if err := validSignIns(values); err != nil {
-		return err
-	}
+	_, err := Serve(ctx, channel, values, nil)
+	return err
+}
+
+func wrapped(v any) (string, error) {
 	var plain bytes.Buffer
 	encode := json.NewEncoder(&plain)
 	encode.SetEscapeHTML(false) // or a value of < and & would be six times its size
-	if err := encode.Encode(values); err != nil {
-		return err
+	if err := encode.Encode(v); err != nil {
+		return "", err
 	}
-	answer := signInAnswer + base64.StdEncoding.EncodeToString(bytes.TrimSpace(plain.Bytes())) + "\n"
+	return base64.StdEncoding.EncodeToString(bytes.TrimSpace(plain.Bytes())) + "\n", nil
+}
+
+// Serve is the host's end. It answers the guest's two questions, as often as
+// they are asked, and returns once the guest says it has its sign-ins, which
+// a guest asks for last. enrol is asked for an enrolment the first time the
+// guest asks for one, and never otherwise; nil means there is none. Nothing
+// else a guest sends is acted on, nothing it sends is kept, and nothing is
+// sent to a guest that has not asked.
+func Serve(ctx context.Context, channel io.ReadWriter, values map[string]string, enrol func() (Enrolment, error)) (Served, error) {
+	if err := validSignIns(values); err != nil {
+		return Served{}, err
+	}
+	if values == nil {
+		values = map[string]string{} // a guest is told there are none, not left to wait
+	}
+	signIns, err := wrapped(values)
+	if err != nil {
+		return Served{}, err
+	}
+	signIns = signInAnswer + signIns
 	// Answers are written apart from the reading: a guest that asked twice reads
 	// one answer and says so, and that must be heard while a second is unread.
-	// asked is never closed: the reading can outlive this call by a moment.
-	asked, over := make(chan struct{}, 1), make(chan struct{})
+	// owed is never closed: the reading can outlive this call by a moment.
+	owed, over := make(chan string, 2), make(chan struct{})
 	defer close(over)
 	go func() {
 		for {
 			select {
 			case <-over:
 				return
-			case <-asked:
+			case answer := <-owed:
 				if _, err := io.WriteString(channel, answer); err != nil {
 					return
 				}
 			}
 		}
 	}()
-	_, err := until(ctx, channel, func() (struct{}, error) {
+	owe := func(answer string) {
+		select {
+		case owed <- answer:
+		default: // answers are already owed, and a guest asks again
+		}
+	}
+	var (
+		mu       sync.Mutex // the reading can outlive this call by a moment
+		served   Served
+		enrolled string // the answer to a guest that asks to enrol, once there is one
+		handed   bool
+	)
+	_, err = until(ctx, channel, func() (struct{}, error) {
 		r := bufio.NewReaderSize(channel, guestLine)
 		for {
 			text, ok, err := line(r)
@@ -142,14 +210,120 @@ func GiveSignIns(ctx context.Context, channel io.ReadWriter, values map[string]s
 			switch {
 			case !ok:
 			case text == signInAsk:
-				select {
-				case asked <- struct{}{}:
-				default: // one answer is already owed
-				}
+				owe(signIns)
 			case text == signInHave:
 				return struct{}{}, nil
+			case text == enrolAsk:
+				if enrolled == "" {
+					var refused error
+					enrolled, handed, refused = enrolmentAnswer(enrol)
+					mu.Lock()
+					served.Asked, served.Refused = true, refused
+					mu.Unlock()
+				}
+				owe(enrolled)
+			case (text == enrolOK || text == enrolUnfinished || text == enrolFailed) && handed:
+				mu.Lock()
+				served.Enrolled, served.Unfinished = text != enrolFailed, text == enrolUnfinished
+				mu.Unlock()
 			}
 		}
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	return served, err
+}
+
+// enrolmentAnswer is the line a guest that asks to enrol is sent, and whether
+// it holds an enrolment.
+func enrolmentAnswer(enrol func() (Enrolment, error)) (answer string, handed bool, refused error) {
+	if enrol == nil {
+		return enrolNo + "\n", false, nil
+	}
+	e, err := enrol()
+	if err == nil && (e.Server == "" || e.Code == "") {
+		err = errors.New("the host has no enrolment to hand over")
+	}
+	var text string
+	if err == nil {
+		text, err = wrapped(e)
+	}
+	if err != nil {
+		return enrolNo + "\n", false, err
+	}
+	return enrolAnswer + text, true, nil
+}
+
+// asking sends the guest's question once a second until ctx ends.
+func asking(ctx context.Context, channel io.Writer, question string) {
+	for {
+		if _, err := io.WriteString(channel, question+"\n"); err != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// TakeEnrolment is the guest's end of enrolling. It asks once a second until
+// the host answers, and returns nil when the host has none to hand over.
+func TakeEnrolment(ctx context.Context, channel io.ReadWriter) (*Enrolment, error) {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	go asking(ctx, channel, enrolAsk)
+	return until(ctx, channel, func() (*Enrolment, error) {
+		r := bufio.NewReaderSize(channel, 16<<10)
+		for {
+			text, ok, err := line(r)
+			if errors.Is(err, io.EOF) {
+				// As in TakeSignIns: the port reads as empty until its host connects.
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(200 * time.Millisecond):
+					continue
+				}
+			}
+			if err != nil {
+				return nil, io.ErrUnexpectedEOF
+			}
+			if text == enrolNo {
+				return nil, nil
+			}
+			if !ok || !strings.HasPrefix(text, enrolAnswer) {
+				continue
+			}
+			// Neither error repeats what came: it would hold the code.
+			plain, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(text, enrolAnswer))
+			if err != nil {
+				return nil, errors.New("the host's answer is not an enrolment")
+			}
+			var e Enrolment
+			if err := json.Unmarshal(plain, &e); err != nil || e.Server == "" || e.Code == "" {
+				return nil, errors.New("the host's answer is not an enrolment")
+			}
+			return &e, nil
+		}
+	})
+}
+
+// SayEnrolled tells the host how enrolling went: whether the guest is
+// enrolled, and whether it then finished setting itself up. A host that has
+// stopped listening is not waited for past ctx.
+func SayEnrolled(ctx context.Context, channel io.Writer, enrolled, finished bool) error {
+	text := enrolFailed
+	switch {
+	case enrolled && finished:
+		text = enrolOK
+	case enrolled:
+		text = enrolUnfinished
+	}
+	_, err := until(ctx, channel, func() (struct{}, error) {
+		_, err := io.WriteString(channel, text+"\n")
+		return struct{}{}, err
 	})
 	return err
 }
@@ -160,18 +334,7 @@ func GiveSignIns(ctx context.Context, channel io.ReadWriter, values map[string]s
 func TakeSignIns(ctx context.Context, channel io.ReadWriter) (map[string]string, error) {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	go func() {
-		for {
-			if _, err := io.WriteString(channel, signInAsk+"\n"); err != nil {
-				return
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(time.Second):
-			}
-		}
-	}()
+	go asking(ctx, channel, signInAsk)
 	return until(ctx, channel, func() (map[string]string, error) {
 		r := bufio.NewReaderSize(channel, hostLine)
 		for {

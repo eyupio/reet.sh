@@ -268,7 +268,7 @@ func TestRemovingAHostCutsItsVMs(t *testing.T) {
 			if status, text := do(t, e.ts, "POST", "/api/v2/sync/identity", `{}`, vm.headers()...); status != 401 {
 				t.Fatalf("the VM after its host was removed: %d %s", status, text)
 			}
-			if agents, _ := e.st.SyncAgentsFor(e.uid); len(agents) != 0 {
+			if agents, _ := e.st.SyncAgentsWithVMsFor(e.uid); len(agents) != 0 {
 				t.Fatalf("still enrolled: %+v", agents)
 			}
 		})

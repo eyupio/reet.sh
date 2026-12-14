@@ -126,7 +126,7 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 	// The host is read before the change, as a revoke deletes the row. An id that is not one of this
 	// account's machines changes nothing, so it leaves no record.
 	host, mine := "", false
-	if agents, err := s.st.SyncAgentsFor(s.uid(r)); err == nil {
+	if agents, err := s.st.SyncAgentsWithVMsFor(s.uid(r)); err == nil {
 		for _, a := range agents {
 			if a.ID == in.ID {
 				host, mine = a.Host, true

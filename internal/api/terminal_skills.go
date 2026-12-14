@@ -488,7 +488,7 @@ func (s *server) sessionMachine(uid int64, id string) (session store.TerminalSes
 // resolvedMachineHost is the alias-resolved name of the account's machine agentID, or
 // "" when it is not among the account's agents.
 func (s *server) resolvedMachineHost(uid int64, agentID string) (string, error) {
-	agents, err := s.st.SyncAgentsFor(uid)
+	agents, err := s.st.SyncAgentsWithVMsFor(uid)
 	if err != nil {
 		return "", err
 	}

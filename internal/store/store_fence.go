@@ -215,6 +215,7 @@ func (s *Store) FenceMachines() ([]FenceMachine, error) {
 	rows, err := s.db.Query(`SELECT a.id,a.host,COALESCE(NULLIF(u.email,''),u.name,''),a.last_seen,
 		COALESCE(f.told_at,0),COALESCE(f.left_at,0),COALESCE(f.left_to,''),COALESCE(f.held,'')
 		FROM sync_agents a JOIN users u ON u.id=a.user_id LEFT JOIN fence_machines f ON f.agent_id=a.id
+		WHERE a.parent_id=''
 		ORDER BY COALESCE(f.left_at,0)>0, a.host COLLATE NOCASE, a.id`)
 	if err != nil {
 		return nil, err

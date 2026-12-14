@@ -25,7 +25,7 @@ func (s *Store) migrateFilesystemPressure() error {
 // snapshot. Unavailable, revoked and paused machines cannot record transitions.
 func (s *Store) MachineReportsDiskPressure(owner int64, agent string) bool {
 	var paused bool
-	err := s.read.QueryRow(`SELECT paused FROM sync_agents WHERE user_id=? AND id=?`, owner, agent).Scan(&paused)
+	err := s.read.QueryRow(`SELECT paused FROM sync_agents WHERE user_id=? AND id=? AND parent_id=''`, owner, agent).Scan(&paused)
 	return err == nil && !paused
 }
 

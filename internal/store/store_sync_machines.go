@@ -90,7 +90,7 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(`SELECT a.id,a.host,a.paused,a.skills_protocol,a.skill_policy,a.last_seen,COALESCE(r.blocked,''),COALESCE(r.notes,''),EXISTS(SELECT 1 FROM environments e WHERE e.user_id=a.user_id AND e.host=a.host COLLATE NOCASE) FROM sync_agents a LEFT JOIN machine_skill_reports r ON r.agent_id=a.id WHERE a.user_id=? ORDER BY a.host,a.id`, uid)
+	rows, err := tx.Query(`SELECT a.id,a.host,a.paused,a.skills_protocol,a.skill_policy,a.last_seen,COALESCE(r.blocked,''),COALESCE(r.notes,''),EXISTS(SELECT 1 FROM environments e WHERE e.user_id=a.user_id AND e.host=a.host COLLATE NOCASE) FROM sync_agents a LEFT JOIN machine_skill_reports r ON r.agent_id=a.id WHERE a.user_id=? AND a.parent_id='' ORDER BY a.host,a.id`, uid)
 	if err != nil {
 		return nil, err
 	}

@@ -175,3 +175,37 @@ func TestASlowVMMakeIsToldToStopBeforeItTimesOut(t *testing.T) {
 		t.Fatal("the work was not told to stop:", h.ended)
 	}
 }
+
+// The work is the connection's: when the connection ends, the work is told,
+// which is how a VM nobody is waiting for gets removed. Nothing is answered.
+func TestAVMMakeEndsWithItsConnection(t *testing.T) {
+	h := holdVM(t, terminalproto.VMMakeResult{})
+	handle, got, _ := browseConnector(t, vmFeatures, h.uses)
+	ctx, cancel := context.WithCancel(t.Context())
+	if err := handle(ctx, message("vm-request-0000001", &terminalproto.VMMake{Name: "vm-a"})); err != nil {
+		t.Fatal(err)
+	}
+	waitVM(t, h)
+	cancel()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		h.mu.Lock()
+		ended := append([]error(nil), h.ended...)
+		h.mu.Unlock()
+		if len(ended) == 1 {
+			if !errors.Is(ended[0], context.Canceled) {
+				t.Fatal("the work ended for another reason:", ended[0])
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the work was not told its connection ended")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case reply := <-got:
+		t.Fatalf("answered on a connection that ended: %+v", reply.Body)
+	case <-time.After(100 * time.Millisecond):
+	}
+}

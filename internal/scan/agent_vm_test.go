@@ -1225,7 +1225,7 @@ func TestAVMIsNotMadeWhereOneCannotBeHosted(t *testing.T) {
 
 // What a machine says of a failure is its own words, and they are made fit to send.
 func TestAFailureSentenceIsOneTheControllerAccepts(t *testing.T) {
-	config, _ := vmMachine(t, "one\ntwo\x00 ", strings.Repeat("é", 400))
+	config, _ := vmMachine(t, "one\ntwo\x00\u2028", strings.Repeat("é", 400))
 	vmOK(t, config, "on")
 	r := makeVM(t, t.Context(), config, "vm-a")
 	if r.Reason != terminalproto.VMMakeFailed || !strings.HasPrefix(r.Detail, "This machine cannot host VMs yet. one two") || len([]rune(r.Detail)) != terminalproto.MaxVMMakeDetail {
@@ -1341,5 +1341,76 @@ func TestAVMIsDestroyedWhenItsControllerStopsListening(t *testing.T) {
 	}
 	if vms, _ := h.List(); len(vms) != 0 {
 		t.Fatalf("the VM is still there: %+v", vms)
+	}
+}
+
+// An agent that is restarted, updated or killed while it makes a VM tells
+// nobody, and QEMU outlives it. The VM carries a mark while it is being
+// made, and the agent removes marked VMs when it next starts.
+func TestAnAgentThatStartsRemovesTheVMItWasStillMaking(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "kept")
+	mark := filepath.Join(h.Dir, "vm-a.making")
+	// The agent's process ends while the guest is waited for: nothing after that line runs.
+	vmServe = func(context.Context, *vmhost.Host, string, map[string]string, func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+		if _, err := os.Stat(mark); err != nil {
+			t.Errorf("the VM carries no mark while it is being made: %v", err)
+		}
+		runtime.Goexit()
+		return vmhost.Served{}, nil
+	}
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		vmMake(config, "test")(context.Background(), "vm-a")
+	}()
+	<-gone
+	if vms, _ := h.List(); len(vms) != 2 || !vms[1].Running {
+		t.Fatalf("before the agent starts again: %+v", vms)
+	}
+	// What starts with the agent: its terminal control.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	t.Cleanup(func() { onAgentRestart(nil) })
+	if terminalControl(ctx, config, loaded(t, config), "test") == nil {
+		t.Fatal("no terminal control for a valid enrolment")
+	}
+	vms, _ := h.List()
+	if len(vms) != 1 || vms[0].Name != "kept" || !vms[0].Running {
+		t.Fatalf("after the agent started again: %+v", vms)
+	}
+	if _, err := os.Stat(mark); !os.IsNotExist(err) {
+		t.Fatalf("the mark is still there: %v", err)
+	}
+}
+
+// A mark is gone once the request is answered, made or not: only a VM
+// nobody answered for is removed when the agent starts.
+func TestAVMThatWasAnsweredForCarriesNoMark(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	marks := func() []string {
+		found, _ := filepath.Glob(filepath.Join(h.Dir, "*.making"))
+		return found
+	}
+	vmController(t, config, 200, `{"code":"`+aChildCode+`","expiresAt":1,"host":"vm-a.studio"}`)
+	asking(t, "ok")
+	if r := makeVM(t, t.Context(), config, "vm-a"); r != (terminalproto.VMMakeResult{}) || len(marks()) != 0 {
+		t.Fatalf("made: %+v, marks %v", r, marks())
+	}
+	asking(t, "failed")
+	if r := makeVM(t, t.Context(), config, "vm-b"); r.Reason != terminalproto.VMMakeFailed || len(marks()) != 0 {
+		t.Fatalf("not enrolled: %+v, marks %v", r, marks())
+	}
+	if r := makeVM(t, t.Context(), config, "vm-a"); r.Reason != terminalproto.VMMakeFailed || len(marks()) != 0 {
+		t.Fatalf("a name the host has: %+v, marks %v", r, marks())
+	}
+	// And the VM that was made is not one a starting agent removes.
+	vmSweepUnfinished(loaded(t, config))
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Name != "vm-a" || !vms[0].Running {
+		t.Fatalf("after a sweep: %+v", vms)
 	}
 }

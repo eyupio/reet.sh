@@ -201,6 +201,32 @@ func vmEnrolment(ctx context.Context, c agentConfig, name, version string, as *a
 	}
 }
 
+// vmMaking is the mark of a VM a controller's request is still making: a
+// file beside its directory, under a name no VM can have.
+func vmMaking(h *vmhost.Host, name string) string { return filepath.Join(h.Dir, name+".making") }
+
+// vmSweepUnfinished destroys the VMs a request was still making when the
+// agent last stopped. Restarted, updated or killed mid-make, it answered
+// nobody, QEMU outlived it, and nobody else would remove them. It runs when
+// the agent starts, before any request can be making one.
+func vmSweepUnfinished(c agentConfig) {
+	h, err := vmHostFor(c)
+	if err != nil {
+		return
+	}
+	marks, _ := filepath.Glob(filepath.Join(h.Dir, "*.making"))
+	for _, mark := range marks {
+		name := strings.TrimSuffix(filepath.Base(mark), ".making")
+		if vmhost.ValidName(name) != nil {
+			continue
+		}
+		_, missing := os.Lstat(filepath.Join(h.Dir, name))
+		if errors.Is(missing, os.ErrNotExist) || h.Destroy(name) == nil {
+			os.Remove(mark)
+		}
+	}
+}
+
 // vmMake is a VM made because the controller asked: what reet agent vm start
 // does for a new VM, answered only when the VM runs, is enrolled under this
 // machine and holds its sign-ins. A VM that got less than that is destroyed:
@@ -244,8 +270,18 @@ func vmMake(config, version string) func(context.Context, string) terminalproto.
 				return failed("This machine already has a VM called %s.", name)
 			}
 		}
+		// Marked until it is answered for: an agent that is restarted or killed
+		// before then tells nobody, and removes it when it next starts.
+		mark := vmMaking(h, name)
+		if err := os.MkdirAll(h.Dir, 0o700); err != nil {
+			return failed("%v", err)
+		}
+		if err := os.WriteFile(mark, nil, 0o600); err != nil {
+			return failed("%v", err)
+		}
 		h.Refuse = vmRefuseLocked(config)
 		if _, err := h.Start(name); err != nil {
+			os.Remove(mark)
 			return failed("%v", err)
 		}
 		_, values := c.VMs.signIns()
@@ -260,6 +296,7 @@ func vmMake(config, version string) func(context.Context, string) terminalproto.
 		case served.Unfinished:
 			why = name + " enrolled and did not finish setting itself up."
 		case served.Enrolled && err == nil:
+			os.Remove(mark)
 			return terminalproto.VMMakeResult{}
 		case served.Enrolled:
 			why = name + " enrolled and did not take its sign-ins."
@@ -271,8 +308,10 @@ func vmMake(config, version string) func(context.Context, string) terminalproto.
 			why = name + " did not answer. Was its template made before this reet could enrol VMs?"
 		}
 		if err := h.Destroy(name); err != nil {
+			// The mark stays: the agent tries again when it next starts.
 			return failed("%s It could not be removed: %v", why, err)
 		}
+		os.Remove(mark)
 		return failed("%s", why)
 	}
 }

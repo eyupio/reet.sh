@@ -25,6 +25,9 @@ func terminalControl(ctx context.Context, config string, c agentConfig, version 
 	if err != nil {
 		return nil
 	}
+	// What starts with the agent: a VM its last run was still making for the
+	// controller has nobody waiting for it.
+	vmSweepUnfinished(c)
 	opts := terminalhost.ManagerOptions{EnrollmentID: c.ID, Layout: layout, Home: c.Home, YoloConsent: func() error { return yoloConsent(config, c) }, Consent: func() error {
 		current, err := loadAgentConfig(config)
 		if err != nil {

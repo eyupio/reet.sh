@@ -23,6 +23,10 @@ What changed.
   or kept is never started or removed by it. And a VM that did not end up enrolled with its sign-ins is destroyed,
   whatever went wrong, the request's context ending included: its controller cannot use it, and nobody else would
   remove it. `start` shares the enrolment request and the lock refusal with it and is otherwise unchanged.
+- A VM carries a mark while it is being made, a file `NAME.making` beside its directory (a name no VM can have),
+  removed once the request is answered for. An agent that is restarted, updated or killed mid-make answers nobody
+  and QEMU outlives it, so the agent destroys marked VMs when it starts (`vmSweepUnfinished`, from
+  `terminalControl`). A VM that could not be removed keeps its mark for the next start.
 - The controller's call is `Broker.MakeVM` (`internal/terminalbroker/vm_make.go`), with 3 minutes 15 seconds to
   answer. It sends nothing to a machine that does not offer the capability. Nothing calls it yet.
 
@@ -35,8 +39,11 @@ a machine that cannot host one; a failure sentence with control characters and 4
 name the host has, running and kept, left alone; a lock taken while the request waited; six ways a VM does not end
 up enrolled, each destroyed with its disk; a controller that stops listening; the controller's call, a refusal, a
 bad name, a locked machine and a late answer (`internal/terminalbroker/vm_make_test.go`); the link kept for the new
-answer and the feature advertised (`internal/api`). Five safeguards were switched off one at a time and their tests
-failed: the stop before the time-out, the destroy, the name check, the lock read, the late answer's entry.
+answer and the feature advertised (`internal/api`). Seven safeguards were switched off one at a time and their tests
+failed: the stop before the time-out, the destroy, the name check, the lock read, the late answer's entry, the work
+ending with its connection, the sweep when the agent starts. One fresh review of the whole branch: no critical
+finding; two important ones fixed (a VM left by an agent that restarts mid-make; no test tied the work to its
+connection), each with a test that fails with the fix switched off.
 
 Not checked. No real VM: nothing here has KVM. Nothing sends the request outside tests, so the whole path from a
 controller to a booted guest has not run once.
@@ -51,7 +58,17 @@ Known and left.
   the 15 seconds between the two limits are there to prevent. The start of a session should look for the VM's
   record before it treats an offline or timed-out answer as no VM.
 - The check for a name the host already has runs before the start has its turn. An owner who makes a VM of the same
-  name by hand in that moment has it taken for the controller's.
+  name by hand in that moment has it taken for the controller's. The check also reads the list of VMs, which leaves
+  out a directory with a disk and no record (hand-altered state): a request for that exact name would boot and then
+  remove it. Having `Start` refuse an existing directory under the host's lock closes both.
+- After `timed_out`, or a connection that ended, the slot is free while the work is still removing its VM, so a
+  second request can start beside it; the host's own lock keeps the two apart. If the removal fails, the answer says
+  so and the VM is still there, marked.
+- A request whose connection has already ended still starts a VM and then removes it.
+- A VM that stops while it is being made (the owner's `stop`, `lock --end-sessions`, QEMU dying) is said not to have
+  answered, with the question about its template.
+- For a few seconds after `vm on` or a new template the machine's report is not ready, and a request then is `denied`.
+- The name rule is written three times (`internal/terminalproto`, `internal/vmhost`, `internal/store`).
 - A machine that reports something missing still offers the capability; asked, it answers `failed` with what is
   missing. The caller should read the report first.
 - What MICRO-VM-7 left still stands.

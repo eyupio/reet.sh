@@ -101,7 +101,12 @@ var (
 // echo, or piped. It is never an argument, which a process list would show.
 func vmSecret(name string, out io.Writer) (string, error) {
 	if clientconfig.Interactive(vmSecretIn) {
-		return clientconfig.Require("", "Value for "+name, true, vmSecretIn, out)
+		value, err := clientconfig.Require("", "Value for "+name, true, vmSecretIn, out)
+		// A terminal keeps at most 4095 bytes of a line, and drops the rest without saying so.
+		if err == nil && len(value) >= 4095 {
+			return "", fmt.Errorf("A value this long cannot be typed or pasted at the prompt: a terminal cuts it short. Pipe it in instead, as in: cat FILE | reet agent vm signin set %s", name)
+		}
+		return value, err
 	}
 	b, err := io.ReadAll(io.LimitReader(vmSecretIn, 8192+3)) // one byte past the longest value and its line ending
 	if err != nil {
@@ -324,12 +329,13 @@ func runAgentVM(args []string, out io.Writer) error {
 	}
 	switch mode {
 	case "signin":
+		// The name first: a value is not asked for under a name that cannot be kept,
+		// and what is no name (NAME=value, typed by mistake) is never repeated.
+		if err := vmhost.ValidSignIn(name, "x"); err != nil {
+			return err
+		}
 		value := ""
 		if verb == "set" {
-			// The name first: a value is not asked for under a name that cannot be kept.
-			if err := vmhost.ValidSignIn(name, "x"); err != nil {
-				return err
-			}
 			if value, err = vmSecret(name, out); err != nil {
 				return err
 			}

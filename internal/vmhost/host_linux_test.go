@@ -92,19 +92,6 @@ func gone(pid int, start uint64) bool {
 	return false
 }
 
-func entries(t *testing.T, dir string) []string {
-	t.Helper()
-	es, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, e := range es {
-		names = append(names, e.Name())
-	}
-	return names
-}
-
 func TestStartMakesAnOverlayAndRunsBothPrograms(t *testing.T) {
 	h, bin := standIns(t)
 	vm, err := h.Start("a")

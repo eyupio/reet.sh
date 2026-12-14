@@ -224,3 +224,71 @@ func TestValidSignIn(t *testing.T) {
 		}
 	}
 }
+
+// port stands in for a guest's end of its channel, which is no socket: while
+// no host is connected it reads as empty at once, and a write waits for one.
+type port struct {
+	net.Conn
+	connected, gone chan struct{}
+}
+
+func (p *port) Read(b []byte) (int, error) {
+	select {
+	case <-p.connected:
+		return p.Conn.Read(b)
+	default:
+		return 0, io.EOF
+	}
+}
+
+func (p *port) Write(b []byte) (int, error) {
+	select {
+	case <-p.connected:
+		return p.Conn.Write(b)
+	case <-p.gone:
+		return 0, io.ErrClosedPipe
+	}
+}
+
+func (p *port) Close() error {
+	select {
+	case <-p.gone:
+	default:
+		close(p.gone)
+	}
+	return p.Conn.Close()
+}
+
+func TestTheGuestWaitsForAHostThatHasNotConnectedYet(t *testing.T) {
+	host, guest := net.Pipe()
+	defer host.Close()
+	p := &port{Conn: guest, connected: make(chan struct{}), gone: make(chan struct{})}
+	want := map[string]string{"A_KEY": "a value"}
+	gave := make(chan error, 1)
+	go func() {
+		time.Sleep(700 * time.Millisecond) // a start connects a moment after the guest first reads
+		close(p.connected)
+		gave <- GiveSignIns(context.Background(), host, want)
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	got, err := TakeSignIns(ctx, p)
+	if err != nil || len(got) != 1 || got["A_KEY"] != "a value" {
+		t.Fatalf("TakeSignIns before its host connected: %d values, %v", len(got), err)
+	}
+	if err := <-gave; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheGuestGivesUpOnAHostThatNeverConnects(t *testing.T) {
+	_, guest := net.Pipe()
+	p := &port{Conn: guest, connected: make(chan struct{}), gone: make(chan struct{})}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	got, err := TakeSignIns(ctx, p)
+	if !errors.Is(err, context.DeadlineExceeded) || got != nil || time.Since(began) < 250*time.Millisecond || time.Since(began) > 2*time.Second {
+		t.Fatalf("TakeSignIns with no host: %v, %v, after %s", got, err, time.Since(began))
+	}
+}

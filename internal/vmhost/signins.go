@@ -37,7 +37,8 @@ var signInNameRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 // that is not one line of text. Its error never repeats the value.
 func ValidSignIn(name, value string) error {
 	if !signInNameRE.MatchString(name) {
-		return fmt.Errorf("a sign-in's name is 1 to 64 capital letters, digits and _, starting with a letter; %q is not", name)
+		// The name is not repeated: NAME=value, typed by mistake, would put a value in an error.
+		return errors.New("a sign-in's name is 1 to 64 capital letters, digits and _, starting with a letter; its value is asked for, never given with it")
 	}
 	switch {
 	case value == "":
@@ -157,6 +158,16 @@ func TakeSignIns(ctx context.Context, channel io.ReadWriter) (map[string]string,
 		r := bufio.NewReaderSize(channel, hostLine)
 		for {
 			text, ok, err := line(r)
+			if errors.Is(err, io.EOF) {
+				// A guest's port reads as empty at once while its host has not
+				// connected, which a start does a moment after the VM is up.
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(200 * time.Millisecond):
+					continue
+				}
+			}
 			if err != nil {
 				return nil, io.ErrUnexpectedEOF
 			}

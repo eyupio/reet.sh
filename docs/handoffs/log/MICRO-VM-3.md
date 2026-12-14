@@ -31,7 +31,8 @@ Decided on the way, and open to being changed.
 - Nothing in a VM uses the values yet. No reet agent runs in a VM until the enrolment slice, which is where the
   guest's reet gives them to the sessions it starts, as environment variables of those names.
 - A hand-over that fails is not a failed start: the VM is running, and the owner is told it has none.
-- With nothing named, `start` does not wait and the guest gives up after a minute, saying so on its console.
+- With nothing named, `start` does not wait and the guest gives up after a minute, saying so on its console. A
+  guest's port reads as empty at once while no host is connected, so the guest keeps asking through that.
 - The guest says it has the values before it writes them down, so `Handed over:` means received. Writing a file
   under `/run` as root is not expected to fail; if it did, the guest's console and journal would say why.
 - Setting or removing a sign-in is allowed on a locked machine: it is the owner's own act on the machine, and a
@@ -58,6 +59,16 @@ and shows neither value. The three runs before it found what no unit test could:
 - The test read the console the moment the host heard the guest had its values, which is before the guest has written
   them down and said so. It now waits up to a minute for the line.
 
+After the review the test connects late on purpose, 25 seconds after the guest's unit starts, and passed again: the
+guest was still asking. That the guest read its port as empty before the host connected is reasoned from the kernel's
+documented behaviour and the spike's note, and was not observed directly.
+
+Review. One fresh reviewer read the whole branch: nothing critical. Put right, each with a test that failed first:
+a guest that read its port before its host had connected gave up at once (so a VM with nothing named had a failed
+unit at every boot, and a fast boot could lose its hand-over); a value of 4095 bytes or more typed at the prompt was
+stored cut short without a word, and is now refused with the advice to pipe it in; a value typed with the name by
+mistake (`signin set NAME=value`) was repeated in the refusal. Ctrl-C while `start` waits has a test now.
+
 Not checked. Nothing here was run with KVM. No session used a value, since none runs in a VM yet. Whether Claude Code
 and the GitHub CLI take these values from the environment in a session reet starts was not tried here: the spike
 handed the same values over the same kind of channel and both worked from their own settings files.
@@ -67,11 +78,16 @@ For the owner, on a machine with KVM (not run in CI): `reet agent vm prepare` ag
 `reet agent vm start a`, which should end `Handed over: GH_TOKEN.`; `grep REET-VM ~/.reet/vms/a/console.log` should
 show `REET-VM: sign-ins GH_TOKEN`. Then `reet agent vm destroy a --confirm`.
 
-Known and left. The values are in the enrolment file as text, as the machine's own secret is: whoever reads that
-file has them. An older reet that rewrites the enrolment drops them with the other VM settings, and they must be set
-again. Every VM on a machine is handed every named value; choosing per VM comes with the controller's side, if it is
-wanted. A value changed on the host reaches a running VM only at its next start. QEMU, which runs as `nobody` on a
-root agent, carries the values between the socket and the guest. What MICRO-VM-1 and MICRO-VM-2 left still stands.
+Known and left. A hand-over that begins while another start holds the machine's lock waits up to 15 seconds for it and
+then fails. When a VM stops while `start` waits, the line that says so also says it is running. The host can miss the
+guest's last word when the answer is larger than the socket's buffer and the guest asked twice. With nothing named, the
+unit holds the guest's `multi-user.target` for its minute. A name such as `LD_PRELOAD` is allowed, which the slice that
+gives values to sessions must refuse. The values are in the enrolment file as text, as the machine's own secret is:
+whoever reads that file has them. An older reet that rewrites the enrolment drops them with the other VM settings, and
+they must be set again. Every VM on a machine is handed every named value; choosing per VM comes with the controller's
+side, if it is wanted. A value changed on the host reaches a running VM only at its next start. QEMU, which runs as
+`nobody` on a root agent, carries the values between the socket and the guest. What MICRO-VM-1 and MICRO-VM-2 left
+still stands.
 
 Next. The later plans, in order: the capability report and the controller's "make a VM" operation; enrolling a VM as
 a child of its host, where the guest's reet reads `/run/reet/signins.json` for its sessions; ending, keeping and

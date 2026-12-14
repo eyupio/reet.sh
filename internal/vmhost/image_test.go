@@ -68,3 +68,17 @@ func TestFetchImageKeepsOnlyWhatMatches(t *testing.T) {
 		t.Fatal("the changed file was kept")
 	}
 }
+
+// entries is used by the Linux tests too, and lives here so that this file builds everywhere.
+func entries(t *testing.T, dir string) []string {
+	t.Helper()
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range es {
+		names = append(names, e.Name())
+	}
+	return names
+}

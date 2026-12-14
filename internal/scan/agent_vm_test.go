@@ -504,6 +504,8 @@ func TestAgentVMSignInsAreSetAndRemoved(t *testing.T) {
 		{[]string{"signin", "show", "GH_TOKEN"}, ""},
 		{[]string{"signin", "set", "GH_TOKEN", "hidden-value"}, ""},
 		{[]string{"signin", "set", "GH_TOKEN", "--confirm"}, "hidden-value"},
+		{[]string{"signin", "set", "GH_TOKEN=ghp_hidden-value"}, ""},
+		{[]string{"signin", "remove", "GH_TOKEN=ghp_hidden-value"}, ""},
 	} {
 		typed(t, refused.value)
 		out, err := vm(t, config, refused.args...)

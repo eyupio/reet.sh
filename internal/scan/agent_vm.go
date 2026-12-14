@@ -14,10 +14,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/clientconfig"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
@@ -78,6 +80,60 @@ var vmCheck = func(h *vmhost.Host, c agentConfig, needTemplate bool) []string {
 		e.Stat = func(string) (os.FileInfo, error) { return nil, nil }
 	}
 	return vmhost.Check(e)
+}
+
+// vmCheckEvery is how long the report below keeps one check's answer.
+var vmCheckEvery = time.Minute
+
+// vmHostReport is what this machine tells its controller about hosting VMs:
+// what reet agent vm status says, with the names of its sign-ins and never a
+// value. Nothing while VMs are off. Settings are read at each call. The check
+// resolves the controller's name, which can take seconds, and the caller also
+// reads the machine's lock: so the check runs apart, one at a time, and until
+// it has answered once there is no report.
+func vmHostReport(config string) func() *terminalproto.VMHost {
+	var (
+		mu       sync.Mutex
+		missing  []string
+		checked  time.Time
+		checking bool
+	)
+	return func() *terminalproto.VMHost {
+		c, err := loadAgentConfig(config)
+		if err != nil || c.VMs == nil || !c.VMs.On {
+			return nil
+		}
+		h, err := vmHostFor(c)
+		if err != nil {
+			return nil
+		}
+		mu.Lock()
+		if !checking && time.Since(checked) > vmCheckEvery {
+			checking = true
+			go func() {
+				found := vmCheck(h, c, true)
+				mu.Lock()
+				missing, checked, checking = found, time.Now(), false
+				mu.Unlock()
+			}()
+		}
+		known, found := !checked.IsZero(), missing
+		mu.Unlock()
+		if !known {
+			return nil
+		}
+		limits := c.VMs.limits()
+		names, _ := c.VMs.signIns()
+		report := &terminalproto.VMHost{
+			Missing: found[:min(len(found), terminalproto.MaxVMHostMissing)],
+			MaxVMs:  limits.MaxVMs, CPUs: limits.CPUs, MemoryMiB: limits.MemoryMiB, DiskGiB: limits.DiskGiB,
+			SignIns: names,
+		}
+		if info, err := os.Stat(h.Template()); err == nil {
+			report.TemplateAt = info.ModTime().Unix()
+		}
+		return report
+	}
 }
 
 // vmPrepare and vmFetchImage make the template; tests replace them.

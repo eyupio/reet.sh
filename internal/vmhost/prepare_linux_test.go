@@ -238,7 +238,11 @@ func TestPrepareUserDataSaysWhatTheGuestDoes(t *testing.T) {
 	for _, step := range []string{"#cloud-config\n", "mount -o ro LABEL=CIDATA", `install -m 0755 "$d/reet" /usr/local/bin/reet`,
 		"apt-get -q update", "apt-get -q -y install tmux git", "loginctl enable-linger ubuntu",
 		`sudo -u ubuntu -H env XDG_RUNTIME_DIR=/run/user/1000 sh -c '"$0"' /run/reet-setup-0`, "/run/reet-setup-1",
-		"systemctl enable reet-grow.service", ": > /etc/machine-id", `say done`, "- poweroff"} {
+		"systemctl enable reet-grow.service",
+		`step="making each VM take its sign-ins when it starts"`,
+		"      Environment=HOME=/root",
+		"      ExecStart=/bin/sh -c '/usr/local/bin/reet agent vm take-signins > /dev/ttyS0 2>&1'",
+		"systemctl enable reet-signins.service", ": > /etc/machine-id", `say done`, "- poweroff"} {
 		next := strings.Index(full, step)
 		if next < at || next < 0 {
 			t.Fatalf("%q is missing or out of order in:\n%s", step, full)

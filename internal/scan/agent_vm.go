@@ -2,14 +2,17 @@ package scan
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -107,6 +110,93 @@ func vmSecret(name string, out io.Writer) (string, error) {
 	return strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r"), nil
 }
 
+// vmOpenPort opens a guest's end of its channel; tests replace it.
+var vmOpenPort = func(path string) (io.ReadWriteCloser, error) { return os.OpenFile(path, os.O_RDWR, 0) }
+
+// runVMTakeSignIns is the guest's half of a hand-over, run as root by a unit
+// the template has, not by a person and not on an enrolled machine. It asks
+// the host over the VM's channel and writes what comes under /run, which is
+// memory: for the VM's user alone, and gone when the VM stops.
+func runVMTakeSignIns(args []string, out io.Writer) error {
+	f := flag.NewFlagSet("agent vm take-signins", flag.ContinueOnError)
+	f.SetOutput(out)
+	port := f.String("port", "/dev/virtio-ports/reet.0", "the guest's end of its channel")
+	to := f.String("to", "/run/reet/signins.json", "the file the values are written to")
+	owner := f.String("for", "ubuntu", "the user the file is for")
+	wait := f.Duration("wait", time.Minute, "how long to ask")
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if f.NArg() != 0 {
+		return errors.New("usage: reet agent vm take-signins [--port PATH] [--to PATH] [--for USER] [--wait DURATION]")
+	}
+	u, err := user.Lookup(*owner)
+	if err != nil {
+		return fmt.Errorf("there is no user %s in this guest", *owner)
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	ctx, cancel := context.WithTimeout(context.Background(), *wait)
+	defer cancel()
+	var channel io.ReadWriteCloser
+	for { // the port's device appears a moment into the boot
+		if channel, err = vmOpenPort(*port); err == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("this guest has no channel from its host at %s", *port)
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	defer channel.Close()
+	values, err := vmhost.TakeSignIns(ctx, channel)
+	if errors.Is(err, context.DeadlineExceeded) {
+		// A host with none to hand over says nothing at all.
+		fmt.Fprintln(out, "REET-VM: no sign-ins came")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(values)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(*to), 0o755); err != nil {
+		return err
+	}
+	// Written whole under another name, private from its first byte.
+	tmp, err := os.CreateTemp(filepath.Dir(*to), ".signins-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // gone already once it has been moved into place
+	_, err = tmp.Write(b)
+	if err == nil {
+		err = tmp.Chown(uid, gid)
+	}
+	if closed := tmp.Close(); err == nil {
+		err = closed
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), *to)
+	}
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(values))
+	for name := range values {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	fmt.Fprintf(out, "REET-VM: sign-ins %s\n", strings.Join(names, " "))
+	return nil
+}
+
 // vmPackages is what every template has beside reet: what a session runs in
 // and what an agent needs to fetch and push work.
 var vmPackages = []string{"tmux", "git", "gh", "curl", "ca-certificates"}
@@ -167,6 +257,9 @@ func runAgentVM(args []string, out io.Writer) error {
 		fmt.Fprintln(out, agentVMUsage)
 		fmt.Fprintln(out, "Virtual machines on this machine, each a copy of its template that reet starts and stops. Off until reet agent vm on.\nstop keeps the VM's disk, so start boots it again as it was; destroy deletes the disk.\nprepare makes the template every VM starts as: a stock image with reet, tmux, git and gh, Claude Code with --agent claude, and whatever a --setup script installs.\nsignin set NAME asks for a value (an API key, a token; it is not shown, and may be piped in) that each VM is handed as NAME when it starts, in memory only; signin remove NAME stops that.")
 		return nil
+	}
+	if args[0] == "take-signins" {
+		return runVMTakeSignIns(args[1:], out)
 	}
 	mode, verb, name, rest := args[0], "", "", args[1:]
 	switch mode {

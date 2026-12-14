@@ -99,6 +99,23 @@ WantedBy=multi-user.target
 UNIT
 systemctl enable reet-grow.service
 
+# What its host lets a VM have comes over the VM's channel at each start, and
+# is kept in memory only: nothing of it is in this disk.
+# A unit has no HOME, and reet does not start without one (seen in a guest).
+step="making each VM take its sign-ins when it starts"
+cat > /etc/systemd/system/reet-signins.service <<'UNIT'
+[Unit]
+Description=Take the sign-ins this VM's host hands it
+[Service]
+Type=oneshot
+Environment=HOME=/root
+ExecStart=/bin/sh -c '/usr/local/bin/reet agent vm take-signins > /dev/ttyS0 2>&1'
+TimeoutStartSec=120
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl enable reet-signins.service
+
 # Each VM made from this disk gets an identity of its own at its first start.
 step="finishing"
 : > /etc/machine-id

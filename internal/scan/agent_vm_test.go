@@ -3,9 +3,13 @@ package scan
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -593,5 +597,84 @@ func TestAgentVMStartSaysWhenSignInsWereNotTaken(t *testing.T) {
 	want = "Started a.\na was not handed its sign-ins: the channel closed. It is running without them.\n"
 	if out := vmOK(t, config, "start", "a"); out != want {
 		t.Fatalf("start: %q", out)
+	}
+}
+
+// A Unix socket stands for the guest's port, and the test is the host at its other end.
+func guestPort(t *testing.T, give map[string]string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "port")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		if give == nil {
+			io.Copy(io.Discard, conn) // a host with nothing to hand over
+			return
+		}
+		vmhost.GiveSignIns(context.Background(), conn, give)
+	}()
+	old := vmOpenPort
+	vmOpenPort = func(path string) (io.ReadWriteCloser, error) { return net.Dial("unix", path) }
+	t.Cleanup(func() { vmOpenPort = old })
+	return path
+}
+
+func TestAgentVMTakeSignInsWritesThemForTheGuestsUser(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := filepath.Join(t.TempDir(), "reet", "signins.json")
+	take := func(port string, more ...string) (string, error) {
+		var out bytes.Buffer
+		// No enrolment file: a guest has none when this runs.
+		err := RunAgent(append([]string{"vm", "take-signins", "--port", port, "--to", to, "--for", me.Username}, more...), &out, "test")
+		return out.String(), err
+	}
+	out, err := take(guestPort(t, nil), "--wait", "200ms")
+	if err != nil || out != "REET-VM: no sign-ins came\n" {
+		t.Fatalf("a host that hands nothing over: %q %v", out, err)
+	}
+	if _, err := os.Stat(to); !os.IsNotExist(err) {
+		t.Fatalf("a file was written though nothing came: %v", err)
+	}
+	out, err = take(guestPort(t, map[string]string{"B_TOKEN": "hidden-one", "A_KEY": "hidden-two"}))
+	if err != nil || out != "REET-VM: sign-ins A_KEY B_TOKEN\n" {
+		t.Fatalf("take-signins: %q %v", out, err)
+	}
+	b, err := os.ReadFile(to)
+	var got map[string]string
+	if err != nil || json.Unmarshal(b, &got) != nil || len(got) != 2 || got["A_KEY"] != "hidden-two" || got["B_TOKEN"] != "hidden-one" {
+		t.Fatalf("the file does not hold the two values: %v", err)
+	}
+	if info, _ := os.Stat(to); info.Mode().Perm() != 0o600 {
+		t.Fatalf("the file's mode is %v", info.Mode().Perm())
+	}
+	if left, _ := os.ReadDir(filepath.Dir(to)); len(left) != 1 {
+		t.Fatalf("beside the file: %d entries", len(left))
+	}
+	// Handed again at the next start, the new values replace the old whole.
+	if out, err = take(guestPort(t, map[string]string{"A_KEY": "hidden-three"})); err != nil || out != "REET-VM: sign-ins A_KEY\n" {
+		t.Fatalf("a second take: %q %v", out, err)
+	}
+	b, _ = os.ReadFile(to)
+	if got = nil; json.Unmarshal(b, &got) != nil || len(got) != 1 || got["A_KEY"] != "hidden-three" {
+		t.Fatalf("the second hand-over did not replace the first")
+	}
+	for _, bad := range [][]string{{"--for", "no-such-user-here"}, {"extra"}} {
+		if out, err := take(guestPort(t, map[string]string{"A_KEY": "hidden-four"}), bad...); err == nil || strings.Contains(out+err.Error(), "hidden") {
+			t.Fatalf("%v: %q %v", bad, out, err)
+		}
+	}
+	if out, err := take(filepath.Join(t.TempDir(), "no-port"), "--wait", "200ms"); err == nil || out != "" {
+		t.Fatalf("no port at all: %q %v", out, err)
 	}
 }

@@ -54,6 +54,9 @@ type SyncAgent struct {
 	// LockedAt is when the lock went on, in Unix seconds, when the machine
 	// said so.
 	LockedAt int64 `json:"lockedAt,omitempty"`
+	// ParentID is the machine that hosts this one, when it is a VM. A VM's
+	// credential opens less than a machine's, and it goes when its host does.
+	ParentID string `json:"parentId,omitempty"`
 }
 type SyncJob struct {
 	ID        string          `json:"id"`
@@ -80,22 +83,26 @@ func cleanAgentBuild(value string) string {
 }
 
 func (s *Store) migrateSyncAgents() error {
-	for _, c := range []struct{ name, ddl string }{
-		{"source_commit", "source_commit TEXT NOT NULL DEFAULT ''"},
-		{"auto_update", "auto_update INTEGER NOT NULL DEFAULT 1"},
-		{"keep_synced", "keep_synced INTEGER NOT NULL DEFAULT 0"},
-		{"skills_protocol", "skills_protocol INTEGER NOT NULL DEFAULT 0"},
-		{"enrolled_via", "enrolled_via TEXT NOT NULL DEFAULT 'token'"},
-		{"skill_policy", "skill_policy TEXT NOT NULL DEFAULT 'legacy'"},
+	for _, c := range []struct{ table, name, ddl string }{
+		{"sync_agents", "source_commit", "source_commit TEXT NOT NULL DEFAULT ''"},
+		{"sync_agents", "auto_update", "auto_update INTEGER NOT NULL DEFAULT 1"},
+		{"sync_agents", "keep_synced", "keep_synced INTEGER NOT NULL DEFAULT 0"},
+		{"sync_agents", "skills_protocol", "skills_protocol INTEGER NOT NULL DEFAULT 0"},
+		{"sync_agents", "enrolled_via", "enrolled_via TEXT NOT NULL DEFAULT 'token'"},
+		{"sync_agents", "skill_policy", "skill_policy TEXT NOT NULL DEFAULT 'legacy'"},
+		// A VM is a machine with a host; a code that enrols one names its host and the VM.
+		{"sync_agents", "parent_id", "parent_id TEXT NOT NULL DEFAULT ''"},
+		{"enrol_codes", "parent_agent_id", "parent_agent_id TEXT NOT NULL DEFAULT ''"},
+		{"enrol_codes", "vm_name", "vm_name TEXT NOT NULL DEFAULT ''"},
 	} {
-		ok, err := hasColumn(s.db, "sync_agents", c.name)
+		ok, err := hasColumn(s.db, c.table, c.name)
 		if err != nil {
 			return err
 		}
 		if ok {
 			continue
 		}
-		if _, err = s.db.Exec(`ALTER TABLE sync_agents ADD COLUMN ` + c.ddl); err != nil {
+		if _, err = s.db.Exec(`ALTER TABLE ` + c.table + ` ADD COLUMN ` + c.ddl); err != nil {
 			return err
 		}
 	}
@@ -167,12 +174,12 @@ func (s *Store) enrollSyncAgentVia(uid int64, host, version, commit, via string,
 	return a, secret, nil
 }
 
-const agentCols = `id,host,version,source_commit,last_seen,paused,auto_update,skills_protocol,enrolled_via,skill_policy`
+const agentCols = `id,host,version,source_commit,last_seen,paused,auto_update,skills_protocol,enrolled_via,skill_policy,parent_id`
 
 func scanAgent(row interface{ Scan(...any) error }) (SyncAgent, error) {
 	var a SyncAgent
 	var protocol int
-	err := row.Scan(&a.ID, &a.Host, &a.Version, &a.Commit, &a.LastSeen, &a.Paused, &a.AutoUpdate, &protocol, &a.EnrolledVia, &a.SkillPolicy)
+	err := row.Scan(&a.ID, &a.Host, &a.Version, &a.Commit, &a.LastSeen, &a.Paused, &a.AutoUpdate, &protocol, &a.EnrolledVia, &a.SkillPolicy, &a.ParentID)
 	a.SetSkillsProtocol(protocol)
 	a.LegacyToken = a.EnrolledVia == EnrolledByToken
 	return a, err
@@ -274,7 +281,7 @@ func (s *Store) AuthenticateRemoteAgent(id, secret, version string) (int64, Sync
 	if !validCredentials || !validVersion {
 		return 0, a, ErrUnknownMachine
 	}
-	err := s.read.QueryRow(`SELECT a.user_id,a.id,a.host,a.version,a.source_commit,a.last_seen,a.paused,a.auto_update,a.enrolled_via FROM sync_agents a JOIN users u ON u.id=a.user_id WHERE a.id=? AND a.secret_hash=? AND u.disabled_at=0`, id, secretHash(secret)).Scan(&uid, &a.ID, &a.Host, &a.Version, &a.Commit, &a.LastSeen, &a.Paused, &a.AutoUpdate, &a.EnrolledVia)
+	err := s.read.QueryRow(`SELECT a.user_id,a.id,a.host,a.version,a.source_commit,a.last_seen,a.paused,a.auto_update,a.enrolled_via,a.parent_id FROM sync_agents a JOIN users u ON u.id=a.user_id WHERE a.id=? AND a.secret_hash=? AND u.disabled_at=0`, id, secretHash(secret)).Scan(&uid, &a.ID, &a.Host, &a.Version, &a.Commit, &a.LastSeen, &a.Paused, &a.AutoUpdate, &a.EnrolledVia, &a.ParentID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, a, ErrUnknownMachine
 	}
@@ -297,6 +304,10 @@ func (s *Store) ControlSyncAgent(uid int64, id, action string) error {
 		_, err := s.db.Exec(`UPDATE sync_agents SET paused=? WHERE id=? AND user_id=?`, action == "pause", id, uid)
 		return err
 	case "auto-update-on", "auto-update-off":
+		var vm bool
+		if err := s.db.QueryRow(`SELECT parent_id<>'' FROM sync_agents WHERE id=? AND user_id=?`, id, uid).Scan(&vm); err == nil && vm && action == "auto-update-on" {
+			return errors.New("A VM is renewed by refreshing its host's template, not updated.")
+		}
 		_, err := s.db.Exec(`UPDATE sync_agents SET auto_update=? WHERE id=? AND user_id=?`, action == "auto-update-on", id, uid)
 		return err
 	case "revoke":
@@ -310,6 +321,19 @@ func (s *Store) ControlSyncAgent(uid int64, id, action string) error {
 // skill leaves the saved set. Its terminal sessions go with it (by cascade),
 // so no desk pane may name one, and what it reported for desk panes goes too.
 func revokeSyncAgentTx(tx *sql.Tx, uid int64, id string) error {
+	// A host's VMs go with it, and so do the codes it asked for and no VM spent.
+	vms, err := vmIDsTx(tx, uid, id)
+	if err != nil {
+		return err
+	}
+	for _, vm := range vms {
+		if err := revokeSyncAgentTx(tx, uid, vm); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM enrol_codes WHERE user_id=? AND parent_agent_id=? AND used_at=0`, uid, id); err != nil {
+		return err
+	}
 	if err := endSyncJobsTx(tx, "cancelled", "Machine enrollment revoked.", `j.agent_id=? AND j.user_id=? AND j.status IN ('queued','running','awaiting-approval')`, id, uid); err != nil {
 		return err
 	}
@@ -320,8 +344,46 @@ func revokeSyncAgentTx(tx *sql.Tx, uid int64, id string) error {
 	if _, err := tx.Exec(`DELETE FROM terminal_chat_events WHERE user_id=? AND session_id IN (SELECT id FROM terminal_sessions WHERE user_id=? AND agent_id=?)`, uid, uid, id); err != nil {
 		return err
 	}
-	_, err := tx.Exec(`DELETE FROM sync_agents WHERE id=? AND user_id=?`, id, uid)
+	_, err = tx.Exec(`DELETE FROM sync_agents WHERE id=? AND user_id=?`, id, uid)
 	return err
+}
+
+func vmIDsTx(tx *sql.Tx, uid int64, parent string) ([]string, error) {
+	rows, err := tx.Query(`SELECT id FROM sync_agents WHERE user_id=? AND parent_id=? AND parent_id<>''`, uid, parent)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// VMsOf is the VMs a machine hosts: the machines enrolled as its children.
+func (s *Store) VMsOf(uid int64, parentID string) ([]SyncAgent, error) {
+	out := []SyncAgent{}
+	if parentID == "" {
+		return out, nil
+	}
+	rows, err := s.db.Query(`SELECT `+agentCols+` FROM sync_agents WHERE user_id=? AND parent_id=? ORDER BY host`, uid, parentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		a, err := scanAgent(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 // AgentSecretHash is the stored hash of an enrolled machine's secret, read so a

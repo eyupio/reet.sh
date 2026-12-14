@@ -439,27 +439,33 @@ func (h *Host) find(name string) (record, error) {
 	return r, nil
 }
 
-// GiveSignIns hands a running VM the values over its own channel, and
-// returns once its guest says it has them. The socket is in the VM's private
-// directory, so only this user reaches it.
+// GiveSignIns is Serve for a VM that is handed no enrolment.
 func (h *Host) GiveSignIns(ctx context.Context, name string, values map[string]string) error {
+	_, err := h.Serve(ctx, name, values, nil)
+	return err
+}
+
+// Serve answers a running VM over its own channel (see Serve), and returns
+// once its guest says it has its sign-ins. The socket is in the VM's private
+// directory, so only this user reaches it.
+func (h *Host) Serve(ctx context.Context, name string, values map[string]string, enrol func() (Enrolment, error)) (Served, error) {
 	r, err := h.find(name)
 	if err != nil {
-		return err
+		return Served{}, err
 	}
 	socket := filepath.Join(h.Dir, name, "chan.sock")
 	for {
 		if !sameProcess(r.QEMUPid, r.QEMUStart) {
-			return fmt.Errorf("%s is not running.", name)
+			return Served{}, fmt.Errorf("%s is not running.", name)
 		}
 		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 		if err == nil {
 			defer conn.Close()
-			return GiveSignIns(ctx, conn, values)
+			return Serve(ctx, conn, values, enrol)
 		}
 		select { // QEMU has not made the socket yet
 		case <-ctx.Done():
-			return ctx.Err()
+			return Served{}, ctx.Err()
 		case <-time.After(200 * time.Millisecond):
 		}
 	}

@@ -34,8 +34,19 @@ with the race detector: the arguments QEMU and passt get, the limit, a failing `
 directory, a reused PID, names that are paths, a symbolic link among the VMs, and each command's refusals. `go vet
 ./...`; `gofmt`; the package builds for macOS.
 
-Not checked. Nothing here was run with KVM. No controller, page or session uses a VM yet. `internal/scan` does not
-build for Windows, before this change as after it.
+A real guest, once, without KVM (`TestDeviceARealGuestBootsStopsAndStartsAgain`, software emulation, as root in a
+container, the stock Ubuntu 24.04 minimal cloud image as the template): it reached `login:` in 53 seconds, QEMU ran as
+`nobody`, the guest shut itself down 41 seconds after `Stop` asked it to (the console shows the kernel powering down,
+well inside the 90-second grace), its kept disk booted to `login:` again in 46 seconds, and `Destroy` left nothing.
+That test runs only where `REET_VM_DEVICE_IMAGE` names an image, so not in CI.
+
+Not checked. Nothing here was run with KVM: the times above are emulation's and say nothing of a real machine. No
+controller, page or session uses a VM yet. `internal/scan` does not build for Windows, before this change as after it.
+
+For the owner, on a machine with KVM (not run in CI): put a stock cloud image at `~/.reet/vms/template.qcow2`, then
+`reet agent vm on`, `reet agent vm status`, `reet agent vm start a`, `status` again, `reet agent vm stop a`,
+`reet agent vm start a` and `reet agent vm destroy a --confirm`. While it runs, `ps -o user= -p <pid>` with the PID
+from `~/.reet/vms/a/vm.json` should show `nobody` where the agent is root.
 
 Next. The later plans, in order: making the template (`reet agent vm prepare`); sign-ins handed to a VM over its
 channel; the capability report and the controller's "make a VM" operation; enrolling a VM as a child of its host;

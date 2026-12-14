@@ -4,7 +4,9 @@ Date: 2026-12-13. Status: approved by the person on 13 December 2026; the sign-i
 and is theirs to confirm. Corrected again the same day from the spike's run with KVM
 (`docs/research/micro-vm-spike.md`): the machine type, how QEMU and passt are joined, and a machine agent that runs
 as root. Corrected a third time from the spike's run of reet in a guest: which controller addresses a VM can reach,
-and what a template's first boot must set up. Those corrections are the author's and are marked **(my call)**.
+and what a template's first boot must set up. Corrected a fourth time on 14 December from the spike's run with real
+sign-ins: what a sign-in is made of and where the template's agents are installed. Those corrections are the
+author's and are marked **(my call)**.
 
 Lines marked **(decided)** are the person's choices. Lines marked **(my call)** are the author's proposals and can be
 changed without reopening the design.
@@ -163,8 +165,23 @@ Seen on 13 December 2026 with reet in the guest (the same machine, a root agent'
   service on it, so a controller served from the VM's own host is out of reach.
 - First boot to reet installed and verified took 32 to 33 seconds, about 6 of them the install.
 
-Not yet shown: a session with an agent CLI in the guest, either way for a sign-in, the time until a VM's agent is
-connected from a disk that already holds reet, a kept disk with reet started again, and an arm64 host.
+Seen on 14 December 2026 with the owner's sign-ins in a guest (`docs/research/micro-vm-spike.md`, question 5):
+
+- A file went from the host into a running guest over a virtio-serial port, with QEMU as `nobody` and no folder
+  shared. That is the way in that the first sign-in way below needs.
+- The host's Claude Code was signed in with an API key, not a subscription login. Such a sign-in has no access token
+  and no renewal token, so the first way has nothing to hand out for it.
+- The key was not the whole sign-in: the service refused it without a header kept beside it in the agent's settings.
+  With both in the guest the agent answered.
+- The file the plan took for the agent's sign-in held other sign-ins instead (the agent's saved connectors), and went
+  into the guest by mistake.
+- The host's GitHub CLI token, handed over the same way, cloned a private repository and pushed to it.
+- reet did not list an agent installed in the guest after reet had started, so no session was started with one.
+- A guest that installs reet at first boot had its agent connected about 34 seconds after start.
+
+Not yet shown: a session that reet starts with an agent in the guest, the access token alone for a subscription
+login, a credential made for VMs, any agent but Claude Code, the time until a VM's agent is connected from a disk
+that already holds reet, a kept disk with reet started again, and an arm64 host.
 
 The spike's findings come back to the person before part 1 is planned. QEMU passed the first two points, so the
 hypervisor choice was not reopened.
@@ -202,7 +219,12 @@ owner's act and the controller must not be able to cause it. **(my call)**
      that needs no root and shares no folder. **(my call, if the agents accept a sign-in with no renewal token)**
   2. **A credential made for VMs.** The owner makes a long-lived token or an API key for the agent and names it at
      preparation; it lives in the template. Simple, and it is a lasting secret in every VM.
-  A sign-in that is not renewed, such as the GitHub CLI's token, takes the second way as it stands.
+  A sign-in that is not renewed, such as the GitHub CLI's token or an agent's API key, takes the second way as it
+  stands: the spike found the first way has nothing to hand out for an API key. What goes into a VM is the named
+  values that make up a sign-in, never a whole file of the agent's: a sign-in can be more than one value (a key and
+  the header it needs), and the file that holds it can hold other sign-ins too. **(my call, from the spike)**
+- The agent CLIs are installed where reet finds them before reet first starts in the template: the spike's guest did
+  not list an agent installed afterwards in the user's own folder.
 - Machines shows the template's age and **Refresh template** explains the command to run; it does not run it.
 - Local settings, read fresh each time like the others in the agent's config: VMs off or on, VM only, and limits: how
   many VMs run at once, and CPUs, memory and disk for each. Defaults: 2 VMs, 2 CPUs, 4 GiB, 20 GiB (thin).
@@ -335,7 +357,8 @@ To be written into SECURITY.md's trust model with the feature:
   other and with anything else on the host that runs as `nobody`; a user of its own for each VM is better. Starting a
   kept disk again that way was not tried.
 - Why passt refused a listening socket under Ubuntu's confinement. Not needed if the socket pair is used.
-- Which files make up each agent's sign-in; `internal/agentaccounts` already knows where they are read and renewed.
+- Which values make up each agent's sign-in, for each kind of sign-in it has; `internal/agentaccounts` already knows
+  where a renewed one is read and renewed. An API key in an agent's settings is not read there today.
 - The way from the host into a running VM for a renewed access token. A virtio-serial port worked without KVM.
 - Command names, file locations under `~/.reet`, wire field names and the feature name.
 - How a VM's clone avoids a linked worktree, or removes it before the clone is checked. The clone report treats a clone

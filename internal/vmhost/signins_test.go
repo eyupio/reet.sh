@@ -292,3 +292,29 @@ func TestTheGuestGivesUpOnAHostThatNeverConnects(t *testing.T) {
 		t.Fatalf("TakeSignIns with no host: %v, %v, after %s", got, err, time.Since(began))
 	}
 }
+
+// A guest that asked twice before the first answer reached it reads one
+// answer and says it has it. The host must hear that, not sit writing a
+// second answer that nobody reads.
+func TestTheHostHearsTheGuestWhileItAnswersASecondQuestion(t *testing.T) {
+	host, guest := net.Pipe()
+	defer host.Close()
+	defer guest.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	gave := make(chan error, 1)
+	go func() { gave <- GiveSignIns(ctx, host, map[string]string{"A_KEY": "a value"}) }()
+	if _, err := io.WriteString(guest, signInAsk+"\n"+signInAsk+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bufio.NewReaderSize(guest, hostLine).ReadSlice('\n'); err != nil {
+		t.Fatal(err)
+	}
+	guest.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.WriteString(guest, signInHave+"\n"); err != nil {
+		t.Fatalf("the guest could not say it has its sign-ins: %v", err)
+	}
+	if err := <-gave; err != nil {
+		t.Fatalf("GiveSignIns: %v", err)
+	}
+}

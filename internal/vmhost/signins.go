@@ -115,6 +115,23 @@ func GiveSignIns(ctx context.Context, channel io.ReadWriter, values map[string]s
 		return err
 	}
 	answer := signInAnswer + base64.StdEncoding.EncodeToString(bytes.TrimSpace(plain.Bytes())) + "\n"
+	// Answers are written apart from the reading: a guest that asked twice reads
+	// one answer and says so, and that must be heard while a second is unread.
+	// asked is never closed: the reading can outlive this call by a moment.
+	asked, over := make(chan struct{}, 1), make(chan struct{})
+	defer close(over)
+	go func() {
+		for {
+			select {
+			case <-over:
+				return
+			case <-asked:
+				if _, err := io.WriteString(channel, answer); err != nil {
+					return
+				}
+			}
+		}
+	}()
 	_, err := until(ctx, channel, func() (struct{}, error) {
 		r := bufio.NewReaderSize(channel, guestLine)
 		for {
@@ -125,8 +142,9 @@ func GiveSignIns(ctx context.Context, channel io.ReadWriter, values map[string]s
 			switch {
 			case !ok:
 			case text == signInAsk:
-				if _, err := io.WriteString(channel, answer); err != nil {
-					return struct{}{}, err
+				select {
+				case asked <- struct{}{}:
+				default: // one answer is already owed
 				}
 			case text == signInHave:
 				return struct{}{}, nil

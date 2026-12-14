@@ -68,6 +68,9 @@ a guest that read its port before its host had connected gave up at once (so a V
 unit at every boot, and a fast boot could lose its hand-over); a value of 4095 bytes or more typed at the prompt was
 stored cut short without a word, and is now refused with the advice to pipe it in; a value typed with the name by
 mistake (`signin set NAME=value`) was repeated in the refusal. Ctrl-C while `start` waits has a test now.
+The automated review on the pull request added one: a guest that asked twice before the first answer reached it could
+say it had its values while the host sat writing a second answer, and the host never heard it. Answers are now written
+apart from the reading.
 
 Not checked. Nothing here was run with KVM. No session used a value, since none runs in a VM yet. Whether Claude Code
 and the GitHub CLI take these values from the environment in a session reet starts was not tried here: the spike
@@ -79,8 +82,7 @@ For the owner, on a machine with KVM (not run in CI): `reet agent vm prepare` ag
 show `REET-VM: sign-ins GH_TOKEN`. Then `reet agent vm destroy a --confirm`.
 
 Known and left. A hand-over that begins while another start holds the machine's lock waits up to 15 seconds for it and
-then fails. When a VM stops while `start` waits, the line that says so also says it is running. The host can miss the
-guest's last word when the answer is larger than the socket's buffer and the guest asked twice. With nothing named, the
+then fails. When a VM stops while `start` waits, the line that says so also says it is running. With nothing named, the
 unit holds the guest's `multi-user.target` for its minute. A name such as `LD_PRELOAD` is allowed, which the slice that
 gives values to sessions must refuse. The values are in the enrolment file as text, as the machine's own secret is:
 whoever reads that file has them. An older reet that rewrites the enrolment drops them with the other VM settings, and

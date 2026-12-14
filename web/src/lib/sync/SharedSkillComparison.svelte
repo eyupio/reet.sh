@@ -2,6 +2,7 @@
   import { tick } from 'svelte'
   import { ApiError, req, type SkillPolicy } from '../api'
   import { agoLabel } from '../time'
+  import { copyText } from '../clipboard'
 
   type SharedSkillMatchState = 'match' | 'different' | 'missing' | 'local' | 'unknown'
   type PreviewAction = 'candidate' | 'leave' | 'match' | 'review' | 'update'
@@ -105,7 +106,13 @@
   const leftOut = $derived(core?.entries.filter(e => e.action !== 'candidate' && (e.action !== 'update' || !canUpdate)) ?? [])
   const receiptItems = $derived(receipt?.items ?? (receipt ? [receipt] : []))
   const updateReceipt = $derived(receiptItems.find(item => !!item.fromRevision))
-  const showBackup = $derived(updateReceipt && ['updated', 'check-backup', 'unconfirmed'].includes(updateReceipt.state))
+  const backupPath = $derived(preview && updateReceipt && ['updated', 'check-backup', 'unconfirmed'].includes(updateReceipt.state)
+    ? `${preview.folder}/.reet-core-backups/${updateReceipt.id}/previous` : '')
+  let copiedBackup = $state<{ path: string; message: string }>()
+  async function copyBackup(path: string) {
+    const ok = await copyText(path)
+    copiedBackup = { path, message: ok ? 'Backup path copied.' : 'Could not copy. Select and copy the path above.' }
+  }
   const added = $derived(receiptItems.filter(item => item.state === 'added').length)
   const waiting = $derived(receiptItems.filter(item => item.state === 'waiting' || item.state === 'claimed').length)
   const unknown = $derived(receiptItems.filter(item => item.state === 'unconfirmed').length)
@@ -261,8 +268,18 @@
             <h5>Latest update on {preview.machine}</h5>
             <p><strong>{updateReceipt.name}</strong> · <code>{updateReceipt.revision}</code></p>
             <p role="status" class="receipt-summary">{updateText[updateReceipt.state] ?? 'No confirmed result yet.'}</p>
-            {#if showBackup}
-              <p>{updateReceipt.state === 'updated' ? 'Previous folder' : 'Check for the previous folder'}: <code>{preview.folder}/.reet-core-backups/{updateReceipt.id}/previous</code></p>
+            {#if backupPath}
+              {#key backupPath}
+                <details class="backup-guide" open={updateReceipt.state !== 'updated'}>
+                  <summary>Find the previous version</summary>
+                  <p>On <strong>{preview.machine}</strong>, {updateReceipt.state === 'updated' ? 'the previous folder is at:' : 'look for the previous folder at:'}</p>
+                  <p><code>{backupPath}</code></p>
+                  <p>Previous revision: <code>{updateReceipt.fromRevision}</code></p>
+                  <button class="btn" type="button" onclick={() => void copyBackup(backupPath)}>Copy backup path</button>
+                  {#if copiedBackup?.path === backupPath}<p role="status">{copiedBackup.message}</p>{/if}
+                  <p>If the backup is there, copy it to a separate folder outside shared skills and compare it with the live copy. Don’t overwrite local edits.</p>
+                </details>
+              {/key}
             {/if}
             {#if receiptCheckFailed}<p>Could not refresh this result. Showing the last known status.</p>{/if}
           {:else}
@@ -422,6 +439,8 @@
   .batch-actions { display: grid; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
   .batch-actions button { justify-self: start; }
   .receipt-summary { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .backup-guide summary { min-height: 44px; padding-block: 11px; cursor: pointer; }
+  .backup-guide p, .backup-guide .btn { margin-bottom: 6px; }
   .receipt-detail { max-width: 24ch; }
   @media (max-width: 650px) { .receipt-detail { max-width: none; } }
   .core-add .btn { justify-self: start; text-decoration: none; min-height: 44px; padding-inline: 12px; }

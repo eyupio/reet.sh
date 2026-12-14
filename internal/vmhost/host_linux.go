@@ -97,6 +97,77 @@ func (h *Host) List() ([]VM, error) {
 	return vms, nil
 }
 
+// base is the file a new VM's disk is made on: what the template points to
+// once a prepare has made it a link, or the template itself where it is a
+// plain file put there by hand. The link's own name must never go into an
+// overlay, which would then follow it to the next template.
+func (h *Host) base() string {
+	target, err := os.Readlink(h.Template())
+	if err != nil {
+		return h.Template()
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(h.Dir, target)
+	}
+	return target
+}
+
+// inUse is the bases the machine's VMs stand on, each with its VMs' names.
+func (h *Host) inUse() map[string][]string {
+	used := map[string][]string{}
+	entries, _ := os.ReadDir(h.Dir)
+	for _, e := range entries {
+		if r, err := h.read(e.Name()); err == nil && e.IsDir() && r.Name == e.Name() {
+			used[r.Base] = append(used[r.Base], r.Name)
+		}
+	}
+	return used
+}
+
+// sweepBases removes each earlier template that no VM stands on any more.
+// The caller holds the lock.
+func (h *Host) sweepBases() {
+	dated, _ := filepath.Glob(filepath.Join(h.Dir, "template-*.qcow2"))
+	used, current := h.inUse(), h.base()
+	for _, file := range dated {
+		if file != current && len(used[file]) == 0 {
+			os.Remove(file)
+		}
+	}
+}
+
+// setTemplate makes disk the machine's template. VMs made before keep the
+// base they stand on. The caller holds the lock.
+func (h *Host) setTemplate(disk string) error {
+	link := h.Template()
+	if info, err := os.Lstat(link); err == nil && info.Mode()&os.ModeSymlink == 0 {
+		// A plain file put there by hand: its VMs' disks name this very path.
+		if names := h.inUse()[link]; len(names) > 0 {
+			sort.Strings(names)
+			return fmt.Errorf("These VMs were made from a template put there by hand and would lose it: %s. Destroy them first.",
+				strings.Join(names, ", "))
+		}
+	}
+	dated := fmt.Sprintf("template-%d.qcow2", time.Now().UnixNano())
+	if err := os.Chmod(disk, 0o400); err != nil {
+		return err
+	}
+	if err := os.Rename(disk, filepath.Join(h.Dir, dated)); err != nil {
+		return err
+	}
+	// Made under another name and moved over, so there is never a moment
+	// with no template.
+	os.Remove(link + ".new")
+	if err := os.Symlink(dated, link+".new"); err != nil {
+		return err
+	}
+	if err := os.Rename(link+".new", link); err != nil {
+		return err
+	}
+	h.sweepBases()
+	return nil
+}
+
 // lock keeps two starts from both taking the last place, or the same name.
 func (h *Host) lock() (func(), error) {
 	for end := time.Now().Add(15 * time.Second); ; time.Sleep(100 * time.Millisecond) {
@@ -152,14 +223,14 @@ func (h *Host) Start(name string) (VM, error) {
 	}
 	dir := filepath.Join(h.Dir, name)
 	disk := filepath.Join(dir, "disk.qcow2")
-	made := false
+	base, made := h.base(), false
 	switch info, err := os.Lstat(dir); {
 	case errors.Is(err, os.ErrNotExist):
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			return VM{}, err
 		}
 		made = true
-		out, err := exec.Command(h.QEMUImg, "create", "-q", "-f", "qcow2", "-b", h.Template(), "-F", "qcow2", disk,
+		out, err := exec.Command(h.QEMUImg, "create", "-q", "-f", "qcow2", "-b", base, "-F", "qcow2", disk,
 			fmt.Sprintf("%dG", limits.DiskGiB)).CombinedOutput()
 		if err != nil {
 			os.RemoveAll(dir)
@@ -173,8 +244,12 @@ func (h *Host) Start(name string) (VM, error) {
 		if _, err := os.Stat(disk); err != nil {
 			return VM{}, fmt.Errorf("%s has no disk to start again", name)
 		}
+		// A kept disk stands on the base it was made from, whatever the
+		// template has become since.
+		earlier, _ := h.read(name)
+		base = earlier.Base
 	}
-	vm, err := h.boot(name, dir, disk, limits)
+	vm, err := h.boot(name, dir, disk, base, limits)
 	if err != nil && made {
 		os.RemoveAll(dir)
 	}
@@ -190,8 +265,9 @@ func said(out []byte, err error) string {
 }
 
 // boot starts passt and QEMU for a disk that exists, each in a session of
-// its own so that neither ends with the agent, and records them.
-func (h *Host) boot(name, dir, disk string, limits Limits) (VM, error) {
+// its own so that neither ends with the agent, and records them. base is the
+// file the disk is an overlay on, and extra is more arguments for QEMU.
+func (h *Host) boot(name, dir, disk, base string, limits Limits, extra ...string) (VM, error) {
 	in := func(file string) string { return filepath.Join(dir, file) }
 	for _, socket := range []string{"chan.sock", "qmp.sock"} {
 		os.Remove(in(socket)) // left by an earlier run of this VM
@@ -244,12 +320,13 @@ func (h *Host) boot(name, dir, disk string, limits Limits) (VM, error) {
 		// hypervisor must not be root on the host.
 		args = append(args, "-runas", h.RunAs)
 	}
+	args = append(args, extra...)
 	qemu, qemuExited, err := start("qemu.log", ends[1], h.QEMU, args...)
 	if err != nil {
 		passt.Process.Signal(syscall.SIGTERM)
 		return VM{}, fmt.Errorf("QEMU did not start: %w", err)
 	}
-	r := record{Name: name, Base: h.Template(), QEMUPid: qemu.Process.Pid, PasstPid: passt.Process.Pid,
+	r := record{Name: name, Base: base, QEMUPid: qemu.Process.Pid, PasstPid: passt.Process.Pid,
 		StartedAt: time.Now().UTC().Truncate(time.Second)}
 	r.QEMUStart, _ = processStart(r.QEMUPid)
 	r.PasstStart, _ = processStart(r.PasstPid)
@@ -452,5 +529,9 @@ func (h *Host) Destroy(name string) error {
 			return err
 		}
 	}
-	return os.RemoveAll(dir)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	h.sweepBases()
+	return nil
 }

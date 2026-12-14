@@ -23,6 +23,9 @@ What changed.
   is); a Core addition (`ErrRemoteNotFound`, so its poll has none to advertise).
 - A host's skill mode change sets its VMs' in the same transaction. Renaming a host renames its VMs' suffix. Both
   replace what MICRO-VM-5 left: a mode that reached only later VMs, and a stale suffix.
+- A host is not renamed when a VM of its would take a name a machine has, or one that is another name for a
+  machine (`MergeRefused`, checked with `vmNameFreeTx` as at enrolment): forgetting the VM by that name would
+  otherwise remove the machine.
 - A host's pause and resume reach its VMs, and a VM made under a paused host starts paused.
 - A skill edited inside a VM is not offered as "Use this version" (`SkillBackupsFor`), and asking for it by the
   VM's id is refused before anything is made (`RequestSkillUseVersionFor`, `ErrSkillMachineMissing`).
@@ -46,8 +49,6 @@ Known and left.
 - A project run's precheck and starting a session by name do not find a VM. The slice that starts sessions in VMs
   must read `SyncAgentsWithVMsFor` there.
 - A VM can still be paused or resumed alone by its id; nothing in the browser offers it.
-- A VM whose composed name would collide with a machine's after its host is renamed is not checked: the rename
-  fails with the database's own error.
 - A VM of a host that follows Core gets no library skills, and the fence leaves VMs out, so a controller move does
   not show a kept VM. Both are for the owner to weigh before VMs can be made.
 

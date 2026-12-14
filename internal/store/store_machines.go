@@ -180,6 +180,34 @@ func (s *Store) MergeMachinesFor(userID int64, from, to string) error {
 				return err
 			}
 			// Its VMs are named after it: the part before the first dot is the VM's own.
+			// A new name a machine has, or that is another name for one, is refused as at enrolment.
+			vms, err := tx.Query(`SELECT substr(host,1,instr(host,'.'))||?1 FROM sync_agents WHERE user_id=?2 AND parent_id IN
+				(SELECT id FROM sync_agents WHERE user_id=?2 AND host=?1 COLLATE NOCASE AND parent_id='')`, to, userID)
+			if err != nil {
+				return err
+			}
+			var renamed []string
+			for vms.Next() {
+				var name string
+				if err := vms.Scan(&name); err != nil {
+					vms.Close()
+					return err
+				}
+				renamed = append(renamed, name)
+			}
+			err = vms.Err()
+			vms.Close()
+			if err != nil {
+				return err
+			}
+			for _, name := range renamed {
+				var taken EnrolNameTaken
+				if err := vmNameFreeTx(tx, userID, name); errors.As(err, &taken) {
+					return MergeRefused("A VM of " + source + " would be called " + name + ", which a machine already has. Choose another name.")
+				} else if err != nil {
+					return err
+				}
+			}
 			if _, err := tx.Exec(`UPDATE sync_agents SET host=substr(host,1,instr(host,'.'))||?1 WHERE user_id=?2 AND parent_id IN
 				(SELECT id FROM sync_agents WHERE user_id=?2 AND host=?1 COLLATE NOCASE AND parent_id='')`, to, userID); err != nil {
 				return err

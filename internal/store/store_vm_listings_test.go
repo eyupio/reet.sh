@@ -252,3 +252,39 @@ func TestAHostsPauseReachesItsVMs(t *testing.T) {
 		t.Fatalf("after resuming the host: %v", err)
 	}
 }
+
+// A host is not renamed when a VM of its would take a name a machine has, or
+// one that is another name for a machine: removing the VM by that name would
+// remove the machine.
+func TestAHostIsNotRenamedOntoAMachinesNameThroughItsVM(t *testing.T) {
+	for name, take := range map[string]func(*testing.T, *Store, int64){
+		"an alias": func(t *testing.T, s *Store, uid int64) {
+			if _, err := s.db.Exec(`INSERT INTO machine_aliases(user_id,alias,host) VALUES(?,?,?)`, uid, "vm-1.workshop", "desk"); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"an enrolled machine": func(t *testing.T, s *Store, uid int64) {
+			if _, _, err := s.EnrollSyncAgentVia(uid, "vm-1.workshop", "test", "", EnrolledByCode); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStore(t)
+			uid, _ := s.DefaultOwner()
+			host, vm := vmUnder(t, s, uid)
+			if _, _, err := s.EnrollSyncAgentVia(uid, "desk", "test", "", EnrolledByCode); err != nil {
+				t.Fatal(err)
+			}
+			take(t, s, uid)
+			var refused MergeRefused
+			if err := s.MergeMachinesFor(uid, "studio", "workshop"); !errors.As(err, &refused) || !strings.Contains(err.Error(), "vm-1.workshop") {
+				t.Fatalf("renaming the host: %v", err)
+			}
+			var hostName, vmName string
+			if err := s.db.QueryRow(`SELECT (SELECT host FROM sync_agents WHERE id=?),(SELECT host FROM sync_agents WHERE id=?)`, host.ID, vm.ID).Scan(&hostName, &vmName); err != nil || hostName != "studio" || vmName != "vm-1.studio" {
+				t.Fatalf("a refused rename left %s and %s, %v", hostName, vmName, err)
+			}
+		})
+	}
+}

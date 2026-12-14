@@ -56,6 +56,9 @@ type ManagerOptions struct {
 	// made and could not finish, it removes. It reads the machine's own
 	// settings and lock each time. nil where the machine makes none.
 	MakeVM func(ctx context.Context, name string) terminalproto.VMMakeResult
+	// EndVM ends a VM on this machine: shut down with its disk kept, or
+	// destroyed. Nil where the machine's agent has no VMs.
+	EndVM func(ctx context.Context, name string, keep bool) terminalproto.VMEndResult
 	// ApplyConsent re-reads the machine's local allow-apply opt-in
 	// (reet agent allow-apply on|off), the one skills use, before a setup
 	// copy is planned, applied or undone. nil or an error refuses it.

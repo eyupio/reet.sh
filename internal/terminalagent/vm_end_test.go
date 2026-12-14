@@ -1,0 +1,112 @@
+//go:build linux || darwin
+
+package terminalagent
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+
+	"github.com/eyupio/reet.sh/internal/terminalhost"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+const vmEndFeatures = vmFeatures + "," + terminalproto.VMEndFeature
+
+// endedVMs records what a machine was asked to end.
+type endedVMs struct {
+	mu     sync.Mutex
+	asked  []terminalproto.VMEnd
+	result terminalproto.VMEndResult
+}
+
+func (e *endedVMs) end(_ context.Context, name string, keep bool) terminalproto.VMEndResult {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.asked = append(e.asked, terminalproto.VMEnd{Name: name, Keep: keep})
+	return e.result
+}
+
+func (e *endedVMs) uses(o *terminalhost.ManagerOptions) { o.EndVM = e.end }
+
+func TestVMEndRequiresTheNegotiatedFeature(t *testing.T) {
+	e := &endedVMs{}
+	handle, _, _ := browseConnector(t, vmFeatures, e.uses)
+	err := handle(t.Context(), message("vm-unasked-0000001", &terminalproto.VMEnd{Name: "vm-a"}))
+	if !errors.Is(err, terminalproto.ErrInvalid) {
+		t.Fatal(err)
+	}
+	if len(e.asked) != 0 {
+		t.Fatal("a VM was ended")
+	}
+}
+
+// Without terminal access, or on a machine whose agent has no VMs, the
+// request is denied and nothing is ended.
+func TestVMEndRequiresTerminalAccess(t *testing.T) {
+	e := &endedVMs{}
+	for _, edit := range []func(*terminalhost.ManagerOptions){
+		func(o *terminalhost.ManagerOptions) { e.uses(o); o.Consent = nil },
+		func(o *terminalhost.ManagerOptions) { e.uses(o); o.Consent = func() error { return errors.New("off") } },
+		nil,
+	} {
+		handle, got, _ := browseConnector(t, vmEndFeatures, edit)
+		if err := handle(t.Context(), message("vm-denied-00000001", &terminalproto.VMEnd{Name: "vm-a"})); err != nil {
+			t.Fatal(err)
+		}
+		if reply := next(t, got, "vm-denied-00000001"); reply.Body != (terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}) {
+			t.Fatal(reply.Body)
+		}
+	}
+	if len(e.asked) != 0 {
+		t.Fatal("a VM was ended")
+	}
+}
+
+func TestVMEndAnswersWhatTheMachineSays(t *testing.T) {
+	for _, tc := range []struct {
+		keep bool
+		want terminalproto.VMEndResult
+	}{{false, terminalproto.VMEndResult{}}, {true, terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "vm-a could not be shut down."}}} {
+		e := &endedVMs{result: tc.want}
+		handle, got, _ := browseConnector(t, vmEndFeatures, e.uses)
+		if err := handle(t.Context(), message("vm-request-0000001", &terminalproto.VMEnd{Name: "vm-a", Keep: tc.keep})); err != nil {
+			t.Fatal(err)
+		}
+		if reply := next(t, got, "vm-request-0000001"); reply.Body != tc.want {
+			t.Fatal(reply.Body)
+		}
+		if len(e.asked) != 1 || e.asked[0] != (terminalproto.VMEnd{Name: "vm-a", Keep: tc.keep}) {
+			t.Fatal(e.asked)
+		}
+	}
+}
+
+// A VM is not ended beside one that is being made: they share the machine's
+// one VM slot.
+func TestAVMEndWhileOneIsMadeIsBusy(t *testing.T) {
+	h, e := holdVM(t, terminalproto.VMMakeResult{}), &endedVMs{}
+	handle, got, _ := browseConnector(t, vmEndFeatures, func(o *terminalhost.ManagerOptions) { h.uses(o); e.uses(o) })
+	if err := handle(t.Context(), message("vm-request-0000001", &terminalproto.VMMake{Name: "vm-a"})); err != nil {
+		t.Fatal(err)
+	}
+	waitVM(t, h)
+	if err := handle(t.Context(), message("vm-request-0000002", &terminalproto.VMEnd{Name: "vm-b"})); err != nil {
+		t.Fatal(err)
+	}
+	if reply := next(t, got, "vm-request-0000002"); reply.Body != (terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy}) {
+		t.Fatal(reply.Body)
+	}
+	if len(e.asked) != 0 {
+		t.Fatal("a VM was ended beside one being made")
+	}
+	h.open()
+	next(t, got, "vm-request-0000001")
+	if err := handle(t.Context(), message("vm-request-0000003", &terminalproto.VMEnd{Name: "vm-b"})); err != nil {
+		t.Fatal(err)
+	}
+	if reply := next(t, got, "vm-request-0000003"); reply.Body != (terminalproto.VMEndResult{}) {
+		t.Fatal(reply.Body)
+	}
+}

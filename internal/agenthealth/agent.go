@@ -146,6 +146,8 @@ type AgentConfig struct {
 	vmHostNow *terminalproto.VMHost
 	// vmMake is vm-make-v1 negotiated.
 	vmMake bool
+	// vmEnd is vm-end-v1 negotiated.
+	vmEnd bool
 	// reconcilePartial is reconcile-partial-v1 negotiated.
 	reconcilePartial bool
 	locked           bool
@@ -672,6 +674,11 @@ func gateMachineRequests(cfg AgentConfig, control func(context.Context, terminal
 				m.Body = terminalproto.VMMakeResult{Reason: terminalproto.VMMakeDenied}
 				return send(ctx, m)
 			}
+		case *terminalproto.VMEnd:
+			if cfg.vmEnd && !currentCapabilities(cfg).VMEnd {
+				m.Body = terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}
+				return send(ctx, m)
+			}
 		case *terminalproto.RepoList:
 			if cfg.repoList && !currentCapabilities(cfg).RepoList {
 				m.Body = terminalproto.RepoListResult{Reason: terminalproto.RepoListDenied}
@@ -711,6 +718,9 @@ func lockAllows(body terminalproto.Body) bool {
 		return true
 	case *terminalproto.PaneLog:
 		return b.Action == terminalproto.PaneLogOff
+	case *terminalproto.VMEnd:
+		// Shutting a VM down stops what runs in it; destroying one deletes.
+		return b.Keep
 	}
 	return false
 }
@@ -883,6 +893,11 @@ func unavailable(m terminalproto.Message, features string) (terminalproto.Messag
 			return m, false
 		}
 		m.Body = terminalproto.VMMakeResult{Reason: terminalproto.VMMakeBusy}
+	case *terminalproto.VMEnd:
+		if !terminalproto.SupportsVMEnd(features) {
+			return m, false
+		}
+		m.Body = terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy}
 	case *terminalproto.RepoCloneStatus:
 		if !terminalproto.SupportsRepoCloneRemove(features) || (fetches(m.Body) && !terminalproto.SupportsRepoCloneFetch(features)) {
 			return m, false
@@ -1278,6 +1293,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.machineLock = terminalproto.SupportsMachineLock(advertised)
 	cfg.vmHost = terminalproto.SupportsVMHost(advertised)
 	cfg.vmMake = terminalproto.SupportsVMMake(advertised)
+	cfg.vmEnd = terminalproto.SupportsVMEnd(advertised)
 	cfg.reconcilePartial = terminalproto.ParseFeatures(advertised).Has(terminalproto.ReconcilePartialFeature)
 }
 
@@ -1513,6 +1529,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.vmMake {
 		features = append(features, terminalproto.VMMakeFeature)
+	}
+	if cfg.vmEnd {
+		features = append(features, terminalproto.VMEndFeature)
 	}
 	if cfg.mirrorFirst {
 		features = append(features, terminalproto.SoftwareMirrorFirstFeature)
@@ -1811,7 +1830,10 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		LockedAt:            lockedAt(cfg),
 		VMHost:              vmHost(cfg),
 		// A VM is for a session, so making one follows terminal access.
-		VMMake:          cfg.vmMake && control && enabled && vmHost(cfg) != nil,
+		VMMake: cfg.vmMake && control && enabled && vmHost(cfg) != nil,
+		// Ending one does not need VMs on: off stops new VMs, not the
+		// ending of old ones. It needs a machine that has the VM code.
+		VMEnd:           cfg.vmEnd && control && enabled && cfg.VMHost != nil,
 		TerminalControl: cfg.TerminalSession != nil,
 		CommandHistory:  cfg.commandHistory && cfg.TerminalSession != nil && (osName == "linux" || osName == "darwin"),
 		ProtocolVersion: terminalproto.Version,

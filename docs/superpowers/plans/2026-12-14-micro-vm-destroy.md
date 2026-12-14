@@ -97,7 +97,8 @@ and only when the host says the VM is gone removes the record by the path that r
   `TestVMEndAnswersWhatTheMachineSays` (name and keep handed over), `TestAVMEndWhileOneIsMadeIsBusy`. scan:
   `TestAControllerDestroysAVM` (disk gone), `TestAControllerShutsAVMDownAndKeepsItsDisk`,
   `TestEndingAVMThatIsGoneIsDone`, `TestALockedMachineDestroysNoVM`, `TestAVMIsEndedWhileVMsAreOff`.
-- [ ] **Step 2: Run** `go test -count=1 -run 'VMEnd|Lock|Destroys|ShutsAVM|EndingAVM|VMIsEnded' ./internal/agenthealth/ ./internal/terminalagent/ ./internal/scan/`.
+- [ ] **Step 2: Run** `go test -count=1 -run 'VMEnd|Lock|Destroys|ShutsAVM|EndingAVM|VMIsEnded' ./internal/agenthealth/
+      ./internal/terminalagent/ ./internal/scan/`.
   Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** the same, then the three packages whole. Expected: PASS.
@@ -115,7 +116,8 @@ and only when the host says the VM is gone removes the record by the path that r
 - Consumes: Tasks 1 and 2; `store.SyncAgentsWithVMsFor`, `store.RevokeSyncAgent`, `terminals.Revoke`.
 - Produces:
   - `var VMEndCallTimeout = 2*time.Minute + 15*time.Second`, `var ErrVMEndUnsupported`,
-    `func (b *Broker) EndVM(ctx context.Context, uid int64, agent string, req terminalproto.VMEnd) (terminalproto.VMEndResult, error)`
+    `func (b *Broker) EndVM(ctx context.Context, uid int64, agent string, req terminalproto.VMEnd)
+    (terminalproto.VMEndResult, error)`
   - `PATCH /api/v2/sync/agents` with `{"id": <a VM's id>, "action": "destroy"}`: 400 for an id that is not one of
     the account's VMs; 409 with a sentence when the host is not connected ("HOST is not connected, so NAME cannot
     be destroyed from here. Connect it, or run reet agent vm destroy NAME --confirm on it."), is locked ("HOST is
@@ -163,7 +165,8 @@ and only when the host says the VM is gone removes the record by the path that r
 ## After the last task
 
 - `go vet ./... && gofmt -l internal cmd` (expected: no output), `GOOS=darwin go build ./...`.
-- `go test -count=1 ./internal/terminalproto/ ./internal/agenthealth/ ./internal/terminalagent/ ./internal/scan/ ./internal/terminalbroker/ ./internal/vmhost/`
+- `go test -count=1 ./internal/terminalproto/ ./internal/agenthealth/ ./internal/terminalagent/ ./internal/scan/
+  ./internal/terminalbroker/ ./internal/vmhost/`
   and `go test -count=1 -run 'VM|Sync|Private|Terminal|Lock' ./internal/api/`. Expected: PASS.
 - `python3 scripts/changelog_collect.py` accepts the fragment.
 - `node web/src/lib/theme.test.mjs` passes.

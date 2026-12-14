@@ -23,25 +23,33 @@ What changed.
   is); a Core addition (`ErrRemoteNotFound`, so its poll has none to advertise).
 - A host's skill mode change sets its VMs' in the same transaction. Renaming a host renames its VMs' suffix. Both
   replace what MICRO-VM-5 left: a mode that reached only later VMs, and a stale suffix.
+- A host's pause and resume reach its VMs, and a VM made under a paused host starts paused.
+- A skill edited inside a VM is not offered as "Use this version" (`SkillBackupsFor`), and asking for it by the
+  VM's id is refused before anything is made (`RequestSkillUseVersionFor`, `ErrSkillMachineMissing`).
 - `GET /api/v2/sync` answers `vms` beside `agents`, which has none. Machines names a host's VMs under its card
   ("2 VMs" and their names, `vmsOf` and `vmCount` in `web/src/lib/vmHost.ts`), connected or not. A VM has no card.
 
 Checked. Store and controller tests in `store_vm_listings_test.go` and `vm_listings_test.go`, each seen failing
-first; the machine filter switched off fails the controller test. `vmHost.test.mjs`. The browser suite
+first; the machine filter switched off fails the controller test, and each lookup by id (the three in the
+controller, the broker's in `vm_name_test.go`) fails switched back. `vmHost.test.mjs`. The browser suite
 `machine-vm-host` (in CI's list) at 390 px and desktop, light and dark; `machines-fleet` and `sync-page` still pass.
 `npm run check`, `go vet ./...`, `gofmt`, a macOS build.
 
 Known and left.
 
 - A VM is still named where the thing is about one session or one record: usage by machine, skill activity (its
-  skills report writes there), the restore summary's count of enrolments, and `reet_forget_machine` or the Machines
-  merge form given a VM's full name (forgetting removes that VM; merging is refused).
+  skills report writes there), the restore summary's count of enrolments, and the forget route given a VM's full
+  name, which removes that VM (`reet_forget_machine` answers that there is no machine with that name; merging is
+  refused).
 - Machines says only how many VMs a host has and their names. What each is doing, kept VMs and their controls need
   sessions in VMs and the ending slice.
 - A project run's precheck and starting a session by name do not find a VM. The slice that starts sessions in VMs
   must read `SyncAgentsWithVMsFor` there.
-- A pause on a host does not pause its VMs, and a VM can be paused by its id; nothing in the browser offers either.
-- A VM whose composed name would collide with a machine's after its host is renamed is not checked.
+- A VM can still be paused or resumed alone by its id; nothing in the browser offers it.
+- A VM whose composed name would collide with a machine's after its host is renamed is not checked: the rename
+  fails with the database's own error.
+- A VM of a host that follows Core gets no library skills, and the fence leaves VMs out, so a controller move does
+  not show a kept VM. Both are for the owner to weigh before VMs can be made.
 
 Next. The machine side: the host asks for the code when it starts a VM and hands it over the VM's own channel, and
 the guest enrols at first boot. That change adds the changelog fragment for VMs.

@@ -73,8 +73,8 @@ func TestAVMIsLeftOutOfWhereMachinesAreListed(t *testing.T) {
 		t.Errorf("a skill only a VM has is offered as new: %+v", got)
 	}
 	h := healthOf(t, s, uid, item.id, reportT0)
-	if h.Total != 1 || strings.Contains(strings.Join(h.Hosts, " "), "vm-1") {
-		t.Errorf("skill health counts %d machines, hosts %v", h.Total, h.Hosts)
+	if h.Total != 1 {
+		t.Errorf("skill health counts %d machines", h.Total)
 	}
 	for _, m := range h.Machines {
 		if m.Host != "studio" {
@@ -192,5 +192,63 @@ func TestAVMIsNotAMemberOfASoftwareBatch(t *testing.T) {
 	// A VM is not a machine a Core addition can be asked for.
 	if _, err := s.RequestCoreAddBatchFor(uid, vm.ID, CoreAddBatchRequest{}, reportT0); !errors.Is(err, ErrRemoteNotFound) {
 		t.Errorf("a Core addition for a VM: %v", err)
+	}
+}
+
+// A skill edited inside a VM is not offered as the version to use, and asking
+// for it by hand makes nothing: a VM has no machine card to gain.
+func TestAVMsEditIsNotOfferedAsTheVersionToUse(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	item := savedWrittenSkill(t, s, uid, "demo", false)
+	_, vm := vmUnder(t, s, uid)
+	reportOf(t, s, uid, vm.ID, reportT0, SkillReportEntry{Folder: "~/.claude/skills", Name: "demo", State: "edited", Digest: itemDigest(t, s, uid, item.id), Backup: "~/.claude/skills.backups/2027-01-15-demo"})
+	if got, err := s.SkillBackupsFor(uid, "", reportT0); err != nil || len(got) != 0 {
+		t.Errorf("backups offered: %+v %v", got, err)
+	}
+	page, err := s.SkillsPageFor(uid, SkillActive, reportT0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range page.Skills {
+		if row.EditedOn != nil {
+			t.Errorf("%s is offered from %+v", row.Name, row.EditedOn)
+		}
+	}
+	if _, err := s.RequestSkillUseVersionFor(uid, item.id, vm.ID, reportT0); !errors.Is(err, ErrSkillMachineMissing) {
+		t.Errorf("using a VM's version: %v", err)
+	}
+	var environments int
+	if err := s.db.QueryRow(`SELECT count(*) FROM environments WHERE user_id=?`, uid).Scan(&environments); err != nil || environments != 0 {
+		t.Errorf("%d environments after the refusal, %v", environments, err)
+	}
+}
+
+// Pausing a host stops skill work on its VMs too, and a VM made while its
+// host is paused starts paused.
+func TestAHostsPauseReachesItsVMs(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	host, vm := vmUnder(t, s, uid)
+	paused := func(id string) bool {
+		t.Helper()
+		var p bool
+		if err := s.db.QueryRow(`SELECT paused FROM sync_agents WHERE id=?`, id).Scan(&p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if err := s.ControlSyncAgent(uid, host.ID, "pause"); err != nil || !paused(host.ID) || !paused(vm.ID) {
+		t.Fatalf("after pausing the host: %v, host %v, VM %v", err, paused(host.ID), paused(vm.ID))
+	}
+	if _, err := s.CreateVMEnrolCode(uid, host.ID, "vm-2", "vm-code-2", time.Now().Add(time.Minute).UnixMilli(), 8); err != nil {
+		t.Fatal(err)
+	}
+	_, second, _, _, err := s.EnrolWithCode("vm-code-2", "guest", "test", "", "")
+	if err != nil || !paused(second.ID) || !second.Paused {
+		t.Fatalf("a VM made under a paused host: %+v %v", second, err)
+	}
+	if err := s.ControlSyncAgent(uid, host.ID, "resume"); err != nil || paused(host.ID) || paused(vm.ID) || paused(second.ID) {
+		t.Fatalf("after resuming the host: %v", err)
 	}
 }

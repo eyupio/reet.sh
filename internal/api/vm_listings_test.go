@@ -57,6 +57,17 @@ func TestALookupByIdStillFindsAVM(t *testing.T) {
 		}
 	}
 
+	// What names one session's machine still names a VM.
+	if got := srv.s.machineHost(uid, vm.ID); got != "vm-1.laptop" {
+		t.Errorf("a session's machine: %q", got)
+	}
+	if got, err := srv.s.resolvedMachineHost(uid, vm.ID); err != nil || got != "vm-1.laptop" {
+		t.Errorf("a session's machine, resolved: %q %v", got, err)
+	}
+	if got, err := srv.s.agentMachine(uid, vm.ID); err != nil || got != "vm-1.laptop" {
+		t.Errorf("a skill's machine: %q %v", got, err)
+	}
+
 	// A VM that stays away is not reported as a machine offline.
 	srv.s.notify = &notify.Service{Store: st}
 	if _, err := st.BeginRemoteConnectionFor(uid, vm.ID, terminalbroker.ID(), terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "test", TerminalEnabled: true, TerminalControl: true, HealthEnabled: true, Readiness: terminalproto.Ready}); err != nil {

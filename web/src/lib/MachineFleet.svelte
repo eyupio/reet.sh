@@ -464,7 +464,7 @@
           {@const vms = vmsOf(snapshot.vms, enrolled.id)}
           {#if vms.length}
             <!-- A VM is not a machine of its own: it is named under its host, connected or not, and nowhere else. -->
-            <div class="vm-host vm-list"><p class="vm-line">{vmCount(vms.length)}</p><ul>{#each vms as vm (vm.id)}<li>{vm.name}</li>{/each}</ul></div>
+            <div class="vm-host vm-list"><p class="vm-line">{vmCount(vms.length)}</p><ul aria-label={`VMs on ${enrolled.host}`}>{#each vms as vm (vm.id)}<li>{vm.name}</li>{/each}</ul></div>
           {/if}
         {/if}
 

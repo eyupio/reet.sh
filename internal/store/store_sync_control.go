@@ -315,7 +315,7 @@ func (s *Store) AuthenticateRemoteAgent(id, secret, version string) (int64, Sync
 func (s *Store) ControlSyncAgent(uid int64, id, action string) error {
 	switch action {
 	case "pause", "resume":
-		_, err := s.db.Exec(`UPDATE sync_agents SET paused=? WHERE id=? AND user_id=?`, action == "pause", id, uid)
+		_, err := s.db.Exec(`UPDATE sync_agents SET paused=? WHERE user_id=? AND (id=? OR parent_id=?)`, action == "pause", uid, id, id)
 		return err
 	case "auto-update-on", "auto-update-off":
 		var vm bool

@@ -79,6 +79,11 @@ func TestCheckSaysWhatIsMissing(t *testing.T) {
 			[]string{"VMs need an x86-64 machine for now; this one is arm64."}},
 		"no KVM": {func(e *Env) { e.OpenKVM = func() error { return os.ErrPermission } },
 			[]string{"This user cannot open /dev/kvm. Root must add the user to the group that owns it once (usually: usermod -aG kvm USER), then log in again."}},
+		// A rented machine without nested virtualisation: no group fixes that.
+		"no KVM at all": {func(e *Env) {
+			e.OpenKVM = func() error { return &os.PathError{Op: "open", Path: "/dev/kvm", Err: os.ErrNotExist} }
+		},
+			[]string{"This machine has no /dev/kvm: its processor, or the host it runs on itself, does not offer KVM."}},
 		"no programs": {func(e *Env) { e.LookPath = missing("qemu-system-x86_64", "qemu-img", "passt") },
 			[]string{"qemu-system-x86_64 is not installed.", "qemu-img is not installed.", "passt is not installed."}},
 		"no passt": {func(e *Env) { e.LookPath = missing("passt") }, []string{"passt is not installed."}},

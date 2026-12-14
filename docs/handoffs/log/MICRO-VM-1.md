@@ -29,6 +29,19 @@ Decided on the way, and open to being changed.
 - On a machine that is not Linux, listing VMs gives none and is not an error, so `status` there says why the machine
   cannot host one.
 
+Found by a review of the whole branch, and fixed with a test each.
+
+- A start cut short while it watched QEMU (Ctrl-C, a closed terminal) left both programs running with no record, so
+  nothing in reet could stop, destroy or count that VM. The record is now written as soon as both have started, and
+  `destroy` clears a directory that was left without one.
+- `reet agent lock --end-sessions` could miss a VM that was being started, and `start` read the lock only once, before
+  it waited its turn. Stopping every VM now lists them behind any start under way, and a start reads the lock again
+  once it holds the machine's VMs to itself.
+- A passt that exited at once went unnoticed and `start` reported a VM that had no network. Both programs are watched
+  now, and the start fails with passt's own error.
+- On a machine with no `/dev/kvm` at all, the check told the owner to join a group. It now says the machine does not
+  offer KVM, and keeps the group advice for a device that exists and cannot be opened.
+
 Checked. The unit tests of `internal/vmhost` and `internal/scan` with stand-in programs in place of QEMU and passt,
 with the race detector: the arguments QEMU and passt get, the limit, a failing `qemu-img` and a failing QEMU leaving no
 directory, a reused PID, names that are paths, a symbolic link among the VMs, and each command's refusals. `go vet
@@ -47,6 +60,14 @@ For the owner, on a machine with KVM (not run in CI): put a stock cloud image at
 `reet agent vm on`, `reet agent vm status`, `reet agent vm start a`, `status` again, `reet agent vm stop a`,
 `reet agent vm start a` and `reet agent vm destroy a --confirm`. While it runs, `ps -o user= -p <pid>` with the PID
 from `~/.reet/vms/a/vm.json` should show `nobody` where the agent is root.
+
+Known and left, each before the plan named. Before the agent service starts VMs (the controller's side): QEMU and
+passt inherit the command's whole environment and working directory, and a service manager that ends a service's
+whole group would end its VMs with it. Before a session runs in a VM: `console.log` has no size limit, so a guest
+could fill the host's disk through its serial port. Before a template holds a sign-in: a `~/.reet/vms` made by hand
+keeps the mode it was made with. Smaller: `reet agent vm limits` stores the defaults as numbers the first time it
+changes one; `reet agent vm status` on a machine that is not enrolled gives the file error, not the check's line; the
+count `lock --end-sessions` prints is of VMs it tried to shut down.
 
 Next. The later plans, in order: making the template (`reet agent vm prepare`); sign-ins handed to a VM over its
 channel; the capability report and the controller's "make a VM" operation; enrolling a VM as a child of its host;

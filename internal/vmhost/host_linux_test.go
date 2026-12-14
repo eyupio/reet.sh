@@ -3,12 +3,14 @@ package vmhost
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -18,7 +20,8 @@ import (
 // standIns gives a Host whose three programs are shell scripts: none of the
 // tests here needs KVM, QEMU or passt. Each script appends its arguments to
 // a file named after it beside the scripts; the two that would keep running
-// wait for a signal. STANDIN_QEMU_FAILS and STANDIN_IMG_FAILS make one fail.
+// wait for a signal. STANDIN_QEMU_FAILS, STANDIN_PASST_FAILS and
+// STANDIN_IMG_FAILS make one fail, and STANDIN_IMG_SLOW makes that one slow.
 func standIns(t *testing.T) (*Host, string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -33,8 +36,8 @@ func standIns(t *testing.T) (*Host, string) {
 	wait := "sleep 60 & child=$!\ntrap 'kill $child; exit 0' TERM\nwait\n"
 	h := &Host{
 		Dir:     filepath.Join(t.TempDir(), "vms"),
-		QEMUImg: script("qemu-img", "[ -z \"$STANDIN_IMG_FAILS\" ] || { echo 'No space left on device' >&2; exit 1; }\nfor a; do disk=$last; last=$a; done\n: > \"$disk\"\n"),
-		Passt:   script("passt", wait),
+		QEMUImg: script("qemu-img", "[ -z \"$STANDIN_IMG_SLOW\" ] || sleep 1\n[ -z \"$STANDIN_IMG_FAILS\" ] || { echo 'No space left on device' >&2; exit 1; }\nfor a; do disk=$last; last=$a; done\n: > \"$disk\"\n"),
+		Passt:   script("passt", "[ -z \"$STANDIN_PASST_FAILS\" ] || { echo 'no such option' >&2; exit 1; }\n"+wait),
 		QEMU:    script("qemu", "[ -z \"$STANDIN_QEMU_FAILS\" ] || { echo 'no KVM here' >&2; exit 1; }\n"+wait),
 		Accel:   "kvm",
 		settle:  300 * time.Millisecond,
@@ -425,5 +428,101 @@ func TestStopAllStopsEveryRunningVM(t *testing.T) {
 	}
 	if vms, _ := h.List(); len(vms) != 2 || vms[0].Running || vms[1].Running {
 		t.Fatalf("List = %+v, want both stopped and kept", vms)
+	}
+}
+
+// Ctrl-C or a closed terminal during a start ends the command, not the two
+// programs: the record has to be there already, or nothing could stop them.
+func TestAVMIsRecordedBeforeItsStartHasFinished(t *testing.T) {
+	h, _ := standIns(t)
+	h.settle = 2 * time.Second
+	done := make(chan error, 1)
+	go func() { _, err := h.Start("a"); done <- err }()
+	recorded := false
+	for range 50 {
+		if r, err := h.read("a"); err == nil && sameProcess(r.QEMUPid, r.QEMUStart) && sameProcess(r.PasstPid, r.PasstStart) {
+			recorded = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("the start had finished before the record was looked for: %v", err)
+	default:
+	}
+	if !recorded {
+		t.Error("a second into its start, the VM's programs run and nothing records them")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStartFailsWithPasstsOwnErrorAndLeavesNothing(t *testing.T) {
+	h, bin := standIns(t)
+	t.Setenv("STANDIN_PASST_FAILS", "1")
+	_, err := h.Start("a")
+	if err == nil || err.Error() != "passt did not start: no such option" {
+		t.Fatalf("Start with a passt that exits at once: %v", err)
+	}
+	if left := entries(t, h.Dir); len(left) != 2 { // the template and the lock
+		t.Fatalf("left behind: %v", left)
+	}
+	b, err := os.ReadFile(filepath.Join(bin, "qemu.pid"))
+	if err == nil { // QEMU may never have been started at all
+		pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+		start, _ := processStart(pid)
+		if !gone(pid, start) {
+			t.Fatal("QEMU was left running with no network")
+		}
+	}
+}
+
+func TestStartAsksUnderItsLockWhetherItMay(t *testing.T) {
+	h, _ := standIns(t)
+	h.Refuse = func() error { return errors.New("not now") }
+	if _, err := h.Start("a"); err == nil || err.Error() != "not now" {
+		t.Fatalf("Start: %v", err)
+	}
+	if left := entries(t, h.Dir); len(left) != 2 { // the template and the lock
+		t.Fatalf("left behind: %v", left)
+	}
+}
+
+func TestStopAllWaitsForAStartUnderWay(t *testing.T) {
+	h, _ := standIns(t)
+	t.Setenv("STANDIN_IMG_SLOW", "1")
+	done := make(chan error, 1)
+	go func() { _, err := h.Start("a"); done <- err }()
+	time.Sleep(300 * time.Millisecond) // the disk is being made: no record yet
+	n, err := h.StopAll(0)
+	if n != 1 || err != nil {
+		t.Errorf("StopAll during a start = %d, %v, want the VM that was starting", n, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Running {
+		t.Fatalf("after StopAll: %+v", vms)
+	}
+}
+
+// A start killed while the disk was being made leaves a directory with no
+// record: destroy has to be able to clear it, or nothing in reet can.
+func TestDestroyClearsAHalfMadeVM(t *testing.T) {
+	h, _ := standIns(t)
+	half := filepath.Join(h.Dir, "a")
+	if err := os.Mkdir(half, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Stop("a", 0); err == nil || err.Error() != "There is no VM named a." {
+		t.Fatalf("stopping what never became a VM: %v", err)
+	}
+	if err := h.Destroy("a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(half); !os.IsNotExist(err) {
+		t.Fatalf("the half-made directory: %v", err)
 	}
 }

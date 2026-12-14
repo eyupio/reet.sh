@@ -19,6 +19,10 @@ type Host struct {
 	RunAs string
 	// Accel is always kvm, except in a device check on a machine without it.
 	Accel string
+	// Refuse, when set, is asked once a start holds the machine's VMs to
+	// itself, and its error refuses the start. A lock taken while the start
+	// waited its turn is seen there and nowhere earlier.
+	Refuse func() error
 	// settle is how long a started QEMU is watched for an early exit.
 	settle time.Duration
 }

@@ -251,3 +251,40 @@ func TestLockEndSessionsShutsVMsDown(t *testing.T) {
 		t.Fatalf("a plain lock stopped a VM: %+v %q", vms, out.String())
 	}
 }
+
+// A lock taken while a start waits its turn still refuses that start: the
+// lock is read again once the start holds the machine's VMs to itself.
+func TestAgentVMStartSeesALockTakenWhileItWaited(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmCheck = func(*vmhost.Host, agentConfig) []string {
+		if err := editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil }); err != nil {
+			t.Error(err)
+		}
+		return nil
+	}
+	if _, err := vm(t, config, "start", "a"); err == nil || err.Error() != "This machine is locked. Run reet agent unlock first." {
+		t.Fatalf("start after the lock went on: %v", err)
+	}
+	if vms, _ := h.List(); len(vms) != 0 {
+		t.Fatalf("a VM was made on a locked machine: %+v", vms)
+	}
+}
+
+// An older reet that rewrote the enrolment drops the VM settings; the VMs
+// are still there, and a lock that ends everything still ends them.
+func TestLockEndSessionsShutsDownVMsTheEnrolmentDoesNotMention(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	withSessions(t, config, 0)
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := RunAgent([]string{"lock", "--end-sessions", "--config", config}, &out, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if vms, _ := h.List(); vms[0].Running || !strings.Contains(out.String(), "Shut down 1 VMs on this machine.") {
+		t.Fatalf("after the lock: %+v %q", vms, out.String())
+	}
+}

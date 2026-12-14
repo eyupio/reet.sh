@@ -117,7 +117,9 @@ func Check(e Env) []string {
 		return []string{fmt.Sprintf("VMs need an x86-64 machine for now; this one is %s.", e.GOARCH)}
 	}
 	var missing []string
-	if e.OpenKVM() != nil {
+	if err := e.OpenKVM(); errors.Is(err, os.ErrNotExist) {
+		missing = append(missing, "This machine has no /dev/kvm: its processor, or the host it runs on itself, does not offer KVM.")
+	} else if err != nil {
 		missing = append(missing, "This user cannot open /dev/kvm. Root must add the user to the group that owns it once (usually: usermod -aG kvm USER), then log in again.")
 	}
 	for _, program := range []string{"qemu-system-x86_64", "qemu-img", "passt"} {

@@ -129,6 +129,11 @@ func (h *Host) Start(name string) (VM, error) {
 		return VM{}, err
 	}
 	defer unlock()
+	if h.Refuse != nil {
+		if err := h.Refuse(); err != nil {
+			return VM{}, err
+		}
+	}
 	vms, err := h.List()
 	if err != nil {
 		return VM{}, err
@@ -218,7 +223,7 @@ func (h *Host) boot(name, dir, disk string, limits Limits) (VM, error) {
 		return cmd, exited, nil
 	}
 	// --no-map-gw: the guest must not reach the host through the gateway's address.
-	passt, _, err := start("passt.log", ends[0], h.Passt, "-f", "-F", "3", "--no-map-gw")
+	passt, passtExited, err := start("passt.log", ends[0], h.Passt, "-f", "-F", "3", "--no-map-gw")
 	if err != nil {
 		return VM{}, fmt.Errorf("passt did not start: %w", err)
 	}
@@ -239,22 +244,18 @@ func (h *Host) boot(name, dir, disk string, limits Limits) (VM, error) {
 		// hypervisor must not be root on the host.
 		args = append(args, "-runas", h.RunAs)
 	}
-	qemu, exited, err := start("qemu.log", ends[1], h.QEMU, args...)
+	qemu, qemuExited, err := start("qemu.log", ends[1], h.QEMU, args...)
 	if err != nil {
 		passt.Process.Signal(syscall.SIGTERM)
 		return VM{}, fmt.Errorf("QEMU did not start: %w", err)
-	}
-	select {
-	case <-exited:
-		passt.Process.Signal(syscall.SIGTERM)
-		out, _ := os.ReadFile(in("qemu.log"))
-		return VM{}, fmt.Errorf("QEMU did not start: %s", said(out, errors.New("it exited at once and said nothing")))
-	case <-time.After(h.settle):
 	}
 	r := record{Name: name, Base: h.Template(), QEMUPid: qemu.Process.Pid, PasstPid: passt.Process.Pid,
 		StartedAt: time.Now().UTC().Truncate(time.Second)}
 	r.QEMUStart, _ = processStart(r.QEMUPid)
 	r.PasstStart, _ = processStart(r.PasstPid)
+	// Recorded before the wait below. Both programs outlive this command, so
+	// one cut short while it waits (Ctrl-C, a closed terminal) must leave a
+	// VM that stop, destroy and the limit still know about.
 	b, err := json.Marshal(r)
 	if err == nil {
 		if err = os.WriteFile(in("vm.json.new"), b, 0o600); err == nil {
@@ -262,28 +263,53 @@ func (h *Host) boot(name, dir, disk string, limits Limits) (VM, error) {
 		}
 	}
 	if err != nil {
-		qemu.Process.Signal(syscall.SIGTERM)
-		passt.Process.Signal(syscall.SIGTERM)
+		h.stop(r, 0)
 		return VM{}, err
 	}
+	failed := func(program, log string) (VM, error) {
+		h.stop(r, 0)
+		out, _ := os.ReadFile(in(log))
+		return VM{}, fmt.Errorf("%s did not start: %s", program, said(out, errors.New("it exited at once and said nothing")))
+	}
+	select {
+	case <-qemuExited:
+		return failed("QEMU", "qemu.log")
+	case <-passtExited:
+		// passt leaves when QEMU does, so wait a moment to see which went first.
+		select {
+		case <-qemuExited:
+			return failed("QEMU", "qemu.log")
+		case <-time.After(200 * time.Millisecond):
+			return failed("passt", "passt.log") // a guest with no network is not a start
+		}
+	case <-time.After(h.settle):
+	}
 	return VM{Name: name, Running: true, PID: r.QEMUPid, StartedAt: r.StartedAt}, nil
+}
+
+// place is the directory of the VM called name, once it is sure that name
+// is one plain directory among the VMs.
+func (h *Host) place(name string) (string, error) {
+	if err := ValidName(name); err != nil {
+		return "", err
+	}
+	dir := filepath.Join(h.Dir, name)
+	switch info, err := os.Lstat(dir); {
+	case errors.Is(err, os.ErrNotExist):
+		return "", fmt.Errorf("There is no VM named %s.", name)
+	case err != nil:
+		return "", err
+	case !info.IsDir(): // a link among them could point anywhere
+		return "", fmt.Errorf("%s is not a VM's directory", dir)
+	}
+	return dir, nil
 }
 
 // find gives the record of the VM called name. It waits for a start that is
 // under way, so a VM that is still being made is found and not missed.
 func (h *Host) find(name string) (record, error) {
-	none := fmt.Errorf("There is no VM named %s.", name)
-	if err := ValidName(name); err != nil {
+	if _, err := h.place(name); err != nil {
 		return record{}, err
-	}
-	dir := filepath.Join(h.Dir, name)
-	switch info, err := os.Lstat(dir); {
-	case errors.Is(err, os.ErrNotExist):
-		return record{}, none
-	case err != nil:
-		return record{}, err
-	case !info.IsDir(): // a link among them could point anywhere
-		return record{}, fmt.Errorf("%s is not a VM's directory", dir)
 	}
 	unlock, err := h.lock()
 	if err != nil {
@@ -292,7 +318,7 @@ func (h *Host) find(name string) (record, error) {
 	defer unlock()
 	r, err := h.read(name)
 	if err != nil || r.Name != name {
-		return record{}, none
+		return record{}, fmt.Errorf("There is no VM named %s.", name)
 	}
 	return r, nil
 }
@@ -377,7 +403,16 @@ func (h *Host) Stop(name string, grace time.Duration) error {
 
 // StopAll stops every running VM at once and says how many there were.
 func (h *Host) StopAll(grace time.Duration) (int, error) {
+	if _, err := os.Stat(h.Dir); errors.Is(err, os.ErrNotExist) {
+		return 0, nil // this machine never had a VM
+	}
+	// Listed behind any start under way, so the VM it is making is stopped too.
+	unlock, err := h.lock()
+	if err != nil {
+		return 0, err
+	}
 	vms, err := h.List()
+	unlock()
 	if err != nil {
 		return 0, err
 	}
@@ -400,22 +435,22 @@ func (h *Host) StopAll(grace time.Duration) (int, error) {
 }
 
 // Destroy ends a VM without waiting for its guest and deletes its disk and
-// everything else in its directory.
+// everything else in its directory. A directory that a start cut short left
+// without a record is cleared the same way: nothing else could remove it.
 func (h *Host) Destroy(name string) error {
-	r, err := h.find(name)
+	dir, err := h.place(name)
 	if err != nil {
 		return err
 	}
-	if err := h.stop(r, 0); err != nil {
-		return err
-	}
-	unlock, err := h.lock()
+	unlock, err := h.lock() // held to the end: no start may boot what is being removed
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if now, err := h.read(name); err == nil && sameProcess(now.QEMUPid, now.QEMUStart) {
-		return fmt.Errorf("%s was started again and is kept", name)
+	if r, err := h.read(name); err == nil && r.Name == name {
+		if err := h.stop(r, 0); err != nil {
+			return err
+		}
 	}
-	return os.RemoveAll(filepath.Join(h.Dir, name))
+	return os.RemoveAll(dir)
 }

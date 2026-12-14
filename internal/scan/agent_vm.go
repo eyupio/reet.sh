@@ -193,11 +193,16 @@ func runAgentVM(args []string, out io.Writer) error {
 		if !on {
 			return errors.New("VMs are off on this machine. Turn them on with reet agent vm on.")
 		}
-		if c.Locked {
-			return errors.New("This machine is locked. Run reet agent unlock first.")
-		}
 		if missing := vmCheck(h, c); len(missing) > 0 {
 			return errors.New("This machine cannot host VMs yet. " + strings.Join(missing, " "))
+		}
+		// Asked when the start has its turn, not now: a lock taken while it
+		// waited behind another start or a destroy still refuses it.
+		h.Refuse = func() error {
+			if lockedNow(path)() {
+				return errors.New("This machine is locked. Run reet agent unlock first.")
+			}
+			return nil
 		}
 		if _, err := h.Start(name); err != nil {
 			return err

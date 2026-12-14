@@ -333,7 +333,8 @@ contain processes already running on the machine. A session started before the l
 runs as the same user and can run `reet agent unlock` itself. `reet agent lock` says
 how many sessions are still running; `reet agent lock --end-sessions` locks and then
 ends every terminal session and chat reet runs on the machine (as ending them from
-reet does), and says how many it ended.
+reet does), and says how many it ended. It also shuts down every VM reet runs
+there, keeping each one's disk.
 Sign-out closes that browser login's attachments. Forgetting an inventory report
 is not credential revocation. End work locally if the controller is unavailable.
 

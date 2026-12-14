@@ -15,7 +15,7 @@ const agentLockUsage = "reet agent lock|unlock [--config PATH]; reet agent lock 
 func parseAgentLock(args []string, out io.Writer) (string, []string, error) {
 	for _, arg := range args {
 		if arg == "-h" || arg == "--help" || arg == "-help" {
-			fmt.Fprintln(out, agentLockUsage+"\nLock this machine against its controller: while locked it refuses every launch, attach, chat, upload, skill install and reet update the controller starts.\nRunning sessions keep running, ending a session still works, and inventory scans and health reports continue. Only a command on this machine locks or unlocks it.\nA running agent picks up the change within 5 seconds.\nThe lock does not contain processes already running here: a session started before it can run reet agent unlock. --end-sessions ends every session and chat once the lock is on.")
+			fmt.Fprintln(out, agentLockUsage+"\nLock this machine against its controller: while locked it refuses every launch, attach, chat, upload, skill install and reet update the controller starts.\nRunning sessions keep running, ending a session still works, and inventory scans and health reports continue. Only a command on this machine locks or unlocks it.\nA running agent picks up the change within 5 seconds.\nThe lock does not contain processes already running here: a session started before it can run reet agent unlock. --end-sessions ends every session and chat once the lock is on, and shuts down every VM, keeping its disk.")
 			return "", nil, flag.ErrHelp
 		}
 	}
@@ -85,9 +85,9 @@ func runAgentLock(c agentConfig, config, mode string, endSessions bool, out io.W
 				fmt.Fprintf(out, "Some could not be ended: %v\n", err)
 			}
 		}
-		// Turning VMs off keeps the running ones, so this asks whether the
-		// machine was ever set up for them, not whether they are on.
-		if endSessions && c.VMs != nil {
+		// Whatever the enrolment says of VMs: off keeps the running ones, and
+		// an older reet that rewrote the file drops what it said.
+		if endSessions {
 			if h, err := vmHostFor(c); err == nil {
 				stopped, err := h.StopAll(vmStopGrace)
 				if stopped > 0 {

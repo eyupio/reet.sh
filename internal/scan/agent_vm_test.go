@@ -734,7 +734,7 @@ func TestTheVMReportSaysWhatStatusSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	vmOK(t, config, "signin", "remove", "B_TOKEN")
-	if r := report(); r == nil || r.TemplateAt != 1795000000 || !reflect.DeepEqual(r.SignIns, []string{"A_KEY"}) {
+	if r := reported(t, report); r.TemplateAt != 1795000000 || !reflect.DeepEqual(r.SignIns, []string{"A_KEY"}) {
 		t.Fatalf("after a template and a removal: %+v", r)
 	}
 	vmOK(t, config, "off")
@@ -772,4 +772,60 @@ func TestTheVMReportDoesNotWaitForItsCheck(t *testing.T) {
 	if checks.Load() != 1 {
 		t.Fatalf("%d checks ran for one answer", checks.Load())
 	}
+}
+
+// An answer from before VMs were turned off says nothing about the machine
+// they are turned on again on.
+func TestTheVMReportForgetsItsAnswerWhileVMsAreOff(t *testing.T) {
+	config, _ := vmMachine(t, "passt is not installed.")
+	vmOK(t, config, "on")
+	report := vmHostReport(config)
+	if r := reported(t, report); len(r.Missing) != 1 {
+		t.Fatalf("the first report: %+v", r)
+	}
+	vmOK(t, config, "off")
+	if r := report(); r != nil {
+		t.Fatalf("VMs turned off: %+v", r)
+	}
+	vmOK(t, config, "on")
+	release := make(chan struct{})
+	vmCheck = func(*vmhost.Host, agentConfig, bool) []string { <-release; return nil }
+	for range 3 {
+		if r := report(); r != nil {
+			t.Fatalf("an answer from before VMs were off: %+v", r)
+		}
+	}
+	close(release)
+	if r := reported(t, report); len(r.Missing) != 0 {
+		t.Fatalf("after the new check: %+v", r)
+	}
+}
+
+// A template made while an answer is kept is checked at once: the report
+// never holds a template's time beside "there is no template".
+func TestTheVMReportChecksAgainWhenTheTemplateChanges(t *testing.T) {
+	config, h := vmMachine(t, "There is no template yet.")
+	vmOK(t, config, "on")
+	report := vmHostReport(config)
+	if r := reported(t, report); len(r.Missing) != 1 || r.TemplateAt != 0 {
+		t.Fatalf("the first report: %+v", r)
+	}
+	vmCheck = func(*vmhost.Host, agentConfig, bool) []string { return nil }
+	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.Template(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 400 {
+		r := report()
+		if r != nil && r.TemplateAt != 0 && len(r.Missing) != 0 {
+			t.Fatalf("a template's time beside a missing template: %+v", r)
+		}
+		if r != nil && r.TemplateAt != 0 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("no report of the new template")
 }

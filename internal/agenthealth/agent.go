@@ -1006,12 +1006,15 @@ func consentControl(ctx context.Context, cfg AgentConfig, generation int64, enab
 		nextModels := readModelsAllowed(cfg)
 		nextYolo := readYoloAllowed(cfg)
 		nextLocked, nextLockedAt := readLocked(cfg), readLockedAt(cfg)
-		nextVMHost := readVMHost(cfg)
+		// The report as it would be sent: one that is left out is not news.
+		sent := cfg
+		sent.vmHostNow = readVMHost(cfg)
+		nextVMHost := vmHost(sent)
 		consentSame := nextEnabled == enabled && nextReadiness == readiness
 		browseSame := nextBrowse == cfg.browseAllowed && nextClipboard == cfg.clipboardAllowed
 		uploadsSame := nextUploads == cfg.uploadsAllowed && nextModels == cfg.modelsAllowed
 		yoloSame := nextYolo == cfg.yoloAllowed && nextLocked == cfg.locked && nextLockedAt == cfg.lockedAt
-		allSame := consentSame && browseSame && uploadsSame && yoloSame && reflect.DeepEqual(nextVMHost, cfg.vmHostNow)
+		allSame := consentSame && browseSame && uploadsSame && yoloSame && reflect.DeepEqual(nextVMHost, vmHost(cfg))
 		if allSame {
 			continue
 		}

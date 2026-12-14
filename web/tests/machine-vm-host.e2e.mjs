@@ -12,15 +12,17 @@ const limits = {maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20}
 const markup = '<img src=x onerror="window.__vmHostRan=1"> passt is not installed.'
 const reports = {
   can: {...limits, templateAt:Math.floor(Date.now()/1000)-3*86400, signIns:['ANTHROPIC_API_KEY','GH_TOKEN']},
-  cannot: {...limits, missing:['This user cannot open /dev/kvm. Root must add the user to the group that owns it once (usually: usermod -aG kvm USER), then log in again.', markup, 'There is no template yet at /home/dev/.reet/vms/template.qcow2.']},
+  cannot: {...limits, missing:['This user cannot open /dev/kvm. Root must add the user to the group that owns it once (usually: usermod -aG kvm USER), then log in again.', markup, 'There is no template yet at /home/dev/.reet/vms/template.qcow2. reet agent vm prepare makes one.']},
   off: undefined,
 }
+// A machine that is not connected cannot say what is true now, so its last report is not shown.
+reports.away = reports.can
 try {
   if(shots) await mkdir(shots,{recursive:true})
-  for (const [width,theme,which] of [[390,'light','cannot'],[390,'dark','can'],[1440,'light','can'],[1440,'dark','cannot'],[1440,'light','off']]) {
+  for (const [width,theme,which] of [[390,'light','cannot'],[390,'dark','can'],[1440,'light','can'],[1440,'dark','cannot'],[1440,'light','off'],[390,'light','away']]) {
     const {page,context,errors}=await openWorkspace(browser,{width,height:900,theme,touch:width<=800,sync,routes:{
-      '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:'connected',capabilities:{vmHost:reports[which]},
-        connection:{connected:true,reportFresh:true,reportAt:Date.now(),report:{scope:'host',memory:{},disk:{}}}}]},
+      '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:which==='away'?'disconnected':'connected',capabilities:{vmHost:reports[which]},
+        connection:{connected:which!=='away',reportFresh:true,reportAt:Date.now(),report:{scope:'host',memory:{},disk:{}}}}]},
     }})
     try {
       await page.goto(`${base}/machines`)

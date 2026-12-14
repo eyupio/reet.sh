@@ -90,30 +90,47 @@ var vmCheckEvery = time.Minute
 // value. Nothing while VMs are off. Settings are read at each call. The check
 // resolves the controller's name, which can take seconds, and the caller also
 // reads the machine's lock: so the check runs apart, one at a time, and until
-// it has answered once there is no report.
+// it has answered there is no report. An answer is kept for vmCheckEvery, and
+// forgotten when VMs are turned off or the template changes.
 func vmHostReport(config string) func() *terminalproto.VMHost {
 	var (
 		mu       sync.Mutex
 		missing  []string
 		checked  time.Time
+		template int64 // the template's time when the kept answer was asked for
 		checking bool
 	)
+	forget := func() {
+		mu.Lock()
+		checked = time.Time{}
+		mu.Unlock()
+	}
 	return func() *terminalproto.VMHost {
 		c, err := loadAgentConfig(config)
 		if err != nil || c.VMs == nil || !c.VMs.On {
+			forget()
 			return nil
 		}
 		h, err := vmHostFor(c)
 		if err != nil {
+			forget()
 			return nil
 		}
+		var made int64
+		if info, err := os.Stat(h.Template()); err == nil {
+			made = info.ModTime().Unix()
+		}
 		mu.Lock()
+		if made != template {
+			checked = time.Time{}
+		}
 		if !checking && time.Since(checked) > vmCheckEvery {
 			checking = true
+			check := vmCheck
 			go func() {
-				found := vmCheck(h, c, true)
+				found := check(h, c, true)
 				mu.Lock()
-				missing, checked, checking = found, time.Now(), false
+				missing, checked, template, checking = found, time.Now(), made, false
 				mu.Unlock()
 			}()
 		}
@@ -124,15 +141,11 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 		}
 		limits := c.VMs.limits()
 		names, _ := c.VMs.signIns()
-		report := &terminalproto.VMHost{
-			Missing: found[:min(len(found), terminalproto.MaxVMHostMissing)],
-			MaxVMs:  limits.MaxVMs, CPUs: limits.CPUs, MemoryMiB: limits.MemoryMiB, DiskGiB: limits.DiskGiB,
+		return &terminalproto.VMHost{
+			Missing: found[:min(len(found), terminalproto.MaxVMHostMissing)], TemplateAt: made,
+			MaxVMs: limits.MaxVMs, CPUs: limits.CPUs, MemoryMiB: limits.MemoryMiB, DiskGiB: limits.DiskGiB,
 			SignIns: names,
 		}
-		if info, err := os.Stat(h.Template()); err == nil {
-			report.TemplateAt = info.ModTime().Unix()
-		}
-		return report
 	}
 }
 

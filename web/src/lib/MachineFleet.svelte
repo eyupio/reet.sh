@@ -447,10 +447,10 @@
             <button type="button" class="btn disk-review" disabled={locked || !reading.connection?.connected}
               onclick={event => (cleanup = {agent: enrolled.id, host: machine.host, opener: event.currentTarget})}>Review disk space</button>
           {/if}
-          {#if reading?.capabilities?.vmHost}
+          {#if reading?.connection?.connected && reading.capabilities?.vmHost}
             {@const vm = reading.capabilities.vmHost}
             {@const missing = vmHostMissing(vm)}
-            <!-- What the machine itself says about hosting VMs; its reasons are its own words, shown as text. -->
+            <!-- What the machine itself says about hosting VMs, while it is connected to say it; its reasons are its own words, shown as text. -->
             <div class="vm-host">
               <p class="vm-line"><span class="dot {missing.length ? 'paused' : 'current'}" aria-hidden="true"></span><span title={vm.templateAt ? `Template made ${formatWhen(vm.templateAt * 1000, timeZone, dateFormat)}` : undefined}>{vmHostLine(vm, at => agoLabel(at))}</span></p>
               {#if missing.length}

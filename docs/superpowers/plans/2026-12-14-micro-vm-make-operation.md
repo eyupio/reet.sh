@@ -72,7 +72,8 @@ what it made. Nothing calls the broker yet: the start of a session in a VM (the 
 - [ ] **Step 3: Implement** the file and the `protocol.go` changes; add the name to the controller's feature list and
   the worktree test's string in the same position; add `*terminalproto.VMMakeResult` to `isPeerReply` and to the
   broker's late answers.
-- [ ] **Step 4: Run** `go test -count=1 ./internal/terminalproto/ && go test -count=1 -run 'PrivateControl|PeerRepl|KeepsTheLink' ./internal/api/`.
+- [ ] **Step 4: Run** `go test -count=1 ./internal/terminalproto/ && go test -count=1 -run
+      'PrivateControl|PeerRepl|KeepsTheLink' ./internal/api/`.
   Expected: PASS.
 - [ ] **Step 5: Commit** "Add the request a controller makes a VM with".
 
@@ -123,7 +124,8 @@ what it made. Nothing calls the broker yet: the start of a session in a VM (the 
 **Interfaces:**
 - Consumes: `ManagerOptions.MakeVM`; `vmHostFor`, `vmCheck`, `vmServe`, `lockedNow`, `agentRequestContext`.
 - Produces:
-  - `func vmEnrolment(ctx context.Context, c agentConfig, name, version string, as *atomic.Pointer[string]) func() (vmhost.Enrolment, error)`:
+  - `func vmEnrolment(ctx context.Context, c agentConfig, name, version string, as *atomic.Pointer[string]) func()
+    (vmhost.Enrolment, error)`:
     the closure `start` has today, moved out unchanged.
   - `func vmMake(config, version string) func(context.Context, string) terminalproto.VMMakeResult`. In order: settings
     unreadable or VMs off → `denied`; `vmCheck` finds something → `failed` with it; the host already has the name →
@@ -141,7 +143,8 @@ what it made. Nothing calls the broker yet: the start of a session in a VM (the 
   taken, never asked), `TestAVMIsDestroyedWhenItsControllerStopsListening` (context cancelled),
   `TestAFailureSentenceIsOneTheControllerAccepts` (a start error with a newline and 400 characters gives a valid
   `VMMakeResult`).
-- [ ] **Step 2: Run** `go test -count=1 -run 'Controller|VMThat|VMIs|LockedMachineMakes|FailureSentence' ./internal/scan/`.
+- [ ] **Step 2: Run** `go test -count=1 -run 'Controller|VMThat|VMIs|LockedMachineMakes|FailureSentence'
+      ./internal/scan/`.
   Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `go test -count=1 -race -run 'VM|Controller|Guest' ./internal/scan/`, then
@@ -161,7 +164,8 @@ what it made. Nothing calls the broker yet: the start of a session in a VM (the 
 - Produces:
   - `var VMMakeCallTimeout = 3*time.Minute + 15*time.Second`
   - `var ErrVMMakeUnsupported = errors.New("machine does not make VMs for its controller")`
-  - `func (b *Broker) MakeVM(ctx context.Context, uid int64, agent string, req terminalproto.VMMake) (terminalproto.VMMakeResult, error)`:
+  - `func (b *Broker) MakeVM(ctx context.Context, uid int64, agent string, req terminalproto.VMMake)
+    (terminalproto.VMMakeResult, error)`:
     `ErrInvalid` for a bad name, `ErrOffline`, a locked machine as `store.LockedError`, `ErrVMMakeUnsupported` without
     the capability (nothing sent), else the machine's answer as it came.
 
@@ -178,6 +182,7 @@ what it made. Nothing calls the broker yet: the start of a session in a VM (the 
 ## After the last task
 
 - `go vet ./... && gofmt -l internal cmd` (expected: no output), `GOOS=darwin go build ./...`.
-- `go test -count=1 ./internal/terminalproto/ ./internal/agenthealth/ ./internal/terminalagent/ ./internal/scan/ ./internal/terminalbroker/ ./internal/vmhost/`
+- `go test -count=1 ./internal/terminalproto/ ./internal/agenthealth/ ./internal/terminalagent/ ./internal/scan/
+  ./internal/terminalbroker/ ./internal/vmhost/`
   and `go test -count=1 -run 'Private|Terminal|Lock' ./internal/api/`. Expected: PASS.
 - `awk 'length>120{print FILENAME": "FNR}' docs/handoffs/log/MICRO-VM-8.md` (expected: no output).

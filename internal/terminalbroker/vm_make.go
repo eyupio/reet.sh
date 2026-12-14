@@ -1,0 +1,43 @@
+package terminalbroker
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+// VMMakeCallTimeout is the controller's deadline for a VM. The machine
+// answers timed_out at 3 minutes; this leaves room for that answer.
+var VMMakeCallTimeout = 3*time.Minute + 15*time.Second
+
+// ErrVMMakeUnsupported means the machine does not offer to make VMs for its
+// controller (VMs off there, or a reet from before vm-make-v1); nothing was
+// sent.
+var ErrVMMakeUnsupported = errors.New("machine does not make VMs for its controller")
+
+// MakeVM asks the machine to make a VM called req.Name, start it and enrol
+// it under itself. It is sent only to a connection that offered it. The
+// machine's answer is returned as it came, a refusal as its Reason, for the
+// caller to word: without one the VM runs and is enrolled, and with one the
+// machine has removed whatever it made. A machine that does not answer in
+// time is ErrMachineTimeout, and may have made the VM all the same.
+func (b *Broker) MakeVM(ctx context.Context, uid int64, agent string, req terminalproto.VMMake) (terminalproto.VMMakeResult, error) {
+	p, caps, err := b.machinePeer(uid, agent, req)
+	if err != nil {
+		return terminalproto.VMMakeResult{}, err
+	}
+	if !caps.VMMake {
+		return terminalproto.VMMakeResult{}, ErrVMMakeUnsupported
+	}
+	body, err := p.ask(ctx, req, VMMakeCallTimeout)
+	if err != nil {
+		return terminalproto.VMMakeResult{}, err
+	}
+	r, ok := body.(*terminalproto.VMMakeResult)
+	if !ok {
+		return terminalproto.VMMakeResult{}, ErrMachineAnswer
+	}
+	return *r, nil
+}

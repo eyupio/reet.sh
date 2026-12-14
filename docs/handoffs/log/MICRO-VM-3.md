@@ -32,6 +32,8 @@ Decided on the way, and open to being changed.
   guest's reet gives them to the sessions it starts, as environment variables of those names.
 - A hand-over that fails is not a failed start: the VM is running, and the owner is told it has none.
 - With nothing named, `start` does not wait and the guest gives up after a minute, saying so on its console.
+- The guest says it has the values before it writes them down, so `Handed over:` means received. Writing a file
+  under `/run` as root is not expected to fail; if it did, the guest's console and journal would say why.
 - Setting or removing a sign-in is allowed on a locked machine: it is the owner's own act on the machine, and a
   locked machine starts no VM.
 
@@ -44,8 +46,17 @@ guest's command writing a file of mode 0600 and replacing it whole at the next h
 the packages build for macOS.
 
 A real guest, without KVM (`TestDeviceATemplateIsPreparedAndAVMBootsFromIt`, software emulation, as root in a
-container): the first run found what no unit test could. A unit started at boot has no `HOME`, and reet does not
-start without one, so the guest's command ended at once and the host waited out its limit. The unit now sets one.
+container), passed on its fourth run: a template is made, a VM from it reaches `login:`, the host is told the guest
+has its two values (one with spaces, `$` and quotes) 1m11s after the start, and the guest's console then names both
+and shows neither value. The three runs before it found what no unit test could:
+
+- A unit started at boot has no `HOME`, and reet does not start without one, so the guest's command ended at once
+  and the host waited out its limit. The unit now sets one.
+- The unit wrote to the serial console it had opened itself. Starting the serial login hangs up everything that had
+  the console open before it, so the hand-over worked and the guest's line saying so was lost. The unit's output now
+  goes through the journal to the console (`StandardOutput=journal+console`), and is in the guest's journal as well.
+- The test read the console the moment the host heard the guest had its values, which is before the guest has written
+  them down and said so. It now waits up to a minute for the line.
 
 Not checked. Nothing here was run with KVM. No session used a value, since none runs in a VM yet. Whether Claude Code
 and the GitHub CLI take these values from the environment in a session reet starts was not tried here: the spike

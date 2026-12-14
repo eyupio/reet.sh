@@ -241,7 +241,8 @@ func TestPrepareUserDataSaysWhatTheGuestDoes(t *testing.T) {
 		"systemctl enable reet-grow.service",
 		`step="making each VM take its sign-ins when it starts"`,
 		"      Environment=HOME=/root",
-		"      ExecStart=/bin/sh -c '/usr/local/bin/reet agent vm take-signins > /dev/ttyS0 2>&1'",
+		"      ExecStart=/usr/local/bin/reet agent vm take-signins\n",
+		"      StandardOutput=journal+console",
 		"systemctl enable reet-signins.service", ": > /etc/machine-id", `say done`, "- poweroff"} {
 		next := strings.Index(full, step)
 		if next < at || next < 0 {

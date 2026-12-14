@@ -171,9 +171,18 @@ func TestDeviceATemplateIsPreparedAndAVMBootsFromIt(t *testing.T) {
 				t.Fatalf("the guest did not take its sign-ins: %v; the console says of it:\n%s", err, bytes.Join(said, []byte("\n")))
 			}
 			t.Logf("the guest had its sign-ins %s after the start", time.Since(began).Round(time.Second))
-			b, _ = os.ReadFile(console)
-			if !bytes.Contains(b, []byte("REET-VM: sign-ins A_KEY B_TOKEN")) || bytes.Contains(b, []byte("not-a-real")) || bytes.Contains(b, []byte("not a real")) {
-				t.Fatalf("the console does not name the sign-ins, or shows one; it ends:\n%s", b[max(0, len(b)-3000):])
+			// The guest says it has them before it has written them down and said so on its console.
+			for named := time.Now(); ; time.Sleep(time.Second) {
+				b, _ = os.ReadFile(console)
+				if bytes.Contains(b, []byte("REET-VM: sign-ins A_KEY B_TOKEN")) {
+					break
+				}
+				if time.Since(named) > time.Minute {
+					t.Fatalf("the console does not name the sign-ins a minute after the guest took them; it ends:\n%s", b[max(0, len(b)-1500):])
+				}
+			}
+			if bytes.Contains(b, []byte("not-a-real")) || bytes.Contains(b, []byte("not a real")) {
+				t.Fatalf("the console shows a sign-in's value; it ends:\n%s", b[max(0, len(b)-3000):])
 			}
 			return
 		}

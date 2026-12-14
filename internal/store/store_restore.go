@@ -10,15 +10,23 @@ import (
 	"strings"
 )
 
-// SchemaVersion is what this build writes to the database's user_version. It
-// goes up when a release changes the schema in a way an older release would
-// misread, never for an additive migration the older one simply ignores. A
-// copy stamped higher than this was taken by a newer reet and is refused
-// rather than opened by a binary that does not understand it.
+// SchemaVersion is the newest schema this build reads, recorded in the
+// database's user_version. It goes up when a release changes the schema in a
+// way an older release would misread, never for an additive migration the
+// older one simply ignores. A copy stamped higher than this was taken by a
+// newer reet and is refused rather than opened by a binary that does not
+// understand it.
 //
 // Releases cannot make this comparison: development builds carry no ordered
 // version, and a copy's manifest records only the release string.
-const SchemaVersion = 4
+const SchemaVersion = 5
+
+// schemaWithoutVMs is what this build writes to a database until a host asks
+// to enrol a VM; from then it is SchemaVersion (markVMSchemaTx). A reet from
+// before VMs reads a VM's record as a full machine's, so it must not open a
+// database that may hold one, and a controller that never has VMs must still
+// be able to go back to it.
+const schemaWithoutVMs = 4
 
 func stampSchemaVersion(db *sql.DB) error {
 	var have int
@@ -27,10 +35,21 @@ func stampSchemaVersion(db *sql.DB) error {
 	}
 	// Never lower it: a newer release that opened this database last
 	// recorded what it needs, and this build must not hide that.
-	if have >= SchemaVersion {
+	if have >= schemaWithoutVMs {
 		return nil
 	}
-	_, err := db.Exec(fmt.Sprintf(`PRAGMA user_version=%d`, SchemaVersion))
+	_, err := db.Exec(fmt.Sprintf(`PRAGMA user_version=%d`, schemaWithoutVMs))
+	return err
+}
+
+// markVMSchemaTx records, with the first code that can enrol a VM, that a
+// reet from before VMs must not open this database.
+func markVMSchemaTx(tx *sql.Tx) error {
+	var have int
+	if err := tx.QueryRow(`PRAGMA user_version`).Scan(&have); err != nil || have >= SchemaVersion {
+		return err
+	}
+	_, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version=%d`, SchemaVersion))
 	return err
 }
 

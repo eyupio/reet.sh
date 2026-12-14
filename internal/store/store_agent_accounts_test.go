@@ -121,7 +121,7 @@ func TestForgetMachineDeletesItsAccountsOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.ForgetMachineFor(uid, "laptop"); err != nil {
+	if _, err := s.ForgetMachineFor(uid, "laptop"); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, err := s.MachineAccountsFor(uid, a.ID); err != nil || ok {

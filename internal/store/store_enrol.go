@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"regexp"
 	"strings"
 )
 
@@ -23,7 +24,7 @@ func (s *Store) CreateEnrolCode(uid int64, hash string, expiresAt int64, max int
 			return err
 		}
 		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM enrol_codes WHERE user_id=? AND used_at=0 AND expires_at>?`, uid, at).Scan(&n); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM enrol_codes WHERE user_id=? AND used_at=0 AND expires_at>? AND parent_agent_id=''`, uid, at).Scan(&n); err != nil {
 			return err
 		}
 		if n >= max {
@@ -32,6 +33,72 @@ func (s *Store) CreateEnrolCode(uid int64, hash string, expiresAt int64, max int
 		_, err := tx.Exec(`INSERT INTO enrol_codes(hash,user_id,created_at,expires_at) VALUES(?,?,?,?)`, hash, uid, at, expiresAt)
 		return err
 	})
+}
+
+// ErrNotAVMHost is returned when a machine that may not have VMs asks for a
+// code that enrols one: it is unknown, is itself a VM, or was not enrolled by
+// code or from a signed-in browser, so its own credential is not its alone.
+var ErrNotAVMHost = errors.New("this machine cannot enrol VMs")
+
+// ErrVMLimit is returned when a host already has its share of VMs, enrolled
+// or waiting to enrol.
+var ErrVMLimit = errors.New("this machine has too many VMs")
+
+// MaxVMsPerHost is how many VMs one host may have enrolled or waiting to
+// enrol. A host's own limit on running VMs is far lower; this bounds what its
+// credential can make the controller keep. A variable so a test can lower it.
+var MaxVMsPerHost = 64
+
+// vmNameRE is a VM's name on its host, as the host itself checks it.
+var vmNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+
+// vmHostName is the name a VM is enrolled under: its own, then its host's.
+// The controller makes it, so a guest cannot choose its name.
+func vmHostName(name, host string) string { return name + "." + host }
+
+// CreateVMEnrolCode stores the hash of a single-use code that enrols one VM
+// as a child of the machine parentID, and returns the name it will have. A
+// host holds at most max live ones, counted apart from the account's own.
+func (s *Store) CreateVMEnrolCode(uid int64, parentID, name, hash string, expiresAt int64, max int) (string, error) {
+	var host string
+	err := s.withTx(func(tx *sql.Tx) error {
+		parent, err := scanAgent(tx.QueryRow(`SELECT `+agentCols+` FROM sync_agents WHERE user_id=? AND id=?`, uid, parentID))
+		if errors.Is(err, sql.ErrNoRows) || err == nil && (parent.ParentID != "" || parent.EnrolledVia != EnrolledByCode && parent.EnrolledVia != EnrolledBySession) {
+			return ErrNotAVMHost
+		}
+		if err != nil {
+			return err
+		}
+		host = vmHostName(name, parent.Host)
+		if !vmNameRE.MatchString(name) || !validMachineName(host) {
+			return ErrMachineName
+		}
+		if err := vmNameFreeTx(tx, uid, host); err != nil {
+			return err
+		}
+		at := now()
+		if _, err := tx.Exec(`DELETE FROM enrol_codes WHERE expires_at<?`, at-86_400_000); err != nil {
+			return err
+		}
+		var n, vms int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM enrol_codes WHERE user_id=? AND parent_agent_id=? AND used_at=0 AND expires_at>?`, uid, parentID, at).Scan(&n); err != nil {
+			return err
+		}
+		if n >= max {
+			return ErrEnrolCodeLimit
+		}
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM sync_agents WHERE user_id=? AND parent_id=?`, uid, parentID).Scan(&vms); err != nil {
+			return err
+		}
+		if vms+n >= MaxVMsPerHost {
+			return ErrVMLimit
+		}
+		if _, err = tx.Exec(`INSERT INTO enrol_codes(hash,user_id,created_at,expires_at,parent_agent_id,vm_name) VALUES(?,?,?,?,?,?)`, hash, uid, at, expiresAt, parentID, name); err != nil {
+			return err
+		}
+		return markVMSchemaTx(tx)
+	})
+	return host, err
 }
 
 // EnrolNameTaken says why a code cannot enrol a machine under a name: it
@@ -77,7 +144,16 @@ func (s *Store) EnrolWithCode(hash, host, version, commit, replaces string) (uid
 		if n, _ := res.RowsAffected(); n != 1 {
 			return ErrEnrolCodeInvalid
 		}
-		if err = tx.QueryRow(`SELECT user_id FROM enrol_codes WHERE hash=?`, hash).Scan(&uid); err != nil {
+		var parentID, vmName string
+		if err = tx.QueryRow(`SELECT user_id,parent_agent_id,vm_name FROM enrol_codes WHERE hash=?`, hash).Scan(&uid, &parentID, &vmName); err != nil {
+			return err
+		}
+		if parentID != "" {
+			a, err = enrolVMTx(tx, uid, parentID, vmName, version, commit, secret)
+			if err != nil {
+				return err
+			}
+			_, err = tx.Exec(`UPDATE enrol_codes SET agent_id=? WHERE hash=?`, a.ID, hash)
 			return err
 		}
 		canonical, err := resolveMachineHost(tx, uid, host)
@@ -97,6 +173,10 @@ func (s *Store) EnrolWithCode(hash, host, version, commit, replaces string) (uid
 			}
 			a, replaced = existing, true
 			a.Version, a.Commit, a.LastSeen = cleanAgentBuild(version), cleanAgentBuild(commit), now()
+			// Its old secret stops working here; so do the codes that secret asked for.
+			if _, err = tx.Exec(`DELETE FROM enrol_codes WHERE user_id=? AND parent_agent_id=? AND used_at=0`, uid, a.ID); err != nil {
+				return err
+			}
 			_, err = tx.Exec(`UPDATE sync_agents SET secret_hash=?,enrolled_via=?,version=?,source_commit=?,last_seen=? WHERE id=? AND user_id=?`, secretHash(secret), EnrolledByCode, a.Version, a.Commit, a.LastSeen, a.ID, uid)
 		}
 		if err != nil {
@@ -110,6 +190,46 @@ func (s *Store) EnrolWithCode(hash, host, version, commit, replaces string) (uid
 		return 0, a, "", false, err
 	}
 	return uid, a, secret, replaced, nil
+}
+
+// vmNameFreeTx refuses a VM's name that an enrolled machine has, or that is
+// another name for one: removing the VM would otherwise remove that machine.
+func vmNameFreeTx(tx *sql.Tx, uid int64, host string) error {
+	canonical, err := resolveMachineHost(tx, uid, host)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(canonical, host) {
+		return EnrolNameTaken(host + " is another name for " + canonical + ". Give the VM another name.")
+	}
+	var taken string
+	switch err := tx.QueryRow(`SELECT host FROM sync_agents WHERE user_id=? AND host=? COLLATE NOCASE`, uid, host).Scan(&taken); {
+	case err == nil:
+		return EnrolNameTaken("A machine called " + taken + " is already enrolled. Give the VM another name.")
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+	return nil
+}
+
+// enrolVMTx enrols a VM under its host with the name its code holds, whatever
+// the guest asked for. It never replaces a machine. A VM takes its host's
+// skill mode and is not updated: it is renewed by refreshing the template.
+func enrolVMTx(tx *sql.Tx, uid int64, parentID, name, version, commit, secret string) (SyncAgent, error) {
+	parent, err := scanAgent(tx.QueryRow(`SELECT `+agentCols+` FROM sync_agents WHERE user_id=? AND id=?`, uid, parentID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return SyncAgent{}, ErrEnrolCodeInvalid
+	}
+	if err != nil {
+		return SyncAgent{}, err
+	}
+	host := vmHostName(name, parent.Host)
+	if err := vmNameFreeTx(tx, uid, host); err != nil {
+		return SyncAgent{}, err
+	}
+	a := SyncAgent{ID: syncID(), Host: host, Version: cleanAgentBuild(version), Commit: cleanAgentBuild(commit), LastSeen: now(), SkillPolicy: parent.SkillPolicy, EnrolledVia: EnrolledByCode, ParentID: parentID}
+	_, err = tx.Exec(`INSERT INTO sync_agents(id,user_id,host,secret_hash,version,source_commit,last_seen,paused,auto_update,enrolled_via,skill_policy,parent_id) VALUES(?,?,?,?,?,?,?,0,0,?,?,?)`, a.ID, uid, a.Host, secretHash(secret), a.Version, a.Commit, a.LastSeen, EnrolledByCode, a.SkillPolicy, parentID)
+	return a, err
 }
 
 // EnrolCodeAgent is the machine a spent code enrolled, or "".

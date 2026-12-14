@@ -739,6 +739,10 @@ func (s *server) auth(next http.Handler) http.Handler {
 					writeErr(w, http.StatusUnauthorized, "machine enrollment is missing or revoked, or needs its personal token")
 					return
 				}
+				if a.ParentID != "" && !vmRoute(r) {
+					writeErr(w, http.StatusForbidden, vmRefusal)
+					return
+				}
 				ctx := context.WithValue(r.Context(), userContextKey{}, u)
 				next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, machineAuthKey{}, a)))
 				return

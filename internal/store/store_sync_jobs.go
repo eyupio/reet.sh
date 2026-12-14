@@ -32,6 +32,13 @@ func (s *Store) QueueAgentUpdate(uid int64, agentID, version string) (SyncJob, e
 		if owned == 0 {
 			return ErrNotFound
 		}
+		var vm bool
+		if err := tx.QueryRow(`SELECT parent_id<>'' FROM sync_agents WHERE id=? AND user_id=?`, agentID, uid).Scan(&vm); err != nil {
+			return err
+		}
+		if vm {
+			return errors.New("A VM is renewed by refreshing its host's template, not updated.")
+		}
 		// Expired work is never replayed automatically, so it must not keep
 		// blocking a person who asks for an update.
 		if err := reapStaleSyncJobsTx(tx, `j.user_id=? AND j.agent_id=?`, uid, agentID); err != nil {

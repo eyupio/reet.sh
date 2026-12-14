@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/agentupdate"
@@ -124,16 +125,25 @@ func (s *server) forgetMachine(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	// A host's VMs are removed with it: their sessions are ended and their connections cut as its own are.
+	for _, id := range slices.Clone(ids) {
+		vms, _ := s.st.VMsOf(uid, id)
+		for _, vm := range vms {
+			ids = append(ids, vm.ID)
+		}
+	}
 	// Before the import lock: the machine's answers must not wait behind an import.
 	s.endMachineSessions(r.Context(), uid, ids)
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
-	if err := s.st.ForgetMachineFor(uid, host); err != nil {
+	removed, err := s.st.ForgetMachineFor(uid, host)
+	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if s.terminals != nil {
-		for _, id := range ids {
+		// What the removal itself deleted, so a VM enrolled since the list above was read is cut too.
+		for _, id := range removed {
 			s.terminals.Revoke(uid, id)
 		}
 	}

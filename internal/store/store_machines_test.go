@@ -139,7 +139,7 @@ func TestMachineMergePreservesInventoriesAndAliases(t *testing.T) {
 	if err != nil || canonical != "ns3142913" {
 		t.Fatal("aliases did not survive restart")
 	}
-	if err := s.ForgetMachineFor(owner, "PROD_Snicket"); err != nil {
+	if _, err := s.ForgetMachineFor(owner, "PROD_Snicket"); err != nil {
 		t.Fatal(err)
 	}
 	envs, _ = s.SyncEnvironmentsFor(owner)
@@ -201,7 +201,7 @@ func TestRemovingAMachineRemovesItsTranscripts(t *testing.T) {
 	if ids, err := s.MachineAgentIDsFor(uid, "laptop"); err != nil || len(ids) != 1 || ids[0] != a.ID {
 		t.Fatal(ids, err)
 	}
-	if err := s.ForgetMachineFor(uid, "laptop"); err != nil {
+	if _, err := s.ForgetMachineFor(uid, "laptop"); err != nil {
 		t.Fatal(err)
 	}
 	var events int

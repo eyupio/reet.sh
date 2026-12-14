@@ -21,6 +21,7 @@ func (s *server) registerSyncControl(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/sync/agents/update", s.requireWriter(s.updateSyncAgent))
 	mux.HandleFunc("POST /api/v2/sync/agents/update/stage", s.requireWriter(s.reportUpdateStage))
 	mux.HandleFunc("POST "+enrolPath, s.requireWriter(s.enrollSyncAgent))
+	mux.HandleFunc("POST "+vmEnrolPath, s.requireWriter(s.createVMEnrolCode))
 	mux.HandleFunc("POST /api/v2/sync/enrol-codes", s.browserOnly("create enrolment codes", "enrolment codes require accounts mode", s.requireWriter(s.createEnrolCode)))
 	mux.HandleFunc("PATCH /api/v2/sync/agents", s.requireWriter(s.controlSyncAgent))
 	mux.HandleFunc("PATCH /api/v2/sync/jobs", s.requireWriter(s.controlSyncJob))
@@ -110,7 +111,11 @@ func (s *server) enrollSyncAgent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, err.Error())
 		return
 	}
-	s.event(uid, eventSource(r), "machine-enrol", "", map[string]string{"agent": a.ID, "host": a.Host, "via": via})
+	detail := map[string]string{"agent": a.ID, "host": a.Host, "via": via}
+	if a.ParentID != "" {
+		detail["parent"] = a.ParentID // a VM, enrolled by its host
+	}
+	s.event(uid, eventSource(r), "machine-enrol", "", detail)
 	writeJSON(w, 201, map[string]any{"agent": a, "secret": secret})
 }
 func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +133,16 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if err := s.st.ControlSyncAgent(s.uid(r), in.ID, in.Action); err != nil {
+	// A host's VMs are removed with it; their connections are cut below, as its own are. The removal names
+	// them itself, so a VM enrolled a moment before it is cut too.
+	var removed []string
+	var err error
+	if in.Action == "revoke" {
+		removed, err = s.st.RevokeSyncAgent(s.uid(r), in.ID)
+	} else {
+		err = s.st.ControlSyncAgent(s.uid(r), in.ID, in.Action)
+	}
+	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
@@ -137,6 +151,9 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Action == "revoke" {
 		s.terminals.Revoke(s.uid(r), in.ID)
+		for _, id := range removed {
+			s.terminals.Revoke(s.uid(r), id)
+		}
 	}
 	s.syncState(w, r)
 }

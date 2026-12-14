@@ -330,7 +330,9 @@ exactly as it was.
    version (`PRAGMA user_version`) that each build stamps when it opens it. A
    copy stamped higher than the restoring build understands is refused with a
    message naming both data formats and the copy's release, and a request to
-   upgrade first. The check reads the version from the opened copy, not from
+   upgrade first. A database is stamped one higher from the first time a host
+   asks to enrol a VM, so a reet from before VMs refuses it and its copies; one
+   that never has VMs can still go back. The check reads the version from the opened copy, not from
    the manifest's release string: development builds have no ordered release,
    and the database is what the binary actually has to read. A copy from
    before versions were recorded reads as 0 and is accepted.

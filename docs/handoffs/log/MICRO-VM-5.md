@@ -67,8 +67,13 @@ Known and left.
   a VM with a machine. It must also leave VMs out of offline and disk notices, plan meters, the fence's list and
   the count that waits on machines for a deleted skill.
 - An older controller opened on a database that holds VMs would read each as a full machine, and an unspent child
-  code as a person's. The route answers from the moment this is merged (anyone holding a host's id and secret can
-  ask by hand), so this is asked of the owner with this change: see the pull request.
+  code as a person's. The owner chose to block that only where VMs exist: `store.SchemaVersion` is now 5, a database
+  is stamped 4 (`schemaWithoutVMs`) until the first child code is stored, and `CreateVMEnrolCode` raises it to 5 in
+  the same transaction (`markVMSchemaTx`, `TestADatabaseIsMarkedNewerOnceAHostAsksToEnrolAVM`). An older reet then
+  refuses the database and any copy of it; a controller that never has VMs goes back as before. The mark is never
+  lowered, also not when the last VM is removed. The next change that needs a new schema for every database must
+  take 6 and keep this rule. No changelog fragment yet: nothing asks for a child code until the machine side lands,
+  and that change should say it.
 - The private listener has no list: each of its four routes checks the machine for itself, and only the software
   archive refuses a VM. A fifth route added there is open to a VM unless it refuses.
 - A VM's skills report writes text the person reads in skill activity.

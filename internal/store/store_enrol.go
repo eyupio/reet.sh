@@ -93,8 +93,10 @@ func (s *Store) CreateVMEnrolCode(uid int64, parentID, name, hash string, expire
 		if vms+n >= MaxVMsPerHost {
 			return ErrVMLimit
 		}
-		_, err = tx.Exec(`INSERT INTO enrol_codes(hash,user_id,created_at,expires_at,parent_agent_id,vm_name) VALUES(?,?,?,?,?,?)`, hash, uid, at, expiresAt, parentID, name)
-		return err
+		if _, err = tx.Exec(`INSERT INTO enrol_codes(hash,user_id,created_at,expires_at,parent_agent_id,vm_name) VALUES(?,?,?,?,?,?)`, hash, uid, at, expiresAt, parentID, name); err != nil {
+			return err
+		}
+		return markVMSchemaTx(tx)
 	})
 	return host, err
 }

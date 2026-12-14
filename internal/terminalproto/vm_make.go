@@ -56,10 +56,14 @@ type VMMakeResult struct {
 	Detail string       `json:"detail,omitempty"`
 }
 
-func (VMMakeResult) kind() string { return "vm_make_result" }
-func (r VMMakeResult) valid() bool {
-	if r.Reason != VMMakeFailed {
-		return r.Detail == "" && (r.Reason == "" || r.Reason.valid())
+func (VMMakeResult) kind() string  { return "vm_make_result" }
+func (r VMMakeResult) valid() bool { return validVMAnswer(r.Reason, r.Detail) }
+
+// validVMAnswer is the rule for a machine's answer about a VM: a known
+// reason or none, and a sentence only with a failure.
+func validVMAnswer(reason VMMakeReason, detail string) bool {
+	if reason != VMMakeFailed {
+		return detail == "" && (reason == "" || reason.valid())
 	}
-	return plainText(r.Detail, MaxVMMakeDetail)
+	return plainText(detail, MaxVMMakeDetail)
 }

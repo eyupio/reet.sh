@@ -10,8 +10,11 @@ ordinary user, two VMs run at once from one read-only base, and a kept-disk boot
 is under 15 seconds. The `microvm` machine type did not boot, so the plan's
 allowed `q35` fallback was used. reet in the guest was tried later the same day
 (question 4): it installs, enrols and gives a terminal, after two fixes to the
-guest's first boot and one to reet itself. An agent session, the sign-in ways
-and GitHub were not tried, because they need the owner's sign-ins.
+guest's first boot and one to reet itself. Sign-ins were tried the next day
+(question 5): a file reaches the guest over a channel of its own, Claude Code
+answered in the guest with the host's API key, and GitHub cloned and pushed. The
+host's sign-in was not the kind the design's first way assumes, so that way was
+not tried.
 
 ## The machine
 
@@ -177,14 +180,69 @@ Also seen:
   new one.
 
 Verdict: **passed** for install, enrolment, the control connection and a
-terminal, with the fixes above. **Not tried**: a session with an agent CLI. The
-guest has none installed, and one needs a sign-in (question 5).
+terminal, with the fixes above. An agent CLI ran by hand in a shell session on a
+later guest once it had a sign-in (question 5). **Not tried**: a session that
+reet starts with an agent, because reet did not list the agent on the guest
+(question 5).
 
 ## Question 5: how does an agent's sign-in reach a VM?
 
-Needs the owner's real sign-ins, and handles them. Not tried in this stage.
+Run by the owner on 14 December 2026 on the same machine, with their own
+sign-ins for Claude Code and GitHub; Codex was left out at their choice. The
+guest, `vm-spike-t`, was started by the plan's `vm.py`, which gives it one
+channel from the host: `feed.py` on the host sends a file into a socket, and
+`take FILE DEST` in the guest writes it, readable by its owner only. Guest
+commands were typed in a shell session opened from Sessions; no credential was
+typed or shown there.
 
-Verdict: **not tried**.
+The channel:
+
+- A file sent by the host arrived in the guest every time it was asked for,
+  from a shell session with KVM and at first boot without it.
+- With no feeder running, `take` failed with a message and wrote nothing (seen
+  on an earlier guest, `vm-spike-s`). Its first version would have written an
+  empty file and called it done; a review caught that before the run.
+
+Claude Code (2.1.346, installed in the guest by its own installer):
+
+- The host is signed in with an API key, not a subscription login. The key sits
+  in Claude Code's settings file with a custom header that names the workspace.
+  There is no access token and no renewal token, so the design's first way has
+  nothing to hand out. **Not applicable** to this kind of sign-in, and not tried
+  for a subscription login.
+- The plan assumed the sign-in is in `~/.claude/.credentials.json`. On this host
+  that file holds only saved connector sign-ins. It was sent to the guest by
+  mistake and deleted there once that was seen. Which file holds a sign-in
+  depends on the kind of sign-in, and a file can hold more than the sign-in that
+  was meant.
+- The key alone was refused: the service answered that the key is not tied to a
+  workspace and the request must name one. With the key and the header, both
+  sent over the channel, Claude Code answered. It also answered with nothing on
+  its command line once both were in the guest's own settings file.
+- So a key handed to a guest over the channel works, which is the mechanics of
+  the design's second way. The key was the host's own, at the owner's choice. A
+  key made for VMs was **not tried**.
+
+GitHub:
+
+- The host's `gh` token, sent the same way, signed `gh` in (2.45.0 from
+  Ubuntu's archive). A private repository cloned, and a branch was pushed to it
+  and deleted again. **Passed.**
+
+Also seen:
+
+- reet did not list Claude Code on the guest. The installer puts it in the
+  user's own `~/.local/bin`; it was then linked into `/usr/local/bin`, and
+  minutes later the machine list still showed no agents. reet looks on its
+  service's search path and at copies it installed itself; when it looks again
+  after starting was not found out. A session that reet starts with the agent
+  was therefore not tried.
+- A paste of three lines into the browser terminal ran only its first line,
+  once. Earlier pastes of four lines ran whole. Not explained.
+
+Verdict: **passed** for the channel, for an API-key sign-in in the guest and for
+GitHub. **Not tried**: the access token alone for a subscription login, a
+credential made for VMs, and any agent other than Claude Code.
 
 ## Question 6: how long from start to boot, and to the agent connected?
 
@@ -205,9 +263,12 @@ With reet (question 4), a first boot that also installed tmux, git and curl,
 enabled lingering and installed reet from the network took 32 and 33 seconds
 from start to the installer's last line, with both services verified active
 (the guest was up at 24 to 25 seconds; the install took about 6). That is not
-the design's figure: a template already holds reet. The time to an *agent
-connected* was not measured, because the first guest to connect did so by
-updating itself long after it booted.
+the design's figure: a template already holds reet. On 14 December a guest on
+the fixed build (`vm-spike-s`) was online with terminal access on, and its
+first health report gave an uptime of 32 seconds, two seconds after its
+installer's last line. So a first boot that installs reet has its agent
+connected about 34 seconds after start. From a disk that already holds reet it
+was not measured.
 
 ## The `microvm` machine type
 
@@ -239,11 +300,13 @@ to the host.
 
 ## Agents and sign-ins
 
-| Agent | Access token only (way 1) | Credential made for VMs (way 2) | GitHub token |
-| --- | --- | --- | --- |
-| Claude Code | not tried | not tried | not tried |
-| Codex | not tried | not tried | not tried |
-| Other agents reet launches | not tried | not tried | not tried |
+| Sign-in | Access token only (way 1) | Credential made for VMs (way 2) |
+| --- | --- | --- |
+| Claude Code, API key | not applicable: nothing short-lived to hand out | the host's own key and its header worked; a key made for VMs not tried |
+| Claude Code, subscription login | not tried | not tried |
+| Codex | not tried | not tried |
+| Other agents reet launches | not tried | not tried |
+| GitHub CLI | not applicable: its token is not renewed | the host's own token worked: clone and push |
 
 ## A machine agent that is root
 
@@ -278,9 +341,12 @@ passt settled at uid 65534 too.
 
 ## What is still unknown
 
-- Whether a session with an agent CLI runs in the guest. reet's agent enrols,
-  connects and gives a shell (question 4).
-- Which of the two sign-in ways works for which agent, and for GitHub.
+- Whether a session that reet starts with an agent runs in the guest. An agent
+  CLI ran by hand in a shell session; reet did not list it (question 5).
+- Whether an agent accepts a subscription login's access token with no renewal
+  token. The host had no such login to try.
+- A credential made for VMs, and every agent but Claude Code.
+- When reet looks again for agents installed after it started.
 - Whether a kept disk with reet on it comes back online after a restart.
 - arm64 hosts, where `microvm` does not exist; not tried.
 - Why `microvm` hangs on disk I/O with the generic kernel loaded directly, and

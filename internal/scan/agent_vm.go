@@ -9,14 +9,16 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/clientconfig"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
-const agentVMUsage = "reet agent vm status|on|off|limits|prepare|start NAME|stop NAME|destroy NAME --confirm [--config PATH]; limits [--vms N] [--cpus N] [--memory-mib N] [--disk-gib N]; prepare [--agent claude] [--setup FILE] [--image FILE]"
+const agentVMUsage = "reet agent vm status|on|off|limits|prepare|signin set NAME|signin remove NAME|start NAME|stop NAME|destroy NAME --confirm [--config PATH]; limits [--vms N] [--cpus N] [--memory-mib N] [--disk-gib N]; prepare [--agent claude] [--setup FILE] [--image FILE]"
 
 // vmStopGrace is how long a guest gets to shut itself down before its VM is
 // ended as a power cut would end it.
@@ -30,6 +32,20 @@ type vmSettings struct {
 	CPUs      int  `json:"cpus,omitempty"`
 	MemoryMiB int  `json:"memoryMiB,omitempty"`
 	DiskGiB   int  `json:"diskGiB,omitempty"`
+	// SignIns are the named values each VM is handed when it starts. They
+	// are shown nowhere: only their names are.
+	SignIns map[string]string `json:"signIns,omitempty"`
+}
+
+func (s *vmSettings) signIns() (names []string, values map[string]string) {
+	if s == nil {
+		return nil, nil
+	}
+	for name := range s.SignIns {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, s.SignIns
 }
 
 func (s *vmSettings) limits() vmhost.Limits {
@@ -66,6 +82,30 @@ var (
 	vmPrepare    = func(ctx context.Context, h *vmhost.Host, o vmhost.PrepareOptions) error { return h.Prepare(ctx, o) }
 	vmFetchImage = vmhost.FetchImage
 )
+
+// vmGiveSignIns hands a started VM its sign-ins, and vmSecretIn is where a
+// value is typed or piped; tests replace both.
+var (
+	vmGiveSignIns = func(ctx context.Context, h *vmhost.Host, name string, values map[string]string) error {
+		return h.GiveSignIns(ctx, name, values)
+	}
+	vmSecretIn io.Reader = os.Stdin
+	// vmSignInWait is how long a start waits for the guest to take them.
+	vmSignInWait = 2 * time.Minute
+)
+
+// vmSecret reads a value without showing it: typed at a prompt that does not
+// echo, or piped. It is never an argument, which a process list would show.
+func vmSecret(name string, out io.Writer) (string, error) {
+	if clientconfig.Interactive(vmSecretIn) {
+		return clientconfig.Require("", "Value for "+name, true, vmSecretIn, out)
+	}
+	b, err := io.ReadAll(io.LimitReader(vmSecretIn, 8192+3)) // one byte past the longest value and its line ending
+	if err != nil {
+		return "", errors.New("could not read the value")
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r"), nil
+}
 
 // vmPackages is what every template has beside reet: what a session runs in
 // and what an agent needs to fetch and push work.
@@ -125,12 +165,17 @@ func runAgentVM(args []string, out io.Writer) error {
 	}
 	if args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		fmt.Fprintln(out, agentVMUsage)
-		fmt.Fprintln(out, "Virtual machines on this machine, each a copy of its template that reet starts and stops. Off until reet agent vm on.\nstop keeps the VM's disk, so start boots it again as it was; destroy deletes the disk.\nprepare makes the template every VM starts as: a stock image with reet, tmux, git and gh, Claude Code with --agent claude, and whatever a --setup script installs.")
+		fmt.Fprintln(out, "Virtual machines on this machine, each a copy of its template that reet starts and stops. Off until reet agent vm on.\nstop keeps the VM's disk, so start boots it again as it was; destroy deletes the disk.\nprepare makes the template every VM starts as: a stock image with reet, tmux, git and gh, Claude Code with --agent claude, and whatever a --setup script installs.\nsignin set NAME asks for a value (an API key, a token; it is not shown, and may be piped in) that each VM is handed as NAME when it starts, in memory only; signin remove NAME stops that.")
 		return nil
 	}
-	mode, name, rest := args[0], "", args[1:]
+	mode, verb, name, rest := args[0], "", "", args[1:]
 	switch mode {
 	case "status", "on", "off", "limits", "prepare":
+	case "signin":
+		if len(rest) < 2 || (rest[0] != "set" && rest[0] != "remove") || strings.HasPrefix(rest[1], "-") {
+			return usage
+		}
+		verb, name, rest = rest[0], rest[1], rest[2:]
 	case "start", "stop", "destroy":
 		if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
 			return usage
@@ -185,6 +230,42 @@ func runAgentVM(args []string, out io.Writer) error {
 		return err
 	}
 	switch mode {
+	case "signin":
+		value := ""
+		if verb == "set" {
+			// The name first: a value is not asked for under a name that cannot be kept.
+			if err := vmhost.ValidSignIn(name, "x"); err != nil {
+				return err
+			}
+			if value, err = vmSecret(name, out); err != nil {
+				return err
+			}
+			if err := vmhost.ValidSignIn(name, value); err != nil {
+				return err
+			}
+		}
+		if err := editAgentConfig(path, func(s *agentConfig) error {
+			if s.VMs == nil {
+				s.VMs = &vmSettings{}
+			}
+			_, had := s.VMs.SignIns[name]
+			switch {
+			case verb == "remove" && !had:
+				return fmt.Errorf("No sign-in named %s is handed to VMs.", name)
+			case verb == "remove":
+				delete(s.VMs.SignIns, name)
+			case !had && len(s.VMs.SignIns) >= vmhost.MaxSignIns:
+				return fmt.Errorf("This machine already hands its VMs %d sign-ins, the most it may. Remove one first.", vmhost.MaxSignIns)
+			default:
+				if s.VMs.SignIns == nil {
+					s.VMs.SignIns = map[string]string{}
+				}
+				s.VMs.SignIns[name] = value
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
 	case "on", "off":
 		if err := editAgentConfig(path, func(s *agentConfig) error {
 			if s.VMs == nil {
@@ -245,6 +326,11 @@ func runAgentVM(args []string, out io.Writer) error {
 		if info, err := os.Stat(h.Template()); err == nil {
 			fmt.Fprintf(out, "Template: made %s\n", info.ModTime().Local().Format("2006-01-02 15:04"))
 		}
+		handed := "none"
+		if names, _ := c.VMs.signIns(); len(names) > 0 {
+			handed = strings.Join(names, ", ")
+		}
+		fmt.Fprintf(out, "Sign-ins handed to each VM: %s\n", handed)
 		vms, err := h.List()
 		if err != nil {
 			return err
@@ -265,6 +351,12 @@ func runAgentVM(args []string, out io.Writer) error {
 		fmt.Fprintf(out, "VMs are off for %s. Running VMs keep running; stop them with reet agent vm stop.\n", c.Host)
 	case "limits":
 		fmt.Fprintln(out, vmLimitsLine(c.VMs.limits()))
+	case "signin":
+		if verb == "set" {
+			fmt.Fprintf(out, "Each VM started from now on is handed %s.\n", name)
+		} else {
+			fmt.Fprintf(out, "%s is no longer handed to VMs. VMs that are running keep it until they stop.\n", name)
+		}
 	case "prepare":
 		// Now, before anything is fetched, and again when the build VM is
 		// about to boot: the fetch and the copy take minutes.
@@ -317,6 +409,28 @@ func runAgentVM(args []string, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(out, "Started %s.\n", name)
+		names, values := c.VMs.signIns()
+		if len(names) == 0 {
+			break
+		}
+		// The VM runs either way: a guest that does not take them, and an
+		// owner who stops waiting, leave it as a VM with none.
+		stopped, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
+		limited, cancel := context.WithTimeout(stopped, vmSignInWait)
+		err := vmGiveSignIns(limited, h, name, values)
+		interrupted := stopped.Err() != nil // read before stop, which ends it too
+		cancel()
+		stop()
+		switch {
+		case err == nil:
+			fmt.Fprintf(out, "Handed over: %s.\n", strings.Join(names, ", "))
+		case interrupted:
+			fmt.Fprintf(out, "Stopped waiting. %s is running without its sign-ins.\n", name)
+		case errors.Is(err, context.DeadlineExceeded):
+			fmt.Fprintf(out, "%s did not take its sign-ins in %s. It is running without them; was its template made before this reet?\n", name, vmSignInWait)
+		default:
+			fmt.Fprintf(out, "%s was not handed its sign-ins: %v. It is running without them.\n", name, err)
+		}
 	case "stop":
 		if err := h.Stop(name, vmStopGrace); err != nil {
 			return err

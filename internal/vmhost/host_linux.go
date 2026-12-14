@@ -3,6 +3,7 @@ package vmhost
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -436,6 +437,32 @@ func (h *Host) find(name string) (record, error) {
 		return record{}, fmt.Errorf("There is no VM named %s.", name)
 	}
 	return r, nil
+}
+
+// GiveSignIns hands a running VM the values over its own channel, and
+// returns once its guest says it has them. The socket is in the VM's private
+// directory, so only this user reaches it.
+func (h *Host) GiveSignIns(ctx context.Context, name string, values map[string]string) error {
+	r, err := h.find(name)
+	if err != nil {
+		return err
+	}
+	socket := filepath.Join(h.Dir, name, "chan.sock")
+	for {
+		if !sameProcess(r.QEMUPid, r.QEMUStart) {
+			return fmt.Errorf("%s is not running.", name)
+		}
+		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		if err == nil {
+			defer conn.Close()
+			return GiveSignIns(ctx, conn, values)
+		}
+		select { // QEMU has not made the socket yet
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 // wait reports whether the process went away within d.

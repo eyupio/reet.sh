@@ -2,6 +2,7 @@ package vmhost
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -777,5 +778,53 @@ func TestAVMIsNotMadeSmallerThanItsTemplate(t *testing.T) {
 	h.Limits.DiskGiB = 20
 	if _, err := h.Start("a"); err != nil {
 		t.Fatalf("a VM as large as its template: %v", err)
+	}
+}
+
+func TestSignInsAreGivenOverTheVMsOwnSocket(t *testing.T) {
+	h, _ := standIns(t)
+	values := map[string]string{"A_KEY": "one", "B_TOKEN": "two"}
+	if err := h.GiveSignIns(context.Background(), "a", values); err == nil || err.Error() != "There is no VM named a." {
+		t.Fatalf("a VM that was never made: %v", err)
+	}
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	// QEMU makes this socket and the guest is at its other end; here the test is both.
+	type taken struct {
+		values map[string]string
+		err    error
+	}
+	guest := make(chan taken, 1)
+	go func() {
+		time.Sleep(300 * time.Millisecond) // the host is already trying: QEMU has not made the socket yet
+		l, err := net.Listen("unix", filepath.Join(h.Dir, "a", "chan.sock"))
+		if err != nil {
+			guest <- taken{nil, err}
+			return
+		}
+		defer l.Close()
+		conn, err := l.Accept()
+		if err != nil {
+			guest <- taken{nil, err}
+			return
+		}
+		defer conn.Close()
+		got, err := TakeSignIns(context.Background(), conn)
+		guest <- taken{got, err}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := h.GiveSignIns(ctx, "a", values); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-guest; got.err != nil || len(got.values) != 2 || got.values["A_KEY"] != "one" || got.values["B_TOKEN"] != "two" {
+		t.Fatalf("the guest took %d values: %v", len(got.values), got.err)
+	}
+	if err := h.Stop("a", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.GiveSignIns(context.Background(), "a", values); err == nil || err.Error() != "a is not running." {
+		t.Fatalf("a stopped VM: %v", err)
 	}
 }

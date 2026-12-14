@@ -52,7 +52,7 @@ try {
       }
       if(withVMs(which)) {
         await expect(page.getByText('2 VMs',{exact:true})).toBeVisible()
-        await expect(page.locator('.vm-list li')).toHaveText(['vm-9c02','vm-a41f'])
+        await expect(page.locator('.vm-list li .vm-name')).toHaveText(['vm-9c02','vm-a41f'])
         await expect(page.getByText(/vm-77d0/)).toHaveCount(0)
         await expect(page.getByRole('heading',{name:/^vm-/})).toHaveCount(0)
       } else {
@@ -61,6 +61,49 @@ try {
       // Nothing on the card is wider than the page, however long a reason is.
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true)
       if(shots) await page.screenshot({path:`${shots}/vm-host-${which}-${width}-${theme}.png`,fullPage:true})
+      expect(errors).toEqual([])
+    } finally { await context.close() }
+  }
+  // A VM is destroyed from its host's card: asked about first, and what the host refuses is said.
+  const body = "This deletes the VM's disk on studio. Work on it that was not pushed is lost, and it cannot be undone."
+  const busy = 'studio is busy with another VM. Try again in a moment.'
+  for (const [width,theme] of [[390,'light'],[1440,'dark']]) {
+    const asked=[]
+    let refuse=true
+    const {page,context,errors}=await openWorkspace(browser,{width,height:900,theme,touch:width<=800,sync:{...sync,vms},routes:{
+      '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:'connected',capabilities:{vmHost:reports.can},
+        connection:{connected:true,reportFresh:true,reportAt:Date.now(),report:{scope:'host',memory:{},disk:{}}}}]},
+      '/api/v2/sync/agents':request=>{asked.push(request.postDataJSON());return refuse?{status:409,json:{error:busy}}:{...sync,vms:vms.filter(vm=>vm.id!=='vm-a')}},
+    }})
+    try {
+      await page.goto(`${base}/machines`)
+      const destroy=page.getByRole('button',{name:'Destroy vm-a41f on studio'})
+      await expect(destroy).toBeVisible()
+      await expect(page.getByRole('button',{name:/^Destroy vm-/})).toHaveCount(2)
+      if(width===390) expect((await destroy.boundingBox()).height).toBeGreaterThanOrEqual(44)
+      const dialog=page.getByRole('dialog',{name:'Destroy vm-a41f on studio?'})
+      // Cancelling asks nothing.
+      await destroy.click()
+      await expect(dialog.getByText(body,{exact:true})).toBeVisible()
+      if(shots) await page.screenshot({path:`${shots}/vm-destroy-${width}-${theme}.png`,fullPage:true})
+      await dialog.getByRole('button',{name:'Cancel'}).click()
+      await expect(dialog).toHaveCount(0)
+      expect(asked).toEqual([])
+      // What the host refuses is said, and the VM stays listed.
+      await destroy.click()
+      await dialog.getByRole('button',{name:'Destroy VM'}).click()
+      await expect(page.getByText(busy,{exact:true})).toBeVisible()
+      expect(asked).toEqual([{id:'vm-a',action:'destroy'}])
+      await expect(page.locator('.vm-list li')).toHaveCount(2)
+      // Destroyed, it is no longer listed.
+      refuse=false
+      await destroy.click()
+      await dialog.getByRole('button',{name:'Destroy VM'}).click()
+      await expect(page.getByText('Destroyed vm-a41f on studio.',{exact:true})).toBeVisible()
+      expect(asked).toEqual([{id:'vm-a',action:'destroy'},{id:'vm-a',action:'destroy'}])
+      await expect(page.locator('.vm-list li')).toHaveCount(1)
+      await expect(page.getByText('vm-9c02',{exact:true})).toBeVisible()
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true)
       expect(errors).toEqual([])
     } finally { await context.close() }
   }

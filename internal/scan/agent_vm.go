@@ -231,6 +231,12 @@ func runAgentVM(args []string, out io.Writer) error {
 		return err
 	}
 	on := c.VMs != nil && c.VMs.On
+	refuseLocked := func() error {
+		if lockedNow(path)() {
+			return errors.New("This machine is locked. Run reet agent unlock first.")
+		}
+		return nil
+	}
 	switch mode {
 	case "status":
 		fmt.Fprintf(out, "VMs on this machine: %s\n", onOff(on))
@@ -260,9 +266,12 @@ func runAgentVM(args []string, out io.Writer) error {
 	case "limits":
 		fmt.Fprintln(out, vmLimitsLine(c.VMs.limits()))
 	case "prepare":
-		if lockedNow(path)() {
-			return errors.New("This machine is locked. Run reet agent unlock first.")
+		// Now, before anything is fetched, and again when the build VM is
+		// about to boot: the fetch and the copy take minutes.
+		if err := refuseLocked(); err != nil {
+			return err
 		}
+		h.Refuse = refuseLocked
 		if missing := vmCheck(h, c, false); len(missing) > 0 {
 			return errors.New("This machine cannot make a template yet. " + strings.Join(missing, " "))
 		}
@@ -303,12 +312,7 @@ func runAgentVM(args []string, out io.Writer) error {
 		}
 		// Asked when the start has its turn, not now: a lock taken while it
 		// waited behind another start or a destroy still refuses it.
-		h.Refuse = func() error {
-			if lockedNow(path)() {
-				return errors.New("This machine is locked. Run reet agent unlock first.")
-			}
-			return nil
-		}
+		h.Refuse = refuseLocked
 		if _, err := h.Start(name); err != nil {
 			return err
 		}

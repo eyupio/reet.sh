@@ -434,3 +434,22 @@ func TestAgentVMStatusSaysWhenTheTemplateWasMade(t *testing.T) {
 		t.Fatalf("status: %q", out)
 	}
 }
+
+// A lock taken while the image was fetched still refuses the build VM: the
+// host is handed a question that reads the lock afresh.
+func TestAgentVMPrepareSeesALockTakenWhileItFetched(t *testing.T) {
+	config, _ := vmMachine(t)
+	preparing(t)
+	vmFetchImage = func(context.Context, string, vmhost.Image) (string, error) {
+		return "fetched.img", editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil })
+	}
+	vmPrepare = func(_ context.Context, h *vmhost.Host, _ vmhost.PrepareOptions) error {
+		if h.Refuse == nil {
+			return nil // nothing would stop the boot
+		}
+		return h.Refuse()
+	}
+	if _, err := vm(t, config, "prepare"); err == nil || err.Error() != "This machine is locked. Run reet agent unlock first." {
+		t.Fatalf("prepare after the lock went on: %v", err)
+	}
+}

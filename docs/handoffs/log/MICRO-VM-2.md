@@ -51,6 +51,9 @@ Found by a review of the whole branch, and fixed with a test each.
 - A disk limit lowered after the template was made gave new VMs a disk smaller than the template's filesystem.
 - Clearing earlier templates removed any `template-*.qcow2`, so a file of the owner's named that way would have gone.
   Only names reet gives are removed now.
+- From the automatic review of the pull request: a machine locked with `--end-sessions` while a prepare was still
+  fetching or copying found no build VM to end, and the prepare then booted one on the locked machine. The lock is
+  now read again when the build VM is about to boot, with the machine's VMs held as a start holds them.
 
 Checked. Unit tests with stand-in programs, with the race detector: the disc read back by a reader written for the
 test and by `isoinfo`; a download with the wrong content and a server error, each leaving nothing; the arguments
@@ -80,8 +83,8 @@ only by adding them to a `--setup` script, whose output is in the lines `prepare
 `REET-PREPARE: `. Then `reet agent vm destroy a --confirm`.
 
 Known and left. Claude Code's installer is fetched when the template is made and reet holds no checksum for it: it
-is the vendor's own script, at the vendor's address, run in the guest and never on the host. A lock taken after
-`prepare` has checked does not stop that prepare (a lock with `--end-sessions` does). The build VM gets the machine's
+is the vendor's own script, at the vendor's address, run in the guest and never on the host. A plain lock taken once
+the build VM has booted lets that prepare finish (a lock with `--end-sessions` ends it). The build VM gets the machine's
 CPU and memory limits and is not counted against the limit on VMs. The 30-minute limit is fixed. What MICRO-VM-1
 left still stands.
 

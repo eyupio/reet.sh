@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -299,4 +300,32 @@ func TestPrepareThatCannotPlaceItsTemplateLeavesOnlyTheConsole(t *testing.T) {
 		t.Fatalf("the earlier template now reads %q", b)
 	}
 	standInsGone(t, bin, "a template that could not be placed")
+}
+
+// A machine locked while the image was copied must not boot a guest
+// afterwards: the question is asked again at the boot, as a start asks it.
+func TestPrepareAsksAgainJustBeforeItBoots(t *testing.T) {
+	h, bin := standIns(t)
+	asked := 0
+	h.Refuse = func() error {
+		asked++
+		if !strings.Contains(args(t, bin, "qemu-img"), "resize") {
+			t.Error("the lock was asked about before the disk was made, not at the boot")
+		}
+		return errors.New("This machine is locked. Run reet agent unlock first.")
+	}
+	t.Setenv("STANDIN_CONSOLE", goodConsole)
+	err := h.Prepare(context.Background(), preparing(t, &bytes.Buffer{}))
+	if err == nil || err.Error() != "This machine is locked. Run reet agent unlock first." || asked != 1 {
+		t.Fatalf("Prepare: %v, asked %d times", err, asked)
+	}
+	if _, err := os.Stat(filepath.Join(bin, "qemu.pid")); err == nil {
+		t.Fatal("a guest was booted on a machine that refused it")
+	}
+	if _, err := os.Lstat(filepath.Join(h.Dir, ".prepare")); !os.IsNotExist(err) {
+		t.Fatalf("the refused prepare left a build directory: %v", err)
+	}
+	if b, _ := os.ReadFile(h.Template()); string(b) != "template" {
+		t.Fatalf("the earlier template now reads %q", b)
+	}
 }

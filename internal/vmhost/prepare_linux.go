@@ -107,8 +107,23 @@ func (h *Host) Prepare(ctx context.Context, o PrepareOptions) error {
 		}
 		return fmt.Errorf("The template was not made: %s. The guest's console is at %s.", why, console)
 	}
-	if _, err := h.boot(buildVM, dir, disk, "", limits,
-		"-drive", "file="+seed+",if=none,id=s0,format=raw,readonly=on", "-device", "virtio-blk-pci,drive=s0"); err != nil {
+	// Booted as a VM is: with the machine's VMs held, so that a stop of
+	// everything either finds this guest's record or is over before the
+	// question below is asked, and a machine locked meanwhile boots nothing.
+	unlock, err := h.lock()
+	if err == nil && h.Refuse != nil {
+		if err = h.Refuse(); err != nil {
+			unlock()
+		}
+	}
+	if err != nil {
+		os.RemoveAll(dir)
+		return err
+	}
+	_, err = h.boot(buildVM, dir, disk, "", limits,
+		"-drive", "file="+seed+",if=none,id=s0,format=raw,readonly=on", "-device", "virtio-blk-pci,drive=s0")
+	unlock()
+	if err != nil {
 		os.WriteFile(console, nil, 0o600)
 		return notMade(err.Error())
 	}
@@ -161,7 +176,7 @@ func (h *Host) Prepare(ctx context.Context, o PrepareOptions) error {
 		return notMade("the guest shut down before it was done")
 	}
 	end(r.PasstPid, r.PasstStart)
-	unlock, err := h.lock()
+	unlock, err = h.lock()
 	if err != nil {
 		return notMade(err.Error())
 	}

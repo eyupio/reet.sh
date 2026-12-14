@@ -85,6 +85,19 @@ func runAgentLock(c agentConfig, config, mode string, endSessions bool, out io.W
 				fmt.Fprintf(out, "Some could not be ended: %v\n", err)
 			}
 		}
+		// Turning VMs off keeps the running ones, so this asks whether the
+		// machine was ever set up for them, not whether they are on.
+		if endSessions && c.VMs != nil {
+			if h, err := vmHostFor(c); err == nil {
+				stopped, err := h.StopAll(vmStopGrace)
+				if stopped > 0 {
+					fmt.Fprintf(out, "Shut down %d VMs on this machine. Their disks are kept.\n", stopped)
+				}
+				if err != nil {
+					fmt.Fprintf(out, "Some VMs could not be shut down: %v\n", err)
+				}
+			}
+		}
 		if n, err := sessions.running(); err == nil && n > 0 {
 			fmt.Fprintf(out, "%s still running and can run commands on this machine, including `reet agent unlock`. End them with `reet agent lock --end-sessions`, or from reet.\n", sessionCount(n))
 		}

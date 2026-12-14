@@ -1,16 +1,19 @@
 package vmhost
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -264,4 +267,155 @@ func (h *Host) boot(name, dir, disk string, limits Limits) (VM, error) {
 		return VM{}, err
 	}
 	return VM{Name: name, Running: true, PID: r.QEMUPid, StartedAt: r.StartedAt}, nil
+}
+
+// find gives the record of the VM called name. It waits for a start that is
+// under way, so a VM that is still being made is found and not missed.
+func (h *Host) find(name string) (record, error) {
+	none := fmt.Errorf("There is no VM named %s.", name)
+	if err := ValidName(name); err != nil {
+		return record{}, err
+	}
+	dir := filepath.Join(h.Dir, name)
+	switch info, err := os.Lstat(dir); {
+	case errors.Is(err, os.ErrNotExist):
+		return record{}, none
+	case err != nil:
+		return record{}, err
+	case !info.IsDir(): // a link among them could point anywhere
+		return record{}, fmt.Errorf("%s is not a VM's directory", dir)
+	}
+	unlock, err := h.lock()
+	if err != nil {
+		return record{}, err
+	}
+	defer unlock()
+	r, err := h.read(name)
+	if err != nil || r.Name != name {
+		return record{}, none
+	}
+	return r, nil
+}
+
+// wait reports whether the process went away within d.
+func wait(pid int, start uint64, d time.Duration) bool {
+	for end := time.Now().Add(d); sameProcess(pid, start); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(end) {
+			return false
+		}
+	}
+	return true
+}
+
+// end stops one of a VM's two programs and returns once it has gone.
+func end(pid int, start uint64) error {
+	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		if !sameProcess(pid, start) {
+			return nil
+		}
+		syscall.Kill(pid, signal)
+		if wait(pid, start, 5*time.Second) {
+			return nil
+		}
+	}
+	return fmt.Errorf("process %d did not stop", pid)
+}
+
+// powerDown asks the guest, through QEMU's control socket, to shut itself
+// down as it would for a press of the power button.
+func powerDown(qmpSocket string) error {
+	c, err := net.DialTimeout("unix", qmpSocket, 2*time.Second)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	replies := bufio.NewScanner(c)
+	if !replies.Scan() { // QEMU speaks first
+		return errors.New("QEMU's control socket said nothing")
+	}
+	for _, command := range []string{"qmp_capabilities", "system_powerdown"} {
+		if _, err := fmt.Fprintf(c, "{\"execute\":%q}\n", command); err != nil {
+			return err
+		}
+		for answered := false; !answered; { // events may come before the answer
+			if !replies.Scan() {
+				return fmt.Errorf("QEMU did not answer %s", command)
+			}
+			var reply map[string]json.RawMessage
+			if err := json.Unmarshal(replies.Bytes(), &reply); err != nil {
+				return fmt.Errorf("QEMU answered %s with %q", command, replies.Text())
+			}
+			if said, failed := reply["error"]; failed {
+				return fmt.Errorf("QEMU refused %s: %s", command, said)
+			}
+			_, answered = reply["return"]
+		}
+	}
+	return nil
+}
+
+func (h *Host) stop(r record, grace time.Duration) error {
+	if grace > 0 && sameProcess(r.QEMUPid, r.QEMUStart) &&
+		powerDown(filepath.Join(h.Dir, r.Name, "qmp.sock")) == nil {
+		wait(r.QEMUPid, r.QEMUStart, grace)
+	}
+	// QEMU first: passt going first would cut a guest that is still writing.
+	return errors.Join(end(r.QEMUPid, r.QEMUStart), end(r.PasstPid, r.PasstStart))
+}
+
+// Stop shuts a VM down and keeps its disk. The guest gets grace to shut
+// itself down; after that, or with no grace, QEMU is ended as a power cut
+// would end it. Stopping a VM that is not running is not an error.
+func (h *Host) Stop(name string, grace time.Duration) error {
+	r, err := h.find(name)
+	if err != nil {
+		return err
+	}
+	return h.stop(r, grace)
+}
+
+// StopAll stops every running VM at once and says how many there were.
+func (h *Host) StopAll(grace time.Duration) (int, error) {
+	vms, err := h.List()
+	if err != nil {
+		return 0, err
+	}
+	var stops sync.WaitGroup
+	errs := make([]error, len(vms))
+	running := 0
+	for i, vm := range vms {
+		if !vm.Running {
+			continue
+		}
+		running++
+		stops.Add(1)
+		go func() {
+			defer stops.Done()
+			errs[i] = h.Stop(vm.Name, grace)
+		}()
+	}
+	stops.Wait()
+	return running, errors.Join(errs...)
+}
+
+// Destroy ends a VM without waiting for its guest and deletes its disk and
+// everything else in its directory.
+func (h *Host) Destroy(name string) error {
+	r, err := h.find(name)
+	if err != nil {
+		return err
+	}
+	if err := h.stop(r, 0); err != nil {
+		return err
+	}
+	unlock, err := h.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if now, err := h.read(name); err == nil && sameProcess(now.QEMUPid, now.QEMUStart) {
+		return fmt.Errorf("%s was started again and is kept", name)
+	}
+	return os.RemoveAll(filepath.Join(h.Dir, name))
 }

@@ -1,9 +1,14 @@
 package vmhost
 
 import (
+	"bufio"
 	"encoding/json"
+	"fmt"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -258,5 +263,167 @@ func TestListSkipsWhatIsNotAVM(t *testing.T) {
 	}
 	if vms, err := (&Host{Dir: filepath.Join(t.TempDir(), "none")}).List(); err != nil || len(vms) != 0 {
 		t.Fatalf("List with no directory yet = %+v, %v", vms, err)
+	}
+}
+
+func TestPowerDownSpeaksQMP(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "qmp.sock")
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	got := make(chan []string, 1)
+	go func() {
+		var said []string
+		defer func() { got <- said }()
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		lines := bufio.NewScanner(c)
+		fmt.Fprintln(c, `{"QMP": {"version": {}, "capabilities": []}}`)
+		for range 2 {
+			if !lines.Scan() {
+				return
+			}
+			said = append(said, lines.Text())
+			fmt.Fprintln(c, `{"return": {}}`)
+		}
+	}()
+	if err := powerDown(socket); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`{"execute":"qmp_capabilities"}`, `{"execute":"system_powerdown"}`}
+	if said := <-got; !reflect.DeepEqual(said, want) {
+		t.Fatalf("QEMU was told %q, want %q", said, want)
+	}
+	if err := powerDown(filepath.Join(t.TempDir(), "none.sock")); err == nil {
+		t.Fatal("no socket, and no error")
+	}
+}
+
+func TestStopFallsBackToASignalAndKeepsTheDisk(t *testing.T) {
+	h, _ := standIns(t)
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := h.read("a")
+	if err := h.Stop("a", 200*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if !gone(r.QEMUPid, r.QEMUStart) || !gone(r.PasstPid, r.PasstStart) {
+		t.Fatal("a stand-in is still running after Stop")
+	}
+	if _, err := os.Stat(filepath.Join(h.Dir, "a", "disk.qcow2")); err != nil {
+		t.Fatalf("the disk was not kept: %v", err)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Running {
+		t.Fatalf("List = %+v, want a stopped", vms)
+	}
+	if err := h.Stop("a", 0); err != nil {
+		t.Fatalf("stopping a stopped VM: %v", err)
+	}
+	if err := h.Stop("nope", 0); err == nil || err.Error() != "There is no VM named nope." {
+		t.Fatalf("stopping a VM that does not exist: %v", err)
+	}
+}
+
+func TestStopNeverSignalsAProcessThatIsNotTheVMs(t *testing.T) {
+	h, _ := standIns(t)
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := h.read("a")
+	real := r
+	t.Cleanup(func() {
+		syscall.Kill(real.QEMUPid, syscall.SIGKILL)
+		syscall.Kill(real.PasstPid, syscall.SIGKILL)
+	})
+	other := exec.Command("sleep", "30")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { other.Process.Kill(); other.Wait() })
+	// After a host restart the recorded numbers can belong to anything.
+	r.QEMUPid, r.PasstPid = other.Process.Pid, other.Process.Pid
+	b, _ := json.Marshal(r)
+	if err := os.WriteFile(filepath.Join(h.Dir, "a", "vm.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, act := range []func() error{
+		func() error { return h.Stop("a", 100*time.Millisecond) },
+		func() error { return h.Destroy("a") },
+	} {
+		if err := act(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+		if _, alive := processStart(other.Process.Pid); !alive {
+			t.Fatal("a process that is not the VM's was signalled")
+		}
+	}
+}
+
+func TestDestroyRemovesOnlyTheVMsDirectory(t *testing.T) {
+	h, _ := standIns(t)
+	for _, name := range []string{"a", "b"} {
+		if _, err := h.Start(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, _ := h.read("a")
+	if err := h.Destroy("a"); err != nil {
+		t.Fatal(err)
+	}
+	if !gone(r.QEMUPid, r.QEMUStart) || !gone(r.PasstPid, r.PasstStart) {
+		t.Fatal("the destroyed VM's programs are still running")
+	}
+	if _, err := os.Lstat(filepath.Join(h.Dir, "a")); !os.IsNotExist(err) {
+		t.Fatalf("the destroyed VM's directory: %v", err)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Name != "b" || !vms[0].Running {
+		t.Fatalf("List = %+v, want b still running", vms)
+	}
+	if _, err := os.Stat(h.Template()); err != nil {
+		t.Fatalf("the template: %v", err)
+	}
+	if err := h.Destroy("nope"); err == nil || err.Error() != "There is no VM named nope." {
+		t.Fatalf("destroying a VM that does not exist: %v", err)
+	}
+	if err := h.Destroy("../b"); err == nil {
+		t.Fatal("a path was taken for a name")
+	}
+	elsewhere := t.TempDir()
+	if err := os.WriteFile(filepath.Join(elsewhere, "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(h.Dir, "evil")); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Destroy("evil"); err == nil {
+		t.Fatal("a link to another directory was destroyed as a VM")
+	}
+	if _, err := os.Stat(filepath.Join(elsewhere, "keep")); err != nil {
+		t.Fatalf("what the link points at was touched: %v", err)
+	}
+}
+
+func TestStopAllStopsEveryRunningVM(t *testing.T) {
+	h, _ := standIns(t)
+	for _, name := range []string{"a", "b"} {
+		if _, err := h.Start(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.Stop("a", 0); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := h.StopAll(100 * time.Millisecond); n != 1 || err != nil {
+		t.Fatalf("StopAll = %d, %v, want the one still running", n, err)
+	}
+	if vms, _ := h.List(); len(vms) != 2 || vms[0].Running || vms[1].Running {
+		t.Fatalf("List = %+v, want both stopped and kept", vms)
 	}
 }

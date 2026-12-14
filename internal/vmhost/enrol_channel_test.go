@@ -60,7 +60,7 @@ func TestAVMIsHandedItsEnrolmentOnce(t *testing.T) {
 	if err != nil || got == nil || *got != (Enrolment{Server: "https://reet.example", Code: "the-code", AllowApply: true, YoloOff: true}) {
 		t.Fatalf("the guest took %+v, %v", got, err)
 	}
-	if err := SayEnrolled(guest, true); err != nil {
+	if err := SayEnrolled(ctx, guest, true, true); err != nil {
 		t.Fatal(err)
 	}
 	if values, err := TakeSignIns(ctx, guest); err != nil || values["A_KEY"] != "hidden" {
@@ -143,7 +143,8 @@ func TestAGuestsOwnWordsAreNotActedOn(t *testing.T) {
 			said <- strings.TrimSpace(text)
 		}
 	}()
-	for _, text := range []string{enrolOK, enrolAnswer + "anything", enrolAsk + " now", strings.Repeat("x", 300), enrolAsk + strings.Repeat("?", 300), signInAsk} {
+	// The fourth is longer than any line a guest sends and ends in the question: it is dropped whole.
+	for _, text := range []string{enrolOK, enrolAnswer + "anything", enrolAsk + " now", strings.Repeat("x", guestLine) + enrolAsk, strings.Repeat("x", 300), enrolAsk + strings.Repeat("?", 300), enrolUnfinished, signInAsk} {
 		if _, err := fmt.Fprintln(guest, text); err != nil {
 			t.Fatal(err)
 		}
@@ -191,5 +192,58 @@ func TestAnEnrolmentWithoutAServerOrCodeIsRefused(t *testing.T) {
 		if got != nil || err == nil || strings.Contains(err.Error(), "the-code") || strings.Contains(err.Error(), "reet.example") {
 			t.Fatalf("%+v: took %+v, %v", e, got, err)
 		}
+	}
+}
+
+// A guest whose later step failed is enrolled all the same, and says so.
+func TestAGuestSaysItIsEnrolledAndNotSetUp(t *testing.T) {
+	for _, c := range []struct {
+		enrolled, finished bool
+		want               Served
+	}{
+		{true, true, Served{Asked: true, Enrolled: true}},
+		{true, false, Served{Asked: true, Enrolled: true, Unfinished: true}},
+		{false, false, Served{Asked: true}},
+	} {
+		host, guest := net.Pipe()
+		result := served(t, host, nil, func() (Enrolment, error) {
+			return Enrolment{Server: "https://reet.example", Code: "the-code"}, nil
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if got, err := TakeEnrolment(ctx, guest); got == nil || err != nil {
+			t.Fatalf("the guest took %+v, %v", got, err)
+		}
+		if err := SayEnrolled(ctx, guest, c.enrolled, c.finished); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := TakeSignIns(ctx, guest); err != nil {
+			t.Fatal(err)
+		}
+		if s := result(); s != c.want {
+			t.Errorf("enrolled %v, finished %v: served %+v", c.enrolled, c.finished, s)
+		}
+		cancel()
+		host.Close()
+		guest.Close()
+	}
+}
+
+// A host that has stopped listening does not keep its guest waiting to say
+// how enrolling went.
+func TestAGuestDoesNotWaitToSayHowEnrollingWent(t *testing.T) {
+	host, guest := net.Pipe() // nothing reads the host's end
+	defer host.Close()
+	defer guest.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	said := make(chan error, 1)
+	go func() { said <- SayEnrolled(ctx, guest, true, true) }()
+	select {
+	case err := <-said:
+		if err == nil {
+			t.Fatal("said to a host that was not listening")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the guest is still waiting to say it")
 	}
 }

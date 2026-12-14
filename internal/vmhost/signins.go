@@ -117,6 +117,9 @@ type Served struct {
 	Asked bool
 	// Enrolled is whether a guest that was handed an enrolment said it used it.
 	Enrolled bool
+	// Unfinished is whether that guest then failed to set itself up: it is
+	// enrolled, and its agent may not be running.
+	Unfinished bool
 	// Refused is why the host had no enrolment to hand a guest that asked.
 	Refused error
 }
@@ -130,6 +133,8 @@ const (
 	enrolNo     = "reet-enrol no"
 	enrolOK     = "reet-enrol ok"
 	enrolFailed = "reet-enrol failed"
+	// Enrolled, and a later step of setting itself up failed.
+	enrolUnfinished = "reet-enrol unfinished"
 )
 
 // GiveSignIns is Serve for a VM that is handed no enrolment.
@@ -217,9 +222,9 @@ func Serve(ctx context.Context, channel io.ReadWriter, values map[string]string,
 					mu.Unlock()
 				}
 				owe(enrolled)
-			case (text == enrolOK || text == enrolFailed) && handed:
+			case (text == enrolOK || text == enrolUnfinished || text == enrolFailed) && handed:
 				mu.Lock()
-				served.Enrolled = text == enrolOK
+				served.Enrolled, served.Unfinished = text != enrolFailed, text == enrolUnfinished
 				mu.Unlock()
 			}
 		}
@@ -305,13 +310,21 @@ func TakeEnrolment(ctx context.Context, channel io.ReadWriter) (*Enrolment, erro
 	})
 }
 
-// SayEnrolled tells the host how enrolling went.
-func SayEnrolled(channel io.Writer, ok bool) error {
+// SayEnrolled tells the host how enrolling went: whether the guest is
+// enrolled, and whether it then finished setting itself up. A host that has
+// stopped listening is not waited for past ctx.
+func SayEnrolled(ctx context.Context, channel io.Writer, enrolled, finished bool) error {
 	text := enrolFailed
-	if ok {
+	switch {
+	case enrolled && finished:
 		text = enrolOK
+	case enrolled:
+		text = enrolUnfinished
 	}
-	_, err := io.WriteString(channel, text+"\n")
+	_, err := until(ctx, channel, func() (struct{}, error) {
+		_, err := io.WriteString(channel, text+"\n")
+		return struct{}{}, err
+	})
 	return err
 }
 

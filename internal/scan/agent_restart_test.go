@@ -31,7 +31,7 @@ func TestTheAgentsChatSupervisorIsClosedOnRestart(t *testing.T) {
 	onAgentRestart(nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if terminalControl(ctx, config, loaded(t, config)) == nil {
+	if terminalControl(ctx, config, loaded(t, config), "test") == nil {
 		t.Fatal("no terminal control for a valid enrollment")
 	}
 	beforeRestart.mu.Lock()

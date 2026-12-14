@@ -2,10 +2,14 @@ package vmhost
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -91,4 +95,72 @@ func TestDeviceARealGuestBootsStopsAndStartsAgain(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(h.Dir, "d")); !os.IsNotExist(err) {
 		t.Fatalf("the VM's directory after Destroy: %v", err)
 	}
+}
+
+// A template made from the same stock image, and a VM from it. The guest has
+// no packages installed unless REET_VM_DEVICE_ONLINE is set: where this runs
+// without a network, apt would only fail.
+func TestDeviceATemplateIsPreparedAndAVMBootsFromIt(t *testing.T) {
+	image := os.Getenv("REET_VM_DEVICE_IMAGE")
+	if image == "" {
+		t.Skip("set REET_VM_DEVICE_IMAGE to a stock cloud image to prepare a real template")
+	}
+	reet := filepath.Join(t.TempDir(), "reet")
+	build := exec.Command("go", "build", "-o", reet, "github.com/eyupio/reet.sh/cmd/reet")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0") // as a release is built: it must run in a guest as it is
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building reet: %v\n%s", err, out)
+	}
+	h := New(t.TempDir(), Limits{})
+	if accel := os.Getenv("REET_VM_DEVICE_ACCEL"); accel != "" {
+		h.Accel = accel
+	}
+	var progress bytes.Buffer
+	o := PrepareOptions{
+		Image: image, Reet: reet, Timeout: 25 * time.Minute, Progress: &progress,
+		Setup: [][]byte{[]byte("#!/bin/sh\necho \"REET-PREPARE: setup ran as $(id -un) in $HOME\"\n")},
+	}
+	if os.Getenv("REET_VM_DEVICE_ONLINE") != "" {
+		o.Packages = []string{"tmux", "git", "gh", "curl", "ca-certificates"}
+	}
+	began := time.Now()
+	if err := h.Prepare(context.Background(), o); err != nil {
+		b, _ := os.ReadFile(filepath.Join(h.Dir, buildVM, "console.log"))
+		t.Fatalf("%v\nprogress:\n%s\nthe console ends:\n%s", err, progress.String(), b[max(0, len(b)-3000):])
+	}
+	t.Logf("the template was made in %s; the guest said:\n%s", time.Since(began).Round(time.Second), progress.String())
+	for _, line := range []string{"installed reet ", "setup ran as ubuntu in /home/ubuntu\n", "ran setup script 1 of 1\n", "done\n"} {
+		if !strings.Contains(progress.String(), line) {
+			t.Errorf("the guest never said %q", line)
+		}
+	}
+	if to, err := os.Readlink(h.Template()); err != nil || !strings.HasPrefix(to, "template-") {
+		t.Fatalf("the template is not a link to a dated file: %q %v", to, err)
+	}
+	if _, err := os.Lstat(filepath.Join(h.Dir, buildVM)); !os.IsNotExist(err) {
+		t.Fatalf("the build directory after a prepare that worked: %v", err)
+	}
+
+	// A VM's disk may be larger than its template's, and the guest takes the room.
+	h.Limits.DiskGiB = 24
+	t.Cleanup(func() { h.Destroy("d") })
+	began = time.Now()
+	if _, err := h.Start("d"); err != nil {
+		t.Fatal(err)
+	}
+	console := filepath.Join(h.Dir, "d", "console.log")
+	grew := regexp.MustCompile(`REET-VM: root (\d+)G`)
+	for !time.Now().After(began.Add(8 * time.Minute)) {
+		b, _ := os.ReadFile(console)
+		if m := grew.FindSubmatch(b); m != nil && bytes.Contains(b, []byte("login:")) {
+			if size, _ := strconv.Atoi(string(m[1])); size <= 20 {
+				t.Fatalf("the VM's root is %dG on a 24 GiB disk: it did not grow", size)
+			}
+			t.Logf("a VM from the template reached login: in %s with a root of %sG", time.Since(began).Round(time.Second), m[1])
+			return
+		}
+		time.Sleep(time.Second)
+	}
+	b, _ := os.ReadFile(console)
+	t.Fatalf("the VM showed no login: and root size in 8 minutes; the console ends:\n%s", b[max(0, len(b)-3000):])
 }

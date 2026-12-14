@@ -2,6 +2,7 @@ package vmhost
 
 import (
 	"bufio"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 // a file named after it beside the scripts; the two that would keep running
 // wait for a signal. STANDIN_QEMU_FAILS, STANDIN_PASST_FAILS and
 // STANDIN_IMG_FAILS make one fail, and STANDIN_IMG_SLOW makes that one slow.
+// STANDIN_CONSOLE makes QEMU a guest that says those lines and powers off.
 func standIns(t *testing.T) (*Host, string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -36,11 +38,15 @@ func standIns(t *testing.T) (*Host, string) {
 	wait := "sleep 60 & child=$!\ntrap 'kill $child; exit 0' TERM\nwait\n"
 	h := &Host{
 		Dir:     filepath.Join(t.TempDir(), "vms"),
-		QEMUImg: script("qemu-img", "[ -z \"$STANDIN_IMG_SLOW\" ] || sleep 1\n[ -z \"$STANDIN_IMG_FAILS\" ] || { echo 'No space left on device' >&2; exit 1; }\nfor a; do disk=$last; last=$a; done\n: > \"$disk\"\n"),
+		QEMUImg: script("qemu-img", "[ -z \"$STANDIN_IMG_SLOW\" ] || sleep 1\n[ -z \"$STANDIN_IMG_FAILS\" ] || { echo 'No space left on device' >&2; exit 1; }\ncase \"$1\" in\nconvert) for a; do last=$a; done; : > \"$last\" ;;\nresize) ;;\n*) for a; do disk=$last; last=$a; done; : > \"$disk\" ;;\nesac\n"),
 		Passt:   script("passt", "[ -z \"$STANDIN_PASST_FAILS\" ] || { echo 'no such option' >&2; exit 1; }\n"+wait),
-		QEMU:    script("qemu", "[ -z \"$STANDIN_QEMU_FAILS\" ] || { echo 'no KVM here' >&2; exit 1; }\n"+wait),
-		Accel:   "kvm",
-		settle:  300 * time.Millisecond,
+		QEMU: script("qemu", "[ -z \"$STANDIN_QEMU_FAILS\" ] || { echo 'no KVM here' >&2; exit 1; }\n"+
+			// A guest that says STANDIN_CONSOLE on its console and powers off.
+			"if [ -n \"$STANDIN_CONSOLE\" ]; then\nfor a; do case \"$a\" in\nfile:*) printf '%s\\n' \"$STANDIN_CONSOLE\" > \"${a#file:}\" ;;\n"+
+			// The first-boot disc is gone once a template is made: keep a copy for the test.
+			"file=*seed.iso,*) f=${a#file=}; cp \"${f%%,*}\" \"$(dirname \"$0\")/seed.iso\" ;;\nesac; done\nsleep 0.6\nexit 0\nfi\n"+wait),
+		Accel:  "kvm",
+		settle: 300 * time.Millisecond,
 	}
 	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -524,5 +530,252 @@ func TestDestroyClearsAHalfMadeVM(t *testing.T) {
 	}
 	if _, err := os.Lstat(half); !os.IsNotExist(err) {
 		t.Fatalf("the half-made directory: %v", err)
+	}
+}
+
+// newTemplate stands for what a prepare hands over: a finished disk.
+func newTemplate(t *testing.T, h *Host, content string) {
+	t.Helper()
+	disk := filepath.Join(h.Dir, "built.qcow2")
+	if err := os.WriteFile(disk, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.setTemplate(disk); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(disk); !os.IsNotExist(err) {
+		t.Fatalf("the built disk was copied, not moved: %v", err)
+	}
+}
+
+func bases(t *testing.T, h *Host) []string {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(h.Dir, "template-*.qcow2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+func TestAVMIsMadeOnTheFileTheTemplatePointsTo(t *testing.T) {
+	h, bin := standIns(t)
+	newTemplate(t, h, "first")
+	dated := bases(t, h)
+	if info, err := os.Lstat(h.Template()); err != nil || info.Mode()&os.ModeSymlink == 0 || len(dated) != 1 {
+		t.Fatalf("the template is not a link to one dated file: %v, %v", err, dated)
+	}
+	if info, _ := os.Stat(dated[0]); info.Mode().Perm() != 0o400 {
+		t.Errorf("the template's mode is %v, and it is to be read only", info.Mode().Perm())
+	}
+	if b, _ := os.ReadFile(h.Template()); string(b) != "first" {
+		t.Fatalf("the template reads %q", b)
+	}
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	// The link's name in an overlay would follow the link to the next template.
+	if got := args(t, bin, "qemu-img"); !strings.Contains(got, "-b "+dated[0]+" -F") {
+		t.Errorf("the overlay was made with\n %s\nand not on %s", got, dated[0])
+	}
+	if r, _ := h.read("a"); r.Base != dated[0] {
+		t.Errorf("the VM's recorded base is %s", r.Base)
+	}
+}
+
+func TestANewTemplateLeavesEarlierVMsTheirBase(t *testing.T) {
+	h, bin := standIns(t)
+	newTemplate(t, h, "first")
+	first := bases(t, h)[0]
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	newTemplate(t, h, "second")
+	if _, err := os.Stat(first); err != nil {
+		t.Fatalf("a running VM's base was removed: %v", err)
+	}
+	if _, err := h.Start("b"); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := h.read("a")
+	b, _ := h.read("b")
+	if a.Base != first || b.Base == first || len(bases(t, h)) != 2 {
+		t.Fatalf("a is on %s, b on %s, bases %v", a.Base, b.Base, bases(t, h))
+	}
+	if got := args(t, bin, "qemu-img"); !strings.Contains(got, "-b "+b.Base+" -F") {
+		t.Errorf("b's overlay was made with\n %s", got)
+	}
+	// A stopped VM's kept disk still stands on its base, and starts from it.
+	if err := h.Stop("a", 0); err != nil {
+		t.Fatal(err)
+	}
+	newTemplate(t, h, "third")
+	if _, err := os.Stat(first); err != nil {
+		t.Fatalf("a stopped VM's base was removed: %v", err)
+	}
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := h.read("a"); again.Base != first {
+		t.Fatalf("started again, a's base became %s", again.Base)
+	}
+	if err := h.Destroy("a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(first); !os.IsNotExist(err) {
+		t.Fatalf("a base no VM uses was kept: %v", err)
+	}
+	if _, err := os.Stat(b.Base); err != nil {
+		t.Fatalf("b's base went with a: %v", err)
+	}
+	if b, _ := os.ReadFile(h.Template()); string(b) != "third" {
+		t.Fatalf("the template reads %q", b)
+	}
+}
+
+// The first slice's notes told the owner to put an image at template.qcow2
+// by hand. An overlay made on it names that path, so a link put there
+// instead would stand it on another disk.
+func TestAHandPlacedTemplateInUseIsNotReplaced(t *testing.T) {
+	h, _ := standIns(t)
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	disk := filepath.Join(h.Dir, "built.qcow2")
+	if err := os.WriteFile(disk, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := h.setTemplate(disk)
+	want := "These VMs were made from a template put there by hand and would lose it: a. Destroy them first."
+	if err == nil || err.Error() != want {
+		t.Fatalf("setTemplate: %v", err)
+	}
+	if b, _ := os.ReadFile(h.Template()); string(b) != "template" {
+		t.Fatalf("the hand-placed template now reads %q", b)
+	}
+	if _, err := os.Stat(disk); err != nil {
+		t.Fatalf("the built disk was lost with the refusal: %v", err)
+	}
+	if err := h.Destroy("a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(h.Template()); err != nil {
+		t.Fatalf("destroying its VM removed a hand-placed template: %v", err)
+	}
+	if err := h.setTemplate(disk); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(h.Template()); string(b) != "new" || len(bases(t, h)) != 1 {
+		t.Fatalf("the template reads %q, bases %v", b, bases(t, h))
+	}
+}
+
+// standInsGone fails unless the QEMU and passt stand-ins that were started
+// have both ended: a test that never started them proves nothing.
+func standInsGone(t *testing.T, bin, when string) {
+	t.Helper()
+	for _, program := range []string{"qemu", "passt"} {
+		b, err := os.ReadFile(filepath.Join(bin, program+".pid"))
+		if err != nil {
+			t.Fatalf("%s: %s was never started: %v", when, program, err)
+		}
+		proc := "/proc/" + strings.TrimSpace(string(b))
+		left := true
+		for range 100 {
+			if _, err := os.Stat(proc); err != nil {
+				left = false
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if left {
+			t.Fatalf("%s: %s is still running (%s)", when, program, proc)
+		}
+	}
+}
+
+// A VM of the first slice names the template's own path as its base, and an
+// owner may have put a link there as well as a file.
+func TestALinkedTemplatePutThereByHandIsNotReplaced(t *testing.T) {
+	h, _ := standIns(t)
+	own := filepath.Join(t.TempDir(), "own.qcow2")
+	if err := os.WriteFile(own, []byte("own"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(h.Template()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(own, h.Template()); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(h.Dir, "old")
+	if err := os.Mkdir(old, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(record{Name: "old", Base: h.Template()})
+	if err := os.WriteFile(filepath.Join(old, "vm.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	disk := filepath.Join(h.Dir, "built.qcow2")
+	if err := os.WriteFile(disk, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := h.setTemplate(disk)
+	want := "These VMs were made from a template put there by hand and would lose it: old. Destroy them first."
+	if err == nil || err.Error() != want {
+		t.Fatalf("setTemplate: %v", err)
+	}
+	if b, _ := os.ReadFile(h.Template()); string(b) != "own" {
+		t.Fatalf("the path old's disk stands on now reads %q", b)
+	}
+}
+
+func TestOnlyBasesReetMadeAreSwept(t *testing.T) {
+	h, _ := standIns(t)
+	kept := filepath.Join(h.Dir, "template-backup.qcow2")
+	if err := os.WriteFile(kept, []byte("the owner's own"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newTemplate(t, h, "first")
+	newTemplate(t, h, "second")
+	if b, _ := os.ReadFile(kept); string(b) != "the owner's own" {
+		t.Fatalf("a file of the owner's was swept with the earlier templates: %q", b)
+	}
+	if left := bases(t, h); len(left) != 2 { // the owner's file and the template in use
+		t.Fatalf("bases left: %v", left)
+	}
+}
+
+// qcow2 writes a file that says it is a qcow2 disk of that many GiB.
+func qcow2(t *testing.T, path string, gib uint64) {
+	t.Helper()
+	header := make([]byte, 32)
+	copy(header, "QFI\xfb")
+	binary.BigEndian.PutUint64(header[24:], gib<<30)
+	os.Remove(path)
+	if err := os.WriteFile(path, header, 0o400); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A disk smaller than its template's cuts the guest's filesystem short.
+func TestAVMIsNotMadeSmallerThanItsTemplate(t *testing.T) {
+	h, bin := standIns(t)
+	qcow2(t, h.Template(), 20)
+	h.Limits.DiskGiB = 10
+	_, err := h.Start("a")
+	want := "The template's disk is 20 GiB and a VM's disk on this machine may be 10 GiB at most. " +
+		"Raise the limit with reet agent vm limits --disk-gib 20, or make the template again."
+	if err == nil || err.Error() != want {
+		t.Fatalf("Start: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(h.Dir, "a")); !os.IsNotExist(err) {
+		t.Fatalf("a refused VM left its directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(bin, "qemu-img.args")); err == nil {
+		t.Fatalf("a disk was made for a refused VM: %s", args(t, bin, "qemu-img"))
+	}
+	h.Limits.DiskGiB = 20
+	if _, err := h.Start("a"); err != nil {
+		t.Fatalf("a VM as large as its template: %v", err)
 	}
 }

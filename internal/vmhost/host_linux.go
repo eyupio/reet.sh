@@ -3,13 +3,16 @@ package vmhost
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -81,7 +84,8 @@ func (h *Host) List() ([]VM, error) {
 	var vms []VM
 	for _, e := range entries {
 		r, err := h.read(e.Name())
-		if !e.IsDir() || err != nil || r.Name != e.Name() {
+		// The directory a template is built in holds a record too, and is no VM.
+		if !e.IsDir() || err != nil || r.Name != e.Name() || ValidName(r.Name) != nil {
 			continue
 		}
 		vm := VM{Name: r.Name}
@@ -95,6 +99,105 @@ func (h *Host) List() ([]VM, error) {
 	}
 	sort.Slice(vms, func(i, j int) bool { return vms[i].Name < vms[j].Name })
 	return vms, nil
+}
+
+// base is the file a new VM's disk is made on: what the template points to
+// once a prepare has made it a link, or the template itself where it is a
+// plain file put there by hand. The link's own name must never go into an
+// overlay, which would then follow it to the next template.
+func (h *Host) base() string {
+	target, err := os.Readlink(h.Template())
+	if err != nil {
+		return h.Template()
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(h.Dir, target)
+	}
+	return target
+}
+
+// inUse is the bases the machine's VMs stand on, each with its VMs' names.
+func (h *Host) inUse() map[string][]string {
+	used := map[string][]string{}
+	entries, _ := os.ReadDir(h.Dir)
+	for _, e := range entries {
+		if r, err := h.read(e.Name()); err == nil && e.IsDir() && r.Name == e.Name() && r.Base != "" {
+			used[r.Base] = append(used[r.Base], r.Name)
+		}
+	}
+	return used
+}
+
+var datedRE = regexp.MustCompile(`^template-\d+\.qcow2$`)
+
+// sweepBases removes each earlier template that no VM stands on any more.
+// The caller holds the lock.
+func (h *Host) sweepBases() {
+	dated, _ := filepath.Glob(filepath.Join(h.Dir, "template-*.qcow2"))
+	used, current := h.inUse(), h.base()
+	for _, file := range dated {
+		// Only names reet gives: a template-backup.qcow2 is the owner's own.
+		if datedRE.MatchString(filepath.Base(file)) && file != current && len(used[file]) == 0 {
+			os.Remove(file)
+		}
+	}
+}
+
+// setTemplate makes disk the machine's template. VMs made before keep the
+// base they stand on. The caller holds the lock.
+func (h *Host) setTemplate(disk string) error {
+	if err := h.handPlaced(); err != nil {
+		return err
+	}
+	link := h.Template()
+	dated := fmt.Sprintf("template-%d.qcow2", time.Now().UnixNano())
+	if err := os.Chmod(disk, 0o400); err != nil {
+		return err
+	}
+	if err := os.Rename(disk, filepath.Join(h.Dir, dated)); err != nil {
+		return err
+	}
+	// Made under another name and moved over, so there is never a moment
+	// with no template.
+	os.Remove(link + ".new")
+	err := os.Symlink(dated, link+".new")
+	if err == nil {
+		err = os.Rename(link+".new", link)
+	}
+	if err != nil {
+		os.Remove(filepath.Join(h.Dir, dated)) // no template names it, and nothing else would
+		return err
+	}
+	h.sweepBases()
+	return nil
+}
+
+// handPlaced refuses a new template while a VM's disk names the template's
+// own path, as every VM made before templates were links does, whether a
+// file or a link was put there: that path is about to hold another disk.
+func (h *Host) handPlaced() error {
+	names := h.inUse()[h.Template()]
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+	return fmt.Errorf("These VMs were made from a template put there by hand and would lose it: %s. Destroy them first.",
+		strings.Join(names, ", "))
+}
+
+// virtualGiB is the size a qcow2 file says its disk is, rounded up, or zero
+// for a file that is no qcow2.
+func virtualGiB(path string) int {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	header := make([]byte, 32)
+	if _, err := io.ReadFull(f, header); err != nil || string(header[:4]) != "QFI\xfb" {
+		return 0
+	}
+	return int((binary.BigEndian.Uint64(header[24:]) + 1<<30 - 1) >> 30)
 }
 
 // lock keeps two starts from both taking the last place, or the same name.
@@ -152,14 +255,20 @@ func (h *Host) Start(name string) (VM, error) {
 	}
 	dir := filepath.Join(h.Dir, name)
 	disk := filepath.Join(dir, "disk.qcow2")
-	made := false
+	base, made := h.base(), false
 	switch info, err := os.Lstat(dir); {
 	case errors.Is(err, os.ErrNotExist):
+		// qemu-img would make the smaller disk without a word, and the guest
+		// would find its filesystem cut short.
+		if needs := virtualGiB(base); needs > limits.DiskGiB {
+			return VM{}, fmt.Errorf("The template's disk is %d GiB and a VM's disk on this machine may be %d GiB at most. "+
+				"Raise the limit with reet agent vm limits --disk-gib %d, or make the template again.", needs, limits.DiskGiB, needs)
+		}
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			return VM{}, err
 		}
 		made = true
-		out, err := exec.Command(h.QEMUImg, "create", "-q", "-f", "qcow2", "-b", h.Template(), "-F", "qcow2", disk,
+		out, err := exec.Command(h.QEMUImg, "create", "-q", "-f", "qcow2", "-b", base, "-F", "qcow2", disk,
 			fmt.Sprintf("%dG", limits.DiskGiB)).CombinedOutput()
 		if err != nil {
 			os.RemoveAll(dir)
@@ -173,8 +282,12 @@ func (h *Host) Start(name string) (VM, error) {
 		if _, err := os.Stat(disk); err != nil {
 			return VM{}, fmt.Errorf("%s has no disk to start again", name)
 		}
+		// A kept disk stands on the base it was made from, whatever the
+		// template has become since.
+		earlier, _ := h.read(name)
+		base = earlier.Base
 	}
-	vm, err := h.boot(name, dir, disk, limits)
+	vm, err := h.boot(name, dir, disk, base, limits)
 	if err != nil && made {
 		os.RemoveAll(dir)
 	}
@@ -190,8 +303,9 @@ func said(out []byte, err error) string {
 }
 
 // boot starts passt and QEMU for a disk that exists, each in a session of
-// its own so that neither ends with the agent, and records them.
-func (h *Host) boot(name, dir, disk string, limits Limits) (VM, error) {
+// its own so that neither ends with the agent, and records them. base is the
+// file the disk is an overlay on, and extra is more arguments for QEMU.
+func (h *Host) boot(name, dir, disk, base string, limits Limits, extra ...string) (VM, error) {
 	in := func(file string) string { return filepath.Join(dir, file) }
 	for _, socket := range []string{"chan.sock", "qmp.sock"} {
 		os.Remove(in(socket)) // left by an earlier run of this VM
@@ -244,12 +358,13 @@ func (h *Host) boot(name, dir, disk string, limits Limits) (VM, error) {
 		// hypervisor must not be root on the host.
 		args = append(args, "-runas", h.RunAs)
 	}
+	args = append(args, extra...)
 	qemu, qemuExited, err := start("qemu.log", ends[1], h.QEMU, args...)
 	if err != nil {
 		passt.Process.Signal(syscall.SIGTERM)
 		return VM{}, fmt.Errorf("QEMU did not start: %w", err)
 	}
-	r := record{Name: name, Base: h.Template(), QEMUPid: qemu.Process.Pid, PasstPid: passt.Process.Pid,
+	r := record{Name: name, Base: base, QEMUPid: qemu.Process.Pid, PasstPid: passt.Process.Pid,
 		StartedAt: time.Now().UTC().Truncate(time.Second)}
 	r.QEMUStart, _ = processStart(r.QEMUPid)
 	r.PasstStart, _ = processStart(r.PasstPid)
@@ -412,13 +527,19 @@ func (h *Host) StopAll(grace time.Duration) (int, error) {
 		return 0, err
 	}
 	vms, err := h.List()
+	build, building := h.read(buildVM)
 	unlock()
 	if err != nil {
 		return 0, err
 	}
 	var stops sync.WaitGroup
-	errs := make([]error, len(vms))
+	errs := make([]error, len(vms)+1)
 	running := 0
+	// A template being prepared is a guest running on this machine too.
+	if building == nil && sameProcess(build.QEMUPid, build.QEMUStart) {
+		running++
+		errs[len(vms)] = h.stop(build, 0)
+	}
 	for i, vm := range vms {
 		if !vm.Running {
 			continue
@@ -452,5 +573,9 @@ func (h *Host) Destroy(name string) error {
 			return err
 		}
 	}
-	return os.RemoveAll(dir)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	h.sweepBases()
+	return nil
 }

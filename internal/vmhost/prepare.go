@@ -1,0 +1,123 @@
+package vmhost
+
+import (
+	"fmt"
+	"io"
+	"strings"
+	"time"
+)
+
+// PrepareOptions is what a template is made from.
+type PrepareOptions struct {
+	// Image is a stock cloud image on this machine, and Reet the reet binary
+	// its guests get: the host's own, so that both are one version.
+	Image, Reet string
+	// Packages are installed in the guest with apt.
+	Packages []string
+	// Setup holds scripts run in the guest in order, as its user, each by
+	// the interpreter its first line names.
+	Setup [][]byte
+	// Timeout is how long the guest has; zero means 30 minutes.
+	Timeout time.Duration
+	// Progress gets what the guest says it has done, a line each.
+	Progress io.Writer
+}
+
+// buildVM is the directory a template is built in. It is no VM's name, so
+// nothing a person names can be this directory.
+const buildVM = ".prepare"
+
+// prepareMark starts each line the guest writes for the owner.
+const prepareMark = "REET-PREPARE: "
+
+// prepareUserData is the build VM's first-boot instructions: one script,
+// with its output on the console, that stops at the first step that fails
+// and says which. Whatever happens, the guest then powers off.
+func prepareUserData(packages []string, setups int) []byte {
+	script := `#!/bin/sh
+# Made by reet agent vm prepare. Its output is the build VM's console.
+set -eu
+step="starting"
+say() { echo "REET-PREPARE: $*"; }
+trap 'if [ $? -ne 0 ]; then say "failed: $step"; fi' EXIT
+
+step="reading the first-boot disc"
+d=$(mktemp -d)
+mount -o ro LABEL=CIDATA "$d"
+
+step="installing reet"
+install -m 0755 "$d/reet" /usr/local/bin/reet
+v=$(/usr/local/bin/reet version)
+say "installed $(echo "$v" | head -n 1)"
+`
+	if len(packages) > 0 {
+		list := strings.Join(packages, " ")
+		script += fmt.Sprintf(`
+step="installing %[1]s"
+export DEBIAN_FRONTEND=noninteractive
+apt-get -q update
+apt-get -q -y install %[1]s
+say "installed %[1]s"
+`, list)
+	}
+	script += `
+# reet installs user services, and nobody has logged in: give ubuntu a
+# service manager that outlasts a login first.
+step="giving ubuntu a service manager"
+loginctl enable-linger ubuntu
+timeout 30 sh -c 'until [ -S /run/user/1000/bus ]; do sleep 1; done'
+`
+	for i := range setups {
+		// Run through a shell so that a script with no first line still runs.
+		script += fmt.Sprintf(`
+step="running setup script %[2]d of %[3]d"
+install -m 0755 "$d/setup-%[1]d" /run/reet-setup-%[1]d
+sudo -u ubuntu -H env XDG_RUNTIME_DIR=/run/user/1000 sh -c '"$0"' /run/reet-setup-%[1]d
+say "ran setup script %[2]d of %[3]d"
+`, i, i+1, setups)
+	}
+	script += `
+# A VM's disk can be larger than the template's, and nothing else in a VM
+# would take the room: it has no first boot of its own.
+step="making each VM grow its disk when it starts"
+cat > /usr/local/sbin/reet-grow <<'GROW'
+#!/bin/sh
+root=$(findmnt -n -o SOURCE /)
+growpart "/dev/$(lsblk -n -o PKNAME "$root")" "$(cat "/sys/class/block/${root#/dev/}/partition")" || true
+resize2fs "$root" || true
+echo "REET-VM: root $(df -h --output=size / | tail -n 1 | tr -d ' ')" > /dev/ttyS0
+GROW
+chmod 0755 /usr/local/sbin/reet-grow
+cat > /etc/systemd/system/reet-grow.service <<'UNIT'
+[Unit]
+Description=Grow the root filesystem to the VM's disk
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/reet-grow
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl enable reet-grow.service
+
+# Each VM made from this disk gets an identity of its own at its first start.
+step="finishing"
+: > /etc/machine-id
+sync
+say done
+`
+	out := "#cloud-config\nwrite_files:\n  - path: /run/reet-prepare.sh\n    permissions: '0755'\n    content: |\n"
+	for _, line := range strings.Split(strings.TrimRight(script, "\n"), "\n") {
+		if line == "" {
+			out += "\n"
+			continue
+		}
+		out += "      " + line + "\n"
+	}
+	return []byte(out + `runcmd:
+  - systemctl stop serial-getty@ttyS0
+  - netplan apply || true
+  - /run/reet-prepare.sh > /dev/ttyS0 2>&1 || true
+  - sync
+  - poweroff
+`)
+}

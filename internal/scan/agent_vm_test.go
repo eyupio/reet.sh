@@ -2,11 +2,14 @@ package scan
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
@@ -38,7 +41,7 @@ func vmMachine(t *testing.T, missing ...string) (string, *vmhost.Host) {
 		h.Limits = c.VMs.limits()
 		return h, nil
 	}
-	vmCheck = func(*vmhost.Host, agentConfig) []string { return missing }
+	vmCheck = func(*vmhost.Host, agentConfig, bool) []string { return missing }
 	t.Cleanup(func() {
 		vmHostFor, vmCheck = oldHost, oldCheck
 		h.StopAll(0) // only what these tests started, by its recorded PIDs
@@ -257,7 +260,7 @@ func TestLockEndSessionsShutsVMsDown(t *testing.T) {
 func TestAgentVMStartSeesALockTakenWhileItWaited(t *testing.T) {
 	config, h := vmMachine(t)
 	vmOK(t, config, "on")
-	vmCheck = func(*vmhost.Host, agentConfig) []string {
+	vmCheck = func(*vmhost.Host, agentConfig, bool) []string {
 		if err := editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil }); err != nil {
 			t.Error(err)
 		}
@@ -286,5 +289,167 @@ func TestLockEndSessionsShutsDownVMsTheEnrolmentDoesNotMention(t *testing.T) {
 	}
 	if vms, _ := h.List(); vms[0].Running || !strings.Contains(out.String(), "Shut down 1 VMs on this machine.") {
 		t.Fatalf("after the lock: %+v %q", vms, out.String())
+	}
+}
+
+// preparing replaces the fetch and the prepare, and says what each was asked.
+func preparing(t *testing.T) (fetched *int, asked *[]vmhost.PrepareOptions) {
+	t.Helper()
+	oldFetch, oldPrepare := vmFetchImage, vmPrepare
+	t.Cleanup(func() { vmFetchImage, vmPrepare = oldFetch, oldPrepare })
+	fetched, asked = new(int), &[]vmhost.PrepareOptions{}
+	vmFetchImage = func(_ context.Context, dir string, image vmhost.Image) (string, error) {
+		*fetched++
+		if image != vmhost.StockImage {
+			t.Errorf("fetched %+v, not the stock image", image)
+		}
+		return filepath.Join(dir, "fetched.img"), nil
+	}
+	vmPrepare = func(_ context.Context, _ *vmhost.Host, o vmhost.PrepareOptions) error {
+		*asked = append(*asked, o)
+		fmt.Fprintln(o.Progress, "installed reet test")
+		return nil
+	}
+	return fetched, asked
+}
+
+func TestAgentVMPrepareRefusals(t *testing.T) {
+	config, _ := vmMachine(t)
+	fetched, asked := preparing(t)
+	dir := t.TempDir()
+	big := filepath.Join(dir, "big.sh")
+	if err := os.WriteFile(big, make([]byte, 1<<20+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "none")
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"prepare", "--agent", "codex"}, "reet installs Claude Code only (--agent claude); install anything else with --setup FILE."},
+		{[]string{"prepare", "--setup", missing}, "--setup " + missing + " is not a file."},
+		{[]string{"prepare", "--setup", dir}, "--setup " + dir + " is not a file."},
+		{[]string{"prepare", "--setup", big}, "--setup " + big + " is larger than 1 MiB."},
+		{[]string{"prepare", "--image", missing}, "--image " + missing + " is not a file."},
+		{[]string{"prepare", "--image", dir}, "--image " + dir + " is not a file."},
+		{[]string{"prepare", "extra"}, "usage: " + agentVMUsage},
+		{[]string{"status", "--agent", "claude"}, "usage: " + agentVMUsage},
+		{[]string{"start", "a", "--image", big}, "usage: " + agentVMUsage},
+	} {
+		if _, err := vm(t, config, c.args...); err == nil || err.Error() != c.want {
+			t.Fatalf("%v: %v, want %q", c.args, err, c.want)
+		}
+	}
+	if err := RunAgent([]string{"lock", "--config", config}, &bytes.Buffer{}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vm(t, config, "prepare"); err == nil || err.Error() != "This machine is locked. Run reet agent unlock first." {
+		t.Fatalf("prepare while locked: %v", err)
+	}
+	// A missing template is what prepare is for; anything else stops it.
+	config, _ = vmMachine(t, "passt is not installed.")
+	_, err := vm(t, config, "prepare")
+	if err == nil || err.Error() != "This machine cannot make a template yet. passt is not installed." {
+		t.Fatalf("prepare without passt: %v", err)
+	}
+	if *fetched != 0 || len(*asked) != 0 {
+		t.Fatalf("a refused prepare still fetched %d times and prepared %d times", *fetched, len(*asked))
+	}
+}
+
+func TestAgentVMPrepareHandsOverWhatTheOwnerAsked(t *testing.T) {
+	config, h := vmMachine(t)
+	var needed []bool
+	vmCheck = func(_ *vmhost.Host, _ agentConfig, needTemplate bool) []string {
+		needed = append(needed, needTemplate)
+		return nil
+	}
+	fetched, asked := preparing(t)
+	setup := filepath.Join(t.TempDir(), "setup.sh")
+	if err := os.WriteFile(setup, []byte("#!/bin/sh\nnpm install -g something\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := vmOK(t, config, "prepare", "--agent", "claude", "--setup", setup)
+	want := "Fetching the stock image.\nStarting the build VM. This takes several minutes.\ninstalled reet test\n" +
+		"The template is ready. VMs started from now on are made from it.\n"
+	if out != want {
+		t.Fatalf("prepare said:\n%s\nwant:\n%s", out, want)
+	}
+	if len(needed) != 1 || needed[0] {
+		t.Fatalf("prepare asked for a template to exist: %v", needed)
+	}
+	self, _ := os.Executable()
+	o := (*asked)[0]
+	if *fetched != 1 || o.Image != filepath.Join(h.Dir, "fetched.img") || o.Reet != self {
+		t.Fatalf("image %q (fetched %d times), reet %q", o.Image, *fetched, o.Reet)
+	}
+	if got := strings.Join(o.Packages, " "); got != "tmux git gh curl ca-certificates" {
+		t.Fatalf("packages: %q", got)
+	}
+	if len(o.Setup) != 2 || string(o.Setup[1]) != "#!/bin/sh\nnpm install -g something\n" {
+		t.Fatalf("setup: %q", o.Setup)
+	}
+	// The installer is fetched to a file and then run, never piped into a shell half-read.
+	claude := string(o.Setup[0])
+	for _, line := range []string{"#!/bin/sh\nset -eu\n", "curl -fsSL https://claude.ai/install.sh -o ", "\nbash ", "\nsudo ln -sf \"$HOME/.local/bin/claude\" /usr/local/bin/claude\n"} {
+		if !strings.Contains(claude, line) {
+			t.Fatalf("the Claude Code script lacks %q:\n%s", line, claude)
+		}
+	}
+	if strings.Contains(claude, "| bash") || strings.Contains(claude, "|bash") {
+		t.Fatalf("the installer is piped into a shell:\n%s", claude)
+	}
+
+	// With an image of the owner's, nothing is fetched and nothing else is installed.
+	image := filepath.Join(t.TempDir(), "own.img")
+	if err := os.WriteFile(image, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out = vmOK(t, config, "prepare", "--image", image)
+	if strings.Contains(out, "Fetching") || *fetched != 1 {
+		t.Fatalf("an image was fetched though one was given: %q", out)
+	}
+	if o := (*asked)[1]; o.Image != image || len(o.Setup) != 0 {
+		t.Fatalf("with --image: %+v", o)
+	}
+}
+
+func TestAgentVMStatusSaysWhenTheTemplateWasMade(t *testing.T) {
+	config, h := vmMachine(t)
+	if out := vmOK(t, config, "status"); strings.Contains(out, "Template:") {
+		t.Fatalf("status names a template that is not there: %q", out)
+	}
+	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.Template(), nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	made := time.Date(2026, 12, 14, 9, 30, 0, 0, time.Local)
+	if err := os.Chtimes(h.Template(), made, made); err != nil {
+		t.Fatal(err)
+	}
+	want := "Limits: 2 VMs at once, 2 CPUs, 4096 MiB, 20 GiB disk each\nTemplate: made 2026-12-14 09:30\n"
+	if out := vmOK(t, config, "status"); !strings.Contains(out, want) {
+		t.Fatalf("status: %q", out)
+	}
+}
+
+// A lock taken while the image was fetched still refuses the build VM: the
+// host is handed a question that reads the lock afresh.
+func TestAgentVMPrepareSeesALockTakenWhileItFetched(t *testing.T) {
+	config, _ := vmMachine(t)
+	preparing(t)
+	vmFetchImage = func(context.Context, string, vmhost.Image) (string, error) {
+		return "fetched.img", editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil })
+	}
+	vmPrepare = func(_ context.Context, h *vmhost.Host, _ vmhost.PrepareOptions) error {
+		if h.Refuse == nil {
+			return nil // nothing would stop the boot
+		}
+		return h.Refuse()
+	}
+	if _, err := vm(t, config, "prepare"); err == nil || err.Error() != "This machine is locked. Run reet agent unlock first." {
+		t.Fatalf("prepare after the lock went on: %v", err)
 	}
 }

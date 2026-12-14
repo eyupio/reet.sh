@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -44,14 +46,18 @@ func vmMachine(t *testing.T, missing ...string) (string, *vmhost.Host) {
 		QEMU:    script("qemu", wait),
 		Accel:   "kvm",
 	}
-	oldHost, oldCheck := vmHostFor, vmCheck
+	oldHost, oldCheck, oldServe := vmHostFor, vmCheck, vmServe
+	// These guests are shell scripts: one that asks for nothing and says it is done stands for them.
+	vmServe = func(context.Context, *vmhost.Host, string, map[string]string, func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+		return vmhost.Served{}, nil
+	}
 	vmHostFor = func(c agentConfig) (*vmhost.Host, error) {
 		h.Limits = c.VMs.limits()
 		return h, nil
 	}
 	vmCheck = func(*vmhost.Host, agentConfig, bool) []string { return missing }
 	t.Cleanup(func() {
-		vmHostFor, vmCheck = oldHost, oldCheck
+		vmHostFor, vmCheck, vmServe = oldHost, oldCheck, oldServe
 		h.StopAll(0) // only what these tests started, by its recorded PIDs
 	})
 	return config, h
@@ -548,12 +554,12 @@ func TestAgentVMSignInsAreSetAndRemoved(t *testing.T) {
 // handing replaces the hand-over, and says what it was asked to hand to which VM.
 func handing(t *testing.T, give func(ctx context.Context) error) *[]string {
 	t.Helper()
-	old, oldWait := vmGiveSignIns, vmSignInWait
-	t.Cleanup(func() { vmGiveSignIns, vmSignInWait = old, oldWait })
+	old, oldWait := vmServe, vmSignInWait
+	t.Cleanup(func() { vmServe, vmSignInWait = old, oldWait })
 	var asked []string
-	vmGiveSignIns = func(ctx context.Context, _ *vmhost.Host, name string, values map[string]string) error {
+	vmServe = func(ctx context.Context, _ *vmhost.Host, name string, values map[string]string, _ func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
 		asked = append(asked, fmt.Sprintf("%s %s=%s %s=%s", name, "A_KEY", values["A_KEY"], "B_TOKEN", values["B_TOKEN"]))
-		return give(ctx)
+		return vmhost.Served{}, give(ctx)
 	}
 	return &asked
 }
@@ -563,9 +569,10 @@ func TestAgentVMStartHandsOverWhatIsNamed(t *testing.T) {
 	config, _ := vmMachine(t)
 	vmOK(t, config, "on")
 	asked := handing(t, func(context.Context) error { return nil })
-	if out := vmOK(t, config, "start", "a"); out != "Started a.\n" || len(*asked) != 0 {
+	if out := vmOK(t, config, "start", "a"); out != "Started a.\n" || len(*asked) != 1 || (*asked)[0] != "a A_KEY= B_TOKEN=" {
 		t.Fatalf("with nothing named: %q, asked %v", out, *asked)
 	}
+	*asked = nil
 	typed(t, "one")
 	vmOK(t, config, "signin", "set", "B_TOKEN")
 	typed(t, "two")
@@ -601,6 +608,118 @@ func TestAgentVMStartSaysWhenSignInsWereNotTaken(t *testing.T) {
 	want = "Started a.\na was not handed its sign-ins: the channel closed. It is running without them.\n"
 	if out := vmOK(t, config, "start", "a"); out != want {
 		t.Fatalf("start: %q", out)
+	}
+}
+
+// vmController stands for the machine's controller: it answers a VM's
+// enrolment with status and body, and says what it was asked.
+func vmController(t *testing.T, config string, status int, body string) *[]string {
+	t.Helper()
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		asked = append(asked, fmt.Sprintf("%s %s %s %s %s", r.Method, r.URL.Path, strings.TrimSpace(string(b)), r.Header.Get("X-Reet-Agent"), r.Header.Get("X-Reet-Agent-Key")))
+		w.WriteHeader(status)
+		io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.Server, c.Token, c.YoloOff = srv.URL, "", true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	return &asked
+}
+
+// asking stands for a guest that asks to enrol; said is what it then says of
+// itself. It gives what it was handed.
+func asking(t *testing.T, said bool) *vmhost.Enrolment {
+	t.Helper()
+	old := vmServe
+	t.Cleanup(func() { vmServe = old })
+	var got vmhost.Enrolment
+	vmServe = func(_ context.Context, _ *vmhost.Host, _ string, _ map[string]string, enrol func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+		e, err := enrol()
+		got = e
+		return vmhost.Served{Asked: true, Enrolled: err == nil && said, Refused: err}, nil
+	}
+	return &got
+}
+
+const aChildCode = "reet_enrol_not-a-real-code"
+
+func TestAgentVMStartEnrolsTheVMWhenItAsks(t *testing.T) {
+	onLinux(t)
+	config, _ := vmMachine(t)
+	vmOK(t, config, "on")
+	asked := vmController(t, config, 200, `{"code":"`+aChildCode+`","expiresAt":1,"host":"a.studio"}`)
+	got := asking(t, true)
+	out := vmOK(t, config, "start", "a")
+	if out != "Started a.\na is enrolled as a.studio.\n" {
+		t.Fatalf("start: %q", out)
+	}
+	if len(*asked) != 1 || (*asked)[0] != `POST /api/v2/sync/vm-enrolments {"name":"a"} `+testMachineID+" "+testMachineSecret {
+		t.Fatalf("the controller was asked %v", *asked)
+	}
+	c := loaded(t, config)
+	if *got != (vmhost.Enrolment{Server: c.Server, Code: aChildCode, AllowApply: true, YoloOff: true}) {
+		t.Fatalf("the guest was handed server %q, allowApply %v, yoloOff %v", got.Server, got.AllowApply, got.YoloOff)
+	}
+}
+
+func TestAgentVMStartSaysWhyAVMWasNotEnrolled(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	running := func(after string) {
+		t.Helper()
+		if vms, _ := h.List(); len(vms) != 1 || !vms[0].Running {
+			t.Fatalf("%s: the VM is %+v", after, vms)
+		}
+		if err := h.Stop("a", 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asking(t, true)
+	vmController(t, config, 403, `{"error":"Only a machine enrolled with a code can have VMs."}`)
+	if out := vmOK(t, config, "start", "a"); out != "Started a.\na was not enrolled: Only a machine enrolled with a code can have VMs.\n" {
+		t.Fatalf("a refusal: %q", out)
+	}
+	running("after a refusal")
+	vmController(t, config, 500, `oops`)
+	if out := vmOK(t, config, "start", "a"); out != "Started a.\na was not enrolled: the controller answered 500.\n" {
+		t.Fatalf("an answer that is no refusal: %q", out)
+	}
+	running("after a 500")
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.Server = "http://127.0.0.1:1"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if out := vmOK(t, config, "start", "a"); out != "Started a.\na was not enrolled: the controller could not be reached.\n" {
+		t.Fatalf("no controller: %q", out)
+	}
+	running("with no controller")
+	// Handed one, the guest says it could not use it.
+	vmController(t, config, 200, `{"code":"`+aChildCode+`","expiresAt":1,"host":"a.studio"}`)
+	asking(t, false)
+	want := "Started a.\na was handed an enrolment and did not enrol. Its console says why: " + filepath.Join(h.Dir, "a", "console.log") + "\n"
+	if out := vmOK(t, config, "start", "a"); out != want {
+		t.Fatalf("a guest that could not enrol: %q", out)
+	}
+	running("after a guest that could not enrol")
+}
+
+func TestAgentVMStartSpendsNoCodeForAGuestThatDoesNotAsk(t *testing.T) {
+	onLinux(t)
+	config, _ := vmMachine(t)
+	vmOK(t, config, "on")
+	asked := vmController(t, config, 200, `{"code":"`+aChildCode+`","expiresAt":1,"host":"a.studio"}`)
+	if out := vmOK(t, config, "start", "a"); out != "Started a.\n" || len(*asked) != 0 {
+		t.Fatalf("start: %q, the controller was asked %v", out, *asked)
+	}
+	// A guest that says nothing at all, with no sign-ins to wait for either.
+	handing(t, func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
+	vmSignInWait = 50 * time.Millisecond
+	want := "Started b.\nb did not answer in 50ms. It is running, not enrolled; was its template made before this reet?\n"
+	if out := vmOK(t, config, "start", "b"); out != want || len(*asked) != 0 {
+		t.Fatalf("a silent guest: %q, the controller was asked %v", out, *asked)
 	}
 }
 

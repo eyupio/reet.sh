@@ -247,7 +247,7 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 		return runAgentDiskHousekeeping(args[1:], out)
 	}
 	if action == "vm" {
-		return runAgentVM(args[1:], out)
+		return runAgentVM(args[1:], out, version)
 	}
 	if action == "library-import" {
 		return ErrLibraryImportRemoved

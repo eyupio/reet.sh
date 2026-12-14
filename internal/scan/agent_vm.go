@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -155,11 +156,11 @@ var (
 	vmFetchImage = vmhost.FetchImage
 )
 
-// vmGiveSignIns hands a started VM its sign-ins, and vmSecretIn is where a
+// vmServe answers a started VM over its channel, and vmSecretIn is where a
 // value is typed or piped; tests replace both.
 var (
-	vmGiveSignIns = func(ctx context.Context, h *vmhost.Host, name string, values map[string]string) error {
-		return h.GiveSignIns(ctx, name, values)
+	vmServe = func(ctx context.Context, h *vmhost.Host, name string, values map[string]string, enrol func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+		return h.Serve(ctx, name, values, enrol)
 	}
 	vmSecretIn io.Reader = os.Stdin
 	// vmSignInWait is how long a start waits for the guest to take them.
@@ -322,7 +323,7 @@ func vmLimitsLine(l vmhost.Limits) string {
 
 // runAgentVM is reet agent vm: whether this machine hosts VMs, within which
 // limits, and its VMs. No controller message reaches any of it yet.
-func runAgentVM(args []string, out io.Writer) error {
+func runAgentVM(args []string, out io.Writer, version string) error {
 	usage := errors.New("usage: " + agentVMUsage)
 	if len(args) == 0 {
 		return usage
@@ -578,26 +579,58 @@ func runAgentVM(args []string, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "Started %s.\n", name)
 		names, values := c.VMs.signIns()
-		if len(names) == 0 {
-			break
-		}
-		// The VM runs either way: a guest that does not take them, and an
-		// owner who stops waiting, leave it as a VM with none.
+		// The VM runs either way: a guest that does not answer, and an owner
+		// who stops waiting, leave it as it is.
 		stopped, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
 		limited, cancel := context.WithTimeout(stopped, vmSignInWait)
-		err := vmGiveSignIns(limited, h, name, values)
+		// The controller is asked for a code only when the guest asks to enrol:
+		// a VM started again is enrolled already, and spends none.
+		var enrolledAs atomic.Pointer[string] // the asking can outlive the wait by a moment
+		served, err := vmServe(limited, h, name, values, func() (vmhost.Enrolment, error) {
+			var answer struct{ Code, Host string }
+			if err := agentRequestContext(limited, c, "/api/v2/sync/vm-enrolments", map[string]string{"name": name}, &answer, version); err != nil {
+				var refused controllerError
+				switch {
+				case errors.As(err, &refused) && refused.Message != "":
+					return vmhost.Enrolment{}, errors.New(refused.Message)
+				case errors.As(err, &refused):
+					return vmhost.Enrolment{}, fmt.Errorf("the controller answered %d.", refused.Status)
+				}
+				return vmhost.Enrolment{}, errors.New("the controller could not be reached.")
+			}
+			enrolledAs.Store(&answer.Host)
+			return vmhost.Enrolment{Server: c.Server, Code: answer.Code, AllowApply: c.AllowApply, YoloOff: c.YoloOff}, nil
+		})
 		interrupted := stopped.Err() != nil // read before stop, which ends it too
 		cancel()
 		stop()
+		switch as := enrolledAs.Load(); {
+		case served.Refused != nil:
+			fmt.Fprintf(out, "%s was not enrolled: %v\n", name, served.Refused)
+		case served.Enrolled && as != nil:
+			fmt.Fprintf(out, "%s is enrolled as %s.\n", name, *as)
+		case as != nil:
+			fmt.Fprintf(out, "%s was handed an enrolment and did not enrol. Its console says why: %s\n", name, filepath.Join(h.Dir, name, "console.log"))
+		}
+		without := ""
+		if len(names) > 0 {
+			without = " without its sign-ins"
+		}
 		switch {
-		case err == nil:
+		case err == nil && len(names) > 0:
 			fmt.Fprintf(out, "Handed over: %s.\n", strings.Join(names, ", "))
+		case err == nil:
 		case interrupted:
-			fmt.Fprintf(out, "Stopped waiting. %s is running without its sign-ins.\n", name)
-		case errors.Is(err, context.DeadlineExceeded):
+			fmt.Fprintf(out, "Stopped waiting. %s is running%s.\n", name, without)
+		case errors.Is(err, context.DeadlineExceeded) && len(names) > 0:
 			fmt.Fprintf(out, "%s did not take its sign-ins in %s. It is running without them; was its template made before this reet?\n", name, vmSignInWait)
-		default:
+		case errors.Is(err, context.DeadlineExceeded) && !served.Asked:
+			fmt.Fprintf(out, "%s did not answer in %s. It is running, not enrolled; was its template made before this reet?\n", name, vmSignInWait)
+		case errors.Is(err, context.DeadlineExceeded):
+		case len(names) > 0:
 			fmt.Fprintf(out, "%s was not handed its sign-ins: %v. It is running without them.\n", name, err)
+		default:
+			fmt.Fprintf(out, "%s stopped answering: %v. It is running.\n", name, err)
 		}
 	case "stop":
 		if err := h.Stop(name, vmStopGrace); err != nil {

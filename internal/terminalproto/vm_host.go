@@ -1,0 +1,65 @@
+package terminalproto
+
+import (
+	"regexp"
+	"slices"
+)
+
+// VMHostFeature negotiates the VMHost capability: what a machine whose owner
+// turned VMs on (reet agent vm on) says about hosting them. A controller
+// reads it and can change none of it.
+const VMHostFeature = "vm-host-v1"
+
+const (
+	// MaxVMHostMissing bounds the reasons in one report.
+	MaxVMHostMissing = 12
+	maxVMHostReason  = 300
+	maxVMHostSignIns = 16
+	// maxVMHostLimit is far above any limit a machine accepts; it only keeps a number a number.
+	maxVMHostLimit = 1 << 20
+)
+
+// SupportsVMHost reports whether features includes vm-host-v1.
+func SupportsVMHost(features string) bool { return ParseFeatures(features).Has(VMHostFeature) }
+
+// VMHost is a machine's own account of whether it can host VMs. It names the
+// sign-ins its VMs are handed and never holds one.
+type VMHost struct {
+	// Missing is what keeps the machine from hosting VMs, a sentence each,
+	// in the machine's words. None means it can.
+	Missing []string `json:"missing,omitempty"`
+	// TemplateAt is when the template was made, in Unix seconds; 0 with none.
+	TemplateAt int64 `json:"templateAt,omitempty"`
+	// The limits: how many VMs run at once, and what each may have.
+	MaxVMs    int `json:"maxVMs"`
+	CPUs      int `json:"cpus"`
+	MemoryMiB int `json:"memoryMiB"`
+	DiskGiB   int `json:"diskGiB"`
+	// SignIns names what each VM is handed when it starts, sorted.
+	SignIns []string `json:"signIns,omitempty"`
+}
+
+var vmHostSignInRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+
+// Valid bounds every part of a report, which a controller stores and shows.
+func (v VMHost) Valid() bool {
+	if len(v.Missing) > MaxVMHostMissing || len(v.SignIns) > maxVMHostSignIns || v.TemplateAt < 0 || v.TemplateAt > MaxCounter {
+		return false
+	}
+	for _, reason := range v.Missing {
+		if reason == "" || !plainText(reason, maxVMHostReason) {
+			return false
+		}
+	}
+	for _, limit := range []int{v.MaxVMs, v.CPUs, v.MemoryMiB, v.DiskGiB} {
+		if limit < 1 || limit > maxVMHostLimit {
+			return false
+		}
+	}
+	for i, name := range v.SignIns {
+		if !vmHostSignInRE.MatchString(name) || (i > 0 && v.SignIns[i-1] >= name) {
+			return false
+		}
+	}
+	return slices.IsSorted(v.SignIns)
+}

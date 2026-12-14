@@ -1,15 +1,20 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/auth"
 	"github.com/eyupio/reet.sh/internal/softwaremirror"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 const (
@@ -265,6 +270,69 @@ func TestRemovingAHostCutsItsVMs(t *testing.T) {
 			}
 			if agents, _ := e.st.SyncAgentsFor(e.uid); len(agents) != 0 {
 				t.Fatalf("still enrolled: %+v", agents)
+			}
+		})
+	}
+}
+
+// A machine of a read-only account is refused here as it is on every other
+// machine route.
+func TestAReadOnlyAccountsMachineCannotEnrolAVM(t *testing.T) {
+	e := newEnrolAccounts(t)
+	other, err := e.st.CreateUser("reader@example.test", "Reader", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.CreateEnrolCode(other.ID, auth.HashToken("reet_enrol_reader"), time.Now().Add(time.Minute).UnixMilli(), 20); err != nil {
+		t.Fatal(err)
+	}
+	host := e.enrolled(t, "reading-room", "reet_enrol_reader")
+	if status, _, text := e.vmCode(t, host, "vm-1"); status != 201 {
+		t.Fatalf("while a member: %d %s", status, text)
+	}
+	if err := e.st.UpdateUserRole(other.ID, "viewer"); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, text := e.vmCode(t, host, "vm-2"); status != 403 {
+		t.Fatalf("a read-only account's machine: %d %s", status, text)
+	}
+}
+
+func TestRemovingAHostClosesItsVMsLiveConnections(t *testing.T) {
+	for name, request := range map[string]func(host store.SyncAgent) *http.Request{
+		"forgetting the machine": func(host store.SyncAgent) *http.Request {
+			return httptest.NewRequest("DELETE", "/api/v2/machines?host="+host.Host, nil)
+		},
+		"revoking its enrolment": func(host store.SyncAgent) *http.Request {
+			r := httptest.NewRequest("PATCH", "/api/v2/sync/agents", strings.NewReader(`{"id":"`+host.ID+`","action":"revoke"}`))
+			r.Header.Set("Content-Type", "application/json")
+			return r
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, st, host, _, _ := privateFixture(t, AuthAccounts, "")
+			uid, _ := st.DefaultOwner()
+			if _, err := st.CreateVMEnrolCode(uid, host.ID, "vm-1", "vm-code", time.Now().Add(time.Minute).UnixMilli(), 8); err != nil {
+				t.Fatal(err)
+			}
+			_, vm, _, _, err := st.EnrolWithCode("vm-code", "guest", "test", "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			record, _ := st.BeginRemoteConnectionFor(uid, vm.ID, terminalbroker.ID(), worktreeCaps("claude"))
+			p, err := srv.s.terminals.Connect(uid, vm.ID, record.Generation, true, func(context.Context, terminalproto.Message) error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := request(host)
+			r.Header.Set("Origin", "https://reet.example")
+			r.AddCookie(&http.Cookie{Name: sessionCookie, Value: terminalLogin(t, st, uid)})
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, r)
+			select {
+			case <-p.Done():
+			default:
+				t.Errorf("%d: the VM's control connection is still open", w.Code)
 			}
 		})
 	}

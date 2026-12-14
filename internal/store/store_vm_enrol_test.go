@@ -227,3 +227,87 @@ func TestAVMIsNotOfferedUpdates(t *testing.T) {
 		t.Fatalf("removing a VM touched its host: %+v", listed)
 	}
 }
+
+// Enrolling a host again is how its secret is changed: codes its old secret
+// asked for must not outlive that.
+func TestEnrollingAHostAgainDropsItsUnspentChildCodes(t *testing.T) {
+	st, uid, host, future := vmHostMachine(t)
+	vm, secret := enrolVM(t, st, uid, host, "vm-1", future)
+	if _, err := st.CreateVMEnrolCode(uid, host.ID, "vm-2", "unspent", future, 8); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateEnrolCode(uid, "again", future, 20); err != nil {
+		t.Fatal(err)
+	}
+	if _, a, _, replaced, err := st.EnrolWithCode("again", "studio", "test", "", host.ID); err != nil || !replaced || a.ID != host.ID {
+		t.Fatalf("again: %+v %v %v", a, replaced, err)
+	}
+	if _, _, _, _, err := st.EnrolWithCode("unspent", "guest", "test", "", ""); !errors.Is(err, store.ErrEnrolCodeInvalid) {
+		t.Fatalf("a code the old secret asked for: %v", err)
+	}
+	// Its VMs are its owner's to remove: they hold sessions.
+	if _, _, err := st.AuthenticateRemoteAgent(vm.ID, secret, ""); err != nil {
+		t.Fatalf("the host's VM after the host was enrolled again: %v", err)
+	}
+}
+
+func TestAHostHasACapOnItsVMs(t *testing.T) {
+	st, uid, host, future := vmHostMachine(t)
+	old := store.MaxVMsPerHost
+	store.MaxVMsPerHost = 3
+	t.Cleanup(func() { store.MaxVMsPerHost = old })
+	enrolVM(t, st, uid, host, "vm-1", future)
+	gone, _ := enrolVM(t, st, uid, host, "vm-2", future)
+	if _, err := st.CreateVMEnrolCode(uid, host.ID, "vm-3", "third", future, 8); err != nil {
+		t.Fatal(err)
+	}
+	// Two enrolled and one waiting to enrol: a fourth is one too many.
+	if _, err := st.CreateVMEnrolCode(uid, host.ID, "vm-4", "fourth", future, 8); !errors.Is(err, store.ErrVMLimit) {
+		t.Fatalf("a fourth VM: %v", err)
+	}
+	if err := st.ControlSyncAgent(uid, gone.ID, "revoke"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateVMEnrolCode(uid, host.ID, "vm-4", "fourth", future, 8); err != nil {
+		t.Fatalf("after one was removed: %v", err)
+	}
+}
+
+// A name that is already another name for a machine would let removing the VM
+// remove that machine.
+func TestAChildCodeCannotTakeAnotherNameOfAMachine(t *testing.T) {
+	st, uid, host, future := vmHostMachine(t)
+	if _, _, err := st.EnrollSyncAgentVia(uid, "laptop", "test", "", store.EnrolledBySession); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.TouchEnvironmentFor(uid, "vm-a.studio", "claude", "", "")
+	if err := st.MergeMachinesFor(uid, "vm-a.studio", "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	var taken store.EnrolNameTaken
+	if _, err := st.CreateVMEnrolCode(uid, host.ID, "vm-a", "alias", future, 8); !errors.As(err, &taken) {
+		t.Fatalf("a code for another name of laptop: %v", err)
+	}
+	// The name became another name after the code was made.
+	if _, err := st.CreateVMEnrolCode(uid, host.ID, "vm-b", "early", future, 8); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.TouchEnvironmentFor(uid, "vm-b.studio", "claude", "", "")
+	if err := st.MergeMachinesFor(uid, "vm-b.studio", "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, _, err := st.EnrolWithCode("early", "guest", "test", "", ""); !errors.As(err, &taken) {
+		t.Fatalf("a child code under another name of laptop: %v", err)
+	}
+}
+
+func TestAVMIsNotGivenAnUpdateJob(t *testing.T) {
+	st, uid, host, future := vmHostMachine(t)
+	vm, _ := enrolVM(t, st, uid, host, "vm-1", future)
+	if _, err := st.QueueAgentUpdate(uid, vm.ID, "latest"); err == nil {
+		t.Fatal("a VM was given an update job")
+	}
+	if _, err := st.QueueAgentUpdate(uid, host.ID, "latest"); err != nil {
+		t.Fatalf("its host's update: %v", err)
+	}
+}

@@ -108,6 +108,9 @@ func (s *server) createVMEnrolCode(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrEnrolCodeLimit):
 		writeErr(w, http.StatusTooManyRequests, "this machine has "+strconv.Itoa(maxVMEnrolCodes)+" VMs waiting to enrol; wait for one to enrol or for its code to expire")
 		return
+	case errors.Is(err, store.ErrVMLimit):
+		writeErr(w, http.StatusTooManyRequests, "this machine already has "+strconv.Itoa(store.MaxVMsPerHost)+" VMs; remove some under Machines")
+		return
 	case errors.Is(err, store.ErrNotAVMHost):
 		writeErr(w, http.StatusForbidden, "This machine cannot enrol VMs.")
 		return

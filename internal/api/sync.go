@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/agentupdate"
@@ -123,6 +124,13 @@ func (s *server) forgetMachine(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
+	}
+	// A host's VMs are removed with it: their sessions are ended and their connections cut as its own are.
+	for _, id := range slices.Clone(ids) {
+		vms, _ := s.st.VMsOf(uid, id)
+		for _, vm := range vms {
+			ids = append(ids, vm.ID)
+		}
 	}
 	// Before the import lock: the machine's answers must not wait behind an import.
 	s.endMachineSessions(r.Context(), uid, ids)

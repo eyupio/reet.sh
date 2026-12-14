@@ -21,6 +21,7 @@ func (s *server) registerSyncControl(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/sync/agents/update", s.requireWriter(s.updateSyncAgent))
 	mux.HandleFunc("POST /api/v2/sync/agents/update/stage", s.requireWriter(s.reportUpdateStage))
 	mux.HandleFunc("POST "+enrolPath, s.requireWriter(s.enrollSyncAgent))
+	mux.HandleFunc("POST "+vmEnrolPath, s.createVMEnrolCode)
 	mux.HandleFunc("POST /api/v2/sync/enrol-codes", s.browserOnly("create enrolment codes", "enrolment codes require accounts mode", s.requireWriter(s.createEnrolCode)))
 	mux.HandleFunc("PATCH /api/v2/sync/agents", s.requireWriter(s.controlSyncAgent))
 	mux.HandleFunc("PATCH /api/v2/sync/jobs", s.requireWriter(s.controlSyncJob))
@@ -110,7 +111,11 @@ func (s *server) enrollSyncAgent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, err.Error())
 		return
 	}
-	s.event(uid, eventSource(r), "machine-enrol", "", map[string]string{"agent": a.ID, "host": a.Host, "via": via})
+	detail := map[string]string{"agent": a.ID, "host": a.Host, "via": via}
+	if a.ParentID != "" {
+		detail["parent"] = a.ParentID // a VM, enrolled by its host
+	}
+	s.event(uid, eventSource(r), "machine-enrol", "", detail)
 	writeJSON(w, 201, map[string]any{"agent": a, "secret": secret})
 }
 func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
@@ -128,6 +133,11 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// A host's VMs are removed with it; their connections are cut below, as its own are.
+	var vms []store.SyncAgent
+	if in.Action == "revoke" {
+		vms, _ = s.st.VMsOf(s.uid(r), in.ID)
+	}
 	if err := s.st.ControlSyncAgent(s.uid(r), in.ID, in.Action); err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -137,6 +147,9 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Action == "revoke" {
 		s.terminals.Revoke(s.uid(r), in.ID)
+		for _, vm := range vms {
+			s.terminals.Revoke(s.uid(r), vm.ID)
+		}
 	}
 	s.syncState(w, r)
 }

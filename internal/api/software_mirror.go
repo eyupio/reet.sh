@@ -184,8 +184,14 @@ func (s *server) privateSoftwareArtifact(w http.ResponseWriter, r *http.Request)
 		http.NotFound(w, r)
 		return
 	}
-	if _, _, err := s.st.AuthenticateRemoteAgent(r.Header.Get("X-Reet-Agent"), r.Header.Get("X-Reet-Agent-Key"), r.Header.Get("X-Reet-Version")); err != nil {
+	_, agent, err := s.st.AuthenticateRemoteAgent(r.Header.Get("X-Reet-Agent"), r.Header.Get("X-Reet-Agent-Key"), r.Header.Get("X-Reet-Version"))
+	if err != nil {
 		refuseMachine(w, err)
+		return
+	}
+	if agent.ParentID != "" {
+		// A VM's software is its template's; it is not changed from here.
+		writeErr(w, http.StatusForbidden, vmRefusal)
 		return
 	}
 	select {

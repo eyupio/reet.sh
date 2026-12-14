@@ -17,6 +17,12 @@ const (
 	// maxEnrolCodes is how many unused, unexpired codes one account may hold.
 	maxEnrolCodes = 20
 	badEnrolCode  = "this enrolment code is not valid; make a new one under Machines, Add a machine"
+
+	vmEnrolPath     = "/api/v2/sync/vm-enrolments"
+	vmEnrolCodeLife = 15 * time.Minute
+	// maxVMEnrolCodes is how many unused, unexpired child codes one host may hold.
+	maxVMEnrolCodes = 8
+	vmRefusal       = "A VM's enrolment does not open this."
 )
 
 // enrolCodeKey carries an enrolment code from auth to the enrolment handler.
@@ -60,6 +66,60 @@ func (s *server) createEnrolCode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"code": code, "expiresAt": expires.Unix()})
 }
 
+// createVMEnrolCode makes a single-use code that enrols one VM as a child of
+// the machine asking. Only that machine's own id and secret, alone, ask: a
+// machine that needs a personal token has nothing of its own to stand behind
+// a VM, and a controller without accounts cannot tell machines apart at all.
+// The VM spends the code where every machine enrols. Only its hash is kept.
+func (s *server) createVMEnrolCode(w http.ResponseWriter, r *http.Request) {
+	host, ok := authenticatedMachine(r)
+	if !ok {
+		writeErr(w, http.StatusForbidden, "Only an enrolled machine can enrol a VM, with its own id and secret. A machine enrolled with a personal token cannot: run reet agent enroll --again on it with a code from Machines, Add a machine.")
+		return
+	}
+	if host.ParentID != "" {
+		writeErr(w, http.StatusForbidden, "A VM cannot enrol VMs.")
+		return
+	}
+	var in struct{ Name string }
+	if !decode(w, r, &in) {
+		return
+	}
+	if !s.enrolLimiter.Take("vm-enrol-code:" + host.ID) {
+		writeErr(w, http.StatusTooManyRequests, "too many VMs enrolled from this machine; try again later")
+		return
+	}
+	raw, err := auth.NewToken()
+	if err != nil {
+		writeErr(w, 500, "could not make an enrolment code")
+		return
+	}
+	code := enrolCodePrefix + raw
+	expires := time.Now().Add(vmEnrolCodeLife)
+	name, err := s.st.CreateVMEnrolCode(s.uid(r), host.ID, in.Name, auth.HashToken(code), expires.UnixMilli(), maxVMEnrolCodes)
+	var taken store.EnrolNameTaken
+	switch {
+	case errors.Is(err, store.ErrMachineName):
+		writeErr(w, http.StatusBadRequest, "A VM's name is up to 31 small letters, digits and hyphens, and starts with a letter or a digit.")
+		return
+	case errors.As(err, &taken):
+		writeErr(w, http.StatusConflict, string(taken))
+		return
+	case errors.Is(err, store.ErrEnrolCodeLimit):
+		writeErr(w, http.StatusTooManyRequests, "this machine has "+strconv.Itoa(maxVMEnrolCodes)+" VMs waiting to enrol; wait for one to enrol or for its code to expire")
+		return
+	case errors.Is(err, store.ErrNotAVMHost):
+		writeErr(w, http.StatusForbidden, "This machine cannot enrol VMs.")
+		return
+	case err != nil:
+		writeErr(w, 500, "could not make an enrolment code")
+		return
+	}
+	s.eventRequest(r, "vm-enrol-code-create", "", map[string]any{"agent": host.ID, "host": name, "expiresAt": expires.Unix()})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusCreated, map[string]any{"code": code, "expiresAt": expires.Unix(), "host": name})
+}
+
 // machineAuthKey carries the machine whose own id and secret alone
 // authenticated the request.
 type machineAuthKey struct{}
@@ -99,18 +159,40 @@ var machineRoutes = []string{
 	"POST /api/v2/sync/skill-import/failure",
 	"GET /api/v2/skill-bundles/{bundle}/revisions/{revision}", // a private skill's files to install
 	"POST /api/import",                                        // its inventory scan
+	"POST " + vmEnrolPath,                                     // a code that enrols a VM as its child
 }
 
-var machineMux = func() *http.ServeMux {
+// vmRoutes is what a VM's credential opens of machineRoutes: what a session
+// needs, and the skills its host gets. A machine route that is not here is
+// refused for a VM, so one added later stays shut until it is listed. A VM
+// does not import skills into the library, report an inventory, take part in
+// a Core addition, update itself or enrol VMs.
+var vmRoutes = []string{
+	"POST /api/v2/sync/identity",
+	"POST /api/v2/sync/poll",
+	"POST /api/v2/sync/result",
+	"POST /api/v2/sync/private",
+	"POST /api/v2/sync/skills/report",
+	"GET /api/v2/skill-bundles/{bundle}/revisions/{revision}",
+}
+
+func routesMux(routes []string) *http.ServeMux {
 	mux := http.NewServeMux()
-	for _, pattern := range machineRoutes {
+	for _, pattern := range routes {
 		mux.HandleFunc(pattern, func(http.ResponseWriter, *http.Request) {})
 	}
 	return mux
-}()
+}
+
+var machineMux, vmMux = routesMux(machineRoutes), routesMux(vmRoutes)
 
 func machineRoute(r *http.Request) bool {
 	_, pattern := machineMux.Handler(r)
+	return pattern != ""
+}
+
+func vmRoute(r *http.Request) bool {
+	_, pattern := vmMux.Handler(r)
 	return pattern != ""
 }
 

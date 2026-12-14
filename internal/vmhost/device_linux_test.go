@@ -148,6 +148,13 @@ func TestDeviceATemplateIsPreparedAndAVMBootsFromIt(t *testing.T) {
 	if _, err := h.Start("d"); err != nil {
 		t.Fatal(err)
 	}
+	// Handed over as a start hands them: at once, while the guest boots.
+	gave := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		gave <- h.GiveSignIns(ctx, "d", map[string]string{"B_TOKEN": "not-a-real-token", "A_KEY": "not a real key, with $ and \"quotes\""})
+	}()
 	console := filepath.Join(h.Dir, "d", "console.log")
 	grew := regexp.MustCompile(`REET-VM: root (\d+)G`)
 	for !time.Now().After(began.Add(8 * time.Minute)) {
@@ -157,6 +164,26 @@ func TestDeviceATemplateIsPreparedAndAVMBootsFromIt(t *testing.T) {
 				t.Fatalf("the VM's root is %dG on a 24 GiB disk: it did not grow", size)
 			}
 			t.Logf("a VM from the template reached login: in %s with a root of %sG", time.Since(began).Round(time.Second), m[1])
+			if err := <-gave; err != nil {
+				b, _ = os.ReadFile(console)
+				// The unit ran long before the console's end: show what it and reet said.
+				said := regexp.MustCompile(`(?m)^.*(REET-VM|signins|defaults|reet\[).*$`).FindAll(b, -1)
+				t.Fatalf("the guest did not take its sign-ins: %v; the console says of it:\n%s", err, bytes.Join(said, []byte("\n")))
+			}
+			t.Logf("the guest had its sign-ins %s after the start", time.Since(began).Round(time.Second))
+			// The guest says it has them before it has written them down and said so on its console.
+			for named := time.Now(); ; time.Sleep(time.Second) {
+				b, _ = os.ReadFile(console)
+				if bytes.Contains(b, []byte("REET-VM: sign-ins A_KEY B_TOKEN")) {
+					break
+				}
+				if time.Since(named) > time.Minute {
+					t.Fatalf("the console does not name the sign-ins a minute after the guest took them; it ends:\n%s", b[max(0, len(b)-1500):])
+				}
+			}
+			if bytes.Contains(b, []byte("not-a-real")) || bytes.Contains(b, []byte("not a real")) {
+				t.Fatalf("the console shows a sign-in's value; it ends:\n%s", b[max(0, len(b)-3000):])
+			}
 			return
 		}
 		time.Sleep(time.Second)

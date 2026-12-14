@@ -3,9 +3,15 @@ package scan
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
+	"os/user"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -76,7 +82,7 @@ func TestAgentVMStatusSaysWhatIsMissing(t *testing.T) {
 	config, _ := vmMachine(t, "This machine has no /dev/kvm.", "passt is not installed.")
 	want := "VMs on this machine: off\n" +
 		"Cannot host VMs yet:\n  This machine has no /dev/kvm.\n  passt is not installed.\n" +
-		"Limits: 2 VMs at once, 2 CPUs, 4096 MiB, 20 GiB disk each\n"
+		"Limits: 2 VMs at once, 2 CPUs, 4096 MiB, 20 GiB disk each\nSign-ins handed to each VM: none\n"
 	if out := vmOK(t, config, "status"); out != want {
 		t.Fatalf("status:\n%s\nwant:\n%s", out, want)
 	}
@@ -139,8 +145,8 @@ func TestAgentVMLimitsRefuseAValueOutOfRange(t *testing.T) {
 	// One limit changes alone, and turning VMs on keeps them all.
 	vmOK(t, config, "limits", "--cpus", "2")
 	vmOK(t, config, "on")
-	if c := loaded(t, config); *c.VMs != (vmSettings{On: true, MaxVMs: 3, CPUs: 2, MemoryMiB: 8192, DiskGiB: 40}) {
-		t.Fatalf("saved: %+v", *c.VMs)
+	if c := loaded(t, config); !reflect.DeepEqual(*c.VMs, vmSettings{On: true, MaxVMs: 3, CPUs: 2, MemoryMiB: 8192, DiskGiB: 40}) {
+		t.Fatalf("saved: %+v", c.VMs.limits())
 	}
 }
 
@@ -451,5 +457,226 @@ func TestAgentVMPrepareSeesALockTakenWhileItFetched(t *testing.T) {
 	}
 	if _, err := vm(t, config, "prepare"); err == nil || err.Error() != "This machine is locked. Run reet agent unlock first." {
 		t.Fatalf("prepare after the lock went on: %v", err)
+	}
+}
+
+// typed stands for what the owner types or pipes when a value is asked for.
+func typed(t *testing.T, value string) {
+	t.Helper()
+	old := vmSecretIn
+	vmSecretIn = strings.NewReader(value)
+	t.Cleanup(func() { vmSecretIn = old })
+}
+
+func TestAgentVMSignInsAreSetAndRemoved(t *testing.T) {
+	config, _ := vmMachine(t)
+	if out := vmOK(t, config, "status"); !strings.Contains(out, "Sign-ins handed to each VM: none\n") {
+		t.Fatalf("status before any is named: %q", out)
+	}
+	typed(t, "ghp_hidden-value\n")
+	if out := vmOK(t, config, "signin", "set", "GH_TOKEN"); out != "Each VM started from now on is handed GH_TOKEN.\n" {
+		t.Fatalf("set: %q", out)
+	}
+	typed(t, "sk-hidden-value")
+	vmOK(t, config, "signin", "set", "ANTHROPIC_API_KEY")
+	c := loaded(t, config)
+	if c.VMs.SignIns["GH_TOKEN"] != "ghp_hidden-value" || c.VMs.SignIns["ANTHROPIC_API_KEY"] != "sk-hidden-value" {
+		t.Fatalf("what was stored is not what was typed, less its line ending")
+	}
+	if info, err := os.Stat(config); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("the enrolment file holds sign-ins with mode %v: %v", info.Mode().Perm(), err)
+	}
+	out := vmOK(t, config, "status")
+	if !strings.Contains(out, "Sign-ins handed to each VM: ANTHROPIC_API_KEY, GH_TOKEN\n") || strings.Contains(out, "hidden-value") {
+		t.Fatalf("status: %q", out)
+	}
+	for _, refused := range []struct {
+		args  []string
+		value string
+	}{
+		{[]string{"signin", "set", "gh_token"}, "hidden-value"},
+		{[]string{"signin", "set", "GH_TOKEN"}, "hidden-value\nand more"},
+		{[]string{"signin", "set", "GH_TOKEN"}, "\n"},
+		{[]string{"signin", "set", "GH_TOKEN"}, ""},
+		{[]string{"signin", "set", "GH_TOKEN"}, strings.Repeat("hidden-value", 700)},
+		{[]string{"signin", "remove", "NOT_SET"}, ""},
+		{[]string{"signin", "set"}, "hidden-value"},
+		{[]string{"signin", "show", "GH_TOKEN"}, ""},
+		{[]string{"signin", "set", "GH_TOKEN", "hidden-value"}, ""},
+		{[]string{"signin", "set", "GH_TOKEN", "--confirm"}, "hidden-value"},
+		{[]string{"signin", "set", "GH_TOKEN=ghp_hidden-value"}, ""},
+		{[]string{"signin", "remove", "GH_TOKEN=ghp_hidden-value"}, ""},
+	} {
+		typed(t, refused.value)
+		out, err := vm(t, config, refused.args...)
+		if err == nil || strings.Contains(err.Error()+out, "hidden-value") {
+			t.Fatalf("%v with %d bytes: %v %q", refused.args, len(refused.value), err, out)
+		}
+	}
+	if c := loaded(t, config); len(c.VMs.SignIns) != 2 || c.VMs.SignIns["GH_TOKEN"] != "ghp_hidden-value" {
+		t.Fatalf("a refused change still changed what is stored: %d sign-ins", len(c.VMs.SignIns))
+	}
+	want := "GH_TOKEN is no longer handed to VMs. VMs that are running keep it until they stop.\n"
+	if out := vmOK(t, config, "signin", "remove", "GH_TOKEN"); out != want {
+		t.Fatalf("remove: %q", out)
+	}
+	if c := loaded(t, config); len(c.VMs.SignIns) != 1 || c.Secret != testMachineSecret || !c.TerminalEnabled {
+		t.Fatalf("after the remove: %d sign-ins, and the enrolment changed", len(c.VMs.SignIns))
+	}
+	// A seventeenth name is one too many; a new value for a name already there is not.
+	if err := editAgentConfig(config, func(c *agentConfig) error {
+		for i := range 15 {
+			c.VMs.SignIns[fmt.Sprintf("N%d", i)] = "v"
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	typed(t, "hidden-value")
+	if _, err := vm(t, config, "signin", "set", "ONE_MORE"); err == nil || strings.Contains(err.Error(), "hidden-value") {
+		t.Fatalf("a seventeenth sign-in: %v", err)
+	}
+	typed(t, "a-new-value")
+	vmOK(t, config, "signin", "set", "N3")
+	if c := loaded(t, config); len(c.VMs.SignIns) != 16 || c.VMs.SignIns["N3"] != "a-new-value" {
+		t.Fatalf("a new value for a name that is there: %d sign-ins", len(c.VMs.SignIns))
+	}
+}
+
+// handing replaces the hand-over, and says what it was asked to hand to which VM.
+func handing(t *testing.T, give func(ctx context.Context) error) *[]string {
+	t.Helper()
+	old, oldWait := vmGiveSignIns, vmSignInWait
+	t.Cleanup(func() { vmGiveSignIns, vmSignInWait = old, oldWait })
+	var asked []string
+	vmGiveSignIns = func(ctx context.Context, _ *vmhost.Host, name string, values map[string]string) error {
+		asked = append(asked, fmt.Sprintf("%s %s=%s %s=%s", name, "A_KEY", values["A_KEY"], "B_TOKEN", values["B_TOKEN"]))
+		return give(ctx)
+	}
+	return &asked
+}
+
+func TestAgentVMStartHandsOverWhatIsNamed(t *testing.T) {
+	onLinux(t)
+	config, _ := vmMachine(t)
+	vmOK(t, config, "on")
+	asked := handing(t, func(context.Context) error { return nil })
+	if out := vmOK(t, config, "start", "a"); out != "Started a.\n" || len(*asked) != 0 {
+		t.Fatalf("with nothing named: %q, asked %v", out, *asked)
+	}
+	typed(t, "one")
+	vmOK(t, config, "signin", "set", "B_TOKEN")
+	typed(t, "two")
+	vmOK(t, config, "signin", "set", "A_KEY")
+	if out := vmOK(t, config, "start", "b"); out != "Started b.\nHanded over: A_KEY, B_TOKEN.\n" {
+		t.Fatalf("start: %q", out)
+	}
+	if len(*asked) != 1 || (*asked)[0] != "b A_KEY=two B_TOKEN=one" {
+		t.Fatalf("the hand-over was asked for %v", *asked)
+	}
+}
+
+func TestAgentVMStartSaysWhenSignInsWereNotTaken(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	typed(t, "hidden-value")
+	vmOK(t, config, "signin", "set", "A_KEY")
+	handing(t, func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
+	vmSignInWait = 50 * time.Millisecond
+	want := "Started a.\na did not take its sign-ins in 50ms. It is running without them; was its template made before this reet?\n"
+	if out := vmOK(t, config, "start", "a"); out != want {
+		t.Fatalf("start: %q", out)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || !vms[0].Running {
+		t.Fatalf("the VM after a hand-over that was not taken: %+v", vms)
+	}
+	// Any other failure is said too, and is not start's own failure.
+	handing(t, func(context.Context) error { return errors.New("the channel closed") })
+	if err := h.Stop("a", 0); err != nil {
+		t.Fatal(err)
+	}
+	want = "Started a.\na was not handed its sign-ins: the channel closed. It is running without them.\n"
+	if out := vmOK(t, config, "start", "a"); out != want {
+		t.Fatalf("start: %q", out)
+	}
+}
+
+// A Unix socket stands for the guest's port, and the test is the host at its other end.
+func guestPort(t *testing.T, give map[string]string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "port")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		if give == nil {
+			io.Copy(io.Discard, conn) // a host with nothing to hand over
+			return
+		}
+		vmhost.GiveSignIns(context.Background(), conn, give)
+	}()
+	old := vmOpenPort
+	vmOpenPort = func(path string) (io.ReadWriteCloser, error) { return net.Dial("unix", path) }
+	t.Cleanup(func() { vmOpenPort = old })
+	return path
+}
+
+func TestAgentVMTakeSignInsWritesThemForTheGuestsUser(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := filepath.Join(t.TempDir(), "reet", "signins.json")
+	take := func(port string, more ...string) (string, error) {
+		var out bytes.Buffer
+		// No enrolment file: a guest has none when this runs.
+		err := RunAgent(append([]string{"vm", "take-signins", "--port", port, "--to", to, "--for", me.Username}, more...), &out, "test")
+		return out.String(), err
+	}
+	out, err := take(guestPort(t, nil), "--wait", "200ms")
+	if err != nil || out != "REET-VM: no sign-ins came\n" {
+		t.Fatalf("a host that hands nothing over: %q %v", out, err)
+	}
+	if _, err := os.Stat(to); !os.IsNotExist(err) {
+		t.Fatalf("a file was written though nothing came: %v", err)
+	}
+	out, err = take(guestPort(t, map[string]string{"B_TOKEN": "hidden-one", "A_KEY": "hidden-two"}))
+	if err != nil || out != "REET-VM: sign-ins A_KEY B_TOKEN\n" {
+		t.Fatalf("take-signins: %q %v", out, err)
+	}
+	b, err := os.ReadFile(to)
+	var got map[string]string
+	if err != nil || json.Unmarshal(b, &got) != nil || len(got) != 2 || got["A_KEY"] != "hidden-two" || got["B_TOKEN"] != "hidden-one" {
+		t.Fatalf("the file does not hold the two values: %v", err)
+	}
+	if info, _ := os.Stat(to); info.Mode().Perm() != 0o600 {
+		t.Fatalf("the file's mode is %v", info.Mode().Perm())
+	}
+	if left, _ := os.ReadDir(filepath.Dir(to)); len(left) != 1 {
+		t.Fatalf("beside the file: %d entries", len(left))
+	}
+	// Handed again at the next start, the new values replace the old whole.
+	if out, err = take(guestPort(t, map[string]string{"A_KEY": "hidden-three"})); err != nil || out != "REET-VM: sign-ins A_KEY\n" {
+		t.Fatalf("a second take: %q %v", out, err)
+	}
+	b, _ = os.ReadFile(to)
+	if got = nil; json.Unmarshal(b, &got) != nil || len(got) != 1 || got["A_KEY"] != "hidden-three" {
+		t.Fatalf("the second hand-over did not replace the first")
+	}
+	for _, bad := range [][]string{{"--for", "no-such-user-here"}, {"extra"}} {
+		if out, err := take(guestPort(t, map[string]string{"A_KEY": "hidden-four"}), bad...); err == nil || strings.Contains(out+err.Error(), "hidden") {
+			t.Fatalf("%v: %q %v", bad, out, err)
+		}
+	}
+	if out, err := take(filepath.Join(t.TempDir(), "no-port"), "--wait", "200ms"); err == nil || out != "" {
+		t.Fatalf("no port at all: %q %v", out, err)
 	}
 }

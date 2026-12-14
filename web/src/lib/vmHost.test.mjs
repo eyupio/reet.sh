@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import ts from 'typescript'
 
 const source = ts.transpileModule(readFileSync(new URL('./vmHost.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { vmHostLine, vmHostMissing, vmHostDetail } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+const { vmHostLine, vmHostMissing, vmHostDetail, vmsOf, vmCount } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 const limits = { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20 }
 const ago = at => `at ${at}`
@@ -35,4 +35,20 @@ test('the detail gives the limits, and the names of the sign-ins when there are 
     'Up to 1 VM at once, with 1 CPU, 1.5 GiB of memory and a disk of up to 5 GiB. Each VM is handed A_KEY and GH_TOKEN when it starts.')
   assert.equal(vmHostDetail({ ...limits, signIns: ['A', 'B', 'C'] }),
     'Up to 2 VMs at once, each with 2 CPUs, 4 GiB of memory and a disk of up to 20 GiB. Each VM is handed A, B and C when it starts.')
+})
+
+test('a host lists its own VMs by their own names, and counts them in words', () => {
+  const vms = [
+    { id: 'b', host: 'vm-9c02.studio', parentId: 'studio-id' },
+    { id: 'x', host: 'vm-77d0.homelab.example', parentId: 'homelab-id' },
+    { id: 'a', host: 'vm-a41f.studio', parentId: 'studio-id' },
+    { id: 'm', host: 'laptop' },
+  ]
+  assert.deepEqual(vmsOf(vms, 'studio-id'), [{ id: 'b', name: 'vm-9c02' }, { id: 'a', name: 'vm-a41f' }])
+  assert.deepEqual(vmsOf(vms, 'homelab-id'), [{ id: 'x', name: 'vm-77d0' }])
+  assert.deepEqual(vmsOf(vms, 'laptop-id'), [])
+  assert.deepEqual(vmsOf(undefined, 'studio-id'), [])
+  assert.deepEqual(vmsOf(vms, ''), [])
+  assert.equal(vmCount(1), '1 VM')
+  assert.equal(vmCount(3), '3 VMs')
 })

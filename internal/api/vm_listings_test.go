@@ -133,3 +133,29 @@ func TestAVMIsNotOfferedWhatAMachineIs(t *testing.T) {
 		t.Errorf("after three refusals: %+v", all)
 	}
 }
+
+func TestTheSyncStateListsVMsApartFromMachines(t *testing.T) {
+	srv, st, host, _, _ := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	cookie := terminalLogin(t, st, uid)
+	read := func() (agents, vms []store.SyncAgent) {
+		t.Helper()
+		code, body := asBrowser(srv, cookie, "GET", "/api/v2/sync", "")
+		var out struct {
+			Agents []store.SyncAgent `json:"agents"`
+			VMs    []store.SyncAgent `json:"vms"`
+		}
+		if code != 200 || json.Unmarshal([]byte(body), &out) != nil || out.VMs == nil {
+			t.Fatalf("the sync state: %d %s", code, body)
+		}
+		return out.Agents, out.VMs
+	}
+	if agents, vms := read(); len(agents) != 1 || len(vms) != 0 {
+		t.Fatalf("before any VM: %+v %+v", agents, vms)
+	}
+	vm := vmOf(t, st, uid, host)
+	agents, vms := read()
+	if len(agents) != 1 || agents[0].ID != host.ID || len(vms) != 1 || vms[0].ID != vm.ID || vms[0].ParentID != host.ID || vms[0].Host != "vm-1.laptop" {
+		t.Fatalf("with a VM: machines %+v, VMs %+v", agents, vms)
+	}
+}

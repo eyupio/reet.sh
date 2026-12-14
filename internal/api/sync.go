@@ -23,10 +23,19 @@ func (s *server) syncState(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	agents, err := s.st.SyncAgentsFor(s.uid(r))
+	all, err := s.st.SyncAgentsWithVMsFor(s.uid(r))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
+	}
+	// VMs are listed apart, so that everything that reads the machines has none; Machines folds them under their host.
+	agents, vms := []store.SyncAgent{}, []store.SyncAgent{}
+	for _, a := range all {
+		if a.ParentID == "" {
+			agents = append(agents, a)
+		} else {
+			vms = append(vms, a)
+		}
 	}
 	for i := range agents {
 		// What the machine last reported over its private connection.
@@ -54,7 +63,7 @@ func (s *server) syncState(w http.ResponseWriter, r *http.Request) {
 	if s.releases != nil {
 		releases = s.releases.Info(r.Context())
 	}
-	writeJSON(w, 200, map[string]any{"agents": agents, "jobs": jobs, "updateJobs": updateJobs, "environments": envs, "machines": machines, "releases": releases, "canWrite": s.currentUser(r).Role != "viewer"})
+	writeJSON(w, 200, map[string]any{"agents": agents, "vms": vms, "jobs": jobs, "updateJobs": updateJobs, "environments": envs, "machines": machines, "releases": releases, "canWrite": s.currentUser(r).Role != "viewer"})
 }
 func (s *server) forgetEnvironment(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id")

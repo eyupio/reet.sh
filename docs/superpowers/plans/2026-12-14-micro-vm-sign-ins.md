@@ -17,8 +17,9 @@ controller is not touched.
 `internal/clientconfig` for a prompt that does not echo.
 
 **Spec:** `docs/superpowers/specs/2026-12-13-micro-vm-sessions-design.md`, part 1, "Sign-ins". Findings:
-`docs/research/micro-vm-spike.md`, question 5. Earlier slices: `docs/superpowers/plans/2026-12-14-micro-vm-machine-side.md`
-and `docs/superpowers/plans/2026-12-14-micro-vm-template-prepare.md`.
+`docs/research/micro-vm-spike.md`, question 5. Earlier slices:
+`docs/superpowers/plans/2026-12-14-micro-vm-machine-side.md` and
+`docs/superpowers/plans/2026-12-14-micro-vm-template-prepare.md`.
 
 Later plans, in order: the capability report and the controller's "make a VM" operation; enrolling a VM as a child of
 its host, where the guest's reet gives the values to the sessions it starts; ending, keeping and showing VMs. A
@@ -126,7 +127,8 @@ subscription login's access token is a separate spike.
   at 50 ms the VM is running, `start` returns nil and prints the limit's line).
 - [ ] **Step 2: Run** them and see them fail. **Step 3: Implement.**
 - [ ] **Step 4: Run** `go test -race -count=1 ./internal/vmhost/ ./internal/scan/ ./internal/cliui/`, regenerate the
-  command reference, `go vet ./...`, `gofmt -l internal cmd`, `GOOS=darwin go build ./internal/vmhost/ ./internal/scan/`.
+  command reference, `go vet ./...`, `gofmt -l internal cmd`,
+  `GOOS=darwin go build ./internal/vmhost/ ./internal/scan/`.
 - [ ] **Step 5: Commit** `Let a machine's owner name sign-ins and hand them to a VM at its start`.
 
 ### Task 3: The guest takes them

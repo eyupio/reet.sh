@@ -81,7 +81,8 @@ func (h *Host) List() ([]VM, error) {
 	var vms []VM
 	for _, e := range entries {
 		r, err := h.read(e.Name())
-		if !e.IsDir() || err != nil || r.Name != e.Name() {
+		// The directory a template is built in holds a record too, and is no VM.
+		if !e.IsDir() || err != nil || r.Name != e.Name() || ValidName(r.Name) != nil {
 			continue
 		}
 		vm := VM{Name: r.Name}
@@ -117,7 +118,7 @@ func (h *Host) inUse() map[string][]string {
 	used := map[string][]string{}
 	entries, _ := os.ReadDir(h.Dir)
 	for _, e := range entries {
-		if r, err := h.read(e.Name()); err == nil && e.IsDir() && r.Name == e.Name() {
+		if r, err := h.read(e.Name()); err == nil && e.IsDir() && r.Name == e.Name() && r.Base != "" {
 			used[r.Base] = append(used[r.Base], r.Name)
 		}
 	}
@@ -489,13 +490,19 @@ func (h *Host) StopAll(grace time.Duration) (int, error) {
 		return 0, err
 	}
 	vms, err := h.List()
+	build, building := h.read(buildVM)
 	unlock()
 	if err != nil {
 		return 0, err
 	}
 	var stops sync.WaitGroup
-	errs := make([]error, len(vms))
+	errs := make([]error, len(vms)+1)
 	running := 0
+	// A template being prepared is a guest running on this machine too.
+	if building == nil && sameProcess(build.QEMUPid, build.QEMUStart) {
+		running++
+		errs[len(vms)] = h.stop(build, 0)
+	}
 	for i, vm := range vms {
 		if !vm.Running {
 			continue

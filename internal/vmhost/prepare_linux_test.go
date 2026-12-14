@@ -1,0 +1,269 @@
+package vmhost
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// preparing gives the options for a prepare on stand-ins: an image and a
+// reet that are plain files.
+func preparing(t *testing.T, progress *bytes.Buffer) PrepareOptions {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range map[string]string{"stock.img": "stock", "reet": "reet's own binary"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return PrepareOptions{Image: filepath.Join(dir, "stock.img"), Reet: filepath.Join(dir, "reet"), Progress: progress}
+}
+
+const goodConsole = "[  1.0] kernel says things\nREET-PREPARE: installed reet dev\r\ncloud-init says things\nREET-PREPARE: done"
+
+func TestPrepareMakesTheTemplate(t *testing.T) {
+	h, bin := standIns(t)
+	t.Setenv("STANDIN_CONSOLE", goodConsole)
+	var progress bytes.Buffer
+	o := preparing(t, &progress)
+	o.Packages = []string{"tmux", "git"}
+	o.Setup = [][]byte{[]byte("#!/bin/bash\necho one\n"), []byte("echo two\n")}
+	build := filepath.Join(h.Dir, ".prepare")
+	seed := filepath.Join(build, "seed.iso")
+	// The disc is gone once the template is made, so read it while QEMU "runs".
+	var names []string
+	var files map[string][]byte
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		for range 100 {
+			if _, err := os.Stat(filepath.Join(build, "vm.json")); err == nil {
+				_, names, files = readSeed(t, seed)
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	if err := h.Prepare(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	<-read
+	disk := filepath.Join(build, "disk.qcow2")
+	if got, want := strings.TrimSpace(args(t, bin, "qemu-img")), "convert -O qcow2 "+o.Image+" "+disk+"\nresize -q "+disk+" 20G"; got != want {
+		t.Errorf("qemu-img ran with\n%s\nwant\n%s", got, want)
+	}
+	if want := []string{"META-DATA.;1", "NETWORK-CONFIG.;1", "REET.;1", "SETUP-0.;1", "SETUP-1.;1", "USER-DATA.;1"}; strings.Join(names, " ") != strings.Join(want, " ") {
+		t.Fatalf("the disc holds %q", names)
+	}
+	if string(files["REET.;1"]) != "reet's own binary" || string(files["SETUP-0.;1"]) != "#!/bin/bash\necho one\n" ||
+		!bytes.HasPrefix(files["USER-DATA.;1"], []byte("#cloud-config\n")) {
+		t.Errorf("the disc's files are not what was handed over")
+	}
+	qemu := args(t, bin, "qemu")
+	for _, want := range []string{"file=" + disk + ",if=none,id=d0,format=qcow2",
+		"-drive file=" + seed + ",if=none,id=s0,format=raw,readonly=on -device virtio-blk-pci,drive=s0", "-m 4096"} {
+		if !strings.Contains(qemu, want) {
+			t.Errorf("QEMU's arguments lack %q:\n%s", want, qemu)
+		}
+	}
+	if got := progress.String(); got != "installed reet dev\ndone\n" {
+		t.Errorf("progress was %q", got)
+	}
+	dated := bases(t, h)
+	if info, err := os.Lstat(h.Template()); err != nil || info.Mode()&os.ModeSymlink == 0 || len(dated) != 1 {
+		t.Fatalf("the template is not a link to one dated file: %v, %v", err, dated)
+	}
+	if _, err := os.Lstat(build); !os.IsNotExist(err) {
+		t.Errorf("the build VM's directory was left: %v", err)
+	}
+	if vms, _ := h.List(); len(vms) != 0 {
+		t.Errorf("the build VM is listed among the machine's VMs: %+v", vms)
+	}
+}
+
+func TestPrepareFailsWhenTheGuestDoesNotSayDone(t *testing.T) {
+	h, _ := standIns(t)
+	for console, why := range map[string]string{
+		"REET-PREPARE: installed reet dev\nREET-PREPARE: failed: installing tmux git": "the guest failed at installing tmux git",
+		"the kernel panicked": "the guest shut down before it was done",
+	} {
+		t.Setenv("STANDIN_CONSOLE", console)
+		err := h.Prepare(context.Background(), preparing(t, &bytes.Buffer{}))
+		kept := filepath.Join(h.Dir, ".prepare", "console.log")
+		if want := "The template was not made: " + why + ". The guest's console is at " + kept + "."; err == nil || err.Error() != want {
+			t.Fatalf("Prepare: %v\nwant: %s", err, want)
+		}
+		if b, _ := os.ReadFile(h.Template()); string(b) != "template" {
+			t.Fatalf("the earlier template now reads %q", b)
+		}
+		if b, _ := os.ReadFile(kept); !strings.Contains(string(b), strings.Split(console, "\n")[0]) {
+			t.Fatalf("the console was not kept for the owner to read: %q", b)
+		}
+		// The disk is gigabytes on a real machine: only the console stays.
+		if left := entries(t, filepath.Join(h.Dir, ".prepare")); len(left) != 1 {
+			t.Fatalf("left in the build directory: %v", left)
+		}
+	}
+}
+
+func TestPrepareStopsWhenItIsCutShort(t *testing.T) {
+	h, _ := standIns(t)
+	for name, cut := range map[string]func(*PrepareOptions) (context.Context, string){
+		"cancelled": func(*PrepareOptions) (context.Context, string) {
+			ctx, cancel := context.WithCancel(context.Background())
+			time.AfterFunc(600*time.Millisecond, cancel)
+			return ctx, "it was stopped"
+		},
+		"out of time": func(o *PrepareOptions) (context.Context, string) {
+			o.Timeout = 600 * time.Millisecond
+			return context.Background(), "the guest was not done after 600ms"
+		},
+	} {
+		o := preparing(t, &bytes.Buffer{})
+		ctx, why := cut(&o)
+		began := time.Now()
+		err := h.Prepare(ctx, o)
+		if err == nil || !strings.HasPrefix(err.Error(), "The template was not made: "+why+". ") {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if took := time.Since(began); took > 3*time.Second {
+			t.Errorf("%s: it took %s to stop", name, took)
+		}
+		var r record
+		b, _ := os.ReadFile(filepath.Join(h.Dir, ".prepare", "vm.json"))
+		if json.Unmarshal(b, &r); r.QEMUPid != 0 && (!gone(r.QEMUPid, r.QEMUStart) || !gone(r.PasstPid, r.PasstStart)) {
+			t.Fatalf("%s: the build VM was left running", name)
+		}
+		if b, _ := os.ReadFile(h.Template()); string(b) != "template" {
+			t.Fatalf("%s: the earlier template now reads %q", name, b)
+		}
+	}
+}
+
+func TestASecondPrepareIsRefusedWhileOneRuns(t *testing.T) {
+	h, _ := standIns(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	first := make(chan error, 1)
+	go func() { first <- h.Prepare(ctx, preparing(t, &bytes.Buffer{})) }()
+	build := filepath.Join(h.Dir, ".prepare", "vm.json")
+	for range 200 {
+		if _, err := os.Stat(build); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := h.Prepare(context.Background(), preparing(t, &bytes.Buffer{})); err == nil || err.Error() != "Another prepare is running on this machine." {
+		t.Errorf("a second prepare: %v", err)
+	}
+	if _, err := os.Stat(build); err != nil {
+		t.Errorf("the second prepare cleared the first one's build VM: %v", err)
+	}
+	cancel()
+	if err := <-first; err == nil {
+		t.Fatal("the first prepare, cancelled, made a template")
+	}
+}
+
+func TestPrepareClearsWhatAnEarlierRunLeft(t *testing.T) {
+	h, _ := standIns(t)
+	// A prepare whose command was killed: its build VM still runs.
+	left := exec.Command("sleep", "30")
+	if err := left.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { left.Process.Kill() })
+	go left.Wait()
+	build := filepath.Join(h.Dir, ".prepare")
+	if err := os.Mkdir(build, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	start, _ := processStart(left.Process.Pid)
+	b, _ := json.Marshal(record{Name: ".prepare", QEMUPid: left.Process.Pid, QEMUStart: start})
+	for name, content := range map[string][]byte{"vm.json": b, "disk.qcow2": []byte("half a disk")} {
+		if err := os.WriteFile(filepath.Join(build, name), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("STANDIN_CONSOLE", goodConsole)
+	if err := h.Prepare(context.Background(), preparing(t, &bytes.Buffer{})); err != nil {
+		t.Fatal(err)
+	}
+	if !gone(left.Process.Pid, start) {
+		t.Fatal("the earlier build VM is still running")
+	}
+	if b, _ := os.ReadFile(h.Template()); string(b) == "half a disk" {
+		t.Fatal("the earlier run's half-made disk became the template")
+	}
+}
+
+func TestStopAllEndsAPrepareUnderWay(t *testing.T) {
+	h, _ := standIns(t)
+	done := make(chan error, 1)
+	go func() { done <- h.Prepare(context.Background(), preparing(t, &bytes.Buffer{})) }()
+	for range 200 {
+		if _, err := os.Stat(filepath.Join(h.Dir, ".prepare", "vm.json")); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n, err := h.StopAll(0); n != 1 || err != nil {
+		t.Errorf("StopAll during a prepare = %d, %v", n, err)
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("a prepare whose VM was stopped made a template")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the prepare went on after its VM was stopped")
+	}
+}
+
+func TestPrepareRefusesWhatItCannotUse(t *testing.T) {
+	h, bin := standIns(t)
+	for name, edit := range map[string]func(*PrepareOptions){
+		"no image":                    func(o *PrepareOptions) { o.Image = filepath.Join(t.TempDir(), "none") },
+		"no reet":                     func(o *PrepareOptions) { o.Reet = filepath.Join(t.TempDir(), "none") },
+		"a package that is a command": func(o *PrepareOptions) { o.Packages = []string{"tmux; reboot"} },
+	} {
+		o := preparing(t, &bytes.Buffer{})
+		edit(&o)
+		if err := h.Prepare(context.Background(), o); err == nil {
+			t.Errorf("%s: prepared", name)
+		}
+	}
+	if args(t, bin, "qemu") != "" {
+		t.Error("a build VM was started all the same")
+	}
+}
+
+func TestPrepareUserDataSaysWhatTheGuestDoes(t *testing.T) {
+	full := string(prepareUserData([]string{"tmux", "git"}, 2))
+	at := -1
+	for _, step := range []string{"#cloud-config\n", "mount -o ro LABEL=CIDATA", `install -m 0755 "$d/reet" /usr/local/bin/reet`,
+		"apt-get -q update", "apt-get -q -y install tmux git", "loginctl enable-linger ubuntu",
+		`sudo -u ubuntu -H env XDG_RUNTIME_DIR=/run/user/1000 sh -c '"$0"' /run/reet-setup-0`, "/run/reet-setup-1",
+		"systemctl enable reet-grow.service", ": > /etc/machine-id", `say done`, "- poweroff"} {
+		next := strings.Index(full, step)
+		if next < at || next < 0 {
+			t.Fatalf("%q is missing or out of order in:\n%s", step, full)
+		}
+		at = next
+	}
+	bare := string(prepareUserData(nil, 0))
+	if strings.Contains(bare, "apt-get") || strings.Contains(bare, "reet-setup") {
+		t.Errorf("with no packages and no setup the guest still installs or runs something:\n%s", bare)
+	}
+	// Every line of the script sits inside the YAML block that carries it.
+	for _, line := range strings.Split(full[strings.Index(full, "content: |\n")+11:strings.Index(full, "runcmd:")], "\n") {
+		if line != "" && !strings.HasPrefix(line, "      ") {
+			t.Fatalf("a line of the script would end its block: %q", line)
+		}
+	}
+}

@@ -22,6 +22,7 @@ import (
 // a file named after it beside the scripts; the two that would keep running
 // wait for a signal. STANDIN_QEMU_FAILS, STANDIN_PASST_FAILS and
 // STANDIN_IMG_FAILS make one fail, and STANDIN_IMG_SLOW makes that one slow.
+// STANDIN_CONSOLE makes QEMU a guest that says those lines and powers off.
 func standIns(t *testing.T) (*Host, string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -36,11 +37,13 @@ func standIns(t *testing.T) (*Host, string) {
 	wait := "sleep 60 & child=$!\ntrap 'kill $child; exit 0' TERM\nwait\n"
 	h := &Host{
 		Dir:     filepath.Join(t.TempDir(), "vms"),
-		QEMUImg: script("qemu-img", "[ -z \"$STANDIN_IMG_SLOW\" ] || sleep 1\n[ -z \"$STANDIN_IMG_FAILS\" ] || { echo 'No space left on device' >&2; exit 1; }\nfor a; do disk=$last; last=$a; done\n: > \"$disk\"\n"),
+		QEMUImg: script("qemu-img", "[ -z \"$STANDIN_IMG_SLOW\" ] || sleep 1\n[ -z \"$STANDIN_IMG_FAILS\" ] || { echo 'No space left on device' >&2; exit 1; }\ncase \"$1\" in\nconvert) for a; do last=$a; done; : > \"$last\" ;;\nresize) ;;\n*) for a; do disk=$last; last=$a; done; : > \"$disk\" ;;\nesac\n"),
 		Passt:   script("passt", "[ -z \"$STANDIN_PASST_FAILS\" ] || { echo 'no such option' >&2; exit 1; }\n"+wait),
-		QEMU:    script("qemu", "[ -z \"$STANDIN_QEMU_FAILS\" ] || { echo 'no KVM here' >&2; exit 1; }\n"+wait),
-		Accel:   "kvm",
-		settle:  300 * time.Millisecond,
+		QEMU: script("qemu", "[ -z \"$STANDIN_QEMU_FAILS\" ] || { echo 'no KVM here' >&2; exit 1; }\n"+
+			// A guest that says STANDIN_CONSOLE on its console and powers off.
+			"if [ -n \"$STANDIN_CONSOLE\" ]; then\nfor a; do case \"$a\" in file:*) printf '%s\\n' \"$STANDIN_CONSOLE\" > \"${a#file:}\" ;; esac; done\nsleep 0.6\nexit 0\nfi\n"+wait),
+		Accel:  "kvm",
+		settle: 300 * time.Millisecond,
 	}
 	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
 		t.Fatal(err)
